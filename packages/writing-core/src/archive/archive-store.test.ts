@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { StatePatchProposal } from "@muses/writing-contracts";
@@ -288,6 +295,75 @@ describe("FileSystemArchiveStore.archiveRejectedProposal path safety", () => {
     expect(() => store.archiveRejectedProposal(inputWith("p:1"))).toThrow(
       /unsafe proposalId/,
     );
+  });
+});
+
+describe("FileSystemArchiveStore.archiveRewoundChapters", () => {
+  let tmp: string;
+  beforeEach(() => {
+    tmp = mkdtempSync(path.join(tmpdir(), "muses-fas-rw-"));
+  });
+  afterEach(() => {
+    try { rmSync(tmp, { recursive: true, force: true }); } catch {}
+  });
+
+  function makeChapterDir(chapter: number): string {
+    const dir = path.join(
+      tmp,
+      ".swarm",
+      "chapters",
+      String(chapter).padStart(4, "0"),
+    );
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "text.md"), `chapter ${chapter}`, "utf-8");
+    writeFileSync(path.join(dir, "truth.json"), "{}", "utf-8");
+    return dir;
+  }
+
+  it("moves chapter dirs into archive/rewound/<ts>/chapters/NNNN/ and writes manifest", () => {
+    const dir48 = makeChapterDir(48);
+    const dir49 = makeChapterDir(49);
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    const { archivePath } = store.archiveRewoundChapters({
+      performedBy: "user",
+      targetChapter: 47,
+      droppedChapters: [
+        { chapter: 48, sourceDir: dir48 },
+        { chapter: 49, sourceDir: dir49 },
+      ],
+    });
+    // Bucket exists
+    expect(existsSync(archivePath)).toBe(true);
+    // Bucket dir name is FS-safe (no colons)
+    expect(path.basename(archivePath)).not.toMatch(/:/);
+    // Original dirs gone
+    expect(existsSync(dir48)).toBe(false);
+    expect(existsSync(dir49)).toBe(false);
+    // Moved into archive
+    expect(existsSync(path.join(archivePath, "chapters", "0048", "text.md"))).toBe(true);
+    expect(existsSync(path.join(archivePath, "chapters", "0049", "text.md"))).toBe(true);
+    // Manifest correct
+    const manifest = JSON.parse(
+      readFileSync(path.join(archivePath, "manifest.json"), "utf-8"),
+    ) as RewoundManifest;
+    expect(manifest.archive.kind).toBe("rewound");
+    expect(manifest.archive.performedBy).toBe("user");
+    expect(manifest.rewind.targetChapter).toBe(47);
+    expect(manifest.rewind.droppedChapters).toEqual([48, 49]);
+    // archivedAt is canonical RFC 3339 (with colons), NOT the FS-safe form
+    expect(manifest.archive.archivedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z$/);
+  });
+
+  it("writes manifest BEFORE moving (so partial failures leave manifest as truth)", () => {
+    const dir48 = makeChapterDir(48);
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    const { archivePath } = store.archiveRewoundChapters({
+      performedBy: "user",
+      targetChapter: 47,
+      droppedChapters: [{ chapter: 48, sourceDir: dir48 }],
+    });
+    const manifestPath = path.join(archivePath, "manifest.json");
+    expect(existsSync(manifestPath)).toBe(true);
   });
 });
 

@@ -22,6 +22,7 @@
 
 import {
   mkdirSync,
+  renameSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -38,6 +39,8 @@ import type {
 export interface FileSystemArchiveStoreOptions {
   readonly rootDir: string;
 }
+
+const PAD = 4;
 
 /** Replace `:` with `-` in an ISO 8601 timestamp for Windows file name safety. */
 function isoToFsSafe(iso: string): string {
@@ -103,8 +106,52 @@ export class FileSystemArchiveStore implements ArchiveStore {
     return { archivePath: file };
   }
 
-  archiveRewoundChapters(_input: RewoundArchiveInput): { archivePath: string } {
-    throw new Error("FileSystemArchiveStore.archiveRewoundChapters: not yet implemented");
+  archiveRewoundChapters(input: RewoundArchiveInput): { archivePath: string } {
+    const archivedAt = new Date().toISOString();
+    const bucketName = isoToFsSafe(archivedAt);
+    const bucket = path.join(
+      this.rootDir,
+      ".swarm",
+      "archive",
+      "rewound",
+      bucketName,
+    );
+    const chaptersBucket = path.join(bucket, "chapters");
+    mkdirSync(chaptersBucket, { recursive: true });
+
+    // Manifest FIRST — it acts as a TX log so partial failures leave a record
+    // of intent. If a subsequent rename fails, the manifest still tells the
+    // operator which chapters were supposed to move.
+    const manifest: RewoundManifest = {
+      archive: {
+        schemaVersion: 1,
+        kind: "rewound",
+        archivedAt,
+        performedBy: input.performedBy,
+      },
+      rewind: {
+        targetChapter: input.targetChapter,
+        droppedChapters: input.droppedChapters.map((d) => d.chapter),
+      },
+    };
+    writeFileSync(
+      path.join(bucket, "manifest.json"),
+      JSON.stringify(manifest, null, 2),
+      "utf-8",
+    );
+
+    // Move each chapter dir via renameSync (atomic per dir on POSIX/NTFS
+    // within same drive). If any rename fails, throw — leaving prior
+    // successful moves + manifest in place for inspection.
+    for (const drop of input.droppedChapters) {
+      const dest = path.join(
+        chaptersBucket,
+        String(drop.chapter).padStart(PAD, "0"),
+      );
+      renameSync(drop.sourceDir, dest);
+    }
+
+    return { archivePath: bucket };
   }
 
   list(_filter?: ArchiveStoreListFilter): readonly ArchiveIndexEntry[] {
