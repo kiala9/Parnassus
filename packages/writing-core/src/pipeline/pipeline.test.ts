@@ -757,3 +757,107 @@ describe("Pipeline.reject failure mode", () => {
     expect(pipe.phase()).not.toBe("failed");
   });
 });
+
+describe("Pipeline.rewind failure mode", () => {
+  it("preserves snapshots on disk + in memory if archive throws", () => {
+    // Stub archive store that throws on archiveRewoundChapters. The
+    // NoSilentFallback invariant requires Pipeline.rewind() to archive BEFORE
+    // calling snapshotStore.rewind. If the archive write fails the user must
+    // be able to retry — chapter folders must stay on disk and the snapshot
+    // store must be untouched.
+    const tmp = mkdtempSync(path.join(tmpdir(), "muses-rewind-fail-"));
+    try {
+      const failingStore: ArchiveStore = {
+        archiveRejectedProposal: (_input: RejectedArchiveInput): {
+          archivePath: string;
+        } => ({ archivePath: "" }),
+        archiveRewoundChapters: (_input: RewoundArchiveInput): {
+          archivePath: string;
+        } => {
+          throw new Error("disk full");
+        },
+        list: (_filter?: ArchiveStoreListFilter): readonly ArchiveIndexEntry[] =>
+          [],
+        read: (_archivePath: string): RejectedArchive | RewoundManifest => {
+          throw new Error("never");
+        },
+      };
+
+      // FS-backed snapshot store on the tmp dir + failing archive store.
+      const bus = new EventBus();
+      const router = new Router({
+        defaults: { provider: "mock", model: "mock-model", temperature: 0.7 },
+        routes: [],
+      } satisfies RouterConfig);
+      const snapshotStore = new FileSystemSnapshotStore({ rootDir: tmp });
+      const registry = new AgentRegistry();
+      const provider = new MockProvider().when(() => true, "ok");
+      const llm = new InstrumentedLLMClient(provider, bus);
+
+      const pipe = new Pipeline({
+        bus,
+        router,
+        snapshotStore,
+        registry,
+        llm,
+        bookId: "book-1",
+        archiveStore: failingStore,
+      });
+
+      // Commit chapters 1, 2, 3 directly through the snapshot store.
+      const truthAt = (n: number): RuntimeState => ({
+        ...emptyRuntimeState(),
+        worldClock: { currentChapter: n },
+      });
+      for (const n of [1, 2, 3]) {
+        snapshotStore.commit({
+          chapter: n,
+          text: `Chapter ${n} body.`,
+          truth: truthAt(n),
+          candidates: null,
+          traces: [],
+          committedAt: new Date(2026, 4, 21, 12, 0, 0).toISOString(),
+          promptVersions: {},
+        });
+      }
+
+      // Sanity: chapter folders are present before the rewind attempt.
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0001"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0002"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0003"))).toBe(
+        true,
+      );
+
+      // Rewind attempt: archive throws "disk full". Pipeline must propagate
+      // the error and leave snapshotStore.rewind unreached.
+      expect(() => pipe.rewind(1, "user")).toThrow(/disk full/);
+
+      // Disk side: ALL chapter folders are still present — archive moved
+      // nothing, snapshotStore.rewind was never called.
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0001"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0002"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0003"))).toBe(
+        true,
+      );
+
+      // Snapshot store in-memory state is also untouched — list still has
+      // all 3 snapshots, and the latest-chapter pointer is still 3.
+      const remaining = snapshotStore.list().map((s) => s.chapter);
+      expect(remaining).toEqual([1, 2, 3]);
+    } finally {
+      try {
+        rmSync(tmp, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup errors on Windows file locks
+      }
+    }
+  });
+});
