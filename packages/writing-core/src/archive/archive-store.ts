@@ -105,3 +105,24 @@ export interface ArchiveStore {
   list(filter?: ArchiveStoreListFilter): readonly ArchiveIndexEntry[];
   read(archivePath: string): RejectedArchive | RewoundManifest;
 }
+
+/**
+ * NoopArchiveStore — default impl when caller hasn't wired archiving.
+ *
+ * Empty-string archivePath signals "no archive happened" — callers should
+ * omit the `archivePath` field on emitted events when this is the case.
+ */
+export class NoopArchiveStore implements ArchiveStore {
+  archiveRejectedProposal(_input: RejectedArchiveInput): { archivePath: string } {
+    return { archivePath: "" };
+  }
+  archiveRewoundChapters(_input: RewoundArchiveInput): { archivePath: string } {
+    return { archivePath: "" };
+  }
+  list(_filter?: ArchiveStoreListFilter): readonly ArchiveIndexEntry[] {
+    return [];
+  }
+  read(_archivePath: string): RejectedArchive | RewoundManifest {
+    throw new Error("NoopArchiveStore: nothing to read");
+  }
+}

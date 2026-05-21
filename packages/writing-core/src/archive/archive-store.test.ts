@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { StatePatchProposal } from "@muses/writing-contracts";
+import { NoopArchiveStore } from "./archive-store.js";
 import type {
   ArchiveStore,
   ArchiveIndexEntry,
@@ -62,6 +64,41 @@ describe("archive types", () => {
       read: () => ({} as RejectedArchive | RewoundManifest),
     };
     expect(_impl).toBeDefined();
+  });
+});
+
+describe("NoopArchiveStore", () => {
+  it("returns empty archivePath on archiveRejectedProposal", () => {
+    const store = new NoopArchiveStore();
+    const { archivePath } = store.archiveRejectedProposal({
+      type: "chapter-proposal",
+      proposalId: "p-1",
+      decidedBy: "user",
+      reason: "test",
+      proposal: {} as StatePatchProposal,
+      context: { bookId: "b", chapter: 1, phaseAtReject: "awaiting_review" },
+    });
+    expect(archivePath).toBe("");
+  });
+
+  it("returns empty archivePath on archiveRewoundChapters", () => {
+    const store = new NoopArchiveStore();
+    const { archivePath } = store.archiveRewoundChapters({
+      performedBy: "user",
+      targetChapter: 1,
+      droppedChapters: [],
+    });
+    expect(archivePath).toBe("");
+  });
+
+  it("list returns empty", () => {
+    expect(new NoopArchiveStore().list()).toEqual([]);
+  });
+
+  it("read throws — Noop has nothing to read", () => {
+    expect(() => new NoopArchiveStore().read("/any")).toThrow(
+      /NoopArchiveStore/,
+    );
   });
 });
 
