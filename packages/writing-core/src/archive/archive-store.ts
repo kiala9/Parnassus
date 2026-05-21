@@ -126,3 +126,92 @@ export class NoopArchiveStore implements ArchiveStore {
     throw new Error("NoopArchiveStore: nothing to read");
   }
 }
+
+/**
+ * InMemoryArchiveStore — test fixture. Stores payloads in a Map keyed by
+ * a synthetic `memory:<n>` path. Not suitable for production: data is lost
+ * on process exit, and read() rejects unknown paths.
+ */
+export class InMemoryArchiveStore implements ArchiveStore {
+  private readonly entries = new Map<
+    string,
+    {
+      readonly entry: ArchiveIndexEntry;
+      readonly payload: RejectedArchive | RewoundManifest;
+    }
+  >();
+  private counter = 0;
+
+  archiveRejectedProposal(input: RejectedArchiveInput): { archivePath: string } {
+    const archivePath = `memory:rejected:${++this.counter}`;
+    const archivedAt = new Date().toISOString();
+    const payload: RejectedArchive = {
+      archive: {
+        schemaVersion: 1,
+        kind: "rejected",
+        type: input.type,
+        archivedAt,
+        decidedBy: input.decidedBy,
+        reason: input.reason,
+      },
+      proposal: input.proposal,
+      context: input.context,
+    };
+    this.entries.set(archivePath, {
+      entry: {
+        kind: "rejected",
+        type: input.type,
+        archivedAt,
+        proposalId: input.proposalId,
+        archivePath,
+      },
+      payload,
+    });
+    return { archivePath };
+  }
+
+  archiveRewoundChapters(input: RewoundArchiveInput): { archivePath: string } {
+    const archivePath = `memory:rewound:${++this.counter}`;
+    const archivedAt = new Date().toISOString();
+    const payload: RewoundManifest = {
+      archive: {
+        schemaVersion: 1,
+        kind: "rewound",
+        archivedAt,
+        performedBy: input.performedBy,
+      },
+      rewind: {
+        targetChapter: input.targetChapter,
+        droppedChapters: input.droppedChapters.map((d) => d.chapter),
+      },
+    };
+    this.entries.set(archivePath, {
+      entry: {
+        kind: "rewound",
+        archivedAt,
+        targetChapter: input.targetChapter,
+        archivePath,
+      },
+      payload,
+    });
+    return { archivePath };
+  }
+
+  list(filter?: ArchiveStoreListFilter): readonly ArchiveIndexEntry[] {
+    const all = [...this.entries.values()].map((v) => v.entry);
+    return all.filter((e) => {
+      if (filter?.kind && e.kind !== filter.kind) return false;
+      if (filter?.type && e.type !== filter.type) return false;
+      if (filter?.since && e.archivedAt < filter.since) return false;
+      return true;
+    });
+  }
+
+  read(archivePath: string): RejectedArchive | RewoundManifest {
+    const found = this.entries.get(archivePath);
+    if (!found) {
+      throw new Error(`InMemoryArchiveStore: no archive at ${archivePath}`);
+    }
+    return found.payload;
+  }
+}
