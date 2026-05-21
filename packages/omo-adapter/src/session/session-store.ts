@@ -17,12 +17,15 @@ import {
   AgentRegistry,
   DecisionsLog,
   EventBus,
+  FileSystemArchiveStore,
   FileSystemSnapshotStore,
   InMemorySnapshotStore,
   InstrumentedLLMClient,
+  NoopArchiveStore,
   Pipeline,
   Router,
   StyleBaselineStore,
+  type ArchiveStore,
   type LLMClient,
   type SnapshotStore,
 } from "@muses/writing-core";
@@ -111,6 +114,13 @@ export class SessionStore {
     const snapshotStore: SnapshotStore = init.bookDir
       ? new FileSystemSnapshotStore({ rootDir: init.bookDir })
       : new InMemorySnapshotStore();
+    // Archive store: FileSystem when we have a real book dir (rejected
+    // proposals / rewound chapter buckets land under .swarm/archive/),
+    // Noop otherwise (pure in-memory probes get empty-string archivePath
+    // and an empty listArchives()). This mirrors the snapshotStore wiring.
+    const archiveStore: ArchiveStore = init.bookDir
+      ? new FileSystemArchiveStore({ rootDir: init.bookDir })
+      : new NoopArchiveStore();
     const snapshots = snapshotStore.list();
     const latestSnapshot = snapshots[snapshots.length - 1];
     const initialState = init.initialState ?? latestSnapshot?.truth;
@@ -140,6 +150,7 @@ export class SessionStore {
       llm,
       bookId: init.bookId,
       styleBaselineStore,
+      archiveStore,
       ...(initialState ? { initialState } : {}),
       ...(initialChapter !== undefined ? { initialChapter } : {}),
     });

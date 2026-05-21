@@ -1252,4 +1252,147 @@ describe("Muses omo-adapter P1 smoke", () => {
       ).rejects.toThrow(/session\.prompt failed.*rate_limit/i);
     });
   });
+
+  // ---------------------------------------------------------------------------
+  // Tasks 17 + 18: muses_list_archives / muses_show_archive
+  // ---------------------------------------------------------------------------
+
+  it("muses_list_archives surfaces rejected proposals written by muses_reject", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-archive-list" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-archive-list",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+
+      // Drive to awaiting_decisions then reject the proposal.
+      await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+      await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_compose"]!.execute({}, ctx);
+      await tools["muses_write"]!.execute({}, ctx);
+      await tools["muses_extract"]!.execute({}, ctx);
+      await tools["muses_reconcile"]!.execute({}, ctx);
+      await tools["muses_audit"]!.execute({}, ctx);
+      await tools["muses_reject"]!.execute(
+        { reason: "for archive list test" },
+        ctx,
+      );
+
+      // Disk side: a file lands under .swarm/archive/rejected/chapter-proposal/
+      const rejectedDir = path.join(
+        dir,
+        ".swarm",
+        "archive",
+        "rejected",
+        "chapter-proposal",
+      );
+      expect(existsSync(rejectedDir)).toBe(true);
+
+      // Tool side: muses_list_archives surfaces exactly one entry.
+      const listRes = await tools["muses_list_archives"]!.execute(
+        { kind: "rejected" },
+        ctx,
+      );
+      const meta = (listRes as { metadata?: { archives?: unknown[] } }).metadata;
+      expect(meta?.archives).toHaveLength(1);
+      const entry = (meta!.archives as Array<{
+        kind: string;
+        type?: string;
+        proposalId?: string;
+        archivePath: string;
+      }>)[0]!;
+      expect(entry.kind).toBe("rejected");
+      expect(entry.type).toBe("chapter-proposal");
+      expect(entry.proposalId).toBeDefined();
+      expect(entry.archivePath).toContain(".swarm");
+      expect(entry.archivePath).toContain("archive");
+
+      // The narrative output also mentions the entry count.
+      expect(output(listRes)).toContain("1 entry");
+    });
+  });
+
+  it("muses_show_archive reads back the payload of a rejected proposal", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-archive-show" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-archive-show",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+
+      await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+      await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_compose"]!.execute({}, ctx);
+      await tools["muses_write"]!.execute({}, ctx);
+      await tools["muses_extract"]!.execute({}, ctx);
+      await tools["muses_reconcile"]!.execute({}, ctx);
+      await tools["muses_audit"]!.execute({}, ctx);
+      await tools["muses_reject"]!.execute(
+        { reason: "for show test" },
+        ctx,
+      );
+
+      const listRes = await tools["muses_list_archives"]!.execute({}, ctx);
+      const archives = (
+        listRes as {
+          metadata?: { archives?: Array<{ archivePath: string }> };
+        }
+      ).metadata?.archives;
+      expect(archives).toHaveLength(1);
+      const archivePath = archives![0]!.archivePath;
+
+      const showRes = await tools["muses_show_archive"]!.execute(
+        { archivePath },
+        ctx,
+      );
+      const content = (
+        showRes as {
+          metadata?: {
+            content?: {
+              archive?: { kind?: string; type?: string; reason?: string };
+              proposal?: { proposalId?: string };
+              context?: { chapter?: number };
+            };
+          };
+        }
+      ).metadata?.content;
+      expect(content?.archive?.kind).toBe("rejected");
+      expect(content?.archive?.type).toBe("chapter-proposal");
+      expect(content?.archive?.reason).toBe("for show test");
+      expect(content?.proposal?.proposalId).toBeDefined();
+      expect(content?.context?.chapter).toBe(1);
+      // Narrative summary also surfaces the reason.
+      expect(output(showRes)).toContain("for show test");
+    });
+  });
+
+  it("muses_show_archive rejects paths outside .swarm/archive/", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-archive-escape" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-archive-escape",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+
+      // Touch the session via status so the pipeline (and its archiveStore)
+      // exist when we call muses_show_archive.
+      await tools["muses_status"]!.execute({}, ctx);
+
+      await expect(
+        tools["muses_show_archive"]!.execute(
+          { archivePath: "/etc/passwd" },
+          ctx,
+        ),
+      ).rejects.toThrow(/outside the archive directory/i);
+    });
+  });
 });

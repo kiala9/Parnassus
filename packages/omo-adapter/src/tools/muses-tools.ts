@@ -37,6 +37,7 @@ import { REVISE_MODES } from "@muses/writing-agents";
 import type { MusesPluginConfig } from "../config/schema.js";
 import type { LLMClient } from "@muses/writing-core";
 import type { BookSession, SessionStore } from "../session/session-store.js";
+import { createArchiveTools } from "./archive-tools.js";
 
 export interface MusesToolsDeps {
   readonly sessionStore: SessionStore;
@@ -75,6 +76,8 @@ export type MusesToolName =
   | "muses_consolidate"
   | "muses_approve_consolidation"
   | "muses_reject_consolidation"
+  | "muses_list_archives"
+  | "muses_show_archive"
   | "muses_status"
   | "muses_test_spawn";
 
@@ -1328,6 +1331,16 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
     },
   });
 
+  // -------------------------------------------------------------------------
+  // Archive read-only tools (Tasks 17 + 18) — surface the rejected/rewound
+  // archives written by Pipeline.reject* / rewind so the user can inspect
+  // past decisions without grepping the filesystem.
+  // -------------------------------------------------------------------------
+
+  const { muses_list_archives, muses_show_archive } = createArchiveTools({
+    getPipeline: () => bookSession().pipeline,
+  });
+
   return {
     muses_create_book,
     muses_approve_book_bible,
@@ -1346,6 +1359,8 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
     muses_consolidate,
     muses_approve_consolidation,
     muses_reject_consolidation,
+    muses_list_archives,
+    muses_show_archive,
     muses_status,
     muses_test_spawn,
   };
