@@ -236,6 +236,61 @@ describe("FileSystemArchiveStore.archiveRejectedProposal", () => {
   });
 });
 
+describe("FileSystemArchiveStore.archiveRejectedProposal path safety", () => {
+  let tmp: string;
+  beforeEach(() => { tmp = mkdtempSync(path.join(tmpdir(), "muses-fas-safe-")); });
+  afterEach(() => { try { rmSync(tmp, { recursive: true, force: true }); } catch {} });
+
+  const safetyProposal = {
+    proposalId: "p-1",
+    chapter: 1,
+    jsonDelta: {},
+    diffView: { line: "", table: "", yamlPatch: "" },
+    rationale: "",
+    generatedBy: { agent: "x", version: "1.0.0", model: "m" },
+  } as unknown as StatePatchProposal;
+
+  const inputWith = (proposalId: string) => ({
+    type: "chapter-proposal" as const,
+    proposalId,
+    decidedBy: "u",
+    reason: "",
+    proposal: safetyProposal,
+    context: { bookId: "b", chapter: 1, phaseAtReject: "awaiting_review" as const },
+  });
+
+  it("rejects empty proposalId", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    expect(() => store.archiveRejectedProposal(inputWith(""))).toThrow(
+      /must be non-empty/,
+    );
+  });
+
+  it("rejects proposalId with path traversal", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    expect(() => store.archiveRejectedProposal(inputWith("../escape"))).toThrow(
+      /unsafe proposalId/,
+    );
+  });
+
+  it("rejects proposalId with path separators", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    expect(() => store.archiveRejectedProposal(inputWith("p/1"))).toThrow(
+      /unsafe proposalId/,
+    );
+    expect(() => store.archiveRejectedProposal(inputWith("p\\1"))).toThrow(
+      /unsafe proposalId/,
+    );
+  });
+
+  it("rejects proposalId with colon (Windows path concern)", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    expect(() => store.archiveRejectedProposal(inputWith("p:1"))).toThrow(
+      /unsafe proposalId/,
+    );
+  });
+});
+
 // Silence "unused type import" lint by referencing the imported types in dead-code type positions.
 // These types are exercised by the implementations in later tasks; this test only checks they are exported.
 type _AssertRejectedInputExported = RejectedArchiveInput;

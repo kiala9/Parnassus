@@ -44,6 +44,29 @@ function isoToFsSafe(iso: string): string {
   return iso.replace(/:/g, "-");
 }
 
+/**
+ * Reject proposalId values that could escape the archive directory or
+ * collide with NTFS-reserved characters. Per NoSilentFallback policy, we
+ * throw on unsafe input rather than silently transforming it.
+ */
+function assertSafeProposalId(id: string): void {
+  if (id.length === 0) {
+    throw new Error(
+      "FileSystemArchiveStore: proposalId must be non-empty",
+    );
+  }
+  if (
+    id.includes("/") ||
+    id.includes("\\") ||
+    id.includes(":") ||
+    id.includes("..")
+  ) {
+    throw new Error(
+      `FileSystemArchiveStore: unsafe proposalId "${id}" (must not contain /, \\, :, or ..)`,
+    );
+  }
+}
+
 export class FileSystemArchiveStore implements ArchiveStore {
   private readonly rootDir: string;
 
@@ -52,6 +75,7 @@ export class FileSystemArchiveStore implements ArchiveStore {
   }
 
   archiveRejectedProposal(input: RejectedArchiveInput): { archivePath: string } {
+    assertSafeProposalId(input.proposalId);
     const archivedAt = new Date().toISOString();
     const fileStem = isoToFsSafe(archivedAt);
     const dir = path.join(
