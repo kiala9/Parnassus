@@ -10,6 +10,7 @@ import { Router } from "../routing/router.js";
 import { InstrumentedLLMClient } from "../llm/instrumented-client.js";
 import { MockProvider } from "../llm/mock-provider.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
+import { InMemoryArchiveStore } from "../archive/archive-store.js";
 import {
   AgentRegistry,
   type AgentContext,
@@ -305,5 +306,84 @@ describe("Pipeline", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-1" });
     pipe.beginChapter(1);
     await expect(pipe.plan({})).rejects.toThrow(/planner.*not registered/i);
+  });
+});
+
+describe("Pipeline.reject archive integration", () => {
+  it("archives the proposal and emits archivePath on lifecycle event", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "正文" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+
+    const archiveStore = new InMemoryArchiveStore();
+    const pipe = new Pipeline({ ...h, bookId: "book-1", archiveStore });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    // At this point there is a pending proposal + audit. Reject the
+    // proposal — the archive must record it before the lifecycle event
+    // fires and before `pendingProposal` is cleared.
+    pipe.reject("AI 味", "user");
+    expect(pipe.phase()).toBe("failed");
+
+    // Archive recorded the rejected proposal.
+    const list = archiveStore.list({ kind: "rejected" });
+    expect(list).toHaveLength(1);
+    expect(list[0]!.type).toBe("chapter-proposal");
+    expect(list[0]!.proposalId).toBe("p-1-1");
+
+    // Lifecycle event has archivePath pointing at the archive entry.
+    const rejectEvent = h.bus
+      .historyOf("proposal.lifecycle")
+      .find((e) => e.action === "rejected");
+    expect(rejectEvent).toBeDefined();
+    expect(rejectEvent!.archivePath).toBe(list[0]!.archivePath);
+    expect(rejectEvent!.note).toBe("AI 味");
+
+    // Payload includes the original proposal + reject context.
+    const archived = archiveStore.read(list[0]!.archivePath);
+    expect(archived.archive.kind).toBe("rejected");
+    if (archived.archive.kind === "rejected") {
+      expect(archived.archive.type).toBe("chapter-proposal");
+      expect(archived.archive.decidedBy).toBe("user");
+      expect(archived.archive.reason).toBe("AI 味");
+    }
+  });
+
+  it("defaults to NoopArchiveStore — lifecycle event has no archivePath when archiveStore is absent", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    // No archiveStore wired — Pipeline falls back to NoopArchiveStore.
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.reject("nope");
+
+    const rejectEvent = h.bus
+      .historyOf("proposal.lifecycle")
+      .find((e) => e.action === "rejected");
+    expect(rejectEvent).toBeDefined();
+    // Noop returns empty string → field should be omitted from the event.
+    expect(rejectEvent!.archivePath).toBeUndefined();
   });
 });

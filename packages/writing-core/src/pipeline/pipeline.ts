@@ -37,6 +37,10 @@ import { genId, nowIso } from "../util/id.js";
 import type { StyleBaselineStore } from "../style/style-baseline-store.js";
 import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
 import { generateDiffView } from "../diff/diff-generator.js";
+import {
+  type ArchiveStore,
+  NoopArchiveStore,
+} from "../archive/archive-store.js";
 
 export interface PipelineOptions {
   readonly bus: EventBus;
@@ -53,6 +57,13 @@ export interface PipelineOptions {
    * chapters get compared and a `style.drift` event is emitted with the diff.
    */
   readonly styleBaselineStore?: StyleBaselineStore;
+  /**
+   * Optional. When provided, reject() (and future rewind/etc.) archives the
+   * proposal payload before clearing it. Defaults to NoopArchiveStore — the
+   * Pipeline keeps working exactly as before, lifecycle events omit the
+   * `archivePath` field.
+   */
+  readonly archiveStore?: ArchiveStore;
 }
 
 export class Pipeline {
@@ -64,6 +75,7 @@ export class Pipeline {
   private readonly sm: PipelineStateMachine;
   private readonly bookId: string;
   private readonly styleBaselineStore: StyleBaselineStore | undefined;
+  private readonly archiveStore: ArchiveStore;
   private state: RuntimeState;
 
   // Cross-stage cache for the current chapter cycle.
@@ -93,6 +105,7 @@ export class Pipeline {
     this.llm = options.llm;
     this.bookId = options.bookId;
     this.styleBaselineStore = options.styleBaselineStore;
+    this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.state = options.initialState ?? emptyState();
     this.sm = new PipelineStateMachine({
       bus: this.bus,
@@ -380,6 +393,23 @@ export class Pipeline {
     if (!this.pendingProposal) {
       throw new Error("Pipeline.reject: no pending proposal");
     }
+
+    // Archive FIRST — failure here must NOT clear pendingProposal so the
+    // user can retry. The lifecycle emit + state transition + clear only
+    // happen after the archive write succeeds.
+    const { archivePath } = this.archiveStore.archiveRejectedProposal({
+      type: "chapter-proposal",
+      proposalId: this.pendingProposal.proposalId,
+      decidedBy,
+      reason,
+      proposal: this.pendingProposal,
+      context: {
+        bookId: this.bookId,
+        chapter: this.chapter(),
+        phaseAtReject: this.sm.phase(),
+      },
+    });
+
     this.bus.emit({
       type: "proposal.lifecycle",
       eventId: genId("plf"),
@@ -390,6 +420,7 @@ export class Pipeline {
       action: "rejected",
       actor: decidedBy,
       note: reason,
+      ...(archivePath ? { archivePath } : {}),
     });
     this.sm.transitionTo("failed", "user-reject");
     this.pendingProposal = undefined;
