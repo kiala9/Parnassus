@@ -272,7 +272,33 @@ export class FileSystemArchiveStore implements ArchiveStore {
     });
   }
 
-  read(_archivePath: string): RejectedArchive | RewoundManifest {
-    throw new Error("FileSystemArchiveStore.read: not yet implemented");
+  read(archivePath: string): RejectedArchive | RewoundManifest {
+    const archiveRoot = path.resolve(
+      this.rootDir,
+      ".swarm",
+      "archive",
+    );
+    const resolved = path.resolve(archivePath);
+    // Strict prefix check (with path separator) prevents bypass via prefix
+    // collisions like /archive_evil.
+    if (
+      resolved !== archiveRoot &&
+      !resolved.startsWith(archiveRoot + path.sep)
+    ) {
+      throw new Error(
+        `FileSystemArchiveStore.read: path outside the archive directory: ${archivePath}`,
+      );
+    }
+
+    // Rewound bucket: directory containing manifest.json
+    const manifestCandidate = path.join(resolved, "manifest.json");
+    if (existsSync(manifestCandidate)) {
+      return JSON.parse(readFileSync(manifestCandidate, "utf-8")) as RewoundManifest;
+    }
+    // Rejected: single JSON file
+    if (resolved.endsWith(".json") && existsSync(resolved)) {
+      return JSON.parse(readFileSync(resolved, "utf-8")) as RejectedArchive;
+    }
+    throw new Error(`FileSystemArchiveStore.read: not an archive entry: ${archivePath}`);
   }
 }

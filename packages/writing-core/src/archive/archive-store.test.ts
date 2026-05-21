@@ -476,6 +476,73 @@ describe("FileSystemArchiveStore.list degraded inputs", () => {
   });
 });
 
+describe("FileSystemArchiveStore.read", () => {
+  let tmp: string;
+  beforeEach(() => { tmp = mkdtempSync(path.join(tmpdir(), "muses-fas-read-")); });
+  afterEach(() => { try { rmSync(tmp, { recursive: true, force: true }); } catch {} });
+
+  const readSampleProposal = {
+    proposalId: "p",
+    chapter: 1,
+    jsonDelta: {},
+    diffView: { line: "", table: "", yamlPatch: "" },
+    rationale: "",
+    generatedBy: { agent: "x", version: "1.0.0", model: "m" },
+  } as unknown as StatePatchProposal;
+
+  it("round-trips a rejected archive", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    const { archivePath } = store.archiveRejectedProposal({
+      type: "chapter-proposal",
+      proposalId: "p-x",
+      decidedBy: "user",
+      reason: "round-trip",
+      proposal: readSampleProposal,
+      context: { bookId: "b", chapter: 1, phaseAtReject: "awaiting_review" },
+    });
+    const got = store.read(archivePath) as RejectedArchive;
+    expect(got.archive.reason).toBe("round-trip");
+    expect(got.archive.kind).toBe("rejected");
+  });
+
+  it("round-trips a rewound manifest", () => {
+    const dir48 = path.join(tmp, ".swarm", "chapters", "0048");
+    mkdirSync(dir48, { recursive: true });
+    writeFileSync(path.join(dir48, "text.md"), "x", "utf-8");
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    const { archivePath } = store.archiveRewoundChapters({
+      performedBy: "user",
+      targetChapter: 47,
+      droppedChapters: [{ chapter: 48, sourceDir: dir48 }],
+    });
+    const got = store.read(archivePath) as RewoundManifest;
+    expect(got.archive.kind).toBe("rewound");
+    expect(got.rewind.droppedChapters).toEqual([48]);
+  });
+
+  it("refuses paths outside .swarm/archive/", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    const outside = path.join(tmp, "secret.txt");
+    writeFileSync(outside, "should not be readable", "utf-8");
+    expect(() => store.read(outside)).toThrow(
+      /outside the archive directory/i,
+    );
+  });
+
+  it("refuses path traversal via ..", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    const traversal = path.join(
+      tmp,
+      ".swarm",
+      "archive",
+      "..",
+      "..",
+      "secret.txt",
+    );
+    expect(() => store.read(traversal)).toThrow(/outside the archive directory/i);
+  });
+});
+
 // Silence "unused type import" lint by referencing the imported types in dead-code type positions.
 // These types are exercised by the implementations in later tasks; this test only checks they are exported.
 type _AssertRejectedInputExported = RejectedArchiveInput;
