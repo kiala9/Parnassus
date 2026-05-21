@@ -95,19 +95,22 @@
 
 每个子项目都需要单独 brainstorm 通过后才 spec → plan → 实施。
 
-### A. Archive infra
+### A. Archive infra ✅ 已实施 (2026-05-22)
 
 **问题**：reject 路径无 artifact 留档；rewind 物理删除磁盘。
 
 **范围**：
-- `Pipeline.reject* / rejectConsolidation / rejectBookBible` 在 emit 事件前写 proposal 全文到 `.swarm/archive/rejected/<timestamp>-<proposalId>.json`
-- `FileSystemSnapshotStore.rewind` 把 chapter 文件夹**移动**到 `.swarm/archive/rewound/<timestamp>/chapters/NNNN/` 而非 `rmSync`
-- 新增 `muses_list_archives` / `muses_restore_chapter` 工具
-- decisions.jsonl 不归档（append-only forever，rewind 不删）
+- `Pipeline.reject* / rejectConsolidation / rejectBookBible` 在 emit 事件前写 proposal 全文到 `.swarm/archive/rejected/<type>/<timestamp>-<proposalId>.json` ✅
+- `FileSystemSnapshotStore.rewind` 把 chapter 文件夹**移动**到 `.swarm/archive/rewound/<timestamp>/chapters/NNNN/` 而非 `rmSync` ✅
+- 新增 `muses_list_archives` / `muses_show_archive` 工具 ✅（`muses_restore_chapter` 留待 v2）
+- decisions.jsonl 不归档（append-only forever，rewind 不删）✅
+- ProposalLifecycle / Snapshot 事件加 `archivePath` 字段；decisions.jsonl 自动捕获 ✅
 
 **依赖**：无。**纯落盘改动，零设计风险，是开荒的好起点。**
 
-**预估**：~200 行代码 + ~10 测试。
+**预估**：~200 行代码 + ~10 测试。**实际**：~860 LOC（含失败模式 / 路径安全 / FS↔in-memory 跨实现一致性测试），208 测试 0 失败，typecheck / no-silent-fallback 干净。
+
+**实施细节**：spec 在 `docs/superpowers/specs/2026-05-21-archive-infra-design.md`，plan + 20 task breakdown 在 `docs/superpowers/plans/2026-05-21-archive-infra.md`。所有 7 条 §13 acceptance criteria 通过自动化测试 + 临时 smoke 脚本端到端验证。
 
 ### B. 状态机解锁 alternate entry points
 
@@ -388,7 +391,7 @@ declarativeness（"我要 watch 但用别 layout" vs "我不要 watch"）。
 
 按"风险低 → 解锁后续 → 复杂"排序：
 
-1. **A**（Archive infra）——纯落盘改动，开荒最稳
+1. **A**（Archive infra）——纯落盘改动，开荒最稳 ✅ **已实施 (2026-05-22)**
 2. **B**（状态机解锁）——解锁 C / D / F 的前置
 3. **H**（可见性落盘）——核心承诺补强，host-agnostic，被 Parnassus 等 UI 复用
 4. **J**（SubagentClient 抽象）——routing 基建，G 的前置

@@ -46,7 +46,7 @@
 - Modify: `packages/writing-contracts/src/events.ts:89-96, 124-129`
 - Test: `packages/writing-contracts/src/index.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `packages/writing-contracts/src/index.test.ts`:
 
@@ -103,12 +103,12 @@ describe("events: archivePath additions", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-contracts test -- --run`
 Expected: 2 of the new tests FAIL with "Unrecognized key" or schema mismatch for `archivePath` / `targetChapter`.
 
-- [ ] **Step 3: Modify event schemas**
+- [x] **Step 3: Modify event schemas**
 
 In `packages/writing-contracts/src/events.ts`, locate `ProposalLifecycleEventSchema` (around line 89) and add `archivePath`:
 
@@ -137,7 +137,7 @@ export const SnapshotEventSchema = z.object({
 });
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-contracts test -- --run`
 Expected: All tests PASS.
@@ -145,7 +145,7 @@ Expected: All tests PASS.
 Also run: `pnpm --filter @muses/writing-contracts typecheck`
 Expected: No errors.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-contracts/src/events.ts packages/writing-contracts/src/index.test.ts
@@ -161,7 +161,7 @@ git commit -m "feat(contracts): add optional archivePath to proposal.lifecycle a
 - Create: `packages/writing-core/src/archive/index.ts`
 - Test: `packages/writing-core/src/archive/archive-store.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `packages/writing-core/src/archive/archive-store.test.ts`:
 
@@ -235,12 +235,12 @@ describe("archive types", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: FAIL — `Cannot find module './archive-store.js'`.
 
-- [ ] **Step 3: Create the interface file**
+- [x] **Step 3: Create the interface file**
 
 Create `packages/writing-core/src/archive/archive-store.ts`:
 
@@ -360,7 +360,7 @@ Create `packages/writing-core/src/archive/index.ts`:
 export * from "./archive-store.js";
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: PASS — 3 tests passing.
@@ -368,7 +368,7 @@ Expected: PASS — 3 tests passing.
 Also run: `pnpm --filter @muses/writing-core typecheck`
 Expected: No errors.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/archive/archive-store.ts \
@@ -385,7 +385,7 @@ git commit -m "feat(core): introduce ArchiveStore interface and types"
 - Modify: `packages/writing-core/src/archive/archive-store.ts` (append)
 - Test: `packages/writing-core/src/archive/archive-store.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `archive-store.test.ts`:
 
@@ -433,12 +433,12 @@ Add import line at top of the test file:
 import type { StatePatchProposal } from "@muses/writing-contracts";
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: FAIL — `NoopArchiveStore` not exported.
 
-- [ ] **Step 3: Append the class to `archive-store.ts`**
+- [x] **Step 3: Append the class to `archive-store.ts`**
 
 ```ts
 /**
@@ -463,12 +463,12 @@ export class NoopArchiveStore implements ArchiveStore {
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: PASS — 7 tests total now.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/archive/archive-store.ts \
@@ -484,7 +484,7 @@ git commit -m "feat(core): add NoopArchiveStore as default no-op impl"
 - Modify: `packages/writing-core/src/archive/archive-store.ts` (append)
 - Test: `packages/writing-core/src/archive/archive-store.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```ts
 import { InMemoryArchiveStore } from "./archive-store.js";
@@ -561,12 +561,12 @@ describe("InMemoryArchiveStore", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: FAIL — `InMemoryArchiveStore` not exported.
 
-- [ ] **Step 3: Append the class**
+- [x] **Step 3: Append the class**
 
 In `archive-store.ts`:
 
@@ -661,12 +661,12 @@ export class InMemoryArchiveStore implements ArchiveStore {
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: PASS — 10 tests total.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/archive/archive-store.ts \
@@ -683,7 +683,7 @@ git commit -m "feat(core): add InMemoryArchiveStore test fixture"
 - Modify: `packages/writing-core/src/snapshot/fs-snapshot-store.ts:51-138`
 - Test: `packages/writing-core/src/snapshot/fs-snapshot-store.test.ts` (append) + `packages/writing-core/src/snapshot/snapshot-store.test.ts` (append)
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `fs-snapshot-store.test.ts`:
 
@@ -717,12 +717,12 @@ it("InMemorySnapshotStore.dirOf always returns undefined", () => {
 
 (If the test file doesn't already import `emptyRuntimeState`, add to its imports.)
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `pnpm --filter @muses/writing-core test -- --run snapshot`
 Expected: FAIL — `dirOf is not a function`.
 
-- [ ] **Step 3: Add the method**
+- [x] **Step 3: Add the method**
 
 In `snapshot-store.ts`, modify interface:
 
@@ -760,7 +760,7 @@ dirOf(chapter: number): string | undefined {
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `pnpm --filter @muses/writing-core test -- --run snapshot`
 Expected: PASS — both new tests pass.
@@ -768,7 +768,7 @@ Expected: PASS — both new tests pass.
 Also run: `pnpm --filter @muses/writing-core typecheck`
 Expected: No errors.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/snapshot/snapshot-store.ts \
@@ -787,7 +787,7 @@ git commit -m "feat(core): expose SnapshotStore.dirOf for archive integration"
 - Modify: `packages/writing-core/src/archive/index.ts`
 - Test: `packages/writing-core/src/archive/archive-store.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `archive-store.test.ts`:
 
@@ -853,12 +853,12 @@ describe("FileSystemArchiveStore.archiveRejectedProposal", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: FAIL — `Cannot find module './fs-archive-store.js'`.
 
-- [ ] **Step 3: Create FileSystemArchiveStore (partial — just rejected)**
+- [x] **Step 3: Create FileSystemArchiveStore (partial — just rejected)**
 
 Create `packages/writing-core/src/archive/fs-archive-store.ts`:
 
@@ -967,12 +967,12 @@ export * from "./archive-store.js";
 export * from "./fs-archive-store.js";
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: PASS — both rejected tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/archive/fs-archive-store.ts \
@@ -989,7 +989,7 @@ git commit -m "feat(core): FileSystemArchiveStore.archiveRejectedProposal"
 - Modify: `packages/writing-core/src/archive/fs-archive-store.ts`
 - Test: `packages/writing-core/src/archive/archive-store.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `archive-store.test.ts`:
 
@@ -1062,12 +1062,12 @@ describe("FileSystemArchiveStore.archiveRewoundChapters", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: FAIL — `not yet implemented`.
 
-- [ ] **Step 3: Implement `archiveRewoundChapters`**
+- [x] **Step 3: Implement `archiveRewoundChapters`**
 
 Replace the stub in `fs-archive-store.ts`:
 
@@ -1120,12 +1120,12 @@ archiveRewoundChapters(input: RewoundArchiveInput): { archivePath: string } {
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: PASS — both rewound tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/archive/fs-archive-store.ts \
@@ -1141,7 +1141,7 @@ git commit -m "feat(core): FileSystemArchiveStore.archiveRewoundChapters (manife
 - Modify: `packages/writing-core/src/archive/fs-archive-store.ts`
 - Test: `packages/writing-core/src/archive/archive-store.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append:
 
@@ -1211,12 +1211,12 @@ describe("FileSystemArchiveStore.list", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `list`**
+- [x] **Step 3: Implement `list`**
 
 Replace the stub:
 
@@ -1292,12 +1292,12 @@ list(filter?: ArchiveStoreListFilter): readonly ArchiveIndexEntry[] {
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/archive/fs-archive-store.ts \
@@ -1313,7 +1313,7 @@ git commit -m "feat(core): FileSystemArchiveStore.list with kind/type/since filt
 - Modify: `packages/writing-core/src/archive/fs-archive-store.ts`
 - Test: `packages/writing-core/src/archive/archive-store.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append:
 
@@ -1385,12 +1385,12 @@ describe("FileSystemArchiveStore.read", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `read` with path guard**
+- [x] **Step 3: Implement `read` with path guard**
 
 Replace the stub:
 
@@ -1426,12 +1426,12 @@ read(archivePath: string): RejectedArchive | RewoundManifest {
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run archive`
 Expected: PASS — all 4 tests in this block pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/archive/fs-archive-store.ts \
@@ -1448,7 +1448,7 @@ git commit -m "feat(core): FileSystemArchiveStore.read with path traversal guard
 - Modify: `packages/writing-core/src/index.ts` (re-export archive)
 - Test: `packages/writing-core/src/pipeline/pipeline.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `pipeline.test.ts` (use existing helpers; pattern after other Pipeline tests):
 
@@ -1486,12 +1486,12 @@ it("reject() archives the proposal and emits archivePath on lifecycle event", as
 
 Note: if `pendingProposalView()` doesn't exist, use whichever accessor the existing Pipeline exposes (check around lines 270-310 of `pipeline.ts` for the public getter; commonly named `pendingProposal()` or similar). If no helper `makePipelineAtAwaitingReview` exists in the test file, the engineer should write one mirroring an existing reject-state test setup (look for tests that already call `pipeline.reject(...)`).
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: FAIL — Pipeline doesn't accept archiveStore, or lifecycle event has no archivePath.
 
-- [ ] **Step 3: Modify Pipeline**
+- [x] **Step 3: Modify Pipeline**
 
 In `packages/writing-core/src/pipeline/pipeline.ts`:
 
@@ -1562,7 +1562,7 @@ reject(reason: string, decidedBy = "user"): void {
 export * from "./archive/index.js";
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: PASS. Existing reject tests should also still pass (Noop default keeps behavior).
@@ -1570,7 +1570,7 @@ Expected: PASS. Existing reject tests should also still pass (Noop default keeps
 Also run: `pnpm --filter @muses/writing-core typecheck`
 Expected: No errors.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/pipeline/pipeline.ts \
@@ -1587,7 +1587,7 @@ git commit -m "feat(core): Pipeline.reject archives proposal payload"
 - Modify: `packages/writing-core/src/pipeline/pipeline.ts:491-509`
 - Test: `packages/writing-core/src/pipeline/pipeline.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `pipeline.test.ts`:
 
@@ -1612,12 +1612,12 @@ it("rejectConsolidation() archives the consolidation and emits archivePath", asy
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: FAIL — `list` is empty (no archive call yet).
 
-- [ ] **Step 3: Modify `rejectConsolidation`**
+- [x] **Step 3: Modify `rejectConsolidation`**
 
 In `pipeline.ts:491`, replace the body:
 
@@ -1656,12 +1656,12 @@ rejectConsolidation(reason: string, decidedBy = "user"): void {
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/pipeline/pipeline.ts \
@@ -1677,7 +1677,7 @@ git commit -m "feat(core): Pipeline.rejectConsolidation archives consolidation p
 - Modify: `packages/writing-core/src/pipeline/pipeline.ts:654-670`
 - Test: `packages/writing-core/src/pipeline/pipeline.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```ts
 it("rejectBookBible() archives the book bible and emits archivePath", async () => {
@@ -1697,12 +1697,12 @@ it("rejectBookBible() archives the book bible and emits archivePath", async () =
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: FAIL.
 
-- [ ] **Step 3: Modify `rejectBookBible`**
+- [x] **Step 3: Modify `rejectBookBible`**
 
 In `pipeline.ts:654`, replace the body:
 
@@ -1741,12 +1741,12 @@ rejectBookBible(reason: string, decidedBy = "user"): void {
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/pipeline/pipeline.ts \
@@ -1762,7 +1762,7 @@ git commit -m "feat(core): Pipeline.rejectBookBible archives book bible payload"
 - Modify: `packages/writing-core/src/pipeline/pipeline.ts:676-693` (existing `rewind` method)
 - Test: `packages/writing-core/src/pipeline/pipeline.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```ts
 it("rewind() archives dropped chapters and emits archivePath + targetChapter", async () => {
@@ -1806,12 +1806,12 @@ it("rewind() archives dropped chapters and emits archivePath + targetChapter", a
 
 `makePipelineWithFsSnapshotsAndArchive` should be a local helper that constructs a Pipeline backed by `FileSystemSnapshotStore` and `FileSystemArchiveStore`, both rooted at the given `rootDir`, and commits the listed chapters. Pattern after existing FS-rewind tests in this file (search for `FileSystemSnapshotStore` in `pipeline.test.ts`).
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: FAIL — archive bucket doesn't exist yet.
 
-- [ ] **Step 3: Modify `Pipeline.rewind`**
+- [x] **Step 3: Modify `Pipeline.rewind`**
 
 In `pipeline.ts:676`, replace the body:
 
@@ -1874,7 +1874,7 @@ rewind(targetChapter: number, performedBy = "user"): RuntimeState {
 
 (The exact fields on existing `snapshot:rewound` emit may differ; preserve fields the test suite already checks. Look at any current emit in pipeline.ts for `type: "snapshot"` to see what was being emitted before, and keep those fields.)
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: PASS.
@@ -1884,7 +1884,7 @@ Also run the full test suite to confirm no regression:
 pnpm -r test -- --run
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/pipeline/pipeline.ts \
@@ -1901,7 +1901,7 @@ git commit -m "feat(core): Pipeline.rewind archives dropped chapter folders"
 
 No production code changes needed — the existing `reject()` code already throws before clearing `pendingProposal`, but we lock that behavior with a test.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```ts
 it("reject() preserves pendingProposal if archive throws", async () => {
@@ -1933,13 +1933,13 @@ Import `ArchiveStore` type if not already present:
 import type { ArchiveStore } from "../archive/archive-store.js";
 ```
 
-- [ ] **Step 2: Run test to verify it fails or passes**
+- [x] **Step 2: Run test to verify it fails or passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 
 If the existing implementation already throws before clearing (Task 10 should have ensured this), the test PASSES on first run. If it FAILS (`pendingProposal` got cleared), fix the implementation per spec §9 by ensuring `pendingProposal = undefined` happens only after a successful archive call.
 
-- [ ] **Step 3: Fix if needed**
+- [x] **Step 3: Fix if needed**
 
 If the test failed: in `pipeline.ts` `reject()`, verify the order is:
 1. archive call
@@ -1949,12 +1949,12 @@ If the test failed: in `pipeline.ts` `reject()`, verify the order is:
 
 Step 4 must come last. If archive throws (step 1), the entire method aborts, and `pendingProposal` is preserved.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/pipeline/pipeline.test.ts
@@ -1968,7 +1968,7 @@ git commit -m "test(core): lock reject() preserves pendingProposal on archive fa
 **Files:**
 - Test: `packages/writing-core/src/pipeline/pipeline.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```ts
 it("rewind() preserves snapshots if archive throws", async () => {
@@ -2002,13 +2002,13 @@ it("rewind() preserves snapshots if archive throws", async () => {
 
 The `makePipelineWithFsSnapshotsAndArchive` helper must accept an `archiveStore` override.
 
-- [ ] **Step 2: Run test to verify it fails or passes**
+- [x] **Step 2: Run test to verify it fails or passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 
 If Task 13's implementation already calls archive BEFORE snapshotStore.rewind, the test PASSES. If snapshot rewind runs first (would be a bug per spec §6), the test FAILS.
 
-- [ ] **Step 3: Fix if needed**
+- [x] **Step 3: Fix if needed**
 
 Verify the order in `Pipeline.rewind`:
 1. `archiveStore.archiveRewoundChapters(...)` — throws on disk failure
@@ -2016,12 +2016,12 @@ Verify the order in `Pipeline.rewind`:
 
 If reversed, swap them.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/pipeline/pipeline.test.ts
@@ -2036,7 +2036,7 @@ git commit -m "test(core): lock rewind() preserves snapshots on archive failure"
 - Modify: `packages/writing-core/src/pipeline/pipeline.ts` (add 2 public methods)
 - Test: `packages/writing-core/src/pipeline/pipeline.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```ts
 it("Pipeline.listArchives delegates to archiveStore", async () => {
@@ -2057,12 +2057,12 @@ it("Pipeline.readArchive delegates to archiveStore", async () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: FAIL — `Pipeline.listArchives is not a function`.
 
-- [ ] **Step 3: Add the methods**
+- [x] **Step 3: Add the methods**
 
 In `pipeline.ts`, add (after `pendingBookBibleProposal()` or any natural location for query methods):
 
@@ -2096,12 +2096,12 @@ import type {
 } from "../archive/archive-store.js";
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/writing-core test -- --run pipeline`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/writing-core/src/pipeline/pipeline.ts \
@@ -2118,7 +2118,7 @@ git commit -m "feat(core): Pipeline.listArchives / readArchive pass-through"
 - Modify: `packages/omo-adapter/src/tools/muses-tools.ts` (register the tool)
 - Test: `packages/omo-adapter/src/smoke.test.ts` (append)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `smoke.test.ts`:
 
@@ -2140,12 +2140,12 @@ describe("muses_list_archives tool", () => {
 
 Adjust to use whatever existing test harness `smoke.test.ts` defines (it'll have a `setupHarness` or `createPlugin` helper — read the file to confirm).
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @muses/omo-adapter test -- --run`
 Expected: FAIL — `muses_list_archives` tool not registered.
 
-- [ ] **Step 3: Create the tool**
+- [x] **Step 3: Create the tool**
 
 Create `packages/omo-adapter/src/tools/archive-tools.ts`:
 
@@ -2240,12 +2240,12 @@ return {
 
 The exact accessors (`sessionStore.get` / `sessionStore.defaultBookId`) must match the existing `SessionStore` API — peek at `packages/omo-adapter/src/session/session-store.ts` to use the right method names. If the SessionStore exposes only `getOrCreate(bookId)`, use that pattern instead. Mirror what other tools (like `muses_reject`) do in this file.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/omo-adapter test -- --run`
 Expected: PASS for the new test; existing 19 tests still pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/omo-adapter/src/tools/archive-tools.ts \
@@ -2263,7 +2263,7 @@ git commit -m "feat(adapter): add muses_list_archives + muses_show_archive tools
 
 The tool itself is already created in Task 17; this task locks the read path.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append:
 
@@ -2288,12 +2288,12 @@ it("muses_show_archive rejects paths outside .swarm/archive/", async () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it passes**
+- [x] **Step 2: Run test to verify it passes**
 
 Run: `pnpm --filter @muses/omo-adapter test -- --run`
 Expected: PASS — both new tests pass (path guard came from Task 9).
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add packages/omo-adapter/src/smoke.test.ts
@@ -2309,7 +2309,7 @@ git commit -m "test(adapter): lock muses_show_archive read + path guard"
 **Files:**
 - Modify (regenerate): `docs/events.schema.json`
 
-- [ ] **Step 1: Identify the regeneration command**
+- [x] **Step 1: Identify the regeneration command**
 
 Check `packages/writing-contracts/package.json` for a `build:schema` script (or similar). It typically invokes `tsx scripts/build-events-schema.ts` which writes to `../../docs/events.schema.json`.
 
@@ -2319,11 +2319,11 @@ If no script exists, locate `packages/writing-contracts/scripts/build-events-sch
 pnpm --filter @muses/writing-contracts exec tsx scripts/build-events-schema.ts
 ```
 
-- [ ] **Step 2: Regenerate**
+- [x] **Step 2: Regenerate**
 
 Run the command identified above.
 
-- [ ] **Step 3: Verify the diff**
+- [x] **Step 3: Verify the diff**
 
 Run: `git diff docs/events.schema.json`
 
@@ -2331,7 +2331,7 @@ Expected diff: `proposal.lifecycle` event gains `archivePath: { type: "string" }
 
 If the diff includes unrelated changes, investigate — the regeneration script may produce non-deterministic output. Sort keys / normalize before committing.
 
-- [ ] **Step 4: Run consumer-side test** (sanity check)
+- [x] **Step 4: Run consumer-side test** (sanity check)
 
 ```bash
 pnpm --filter @muses/writing-contracts test -- --run
@@ -2339,7 +2339,7 @@ pnpm --filter @muses/writing-contracts test -- --run
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add docs/events.schema.json
@@ -2355,7 +2355,7 @@ git commit -m "chore(contracts): regenerate events.schema.json (archivePath addi
 
 This task runs the spec's §13 acceptance checks end-to-end. If any fails, file a bug task and fix before declaring A complete.
 
-- [ ] **Step 1: Run full test suite**
+- [x] **Step 1: Run full test suite**
 
 ```bash
 pnpm -r test -- --run
@@ -2365,7 +2365,7 @@ pnpm -r lint
 
 Expected: ALL pass. `no-silent-fallback` ESLint rule should not flag any new code.
 
-- [ ] **Step 2: Manual smoke**
+- [x] **Step 2: Manual smoke**
 
 Set up a temp dir as a fake project root (e.g. `mktemp -d` on Unix or `New-Item -Path $env:TEMP\muses-smoke -ItemType Directory` on Windows). Use the OmO adapter test harness (or, if preferred, write a small standalone script that:
 
@@ -2383,7 +2383,7 @@ Set up a temp dir as a fake project root (e.g. `mktemp -d` on Unix or `New-Item 
 
 You can write this script as `scripts/smoke-archive.ts` if useful (not required to commit it).
 
-- [ ] **Step 3: Verify decisions.jsonl enrichment**
+- [x] **Step 3: Verify decisions.jsonl enrichment**
 
 In the smoke run, also check `<tmp>/.swarm/decisions.jsonl`:
 
@@ -2393,7 +2393,7 @@ grep -E '"action":"(rejected|rewound)"' <tmp>/.swarm/decisions.jsonl | jq .
 
 Every `rejected` event should have an `archivePath` field; every `rewound` event should have `archivePath` + `targetChapter`. If missing on any, the DecisionsLog tap is dropping the field — investigate `decisions-log.ts` (event is JSON-stringified verbatim, so missing means emit-side issue in pipeline.ts).
 
-- [ ] **Step 4: Mark subproject complete**
+- [x] **Step 4: Mark subproject complete**
 
 If all checks above pass, mark TaskList #27 `completed`:
 
@@ -2403,7 +2403,7 @@ If all checks above pass, mark TaskList #27 `completed`:
 
 Update `docs/subprojects.md` §A: change "待 brainstorm + 实施" line to "✅ 已实施 (2026-MM-DD)" or similar.
 
-- [ ] **Step 5: Final commit**
+- [x] **Step 5: Final commit**
 
 ```bash
 git add docs/subprojects.md
