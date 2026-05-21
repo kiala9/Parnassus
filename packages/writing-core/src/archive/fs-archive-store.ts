@@ -46,6 +46,12 @@ export interface FileSystemArchiveStoreOptions {
 
 const PAD = 4;
 
+const VALID_REJECTED_TYPES: ReadonlySet<RejectedArchiveType> = new Set([
+  "chapter-proposal",
+  "consolidation",
+  "book-bible",
+]);
+
 /** Replace `:` with `-` in an ISO 8601 timestamp for Windows file name safety. */
 function isoToFsSafe(iso: string): string {
   return iso.replace(/:/g, "-");
@@ -193,6 +199,14 @@ export class FileSystemArchiveStore implements ArchiveStore {
     if (existsSync(rejectedRoot)) {
       for (const typeEntry of readdirSync(rejectedRoot, { withFileTypes: true })) {
         if (!typeEntry.isDirectory()) continue;
+        if (!VALID_REJECTED_TYPES.has(typeEntry.name as RejectedArchiveType)) {
+          // Unknown subdir under archive/rejected/ — skip (could be a stray
+          // manual copy or a future archive type we don't yet recognize).
+          // Skipping is the safe choice; the index doesn't claim to enumerate
+          // unknown payloads.
+          // allow-silent-fallback: unknown reject type — defensive skip, no event
+          continue;
+        }
         const type = typeEntry.name as RejectedArchiveType;
         const typeDir = path.join(rejectedRoot, typeEntry.name);
         for (const fileEntry of readdirSync(typeDir, { withFileTypes: true })) {
@@ -238,8 +252,9 @@ export class FileSystemArchiveStore implements ArchiveStore {
             archivePath: path.join(rewoundRoot, tsEntry.name),
           });
         } catch {
-          // Corrupt manifest — surface to user via subsequent read() call,
-          // but don't silently drop the entry from the index.
+          // allow-silent-fallback: corrupt manifest still surfaces as a partial
+          // index entry (no targetChapter); user inspects via read() which will
+          // throw with the underlying JSON.parse error
           entries.push({
             kind: "rewound",
             archivedAt: fsSafeToCanonicalIso(tsEntry.name),

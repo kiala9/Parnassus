@@ -431,6 +431,51 @@ describe("FileSystemArchiveStore.list", () => {
   });
 });
 
+describe("FileSystemArchiveStore.list degraded inputs", () => {
+  let tmp: string;
+  beforeEach(() => { tmp = mkdtempSync(path.join(tmpdir(), "muses-fas-degr-")); });
+  afterEach(() => { try { rmSync(tmp, { recursive: true, force: true }); } catch {} });
+
+  it("skips unknown reject-type subdirectories", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    // Create a valid reject + a bogus subdir under archive/rejected/
+    store.archiveRejectedProposal({
+      type: "chapter-proposal",
+      proposalId: "p-1",
+      decidedBy: "u",
+      reason: "",
+      proposal: {
+        proposalId: "p-1", chapter: 1, jsonDelta: {},
+        diffView: { line: "", table: "", yamlPatch: "" },
+        rationale: "",
+        generatedBy: { agent: "x", version: "1.0.0", model: "m" },
+      } as unknown as StatePatchProposal,
+      context: { bookId: "b", chapter: 1, phaseAtReject: "awaiting_review" },
+    });
+    const bogus = path.join(tmp, ".swarm", "archive", "rejected", "manual-edit");
+    mkdirSync(bogus, { recursive: true });
+    writeFileSync(path.join(bogus, "2026-05-21T14-23-45.678Z-x.json"), "{}", "utf-8");
+
+    const all = store.list({ kind: "rejected" });
+    expect(all).toHaveLength(1);
+    expect(all[0]!.type).toBe("chapter-proposal");
+  });
+
+  it("surfaces corrupt-manifest rewound buckets as partial entries", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    const rewoundBucket = path.join(
+      tmp, ".swarm", "archive", "rewound", "2026-05-21T14-23-45.678Z",
+    );
+    mkdirSync(rewoundBucket, { recursive: true });
+    writeFileSync(path.join(rewoundBucket, "manifest.json"), "{ not valid json", "utf-8");
+
+    const entries = store.list({ kind: "rewound" });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.archivedAt).toBe("2026-05-21T14:23:45.678Z"); // canonical-form from dir name
+    expect(entries[0]!.targetChapter).toBeUndefined(); // partial entry, no targetChapter
+  });
+});
+
 // Silence "unused type import" lint by referencing the imported types in dead-code type positions.
 // These types are exercised by the implementations in later tasks; this test only checks they are exported.
 type _AssertRejectedInputExported = RejectedArchiveInput;
