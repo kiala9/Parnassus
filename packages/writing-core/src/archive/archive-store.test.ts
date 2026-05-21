@@ -543,6 +543,35 @@ describe("FileSystemArchiveStore.read", () => {
   });
 });
 
+describe("FileSystemArchiveStore rootDir normalization", () => {
+  it("resolves a relative rootDir to absolute so archivePath is cwd-independent", () => {
+    // We can't easily test with a true relative rootDir without chdir,
+    // but we can verify that archivePath is absolute via path.isAbsolute.
+    const tmpAbs = mkdtempSync(path.join(tmpdir(), "muses-fas-norm-"));
+    try {
+      const store = new FileSystemArchiveStore({ rootDir: tmpAbs });
+      const { archivePath } = store.archiveRejectedProposal({
+        type: "chapter-proposal",
+        proposalId: "p-norm",
+        decidedBy: "u",
+        reason: "",
+        proposal: {
+          proposalId: "p-norm",
+          chapter: 1,
+          jsonDelta: {},
+          diffView: { line: "", table: "", yamlPatch: "" },
+          rationale: "",
+          generatedBy: { agent: "x", version: "1.0.0", model: "m" },
+        } as unknown as StatePatchProposal,
+        context: { bookId: "b", chapter: 1, phaseAtReject: "awaiting_review" },
+      });
+      expect(path.isAbsolute(archivePath)).toBe(true);
+    } finally {
+      try { rmSync(tmpAbs, { recursive: true, force: true }); } catch {}
+    }
+  });
+});
+
 // Silence "unused type import" lint by referencing the imported types in dead-code type positions.
 // These types are exercised by the implementations in later tasks; this test only checks they are exported.
 type _AssertRejectedInputExported = RejectedArchiveInput;

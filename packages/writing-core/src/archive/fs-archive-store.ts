@@ -105,7 +105,9 @@ export class FileSystemArchiveStore implements ArchiveStore {
   private readonly rootDir: string;
 
   constructor(options: FileSystemArchiveStoreOptions) {
-    this.rootDir = options.rootDir;
+    // Resolve once at construction so archivePath values flowing into events
+    // are absolute and cwd-independent (codex review 2026-05-21).
+    this.rootDir = path.resolve(options.rootDir);
   }
 
   archiveRejectedProposal(input: RejectedArchiveInput): { archivePath: string } {
