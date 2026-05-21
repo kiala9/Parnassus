@@ -861,3 +861,59 @@ describe("Pipeline.rewind failure mode", () => {
     }
   });
 });
+
+describe("Pipeline archive query pass-through", () => {
+  it("Pipeline.listArchives delegates to archiveStore", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "正文" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+
+    const archiveStore = new InMemoryArchiveStore();
+    const pipeline = new Pipeline({ ...h, bookId: "book-1", archiveStore });
+
+    pipeline.beginChapter(1);
+    await pipeline.plan({});
+    await pipeline.compose({});
+    await pipeline.write({});
+    await pipeline.extract({});
+    await pipeline.reconcile({});
+    await pipeline.audit({});
+    pipeline.reject("a", "user");
+
+    const list = pipeline.listArchives({ kind: "rejected" });
+    expect(list).toHaveLength(1);
+    // Verify it matches what archiveStore.list returns directly
+    expect(list).toEqual(archiveStore.list({ kind: "rejected" }));
+  });
+
+  it("Pipeline.readArchive delegates to archiveStore", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "正文" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+
+    const archiveStore = new InMemoryArchiveStore();
+    const pipeline = new Pipeline({ ...h, bookId: "book-1", archiveStore });
+
+    pipeline.beginChapter(1);
+    await pipeline.plan({});
+    await pipeline.compose({});
+    await pipeline.write({});
+    await pipeline.extract({});
+    await pipeline.reconcile({});
+    await pipeline.audit({});
+    pipeline.reject("b", "user");
+
+    const archivePath = pipeline.listArchives()[0]!.archivePath;
+    const archive = pipeline.readArchive(archivePath);
+    // @ts-expect-error narrowing
+    expect(archive.archive.kind).toBe("rejected");
+  });
+});

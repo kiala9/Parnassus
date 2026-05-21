@@ -38,7 +38,11 @@ import type { StyleBaselineStore } from "../style/style-baseline-store.js";
 import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
 import { generateDiffView } from "../diff/diff-generator.js";
 import {
+  type ArchiveIndexEntry,
   type ArchiveStore,
+  type ArchiveStoreListFilter,
+  type RejectedArchive,
+  type RewoundManifest,
   NoopArchiveStore,
 } from "../archive/archive-store.js";
 
@@ -762,6 +766,23 @@ export class Pipeline {
 
   pendingBookBibleProposal(): StatePatchProposal | undefined {
     return this.pendingBookBible;
+  }
+
+  /**
+   * List archived items (rejected proposals + rewound chapter buckets).
+   * Pass-through to the configured ArchiveStore.
+   */
+  listArchives(filter?: ArchiveStoreListFilter): readonly ArchiveIndexEntry[] {
+    return this.archiveStore.list(filter);
+  }
+
+  /**
+   * Read a single archive entry by its absolute path (as returned in
+   * `ArchiveIndexEntry.archivePath`). Throws if the path is outside the
+   * archive directory or doesn't exist.
+   */
+  readArchive(archivePath: string): RejectedArchive | RewoundManifest {
+    return this.archiveStore.read(archivePath);
   }
 
   rewind(targetChapter: number, performedBy = "user"): RuntimeState {
