@@ -549,6 +549,23 @@ export class Pipeline {
         "Pipeline.rejectConsolidation: no pending consolidation",
       );
     }
+
+    // Archive FIRST — failure here must NOT clear pendingConsolidation so
+    // the user can retry. The lifecycle emit + clear only happen after the
+    // archive write succeeds.
+    const { archivePath } = this.archiveStore.archiveRejectedProposal({
+      type: "consolidation",
+      proposalId: this.pendingConsolidation.proposalId,
+      decidedBy,
+      reason,
+      proposal: this.pendingConsolidation,
+      context: {
+        bookId: this.bookId,
+        chapter: this.pendingConsolidation.chapter,
+        phaseAtReject: this.sm.phase(),
+      },
+    });
+
     this.bus.emit({
       type: "proposal.lifecycle",
       eventId: genId("plf"),
@@ -559,6 +576,7 @@ export class Pipeline {
       action: "rejected",
       actor: decidedBy,
       note: reason,
+      ...(archivePath ? { archivePath } : {}),
     });
     this.pendingConsolidation = undefined;
   }

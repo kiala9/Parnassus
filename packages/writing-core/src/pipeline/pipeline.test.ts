@@ -387,3 +387,60 @@ describe("Pipeline.reject archive integration", () => {
     expect(rejectEvent!.archivePath).toBeUndefined();
   });
 });
+
+describe("Pipeline.rejectConsolidation archive integration", () => {
+  it("archives the consolidation proposal and emits archivePath", async () => {
+    const h = buildHarness();
+    // The consolidator is mocked to return a StatePatchProposal directly.
+    // Pipeline.consolidate() can run at idle/completed — no need to drive
+    // through a full chapter cycle first.
+    const consolidationProposal: StatePatchProposal = {
+      ...makeProposal(1),
+      proposalId: "consol-1-1",
+      generatedBy: {
+        agent: "consolidator",
+        agentVersion: "0.0.1",
+        promptVersion: "0.0.1",
+        model: "mock-model",
+        provider: "mock",
+      },
+    };
+    h.registry.register(makeLlmHandler("consolidator", consolidationProposal));
+
+    const archiveStore = new InMemoryArchiveStore();
+    const pipe = new Pipeline({ ...h, bookId: "book-1", archiveStore });
+
+    await pipe.consolidate({});
+    expect(pipe.pendingConsolidationProposal()).toBeDefined();
+
+    pipe.rejectConsolidation("not good enough", "user");
+    expect(pipe.pendingConsolidationProposal()).toBeUndefined();
+
+    // Archive recorded the rejected consolidation. Filter by type to
+    // discriminate from any chapter-proposal archives.
+    const list = archiveStore.list({
+      kind: "rejected",
+      type: "consolidation",
+    });
+    expect(list).toHaveLength(1);
+    expect(list[0]!.type).toBe("consolidation");
+    expect(list[0]!.proposalId).toBe("consol-1-1");
+
+    // Lifecycle event has archivePath pointing at the archive entry.
+    const rejectEvent = h.bus
+      .historyOf("proposal.lifecycle")
+      .find((e) => e.action === "rejected");
+    expect(rejectEvent).toBeDefined();
+    expect(rejectEvent!.archivePath).toBe(list[0]!.archivePath);
+    expect(rejectEvent!.note).toBe("not good enough");
+
+    // Payload includes the original proposal + reject context.
+    const archived = archiveStore.read(list[0]!.archivePath);
+    expect(archived.archive.kind).toBe("rejected");
+    if (archived.archive.kind === "rejected") {
+      expect(archived.archive.type).toBe("consolidation");
+      expect(archived.archive.decidedBy).toBe("user");
+      expect(archived.archive.reason).toBe("not good enough");
+    }
+  });
+});
