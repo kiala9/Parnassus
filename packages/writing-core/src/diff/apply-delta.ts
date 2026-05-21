@@ -1,0 +1,158 @@
+/**
+ * applyDelta — immutably apply a RuntimeStateDelta to a RuntimeState.
+ *
+ * The Reconciler produces deltas; this function is invoked AFTER user
+ * approval to materialise the new RuntimeState. It never mutates the
+ * input. mention-list hookIds are intentionally NOT touched — that's
+ * the whole point of the mention bucket.
+ */
+
+import {
+  deltaSliceKeys,
+  type Hook,
+  type RuntimeState,
+  type RuntimeStateDelta,
+  type SliceProvenance,
+} from "@muses/writing-contracts";
+
+export interface ApplyDeltaOptions {
+  /** Provenance to stamp on every touched slice. Optional — older callers
+   *  that don't track provenance can omit it, and existing provenance keys
+   *  are preserved unmodified. */
+  readonly generatedBy?: SliceProvenance;
+}
+
+export function applyDelta(
+  current: RuntimeState,
+  delta: RuntimeStateDelta,
+  options: ApplyDeltaOptions = {},
+): RuntimeState {
+  const next: RuntimeState = {
+    worldClock: { ...current.worldClock },
+    bookBible: { ...current.bookBible },
+    characters: [...current.characters],
+    hooks: [...current.hooks],
+    summaries: [...current.summaries],
+    particleLedger: { ...current.particleLedger },
+    subplotBoard: { ...current.subplotBoard },
+    emotionalArcs: { ...current.emotionalArcs },
+    provenance: { ...current.provenance },
+  };
+
+  // BookBible patch: shallow merge. Architect uses this on first build; later
+  // re-architect / manual edits can patch a single section. Only present
+  // fields update; absent fields preserve their prior value. We filter
+  // `undefined` so a partial patch never accidentally clears a section.
+  if (delta.bookBiblePatch) {
+    const patch = delta.bookBiblePatch;
+    if (patch.storyFrame !== undefined) next.bookBible.storyFrame = patch.storyFrame;
+    if (patch.volumeMap !== undefined) next.bookBible.volumeMap = patch.volumeMap;
+    if (patch.roles !== undefined) next.bookBible.roles = patch.roles;
+    if (patch.bookRules !== undefined) next.bookBible.bookRules = patch.bookRules;
+    if (patch.rawPendingHooks !== undefined) {
+      next.bookBible.rawPendingHooks = patch.rawPendingHooks;
+    }
+    if (patch.createdAt !== undefined) next.bookBible.createdAt = patch.createdAt;
+  }
+
+  if (delta.worldClockPatch) {
+    if (delta.worldClockPatch.currentChapter !== undefined) {
+      next.worldClock.currentChapter = delta.worldClockPatch.currentChapter;
+    }
+    if (delta.worldClockPatch.storyTime !== undefined) {
+      next.worldClock.storyTime = delta.worldClockPatch.storyTime;
+    }
+  }
+
+  if (delta.characterOps) {
+    for (const c of delta.characterOps.upsert) {
+      const idx = next.characters.findIndex((x) => x.id === c.id);
+      if (idx >= 0) next.characters[idx] = c;
+      else next.characters.push(c);
+    }
+    for (const id of delta.characterOps.remove) {
+      const idx = next.characters.findIndex((x) => x.id === id);
+      if (idx >= 0) next.characters.splice(idx, 1);
+    }
+  }
+
+  if (delta.hookOps) {
+    for (const h of delta.hookOps.upsert) {
+      const idx = next.hooks.findIndex((x) => x.id === h.id);
+      if (idx >= 0) next.hooks[idx] = h;
+      else next.hooks.push(h);
+    }
+    for (const id of delta.hookOps.resolve) {
+      const idx = next.hooks.findIndex((x) => x.id === id);
+      if (idx >= 0) {
+        const existing = next.hooks[idx] as Hook;
+        next.hooks[idx] = { ...existing, status: "resolved" };
+      }
+    }
+    for (const id of delta.hookOps.defer) {
+      const idx = next.hooks.findIndex((x) => x.id === id);
+      if (idx >= 0) {
+        const existing = next.hooks[idx] as Hook;
+        next.hooks[idx] = { ...existing, status: "deferred" };
+      }
+    }
+    // mention is intentionally a no-op on hook state.
+  }
+
+  for (const summary of delta.summaryAppends ?? []) {
+    const idx = next.summaries.findIndex((s) => s.chapter === summary.chapter);
+    if (idx >= 0) next.summaries[idx] = summary;
+    else next.summaries.push(summary);
+  }
+
+  // Apply consolidations: drop the named chapter summaries, append the
+  // consolidated entry. Keeping the array sorted by chapter is not
+  // required for correctness — anyone who renders this can sort lazily.
+  // `?? []` tolerates older delta literals that predate this op.
+  for (const c of delta.summaryConsolidations ?? []) {
+    const drop = new Set(c.removeChapters);
+    next.summaries = next.summaries.filter((s) => !drop.has(s.chapter));
+    next.summaries.push(c.appendSummary);
+  }
+
+  // Stamp provenance for every slice this delta touched.
+  if (options.generatedBy) {
+    for (const key of deltaSliceKeys(delta)) {
+      next.provenance[key] = options.generatedBy;
+    }
+  }
+
+  return next;
+}
+
+/**
+ * Returns slice keys where the existing provenance has a different
+ * major.minor than the proposed `generatedBy.promptVersion`. The patch
+ * version is intentionally not considered (those bumps are
+ * compatible-by-convention). Slices with no recorded provenance are
+ * skipped — first-touch is never a drift event.
+ *
+ * Plan §8: "如果用新版本 prompt 改这个 truth → UI 显式提示『这条 state
+ * 由旧版 prompt 生成，新版改可能漂移』并要求 user approve"。
+ */
+export function detectCrossVersionDrift(
+  current: RuntimeState,
+  delta: RuntimeStateDelta,
+  generatedBy: SliceProvenance,
+): ReadonlyArray<{ sliceKey: string; existing: SliceProvenance }> {
+  const conflicts: { sliceKey: string; existing: SliceProvenance }[] = [];
+  const newMajorMinor = majorMinor(generatedBy.promptVersion);
+  for (const key of deltaSliceKeys(delta)) {
+    const existing = current.provenance[key];
+    if (!existing) continue;
+    if (majorMinor(existing.promptVersion) !== newMajorMinor) {
+      conflicts.push({ sliceKey: key, existing });
+    }
+  }
+  return conflicts;
+}
+
+function majorMinor(semver: string): string {
+  const parts = semver.split(".");
+  return `${parts[0] ?? "0"}.${parts[1] ?? "0"}`;
+}

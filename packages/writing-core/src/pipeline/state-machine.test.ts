@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import { EventBus } from "../events/event-bus.js";
+import { PipelineStateMachine } from "./state-machine.js";
+
+function makeSM() {
+  const bus = new EventBus();
+  const sm = new PipelineStateMachine({ bus, bookId: "book-1" });
+  return { sm, bus };
+}
+
+describe("PipelineStateMachine", () => {
+  it("starts in idle", () => {
+    const { sm } = makeSM();
+    expect(sm.phase()).toBe("idle");
+  });
+
+  it("allows the canonical happy path through the gates", () => {
+    const { sm } = makeSM();
+    sm.transitionTo("awaiting_plan", "user-invoke");
+    sm.transitionTo("planning", "user-invoke");
+    sm.transitionTo("awaiting_compose", "auto");
+    sm.transitionTo("composing", "auto");
+    sm.transitionTo("awaiting_write", "auto");
+    sm.transitionTo("writing", "user-invoke");
+    sm.transitionTo("awaiting_review", "auto");
+    expect(sm.phase()).toBe("awaiting_review");
+  });
+
+  it("forbids skipping the awaiting_review gate", () => {
+    const { sm } = makeSM();
+    sm.transitionTo("awaiting_plan", "user-invoke");
+    sm.transitionTo("planning", "user-invoke");
+    sm.transitionTo("awaiting_compose", "auto");
+    sm.transitionTo("composing", "auto");
+    sm.transitionTo("awaiting_write", "auto");
+    sm.transitionTo("writing", "user-invoke");
+    sm.transitionTo("awaiting_review", "auto");
+    expect(() => sm.transitionTo("extracting", "auto")).toThrow(
+      /illegal pipeline transition/i,
+    );
+  });
+
+  it("requires user-invoke to leave awaiting_review", () => {
+    const { sm } = makeSM();
+    // shortcut: jump straight to awaiting_review (still legal via writing → awaiting_review)
+    sm.transitionTo("awaiting_plan", "user-invoke");
+    sm.transitionTo("planning", "user-invoke");
+    sm.transitionTo("awaiting_compose", "auto");
+    sm.transitionTo("composing", "auto");
+    sm.transitionTo("awaiting_write", "auto");
+    sm.transitionTo("writing", "user-invoke");
+    sm.transitionTo("awaiting_review", "auto");
+    // user-invoke is required; auto is forbidden
+    expect(() => sm.transitionTo("awaiting_extract", "auto")).toThrow();
+    sm.transitionTo("awaiting_extract", "user-invoke");
+    expect(sm.phase()).toBe("awaiting_extract");
+  });
+
+  it("emits a pipeline.transition event on each transition", () => {
+    const { sm, bus } = makeSM();
+    sm.transitionTo("awaiting_plan", "user-invoke");
+    sm.transitionTo("planning", "user-invoke");
+    const events = bus.historyOf("pipeline.transition");
+    expect(events).toHaveLength(2);
+    expect(events[0]?.from).toBe("idle");
+    expect(events[0]?.to).toBe("awaiting_plan");
+    expect(events[1]?.from).toBe("awaiting_plan");
+    expect(events[1]?.to).toBe("planning");
+  });
+
+  it("supports the rejection path from awaiting_review", () => {
+    const { sm } = makeSM();
+    sm.transitionTo("awaiting_plan", "user-invoke");
+    sm.transitionTo("planning", "user-invoke");
+    sm.transitionTo("awaiting_compose", "auto");
+    sm.transitionTo("composing", "auto");
+    sm.transitionTo("awaiting_write", "auto");
+    sm.transitionTo("writing", "user-invoke");
+    sm.transitionTo("awaiting_review", "auto");
+    sm.transitionTo("failed", "user-reject");
+    expect(sm.phase()).toBe("failed");
+  });
+
+  it("tracks chapter context via setChapter", () => {
+    const { sm } = makeSM();
+    sm.setChapter(5);
+    expect(sm.chapter()).toBe(5);
+    expect(sm.snapshot().chapter).toBe(5);
+  });
+});

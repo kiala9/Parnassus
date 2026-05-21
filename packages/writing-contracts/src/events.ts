@@ -1,0 +1,169 @@
+/**
+ * MusesEvent — discriminated union of everything the EventBus emits.
+ *
+ * The Studio Consumer Contract (plan §7) is essentially this schema —
+ * once frozen at the end of P1, both the OmO adapter and the future
+ * fanfande IPC consume the same shapes.
+ *
+ * NoSilentFallback (plan §3.4) is the most important promise this file
+ * encodes: every degradation must emit `DegradationEvent`. The lint
+ * rule planned for P2 will scan core+adapter code for catch blocks
+ * that don't emit one.
+ */
+
+import { z } from "zod";
+import { PipelinePhaseSchema, TransitionTriggerSchema } from "./pipeline.js";
+import { ResolvedRouteSchema } from "./routing.js";
+import { TokenUsageSchema } from "./agent.js";
+import { StyleDriftSchema } from "./style.js";
+
+const BaseEventFields = {
+  eventId: z.string(),
+  timestamp: z.string(), // ISO 8601
+  bookId: z.string(),
+  chapter: z.number().int().nonnegative().optional(),
+};
+
+// ---------------------------------------------------------------------------
+// LLM call (every model invocation, success or failure)
+// ---------------------------------------------------------------------------
+
+export const LlmCallStatusSchema = z.enum([
+  "success",
+  "retry",
+  "degraded", // succeeded but via a fallback path
+  "failed",
+]);
+
+export const LlmCallEventSchema = z.object({
+  type: z.literal("llm.call"),
+  ...BaseEventFields,
+  agent: z.string(),
+  stage: PipelinePhaseSchema,
+  route: ResolvedRouteSchema,
+  promptHash: z.string(),
+  tokens: TokenUsageSchema.optional(),
+  costUsd: z.number().nonnegative().optional(),
+  durationMs: z.number().nonnegative(),
+  status: LlmCallStatusSchema,
+  errorMessage: z.string().optional(),
+});
+
+export type LlmCallEvent = z.infer<typeof LlmCallEventSchema>;
+
+// ---------------------------------------------------------------------------
+// Degradation (silent-fallback killer)
+// ---------------------------------------------------------------------------
+
+export const DegradationEventSchema = z.object({
+  type: z.literal("degradation"),
+  ...BaseEventFields,
+  source: z.string(), // module that detected the fallback
+  reason: z.string(),
+  attemptedAction: z.string(),
+  fallbackAction: z.string(),
+});
+
+export type DegradationEvent = z.infer<typeof DegradationEventSchema>;
+
+// ---------------------------------------------------------------------------
+// Pipeline transitions
+// ---------------------------------------------------------------------------
+
+export const PipelineTransitionEventSchema = z.object({
+  type: z.literal("pipeline.transition"),
+  ...BaseEventFields,
+  from: PipelinePhaseSchema,
+  to: PipelinePhaseSchema,
+  trigger: TransitionTriggerSchema,
+});
+
+export type PipelineTransitionEvent = z.infer<
+  typeof PipelineTransitionEventSchema
+>;
+
+// ---------------------------------------------------------------------------
+// Proposal lifecycle (created / approved / rejected / edited)
+// ---------------------------------------------------------------------------
+
+export const ProposalLifecycleEventSchema = z.object({
+  type: z.literal("proposal.lifecycle"),
+  ...BaseEventFields,
+  proposalId: z.string(),
+  action: z.enum(["created", "approved", "rejected", "edited", "applied"]),
+  actor: z.string(), // "user" | "system"
+  note: z.string().optional(),
+  archivePath: z.string().optional(), // present on rejected
+});
+
+export type ProposalLifecycleEvent = z.infer<typeof ProposalLifecycleEventSchema>;
+
+// ---------------------------------------------------------------------------
+// Audit lifecycle
+// ---------------------------------------------------------------------------
+
+export const AuditLifecycleEventSchema = z.object({
+  type: z.literal("audit.lifecycle"),
+  ...BaseEventFields,
+  reportId: z.string(),
+  action: z.enum([
+    "generated",
+    "issue-selected",
+    "issue-dismissed",
+    "report-archived",
+  ]),
+  issueId: z.string().optional(),
+  actor: z.string(),
+});
+
+export type AuditLifecycleEvent = z.infer<typeof AuditLifecycleEventSchema>;
+
+// ---------------------------------------------------------------------------
+// Snapshot (per-chapter commit)
+// ---------------------------------------------------------------------------
+
+export const SnapshotEventSchema = z.object({
+  type: z.literal("snapshot"),
+  ...BaseEventFields,
+  action: z.enum(["committed", "rewound"]),
+  artifacts: z.array(z.string()), // relative paths or ids
+  targetChapter: z.number().int().nonnegative().optional(), // rewound only
+  archivePath: z.string().optional(), // rewound only
+});
+
+export type SnapshotEvent = z.infer<typeof SnapshotEventSchema>;
+
+// ---------------------------------------------------------------------------
+// Style drift (read-only — Comparator never modifies prose)
+// ---------------------------------------------------------------------------
+
+export const StyleDriftEventSchema = z.object({
+  type: z.literal("style.drift"),
+  ...BaseEventFields,
+  action: z.enum(["baseline-frozen", "drift-detected", "compared"]),
+  /** Present on `compared` / `drift-detected` events; omitted on `baseline-frozen`. */
+  drift: StyleDriftSchema.optional(),
+  /** Source chapter for the new fingerprint being compared. */
+  comparedChapter: z.number().int().nonnegative().optional(),
+});
+
+export type StyleDriftEvent = z.infer<typeof StyleDriftEventSchema>;
+
+// ---------------------------------------------------------------------------
+// Discriminated union
+// ---------------------------------------------------------------------------
+
+export const MusesEventSchema = z.discriminatedUnion("type", [
+  LlmCallEventSchema,
+  DegradationEventSchema,
+  PipelineTransitionEventSchema,
+  ProposalLifecycleEventSchema,
+  AuditLifecycleEventSchema,
+  SnapshotEventSchema,
+  StyleDriftEventSchema,
+]);
+
+export type MusesEvent = z.infer<typeof MusesEventSchema>;
+
+/** Event type tags, kept as a string union for narrowing convenience. */
+export type MusesEventType = MusesEvent["type"];

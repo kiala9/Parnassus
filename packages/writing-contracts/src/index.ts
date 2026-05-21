@@ -1,0 +1,18 @@
+/**
+ * @muses/writing-contracts
+ *
+ * Stable type surface for Muses. Zod schemas + inferred TypeScript types only.
+ * No runtime logic. All other Muses packages depend on this; this depends on
+ * nothing but `zod`. Bump major when changing any exported type.
+ */
+
+export const MUSES_CONTRACTS_VERSION = "0.0.1";
+
+export * from "./state.js";
+export * from "./proposal.js";
+export * from "./audit.js";
+export * from "./events.js";
+export * from "./routing.js";
+export * from "./agent.js";
+export * from "./pipeline.js";
+export * from "./style.js";

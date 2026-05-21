@@ -1,0 +1,30 @@
+/**
+ * @muses/writing-core
+ *
+ * Pipeline state machine, EventBus, Router, Diff generator, SnapshotStore,
+ * LLMClient interface, and MockProvider. Depends on writing-contracts.
+ * Agents register into this layer via factories — core does not know any
+ * specific agent.
+ */
+
+export const MUSES_CORE_VERSION = "0.0.1";
+
+export * from "./events/event-bus.js";
+export * from "./routing/router.js";
+export * from "./diff/diff-generator.js";
+export * from "./diff/apply-delta.js";
+export * from "./snapshot/snapshot-store.js";
+export * from "./snapshot/fs-snapshot-store.js";
+export * from "./llm/client.js";
+export * from "./llm/mock-provider.js";
+export * from "./llm/instrumented-client.js";
+export * from "./pipeline/state-machine.js";
+export * from "./pipeline/agent-registry.js";
+export * from "./pipeline/pipeline.js";
+export * from "./util/id.js";
+export * from "./util/hash.js";
+export * from "./style/style-analyzer.js";
+export * from "./style/style-comparator.js";
+export * from "./style/style-baseline-store.js";
+export * from "./audit-trail/decisions-log.js";
+export * from "./architect/pending-hooks-parser.js";

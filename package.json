@@ -1,0 +1,24 @@
+{
+  "name": "muses",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Muses — human-in-loop writing agent swarm for Chinese web novels",
+  "type": "module",
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "typecheck": "corepack pnpm -r --parallel typecheck",
+    "test": "corepack pnpm -r --parallel test",
+    "build": "corepack pnpm -r --filter \"./packages/*\" build",
+    "lint": "node tools/no-silent-fallback.mjs",
+    "lint:self-test": "node tools/no-silent-fallback.test.mjs",
+    "check": "corepack pnpm typecheck && corepack pnpm lint:self-test && corepack pnpm lint && corepack pnpm test"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

@@ -1,0 +1,774 @@
+/**
+ * Pipeline — the orchestrator that wires StateMachine + Router +
+ * EventBus + AgentRegistry + InstrumentedLLMClient + SnapshotStore.
+ *
+ * Each user-facing method (plan / compose / write / extract / reconcile
+ * / audit) drives the state machine through the allowed transitions for
+ * its phase and calls the corresponding agent handler. The agent
+ * handler is responsible for prompt loading, LLM invocation (via
+ * InstrumentedLLMClient — which emits the LlmCallEvent), and parsing.
+ *
+ * The Pipeline emits ProposalLifecycleEvent / AuditLifecycleEvent for
+ * the reconciler/auditor outputs, then waits for `approve()` / `reject()`
+ * before applying. This is the human-in-loop gate.
+ */
+
+import type {
+  AgentName,
+  AuditReport,
+  ChapterTag,
+  CrossVersionWarning,
+  Hook,
+  PipelinePhase,
+  RuntimeState,
+  RuntimeStateDelta,
+  SliceProvenance,
+  StatePatchProposal,
+} from "@muses/writing-contracts";
+import { isBlankBook } from "@muses/writing-contracts";
+import type { EventBus } from "../events/event-bus.js";
+import type { InstrumentedLLMClient } from "../llm/instrumented-client.js";
+import type { Router } from "../routing/router.js";
+import type { SnapshotStore } from "../snapshot/snapshot-store.js";
+import { applyDelta, detectCrossVersionDrift } from "../diff/apply-delta.js";
+import { AgentRegistry, type AgentContext } from "./agent-registry.js";
+import { PipelineStateMachine } from "./state-machine.js";
+import { genId, nowIso } from "../util/id.js";
+import type { StyleBaselineStore } from "../style/style-baseline-store.js";
+import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
+import { generateDiffView } from "../diff/diff-generator.js";
+
+export interface PipelineOptions {
+  readonly bus: EventBus;
+  readonly router: Router;
+  readonly snapshotStore: SnapshotStore;
+  readonly registry: AgentRegistry;
+  readonly llm: InstrumentedLLMClient;
+  readonly bookId: string;
+  readonly initialState?: RuntimeState;
+  readonly initialChapter?: number;
+  /**
+   * Optional. When provided, every successful approve() feeds the chapter
+   * text into this store. Pre-freeze chapters seed the baseline; post-freeze
+   * chapters get compared and a `style.drift` event is emitted with the diff.
+   */
+  readonly styleBaselineStore?: StyleBaselineStore;
+}
+
+export class Pipeline {
+  private readonly bus: EventBus;
+  private readonly router: Router;
+  private readonly snapshotStore: SnapshotStore;
+  private readonly registry: AgentRegistry;
+  private readonly llm: InstrumentedLLMClient;
+  private readonly sm: PipelineStateMachine;
+  private readonly bookId: string;
+  private readonly styleBaselineStore: StyleBaselineStore | undefined;
+  private state: RuntimeState;
+
+  // Cross-stage cache for the current chapter cycle.
+  // These use explicit `T | undefined` (not `?:`) so we can null them out
+  // between chapters under exactOptionalPropertyTypes.
+  private currentChapterTag: ChapterTag | undefined = undefined;
+  private pendingProposal: StatePatchProposal | undefined = undefined;
+  private pendingAudit: AuditReport | undefined = undefined;
+  private latestExtractorCandidates: unknown = undefined;
+  private latestChapterText: string | undefined = undefined;
+
+  // Consolidation runs OUTSIDE the chapter cycle (only at idle/completed).
+  // Keep its pending state separate so it can't collide with a mid-chapter
+  // proposal.
+  private pendingConsolidation: StatePatchProposal | undefined = undefined;
+
+  // BookBible creation also lives outside the chapter cycle, runs at-most
+  // once per book on a blank state. Separate pending field so it can't
+  // collide with either chapter or consolidation flows.
+  private pendingBookBible: StatePatchProposal | undefined = undefined;
+
+  constructor(options: PipelineOptions) {
+    this.bus = options.bus;
+    this.router = options.router;
+    this.snapshotStore = options.snapshotStore;
+    this.registry = options.registry;
+    this.llm = options.llm;
+    this.bookId = options.bookId;
+    this.styleBaselineStore = options.styleBaselineStore;
+    this.state = options.initialState ?? emptyState();
+    this.sm = new PipelineStateMachine({
+      bus: this.bus,
+      bookId: this.bookId,
+      initialChapter:
+        options.initialChapter ?? options.initialState?.worldClock.currentChapter ?? 0,
+    });
+  }
+
+  phase(): PipelinePhase {
+    return this.sm.phase();
+  }
+
+  chapter(): number {
+    return this.sm.chapter();
+  }
+
+  runtimeState(): RuntimeState {
+    return this.state;
+  }
+
+  /** Begin a new chapter cycle. Must be called before plan(). */
+  beginChapter(chapter: number, tag?: ChapterTag): void {
+    const phase = this.sm.phase();
+    if (phase === "completed" || phase === "failed") {
+      this.reset();
+    } else if (phase !== "idle") {
+      throw new Error(
+        `Pipeline.beginChapter: only allowed at idle/completed/failed, current phase is ${phase}`,
+      );
+    }
+    this.sm.setChapter(chapter);
+    if (tag !== undefined) this.currentChapterTag = tag;
+    else this.currentChapterTag = undefined;
+    this.pendingProposal = undefined;
+    this.pendingAudit = undefined;
+    this.latestChapterText = undefined;
+    this.latestExtractorCandidates = undefined;
+  }
+
+  // -------------------------------------------------------------------------
+  // Stage methods (each transitions the state machine + invokes an agent)
+  // -------------------------------------------------------------------------
+
+  async plan(input: unknown): Promise<unknown> {
+    this.sm.transitionTo("awaiting_plan", "user-invoke");
+    this.sm.transitionTo("planning", "user-invoke");
+    const result = await this.invokeAgent("planner", "planning", input);
+    this.sm.transitionTo("awaiting_compose", "auto");
+    return result;
+  }
+
+  async compose(input: unknown): Promise<unknown> {
+    this.sm.transitionTo("composing", "auto");
+    const result = await this.invokeAgent("composer", "composing", input);
+    this.sm.transitionTo("awaiting_write", "auto");
+    return result;
+  }
+
+  async write(input: unknown): Promise<unknown> {
+    const phase = this.sm.phase();
+    if (phase === "awaiting_review" || phase === "awaiting_decisions") {
+      this.pendingProposal = undefined;
+      this.pendingAudit = undefined;
+      this.latestExtractorCandidates = undefined;
+      this.sm.transitionTo("awaiting_write", "user-invoke");
+    }
+    this.sm.transitionTo("writing", "user-invoke");
+    const result = await this.invokeAgent("writer", "writing", input);
+    // CORE PROMISE: Writer halts at awaiting_review. No automatic chain.
+    this.sm.transitionTo("awaiting_review", "auto");
+    if (typeof result === "object" && result !== null && "chapterText" in result) {
+      this.latestChapterText = String((result as { chapterText: unknown }).chapterText);
+    }
+    return result;
+  }
+
+  async extract(input: unknown): Promise<unknown> {
+    this.sm.transitionTo("awaiting_extract", "user-invoke");
+    this.sm.transitionTo("extracting", "user-invoke");
+    const result = await this.invokeAgent("extractor", "extracting", input);
+    this.latestExtractorCandidates = result;
+    this.sm.transitionTo("awaiting_reconcile", "auto");
+    return result;
+  }
+
+  async reconcile(input: unknown): Promise<StatePatchProposal> {
+    this.sm.transitionTo("reconciling", "user-invoke");
+    const raw = (await this.invokeAgent(
+      "reconciler",
+      "reconciling",
+      input,
+    )) as StatePatchProposal;
+    // Attach cross-version drift warnings (plan §8). Computed here rather
+    // than inside the agent so the contract stays narrow: the agent owns
+    // delta + rationale; the pipeline owns "is this delta safe to apply?"
+    const newProv: SliceProvenance = {
+      agent: raw.generatedBy.agent,
+      promptVersion: raw.generatedBy.promptVersion,
+      model: raw.generatedBy.model,
+      chapter: this.chapter(),
+    };
+    const conflicts = detectCrossVersionDrift(
+      this.state,
+      raw.jsonDelta,
+      newProv,
+    );
+    const warnings: CrossVersionWarning[] = conflicts.map((c) => ({
+      sliceKey: c.sliceKey,
+      existingPromptVersion: c.existing.promptVersion,
+      existingAgent: c.existing.agent,
+      newPromptVersion: newProv.promptVersion,
+      newAgent: newProv.agent,
+    }));
+    const result: StatePatchProposal = { ...raw, crossVersionWarnings: warnings };
+    this.pendingProposal = result;
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: this.chapter(),
+      proposalId: result.proposalId,
+      action: "created",
+      actor: "system",
+    });
+    this.sm.transitionTo("awaiting_audit", "auto");
+    return result;
+  }
+
+  async audit(input: unknown): Promise<AuditReport> {
+    this.sm.transitionTo("auditing", "user-invoke");
+    const result = (await this.invokeAgent(
+      "auditor",
+      "auditing",
+      input,
+    )) as AuditReport;
+    this.pendingAudit = result;
+    this.bus.emit({
+      type: "audit.lifecycle",
+      eventId: genId("alf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: this.chapter(),
+      reportId: result.reportId,
+      action: "generated",
+      actor: "system",
+    });
+    this.sm.transitionTo("awaiting_decisions", "auto");
+    return result;
+  }
+
+  /**
+   * Revise the current chapter draft. Must be at `awaiting_decisions` with
+   * a generated audit. Caller passes input shape determined by ReviserAgent
+   * (mode + issues + chapterText). On success the revised chapter text
+   * replaces `latestChapterText` so the snapshot at approve-time captures
+   * the revision, not the pre-revision draft. State / hooks / summaries
+   * remain untouched here — they are re-derived by Extractor/Reconciler if
+   * the caller chooses to re-run those stages.
+   */
+  async revise(input: unknown): Promise<unknown> {
+    if (!this.pendingAudit) {
+      throw new Error(
+        "Pipeline.revise: no pending audit; reviser cannot run without an audit report",
+      );
+    }
+    this.sm.transitionTo("awaiting_revise", "user-invoke");
+    this.sm.transitionTo("revising", "user-invoke");
+    const result = await this.invokeAgent("reviser", "revising", input);
+    // Capture revised text so snapshot at approve-time reflects the revision.
+    if (
+      typeof result === "object"
+      && result !== null
+      && "revisedText" in result
+    ) {
+      const text = (result as { revisedText: unknown }).revisedText;
+      if (typeof text === "string" && text.length > 0) {
+        this.latestChapterText = text;
+      }
+    }
+    this.pendingProposal = undefined;
+    this.pendingAudit = undefined;
+    this.latestExtractorCandidates = undefined;
+    this.sm.transitionTo("awaiting_review", "auto");
+    return result;
+  }
+
+  /**
+   * Apply the pending proposal and commit a chapter snapshot.
+   * Requires the pipeline to be at `awaiting_decisions` with both a
+   * proposal and an audit recorded for this cycle. This is the only
+   * code path that mutates `state`.
+   */
+  approve(decidedBy = "user"): RuntimeState {
+    if (!this.pendingProposal || !this.pendingAudit) {
+      throw new Error(
+        "Pipeline.approve: no pending proposal/audit; nothing to apply",
+      );
+    }
+    this.sm.transitionTo("applying", "user-approve");
+    const provenance: SliceProvenance = {
+      agent: this.pendingProposal.generatedBy.agent,
+      promptVersion: this.pendingProposal.generatedBy.promptVersion,
+      model: this.pendingProposal.generatedBy.model,
+      chapter: this.chapter(),
+    };
+    const newState = applyDelta(this.state, this.pendingProposal.jsonDelta, {
+      generatedBy: provenance,
+    });
+    this.state = newState;
+
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: this.chapter(),
+      proposalId: this.pendingProposal.proposalId,
+      action: "applied",
+      actor: decidedBy,
+    });
+
+    // Commit a snapshot for this chapter
+    const chapterNumber = this.chapter();
+    const promptVersions: Record<string, string> = {};
+    this.snapshotStore.commit({
+      chapter: chapterNumber,
+      text: this.latestChapterText ?? "",
+      truth: newState,
+      candidates: this.latestExtractorCandidates,
+      traces: [...this.bus.historyOf("llm.call")].filter(
+        (e) => e.chapter === chapterNumber,
+      ),
+      committedAt: nowIso(),
+      promptVersions,
+    });
+    this.bus.emit({
+      type: "snapshot",
+      eventId: genId("snap"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: chapterNumber,
+      action: "committed",
+      artifacts: ["text", "truth", "candidates", "traces"],
+    });
+
+    // Style fingerprint hook — opt-in: only runs if a baseline store was
+    // wired into the Pipeline. Pre-freeze chapters seed the baseline,
+    // post-freeze chapters emit a style.drift event with the diff.
+    if (this.styleBaselineStore && this.latestChapterText) {
+      const result = this.styleBaselineStore.recordChapter(
+        chapterNumber,
+        this.latestChapterText,
+      );
+      if (result.baselineJustFrozen) {
+        this.bus.emit({
+          type: "style.drift",
+          eventId: genId("sty"),
+          timestamp: nowIso(),
+          bookId: this.bookId,
+          chapter: chapterNumber,
+          action: "baseline-frozen",
+        });
+      } else if (result.drift) {
+        const action = result.drift.axes.length > 0 ? "drift-detected" : "compared";
+        this.bus.emit({
+          type: "style.drift",
+          eventId: genId("sty"),
+          timestamp: nowIso(),
+          bookId: this.bookId,
+          chapter: chapterNumber,
+          action,
+          drift: result.drift,
+          comparedChapter: chapterNumber,
+        });
+      }
+    }
+
+    this.sm.transitionTo("completed", "auto");
+    return newState;
+  }
+
+  reject(reason: string, decidedBy = "user"): void {
+    if (!this.pendingProposal) {
+      throw new Error("Pipeline.reject: no pending proposal");
+    }
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: this.chapter(),
+      proposalId: this.pendingProposal.proposalId,
+      action: "rejected",
+      actor: decidedBy,
+      note: reason,
+    });
+    this.sm.transitionTo("failed", "user-reject");
+    this.pendingProposal = undefined;
+  }
+
+  /** After completed/failed, call this to begin the next chapter. */
+  reset(): void {
+    this.sm.transitionTo("idle", "user-invoke");
+  }
+
+  /**
+   * Rewind to a previously-committed chapter. Drops every chapter above
+   * `targetChapter` from the snapshot store (and disk if FS-backed),
+   * restores the truth to the target chapter's snapshot, and force-resets
+   * the state machine to `idle` at chapter `targetChapter`. Clears the
+   * per-chapter cache (whatever was mid-flight is gone).
+   *
+   * Throws if `targetChapter` has no committed snapshot.
+   *
+   * This is destructive — callers (the muses_rewind tool) MUST gate it
+   * behind a ctx.ask permission prompt before invoking.
+   */
+  /**
+   * Run the Consolidator agent for a chapter range. Allowed only when the
+   * pipeline is at `idle` or `completed` — consolidation never runs
+   * mid-chapter. Returns a StatePatchProposal whose delta has one
+   * summaryConsolidations op. State is NOT yet applied; caller approves
+   * via `approveConsolidation()`.
+   */
+  async consolidate(input: unknown): Promise<StatePatchProposal> {
+    const phase = this.sm.phase();
+    if (phase !== "idle" && phase !== "completed") {
+      throw new Error(
+        `Pipeline.consolidate: only allowed at idle/completed, current phase is ${phase}`,
+      );
+    }
+    if (this.pendingConsolidation) {
+      throw new Error(
+        "Pipeline.consolidate: a pending consolidation already exists; approve or reject it before starting another",
+      );
+    }
+    const raw = (await this.invokeAgent(
+      "consolidator",
+      // Stage label uses an existing phase string for AgentContext typing;
+      // consolidation does NOT actually transition the state machine.
+      phase,
+      input,
+    )) as StatePatchProposal;
+
+    // Compute cross-version drift relative to current state, same shape as
+    // Pipeline.reconcile().
+    const newProv: SliceProvenance = {
+      agent: raw.generatedBy.agent,
+      promptVersion: raw.generatedBy.promptVersion,
+      model: raw.generatedBy.model,
+      chapter: raw.chapter,
+    };
+    const conflicts = detectCrossVersionDrift(
+      this.state,
+      raw.jsonDelta,
+      newProv,
+    );
+    const result: StatePatchProposal = {
+      ...raw,
+      crossVersionWarnings: conflicts.map((c) => ({
+        sliceKey: c.sliceKey,
+        existingPromptVersion: c.existing.promptVersion,
+        existingAgent: c.existing.agent,
+        newPromptVersion: newProv.promptVersion,
+        newAgent: newProv.agent,
+      })),
+    };
+    this.pendingConsolidation = result;
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: result.chapter,
+      proposalId: result.proposalId,
+      action: "created",
+      actor: "system",
+    });
+    return result;
+  }
+
+  /**
+   * Apply a pending consolidation proposal. State machine stays where it
+   * is — consolidation is orthogonal to the chapter cycle.
+   */
+  approveConsolidation(decidedBy = "user"): RuntimeState {
+    if (!this.pendingConsolidation) {
+      throw new Error(
+        "Pipeline.approveConsolidation: no pending consolidation",
+      );
+    }
+    const proposal = this.pendingConsolidation;
+    const provenance: SliceProvenance = {
+      agent: proposal.generatedBy.agent,
+      promptVersion: proposal.generatedBy.promptVersion,
+      model: proposal.generatedBy.model,
+      chapter: proposal.chapter,
+    };
+    const newState = applyDelta(this.state, proposal.jsonDelta, {
+      generatedBy: provenance,
+    });
+    this.state = newState;
+    this.pendingConsolidation = undefined;
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: proposal.chapter,
+      proposalId: proposal.proposalId,
+      action: "applied",
+      actor: decidedBy,
+    });
+    return newState;
+  }
+
+  /** Reject a pending consolidation. Source summaries stay untouched. */
+  rejectConsolidation(reason: string, decidedBy = "user"): void {
+    if (!this.pendingConsolidation) {
+      throw new Error(
+        "Pipeline.rejectConsolidation: no pending consolidation",
+      );
+    }
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: this.pendingConsolidation.chapter,
+      proposalId: this.pendingConsolidation.proposalId,
+      action: "rejected",
+      actor: decidedBy,
+      note: reason,
+    });
+    this.pendingConsolidation = undefined;
+  }
+
+  /** Inspect the in-flight consolidation, if any. */
+  pendingConsolidationProposal(): StatePatchProposal | undefined {
+    return this.pendingConsolidation;
+  }
+
+  // -------------------------------------------------------------------------
+  // Architect / createBook flow (outside the chapter cycle)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Run the Architect agent to produce an initial BookBible. Only allowed
+   * when:
+   *   - phase is `idle` or `completed`, and
+   *   - state is blank (no book has been built yet — `isBlankBook(state)`).
+   *
+   * Returns a StatePatchProposal whose delta has `bookBiblePatch` (the 4
+   * prose sections + raw pending_hooks text) AND `hookOps.upsert` (the
+   * Hook entries parsed out of the pending_hooks markdown table). State
+   * is NOT yet applied; caller approves via `approveBookBible()`.
+   */
+  async createBook(input: unknown): Promise<StatePatchProposal> {
+    const phase = this.sm.phase();
+    if (phase !== "idle" && phase !== "completed") {
+      throw new Error(
+        `Pipeline.createBook: only allowed at idle/completed, current phase is ${phase}`,
+      );
+    }
+    if (!isBlankBook(this.state)) {
+      throw new Error(
+        "Pipeline.createBook: book bible already exists. Rewind to a blank state if you really mean to re-architect.",
+      );
+    }
+    if (this.pendingBookBible) {
+      throw new Error(
+        "Pipeline.createBook: a pending book bible already exists; approve or reject it before starting another",
+      );
+    }
+
+    const result = await this.invokeAgent("architect", phase, input);
+    // The architect returns ArchitectOutput { storyFrame, volumeMap, roles,
+    // bookRules, pendingHooks, rawResponse }. Build a delta + proposal here
+    // — the agent layer doesn't know about RuntimeState.
+    if (typeof result !== "object" || result === null) {
+      throw new Error(
+        "Pipeline.createBook: architect returned non-object output",
+      );
+    }
+    const arch = result as {
+      storyFrame: string;
+      volumeMap: string;
+      roles: string;
+      bookRules: string;
+      pendingHooks: string;
+    };
+
+    const seedHooks: Hook[] = parsePendingHooksTable(arch.pendingHooks);
+
+    const delta: RuntimeStateDelta = {
+      chapter: 0,
+      bookBiblePatch: {
+        storyFrame: arch.storyFrame,
+        volumeMap: arch.volumeMap,
+        roles: arch.roles,
+        bookRules: arch.bookRules,
+        rawPendingHooks: arch.pendingHooks,
+        createdAt: nowIso(),
+      },
+      hookOps: {
+        upsert: seedHooks,
+        mention: [],
+        resolve: [],
+        defer: [],
+      },
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+    };
+
+    const queryArgs: Parameters<Router["resolve"]>[0] = { agent: "architect" };
+    const route = this.router.resolve(queryArgs);
+    const proposal: StatePatchProposal = {
+      proposalId: genId("bb"),
+      generatedAt: nowIso(),
+      generatedBy: {
+        agent: "architect",
+        agentVersion: "0.0.1",
+        promptVersion: "0.0.1",
+        model: route.model,
+        provider: route.provider,
+      },
+      chapter: 0,
+      jsonDelta: delta,
+      diffView: generateDiffView(this.state, delta),
+      rationale: `Architect produced ${seedHooks.length} seed hook(s) and 4 prose sections (story_frame / volume_map / roles / book_rules).`,
+      crossVersionWarnings: [],
+      decision: "pending",
+    };
+
+    this.pendingBookBible = proposal;
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: 0,
+      proposalId: proposal.proposalId,
+      action: "created",
+      actor: "system",
+    });
+    return proposal;
+  }
+
+  /** Apply the pending book bible. State machine stays put. */
+  approveBookBible(decidedBy = "user"): RuntimeState {
+    if (!this.pendingBookBible) {
+      throw new Error("Pipeline.approveBookBible: no pending book bible");
+    }
+    const proposal = this.pendingBookBible;
+    const provenance: SliceProvenance = {
+      agent: proposal.generatedBy.agent,
+      promptVersion: proposal.generatedBy.promptVersion,
+      model: proposal.generatedBy.model,
+      chapter: 0,
+    };
+    const newState = applyDelta(this.state, proposal.jsonDelta, {
+      generatedBy: provenance,
+    });
+    this.state = newState;
+    this.pendingBookBible = undefined;
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: 0,
+      proposalId: proposal.proposalId,
+      action: "applied",
+      actor: decidedBy,
+    });
+    return newState;
+  }
+
+  /** Reject the pending book bible. State stays blank. */
+  rejectBookBible(reason: string, decidedBy = "user"): void {
+    if (!this.pendingBookBible) {
+      throw new Error("Pipeline.rejectBookBible: no pending book bible");
+    }
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: 0,
+      proposalId: this.pendingBookBible.proposalId,
+      action: "rejected",
+      actor: decidedBy,
+      note: reason,
+    });
+    this.pendingBookBible = undefined;
+  }
+
+  pendingBookBibleProposal(): StatePatchProposal | undefined {
+    return this.pendingBookBible;
+  }
+
+  rewind(targetChapter: number, _performedBy = "user"): RuntimeState {
+    const truthAtTarget = this.snapshotStore.rewind(targetChapter);
+    if (!truthAtTarget) {
+      throw new Error(
+        `Pipeline.rewind: no snapshot for chapter ${targetChapter}; cannot rewind to it.`,
+      );
+    }
+    this.state = truthAtTarget;
+    this.pendingProposal = undefined;
+    this.pendingAudit = undefined;
+    this.pendingConsolidation = undefined;
+    this.pendingBookBible = undefined;
+    this.latestChapterText = undefined;
+    this.latestExtractorCandidates = undefined;
+    this.currentChapterTag = undefined;
+    this.sm.forceTo("idle", { chapter: targetChapter });
+    this.bus.emit({
+      type: "snapshot",
+      eventId: genId("rew"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: targetChapter,
+      action: "rewound",
+      artifacts: ["truth"],
+    });
+    return truthAtTarget;
+  }
+
+  // -------------------------------------------------------------------------
+  // Helpers
+  // -------------------------------------------------------------------------
+
+  private async invokeAgent(
+    name: AgentName,
+    stage: PipelinePhase,
+    input: unknown,
+  ): Promise<unknown> {
+    const handler = this.registry.require(name);
+    const queryArgs: Parameters<Router["resolve"]>[0] = { agent: name };
+    if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
+    if (this.currentChapterTag !== undefined) {
+      queryArgs.chapterTag = this.currentChapterTag;
+    }
+    const route = this.router.resolve(queryArgs);
+    const ctx: AgentContext = {
+      llm: this.llm,
+      bus: this.bus,
+      bookId: this.bookId,
+      chapter: this.chapter(),
+      stage,
+      route,
+    };
+    return handler.invoke(input, ctx);
+  }
+}
+
+function emptyState(): RuntimeState {
+  return {
+    worldClock: { currentChapter: 0 },
+    bookBible: {
+      storyFrame: "",
+      volumeMap: "",
+      roles: "",
+      bookRules: "",
+      rawPendingHooks: "",
+    },
+    characters: [],
+    hooks: [],
+    summaries: [],
+    particleLedger: {},
+    subplotBoard: {},
+    emotionalArcs: {},
+    provenance: {},
+  };
+}

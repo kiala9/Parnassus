@@ -1,0 +1,550 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://muses.dev/schemas/events-v0.2.0.json",
+  "title": "Muses EventBus output contract (Studio Consumer Contract)",
+  "description": "Frozen at the end of Phase 1 (P1). Every event flowing through the @muses/writing-core EventBus matches one of the members of this discriminated union. Downstream consumers (oh-my-openagent adapter, fanfande_studio IPC, custom UIs) MUST validate against this schema before consuming events. Breaking changes bump the version in $id and the `version` field below; minor additive changes only need to keep older consumers' subsets valid. v0.2.0: added `style.drift` event variant (P2 §6 — Style Fingerprint Baseline). Old consumers can safely ignore unknown event types.",
+  "version": "0.2.0",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "llm.call"
+        },
+        "eventId": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        },
+        "bookId": {
+          "type": "string"
+        },
+        "chapter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "agent": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "awaiting_plan",
+            "planning",
+            "awaiting_compose",
+            "composing",
+            "awaiting_write",
+            "writing",
+            "awaiting_review",
+            "awaiting_extract",
+            "extracting",
+            "awaiting_reconcile",
+            "reconciling",
+            "awaiting_audit",
+            "auditing",
+            "awaiting_decisions",
+            "awaiting_revise",
+            "revising",
+            "applying",
+            "completed",
+            "failed"
+          ]
+        },
+        "route": {
+          "type": "object",
+          "properties": {
+            "matched": {
+              "type": "boolean"
+            },
+            "matchedIndex": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "provider": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "temperature": {
+              "type": "number"
+            },
+            "maxTokens": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "retries": {
+              "type": "object",
+              "properties": {
+                "max": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "on": {
+                  "type": "string",
+                  "enum": [
+                    "parse-error",
+                    "timeout",
+                    "rate-limit",
+                    "any"
+                  ]
+                }
+              },
+              "required": [
+                "max",
+                "on"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "matched",
+            "provider",
+            "model",
+            "temperature"
+          ],
+          "additionalProperties": false
+        },
+        "promptHash": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "object",
+          "properties": {
+            "prompt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "completion": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "prompt",
+            "completion"
+          ],
+          "additionalProperties": false
+        },
+        "costUsd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "durationMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "success",
+            "retry",
+            "degraded",
+            "failed"
+          ]
+        },
+        "errorMessage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "eventId",
+        "timestamp",
+        "bookId",
+        "agent",
+        "stage",
+        "route",
+        "promptHash",
+        "durationMs",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "degradation"
+        },
+        "eventId": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        },
+        "bookId": {
+          "type": "string"
+        },
+        "chapter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "source": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "attemptedAction": {
+          "type": "string"
+        },
+        "fallbackAction": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "eventId",
+        "timestamp",
+        "bookId",
+        "source",
+        "reason",
+        "attemptedAction",
+        "fallbackAction"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "pipeline.transition"
+        },
+        "eventId": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        },
+        "bookId": {
+          "type": "string"
+        },
+        "chapter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "from": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "awaiting_plan",
+            "planning",
+            "awaiting_compose",
+            "composing",
+            "awaiting_write",
+            "writing",
+            "awaiting_review",
+            "awaiting_extract",
+            "extracting",
+            "awaiting_reconcile",
+            "reconciling",
+            "awaiting_audit",
+            "auditing",
+            "awaiting_decisions",
+            "awaiting_revise",
+            "revising",
+            "applying",
+            "completed",
+            "failed"
+          ]
+        },
+        "to": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "awaiting_plan",
+            "planning",
+            "awaiting_compose",
+            "composing",
+            "awaiting_write",
+            "writing",
+            "awaiting_review",
+            "awaiting_extract",
+            "extracting",
+            "awaiting_reconcile",
+            "reconciling",
+            "awaiting_audit",
+            "auditing",
+            "awaiting_decisions",
+            "awaiting_revise",
+            "revising",
+            "applying",
+            "completed",
+            "failed"
+          ]
+        },
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "user-invoke",
+            "user-approve",
+            "user-reject",
+            "user-edit",
+            "auto"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "eventId",
+        "timestamp",
+        "bookId",
+        "from",
+        "to",
+        "trigger"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "proposal.lifecycle"
+        },
+        "eventId": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        },
+        "bookId": {
+          "type": "string"
+        },
+        "chapter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "proposalId": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "created",
+            "approved",
+            "rejected",
+            "edited",
+            "applied"
+          ]
+        },
+        "actor": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "eventId",
+        "timestamp",
+        "bookId",
+        "proposalId",
+        "action",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "audit.lifecycle"
+        },
+        "eventId": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        },
+        "bookId": {
+          "type": "string"
+        },
+        "chapter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reportId": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "generated",
+            "issue-selected",
+            "issue-dismissed",
+            "report-archived"
+          ]
+        },
+        "issueId": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "eventId",
+        "timestamp",
+        "bookId",
+        "reportId",
+        "action",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "snapshot"
+        },
+        "eventId": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        },
+        "bookId": {
+          "type": "string"
+        },
+        "chapter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "committed",
+            "rewound"
+          ]
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "eventId",
+        "timestamp",
+        "bookId",
+        "action",
+        "artifacts"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "style.drift"
+        },
+        "eventId": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        },
+        "bookId": {
+          "type": "string"
+        },
+        "chapter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "baseline-frozen",
+            "drift-detected",
+            "compared"
+          ]
+        },
+        "drift": {
+          "type": "object",
+          "properties": {
+            "score": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "axes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "dimension": {
+                    "type": "string",
+                    "enum": [
+                      "sentenceLength",
+                      "dialogueRatio",
+                      "aiTellsPer1k",
+                      "avgParagraphChars",
+                      "topBigrams"
+                    ]
+                  },
+                  "delta": {
+                    "type": "number"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "dimension",
+                  "delta",
+                  "note"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "score",
+            "axes"
+          ],
+          "additionalProperties": false
+        },
+        "comparedChapter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "type",
+        "eventId",
+        "timestamp",
+        "bookId",
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

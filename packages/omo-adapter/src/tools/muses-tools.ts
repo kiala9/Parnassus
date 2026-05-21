@@ -1,0 +1,1352 @@
+/**
+ * muses_* tools registered into OpenCode's `tool` map.
+ *
+ * Each tool is one Pipeline stage. The host agent (Claude / GPT / etc.)
+ * calls them in sequence; between calls, the user has the chance to
+ * inspect outputs and decide whether to advance. Approval gates for
+ * state-mutating actions use OpenCode's `ctx.ask()` — no custom UI.
+ *
+ * The cross-tool state cache lives in BookSession (session-store.ts),
+ * indexed by bookId. Tools can call each other in sequence because the
+ * Pipeline state machine in writing-core enforces the legal transition
+ * order — out-of-order calls throw.
+ */
+
+import { tool, type ToolContext, type ToolDefinition } from "@opencode-ai/plugin/tool";
+import type { PluginInput } from "@opencode-ai/plugin";
+
+/** SDK client type, extracted via PluginInput so we don't need a direct dep
+ *  on @opencode-ai/sdk. */
+type OpencodeClient = PluginInput["client"];
+import type {
+  AuditReport,
+  ChapterSummary,
+  ChapterTag,
+  StatePatchProposal,
+} from "@muses/writing-contracts";
+import { partitionIssues } from "@muses/writing-contracts";
+import type {
+  ArchitectOutput,
+  ComposerOutput,
+  ExtractorOutput,
+  PlannerOutput,
+  ReviserOutput,
+  WriterOutput,
+} from "@muses/writing-agents";
+import { REVISE_MODES } from "@muses/writing-agents";
+import type { MusesPluginConfig } from "../config/schema.js";
+import type { LLMClient } from "@muses/writing-core";
+import type { BookSession, SessionStore } from "../session/session-store.js";
+
+export interface MusesToolsDeps {
+  readonly sessionStore: SessionStore;
+  readonly llmProvider: LLMClient;
+  readonly config: MusesPluginConfig;
+  /**
+   * Book directory — passed through to SessionStore so per-chapter
+   * snapshots persist under `<bookDir>/.swarm/chapters/NNNN/`. Omitted
+   * by tests that want pure in-memory behavior.
+   */
+  readonly bookDir?: string;
+  /**
+   * OpenCode SDK client. Captured from `PluginInput.client` at plugin
+   * init time. Used by `muses_test_spawn` (SPIKE / task #26) to call
+   * `session.create + session.prompt`. Optional so the smoke test can
+   * skip wiring it up.
+   */
+  readonly opencodeClient?: OpencodeClient;
+}
+
+export type MusesToolName =
+  | "muses_create_book"
+  | "muses_approve_book_bible"
+  | "muses_reject_book_bible"
+  | "muses_begin_chapter"
+  | "muses_plan"
+  | "muses_compose"
+  | "muses_write"
+  | "muses_extract"
+  | "muses_reconcile"
+  | "muses_audit"
+  | "muses_revise"
+  | "muses_approve"
+  | "muses_reject"
+  | "muses_rewind"
+  | "muses_consolidate"
+  | "muses_approve_consolidation"
+  | "muses_reject_consolidation"
+  | "muses_status"
+  | "muses_test_spawn";
+
+export type MusesTools = Record<MusesToolName, ToolDefinition>;
+
+export function createMusesTools(deps: MusesToolsDeps): MusesTools {
+  const { sessionStore, llmProvider, config, bookDir, opencodeClient } = deps;
+
+  function bookSession(): BookSession {
+    return sessionStore.getOrCreate({
+      bookId: config.bookId,
+      routerConfig: config.routing!,
+      llmProvider,
+      ...(bookDir !== undefined ? { bookDir } : {}),
+    });
+  }
+
+  // -------------------------------------------------------------------------
+
+  const muses_create_book = tool({
+    description:
+      "Invoke the Architect (Calliope) to produce the 5-section book foundation: story_frame / volume_map / roles / book_rules / pending_hooks. **Proposal pattern** — outputs a StatePatchProposal that the user must explicitly approve via muses_approve_book_bible. Refuses if the book already has a bible (use muses_rewind back to a blank snapshot first if you really want to re-architect). Refuses mid-chapter — must be at idle/completed.",
+    args: {
+      bookTitle: tool.schema
+        .string()
+        .min(1)
+        .describe("Working title for the book."),
+      genre: tool.schema
+        .string()
+        .min(1)
+        .describe(
+          "Genre tag — e.g. '玄幻', '都市', '仙侠', '历史穿越'. The Architect uses this to pick rule lists.",
+        ),
+      platform: tool.schema
+        .string()
+        .min(1)
+        .describe("Distribution platform (e.g. '起点', '番茄', '七猫')."),
+      targetChapters: tool.schema
+        .number()
+        .int()
+        .positive()
+        .describe("Planned total chapter count for the whole book."),
+      chapterWordCount: tool.schema
+        .number()
+        .int()
+        .positive()
+        .describe("Target word count per chapter."),
+      brief: tool.schema
+        .string()
+        .optional()
+        .describe(
+          "Free-form creative brief: setting, tone, MC archetype, what the user wants to read about. The Architect leans on this heavily.",
+        ),
+    },
+    async execute(args) {
+      const session = bookSession();
+      const proposal = await session.pipeline.createBook({
+        bookTitle: args.bookTitle,
+        genre: args.genre,
+        platform: args.platform,
+        targetChapters: args.targetChapters,
+        chapterWordCount: args.chapterWordCount,
+        ...(args.brief ? { brief: args.brief } : {}),
+      });
+      session.cache.bookBible = proposal;
+
+      const delta = proposal.jsonDelta;
+      const seededHookCount = delta.hookOps?.upsert.length ?? 0;
+      return {
+        title: `Book bible proposal — ${args.bookTitle}`,
+        output: [
+          `**Proposal**: ${proposal.proposalId}`,
+          `**Generated by**: ${proposal.generatedBy.agent}@${proposal.generatedBy.agentVersion} via ${proposal.generatedBy.model}`,
+          `**Seeded hooks**: ${seededHookCount}`,
+          ``,
+          `## Rationale`,
+          ``,
+          proposal.rationale,
+          ``,
+          `## Story frame (preview)`,
+          ``,
+          (delta.bookBiblePatch?.storyFrame ?? "").slice(0, 600),
+          ``,
+          `## Volume map (preview)`,
+          ``,
+          (delta.bookBiblePatch?.volumeMap ?? "").slice(0, 400),
+          ``,
+          `## Roles (preview)`,
+          ``,
+          (delta.bookBiblePatch?.roles ?? "").slice(0, 400),
+          ``,
+          `## book_rules`,
+          ``,
+          "```yaml",
+          (delta.bookBiblePatch?.bookRules ?? "").trim(),
+          "```",
+          ``,
+          `---`,
+          `**Book bible is NOT yet applied.** Show the user the proposal.`,
+          `- Approve → call \`muses_approve_book_bible\`. The 4 prose sections land in state.bookBible and the seeded hooks land in state.hooks.`,
+          `- Reject → call \`muses_reject_book_bible\` with a reason and rerun \`muses_create_book\` with a tweaked brief.`,
+        ].join("\n"),
+        metadata: {
+          proposalId: proposal.proposalId,
+          bookTitle: args.bookTitle,
+          seededHookCount,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_approve_book_bible = tool({
+    description:
+      "Apply the pending book bible proposal. **Triggers an OpenCode permission prompt (ctx.ask)** — book creation is the most consequential state mutation in the system, so the user must explicitly approve. After this lands, the chapter loop (muses_begin_chapter → muses_plan → …) is usable.",
+    args: {
+      note: tool.schema.string().optional().describe("Optional audit note."),
+    },
+    async execute(args, ctx: ToolContext) {
+      const session = bookSession();
+      const proposal = session.cache.bookBible;
+      if (!proposal) {
+        throw new Error(
+          "muses_approve_book_bible: no pending book bible. Run muses_create_book first.",
+        );
+      }
+      await ctx.ask({
+        permission: "muses.state-mutation",
+        patterns: [`book:${config.bookId}:create-book`],
+        always: [],
+        metadata: {
+          proposalId: proposal.proposalId,
+          rationale: proposal.rationale,
+          diffSummary: proposal.diffView.line.slice(0, 800),
+        },
+      });
+      const newState = session.pipeline.approveBookBible(args.note ?? "user");
+      delete session.cache.bookBible;
+      delete session.cache.architect;
+      return {
+        title: `Book bible applied (${proposal.proposalId})`,
+        output: [
+          `✓ Book bible applied.`,
+          `✓ ${newState.hooks.length} seed hook(s) now in state.`,
+          `✓ Story frame / volume map / roles / book_rules persisted.`,
+          ``,
+          `Next: call \`muses_begin_chapter\` with chapter=1 to start the first chapter.`,
+        ].join("\n"),
+        metadata: {
+          proposalId: proposal.proposalId,
+          seededHookCount: newState.hooks.length,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_reject_book_bible = tool({
+    description:
+      "Reject the pending book bible. State stays blank, so the user can call muses_create_book again with a different brief.",
+    args: {
+      reason: tool.schema
+        .string()
+        .min(1)
+        .describe("Why the user is rejecting (recorded in audit trail)."),
+    },
+    async execute(args) {
+      const session = bookSession();
+      const pending = session.cache.bookBible;
+      if (!pending) {
+        throw new Error(
+          "muses_reject_book_bible: no pending book bible.",
+        );
+      }
+      const id = pending.proposalId;
+      session.pipeline.rejectBookBible(args.reason, "user");
+      delete session.cache.bookBible;
+      delete session.cache.architect;
+      return `Book bible ${id} rejected (${args.reason}). State remains blank — call muses_create_book again with a tweaked brief.`;
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_begin_chapter = tool({
+    description:
+      "Begin a new chapter cycle. MUST be called before muses_plan for each chapter. Resets the pipeline's per-chapter cache. After this returns, call muses_plan next.",
+    args: {
+      chapter: tool.schema
+        .number()
+        .int()
+        .positive()
+        .describe("Chapter number (1-indexed)."),
+      chapterTag: tool.schema
+        .enum([
+          "opening",
+          "buildup",
+          "climax",
+          "aftermath",
+          "transit",
+          "filler",
+        ])
+        .optional()
+        .describe(
+          "Semantic tag used by the router to pick a different model for high-stakes chapters (e.g. 'climax' → opus). Optional.",
+        ),
+    },
+    async execute(args) {
+      const session = bookSession();
+      session.pipeline.beginChapter(
+        args.chapter,
+        args.chapterTag as ChapterTag | undefined,
+      );
+      session.cache = {};
+      return `Chapter ${args.chapter} cycle started${args.chapterTag ? ` (tag: ${args.chapterTag})` : ""}. Next call: muses_plan.`;
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_plan = tool({
+    description:
+      "Run the Planner agent to produce a chapter_memo (YAML frontmatter + 7-section markdown). After this returns, SHOW THE MEMO TO THE USER and wait for explicit approval before calling muses_compose. Do not chain stages automatically — the human approves each step.",
+    args: {
+      isGoldenOpening: tool.schema
+        .boolean()
+        .optional()
+        .describe("True for chapters 1-3 (triggers Golden Opening rules)."),
+      userContext: tool.schema
+        .string()
+        .optional()
+        .describe(
+          "User's specific instruction for this chapter (overrides outline). E.g. '本章重点写师徒矛盾'.",
+        ),
+      previousChapterExcerpt: tool.schema
+        .string()
+        .optional()
+        .describe(
+          "Last screen of previous chapter (~500 chars) for transition continuity.",
+        ),
+      arcFocus: tool.schema
+        .string()
+        .optional()
+        .describe("What the current volume's arc is pushing toward."),
+      recentSummaries: tool.schema
+        .string()
+        .optional()
+        .describe("Rendered table of last 3 chapter summaries."),
+    },
+    async execute(args, ctx) {
+      const session = bookSession();
+      const result = (await session.pipeline.plan({
+        chapterNumber: session.pipeline.chapter(),
+        ...(args.isGoldenOpening !== undefined
+          ? { isGoldenOpening: args.isGoldenOpening }
+          : {}),
+        ...(args.userContext ? { userContext: args.userContext } : {}),
+        ...(args.previousChapterExcerpt
+          ? { previousChapterExcerpt: args.previousChapterExcerpt }
+          : {}),
+        ...(args.arcFocus ? { arcFocus: args.arcFocus } : {}),
+        ...(args.recentSummaries
+          ? { recentSummaries: args.recentSummaries }
+          : {}),
+      })) as PlannerOutput;
+      session.cache.plan = result;
+
+      ctx.metadata({
+        title: `Planner — ch.${result.frontmatter.chapter}`,
+        metadata: {
+          goal: result.frontmatter.goal,
+          chapterTag: result.frontmatter.chapterTag,
+          threadRefs: result.frontmatter.threadRefs,
+        },
+      });
+
+      return {
+        title: `Planner output — chapter ${result.frontmatter.chapter}`,
+        output: [
+          `**目标**：${result.frontmatter.goal}`,
+          `**chapterTag**：${result.frontmatter.chapterTag ?? "(unset)"}`,
+          `**threadRefs**：${result.frontmatter.threadRefs.join(", ") || "(none)"}`,
+          ``,
+          `## Memo body`,
+          ``,
+          result.body,
+          ``,
+          `---`,
+          `**Next step**: Show this memo to the user. After they approve, call \`muses_compose\`.`,
+        ].join("\n"),
+        metadata: {
+          chapter: result.frontmatter.chapter,
+          goal: result.frontmatter.goal,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_compose = tool({
+    description:
+      "Run the Composer (no LLM call — pure data assembly) to build the contextPackage and ruleStack for the Writer. Reuses the most recent muses_plan output. After this returns, call muses_write next.",
+    args: {
+      recentChapterCount: tool.schema
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("How many recent summaries to include (default 5)."),
+    },
+    async execute(args) {
+      const session = bookSession();
+      if (!session.cache.plan) {
+        throw new Error(
+          "muses_compose: no cached planner output. Call muses_plan first.",
+        );
+      }
+      const result = (await session.pipeline.compose({
+        plan: session.cache.plan,
+        runtimeState: session.pipeline.runtimeState(),
+        ...(args.recentChapterCount !== undefined
+          ? { recentChapterCount: args.recentChapterCount }
+          : {}),
+      })) as ComposerOutput;
+      session.cache.compose = result;
+
+      const pkg = result.contextPackage;
+      return {
+        title: `Composer — chapter ${session.pipeline.chapter()}`,
+        output: [
+          `**已选近期摘要**：${pkg.recentSummaries.length} 条`,
+          `**相关伏笔**：${pkg.relevantHooks.length} 条 (${pkg.relevantHooks
+            .map((h) => h.id)
+            .join(", ") || "—"})`,
+          `**相关角色**：${pkg.relevantCharacters
+            .map((c) => c.name)
+            .join("、") || "—"}`,
+          ``,
+          `**规则栈**：${result.ruleStack.hard.length} 硬护栏 / ${result.ruleStack.soft.length} 软约束 / ${result.ruleStack.diagnostic.length} 诊断规则`,
+          ``,
+          `---`,
+          `**Next step**: Call \`muses_write\` to draft the chapter prose.`,
+        ].join("\n"),
+        metadata: {
+          summaryCount: pkg.recentSummaries.length,
+          hookCount: pkg.relevantHooks.length,
+          characterCount: pkg.relevantCharacters.length,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_write = tool({
+    description:
+      "Run the Writer to draft the chapter prose. Returns the chapter title + word count + the first ~500 chars. **The Writer stops immediately after producing the draft — no automatic settler / observer / normalizer.** SHOW THE FULL DRAFT TO THE USER and wait for their decision before calling muses_extract.",
+    args: {
+      targetWords: tool.schema
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe(
+          "Target chapter length in characters/words. Defaults to the plugin config's chapterWordCount.",
+        ),
+    },
+    async execute(args) {
+      const session = bookSession();
+      if (!session.cache.compose || !session.cache.plan) {
+        throw new Error(
+          "muses_write: missing compose or plan in cache. Run muses_compose first.",
+        );
+      }
+      const targetWords = args.targetWords ?? config.chapterWordCount;
+      const result = (await session.pipeline.write({
+        context: session.cache.compose,
+        memo: session.cache.plan.body,
+        targetWords,
+      })) as WriterOutput;
+      session.cache.write = result;
+      delete session.cache.extract;
+      delete session.cache.proposal;
+      delete session.cache.audit;
+      delete session.cache.revise;
+
+      const wordCount = result.chapterText.length; // zh char count
+      const preview = result.chapterText.slice(0, 500);
+
+      return {
+        title: `Writer draft — ch.${session.pipeline.chapter()} "${result.chapterTitle}"`,
+        output: [
+          `**章节标题**：${result.chapterTitle}`,
+          `**字数（zh chars）**：${wordCount} / 目标 ${targetWords}`,
+          ``,
+          `## 正文预览（前 500 字）`,
+          ``,
+          preview,
+          wordCount > 500 ? `\n... [省略 ${wordCount - 500} 字] ...` : "",
+          ``,
+          `---`,
+          `**Pipeline phase**: \`awaiting_review\`. Writer has stopped. NO state changes have been made yet.`,
+          `**Next step**: Show the full draft to the user. Only if they explicitly approve, call \`muses_extract\` to begin state reconciliation. If they want changes, ask the user what to revise and re-call \`muses_write\` (or back up to muses_plan).`,
+        ].join("\n"),
+        metadata: {
+          chapterTitle: result.chapterTitle,
+          wordCount,
+          chapter: session.pipeline.chapter(),
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_extract = tool({
+    description:
+      "Run the Extractor (LLM call) to over-extract candidate facts from the chapter prose. Output is consumed by muses_reconcile next. Read-only — does not mutate any state.",
+    args: {},
+    async execute() {
+      const session = bookSession();
+      if (!session.cache.write) {
+        throw new Error("muses_extract: no cached writer output.");
+      }
+      const result = (await session.pipeline.extract({
+        chapterNumber: session.pipeline.chapter(),
+        chapterTitle: session.cache.write.chapterTitle,
+        chapterText: session.cache.write.chapterText,
+      })) as ExtractorOutput;
+      session.cache.extract = result;
+
+      return {
+        title: `Extractor candidate pool — ch.${session.pipeline.chapter()}`,
+        output: [
+          `提取到的事实候选数：`,
+          `- 角色行为：${result.characterActions.length}`,
+          `- 位置变化：${result.locationChanges.length}`,
+          `- 资源变化：${result.resourceChanges.length}`,
+          `- 关系变化：${result.relationshipChanges.length}`,
+          `- 情绪变化：${result.emotionChanges.length}`,
+          `- 信息流动：${result.informationFlow.length}`,
+          `- 剧情线索：${result.plotThreadActivity.length}`,
+          `- 时间标记：${result.timeMarkers.length}`,
+          `- 身体状态：${result.physicalState.length}`,
+          ``,
+          `---`,
+          `**Next step**: Call \`muses_reconcile\` to fold these candidates into a state-patch proposal (still no state mutation).`,
+        ].join("\n"),
+        metadata: {
+          chapter: result.chapter,
+          candidateCount:
+            result.characterActions.length +
+            result.locationChanges.length +
+            result.resourceChanges.length +
+            result.relationshipChanges.length +
+            result.emotionChanges.length +
+            result.informationFlow.length +
+            result.plotThreadActivity.length +
+            result.timeMarkers.length +
+            result.physicalState.length,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_reconcile = tool({
+    description:
+      "Run the Reconciler to produce a StatePatchProposal (JSON delta + diff view + rationale). **State is NOT applied yet** — this is the proposal pattern. After reviewing, the user can approve via muses_approve or reject via muses_reject. Show the diff view to the user before they decide.",
+    args: {},
+    async execute(_args, ctx) {
+      const session = bookSession();
+      if (!session.cache.extract) {
+        throw new Error("muses_reconcile: no cached extractor output.");
+      }
+      const proposal: StatePatchProposal = await session.pipeline.reconcile({
+        chapterNumber: session.pipeline.chapter(),
+        candidates: session.cache.extract,
+        currentTruth: session.pipeline.runtimeState(),
+      });
+      session.cache.proposal = proposal;
+
+      ctx.metadata({
+        title: `Proposal ${proposal.proposalId}`,
+        metadata: {
+          proposalId: proposal.proposalId,
+          rationale: proposal.rationale,
+        },
+      });
+
+      const warnings = proposal.crossVersionWarnings ?? [];
+      const warningBlock =
+        warnings.length > 0
+          ? [
+              ``,
+              `## ⚠️ Cross-version prompt drift detected`,
+              `These slices were generated by an older prompt version. Approving will overwrite them with output from a newer prompt — interpretations may diverge:`,
+              ...warnings.map(
+                (w) =>
+                  `- \`${w.sliceKey}\`: existing **${w.existingAgent}@${w.existingPromptVersion}** → new **${w.newAgent}@${w.newPromptVersion}**`,
+              ),
+              ``,
+            ].join("\n")
+          : "";
+
+      return {
+        title: `State proposal — ch.${proposal.chapter} (${proposal.proposalId})`,
+        output: [
+          `**Proposal**：${proposal.proposalId}`,
+          `**生成 agent**：${proposal.generatedBy.agent}@${proposal.generatedBy.agentVersion} via ${proposal.generatedBy.model}`,
+          ``,
+          `## Rationale`,
+          ``,
+          proposal.rationale,
+          ``,
+          `## Diff (line view)`,
+          ``,
+          "```diff",
+          proposal.diffView.line,
+          "```",
+          warningBlock,
+          `---`,
+          `**State is NOT yet applied.** Show this diff to the user.`,
+          warnings.length > 0
+            ? `**⚠ Surface the cross-version warnings to the user before they approve.**`
+            : ``,
+          `- If they approve → call \`muses_audit\` next (audit runs on the draft, independent of state apply), then \`muses_approve\` to commit.`,
+          `- If they reject → call \`muses_reject\` with their reason.`,
+        ].join("\n"),
+        metadata: {
+          proposalId: proposal.proposalId,
+          chapter: proposal.chapter,
+          crossVersionWarningCount: warnings.length,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_audit = tool({
+    description:
+      "Run the Auditor to produce an AuditReport with three-tier severity (block / warn / info). Read-only — does not mutate state or prose. Block-level issues mean the chapter should be rewritten (re-call muses_write), NOT patched.",
+    args: {},
+    async execute() {
+      const session = bookSession();
+      if (!session.cache.write || !session.cache.plan) {
+        throw new Error(
+          "muses_audit: missing writer / planner cache. Re-run those stages first.",
+        );
+      }
+      const report: AuditReport = await session.pipeline.audit({
+        chapterNumber: session.pipeline.chapter(),
+        chapterTitle: session.cache.write.chapterTitle,
+        chapterText: session.cache.write.chapterText,
+        memo: session.cache.plan.body,
+        currentTruth: session.pipeline.runtimeState(),
+      });
+      session.cache.audit = report;
+
+      const buckets = partitionIssues(report);
+      const lines: string[] = [];
+      lines.push(
+        `**Audit report ${report.reportId}** — passed=${report.passed}${
+          report.overallScore !== undefined ? `, score=${report.overallScore}` : ""
+        }`,
+      );
+      lines.push("");
+      lines.push(`Block (${buckets.block.length}) / Warn (${buckets.warn.length}) / Info (${buckets.info.length})`);
+      lines.push("");
+      lines.push(`## Summary`);
+      lines.push(report.summary);
+      lines.push("");
+      if (buckets.block.length > 0) {
+        lines.push(`## ❌ Block-level issues (require Writer re-emit)`);
+        for (const issue of buckets.block) {
+          lines.push(`- **${issue.dimension}**: ${issue.description}`);
+          if (issue.suggestion) lines.push(`  - Suggestion: ${issue.suggestion}`);
+        }
+        lines.push("");
+      }
+      if (buckets.warn.length > 0) {
+        lines.push(`## ⚠️ Warn-level issues (user picks which to send to Reviser)`);
+        for (const issue of buckets.warn) {
+          lines.push(`- [\`${issue.id}\`] **${issue.dimension}**: ${issue.description}`);
+        }
+        lines.push("");
+      }
+      if (buckets.info.length > 0) {
+        lines.push(`## ℹ️ Info-level (logged only, not actionable now)`);
+        for (const issue of buckets.info) {
+          lines.push(`- ${issue.dimension}: ${issue.description}`);
+        }
+      }
+      lines.push("");
+      lines.push(`---`);
+      if (buckets.block.length > 0) {
+        lines.push(
+          `**Block issues present.** Recommend the user rewrite the chapter (re-call muses_write). Do NOT call muses_approve until the rewrite passes audit.`,
+        );
+      } else {
+        lines.push(
+          `**No block issues.** If the user is satisfied, call \`muses_approve\` to apply the state proposal and commit a snapshot.`,
+        );
+      }
+
+      return {
+        title: `Auditor — ch.${session.pipeline.chapter()}`,
+        output: lines.join("\n"),
+        metadata: {
+          reportId: report.reportId,
+          passed: report.passed,
+          counts: {
+            block: buckets.block.length,
+            warn: buckets.warn.length,
+            info: buckets.info.length,
+          },
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_revise = tool({
+    description:
+      "Run the Reviser to apply a specific revision mode against a user-selected subset of audit issues. **Requires the user to explicitly pick a mode and the issue ids** — no auto-default. Triggers an OpenCode permission prompt (ctx.ask) because this replaces the chapter draft in cache. After this returns, extracted facts, proposal, and audit are invalidated; re-run muses_extract → muses_reconcile → muses_audit before muses_approve.",
+    args: {
+      mode: tool.schema
+        .enum(REVISE_MODES)
+        .describe(
+          "REQUIRED. Caller must explicitly pick one of: polish (only表达 / 节奏), rewrite (problem-段落 rebuild), rework (rebuild scene flow), anti-detect (lower AI-tells), spot-fix (only the named sentences), auto (severity-based dispatch — opt-in, NOT a default).",
+        ),
+      issueIds: tool.schema
+        .array(tool.schema.string().min(1))
+        .min(1)
+        .describe(
+          "REQUIRED. The exact issue ids (from the most recent muses_audit) the user wants the Reviser to fix. Empty array is rejected. Anything not in this list MUST NOT be touched.",
+        ),
+    },
+    async execute(args, ctx: ToolContext) {
+      const session = bookSession();
+      const audit = session.cache.audit;
+      const write = session.cache.write;
+      const plan = session.cache.plan;
+      if (!audit) {
+        throw new Error(
+          "muses_revise: no cached audit report. Run muses_audit first so the user has issues to pick from.",
+        );
+      }
+      if (!write || !plan) {
+        throw new Error(
+          "muses_revise: missing cached writer / planner output. Cannot revise without the draft + memo.",
+        );
+      }
+
+      // Resolve the user-selected ids back to AuditIssue objects.
+      const byId = new Map(audit.issues.map((i) => [i.id, i] as const));
+      const selected = args.issueIds.map((id) => {
+        const issue = byId.get(id);
+        if (!issue) {
+          throw new Error(
+            `muses_revise: issue id "${id}" not found in audit report ${audit.reportId}. Use muses_status to inspect current issues.`,
+          );
+        }
+        return issue;
+      });
+
+      // Permission gate — Reviser mutates the cached chapter draft. We treat
+      // it the same as a state-mutation event so the user sees an explicit
+      // approval prompt with mode + scope summary.
+      const issueSummary = selected
+        .map((i) => `- [${i.severity}] ${i.id}: ${i.description}`)
+        .join("\n");
+      await ctx.ask({
+        permission: "muses.draft-mutation",
+        patterns: [
+          `book:${config.bookId}:chapter:${session.pipeline.chapter()}:revise:${args.mode}`,
+        ],
+        always: [],
+        metadata: {
+          mode: args.mode,
+          chapter: session.pipeline.chapter(),
+          issueCount: selected.length,
+          issueSummary: issueSummary.slice(0, 800),
+        },
+      });
+
+      const result = (await session.pipeline.revise({
+        mode: args.mode,
+        issues: selected,
+        chapterText: write.chapterText,
+        chapterNumber: session.pipeline.chapter(),
+        chapterTitle: write.chapterTitle,
+        chapterMemo: plan.body,
+      })) as ReviserOutput;
+      session.cache.revise = result;
+      // Replace the cached writer draft and invalidate every derived artifact.
+      // The user must re-run extract -> reconcile -> audit before approval so
+      // truth cannot silently diverge from the revised prose.
+      session.cache.write = {
+        ...write,
+        chapterText: result.revisedText,
+      };
+      delete session.cache.extract;
+      delete session.cache.proposal;
+      delete session.cache.audit;
+
+      const deltaWords = result.revisedText.length - write.chapterText.length;
+      const notesBlock =
+        result.notes.length > 0
+          ? `\n\n## Notes (Reviser flagged but did NOT touch)\n${result.notes.map((n) => `- ${n}`).join("\n")}`
+          : "";
+
+      return {
+        title: `Reviser (${args.mode}) — ch.${session.pipeline.chapter()}`,
+        output: [
+          `**Mode**: ${result.mode}`,
+          `**Fixed issues**: ${result.fixedIssueIds.join(", ") || "(none claimed)"}`,
+          `**Length delta**: ${deltaWords > 0 ? "+" : ""}${deltaWords} chars`,
+          ``,
+          `## Revised draft preview (first 500 chars)`,
+          ``,
+          result.revisedText.slice(0, 500),
+          result.revisedText.length > 500
+            ? `\n... [省略 ${result.revisedText.length - 500} 字] ...`
+            : "",
+          notesBlock,
+          ``,
+          `---`,
+          `**Cached draft replaced.** Derived extraction/proposal/audit artifacts were invalidated. Next call \`muses_extract\`, then \`muses_reconcile\`, then \`muses_audit\` before \`muses_approve\`.`,
+        ].join("\n"),
+        metadata: {
+          mode: result.mode,
+          fixedCount: result.fixedIssueIds.length,
+          revisedLength: result.revisedText.length,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_approve = tool({
+    description:
+      "Apply the pending StatePatchProposal and commit a chapter snapshot. **Triggers an OpenCode permission prompt (ctx.ask)** so the user must explicitly approve the state mutation. Only call this after the user has seen the diff view AND the audit report.",
+    args: {
+      note: tool.schema
+        .string()
+        .optional()
+        .describe("Optional note recorded in the audit trail."),
+    },
+    async execute(args, ctx: ToolContext) {
+      const session = bookSession();
+      const proposal = session.cache.proposal;
+      if (!proposal) {
+        throw new Error(
+          "muses_approve: no pending proposal. Run muses_reconcile first.",
+        );
+      }
+
+      // OpenCode's native permission prompt. User must approve here.
+      await ctx.ask({
+        permission: "muses.state-mutation",
+        patterns: [`book:${config.bookId}:chapter:${proposal.chapter}:apply`],
+        always: [],
+        metadata: {
+          proposalId: proposal.proposalId,
+          chapter: proposal.chapter,
+          rationale: proposal.rationale,
+          diffSummary: proposal.diffView.line.slice(0, 800),
+        },
+      });
+
+      const newState = session.pipeline.approve(args.note ?? "user");
+
+      // Clear the per-chapter cache; next chapter starts fresh.
+      session.cache = {};
+
+      return {
+        title: `Applied chapter ${proposal.chapter}`,
+        output: [
+          `✓ Proposal ${proposal.proposalId} applied.`,
+          `✓ Snapshot committed for chapter ${proposal.chapter}.`,
+          ``,
+          `New worldClock: chapter ${newState.worldClock.currentChapter}`,
+          `Characters: ${newState.characters.length}, Hooks: ${newState.hooks.length}, Summaries: ${newState.summaries.length}`,
+          ``,
+          `Next: call \`muses_begin_chapter\` with the next chapter number.`,
+        ].join("\n"),
+        metadata: {
+          chapter: proposal.chapter,
+          characterCount: newState.characters.length,
+          hookCount: newState.hooks.length,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_reject = tool({
+    description:
+      "Reject the pending StatePatchProposal. Does not commit a snapshot. The chapter cycle moves to `failed`; call muses_begin_chapter to start over.",
+    args: {
+      reason: tool.schema
+        .string()
+        .min(1)
+        .describe("Why the user is rejecting (recorded in audit trail)."),
+    },
+    async execute(args) {
+      const session = bookSession();
+      if (!session.cache.proposal) {
+        throw new Error("muses_reject: no pending proposal.");
+      }
+      const proposalId = session.cache.proposal.proposalId;
+      session.pipeline.reject(args.reason, "user");
+      session.cache = {};
+      return `Proposal ${proposalId} rejected (${args.reason}). Pipeline phase: failed. Call muses_begin_chapter to start the next attempt.`;
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_rewind = tool({
+    description:
+      "Drop every committed chapter strictly greater than `targetChapter` and restore the runtime state to the snapshot at that chapter. **Destructive — chapter folders (.swarm/chapters/NNNN) are deleted from disk.** Triggers a ctx.ask permission prompt. Useful when later chapters went off the rails and the user wants to re-plan from a known-good point.",
+    args: {
+      targetChapter: tool.schema
+        .number()
+        .int()
+        .nonnegative()
+        .describe(
+          "Chapter to rewind to. Must have a committed snapshot. All chapters > target are dropped.",
+        ),
+      reason: tool.schema
+        .string()
+        .min(1)
+        .describe(
+          "Why the user is rewinding (recorded in the permission metadata).",
+        ),
+    },
+    async execute(args, ctx: ToolContext) {
+      const session = bookSession();
+      const target = session.snapshotStore.get(args.targetChapter);
+      if (!target) {
+        throw new Error(
+          `muses_rewind: no committed snapshot for chapter ${args.targetChapter}. Available: ${session.snapshotStore
+            .list()
+            .map((s) => s.chapter)
+            .join(", ") || "(none)"}.`,
+        );
+      }
+      const droppedChapters = session.snapshotStore
+        .list()
+        .map((s) => s.chapter)
+        .filter((c) => c > args.targetChapter);
+
+      await ctx.ask({
+        permission: "muses.rewind",
+        patterns: [
+          `book:${config.bookId}:rewind-to:${args.targetChapter}`,
+        ],
+        always: [],
+        metadata: {
+          targetChapter: args.targetChapter,
+          droppedChapters,
+          reason: args.reason.slice(0, 500),
+        },
+      });
+
+      session.pipeline.rewind(args.targetChapter);
+      session.cache = {};
+      return {
+        title: `Rewound to chapter ${args.targetChapter}`,
+        output: [
+          `✓ Restored truth to the snapshot from chapter ${args.targetChapter}.`,
+          `✓ Dropped chapters: ${droppedChapters.length > 0 ? droppedChapters.join(", ") : "(none above target)"}`,
+          ``,
+          `Pipeline phase: \`idle\`. Call \`muses_begin_chapter\` with the next chapter you want to plan.`,
+        ].join("\n"),
+        metadata: {
+          targetChapter: args.targetChapter,
+          droppedCount: droppedChapters.length,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_consolidate = tool({
+    description:
+      "Fold a range of chapter summaries into a single 'consolidated' entry to free up context budget for later chapters. **Proposal pattern** — produces a StatePatchProposal, the user MUST approve via muses_approve_consolidation before the source summaries actually collapse. Only allowed when no chapter is mid-flight (pipeline at `idle` or `completed`). Recommended trigger cadence: every ~20 chapters / end of volume.",
+    args: {
+      rangeStart: tool.schema
+        .number()
+        .int()
+        .positive()
+        .describe("First chapter in the range to consolidate (inclusive)."),
+      rangeEnd: tool.schema
+        .number()
+        .int()
+        .positive()
+        .describe(
+          "Last chapter in the range to consolidate (inclusive). Must be >= rangeStart and have a committed snapshot.",
+        ),
+      volumeTitle: tool.schema
+        .string()
+        .optional()
+        .describe(
+          "Optional human-supplied title for the consolidated entry (e.g. '卷一·杂役院'). The agent will generate one if omitted.",
+        ),
+    },
+    async execute(args) {
+      const session = bookSession();
+      if (args.rangeEnd < args.rangeStart) {
+        throw new Error(
+          `muses_consolidate: rangeEnd (${args.rangeEnd}) must be >= rangeStart (${args.rangeStart}).`,
+        );
+      }
+      // Phase check first — consolidation must not run mid-chapter. We
+      // surface this as a clear error before we waste cycles building the
+      // input.
+      const phase = session.pipeline.phase();
+      if (phase !== "idle" && phase !== "completed") {
+        throw new Error(
+          `muses_consolidate: only allowed at idle/completed phases, current phase is ${phase}. Approve or reject the active chapter first.`,
+        );
+      }
+      const currentTruth = session.pipeline.runtimeState();
+      const summaries: ChapterSummary[] = currentTruth.summaries.filter(
+        (s) =>
+          s.chapter >= args.rangeStart
+          && s.chapter <= args.rangeEnd
+          && s.kind === "chapter",
+      );
+      const present = new Set(summaries.map((s) => s.chapter));
+      const missing: number[] = [];
+      for (let c = args.rangeStart; c <= args.rangeEnd; c++) {
+        if (!present.has(c)) missing.push(c);
+      }
+      if (missing.length > 0) {
+        throw new Error(
+          `muses_consolidate: missing chapter summaries for [${missing.join(", ")}]. Approve those chapters first (only kind="chapter" summaries are eligible).`,
+        );
+      }
+      const proposal = await session.pipeline.consolidate({
+        rangeStart: args.rangeStart,
+        rangeEnd: args.rangeEnd,
+        ...(args.volumeTitle ? { volumeTitle: args.volumeTitle } : {}),
+        summaries,
+        currentTruth,
+      });
+      session.cache.consolidation = proposal;
+
+      const warnings = proposal.crossVersionWarnings ?? [];
+      const warningBlock =
+        warnings.length > 0
+          ? [
+              ``,
+              `## ⚠️ Cross-version prompt drift`,
+              ...warnings.map(
+                (w) =>
+                  `- \`${w.sliceKey}\`: existing **${w.existingAgent}@${w.existingPromptVersion}** → new **${w.newAgent}@${w.newPromptVersion}**`,
+              ),
+            ].join("\n")
+          : "";
+
+      return {
+        title: `Consolidation proposal — ch.${args.rangeStart}-${args.rangeEnd}`,
+        output: [
+          `**Proposal**: ${proposal.proposalId}`,
+          `**Range**: ${args.rangeStart} – ${args.rangeEnd} (${args.rangeEnd - args.rangeStart + 1} chapters)`,
+          `**Generated by**: ${proposal.generatedBy.agent}@${proposal.generatedBy.agentVersion} via ${proposal.generatedBy.model}`,
+          ``,
+          `## Rationale`,
+          ``,
+          proposal.rationale,
+          ``,
+          `## Diff (line view)`,
+          ``,
+          "```diff",
+          proposal.diffView.line,
+          "```",
+          warningBlock,
+          ``,
+          `---`,
+          `**Source summaries are NOT yet collapsed.** Show this proposal to the user.`,
+          `- Approve → call \`muses_approve_consolidation\`.`,
+          `- Reject → call \`muses_reject_consolidation\` with a reason.`,
+        ].join("\n"),
+        metadata: {
+          proposalId: proposal.proposalId,
+          rangeStart: args.rangeStart,
+          rangeEnd: args.rangeEnd,
+          crossVersionWarningCount: warnings.length,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_approve_consolidation = tool({
+    description:
+      "Apply the pending consolidation proposal. **Triggers an OpenCode permission prompt (ctx.ask)** so the user must explicitly approve before the source summaries collapse into the consolidated entry. Per-chapter snapshots on disk are NOT affected — only the in-memory summaries array changes.",
+    args: {
+      note: tool.schema.string().optional().describe("Optional audit note."),
+    },
+    async execute(args, ctx: ToolContext) {
+      const session = bookSession();
+      const proposal = session.cache.consolidation;
+      if (!proposal) {
+        throw new Error(
+          "muses_approve_consolidation: no pending consolidation. Run muses_consolidate first.",
+        );
+      }
+      await ctx.ask({
+        permission: "muses.state-mutation",
+        patterns: [
+          `book:${config.bookId}:consolidate:${proposal.chapter}`,
+        ],
+        always: [],
+        metadata: {
+          proposalId: proposal.proposalId,
+          chapter: proposal.chapter,
+          rationale: proposal.rationale,
+          diffSummary: proposal.diffView.line.slice(0, 800),
+        },
+      });
+      const newState = session.pipeline.approveConsolidation(args.note ?? "user");
+      delete session.cache.consolidation;
+      const consolidatedCount = newState.summaries.filter(
+        (s) => s.kind === "consolidated",
+      ).length;
+      return {
+        title: `Consolidation applied (${proposal.proposalId})`,
+        output: [
+          `✓ Proposal ${proposal.proposalId} applied.`,
+          `✓ ${consolidatedCount} consolidated entr${consolidatedCount === 1 ? "y" : "ies"} in state.`,
+          `✓ Original chapter snapshots on disk are unchanged (only summaries array collapsed).`,
+        ].join("\n"),
+        metadata: {
+          proposalId: proposal.proposalId,
+          consolidatedCount,
+          summaryArrayLength: newState.summaries.length,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_reject_consolidation = tool({
+    description:
+      "Reject the pending consolidation. Source chapter summaries remain untouched. Useful when the agent's consolidation drifted or the user changed their mind about which range to fold.",
+    args: {
+      reason: tool.schema
+        .string()
+        .min(1)
+        .describe("Why the user is rejecting (recorded in audit trail)."),
+    },
+    async execute(args) {
+      const session = bookSession();
+      const pending = session.cache.consolidation;
+      if (!pending) {
+        throw new Error(
+          "muses_reject_consolidation: no pending consolidation.",
+        );
+      }
+      const id = pending.proposalId;
+      session.pipeline.rejectConsolidation(args.reason, "user");
+      delete session.cache.consolidation;
+      return `Consolidation ${id} rejected (${args.reason}). Source summaries preserved.`;
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  // -------------------------------------------------------------------------
+  // SPIKE (task #26): muses_test_spawn — probe whether a plugin tool can
+  // spawn a child session via the SDK client. This tool exists solely to
+  // verify integration assumptions before designing SubagentClient (J).
+  // **Remove or hide behind a debug flag once J lands**.
+  // -------------------------------------------------------------------------
+
+  const muses_test_spawn = tool({
+    description:
+      "[SPIKE / debug] Probe the OpenCode SDK by spawning a child session and sending one prompt. Verifies that plugin-spawned sessions render in the host UI, that per-call model/system/tools fields are honored, and that the response is parseable. Not part of the writing flow — for architecture validation only.",
+    args: {
+      providerID: tool.schema
+        .string()
+        .min(1)
+        .describe("LLM provider id (e.g. 'anthropic', 'openai', 'kkaiapi')."),
+      modelID: tool.schema
+        .string()
+        .min(1)
+        .describe("Model id within the provider (e.g. 'claude-sonnet-4', 'gpt-4o-mini')."),
+      systemPrompt: tool.schema
+        .string()
+        .min(1)
+        .describe("System prompt for the child session. Will be visible in OmO/OpenCode UI."),
+      userMessage: tool.schema
+        .string()
+        .min(1)
+        .describe("User message body. The child session will respond to this."),
+      title: tool.schema
+        .string()
+        .optional()
+        .describe("Optional title for the child session (shown in UI)."),
+    },
+    async execute(args, ctx: ToolContext) {
+      // Narrow with explicit type guard so the rest of the function sees
+      // `client` as non-nullable.
+      if (
+        !opencodeClient
+        || typeof (opencodeClient as { session?: { create?: unknown } })
+          .session?.create !== "function"
+        || typeof (opencodeClient as { session?: { prompt?: unknown } })
+          .session?.prompt !== "function"
+      ) {
+        throw new Error(
+          "muses_test_spawn: OpencodeClient not wired (or missing session.create/prompt). This tool requires running under a real OpenCode plugin runtime — not the test harness.",
+        );
+      }
+      const client = opencodeClient;
+      const start = Date.now();
+
+      // 1. Create a child session under the current orchestrator's session.
+      const createRes = await client.session.create({
+        body: {
+          parentID: ctx.sessionID,
+          title: args.title ?? `muses-spike-${Date.now()}`,
+        },
+      });
+      if (createRes.error || !createRes.data) {
+        throw new Error(
+          `muses_test_spawn: session.create failed — ${JSON.stringify(createRes.error ?? "(no data)")}`,
+        );
+      }
+      const childSessionId = createRes.data.id;
+
+      // 2. Send a prompt to the child with explicit model + system.
+      const promptRes = await client.session.prompt({
+        path: { id: childSessionId },
+        body: {
+          model: { providerID: args.providerID, modelID: args.modelID },
+          system: args.systemPrompt,
+          // No tools — child only produces text. This is what Muses worker
+          // agents will want by default (they don't call other tools).
+          tools: {},
+          parts: [{ type: "text", text: args.userMessage }],
+        },
+      });
+      if (promptRes.error || !promptRes.data) {
+        throw new Error(
+          `muses_test_spawn: session.prompt failed — ${JSON.stringify(promptRes.error ?? "(no data)")}`,
+        );
+      }
+
+      // 3. Extract text content from the assistant's parts. SDK Part is a
+      // discriminated union; we only care about TextPart for the spike.
+      const responseParts: ReadonlyArray<unknown> = promptRes.data.parts ?? [];
+      const text = responseParts
+        .filter(
+          (p): p is { type: "text"; text: string } =>
+            typeof p === "object"
+            && p !== null
+            && (p as { type?: unknown }).type === "text"
+            && typeof (p as { text?: unknown }).text === "string",
+        )
+        .map((p) => p.text)
+        .join("\n");
+
+      const info = promptRes.data.info;
+      const tokens = info.tokens;
+      const duration = Date.now() - start;
+
+      return {
+        title: `Spike spawn — ${args.providerID}/${args.modelID}`,
+        output: [
+          `**Child session**: \`${childSessionId}\``,
+          `**Model**: ${info.providerID}/${info.modelID}`,
+          `**Tokens**: input=${tokens.input} output=${tokens.output} reasoning=${tokens.reasoning} cache.read=${tokens.cache.read} cache.write=${tokens.cache.write}`,
+          `**Cost**: $${info.cost.toFixed(4)}`,
+          `**Duration**: ${duration}ms`,
+          `**Finish reason**: ${info.finish ?? "(unknown)"}`,
+          ``,
+          `## Response`,
+          ``,
+          text || "(no text part in response)",
+          ``,
+          `---`,
+          `**Spike verification checklist (manually inspect the OmO UI):**`,
+          `- [ ] Child session appeared as a sub-panel / tree node under the parent`,
+          `- [ ] System prompt is visible when expanding the child session`,
+          `- [ ] User message is visible`,
+          `- [ ] Assistant response streamed (vs appeared all at once)`,
+          `- [ ] Per-call model selection was honored (vs overridden by host config)`,
+          `- [ ] No host-injected tool calls happened (tools: {} was respected)`,
+        ].join("\n"),
+        metadata: {
+          childSessionId,
+          providerID: info.providerID,
+          modelID: info.modelID,
+          tokens,
+          cost: info.cost,
+          durationMs: duration,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_status = tool({
+    description:
+      "Inspect the current pipeline state, cached intermediate outputs, and recent event history. Read-only; safe to call any time.",
+    args: {},
+    async execute() {
+      const session = bookSession();
+      const phase = session.pipeline.phase();
+      const chapter = session.pipeline.chapter();
+      const recentEvents = session.eventBus.history().slice(-10);
+      return {
+        title: `Muses status — ${config.bookId}`,
+        output: [
+          `**Book**: ${config.bookId}`,
+          `**Pipeline phase**: \`${phase}\``,
+          `**Current chapter**: ${chapter}`,
+          `**Cache**: ` +
+            (Object.keys(session.cache).filter(
+              (k) => session.cache[k as keyof typeof session.cache] !== undefined,
+            ).join(", ") || "(empty)"),
+          `**Snapshots committed**: ${session.snapshotStore.list().length}`,
+          ``,
+          `## Recent events`,
+          recentEvents.length === 0
+            ? "(none yet)"
+            : recentEvents
+                .map((e) => `- ${e.timestamp} [${e.type}]`)
+                .join("\n"),
+        ].join("\n"),
+        metadata: { phase, chapter, cachedStages: Object.keys(session.cache) },
+      };
+    },
+  });
+
+  return {
+    muses_create_book,
+    muses_approve_book_bible,
+    muses_reject_book_bible,
+    muses_begin_chapter,
+    muses_plan,
+    muses_compose,
+    muses_write,
+    muses_extract,
+    muses_reconcile,
+    muses_audit,
+    muses_revise,
+    muses_approve,
+    muses_reject,
+    muses_rewind,
+    muses_consolidate,
+    muses_approve_consolidation,
+    muses_reject_consolidation,
+    muses_status,
+    muses_test_spawn,
+  };
+}

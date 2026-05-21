@@ -1,0 +1,129 @@
+/**
+ * FileSystemSnapshotStore tests.
+ *
+ * Each test uses a temp dir so they don't trip over each other. The store
+ * MUST write artifacts to disk on commit, hydrate on construction, and
+ * physically delete chapter folders on rewind.
+ */
+
+import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { emptyRuntimeState, type RuntimeState } from "@muses/writing-contracts";
+import type { ChapterSnapshot } from "./snapshot-store.js";
+import { FileSystemSnapshotStore } from "./fs-snapshot-store.js";
+
+function makeSnapshot(
+  chapter: number,
+  overrides: Partial<ChapterSnapshot> = {},
+): ChapterSnapshot {
+  const truth: RuntimeState = {
+    ...emptyRuntimeState(),
+    worldClock: { currentChapter: chapter },
+  };
+  return {
+    chapter,
+    text: `Chapter ${chapter} body.`,
+    truth,
+    candidates: { chapter, picked: ["x", "y"] },
+    traces: [],
+    committedAt: new Date(2026, 4, 21, 12, 0, 0).toISOString(),
+    promptVersions: { writer: "0.0.1" },
+    ...overrides,
+  };
+}
+
+describe("FileSystemSnapshotStore", () => {
+  let tmp: string;
+
+  beforeEach(() => {
+    tmp = mkdtempSync(path.join(tmpdir(), "muses-fss-"));
+  });
+
+  afterEach(() => {
+    try {
+      rmSync(tmp, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup errors on Windows file locks
+    }
+  });
+
+  it("writes text.md / truth.json / extractor.json / llm-trace.jsonl / meta.json on commit", () => {
+    const store = new FileSystemSnapshotStore({ rootDir: tmp });
+    store.commit(makeSnapshot(1));
+    const dir = path.join(tmp, ".swarm", "chapters", "0001");
+    expect(existsSync(path.join(dir, "text.md"))).toBe(true);
+    expect(existsSync(path.join(dir, "truth.json"))).toBe(true);
+    expect(existsSync(path.join(dir, "extractor.json"))).toBe(true);
+    expect(existsSync(path.join(dir, "llm-trace.jsonl"))).toBe(true);
+    expect(existsSync(path.join(dir, "meta.json"))).toBe(true);
+
+    const text = readFileSync(path.join(dir, "text.md"), "utf-8");
+    expect(text).toContain("Chapter 1 body.");
+    const truth = JSON.parse(
+      readFileSync(path.join(dir, "truth.json"), "utf-8"),
+    ) as RuntimeState;
+    expect(truth.worldClock.currentChapter).toBe(1);
+  });
+
+  it("zero-pads chapter folders to 4 digits", () => {
+    const store = new FileSystemSnapshotStore({ rootDir: tmp });
+    store.commit(makeSnapshot(47));
+    expect(
+      existsSync(path.join(tmp, ".swarm", "chapters", "0047", "text.md")),
+    ).toBe(true);
+  });
+
+  it("hydrates on construction from existing disk state", () => {
+    const a = new FileSystemSnapshotStore({ rootDir: tmp });
+    a.commit(makeSnapshot(1));
+    a.commit(makeSnapshot(2));
+    // Build a fresh store with no in-memory cache; it must read disk.
+    const b = new FileSystemSnapshotStore({ rootDir: tmp });
+    expect(b.size()).toBe(2);
+    expect(b.get(1)?.text).toBe("Chapter 1 body.");
+    expect(b.get(2)?.truth.worldClock.currentChapter).toBe(2);
+  });
+
+  it("rewind drops chapter folders above target on disk", () => {
+    const store = new FileSystemSnapshotStore({ rootDir: tmp });
+    store.commit(makeSnapshot(1));
+    store.commit(makeSnapshot(2));
+    store.commit(makeSnapshot(3));
+    const truthAt1 = store.rewind(1);
+    expect(truthAt1?.worldClock.currentChapter).toBe(1);
+    expect(store.size()).toBe(1);
+    expect(
+      existsSync(path.join(tmp, ".swarm", "chapters", "0001")),
+    ).toBe(true);
+    expect(
+      existsSync(path.join(tmp, ".swarm", "chapters", "0002")),
+    ).toBe(false);
+    expect(
+      existsSync(path.join(tmp, ".swarm", "chapters", "0003")),
+    ).toBe(false);
+  });
+
+  it("rewind to missing chapter returns undefined and leaves disk alone", () => {
+    const store = new FileSystemSnapshotStore({ rootDir: tmp });
+    store.commit(makeSnapshot(1));
+    expect(store.rewind(99)).toBeUndefined();
+    expect(
+      existsSync(path.join(tmp, ".swarm", "chapters", "0001")),
+    ).toBe(true);
+  });
+
+  it("clear wipes both memory and disk", () => {
+    const store = new FileSystemSnapshotStore({ rootDir: tmp });
+    store.commit(makeSnapshot(1));
+    store.clear();
+    expect(store.size()).toBe(0);
+    expect(existsSync(path.join(tmp, ".swarm", "chapters"))).toBe(false);
+  });
+});

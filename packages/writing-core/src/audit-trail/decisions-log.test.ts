@@ -1,0 +1,138 @@
+import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { EventBus } from "../events/event-bus.js";
+import { DecisionsLog } from "./decisions-log.js";
+
+describe("DecisionsLog", () => {
+  let tmp: string;
+  let bus: EventBus;
+
+  beforeEach(() => {
+    tmp = mkdtempSync(path.join(tmpdir(), "muses-dec-"));
+    bus = new EventBus();
+  });
+
+  afterEach(() => {
+    try {
+      rmSync(tmp, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  });
+
+  it("creates .swarm/decisions.jsonl in the rootDir", () => {
+    const log = new DecisionsLog({ rootDir: tmp });
+    log.attach(bus);
+    expect(log.filePath()).toBe(
+      path.join(tmp, ".swarm", "decisions.jsonl"),
+    );
+    expect(existsSync(path.join(tmp, ".swarm"))).toBe(true);
+  });
+
+  it("appends consequential events (proposal / audit / pipeline / etc.)", () => {
+    const log = new DecisionsLog({ rootDir: tmp });
+    log.attach(bus);
+
+    bus.emit({
+      type: "pipeline.transition",
+      eventId: "e1",
+      timestamp: "2026-05-21T10:00:00Z",
+      bookId: "b",
+      chapter: 1,
+      from: "idle",
+      to: "awaiting_plan",
+      trigger: "user-invoke",
+    });
+    bus.emit({
+      type: "proposal.lifecycle",
+      eventId: "e2",
+      timestamp: "2026-05-21T10:01:00Z",
+      bookId: "b",
+      chapter: 1,
+      proposalId: "p1",
+      action: "created",
+      actor: "system",
+    });
+
+    const lines = readFileSync(log.filePath(), "utf-8").trim().split("\n");
+    expect(lines).toHaveLength(2);
+    const first = JSON.parse(lines[0]!) as { type: string };
+    const second = JSON.parse(lines[1]!) as { type: string };
+    expect(first.type).toBe("pipeline.transition");
+    expect(second.type).toBe("proposal.lifecycle");
+  });
+
+  it("does NOT record llm.call events by default", () => {
+    const log = new DecisionsLog({ rootDir: tmp });
+    log.attach(bus);
+    bus.emit({
+      type: "llm.call",
+      eventId: "e1",
+      timestamp: "2026-05-21T10:00:00Z",
+      bookId: "b",
+      agent: "writer",
+      stage: "writing",
+      route: {
+        provider: "mock",
+        model: "m",
+        temperature: 0.5,
+        matched: true,
+      },
+      promptHash: "h",
+      durationMs: 10,
+      status: "success",
+    });
+    expect(existsSync(log.filePath())).toBe(false);
+  });
+
+  it("records degradation events (NoSilentFallback)", () => {
+    const log = new DecisionsLog({ rootDir: tmp });
+    log.attach(bus);
+    bus.emit({
+      type: "degradation",
+      eventId: "d1",
+      timestamp: "2026-05-21T10:00:00Z",
+      bookId: "b",
+      source: "router",
+      reason: "no match",
+      attemptedAction: "writer route",
+      fallbackAction: "default",
+    });
+    expect(existsSync(log.filePath())).toBe(true);
+    const content = readFileSync(log.filePath(), "utf-8");
+    expect(content).toContain("degradation");
+  });
+
+  it("detach stops recording further events", () => {
+    const log = new DecisionsLog({ rootDir: tmp });
+    log.attach(bus);
+    bus.emit({
+      type: "pipeline.transition",
+      eventId: "e1",
+      timestamp: "x",
+      bookId: "b",
+      from: "idle",
+      to: "awaiting_plan",
+      trigger: "user-invoke",
+    });
+    log.detach();
+    bus.emit({
+      type: "pipeline.transition",
+      eventId: "e2",
+      timestamp: "x",
+      bookId: "b",
+      from: "awaiting_plan",
+      to: "planning",
+      trigger: "user-invoke",
+    });
+    const lines = readFileSync(log.filePath(), "utf-8").trim().split("\n");
+    expect(lines).toHaveLength(1);
+  });
+});

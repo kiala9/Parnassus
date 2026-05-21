@@ -1,0 +1,95 @@
+/**
+ * WriterAgent — produces CHAPTER_TITLE + CHAPTER_CONTENT, then stops.
+ *
+ * Core promise: Writer does NOT output state cards, hooks, summaries,
+ * or any settlement data. Those are the next stage's job (Extractor /
+ * Reconciler / Auditor).
+ */
+
+import type { AgentName } from "@muses/writing-contracts";
+import type { AgentContext } from "@muses/writing-core";
+import { BaseAgent, extractSection } from "./base.js";
+import type { ComposerOutput } from "./composer.js";
+
+export interface WriterInput {
+  readonly context: ComposerOutput;
+  readonly memo: string;
+  readonly targetWords: number;
+  readonly softMin?: number;
+  readonly softMax?: number;
+}
+
+export interface WriterOutput {
+  readonly chapterTitle: string;
+  readonly chapterText: string;
+  readonly rawResponse: string;
+}
+
+export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
+  override readonly name: AgentName = "writer";
+
+  protected override buildUserMessage(input: WriterInput): string {
+    const softMin = input.softMin ?? Math.floor(input.targetWords * 0.85);
+    const softMax = input.softMax ?? Math.ceil(input.targetWords * 1.15);
+    const lines = [
+      `请写一章正文。`,
+      ``,
+      `## 字数治理`,
+      `- 目标字数：${input.targetWords}字`,
+      `- 允许区间：${softMin}-${softMax}字`,
+      ``,
+      `## 章节备忘（按此扩写）`,
+      input.memo,
+      ``,
+      `## 已选上下文`,
+    ];
+
+    const summaries = input.context.contextPackage.recentSummaries;
+    if (summaries.length > 0) {
+      lines.push(`### 近期章节摘要`);
+      for (const s of summaries) {
+        lines.push(`- 第 ${s.chapter} 章「${s.title}」：${s.events}`);
+      }
+    }
+
+    const hooks = input.context.contextPackage.relevantHooks;
+    if (hooks.length > 0) {
+      lines.push(``, `### 相关伏笔`);
+      for (const h of hooks) {
+        lines.push(
+          `- ${h.id} (${h.status}, 距上次推进 ${input.context.contextPackage.plan.frontmatter.chapter - h.lastAdvancedChapter} 章)：${h.description}`,
+        );
+      }
+    }
+
+    const characters = input.context.contextPackage.relevantCharacters;
+    if (characters.length > 0) {
+      lines.push(``, `### 相关角色`);
+      for (const c of characters) {
+        lines.push(`- ${c.name} (${c.role}): ${c.currentState ?? "—"}`);
+      }
+    }
+
+    lines.push(
+      ``,
+      `按提示格式输出 === CHAPTER_TITLE === 和 === CHAPTER_CONTENT === 两个区块。**只输出这两个区块，其他任何后置内容（状态卡、伏笔、摘要等）一概不要写**。`,
+    );
+    return lines.join("\n");
+  }
+
+  protected override parseResponse(
+    raw: string,
+    _input: WriterInput,
+    _ctx: AgentContext,
+  ): WriterOutput {
+    const chapterTitle = extractSection(raw, "CHAPTER_TITLE");
+    const chapterText = extractSection(raw, "CHAPTER_CONTENT");
+    if (!chapterTitle) {
+      throw new Error("WriterAgent: missing CHAPTER_TITLE block");
+    }
+    if (!chapterText) {
+      throw new Error("WriterAgent: missing CHAPTER_CONTENT block");
+    }
+    return { chapterTitle, chapterText, rawResponse: raw };
+  }
+}

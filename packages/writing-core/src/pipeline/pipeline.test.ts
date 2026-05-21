@@ -1,0 +1,309 @@
+import { describe, expect, it } from "vitest";
+import type {
+  AgentName,
+  AuditReport,
+  RouterConfig,
+  StatePatchProposal,
+} from "@muses/writing-contracts";
+import { EventBus } from "../events/event-bus.js";
+import { Router } from "../routing/router.js";
+import { InstrumentedLLMClient } from "../llm/instrumented-client.js";
+import { MockProvider } from "../llm/mock-provider.js";
+import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
+import {
+  AgentRegistry,
+  type AgentContext,
+  type AgentHandler,
+} from "./agent-registry.js";
+import { Pipeline } from "./pipeline.js";
+
+function buildHarness() {
+  const bus = new EventBus();
+  const router = new Router({
+    defaults: { provider: "mock", model: "mock-model", temperature: 0.7 },
+    routes: [],
+  } satisfies RouterConfig);
+  const snapshotStore = new InMemorySnapshotStore();
+  const registry = new AgentRegistry();
+  const provider = new MockProvider().when(() => true, "ok");
+  const llm = new InstrumentedLLMClient(provider, bus);
+  return { bus, router, snapshotStore, registry, provider, llm };
+}
+
+function makeNoLlmHandler<T>(
+  name: AgentName,
+  result: T,
+): AgentHandler<unknown, T> {
+  return {
+    name,
+    invoke: async (_input: unknown, _ctx: AgentContext): Promise<T> => result,
+  };
+}
+
+function makeLlmHandler<T>(
+  name: AgentName,
+  result: T,
+): AgentHandler<unknown, T> {
+  return {
+    name,
+    invoke: async (_input: unknown, ctx: AgentContext): Promise<T> => {
+      await ctx.llm.chat({
+        messages: [
+          { role: "system", content: `agent=${name}` },
+          { role: "user", content: "input" },
+        ],
+        route: ctx.route,
+        agent: name,
+        stage: ctx.stage,
+        bookId: ctx.bookId,
+        chapter: ctx.chapter,
+      });
+      return result;
+    },
+  };
+}
+
+function makeProposal(chapter: number): StatePatchProposal {
+  return {
+    proposalId: `p-${chapter}-1`,
+    generatedAt: "2026-05-20T00:00:00Z",
+    generatedBy: {
+      agent: "reconciler",
+      agentVersion: "0.0.1",
+      promptVersion: "0.0.1",
+      model: "mock-model",
+      provider: "mock",
+    },
+    chapter,
+    jsonDelta: {
+      chapter,
+      worldClockPatch: { currentChapter: chapter },
+      summaryAppends: [],
+      notes: [],
+    },
+    diffView: { line: "", table: "", yamlPatch: "" },
+    rationale: "test",
+    decision: "pending",
+  };
+}
+
+function makeAuditReport(chapter: number, passed = true): AuditReport {
+  return {
+    reportId: `r-${chapter}-1`,
+    generatedAt: "2026-05-20T00:00:00Z",
+    chapter,
+    passed,
+    issues: [],
+    summary: passed ? "ok" : "issues found",
+    generatedBy: {
+      agent: { name: "auditor", version: "0.0.1" },
+      promptRef: {
+        agent: "auditor",
+        version: "0.0.1",
+        language: "zh",
+        domain: "webnovel",
+      },
+      model: "mock-model",
+      provider: "mock",
+    },
+  };
+}
+
+describe("Pipeline", () => {
+  it("drives the canonical chain and stops at awaiting_review", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", { goal: "test" }));
+    h.registry.register(makeNoLlmHandler("composer", { contextPackage: {} }));
+    h.registry.register(
+      makeLlmHandler("writer", { chapterText: "第一章正文" }),
+    );
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.beginChapter(1, "buildup");
+    await pipe.plan({ chapter: 1 });
+    expect(pipe.phase()).toBe("awaiting_compose");
+    await pipe.compose({ plan: "..." });
+    expect(pipe.phase()).toBe("awaiting_write");
+    await pipe.write({ memo: "..." });
+    // The big gate
+    expect(pipe.phase()).toBe("awaiting_review");
+  });
+
+  it("requires explicit invoke for extract / reconcile / audit", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(
+      makeLlmHandler("writer", { chapterText: "第一章正文" }),
+    );
+    h.registry.register(
+      makeLlmHandler("extractor", { chapter: 1, characterActions: [] }),
+    );
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    expect(pipe.phase()).toBe("awaiting_review");
+
+    await pipe.extract({});
+    expect(pipe.phase()).toBe("awaiting_reconcile");
+    await pipe.reconcile({});
+    expect(pipe.phase()).toBe("awaiting_audit");
+    await pipe.audit({});
+    expect(pipe.phase()).toBe("awaiting_decisions");
+  });
+
+  it("approve applies the proposal and commits a snapshot", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(
+      makeLlmHandler("writer", { chapterText: "正文" }),
+    );
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    const newState = pipe.approve();
+    expect(newState.worldClock.currentChapter).toBe(1);
+    expect(h.snapshotStore.list()).toHaveLength(1);
+    expect(pipe.phase()).toBe("completed");
+  });
+
+  it("beginChapter resets completed cycles before planning the next chapter", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "正文" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+    expect(pipe.phase()).toBe("completed");
+
+    pipe.beginChapter(2);
+    expect(pipe.phase()).toBe("idle");
+    expect(pipe.chapter()).toBe(2);
+    await pipe.plan({});
+    expect(pipe.phase()).toBe("awaiting_compose");
+  });
+
+  it("beginChapter refuses to clear an active chapter cycle", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    expect(() => pipe.beginChapter(2)).toThrow(/only allowed at idle/i);
+  });
+
+  it("revisions invalidate pending truth and require re-extracting", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "旧正文" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    h.registry.register(
+      makeNoLlmHandler("reviser", {
+        mode: "spot-fix",
+        fixedIssueIds: ["i-1"],
+        revisedText: "新正文",
+        notes: [],
+        rawResponse: "",
+      }),
+    );
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    await pipe.revise({});
+
+    expect(pipe.phase()).toBe("awaiting_review");
+    expect(() => pipe.approve()).toThrow(/no pending proposal\/audit/i);
+
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    expect(pipe.phase()).toBe("awaiting_decisions");
+  });
+
+  it("emits all expected event types during a full chapter cycle", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(
+      makeLlmHandler("writer", { chapterText: "正文" }),
+    );
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+    expect(h.bus.historyOf("llm.call").length).toBe(5); // planner/writer/extractor/reconciler/auditor (composer skipped)
+    expect(h.bus.historyOf("pipeline.transition").length).toBeGreaterThan(5);
+    expect(h.bus.historyOf("proposal.lifecycle").length).toBe(2); // created + applied
+    expect(h.bus.historyOf("audit.lifecycle").length).toBe(1);
+    expect(h.bus.historyOf("snapshot").length).toBe(1);
+  });
+
+  it("reject transitions to failed and surfaces a proposal.lifecycle event", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.reject("looks wrong");
+    expect(pipe.phase()).toBe("failed");
+    const lifecycle = h.bus.historyOf("proposal.lifecycle");
+    expect(lifecycle.some((e) => e.action === "rejected")).toBe(true);
+  });
+
+  it("throws if an unregistered agent is invoked", async () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.beginChapter(1);
+    await expect(pipe.plan({})).rejects.toThrow(/planner.*not registered/i);
+  });
+});

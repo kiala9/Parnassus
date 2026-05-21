@@ -1,0 +1,27 @@
+/**
+ * @muses/writing-agents
+ *
+ * Concrete agent implementations. Each agent class is constructible
+ * directly and registered with the Pipeline's AgentRegistry:
+ *
+ *   const registry = new AgentRegistry();
+ *   registry.register(new ArchitectAgent());
+ *   registry.register(new PlannerAgent());
+ *   // ...
+ *
+ * BaseAgent provides shared invoke flow (prompt load + LLM call +
+ * parse). ComposerAgent does not use BaseAgent — it has no LLM call.
+ */
+
+export const MUSES_AGENTS_VERSION = "0.0.1";
+
+export * from "./base.js";
+export * from "./architect.js";
+export * from "./planner.js";
+export * from "./composer.js";
+export * from "./writer.js";
+export * from "./extractor.js";
+export * from "./reconciler.js";
+export * from "./auditor.js";
+export * from "./reviser.js";
+export * from "./consolidator.js";

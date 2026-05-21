@@ -1,0 +1,1255 @@
+/**
+ * End-to-end smoke test for the omo-adapter.
+ *
+ * Simulates the OpenCode plugin runtime:
+ *   1. Builds the PluginModule via createMusesPlugin (with MockProvider)
+ *   2. Calls plugin.module.server({ directory, ... }) to get Hooks
+ *   3. Drives the muses_* tools in sequence with a mocked ToolContext
+ *   4. Asserts the human-in-loop flow: ctx.ask is called on approve,
+ *      tool.execute.before guards preconditions, EventBus emits at
+ *      every stage.
+ */
+
+import { describe, expect, it, vi } from "vitest";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { Hooks, PluginInput } from "@opencode-ai/plugin";
+import type { ToolContext, ToolResult } from "@opencode-ai/plugin/tool";
+import { FileSystemSnapshotStore, MockProvider } from "@muses/writing-core";
+import { emptyRuntimeState } from "@muses/writing-contracts";
+import { createMusesPlugin } from "./plugin-factory.js";
+
+// ---------------------------------------------------------------------------
+// Canned LLM responses (shaped to match the parsers in @muses/writing-agents)
+// ---------------------------------------------------------------------------
+
+const PLANNER_CANNED = `---
+chapter: 1
+goal: 林秋夜探文书房找到父亲名字旁的红点
+isGoldenOpening: true
+chapterTag: opening
+threadRefs:
+  - H001
+---
+
+## 当前任务
+林秋夜探杂役院文书房。
+
+## 读者此刻在等什么
+被压住的主角第一次反击。
+
+## 该兑现的 / 暂不掀的
+- 该兑现：H001 父亲名字红点
+- 暂不掀：H002 守门师兄身份
+
+## 日常/过渡承担什么任务
+不适用 - 高压章。
+
+## 关键抉择过三连问
+- 主角选择：进文书房。为什么？查父亲案卷。符合利益吗？是。符合人设吗？是。
+
+## 章尾必须发生的改变
+- 信息：知晓红点
+- 物理：带走残纸
+
+## 本章 hook 账
+open:
+- [new] 暗中盯着林秋的眼睛
+
+advance:
+- H001 父亲红点 → planted → near_payoff
+
+resolve:
+
+defer:
+
+## 不要做
+- 不要写打斗
+`;
+
+const WRITER_CANNED = `=== CHAPTER_TITLE ===
+红点
+
+=== CHAPTER_CONTENT ===
+林秋蹲在文书房窗外，夜风从瓦片缝里钻进来。
+
+他翻了三本名册才找到那一页。父亲的名字写在末尾，被一个红点盖住。
+
+他撕下那一页，揣进怀里。`;
+
+const EXTRACTOR_CANNED = JSON.stringify({
+  chapter: 1,
+  characterActions: [
+    { character: "林秋", action: "夜探文书房", scene: "文书房窗外" },
+  ],
+  locationChanges: [{ character: "林秋", from: "杂役院", to: "文书房窗外" }],
+  resourceChanges: [
+    { character: "林秋", delta: "+1 残纸", source: "文书房名册" },
+  ],
+  relationshipChanges: [],
+  emotionChanges: [],
+  informationFlow: [
+    {
+      character: "林秋",
+      learned: "父亲名字旁有红点",
+      source: "亲眼看见名册",
+    },
+  ],
+  plotThreadActivity: [
+    { kind: "advanced", hookId: "H001", progress: "红点首次落地" },
+  ],
+  timeMarkers: [],
+  physicalState: [],
+});
+
+const RECONCILER_CANNED = JSON.stringify({
+  chapter: 1,
+  delta: {
+    chapter: 1,
+    worldClockPatch: { currentChapter: 1 },
+    characterOps: {
+      upsert: [
+        {
+          id: "lin-qiu",
+          name: "林秋",
+          role: "protagonist",
+          tags: ["杂役"],
+          currentLocation: "文书房窗外",
+          currentState: "持有残纸",
+          knownInfo: ["父亲名字旁有红点"],
+          unknownInfo: [],
+        },
+      ],
+      remove: [],
+    },
+    hookOps: {
+      upsert: [
+        {
+          id: "H001",
+          description: "父亲名字旁的红点",
+          status: "near_payoff",
+          type: "mystery",
+          startChapter: 0,
+          lastAdvancedChapter: 1,
+          expectedPayoff: "解释红点含义",
+          payoffTiming: "mid-arc",
+          promoted: true,
+          coreHook: true,
+          dependsOn: [],
+        },
+      ],
+      mention: [],
+      resolve: [],
+      defer: [],
+    },
+    summaryAppends: [
+      {
+        chapter: 1,
+        title: "红点",
+        characters: ["林秋"],
+        events: "林秋夜探文书房翻出红点并撕下残纸",
+        hookActivity: "H001 → near_payoff",
+        mood: "压抑",
+        chapterType: "opening",
+      },
+    ],
+    notes: [],
+  },
+  rationale: "H001 推进到 near_payoff；新角色 lin-qiu 入库；残纸记入备注。",
+});
+
+const AUDITOR_CANNED = JSON.stringify({
+  passed: true,
+  overall_score: 86,
+  issues: [
+    {
+      id: "i-1",
+      severity: "info",
+      dimension: "节奏",
+      description: "末段悬念可再加强。",
+    },
+    {
+      id: "i-warn-1",
+      severity: "warn",
+      dimension: "去AI味",
+      description: "'仿佛' 出现 2 次，超过密度上限。",
+      suggestion: "替换为具体动作描写。",
+    },
+  ],
+  summary: "1 个 info + 1 个 warn；无 block。",
+});
+
+const ARCHITECT_CANNED = `=== SECTION: story_frame ===
+（主题与基调）这本书讲一个被压在杂役院的年轻修士，背着父亲冤案的秘密，一寸一寸往上爬。基调冷冽偏悲壮，结尾给主角一根明确指针：让父辈的红点不再只是档案末尾的一笔。
+
+（核心冲突 + 前台/后台双层故事）前台：杂役院日复一日的踩压；后台：宗门高层维系的一份缄默名册。两个对手：王长老（杂役院压制者）、归云子（暗中删档的执笔）。
+
+（世界观底色）三条不可违反的铁律。一是修为以贡献账折算，二是文书房红点等同三种死刑，三是杂役院弟子三年不得越线。世界质感偏湿冷，纸味重。
+
+（终局方向）从杂役修士成为宗门长老并公开父辈冤案。
+
+=== SECTION: volume_map ===
+卷一主要展示杂役院的压抑日常和主角第一次试探性的反击。
+
+卷间钩子：父亲名字旁的红点（卷一末），守门师兄的真实身份（卷二中）。
+
+OKR：林秋拿到父亲案卷的第一片残纸。
+
+不可逆事件：林秋被王长老记上小黑账。
+
+节奏原则：每三章一次小爆发；伏笔不留超过 20 章；卷尾必有阶段性翻盘。
+
+=== SECTION: roles ===
+---ROLE---
+tier: major
+name: 林秋
+---CONTENT---
+## 核心标签
+冷静、隐忍、心思细
+## 反差细节
+喜欢在抄经时偷偷在边角画乌龟
+## 人物小传
+父亲死于一桩没有公开的宗门事故，母亲改嫁，林秋十二岁起在杂役院做活。
+## 主角弧线
+杂役起步 → 入正传弟子 → 揭红点真相
+## 当前现状
+住杂役院最里间，每月只能买一支廉价毛笔。
+
+=== SECTION: book_rules ===
+\`\`\`yaml
+---
+version: "1.0"
+protagonist:
+  name: 林秋
+  personalityLock: [冷静, 隐忍, 心思细]
+  behavioralConstraints: [不与王长老正面冲突, 不轻易暴露身世]
+genreLock:
+  primary: 仙侠
+  forbidden: [无脑爽, 莫名觉醒]
+prohibitions:
+  - 不写主角随机暴怒
+  - 不写道具天降
+---
+\`\`\`
+
+=== SECTION: pending_hooks ===
+| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| H001 | 父亲名字旁的红点 | mystery | planted | 0 | 0 | 揭示红点含义并补齐父亲案卷 | mid-arc | true | 起手即埋 |
+| H002 | 守门师兄的真实身份 | mystery | planted | 0 | 0 | 揭示师兄与父辈的关系 | slow-burn | true |  |
+`;
+
+const CONSOLIDATOR_CANNED = `=== RANGE_CONFIRMED ===
+rangeStart=1, rangeEnd=1
+
+=== CONSOLIDATED_SUMMARY ===
+{
+  "chapter": 1,
+  "title": "卷一·红点",
+  "characters": ["林秋"],
+  "events": "林秋夜探文书房并撕下父亲名字旁带红点的残纸。",
+  "stateChanges": "持有残纸；知晓红点存在。",
+  "hookActivity": "H001 → near_payoff",
+  "mood": "压抑",
+  "chapterType": "consolidated",
+  "kind": "consolidated",
+  "coversRange": { "start": 1, "end": 1 }
+}
+
+=== REMOVE_CHAPTERS ===
+[1]
+
+=== RATIONALE ===
+单章卷尾测试。
+`;
+
+const REVISER_CANNED = `=== MODE_CONFIRMED ===
+spot-fix
+
+=== FIXED_ISSUES ===
+- i-warn-1: 已把"仿佛"替换为具体动作描写
+
+=== REVISED_CONTENT ===
+林秋蹲在文书房窗外，夜风从瓦片缝里钻进来，凉得他指节发白。
+
+他翻了三本名册才找到那一页。父亲的名字写在末尾，被一个红点盖住。
+
+他撕下那一页，揣进怀里。
+
+=== NOTES ===
+- 第二段开头节奏可再短促，但未纳入本次修改范围
+`;
+
+// ---------------------------------------------------------------------------
+// Test harness — minimal mock of OpenCode's PluginInput + ToolContext
+// ---------------------------------------------------------------------------
+
+function buildHarness(opts: {
+  directory: string;
+  bookId?: string;
+  /** SPIKE / task #26: optional mock SDK client for muses_test_spawn tests. */
+  opencodeClient?: unknown;
+}) {
+  const provider = new MockProvider()
+    .whenAgent("你是这本小说的创作总编", PLANNER_CANNED)
+    .whenAgent("你是一位专业的中文网文作家", WRITER_CANNED)
+    .whenAgent("你是事实抓取专家", EXTRACTOR_CANNED)
+    .whenAgent("你是状态对账师", RECONCILER_CANNED)
+    .whenAgent("你是严格的中文网文结构审稿编辑", AUDITOR_CANNED)
+    .whenAgent("你是一位严谨的中文网文改稿编辑", REVISER_CANNED)
+    .whenAgent("你是这本小说的卷宗整理人", CONSOLIDATOR_CANNED)
+    .whenAgent("你是这本书的总架构师", ARCHITECT_CANNED);
+
+  const built = createMusesPlugin({
+    llmProvider: provider,
+    configOverrides: opts.bookId ? { bookId: opts.bookId } : {},
+  });
+
+  const pluginInput = {
+    directory: opts.directory,
+    worktree: opts.directory,
+    client: (opts.opencodeClient ?? {}) as unknown,
+    project: {} as unknown,
+    experimental_workspace: { register: () => {} },
+    serverUrl: new URL("http://localhost:4096"),
+    $: ((...args: unknown[]) => args) as unknown,
+  } as unknown as PluginInput;
+
+  return { provider, built, pluginInput };
+}
+
+function makeCtx(overrides: Partial<ToolContext> = {}): ToolContext {
+  return {
+    sessionID: "sess-1",
+    messageID: "msg-1",
+    agent: "main",
+    directory: process.cwd(),
+    worktree: process.cwd(),
+    abort: new AbortController().signal,
+    metadata: () => {},
+    ask: vi.fn(async () => {}),
+    ...overrides,
+  } as ToolContext;
+}
+
+function output(result: ToolResult): string {
+  return typeof result === "string" ? result : result.output;
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+describe("Muses omo-adapter P1 smoke", () => {
+  function withTempDir<T>(fn: (dir: string) => Promise<T> | T): Promise<T> {
+    const dir = mkdtempSync(path.join(tmpdir(), "muses-test-"));
+    return Promise.resolve(fn(dir)).finally(() => {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup errors on Windows file locks
+      }
+    });
+  }
+
+  function writeMusesConfig(dir: string, body: object): void {
+    const configDir = path.join(dir, ".opencode");
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(
+      path.join(configDir, "muses.jsonc"),
+      JSON.stringify(body, null, 2),
+    );
+  }
+
+  it("server bootstrap loads config and returns hooks with all muses tools", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-test", chapterWordCount: 1500 });
+      const { built, pluginInput } = buildHarness({ directory: dir });
+      const hooks: Hooks = await built.module.server(pluginInput, undefined);
+      expect(hooks.tool).toBeDefined();
+      const toolNames = Object.keys(hooks.tool ?? {});
+      expect(toolNames).toContain("muses_begin_chapter");
+      expect(toolNames).toContain("muses_plan");
+      expect(toolNames).toContain("muses_write");
+      expect(toolNames).toContain("muses_approve");
+      expect(hooks["tool.execute.before"]).toBeDefined();
+    });
+  });
+
+  it("muses_compose without muses_plan throws (tool.execute.before precondition)", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-test" });
+      const { built, pluginInput } = buildHarness({ directory: dir });
+      const hooks = await built.module.server(pluginInput, undefined);
+      // Touch the session by calling begin_chapter first so the store has it.
+      const beginTool = hooks.tool!["muses_begin_chapter"]!;
+      await beginTool.execute({ chapter: 1, chapterTag: "opening" }, makeCtx());
+      // Now: tool.execute.before should reject muses_compose since no plan in cache.
+      const before = hooks["tool.execute.before"]!;
+      await expect(
+        before(
+          { tool: "muses_compose", sessionID: "s", callID: "c" },
+          { args: {} },
+        ),
+      ).rejects.toThrow(/no cached planner output/i);
+    });
+  });
+
+  it("runs the canonical chain through approve and lands on completed", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, {
+        bookId: "book-zhupianqi",
+        chapterWordCount: 1200,
+        routing: {
+          defaults: { provider: "mock", model: "mock-model", temperature: 0.7 },
+          routes: [
+            {
+              agent: "writer",
+              when: { chapterTag: "opening" },
+              model: "mock-opus",
+              temperature: 0.85,
+            },
+          ],
+        },
+      });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-zhupianqi",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+
+      const beginRes = await tools["muses_begin_chapter"]!.execute(
+        { chapter: 1, chapterTag: "opening" },
+        ctx,
+      );
+      expect(String(output(beginRes))).toContain("Chapter 1 cycle started");
+
+      const planRes = await tools["muses_plan"]!.execute(
+        { isGoldenOpening: true },
+        ctx,
+      );
+      expect(output(planRes)).toContain("林秋夜探");
+
+      const composeRes = await tools["muses_compose"]!.execute({}, ctx);
+      expect(output(composeRes)).toContain("规则栈");
+
+      const writeRes = await tools["muses_write"]!.execute(
+        { targetWords: 1200 },
+        ctx,
+      );
+      expect(output(writeRes)).toContain("红点");
+      expect(output(writeRes)).toContain("awaiting_review");
+
+      const extractRes = await tools["muses_extract"]!.execute({}, ctx);
+      expect(output(extractRes)).toContain("角色行为");
+
+      const reconcileRes = await tools["muses_reconcile"]!.execute({}, ctx);
+      expect(output(reconcileRes)).toContain("Proposal");
+      expect(output(reconcileRes)).toContain("Diff (line view)");
+
+      const auditRes = await tools["muses_audit"]!.execute({}, ctx);
+      expect(output(auditRes)).toContain("Audit report");
+      expect(output(auditRes)).toContain("passed=true");
+
+      const askSpy = ctx.ask as ReturnType<typeof vi.fn>;
+      const approveRes = await tools["muses_approve"]!.execute(
+        { note: "looks good" },
+        ctx,
+      );
+      expect(askSpy).toHaveBeenCalledTimes(1);
+      const askArg = askSpy.mock.calls[0]?.[0] as {
+        permission: string;
+        patterns: string[];
+      };
+      expect(askArg.permission).toBe("muses.state-mutation");
+      expect(askArg.patterns[0]).toContain("book-zhupianqi");
+      expect(output(approveRes)).toContain("Proposal");
+      expect(output(approveRes)).toContain("applied");
+
+      const sessionStore = built.sessionStore;
+      const session = sessionStore.get("book-zhupianqi");
+      expect(session?.pipeline.phase()).toBe("completed");
+      expect(session?.snapshotStore.list()).toHaveLength(1);
+      const llmCalls = session!.eventBus.historyOf("llm.call");
+      expect(llmCalls.map((e) => e.agent)).toEqual([
+        "planner",
+        "writer",
+        "extractor",
+        "reconciler",
+        "auditor",
+      ]);
+      // Persistent SnapshotStore should have written .swarm/chapters/0001 to disk.
+      expect(
+        existsSync(path.join(dir, ".swarm", "chapters", "0001", "text.md")),
+      ).toBe(true);
+      expect(
+        existsSync(path.join(dir, ".swarm", "chapters", "0001", "truth.json")),
+      ).toBe(true);
+      // DecisionsLog should have recorded the consequential events to .swarm/decisions.jsonl.
+      const decisionsFile = path.join(dir, ".swarm", "decisions.jsonl");
+      expect(existsSync(decisionsFile)).toBe(true);
+      const lines = readFileSync(decisionsFile, "utf-8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type: string });
+      const types = new Set(lines.map((l) => l.type));
+      expect(types.has("pipeline.transition")).toBe(true);
+      expect(types.has("proposal.lifecycle")).toBe(true);
+      expect(types.has("audit.lifecycle")).toBe(true);
+      expect(types.has("snapshot")).toBe(true);
+      // llm.call is intentionally NOT in decisions.jsonl (it lives in llm-trace.jsonl).
+      expect(types.has("llm.call")).toBe(false);
+
+      const beginNextRes = await tools["muses_begin_chapter"]!.execute(
+        { chapter: 2, chapterTag: "buildup" },
+        ctx,
+      );
+      expect(output(beginNextRes)).toContain("Chapter 2 cycle started");
+      expect(session?.pipeline.phase()).toBe("idle");
+      await tools["muses_plan"]!.execute({}, ctx);
+      expect(session?.pipeline.phase()).toBe("awaiting_compose");
+    });
+  });
+
+  it("muses_approve rejects propagate when ctx.ask throws (user denial)", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-deny" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-deny",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({
+        directory: dir,
+        worktree: dir,
+        ask: vi.fn(async () => {
+          throw new Error("user denied");
+        }),
+      });
+
+      await tools["muses_begin_chapter"]!.execute(
+        { chapter: 1, chapterTag: "opening" },
+        ctx,
+      );
+      await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+      await tools["muses_compose"]!.execute({}, ctx);
+      await tools["muses_write"]!.execute({}, ctx);
+      await tools["muses_extract"]!.execute({}, ctx);
+      await tools["muses_reconcile"]!.execute({}, ctx);
+      await tools["muses_audit"]!.execute({}, ctx);
+
+      await expect(tools["muses_approve"]!.execute({}, ctx)).rejects.toThrow(
+        /user denied/,
+      );
+
+      const session = built.sessionStore.get("book-deny");
+      // Pipeline did NOT advance to completed; state was NOT mutated.
+      expect(session?.pipeline.phase()).not.toBe("completed");
+      expect(session?.snapshotStore.size()).toBe(0);
+    });
+  });
+
+  it("muses_revise requires explicit mode+issueIds, ctx.ask, and replaces cached draft", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-revise" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-revise",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+
+      // Walk up to awaiting_decisions
+      await tools["muses_begin_chapter"]!.execute(
+        { chapter: 1, chapterTag: "opening" },
+        ctx,
+      );
+      await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+      await tools["muses_compose"]!.execute({}, ctx);
+      await tools["muses_write"]!.execute({ targetWords: 1200 }, ctx);
+      await tools["muses_extract"]!.execute({}, ctx);
+      await tools["muses_reconcile"]!.execute({}, ctx);
+      await tools["muses_audit"]!.execute({}, ctx);
+
+      const session = built.sessionStore.get("book-revise");
+      const originalText = session!.cache.write!.chapterText;
+
+      const askSpy = ctx.ask as ReturnType<typeof vi.fn>;
+      const reviseRes = await tools["muses_revise"]!.execute(
+        { mode: "spot-fix", issueIds: ["i-warn-1"] },
+        ctx,
+      );
+      // ctx.ask was called exactly once for the revise itself.
+      expect(askSpy).toHaveBeenCalledTimes(1);
+      const askArg = askSpy.mock.calls[0]?.[0] as {
+        permission: string;
+        patterns: string[];
+        metadata?: { mode?: string; issueCount?: number };
+      };
+      expect(askArg.permission).toBe("muses.draft-mutation");
+      expect(askArg.patterns[0]).toContain("revise:spot-fix");
+      expect(askArg.metadata?.mode).toBe("spot-fix");
+      expect(askArg.metadata?.issueCount).toBe(1);
+
+      expect(output(reviseRes)).toContain("spot-fix");
+      expect(output(reviseRes)).toContain("i-warn-1");
+
+      // The cached draft should now be the revised one.
+      const newText = session!.cache.write!.chapterText;
+      expect(newText).not.toBe(originalText);
+      expect(newText).toContain("指节发白");
+      expect(session!.cache.revise?.mode).toBe("spot-fix");
+      expect(session!.cache.extract).toBeUndefined();
+      expect(session!.cache.proposal).toBeUndefined();
+      expect(session!.cache.audit).toBeUndefined();
+      expect(session!.pipeline.phase()).toBe("awaiting_review");
+      await expect(tools["muses_approve"]!.execute({}, ctx)).rejects.toThrow(
+        /no pending proposal/i,
+      );
+      await expect(tools["muses_extract"]!.execute({}, ctx)).resolves.toBeDefined();
+    });
+  });
+
+  it("hydrates runtime state from the latest disk snapshot on restart", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-hydrate" });
+      const truth = emptyRuntimeState();
+      truth.worldClock.currentChapter = 7;
+      truth.bookBible.storyFrame = "已有书籍框架";
+      truth.bookBible.roles = "林秋：主角";
+      truth.characters.push({
+        id: "lin-qiu",
+        name: "林秋",
+        role: "protagonist",
+        tags: ["杂役"],
+        knownInfo: ["红点"],
+        unknownInfo: [],
+      });
+      new FileSystemSnapshotStore({ rootDir: dir, hydrate: false }).commit({
+        chapter: 7,
+        text: "第七章正文",
+        truth,
+        candidates: null,
+        traces: [],
+        committedAt: "2026-05-20T00:00:00Z",
+        promptVersions: {},
+      });
+
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-hydrate",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+      await hooks.tool!["muses_status"]!.execute({}, ctx);
+
+      const session = built.sessionStore.get("book-hydrate")!;
+      expect(session.snapshotStore.list()).toHaveLength(1);
+      expect(session.pipeline.chapter()).toBe(7);
+      expect(session.pipeline.runtimeState().worldClock.currentChapter).toBe(7);
+      expect(session.pipeline.runtimeState().characters[0]?.name).toBe("林秋");
+      await expect(
+        hooks.tool!["muses_create_book"]!.execute(
+          {
+            bookTitle: "T",
+            genre: "G",
+            platform: "P",
+            targetChapters: 100,
+            chapterWordCount: 2000,
+          },
+          ctx,
+        ),
+      ).rejects.toThrow(/book bible already exists/i);
+    });
+  });
+
+  it("muses_revise rejects unknown issue ids and empty issueIds", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-revise-bad" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-revise-bad",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+
+      await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+      await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_compose"]!.execute({}, ctx);
+      await tools["muses_write"]!.execute({}, ctx);
+      await tools["muses_extract"]!.execute({}, ctx);
+      await tools["muses_reconcile"]!.execute({}, ctx);
+      await tools["muses_audit"]!.execute({}, ctx);
+
+      // Unknown issue id.
+      await expect(
+        tools["muses_revise"]!.execute(
+          { mode: "polish", issueIds: ["nonexistent"] },
+          ctx,
+        ),
+      ).rejects.toThrow(/not found in audit report/i);
+    });
+  });
+
+  it("muses_revise precondition rejects when no audit is cached", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-no-audit" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-no-audit",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+      await hooks.tool!["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+      const before = hooks["tool.execute.before"]!;
+      await expect(
+        before(
+          { tool: "muses_revise", sessionID: "s", callID: "c" },
+          { args: { mode: "polish", issueIds: ["x"] } },
+        ),
+      ).rejects.toThrow(/audit \/ writer \/ planner/i);
+    });
+  });
+
+  it("muses_rewind drops above-target chapters and clears their .swarm folders", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-rewind" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-rewind",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+
+      // Commit chapter 1 the normal way (approve writes a snapshot).
+      await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+      await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_compose"]!.execute({}, ctx);
+      await tools["muses_write"]!.execute({}, ctx);
+      await tools["muses_extract"]!.execute({}, ctx);
+      await tools["muses_reconcile"]!.execute({}, ctx);
+      await tools["muses_audit"]!.execute({}, ctx);
+      await tools["muses_approve"]!.execute({}, ctx);
+
+      // Sanity: chapter 1 exists on disk.
+      expect(
+        existsSync(path.join(dir, ".swarm", "chapters", "0001", "text.md")),
+      ).toBe(true);
+
+      // Hack a second snapshot directly through the SessionStore so we don't
+      // have to drive a full second cycle (which would require fresh canned
+      // responses for chapter 2 — out of scope for this test).
+      const session = built.sessionStore.get("book-rewind")!;
+      session.snapshotStore.commit({
+        chapter: 2,
+        text: "Chapter 2 draft.",
+        truth: session.pipeline.runtimeState(),
+        candidates: null,
+        traces: [],
+        committedAt: new Date().toISOString(),
+        promptVersions: {},
+      });
+      expect(
+        existsSync(path.join(dir, ".swarm", "chapters", "0002", "text.md")),
+      ).toBe(true);
+
+      // Now rewind to chapter 1. ctx.ask must be called.
+      const askSpy = ctx.ask as ReturnType<typeof vi.fn>;
+      askSpy.mockClear();
+      const rewindRes = await tools["muses_rewind"]!.execute(
+        { targetChapter: 1, reason: "chapter 2 went off the rails" },
+        ctx,
+      );
+      expect(askSpy).toHaveBeenCalledTimes(1);
+      const askArg = askSpy.mock.calls[0]?.[0] as {
+        permission: string;
+        metadata?: { targetChapter?: number; droppedChapters?: number[] };
+      };
+      expect(askArg.permission).toBe("muses.rewind");
+      expect(askArg.metadata?.targetChapter).toBe(1);
+      expect(askArg.metadata?.droppedChapters).toEqual([2]);
+
+      expect(output(rewindRes)).toContain("Restored truth");
+
+      // Disk side: chapter 2 folder is gone, chapter 1 remains.
+      expect(
+        existsSync(path.join(dir, ".swarm", "chapters", "0001")),
+      ).toBe(true);
+      expect(
+        existsSync(path.join(dir, ".swarm", "chapters", "0002")),
+      ).toBe(false);
+      expect(session.pipeline.phase()).toBe("idle");
+      expect(session.pipeline.chapter()).toBe(1);
+    });
+  });
+
+  it("muses_rewind refuses when targetChapter has no snapshot", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-rewind-bad" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-rewind-bad",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+      // No snapshots committed yet.
+      await expect(
+        hooks.tool!["muses_rewind"]!.execute(
+          { targetChapter: 5, reason: "test" },
+          ctx,
+        ),
+      ).rejects.toThrow(/no committed snapshot for chapter 5/i);
+    });
+  });
+
+  it("muses_create_book → muses_approve_book_bible seeds the BookBible + hooks", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-create" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-create",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+
+      const createRes = await tools["muses_create_book"]!.execute(
+        {
+          bookTitle: "杂役院红点",
+          genre: "仙侠",
+          platform: "起点",
+          targetChapters: 400,
+          chapterWordCount: 2500,
+          brief: "主角林秋在杂役院翻出父亲名字旁的红点，逐步揭开宗门隐秘。",
+        },
+        ctx,
+      );
+      const body = output(createRes);
+      expect(body).toContain("**Proposal**");
+      expect(body).toContain("**Seeded hooks**: 2");
+      expect(body).toContain("林秋"); // story frame preview leaked through
+
+      const session = built.sessionStore.get("book-create")!;
+      expect(session.cache.bookBible).toBeDefined();
+      // State NOT yet mutated.
+      expect(session.pipeline.runtimeState().hooks).toHaveLength(0);
+      expect(session.pipeline.runtimeState().bookBible.storyFrame).toBe("");
+
+      const askSpy = ctx.ask as ReturnType<typeof vi.fn>;
+      askSpy.mockClear();
+      const approveRes = await tools["muses_approve_book_bible"]!.execute(
+        { note: "looks good" },
+        ctx,
+      );
+      expect(askSpy).toHaveBeenCalledTimes(1);
+      const askArg = askSpy.mock.calls[0]?.[0] as {
+        permission: string;
+        patterns: string[];
+      };
+      expect(askArg.permission).toBe("muses.state-mutation");
+      expect(askArg.patterns[0]).toContain("create-book");
+      expect(output(approveRes)).toContain("Book bible applied");
+
+      const after = session.pipeline.runtimeState();
+      expect(after.bookBible.storyFrame).toContain("杂役院");
+      expect(after.bookBible.roles).toContain("林秋");
+      expect(after.bookBible.bookRules).toContain("林秋");
+      expect(after.bookBible.createdAt).toBeDefined();
+      expect(after.hooks.map((h) => h.id).sort()).toEqual(["H001", "H002"]);
+      expect(after.hooks.find((h) => h.id === "H001")?.description).toContain(
+        "红点",
+      );
+      // Provenance stamped for every BookBible slice the patch touched.
+      expect(after.provenance["bookBible/storyFrame"]?.agent).toBe("architect");
+      expect(after.provenance["hooks/H001"]?.agent).toBe("architect");
+    });
+  });
+
+  it("muses_create_book refuses when a bible already exists", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-twice" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-twice",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+      await tools["muses_create_book"]!.execute(
+        {
+          bookTitle: "T",
+          genre: "G",
+          platform: "P",
+          targetChapters: 100,
+          chapterWordCount: 2000,
+        },
+        ctx,
+      );
+      await tools["muses_approve_book_bible"]!.execute({}, ctx);
+      await expect(
+        tools["muses_create_book"]!.execute(
+          {
+            bookTitle: "T",
+            genre: "G",
+            platform: "P",
+            targetChapters: 100,
+            chapterWordCount: 2000,
+          },
+          ctx,
+        ),
+      ).rejects.toThrow(/book bible already exists/i);
+    });
+  });
+
+  it("muses_reject_book_bible leaves state blank for retry", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-reject" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-reject",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+      await tools["muses_create_book"]!.execute(
+        {
+          bookTitle: "T",
+          genre: "G",
+          platform: "P",
+          targetChapters: 100,
+          chapterWordCount: 2000,
+        },
+        ctx,
+      );
+      const rejRes = await tools["muses_reject_book_bible"]!.execute(
+        { reason: "want a different protagonist" },
+        ctx,
+      );
+      expect(String(rejRes)).toContain("rejected");
+
+      const session = built.sessionStore.get("book-reject")!;
+      expect(session.cache.bookBible).toBeUndefined();
+      expect(session.pipeline.runtimeState().bookBible.storyFrame).toBe("");
+      expect(session.pipeline.runtimeState().hooks).toEqual([]);
+
+      // Can retry immediately.
+      await expect(
+        tools["muses_create_book"]!.execute(
+          {
+            bookTitle: "T2",
+            genre: "G",
+            platform: "P",
+            targetChapters: 100,
+            chapterWordCount: 2000,
+          },
+          ctx,
+        ),
+      ).resolves.toBeDefined();
+    });
+  });
+
+  it("muses_consolidate produces a proposal; approval collapses the source summaries", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-consol" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-consol",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+
+      // Approve chapter 1 normally so the summary lands in state.
+      await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+      await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_compose"]!.execute({}, ctx);
+      await tools["muses_write"]!.execute({}, ctx);
+      await tools["muses_extract"]!.execute({}, ctx);
+      await tools["muses_reconcile"]!.execute({}, ctx);
+      await tools["muses_audit"]!.execute({}, ctx);
+      await tools["muses_approve"]!.execute({}, ctx);
+
+      const session = built.sessionStore.get("book-consol")!;
+      expect(session.pipeline.runtimeState().summaries).toHaveLength(1);
+
+      const consolRes = await tools["muses_consolidate"]!.execute(
+        { rangeStart: 1, rangeEnd: 1, volumeTitle: "卷一·红点" },
+        ctx,
+      );
+      const consolBody = output(consolRes);
+      expect(consolBody).toContain("**Proposal**");
+      expect(consolBody).toContain("**Range**: 1 – 1");
+      expect(consolBody).toContain("consolidator@0.0.1");
+      expect(session.cache.consolidation).toBeDefined();
+
+      // approve_consolidation → ctx.ask called, summaries collapse.
+      const askSpy = ctx.ask as ReturnType<typeof vi.fn>;
+      askSpy.mockClear();
+      const approveRes = await tools["muses_approve_consolidation"]!.execute(
+        { note: "looks fine" },
+        ctx,
+      );
+      expect(askSpy).toHaveBeenCalledTimes(1);
+      const askArg = askSpy.mock.calls[0]?.[0] as {
+        permission: string;
+        patterns: string[];
+      };
+      expect(askArg.permission).toBe("muses.state-mutation");
+      expect(askArg.patterns[0]).toContain("consolidate:1");
+      expect(output(approveRes)).toContain("applied");
+
+      const after = session.pipeline.runtimeState();
+      expect(after.summaries).toHaveLength(1);
+      expect(after.summaries[0]?.kind).toBe("consolidated");
+      expect(after.summaries[0]?.coversRange).toEqual({ start: 1, end: 1 });
+    });
+  });
+
+  it("muses_consolidate refuses when source chapters are missing from state", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-consol-bad" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-consol-bad",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+      // No chapters approved yet; range 1-3 has no source summaries.
+      await expect(
+        hooks.tool!["muses_consolidate"]!.execute(
+          { rangeStart: 1, rangeEnd: 3 },
+          ctx,
+        ),
+      ).rejects.toThrow(/missing chapter summaries/i);
+    });
+  });
+
+  it("muses_consolidate rejects mid-chapter (must be idle/completed)", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-consol-phase" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-consol-phase",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+
+      // Get to awaiting_review (mid-chapter) by writing but not approving.
+      await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+      await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_compose"]!.execute({}, ctx);
+      await tools["muses_write"]!.execute({}, ctx);
+
+      await expect(
+        tools["muses_consolidate"]!.execute(
+          { rangeStart: 1, rangeEnd: 1 },
+          ctx,
+        ),
+      ).rejects.toThrow(/only allowed at idle\/completed/i);
+    });
+  });
+
+  it("muses_status returns inspection metadata at any point in the cycle", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-status" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-status",
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+
+      await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+      await tools["muses_plan"]!.execute({}, ctx);
+      const status = await tools["muses_status"]!.execute({}, ctx);
+      const out = output(status);
+      expect(out).toContain("book-status");
+      expect(out).toContain("awaiting_compose");
+      expect(out).toContain("plan");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // SPIKE / task #26: muses_test_spawn — verify the tool wires SDK calls
+  // correctly with mocked session API. Real UI verification is manual.
+  // ---------------------------------------------------------------------------
+
+  it("muses_test_spawn calls session.create({parentID}) + session.prompt with explicit model/system/tools", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-spike" });
+
+      const createMock = vi.fn(async () => ({
+        data: { id: "child-sess-abc", title: "spike", parentID: "sess-1" },
+        error: undefined,
+      }));
+      const promptMock = vi.fn(async () => ({
+        data: {
+          info: {
+            id: "msg-xyz",
+            sessionID: "child-sess-abc",
+            role: "assistant",
+            modelID: "claude-sonnet-4",
+            providerID: "anthropic",
+            cost: 0.0042,
+            tokens: {
+              input: 120,
+              output: 35,
+              reasoning: 0,
+              cache: { read: 0, write: 0 },
+            },
+            finish: "stop",
+          },
+          parts: [
+            { type: "text", text: "你写得很好。" },
+            { type: "step-finish" }, // non-text parts ignored
+          ],
+        },
+        error: undefined,
+      }));
+
+      const opencodeClient = {
+        session: { create: createMock, prompt: promptMock },
+      };
+
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-spike",
+        opencodeClient,
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const tools = hooks.tool!;
+      const ctx = makeCtx({
+        directory: dir,
+        worktree: dir,
+        sessionID: "sess-1",
+      });
+
+      const res = await tools["muses_test_spawn"]!.execute(
+        {
+          providerID: "anthropic",
+          modelID: "claude-sonnet-4",
+          systemPrompt: "你是一位专业的中文编辑。",
+          userMessage: "夸我一句。",
+          title: "Spike A",
+        },
+        ctx,
+      );
+
+      // session.create called with parentID = ctx.sessionID
+      expect(createMock).toHaveBeenCalledTimes(1);
+      const createArg = createMock.mock.calls[0]?.[0] as {
+        body: { parentID: string; title: string };
+      };
+      expect(createArg.body.parentID).toBe("sess-1");
+      expect(createArg.body.title).toBe("Spike A");
+
+      // session.prompt called with all four key fields
+      expect(promptMock).toHaveBeenCalledTimes(1);
+      const promptArg = promptMock.mock.calls[0]?.[0] as {
+        path: { id: string };
+        body: {
+          model: { providerID: string; modelID: string };
+          system: string;
+          tools: Record<string, boolean>;
+          parts: Array<{ type: string; text?: string }>;
+        };
+      };
+      expect(promptArg.path.id).toBe("child-sess-abc");
+      expect(promptArg.body.model).toEqual({
+        providerID: "anthropic",
+        modelID: "claude-sonnet-4",
+      });
+      expect(promptArg.body.system).toBe("你是一位专业的中文编辑。");
+      expect(promptArg.body.tools).toEqual({}); // no tools for worker subagents
+      expect(promptArg.body.parts[0]).toEqual({
+        type: "text",
+        text: "夸我一句。",
+      });
+
+      // Tool output captures child session id, model, tokens, response text
+      const body = output(res);
+      expect(body).toContain("child-sess-abc");
+      expect(body).toContain("anthropic/claude-sonnet-4");
+      expect(body).toContain("input=120");
+      expect(body).toContain("output=35");
+      expect(body).toContain("你写得很好。");
+      expect(body).toContain("Spike verification checklist");
+    });
+  });
+
+  it("muses_test_spawn throws when opencodeClient not wired (test harness path)", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-spike-no-client" });
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-spike-no-client",
+        // No opencodeClient → simulates running outside real OmO runtime
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+      await expect(
+        hooks.tool!["muses_test_spawn"]!.execute(
+          {
+            providerID: "anthropic",
+            modelID: "claude-sonnet-4",
+            systemPrompt: "x",
+            userMessage: "y",
+          },
+          ctx,
+        ),
+      ).rejects.toThrow(/OpencodeClient not wired/i);
+    });
+  });
+
+  it("muses_test_spawn surfaces session.prompt errors instead of silently dropping (NoSilentFallback)", async () => {
+    await withTempDir(async (dir) => {
+      writeMusesConfig(dir, { bookId: "book-spike-err" });
+      const opencodeClient = {
+        session: {
+          create: vi.fn(async () => ({
+            data: { id: "c", title: "t", parentID: "p" },
+            error: undefined,
+          })),
+          prompt: vi.fn(async () => ({
+            data: undefined,
+            error: { code: "rate_limit", message: "throttled by upstream" },
+          })),
+        },
+      };
+      const { built, pluginInput } = buildHarness({
+        directory: dir,
+        bookId: "book-spike-err",
+        opencodeClient,
+      });
+      const hooks = await built.module.server(pluginInput, undefined);
+      const ctx = makeCtx({ directory: dir, worktree: dir });
+      await expect(
+        hooks.tool!["muses_test_spawn"]!.execute(
+          {
+            providerID: "anthropic",
+            modelID: "claude-sonnet-4",
+            systemPrompt: "x",
+            userMessage: "y",
+          },
+          ctx,
+        ),
+      ).rejects.toThrow(/session\.prompt failed.*rate_limit/i);
+    });
+  });
+});

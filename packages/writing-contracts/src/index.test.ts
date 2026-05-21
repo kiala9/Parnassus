@@ -1,0 +1,257 @@
+/**
+ * Sanity tests for the contract surface. These do not validate semantics
+ * — only that every schema parses a minimal valid value and rejects an
+ * obvious invalid one. Behavioral testing lives in writing-core /
+ * writing-agents.
+ */
+
+import { describe, expect, it } from "vitest";
+import {
+  MUSES_CONTRACTS_VERSION,
+  RuntimeStateSchema,
+  RuntimeStateDeltaSchema,
+  StatePatchProposalSchema,
+  AuditReportSchema,
+  LlmCallEventSchema,
+  DegradationEventSchema,
+  MusesEventSchema,
+  RouterConfigSchema,
+  PipelinePhaseSchema,
+  isAllowedTransition,
+  emptyRuntimeState,
+  partitionIssues,
+  hasBlockingIssues,
+} from "./index.js";
+import {
+  ProposalLifecycleEventSchema,
+  SnapshotEventSchema,
+} from "./events.js";
+
+describe("MUSES_CONTRACTS_VERSION", () => {
+  it("is exported", () => {
+    expect(MUSES_CONTRACTS_VERSION).toBe("0.0.1");
+  });
+});
+
+describe("RuntimeState", () => {
+  it("accepts the empty initial state", () => {
+    const parsed = RuntimeStateSchema.safeParse(emptyRuntimeState());
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects a state with negative chapter number", () => {
+    const parsed = RuntimeStateSchema.safeParse({
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: -1 },
+    });
+    expect(parsed.success).toBe(false);
+  });
+});
+
+describe("RuntimeStateDelta", () => {
+  it("accepts a minimal delta", () => {
+    const parsed = RuntimeStateDeltaSchema.safeParse({
+      chapter: 1,
+      summaryAppends: [],
+      notes: [],
+    });
+    expect(parsed.success).toBe(true);
+  });
+});
+
+describe("StatePatchProposal", () => {
+  it("requires a fully-specified generatedBy block", () => {
+    const parsed = StatePatchProposalSchema.safeParse({
+      proposalId: "p-1",
+      generatedAt: "2026-05-20T00:00:00Z",
+      generatedBy: {
+        agent: "reconciler",
+        agentVersion: "0.0.1",
+        promptVersion: "0.0.1",
+        model: "mock-model",
+        provider: "mock",
+      },
+      chapter: 1,
+      jsonDelta: { chapter: 1, summaryAppends: [], notes: [] },
+      diffView: { line: "", table: "", yamlPatch: "" },
+      rationale: "test",
+    });
+    expect(parsed.success).toBe(true);
+  });
+});
+
+describe("AuditReport", () => {
+  it("partitions issues by severity and detects blocking", () => {
+    const report = AuditReportSchema.parse({
+      reportId: "r-1",
+      generatedAt: "2026-05-20T00:00:00Z",
+      chapter: 1,
+      passed: false,
+      issues: [
+        { id: "i1", severity: "block", dimension: "OOC", description: "x" },
+        { id: "i2", severity: "warn", dimension: "Pacing", description: "y" },
+        { id: "i3", severity: "info", dimension: "Style", description: "z" },
+      ],
+      summary: "1 block, 1 warn, 1 info",
+      generatedBy: {
+        agent: { name: "auditor", version: "0.0.1" },
+        promptRef: { agent: "auditor", version: "0.0.1", language: "zh", domain: "webnovel" },
+        model: "mock-model",
+        provider: "mock",
+      },
+    });
+    expect(hasBlockingIssues(report)).toBe(true);
+    const buckets = partitionIssues(report);
+    expect(buckets.block).toHaveLength(1);
+    expect(buckets.warn).toHaveLength(1);
+    expect(buckets.info).toHaveLength(1);
+  });
+});
+
+describe("Events", () => {
+  it("accepts a valid LlmCallEvent and discriminates via union", () => {
+    const event = {
+      type: "llm.call" as const,
+      eventId: "e1",
+      timestamp: "2026-05-20T00:00:00Z",
+      bookId: "book-1",
+      chapter: 1,
+      agent: "writer",
+      stage: "writing" as const,
+      route: {
+        matched: true,
+        matchedIndex: 0,
+        provider: "mock",
+        model: "mock-model",
+        temperature: 0.7,
+      },
+      promptHash: "abc",
+      durationMs: 100,
+      status: "success" as const,
+    };
+    const parsed = MusesEventSchema.safeParse(event);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.type).toBe("llm.call");
+    }
+    const direct = LlmCallEventSchema.safeParse(event);
+    expect(direct.success).toBe(true);
+  });
+
+  it("accepts a DegradationEvent", () => {
+    const parsed = DegradationEventSchema.safeParse({
+      type: "degradation",
+      eventId: "e2",
+      timestamp: "2026-05-20T00:00:00Z",
+      bookId: "book-1",
+      source: "router",
+      reason: "no route matched",
+      attemptedAction: "lookup route for agent=writer",
+      fallbackAction: "used defaults",
+    });
+    expect(parsed.success).toBe(true);
+  });
+});
+
+describe("RouterConfig", () => {
+  it("accepts a config with defaults only", () => {
+    const parsed = RouterConfigSchema.safeParse({
+      defaults: { provider: "anthropic", model: "sonnet-4", temperature: 0.7 },
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("accepts condition-based routes", () => {
+    const parsed = RouterConfigSchema.safeParse({
+      defaults: { provider: "anthropic", model: "sonnet-4", temperature: 0.7 },
+      routes: [
+        {
+          agent: "writer",
+          when: { chapterTag: "climax" },
+          model: "opus-4",
+          temperature: 0.85,
+        },
+      ],
+    });
+    expect(parsed.success).toBe(true);
+  });
+});
+
+describe("PipelinePhase / transitions", () => {
+  it("recognises legal transitions", () => {
+    expect(isAllowedTransition("idle", "awaiting_plan", "user-invoke")).toBe(
+      true,
+    );
+    expect(isAllowedTransition("writing", "awaiting_review", "auto")).toBe(
+      true,
+    );
+    // The big invariant: Writer must stop at awaiting_review, no auto
+    // transition out of it.
+    expect(isAllowedTransition("awaiting_review", "extracting", "auto")).toBe(
+      false,
+    );
+  });
+
+  it("rejects illegal transitions", () => {
+    expect(
+      isAllowedTransition("idle", "completed", "user-invoke"),
+    ).toBe(false);
+  });
+
+  it("parses every defined phase via the schema", () => {
+    for (const phase of [
+      "idle",
+      "awaiting_plan",
+      "writing",
+      "awaiting_review",
+      "completed",
+    ] as const) {
+      expect(PipelinePhaseSchema.safeParse(phase).success).toBe(true);
+    }
+  });
+});
+
+describe("events: archivePath additions", () => {
+  it("accepts optional archivePath on proposal.lifecycle rejected", () => {
+    const parsed = ProposalLifecycleEventSchema.parse({
+      type: "proposal.lifecycle",
+      eventId: "p-1",
+      timestamp: "2026-05-21T00:00:00Z",
+      bookId: "book-1",
+      proposalId: "prop-1",
+      action: "rejected",
+      actor: "user",
+      archivePath: "/abs/path/to/archive.json",
+    });
+    expect(parsed.archivePath).toBe("/abs/path/to/archive.json");
+  });
+
+  it("accepts optional archivePath + targetChapter on snapshot rewound", () => {
+    const parsed = SnapshotEventSchema.parse({
+      type: "snapshot",
+      eventId: "s-1",
+      timestamp: "2026-05-21T00:00:00Z",
+      bookId: "book-1",
+      action: "rewound",
+      artifacts: [],
+      targetChapter: 47,
+      archivePath: "/abs/path/to/rewound-bucket",
+    });
+    expect(parsed.targetChapter).toBe(47);
+    expect(parsed.archivePath).toBe("/abs/path/to/rewound-bucket");
+  });
+
+  it("still parses events without archivePath (back-compat)", () => {
+    expect(() =>
+      ProposalLifecycleEventSchema.parse({
+        type: "proposal.lifecycle",
+        eventId: "p-1",
+        timestamp: "2026-05-21T00:00:00Z",
+        bookId: "book-1",
+        proposalId: "prop-1",
+        action: "approved",
+        actor: "user",
+      }),
+    ).not.toThrow();
+  });
+});

@@ -1,0 +1,456 @@
+/**
+ * End-to-end smoke test for the P0 chain.
+ *
+ * Wires the real agent classes (consuming the real writing-prompts) into
+ * a Pipeline backed by MockProvider. Asserts:
+ *   - chain runs idle → planning → composing → writing → awaiting_review
+ *   - explicit invoke advances through extract → reconcile → audit
+ *   - approve() applies the proposal, commits a snapshot, lands on completed
+ *   - all expected event types emit at least once
+ *   - degradation events fire when a route doesn't match
+ */
+
+import { describe, expect, it } from "vitest";
+import {
+  AgentRegistry,
+  EventBus,
+  InMemorySnapshotStore,
+  InstrumentedLLMClient,
+  MockProvider,
+  Pipeline,
+  Router,
+} from "@muses/writing-core";
+import {
+  type Character,
+  type Hook,
+  type RouterConfig,
+  type RuntimeState,
+  emptyRuntimeState,
+} from "@muses/writing-contracts";
+import {
+  ComposerAgent,
+  ExtractorAgent,
+  PlannerAgent,
+  ReconcilerAgent,
+  WriterAgent,
+  AuditorAgent,
+  type PlannerOutput,
+  type ComposerOutput,
+} from "./index.js";
+
+// ---------------------------------------------------------------------------
+// Canned LLM responses shaped to match each agent's parser
+// ---------------------------------------------------------------------------
+
+const PLANNER_CANNED = `---
+chapter: 1
+goal: 让林秋从杂役院偷出第一份父亲案卷线索
+isGoldenOpening: true
+chapterTag: opening
+threadRefs:
+  - H001
+---
+
+## 当前任务
+林秋夜探杂役院文书房，从落灰名册里翻出父亲名字旁的红点标记。
+
+## 读者此刻在等什么
+读者想看主角到底是不是杂役。本章给一个"被压住但暗藏锋芒"的反差。
+
+## 该兑现的 / 暂不掀的
+- 该兑现：H001 父亲名字红点 → 第一次落地，但还不解释
+- 暂不掀：H002 守门师兄的真实身份 → 留到第 3 章
+
+## 日常/过渡承担什么任务
+不适用 - 本章是夜探高压章。
+
+## 关键抉择过三连问
+- 主角本章最关键的选择：进文书房还是退回。
+  - 为什么这么做？查父亲案卷是他的核心驱动
+  - 符合当前利益吗？符合，被发现的风险可控
+  - 符合他的人设吗？符合，他从不轻易认命
+
+## 章尾必须发生的改变
+- 信息改变：林秋知道父亲名字旁有红点
+- 关系改变：未触发
+- 物理改变：偷出一页残纸
+
+## 本章 hook 账
+open:
+- [new] 文书房落灰角落里红点的含义 || 理由：种下后等到第 5 章揭
+
+advance:
+- H001 父亲名字红点 → planted → near_payoff
+
+resolve:
+
+defer:
+
+## 不要做
+- 不要写林秋直接打斗
+- 不要交代红点的具体含义`;
+
+const WRITER_CANNED = `=== CHAPTER_TITLE ===
+红点
+
+=== CHAPTER_CONTENT ===
+林秋蹲在文书房的窗外，夜风从瓦片缝里钻进来，凉得他的指节发白。
+
+他翻了三本名册才找到那一页。父亲的名字写在末尾，被一个红点盖住。
+
+红点不大，墨色已经发干。但林秋知道，这种红点在杂役院只用来标三种人。
+
+他撕下那一页，揣进怀里。窗外，更夫的梆子刚响过三声。
+
+他没听见身后那双眼睛是从哪个时辰开始盯着他的。`;
+
+const EXTRACTOR_CANNED = JSON.stringify({
+  chapter: 1,
+  characterActions: [
+    {
+      character: "林秋",
+      action: "夜探文书房，翻名册找到父亲名字旁的红点",
+      scene: "文书房窗外",
+    },
+  ],
+  locationChanges: [
+    { character: "林秋", from: "杂役院", to: "文书房窗外" },
+  ],
+  resourceChanges: [
+    { character: "林秋", delta: "+1 残纸（撕下的父亲名字页）", source: "文书房名册" },
+  ],
+  relationshipChanges: [],
+  emotionChanges: [],
+  informationFlow: [
+    {
+      character: "林秋",
+      learned: "父亲名字旁有红点",
+      source: "亲眼看见名册",
+    },
+  ],
+  plotThreadActivity: [
+    {
+      kind: "advanced",
+      hookId: "H001",
+      progress: "红点首次落地",
+    },
+    {
+      kind: "new",
+      description: "暗中盯着林秋的眼睛",
+    },
+  ],
+  timeMarkers: [{ marker: "更夫三声", spans: "约凌晨" }],
+  physicalState: [],
+});
+
+const RECONCILER_CANNED = JSON.stringify({
+  chapter: 1,
+  delta: {
+    chapter: 1,
+    worldClockPatch: { currentChapter: 1 },
+    characterOps: {
+      upsert: [
+        {
+          id: "lin-qiu",
+          name: "林秋",
+          role: "protagonist",
+          tags: ["杂役"],
+          currentLocation: "文书房窗外",
+          currentState: "持有撕下的父亲名字残纸",
+          knownInfo: ["父亲名字旁有红点"],
+          unknownInfo: [],
+        },
+      ],
+      remove: [],
+    },
+    hookOps: {
+      upsert: [
+        {
+          id: "H001",
+          description: "父亲名字旁的红点",
+          status: "near_payoff",
+          type: "mystery",
+          startChapter: 0,
+          lastAdvancedChapter: 1,
+          expectedPayoff: "解释红点含义并把父亲案卷扩到完整真相",
+          payoffTiming: "mid-arc",
+          promoted: true,
+          coreHook: true,
+          dependsOn: [],
+          notes: "本章首次在文书房落地",
+        },
+      ],
+      mention: [],
+      resolve: [],
+      defer: [],
+    },
+    summaryAppends: [
+      {
+        chapter: 1,
+        title: "红点",
+        characters: ["林秋"],
+        events: "林秋夜探文书房，翻出父亲名字旁的红点并撕下残纸",
+        stateChanges: "持有残纸；知晓红点存在",
+        hookActivity: "H001 → near_payoff",
+        mood: "压抑+紧张",
+        chapterType: "opening",
+      },
+    ],
+    notes: [],
+  },
+  rationale:
+    "H001 从 planted 推进到 near_payoff：本章红点真正落到名册可见位置；新角色 lin-qiu 首次入库；新候选'暗中盯着的眼睛'放进 notes 等下游分配 hook id。",
+});
+
+const AUDITOR_CANNED = JSON.stringify({
+  passed: true,
+  overall_score: 88,
+  issues: [
+    {
+      id: "issue-001",
+      severity: "info",
+      dimension: "节奏",
+      description: "结尾'他没听见身后那双眼睛'是经典悬念句，但与下章衔接需注意。",
+    },
+  ],
+  summary: "1 个 info 级提示，无 block / warn。本章按 memo 落地完整。",
+});
+
+// ---------------------------------------------------------------------------
+// Test
+// ---------------------------------------------------------------------------
+
+function buildBook(): {
+  pipeline: Pipeline;
+  bus: EventBus;
+  snapshotStore: InMemorySnapshotStore;
+} {
+  const bus = new EventBus();
+  const router = new Router({
+    defaults: { provider: "mock", model: "mock-model", temperature: 0.7 },
+    routes: [
+      {
+        agent: "writer",
+        when: { chapterTag: "opening" },
+        model: "mock-opus",
+        temperature: 0.8,
+      },
+    ],
+  } satisfies RouterConfig);
+  const snapshotStore = new InMemorySnapshotStore();
+
+  const provider = new MockProvider()
+    .whenAgent("你是这本小说的创作总编", PLANNER_CANNED)
+    .whenAgent("你是一位专业的中文网文作家", WRITER_CANNED)
+    .whenAgent("你是事实抓取专家", EXTRACTOR_CANNED)
+    .whenAgent("你是状态对账师", RECONCILER_CANNED)
+    .whenAgent("你是严格的中文网文结构审稿编辑", AUDITOR_CANNED);
+
+  const llm = new InstrumentedLLMClient(provider, bus);
+  const registry = new AgentRegistry();
+  registry.register(new PlannerAgent());
+  registry.register(new ComposerAgent());
+  registry.register(new WriterAgent());
+  registry.register(new ExtractorAgent());
+  registry.register(new ReconcilerAgent());
+  registry.register(new AuditorAgent());
+
+  const initialState: RuntimeState = {
+    ...emptyRuntimeState(),
+    hooks: [
+      {
+        id: "H001",
+        description: "父亲案卷",
+        status: "planted",
+        type: "mystery",
+        startChapter: 0,
+        lastAdvancedChapter: 0,
+        expectedPayoff: "查明父亲死因",
+        payoffTiming: "mid-arc",
+        promoted: false,
+        coreHook: true,
+        dependsOn: [],
+      } satisfies Hook,
+    ],
+  };
+
+  const pipeline = new Pipeline({
+    bus,
+    router,
+    snapshotStore,
+    registry,
+    llm,
+    bookId: "book-tunpian",
+    initialState,
+  });
+
+  return { pipeline, bus, snapshotStore };
+}
+
+describe("Muses P0 smoke test — full chain end-to-end", () => {
+  it("runs plan → compose → write → halts at awaiting_review", async () => {
+    const { pipeline, bus } = buildBook();
+    pipeline.beginChapter(1, "opening");
+
+    const planResult = (await pipeline.plan({
+      chapterNumber: 1,
+      isGoldenOpening: true,
+    })) as PlannerOutput;
+    expect(planResult.frontmatter.goal).toContain("林秋");
+    expect(pipeline.phase()).toBe("awaiting_compose");
+
+    const composeResult = (await pipeline.compose({
+      plan: planResult,
+      runtimeState: pipeline.runtimeState(),
+    })) as ComposerOutput;
+    expect(composeResult.ruleStack.hard.length).toBeGreaterThan(0);
+    expect(pipeline.phase()).toBe("awaiting_write");
+
+    const writeResult = (await pipeline.write({
+      context: composeResult,
+      memo: planResult.body,
+      targetWords: 3000,
+    })) as { chapterTitle: string; chapterText: string };
+    expect(writeResult.chapterTitle).toBe("红点");
+    expect(writeResult.chapterText).toContain("林秋");
+
+    // CORE PROMISE: pipeline halts at awaiting_review
+    expect(pipeline.phase()).toBe("awaiting_review");
+
+    // The router matched our climax-tag route, so we should NOT see a
+    // route-fallback degradation for the writer call.
+    const llmCalls = bus.historyOf("llm.call");
+    const writerCall = llmCalls.find((e) => e.agent === "writer");
+    expect(writerCall).toBeDefined();
+    expect(writerCall?.route.matched).toBe(true);
+    expect(writerCall?.route.model).toBe("mock-opus");
+  });
+
+  it("explicit invoke advances through extract → reconcile → audit", async () => {
+    const { pipeline } = buildBook();
+    pipeline.beginChapter(1, "opening");
+    const planResult = (await pipeline.plan({
+      chapterNumber: 1,
+      isGoldenOpening: true,
+    })) as PlannerOutput;
+    const composeResult = (await pipeline.compose({
+      plan: planResult,
+      runtimeState: pipeline.runtimeState(),
+    })) as ComposerOutput;
+    const writeResult = (await pipeline.write({
+      context: composeResult,
+      memo: planResult.body,
+      targetWords: 3000,
+    })) as { chapterTitle: string; chapterText: string };
+
+    const extractResult = await pipeline.extract({
+      chapterNumber: 1,
+      chapterTitle: writeResult.chapterTitle,
+      chapterText: writeResult.chapterText,
+    });
+    expect(pipeline.phase()).toBe("awaiting_reconcile");
+
+    const proposal = await pipeline.reconcile({
+      chapterNumber: 1,
+      candidates: extractResult,
+      currentTruth: pipeline.runtimeState(),
+    });
+    expect(proposal.proposalId).toMatch(/^prop-/);
+    expect(proposal.jsonDelta.chapter).toBe(1);
+    expect(proposal.diffView.line.length).toBeGreaterThan(0);
+    expect(pipeline.phase()).toBe("awaiting_audit");
+
+    const report = await pipeline.audit({
+      chapterNumber: 1,
+      chapterTitle: writeResult.chapterTitle,
+      chapterText: writeResult.chapterText,
+      memo: planResult.body,
+      currentTruth: pipeline.runtimeState(),
+    });
+    expect(report.passed).toBe(true);
+    expect(pipeline.phase()).toBe("awaiting_decisions");
+  });
+
+  it("approve applies proposal, commits snapshot, lands on completed", async () => {
+    const { pipeline, snapshotStore, bus } = buildBook();
+    pipeline.beginChapter(1, "opening");
+
+    const planResult = (await pipeline.plan({
+      chapterNumber: 1,
+      isGoldenOpening: true,
+    })) as PlannerOutput;
+    const composeResult = (await pipeline.compose({
+      plan: planResult,
+      runtimeState: pipeline.runtimeState(),
+    })) as ComposerOutput;
+    const writeResult = (await pipeline.write({
+      context: composeResult,
+      memo: planResult.body,
+      targetWords: 3000,
+    })) as { chapterTitle: string; chapterText: string };
+    const extractResult = await pipeline.extract({
+      chapterNumber: 1,
+      chapterTitle: writeResult.chapterTitle,
+      chapterText: writeResult.chapterText,
+    });
+    await pipeline.reconcile({
+      chapterNumber: 1,
+      candidates: extractResult,
+      currentTruth: pipeline.runtimeState(),
+    });
+    await pipeline.audit({
+      chapterNumber: 1,
+      chapterTitle: writeResult.chapterTitle,
+      chapterText: writeResult.chapterText,
+      memo: planResult.body,
+      currentTruth: pipeline.runtimeState(),
+    });
+    const newState = pipeline.approve();
+
+    expect(pipeline.phase()).toBe("completed");
+    expect(newState.worldClock.currentChapter).toBe(1);
+    expect(newState.characters.some((c: Character) => c.id === "lin-qiu")).toBe(
+      true,
+    );
+    expect(newState.hooks.find((h: Hook) => h.id === "H001")?.status).toBe(
+      "near_payoff",
+    );
+    expect(newState.summaries).toHaveLength(1);
+    expect(snapshotStore.size()).toBe(1);
+    const snap = snapshotStore.get(1);
+    expect(snap?.text).toContain("林秋");
+
+    // Verify the event surface
+    expect(bus.historyOf("llm.call").length).toBe(5); // planner/writer/extractor/reconciler/auditor
+    expect(bus.historyOf("pipeline.transition").length).toBeGreaterThan(7);
+    expect(bus.historyOf("proposal.lifecycle").length).toBe(2); // created + applied
+    expect(bus.historyOf("audit.lifecycle").length).toBe(1);
+    expect(bus.historyOf("snapshot").length).toBe(1);
+  });
+
+  it("emits a degradation event when no route matches", async () => {
+    const { pipeline, bus } = buildBook();
+    // Use a non-opening tag — the writer route is opening-only, so other
+    // chapter tags will hit the router fallback.
+    pipeline.beginChapter(2, "buildup");
+    const planResult = (await pipeline.plan({
+      chapterNumber: 2,
+    })) as PlannerOutput;
+    const composeResult = (await pipeline.compose({
+      plan: planResult,
+      runtimeState: pipeline.runtimeState(),
+    })) as ComposerOutput;
+    await pipeline.write({
+      context: composeResult,
+      memo: planResult.body,
+      targetWords: 3000,
+    });
+    const degradations = bus.historyOf("degradation");
+    // Writer call for buildup chapter has no matching route → fallback.
+    expect(degradations.length).toBeGreaterThan(0);
+    const writerDeg = degradations.find((d) =>
+      d.attemptedAction.includes("writer"),
+    );
+    expect(writerDeg).toBeDefined();
+  });
+});

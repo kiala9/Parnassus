@@ -1,0 +1,195 @@
+/**
+ * FileSystemSnapshotStore — per-chapter artifacts on disk.
+ *
+ * Layout (per plan §5):
+ *   <rootDir>/.swarm/chapters/<NNNN>/
+ *     text.md            # chapter prose (post Writer / post Reviser)
+ *     truth.json         # full RuntimeState after this chapter's proposal applied
+ *     extractor.json     # candidate pool for reconciler replay
+ *     llm-trace.jsonl    # one JSON event per line for this chapter's LLM calls
+ *
+ * Chapter folders are zero-padded to 4 digits so `ls` / `git diff` is stable
+ * past 99 chapters.
+ *
+ * `rewind(N)` deletes every chapter folder strictly greater than N and
+ * returns the truth at N (or undefined if N has no snapshot).
+ *
+ * The store is a strict superset of InMemorySnapshotStore — every commit
+ * also goes into an in-memory cache so callers don't pay disk I/O per
+ * `get` / `list`. The disk is the source of truth on construction (we
+ * read existing chapter folders on init).
+ */
+
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import type {
+  LlmCallEvent,
+  RuntimeState,
+} from "@muses/writing-contracts";
+import type { ChapterSnapshot, SnapshotStore } from "./snapshot-store.js";
+
+export interface FileSystemSnapshotStoreOptions {
+  /** Project root for the book. `.swarm/` will live inside this directory. */
+  readonly rootDir: string;
+  /**
+   * If true, scan rootDir/.swarm/chapters at construction time and hydrate
+   * the in-memory cache. Default true — only flip off in tests that build
+   * a fresh store and don't care about disk state.
+   */
+  readonly hydrate?: boolean;
+}
+
+const PAD = 4;
+
+export class FileSystemSnapshotStore implements SnapshotStore {
+  private readonly rootDir: string;
+  private readonly snapshots = new Map<number, ChapterSnapshot>();
+
+  constructor(options: FileSystemSnapshotStoreOptions) {
+    this.rootDir = options.rootDir;
+    if (options.hydrate !== false) {
+      this.hydrate();
+    }
+  }
+
+  commit(snapshot: ChapterSnapshot): void {
+    this.snapshots.set(snapshot.chapter, snapshot);
+    const dir = this.chapterDir(snapshot.chapter);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "text.md"), snapshot.text, "utf-8");
+    writeFileSync(
+      path.join(dir, "truth.json"),
+      JSON.stringify(snapshot.truth, null, 2),
+      "utf-8",
+    );
+    writeFileSync(
+      path.join(dir, "extractor.json"),
+      JSON.stringify(snapshot.candidates ?? null, null, 2),
+      "utf-8",
+    );
+    const trace = snapshot.traces.map((e) => JSON.stringify(e)).join("\n");
+    writeFileSync(
+      path.join(dir, "llm-trace.jsonl"),
+      trace.length > 0 ? trace + "\n" : "",
+      "utf-8",
+    );
+    writeFileSync(
+      path.join(dir, "meta.json"),
+      JSON.stringify(
+        {
+          chapter: snapshot.chapter,
+          committedAt: snapshot.committedAt,
+          promptVersions: snapshot.promptVersions,
+        },
+        null,
+        2,
+      ),
+      "utf-8",
+    );
+  }
+
+  get(chapter: number): ChapterSnapshot | undefined {
+    return this.snapshots.get(chapter);
+  }
+
+  list(): readonly ChapterSnapshot[] {
+    return [...this.snapshots.values()].sort(
+      (a, b) => a.chapter - b.chapter,
+    );
+  }
+
+  rewind(targetChapter: number): RuntimeState | undefined {
+    const target = this.snapshots.get(targetChapter);
+    if (!target) return undefined;
+    for (const ch of [...this.snapshots.keys()]) {
+      if (ch > targetChapter) {
+        this.snapshots.delete(ch);
+        const dir = this.chapterDir(ch);
+        if (existsSync(dir)) {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    }
+    return target.truth;
+  }
+
+  clear(): void {
+    this.snapshots.clear();
+    const chaptersRoot = path.join(this.rootDir, ".swarm", "chapters");
+    if (existsSync(chaptersRoot)) {
+      rmSync(chaptersRoot, { recursive: true, force: true });
+    }
+  }
+
+  size(): number {
+    return this.snapshots.size;
+  }
+
+  private chapterDir(chapter: number): string {
+    const padded = String(chapter).padStart(PAD, "0");
+    return path.join(this.rootDir, ".swarm", "chapters", padded);
+  }
+
+  /** Read whatever chapters already exist on disk into the in-memory cache. */
+  private hydrate(): void {
+    const chaptersRoot = path.join(this.rootDir, ".swarm", "chapters");
+    if (!existsSync(chaptersRoot)) return;
+    for (const entry of readdirSync(chaptersRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const chapterNum = Number(entry.name);
+      if (!Number.isInteger(chapterNum) || chapterNum < 0) continue;
+      const dir = path.join(chaptersRoot, entry.name);
+      try {
+        const text = readFileSync(path.join(dir, "text.md"), "utf-8");
+        const truth = JSON.parse(
+          readFileSync(path.join(dir, "truth.json"), "utf-8"),
+        ) as RuntimeState;
+        const candidatesRaw = readFileSync(
+          path.join(dir, "extractor.json"),
+          "utf-8",
+        );
+        const candidates = candidatesRaw.trim().length > 0
+          ? (JSON.parse(candidatesRaw) as unknown)
+          : null;
+        const traceRaw = existsSync(path.join(dir, "llm-trace.jsonl"))
+          ? readFileSync(path.join(dir, "llm-trace.jsonl"), "utf-8")
+          : "";
+        const traces = traceRaw
+          .split("\n")
+          .filter((line) => line.trim().length > 0)
+          .map((line) => JSON.parse(line) as LlmCallEvent);
+        const metaRaw = existsSync(path.join(dir, "meta.json"))
+          ? readFileSync(path.join(dir, "meta.json"), "utf-8")
+          : '{"committedAt":"","promptVersions":{}}';
+        const meta = JSON.parse(metaRaw) as {
+          committedAt?: string;
+          promptVersions?: Record<string, string>;
+        };
+        this.snapshots.set(chapterNum, {
+          chapter: chapterNum,
+          text,
+          truth,
+          candidates,
+          traces,
+          committedAt: meta.committedAt ?? "",
+          promptVersions: meta.promptVersions ?? {},
+        });
+      } catch {
+        // No silent fallback policy: hydration errors should surface to the
+        // user, but they should not block the store from working — re-throw
+        // so the operator sees the corrupt chapter, and they can manually
+        // intervene (move the chapter aside).
+        throw new Error(
+          `FileSystemSnapshotStore: failed to hydrate chapter ${chapterNum} at ${dir}. Move the chapter folder aside and retry.`,
+        );
+      }
+    }
+  }
+}
