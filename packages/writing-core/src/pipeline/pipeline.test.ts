@@ -444,3 +444,65 @@ describe("Pipeline.rejectConsolidation archive integration", () => {
     }
   });
 });
+
+describe("Pipeline.rejectBookBible archive integration", () => {
+  it("archives the book bible and emits archivePath", async () => {
+    const h = buildHarness();
+    // Mock architect to return ArchitectOutput shape directly. Pipeline
+    // builds the StatePatchProposal from this — the proposalId is generated
+    // internally with prefix "bb".
+    h.registry.register(
+      makeLlmHandler("architect", {
+        storyFrame: "story",
+        volumeMap: "volumes",
+        roles: "roles",
+        bookRules: "rules",
+        pendingHooks: "",
+        rawResponse: "",
+      }),
+    );
+
+    const archiveStore = new InMemoryArchiveStore();
+    const pipe = new Pipeline({ ...h, bookId: "book-1", archiveStore });
+
+    const proposal = await pipe.createBook({
+      bookTitle: "T",
+      genre: "G",
+      platform: "P",
+      targetChapters: 100,
+      chapterWordCount: 2000,
+    });
+    expect(pipe.pendingBookBibleProposal()).toBeDefined();
+
+    pipe.rejectBookBible("want a different protagonist", "user");
+    expect(pipe.pendingBookBibleProposal()).toBeUndefined();
+
+    // Archive recorded the rejected book bible. Filter by type to
+    // discriminate from any other archives in the store.
+    const list = archiveStore.list({
+      kind: "rejected",
+      type: "book-bible",
+    });
+    expect(list).toHaveLength(1);
+    expect(list[0]!.type).toBe("book-bible");
+    expect(list[0]!.proposalId).toBe(proposal.proposalId);
+
+    // Lifecycle event has archivePath pointing at the archive entry.
+    const rejectEvent = h.bus
+      .historyOf("proposal.lifecycle")
+      .find((e) => e.action === "rejected");
+    expect(rejectEvent).toBeDefined();
+    expect(rejectEvent!.archivePath).toBe(list[0]!.archivePath);
+    expect(rejectEvent!.note).toBe("want a different protagonist");
+    expect(rejectEvent!.chapter).toBe(0);
+
+    // Payload includes the original proposal + reject context.
+    const archived = archiveStore.read(list[0]!.archivePath);
+    expect(archived.archive.kind).toBe("rejected");
+    if (archived.archive.kind === "rejected") {
+      expect(archived.archive.type).toBe("book-bible");
+      expect(archived.archive.decidedBy).toBe("user");
+      expect(archived.archive.reason).toBe("want a different protagonist");
+    }
+  });
+});

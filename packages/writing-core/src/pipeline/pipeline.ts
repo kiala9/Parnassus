@@ -728,6 +728,23 @@ export class Pipeline {
     if (!this.pendingBookBible) {
       throw new Error("Pipeline.rejectBookBible: no pending book bible");
     }
+
+    // Archive FIRST — failure here must NOT clear pendingBookBible so the
+    // user can retry. The lifecycle emit + clear only happen after the
+    // archive write succeeds. Mirrors reject() / rejectConsolidation().
+    const { archivePath } = this.archiveStore.archiveRejectedProposal({
+      type: "book-bible",
+      proposalId: this.pendingBookBible.proposalId,
+      decidedBy,
+      reason,
+      proposal: this.pendingBookBible,
+      context: {
+        bookId: this.bookId,
+        chapter: 0, // book bible is pre-chapter
+        phaseAtReject: this.sm.phase(),
+      },
+    });
+
     this.bus.emit({
       type: "proposal.lifecycle",
       eventId: genId("plf"),
@@ -738,6 +755,7 @@ export class Pipeline {
       action: "rejected",
       actor: decidedBy,
       note: reason,
+      ...(archivePath ? { archivePath } : {}),
     });
     this.pendingBookBible = undefined;
   }
