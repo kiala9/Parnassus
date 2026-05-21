@@ -917,3 +917,97 @@ describe("Pipeline archive query pass-through", () => {
     expect(archive.archive.kind).toBe("rejected");
   });
 });
+
+describe("Pipeline.rewind target validation", () => {
+  it("throws BEFORE archiving when target has no snapshot", () => {
+    // Codex P1: rewind(targetChapter) must validate the target exists
+    // BEFORE invoking the archive store. Otherwise a caller passing
+    // rewind(0) after committing chapters 1-3 would have those chapters
+    // archived (folders moved) before the post-rewind throw — a typo
+    // becomes destructive. FS-backed snapshot + archive stores here so
+    // we can observe the disk-side effect: chapter dirs must remain
+    // intact and the rewound archive bucket must NOT be created.
+    const tmp = mkdtempSync(path.join(tmpdir(), "muses-rewind-bad-target-"));
+    try {
+      const bus = new EventBus();
+      const router = new Router({
+        defaults: { provider: "mock", model: "mock-model", temperature: 0.7 },
+        routes: [],
+      } satisfies RouterConfig);
+      const snapshotStore = new FileSystemSnapshotStore({ rootDir: tmp });
+      const archiveStore = new FileSystemArchiveStore({ rootDir: tmp });
+      const registry = new AgentRegistry();
+      const provider = new MockProvider().when(() => true, "ok");
+      const llm = new InstrumentedLLMClient(provider, bus);
+
+      const pipe = new Pipeline({
+        bus,
+        router,
+        snapshotStore,
+        registry,
+        llm,
+        bookId: "book-1",
+        archiveStore,
+      });
+
+      // Commit chapters 1, 2, 3 directly through the snapshot store —
+      // same pattern the other FS-backed rewind tests use.
+      const truthAt = (n: number): RuntimeState => ({
+        ...emptyRuntimeState(),
+        worldClock: { currentChapter: n },
+      });
+      for (const n of [1, 2, 3]) {
+        snapshotStore.commit({
+          chapter: n,
+          text: `Chapter ${n} body.`,
+          truth: truthAt(n),
+          candidates: null,
+          traces: [],
+          committedAt: new Date(2026, 4, 21, 12, 0, 0).toISOString(),
+          promptVersions: {},
+        });
+      }
+
+      // Sanity: chapter dirs exist before the bad rewind.
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0001"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0002"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0003"))).toBe(
+        true,
+      );
+
+      // rewind(0) — chapter 0 has no snapshot. MUST throw the early
+      // validation error and MUST NOT have invoked the archive store.
+      expect(() => pipe.rewind(0, "user")).toThrow(
+        /no snapshot for chapter 0/,
+      );
+
+      // Chapter folders are intact — archive never moved them.
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0001"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0002"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0003"))).toBe(
+        true,
+      );
+
+      // Archive bucket was NOT created — no rewound subdirectory at all.
+      const rewoundRoot = path.join(tmp, ".swarm", "archive", "rewound");
+      expect(existsSync(rewoundRoot)).toBe(false);
+
+      // Snapshot store in-memory state is also untouched.
+      expect(snapshotStore.list().map((s) => s.chapter)).toEqual([1, 2, 3]);
+    } finally {
+      try {
+        rmSync(tmp, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup errors on Windows file locks
+      }
+    }
+  });
+});

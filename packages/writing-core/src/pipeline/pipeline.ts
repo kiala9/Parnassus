@@ -786,6 +786,17 @@ export class Pipeline {
   }
 
   rewind(targetChapter: number, performedBy = "user"): RuntimeState {
+    // Validate target FIRST (non-mutating) — fail fast on bad input so we
+    // don't destructively archive chapters when the caller passed a typo.
+    // Without this, rewind(0) after committing chapters 1-3 would archive
+    // (move) the chapter dirs before the post-rewind throw, leaving the
+    // user with chapters/0001-0003 gone for a typo.
+    if (!this.snapshotStore.get(targetChapter)) {
+      throw new Error(
+        `Pipeline.rewind: no snapshot for chapter ${targetChapter}; cannot rewind to it.`,
+      );
+    }
+
     // Collect chapters strictly above the target. dirOf is undefined for
     // in-memory stores → those chapters can't be archived as folders, so we
     // skip the archive call entirely in that case.
@@ -818,9 +829,12 @@ export class Pipeline {
     // the dirs may already have been MOVED by the archive step — the FS
     // store's existsSync guard handles that gracefully.
     const truthAtTarget = this.snapshotStore.rewind(targetChapter);
+    // After the early validation above, this MUST succeed; the check is
+    // defensive against a race condition where the snapshot vanishes
+    // between validation and rewind.
     if (!truthAtTarget) {
       throw new Error(
-        `Pipeline.rewind: no snapshot for chapter ${targetChapter}; cannot rewind to it.`,
+        `Pipeline.rewind: snapshot for chapter ${targetChapter} disappeared between validation and rewind (race condition?)`,
       );
     }
 
