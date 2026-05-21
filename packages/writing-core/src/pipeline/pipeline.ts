@@ -764,13 +764,45 @@ export class Pipeline {
     return this.pendingBookBible;
   }
 
-  rewind(targetChapter: number, _performedBy = "user"): RuntimeState {
+  rewind(targetChapter: number, performedBy = "user"): RuntimeState {
+    // Collect chapters strictly above the target. dirOf is undefined for
+    // in-memory stores → those chapters can't be archived as folders, so we
+    // skip the archive call entirely in that case.
+    const droppedSpecs = this.snapshotStore
+      .list()
+      .filter((s) => s.chapter > targetChapter)
+      .map((s) => ({
+        chapter: s.chapter,
+        sourceDir: this.snapshotStore.dirOf(s.chapter),
+      }));
+
+    // Archive FIRST — if the archive write throws, snapshotStore.rewind is
+    // never reached and the on-disk chapter folders stay put. The user can
+    // retry. (Task 15 locks this with a failure-mode test.)
+    let archivePath = "";
+    const archivable = droppedSpecs.filter(
+      (d): d is { chapter: number; sourceDir: string } =>
+        d.sourceDir !== undefined,
+    );
+    if (archivable.length > 0) {
+      const result = this.archiveStore.archiveRewoundChapters({
+        performedBy,
+        targetChapter,
+        droppedChapters: archivable,
+      });
+      archivePath = result.archivePath;
+    }
+
+    // Now drop the chapters from the snapshot store. For FS-backed stores
+    // the dirs may already have been MOVED by the archive step — the FS
+    // store's existsSync guard handles that gracefully.
     const truthAtTarget = this.snapshotStore.rewind(targetChapter);
     if (!truthAtTarget) {
       throw new Error(
         `Pipeline.rewind: no snapshot for chapter ${targetChapter}; cannot rewind to it.`,
       );
     }
+
     this.state = truthAtTarget;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
@@ -788,6 +820,8 @@ export class Pipeline {
       chapter: targetChapter,
       action: "rewound",
       artifacts: ["truth"],
+      targetChapter,
+      ...(archivePath ? { archivePath } : {}),
     });
     return truthAtTarget;
   }

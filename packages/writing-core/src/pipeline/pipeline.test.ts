@@ -1,16 +1,29 @@
 import { describe, expect, it } from "vitest";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type {
   AgentName,
   AuditReport,
   RouterConfig,
+  RuntimeState,
   StatePatchProposal,
 } from "@muses/writing-contracts";
+import { emptyRuntimeState } from "@muses/writing-contracts";
 import { EventBus } from "../events/event-bus.js";
 import { Router } from "../routing/router.js";
 import { InstrumentedLLMClient } from "../llm/instrumented-client.js";
 import { MockProvider } from "../llm/mock-provider.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
+import { FileSystemSnapshotStore } from "../snapshot/fs-snapshot-store.js";
 import { InMemoryArchiveStore } from "../archive/archive-store.js";
+import { FileSystemArchiveStore } from "../archive/fs-archive-store.js";
 import {
   AgentRegistry,
   type AgentContext,
@@ -504,5 +517,168 @@ describe("Pipeline.rejectBookBible archive integration", () => {
       expect(archived.archive.decidedBy).toBe("user");
       expect(archived.archive.reason).toBe("want a different protagonist");
     }
+  });
+});
+
+describe("Pipeline.rewind archive integration", () => {
+  it("archives dropped chapters and emits archivePath + targetChapter on snapshot event", async () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "muses-rewind-arch-"));
+    try {
+      // FS-backed snapshot + archive stores so dirOf returns real paths and
+      // the archive can rename chapter dirs into the rewound bucket.
+      const bus = new EventBus();
+      const router = new Router({
+        defaults: { provider: "mock", model: "mock-model", temperature: 0.7 },
+        routes: [],
+      } satisfies RouterConfig);
+      const snapshotStore = new FileSystemSnapshotStore({ rootDir: tmp });
+      const archiveStore = new FileSystemArchiveStore({ rootDir: tmp });
+      const registry = new AgentRegistry();
+      const provider = new MockProvider().when(() => true, "ok");
+      const llm = new InstrumentedLLMClient(provider, bus);
+
+      const pipe = new Pipeline({
+        bus,
+        router,
+        snapshotStore,
+        registry,
+        llm,
+        bookId: "book-1",
+        archiveStore,
+      });
+
+      // Commit three chapters directly through the snapshot store — same
+      // pattern the omo-adapter smoke test uses to sidestep a full cycle.
+      const truthAt = (n: number): RuntimeState => ({
+        ...emptyRuntimeState(),
+        worldClock: { currentChapter: n },
+      });
+      for (const n of [1, 2, 3]) {
+        snapshotStore.commit({
+          chapter: n,
+          text: `Chapter ${n} body.`,
+          truth: truthAt(n),
+          candidates: null,
+          traces: [],
+          committedAt: new Date(2026, 4, 21, 12, 0, 0).toISOString(),
+          promptVersions: {},
+        });
+      }
+
+      // Sanity: chapters/0001..0003 exist on disk before rewind.
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0001"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0002"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0003"))).toBe(
+        true,
+      );
+
+      // Rewind to chapter 1: 2 and 3 must move into the archive.
+      pipe.rewind(1, "user");
+
+      // Disk side: target stays, dropped chapters are gone from chapters/.
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0001"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0002"))).toBe(
+        false,
+      );
+      expect(existsSync(path.join(tmp, ".swarm", "chapters", "0003"))).toBe(
+        false,
+      );
+
+      // Archive bucket: chapter folders + manifest landed under
+      // .swarm/archive/rewound/<ts>/.
+      const rewoundRoot = path.join(tmp, ".swarm", "archive", "rewound");
+      const buckets = readdirSync(rewoundRoot);
+      expect(buckets).toHaveLength(1);
+      const bucket = path.join(rewoundRoot, buckets[0]!);
+      expect(
+        existsSync(path.join(bucket, "chapters", "0002", "text.md")),
+      ).toBe(true);
+      expect(
+        existsSync(path.join(bucket, "chapters", "0003", "text.md")),
+      ).toBe(true);
+      expect(existsSync(path.join(bucket, "manifest.json"))).toBe(true);
+
+      // Manifest content lists the dropped chapters in order.
+      const manifest = JSON.parse(
+        readFileSync(path.join(bucket, "manifest.json"), "utf-8"),
+      ) as {
+        rewind: { targetChapter: number; droppedChapters: number[] };
+      };
+      expect(manifest.rewind.targetChapter).toBe(1);
+      expect(manifest.rewind.droppedChapters).toEqual([2, 3]);
+
+      // Snapshot event includes targetChapter + archivePath.
+      const ev = bus
+        .historyOf("snapshot")
+        .find((e) => e.action === "rewound");
+      expect(ev).toBeDefined();
+      expect(ev!.targetChapter).toBe(1);
+      expect(ev!.archivePath).toBe(bucket);
+    } finally {
+      try {
+        rmSync(tmp, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup errors on Windows file locks
+      }
+    }
+  });
+
+  it("InMemorySnapshotStore: archive skipped, no archivePath on event", () => {
+    // dirOf returns undefined for the in-memory store → archive call is
+    // skipped, snapshot event carries targetChapter but no archivePath.
+    const bus = new EventBus();
+    const router = new Router({
+      defaults: { provider: "mock", model: "mock-model", temperature: 0.7 },
+      routes: [],
+    } satisfies RouterConfig);
+    const snapshotStore = new InMemorySnapshotStore();
+    const archiveStore = new InMemoryArchiveStore();
+    const registry = new AgentRegistry();
+    const provider = new MockProvider().when(() => true, "ok");
+    const llm = new InstrumentedLLMClient(provider, bus);
+
+    const pipe = new Pipeline({
+      bus,
+      router,
+      snapshotStore,
+      registry,
+      llm,
+      bookId: "book-1",
+      archiveStore,
+    });
+
+    const truthAt = (n: number): RuntimeState => ({
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: n },
+    });
+    for (const n of [1, 2, 3]) {
+      snapshotStore.commit({
+        chapter: n,
+        text: `Chapter ${n} body.`,
+        truth: truthAt(n),
+        candidates: null,
+        traces: [],
+        committedAt: new Date(2026, 4, 21, 12, 0, 0).toISOString(),
+        promptVersions: {},
+      });
+    }
+
+    pipe.rewind(1, "user");
+
+    // Archive store was never called — list is empty.
+    expect(archiveStore.list({ kind: "rewound" })).toHaveLength(0);
+
+    const ev = bus
+      .historyOf("snapshot")
+      .find((e) => e.action === "rewound");
+    expect(ev).toBeDefined();
+    expect(ev!.targetChapter).toBe(1);
+    expect(ev!.archivePath).toBeUndefined();
   });
 });
