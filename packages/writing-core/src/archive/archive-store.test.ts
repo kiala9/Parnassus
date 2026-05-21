@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { StatePatchProposal } from "@muses/writing-contracts";
 import { InMemoryArchiveStore, NoopArchiveStore } from "./archive-store.js";
 import type {
@@ -9,6 +12,7 @@ import type {
   RejectedArchiveInput,
   RewoundArchiveInput,
 } from "./archive-store.js";
+import { FileSystemArchiveStore } from "./fs-archive-store.js";
 
 describe("archive types", () => {
   it("RejectedArchive carries the proposal payload + context", () => {
@@ -170,6 +174,65 @@ describe("InMemoryArchiveStore", () => {
     expect(store.list({ kind: "rejected" })).toHaveLength(2);
     expect(store.list({ kind: "rewound" })).toHaveLength(1);
     expect(store.list({ type: "book-bible" })).toHaveLength(1);
+  });
+});
+
+describe("FileSystemArchiveStore.archiveRejectedProposal", () => {
+  let tmp: string;
+  beforeEach(() => {
+    tmp = mkdtempSync(path.join(tmpdir(), "muses-fas-"));
+  });
+  afterEach(() => {
+    try { rmSync(tmp, { recursive: true, force: true }); } catch {}
+  });
+
+  const fsSampleProposal = {
+    proposalId: "p-1",
+    chapter: 47,
+    jsonDelta: { fooOps: [] },
+    diffView: { line: "L", table: "T", yamlPatch: "Y" },
+    rationale: "because",
+    generatedBy: { agent: "reconciler", version: "1.0.0", model: "gpt-4o" },
+  } as unknown as StatePatchProposal;
+
+  it("writes rejected payload to .swarm/archive/rejected/<type>/<ts>-<id>.json", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    const { archivePath } = store.archiveRejectedProposal({
+      type: "chapter-proposal",
+      proposalId: "p-1",
+      decidedBy: "user",
+      reason: "test",
+      proposal: fsSampleProposal,
+      context: { bookId: "b", chapter: 47, phaseAtReject: "awaiting_review" },
+    });
+    expect(archivePath).toMatch(
+      /[\\/]\.swarm[\\/]archive[\\/]rejected[\\/]chapter-proposal[\\/]\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d+Z-p-1\.json$/,
+    );
+    expect(existsSync(archivePath)).toBe(true);
+    const parsed = JSON.parse(readFileSync(archivePath, "utf-8")) as RejectedArchive;
+    expect(parsed.archive.kind).toBe("rejected");
+    expect(parsed.archive.type).toBe("chapter-proposal");
+    expect(parsed.archive.reason).toBe("test");
+    expect(parsed.proposal.proposalId).toBe("p-1");
+    expect(parsed.context.chapter).toBe(47);
+    // archivedAt metadata is canonical RFC 3339 with colons (not the FS-safe form)
+    expect(parsed.archive.archivedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z$/);
+  });
+
+  it("uses Windows-safe timestamps in file path (no colons in path)", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    const { archivePath } = store.archiveRejectedProposal({
+      type: "book-bible",
+      proposalId: "bb-1",
+      decidedBy: "user",
+      reason: "",
+      proposal: fsSampleProposal,
+      context: { bookId: "b", chapter: 0, phaseAtReject: "idle" },
+    });
+    // Only check the filename portion (the tmp dir prefix may legitimately contain colons on Windows
+    // drive letters — though path.join shouldn't preserve them). To be safe, just check the basename.
+    const basename = path.basename(archivePath);
+    expect(basename).not.toMatch(/:/);
   });
 });
 
