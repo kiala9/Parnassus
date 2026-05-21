@@ -44,6 +44,12 @@ export interface SnapshotStore {
   rewind(targetChapter: number): RuntimeState | undefined;
   clear(): void;
   size(): number;
+  /**
+   * Absolute path of the chapter folder on disk, or undefined if either
+   *  - the chapter isn't committed, or
+   *  - the store doesn't back to disk (e.g. InMemorySnapshotStore).
+   */
+  dirOf(chapter: number): string | undefined;
 }
 
 export class InMemorySnapshotStore implements SnapshotStore {
@@ -78,5 +84,9 @@ export class InMemorySnapshotStore implements SnapshotStore {
 
   size(): number {
     return this.snapshots.size;
+  }
+
+  dirOf(_chapter: number): string | undefined {
+    return undefined;
   }
 }

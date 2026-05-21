@@ -132,6 +132,11 @@ export class FileSystemSnapshotStore implements SnapshotStore {
     return this.snapshots.size;
   }
 
+  dirOf(chapter: number): string | undefined {
+    if (!this.snapshots.has(chapter)) return undefined;
+    return this.chapterDir(chapter);
+  }
+
   private chapterDir(chapter: number): string {
     const padded = String(chapter).padStart(PAD, "0");
     return path.join(this.rootDir, ".swarm", "chapters", padded);

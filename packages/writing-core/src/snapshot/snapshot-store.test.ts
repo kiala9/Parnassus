@@ -69,4 +69,18 @@ describe("InMemorySnapshotStore", () => {
     expect(store.size()).toBe(0);
     expect(store.list()).toEqual([]);
   });
+
+  it("InMemorySnapshotStore.dirOf always returns undefined", () => {
+    const store = new InMemorySnapshotStore();
+    store.commit({
+      chapter: 1,
+      text: "x",
+      truth: emptyRuntimeState(),
+      candidates: null,
+      traces: [],
+      committedAt: "",
+      promptVersions: {},
+    });
+    expect(store.dirOf(1)).toBeUndefined();
+  });
 });

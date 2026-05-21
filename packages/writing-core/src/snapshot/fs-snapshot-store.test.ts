@@ -126,4 +126,12 @@ describe("FileSystemSnapshotStore", () => {
     expect(store.size()).toBe(0);
     expect(existsSync(path.join(tmp, ".swarm", "chapters"))).toBe(false);
   });
+
+  it("dirOf returns absolute chapter dir for present chapters, undefined otherwise", () => {
+    const store = new FileSystemSnapshotStore({ rootDir: tmp });
+    store.commit(makeSnapshot(1));
+    const dir = store.dirOf(1);
+    expect(dir).toBe(path.join(tmp, ".swarm", "chapters", "0001"));
+    expect(store.dirOf(99)).toBeUndefined();
+  });
 });
