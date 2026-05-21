@@ -367,6 +367,70 @@ describe("FileSystemArchiveStore.archiveRewoundChapters", () => {
   });
 });
 
+describe("FileSystemArchiveStore.list", () => {
+  let tmp: string;
+  beforeEach(() => { tmp = mkdtempSync(path.join(tmpdir(), "muses-fas-list-")); });
+  afterEach(() => { try { rmSync(tmp, { recursive: true, force: true }); } catch {} });
+
+  const listSampleProposal = {
+    proposalId: "p",
+    chapter: 1,
+    jsonDelta: {},
+    diffView: { line: "", table: "", yamlPatch: "" },
+    rationale: "",
+    generatedBy: { agent: "x", version: "1.0.0", model: "m" },
+  } as unknown as StatePatchProposal;
+
+  it("lists rejected and rewound entries", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    store.archiveRejectedProposal({
+      type: "chapter-proposal",
+      proposalId: "p-1",
+      decidedBy: "u",
+      reason: "",
+      proposal: listSampleProposal,
+      context: { bookId: "b", chapter: 1, phaseAtReject: "awaiting_review" },
+    });
+    store.archiveRejectedProposal({
+      type: "book-bible",
+      proposalId: "bb-1",
+      decidedBy: "u",
+      reason: "",
+      proposal: listSampleProposal,
+      context: { bookId: "b", chapter: 0, phaseAtReject: "idle" },
+    });
+    const dir48 = path.join(tmp, ".swarm", "chapters", "0048");
+    mkdirSync(dir48, { recursive: true });
+    writeFileSync(path.join(dir48, "text.md"), "x", "utf-8");
+    store.archiveRewoundChapters({
+      performedBy: "u",
+      targetChapter: 47,
+      droppedChapters: [{ chapter: 48, sourceDir: dir48 }],
+    });
+
+    expect(store.list()).toHaveLength(3);
+    expect(store.list({ kind: "rejected" })).toHaveLength(2);
+    expect(store.list({ kind: "rewound" })).toHaveLength(1);
+    expect(store.list({ type: "book-bible" })).toHaveLength(1);
+  });
+
+  it("filters by `since` (ISO timestamp prefix comparison)", () => {
+    const store = new FileSystemArchiveStore({ rootDir: tmp });
+    store.archiveRejectedProposal({
+      type: "chapter-proposal",
+      proposalId: "p",
+      decidedBy: "u",
+      reason: "",
+      proposal: listSampleProposal,
+      context: { bookId: "b", chapter: 1, phaseAtReject: "awaiting_review" },
+    });
+    // Anything before 1970 should match everything
+    expect(store.list({ since: "1970-01-01T00:00:00.000Z" })).toHaveLength(1);
+    // Anything after now should match nothing
+    expect(store.list({ since: "9999-12-31T23:59:59.999Z" })).toHaveLength(0);
+  });
+});
+
 // Silence "unused type import" lint by referencing the imported types in dead-code type positions.
 // These types are exercised by the implementations in later tasks; this test only checks they are exported.
 type _AssertRejectedInputExported = RejectedArchiveInput;

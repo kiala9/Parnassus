@@ -21,7 +21,10 @@
  */
 
 import {
+  existsSync,
   mkdirSync,
+  readdirSync,
+  readFileSync,
   renameSync,
   writeFileSync,
 } from "node:fs";
@@ -32,6 +35,7 @@ import type {
   ArchiveStoreListFilter,
   RejectedArchive,
   RejectedArchiveInput,
+  RejectedArchiveType,
   RewoundArchiveInput,
   RewoundManifest,
 } from "./archive-store.js";
@@ -45,6 +49,27 @@ const PAD = 4;
 /** Replace `:` with `-` in an ISO 8601 timestamp for Windows file name safety. */
 function isoToFsSafe(iso: string): string {
   return iso.replace(/:/g, "-");
+}
+
+/**
+ * Inverse of isoToFsSafe: re-introduce `:` separators in the TIME portion of
+ * an FS-safe ISO timestamp so the canonical RFC 3339 form is restored.
+ *
+ * Input  : "2026-05-21T14-23-45.678Z"
+ * Output : "2026-05-21T14:23:45.678Z"
+ *
+ * We can't naively replace all dashes — the date part legitimately uses
+ * dashes. Only the time portion (after the `T`) gets converted.
+ */
+function fsSafeToCanonicalIso(fsSafe: string): string {
+  const tIdx = fsSafe.indexOf("T");
+  if (tIdx < 0) return fsSafe;
+  const datePart = fsSafe.slice(0, tIdx);
+  const timePart = fsSafe.slice(tIdx + 1);
+  // Replace the FIRST two dashes in the time part with colons (HH-MM-SS → HH:MM:SS).
+  // The seconds may be followed by `.fffZ` which contains no dashes.
+  const fixed = timePart.replace(/^(\d{2})-(\d{2})-(\d{2})/, "$1:$2:$3");
+  return `${datePart}T${fixed}`;
 }
 
 /**
@@ -154,8 +179,82 @@ export class FileSystemArchiveStore implements ArchiveStore {
     return { archivePath: bucket };
   }
 
-  list(_filter?: ArchiveStoreListFilter): readonly ArchiveIndexEntry[] {
-    throw new Error("FileSystemArchiveStore.list: not yet implemented");
+  list(filter?: ArchiveStoreListFilter): readonly ArchiveIndexEntry[] {
+    const entries: ArchiveIndexEntry[] = [];
+    const archiveRoot = path.join(this.rootDir, ".swarm", "archive");
+    if (!existsSync(archiveRoot)) return entries;
+
+    // Rejected: archive/rejected/<type>/*.json
+    // File name format: <fs-safe-iso>-<proposalId>.json
+    // ISO ts in file name is YYYY-MM-DDTHH-MM-SS.fffZ (colons replaced by dashes).
+    // We extract it and convert back to canonical (dashes after the date part → colons in time part)
+    // for the archivedAt index field.
+    const rejectedRoot = path.join(archiveRoot, "rejected");
+    if (existsSync(rejectedRoot)) {
+      for (const typeEntry of readdirSync(rejectedRoot, { withFileTypes: true })) {
+        if (!typeEntry.isDirectory()) continue;
+        const type = typeEntry.name as RejectedArchiveType;
+        const typeDir = path.join(rejectedRoot, typeEntry.name);
+        for (const fileEntry of readdirSync(typeDir, { withFileTypes: true })) {
+          if (!fileEntry.isFile() || !fileEntry.name.endsWith(".json")) continue;
+          // File: <YYYY-MM-DDTHH-MM-SS.fffZ>-<proposalId>.json
+          const stem = fileEntry.name.slice(0, -".json".length);
+          // Match the FS-safe timestamp prefix: 4-2-2 T 2-2-2.fffZ then a dash separator
+          const tsMatch = stem.match(
+            /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:\.\d+)?Z?)-(.+)$/,
+          );
+          if (!tsMatch) continue;
+          const fsSafeTs = tsMatch[1]!;
+          const proposalId = tsMatch[2]!;
+          // Convert back to canonical RFC 3339: dashes in the TIME part (after `T`) become colons.
+          // Date part keeps dashes; time part HH-MM-SS becomes HH:MM:SS.
+          const archivedAt = fsSafeToCanonicalIso(fsSafeTs);
+          entries.push({
+            kind: "rejected",
+            type,
+            archivedAt,
+            proposalId,
+            archivePath: path.join(typeDir, fileEntry.name),
+          });
+        }
+      }
+    }
+
+    // Rewound: archive/rewound/<fs-safe-ts>/manifest.json
+    const rewoundRoot = path.join(archiveRoot, "rewound");
+    if (existsSync(rewoundRoot)) {
+      for (const tsEntry of readdirSync(rewoundRoot, { withFileTypes: true })) {
+        if (!tsEntry.isDirectory()) continue;
+        const manifestPath = path.join(rewoundRoot, tsEntry.name, "manifest.json");
+        if (!existsSync(manifestPath)) continue;
+        try {
+          const manifest = JSON.parse(
+            readFileSync(manifestPath, "utf-8"),
+          ) as RewoundManifest;
+          entries.push({
+            kind: "rewound",
+            archivedAt: manifest.archive.archivedAt,
+            targetChapter: manifest.rewind.targetChapter,
+            archivePath: path.join(rewoundRoot, tsEntry.name),
+          });
+        } catch {
+          // Corrupt manifest — surface to user via subsequent read() call,
+          // but don't silently drop the entry from the index.
+          entries.push({
+            kind: "rewound",
+            archivedAt: fsSafeToCanonicalIso(tsEntry.name),
+            archivePath: path.join(rewoundRoot, tsEntry.name),
+          });
+        }
+      }
+    }
+
+    return entries.filter((e) => {
+      if (filter?.kind && e.kind !== filter.kind) return false;
+      if (filter?.type && e.type !== filter.type) return false;
+      if (filter?.since && e.archivedAt < filter.since) return false;
+      return true;
+    });
   }
 
   read(_archivePath: string): RejectedArchive | RewoundManifest {
