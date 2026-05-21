@@ -281,6 +281,11 @@ export class FileSystemArchiveStore implements ArchiveStore {
     const resolved = path.resolve(archivePath);
     // Strict prefix check (with path separator) prevents bypass via prefix
     // collisions like /archive_evil.
+    // Known gap: path.resolve() does NOT follow symlinks. If an attacker can
+    // place a symlink inside archiveRoot pointing outside, this guard would
+    // permit reading the target. Out-of-scope for v1 — the threat model
+    // assumes the archive directory is not writable by adversarial parties
+    // (it's a per-project .swarm/ folder owned by the user running Muses).
     if (
       resolved !== archiveRoot &&
       !resolved.startsWith(archiveRoot + path.sep)
