@@ -22,7 +22,16 @@ import { InstrumentedLLMClient } from "../llm/instrumented-client.js";
 import { MockProvider } from "../llm/mock-provider.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
 import { FileSystemSnapshotStore } from "../snapshot/fs-snapshot-store.js";
-import { InMemoryArchiveStore } from "../archive/archive-store.js";
+import {
+  InMemoryArchiveStore,
+  type ArchiveIndexEntry,
+  type ArchiveStore,
+  type ArchiveStoreListFilter,
+  type RejectedArchive,
+  type RejectedArchiveInput,
+  type RewoundArchiveInput,
+  type RewoundManifest,
+} from "../archive/archive-store.js";
 import { FileSystemArchiveStore } from "../archive/fs-archive-store.js";
 import {
   AgentRegistry,
@@ -680,5 +689,71 @@ describe("Pipeline.rewind archive integration", () => {
     expect(ev).toBeDefined();
     expect(ev!.targetChapter).toBe(1);
     expect(ev!.archivePath).toBeUndefined();
+  });
+});
+
+describe("Pipeline.reject failure mode", () => {
+  it("preserves pendingProposal if archive throws", async () => {
+    // Stub archive store that throws on archiveRejectedProposal. The
+    // NoSilentFallback invariant requires Pipeline.reject() to archive BEFORE
+    // emitting the lifecycle event and BEFORE clearing pendingProposal. If
+    // the archive write fails the user must be able to retry — pending state
+    // must NOT be cleared, and the state machine must NOT transition to
+    // `failed`.
+    const failingStore: ArchiveStore = {
+      archiveRejectedProposal: (_input: RejectedArchiveInput): {
+        archivePath: string;
+      } => {
+        throw new Error("disk full");
+      },
+      archiveRewoundChapters: (_input: RewoundArchiveInput): {
+        archivePath: string;
+      } => ({ archivePath: "" }),
+      list: (_filter?: ArchiveStoreListFilter): readonly ArchiveIndexEntry[] =>
+        [],
+      read: (_archivePath: string): RejectedArchive | RewoundManifest => {
+        throw new Error("never");
+      },
+    };
+
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "正文" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-1",
+      archiveStore: failingStore,
+    });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    // At this point there is a pending proposal + audit, phase is
+    // awaiting_decisions. (reject() is allowed from any phase that has a
+    // pendingProposal — the guard is the field, not the phase.)
+    const phaseBeforeReject = pipe.phase();
+
+    // First reject attempt: archive throws "disk full". Pipeline must propagate
+    // the error and leave pendingProposal intact + state machine untouched.
+    expect(() => pipe.reject("test", "user")).toThrow(/disk full/);
+
+    // Calling reject AGAIN should still throw "disk full" — proving
+    // pendingProposal wasn't cleared (otherwise the guard would throw
+    // "no pending proposal" instead).
+    expect(() => pipe.reject("test again", "user")).toThrow(/disk full/);
+
+    // State machine did NOT transition to "failed" — it sits where it was
+    // before the failed reject attempt (awaiting_decisions).
+    expect(pipe.phase()).toBe(phaseBeforeReject);
+    expect(pipe.phase()).not.toBe("failed");
   });
 });
