@@ -18,6 +18,27 @@ import { AgentRefSchema, PromptRefSchema } from "./agent.js";
 
 export const SeveritySchema = z.enum(["block", "warn", "info"]);
 
+/**
+ * Auditor sub-modules (Subproject F). Each module owns a disjoint slice
+ * of the original 37-dimension auditor. The orchestrator stamps the
+ * module name on every issue it produces so downstream consumers can
+ * filter / group by domain.
+ *
+ * Module data dependencies:
+ *   - `prose-surface`     → chapter text only
+ *   - `memo-compliance`   → chapter text + memo
+ *   - `continuity`        → chapter text + memo + truth files
+ *   - `structural`        → chapter text + chapter position + style baseline
+ */
+export const AuditModuleSchema = z.enum([
+  "prose-surface",
+  "memo-compliance",
+  "continuity",
+  "structural",
+]);
+
+export type AuditModule = z.infer<typeof AuditModuleSchema>;
+
 export const AuditIssueSchema = z.object({
   id: z.string(), // stable per-issue id so UI can track selection
   severity: SeveritySchema,
@@ -30,6 +51,10 @@ export const AuditIssueSchema = z.object({
   // For prose-surface info issues, allow flagging which Polisher concern
   // (kept in P4 as optional skill) it would feed.
   polisherTag: z.string().optional(),
+  // Subproject F: which auditor module produced this issue. Optional for
+  // back-compat with legacy single-call auditor output and existing tests;
+  // the new orchestrator ALWAYS stamps this on issues it emits.
+  module: AuditModuleSchema.optional(),
 });
 
 export const AuditReportSchema = z.object({

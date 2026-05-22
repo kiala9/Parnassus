@@ -17,6 +17,14 @@ export const AgentNameSchema = z.enum([
   "extractor",
   "reconciler",
   "auditor",
+  // Auditor sub-modules (Subproject F). Each owns its own prompt file
+  // (prompts/<lang>/audit-<module>.md) and gets loaded as if it were a
+  // standalone agent. The umbrella `auditor` name is retained as the
+  // orchestrator/agent.name + as a backstop for legacy prompts.
+  "auditor-prose-surface",
+  "auditor-memo-compliance",
+  "auditor-continuity",
+  "auditor-structural",
   "reviser",
   "consolidator",
 ]);

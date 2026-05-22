@@ -9,13 +9,17 @@ const baseRef = {
 } as const;
 
 describe("loadPrompt", () => {
+  // Top-level agents that still ship a single prompt file at <agent>.md.
+  // NOTE: `auditor` is no longer in this list — Subproject F split it into
+  // four module prompts (audit-prose-surface / audit-memo-compliance /
+  // audit-continuity / audit-structural), loaded via the explicit fileName
+  // override below.
   it.each([
     "architect",
     "planner",
     "writer",
     "extractor",
     "reconciler",
-    "auditor",
     "reviser",
     "consolidator",
   ])("loads the %s prompt with valid frontmatter", (agent) => {
@@ -51,5 +55,53 @@ describe("loadPrompt", () => {
       version: "0.0.1",
     };
     expect(() => loadPrompt(ref)).toThrow(/prompt not found/i);
+  });
+
+  // -------------------------------------------------------------------------
+  // Subproject F: 4 auditor sub-module prompts, loaded via fileName override
+  // because their agent name (`auditor-<module>`) does not match the on-disk
+  // file basename (`audit-<module>`).
+  // -------------------------------------------------------------------------
+  it.each([
+    ["auditor-prose-surface", "audit-prose-surface"],
+    ["auditor-memo-compliance", "audit-memo-compliance"],
+    ["auditor-continuity", "audit-continuity"],
+    ["auditor-structural", "audit-structural"],
+  ])(
+    "loads auditor sub-module %s from %s.md with fileName override",
+    (agent, fileName) => {
+      const ref: PromptRef = {
+        agent: agent as PromptRef["agent"],
+        language: "zh",
+        domain: "webnovel",
+        version: "0.1.0",
+      };
+      const loaded = loadPrompt(ref, { fileName });
+      expect(loaded.frontmatter.agent).toBe(agent);
+      expect(loaded.frontmatter.version).toBe("0.1.0");
+      expect(loaded.frontmatter.language).toBe("zh");
+      expect(loaded.systemPrompt.length).toBeGreaterThan(200);
+      // Each module prompt must self-identify its module name in the body so
+      // the orchestrator can render module-specific user messages without
+      // re-validating the prompt file.
+      expect(loaded.sourcePath).toContain(`${fileName}.md`);
+    },
+  );
+
+  it("auditor-legacy.md frontmatter says agent=auditor (kept for reference, not loaded by orchestrator)", () => {
+    // Loading the legacy prompt directly with the orchestrator-style ref
+    // would resolve to auditor.md (which no longer exists). The legacy file
+    // is reachable only via explicit fileName override and an agent ref of
+    // "auditor".
+    const ref: PromptRef = {
+      agent: "auditor",
+      language: "zh",
+      domain: "webnovel",
+      version: "0.0.1",
+    };
+    expect(() => loadPrompt(ref)).toThrow(/prompt not found/i);
+    const legacy = loadPrompt(ref, { fileName: "auditor-legacy" });
+    expect(legacy.frontmatter.agent).toBe("auditor");
+    expect(legacy.frontmatter.version).toBe("0.0.1");
   });
 });

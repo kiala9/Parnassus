@@ -60,6 +60,13 @@ export interface LoadPromptOptions {
   readonly promptsRoot?: string;
   /** When true, accept `version: "latest"` as wildcard (default true). */
   readonly allowLatest?: boolean;
+  /**
+   * Override the on-disk file basename (without `.md`). Used by auditor
+   * sub-modules whose agent name is `auditor-<module>` but whose prompt
+   * file lives at `audit-<module>.md` (Subproject F). When unset, the
+   * file basename equals `ref.agent`.
+   */
+  readonly fileName?: string;
 }
 
 export function loadPrompt(
@@ -67,7 +74,8 @@ export function loadPrompt(
   options: LoadPromptOptions = {},
 ): LoadedPrompt {
   const root = resolvePromptsRoot(options.promptsRoot);
-  const filepath = path.join(root, ref.language, `${ref.agent}.md`);
+  const basename = options.fileName ?? ref.agent;
+  const filepath = path.join(root, ref.language, `${basename}.md`);
 
   if (!existsSync(filepath)) {
     throw new Error(
