@@ -26,6 +26,13 @@ export const MusesPluginConfigSchema = z.object({
    * addition to emitting on the EventBus. Useful while developing.
    */
   persistEventLog: z.boolean().default(false),
+  /**
+   * Subproject G: how many chapters to sample before freezing the style
+   * baseline. Default 3 (matches StyleBaselineStore's own default). Lower
+   * to 1 in smoke tests so chapter 2's composer can inject style spec +
+   * anchors. Production books typically keep 3.
+   */
+  styleBaselineSize: z.number().int().positive().default(3),
 });
 
 export type MusesPluginConfig = z.infer<typeof MusesPluginConfigSchema>;
@@ -35,5 +42,6 @@ export function defaultRouterConfig(): RouterConfig {
   return {
     defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
     routes: [],
+    allowStyleClassMixing: false,
   };
 }

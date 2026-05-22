@@ -96,6 +96,9 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
       routerConfig: config.routing!,
       llmProvider,
       ...(bookDir !== undefined ? { bookDir } : {}),
+      ...(config.styleBaselineSize !== undefined
+        ? { styleBaselineSize: config.styleBaselineSize }
+        : {}),
     });
   }
 
@@ -631,7 +634,7 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
 
   const muses_compose = tool({
     description:
-      "Run the Composer (no LLM call — pure data assembly) to build the contextPackage and ruleStack for the Writer. Reuses the most recent muses_plan output. After this returns, call muses_write next.",
+      "Run the Composer (no LLM call — pure data assembly) to build the contextPackage and ruleStack for the Writer. Reuses the most recent muses_plan output. **Subproject G**: when a style baseline is frozen, the composer also injects style-spec rules + few-shot anchors from recent committed chapters so the Writer keeps voice consistent across multi-model routing. After this returns, call muses_write next.",
     args: {
       recentChapterCount: tool.schema
         .number()
@@ -639,6 +642,14 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
         .positive()
         .optional()
         .describe("How many recent summaries to include (default 5)."),
+      styleAnchorCount: tool.schema
+        .number()
+        .int()
+        .nonnegative()
+        .optional()
+        .describe(
+          "How many recent committed chapters to use as few-shot style anchors (Subproject G-3). Default 2. Pass 0 to disable anchoring this call.",
+        ),
     },
     async execute(args) {
       const session = bookSession();
@@ -653,10 +664,18 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
         ...(args.recentChapterCount !== undefined
           ? { recentChapterCount: args.recentChapterCount }
           : {}),
+        ...(args.styleAnchorCount !== undefined
+          ? { styleAnchorCount: args.styleAnchorCount }
+          : {}),
       })) as ComposerOutput;
       session.cache.compose = result;
 
       const pkg = result.contextPackage;
+      const styleSpecCount = result.ruleStack.styleSpec.length;
+      const anchorCount = result.styleAnchors.length;
+      const anchorChapters = result.styleAnchors
+        .map((a) => `第 ${a.chapter} 章`)
+        .join("、");
       return {
         title: `Composer — chapter ${session.pipeline.chapter()}`,
         output: [
@@ -669,6 +688,16 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
             .join("、") || "—"}`,
           ``,
           `**规则栈**：${result.ruleStack.hard.length} 硬护栏 / ${result.ruleStack.soft.length} 软约束 / ${result.ruleStack.diagnostic.length} 诊断规则`,
+          `**风格约束**：${
+            styleSpecCount > 0
+              ? `${styleSpecCount} 条（来自 baseline）`
+              : "未启用（baseline 尚未冻结）"
+          }`,
+          `**前文锚定**：${
+            anchorCount > 0
+              ? `${anchorCount} 段（${anchorChapters}）`
+              : "未启用（无已提交章节）"
+          }`,
           ``,
           `---`,
           `**Next step**: Call \`muses_write\` to draft the chapter prose.`,
@@ -677,6 +706,8 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
           summaryCount: pkg.recentSummaries.length,
           hookCount: pkg.relevantHooks.length,
           characterCount: pkg.relevantCharacters.length,
+          styleSpecCount,
+          styleAnchorCount: anchorCount,
         },
       };
     },

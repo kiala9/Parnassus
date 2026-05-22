@@ -2254,4 +2254,217 @@ describe("Muses omo-adapter P1 smoke", () => {
       });
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Subproject G — style consistency guard end-to-end through the adapter.
+  // -------------------------------------------------------------------------
+
+  describe("Subproject G — style consistency guard", () => {
+    it("muses_compose surface reports styleSpec + styleAnchor counts after baseline freezes", async () => {
+      await withTempDir(async (dir) => {
+        // baselineSize=1 → first approved chapter freezes the baseline,
+        // so chapter 2 compose injects style spec + anchors.
+        writeMusesConfig(dir, {
+          bookId: "book-styleguard",
+          chapterWordCount: 1200,
+          styleBaselineSize: 1,
+        });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-styleguard",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        // Chapter 1 — no baseline yet.
+        await tools["muses_begin_chapter"]!.execute(
+          { chapter: 1, chapterTag: "opening" },
+          ctx,
+        );
+        await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+        const composeRes1 = await tools["muses_compose"]!.execute({}, ctx);
+        expect(output(composeRes1)).toMatch(/风格约束.*未启用/);
+        expect(output(composeRes1)).toMatch(/前文锚定.*未启用/);
+        await tools["muses_write"]!.execute({ targetWords: 1200 }, ctx);
+        await tools["muses_extract"]!.execute({}, ctx);
+        await tools["muses_reconcile"]!.execute({}, ctx);
+        await tools["muses_audit"]!.execute({}, ctx);
+        await tools["muses_approve"]!.execute({}, ctx);
+
+        // Sanity: baseline frozen after chapter 1.
+        const sessionStore = built.sessionStore;
+        const session = sessionStore.get("book-styleguard");
+        expect(session?.styleBaselineStore.hasBaseline()).toBe(true);
+        expect(session?.snapshotStore.list()).toHaveLength(1);
+
+        // Chapter 2 — baseline + anchors should now flow into the composer.
+        await tools["muses_begin_chapter"]!.execute(
+          { chapter: 2, chapterTag: "buildup" },
+          ctx,
+        );
+        await tools["muses_plan"]!.execute({}, ctx);
+        const composeRes2 = await tools["muses_compose"]!.execute({}, ctx);
+        const out2 = output(composeRes2);
+        expect(out2).toMatch(/风格约束.*\d+ 条.*baseline/);
+        expect(out2).toMatch(/前文锚定.*1 段.*第 1 章/);
+        // Metadata should also surface the counts for programmatic readers.
+        if (typeof composeRes2 !== "string") {
+          expect(composeRes2.metadata?.styleSpecCount).toBeGreaterThan(0);
+          expect(composeRes2.metadata?.styleAnchorCount).toBe(1);
+        }
+      });
+    });
+
+    it("Writer's verbose prompt dump contains the style-constraints section on chapter 2", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, {
+          bookId: "book-styleguard-prompt",
+          chapterWordCount: 1200,
+          styleBaselineSize: 1,
+        });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-styleguard-prompt",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        // Chapter 1 — freezes baseline.
+        await tools["muses_begin_chapter"]!.execute(
+          { chapter: 1, chapterTag: "opening" },
+          ctx,
+        );
+        await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+        await tools["muses_compose"]!.execute({}, ctx);
+        await tools["muses_write"]!.execute({}, ctx);
+        await tools["muses_extract"]!.execute({}, ctx);
+        await tools["muses_reconcile"]!.execute({}, ctx);
+        await tools["muses_audit"]!.execute({}, ctx);
+        await tools["muses_approve"]!.execute({}, ctx);
+
+        // Chapter 2 — uses baseline + anchors.
+        await tools["muses_begin_chapter"]!.execute({ chapter: 2 }, ctx);
+        await tools["muses_plan"]!.execute({}, ctx);
+        await tools["muses_compose"]!.execute({}, ctx);
+        await tools["muses_write"]!.execute({}, ctx);
+
+        // Inspect the verbose prompt log for chapter 2's writer call. The
+        // logger files name themselves by call id; we filter by event.agent.
+        const promptsDir = path.join(
+          dir,
+          ".swarm",
+          "chapters",
+          "0002",
+          "llm-prompts",
+        );
+        expect(existsSync(promptsDir)).toBe(true);
+        const dumps = readdirSync(promptsDir)
+          .map(
+            (f) =>
+              JSON.parse(
+                readFileSync(path.join(promptsDir, f), "utf-8"),
+              ) as {
+                event: { agent: string };
+                messages: Array<{ role: string; content: string }>;
+              },
+          )
+          .filter((d) => d.event.agent === "writer");
+        expect(dumps.length).toBeGreaterThanOrEqual(1);
+        const writerDump = dumps[0]!;
+        const userMessage = writerDump.messages.find((m) => m.role === "user");
+        expect(userMessage).toBeDefined();
+        // The style-constraints + anchor sections must be present.
+        expect(userMessage!.content).toContain("## 风格约束");
+        expect(userMessage!.content).toContain("[style]");
+        expect(userMessage!.content).toContain("## 前文锚定");
+        expect(userMessage!.content).toContain("第 1 章节选");
+      });
+    });
+
+    it("RouterConfig proseModelClass lock throws when prose route crosses class", async () => {
+      await withTempDir(async (dir) => {
+        // Locked to sonnet but routes writer to an opus-class model →
+        // muses_write must surface the Router throw.
+        writeMusesConfig(dir, {
+          bookId: "book-classlock",
+          chapterWordCount: 1200,
+          routing: {
+            defaults: {
+              provider: "anthropic",
+              model: "claude-sonnet-4",
+              temperature: 0.7,
+            },
+            routes: [
+              {
+                agent: "writer",
+                model: "claude-opus-4",
+                temperature: 0.85,
+              },
+            ],
+            proseModelClass: "sonnet",
+          },
+        });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-classlock",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+        await tools["muses_plan"]!.execute({}, ctx);
+        await tools["muses_compose"]!.execute({}, ctx);
+        // Writer routing resolves to claude-opus-4 → opus class →
+        // mismatch with locked sonnet → throw.
+        await expect(
+          tools["muses_write"]!.execute({}, ctx),
+        ).rejects.toThrow(/proseModelClass is locked to "sonnet"/);
+      });
+    });
+
+    it("allowStyleClassMixing: true lets cross-class prose routes through", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, {
+          bookId: "book-classmix",
+          chapterWordCount: 1200,
+          routing: {
+            defaults: {
+              provider: "anthropic",
+              model: "claude-sonnet-4",
+              temperature: 0.7,
+            },
+            routes: [
+              {
+                agent: "writer",
+                model: "claude-opus-4",
+                temperature: 0.85,
+              },
+            ],
+            proseModelClass: "sonnet",
+            allowStyleClassMixing: true,
+          },
+        });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-classmix",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+        await tools["muses_plan"]!.execute({}, ctx);
+        await tools["muses_compose"]!.execute({}, ctx);
+        // With the override, writer should reach the LLM despite the class
+        // mismatch. MockProvider matches by system-prompt content, not
+        // model, so this returns a normal canned response.
+        await expect(
+          tools["muses_write"]!.execute({}, ctx),
+        ).resolves.toBeDefined();
+      });
+    });
+  });
 });

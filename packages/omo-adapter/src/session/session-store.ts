@@ -65,6 +65,11 @@ export interface BookSessionInit {
    * If omitted, the session uses an in-memory snapshot store (tests / probes).
    */
   readonly bookDir?: string;
+  /**
+   * Subproject G: how many chapters to sample before freezing the style
+   * baseline. Default 3 (matches StyleBaselineStore's default).
+   */
+  readonly styleBaselineSize?: number;
 }
 
 export interface BookSession {
@@ -169,6 +174,9 @@ export class SessionStore {
     const styleBaselineStore = new StyleBaselineStore({
       bookId: init.bookId,
       ...(init.bookDir ? { rootDir: init.bookDir } : {}),
+      ...(init.styleBaselineSize !== undefined
+        ? { baselineSize: init.styleBaselineSize }
+        : {}),
     });
     const pipeline = new Pipeline({
       bus: eventBus,
