@@ -67,6 +67,8 @@ export type MusesToolName =
   | "muses_import_chapter"
   | "muses_audit_only"
   | "muses_plan"
+  | "muses_approve_plan"
+  | "muses_reject_plan"
   | "muses_compose"
   | "muses_write"
   | "muses_edit_draft"
@@ -554,7 +556,7 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
 
   const muses_plan = tool({
     description:
-      "Run the Planner agent to produce a chapter_memo (YAML frontmatter + 7-section markdown). After this returns, SHOW THE MEMO TO THE USER and wait for explicit approval before calling muses_compose. Do not chain stages automatically — the human approves each step.",
+      "Run the Planner agent to produce a chapter_memo (YAML frontmatter + 7-section markdown). **Subproject E**: after this returns the pipeline halts at `awaiting_plan_review` — SHOW THE MEMO TO THE USER and call `muses_approve_plan` only after they explicitly approve. If the user wants a different angle, call `muses_plan` again to re-roll; if they want to reject outright, call `muses_reject_plan`. The composer/writer cannot run until the memo is approved.",
     args: {
       isGoldenOpening: tool.schema
         .boolean()
@@ -620,7 +622,11 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
           result.body,
           ``,
           `---`,
-          `**Next step**: Show this memo to the user. After they approve, call \`muses_compose\`.`,
+          `**Pipeline phase**: \`awaiting_plan_review\` (Subproject E). The memo is NOT yet locked in.`,
+          `**Next step**: Show this memo to the user.`,
+          `- Approve → call \`muses_approve_plan\` (triggers ctx.ask). Then \`muses_compose\`.`,
+          `- Re-roll → call \`muses_plan\` again with tweaked args (overwrites the cached memo).`,
+          `- Reject outright → call \`muses_reject_plan\` with a reason.`,
         ].join("\n"),
         metadata: {
           chapter: result.frontmatter.chapter,
@@ -632,9 +638,102 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
 
   // -------------------------------------------------------------------------
 
+  const muses_approve_plan = tool({
+    description:
+      "Approve the pending planner memo (Subproject E). **Triggers a ctx.ask permission prompt** — the planner memo is the structural intent of the chapter, so the user must explicitly confirm before composer/writer run. Pre: phase === awaiting_plan_review (set by muses_plan / muses_skip_planning lands directly at awaiting_compose so it doesn't need approval). After this returns, call muses_compose.",
+    args: {},
+    async execute(_args, ctx: ToolContext) {
+      const session = bookSession();
+      if (session.pipeline.phase() !== "awaiting_plan_review") {
+        throw new Error(
+          `muses_approve_plan: phase is ${session.pipeline.phase()}, expected awaiting_plan_review. Run muses_plan first (muses_skip_planning lands directly at awaiting_compose and does not need approval).`,
+        );
+      }
+      const memo = session.pipeline.pendingPlanMemoView() as
+        | PlannerOutput
+        | undefined;
+      await ctx.ask({
+        permission: "muses.plan-approval",
+        patterns: [
+          `book:${config.bookId}:chapter:${session.pipeline.chapter()}:approve-plan`,
+        ],
+        always: [],
+        metadata: {
+          chapter: session.pipeline.chapter(),
+          goal: memo?.frontmatter.goal,
+          threadRefs: memo?.frontmatter.threadRefs,
+          memoPreview: memo?.body?.slice(0, 400) ?? "",
+        },
+      });
+      session.pipeline.approvePlanMemo("user");
+      return {
+        title: `Plan memo approved — ch.${session.pipeline.chapter()}`,
+        output: [
+          `Planner memo for chapter ${session.pipeline.chapter()} approved.`,
+          ``,
+          `**Pipeline phase**: \`${session.pipeline.phase()}\`. Next call: \`muses_compose\`.`,
+        ].join("\n"),
+        metadata: {
+          chapter: session.pipeline.chapter(),
+          phase: session.pipeline.phase(),
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_reject_plan = tool({
+    description:
+      "Reject the pending planner memo (Subproject E). The memo is archived to .swarm/archive/rejected/ (inspectable via muses_list_archives / muses_show_archive) and the pipeline transitions to `failed`. Next: call muses_begin_chapter to retry from scratch (which re-rolls the Planner), or muses_skip_planning to bypass the LLM Planner with a hand-written memo. **No ctx.ask** — rejection is non-destructive (memo lives in the archive). Pre: phase === awaiting_plan_review.",
+    args: {
+      reason: tool.schema
+        .string()
+        .min(1)
+        .describe(
+          "Why the user is rejecting the memo. Recorded in the archive payload so a future grep through .swarm/archive/ can recover the rationale.",
+        ),
+    },
+    async execute(args) {
+      const session = bookSession();
+      if (session.pipeline.phase() !== "awaiting_plan_review") {
+        throw new Error(
+          `muses_reject_plan: phase is ${session.pipeline.phase()}, expected awaiting_plan_review. Run muses_plan first.`,
+        );
+      }
+      const chapter = session.pipeline.chapter();
+      session.pipeline.rejectPlanMemo(args.reason, "user");
+      // Wipe the cached plan so a fresh muses_begin_chapter + muses_plan
+      // cycle doesn't pick up a stale memo.
+      delete session.cache.plan;
+      return {
+        title: `Plan memo rejected — ch.${chapter}`,
+        output: [
+          `Planner memo for chapter ${chapter} rejected.`,
+          `**Reason**: ${args.reason}`,
+          ``,
+          `**Pipeline phase**: \`${session.pipeline.phase()}\`. The memo has been archived under \`.swarm/archive/rejected/chapter-proposal/plan-memo-${chapter}\`.`,
+          ``,
+          `**Next step**: choose how to retry —`,
+          `- \`muses_begin_chapter\` then \`muses_plan\` to re-run the LLM Planner with adjusted args.`,
+          `- \`muses_skip_planning\` to provide a hand-written memo and bypass the Planner entirely.`,
+          ``,
+          `Use \`muses_list_archives\` to inspect rejected memos later.`,
+        ].join("\n"),
+        metadata: {
+          chapter,
+          phase: session.pipeline.phase(),
+          reason: args.reason,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
   const muses_compose = tool({
     description:
-      "Run the Composer (no LLM call — pure data assembly) to build the contextPackage and ruleStack for the Writer. Reuses the most recent muses_plan output. **Subproject G**: when a style baseline is frozen, the composer also injects style-spec rules + few-shot anchors from recent committed chapters so the Writer keeps voice consistent across multi-model routing. After this returns, call muses_write next.",
+      "Run the Composer (no LLM call — pure data assembly) to build the contextPackage and ruleStack for the Writer. Reuses the most recent muses_plan output. **Subproject E**: requires the user to have approved the planner memo via muses_approve_plan first (phase === awaiting_compose). **Subproject G**: when a style baseline is frozen, the composer also injects style-spec rules + few-shot anchors from recent committed chapters so the Writer keeps voice consistent across multi-model routing. After this returns, call muses_write next.",
     args: {
       recentChapterCount: tool.schema
         .number()
@@ -1848,6 +1947,8 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
     muses_import_chapter,
     muses_audit_only,
     muses_plan,
+    muses_approve_plan,
+    muses_reject_plan,
     muses_compose,
     muses_write,
     muses_edit_draft,

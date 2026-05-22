@@ -84,6 +84,29 @@ export function createToolExecuteBeforeHandler(
             "muses_compose precondition failed: no cached planner output. Call muses_plan first.",
           );
         }
+        // Subproject E: composer also refuses if the planner memo hasn't
+        // been approved yet (phase still at awaiting_plan_review). Phase
+        // check is the source of truth — cache.plan can exist via
+        // muses_skip_planning (which doesn't need approval), so we only
+        // enforce this when phase actually equals awaiting_plan_review.
+        if (phase === "awaiting_plan_review") {
+          throw new Error(
+            "muses_compose precondition failed: planner memo has not been approved. Call muses_approve_plan first.",
+          );
+        }
+        break;
+      case "muses_approve_plan":
+      case "muses_reject_plan":
+        // Subproject E: both gates require the pipeline to be parked at
+        // the planner-memo approval gate. cache.plan should also be set
+        // (muses_plan populates it before transitioning), but we check
+        // phase only — the Pipeline owns the pendingPlanMemo state, and
+        // mismatches surface as a clearer Pipeline.* error.
+        if (phase !== "awaiting_plan_review") {
+          throw new Error(
+            `${input.tool} precondition failed: phase is ${phase}, expected awaiting_plan_review. Run muses_plan first.`,
+          );
+        }
         break;
       case "muses_write":
         if (!cache.compose || !cache.plan) {

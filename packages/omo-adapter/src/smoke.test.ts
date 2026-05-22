@@ -498,6 +498,9 @@ describe("Muses omo-adapter P1 smoke", () => {
         ctx,
       );
       expect(output(planRes)).toContain("林秋夜探");
+      // Subproject E: planner halts at awaiting_plan_review; user must
+      // approve before composer can run.
+      await tools["muses_approve_plan"]!.execute({}, ctx);
 
       const composeRes = await tools["muses_compose"]!.execute({}, ctx);
       expect(output(composeRes)).toContain("规则栈");
@@ -521,6 +524,10 @@ describe("Muses omo-adapter P1 smoke", () => {
       expect(output(auditRes)).toContain("passed=true");
 
       const askSpy = ctx.ask as ReturnType<typeof vi.fn>;
+      // Subproject E: muses_approve_plan earlier in the chain already
+      // triggered ctx.ask once. Clear so we can assert that muses_approve
+      // triggers exactly one more.
+      askSpy.mockClear();
       const approveRes = await tools["muses_approve"]!.execute(
         { note: "looks good" },
         ctx,
@@ -645,7 +652,8 @@ describe("Muses omo-adapter P1 smoke", () => {
       expect(output(beginNextRes)).toContain("Chapter 2 cycle started");
       expect(session?.pipeline.phase()).toBe("idle");
       await tools["muses_plan"]!.execute({}, ctx);
-      expect(session?.pipeline.phase()).toBe("awaiting_compose");
+      // Subproject E: planner halts at awaiting_plan_review until approved.
+      expect(session?.pipeline.phase()).toBe("awaiting_plan_review");
     });
   });
 
@@ -658,11 +666,18 @@ describe("Muses omo-adapter P1 smoke", () => {
       });
       const hooks = await built.module.server(pluginInput, undefined);
       const tools = hooks.tool!;
+      // Subproject E: muses_approve_plan also calls ctx.ask, so we can't
+      // make it throw unconditionally during plan-approval — the test is
+      // about muses_approve's denial path, not the plan-approval gate.
+      // We toggle the throw behavior just before muses_approve.
+      let denying = false;
       const ctx = makeCtx({
         directory: dir,
         worktree: dir,
         ask: vi.fn(async () => {
-          throw new Error("user denied");
+          if (denying) {
+            throw new Error("user denied");
+          }
         }),
       });
 
@@ -671,12 +686,14 @@ describe("Muses omo-adapter P1 smoke", () => {
         ctx,
       );
       await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+      await tools["muses_approve_plan"]!.execute({}, ctx);
       await tools["muses_compose"]!.execute({}, ctx);
       await tools["muses_write"]!.execute({}, ctx);
       await tools["muses_extract"]!.execute({}, ctx);
       await tools["muses_reconcile"]!.execute({}, ctx);
       await tools["muses_audit"]!.execute({}, ctx);
 
+      denying = true;
       await expect(tools["muses_approve"]!.execute({}, ctx)).rejects.toThrow(
         /user denied/,
       );
@@ -705,6 +722,7 @@ describe("Muses omo-adapter P1 smoke", () => {
         ctx,
       );
       await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+      await tools["muses_approve_plan"]!.execute({}, ctx);
       await tools["muses_compose"]!.execute({}, ctx);
       await tools["muses_write"]!.execute({ targetWords: 1200 }, ctx);
       await tools["muses_extract"]!.execute({}, ctx);
@@ -715,6 +733,10 @@ describe("Muses omo-adapter P1 smoke", () => {
       const originalText = session!.cache.write!.chapterText;
 
       const askSpy = ctx.ask as ReturnType<typeof vi.fn>;
+      // Subproject E: muses_approve_plan earlier in the chain already
+      // triggered ctx.ask once. Clear so we can assert that muses_revise
+      // triggers exactly one more.
+      askSpy.mockClear();
       const reviseRes = await tools["muses_revise"]!.execute(
         { mode: "spot-fix", issueIds: ["i-warn-1"] },
         ctx,
@@ -816,6 +838,7 @@ describe("Muses omo-adapter P1 smoke", () => {
 
       await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
       await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_approve_plan"]!.execute({}, ctx);
       await tools["muses_compose"]!.execute({}, ctx);
       await tools["muses_write"]!.execute({}, ctx);
       await tools["muses_extract"]!.execute({}, ctx);
@@ -866,6 +889,7 @@ describe("Muses omo-adapter P1 smoke", () => {
       // Commit chapter 1 the normal way (approve writes a snapshot).
       await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
       await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_approve_plan"]!.execute({}, ctx);
       await tools["muses_compose"]!.execute({}, ctx);
       await tools["muses_write"]!.execute({}, ctx);
       await tools["muses_extract"]!.execute({}, ctx);
@@ -1104,6 +1128,7 @@ describe("Muses omo-adapter P1 smoke", () => {
       // Approve chapter 1 normally so the summary lands in state.
       await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
       await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_approve_plan"]!.execute({}, ctx);
       await tools["muses_compose"]!.execute({}, ctx);
       await tools["muses_write"]!.execute({}, ctx);
       await tools["muses_extract"]!.execute({}, ctx);
@@ -1180,6 +1205,7 @@ describe("Muses omo-adapter P1 smoke", () => {
       // Get to awaiting_review (mid-chapter) by writing but not approving.
       await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
       await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_approve_plan"]!.execute({}, ctx);
       await tools["muses_compose"]!.execute({}, ctx);
       await tools["muses_write"]!.execute({}, ctx);
 
@@ -1208,7 +1234,8 @@ describe("Muses omo-adapter P1 smoke", () => {
       const status = await tools["muses_status"]!.execute({}, ctx);
       const out = output(status);
       expect(out).toContain("book-status");
-      expect(out).toContain("awaiting_compose");
+      // Subproject E: planner halts at awaiting_plan_review until approved.
+      expect(out).toContain("awaiting_plan_review");
       expect(out).toContain("plan");
     });
   });
@@ -1399,6 +1426,7 @@ describe("Muses omo-adapter P1 smoke", () => {
       // Drive to awaiting_decisions then reject the proposal.
       await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
       await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_approve_plan"]!.execute({}, ctx);
       await tools["muses_compose"]!.execute({}, ctx);
       await tools["muses_write"]!.execute({}, ctx);
       await tools["muses_extract"]!.execute({}, ctx);
@@ -1456,6 +1484,7 @@ describe("Muses omo-adapter P1 smoke", () => {
 
       await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
       await tools["muses_plan"]!.execute({}, ctx);
+      await tools["muses_approve_plan"]!.execute({}, ctx);
       await tools["muses_compose"]!.execute({}, ctx);
       await tools["muses_write"]!.execute({}, ctx);
       await tools["muses_extract"]!.execute({}, ctx);
@@ -1917,6 +1946,7 @@ describe("Muses omo-adapter P1 smoke", () => {
           ctx,
         );
         await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+        await tools["muses_approve_plan"]!.execute({}, ctx);
         await tools["muses_compose"]!.execute({}, ctx);
         await tools["muses_write"]!.execute({ targetWords: 1200 }, ctx);
 
@@ -2023,6 +2053,7 @@ describe("Muses omo-adapter P1 smoke", () => {
 
         await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
         await tools["muses_plan"]!.execute({}, ctx);
+        await tools["muses_approve_plan"]!.execute({}, ctx);
         await tools["muses_compose"]!.execute({}, ctx);
         await tools["muses_write"]!.execute({}, ctx);
         await tools["muses_extract"]!.execute({}, ctx);
@@ -2096,6 +2127,7 @@ describe("Muses omo-adapter P1 smoke", () => {
           ctx,
         );
         await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+        await tools["muses_approve_plan"]!.execute({}, ctx);
         await tools["muses_compose"]!.execute({}, ctx);
         await tools["muses_write"]!.execute({ targetWords: 1200 }, ctx);
 
@@ -2241,6 +2273,7 @@ describe("Muses omo-adapter P1 smoke", () => {
 
         await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
         await tools["muses_plan"]!.execute({}, ctx);
+        await tools["muses_approve_plan"]!.execute({}, ctx);
         await tools["muses_compose"]!.execute({}, ctx);
         await tools["muses_write"]!.execute({}, ctx);
         await tools["muses_extract"]!.execute({}, ctx);
@@ -2283,6 +2316,7 @@ describe("Muses omo-adapter P1 smoke", () => {
           ctx,
         );
         await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+        await tools["muses_approve_plan"]!.execute({}, ctx); // Subproject E
         const composeRes1 = await tools["muses_compose"]!.execute({}, ctx);
         expect(output(composeRes1)).toMatch(/风格约束.*未启用/);
         expect(output(composeRes1)).toMatch(/前文锚定.*未启用/);
@@ -2304,6 +2338,7 @@ describe("Muses omo-adapter P1 smoke", () => {
           ctx,
         );
         await tools["muses_plan"]!.execute({}, ctx);
+        await tools["muses_approve_plan"]!.execute({}, ctx); // Subproject E
         const composeRes2 = await tools["muses_compose"]!.execute({}, ctx);
         const out2 = output(composeRes2);
         expect(out2).toMatch(/风格约束.*\d+ 条.*baseline/);
@@ -2337,6 +2372,7 @@ describe("Muses omo-adapter P1 smoke", () => {
           ctx,
         );
         await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+        await tools["muses_approve_plan"]!.execute({}, ctx);
         await tools["muses_compose"]!.execute({}, ctx);
         await tools["muses_write"]!.execute({}, ctx);
         await tools["muses_extract"]!.execute({}, ctx);
@@ -2347,6 +2383,7 @@ describe("Muses omo-adapter P1 smoke", () => {
         // Chapter 2 — uses baseline + anchors.
         await tools["muses_begin_chapter"]!.execute({ chapter: 2 }, ctx);
         await tools["muses_plan"]!.execute({}, ctx);
+        await tools["muses_approve_plan"]!.execute({}, ctx);
         await tools["muses_compose"]!.execute({}, ctx);
         await tools["muses_write"]!.execute({}, ctx);
 
@@ -2416,6 +2453,7 @@ describe("Muses omo-adapter P1 smoke", () => {
 
         await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
         await tools["muses_plan"]!.execute({}, ctx);
+        await tools["muses_approve_plan"]!.execute({}, ctx);
         await tools["muses_compose"]!.execute({}, ctx);
         // Writer routing resolves to claude-opus-4 → opus class →
         // mismatch with locked sonnet → throw.
@@ -2457,6 +2495,7 @@ describe("Muses omo-adapter P1 smoke", () => {
 
         await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
         await tools["muses_plan"]!.execute({}, ctx);
+        await tools["muses_approve_plan"]!.execute({}, ctx);
         await tools["muses_compose"]!.execute({}, ctx);
         // With the override, writer should reach the LLM despite the class
         // mismatch. MockProvider matches by system-prompt content, not
@@ -2464,6 +2503,214 @@ describe("Muses omo-adapter P1 smoke", () => {
         await expect(
           tools["muses_write"]!.execute({}, ctx),
         ).resolves.toBeDefined();
+      });
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Subproject E — muses_approve_plan / muses_reject_plan
+  // -------------------------------------------------------------------------
+  describe("Subproject E — planner memo approval gate", () => {
+    it("muses_approve_plan triggers ctx.ask, advances awaiting_plan_review → awaiting_compose", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-e-approve" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-e-approve",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_begin_chapter"]!.execute(
+          { chapter: 1, chapterTag: "opening" },
+          ctx,
+        );
+        await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+
+        const session = built.sessionStore.get("book-e-approve")!;
+        expect(session.pipeline.phase()).toBe("awaiting_plan_review");
+
+        const askSpy = ctx.ask as ReturnType<typeof vi.fn>;
+        askSpy.mockClear();
+        const approveRes = await tools["muses_approve_plan"]!.execute({}, ctx);
+        expect(askSpy).toHaveBeenCalledTimes(1);
+        const askArg = askSpy.mock.calls[0]?.[0] as {
+          permission: string;
+          patterns: string[];
+          metadata?: { chapter?: number; goal?: string };
+        };
+        expect(askArg.permission).toBe("muses.plan-approval");
+        expect(askArg.patterns[0]).toContain("book-e-approve");
+        expect(askArg.patterns[0]).toContain("approve-plan");
+        expect(askArg.metadata?.chapter).toBe(1);
+        expect(askArg.metadata?.goal).toBeDefined();
+
+        expect(output(approveRes)).toContain("approved");
+        expect(session.pipeline.phase()).toBe("awaiting_compose");
+      });
+    });
+
+    it("muses_reject_plan archives the memo and lands at failed", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-e-reject" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-e-reject",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_begin_chapter"]!.execute(
+          { chapter: 1, chapterTag: "opening" },
+          ctx,
+        );
+        await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+
+        const session = built.sessionStore.get("book-e-reject")!;
+        expect(session.pipeline.phase()).toBe("awaiting_plan_review");
+
+        const rejectRes = await tools["muses_reject_plan"]!.execute(
+          { reason: "memo went off-brief" },
+          ctx,
+        );
+        expect(output(rejectRes)).toContain("rejected");
+        expect(output(rejectRes)).toContain("memo went off-brief");
+        expect(session.pipeline.phase()).toBe("failed");
+        // Cached plan was wiped so a retry doesn't see stale state.
+        expect(session.cache.plan).toBeUndefined();
+
+        // Archive landed on disk under .swarm/archive/rejected/chapter-proposal/.
+        const rejectedDir = path.join(
+          dir,
+          ".swarm",
+          "archive",
+          "rejected",
+          "chapter-proposal",
+        );
+        expect(existsSync(rejectedDir)).toBe(true);
+
+        // muses_list_archives surfaces the rejected memo.
+        const listRes = await tools["muses_list_archives"]!.execute(
+          { kind: "rejected" },
+          ctx,
+        );
+        const archives = (
+          listRes as { metadata?: { archives?: Array<{ proposalId: string }> } }
+        ).metadata?.archives ?? [];
+        expect(archives.some((a) => a.proposalId === "plan-memo-1")).toBe(true);
+      });
+    });
+
+    it("muses_approve_plan refuses when phase is not awaiting_plan_review (precondition hook)", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-e-approve-bad" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-e-approve-bad",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        // Touch the session by calling status so the store has it.
+        await hooks.tool!["muses_status"]!.execute({}, ctx);
+
+        const before = hooks["tool.execute.before"]!;
+        await expect(
+          before(
+            { tool: "muses_approve_plan", sessionID: "s", callID: "c" },
+            { args: {} },
+          ),
+        ).rejects.toThrow(/expected awaiting_plan_review/i);
+        await expect(
+          before(
+            { tool: "muses_reject_plan", sessionID: "s", callID: "c" },
+            { args: { reason: "x" } },
+          ),
+        ).rejects.toThrow(/expected awaiting_plan_review/i);
+      });
+    });
+
+    it("muses_compose refuses if planner memo wasn't approved (still at awaiting_plan_review)", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-e-noapprove" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-e-noapprove",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+        await tools["muses_plan"]!.execute({}, ctx);
+
+        // Precondition hook catches the missing approval.
+        const before = hooks["tool.execute.before"]!;
+        await expect(
+          before(
+            { tool: "muses_compose", sessionID: "s", callID: "c" },
+            { args: {} },
+          ),
+        ).rejects.toThrow(/planner memo has not been approved/i);
+      });
+    });
+
+    it("muses_skip_planning bypasses the approval gate (lands directly at awaiting_compose)", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-e-skip" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-e-skip",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_skip_planning"]!.execute(
+          {
+            chapter: 1,
+            memo: "## 当前任务\n林秋夜探文书房。",
+            goal: "林秋夜探",
+          },
+          ctx,
+        );
+
+        const session = built.sessionStore.get("book-e-skip")!;
+        // Skip-planning lands at awaiting_compose directly — no plan
+        // review needed because the user provided the memo themselves.
+        expect(session.pipeline.phase()).toBe("awaiting_compose");
+
+        // muses_approve_plan would refuse from here.
+        await expect(
+          tools["muses_approve_plan"]!.execute({}, ctx),
+        ).rejects.toThrow(/expected awaiting_plan_review/i);
+      });
+    });
+
+    it("muses_plan can be re-rolled by calling it again from awaiting_plan_review", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-e-reroll" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-e-reroll",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+        await tools["muses_plan"]!.execute({}, ctx);
+        const session = built.sessionStore.get("book-e-reroll")!;
+        expect(session.pipeline.phase()).toBe("awaiting_plan_review");
+
+        // Second plan from awaiting_plan_review — should still work and
+        // land at awaiting_plan_review with a fresh memo.
+        await expect(
+          tools["muses_plan"]!.execute({}, ctx),
+        ).resolves.toBeDefined();
+        expect(session.pipeline.phase()).toBe("awaiting_plan_review");
       });
     });
   });
