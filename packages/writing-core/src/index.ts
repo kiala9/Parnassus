@@ -11,6 +11,7 @@ export const MUSES_CORE_VERSION = "0.0.1";
 
 export * from "./events/event-bus.js";
 export * from "./routing/router.js";
+export * from "./routing/model-classes.js";
 export * from "./diff/diff-generator.js";
 export * from "./diff/apply-delta.js";
 export * from "./snapshot/snapshot-store.js";

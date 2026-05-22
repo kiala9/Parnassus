@@ -135,4 +135,168 @@ describe("Router", () => {
     const resolved = router.resolve({ agent: "writer" });
     expect(resolved.provider).toBe("anthropic"); // from defaults
   });
+
+  // ---------------------------------------------------------------------------
+  // Subproject G — Layer 1: model-class lock for prose-producing agents.
+  // ---------------------------------------------------------------------------
+
+  describe("proseModelClass lock", () => {
+    it("allows in-class prose routes (locked sonnet, writer→sonnet)", () => {
+      const router = new Router(
+        makeConfig({
+          proseModelClass: "sonnet",
+          routes: [
+            { agent: "writer", model: "claude-sonnet-4", temperature: 0.7 },
+          ],
+        }),
+      );
+      const resolved = router.resolve({ agent: "writer" });
+      expect(resolved.matched).toBe(true);
+      expect(resolved.model).toBe("claude-sonnet-4");
+    });
+
+    it("throws when prose agent resolves to a different class (sonnet locked → opus)", () => {
+      const router = new Router(
+        makeConfig({
+          proseModelClass: "sonnet",
+          routes: [
+            { agent: "writer", model: "claude-opus-4", temperature: 0.85 },
+          ],
+        }),
+      );
+      expect(() => router.resolve({ agent: "writer" })).toThrow(
+        /class "opus".*locked to "sonnet"/,
+      );
+    });
+
+    it("throws on a Reviser cross-class route too", () => {
+      const router = new Router(
+        makeConfig({
+          proseModelClass: "opus",
+          routes: [
+            { agent: "reviser", mode: "spot-fix", model: "gpt-4o-mini", temperature: 0.3 },
+          ],
+        }),
+      );
+      expect(() =>
+        router.resolve({ agent: "reviser", mode: "spot-fix" }),
+      ).toThrow(/class "mini".*locked to "opus"/);
+    });
+
+    it("allowStyleClassMixing: true bypasses the class lock", () => {
+      const router = new Router(
+        makeConfig({
+          proseModelClass: "sonnet",
+          allowStyleClassMixing: true,
+          routes: [
+            { agent: "writer", model: "claude-opus-4", temperature: 0.85 },
+          ],
+        }),
+      );
+      const resolved = router.resolve({ agent: "writer" });
+      expect(resolved.matched).toBe(true);
+      expect(resolved.model).toBe("claude-opus-4");
+    });
+
+    it("does not gate non-prose agents (Auditor with sonnet lock → opus is fine)", () => {
+      const router = new Router(
+        makeConfig({
+          proseModelClass: "sonnet",
+          routes: [
+            { agent: "auditor", model: "claude-opus-4", temperature: 0.4 },
+          ],
+        }),
+      );
+      const resolved = router.resolve({ agent: "auditor" });
+      expect(resolved.matched).toBe(true);
+      expect(resolved.model).toBe("claude-opus-4");
+    });
+
+    it("does not gate Composer/Planner/Extractor/Reconciler/Consolidator/Architect", () => {
+      // Sanity: each non-prose agent should be allowed through with a
+      // cross-class model even when the prose lock is on.
+      const router = new Router(
+        makeConfig({
+          proseModelClass: "sonnet",
+          routes: [
+            { agent: "planner", model: "claude-opus-4", temperature: 0.4 },
+            { agent: "composer", model: "gpt-4o-mini", temperature: 0.4 },
+            { agent: "extractor", model: "claude-opus-4", temperature: 0.4 },
+            { agent: "reconciler", model: "gpt-4o-mini", temperature: 0.4 },
+            { agent: "consolidator", model: "claude-opus-4", temperature: 0.4 },
+            { agent: "architect", model: "gpt-4o-mini", temperature: 0.4 },
+          ],
+        }),
+      );
+      expect(() => router.resolve({ agent: "planner" })).not.toThrow();
+      expect(() => router.resolve({ agent: "composer" })).not.toThrow();
+      expect(() => router.resolve({ agent: "extractor" })).not.toThrow();
+      expect(() => router.resolve({ agent: "reconciler" })).not.toThrow();
+      expect(() => router.resolve({ agent: "consolidator" })).not.toThrow();
+      expect(() => router.resolve({ agent: "architect" })).not.toThrow();
+    });
+
+    it("skips check when proseModelClass is undefined (back-compat)", () => {
+      // No lock → cross-class prose routes are silently allowed.
+      const router = new Router(
+        makeConfig({
+          routes: [
+            { agent: "writer", model: "claude-opus-4", temperature: 0.85 },
+          ],
+        }),
+      );
+      expect(() => router.resolve({ agent: "writer" })).not.toThrow();
+    });
+
+    it("skips check for unknown models (not in the curated map)", () => {
+      // Brand-new SKU the map doesn't know about: don't second-guess the user.
+      const router = new Router(
+        makeConfig({
+          proseModelClass: "sonnet",
+          routes: [
+            { agent: "writer", model: "future-model-9000", temperature: 0.7 },
+          ],
+        }),
+      );
+      expect(() => router.resolve({ agent: "writer" })).not.toThrow();
+    });
+
+    it("strips provider/ prefix when looking up class", () => {
+      // OpenCode/OmO style "anthropic/claude-opus-4" must classify same as
+      // bare "claude-opus-4".
+      const router = new Router(
+        makeConfig({
+          proseModelClass: "sonnet",
+          routes: [
+            {
+              agent: "writer",
+              model: "anthropic/claude-opus-4",
+              temperature: 0.85,
+            },
+          ],
+        }),
+      );
+      expect(() => router.resolve({ agent: "writer" })).toThrow(
+        /class "opus".*locked to "sonnet"/,
+      );
+    });
+
+    it("applies the lock to a fallback route (no match → defaults model)", () => {
+      // When no route matches and the defaults model is cross-class, the
+      // lock still bites — the fallback path isn't an escape hatch.
+      const router = new Router({
+        defaults: {
+          provider: "anthropic",
+          model: "claude-opus-4",
+          temperature: 0.7,
+        },
+        routes: [],
+        proseModelClass: "sonnet",
+        allowStyleClassMixing: false,
+      });
+      expect(() => router.resolve({ agent: "writer" })).toThrow(
+        /class "opus".*locked to "sonnet"/,
+      );
+    });
+  });
 });

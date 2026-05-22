@@ -62,9 +62,35 @@ export const RouterDefaultsSchema = z.object({
   maxTokens: z.number().int().positive().optional(),
 });
 
+/**
+ * Subproject G — model class for the Style Consistency Guard.
+ *
+ * Prose-producing agents (writer + reviser) must route within the same
+ * model class across a book; otherwise the multi-model pipeline can
+ * silently smear voice across chapters. RouterConfig.proseModelClass is
+ * the lock; allowStyleClassMixing is the explicit override.
+ */
+export const ModelClassSchema = z.enum(["opus", "sonnet", "mini"]);
+export type ModelClass = z.infer<typeof ModelClassSchema>;
+
 export const RouterConfigSchema = z.object({
   defaults: RouterDefaultsSchema,
   routes: z.array(RouteSpecSchema).default([]),
+  /**
+   * Locks Writer + Reviser routing to a single model class. When set,
+   * Router.resolve() throws if the resolved model lands in a different
+   * class (NoSilentFallback). Use allowStyleClassMixing to override.
+   *
+   * Non-prose agents (planner / composer / extractor / reconciler /
+   * auditor / consolidator / architect) are NOT affected — they remain
+   * free to route across classes.
+   */
+  proseModelClass: ModelClassSchema.optional(),
+  /**
+   * Escape hatch — when true, the proseModelClass check is skipped and a
+   * cross-class prose route is allowed without throwing. Default false.
+   */
+  allowStyleClassMixing: z.boolean().optional().default(false),
 });
 
 export type RouteCondition = z.infer<typeof RouteConditionSchema>;

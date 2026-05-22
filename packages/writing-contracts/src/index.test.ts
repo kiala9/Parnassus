@@ -175,6 +175,35 @@ describe("RouterConfig", () => {
     });
     expect(parsed.success).toBe(true);
   });
+
+  it("accepts proseModelClass + allowStyleClassMixing (Subproject G)", () => {
+    const parsed = RouterConfigSchema.safeParse({
+      defaults: { provider: "anthropic", model: "sonnet-4", temperature: 0.7 },
+      proseModelClass: "sonnet",
+      allowStyleClassMixing: false,
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.proseModelClass).toBe("sonnet");
+      expect(parsed.data.allowStyleClassMixing).toBe(false);
+    }
+  });
+
+  it("rejects an invalid model class string", () => {
+    const parsed = RouterConfigSchema.safeParse({
+      defaults: { provider: "anthropic", model: "sonnet-4", temperature: 0.7 },
+      proseModelClass: "huge", // not a valid ModelClass
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("defaults allowStyleClassMixing to false when omitted", () => {
+    const parsed = RouterConfigSchema.parse({
+      defaults: { provider: "anthropic", model: "sonnet-4", temperature: 0.7 },
+      proseModelClass: "opus",
+    });
+    expect(parsed.allowStyleClassMixing).toBe(false);
+  });
 });
 
 describe("PipelinePhase / transitions", () => {

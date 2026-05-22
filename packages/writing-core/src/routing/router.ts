@@ -13,24 +13,33 @@
  * caller is responsible for emitting a DegradationEvent
  * (NoSilentFallback). The router itself does not have access to the
  * EventBus.
+ *
+ * Subproject G — Style Consistency Guard, Layer 1:
+ * After resolution, if `config.proseModelClass` is set AND the query
+ * targets a prose-producing agent (writer / reviser), the resolved model
+ * is checked against the locked class. A mismatch throws (NoSilentFallback)
+ * unless `config.allowStyleClassMixing` is true.
  */
 
 import type {
+  ModelClass,
   ResolvedRoute,
   RouteQuery,
   RouteSpec,
   RouterConfig,
 } from "@muses/writing-contracts";
+import { isProseAgent, modelClassOf } from "./model-classes.js";
 
 export class Router {
   constructor(private readonly config: RouterConfig) {}
 
   resolve(query: RouteQuery): ResolvedRoute {
+    let resolved: ResolvedRoute | undefined;
     for (let i = 0; i < this.config.routes.length; i++) {
       const route = this.config.routes[i];
       if (!route) continue;
       if (this.matches(route, query)) {
-        const resolved: ResolvedRoute = {
+        const r: ResolvedRoute = {
           matched: true,
           matchedIndex: i,
           provider: route.provider ?? this.config.defaults.provider,
@@ -38,12 +47,15 @@ export class Router {
           temperature: route.temperature,
         };
         const max = route.maxTokens ?? this.config.defaults.maxTokens;
-        if (max !== undefined) resolved.maxTokens = max;
-        if (route.retries) resolved.retries = route.retries;
-        return resolved;
+        if (max !== undefined) r.maxTokens = max;
+        if (route.retries) r.retries = route.retries;
+        resolved = r;
+        break;
       }
     }
-    return this.fallback();
+    if (!resolved) resolved = this.fallback();
+    this.enforceClassLock(query, resolved);
+    return resolved;
   }
 
   /** Returns the fallback route used when no match is found. */
@@ -63,6 +75,37 @@ export class Router {
   /** Number of configured non-default routes. */
   routeCount(): number {
     return this.config.routes.length;
+  }
+
+  /**
+   * Subproject G — Layer 1 enforcement.
+   *
+   * Throws when:
+   *   - config.proseModelClass is set, AND
+   *   - the query targets a prose-producing agent (writer / reviser), AND
+   *   - the resolved model maps to a known but different class, AND
+   *   - config.allowStyleClassMixing is not true.
+   *
+   * Unknown models (not in our curated map) skip the check — see
+   * model-classes.ts for the rationale (the lock is a sanity tripwire,
+   * not a whitelist).
+   */
+  private enforceClassLock(query: RouteQuery, resolved: ResolvedRoute): void {
+    const lock = this.config.proseModelClass;
+    if (!lock) return;
+    if (!isProseAgent(query.agent)) return;
+    if (this.config.allowStyleClassMixing) return;
+
+    const resolvedClass: ModelClass | undefined = modelClassOf(resolved.model);
+    if (resolvedClass === undefined) return; // unknown model: don't second-guess
+    if (resolvedClass === lock) return;
+
+    throw new Error(
+      `Router: agent "${query.agent}" resolved to model "${resolved.model}" ` +
+        `(class "${resolvedClass}") but proseModelClass is locked to "${lock}". ` +
+        `Either route this agent to a "${lock}"-class model, or set ` +
+        `allowStyleClassMixing: true in RouterConfig to override.`,
+    );
   }
 
   private matches(route: RouteSpec, query: RouteQuery): boolean {
