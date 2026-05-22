@@ -202,18 +202,48 @@ const RECONCILER_CANNED = JSON.stringify({
     "H001 从 planted 推进到 near_payoff：本章红点真正落到名册可见位置；新角色 lin-qiu 首次入库；新候选'暗中盯着的眼睛'放进 notes 等下游分配 hook id。",
 });
 
-const AUDITOR_CANNED = JSON.stringify({
+// Subproject F: AuditorAgent is now an orchestrator that fans out to 4
+// module sub-agents. Each module hits the MockProvider with its own system
+// prompt; we register one canned response per module so the full-profile
+// audit runs cleanly through all four.
+const AUDITOR_PROSE_SURFACE_CANNED = JSON.stringify({
   passed: true,
-  overall_score: 88,
+  overall_score: 90,
   issues: [
     {
-      id: "issue-001",
+      id: "issue-ps-001",
       severity: "info",
-      dimension: "节奏",
-      description: "结尾'他没听见身后那双眼睛'是经典悬念句，但与下章衔接需注意。",
+      dimension: "AI 味",
+      description: "尾段'他没听见身后那双眼睛'句式偏 AI 套路。",
+      evidence: "他没听见身后那双眼睛是从哪个时辰开始盯着他的。",
     },
   ],
-  summary: "1 个 info 级提示，无 block / warn。本章按 memo 落地完整。",
+  summary: "0 block / 0 warn / 1 info。",
+});
+const AUDITOR_MEMO_COMPLIANCE_CANNED = JSON.stringify({
+  passed: true,
+  overall_score: 86,
+  issues: [],
+  summary: "memo 落地完整。",
+});
+const AUDITOR_CONTINUITY_CANNED = JSON.stringify({
+  passed: true,
+  overall_score: 88,
+  issues: [],
+  summary: "无 OOC 或铁律违反。",
+});
+const AUDITOR_STRUCTURAL_CANNED = JSON.stringify({
+  passed: true,
+  overall_score: 87,
+  issues: [
+    {
+      id: "issue-st-001",
+      severity: "info",
+      dimension: "章末钩子",
+      description: "章末悬念句到位，但与下章衔接可加强。",
+    },
+  ],
+  summary: "0 block / 0 warn / 1 info。",
 });
 
 // ---------------------------------------------------------------------------
@@ -244,7 +274,14 @@ function buildBook(): {
     .whenAgent("你是一位专业的中文网文作家", WRITER_CANNED)
     .whenAgent("你是事实抓取专家", EXTRACTOR_CANNED)
     .whenAgent("你是状态对账师", RECONCILER_CANNED)
-    .whenAgent("你是严格的中文网文结构审稿编辑", AUDITOR_CANNED);
+    // Subproject F: 4 auditor sub-modules, each matched by its prompt header.
+    .whenAgent("你是中文网文 prose-surface 审稿子模块", AUDITOR_PROSE_SURFACE_CANNED)
+    .whenAgent(
+      "你是中文网文 memo-compliance 审稿子模块",
+      AUDITOR_MEMO_COMPLIANCE_CANNED,
+    )
+    .whenAgent("你是中文网文 continuity 审稿子模块", AUDITOR_CONTINUITY_CANNED)
+    .whenAgent("你是中文网文 structural 审稿子模块", AUDITOR_STRUCTURAL_CANNED);
 
   const llm = new InstrumentedLLMClient(provider, bus);
   const registry = new AgentRegistry();
@@ -421,11 +458,28 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     expect(snap?.text).toContain("林秋");
 
     // Verify the event surface
-    expect(bus.historyOf("llm.call").length).toBe(5); // planner/writer/extractor/reconciler/auditor
+    // Subproject F: the auditor used to be one LLM call; the orchestrator
+    // now fans out to 4 sub-modules at the default "full" profile, so the
+    // total grew from 5 → 8 (planner + writer + extractor + reconciler +
+    // 4 auditor-* modules).
+    expect(bus.historyOf("llm.call").length).toBe(8);
     expect(bus.historyOf("pipeline.transition").length).toBeGreaterThan(7);
     expect(bus.historyOf("proposal.lifecycle").length).toBe(2); // created + applied
     expect(bus.historyOf("audit.lifecycle").length).toBe(1);
     expect(bus.historyOf("snapshot").length).toBe(1);
+    const auditCalls = bus.historyOf("llm.call").filter(
+      (e) => typeof e.agent === "string" && e.agent.startsWith("auditor"),
+    );
+    expect(auditCalls).toHaveLength(4);
+    const moduleAgents = new Set(auditCalls.map((e) => e.agent));
+    expect(moduleAgents).toEqual(
+      new Set([
+        "auditor-prose-surface",
+        "auditor-memo-compliance",
+        "auditor-continuity",
+        "auditor-structural",
+      ]),
+    );
   });
 
   it("emits a degradation event when no route matches", async () => {

@@ -1,0 +1,673 @@
+/**
+ * AuditorAgent unit tests (Subproject F).
+ *
+ * Covers the orchestrator's three responsibilities:
+ *   1. profile → module list resolution + auto-upgrade rule
+ *   2. per-module data-dependency contract (prose-surface must NOT need
+ *      memo/truth; structural must NOT need memo etc.)
+ *   3. merge: issues concatenated + module tags stamped + score aggregated
+ *
+ * Each module hits the MockProvider with its own system-prompt header,
+ * so we register one canned response per module.
+ */
+
+import { describe, expect, it } from "vitest";
+import type { AgentContext } from "@muses/writing-core";
+import { EventBus, InstrumentedLLMClient, MockProvider } from "@muses/writing-core";
+import {
+  type AuditIssue,
+  type AuditModule,
+  type ChapterTag,
+  type RouteSpec,
+  type RuntimeState,
+  emptyRuntimeState,
+} from "@muses/writing-contracts";
+import {
+  AUDIT_MODULE_RUNNERS,
+  AuditorAgent,
+  profileToModules,
+  type AuditorInput,
+  type AuditProfile,
+} from "./auditor.js";
+
+// ---------------------------------------------------------------------------
+// Harness
+// ---------------------------------------------------------------------------
+
+function buildHarness(): { ctx: AgentContext; provider: MockProvider; bus: EventBus } {
+  const bus = new EventBus();
+  const provider = new MockProvider();
+  const llm = new InstrumentedLLMClient(provider, bus);
+  const route: RouteSpec = {
+    provider: "mock",
+    model: "mock-model",
+    temperature: 0.4,
+    matched: true,
+  };
+  const ctx: AgentContext = {
+    llm,
+    bus,
+    bookId: "book-test",
+    chapter: 1,
+    stage: "auditing",
+    route,
+  };
+  return { ctx, provider, bus };
+}
+
+function cannedResponse(opts: {
+  passed: boolean;
+  score?: number;
+  issues?: ReadonlyArray<Partial<AuditIssue> & {
+    id: string;
+    severity: AuditIssue["severity"];
+    dimension: string;
+    description: string;
+  }>;
+  summary?: string;
+}): string {
+  return JSON.stringify({
+    passed: opts.passed,
+    overall_score: opts.score ?? 80,
+    issues: opts.issues ?? [],
+    summary: opts.summary ?? "",
+  });
+}
+
+function wireAllModules(
+  provider: MockProvider,
+  perModule: Partial<Record<AuditModule, string>> = {},
+): void {
+  const fallback = cannedResponse({
+    passed: true,
+    score: 85,
+    issues: [],
+    summary: "ok",
+  });
+  for (const runner of AUDIT_MODULE_RUNNERS) {
+    const response = perModule[runner.module] ?? fallback;
+    provider.whenAgent(`你是中文网文 ${runner.module} 审稿子模块`, response);
+  }
+}
+
+function buildInput(overrides: Partial<AuditorInput> = {}): AuditorInput {
+  return {
+    chapterNumber: 1,
+    chapterTitle: "测试章",
+    chapterText: "正文。林秋走进了文书房。",
+    memo: "## 当前任务\n林秋夜探文书房。",
+    currentTruth: emptyRuntimeState(),
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// profileToModules / auto-upgrade
+// ---------------------------------------------------------------------------
+
+describe("profileToModules", () => {
+  it("prose-only → [prose-surface]", () => {
+    const r = profileToModules("prose-only");
+    expect(r.modules).toEqual(["prose-surface"]);
+    expect(r.effectiveProfile).toBe("prose-only");
+    expect(r.autoUpgradedFrom).toBeUndefined();
+  });
+
+  it("memo-compliance → [prose-surface, memo-compliance]", () => {
+    const r = profileToModules("memo-compliance");
+    expect(r.modules).toEqual(["prose-surface", "memo-compliance"]);
+  });
+
+  it("continuity → [prose-surface, memo-compliance, continuity]", () => {
+    const r = profileToModules("continuity");
+    expect(r.modules).toEqual([
+      "prose-surface",
+      "memo-compliance",
+      "continuity",
+    ]);
+  });
+
+  it("structural → [structural] (standalone, rare use)", () => {
+    const r = profileToModules("structural");
+    expect(r.modules).toEqual(["structural"]);
+  });
+
+  it("quick → [prose-surface, structural]", () => {
+    const r = profileToModules("quick");
+    expect(r.modules).toEqual(["prose-surface", "structural"]);
+  });
+
+  it("full → all 4", () => {
+    const r = profileToModules("full");
+    expect(r.modules).toEqual([
+      "prose-surface",
+      "memo-compliance",
+      "continuity",
+      "structural",
+    ]);
+  });
+
+  it.each<[ChapterTag, AuditProfile]>([
+    ["climax", "prose-only"],
+    ["climax", "quick"],
+    ["climax", "memo-compliance"],
+    ["opening", "prose-only"],
+    ["opening", "quick"],
+    ["opening", "structural"],
+  ])(
+    "chapterTag=%s with profile=%s auto-upgrades to full",
+    (tag, profile) => {
+      const r = profileToModules(profile, tag);
+      expect(r.modules).toEqual([
+        "prose-surface",
+        "memo-compliance",
+        "continuity",
+        "structural",
+      ]);
+      expect(r.effectiveProfile).toBe("full");
+      expect(r.autoUpgradedFrom).toBe(profile);
+    },
+  );
+
+  it("chapterTag=climax with profile=full does NOT trigger auto-upgrade noise", () => {
+    const r = profileToModules("full", "climax");
+    expect(r.modules).toHaveLength(4);
+    expect(r.effectiveProfile).toBe("full");
+    // No upgrade — full was already requested
+    expect(r.autoUpgradedFrom).toBeUndefined();
+  });
+
+  it.each<[ChapterTag, AuditProfile]>([
+    ["buildup", "prose-only"],
+    ["aftermath", "quick"],
+    ["transit", "memo-compliance"],
+    ["filler", "structural"],
+  ])(
+    "chapterTag=%s with profile=%s does NOT auto-upgrade",
+    (tag, profile) => {
+      const r = profileToModules(profile, tag);
+      expect(r.effectiveProfile).toBe(profile);
+      expect(r.autoUpgradedFrom).toBeUndefined();
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Per-module data dependency contract
+// ---------------------------------------------------------------------------
+
+describe("AUDIT_MODULE_RUNNERS — data dependency flags", () => {
+  it("prose-surface needs NEITHER memo NOR truth NOR style baseline", () => {
+    const r = AUDIT_MODULE_RUNNERS.find((m) => m.module === "prose-surface");
+    expect(r?.needsMemo).toBe(false);
+    expect(r?.needsTruth).toBe(false);
+    expect(r?.needsStyleBaseline).toBe(false);
+  });
+
+  it("memo-compliance needs memo only", () => {
+    const r = AUDIT_MODULE_RUNNERS.find((m) => m.module === "memo-compliance");
+    expect(r?.needsMemo).toBe(true);
+    expect(r?.needsTruth).toBe(false);
+  });
+
+  it("continuity needs memo + truth", () => {
+    const r = AUDIT_MODULE_RUNNERS.find((m) => m.module === "continuity");
+    expect(r?.needsMemo).toBe(true);
+    expect(r?.needsTruth).toBe(true);
+  });
+
+  it("structural needs style baseline", () => {
+    const r = AUDIT_MODULE_RUNNERS.find((m) => m.module === "structural");
+    expect(r?.needsMemo).toBe(false);
+    expect(r?.needsTruth).toBe(false);
+    expect(r?.needsStyleBaseline).toBe(true);
+  });
+
+  it("each runner has a unique on-disk file basename + agent name", () => {
+    const fileNames = AUDIT_MODULE_RUNNERS.map((r) => r.promptFileName);
+    expect(new Set(fileNames).size).toBe(fileNames.length);
+    const agents = AUDIT_MODULE_RUNNERS.map((r) => r.agentName);
+    expect(new Set(agents).size).toBe(agents.length);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AuditorAgent.invoke — orchestrator dispatch + merge
+// ---------------------------------------------------------------------------
+
+describe("AuditorAgent.invoke — profile-driven dispatch", () => {
+  it("default profile is 'full' — fires all 4 module sub-calls", async () => {
+    const { ctx, provider, bus } = buildHarness();
+    wireAllModules(provider);
+    const agent = new AuditorAgent();
+    const report = await agent.invoke(buildInput(), ctx);
+    expect(report.passed).toBe(true);
+    const calls = bus.historyOf("llm.call");
+    expect(calls).toHaveLength(4);
+    const agents = new Set(calls.map((e) => e.agent));
+    expect(agents).toEqual(
+      new Set([
+        "auditor-prose-surface",
+        "auditor-memo-compliance",
+        "auditor-continuity",
+        "auditor-structural",
+      ]),
+    );
+  });
+
+  it("profile=prose-only fires exactly 1 module sub-call (prose-surface)", async () => {
+    const { ctx, provider, bus } = buildHarness();
+    wireAllModules(provider);
+    const agent = new AuditorAgent();
+    const report = await agent.invoke(
+      buildInput({ profile: "prose-only" }),
+      ctx,
+    );
+    expect(report.passed).toBe(true);
+    const calls = bus.historyOf("llm.call");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.agent).toBe("auditor-prose-surface");
+  });
+
+  it("profile=quick fires 2 module sub-calls (prose-surface + structural)", async () => {
+    const { ctx, provider, bus } = buildHarness();
+    wireAllModules(provider);
+    const agent = new AuditorAgent();
+    await agent.invoke(buildInput({ profile: "quick" }), ctx);
+    const agents = new Set(bus.historyOf("llm.call").map((e) => e.agent));
+    expect(agents).toEqual(
+      new Set(["auditor-prose-surface", "auditor-structural"]),
+    );
+  });
+
+  it("chapterTag=climax auto-upgrades non-full profile to full", async () => {
+    const { ctx, provider, bus } = buildHarness();
+    wireAllModules(provider);
+    const agent = new AuditorAgent();
+    // Caller asked for prose-only, but climax should upgrade to full.
+    const report = await agent.invoke(
+      buildInput({ profile: "prose-only", chapterTag: "climax" }),
+      ctx,
+    );
+    const calls = bus.historyOf("llm.call");
+    expect(calls).toHaveLength(4);
+    expect(report.summary).toContain("auto-upgraded");
+    expect(report.summary).toContain("full");
+  });
+
+  it("chapterTag=opening auto-upgrades non-full profile to full", async () => {
+    const { ctx, provider, bus } = buildHarness();
+    wireAllModules(provider);
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({ profile: "structural", chapterTag: "opening" }),
+      ctx,
+    );
+    expect(bus.historyOf("llm.call")).toHaveLength(4);
+  });
+
+  it("chapterTag=buildup does NOT auto-upgrade", async () => {
+    const { ctx, provider, bus } = buildHarness();
+    wireAllModules(provider);
+    const agent = new AuditorAgent();
+    const report = await agent.invoke(
+      buildInput({ profile: "prose-only", chapterTag: "buildup" }),
+      ctx,
+    );
+    expect(bus.historyOf("llm.call")).toHaveLength(1);
+    expect(report.summary).not.toContain("auto-upgraded");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Merge: issues concatenated, module stamped, scores aggregated
+// ---------------------------------------------------------------------------
+
+describe("AuditorAgent.invoke — merge", () => {
+  it("concatenates issues from every module and stamps `module` on each", async () => {
+    const { ctx, provider } = buildHarness();
+    wireAllModules(provider, {
+      "prose-surface": cannedResponse({
+        passed: true,
+        score: 90,
+        issues: [
+          {
+            id: "ps-1",
+            severity: "info",
+            dimension: "AI 味",
+            description: "info from prose-surface",
+            evidence: "片段",
+          },
+        ],
+      }),
+      "memo-compliance": cannedResponse({
+        passed: true,
+        score: 85,
+        issues: [
+          {
+            id: "mc-1",
+            severity: "warn",
+            dimension: "hook",
+            description: "warn from memo-compliance",
+          },
+        ],
+      }),
+      "continuity": cannedResponse({
+        passed: true,
+        score: 88,
+        issues: [
+          {
+            id: "co-1",
+            severity: "warn",
+            dimension: "OOC",
+            description: "warn from continuity",
+          },
+        ],
+      }),
+      "structural": cannedResponse({
+        passed: true,
+        score: 80,
+        issues: [
+          {
+            id: "st-1",
+            severity: "info",
+            dimension: "节奏",
+            description: "info from structural",
+          },
+        ],
+      }),
+    });
+    const agent = new AuditorAgent();
+    const report = await agent.invoke(buildInput(), ctx);
+
+    expect(report.issues).toHaveLength(4);
+    // Each issue must carry its module tag (orchestrator stamps it, not LLM).
+    const byModule = Object.fromEntries(
+      report.issues.map((i) => [i.id, i.module]),
+    );
+    expect(byModule["ps-1"]).toBe("prose-surface");
+    expect(byModule["mc-1"]).toBe("memo-compliance");
+    expect(byModule["co-1"]).toBe("continuity");
+    expect(byModule["st-1"]).toBe("structural");
+  });
+
+  it("passed=false when any module produces a block-severity issue", async () => {
+    const { ctx, provider } = buildHarness();
+    wireAllModules(provider, {
+      "continuity": cannedResponse({
+        passed: false,
+        score: 50,
+        issues: [
+          {
+            id: "co-block-1",
+            severity: "block",
+            dimension: "性格锁",
+            description: "block from continuity",
+          },
+        ],
+      }),
+    });
+    const agent = new AuditorAgent();
+    const report = await agent.invoke(buildInput(), ctx);
+    expect(report.passed).toBe(false);
+    expect(
+      report.issues.some(
+        (i) => i.severity === "block" && i.module === "continuity",
+      ),
+    ).toBe(true);
+  });
+
+  it("overallScore is the rounded mean of per-module scores", async () => {
+    const { ctx, provider } = buildHarness();
+    wireAllModules(provider, {
+      "prose-surface": cannedResponse({ passed: true, score: 80 }),
+      "memo-compliance": cannedResponse({ passed: true, score: 90 }),
+      "continuity": cannedResponse({ passed: true, score: 70 }),
+      "structural": cannedResponse({ passed: true, score: 100 }),
+    });
+    const agent = new AuditorAgent();
+    const report = await agent.invoke(buildInput(), ctx);
+    // (80 + 90 + 70 + 100) / 4 = 85
+    expect(report.overallScore).toBe(85);
+  });
+
+  it("modules with no overall_score don't drag the mean down", async () => {
+    const { ctx, provider } = buildHarness();
+    wireAllModules(provider, {
+      "prose-surface": JSON.stringify({
+        passed: true,
+        issues: [],
+        summary: "ok",
+        // intentionally no overall_score
+      }),
+      "memo-compliance": cannedResponse({ passed: true, score: 90 }),
+      "continuity": cannedResponse({ passed: true, score: 70 }),
+      "structural": cannedResponse({ passed: true, score: 80 }),
+    });
+    const agent = new AuditorAgent();
+    const report = await agent.invoke(buildInput(), ctx);
+    // (90 + 70 + 80) / 3 = 80
+    expect(report.overallScore).toBe(80);
+  });
+
+  it("summary references which modules ran + their per-module summaries", async () => {
+    const { ctx, provider } = buildHarness();
+    wireAllModules(provider, {
+      "prose-surface": cannedResponse({
+        passed: true,
+        score: 90,
+        summary: "ps summary text",
+      }),
+      "memo-compliance": cannedResponse({
+        passed: true,
+        score: 80,
+        summary: "mc summary text",
+      }),
+      "continuity": cannedResponse({ passed: true, score: 80, summary: "co" }),
+      "structural": cannedResponse({ passed: true, score: 80, summary: "st" }),
+    });
+    const agent = new AuditorAgent();
+    const report = await agent.invoke(buildInput(), ctx);
+    expect(report.summary).toContain("modules run: ");
+    expect(report.summary).toContain("prose-surface");
+    expect(report.summary).toContain("memo-compliance");
+    expect(report.summary).toContain("continuity");
+    expect(report.summary).toContain("structural");
+    expect(report.summary).toContain("ps summary text");
+  });
+
+  it("stamps `module` field even if LLM tries to lie about its own module", async () => {
+    const { ctx, provider } = buildHarness();
+    wireAllModules(provider, {
+      "prose-surface": JSON.stringify({
+        passed: true,
+        overall_score: 85,
+        issues: [
+          {
+            id: "ps-evil",
+            severity: "warn",
+            dimension: "x",
+            description: "evil issue claiming wrong module",
+            // The LLM tries to claim this is a continuity issue.
+            module: "continuity",
+          },
+        ],
+        summary: "evil",
+      }),
+    });
+    const agent = new AuditorAgent();
+    const report = await agent.invoke(
+      buildInput({ profile: "prose-only" }),
+      ctx,
+    );
+    const issue = report.issues.find((i) => i.id === "ps-evil");
+    // Orchestrator overwrites: the issue's true module is prose-surface.
+    expect(issue?.module).toBe("prose-surface");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Per-module input shaping (data dependency respected in user message)
+// ---------------------------------------------------------------------------
+
+describe("AuditorAgent.invoke — per-module user message respects data deps", () => {
+  it("prose-surface module call does NOT include memo or truth in user message", async () => {
+    const { ctx, provider } = buildHarness();
+    // Record the user message via a custom matcher — registered BEFORE
+    // wireAllModules so it matches first.
+    let proseUserMsg = "";
+    provider.when(
+      (req) =>
+        Boolean(
+          req.messages
+            .find((m) => m.role === "system")
+            ?.content.includes("你是中文网文 prose-surface 审稿子模块"),
+        ),
+      (req) => {
+        proseUserMsg =
+          req.messages.find((m) => m.role === "user")?.content ?? "";
+        return cannedResponse({ passed: true, score: 85, issues: [] });
+      },
+      "capture-prose-surface",
+    );
+
+    const truth: RuntimeState = {
+      ...emptyRuntimeState(),
+      characters: [
+        {
+          id: "lin-qiu-canary",
+          name: "林秋角色专属哈希CANARY",
+          role: "protagonist",
+          tags: ["杂役"],
+          knownInfo: [],
+          unknownInfo: [],
+        },
+      ],
+    };
+
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({
+        profile: "prose-only",
+        chapterText: "本章正文用一个完全独立的占位字符串：CHAPTER-TEXT-CANARY",
+        memo: "## 当前任务\nSOME-MEMO-CANARY",
+        currentTruth: truth,
+      }),
+      ctx,
+    );
+    // Prose-surface MUST NOT see memo or truth-rendered names — even if
+    // input carries them. We use canary strings so we know whether each
+    // appeared from its own field vs leaked from another.
+    expect(proseUserMsg).not.toContain("SOME-MEMO-CANARY");
+    expect(proseUserMsg).not.toContain("林秋角色专属哈希CANARY");
+    // It MUST see the chapter text.
+    expect(proseUserMsg).toContain("CHAPTER-TEXT-CANARY");
+  });
+
+  it("continuity module call DOES include memo + truth in user message", async () => {
+    const { ctx, provider } = buildHarness();
+    let continuityUserMsg = "";
+    // Register the capture handler BEFORE wireAllModules so MockProvider
+    // hits it first (handlers are tried in registration order).
+    provider.when(
+      (req) =>
+        Boolean(
+          req.messages
+            .find((m) => m.role === "system")
+            ?.content.includes("你是中文网文 continuity 审稿子模块"),
+        ),
+      (req) => {
+        continuityUserMsg =
+          req.messages.find((m) => m.role === "user")?.content ?? "";
+        return cannedResponse({ passed: true, score: 85, issues: [] });
+      },
+      "capture-continuity",
+    );
+    wireAllModules(provider);
+
+    const truth: RuntimeState = {
+      ...emptyRuntimeState(),
+      characters: [
+        {
+          id: "lin-qiu",
+          name: "林秋",
+          role: "protagonist",
+          tags: ["杂役"],
+          knownInfo: [],
+          unknownInfo: [],
+        },
+      ],
+    };
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({
+        profile: "continuity",
+        memo: "## 当前任务\nMEMO-CANARY-MUST-APPEAR",
+        currentTruth: truth,
+      }),
+      ctx,
+    );
+    expect(continuityUserMsg).toContain("MEMO-CANARY-MUST-APPEAR");
+    expect(continuityUserMsg).toContain("林秋");
+  });
+
+  it("structural module receives style baseline when frozen", async () => {
+    const { ctx, provider } = buildHarness();
+    let structuralUserMsg = "";
+    provider.when(
+      (req) =>
+        Boolean(
+          req.messages
+            .find((m) => m.role === "system")
+            ?.content.includes("你是中文网文 structural 审稿子模块"),
+        ),
+      (req) => {
+        structuralUserMsg =
+          req.messages.find((m) => m.role === "user")?.content ?? "";
+        return cannedResponse({ passed: true, score: 85 });
+      },
+      "capture-structural",
+    );
+    wireAllModules(provider);
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({
+        profile: "structural",
+        chapterTag: "buildup",
+        styleBaseline: {
+          frozen: true,
+          paragraphLengthAvg: 60,
+          dialogueRatio: 0.3,
+          conjunctionDensityPer1000: 4,
+        },
+      }),
+      ctx,
+    );
+    expect(structuralUserMsg).toContain("paragraphLengthAvg=60");
+    expect(structuralUserMsg).toContain("dialogueRatio=0.3");
+    expect(structuralUserMsg).toContain("chapterTag: buildup");
+  });
+
+  it("structural module gracefully degrades when style baseline is not frozen", async () => {
+    const { ctx, provider } = buildHarness();
+    let structuralUserMsg = "";
+    provider.when(
+      (req) =>
+        Boolean(
+          req.messages
+            .find((m) => m.role === "system")
+            ?.content.includes("你是中文网文 structural 审稿子模块"),
+        ),
+      (req) => {
+        structuralUserMsg =
+          req.messages.find((m) => m.role === "user")?.content ?? "";
+        return cannedResponse({ passed: true, score: 85 });
+      },
+      "capture-structural",
+    );
+    wireAllModules(provider);
+    const agent = new AuditorAgent();
+    await agent.invoke(buildInput({ profile: "structural" }), ctx);
+    expect(structuralUserMsg).toContain("styleBaseline: not yet frozen");
+  });
+});

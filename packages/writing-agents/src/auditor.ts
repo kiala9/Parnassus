@@ -1,19 +1,45 @@
 /**
- * AuditorAgent — three-tier severity audit, read-only.
+ * AuditorAgent — orchestrator that fans out to 4 specialist sub-modules
+ * (Subproject F).
  *
- * Output is AuditReport. Block-severity issues require Writer re-emit
- * (per plan §3.3). Auditor never patches or applies — it only reports.
+ * The legacy implementation made a single LLM call covering 37
+ * audit dimensions. That violated the same "one agent, one objective"
+ * principle that motivated splitting Extractor/Reconciler. The orchestrator
+ * now selects 1-4 modules based on the requested `profile`, dispatches
+ * them in parallel, and merges their reports into one final AuditReport.
+ *
+ * Modules (by data dependency):
+ *   - prose-surface     → text only
+ *   - memo-compliance   → text + memo
+ *   - continuity        → text + memo + truth
+ *   - structural        → text + chapter position + style baseline
+ *
+ * The orchestrator itself does NO LLM call. The Auditor still registers
+ * under `name: "auditor"` so existing AgentRegistry wiring + tests keep
+ * working; the 4 module names exist as AgentNameSchema variants for
+ * loadPrompt purposes only.
+ *
+ * Auditor never patches or applies — it only reports.
  */
 
 import {
   AuditIssueSchema,
   type AgentName,
+  type AuditIssue,
+  type AuditModule,
   type AuditReport,
+  type ChapterTag,
+  type Hook,
   type RuntimeState,
 } from "@muses/writing-contracts";
 import { genId, nowIso } from "@muses/writing-core";
-import type { AgentContext } from "@muses/writing-core";
-import { BaseAgent, extractJsonObject } from "./base.js";
+import type { AgentContext, AgentHandler } from "@muses/writing-core";
+import { extractJsonObject } from "./base.js";
+import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
+
+// ---------------------------------------------------------------------------
+// Public input / profile types
+// ---------------------------------------------------------------------------
 
 export interface AuditorInput {
   readonly chapterNumber: number;
@@ -21,87 +47,459 @@ export interface AuditorInput {
   readonly chapterText: string;
   readonly memo: string;
   readonly currentTruth: RuntimeState;
+  /**
+   * Optional. Controls which sub-modules run. Defaults to "full".
+   * Auto-upgrades to "full" when chapterTag is "opening" or "climax".
+   */
+  readonly profile?: AuditProfile;
+  /**
+   * Optional. Forwarded to the auto-upgrade check. The pipeline already
+   * passes its `currentChapterTag` into the registry context; the orchestrator
+   * accepts it here as input so unit tests can drive the upgrade rule
+   * without spinning up a full Pipeline.
+   */
+  readonly chapterTag?: ChapterTag;
+  /**
+   * Optional. When supplied, the structural module receives a baseline
+   * descriptor it can compare against. Shape is intentionally narrow —
+   * full StyleBaselineStore is wired only in production.
+   */
+  readonly styleBaseline?: StyleBaselineSnapshot;
 }
 
-export class AuditorAgent extends BaseAgent<AuditorInput, AuditReport> {
-  override readonly name: AgentName = "auditor";
+/** Narrow descriptor handed to the structural module. */
+export interface StyleBaselineSnapshot {
+  readonly frozen: boolean;
+  readonly paragraphLengthAvg?: number;
+  readonly dialogueRatio?: number;
+  readonly conjunctionDensityPer1000?: number;
+}
 
-  protected override buildUserMessage(input: AuditorInput): string {
-    return [
-      `请审查第 ${input.chapterNumber} 章「${input.chapterTitle}」。`,
-      ``,
-      `严格按 prompt 指定的 JSON 格式输出。**你只产 issue 列表，不动正文。**`,
-      ``,
-      `## 章节备忘（用于 memo 偏离检测）`,
-      input.memo,
-      ``,
-      `## 当前 truth 概览`,
-      `- 角色：${input.currentTruth.characters.map((c) => c.name).join("、") || "(无)"}`,
-      `- 活跃伏笔 ID：${input.currentTruth.hooks
-        .filter((h) => h.status !== "resolved" && h.status !== "deferred")
-        .map((h) => h.id)
-        .join(", ") || "(无)"}`,
-      ``,
-      `## 待审章节正文`,
-      input.chapterText,
-    ].join("\n");
+export type AuditProfile =
+  | "prose-only"
+  | "memo-compliance"
+  | "continuity"
+  | "structural"
+  | "full"
+  | "quick";
+
+// ---------------------------------------------------------------------------
+// Module runner table
+// ---------------------------------------------------------------------------
+
+interface AuditModuleRunner {
+  readonly module: AuditModule;
+  readonly agentName: AgentName;
+  readonly promptFileName: string;
+  readonly promptVersion: string;
+  /** Some modules don't need every input field — skip the rendering. */
+  readonly needsMemo: boolean;
+  readonly needsTruth: boolean;
+  readonly needsStyleBaseline: boolean;
+}
+
+export const AUDIT_MODULE_RUNNERS: ReadonlyArray<AuditModuleRunner> = [
+  {
+    module: "prose-surface",
+    agentName: "auditor-prose-surface",
+    promptFileName: "audit-prose-surface",
+    promptVersion: "0.1.0",
+    needsMemo: false,
+    needsTruth: false,
+    needsStyleBaseline: false,
+  },
+  {
+    module: "memo-compliance",
+    agentName: "auditor-memo-compliance",
+    promptFileName: "audit-memo-compliance",
+    promptVersion: "0.1.0",
+    needsMemo: true,
+    needsTruth: false,
+    needsStyleBaseline: false,
+  },
+  {
+    module: "continuity",
+    agentName: "auditor-continuity",
+    promptFileName: "audit-continuity",
+    promptVersion: "0.1.0",
+    needsMemo: true,
+    needsTruth: true,
+    needsStyleBaseline: false,
+  },
+  {
+    module: "structural",
+    agentName: "auditor-structural",
+    promptFileName: "audit-structural",
+    promptVersion: "0.1.0",
+    needsMemo: false,
+    needsTruth: false,
+    needsStyleBaseline: true,
+  },
+];
+
+const RUNNER_BY_MODULE: ReadonlyMap<AuditModule, AuditModuleRunner> = new Map(
+  AUDIT_MODULE_RUNNERS.map((r) => [r.module, r] as const),
+);
+
+// ---------------------------------------------------------------------------
+// Profile → module list
+// ---------------------------------------------------------------------------
+
+/**
+ * Map a user-requested profile to the concrete module list. Applies the
+ * auto-upgrade rule: chapterTag "opening" / "climax" forces "full" regardless
+ * of the requested profile, because these chapters carry the highest stakes
+ * and the cost of skipping a module exceeds the cost of the extra LLM calls.
+ *
+ * Returns:
+ *   - `modules`     — the modules to run
+ *   - `effectiveProfile` — what the caller actually got after auto-upgrade
+ *   - `autoUpgradedFrom` — set when an upgrade fired, undefined otherwise
+ */
+export function profileToModules(
+  profile: AuditProfile,
+  chapterTag?: ChapterTag,
+): {
+  readonly modules: ReadonlyArray<AuditModule>;
+  readonly effectiveProfile: AuditProfile;
+  readonly autoUpgradedFrom: AuditProfile | undefined;
+} {
+  const fullModules: ReadonlyArray<AuditModule> = [
+    "prose-surface",
+    "memo-compliance",
+    "continuity",
+    "structural",
+  ];
+  if (
+    (chapterTag === "opening" || chapterTag === "climax")
+    && profile !== "full"
+  ) {
+    return {
+      modules: fullModules,
+      effectiveProfile: "full",
+      autoUpgradedFrom: profile,
+    };
+  }
+  let modules: ReadonlyArray<AuditModule>;
+  switch (profile) {
+    case "prose-only":
+      modules = ["prose-surface"];
+      break;
+    case "memo-compliance":
+      modules = ["prose-surface", "memo-compliance"];
+      break;
+    case "continuity":
+      modules = ["prose-surface", "memo-compliance", "continuity"];
+      break;
+    case "structural":
+      modules = ["structural"];
+      break;
+    case "quick":
+      modules = ["prose-surface", "structural"];
+      break;
+    case "full":
+      modules = fullModules;
+      break;
+  }
+  return { modules, effectiveProfile: profile, autoUpgradedFrom: undefined };
+}
+
+// ---------------------------------------------------------------------------
+// Orchestrator agent
+// ---------------------------------------------------------------------------
+
+export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
+  readonly name: AgentName = "auditor";
+
+  /**
+   * Cache of loaded module prompts. Loaded lazily on first invoke. Keyed
+   * by module name; safe to share across invocations.
+   */
+  private readonly promptCache: Map<AuditModule, LoadedPrompt> = new Map();
+
+  async invoke(input: AuditorInput, ctx: AgentContext): Promise<AuditReport> {
+    const profile = input.profile ?? "full";
+    const tag = input.chapterTag;
+    const planned = profileToModules(profile, tag);
+
+    // Run modules in parallel — they don't share state. Each call goes
+    // through the same InstrumentedLLMClient so token accounting + verbose
+    // logging fire as usual.
+    const partials = await Promise.all(
+      planned.modules.map((m) => this.runModule(m, input, ctx)),
+    );
+
+    return this.mergeReports(partials, {
+      chapterNumber: input.chapterNumber,
+      effectiveProfile: planned.effectiveProfile,
+      autoUpgradedFrom: planned.autoUpgradedFrom,
+      modulesRun: planned.modules,
+      ctx,
+    });
   }
 
-  protected override parseResponse(
-    raw: string,
+  /**
+   * Run one sub-module against the supplied input. Loads its prompt, builds
+   * a user message tailored to the module's data needs, calls the LLM,
+   * parses out the partial AuditReport, and pre-stamps `module` on every
+   * issue produced.
+   */
+  private async runModule(
+    module: AuditModule,
     input: AuditorInput,
     ctx: AgentContext,
-  ): AuditReport {
-    const parsed = extractJsonObject(raw) as {
-      passed?: unknown;
-      overall_score?: unknown;
-      issues?: unknown;
-      summary?: unknown;
-    };
-    if (typeof parsed !== "object" || parsed === null) {
-      throw new Error("AuditorAgent: response is not a JSON object");
+  ): Promise<ModulePartial> {
+    const runner = RUNNER_BY_MODULE.get(module);
+    if (!runner) {
+      throw new Error(
+        `AuditorAgent.runModule: no runner registered for module "${module}"`,
+      );
     }
 
-    const rawIssues = Array.isArray(parsed.issues) ? parsed.issues : [];
-    const issues = rawIssues
-      .map((i) => AuditIssueSchema.safeParse(i))
-      .filter((r) => r.success)
-      .map((r) => r.data);
+    const prompt = this.loadModulePrompt(runner);
+    const userMessage = buildModuleUserMessage(runner, input);
+    const response = await ctx.llm.chat({
+      messages: [
+        { role: "system", content: prompt.systemPrompt },
+        { role: "user", content: userMessage },
+      ],
+      route: ctx.route,
+      agent: runner.agentName,
+      stage: ctx.stage,
+      bookId: ctx.bookId,
+      ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
+    });
+    return parseModuleResponse(module, response.content);
+  }
 
-    const blockingExists = issues.some((i) => i.severity === "block");
-    const passed = typeof parsed.passed === "boolean"
-      ? parsed.passed
-      : !blockingExists;
-    const summary = typeof parsed.summary === "string"
-      ? parsed.summary
-      : passed ? "audit passed" : "issues found";
+  private loadModulePrompt(runner: AuditModuleRunner): LoadedPrompt {
+    const cached = this.promptCache.get(runner.module);
+    if (cached) return cached;
+    const loaded = loadPrompt(
+      {
+        agent: runner.agentName,
+        version: runner.promptVersion,
+        language: "zh",
+        domain: "webnovel",
+      },
+      { fileName: runner.promptFileName },
+    );
+    this.promptCache.set(runner.module, loaded);
+    return loaded;
+  }
 
-    const scoreRaw = parsed.overall_score;
-    const overallScore = typeof scoreRaw === "number" && Number.isFinite(scoreRaw)
-      ? Math.round(Math.max(0, Math.min(100, scoreRaw)))
+  /**
+   * Concatenate every module's issues into a single AuditReport, aggregate
+   * scores, and stash module-level diagnostics in `summary`. Severity rules:
+   *   - passed === true iff NO module reported a block-severity issue
+   *   - overallScore = mean of per-module scores (rounded). If a module
+   *     returned no score, it doesn't drag the mean down (skipped from
+   *     denominator).
+   */
+  private mergeReports(
+    partials: ReadonlyArray<ModulePartial>,
+    meta: {
+      readonly chapterNumber: number;
+      readonly effectiveProfile: AuditProfile;
+      readonly autoUpgradedFrom: AuditProfile | undefined;
+      readonly modulesRun: ReadonlyArray<AuditModule>;
+      readonly ctx: AgentContext;
+    },
+  ): AuditReport {
+    const allIssues: AuditIssue[] = [];
+    for (const p of partials) {
+      for (const i of p.issues) allIssues.push(i);
+    }
+    const blocking = allIssues.some((i) => i.severity === "block");
+    const passed = !blocking;
+
+    const scored = partials.filter((p) => p.overallScore !== undefined);
+    const overallScore = scored.length > 0
+      ? Math.round(
+          scored.reduce((sum, p) => sum + (p.overallScore ?? 0), 0)
+            / scored.length,
+        )
       : undefined;
 
-    const report: AuditReport = {
+    const moduleSummaries = partials
+      .map((p) =>
+        `[${p.module}] ${p.issues.length} issue(s)${
+          p.overallScore !== undefined ? `, score=${p.overallScore}` : ""
+        }${p.summary ? ` — ${p.summary}` : ""}`,
+      )
+      .join("\n");
+
+    const upgradeLine = meta.autoUpgradedFrom
+      ? `\n(profile auto-upgraded "${meta.autoUpgradedFrom}" → "full")`
+      : "";
+    const summary = `modules run: ${meta.modulesRun.join(", ")} (profile: ${meta.effectiveProfile})${upgradeLine}\n${moduleSummaries}`;
+
+    return {
       reportId: genId("rep"),
       generatedAt: nowIso(),
-      chapter: input.chapterNumber,
+      chapter: meta.chapterNumber,
       passed,
-      issues,
+      issues: allIssues,
       summary,
       generatedBy: {
-        agent: { name: this.name, version: "0.0.1" },
+        agent: { name: this.name, version: "0.1.0" },
+        // The umbrella PromptRef points at the orchestrator's notional
+        // version. Each module's individual prompt provenance is logged
+        // via the per-call llm.call events (one per module).
         promptRef: {
           agent: this.name,
-          version: this.promptVersion,
-          language: this.language,
-          domain: this.domain,
+          version: "0.1.0",
+          language: "zh",
+          domain: "webnovel",
         },
-        model: ctx.route.model,
-        provider: ctx.route.provider,
+        model: meta.ctx.route.model,
+        provider: meta.ctx.route.provider,
       },
       ...(overallScore !== undefined ? { overallScore } : {}),
     };
-
-    return report;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Module response parsing
+// ---------------------------------------------------------------------------
+
+interface ModulePartial {
+  readonly module: AuditModule;
+  readonly issues: ReadonlyArray<AuditIssue>;
+  readonly overallScore: number | undefined;
+  readonly summary: string;
+}
+
+function parseModuleResponse(
+  module: AuditModule,
+  raw: string,
+): ModulePartial {
+  const parsed = extractJsonObject(raw) as {
+    passed?: unknown;
+    overall_score?: unknown;
+    issues?: unknown;
+    summary?: unknown;
+  };
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error(
+      `AuditorAgent: module "${module}" response is not a JSON object`,
+    );
+  }
+  const rawIssues = Array.isArray(parsed.issues) ? parsed.issues : [];
+  const issues: AuditIssue[] = [];
+  for (const item of rawIssues) {
+    const result = AuditIssueSchema.safeParse(item);
+    if (!result.success) continue; // skip malformed issues (loose-parse contract)
+    // Stamp the module name regardless of what the LLM wrote, so a module
+    // CAN'T accidentally claim issues belong to a different module.
+    issues.push({ ...result.data, module });
+  }
+
+  const scoreRaw = parsed.overall_score;
+  const overallScore = typeof scoreRaw === "number" && Number.isFinite(scoreRaw)
+    ? Math.round(Math.max(0, Math.min(100, scoreRaw)))
+    : undefined;
+
+  const summary = typeof parsed.summary === "string" ? parsed.summary : "";
+
+  return { module, issues, overallScore, summary };
+}
+
+// ---------------------------------------------------------------------------
+// Per-module user message builders
+// ---------------------------------------------------------------------------
+
+function buildModuleUserMessage(
+  runner: AuditModuleRunner,
+  input: AuditorInput,
+): string {
+  const lines: string[] = [];
+  lines.push(
+    `请审查第 ${input.chapterNumber} 章「${input.chapterTitle}」（仅本模块维度: ${runner.module}）。`,
+  );
+  lines.push("");
+  lines.push(
+    `严格按 prompt 指定的 JSON 格式输出。**你只产 issue 列表，不动正文**。`,
+  );
+  lines.push(
+    `**所有 issue 的 module 字段必须等于 "${runner.module}"**（契约要求）。`,
+  );
+  lines.push("");
+
+  if (runner.needsMemo) {
+    lines.push(`## 章节备忘（用于 memo 偏离 / hook 兑现检测）`);
+    lines.push(input.memo || "(无 memo —— 当前为 sparse 模式，无承诺即无偏离)");
+    lines.push("");
+  }
+
+  if (runner.needsTruth) {
+    lines.push(`## 当前 truth 概览`);
+    lines.push(renderTruthSnapshot(input.currentTruth));
+    lines.push("");
+  }
+
+  if (runner.needsStyleBaseline) {
+    lines.push(`## 章节结构上下文`);
+    lines.push(`- chapterNumber: ${input.chapterNumber}`);
+    if (input.chapterTag !== undefined) {
+      lines.push(`- chapterTag: ${input.chapterTag}`);
+    }
+    const baseline = input.styleBaseline;
+    if (baseline?.frozen) {
+      const parts: string[] = ["- styleBaseline: frozen"];
+      if (baseline.paragraphLengthAvg !== undefined) {
+        parts.push(`paragraphLengthAvg=${baseline.paragraphLengthAvg}`);
+      }
+      if (baseline.dialogueRatio !== undefined) {
+        parts.push(`dialogueRatio=${baseline.dialogueRatio}`);
+      }
+      if (baseline.conjunctionDensityPer1000 !== undefined) {
+        parts.push(
+          `conjunctionDensityPer1000=${baseline.conjunctionDensityPer1000}`,
+        );
+      }
+      lines.push(parts.join(", "));
+    } else {
+      lines.push(`- styleBaseline: not yet frozen — skip 维度 5 (与 baseline 对齐)`);
+    }
+    lines.push("");
+  }
+
+  lines.push(`## 待审章节正文`);
+  lines.push(input.chapterText);
+  return lines.join("\n");
+}
+
+function renderTruthSnapshot(state: RuntimeState): string {
+  const lines: string[] = [];
+  if (state.characters.length === 0) {
+    lines.push(`- 角色：(无)`);
+  } else {
+    lines.push(`- 角色：${state.characters.map(renderCharacter).join("、")}`);
+  }
+  const activeHooks = state.hooks.filter(
+    (h: Hook) => h.status !== "resolved" && h.status !== "deferred",
+  );
+  if (activeHooks.length === 0) {
+    lines.push(`- 活跃伏笔 ID：(无)`);
+  } else {
+    lines.push(
+      `- 活跃伏笔：${activeHooks
+        .map((h) => `${h.id}=${h.status}`)
+        .join(", ")}`,
+    );
+  }
+  if (state.bookBible.bookRules) {
+    lines.push(`- book_rules（节选）：`);
+    lines.push(state.bookBible.bookRules.slice(0, 400));
+  }
+  return lines.join("\n");
+}
+
+function renderCharacter(c: RuntimeState["characters"][number]): string {
+  if (c.tags && c.tags.length > 0) {
+    return `${c.name}[${c.tags.join("/")}]`;
+  }
+  return c.name;
 }
