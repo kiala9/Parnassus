@@ -271,6 +271,65 @@ describe("InstrumentedLLMClient", () => {
   // Existing tests
   // -------------------------------------------------------------------------
 
+  // -------------------------------------------------------------------------
+   // Subproject J — sessionId → childSessionId propagation
+  // -------------------------------------------------------------------------
+
+  it("propagates sessionId into the LlmCallEvent childSessionId field when supplied", async () => {
+    const bus = new EventBus();
+    const provider = new MockProvider().when(() => true, "ok");
+    const client = new InstrumentedLLMClient(provider, bus);
+    await client.chat({
+      messages: [{ role: "user", content: "hi" }],
+      route: makeRoute(true),
+      agent: "writer",
+      stage: "writing",
+      bookId: "book-1",
+      sessionId: "session-test-123",
+    });
+    const events = bus.historyOf("llm.call");
+    expect(events).toHaveLength(1);
+    expect(events[0]?.childSessionId).toBe("session-test-123");
+  });
+
+  it("omits childSessionId from the event when sessionId is not provided", async () => {
+    const bus = new EventBus();
+    const provider = new MockProvider().when(() => true, "ok");
+    const client = new InstrumentedLLMClient(provider, bus);
+    await client.chat({
+      messages: [{ role: "user", content: "hi" }],
+      route: makeRoute(true),
+      agent: "writer",
+      stage: "writing",
+      bookId: "book-1",
+    });
+    const events = bus.historyOf("llm.call");
+    expect(events).toHaveLength(1);
+    expect(events[0]?.childSessionId).toBeUndefined();
+  });
+
+  it("propagates sessionId into a failed-status event when the provider throws", async () => {
+    const bus = new EventBus();
+    const provider = new MockProvider().when(() => true, () => {
+      throw new Error("boom");
+    });
+    const client = new InstrumentedLLMClient(provider, bus);
+    await expect(
+      client.chat({
+        messages: [{ role: "user", content: "hi" }],
+        route: makeRoute(true),
+        agent: "writer",
+        stage: "writing",
+        bookId: "book-1",
+        sessionId: "session-fail",
+      }),
+    ).rejects.toThrow(/boom/);
+    const events = bus.historyOf("llm.call");
+    expect(events).toHaveLength(1);
+    expect(events[0]?.status).toBe("failed");
+    expect(events[0]?.childSessionId).toBe("session-fail");
+  });
+
   it("passes the route's provider/model/temperature/maxTokens through to inner client", async () => {
     const bus = new EventBus();
     let captured: { provider?: string; model?: string; temperature?: number; maxTokens?: number } = {};

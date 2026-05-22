@@ -43,6 +43,16 @@ export interface InstrumentedChatRequest {
   readonly stage: PipelinePhase;
   readonly bookId: string;
   readonly chapter?: number;
+  /**
+   * Subproject J: optional subagent session id. When provided, the
+   * emitted `llm.call` event includes `childSessionId` so consumers can
+   * group every retry/sub-call of one logical session together. Set by
+   * SubagentClient implementations (StandaloneSubagentClient generates a
+   * synthetic id; future OmoSubagentClient passes the real OpenCode
+   * session id). Callers using `chat()` directly may omit it — the
+   * field is then absent from the event.
+   */
+  readonly sessionId?: string;
 }
 
 export type VerboseCallHandler = (record: VerbosePromptRecord) => void;
@@ -154,6 +164,7 @@ export class InstrumentedLLMClient {
         durationMs: Date.now() - start,
         status,
         ...(response.usage ? { tokens: response.usage } : {}),
+        ...(req.sessionId !== undefined ? { childSessionId: req.sessionId } : {}),
       };
       this.bus.emit(event);
 
@@ -208,6 +219,7 @@ export class InstrumentedLLMClient {
         durationMs: Date.now() - start,
         status: "failed",
         errorMessage: e instanceof Error ? e.message : String(e),
+        ...(req.sessionId !== undefined ? { childSessionId: req.sessionId } : {}),
       };
       this.bus.emit(event);
       throw e;

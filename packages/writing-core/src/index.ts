@@ -19,6 +19,8 @@ export * from "./snapshot/fs-snapshot-store.js";
 export * from "./llm/client.js";
 export * from "./llm/mock-provider.js";
 export * from "./llm/instrumented-client.js";
+export * from "./llm/standalone-subagent-client.js";
+export * from "./llm/mock-subagent-client.js";
 export * from "./pipeline/state-machine.js";
 export * from "./pipeline/agent-registry.js";
 export * from "./pipeline/pipeline.js";
