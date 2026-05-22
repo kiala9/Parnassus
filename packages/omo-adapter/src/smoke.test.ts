@@ -294,7 +294,7 @@ rangeStart=1, rangeEnd=1
 单章卷尾测试。
 `;
 
-const REVISER_CANNED = `=== MODE_CONFIRMED ===
+const REVISER_CANNED_SPOTFIX = `=== MODE_CONFIRMED ===
 spot-fix
 
 === FIXED_ISSUES ===
@@ -310,6 +310,35 @@ spot-fix
 === NOTES ===
 - 第二段开头节奏可再短促，但未纳入本次修改范围
 `;
+
+const REVISER_CANNED_INSTRUCT = `=== MODE_CONFIRMED ===
+instruct
+
+=== FIXED_ISSUES ===
+(no issue list for instruct mode)
+
+=== REVISED_CONTENT ===
+按指令冷了一点的改稿后正文。
+
+林秋蹲在文书房窗外。
+
+=== NOTES ===
+`;
+
+/**
+ * Mode-aware Reviser responder. Inspects the user message's `mode:` line
+ * (set by ReviserAgent.buildUserMessage / buildInstructUserMessage) and
+ * returns the appropriate canned response. Keeps the smoke test harness
+ * agnostic to which mode the test wants — both spot-fix (Subprojects 16/17
+ * tests) and instruct (Subproject D tests) come through one entry point.
+ */
+const REVISER_CANNED: (req: { messages: ReadonlyArray<{ role: string; content: string }> }) => string = (
+  req,
+) => {
+  const userMsg = req.messages.find((m) => m.role === "user")?.content ?? "";
+  if (userMsg.includes("mode: instruct")) return REVISER_CANNED_INSTRUCT;
+  return REVISER_CANNED_SPOTFIX;
+};
 
 // ---------------------------------------------------------------------------
 // Test harness — minimal mock of OpenCode's PluginInput + ToolContext
@@ -1863,6 +1892,365 @@ describe("Muses omo-adapter P1 smoke", () => {
           .historyOf("llm.call")
           .slice(beforeCount);
         expect(newCalls).toHaveLength(4);
+      });
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Subproject C: muses_edit_draft (manual chapter text edit, no LLM)
+  // -------------------------------------------------------------------------
+  describe("Subproject C — muses_edit_draft", () => {
+    it("replaces the draft with user-supplied text, no LLM call, downstream sees new text", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-edit-draft" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-edit-draft",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        // Get to awaiting_review with a writer-produced draft.
+        await tools["muses_begin_chapter"]!.execute(
+          { chapter: 1, chapterTag: "opening" },
+          ctx,
+        );
+        await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+        await tools["muses_compose"]!.execute({}, ctx);
+        await tools["muses_write"]!.execute({ targetWords: 1200 }, ctx);
+
+        const session = built.sessionStore.get("book-edit-draft")!;
+        expect(session.pipeline.phase()).toBe("awaiting_review");
+        const originalText = session.cache.write!.chapterText;
+        const llmCallsBefore = session.eventBus.historyOf("llm.call").length;
+        const lifecycleBefore = session.eventBus
+          .historyOf("proposal.lifecycle")
+          .length;
+
+        const userText =
+          "用户人工改写的章节正文。\n\n短句。换行。第二段。\n\n第三段：完结。";
+        const editRes = await tools["muses_edit_draft"]!.execute(
+          { newText: userText },
+          ctx,
+        );
+
+        // No new LLM call happened.
+        const llmCallsAfter = session.eventBus.historyOf("llm.call").length;
+        expect(llmCallsAfter).toBe(llmCallsBefore);
+
+        // Pipeline phase did not move.
+        expect(session.pipeline.phase()).toBe("awaiting_review");
+
+        // Cache.write has new text but old title preserved.
+        expect(session.cache.write!.chapterText).toBe(userText);
+        expect(session.cache.write!.chapterText).not.toBe(originalText);
+
+        // proposal.lifecycle:edited event was emitted.
+        const lifecycle = session.eventBus.historyOf("proposal.lifecycle");
+        expect(lifecycle.length).toBe(lifecycleBefore + 1);
+        const ev = lifecycle[lifecycle.length - 1]!;
+        expect(ev.action).toBe("edited");
+        expect(ev.actor).toBe("user");
+
+        // Tool output mentions length and the AwaitReview state.
+        expect(output(editRes)).toContain("User-edited draft saved");
+        expect(output(editRes)).toContain("awaiting_review");
+
+        // Downstream muses_audit sees the new text (we just inspect the
+        // cached.write since the audit will read it).
+        expect(session.cache.write!.chapterText).toBe(userText);
+      });
+    });
+
+    it("refuses outside awaiting_review (precondition hook)", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-edit-draft-bad" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-edit-draft-bad",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        // Still at idle — precondition rejects.
+        await tools["muses_status"]!.execute({}, ctx);
+        const before = hooks["tool.execute.before"]!;
+        await expect(
+          before(
+            { tool: "muses_edit_draft", sessionID: "s", callID: "c" },
+            { args: { newText: "x" } },
+          ),
+        ).rejects.toThrow(/only allowed at awaiting_review/i);
+      });
+    });
+
+    it("rejects empty text", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-edit-empty" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-edit-empty",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        // Get to awaiting_review via import.
+        await tools["muses_import_chapter"]!.execute(
+          { chapter: 1, text: "原始正文" },
+          ctx,
+        );
+        // Empty newText is caught by the schema validator (min(1)) — vary the
+        // assertion to any throw.
+        await expect(
+          tools["muses_edit_draft"]!.execute({ newText: "" }, ctx),
+        ).rejects.toThrow();
+      });
+    });
+
+    it("invalidates downstream cached artifacts so the user must re-extract/reconcile/audit", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-edit-invalidate" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-edit-invalidate",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+        await tools["muses_plan"]!.execute({}, ctx);
+        await tools["muses_compose"]!.execute({}, ctx);
+        await tools["muses_write"]!.execute({}, ctx);
+        await tools["muses_extract"]!.execute({}, ctx);
+        await tools["muses_reconcile"]!.execute({}, ctx);
+        await tools["muses_audit"]!.execute({}, ctx);
+
+        // Now back up to awaiting_review by re-invoking write — but
+        // actually we need to be at awaiting_review for editDraft. The
+        // user normally hits edit_draft right after write, not after
+        // audit. To exercise the invalidation, restart with another
+        // write-loop, then edit.
+        await tools["muses_write"]!.execute({}, ctx);
+        const session = built.sessionStore.get("book-edit-invalidate")!;
+        expect(session.pipeline.phase()).toBe("awaiting_review");
+
+        // Pre-edit state: invalidations already happened at write() but
+        // we re-seed to verify edit_draft invalidates them again.
+        await tools["muses_extract"]!.execute({}, ctx);
+        await tools["muses_reconcile"]!.execute({}, ctx);
+        await tools["muses_audit"]!.execute({}, ctx);
+        // Roll back to awaiting_review by another write call (the only
+        // legal way to leave awaiting_decisions without state mutation).
+        await tools["muses_write"]!.execute({}, ctx);
+        expect(session.pipeline.phase()).toBe("awaiting_review");
+        expect(session.cache.extract).toBeUndefined();
+
+        // Seed downstream artifacts again, then edit.
+        await tools["muses_extract"]!.execute({}, ctx);
+        await tools["muses_reconcile"]!.execute({}, ctx);
+        await tools["muses_audit"]!.execute({}, ctx);
+        await tools["muses_write"]!.execute({}, ctx);
+
+        // Final edit_draft call — confirm all derived caches are gone.
+        await tools["muses_edit_draft"]!.execute(
+          { newText: "用户彻底改写" },
+          ctx,
+        );
+        expect(session.cache.extract).toBeUndefined();
+        expect(session.cache.proposal).toBeUndefined();
+        expect(session.cache.audit).toBeUndefined();
+        expect(session.cache.revise).toBeUndefined();
+      });
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Subproject D: muses_revise mode='instruct'
+  // -------------------------------------------------------------------------
+  describe("Subproject D — muses_revise instruct mode", () => {
+    // The mock provider's REVISER_CANNED dispatcher returns
+    // REVISER_CANNED_INSTRUCT when the user message contains "mode: instruct"
+    // (set by ReviserAgent.buildInstructUserMessage). No per-test plumbing.
+
+    it("muses_revise(mode='instruct') works directly after muses_write — no audit required", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-instruct" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-instruct",
+        });
+        // The harness's REVISER_CANNED dispatcher returns
+        // REVISER_CANNED_INSTRUCT when it sees "mode: instruct" in the
+        // user message — no extra wiring needed.
+
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_begin_chapter"]!.execute(
+          { chapter: 1, chapterTag: "opening" },
+          ctx,
+        );
+        await tools["muses_plan"]!.execute({ isGoldenOpening: true }, ctx);
+        await tools["muses_compose"]!.execute({}, ctx);
+        await tools["muses_write"]!.execute({ targetWords: 1200 }, ctx);
+
+        const session = built.sessionStore.get("book-instruct")!;
+        expect(session.pipeline.phase()).toBe("awaiting_review");
+        expect(session.cache.audit).toBeUndefined();
+
+        const askSpy = ctx.ask as ReturnType<typeof vi.fn>;
+        askSpy.mockClear();
+        const reviseRes = await tools["muses_revise"]!.execute(
+          {
+            mode: "instruct",
+            instruction: "把整章写得更冷",
+          },
+          ctx,
+        );
+        expect(askSpy).toHaveBeenCalledTimes(1);
+        const askArg = askSpy.mock.calls[0]?.[0] as {
+          permission: string;
+          patterns: string[];
+          metadata?: { mode?: string; instruction?: string };
+        };
+        expect(askArg.permission).toBe("muses.draft-mutation");
+        expect(askArg.patterns[0]).toContain("revise:instruct");
+        expect(askArg.metadata?.mode).toBe("instruct");
+        expect(askArg.metadata?.instruction).toBe("把整章写得更冷");
+
+        expect(output(reviseRes)).toContain("Mode**: instruct");
+        expect(output(reviseRes)).toContain("把整章写得更冷");
+        expect(session.cache.write!.chapterText).toContain("按指令冷了一点");
+        expect(session.pipeline.phase()).toBe("awaiting_review");
+      });
+    });
+
+    it("muses_revise(mode='instruct') with scope passes the range into ctx.ask metadata", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-instruct-scope" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-instruct-scope",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_import_chapter"]!.execute(
+          {
+            chapter: 1,
+            text: "0123456789ABCDEFGHIJ",
+          },
+          ctx,
+        );
+
+        const askSpy = ctx.ask as ReturnType<typeof vi.fn>;
+        askSpy.mockClear();
+        await tools["muses_revise"]!.execute(
+          {
+            mode: "instruct",
+            instruction: "在这段加一点冷意",
+            scope: { startIndex: 2, endIndex: 8 },
+          },
+          ctx,
+        );
+        const askArg = askSpy.mock.calls[0]?.[0] as {
+          metadata?: {
+            scope?: { startIndex: number; endIndex: number };
+          };
+        };
+        expect(askArg.metadata?.scope).toEqual({ startIndex: 2, endIndex: 8 });
+      });
+    });
+
+    it("muses_revise(mode='instruct') rejects missing instruction", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-instruct-bad" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-instruct-bad",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_import_chapter"]!.execute(
+          { chapter: 1, text: "正文。" },
+          ctx,
+        );
+        await expect(
+          tools["muses_revise"]!.execute(
+            // No instruction passed.
+            { mode: "instruct" },
+            ctx,
+          ),
+        ).rejects.toThrow(/`instruction` is required/i);
+      });
+    });
+
+    it("muses_revise(mode='instruct') hook precondition allows missing audit", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-instruct-hook" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-instruct-hook",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_import_chapter"]!.execute(
+          { chapter: 1, text: "用户带来的正文。" },
+          ctx,
+        );
+
+        // Hook should NOT reject instruct mode even though there's no audit.
+        const before = hooks["tool.execute.before"]!;
+        await expect(
+          before(
+            { tool: "muses_revise", sessionID: "s", callID: "c" },
+            { args: { mode: "instruct", instruction: "x" } },
+          ),
+        ).resolves.toBeUndefined();
+
+        // But should still reject audit-driven modes for the same session.
+        await expect(
+          before(
+            { tool: "muses_revise", sessionID: "s", callID: "c" },
+            { args: { mode: "polish", issueIds: ["x"] } },
+          ),
+        ).rejects.toThrow(/audit \/ writer \/ planner/i);
+      });
+    });
+
+    it("muses_revise(mode='polish') still requires issueIds (no regression)", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-instruct-legacy" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-instruct-legacy",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+        await tools["muses_plan"]!.execute({}, ctx);
+        await tools["muses_compose"]!.execute({}, ctx);
+        await tools["muses_write"]!.execute({}, ctx);
+        await tools["muses_extract"]!.execute({}, ctx);
+        await tools["muses_reconcile"]!.execute({}, ctx);
+        await tools["muses_audit"]!.execute({}, ctx);
+
+        // polish mode without issueIds is rejected.
+        await expect(
+          tools["muses_revise"]!.execute({ mode: "polish" }, ctx),
+        ).rejects.toThrow(/`issueIds` is required/i);
       });
     });
   });

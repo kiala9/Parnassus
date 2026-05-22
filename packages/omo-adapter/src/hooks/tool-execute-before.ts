@@ -62,6 +62,22 @@ export function createToolExecuteBeforeHandler(
           );
         }
         break;
+      case "muses_edit_draft":
+        // Subproject C: manual draft edit requires a draft to replace,
+        // so the pipeline must be at awaiting_review. Surface the hard
+        // requirement here so the user sees a clear message rather than
+        // an opaque Pipeline.editDraft throw.
+        if (phase !== "awaiting_review") {
+          throw new Error(
+            `muses_edit_draft precondition failed: only allowed at awaiting_review, current phase is ${phase}. Run muses_write or muses_import_chapter first to produce a draft to edit.`,
+          );
+        }
+        if (!cache.write) {
+          throw new Error(
+            "muses_edit_draft precondition failed: no cached chapter draft. Run muses_write or muses_import_chapter first.",
+          );
+        }
+        break;
       case "muses_compose":
         if (!cache.plan) {
           throw new Error(
@@ -98,10 +114,23 @@ export function createToolExecuteBeforeHandler(
         }
         break;
       case "muses_revise":
-        if (!cache.audit || !cache.write || !cache.plan) {
-          throw new Error(
-            "muses_revise precondition failed: audit / writer / planner must all be present. Run muses_audit first so the user has issues to pick from.",
-          );
+        // Subproject D: `instruct` mode skips the audit + planner requirement.
+        // The user only needs a draft (cache.write) — no audit, no memo.
+        // Other 6 modes still need the full triple.
+        {
+          const mode = (_output.args as { mode?: unknown } | null | undefined)?.mode;
+          const isInstruct = typeof mode === "string" && mode === "instruct";
+          if (isInstruct) {
+            if (!cache.write) {
+              throw new Error(
+                "muses_revise (instruct) precondition failed: no cached chapter draft. Run muses_write or muses_import_chapter first.",
+              );
+            }
+          } else if (!cache.audit || !cache.write || !cache.plan) {
+            throw new Error(
+              "muses_revise precondition failed: audit / writer / planner must all be present. Run muses_audit first so the user has issues to pick from. (Use mode='instruct' to bypass audit.)",
+            );
+          }
         }
         break;
       case "muses_approve":

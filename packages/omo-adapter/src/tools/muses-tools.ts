@@ -69,6 +69,7 @@ export type MusesToolName =
   | "muses_plan"
   | "muses_compose"
   | "muses_write"
+  | "muses_edit_draft"
   | "muses_extract"
   | "muses_reconcile"
   | "muses_audit"
@@ -743,6 +744,65 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
   });
 
   // -------------------------------------------------------------------------
+  // Subproject C — muses_edit_draft (manual chapter text edit, no LLM call).
+  // -------------------------------------------------------------------------
+
+  const muses_edit_draft = tool({
+    description:
+      "Replace the current chapter draft with user-provided text. **No LLM call.** Use this when the user has manually rewritten a section themselves (or pasted in a fresh draft) and wants the pipeline to operate on that text from here on. Available at `awaiting_review` (i.e. after `muses_write` or `muses_import_chapter`). The edited text becomes the new draft; subsequent `muses_audit` / `muses_extract` / `muses_revise` operate on it. **Style baseline freeze is suppressed for user-edited chapters** to avoid polluting the AI-style fingerprint. Emits a `proposal.lifecycle:edited` event into the audit trail.",
+    args: {
+      newText: tool.schema
+        .string()
+        .min(1)
+        .describe(
+          "Full replacement chapter text. Must be non-empty (whitespace-only is rejected). The entire current draft is replaced — no diff merging.",
+        ),
+    },
+    async execute(args) {
+      const session = bookSession();
+      session.pipeline.editDraft({ newText: args.newText });
+
+      // Keep the adapter cache in sync so downstream tools that read
+      // `session.cache.write` see the edited text — exactly the same
+      // invariant muses_revise maintains.
+      const existing = session.cache.write;
+      if (existing) {
+        session.cache.write = { ...existing, chapterText: args.newText };
+      } else {
+        session.cache.write = {
+          chapterTitle: `(user-edited) 第 ${session.pipeline.chapter()} 章`,
+          chapterText: args.newText,
+          rawResponse: args.newText,
+        };
+      }
+      // Invalidate downstream cached artifacts — they were computed against
+      // the old draft. The user must re-run extract/reconcile/audit.
+      delete session.cache.extract;
+      delete session.cache.proposal;
+      delete session.cache.audit;
+      delete session.cache.revise;
+
+      const length = args.newText.length;
+      return {
+        title: `Draft replaced — chapter ${session.pipeline.chapter()}`,
+        output: [
+          `**User-edited draft saved** (${length} chars). No LLM was called.`,
+          ``,
+          `Pipeline phase remains \`awaiting_review\`. From here you can:`,
+          `- \`muses_audit\` (or \`muses_audit_only\`) to QA the edit.`,
+          `- \`muses_extract\` → \`muses_reconcile\` → \`muses_audit\` → \`muses_approve\` to fold it into state.`,
+          ``,
+          `*Style baseline freeze is suppressed for this chapter — the AI-style fingerprint won't be polluted by the manual prose.*`,
+        ].join("\n"),
+        metadata: {
+          wordCount: length,
+          chapter: session.pipeline.chapter(),
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
 
   const muses_extract = tool({
     description:
@@ -1006,76 +1066,167 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
 
   const muses_revise = tool({
     description:
-      "Run the Reviser to apply a specific revision mode against a user-selected subset of audit issues. **Requires the user to explicitly pick a mode and the issue ids** — no auto-default. Triggers an OpenCode permission prompt (ctx.ask) because this replaces the chapter draft in cache. After this returns, extracted facts, proposal, and audit are invalidated; re-run muses_extract → muses_reconcile → muses_audit before muses_approve.",
+      "Run the Reviser to apply a specific revision mode. **Two modes of operation**:\n" +
+      "- **Audit-driven** (polish / rewrite / rework / anti-detect / spot-fix / auto): caller picks a mode AND the exact issue ids (from the most recent muses_audit) to fix. Requires a cached audit report.\n" +
+      "- **Instruct (Subproject D)**: `mode='instruct'`. Caller passes a free-form `instruction` (and optionally a character-offset `scope`). No audit required — works directly after muses_write or muses_import_chapter. `issueIds` is ignored in this mode.\n\n" +
+      "Triggers an OpenCode permission prompt (ctx.ask) because this replaces the chapter draft in cache. After this returns, extracted facts, proposal, and audit are invalidated; re-run muses_extract → muses_reconcile → muses_audit before muses_approve.",
     args: {
       mode: tool.schema
         .enum(REVISE_MODES)
         .describe(
-          "REQUIRED. Caller must explicitly pick one of: polish (only表达 / 节奏), rewrite (problem-段落 rebuild), rework (rebuild scene flow), anti-detect (lower AI-tells), spot-fix (only the named sentences), auto (severity-based dispatch — opt-in, NOT a default).",
+          "REQUIRED. Caller must explicitly pick one of: polish (only表达 / 节奏), rewrite (problem-段落 rebuild), rework (rebuild scene flow), anti-detect (lower AI-tells), spot-fix (only the named sentences), auto (severity-based dispatch — opt-in, NOT a default), instruct (Subproject D: free-form user instruction, no audit required).",
         ),
       issueIds: tool.schema
         .array(tool.schema.string().min(1))
-        .min(1)
+        .optional()
         .describe(
-          "REQUIRED. The exact issue ids (from the most recent muses_audit) the user wants the Reviser to fix. Empty array is rejected. Anything not in this list MUST NOT be touched.",
+          "REQUIRED for audit-driven modes (must be non-empty). The exact issue ids (from the most recent muses_audit) the user wants the Reviser to fix. Anything not in this list MUST NOT be touched. **Ignored when mode='instruct'**.",
+        ),
+      instruction: tool.schema
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "REQUIRED for mode='instruct'. The user's free-form revision instruction (e.g. '把第三段写得更冷'、'删掉所有破折号'). Ignored for the other 6 modes.",
+        ),
+      scope: tool.schema
+        .object({
+          startIndex: tool.schema
+            .number()
+            .int()
+            .nonnegative()
+            .describe("Inclusive character offset into the current chapter text."),
+          endIndex: tool.schema
+            .number()
+            .int()
+            .positive()
+            .describe(
+              "Exclusive character offset (must be > startIndex and ≤ chapterText.length).",
+            ),
+        })
+        .optional()
+        .describe(
+          "Optional. For mode='instruct' only. When set, the Reviser is bound to modifying ONLY characters in [startIndex, endIndex); everything outside must be preserved verbatim. Omitting it lets the Reviser apply the instruction holistically.",
         ),
     },
     async execute(args, ctx: ToolContext) {
       const session = bookSession();
-      const audit = session.cache.audit;
       const write = session.cache.write;
       const plan = session.cache.plan;
-      if (!audit) {
+      if (!write) {
         throw new Error(
-          "muses_revise: no cached audit report. Run muses_audit first so the user has issues to pick from.",
-        );
-      }
-      if (!write || !plan) {
-        throw new Error(
-          "muses_revise: missing cached writer / planner output. Cannot revise without the draft + memo.",
+          "muses_revise: no cached chapter draft. Run muses_write or muses_import_chapter first.",
         );
       }
 
-      // Resolve the user-selected ids back to AuditIssue objects.
-      const byId = new Map(audit.issues.map((i) => [i.id, i] as const));
-      const selected = args.issueIds.map((id) => {
-        const issue = byId.get(id);
-        if (!issue) {
+      const isInstruct = args.mode === "instruct";
+
+      // Mode-specific input validation.
+      if (isInstruct) {
+        if (!args.instruction || args.instruction.trim().length === 0) {
           throw new Error(
-            `muses_revise: issue id "${id}" not found in audit report ${audit.reportId}. Use muses_status to inspect current issues.`,
+            "muses_revise (instruct): `instruction` is required and must be non-empty.",
           );
         }
-        return issue;
-      });
+        if (args.scope) {
+          const { startIndex, endIndex } = args.scope;
+          if (endIndex <= startIndex) {
+            throw new Error(
+              `muses_revise (instruct): scope.endIndex (${endIndex}) must be greater than startIndex (${startIndex}).`,
+            );
+          }
+          if (endIndex > write.chapterText.length) {
+            throw new Error(
+              `muses_revise (instruct): scope.endIndex (${endIndex}) exceeds chapterText length (${write.chapterText.length}).`,
+            );
+          }
+        }
+      } else {
+        // Audit-driven modes need the cached audit + plan + issueIds.
+        if (!plan) {
+          throw new Error(
+            "muses_revise: missing cached planner output. Cannot revise audit-driven modes without the memo.",
+          );
+        }
+        if (!args.issueIds || args.issueIds.length === 0) {
+          throw new Error(
+            `muses_revise (${args.mode}): \`issueIds\` is required and must be non-empty. (Use mode='instruct' for free-form edits without an audit.)`,
+          );
+        }
+      }
+
+      // Resolve the user-selected ids back to AuditIssue objects (audit modes only).
+      let selected: ReadonlyArray<{ id: string; severity: string; description: string }> = [];
+      if (!isInstruct) {
+        const audit = session.cache.audit;
+        if (!audit) {
+          throw new Error(
+            "muses_revise: no cached audit report. Run muses_audit first so the user has issues to pick from. (Use mode='instruct' to bypass audit.)",
+          );
+        }
+        const byId = new Map(audit.issues.map((i) => [i.id, i] as const));
+        selected = args.issueIds!.map((id) => {
+          const issue = byId.get(id);
+          if (!issue) {
+            throw new Error(
+              `muses_revise: issue id "${id}" not found in audit report ${audit.reportId}. Use muses_status to inspect current issues.`,
+            );
+          }
+          return issue;
+        });
+      }
 
       // Permission gate — Reviser mutates the cached chapter draft. We treat
       // it the same as a state-mutation event so the user sees an explicit
       // approval prompt with mode + scope summary.
-      const issueSummary = selected
-        .map((i) => `- [${i.severity}] ${i.id}: ${i.description}`)
-        .join("\n");
+      const askMetadata: Record<string, unknown> = {
+        mode: args.mode,
+        chapter: session.pipeline.chapter(),
+      };
+      if (isInstruct) {
+        askMetadata.instruction = args.instruction!.slice(0, 800);
+        if (args.scope) {
+          askMetadata.scope = args.scope;
+        }
+      } else {
+        const issueSummary = selected
+          .map((i) => `- [${i.severity}] ${i.id}: ${i.description}`)
+          .join("\n");
+        askMetadata.issueCount = selected.length;
+        askMetadata.issueSummary = issueSummary.slice(0, 800);
+      }
       await ctx.ask({
         permission: "muses.draft-mutation",
         patterns: [
           `book:${config.bookId}:chapter:${session.pipeline.chapter()}:revise:${args.mode}`,
         ],
         always: [],
-        metadata: {
-          mode: args.mode,
-          chapter: session.pipeline.chapter(),
-          issueCount: selected.length,
-          issueSummary: issueSummary.slice(0, 800),
-        },
+        metadata: askMetadata,
       });
 
-      const result = (await session.pipeline.revise({
-        mode: args.mode,
-        issues: selected,
-        chapterText: write.chapterText,
-        chapterNumber: session.pipeline.chapter(),
-        chapterTitle: write.chapterTitle,
-        chapterMemo: plan.body,
-      })) as ReviserOutput;
+      // Build the ReviserInput. We construct two different shapes (TS will
+      // pick the right union member at the call site).
+      const memo = plan?.body;
+      const reviseInput = isInstruct
+        ? {
+            mode: "instruct" as const,
+            instruction: args.instruction!,
+            ...(args.scope ? { scope: args.scope } : {}),
+            chapterText: write.chapterText,
+            chapterNumber: session.pipeline.chapter(),
+            chapterTitle: write.chapterTitle,
+            ...(memo !== undefined ? { chapterMemo: memo } : {}),
+          }
+        : {
+            mode: args.mode,
+            issues: selected,
+            chapterText: write.chapterText,
+            chapterNumber: session.pipeline.chapter(),
+            chapterTitle: write.chapterTitle,
+            ...(memo !== undefined ? { chapterMemo: memo } : {}),
+          };
+
+      const result = (await session.pipeline.revise(reviseInput)) as ReviserOutput;
       session.cache.revise = result;
       // Replace the cached writer draft and invalidate every derived artifact.
       // The user must re-run extract -> reconcile -> audit before approval so
@@ -1094,12 +1245,29 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
           ? `\n\n## Notes (Reviser flagged but did NOT touch)\n${result.notes.map((n) => `- ${n}`).join("\n")}`
           : "";
 
+      const headerLines: string[] = [
+        `**Mode**: ${result.mode}`,
+      ];
+      if (isInstruct) {
+        headerLines.push(`**Instruction**: ${args.instruction}`);
+        if (args.scope) {
+          headerLines.push(
+            `**Scope**: [${args.scope.startIndex}, ${args.scope.endIndex})`,
+          );
+        }
+      } else {
+        headerLines.push(
+          `**Fixed issues**: ${result.fixedIssueIds.join(", ") || "(none claimed)"}`,
+        );
+      }
+      headerLines.push(
+        `**Length delta**: ${deltaWords > 0 ? "+" : ""}${deltaWords} chars`,
+      );
+
       return {
         title: `Reviser (${args.mode}) — ch.${session.pipeline.chapter()}`,
         output: [
-          `**Mode**: ${result.mode}`,
-          `**Fixed issues**: ${result.fixedIssueIds.join(", ") || "(none claimed)"}`,
-          `**Length delta**: ${deltaWords > 0 ? "+" : ""}${deltaWords} chars`,
+          ...headerLines,
           ``,
           `## Revised draft preview (first 500 chars)`,
           ``,
@@ -1116,6 +1284,7 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
           mode: result.mode,
           fixedCount: result.fixedIssueIds.length,
           revisedLength: result.revisedText.length,
+          ...(isInstruct ? { instruction: args.instruction } : {}),
         },
       };
     },
@@ -1650,6 +1819,7 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
     muses_plan,
     muses_compose,
     muses_write,
+    muses_edit_draft,
     muses_extract,
     muses_reconcile,
     muses_audit,
