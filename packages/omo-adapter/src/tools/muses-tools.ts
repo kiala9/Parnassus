@@ -63,6 +63,9 @@ export type MusesToolName =
   | "muses_approve_book_bible"
   | "muses_reject_book_bible"
   | "muses_begin_chapter"
+  | "muses_skip_planning"
+  | "muses_import_chapter"
+  | "muses_audit_only"
   | "muses_plan"
   | "muses_compose"
   | "muses_write"
@@ -295,6 +298,251 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
       );
       session.cache = {};
       return `Chapter ${args.chapter} cycle started${args.chapterTag ? ` (tag: ${args.chapterTag})` : ""}. Next call: muses_plan.`;
+    },
+  });
+
+  // -------------------------------------------------------------------------
+  // Alternate entry points (Subproject B) — skip planning / import chapter /
+  // audit-only. These bypass parts of the canonical chain. **CRITICAL**: the
+  // user takes responsibility for the inputs they hand in.
+  // -------------------------------------------------------------------------
+
+  const muses_skip_planning = tool({
+    description:
+      "**CRITICAL: skips the LLM Planner — the user takes responsibility for the memo correctness.** Wraps a user-supplied chapter memo into the cache and advances the pipeline to `awaiting_compose`, so muses_compose can pick it up next. Use this when the user already has a memo (hand-written, brought from another tool, or recycled from a previous attempt). The supplied memo must be markdown — frontmatter is optional. Refuses if the pipeline is mid-chapter; only allowed at idle/completed/failed.",
+    args: {
+      chapter: tool.schema
+        .number()
+        .int()
+        .positive()
+        .describe("Chapter number (1-indexed)."),
+      memo: tool.schema
+        .string()
+        .min(1)
+        .describe(
+          "The chapter memo body in markdown. Will be passed to Composer/Writer as `plan.body`. Frontmatter fields (goal/threadRefs/etc.) default to empty if not supplied separately.",
+        ),
+      goal: tool.schema
+        .string()
+        .optional()
+        .describe(
+          "Optional one-line goal for the chapter. If omitted, defaults to '(user-supplied memo)'. Surfaces in muses_status and routing.",
+        ),
+      isGoldenOpening: tool.schema
+        .boolean()
+        .optional()
+        .describe("True for chapters 1-3 (carries the Golden Opening flag downstream)."),
+      threadRefs: tool.schema
+        .array(tool.schema.string().min(1))
+        .optional()
+        .describe(
+          "Optional list of hook ids the memo touches (e.g. ['H001','H007']). Composer uses this to scope hook visibility.",
+        ),
+      chapterTag: tool.schema
+        .enum([
+          "opening",
+          "buildup",
+          "climax",
+          "aftermath",
+          "transit",
+          "filler",
+        ])
+        .optional()
+        .describe(
+          "Semantic tag forwarded to the router (mirrors muses_begin_chapter). Optional.",
+        ),
+    },
+    async execute(args) {
+      const session = bookSession();
+      // Wrap the user memo into a minimal PlannerOutput so Composer can
+      // consume it just like a real Planner result. **Must populate the cache
+      // BEFORE the Pipeline transition** so a subsequent muses_compose call
+      // (which checks `session.cache.plan`) finds it.
+      const planLike: PlannerOutput = {
+        frontmatter: {
+          chapter: args.chapter,
+          goal: args.goal ?? "(user-supplied memo)",
+          isGoldenOpening: args.isGoldenOpening ?? false,
+          ...(args.chapterTag !== undefined ? { chapterTag: args.chapterTag } : {}),
+          threadRefs: args.threadRefs ?? [],
+        },
+        body: args.memo,
+        rawResponse: args.memo,
+      };
+      session.cache = { plan: planLike };
+      session.pipeline.skipPlanning(
+        args.chapter,
+        args.chapterTag as ChapterTag | undefined,
+      );
+
+      return {
+        title: `Skipped planner — chapter ${args.chapter}`,
+        output: [
+          `**Planner step skipped.** User memo cached as \`session.cache.plan\`.`,
+          `**Chapter**: ${args.chapter}${args.chapterTag ? ` (tag: ${args.chapterTag})` : ""}`,
+          `**Goal**: ${planLike.frontmatter.goal}`,
+          `**threadRefs**: ${planLike.frontmatter.threadRefs.join(", ") || "(none)"}`,
+          ``,
+          `## Memo body (preview, first 400 chars)`,
+          ``,
+          args.memo.slice(0, 400),
+          args.memo.length > 400 ? `\n... [省略 ${args.memo.length - 400} 字] ...` : "",
+          ``,
+          `---`,
+          `**Pipeline phase**: \`awaiting_compose\`. Next call: \`muses_compose\`.`,
+          `*Reminder: the LLM Planner was skipped — the user is responsible for the memo's correctness, threadRefs accuracy, and 7-section coverage.*`,
+        ].join("\n"),
+        metadata: {
+          chapter: args.chapter,
+          goal: planLike.frontmatter.goal,
+          threadRefsCount: planLike.frontmatter.threadRefs.length,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_import_chapter = tool({
+    description:
+      "**CRITICAL: skips Planner + Composer + Writer — the user takes responsibility for the prose.** Imports a fully-written chapter directly into the pipeline. Advances to `awaiting_review` with the prose stored as the chapter draft. From there the user can run muses_extract → muses_reconcile → muses_audit normally, OR jump straight to muses_audit_only for QA without state mutation. If a memo is supplied it gets cached too (so muses_audit / muses_revise have memo context); otherwise the audit may degrade gracefully on missing memo references. Refuses if the pipeline is mid-chapter; only allowed at idle/completed/failed.",
+    args: {
+      chapter: tool.schema
+        .number()
+        .int()
+        .positive()
+        .describe("Chapter number (1-indexed)."),
+      text: tool.schema
+        .string()
+        .min(1)
+        .describe("Full chapter prose. Will be stored as `latestChapterText` and used by Extractor / Auditor / Reviser as if Writer had just produced it."),
+      memo: tool.schema
+        .string()
+        .optional()
+        .describe(
+          "Optional accompanying chapter memo (markdown). If supplied, wraps it into a minimal PlannerOutput and caches it as `session.cache.plan` so downstream audit/revise have memo context. If omitted, those stages may degrade.",
+        ),
+      goal: tool.schema
+        .string()
+        .optional()
+        .describe("Optional one-line goal (only used if memo is supplied)."),
+      isGoldenOpening: tool.schema
+        .boolean()
+        .optional()
+        .describe("True for chapters 1-3 (only used if memo is supplied)."),
+      threadRefs: tool.schema
+        .array(tool.schema.string().min(1))
+        .optional()
+        .describe("Optional list of hook ids the chapter touches (only used if memo is supplied)."),
+      chapterTag: tool.schema
+        .enum([
+          "opening",
+          "buildup",
+          "climax",
+          "aftermath",
+          "transit",
+          "filler",
+        ])
+        .optional()
+        .describe("Semantic tag forwarded to the router. Optional."),
+    },
+    async execute(args) {
+      const session = bookSession();
+      // Build cache state BEFORE the pipeline transition so anything that
+      // reads `session.cache.plan` immediately afterward (e.g. muses_audit
+      // precondition or downstream tools) finds it.
+      const newCache: typeof session.cache = {};
+      if (args.memo !== undefined) {
+        const planLike: PlannerOutput = {
+          frontmatter: {
+            chapter: args.chapter,
+            goal: args.goal ?? "(user-supplied memo)",
+            isGoldenOpening: args.isGoldenOpening ?? false,
+            ...(args.chapterTag !== undefined ? { chapterTag: args.chapterTag } : {}),
+            threadRefs: args.threadRefs ?? [],
+          },
+          body: args.memo,
+          rawResponse: args.memo,
+        };
+        newCache.plan = planLike;
+      }
+      // Also seed cache.write so muses_audit / muses_revise can find the
+      // chapter prose without re-running the Writer (they look at cache.write).
+      newCache.write = {
+        chapterTitle: `第 ${args.chapter} 章`,
+        chapterText: args.text,
+        rawResponse: args.text,
+      };
+      session.cache = newCache;
+
+      session.pipeline.importChapter({
+        chapter: args.chapter,
+        text: args.text,
+        ...(args.chapterTag !== undefined ? { tag: args.chapterTag as ChapterTag } : {}),
+      });
+
+      const wordCount = args.text.length;
+      const memoBlock = args.memo
+        ? `**Memo cached**: ${args.memo.length} chars (downstream audit/revise will have memo context).`
+        : `**No memo supplied** — muses_audit / muses_revise may degrade without memo context. Re-supply via another muses_skip_planning if needed before running them.`;
+
+      return {
+        title: `Imported chapter ${args.chapter} (${wordCount} chars)`,
+        output: [
+          `**Planner + Composer + Writer skipped.** User-written prose cached as \`session.cache.write\`.`,
+          `**Chapter**: ${args.chapter}${args.chapterTag ? ` (tag: ${args.chapterTag})` : ""}`,
+          `**Char count (zh)**: ${wordCount}`,
+          memoBlock,
+          ``,
+          `## Prose preview (first 400 chars)`,
+          ``,
+          args.text.slice(0, 400),
+          wordCount > 400 ? `\n... [省略 ${wordCount - 400} 字] ...` : "",
+          ``,
+          `---`,
+          `**Pipeline phase**: \`awaiting_review\`. From here the user can:`,
+          `- Run \`muses_extract\` → \`muses_reconcile\` → \`muses_audit\` → \`muses_approve\` to fold the chapter into state (canonical path).`,
+          `- Or run \`muses_audit_only\` to QA the prose WITHOUT state mutation (skips extract + reconcile).`,
+          `*Reminder: the Planner / Composer / Writer were skipped — the user is responsible for the prose quality, plot fidelity, and continuity.*`,
+        ].join("\n"),
+        metadata: {
+          chapter: args.chapter,
+          wordCount,
+          hasMemo: args.memo !== undefined,
+        },
+      };
+    },
+  });
+
+  // -------------------------------------------------------------------------
+
+  const muses_audit_only = tool({
+    description:
+      "Run audit on the current draft WITHOUT extracting + reconciling. Transitions `awaiting_review` → `awaiting_audit` directly. Use this for QA on a draft you don't want to fold into state (e.g. evaluating an imported chapter, or sanity-checking a Writer output before deciding whether to keep it). **IMPORTANT side-effect**: after the subsequent muses_audit completes, the pipeline lands at `awaiting_decisions` with NO pending proposal — so muses_approve will refuse. Only muses_revise (to fix issues), muses_write (to rewrite), and muses_reject (to throw the draft away) are valid next actions. Precondition: the pipeline must be at `awaiting_review`.",
+    args: {},
+    async execute() {
+      const session = bookSession();
+      session.pipeline.auditOnly();
+      return {
+        title: `Audit-only mode — ch.${session.pipeline.chapter()}`,
+        output: [
+          `**Pipeline phase**: \`awaiting_audit\`. Extract + reconcile were skipped — no state proposal will be produced for this draft.`,
+          ``,
+          `## Next steps`,
+          ``,
+          `1. Call \`muses_audit\` to produce the AuditReport (the auditor still runs the LLM).`,
+          `2. After the audit, the pipeline lands at \`awaiting_decisions\`. Because no proposal exists, **\`muses_approve\` will refuse** — the user can only:`,
+          `   - \`muses_revise\` to spot-fix / polish / rework the draft against audit issues`,
+          `   - \`muses_write\` to rewrite (returns to awaiting_review for a new audit cycle)`,
+          `   - \`muses_reject\` to throw the draft away (lands at \`failed\`)`,
+          ``,
+          `*If you later decide to apply the draft to state after all, you'll need to run \`muses_extract\` → \`muses_reconcile\` from \`awaiting_review\` BEFORE calling muses_audit_only — there's no path back from this branch to creating a proposal for the same draft.*`,
+        ].join("\n"),
+        metadata: {
+          chapter: session.pipeline.chapter(),
+          phase: session.pipeline.phase(),
+        },
+      };
     },
   });
 
@@ -1346,6 +1594,9 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
     muses_approve_book_bible,
     muses_reject_book_bible,
     muses_begin_chapter,
+    muses_skip_planning,
+    muses_import_chapter,
+    muses_audit_only,
     muses_plan,
     muses_compose,
     muses_write,

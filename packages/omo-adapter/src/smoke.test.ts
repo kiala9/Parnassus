@@ -1395,4 +1395,239 @@ describe("Muses omo-adapter P1 smoke", () => {
       ).rejects.toThrow(/outside the archive directory/i);
     });
   });
+
+  // ---------------------------------------------------------------------------
+  // Subproject B: alternate entry points (skip_planning / import_chapter /
+  // audit_only). Each test asserts the tool wires the cache + Pipeline
+  // transition correctly so downstream stages keep working.
+  // ---------------------------------------------------------------------------
+
+  describe("Subproject B alternate entry tools", () => {
+    it("muses_skip_planning lets user proceed to compose without LLM planner", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-skip-plan" });
+        const { built, pluginInput, provider } = buildHarness({
+          directory: dir,
+          bookId: "book-skip-plan",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        const userMemo = `## 当前任务\n林秋夜探文书房（用户自带 memo）。\n\n## 章尾必须发生的改变\n- 信息：知晓红点`;
+
+        const skipRes = await tools["muses_skip_planning"]!.execute(
+          {
+            chapter: 1,
+            memo: userMemo,
+            goal: "林秋夜探文书房",
+            isGoldenOpening: true,
+            threadRefs: ["H001"],
+            chapterTag: "opening",
+          },
+          ctx,
+        );
+        expect(output(skipRes)).toContain("Planner step skipped");
+        expect(output(skipRes)).toContain("awaiting_compose");
+        expect(output(skipRes)).toContain("H001");
+
+        const session = built.sessionStore.get("book-skip-plan")!;
+        expect(session.pipeline.phase()).toBe("awaiting_compose");
+        expect(session.pipeline.chapter()).toBe(1);
+        expect(session.cache.plan).toBeDefined();
+        expect(session.cache.plan?.body).toBe(userMemo);
+        expect(session.cache.plan?.frontmatter.goal).toBe("林秋夜探文书房");
+        expect(session.cache.plan?.frontmatter.threadRefs).toEqual(["H001"]);
+
+        // No planner LLM call happened.
+        const planLlmCalls = session.eventBus
+          .historyOf("llm.call")
+          .filter((e) => e.agent === "planner");
+        expect(planLlmCalls).toHaveLength(0);
+
+        // Compose works on the user memo directly.
+        const composeRes = await tools["muses_compose"]!.execute({}, ctx);
+        expect(output(composeRes)).toContain("规则栈");
+        expect(session.pipeline.phase()).toBe("awaiting_write");
+
+        // Writer can still run end-to-end on this branch — it doesn't care
+        // whether the memo came from a Planner LLM call or from the user.
+        const writeRes = await tools["muses_write"]!.execute({}, ctx);
+        expect(output(writeRes)).toContain("awaiting_review");
+        expect(provider).toBeDefined();
+      });
+    });
+
+    it("muses_skip_planning rejects mid-chapter (precondition hook)", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-skip-bad" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-skip-bad",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        // Drive into mid-chapter via the canonical path.
+        await tools["muses_begin_chapter"]!.execute({ chapter: 1 }, ctx);
+        await tools["muses_plan"]!.execute({}, ctx);
+
+        // Now the precondition hook should reject muses_skip_planning.
+        const before = hooks["tool.execute.before"]!;
+        await expect(
+          before(
+            { tool: "muses_skip_planning", sessionID: "s", callID: "c" },
+            { args: { chapter: 2, memo: "x" } },
+          ),
+        ).rejects.toThrow(/only allowed at idle\/completed\/failed/i);
+      });
+    });
+
+    it("muses_import_chapter populates draft and advances to awaiting_review", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-import" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-import",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        const userText =
+          "林秋蹲在文书房窗外。\n\n他翻了三本名册才找到那一页。\n\n他撕下那一页，揣进怀里。";
+        const importRes = await tools["muses_import_chapter"]!.execute(
+          {
+            chapter: 1,
+            text: userText,
+            memo: "## 当前任务\n林秋夜探文书房（imported）。",
+            chapterTag: "opening",
+            threadRefs: ["H001"],
+          },
+          ctx,
+        );
+        expect(output(importRes)).toContain("Planner + Composer + Writer skipped");
+        expect(output(importRes)).toContain("awaiting_review");
+        expect(output(importRes)).toContain("Memo cached");
+
+        const session = built.sessionStore.get("book-import")!;
+        expect(session.pipeline.phase()).toBe("awaiting_review");
+        expect(session.pipeline.chapter()).toBe(1);
+        expect(session.cache.write?.chapterText).toBe(userText);
+        expect(session.cache.plan?.body).toContain("林秋夜探");
+
+        // No planner / writer LLM calls happened.
+        const calls = session.eventBus.historyOf("llm.call");
+        expect(calls.filter((e) => e.agent === "planner")).toHaveLength(0);
+        expect(calls.filter((e) => e.agent === "writer")).toHaveLength(0);
+
+        // The canonical extract -> reconcile -> audit -> approve path still
+        // works on top of the imported draft.
+        await tools["muses_extract"]!.execute({}, ctx);
+        expect(session.pipeline.phase()).toBe("awaiting_reconcile");
+        await tools["muses_reconcile"]!.execute({}, ctx);
+        await tools["muses_audit"]!.execute({}, ctx);
+        expect(session.pipeline.phase()).toBe("awaiting_decisions");
+      });
+    });
+
+    it("muses_import_chapter rejects empty text", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-import-empty" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-import-empty",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await expect(
+          tools["muses_import_chapter"]!.execute(
+            { chapter: 1, text: "" },
+            ctx,
+          ),
+        ).rejects.toThrow();
+      });
+    });
+
+    it("muses_audit_only goes from review to audit, skipping extract/reconcile", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-audit-only" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-audit-only",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        // Import a draft so we're at awaiting_review.
+        await tools["muses_import_chapter"]!.execute(
+          {
+            chapter: 1,
+            text: "林秋蹲在文书房窗外。",
+            memo: "## 当前任务\n林秋夜探文书房。",
+          },
+          ctx,
+        );
+        const session = built.sessionStore.get("book-audit-only")!;
+        expect(session.pipeline.phase()).toBe("awaiting_review");
+
+        // Audit-only path.
+        const auditOnlyRes = await tools["muses_audit_only"]!.execute({}, ctx);
+        expect(output(auditOnlyRes)).toContain("awaiting_audit");
+        expect(output(auditOnlyRes)).toContain("muses_approve");
+        expect(session.pipeline.phase()).toBe("awaiting_audit");
+
+        // muses_audit runs the auditor LLM and lands at awaiting_decisions.
+        const auditRes = await tools["muses_audit"]!.execute({}, ctx);
+        expect(output(auditRes)).toContain("Audit report");
+        expect(session.pipeline.phase()).toBe("awaiting_decisions");
+
+        // No proposal exists — extract and reconcile were skipped.
+        expect(session.cache.proposal).toBeUndefined();
+        expect(session.cache.extract).toBeUndefined();
+
+        // Calling muses_approve must refuse (precondition hook catches it
+        // first because cache.proposal is empty).
+        await expect(tools["muses_approve"]!.execute({}, ctx)).rejects.toThrow(
+          /no pending proposal/i,
+        );
+
+        // Only extractor LLM call missing — auditor ran (no planner/writer).
+        const calls = session.eventBus.historyOf("llm.call");
+        const agents = calls.map((e) => e.agent);
+        expect(agents).not.toContain("planner");
+        expect(agents).not.toContain("writer");
+        expect(agents).not.toContain("extractor");
+        expect(agents).not.toContain("reconciler");
+        expect(agents).toContain("auditor");
+      });
+    });
+
+    it("muses_audit_only refuses outside awaiting_review (precondition hook)", async () => {
+      await withTempDir(async (dir) => {
+        writeMusesConfig(dir, { bookId: "book-audit-only-bad" });
+        const { built, pluginInput } = buildHarness({
+          directory: dir,
+          bookId: "book-audit-only-bad",
+        });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        // Still at idle — precondition rejects.
+        await tools["muses_status"]!.execute({}, ctx);
+        const before = hooks["tool.execute.before"]!;
+        await expect(
+          before(
+            { tool: "muses_audit_only", sessionID: "s", callID: "c" },
+            { args: {} },
+          ),
+        ).rejects.toThrow(/only allowed at awaiting_review/i);
+      });
+    });
+  });
 });

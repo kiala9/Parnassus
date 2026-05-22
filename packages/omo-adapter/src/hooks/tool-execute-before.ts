@@ -43,7 +43,25 @@ export function createToolExecuteBeforeHandler(
     // Pre-flight checks per tool. Each only adds a clearer error message;
     // the Pipeline already enforces these constraints.
     const cache = session.cache;
+    const phase = session.pipeline.phase();
     switch (input.tool) {
+      case "muses_skip_planning":
+      case "muses_import_chapter":
+        // Both require idle/completed/failed — same precondition as
+        // beginChapter. Surface a clearer error than the Pipeline throw.
+        if (phase !== "idle" && phase !== "completed" && phase !== "failed") {
+          throw new Error(
+            `${input.tool} precondition failed: only allowed at idle/completed/failed, current phase is ${phase}. Approve/reject the active chapter first.`,
+          );
+        }
+        break;
+      case "muses_audit_only":
+        if (phase !== "awaiting_review") {
+          throw new Error(
+            `muses_audit_only precondition failed: only allowed at awaiting_review, current phase is ${phase}. Run muses_write or muses_import_chapter first.`,
+          );
+        }
+        break;
       case "muses_compose":
         if (!cache.plan) {
           throw new Error(
@@ -112,9 +130,9 @@ export function createToolExecuteBeforeHandler(
         break;
       default:
       // muses_begin_chapter, muses_plan, muses_consolidate, muses_create_book,
-      // muses_rewind, muses_status — no preflight. Phase / state-blank gates
-      // are enforced inside the Pipeline methods so errors carry full
-      // context.
+      // muses_rewind, muses_status, muses_list_archives, muses_show_archive,
+      // muses_test_spawn — no preflight. Phase / state-blank gates are
+      // enforced inside the Pipeline methods so errors carry full context.
     }
   };
 }
