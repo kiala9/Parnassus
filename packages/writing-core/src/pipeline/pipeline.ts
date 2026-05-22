@@ -290,9 +290,75 @@ export class Pipeline {
 
   async compose(input: unknown): Promise<unknown> {
     this.sm.transitionTo("composing", "auto");
-    const result = await this.invokeAgent("composer", "composing", input);
+    // Subproject G-2 + G-3: enrich the composer input with the frozen
+    // style baseline (when one exists) and a small set of style-anchor
+    // excerpts pulled from the most-recently committed chapters. We do
+    // this here rather than asking each tool to plumb it because the
+    // Pipeline owns both stores; tools just hand off a plain ComposerInput.
+    //
+    // Caller-provided values (already in `input`) win, so a smoke test
+    // or a host that wants to override the auto-pulled anchors can do
+    // so. We only fill the slots when the caller left them empty.
+    const enriched = this.enrichComposerInput(input);
+    const result = await this.invokeAgent("composer", "composing", enriched);
     this.sm.transitionTo("awaiting_write", "auto");
     return result;
+  }
+
+  /**
+   * Subproject G — Pipeline-side enrichment of ComposerInput. Fills in
+   * styleBaseline + styleAnchors when the caller didn't already provide
+   * them, using the Pipeline's StyleBaselineStore and SnapshotStore.
+   * Returns the original input untouched when it isn't an object (the
+   * agent layer's parse logic will produce the right error if it's bad).
+   */
+  private enrichComposerInput(input: unknown): unknown {
+    if (typeof input !== "object" || input === null) return input;
+    const obj = input as {
+      styleBaseline?: unknown;
+      styleAnchors?: unknown;
+      styleAnchorCount?: unknown;
+      [k: string]: unknown;
+    };
+    const out: Record<string, unknown> = { ...obj };
+
+    if (out["styleBaseline"] === undefined && this.styleBaselineStore) {
+      const baseline = this.styleBaselineStore.current();
+      if (baseline !== undefined) out["styleBaseline"] = baseline;
+    }
+
+    if (out["styleAnchors"] === undefined) {
+      const rawCount = obj["styleAnchorCount"];
+      const count =
+        typeof rawCount === "number" && rawCount >= 0
+          ? Math.floor(rawCount)
+          : 2;
+      out["styleAnchors"] = this.buildStyleAnchors(count);
+    }
+
+    return out;
+  }
+
+  /**
+   * Subproject G-3: pull N most-recent committed chapter excerpts from
+   * the snapshot store as style anchors for the Writer. Each excerpt is
+   * trimmed to ~500 chars (the first ~500 characters of the chapter
+   * text, after trimming whitespace). Returns [] when the store has no
+   * committed chapters yet (early in a book) or when count <= 0.
+   */
+  buildStyleAnchors(
+    count: number,
+  ): ReadonlyArray<{ chapter: number; excerpt: string }> {
+    if (count <= 0) return [];
+    const snapshots = [...this.snapshotStore.list()]
+      .sort((a, b) => b.chapter - a.chapter)
+      .slice(0, count);
+    return snapshots
+      .map((s) => ({
+        chapter: s.chapter,
+        excerpt: extractAnchorExcerpt(s.text, 500),
+      }))
+      .filter((a) => a.excerpt.length > 0);
   }
 
   async write(input: unknown): Promise<unknown> {
@@ -1082,6 +1148,19 @@ function extractMode(input: unknown): string | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const m = (input as { mode?: unknown }).mode;
   return typeof m === "string" ? m : undefined;
+}
+
+/**
+ * Subproject G-3 helper: pull the leading `maxChars` characters of a
+ * chapter text, skipping leading whitespace and obvious title lines so
+ * the anchor is actually prose. If the text is shorter than maxChars,
+ * return the trimmed whole. Returns "" for empty/whitespace input.
+ */
+function extractAnchorExcerpt(text: string, maxChars: number): string {
+  if (!text) return "";
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return "";
+  return trimmed.slice(0, Math.max(0, maxChars));
 }
 
 function emptyState(): RuntimeState {

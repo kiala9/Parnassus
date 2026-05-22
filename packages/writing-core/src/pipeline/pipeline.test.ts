@@ -1427,3 +1427,255 @@ describe("Pipeline.editDraft (Subproject C)", () => {
     expect(styleBaselineStore.hasBaseline()).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Subproject G — Pipeline.compose / buildStyleAnchors integration.
+// ---------------------------------------------------------------------------
+
+describe("Pipeline.compose — Subproject G enrichment", () => {
+  /**
+   * A composer stub that captures every input it sees so we can assert
+   * the Pipeline injected the right styleBaseline + styleAnchors.
+   */
+  function captureComposer() {
+    const calls: unknown[] = [];
+    const handler: AgentHandler<unknown, { input: unknown }> = {
+      name: "composer",
+      invoke: async (input, _ctx) => {
+        calls.push(input);
+        return { input };
+      },
+    };
+    return { handler, calls };
+  }
+
+  it("injects styleBaseline from the store when caller omitted it", async () => {
+    const h = buildHarness();
+    const composer = captureComposer();
+    h.registry.register(composer.handler);
+    h.registry.register(makeNoLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("writer", { chapterText: "x" }));
+    const styleBaselineStore = new StyleBaselineStore({
+      bookId: "book-style-inject",
+      baselineSize: 1,
+    });
+    // Force-freeze: record one chapter long enough for the baseline.
+    styleBaselineStore.recordChapter(
+      1,
+      "第一段长长的正文。" + "句号。".repeat(50),
+    );
+    expect(styleBaselineStore.hasBaseline()).toBe(true);
+
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-style-inject",
+      styleBaselineStore,
+    });
+    pipe.beginChapter(2);
+    await pipe.plan({});
+    await pipe.compose({ plan: "memo" });
+
+    expect(composer.calls).toHaveLength(1);
+    const composerInput = composer.calls[0] as {
+      styleBaseline?: unknown;
+      plan?: unknown;
+    };
+    expect(composerInput.plan).toBe("memo"); // caller field preserved
+    expect(composerInput.styleBaseline).toBeDefined();
+  });
+
+  it("does not inject styleBaseline when none is frozen", async () => {
+    const h = buildHarness();
+    const composer = captureComposer();
+    h.registry.register(composer.handler);
+    h.registry.register(makeNoLlmHandler("planner", {}));
+    const styleBaselineStore = new StyleBaselineStore({
+      bookId: "book-style-empty",
+      baselineSize: 3, // never reached
+    });
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-style-empty",
+      styleBaselineStore,
+    });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+
+    const composerInput = composer.calls[0] as { styleBaseline?: unknown };
+    expect(composerInput.styleBaseline).toBeUndefined();
+  });
+
+  it("preserves caller-provided styleBaseline (does not overwrite)", async () => {
+    const h = buildHarness();
+    const composer = captureComposer();
+    h.registry.register(composer.handler);
+    h.registry.register(makeNoLlmHandler("planner", {}));
+    const styleBaselineStore = new StyleBaselineStore({
+      bookId: "book-style-override",
+      baselineSize: 1,
+    });
+    styleBaselineStore.recordChapter(
+      1,
+      "store-baseline 来源章节。" + "句。".repeat(30),
+    );
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-style-override",
+      styleBaselineStore,
+    });
+    const callerBaseline = { sentinel: "caller-passed" };
+    pipe.beginChapter(2);
+    await pipe.plan({});
+    await pipe.compose({ styleBaseline: callerBaseline });
+    const composerInput = composer.calls[0] as { styleBaseline?: unknown };
+    expect(composerInput.styleBaseline).toBe(callerBaseline);
+  });
+
+  it("auto-builds styleAnchors from recent committed chapters", async () => {
+    const h = buildHarness();
+    const composer = captureComposer();
+    h.registry.register(composer.handler);
+    h.registry.register(makeNoLlmHandler("planner", {}));
+    h.registry.register(
+      makeLlmHandler("writer", { chapterText: "writer wrote chapter 2 text." }),
+    );
+    h.registry.register(makeLlmHandler("extractor", { chapter: 2 }));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(2)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(2)));
+
+    // Pre-seed the snapshot store with two committed chapters.
+    h.snapshotStore.commit({
+      chapter: 1,
+      text: "第一章正文：" + "啊".repeat(800),
+      truth: emptyRuntimeState(),
+      candidates: null,
+      traces: [],
+      committedAt: "2026-05-21T00:00:00Z",
+      promptVersions: {},
+    });
+    h.snapshotStore.commit({
+      chapter: 2,
+      text: "第二章正文：" + "嗯".repeat(800),
+      truth: emptyRuntimeState(),
+      candidates: null,
+      traces: [],
+      committedAt: "2026-05-21T00:01:00Z",
+      promptVersions: {},
+    });
+
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors" });
+    pipe.beginChapter(3);
+    await pipe.plan({});
+    await pipe.compose({});
+    const composerInput = composer.calls[0] as {
+      styleAnchors?: Array<{ chapter: number; excerpt: string }>;
+    };
+    expect(composerInput.styleAnchors).toBeDefined();
+    expect(composerInput.styleAnchors).toHaveLength(2);
+    // Most recent first.
+    expect(composerInput.styleAnchors?.[0]?.chapter).toBe(2);
+    expect(composerInput.styleAnchors?.[1]?.chapter).toBe(1);
+    expect(composerInput.styleAnchors?.[0]?.excerpt.length).toBeLessThanOrEqual(
+      500,
+    );
+  });
+
+  it("returns [] from buildStyleAnchors when no chapters are committed", async () => {
+    const h = buildHarness();
+    h.registry.register(makeNoLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors-empty" });
+    expect(pipe.buildStyleAnchors(3)).toEqual([]);
+  });
+
+  it("buildStyleAnchors honors the count parameter and recency ordering", async () => {
+    const h = buildHarness();
+    h.registry.register(makeNoLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    for (const ch of [1, 2, 3, 4, 5]) {
+      h.snapshotStore.commit({
+        chapter: ch,
+        text: `chapter ${ch} text ` + "x".repeat(100),
+        truth: emptyRuntimeState(),
+        candidates: null,
+        traces: [],
+        committedAt: "2026-05-21T00:00:00Z",
+        promptVersions: {},
+      });
+    }
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors-count" });
+    const anchors = pipe.buildStyleAnchors(3);
+    expect(anchors).toHaveLength(3);
+    expect(anchors.map((a) => a.chapter)).toEqual([5, 4, 3]);
+  });
+
+  it("buildStyleAnchors with count=0 returns []", async () => {
+    const h = buildHarness();
+    h.registry.register(makeNoLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.snapshotStore.commit({
+      chapter: 1,
+      text: "some text",
+      truth: emptyRuntimeState(),
+      candidates: null,
+      traces: [],
+      committedAt: "2026-05-21T00:00:00Z",
+      promptVersions: {},
+    });
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors-zero" });
+    expect(pipe.buildStyleAnchors(0)).toEqual([]);
+  });
+
+  it("preserves caller-provided styleAnchors (does not auto-build)", async () => {
+    const h = buildHarness();
+    const composer = captureComposer();
+    h.registry.register(composer.handler);
+    h.registry.register(makeNoLlmHandler("planner", {}));
+    // Pre-seed snapshot to prove the caller's value wins.
+    h.snapshotStore.commit({
+      chapter: 7,
+      text: "stored prose 长长长长。",
+      truth: emptyRuntimeState(),
+      candidates: null,
+      traces: [],
+      committedAt: "2026-05-21T00:00:00Z",
+      promptVersions: {},
+    });
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors-override" });
+    const callerAnchors = [{ chapter: 99, excerpt: "explicit anchor" }];
+    pipe.beginChapter(8);
+    await pipe.plan({});
+    await pipe.compose({ styleAnchors: callerAnchors });
+    const composerInput = composer.calls[0] as {
+      styleAnchors?: ReadonlyArray<{ chapter: number; excerpt: string }>;
+    };
+    expect(composerInput.styleAnchors).toEqual(callerAnchors);
+  });
+
+  it("honors styleAnchorCount from caller input", async () => {
+    const h = buildHarness();
+    const composer = captureComposer();
+    h.registry.register(composer.handler);
+    h.registry.register(makeNoLlmHandler("planner", {}));
+    for (const ch of [1, 2, 3, 4]) {
+      h.snapshotStore.commit({
+        chapter: ch,
+        text: `chapter ${ch} text ` + "x".repeat(80),
+        truth: emptyRuntimeState(),
+        candidates: null,
+        traces: [],
+        committedAt: "2026-05-21T00:00:00Z",
+        promptVersions: {},
+      });
+    }
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors-cfg" });
+    pipe.beginChapter(5);
+    await pipe.plan({});
+    await pipe.compose({ styleAnchorCount: 3 });
+    const composerInput = composer.calls[0] as {
+      styleAnchors?: ReadonlyArray<{ chapter: number; excerpt: string }>;
+    };
+    expect(composerInput.styleAnchors).toHaveLength(3);
+  });
+});

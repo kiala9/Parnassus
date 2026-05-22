@@ -41,8 +41,33 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
       `## 章节备忘（按此扩写）`,
       input.memo,
       ``,
-      `## 已选上下文`,
     ];
+
+    // Subproject G-2: style-spec rules rendered by the Composer from
+    // the frozen baseline. Placed BEFORE the loose context so the model
+    // anchors voice before reading character/hook material.
+    const styleSpec = input.context.ruleStack.styleSpec;
+    if (styleSpec && styleSpec.length > 0) {
+      lines.push(
+        `## 风格约束（与本书已有章节保持一致）`,
+        ...styleSpec.map((rule) => `- ${rule}`),
+        ``,
+      );
+    }
+
+    // Subproject G-3: few-shot anchors from the most recent committed
+    // chapters. Cap to first 500 chars each (Composer / Pipeline already
+    // trims; we defensively cap again to keep Writer prompts bounded).
+    const styleAnchors = input.context.styleAnchors;
+    if (styleAnchors && styleAnchors.length > 0) {
+      lines.push(`## 前文锚定（最近章节节选 — 仅作语感参照，不复用情节）`);
+      for (const anchor of styleAnchors) {
+        const trimmed = anchor.excerpt.slice(0, 500);
+        lines.push(`### 第 ${anchor.chapter} 章节选`, trimmed, ``);
+      }
+    }
+
+    lines.push(`## 已选上下文`);
 
     const summaries = input.context.contextPackage.recentSummaries;
     if (summaries.length > 0) {
