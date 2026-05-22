@@ -167,16 +167,13 @@ const RECONCILER_CANNED = JSON.stringify({
   rationale: "H001 推进到 near_payoff；新角色 lin-qiu 入库；残纸记入备注。",
 });
 
-const AUDITOR_CANNED = JSON.stringify({
+// Subproject F: the auditor split into 4 modules. Per-module canned
+// responses below; the union of issues should preserve the original
+// "1 info + 1 warn" shape that the rest of the smoke test asserts on.
+const AUDITOR_PROSE_SURFACE_CANNED = JSON.stringify({
   passed: true,
   overall_score: 86,
   issues: [
-    {
-      id: "i-1",
-      severity: "info",
-      dimension: "节奏",
-      description: "末段悬念可再加强。",
-    },
     {
       id: "i-warn-1",
       severity: "warn",
@@ -185,7 +182,32 @@ const AUDITOR_CANNED = JSON.stringify({
       suggestion: "替换为具体动作描写。",
     },
   ],
-  summary: "1 个 info + 1 个 warn；无 block。",
+  summary: "1 warn (AI 味)。",
+});
+const AUDITOR_MEMO_COMPLIANCE_CANNED = JSON.stringify({
+  passed: true,
+  overall_score: 88,
+  issues: [],
+  summary: "memo 落地完整。",
+});
+const AUDITOR_CONTINUITY_CANNED = JSON.stringify({
+  passed: true,
+  overall_score: 90,
+  issues: [],
+  summary: "无 OOC 或铁律违反。",
+});
+const AUDITOR_STRUCTURAL_CANNED = JSON.stringify({
+  passed: true,
+  overall_score: 84,
+  issues: [
+    {
+      id: "i-1",
+      severity: "info",
+      dimension: "章末钩子",
+      description: "末段悬念可再加强。",
+    },
+  ],
+  summary: "1 info。",
 });
 
 const ARCHITECT_CANNED = `=== SECTION: story_frame ===
@@ -304,7 +326,14 @@ function buildHarness(opts: {
     .whenAgent("你是一位专业的中文网文作家", WRITER_CANNED)
     .whenAgent("你是事实抓取专家", EXTRACTOR_CANNED)
     .whenAgent("你是状态对账师", RECONCILER_CANNED)
-    .whenAgent("你是严格的中文网文结构审稿编辑", AUDITOR_CANNED)
+    // Subproject F: 4 auditor sub-module mocks, one per module.
+    .whenAgent("你是中文网文 prose-surface 审稿子模块", AUDITOR_PROSE_SURFACE_CANNED)
+    .whenAgent(
+      "你是中文网文 memo-compliance 审稿子模块",
+      AUDITOR_MEMO_COMPLIANCE_CANNED,
+    )
+    .whenAgent("你是中文网文 continuity 审稿子模块", AUDITOR_CONTINUITY_CANNED)
+    .whenAgent("你是中文网文 structural 审稿子模块", AUDITOR_STRUCTURAL_CANNED)
     .whenAgent("你是一位严谨的中文网文改稿编辑", REVISER_CANNED)
     .whenAgent("你是这本小说的卷宗整理人", CONSOLIDATOR_CANNED)
     .whenAgent("你是这本书的总架构师", ARCHITECT_CANNED);
@@ -482,13 +511,25 @@ describe("Muses omo-adapter P1 smoke", () => {
       expect(session?.pipeline.phase()).toBe("completed");
       expect(session?.snapshotStore.list()).toHaveLength(1);
       const llmCalls = session!.eventBus.historyOf("llm.call");
-      expect(llmCalls.map((e) => e.agent)).toEqual([
+      // Subproject F: 5 → 8 agent calls (auditor split into 4 modules).
+      // The 4 module agents are dispatched in parallel via Promise.all, so
+      // their relative order is non-deterministic; we assert by content,
+      // not position.
+      expect(llmCalls.slice(0, 4).map((e) => e.agent)).toEqual([
         "planner",
         "writer",
         "extractor",
         "reconciler",
-        "auditor",
       ]);
+      const auditAgents = new Set(llmCalls.slice(4).map((e) => e.agent));
+      expect(auditAgents).toEqual(
+        new Set([
+          "auditor-prose-surface",
+          "auditor-memo-compliance",
+          "auditor-continuity",
+          "auditor-structural",
+        ]),
+      );
       // Persistent SnapshotStore should have written .swarm/chapters/0001 to disk.
       expect(
         existsSync(path.join(dir, ".swarm", "chapters", "0001", "text.md")),
@@ -521,9 +562,10 @@ describe("Muses omo-adapter P1 smoke", () => {
       );
       expect(existsSync(promptsDir)).toBe(true);
       const promptFiles = readdirSync(promptsDir);
-      // Five LLM calls in the canonical chain (planner / writer / extractor
-      // / reconciler / auditor) → five verbose dumps.
-      expect(promptFiles).toHaveLength(5);
+      // Subproject F: 5 → 8 LLM calls in the canonical chain. The auditor
+      // now fans out to 4 module sub-agents, each writing its own verbose
+      // dump (planner / writer / extractor / reconciler + 4× auditor-*).
+      expect(promptFiles).toHaveLength(8);
       // Each file is valid JSON with a matching event + raw messages +
       // raw response. Spot-check the writer dump.
       const writerDump = promptFiles
@@ -559,8 +601,13 @@ describe("Muses omo-adapter P1 smoke", () => {
       expect(cost.perAgent.writer?.callCount).toBe(1);
       expect(cost.perAgent.extractor?.callCount).toBe(1);
       expect(cost.perAgent.reconciler?.callCount).toBe(1);
-      expect(cost.perAgent.auditor?.callCount).toBe(1);
-      expect(cost.perChapter[1]?.callCount).toBe(5);
+      // Subproject F: the umbrella "auditor" no longer makes its own LLM call;
+      // each of the 4 module agents is accounted for separately.
+      expect(cost.perAgent["auditor-prose-surface"]?.callCount).toBe(1);
+      expect(cost.perAgent["auditor-memo-compliance"]?.callCount).toBe(1);
+      expect(cost.perAgent["auditor-continuity"]?.callCount).toBe(1);
+      expect(cost.perAgent["auditor-structural"]?.callCount).toBe(1);
+      expect(cost.perChapter[1]?.callCount).toBe(8);
 
       const beginNextRes = await tools["muses_begin_chapter"]!.execute(
         { chapter: 2, chapterTag: "buildup" },
@@ -1649,13 +1696,16 @@ describe("Muses omo-adapter P1 smoke", () => {
         );
 
         // Only extractor LLM call missing — auditor ran (no planner/writer).
+        // Subproject F: auditor fans out to 4 module agents, but the umbrella
+        // "auditor" name no longer appears in llm.call.agent. We check for
+        // ANY auditor-* agent instead.
         const calls = session.eventBus.historyOf("llm.call");
         const agents = calls.map((e) => e.agent);
         expect(agents).not.toContain("planner");
         expect(agents).not.toContain("writer");
         expect(agents).not.toContain("extractor");
         expect(agents).not.toContain("reconciler");
-        expect(agents).toContain("auditor");
+        expect(agents.some((a) => a.startsWith("auditor"))).toBe(true);
       });
     });
 
@@ -1679,6 +1729,140 @@ describe("Muses omo-adapter P1 smoke", () => {
             { args: {} },
           ),
         ).rejects.toThrow(/only allowed at awaiting_review/i);
+      });
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Subproject F — muses_audit profile arg + auto-upgrade
+  // -------------------------------------------------------------------------
+  describe("Subproject F — muses_audit profile param", () => {
+    it("profile=prose-only runs only 1 module sub-call (when chapterTag is benign)", async () => {
+      await withTempDir(async (dir) => {
+        // PLANNER_CANNED has chapterTag=opening which would auto-upgrade —
+        // but we cannot easily change the canned planner output. Instead we
+        // rely on the orchestrator to read chapterTag from input. The
+        // muses_audit tool reads it from `cache.plan.frontmatter.chapterTag`,
+        // which IS opening in the canned response. So we need to make sure
+        // we test the non-upgrade path. Use buildup as chapterTag for
+        // begin_chapter so the cache.plan stays — but the planner canned has
+        // chapterTag=opening in frontmatter, so this would auto-upgrade. So
+        // for this prose-only path we need a different planner canned. We
+        // bypass with muses_skip_planning instead.
+        const bookId = "book-profile-prose-only";
+        writeMusesConfig(dir, { bookId, chapterWordCount: 1200 });
+        const { built, pluginInput } = buildHarness({ directory: dir, bookId });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        // Use the import path so we control the memo + chapterTag exactly.
+        await tools["muses_import_chapter"]!.execute(
+          {
+            chapter: 1,
+            text: "正文，林秋夜探文书房。",
+            memo: "## 当前任务\n林秋夜探文书房。",
+            chapterTag: "buildup", // benign tag - no auto-upgrade
+            isGoldenOpening: false,
+          },
+          ctx,
+        );
+
+        // Need to jump to awaiting_audit; muses_audit_only skips extract +
+        // reconcile and gets us there.
+        await tools["muses_audit_only"]!.execute({}, ctx);
+        const session = built.sessionStore.get(bookId)!;
+        const beforeCount = session.eventBus.historyOf("llm.call").length;
+        const auditRes = await tools["muses_audit"]!.execute(
+          { profile: "prose-only" },
+          ctx,
+        );
+        const out = output(auditRes);
+        expect(out).toContain("Profile requested");
+        expect(out).toContain("prose-only");
+        // Only the prose-surface module ran (1 LLM call).
+        const newCalls = session.eventBus
+          .historyOf("llm.call")
+          .slice(beforeCount);
+        expect(newCalls).toHaveLength(1);
+        expect(newCalls[0]!.agent).toBe("auditor-prose-surface");
+      });
+    });
+
+    it("default profile (no arg) runs all 4 modules", async () => {
+      await withTempDir(async (dir) => {
+        const bookId = "book-profile-default";
+        writeMusesConfig(dir, { bookId, chapterWordCount: 1200 });
+        const { built, pluginInput } = buildHarness({ directory: dir, bookId });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        await tools["muses_import_chapter"]!.execute(
+          {
+            chapter: 1,
+            text: "正文，林秋夜探文书房。",
+            memo: "## 当前任务\n林秋夜探文书房。",
+            chapterTag: "buildup",
+          },
+          ctx,
+        );
+        await tools["muses_audit_only"]!.execute({}, ctx);
+        const session = built.sessionStore.get(bookId)!;
+        const beforeCount = session.eventBus.historyOf("llm.call").length;
+        await tools["muses_audit"]!.execute({}, ctx);
+        const newCalls = session.eventBus
+          .historyOf("llm.call")
+          .slice(beforeCount);
+        expect(newCalls).toHaveLength(4);
+        expect(new Set(newCalls.map((c) => c.agent))).toEqual(
+          new Set([
+            "auditor-prose-surface",
+            "auditor-memo-compliance",
+            "auditor-continuity",
+            "auditor-structural",
+          ]),
+        );
+      });
+    });
+
+    it("auto-upgrade fires when chapterTag is 'climax' — surfaces in tool output", async () => {
+      await withTempDir(async (dir) => {
+        const bookId = "book-climax-upgrade";
+        writeMusesConfig(dir, { bookId, chapterWordCount: 1200 });
+        const { built, pluginInput } = buildHarness({ directory: dir, bookId });
+        const hooks = await built.module.server(pluginInput, undefined);
+        const tools = hooks.tool!;
+        const ctx = makeCtx({ directory: dir, worktree: dir });
+
+        // import_chapter wraps the memo into a PlannerOutput with the
+        // chapterTag we supply — so the auditor will read climax from the
+        // cached plan.frontmatter.chapterTag.
+        await tools["muses_import_chapter"]!.execute(
+          {
+            chapter: 1,
+            text: "正文，林秋面对师兄展开决斗。",
+            memo: "## 当前任务\n林秋决斗。",
+            chapterTag: "climax",
+          },
+          ctx,
+        );
+        await tools["muses_audit_only"]!.execute({}, ctx);
+        const session = built.sessionStore.get(bookId)!;
+        const beforeCount = session.eventBus.historyOf("llm.call").length;
+        // Caller asks for prose-only — but climax should auto-upgrade.
+        const auditRes = await tools["muses_audit"]!.execute(
+          { profile: "prose-only" },
+          ctx,
+        );
+        const out = output(auditRes);
+        expect(out).toMatch(/upgraded profile from 'prose-only' to 'full'/i);
+        expect(out).toContain("chapterTag was 'climax'");
+        // All 4 modules ran despite prose-only request.
+        const newCalls = session.eventBus
+          .historyOf("llm.call")
+          .slice(beforeCount);
+        expect(newCalls).toHaveLength(4);
       });
     });
   });

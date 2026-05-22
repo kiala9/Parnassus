@@ -872,31 +872,75 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
 
   const muses_audit = tool({
     description:
-      "Run the Auditor to produce an AuditReport with three-tier severity (block / warn / info). Read-only — does not mutate state or prose. Block-level issues mean the chapter should be rewritten (re-call muses_write), NOT patched.",
-    args: {},
-    async execute() {
+      "Run the Auditor to produce an AuditReport with three-tier severity (block / warn / info). Read-only — does not mutate state or prose. Block-level issues mean the chapter should be rewritten (re-call muses_write), NOT patched. **Subproject F**: audit is split into 4 modules (prose-surface / memo-compliance / continuity / structural); the optional `profile` arg controls which run. Auto-upgrades to `full` for opening/climax chapters regardless of profile.",
+    args: {
+      profile: tool.schema
+        .enum([
+          "prose-only",
+          "memo-compliance",
+          "continuity",
+          "structural",
+          "full",
+          "quick",
+        ])
+        .optional()
+        .describe(
+          "Which auditor modules to run. `prose-only` = prose-surface module only. `memo-compliance` = + memo-compliance. `continuity` = + continuity. `structural` = structural module only (rare). `quick` = prose-surface + structural (fastest catch-all). `full` (default) = all 4 modules. Auto-upgraded to `full` when chapterTag is opening/climax.",
+        ),
+    },
+    async execute(args) {
       const session = bookSession();
       if (!session.cache.write || !session.cache.plan) {
         throw new Error(
           "muses_audit: missing writer / planner cache. Re-run those stages first.",
         );
       }
+      const planFm = session.cache.plan.frontmatter;
+      const chapterTag = planFm.chapterTag as ChapterTag | undefined;
+      const requestedProfile = args.profile ?? "full";
       const report: AuditReport = await session.pipeline.audit({
         chapterNumber: session.pipeline.chapter(),
         chapterTitle: session.cache.write.chapterTitle,
         chapterText: session.cache.write.chapterText,
         memo: session.cache.plan.body,
         currentTruth: session.pipeline.runtimeState(),
+        profile: requestedProfile,
+        ...(chapterTag !== undefined ? { chapterTag } : {}),
       });
       session.cache.audit = report;
 
       const buckets = partitionIssues(report);
+      const modulesRunSet = new Set(
+        report.issues
+          .map((i) => i.module)
+          .filter((m): m is NonNullable<typeof m> => m !== undefined),
+      );
+      // The orchestrator stamps modules even on modules that produced 0 issues;
+      // for those we recover the list from the summary line "modules run: ...".
+      const modulesRunFromSummary =
+        report.summary.match(/modules run: ([^()\n]+)/)?.[1]?.trim() ?? "";
+      const autoUpgraded =
+        chapterTag === "opening" || chapterTag === "climax"
+          ? requestedProfile !== "full"
+          : false;
+
       const lines: string[] = [];
       lines.push(
         `**Audit report ${report.reportId}** — passed=${report.passed}${
           report.overallScore !== undefined ? `, score=${report.overallScore}` : ""
         }`,
       );
+      lines.push("");
+      // Transparency: which modules ran + any auto-upgrade notice.
+      lines.push(
+        `**Modules ran**: ${modulesRunFromSummary || Array.from(modulesRunSet).join(", ") || "(none)"}`,
+      );
+      lines.push(`**Profile requested**: \`${requestedProfile}\``);
+      if (autoUpgraded) {
+        lines.push(
+          `*chapterTag was '${chapterTag}' — upgraded profile from '${requestedProfile}' to 'full' (Golden Opening / climax gets every module).*`,
+        );
+      }
       lines.push("");
       lines.push(`Block (${buckets.block.length}) / Warn (${buckets.warn.length}) / Info (${buckets.info.length})`);
       lines.push("");
@@ -906,7 +950,8 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
       if (buckets.block.length > 0) {
         lines.push(`## ❌ Block-level issues (require Writer re-emit)`);
         for (const issue of buckets.block) {
-          lines.push(`- **${issue.dimension}**: ${issue.description}`);
+          const mTag = issue.module ? ` [${issue.module}]` : "";
+          lines.push(`- **${issue.dimension}**${mTag}: ${issue.description}`);
           if (issue.suggestion) lines.push(`  - Suggestion: ${issue.suggestion}`);
         }
         lines.push("");
@@ -914,14 +959,16 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
       if (buckets.warn.length > 0) {
         lines.push(`## ⚠️ Warn-level issues (user picks which to send to Reviser)`);
         for (const issue of buckets.warn) {
-          lines.push(`- [\`${issue.id}\`] **${issue.dimension}**: ${issue.description}`);
+          const mTag = issue.module ? ` [${issue.module}]` : "";
+          lines.push(`- [\`${issue.id}\`] **${issue.dimension}**${mTag}: ${issue.description}`);
         }
         lines.push("");
       }
       if (buckets.info.length > 0) {
         lines.push(`## ℹ️ Info-level (logged only, not actionable now)`);
         for (const issue of buckets.info) {
-          lines.push(`- ${issue.dimension}: ${issue.description}`);
+          const mTag = issue.module ? ` [${issue.module}]` : "";
+          lines.push(`- ${issue.dimension}${mTag}: ${issue.description}`);
         }
       }
       lines.push("");
@@ -942,6 +989,9 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
         metadata: {
           reportId: report.reportId,
           passed: report.passed,
+          profile: requestedProfile,
+          autoUpgraded,
+          modulesRun: modulesRunFromSummary,
           counts: {
             block: buckets.block.length,
             warn: buckets.warn.length,
