@@ -331,6 +331,128 @@ describe("Pipeline", () => {
   });
 });
 
+describe("Pipeline.skipPlanning (Subproject B)", () => {
+  it("transitions idle → awaiting_compose with chapter set", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.skipPlanning(5, "climax");
+    expect(pipe.phase()).toBe("awaiting_compose");
+    expect(pipe.chapter()).toBe(5);
+    // pipeline.transition event should have fired
+    const transitions = h.bus.historyOf("pipeline.transition");
+    expect(
+      transitions.some(
+        (e) =>
+          e.from === "idle"
+          && e.to === "awaiting_compose"
+          && e.trigger === "user-invoke",
+      ),
+    ).toBe(true);
+  });
+
+  it("refuses to skip from non-idle phase", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.beginChapter(1);
+    await pipe.plan({}); // advance past idle to awaiting_compose
+    expect(pipe.phase()).toBe("awaiting_compose");
+    expect(() => pipe.skipPlanning(2)).toThrow(
+      /only allowed at idle\/completed\/failed/i,
+    );
+  });
+
+  it("resets a completed cycle before skipping (mirrors beginChapter)", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "正文" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+    expect(pipe.phase()).toBe("completed");
+
+    pipe.skipPlanning(2, "buildup");
+    expect(pipe.phase()).toBe("awaiting_compose");
+    expect(pipe.chapter()).toBe(2);
+  });
+});
+
+describe("Pipeline.importChapter (Subproject B)", () => {
+  it("transitions idle → awaiting_review with text populated", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("extractor", { chapter: 1, characterActions: [] }));
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.importChapter({ chapter: 1, text: "用户自带的章节正文。", tag: "buildup" });
+    expect(pipe.phase()).toBe("awaiting_review");
+    expect(pipe.chapter()).toBe(1);
+
+    // Downstream extract should work — confirms the latestChapterText was stored.
+    // (We just check it doesn't throw because of a missing draft.)
+    await expect(pipe.extract({})).resolves.toBeDefined();
+    expect(pipe.phase()).toBe("awaiting_reconcile");
+  });
+
+  it("rejects empty text", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    expect(() => pipe.importChapter({ chapter: 1, text: "" })).toThrow(
+      /text must be non-empty/i,
+    );
+    expect(() => pipe.importChapter({ chapter: 1, text: "   \n   " })).toThrow(
+      /text must be non-empty/i,
+    );
+    // State machine did not transition on the failed import.
+    expect(pipe.phase()).toBe("idle");
+  });
+
+  it("refuses to import from non-idle phase", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.beginChapter(1);
+    await pipe.plan({}); // advance to awaiting_compose
+    expect(() =>
+      pipe.importChapter({ chapter: 2, text: "正文" }),
+    ).toThrow(/only allowed at idle\/completed\/failed/i);
+  });
+});
+
+describe("Pipeline.auditOnly (Subproject B)", () => {
+  it("transitions awaiting_review → awaiting_audit", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    pipe.importChapter({ chapter: 1, text: "用户自带的章节正文。" });
+    expect(pipe.phase()).toBe("awaiting_review");
+
+    pipe.auditOnly();
+    expect(pipe.phase()).toBe("awaiting_audit");
+
+    // The auditor should be invokable from here and land at awaiting_decisions.
+    await pipe.audit({});
+    expect(pipe.phase()).toBe("awaiting_decisions");
+    // No proposal exists — approve() must refuse, leaving only revise/reject.
+    expect(() => pipe.approve()).toThrow(/no pending proposal\/audit/i);
+  });
+
+  it("refuses to audit-only from non-review phase", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    // Still at idle — illegal source for the new transition.
+    expect(() => pipe.auditOnly()).toThrow(/illegal pipeline transition/i);
+  });
+});
+
 describe("Pipeline.reject archive integration", () => {
   it("archives the proposal and emits archivePath on lifecycle event", async () => {
     const h = buildHarness();

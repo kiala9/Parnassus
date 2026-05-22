@@ -116,6 +116,14 @@ export const ALLOWED_TRANSITIONS: ReadonlyArray<PhaseTransition> = [
 
   // Block-severity audit issues route back to writer for re-emit
   { from: "awaiting_decisions", to: "awaiting_write", trigger: "user-invoke" },
+
+  // === New alternate-entry transitions (Subproject B) ===
+  // Skip-planning: user provides memo, skip LLM Planner
+  { from: "idle", to: "awaiting_compose", trigger: "user-invoke" },
+  // Import-chapter: user provides full prose, skip plan + compose + write
+  { from: "idle", to: "awaiting_review", trigger: "user-invoke" },
+  // Audit-only: skip extract + reconcile, go directly from review to audit
+  { from: "awaiting_review", to: "awaiting_audit", trigger: "user-invoke" },
 ];
 
 /** Returns true iff (from, to, trigger) appears in ALLOWED_TRANSITIONS. */

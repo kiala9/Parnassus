@@ -150,6 +150,79 @@ export class Pipeline {
     this.latestExtractorCandidates = undefined;
   }
 
+  /**
+   * Skip the LLM Planner — caller already has a chapter memo. Transitions
+   * idle → awaiting_compose. Caller is responsible for caching the memo
+   * (typically in the adapter's session.cache.plan) so compose() can pick
+   * it up on the next stage call.
+   *
+   * Pre: phase === idle/completed/failed (will reset first if completed/failed,
+   *      mirroring beginChapter).
+   * Post: phase === awaiting_compose, chapter context set.
+   */
+  skipPlanning(chapter: number, tag?: ChapterTag): void {
+    const phase = this.sm.phase();
+    if (phase === "completed" || phase === "failed") {
+      this.reset();
+    } else if (phase !== "idle") {
+      throw new Error(
+        `Pipeline.skipPlanning: only allowed at idle/completed/failed, current phase is ${phase}`,
+      );
+    }
+    this.sm.setChapter(chapter);
+    if (tag !== undefined) this.currentChapterTag = tag;
+    else this.currentChapterTag = undefined;
+    this.pendingProposal = undefined;
+    this.pendingAudit = undefined;
+    this.latestChapterText = undefined;
+    this.latestExtractorCandidates = undefined;
+    this.sm.transitionTo("awaiting_compose", "user-invoke");
+  }
+
+  /**
+   * Import a fully-written chapter — caller has the prose ready. Transitions
+   * idle → awaiting_review with latestChapterText populated. Caller can
+   * subsequently muses_extract → reconcile → audit as normal, or jump
+   * straight to muses_audit_only.
+   *
+   * Pre: phase === idle/completed/failed.
+   * Post: phase === awaiting_review, latestChapterText = text, chapter set.
+   */
+  importChapter(input: { chapter: number; text: string; tag?: ChapterTag }): void {
+    const phase = this.sm.phase();
+    if (phase === "completed" || phase === "failed") {
+      this.reset();
+    } else if (phase !== "idle") {
+      throw new Error(
+        `Pipeline.importChapter: only allowed at idle/completed/failed, current phase is ${phase}`,
+      );
+    }
+    if (!input.text || input.text.trim().length === 0) {
+      throw new Error("Pipeline.importChapter: text must be non-empty");
+    }
+    this.sm.setChapter(input.chapter);
+    if (input.tag !== undefined) this.currentChapterTag = input.tag;
+    else this.currentChapterTag = undefined;
+    this.pendingProposal = undefined;
+    this.pendingAudit = undefined;
+    this.latestChapterText = input.text;
+    this.latestExtractorCandidates = undefined;
+    this.sm.transitionTo("awaiting_review", "user-invoke");
+  }
+
+  /**
+   * Skip extract + reconcile, go directly to audit. Useful for QA-ing a draft
+   * without mutating runtime state. After this completes, awaiting_decisions
+   * has no pendingProposal (approve() will refuse) — user can only revise /
+   * rewrite / reject.
+   *
+   * Pre: phase === awaiting_review.
+   * Post: phase === awaiting_audit (auditor.invoke() will then advance to auditing).
+   */
+  auditOnly(): void {
+    this.sm.transitionTo("awaiting_audit", "user-invoke");
+  }
+
   // -------------------------------------------------------------------------
   // Stage methods (each transitions the state machine + invokes an agent)
   // -------------------------------------------------------------------------
