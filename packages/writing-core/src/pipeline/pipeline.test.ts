@@ -22,6 +22,7 @@ import { InstrumentedLLMClient } from "../llm/instrumented-client.js";
 import { MockProvider } from "../llm/mock-provider.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
 import { FileSystemSnapshotStore } from "../snapshot/fs-snapshot-store.js";
+import { StyleBaselineStore } from "../style/style-baseline-store.js";
 import {
   InMemoryArchiveStore,
   type ArchiveIndexEntry,
@@ -1131,5 +1132,298 @@ describe("Pipeline.rewind target validation", () => {
         // ignore cleanup errors on Windows file locks
       }
     }
+  });
+});
+
+describe("Pipeline.editDraft (Subproject C)", () => {
+  it("replaces latestChapterText, stays at awaiting_review, emits proposal.lifecycle:edited", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(
+      makeLlmHandler("writer", { chapterText: "writer-produced draft" }),
+    );
+    const pipe = new Pipeline({ ...h, bookId: "book-edit" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    expect(pipe.phase()).toBe("awaiting_review");
+
+    const before = h.bus.historyOf("proposal.lifecycle").length;
+    pipe.editDraft({ newText: "user-edited draft text 用户改稿。" });
+    // Phase did not move.
+    expect(pipe.phase()).toBe("awaiting_review");
+
+    // A proposal.lifecycle:edited event was emitted with actor=user.
+    const lifecycle = h.bus.historyOf("proposal.lifecycle");
+    expect(lifecycle.length).toBe(before + 1);
+    const ev = lifecycle[lifecycle.length - 1]!;
+    expect(ev.action).toBe("edited");
+    expect(ev.actor).toBe("user");
+    expect(ev.proposalId).toMatch(/^user-edit-1-/);
+    expect(ev.chapter).toBe(1);
+    expect(ev.note).toContain("Manual draft edit");
+
+    // The new text flows downstream into the snapshot via approve(). To
+    // verify the replacement actually took effect we run extract/recon/audit
+    // then approve and inspect the persisted snapshot text.
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+    const snap = h.snapshotStore.get(1);
+    expect(snap?.text).toBe("user-edited draft text 用户改稿。");
+  });
+
+  it("refuses when phase is not awaiting_review (idle)", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-edit-bad-phase" });
+    // Still at idle — no draft to replace.
+    expect(() => pipe.editDraft({ newText: "anything" })).toThrow(
+      /only allowed at awaiting_review/i,
+    );
+  });
+
+  it("refuses when phase is not awaiting_review (mid-chapter)", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    const pipe = new Pipeline({ ...h, bookId: "book-edit-bad-mid" });
+    pipe.beginChapter(1);
+    await pipe.plan({}); // → awaiting_compose
+    expect(() => pipe.editDraft({ newText: "x" })).toThrow(
+      /only allowed at awaiting_review/i,
+    );
+  });
+
+  it("rejects empty / whitespace-only text", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-edit-empty" });
+    pipe.importChapter({ chapter: 1, text: "现存正文" });
+    expect(pipe.phase()).toBe("awaiting_review");
+    expect(() => pipe.editDraft({ newText: "" })).toThrow(
+      /newText must be non-empty/i,
+    );
+    expect(() => pipe.editDraft({ newText: "   \n  \t  " })).toThrow(
+      /newText must be non-empty/i,
+    );
+  });
+
+  it("when user-edited, approve() suppresses StyleBaselineStore baseline freeze", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(
+      makeLlmHandler("writer", { chapterText: "AI 草稿，被用户覆盖。" }),
+    );
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+
+    // Tiny baselineSize so the first chapter would normally freeze.
+    const styleBaselineStore = new StyleBaselineStore({
+      bookId: "book-edit-style",
+      baselineSize: 1,
+    });
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-edit-style",
+      styleBaselineStore,
+    });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    // User pulls the rug — replaces the draft entirely.
+    pipe.editDraft({ newText: "完全由人写的章节内容，应当不进入风格基线。" });
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+
+    // Baseline must NOT have been frozen — user prose was suppressed.
+    expect(styleBaselineStore.hasBaseline()).toBe(false);
+    expect(styleBaselineStore.pendingCount()).toBe(0);
+    // And the only style.drift event we emitted was the "compared" skip
+    // marker — never a baseline-frozen.
+    const styleEvents = h.bus.historyOf("style.drift");
+    expect(styleEvents.length).toBe(1);
+    expect(styleEvents[0]!.action).toBe("compared");
+    expect(styleEvents[0]!.drift).toBeUndefined();
+  });
+
+  it("importChapter also flags userEditedThisChapter — baseline suppressed on approve", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    const styleBaselineStore = new StyleBaselineStore({
+      bookId: "book-import-style",
+      baselineSize: 1,
+    });
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-import-style",
+      styleBaselineStore,
+    });
+    pipe.importChapter({ chapter: 1, text: "用户从外部带进来的全文。" });
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+    expect(styleBaselineStore.hasBaseline()).toBe(false);
+  });
+
+  it("Pipeline.revise(instruct) runs from awaiting_review without pending audit", async () => {
+    // Subproject D: instruct mode lets the user bypass audit entirely.
+    // The pipeline must accept revise({mode:"instruct"}) directly after
+    // write() lands at awaiting_review.
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "AI 草稿" }));
+    h.registry.register(
+      makeNoLlmHandler("reviser", {
+        mode: "instruct",
+        fixedIssueIds: [],
+        revisedText: "instruct 改稿后的正文。",
+        notes: [],
+        rawResponse: "",
+      }),
+    );
+    const pipe = new Pipeline({ ...h, bookId: "book-instruct" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    expect(pipe.phase()).toBe("awaiting_review");
+    // No audit was run — revise(instruct) must still work.
+    const result = await pipe.revise({
+      mode: "instruct",
+      instruction: "再冷一点",
+      chapterText: "AI 草稿",
+      chapterNumber: 1,
+      chapterTitle: "测试章",
+    });
+    expect((result as { mode: string }).mode).toBe("instruct");
+    // After revise, pipeline lands at awaiting_review with new text.
+    expect(pipe.phase()).toBe("awaiting_review");
+  });
+
+  it("Pipeline.revise(audit mode) still requires pending audit", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "AI 草稿" }));
+    const pipe = new Pipeline({ ...h, bookId: "book-instruct-guard" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    await expect(
+      pipe.revise({
+        mode: "polish",
+        issues: [{ id: "i1" }],
+        chapterText: "AI 草稿",
+      }),
+    ).rejects.toThrow(/no pending audit/i);
+  });
+
+  it("Pipeline.revise(instruct) refuses from idle phase", async () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-instruct-bad-phase" });
+    await expect(
+      pipe.revise({
+        mode: "instruct",
+        instruction: "改",
+        chapterText: "x",
+      }),
+    ).rejects.toThrow(/awaiting_review or awaiting_decisions/i);
+  });
+
+  it("beginChapter resets the userEdited flag for the next chapter", async () => {
+    // After a user-edited chapter, the next chapter (if AI-produced) must
+    // feed normally into the baseline buffer.
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(
+      makeLlmHandler("writer", { chapterText: "AI draft 草稿 chapter." }),
+    );
+    h.registry.register(makeLlmHandler("extractor", {}));
+    // Chapter-aware reconciler / auditor so we don't have to re-register
+    // mid-test (AgentRegistry rejects double-registration).
+    let chapterCounter = 1;
+    h.registry.register({
+      name: "reconciler",
+      invoke: async (_input, ctx) => {
+        await ctx.llm.chat({
+          messages: [
+            { role: "system", content: "agent=reconciler" },
+            { role: "user", content: "input" },
+          ],
+          route: ctx.route,
+          agent: "reconciler",
+          stage: ctx.stage,
+          bookId: ctx.bookId,
+          chapter: ctx.chapter,
+        });
+        return makeProposal(chapterCounter);
+      },
+    });
+    h.registry.register({
+      name: "auditor",
+      invoke: async (_input, ctx) => {
+        await ctx.llm.chat({
+          messages: [
+            { role: "system", content: "agent=auditor" },
+            { role: "user", content: "input" },
+          ],
+          route: ctx.route,
+          agent: "auditor",
+          stage: ctx.stage,
+          bookId: ctx.bookId,
+          chapter: ctx.chapter,
+        });
+        return makeAuditReport(chapterCounter);
+      },
+    });
+    const styleBaselineStore = new StyleBaselineStore({
+      bookId: "book-edit-reset",
+      baselineSize: 1,
+    });
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-edit-reset",
+      styleBaselineStore,
+    });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    pipe.editDraft({ newText: "human-written chapter 1 prose 完全人工。" });
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+    expect(styleBaselineStore.hasBaseline()).toBe(false);
+
+    // Chapter 2: pure AI path, beginChapter clears the flag.
+    chapterCounter = 2;
+    pipe.beginChapter(2);
+    await pipe.plan({});
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+    // baselineSize=1 → chapter 2 freezes the baseline.
+    expect(styleBaselineStore.hasBaseline()).toBe(true);
   });
 });

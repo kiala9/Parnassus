@@ -90,6 +90,14 @@ export class Pipeline {
   private pendingAudit: AuditReport | undefined = undefined;
   private latestExtractorCandidates: unknown = undefined;
   private latestChapterText: string | undefined = undefined;
+  /**
+   * Subproject C: tracks whether the current chapter's draft was written
+   * (or partially written) by the user via `editDraft()`. When true, the
+   * approve() path suppresses StyleBaselineStore freeze/compare so the
+   * AI-style fingerprint isn't polluted by human prose. Reset by
+   * beginChapter() / reset() / skipPlanning() / importChapter().
+   */
+  private userEditedThisChapter: boolean = false;
 
   // Consolidation runs OUTSIDE the chapter cycle (only at idle/completed).
   // Keep its pending state separate so it can't collide with a mid-chapter
@@ -148,6 +156,7 @@ export class Pipeline {
     this.pendingAudit = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
+    this.userEditedThisChapter = false;
   }
 
   /**
@@ -176,6 +185,7 @@ export class Pipeline {
     this.pendingAudit = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
+    this.userEditedThisChapter = false;
     this.sm.transitionTo("awaiting_compose", "user-invoke");
   }
 
@@ -207,7 +217,50 @@ export class Pipeline {
     this.pendingAudit = undefined;
     this.latestChapterText = input.text;
     this.latestExtractorCandidates = undefined;
+    // Imported chapters are also user-authored — treat them the same as a
+    // direct editDraft() for style-baseline purposes.
+    this.userEditedThisChapter = true;
     this.sm.transitionTo("awaiting_review", "user-invoke");
+  }
+
+  /**
+   * Subproject C — User-direct chapter text edit. No LLM call. Caller
+   * provides the new full chapter text; Pipeline replaces
+   * `latestChapterText` and stays at the same phase (awaiting_review).
+   * Provenance is tracked separately for style baseline (this edit
+   * shouldn't pollute the AI-style fingerprint).
+   *
+   * Pre: phase === awaiting_review (writer must have produced a draft
+   *      first, whether via write() or importChapter()).
+   * Post: latestChapterText = newText; phase unchanged; userEdited flag set.
+   */
+  editDraft(input: { newText: string }): void {
+    const phase = this.sm.phase();
+    if (phase !== "awaiting_review") {
+      throw new Error(
+        `Pipeline.editDraft: only allowed at awaiting_review, current phase is ${phase}`,
+      );
+    }
+    if (!input.newText || input.newText.trim().length === 0) {
+      throw new Error("Pipeline.editDraft: newText must be non-empty");
+    }
+    const previousLength = this.latestChapterText?.length ?? 0;
+    this.latestChapterText = input.newText;
+    this.userEditedThisChapter = true;
+    // Emit a synthetic event so the audit trail captures the manual edit.
+    // The `edited` action on ProposalLifecycleEvent is the established
+    // channel for non-LLM edits (see events.ts schema).
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: this.chapter(),
+      proposalId: `user-edit-${this.chapter()}-${Date.now()}`,
+      action: "edited",
+      actor: "user",
+      note: `Manual draft edit (no LLM). Length: ${previousLength} → ${input.newText.length} chars`,
+    });
   }
 
   /**
@@ -336,20 +389,54 @@ export class Pipeline {
   }
 
   /**
-   * Revise the current chapter draft. Must be at `awaiting_decisions` with
-   * a generated audit. Caller passes input shape determined by ReviserAgent
-   * (mode + issues + chapterText). On success the revised chapter text
-   * replaces `latestChapterText` so the snapshot at approve-time captures
-   * the revision, not the pre-revision draft. State / hooks / summaries
-   * remain untouched here — they are re-derived by Extractor/Reconciler if
-   * the caller chooses to re-run those stages.
+   * Revise the current chapter draft.
+   *
+   * Two entry shapes:
+   *
+   * - **Audit-driven (the 6 original modes)**: Caller must be at
+   *   `awaiting_decisions` with a generated audit. Input includes
+   *   `{ mode, issues, chapterText }` where mode is one of polish /
+   *   rewrite / rework / anti-detect / spot-fix / auto.
+   *
+   * - **Instruct (Subproject D)**: Caller passes `{ mode: "instruct",
+   *   instruction, scope? }`. No `pendingAudit` is required. The pipeline
+   *   accepts the call from either `awaiting_decisions` (legacy path —
+   *   user iterated audit then realized they want a single tweak) or
+   *   `awaiting_review` (no audit was ever run for this draft).
+   *
+   * On success the revised chapter text replaces `latestChapterText` so
+   * the snapshot at approve-time captures the revision, not the
+   * pre-revision draft. State / hooks / summaries remain untouched —
+   * they are re-derived by Extractor/Reconciler if the caller re-runs
+   * those stages.
    */
   async revise(input: unknown): Promise<unknown> {
-    if (!this.pendingAudit) {
-      throw new Error(
-        "Pipeline.revise: no pending audit; reviser cannot run without an audit report",
-      );
+    const phase = this.sm.phase();
+    const mode = extractMode(input);
+    const isInstruct = mode === "instruct";
+
+    if (!isInstruct) {
+      // Audit-driven modes keep the original pre-audit guard.
+      if (!this.pendingAudit) {
+        throw new Error(
+          "Pipeline.revise: no pending audit; reviser cannot run without an audit report (instruct mode is the only exception)",
+        );
+      }
+      if (phase !== "awaiting_decisions") {
+        throw new Error(
+          `Pipeline.revise: audit-driven modes only allowed at awaiting_decisions, current phase is ${phase}`,
+        );
+      }
+    } else {
+      // Instruct mode: allow awaiting_review (no audit yet) OR
+      // awaiting_decisions (audit ran, user wants a freeform tweak now).
+      if (phase !== "awaiting_review" && phase !== "awaiting_decisions") {
+        throw new Error(
+          `Pipeline.revise (instruct): only allowed at awaiting_review or awaiting_decisions, current phase is ${phase}`,
+        );
+      }
     }
+
     this.sm.transitionTo("awaiting_revise", "user-invoke");
     this.sm.transitionTo("revising", "user-invoke");
     const result = await this.invokeAgent("reviser", "revising", input);
@@ -433,32 +520,53 @@ export class Pipeline {
     // Style fingerprint hook — opt-in: only runs if a baseline store was
     // wired into the Pipeline. Pre-freeze chapters seed the baseline,
     // post-freeze chapters emit a style.drift event with the diff.
+    //
+    // Subproject C: when the chapter was user-edited (manual editDraft
+    // or importChapter), we suppress the baseline record entirely. The
+    // baseline is meant to capture *the AI's* writing style — feeding
+    // human prose into it would skew the fingerprint and produce
+    // misleading drift comparisons on later chapters. We surface this
+    // skip as a `compared` style.drift event with no drift payload so
+    // the audit trail still records that a chapter was approved but the
+    // fingerprint was deliberately not updated.
     if (this.styleBaselineStore && this.latestChapterText) {
-      const result = this.styleBaselineStore.recordChapter(
-        chapterNumber,
-        this.latestChapterText,
-      );
-      if (result.baselineJustFrozen) {
+      if (this.userEditedThisChapter) {
         this.bus.emit({
           type: "style.drift",
           eventId: genId("sty"),
           timestamp: nowIso(),
           bookId: this.bookId,
           chapter: chapterNumber,
-          action: "baseline-frozen",
-        });
-      } else if (result.drift) {
-        const action = result.drift.axes.length > 0 ? "drift-detected" : "compared";
-        this.bus.emit({
-          type: "style.drift",
-          eventId: genId("sty"),
-          timestamp: nowIso(),
-          bookId: this.bookId,
-          chapter: chapterNumber,
-          action,
-          drift: result.drift,
+          action: "compared",
           comparedChapter: chapterNumber,
         });
+      } else {
+        const result = this.styleBaselineStore.recordChapter(
+          chapterNumber,
+          this.latestChapterText,
+        );
+        if (result.baselineJustFrozen) {
+          this.bus.emit({
+            type: "style.drift",
+            eventId: genId("sty"),
+            timestamp: nowIso(),
+            bookId: this.bookId,
+            chapter: chapterNumber,
+            action: "baseline-frozen",
+          });
+        } else if (result.drift) {
+          const action = result.drift.axes.length > 0 ? "drift-detected" : "compared";
+          this.bus.emit({
+            type: "style.drift",
+            eventId: genId("sty"),
+            timestamp: nowIso(),
+            bookId: this.bookId,
+            chapter: chapterNumber,
+            action,
+            drift: result.drift,
+            comparedChapter: chapterNumber,
+          });
+        }
       }
     }
 
@@ -919,6 +1027,7 @@ export class Pipeline {
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
     this.currentChapterTag = undefined;
+    this.userEditedThisChapter = false;
     this.sm.forceTo("idle", { chapter: targetChapter });
     this.bus.emit({
       type: "snapshot",
@@ -960,6 +1069,19 @@ export class Pipeline {
     };
     return handler.invoke(input, ctx);
   }
+}
+
+/**
+ * Best-effort extraction of `mode` from a ReviserInput payload. The
+ * pipeline doesn't depend on the ReviserAgent module, so it can't import
+ * the type — and the agent layer is the one that owns input validation
+ * anyway. We only need a string discriminant here, used by Pipeline.revise
+ * to decide whether to enforce the pre-audit guard.
+ */
+function extractMode(input: unknown): string | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const m = (input as { mode?: unknown }).mode;
+  return typeof m === "string" ? m : undefined;
 }
 
 function emptyState(): RuntimeState {

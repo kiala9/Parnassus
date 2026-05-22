@@ -124,6 +124,14 @@ export const ALLOWED_TRANSITIONS: ReadonlyArray<PhaseTransition> = [
   { from: "idle", to: "awaiting_review", trigger: "user-invoke" },
   // Audit-only: skip extract + reconcile, go directly from review to audit
   { from: "awaiting_review", to: "awaiting_audit", trigger: "user-invoke" },
+
+  // === Subproject D: instruct-mode revise from awaiting_review ===
+  // The instruct Reviser mode does NOT require a pendingAudit, so the
+  // caller may invoke `revise()` directly after `write()` or
+  // `importChapter()`. We open the awaiting_review → awaiting_revise
+  // edge to support this. The reverse path (revising → awaiting_review)
+  // is already legal for the regular audit-driven flow.
+  { from: "awaiting_review", to: "awaiting_revise", trigger: "user-invoke" },
 ];
 
 /** Returns true iff (from, to, trigger) appears in ALLOWED_TRANSITIONS. */
