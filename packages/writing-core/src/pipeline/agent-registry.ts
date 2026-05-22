@@ -11,11 +11,21 @@ import type {
   AgentName,
   PipelinePhase,
   ResolvedRoute,
+  SubagentClient,
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
 import type { InstrumentedLLMClient } from "../llm/instrumented-client.js";
 
 export interface AgentContext {
+  /**
+   * Subproject J: higher-level subagent dispatch. Agents should prefer
+   * `ctx.subagent.spawn(...)` over `ctx.llm.chat(...)` because it carries
+   * a sessionId visible in events for cost attribution + tracing. The
+   * `llm` field is retained so non-prose subsystems (token cumulator
+   * tests, etc.) can still observe the raw InstrumentedLLMClient if they
+   * need to; new agent code should not call it directly.
+   */
+  readonly subagent: SubagentClient;
   readonly llm: InstrumentedLLMClient;
   readonly bus: EventBus;
   readonly bookId: string;

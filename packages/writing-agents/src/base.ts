@@ -55,18 +55,21 @@ export abstract class BaseAgent<TIn, TOut>
   async invoke(input: TIn, ctx: AgentContext): Promise<TOut> {
     const prompt = this.loadOwnPrompt();
     const userMessage = this.buildUserMessage(input, ctx);
-    const response = await ctx.llm.chat({
-      messages: [
-        { role: "system", content: prompt.systemPrompt },
-        { role: "user", content: userMessage },
-      ],
-      route: ctx.route,
+    // Subproject J: route through ctx.subagent.spawn instead of the raw
+    // InstrumentedLLMClient. The Standalone impl wrapping the underlying
+    // client is what Pipeline wires in by default — events still emit
+    // identically, just with a `childSessionId` field attached so the
+    // future cost UI can group every retry of one logical session.
+    const result = await ctx.subagent.spawn({
       agent: this.name,
       stage: ctx.stage,
       bookId: ctx.bookId,
       ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
+      systemMessage: prompt.systemPrompt,
+      userMessage,
+      route: ctx.route,
     });
-    return this.parseResponse(response.content, input, ctx);
+    return this.parseResponse(result.content, input, ctx);
   }
 
   protected loadOwnPrompt(): LoadedPrompt {

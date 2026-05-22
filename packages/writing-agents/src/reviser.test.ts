@@ -8,7 +8,12 @@
 
 import { describe, expect, it } from "vitest";
 import type { AgentContext } from "@muses/writing-core";
-import { EventBus, InstrumentedLLMClient, MockProvider } from "@muses/writing-core";
+import {
+  EventBus,
+  InstrumentedLLMClient,
+  MockProvider,
+  StandaloneSubagentClient,
+} from "@muses/writing-core";
 import type { AuditIssue, RouteSpec } from "@muses/writing-contracts";
 import { ReviserAgent, REVISE_MODES, type ReviserInput } from "./reviser.js";
 
@@ -16,6 +21,7 @@ function buildHarness(): { ctx: AgentContext; provider: MockProvider } {
   const bus = new EventBus();
   const provider = new MockProvider();
   const llm = new InstrumentedLLMClient(provider, bus);
+  const subagent = new StandaloneSubagentClient(llm);
   const route: RouteSpec = {
     provider: "mock",
     model: "mock-model",
@@ -23,6 +29,7 @@ function buildHarness(): { ctx: AgentContext; provider: MockProvider } {
     matched: true,
   };
   const ctx: AgentContext = {
+    subagent,
     llm,
     bus,
     bookId: "book-test",

@@ -258,18 +258,20 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
 
     const prompt = this.loadModulePrompt(runner);
     const userMessage = buildModuleUserMessage(runner, input);
-    const response = await ctx.llm.chat({
-      messages: [
-        { role: "system", content: prompt.systemPrompt },
-        { role: "user", content: userMessage },
-      ],
-      route: ctx.route,
+    // Subproject J: each module is its own subagent session, so each
+    // call to ctx.subagent.spawn() gets a fresh sessionId. The 4
+    // concurrent modules thus produce 4 distinct childSessionId values
+    // in the llm.call events — the cost UI can group them by module.
+    const result = await ctx.subagent.spawn({
       agent: runner.agentName,
       stage: ctx.stage,
       bookId: ctx.bookId,
       ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
+      systemMessage: prompt.systemPrompt,
+      userMessage,
+      route: ctx.route,
     });
-    return parseModuleResponse(module, response.content);
+    return parseModuleResponse(module, result.content);
   }
 
   private loadModulePrompt(runner: AuditModuleRunner): LoadedPrompt {

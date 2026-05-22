@@ -12,7 +12,12 @@ import type {
   AgentContext,
   ResolvedRoute,
 } from "@muses/writing-core";
-import { EventBus, InstrumentedLLMClient, MockProvider } from "@muses/writing-core";
+import {
+  EventBus,
+  InstrumentedLLMClient,
+  MockProvider,
+  StandaloneSubagentClient,
+} from "@muses/writing-core";
 import type {
   RuntimeState,
   StyleBaseline,
@@ -32,6 +37,7 @@ function buildCtx(): AgentContext {
   const bus = new EventBus();
   const provider = new MockProvider();
   const llm = new InstrumentedLLMClient(provider, bus);
+  const subagent = new StandaloneSubagentClient(llm);
   const route: ResolvedRoute = {
     provider: "mock",
     model: "mock-sonnet",
@@ -39,6 +45,7 @@ function buildCtx(): AgentContext {
     matched: true,
   };
   return {
+    subagent,
     llm,
     bus,
     bookId: "book-test",

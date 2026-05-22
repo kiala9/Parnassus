@@ -24,10 +24,12 @@ import type {
   RuntimeStateDelta,
   SliceProvenance,
   StatePatchProposal,
+  SubagentClient,
 } from "@muses/writing-contracts";
 import { isBlankBook } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
 import type { InstrumentedLLMClient } from "../llm/instrumented-client.js";
+import { StandaloneSubagentClient } from "../llm/standalone-subagent-client.js";
 import type { Router } from "../routing/router.js";
 import type { SnapshotStore } from "../snapshot/snapshot-store.js";
 import { applyDelta, detectCrossVersionDrift } from "../diff/apply-delta.js";
@@ -68,6 +70,13 @@ export interface PipelineOptions {
    * `archivePath` field.
    */
   readonly archiveStore?: ArchiveStore;
+  /**
+   * Subproject J: optional override of the SubagentClient. Defaults to a
+   * StandaloneSubagentClient wrapping `llm`. Tests can pass a
+   * MockSubagentClient here to bypass the LLM entirely; the future
+   * OmoSubagentClient will plug in this slot.
+   */
+  readonly subagent?: SubagentClient;
 }
 
 export class Pipeline {
@@ -76,6 +85,7 @@ export class Pipeline {
   private readonly snapshotStore: SnapshotStore;
   private readonly registry: AgentRegistry;
   private readonly llm: InstrumentedLLMClient;
+  private readonly subagent: SubagentClient;
   private readonly sm: PipelineStateMachine;
   private readonly bookId: string;
   private readonly styleBaselineStore: StyleBaselineStore | undefined;
@@ -123,6 +133,11 @@ export class Pipeline {
     this.snapshotStore = options.snapshotStore;
     this.registry = options.registry;
     this.llm = options.llm;
+    // Subproject J: default to a StandaloneSubagentClient wrapping the
+    // existing InstrumentedLLMClient. Callers can override (e.g. tests
+    // passing a MockSubagentClient, or a future OmoSubagentClient adapter).
+    this.subagent =
+      options.subagent ?? new StandaloneSubagentClient(options.llm);
     this.bookId = options.bookId;
     this.styleBaselineStore = options.styleBaselineStore;
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
@@ -1260,6 +1275,7 @@ export class Pipeline {
     }
     const route = this.router.resolve(queryArgs);
     const ctx: AgentContext = {
+      subagent: this.subagent,
       llm: this.llm,
       bus: this.bus,
       bookId: this.bookId,
