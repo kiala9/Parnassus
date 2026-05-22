@@ -91,6 +91,14 @@ export class Pipeline {
   private latestExtractorCandidates: unknown = undefined;
   private latestChapterText: string | undefined = undefined;
   /**
+   * Subproject E: the planner's output, cached between plan() and the
+   * subsequent approve/reject decision. While set, the pipeline sits in
+   * `awaiting_plan_review` and refuses composer/writer until the user
+   * approves. Reset by beginChapter/reset/rewind so a new chapter cycle
+   * starts clean.
+   */
+  private pendingPlanMemo: unknown | undefined = undefined;
+  /**
    * Subproject C: tracks whether the current chapter's draft was written
    * (or partially written) by the user via `editDraft()`. When true, the
    * approve() path suppresses StyleBaselineStore freeze/compare so the
@@ -154,6 +162,7 @@ export class Pipeline {
     else this.currentChapterTag = undefined;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
+    this.pendingPlanMemo = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
     this.userEditedThisChapter = false;
@@ -183,6 +192,7 @@ export class Pipeline {
     else this.currentChapterTag = undefined;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
+    this.pendingPlanMemo = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
     this.userEditedThisChapter = false;
@@ -215,6 +225,7 @@ export class Pipeline {
     else this.currentChapterTag = undefined;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
+    this.pendingPlanMemo = undefined;
     this.latestChapterText = input.text;
     this.latestExtractorCandidates = undefined;
     // Imported chapters are also user-authored — treat them the same as a
@@ -281,11 +292,133 @@ export class Pipeline {
   // -------------------------------------------------------------------------
 
   async plan(input: unknown): Promise<unknown> {
+    // Subproject E: from awaiting_plan_review (re-plan after the user
+    // rejected the previous memo via re-invocation rather than reject) we
+    // need to step back to awaiting_plan first; the contract allows that
+    // edge so re-rolls don't require a full reset.
     this.sm.transitionTo("awaiting_plan", "user-invoke");
     this.sm.transitionTo("planning", "user-invoke");
+    // Clear any pre-existing memo so the failure-mode test where invoke
+    // throws doesn't leave stale state behind.
+    this.pendingPlanMemo = undefined;
     const result = await this.invokeAgent("planner", "planning", input);
-    this.sm.transitionTo("awaiting_compose", "auto");
+    // Subproject E: halt at the planner-memo approval gate. The caller
+    // must invoke approvePlanMemo()/rejectPlanMemo() before composer/
+    // writer can run.
+    this.pendingPlanMemo = result;
+    this.sm.transitionTo("awaiting_plan_review", "auto");
     return result;
+  }
+
+  /**
+   * Subproject E — approve the in-flight planner memo. Transitions
+   * `awaiting_plan_review → awaiting_compose` and clears the pending
+   * memo. Returns the approved memo so callers can hand it to compose()
+   * without keeping a separate reference.
+   *
+   * Pre: phase === awaiting_plan_review with pendingPlanMemo set.
+   */
+  approvePlanMemo(decidedBy = "user"): unknown {
+    if (this.pendingPlanMemo === undefined) {
+      throw new Error("Pipeline.approvePlanMemo: no pending plan memo");
+    }
+    const memo = this.pendingPlanMemo;
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: this.chapter(),
+      proposalId: `plan-memo-${this.chapter()}`,
+      action: "approved",
+      actor: decidedBy,
+      note: "planner memo approved",
+    });
+    this.sm.transitionTo("awaiting_compose", "user-approve");
+    this.pendingPlanMemo = undefined;
+    return memo;
+  }
+
+  /**
+   * Subproject E — reject the in-flight planner memo. Transitions
+   * `awaiting_plan_review → failed` and archives the memo for later
+   * inspection (mirrors the rejectBookBible / reject pattern).
+   *
+   * v1 wrapping rationale: the planner memo is NOT a StatePatchProposal,
+   * but ArchiveStore.archiveRejectedProposal() expects one. Rather than
+   * widening the archive schema for a single case, we wrap the memo in a
+   * degenerate StatePatchProposal-shaped record whose jsonDelta is empty
+   * and whose diffView.yamlPatch carries the memo payload as readable
+   * JSON. Downstream archive tooling (muses_show_archive) will display
+   * the memo via the standard rendering path.
+   *
+   * Pre: phase === awaiting_plan_review with pendingPlanMemo set.
+   */
+  rejectPlanMemo(reason: string, decidedBy = "user"): void {
+    if (this.pendingPlanMemo === undefined) {
+      throw new Error("Pipeline.rejectPlanMemo: no pending plan memo");
+    }
+    const memoSerialized = safeStringify(this.pendingPlanMemo);
+    const proposalId = `plan-memo-${this.chapter()}`;
+    const route = this.router.resolve({ agent: "planner" });
+
+    // Archive FIRST — failure here must NOT clear pendingPlanMemo so the
+    // user can retry. The lifecycle emit + state transition + clear only
+    // happen after the archive write succeeds. Mirrors reject() /
+    // rejectConsolidation() / rejectBookBible().
+    const { archivePath } = this.archiveStore.archiveRejectedProposal({
+      type: "chapter-proposal",
+      proposalId,
+      decidedBy,
+      reason,
+      proposal: {
+        proposalId,
+        generatedAt: nowIso(),
+        generatedBy: {
+          agent: "planner",
+          agentVersion: "0.0.0",
+          promptVersion: "0.0.0",
+          model: route.model,
+          provider: route.provider,
+        },
+        chapter: this.chapter(),
+        jsonDelta: {
+          chapter: this.chapter(),
+          summaryAppends: [],
+          summaryConsolidations: [],
+          notes: [],
+        },
+        diffView: { line: "", table: "", yamlPatch: memoSerialized },
+        rationale: `Planner memo rejected: ${reason}`,
+        crossVersionWarnings: [],
+        decision: "pending",
+      } satisfies StatePatchProposal,
+      context: {
+        bookId: this.bookId,
+        chapter: this.chapter(),
+        phaseAtReject: this.sm.phase(),
+      },
+    });
+
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: this.chapter(),
+      proposalId,
+      action: "rejected",
+      actor: decidedBy,
+      note: reason,
+      ...(archivePath ? { archivePath } : {}),
+    });
+    this.sm.transitionTo("failed", "user-reject");
+    this.pendingPlanMemo = undefined;
+  }
+
+  /** Subproject E — inspect the in-flight plan memo, if any. */
+  pendingPlanMemoView(): unknown {
+    return this.pendingPlanMemo;
   }
 
   async compose(input: unknown): Promise<unknown> {
@@ -1090,6 +1223,7 @@ export class Pipeline {
     this.pendingAudit = undefined;
     this.pendingConsolidation = undefined;
     this.pendingBookBible = undefined;
+    this.pendingPlanMemo = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
     this.currentChapterTag = undefined;
@@ -1148,6 +1282,24 @@ function extractMode(input: unknown): string | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const m = (input as { mode?: unknown }).mode;
   return typeof m === "string" ? m : undefined;
+}
+
+/**
+ * Subproject E helper — serialize an arbitrary planner memo payload for
+ * the archive's yamlPatch slot. Falls back to String(value) if the memo
+ * contains circular references, so the archive write never blocks the
+ * reject path on serialization.
+ */
+function safeStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    // allow-silent-fallback: serialization fallback for the archive's
+    // yamlPatch slot. JSON.stringify only throws on circular references
+    // or BigInt; emitting an event here would be overkill since the
+    // archive write itself surfaces the memo via String() unambiguously.
+    return String(value);
+  }
 }
 
 /**

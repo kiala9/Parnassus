@@ -334,6 +334,10 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
       isGoldenOpening: true,
     })) as PlannerOutput;
     expect(planResult.frontmatter.goal).toContain("林秋");
+    // Subproject E: planner halts at awaiting_plan_review; user must
+    // approve before composer runs.
+    expect(pipeline.phase()).toBe("awaiting_plan_review");
+    pipeline.approvePlanMemo();
     expect(pipeline.phase()).toBe("awaiting_compose");
 
     const composeResult = (await pipeline.compose({
@@ -370,6 +374,7 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
       chapterNumber: 1,
       isGoldenOpening: true,
     })) as PlannerOutput;
+    pipeline.approvePlanMemo(); // Subproject E
     const composeResult = (await pipeline.compose({
       plan: planResult,
       runtimeState: pipeline.runtimeState(),
@@ -416,6 +421,7 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
       chapterNumber: 1,
       isGoldenOpening: true,
     })) as PlannerOutput;
+    pipeline.approvePlanMemo(); // Subproject E
     const composeResult = (await pipeline.compose({
       plan: planResult,
       runtimeState: pipeline.runtimeState(),
@@ -464,7 +470,8 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     // 4 auditor-* modules).
     expect(bus.historyOf("llm.call").length).toBe(8);
     expect(bus.historyOf("pipeline.transition").length).toBeGreaterThan(7);
-    expect(bus.historyOf("proposal.lifecycle").length).toBe(2); // created + applied
+    // Subproject E: 3 = plan-memo-approved + proposal-created + proposal-applied
+    expect(bus.historyOf("proposal.lifecycle").length).toBe(3);
     expect(bus.historyOf("audit.lifecycle").length).toBe(1);
     expect(bus.historyOf("snapshot").length).toBe(1);
     const auditCalls = bus.historyOf("llm.call").filter(
@@ -490,6 +497,7 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     const planResult = (await pipeline.plan({
       chapterNumber: 2,
     })) as PlannerOutput;
+    pipeline.approvePlanMemo(); // Subproject E
     const composeResult = (await pipeline.compose({
       plan: planResult,
       runtimeState: pipeline.runtimeState(),

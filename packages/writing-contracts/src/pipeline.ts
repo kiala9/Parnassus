@@ -20,6 +20,11 @@ export const PipelinePhaseSchema = z.enum([
   "awaiting_plan",
   "planning",
 
+  // Subproject E: planner memo approval gate. After `planning` produces a
+  // memo we halt here so the user can approve/reject before composer +
+  // writer run.
+  "awaiting_plan_review",
+
   "awaiting_compose",
   "composing",
 
@@ -79,7 +84,15 @@ export const ALLOWED_TRANSITIONS: ReadonlyArray<PhaseTransition> = [
   // Plan: user-invoke
   { from: "idle", to: "awaiting_plan", trigger: "user-invoke" },
   { from: "awaiting_plan", to: "planning", trigger: "user-invoke" },
-  { from: "planning", to: "awaiting_compose", trigger: "auto" },
+  // Subproject E: planner halts at awaiting_plan_review for explicit memo
+  // approval before composer/writer can run. The legacy direct edge from
+  // planning → awaiting_compose was removed.
+  { from: "planning", to: "awaiting_plan_review", trigger: "auto" },
+  { from: "awaiting_plan_review", to: "awaiting_compose", trigger: "user-approve" },
+  { from: "awaiting_plan_review", to: "failed", trigger: "user-reject" },
+  // Allow re-planning: user can ask for a fresh memo without leaving the
+  // chapter cycle. Mirrors the awaiting_review → awaiting_write re-roll edge.
+  { from: "awaiting_plan_review", to: "awaiting_plan", trigger: "user-invoke" },
 
   // Compose: deterministic, auto-advances
   { from: "awaiting_compose", to: "composing", trigger: "auto" },

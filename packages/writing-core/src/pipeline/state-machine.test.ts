@@ -18,7 +18,10 @@ describe("PipelineStateMachine", () => {
     const { sm } = makeSM();
     sm.transitionTo("awaiting_plan", "user-invoke");
     sm.transitionTo("planning", "user-invoke");
-    sm.transitionTo("awaiting_compose", "auto");
+    // Subproject E: planner halts at awaiting_plan_review; user-approve
+    // moves it on to awaiting_compose.
+    sm.transitionTo("awaiting_plan_review", "auto");
+    sm.transitionTo("awaiting_compose", "user-approve");
     sm.transitionTo("composing", "auto");
     sm.transitionTo("awaiting_write", "auto");
     sm.transitionTo("writing", "user-invoke");
@@ -30,7 +33,8 @@ describe("PipelineStateMachine", () => {
     const { sm } = makeSM();
     sm.transitionTo("awaiting_plan", "user-invoke");
     sm.transitionTo("planning", "user-invoke");
-    sm.transitionTo("awaiting_compose", "auto");
+    sm.transitionTo("awaiting_plan_review", "auto");
+    sm.transitionTo("awaiting_compose", "user-approve");
     sm.transitionTo("composing", "auto");
     sm.transitionTo("awaiting_write", "auto");
     sm.transitionTo("writing", "user-invoke");
@@ -45,7 +49,8 @@ describe("PipelineStateMachine", () => {
     // shortcut: jump straight to awaiting_review (still legal via writing → awaiting_review)
     sm.transitionTo("awaiting_plan", "user-invoke");
     sm.transitionTo("planning", "user-invoke");
-    sm.transitionTo("awaiting_compose", "auto");
+    sm.transitionTo("awaiting_plan_review", "auto");
+    sm.transitionTo("awaiting_compose", "user-approve");
     sm.transitionTo("composing", "auto");
     sm.transitionTo("awaiting_write", "auto");
     sm.transitionTo("writing", "user-invoke");
@@ -72,7 +77,8 @@ describe("PipelineStateMachine", () => {
     const { sm } = makeSM();
     sm.transitionTo("awaiting_plan", "user-invoke");
     sm.transitionTo("planning", "user-invoke");
-    sm.transitionTo("awaiting_compose", "auto");
+    sm.transitionTo("awaiting_plan_review", "auto");
+    sm.transitionTo("awaiting_compose", "user-approve");
     sm.transitionTo("composing", "auto");
     sm.transitionTo("awaiting_write", "auto");
     sm.transitionTo("writing", "user-invoke");

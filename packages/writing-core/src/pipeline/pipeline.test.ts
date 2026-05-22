@@ -144,6 +144,10 @@ describe("Pipeline", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-1" });
     pipe.beginChapter(1, "buildup");
     await pipe.plan({ chapter: 1 });
+    // Subproject E: planner halts at the memo-approval gate. The user
+    // must approve before composer/writer can run.
+    expect(pipe.phase()).toBe("awaiting_plan_review");
+    pipe.approvePlanMemo();
     expect(pipe.phase()).toBe("awaiting_compose");
     await pipe.compose({ plan: "..." });
     expect(pipe.phase()).toBe("awaiting_write");
@@ -167,6 +171,7 @@ describe("Pipeline", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-1" });
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     expect(pipe.phase()).toBe("awaiting_review");
@@ -192,6 +197,7 @@ describe("Pipeline", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-1" });
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await pipe.extract({});
@@ -215,6 +221,7 @@ describe("Pipeline", () => {
 
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await pipe.extract({});
@@ -227,7 +234,8 @@ describe("Pipeline", () => {
     expect(pipe.phase()).toBe("idle");
     expect(pipe.chapter()).toBe(2);
     await pipe.plan({});
-    expect(pipe.phase()).toBe("awaiting_compose");
+    // Subproject E: planner halts at the memo-approval gate.
+    expect(pipe.phase()).toBe("awaiting_plan_review");
   });
 
   it("beginChapter refuses to clear an active chapter cycle", async () => {
@@ -260,6 +268,7 @@ describe("Pipeline", () => {
 
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await pipe.extract({});
@@ -289,6 +298,7 @@ describe("Pipeline", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-1" });
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await pipe.extract({});
@@ -297,7 +307,8 @@ describe("Pipeline", () => {
     pipe.approve();
     expect(h.bus.historyOf("llm.call").length).toBe(5); // planner/writer/extractor/reconciler/auditor (composer skipped)
     expect(h.bus.historyOf("pipeline.transition").length).toBeGreaterThan(5);
-    expect(h.bus.historyOf("proposal.lifecycle").length).toBe(2); // created + applied
+    // Subproject E: 3 = plan-memo-approved + proposal-created + proposal-applied
+    expect(h.bus.historyOf("proposal.lifecycle").length).toBe(3);
     expect(h.bus.historyOf("audit.lifecycle").length).toBe(1);
     expect(h.bus.historyOf("snapshot").length).toBe(1);
   });
@@ -313,6 +324,7 @@ describe("Pipeline", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-1" });
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await pipe.extract({});
@@ -356,8 +368,8 @@ describe("Pipeline.skipPlanning (Subproject B)", () => {
     h.registry.register(makeLlmHandler("planner", {}));
     const pipe = new Pipeline({ ...h, bookId: "book-1" });
     pipe.beginChapter(1);
-    await pipe.plan({}); // advance past idle to awaiting_compose
-    expect(pipe.phase()).toBe("awaiting_compose");
+    await pipe.plan({}); // advance past idle to awaiting_plan_review (Subproject E)
+    expect(pipe.phase()).toBe("awaiting_plan_review");
     expect(() => pipe.skipPlanning(2)).toThrow(
       /only allowed at idle\/completed\/failed/i,
     );
@@ -374,6 +386,7 @@ describe("Pipeline.skipPlanning (Subproject B)", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-1" });
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await pipe.extract({});
@@ -421,7 +434,7 @@ describe("Pipeline.importChapter (Subproject B)", () => {
     h.registry.register(makeLlmHandler("planner", {}));
     const pipe = new Pipeline({ ...h, bookId: "book-1" });
     pipe.beginChapter(1);
-    await pipe.plan({}); // advance to awaiting_compose
+    await pipe.plan({}); // advance to awaiting_plan_review (Subproject E)
     expect(() =>
       pipe.importChapter({ chapter: 2, text: "正文" }),
     ).toThrow(/only allowed at idle\/completed\/failed/i);
@@ -469,6 +482,7 @@ describe("Pipeline.reject archive integration", () => {
 
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await pipe.extract({});
@@ -517,6 +531,7 @@ describe("Pipeline.reject archive integration", () => {
 
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await pipe.extract({});
@@ -855,6 +870,7 @@ describe("Pipeline.reject failure mode", () => {
 
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await pipe.extract({});
@@ -1000,6 +1016,7 @@ describe("Pipeline archive query pass-through", () => {
 
     pipeline.beginChapter(1);
     await pipeline.plan({});
+    pipeline.approvePlanMemo();
     await pipeline.compose({});
     await pipeline.write({});
     await pipeline.extract({});
@@ -1027,6 +1044,7 @@ describe("Pipeline archive query pass-through", () => {
 
     pipeline.beginChapter(1);
     await pipeline.plan({});
+    pipeline.approvePlanMemo();
     await pipeline.compose({});
     await pipeline.write({});
     await pipeline.extract({});
@@ -1146,6 +1164,7 @@ describe("Pipeline.editDraft (Subproject C)", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-edit" });
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     expect(pipe.phase()).toBe("awaiting_review");
@@ -1193,7 +1212,7 @@ describe("Pipeline.editDraft (Subproject C)", () => {
     h.registry.register(makeLlmHandler("planner", {}));
     const pipe = new Pipeline({ ...h, bookId: "book-edit-bad-mid" });
     pipe.beginChapter(1);
-    await pipe.plan({}); // → awaiting_compose
+    await pipe.plan({}); // → awaiting_plan_review (Subproject E)
     expect(() => pipe.editDraft({ newText: "x" })).toThrow(
       /only allowed at awaiting_review/i,
     );
@@ -1236,6 +1255,7 @@ describe("Pipeline.editDraft (Subproject C)", () => {
 
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     // User pulls the rug — replaces the draft entirely.
@@ -1298,6 +1318,7 @@ describe("Pipeline.editDraft (Subproject C)", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-instruct" });
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     expect(pipe.phase()).toBe("awaiting_review");
@@ -1322,6 +1343,7 @@ describe("Pipeline.editDraft (Subproject C)", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-instruct-guard" });
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await expect(
@@ -1404,6 +1426,7 @@ describe("Pipeline.editDraft (Subproject C)", () => {
 
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     pipe.editDraft({ newText: "human-written chapter 1 prose 完全人工。" });
@@ -1417,6 +1440,7 @@ describe("Pipeline.editDraft (Subproject C)", () => {
     chapterCounter = 2;
     pipe.beginChapter(2);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await pipe.extract({});
@@ -1473,6 +1497,7 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
     });
     pipe.beginChapter(2);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({ plan: "memo" });
 
     expect(composer.calls).toHaveLength(1);
@@ -1500,6 +1525,7 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
     });
     pipe.beginChapter(1);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
 
     const composerInput = composer.calls[0] as { styleBaseline?: unknown };
@@ -1527,6 +1553,7 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
     const callerBaseline = { sentinel: "caller-passed" };
     pipe.beginChapter(2);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({ styleBaseline: callerBaseline });
     const composerInput = composer.calls[0] as { styleBaseline?: unknown };
     expect(composerInput.styleBaseline).toBe(callerBaseline);
@@ -1567,6 +1594,7 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-anchors" });
     pipe.beginChapter(3);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({});
     const composerInput = composer.calls[0] as {
       styleAnchors?: Array<{ chapter: number; excerpt: string }>;
@@ -1646,6 +1674,7 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
     const callerAnchors = [{ chapter: 99, excerpt: "explicit anchor" }];
     pipe.beginChapter(8);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({ styleAnchors: callerAnchors });
     const composerInput = composer.calls[0] as {
       styleAnchors?: ReadonlyArray<{ chapter: number; excerpt: string }>;
@@ -1672,10 +1701,208 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-anchors-cfg" });
     pipe.beginChapter(5);
     await pipe.plan({});
+    pipe.approvePlanMemo();
     await pipe.compose({ styleAnchorCount: 3 });
     const composerInput = composer.calls[0] as {
       styleAnchors?: ReadonlyArray<{ chapter: number; excerpt: string }>;
     };
     expect(composerInput.styleAnchors).toHaveLength(3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Subproject E — Planner memo approval gate.
+// ---------------------------------------------------------------------------
+
+describe("Pipeline.approvePlanMemo / rejectPlanMemo (Subproject E)", () => {
+  it("plan() halts at awaiting_plan_review (not awaiting_compose) and caches the memo", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", { goal: "memo body" }));
+    const pipe = new Pipeline({ ...h, bookId: "book-e-plan" });
+    pipe.beginChapter(1);
+    const result = await pipe.plan({});
+    expect(pipe.phase()).toBe("awaiting_plan_review");
+    // The memo is cached and readable while awaiting approval.
+    expect(pipe.pendingPlanMemoView()).toBe(result);
+  });
+
+  it("approvePlanMemo() transitions to awaiting_compose, clears the memo, emits approved", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", { memo: "hi" }));
+    h.registry.register(makeNoLlmHandler("composer", { ok: true }));
+    const pipe = new Pipeline({ ...h, bookId: "book-e-approve" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+
+    const returned = pipe.approvePlanMemo();
+    // The returned memo matches the one cached for visibility.
+    expect(returned).toEqual({ memo: "hi" });
+    expect(pipe.phase()).toBe("awaiting_compose");
+    expect(pipe.pendingPlanMemoView()).toBeUndefined();
+
+    const lifecycle = h.bus.historyOf("proposal.lifecycle");
+    const approved = lifecycle.find(
+      (e) => e.action === "approved" && e.proposalId === "plan-memo-1",
+    );
+    expect(approved).toBeDefined();
+    expect(approved?.actor).toBe("user");
+
+    // Compose can run from here.
+    await expect(pipe.compose({})).resolves.toBeDefined();
+    expect(pipe.phase()).toBe("awaiting_write");
+  });
+
+  it("rejectPlanMemo() transitions to failed, archives the memo, emits rejected", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", { memo: "bad memo" }));
+    const archiveStore = new InMemoryArchiveStore();
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-e-reject",
+      archiveStore,
+    });
+    pipe.beginChapter(2);
+    await pipe.plan({});
+    expect(pipe.phase()).toBe("awaiting_plan_review");
+
+    pipe.rejectPlanMemo("memo wrote a different scene than I wanted");
+    expect(pipe.phase()).toBe("failed");
+    expect(pipe.pendingPlanMemoView()).toBeUndefined();
+
+    // Archive recorded the rejected memo under the chapter-proposal kind.
+    const list = archiveStore.list({ kind: "rejected" });
+    expect(list).toHaveLength(1);
+    expect(list[0]!.proposalId).toBe("plan-memo-2");
+
+    // Lifecycle event surfaces the archive path + reason.
+    const rejected = h.bus
+      .historyOf("proposal.lifecycle")
+      .find((e) => e.action === "rejected");
+    expect(rejected).toBeDefined();
+    expect(rejected!.note).toBe("memo wrote a different scene than I wanted");
+    expect(rejected!.archivePath).toBe(list[0]!.archivePath);
+
+    // The archived payload carries the memo JSON in yamlPatch (v1 wrapping).
+    const archive = archiveStore.read(list[0]!.archivePath);
+    if (archive.archive.kind === "rejected") {
+      expect(
+        (archive as RejectedArchive).proposal.diffView.yamlPatch,
+      ).toContain("bad memo");
+    }
+  });
+
+  it("compose() refuses when phase is awaiting_plan_review (no approval yet)", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", { memo: "x" }));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    const pipe = new Pipeline({ ...h, bookId: "book-e-guard" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    expect(pipe.phase()).toBe("awaiting_plan_review");
+    // Composer can't run without approval — the state machine rejects the
+    // illegal awaiting_plan_review → composing edge.
+    await expect(pipe.compose({})).rejects.toThrow(
+      /illegal pipeline transition/i,
+    );
+  });
+
+  it("approvePlanMemo without pending memo throws", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-e-noapp" });
+    expect(() => pipe.approvePlanMemo()).toThrow(/no pending plan memo/i);
+  });
+
+  it("rejectPlanMemo without pending memo throws", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-e-norej" });
+    expect(() => pipe.rejectPlanMemo("nope")).toThrow(/no pending plan memo/i);
+  });
+
+  it("re-plan from awaiting_plan_review goes back through planning and lands at awaiting_plan_review", async () => {
+    // Subproject E: the user can ask for a fresh memo without rejecting
+    // (e.g. they want a different angle). plan() is callable from
+    // awaiting_plan_review; the second invocation replaces the cached
+    // memo and the phase stays at awaiting_plan_review afterward.
+    const h = buildHarness();
+    let counter = 0;
+    h.registry.register({
+      name: "planner",
+      invoke: async () => ({ attempt: ++counter }),
+    });
+    const pipe = new Pipeline({ ...h, bookId: "book-e-replan" });
+    pipe.beginChapter(1);
+    const first = await pipe.plan({});
+    expect(first).toEqual({ attempt: 1 });
+    expect(pipe.phase()).toBe("awaiting_plan_review");
+
+    // Second plan — re-roll. Allowed via the awaiting_plan_review →
+    // awaiting_plan edge.
+    const second = await pipe.plan({});
+    expect(second).toEqual({ attempt: 2 });
+    expect(pipe.phase()).toBe("awaiting_plan_review");
+    expect(pipe.pendingPlanMemoView()).toEqual({ attempt: 2 });
+  });
+
+  it("beginChapter clears any in-flight plan memo from a prior cycle", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", { memo: "first" }));
+    const pipe = new Pipeline({ ...h, bookId: "book-e-clear" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    // Drive through to completed so we can beginChapter(2) cleanly.
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "正文" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+    expect(pipe.phase()).toBe("completed");
+
+    pipe.beginChapter(2);
+    expect(pipe.pendingPlanMemoView()).toBeUndefined();
+  });
+
+  it("rejectPlanMemo preserves pendingPlanMemo if the archive write throws", async () => {
+    // Mirrors the failure-mode contract for reject() / rejectBookBible:
+    // archive-first, then state change + lifecycle. If archive throws, the
+    // user must be able to retry — pendingPlanMemo and phase stay put.
+    const failingStore: ArchiveStore = {
+      archiveRejectedProposal: (_input: RejectedArchiveInput): {
+        archivePath: string;
+      } => {
+        throw new Error("disk full");
+      },
+      archiveRewoundChapters: (_input: RewoundArchiveInput): {
+        archivePath: string;
+      } => ({ archivePath: "" }),
+      list: (_filter?: ArchiveStoreListFilter): readonly ArchiveIndexEntry[] =>
+        [],
+      read: (_archivePath: string): RejectedArchive | RewoundManifest => {
+        throw new Error("never");
+      },
+    };
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", { memo: "x" }));
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-e-archive-fail",
+      archiveStore: failingStore,
+    });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    expect(pipe.phase()).toBe("awaiting_plan_review");
+
+    expect(() => pipe.rejectPlanMemo("bad", "user")).toThrow(/disk full/);
+    // Retry must still hit the same throw — proving pendingPlanMemo
+    // wasn't cleared and the phase didn't move to failed.
+    expect(() => pipe.rejectPlanMemo("bad", "user")).toThrow(/disk full/);
+    expect(pipe.phase()).toBe("awaiting_plan_review");
+    expect(pipe.pendingPlanMemoView()).toEqual({ memo: "x" });
   });
 });
