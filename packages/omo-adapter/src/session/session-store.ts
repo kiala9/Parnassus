@@ -25,6 +25,8 @@ import {
   Pipeline,
   Router,
   StyleBaselineStore,
+  TokenCumulator,
+  VerbosePromptLogger,
   type ArchiveStore,
   type LLMClient,
   type SnapshotStore,
@@ -75,6 +77,16 @@ export interface BookSession {
   readonly styleBaselineStore: StyleBaselineStore;
   /** Present only if `bookDir` was provided (in-memory test sessions skip it). */
   readonly decisionsLog?: DecisionsLog;
+  /**
+   * Subproject H §1: verbose prompt logger. Present only when bookDir
+   * was provided — the logger is useless without a disk to write to.
+   */
+  readonly verbosePromptLogger?: VerbosePromptLogger;
+  /**
+   * Subproject H §2: per-book token + cost cumulator. Present only
+   * when bookDir was provided.
+   */
+  readonly tokenCumulator?: TokenCumulator;
 
   // Cross-tool cache — populated by tools as the user walks the chain.
   // Each field clears when a new chapter starts (Pipeline.beginChapter).
@@ -137,7 +149,23 @@ export class SessionStore {
     registry.register(new ConsolidatorAgent());
     registry.register(new ArchitectAgent());
 
-    const llm = new InstrumentedLLMClient(init.llmProvider, eventBus);
+    // Subproject H §1: when running with a book directory, wire the
+    // VerbosePromptLogger into the InstrumentedClient so every call
+    // dumps its full prompt+response next to the chapter on disk.
+    // In-memory sessions (probes, tests) skip the logger — they have
+    // no disk to write to anyway.
+    const verbosePromptLogger = init.bookDir
+      ? new VerbosePromptLogger({ rootDir: init.bookDir })
+      : undefined;
+    const llm = new InstrumentedLLMClient(
+      init.llmProvider,
+      eventBus,
+      verbosePromptLogger
+        ? {
+            verboseCallHandler: (record) => verbosePromptLogger.log(record),
+          }
+        : {},
+    );
     const styleBaselineStore = new StyleBaselineStore({
       bookId: init.bookId,
       ...(init.bookDir ? { rootDir: init.bookDir } : {}),
@@ -156,9 +184,19 @@ export class SessionStore {
     });
 
     let decisionsLog: DecisionsLog | undefined;
+    let tokenCumulator: TokenCumulator | undefined;
     if (init.bookDir) {
       decisionsLog = new DecisionsLog({ rootDir: init.bookDir });
       decisionsLog.attach(eventBus);
+
+      // Subproject H §2: TokenCumulator only makes sense with a real
+      // book dir to persist cost.json. attach() returns the off-fn
+      // we'll need if we ever build a session-disposal path.
+      tokenCumulator = new TokenCumulator({
+        rootDir: init.bookDir,
+        bookId: init.bookId,
+      });
+      tokenCumulator.attach(eventBus);
     }
 
     const session: BookSession = {
@@ -170,6 +208,8 @@ export class SessionStore {
       registry,
       styleBaselineStore,
       ...(decisionsLog ? { decisionsLog } : {}),
+      ...(verbosePromptLogger ? { verbosePromptLogger } : {}),
+      ...(tokenCumulator ? { tokenCumulator } : {}),
       cache: {},
     };
     this.sessions.set(init.bookId, session);

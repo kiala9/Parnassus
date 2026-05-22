@@ -16,6 +16,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -509,6 +510,57 @@ describe("Muses omo-adapter P1 smoke", () => {
       expect(types.has("snapshot")).toBe(true);
       // llm.call is intentionally NOT in decisions.jsonl (it lives in llm-trace.jsonl).
       expect(types.has("llm.call")).toBe(false);
+
+      // ---- Subproject H §1 — verbose prompt logs ----
+      const promptsDir = path.join(
+        dir,
+        ".swarm",
+        "chapters",
+        "0001",
+        "llm-prompts",
+      );
+      expect(existsSync(promptsDir)).toBe(true);
+      const promptFiles = readdirSync(promptsDir);
+      // Five LLM calls in the canonical chain (planner / writer / extractor
+      // / reconciler / auditor) → five verbose dumps.
+      expect(promptFiles).toHaveLength(5);
+      // Each file is valid JSON with a matching event + raw messages +
+      // raw response. Spot-check the writer dump.
+      const writerDump = promptFiles
+        .map(
+          (f) =>
+            JSON.parse(
+              readFileSync(path.join(promptsDir, f), "utf-8"),
+            ) as {
+              event: { agent: string };
+              messages: Array<{ role: string; content: string }>;
+              response: string;
+            },
+        )
+        .find((d) => d.event.agent === "writer");
+      expect(writerDump).toBeDefined();
+      expect(writerDump!.messages.length).toBeGreaterThan(0);
+      expect(writerDump!.messages.some((m) => m.role === "system")).toBe(true);
+      expect(writerDump!.response).toContain("红点");
+
+      // ---- Subproject H §2 — cost.json ----
+      const costFile = path.join(dir, ".swarm", "cost.json");
+      expect(existsSync(costFile)).toBe(true);
+      const cost = JSON.parse(readFileSync(costFile, "utf-8")) as {
+        totalPromptTokens: number;
+        totalCompletionTokens: number;
+        perAgent: Record<string, { callCount: number }>;
+        perChapter: Record<string, { callCount: number }>;
+      };
+      expect(cost.totalPromptTokens).toBeGreaterThan(0);
+      expect(cost.totalCompletionTokens).toBeGreaterThan(0);
+      // One call per agent in the canonical chain.
+      expect(cost.perAgent.planner?.callCount).toBe(1);
+      expect(cost.perAgent.writer?.callCount).toBe(1);
+      expect(cost.perAgent.extractor?.callCount).toBe(1);
+      expect(cost.perAgent.reconciler?.callCount).toBe(1);
+      expect(cost.perAgent.auditor?.callCount).toBe(1);
+      expect(cost.perChapter[1]?.callCount).toBe(5);
 
       const beginNextRes = await tools["muses_begin_chapter"]!.execute(
         { chapter: 2, chapterTag: "buildup" },
