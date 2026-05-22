@@ -35,6 +35,8 @@ export const LlmCallStatusSchema = z.enum([
   "failed",
 ]);
 
+export type LlmCallStatus = z.infer<typeof LlmCallStatusSchema>;
+
 export const LlmCallEventSchema = z.object({
   type: z.literal("llm.call"),
   ...BaseEventFields,

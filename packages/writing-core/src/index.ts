@@ -27,5 +27,6 @@ export * from "./style/style-analyzer.js";
 export * from "./style/style-comparator.js";
 export * from "./style/style-baseline-store.js";
 export * from "./audit-trail/decisions-log.js";
+export * from "./audit-trail/verbose-prompt-logger.js";
 export * from "./architect/pending-hooks-parser.js";
 export * from "./archive/index.js";
