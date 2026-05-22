@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentContext } from "@muses/writing-core";
 import { EventBus, InstrumentedLLMClient, MockProvider } from "@muses/writing-core";
 import type { AuditIssue, RouteSpec } from "@muses/writing-contracts";
-import { ReviserAgent, type ReviserInput } from "./reviser.js";
+import { ReviserAgent, REVISE_MODES, type ReviserInput } from "./reviser.js";
 
 function buildHarness(): { ctx: AgentContext; provider: MockProvider } {
   const bus = new EventBus();
@@ -119,7 +119,7 @@ describe("ReviserAgent — happy path", () => {
 });
 
 describe("ReviserAgent — contract enforcement", () => {
-  it("refuses when issues list is empty", async () => {
+  it("refuses when issues list is empty (audit-driven modes)", async () => {
     const { ctx } = buildHarness();
     const agent = new ReviserAgent();
     await expect(
@@ -219,5 +219,194 @@ describe("ReviserAgent — contract enforcement", () => {
         ctx,
       ),
     ).rejects.toThrow(/refused/i);
+  });
+});
+
+describe("ReviserAgent — instruct mode (Subproject D)", () => {
+  it("is listed in REVISE_MODES", () => {
+    expect(REVISE_MODES).toContain("instruct");
+  });
+
+  it("accepts instruct mode without issues and dispatches to the LLM", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位严谨的中文网文改稿编辑",
+      cannedResponse({
+        mode: "instruct",
+        fixedIds: [],
+        revisedText: "改写后的（按指令冷了一点的）正文。",
+        notes: ["指令含糊但已照办"],
+      }),
+    );
+    const agent = new ReviserAgent();
+    const input: ReviserInput = {
+      mode: "instruct",
+      instruction: "把这句话改冷一点",
+      chapterText: "原文。",
+      chapterNumber: 1,
+      chapterTitle: "测试章",
+    };
+    const out = await agent.invoke(input, ctx);
+    expect(out.mode).toBe("instruct");
+    expect(out.fixedIssueIds).toEqual([]);
+    expect(out.revisedText).toContain("冷了");
+    expect(out.notes).toHaveLength(1);
+  });
+
+  it("accepts instruct mode WITHOUT requiring any issueIds (issues field optional)", async () => {
+    // Critical contract: instruct mode skips the empty-issues guard that
+    // the other 6 modes enforce.
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位严谨的中文网文改稿编辑",
+      cannedResponse({
+        mode: "instruct",
+        fixedIds: [],
+        revisedText: "instruct 输出（无 issue 列表）。",
+      }),
+    );
+    const agent = new ReviserAgent();
+    await expect(
+      agent.invoke(
+        {
+          mode: "instruct",
+          instruction: "删去多余的形容词",
+          chapterText: "原文。",
+          chapterNumber: 1,
+          chapterTitle: "测试章",
+          // Intentionally NO `issues` field — exercises the optional path.
+        },
+        ctx,
+      ),
+    ).resolves.toBeDefined();
+  });
+
+  it("refuses when instruction is missing or empty", async () => {
+    const { ctx } = buildHarness();
+    const agent = new ReviserAgent();
+    await expect(
+      agent.invoke(
+        {
+          mode: "instruct",
+          // @ts-expect-error deliberately missing required field
+          instruction: undefined,
+          chapterText: "原文。",
+          chapterNumber: 1,
+          chapterTitle: "测试章",
+        },
+        ctx,
+      ),
+    ).rejects.toThrow(/non-empty `instruction`/i);
+    await expect(
+      agent.invoke(
+        {
+          mode: "instruct",
+          instruction: "   \n  ",
+          chapterText: "原文。",
+          chapterNumber: 1,
+          chapterTitle: "测试章",
+        },
+        ctx,
+      ),
+    ).rejects.toThrow(/non-empty `instruction`/i);
+  });
+
+  it("renders the scope range into the user message and the agent confirms instruct", async () => {
+    const { ctx, provider } = buildHarness();
+    let capturedUserMessage = "";
+    provider.when(
+      (req) => {
+        const sys = req.messages.find((m) => m.role === "system");
+        if (!sys?.content?.includes("你是一位严谨的中文网文改稿编辑")) {
+          return false;
+        }
+        capturedUserMessage =
+          req.messages.find((m) => m.role === "user")?.content ?? "";
+        return true;
+      },
+      cannedResponse({
+        mode: "instruct",
+        fixedIds: [],
+        revisedText: "改写后的正文 — 仅范围内修改。",
+      }),
+    );
+    const agent = new ReviserAgent();
+    await agent.invoke(
+      {
+        mode: "instruct",
+        instruction: "把这一段写得更冷",
+        scope: { startIndex: 0, endIndex: 3 },
+        chapterText: "原文测试一二三",
+        chapterNumber: 1,
+        chapterTitle: "测试章",
+      },
+      ctx,
+    );
+    expect(capturedUserMessage).toContain("mode: instruct");
+    expect(capturedUserMessage).toContain("startIndex: 0");
+    expect(capturedUserMessage).toContain("endIndex: 3");
+    expect(capturedUserMessage).toContain("把这一段写得更冷");
+    // The scoped excerpt is the first 3 chars of "原文测试一二三".
+    expect(capturedUserMessage).toContain("原文测");
+  });
+
+  it("rejects invalid scope ranges", async () => {
+    const { ctx } = buildHarness();
+    const agent = new ReviserAgent();
+    await expect(
+      agent.invoke(
+        {
+          mode: "instruct",
+          instruction: "改",
+          scope: { startIndex: 5, endIndex: 3 }, // end <= start
+          chapterText: "原文。",
+          chapterNumber: 1,
+          chapterTitle: "测试章",
+        },
+        ctx,
+      ),
+    ).rejects.toThrow(/invalid instruct scope/i);
+    await expect(
+      agent.invoke(
+        {
+          mode: "instruct",
+          instruction: "改",
+          scope: { startIndex: 0, endIndex: 999 }, // end > text length
+          chapterText: "短",
+          chapterNumber: 1,
+          chapterTitle: "测试章",
+        },
+        ctx,
+      ),
+    ).rejects.toThrow(/invalid instruct scope/i);
+  });
+
+  it("ignores a non-empty FIXED_ISSUES block in instruct mode (no subset check)", async () => {
+    // For audit-driven modes the parser throws if FIXED_ISSUES contains an
+    // id not in the input set. For instruct there is no input set — so the
+    // parser must NOT throw. We assert by sending a "rogue" issue id back
+    // through the canned response and confirming the call resolves.
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位严谨的中文网文改稿编辑",
+      cannedResponse({
+        mode: "instruct",
+        fixedIds: ["pretend-id-from-llm"],
+        revisedText: "改稿。",
+      }),
+    );
+    const agent = new ReviserAgent();
+    const out = await agent.invoke(
+      {
+        mode: "instruct",
+        instruction: "改一下",
+        chapterText: "原文。",
+        chapterNumber: 1,
+        chapterTitle: "测试章",
+      },
+      ctx,
+    );
+    // Surfaced as-is, not validated against an allow-list.
+    expect(out.fixedIssueIds).toEqual(["pretend-id-from-llm"]);
   });
 });

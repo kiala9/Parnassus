@@ -11,7 +11,14 @@ import type { AgentName, AuditIssue, Severity } from "@muses/writing-contracts";
 import type { AgentContext } from "@muses/writing-core";
 import { BaseAgent, extractSection } from "./base.js";
 
-/** Six revision modes. `auto` exists but is NOT the default — caller must opt in. */
+/**
+ * Seven revision modes.
+ * - `auto` exists but is NOT the default — caller must opt in.
+ * - `instruct` (Subproject D) is the instruction-only mode: no audit needed,
+ *   caller hands the Reviser a free-form instruction string (plus optional
+ *   scope) and the agent applies it directly. Distinct from the other six,
+ *   which all consume an AuditIssue subset.
+ */
 export const REVISE_MODES = [
   "polish",
   "rewrite",
@@ -19,6 +26,7 @@ export const REVISE_MODES = [
   "anti-detect",
   "spot-fix",
   "auto",
+  "instruct",
 ] as const;
 
 export type ReviseMode = (typeof REVISE_MODES)[number];
@@ -28,19 +36,51 @@ export function isReviseMode(value: unknown): value is ReviseMode {
     && (REVISE_MODES as readonly string[]).includes(value);
 }
 
-export interface ReviserInput {
-  /** Required. No default. Caller must pick one of the 6 modes. */
-  readonly mode: ReviseMode;
-  /** Issues the caller wants the agent to address. May be a strict subset
-   *  of the full AuditReport — Reviser MUST NOT touch anything else. */
-  readonly issues: ReadonlyArray<AuditIssue>;
-  /** The current chapter draft to revise. */
-  readonly chapterText: string;
-  readonly chapterNumber: number;
-  readonly chapterTitle: string;
-  /** Optional. If passed, included verbatim into the user message. */
-  readonly chapterMemo?: string;
+/**
+ * Subproject D — optional scope used by `instruct` mode. If supplied, the
+ * Reviser must only modify text within `[startIndex, endIndex)` of the
+ * input chapter; everything outside MUST be preserved verbatim. Indices
+ * are 0-based character offsets into `chapterText`.
+ */
+export interface ReviserInstructScope {
+  readonly startIndex: number;
+  readonly endIndex: number;
 }
+
+/**
+ * ReviserInput — discriminated by `mode`.
+ *
+ * - For the 6 audit-driven modes (polish / rewrite / rework / anti-detect /
+ *   spot-fix / auto), `issues` is required and non-empty.
+ * - For `instruct` (Subproject D), `instruction` is required and `issues`
+ *   defaults to an empty list (caller may pass `[]` or omit entirely).
+ *   `scope` is optional — when omitted, the agent edits holistically.
+ */
+export type ReviserInput =
+  | {
+      readonly mode: Exclude<ReviseMode, "instruct">;
+      readonly issues: ReadonlyArray<AuditIssue>;
+      readonly chapterText: string;
+      readonly chapterNumber: number;
+      readonly chapterTitle: string;
+      readonly chapterMemo?: string;
+      readonly instruction?: never;
+      readonly scope?: never;
+    }
+  | {
+      readonly mode: "instruct";
+      /** The user's free-form instruction (e.g. "把这句话改冷一点"). Required. */
+      readonly instruction: string;
+      /** Optional character-offset scope. If absent, edit holistically. */
+      readonly scope?: ReviserInstructScope;
+      /** Caller may still pass an issue set for context, but it's not
+       *  required and is not contract-enforced for `instruct`. */
+      readonly issues?: ReadonlyArray<AuditIssue>;
+      readonly chapterText: string;
+      readonly chapterNumber: number;
+      readonly chapterTitle: string;
+      readonly chapterMemo?: string;
+    };
 
 export interface ReviserOutput {
   readonly mode: ReviseMode;
@@ -63,6 +103,14 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
         `ReviserAgent: invalid or missing mode. Got ${JSON.stringify(input.mode)}; expected one of ${REVISE_MODES.join(", ")}.`,
       );
     }
+    // Subproject D: `instruct` mode skips the issue-list precondition and
+    // routes to a different prompt section. We keep the call shape minimal
+    // here — heavy lifting (scope rendering, instruction quoting) is in
+    // buildInstructUserMessage.
+    if (input.mode === "instruct") {
+      return this.buildInstructUserMessage(input);
+    }
+
     if (input.issues.length === 0) {
       throw new Error(
         "ReviserAgent: empty issues list. Reviser must not run without an explicit issue selection.",
@@ -93,6 +141,74 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     return lines.join("\n");
   }
 
+  private buildInstructUserMessage(
+    input: Extract<ReviserInput, { mode: "instruct" }>,
+  ): string {
+    if (!input.instruction || input.instruction.trim().length === 0) {
+      throw new Error(
+        "ReviserAgent: `instruct` mode requires a non-empty `instruction` field.",
+      );
+    }
+    const textLen = input.chapterText.length;
+    if (input.scope) {
+      const { startIndex, endIndex } = input.scope;
+      if (
+        !Number.isInteger(startIndex)
+        || !Number.isInteger(endIndex)
+        || startIndex < 0
+        || endIndex <= startIndex
+        || endIndex > textLen
+      ) {
+        throw new Error(
+          `ReviserAgent: invalid instruct scope [${startIndex}, ${endIndex}) for chapterText length ${textLen}.`,
+        );
+      }
+    }
+
+    const lines: string[] = [
+      `请按用户的明确指令对第 ${input.chapterNumber} 章「${input.chapterTitle}」进行定点修改。`,
+      ``,
+      `## 模式（caller 显式指定）`,
+      `mode: instruct`,
+      ``,
+      `## 用户指令（原文照抄，不要改写其语义）`,
+      input.instruction.trim(),
+      ``,
+    ];
+
+    if (input.scope) {
+      const { startIndex, endIndex } = input.scope;
+      const scoped = input.chapterText.slice(startIndex, endIndex);
+      lines.push(
+        `## 修改范围（character offsets，仅可修改这段内）`,
+        `startIndex: ${startIndex}`,
+        `endIndex: ${endIndex}`,
+        ``,
+        `### 范围内原文（必须只改这一段，范围外字符必须逐字保留）`,
+        scoped,
+        ``,
+      );
+    } else {
+      lines.push(
+        `## 修改范围`,
+        `（caller 未指定 scope — 允许在保持剧情/事实不变的前提下对全章做最小化修改）`,
+        ``,
+      );
+    }
+
+    if (input.chapterMemo) {
+      lines.push(`## 章节备忘（参考，不得改写它）`, input.chapterMemo, ``);
+    }
+
+    lines.push(
+      `## 原文（完整章节）`,
+      input.chapterText,
+      ``,
+      `按 prompt 指定的四个 === 区块输出。**只输出指定区块**。FIXED_ISSUES 区块应留空（本模式不依赖 issue 列表）。`,
+    );
+    return lines.join("\n");
+  }
+
   protected override parseResponse(
     raw: string,
     input: ReviserInput,
@@ -118,12 +234,17 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     const fixedIssueIds = parseFixedIssues(fixed);
 
     // Contract check: every claimed fixed-issue id must be in the input set.
-    const allowed = new Set(input.issues.map((i) => i.id));
-    for (const id of fixedIssueIds) {
-      if (!allowed.has(id)) {
-        throw new Error(
-          `ReviserAgent: agent claims to have fixed issue "${id}" which was not in the requested set`,
-        );
+    // Subproject D: `instruct` mode has no input issue set — the agent
+    // SHOULD return an empty FIXED_ISSUES block, but if it does emit any
+    // ids we still want to surface them (no allow-list to check against).
+    if (input.mode !== "instruct") {
+      const allowed = new Set(input.issues.map((i) => i.id));
+      for (const id of fixedIssueIds) {
+        if (!allowed.has(id)) {
+          throw new Error(
+            `ReviserAgent: agent claims to have fixed issue "${id}" which was not in the requested set`,
+          );
+        }
       }
     }
 
