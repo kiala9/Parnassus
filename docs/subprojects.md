@@ -112,45 +112,49 @@
 
 **实施细节**：spec 在 `docs/superpowers/specs/2026-05-21-archive-infra-design.md`，plan + 20 task breakdown 在 `docs/superpowers/plans/2026-05-21-archive-infra.md`。所有 7 条 §13 acceptance criteria 通过自动化测试 + 临时 smoke 脚本端到端验证。
 
-### B. 状态机解锁 alternate entry points
+### B. 状态机解锁 alternate entry points ✅ 已实施 (2026-05-22)
 
 **问题**：用户不能跳过 planner / 不能 import 已写好的 chapter / 不能只跑 audit。
 
 **范围**：
 - `ALLOWED_TRANSITIONS` 加新边：
-  - `awaiting_review → awaiting_audit`（audit-only 路径，跳过 extract+reconcile）
-  - `idle → awaiting_write`（用户已有 memo，跳过 planner）
-  - `idle → awaiting_review`（用户已写好 prose，跳过 planner+compose+write）
+  - `awaiting_review → awaiting_audit`（audit-only 路径，跳过 extract+reconcile）✅
+  - `idle → awaiting_write`（用户已有 memo，跳过 planner）✅
+  - `idle → awaiting_review`（用户已写好 prose，跳过 planner+compose+write）✅
 - 新工具：
-  - `muses_import_chapter { text, memo? }`：跳进 awaiting_review
-  - `muses_skip_planning { memo }`：跳进 awaiting_compose
-  - `muses_audit_only`：从 awaiting_review 直接到 awaiting_audit
-- ChapterTag / 当前 chapter / 状态 cache 都要正确初始化
+  - `muses_import_chapter { text, memo? }`：跳进 awaiting_review ✅
+  - `muses_skip_planning { memo }`：跳进 awaiting_compose ✅
+  - `muses_audit_only`：从 awaiting_review 直接到 awaiting_audit ✅
+- ChapterTag / 当前 chapter / 状态 cache 都要正确初始化 ✅
 
 **依赖**：无。是 C/D/F 的前置。
 
 **预估**：~300 行代码 + ~15 测试。
 
-### C. 人工直改 cache.write.chapterText
+**实施细节**：landing commits `580be99` + `4119cf8`。三条 alternate entry transitions + 三个工具实装；状态初始化覆盖 ChapterTag/cache 一致性测试。
+
+### C. 人工直改 cache.write.chapterText ✅ 已实施 (2026-05-22)
 
 **问题**：用户要改一段 prose，必须走 LLM（Reviser）；想直接 paste 改好的版本进去没路径。
 
 **范围**：
-- `muses_edit_draft { newText: string }`（替换整段）或 `muses_edit_draft { paragraphIndex, newText }`（替换某段）
-- 不调 LLM，直接 patch `session.cache.write.chapterText`
-- provenance 标 `agent: "user"` / `model: "human"` 避免污染 Comparator 基线
-- 后续 audit / approve 流程对修改后的 text 工作
+- `muses_edit_draft { newText: string }`（替换整段）或 `muses_edit_draft { paragraphIndex, newText }`（替换某段）✅
+- 不调 LLM，直接 patch `session.cache.write.chapterText` ✅
+- provenance 标 `agent: "user"` / `model: "human"` 避免污染 Comparator 基线 ✅
+- 后续 audit / approve 流程对修改后的 text 工作 ✅
 
 **依赖**：B（要支持"刚 import 进来的草稿直接编辑"）。
 
 **预估**：~150 行代码 + ~8 测试。
 
-### D. Instruction-only 微调
+**实施细节**：landing commits `4be2521` + `570f055` + `32a7619`（与 D 同批落地）。无 LLM 路径直接打 cache + provenance 标注 user/human，Comparator 基线不污染。
+
+### D. Instruction-only 微调 ✅ 已实施 (2026-05-22)
 
 **问题**：用户想"把这句改冷一点"，目前只能走 Reviser 6 mode 之一 + 必须先跑 audit。
 
 **范围**：两个选项二选一：
-- **(D1)** 给 Reviser 加第 7 个 mode `instruct`，args 变 `{mode: "instruct", instruction: string, scope: {start, end}}`，不依赖 audit
+- **(D1)** 给 Reviser 加第 7 个 mode `instruct`，args 变 `{mode: "instruct", instruction: string, scope: {start, end}}`，不依赖 audit ✅
 - **(D2)** 新 agent `Tweaker`（其实是 Muse Euterpe？），独立 prompt，更轻量
 
 **讨论中倾向 D1**——Reviser 抽象已就位，加 mode 比新 agent 简单。
@@ -159,7 +163,9 @@
 
 **预估**：~120 行代码 + ~6 测试。
 
-### E. Writing 阶段 HIL
+**实施细节**：landing commits `4be2521` + `570f055` + `32a7619`（与 C 同批落地）。采用 D1 方案——Reviser 新增 `instruct` mode + scope 字段，不依赖 audit issues。
+
+### E. Writing 阶段 HIL ✅ 已实施 (2026-05-22)
 
 **问题**：Writer 一次返回完整 draft，没有中途暂停 / 多 pass / 逐场景 review。**更深层**：planner memo 也是被动 review（不调下一个工具）而非主动 approve/reject。
 
@@ -180,74 +186,84 @@
 
 **预估**：~400-600 行代码 + ~15 测试。比原 500-1000 估算低，因为不做 Writer 两 pass。
 
-### F. Auditor module 拆分 + skill
+**实施细节**：landing commits `8e174d9` + `eaed072`。v1 落地 planner memo approval gate + reject 走 archive infra；planner memo schema 结构化（拆 beat/hook/章尾改变 fields）deferred 到后续 Parnassus UI 启动时再做。
+
+### F. Auditor module 拆分 + skill ✅ 已实施 (2026-05-22)
 
 **问题**：当前 Auditor 一次 LLM 调用同时管 37 维，人格混乱。
 
 **范围**：
 - 拆 4 个 module（按 data dependency）：
-  - `prose-surface`（仅正文）：AI 味 / 转折词密度 / 段落呼吸 / 字数 / show-vs-tell
-  - `memo-compliance`（正文+memo）：章尾改变是否落地 / hook 账兑现 / chapterType 匹配
-  - `continuity`（正文+truth+memo）：OOC / 性格锁 / 世界设定不矛盾 / 数值前后对账
-  - `structural`（正文+chapter position+style baseline）：Golden Opening 合规 / 高潮密度
-- 每个 module 一份 prompt（`prompts/zh/audit-<module>.md`）
-- `muses_audit` 加 `profile` 参数：`"prose-only" | "state-only" | "full" | "quick"` 等
-- Profile 自动升级规则（`chapterTag === "climax"/"opening"` → 强制 full）
+  - `prose-surface`（仅正文）：AI 味 / 转折词密度 / 段落呼吸 / 字数 / show-vs-tell ✅
+  - `memo-compliance`（正文+memo）：章尾改变是否落地 / hook 账兑现 / chapterType 匹配 ✅
+  - `continuity`（正文+truth+memo）：OOC / 性格锁 / 世界设定不矛盾 / 数值前后对账 ✅
+  - `structural`（正文+chapter position+style baseline）：Golden Opening 合规 / 高潮密度 ✅
+- 每个 module 一份 prompt（`prompts/zh/audit-<module>.md`）✅
+- `muses_audit` 加 `profile` 参数：`"prose-only" | "state-only" | "full" | "quick"` 等 ✅
+- Profile 自动升级规则（`chapterTag === "climax"/"opening"` → 强制 full）✅
 - 命名按 Claude skill：包里 ship `skills/audit-<module>/SKILL.md`，orchestrator 自己 load 决定走哪条
 
 **依赖**：B（audit-only 路径是 alternate entry point）。
 
 **预估**：~600 行代码 + ~25 测试。
 
-### G. 文风一致性守护层
+**实施细节**：landing commits `0331f35` + `ce96379` + `7ae3fbf`。4 个 module + profile 参数 + 自动升级规则齐全；module ↔ profile 映射采用直接 enum（capability tag 方案 deferred）。Claude skill 包装层 deferred 到后续。
+
+### G. 文风一致性守护层 ✅ 已实施 (2026-05-22)
 
 **问题**：多模型路由 + Style Fingerprint Baseline 只检测、不预防文风漂移。
 
 **范围**：分层防御
-- **模型类锁定**：`RouterConfig` 加 `proseModelClass: "opus" | "sonnet" | "mini"`。Writer/Reviser 必须在同 class 路由；跨 class 切换需 `--allow-style-class-mixing` 显式 override
-- **Composer 注入 style spec**：把 baseline 指标渲染成 prompt 段塞 Writer system message
-- **Few-shot 锚定**：Composer 从最近 3 章 prose 抽 2-3 段作为 in-context anchor
-- **既有 Comparator 兜底**：保留，drift event 仍 emit，阈值按 class 调整
+- **模型类锁定**：`RouterConfig` 加 `proseModelClass: "opus" | "sonnet" | "mini"`。Writer/Reviser 必须在同 class 路由；跨 class 切换需 `--allow-style-class-mixing` 显式 override ✅
+- **Composer 注入 style spec**：把 baseline 指标渲染成 prompt 段塞 Writer system message ✅
+- **Few-shot 锚定**：Composer 从最近 3 章 prose 抽 2-3 段作为 in-context anchor ✅
+- **既有 Comparator 兜底**：保留，drift event 仍 emit，阈值按 class 调整 ✅
 
 **依赖**：J（capability tag 通过 SubagentClient 流转）；与 E 强相关。
 
 **预估**：~400 行代码 + ~12 测试。
 
-### H. 可见性补强
+**实施细节**：landing commits `e44a9d9` + `bebe30f` + `969faa5`。三层防御齐全（class lock + style spec 注入 + few-shot 锚定）；既有 Comparator 阈值按 class 调整保留。
+
+### H. 可见性补强 ✅ 已实施 (2026-05-22)
 
 **问题**：LLM prompt/response 用户看不到，只有 promptHash + parsed output。spike 证明 host UI 不渲染 child session，必须自己兜。
 
 **范围**：
-- **Verbose prompt logging**：每次 LLM call 把 `{ messages, response, route, generatedBy, eventId }` 写到 `.swarm/chapters/NNNN/llm-prompts/<eventId>.json`（默认开，config 可关）
-- **per-tool trace summary**：每个 muses_* 工具的 output 末尾附 "本次 LLM 调用：agent=X model=Y tokens=Z duration=Wms id=<eventId>"
-- **muses_status 加强**：返回里加 "last LLM call" + "book cumulative tokens/cost"
-- **Router decision trace**：路由决策写 decisions.jsonl 单独事件类
-- **Token cumulator**：per-book + per-chapter 累计，写 `.swarm/cost.json`
-- **Silent-failure detection**：tokens.input === 0 && tokens.output === 0 && empty parts → 自动 emit DegradationEvent
+- **Verbose prompt logging**：每次 LLM call 把 `{ messages, response, route, generatedBy, eventId }` 写到 `.swarm/chapters/NNNN/llm-prompts/<eventId>.json`（默认开，config 可关）✅
+- **per-tool trace summary**：每个 muses_* 工具的 output 末尾附 "本次 LLM 调用：agent=X model=Y tokens=Z duration=Wms id=<eventId>" ✅
+- **muses_status 加强**：返回里加 "last LLM call" + "book cumulative tokens/cost" ✅
+- **Router decision trace**：路由决策写 decisions.jsonl 单独事件类 ✅
+- **Token cumulator**：per-book + per-chapter 累计，写 `.swarm/cost.json` ✅
+- **Silent-failure detection**：tokens.input === 0 && tokens.output === 0 && empty parts → 自动 emit DegradationEvent ✅
 
-**依赖**：与 L 强配对（H 落盘，L 渲染）。
+**依赖**：与 L 强配对（H 落盘，L 渲染）→ L 已取消，H 落盘保持 host-agnostic（决策 #11）。
 
 **预估**：~500 行代码 + ~20 测试。
 
-### J. SubagentClient 抽象（**scope 调整后**）
+**实施细节**：landing commits `c515557` + `0cf95ab` + `7425629`。落盘 + cumulator + silent-failure detect 齐全；UI 渲染由 Parnassus 接管，`.swarm/*.json` 保持纯文件，任何 UI / `tail -f` 都能消费。
+
+### J. SubagentClient 抽象（**scope 调整后**） ✅ 已实施 (2026-05-22)
 
 **问题**：当前 LLMClient 抽象不区分 semantic vs availability resolver。
 
 **spike 后调整**：J 不再承担 visibility（spike 证明 host UI 不渲染）。J 的价值缩窄到 routing/isolation/cost-tracking。
 
 **范围**：
-- `interface SubagentClient { spawn(req: SubagentSpawnRequest): Promise<SubagentSpawnResult> }`
+- `interface SubagentClient { spawn(req: SubagentSpawnRequest): Promise<SubagentSpawnResult> }` ✅
 - 三个实现：
-  - `OmoSubagentClient`（OmO/OpenCode plugin runtime 内用 `client.session.create + prompt`）
-  - `MockSubagentClient`（测试）
-  - `StandaloneSubagentClient`（脱 host：直接调 LLMClient.chat，wrap 成 spawn 形状）
-- BaseAgent 从 `LLMClient.chat` 切到 `SubagentClient.spawn`
-- 老 LLMClient 接口暂时保留（StandaloneSubagentClient 内部用），后续可删
-- 把 child session id 写进 LlmCallEvent（H 子项目能查证）
+  - `OmoSubagentClient`（OmO/OpenCode plugin runtime 内用 `client.session.create + prompt`）— deferred 到 v2，omo-adapter 暂用 StandaloneSubagentClient
+  - `MockSubagentClient`（测试）✅
+  - `StandaloneSubagentClient`（脱 host：直接调 LLMClient.chat，wrap 成 spawn 形状）✅
+- BaseAgent 从 `LLMClient.chat` 切到 `SubagentClient.spawn` ✅
+- 老 LLMClient 接口暂时保留（StandaloneSubagentClient 内部用），后续可删 ✅
+- 把 child session id 写进 LlmCallEvent（H 子项目能查证）✅
 
 **依赖**：spike 已完成。
 
 **预估**：~400 行代码 + ~15 测试。
+
+**实施细节**：landing commits `4b9e130` + `77f4eea` + `aa3c34c`（task #38/#39/#40 三步落地）。Interface + Standalone + Mock 实装，BaseAgent + AuditorAgent 已切走；OmoSubagentClient 延后到 Parnassus / OpenCode runtime 实测后再做。
 
 ### L. ~~muses-watch TUI~~ (CANCELLED — superseded by Parnassus GUI)
 
@@ -399,13 +415,13 @@ declarativeness（"我要 watch 但用别 layout" vs "我不要 watch"）。
 按"风险低 → 解锁后续 → 复杂"排序：
 
 1. **A**（Archive infra）——纯落盘改动，开荒最稳 ✅ **已实施 (2026-05-22)**
-2. **B**（状态机解锁）——解锁 C / D / F 的前置
-3. **H**（可见性落盘）——核心承诺补强，host-agnostic，被 Parnassus 等 UI 复用
-4. **J**（SubagentClient 抽象）——routing 基建，G 的前置
-5. **F**（Auditor 拆分）——module 化的最大收益项
-6. **C + D**（人工直改 + 指令微调）——短小收益
-7. **G**（文风守护）——依赖 J，依赖 H 的 drift event
-8. **E**（Writing HIL）——最深的设计问题，单独一轮 brainstorm；与 Parnassus 编辑器 UI 强配对
+2. **B**（状态机解锁）——解锁 C / D / F 的前置 ✅ **已实施 (2026-05-22)**
+3. **H**（可见性落盘）——核心承诺补强，host-agnostic，被 Parnassus 等 UI 复用 ✅ **已实施 (2026-05-22)**
+4. **J**（SubagentClient 抽象）——routing 基建，G 的前置 ✅ **已实施 (2026-05-22)**
+5. **F**（Auditor 拆分）——module 化的最大收益项 ✅ **已实施 (2026-05-22)**
+6. **C + D**（人工直改 + 指令微调）——短小收益 ✅ **已实施 (2026-05-22)**
+7. **G**（文风守护）——依赖 J，依赖 H 的 drift event ✅ **已实施 (2026-05-22)**
+8. **E**（Writing HIL）——最深的设计问题，单独一轮 brainstorm；与 Parnassus 编辑器 UI 强配对 ✅ **已实施 (2026-05-22)**
 9. **Parnassus**（GUI form factor + 集成）——平行轨道，A/H 完成后启动；form factor brainstorm 进行中（TaskList #37）
 
 ---
@@ -424,16 +440,20 @@ declarativeness（"我要 watch 但用别 layout" vs "我不要 watch"）。
 
 ## 未解决的 brainstorming 议题
 
-**Tier 1 — 真正待 brainstorm**（启动子项目时深 design）：
+A-J 9 个子项目已全部落地（2026-05-22）。剩余议题集中在 Parnassus 轨道与少量延后的实施细化。
 
-- **E 的 planner memo 结构化形态**——audit 当前 memo schema：若为 markdown 一团则需先拆成 structured fields（章尾改变 / hook 账 / beat list / 关键 dialogue），才能在 Parnassus UI 里逐 beat 编辑。决策 #17 已锁范式 A，此项是实施前置 audit。**与 Parnassus 编辑器 UI brainstorm 合并**
+**Tier 1 — Parnassus form factor brainstorm（in_progress, TaskList #37）**：
 
-**Tier 2 — 战术细节,等对应子项目启动时再 brainstorm**：
-
-- **F 的 module ↔ user-facing profile 映射**——profile 直接 enum 还是用 capability tag？deferred until F 启动
+- **Parnassus GUI 形态**——desktop GUI / fanfande_studio 集成路线 / 编辑器 UI 形态。primary visibility layer 已锁 Parnassus（决策 #10），落点 `fanfande_studio/packages/parnassus/`（决策 #16）；form factor 细化进行中
+- **E 的 planner memo 结构化形态**——v1 已上线 approval gate；memo 当前仍为 markdown，要在 Parnassus UI 里逐 beat 编辑需先 structured 化（章尾改变 / hook 账 / beat list / 关键 dialogue）。**与 Parnassus 编辑器 UI brainstorm 合并**
 - **Muses agent → fanfande tool wrapper layer 形态**——每个 agent 一个 tool 文件还是 factory 模式？deferred until Parnassus Step 5
 - **fanfande `register(info)` helper 时机**——做小重构还是先 spread 进 `state()`？deferred until Parnassus Step 4
 
-**Tier 3 — 决策已锁,等时机执行**：
+**Tier 2 — 已实施子项目的 follow-up polish**：
+
+- **J 的 OmoSubagentClient 实装**——v1 仅 Standalone + Mock 落地，OmO/OpenCode plugin runtime 实现延后到 Parnassus 实测后；当前 omo-adapter 用 StandaloneSubagentClient 代偿
+- **F 的 Claude skill 包装层**——module 化已完成，profile 用直接 enum；按 Claude skill 模式 ship `skills/audit-<module>/SKILL.md` 让 orchestrator 自加载这一层 deferred
+
+**Tier 3 — 决策已锁，等时机执行**：
 
 - **包名 rename** `@muses/omo-adapter` → `@muses/opencode-adapter`（决策 #7 已锁）——**deferred until Parnassus 启动前**（避免单独 commit 砸 dependency 树，与 Parnassus 包结构改动一并做）
