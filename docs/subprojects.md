@@ -161,19 +161,24 @@
 
 ### E. Writing 阶段 HIL
 
-**问题**：Writer 一次返回完整 draft，没有中途暂停 / 多 pass / 逐场景 review。
+**问题**：Writer 一次返回完整 draft，没有中途暂停 / 多 pass / 逐场景 review。**更深层**：planner memo 也是被动 review（不调下一个工具）而非主动 approve/reject。
 
-**范围**（**仍需 brainstorm 范式**）：候选范式：
-- **流式 + 暂停点**：`pauseAt: number` 让 Writer 写到 N 字停下让 user review
-- **两 pass**：先写 outline（5-10 句），user 审过再展开成完整章
-- **Beat-by-beat**：按 planner memo 里的 "本章 hook 账" 分 beat，每 beat 一次工具调用
-- **段落级**：`muses_write_paragraph` 增量写
+**范式（决策 #17 已锁 A 方案 2026-05-22）**：
 
-**这是 brainstorming 里最深的设计问题**——需要单独一轮讨论。
+- **新增 planner memo approval gate**——在现有 plan → compose 之间加显式 approve/reject 关。memo 不再被自动喂给 composer，必须 user approve 后才推进
+- **保留现有 chapter-proposal approval**——extract+reconcile 后的 writer-prose 审批继续走现有 proposal pattern
+- **不引入** Writer 内部两 pass（压缩稿 → 全文展开）——网文 3000 字章 user 直接读全文 1-2 分钟，多一个压缩版收益小、Writer prompt 改动代价大
 
-**依赖**：与 H/L 强相关（streaming 可见性同源问题），可能合并实施。
+**实施前置**（与 Parnassus 编辑器 UI brainstorm 合并）：
+1. Audit planner memo 当前 schema（`packages/writing-contracts/src/state.ts` + `packages/writing-prompts/prompts/zh/planner.md`），确认是 markdown 还是 structured
+2. 若 markdown：需先 structured 化（章尾改变 / hook 账 / beat list / 关键 dialogue 拆 fields）才能在 Parnassus UI 里逐 beat 编辑
+3. Pipeline 加 `pendingPlanMemo` + `approvePlanMemo` / `rejectPlanMemo`（mirror book bible flow）
+4. OmO 工具 + Parnassus tool 注册
+5. Reject 流程沿用 archive infra（Subproject A 已提供能力）
 
-**预估**：取决于范式选择，~500-1000 行代码。
+**依赖**：B（状态机加 `awaiting_plan_review` 新状态？或复用现有 review-style state）；Parnassus 编辑器 UI 形态
+
+**预估**：~400-600 行代码 + ~15 测试。比原 500-1000 估算低，因为不做 Writer 两 pass。
 
 ### F. Auditor module 拆分 + skill
 
@@ -384,6 +389,8 @@ declarativeness（"我要 watch 但用别 layout" vs "我不要 watch"）。
 14. **Parnassus monorepo 关系：Option X 起步**——Muses 保留独立 pnpm workspace，fanfande 通过 file: 依赖或 npm 包引入。**不**在 Parnassus 启动期合并仓库；等 Parnassus 稳定后再评估 Option Y（仓库合并）
 15. **OmO 适配器保留作 headless backend**——`@muses/opencode-adapter`（原 omo-adapter）Parnassus 上线后不废弃，作为 CLI / 其他 IDE 嵌入路径保留。Muses 核心包的 host-agnostic 设计本来就支持多 host
 16. **Parnassus 落点 = `fanfande_studio/packages/parnassus/`**——新建 monorepo 包，不重做 fanfande 已有的 approval / EventBus / IPC / dockview 基础设施。包内子目录：`runtime/`（Pipeline ↔ Session 适配）、`agents/`（Muses agent → fanfande wrapper）、`tools/`（fanfande tool 注册）、`proposals/`（StatePatchProposal ↔ PermissionRequest.resource.body 序列化）、`events/`（Muses EventBus ↔ bus-event.ts 桥）
+17. **E（Writing HIL）= A 方案：planner memo approval gate**——在现有 plan→compose→write 之间新增 planner memo 显式 approve/reject 关，保留现有 chapter-proposal approval（writer prose 后审）。**不引入** Writer 内部两 pass（压缩版→展开）——理由：planner memo 已经是"写什么"层最高 leverage 介入点;Writer 内部两 pass 在 3000 字章场景代价高收益小（user 直接读全文也才 1-2 分钟）。E 实施前 prerequisite：audit planner memo 当前 schema，若仍是 markdown 一团需先 structured 化才能在 UI 里逐 beat 编辑
+18. **Bun 1.3+ 兼容性 ✅ VERIFIED**——Muses 4 个核心包（writing-contracts / writing-core / writing-agents / writing-prompts）零修改可在 Bun runtime 跑：仅用 `node:fs / path / crypto / url / os`（全部 Bun 原生支持），零 native dep，无 worker/cluster/vm/fs.watch。结论锁定 Parnassus 决策 #14 / #16 的可行性
 
 ---
 
@@ -417,12 +424,16 @@ declarativeness（"我要 watch 但用别 layout" vs "我不要 watch"）。
 
 ## 未解决的 brainstorming 议题
 
-- ~~**L 的 TUI 用什么语言/框架写**~~ —— **CANCELLED**（L 已废弃，2026-05-21）
-- **E 的写作范式选哪种**——streaming pause / two-pass / beat-by-beat / paragraph-level？需 brainstorm；与 Parnassus 编辑器 UI 设计合并
-- **F 的 module 与 user-facing profile 的映射**——profile 直接 enum 还是用 capability tag？需 brainstorm
-- **包名改 `opencode-adapter`** 是否同步推进——决策已锁但未实施
-- ~~**Parnassus form factor**~~ —— **LOCKED**（Option A 集成进 fanfande_studio，2026-05-21；见决策 #10 / #16）
-- ~~**OmO 适配器去留**~~ —— **LOCKED**（保留作 headless backend，2026-05-21；见决策 #15）
-- **Bun 兼容性 verification**——Muses 核心包是否能在 Bun 1.3+ runtime 下零修改运行？Step 1 进行中
-- **Muses agent → fanfande tool wrapper layer 形态**——每个 agent 一个 tool 文件还是 factory 模式？Step 5 brainstorm
-- **`register(info)` helper 时机**——做小重构还是先 spread 进 `state()` 快速上线？Step 4 决定
+**Tier 1 — 真正待 brainstorm**（启动子项目时深 design）：
+
+- **E 的 planner memo 结构化形态**——audit 当前 memo schema：若为 markdown 一团则需先拆成 structured fields（章尾改变 / hook 账 / beat list / 关键 dialogue），才能在 Parnassus UI 里逐 beat 编辑。决策 #17 已锁范式 A，此项是实施前置 audit。**与 Parnassus 编辑器 UI brainstorm 合并**
+
+**Tier 2 — 战术细节,等对应子项目启动时再 brainstorm**：
+
+- **F 的 module ↔ user-facing profile 映射**——profile 直接 enum 还是用 capability tag？deferred until F 启动
+- **Muses agent → fanfande tool wrapper layer 形态**——每个 agent 一个 tool 文件还是 factory 模式？deferred until Parnassus Step 5
+- **fanfande `register(info)` helper 时机**——做小重构还是先 spread 进 `state()`？deferred until Parnassus Step 4
+
+**Tier 3 — 决策已锁,等时机执行**：
+
+- **包名 rename** `@muses/omo-adapter` → `@muses/opencode-adapter`（决策 #7 已锁）——**deferred until Parnassus 启动前**（避免单独 commit 砸 dependency 树，与 Parnassus 包结构改动一并做）
