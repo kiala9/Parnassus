@@ -77,11 +77,18 @@ const agentConstructors: readonly AgentConstructor[] = [
   ReviserAgent,
   ConsolidatorAgent,
   ...foundationReviewerAgentConstructors(),
+  ...revisionRelevanceReviewerAgentConstructors(),
 ]
 
 function foundationReviewerAgentConstructors(): readonly AgentConstructor[] {
   return 'FoundationReviewerAgent' in writingAgents
     ? [writingAgents.FoundationReviewerAgent]
+    : []
+}
+
+function revisionRelevanceReviewerAgentConstructors(): readonly AgentConstructor[] {
+  return 'RevisionRelevanceReviewerAgent' in writingAgents
+    ? [writingAgents.RevisionRelevanceReviewerAgent]
     : []
 }
 

@@ -1138,6 +1138,43 @@ export class Pipeline {
     });
   }
 
+  /**
+   * Run the RevisionRelevanceReviewerAgent against a manual-edit child
+   * draft. Independent of the main score reviewer; used by the Workshop's
+   * reaudit harness to evaluate whether the user's revision addresses
+   * the previous audit's feedback. Standalone — does not mutate pipeline
+   * state. Same phase guard as invokeFoundationReviewer.
+   */
+  async invokeRevisionRelevanceReviewer(
+    input: {
+      parent: {
+        dimensions: ReadonlyArray<{ name: string; score: number; feedback: string }>;
+        overallFeedback: string;
+      };
+      diffStats: ReadonlyArray<{
+        field: "storyFrame" | "volumeMap" | "roles" | "bookRules" | "pendingHooks";
+        added: number;
+        removed: number;
+      }>;
+      child: {
+        storyFrame: string;
+        volumeMap: string;
+        roles: string;
+        bookRules: string;
+        pendingHooks: string;
+      };
+    },
+  ): Promise<unknown> {
+    const phase = this.sm.phase();
+    if (phase !== "idle" && phase !== "completed") {
+      throw new Error(
+        `Pipeline.invokeRevisionRelevanceReviewer: only allowed at idle/completed, current phase is ${phase}`,
+      );
+    }
+    // Return type intentionally `unknown` — typed at handler boundary.
+    return this.invokeAgent("revision-relevance-reviewer", phase, input);
+  }
+
   /** Apply the pending book bible. State machine stays put. */
   approveBookBible(decidedBy = "user"): RuntimeState {
     if (!this.pendingBookBible) {
