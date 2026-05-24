@@ -203,7 +203,17 @@ export class SessionHandlers {
     const groupedSession = this.readEither(session.id)
     if (!groupedSession) throw new Error(`Session vanished mid-regenerate: ${session.id}`)
     const newIndex = nextVersionIndex(groupedSession.messages, versionGroupId)
-    const response = await this.chatForSession(groupedSession, provider)
+    // Build LLM history WITHOUT the assistant being regenerated. Otherwise
+    // the model sees its own prior response and treats retry as a
+    // continuation ("just gave you 4 paths, but you may still be thinking..."
+    // — bug reported 2026-05-24). Retry's whole point is a fresh response
+    // to the SAME prompt, so the prompt ends at the user message that
+    // preceded lastAssistant.
+    const sessionForRegenerate: Session = {
+      ...groupedSession,
+      messages: groupedSession.messages.filter((m) => m.id !== lastAssistant.id),
+    }
+    const response = await this.chatForSession(sessionForRegenerate, provider)
     const assistantMsg = this.deps.store.appendAssistantOnly({
       ...locBase,
       assistantText: response.content,

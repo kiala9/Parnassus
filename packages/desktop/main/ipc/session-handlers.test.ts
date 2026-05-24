@@ -379,6 +379,32 @@ describe('SessionHandlers (basic 6 channels)', () => {
     expect(assistantInLlm!.content).not.toBe('second-assistant-v2')
   })
 
+  it('regenerate-last excludes the prior assistant from LLM history (no continuation leak)', async () => {
+    const ref = await handlers.createScratch({})
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'Hello?',
+      assistantText: 'PRIOR assistant — should NOT leak into retry history',
+    })
+
+    let capturedMessages: { role: string; content: string }[] | null = null
+    pipelineHost.buildLLMClient = () => ({
+      chat: async (req: { messages: { role: string; content: string }[] }) => {
+        capturedMessages = req.messages
+        return { content: 'fresh retry', tokens: { prompt: 1, completion: 1 } }
+      },
+    }) as never
+
+    await handlers.regenerateLast({ sessionId: ref.id })
+
+    expect(capturedMessages).not.toBeNull()
+    // System + user only — the prior assistant must not be in the prompt.
+    const roles = capturedMessages!.map((m) => m.role)
+    expect(roles).toEqual(['system', 'user'])
+    expect(capturedMessages!.some((m) => m.content.includes('PRIOR assistant'))).toBe(false)
+  })
+
   it('edit-and-resend updates user content, drops the prior assistant, and appends a new assistant', async () => {
     const ref = await handlers.createScratch({})
     const appended = store.appendMessages({
