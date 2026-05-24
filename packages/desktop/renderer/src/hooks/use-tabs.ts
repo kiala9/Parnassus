@@ -23,35 +23,23 @@ function scopeKey(s: ScopeRef): string {
   return s.kind === 'scratch' ? 'scratch' : `book:${s.bookId}`
 }
 
-// Overload signatures for backward compatibility during Task 1 typecheck
-export function useTabs(scope: ScopeRef): UseTabsResult
-export function useTabs(initial: SessionTab[]): {
-  tabs: SessionTab[]
-  activeId: string
-  setActiveId: (id: string) => void
-  addTab: () => void
-  closeTab: (id: string) => void
-}
-
-export function useTabs(scopeOrInitial: ScopeRef | SessionTab[]): any {
-  const isOldSignature = Array.isArray(scopeOrInitial)
-
-  // Rules of hooks: Call all hooks unconditionally
-  const scope: ScopeRef = isOldSignature ? { kind: 'scratch' } : scopeOrInitial
+export function useTabs(scope: ScopeRef): UseTabsResult {
   const [openSessionIds, setOpenSessionIds] = useState<string[]>([])
   const [activeTabId, setActiveTabId] = useState<string | null>(null)
 
+  // Refs always called (rules of hooks); pick by scope.
   const scratch = useScratchSessions()
   const book = useBookSessions(scope.kind === 'book' ? scope.bookId : null)
   const refs: SessionRef[] = scope.kind === 'scratch' ? scratch.refs : book.refs
 
+  // Track the scope that any pending write should target.
   const writeScopeRef = useRef<ScopeRef>(scope)
   const pendingWriteRef = useRef<UiState | null>(null)
-  const writeTimerRef = useRef<any>(null)
+  const writeTimerRef = useRef<number | null>(null)
 
   const flushWrite = useCallback(() => {
     if (writeTimerRef.current !== null) {
-      clearTimeout(writeTimerRef.current)
+      window.clearTimeout(writeTimerRef.current)
       writeTimerRef.current = null
     }
     const payload = pendingWriteRef.current
@@ -65,18 +53,18 @@ export function useTabs(scopeOrInitial: ScopeRef | SessionTab[]): any {
     (openTabs: string[], nextActive: string | null) => {
       pendingWriteRef.current = { openTabs, activeTabId: nextActive }
       if (writeTimerRef.current !== null) {
-        clearTimeout(writeTimerRef.current)
+        window.clearTimeout(writeTimerRef.current)
       }
-      writeTimerRef.current = setTimeout(() => {
+      writeTimerRef.current = window.setTimeout(() => {
         flushWrite()
       }, WRITE_DEBOUNCE_MS)
     },
     [flushWrite],
   )
 
+  // Scope-keyed effect: on scope change, flush old + read new.
   const key = scopeKey(scope)
   useEffect(() => {
-    if (isOldSignature) return
     flushWrite()
     writeScopeRef.current = scope
 
@@ -99,7 +87,6 @@ export function useTabs(scopeOrInitial: ScopeRef | SessionTab[]): any {
   }, [key, flushWrite])
 
   const tabs = useMemo<SessionTab[]>(() => {
-    if (isOldSignature) return []
     const byId = new Map(refs.map((r) => [r.id, r] as const))
     return openSessionIds
       .map((id) => {
@@ -107,7 +94,7 @@ export function useTabs(scopeOrInitial: ScopeRef | SessionTab[]): any {
         return r ? { id, title: r.title } : null
       })
       .filter((t): t is SessionTab => t !== null)
-  }, [openSessionIds, refs, isOldSignature])
+  }, [openSessionIds, refs])
 
   const openSession = useCallback(
     (id: string) => {
@@ -129,7 +116,7 @@ export function useTabs(scopeOrInitial: ScopeRef | SessionTab[]): any {
     [openSessionIds, scheduleWrite],
   )
 
-  const closeTabNew = useCallback(
+  const closeTab = useCallback(
     (id: string) => {
       setOpenSessionIds((prev) => {
         const idx = prev.indexOf(id)
@@ -156,47 +143,5 @@ export function useTabs(scopeOrInitial: ScopeRef | SessionTab[]): any {
     openSession(created.id)
   }, [scope, openSession])
 
-  // Backward compatibility state and callbacks for old signature
-  const [oldTabs, setOldTabs] = useState<SessionTab[]>(isOldSignature ? scopeOrInitial : [])
-  const [oldActiveId, setOldActiveId] = useState<string>(
-    isOldSignature && scopeOrInitial[0] ? scopeOrInitial[0].id : '',
-  )
-
-  const oldAddTab = useCallback(() => {
-    const id = `t${Date.now()}`
-    setOldTabs((prev) => [...prev, { id, title: '新对话' }])
-    setOldActiveId(id)
-  }, [])
-
-  const oldCloseTab = useCallback(
-    (id: string) => {
-      setOldTabs((prev) => {
-        const next = prev.filter((t) => t.id !== id)
-        if (oldActiveId === id && next.length > 0) {
-          setOldActiveId(next[next.length - 1]!.id)
-        }
-        return next
-      })
-    },
-    [oldActiveId],
-  )
-
-  if (isOldSignature) {
-    return {
-      tabs: oldTabs,
-      activeId: oldActiveId,
-      setActiveId: setOldActiveId,
-      addTab: oldAddTab,
-      closeTab: oldCloseTab,
-    }
-  }
-
-  return {
-    tabs,
-    activeTabId,
-    openSession,
-    closeTab: closeTabNew,
-    setActive,
-    newTab,
-  }
+  return { tabs, activeTabId, openSession, closeTab, setActive, newTab }
 }
