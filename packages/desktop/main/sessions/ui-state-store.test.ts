@@ -1,0 +1,62 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { UiStateStore } from './ui-state-store'
+import { EMPTY_UI_STATE } from '../../shared/session'
+
+describe('UiStateStore', () => {
+  let tmp: string
+  let store: UiStateStore
+
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), 'muses-uistate-test-'))
+    store = new UiStateStore({ scratchPath: join(tmp, 'scratch-ui-state.json') })
+  })
+
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('read of nonexistent scratch file returns EMPTY_UI_STATE', () => {
+    expect(store.read({ kind: 'scratch' })).toEqual(EMPTY_UI_STATE)
+  })
+
+  it('read of nonexistent book file returns EMPTY_UI_STATE', () => {
+    const bookRoot = join(tmp, 'bookA')
+    mkdirSync(join(bookRoot, '.swarm'), { recursive: true })
+    expect(store.read({ kind: 'book', bookRoot })).toEqual(EMPTY_UI_STATE)
+  })
+
+  it('write + read round-trips scratch ui-state', () => {
+    const state = { openTabs: ['session-a', 'session-b'], activeTabId: 'session-b' }
+    store.write({ kind: 'scratch' }, state)
+    expect(store.read({ kind: 'scratch' })).toEqual(state)
+  })
+
+  it('write + read round-trips book ui-state under <bookRoot>/.swarm/ui-state.json', () => {
+    const bookRoot = join(tmp, 'bookB')
+    mkdirSync(join(bookRoot, '.swarm'), { recursive: true })
+    const state = { openTabs: ['session-x'], activeTabId: 'session-x' }
+    store.write({ kind: 'book', bookRoot }, state)
+    expect(store.read({ kind: 'book', bookRoot })).toEqual(state)
+    expect(existsSync(join(bookRoot, '.swarm', 'ui-state.json'))).toBe(true)
+  })
+
+  it('write to one scope does not affect the other', () => {
+    const bookRoot = join(tmp, 'bookC')
+    mkdirSync(join(bookRoot, '.swarm'), { recursive: true })
+    store.write({ kind: 'scratch' }, { openTabs: ['s1'], activeTabId: 's1' })
+    store.write({ kind: 'book', bookRoot }, { openTabs: ['s2'], activeTabId: 's2' })
+    expect(store.read({ kind: 'scratch' }).openTabs).toEqual(['s1'])
+    expect(store.read({ kind: 'book', bookRoot }).openTabs).toEqual(['s2'])
+  })
+
+  it('returns EMPTY_UI_STATE for corrupted file (does not throw)', () => {
+    const bookRoot = join(tmp, 'bookD')
+    mkdirSync(join(bookRoot, '.swarm'), { recursive: true })
+    const path = join(bookRoot, '.swarm', 'ui-state.json')
+    writeFileSync(path, '{not valid json')
+    expect(store.read({ kind: 'book', bookRoot })).toEqual(EMPTY_UI_STATE)
+  })
+})
