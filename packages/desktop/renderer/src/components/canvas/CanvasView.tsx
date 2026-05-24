@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import type { Session } from '../../../../shared/session'
 import { useBook } from '../../hooks/use-book'
@@ -52,6 +52,24 @@ export function CanvasView({
   const [composerInjection, setComposerInjection] = useState<string | null>(
     null,
   )
+  // P2-8: user can re-enter the ArchitectWorkshop after final is set, as
+  // long as Chapter 1 has not started. CanvasUtilityBar's "重审设定稿"
+  // button flips this to true; ArchitectWorkshop's "返回写作" button (via
+  // onClose) flips it back to false.
+  const [workshopReopened, setWorkshopReopened] = useState(false)
+  const chapter1Started = (current?.currentChapter ?? null) !== null
+
+  // If chapter starts (e.g. user begins Ch 1 from another path), force-close
+  // the workshop override — bookBible is now locked and the takeover would
+  // be meaningless. Also close when bookId changes (different book).
+  useEffect(() => {
+    if (workshopReopened && chapter1Started) {
+      setWorkshopReopened(false)
+    }
+  }, [workshopReopened, chapter1Started])
+  useEffect(() => {
+    setWorkshopReopened(false)
+  }, [current?.bookId])
 
   const handleRewind = async (messageId: string) => {
     const target = sessionState.session?.messages.find(
@@ -83,9 +101,11 @@ export function CanvasView({
   }
 
   // P3-1: Book loaded but no bookBible yet → ArchitectWorkshop takeover.
+  // P2-8: also takeover when user explicitly re-opens workshop pre-Ch1
+  // (workshopReopened state, set by CanvasUtilityBar 重审设定稿 button).
   // Takes precedence over no-active-session: a fresh book may have neither
   // bookBible nor sessions, and the user must complete the workshop first.
-  if (current && !hasBookBible) {
+  if (current && (!hasBookBible || workshopReopened)) {
     return (
       <main className="canvas" aria-label="Writing canvas">
         <CanvasUtilityBar
@@ -100,11 +120,16 @@ export function CanvasView({
         {/* P2-8 hotfix: key on bookId forces remount when switching books, so
             no stale activeIndex/activeDraft/edit-state leaks across books.
             Defense in depth — useBookBibleDrafts also busts its cacheRef
-            on bookId change (see hook impl). */}
+            on bookId change (see hook impl).
+            onClose only when reopened (already-final flow); fresh-book flow
+            has no exit (must finalize first). */}
         <ArchitectWorkshop
           key={current.bookId}
           bookId={current.bookId}
           bookTitle={current.bookTitle}
+          {...(workshopReopened
+            ? { onClose: () => setWorkshopReopened(false) }
+            : {})}
         />
       </main>
     )
@@ -121,6 +146,7 @@ export function CanvasView({
           onBeginChapter={onBeginChapter}
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
+          onReopenWorkshop={() => setWorkshopReopened(true)}
         />
         <NoActiveSessionState {...noActiveSessionProps} />
       </main>
@@ -137,6 +163,7 @@ export function CanvasView({
         onBeginChapter={onBeginChapter}
         runInFlight={runInFlight}
         hasBookBible={hasBookBible}
+        onReopenWorkshop={() => setWorkshopReopened(true)}
       />
       <Thread
         messages={sessionState.session?.messages ?? []}

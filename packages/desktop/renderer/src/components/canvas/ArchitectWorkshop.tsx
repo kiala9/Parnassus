@@ -79,6 +79,13 @@ function parseRolesSection(raw: string): { roles: ParsedRole[]; preamble: string
 }
 
 export interface ArchitectWorkshopProps {
+  /**
+   * P2-8: present when the workshop was reopened from chat view via
+   * CanvasUtilityBar "重审设定稿". Footer shows a "返回写作" button that
+   * calls this. Absent when the workshop is mandatory (fresh book, no
+   * bookBible yet — user MUST finalize before exit).
+   */
+  onClose?: () => void
   bookId: string
   bookTitle: string
 }
@@ -379,7 +386,7 @@ function DiffStatsBody({
 
 const HOLD_DURATION_MS = 1500
 
-export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps) {
+export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorkshopProps) {
   const { drafts, finalIndex, loading, openDraft, requestRevisionReaudit } =
     useBookBibleDrafts(bookId)
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
@@ -768,6 +775,18 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
             </>
           ) : (
             <>
+              {/* P2-8 followup: only present when workshop was reopened from chat view */}
+              {onClose && (
+                <button
+                  className="aw-btn"
+                  onClick={onClose}
+                  disabled={running}
+                  title="返回写作（当前最终稿保持不变）"
+                >
+                  <IconX size={13} />
+                  返回写作
+                </button>
+              )}
               <button
                 className="aw-btn"
                 onClick={() => void handleRetry()}

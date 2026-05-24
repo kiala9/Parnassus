@@ -1,6 +1,6 @@
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
-import { IconExternalLink, IconGitBranch, IconSidebarRight, IconWorkflow } from '../icons'
+import { IconExternalLink, IconGitBranch, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
 import { PipelinePhaseChip } from '../status/PipelinePhaseChip'
 import { BeginChapterButton } from './BeginChapterButton'
 
@@ -12,6 +12,13 @@ export interface CanvasUtilityBarProps {
   onBeginChapter: (chapter: number, tag: ChapterTagLite) => void
   runInFlight: boolean
   hasBookBible: boolean
+  /**
+   * P2-8: re-enter the ArchitectWorkshop after final has been set, to swap
+   * the chosen draft or re-edit. Button shows iff hasBookBible === true AND
+   * currentChapter === null (i.e. Chapter 1 not started — Pipeline locks
+   * bookBible once chapter > 0). Pass undefined to hide.
+   */
+  onReopenWorkshop?: () => void
 }
 
 export function CanvasUtilityBar({
@@ -22,10 +29,20 @@ export function CanvasUtilityBar({
   onBeginChapter,
   runInFlight,
   hasBookBible,
+  onReopenWorkshop,
 }: CanvasUtilityBarProps) {
   const { current } = useBook()
   const bookTitle = current?.bookTitle ?? '未打开书'
   const sessionTitle = current ? `第 ${(current.currentChapter ?? 0) + 1} 章` : '—'
+  // Reopen-workshop button only when:
+  //   - parent gave us a handler (chat-view layer wants this affordance)
+  //   - bookBible is final
+  //   - Chapter 1 has NOT started (currentChapter === null; pipeline rejects
+  //     bookBible swap once chapter > 0)
+  const canReopenWorkshop =
+    onReopenWorkshop !== undefined &&
+    hasBookBible &&
+    (current?.currentChapter ?? null) === null
 
   return (
     <div className="util-bar">
@@ -35,6 +52,16 @@ export function CanvasUtilityBar({
         <span className="util-session">{sessionTitle}</span>
       </div>
       <div className="util-bar-trailing">
+        {canReopenWorkshop && (
+          <button
+            className="util-btn"
+            onClick={onReopenWorkshop}
+            title="第 1 章开始前可重选设定稿 / 重编辑 / 重审"
+          >
+            <IconSparkle size={13} />
+            <span>重审设定稿</span>
+          </button>
+        )}
         <BeginChapterButton
           onBegin={onBeginChapter}
           disabled={!hasBookBible || runInFlight}
