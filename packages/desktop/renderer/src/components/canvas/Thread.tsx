@@ -55,6 +55,7 @@ export function Thread({
             content={msg.content}
             time={fmtTime(msg.createdAt)}
             msgIdx={i}
+            msgId={msg.id}
             versionGroupId={msg.versionGroupId}
             versionIndex={msg.versionIndex}
             messageGroups={messageGroups}

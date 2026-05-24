@@ -10,6 +10,14 @@ export interface MessageProps {
   content: string
   time?: string
   msgIdx: number
+  /**
+   * Stable `ChatMessage.id`. Used for `data-msg-id` (DOM-level identity) and
+   * side-chat event correlation. Distinct from `msgIdx` which is the positional
+   * index, used only for "is this the last assistant?" and retry-button
+   * placement. Positional indices shift when optimistic ghosts appear / version
+   * swaps happen; `msgId` does not.
+   */
+  msgId: string
   versionGroupId: string | undefined
   versionIndex: number | undefined
   messageGroups: Map<string, ChatMessage[]>
@@ -84,6 +92,7 @@ export function Message({
   content,
   time,
   msgIdx,
+  msgId,
   versionGroupId,
   versionIndex,
   messageGroups,
@@ -108,13 +117,13 @@ export function Message({
   useEffect(() => {
     const onOpen = (e: Event) => {
       const detail = (e as CustomEvent<{ msgId?: string }>).detail
-      if (detail?.msgId !== undefined && String(detail.msgId) === String(msgIdx)) {
+      if (detail?.msgId !== undefined && detail.msgId === msgId) {
         setShowSC(true)
       }
     }
     window.addEventListener('parnassus:open-side-chat', onOpen)
     return () => window.removeEventListener('parnassus:open-side-chat', onOpen)
-  }, [msgIdx])
+  }, [msgId])
 
   useEffect(() => {
     setDraft(content)
@@ -193,7 +202,7 @@ export function Message({
 
   if (role === 'user') {
     return (
-      <div className="msg msg-user" data-msg-id={String(msgIdx)}>
+      <div className="msg msg-user" data-msg-id={msgId}>
         <div className="msg-body">
           {isEditing ? (
             <div className="msg-edit-form">
@@ -239,7 +248,7 @@ export function Message({
   }
 
   return (
-    <div className="msg msg-assistant" data-msg-id={String(msgIdx)}>
+    <div className="msg msg-assistant" data-msg-id={msgId}>
       <div className="msg-avatar" aria-hidden="true">
         M
       </div>

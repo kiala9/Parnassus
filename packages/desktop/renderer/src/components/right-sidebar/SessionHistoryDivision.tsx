@@ -10,8 +10,13 @@ function formatTime(iso: string): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-function jumpToMessage(msgIdx: number): void {
-  const el = document.querySelector(`[data-msg-id="${msgIdx}"]`)
+function jumpToMessage(msgId: string): void {
+  // `data-msg-id` is the stable ChatMessage.id (not positional). Survives
+  // optimistic ghost insertions + version-group swaps that would otherwise
+  // shift the positional index between Thread render and click.
+  const el = document.querySelector(
+    `[data-msg-id="${CSS.escape(msgId)}"]`,
+  )
   if (!el) return
   el.scrollIntoView({ block: 'center', behavior: 'smooth' })
   el.classList.add('msg-jump-highlight')
@@ -55,7 +60,7 @@ export function SessionHistoryDivision({ activeSessionId }: SessionHistoryDivisi
                 <button
                   type="button"
                   className="rs-history-btn"
-                  onClick={() => jumpToMessage(idx)}
+                  onClick={() => jumpToMessage(m.id)}
                   title={m.content}
                 >
                   <span className="rs-history-dot" />
