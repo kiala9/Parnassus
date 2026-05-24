@@ -35,3 +35,6 @@ Thumbs.db
 .parnassus-a11y/
 .parnassus-a11y-p1/
 .superpowers/
+
+# Personal Claude Code working notes (cross-session passdown, not for team)
+CLAUDE.md
