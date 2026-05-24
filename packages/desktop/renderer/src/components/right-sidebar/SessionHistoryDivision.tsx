@@ -10,6 +10,14 @@ function formatTime(iso: string): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
+function jumpToMessage(msgIdx: number): void {
+  const el = document.querySelector(`[data-msg-id="${msgIdx}"]`)
+  if (!el) return
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  el.classList.add('msg-jump-highlight')
+  window.setTimeout(() => el.classList.remove('msg-jump-highlight'), 1500)
+}
+
 export function SessionHistoryDivision({ activeSessionId }: SessionHistoryDivisionProps) {
   const { session } = useSession(activeSessionId)
   const [filter, setFilter] = useState('')
@@ -41,15 +49,20 @@ export function SessionHistoryDivision({ activeSessionId }: SessionHistoryDivisi
       ) : (
         <ol className="rs-history-list">
           {filtered.map((m) => {
-            const index = messages.indexOf(m) + 1
+            const idx = messages.indexOf(m)
             return (
               <li key={m.id} className={`rs-history-item rs-history-${m.role}`}>
-                <div className="rs-history-row">
+                <button
+                  type="button"
+                  className="rs-history-btn"
+                  onClick={() => jumpToMessage(idx)}
+                  title={m.content}
+                >
                   <span className="rs-history-dot" />
-                  <span className="rs-history-index">#{index}</span>
+                  <span className="rs-history-index">#{idx + 1}</span>
                   <span className="rs-history-time">{formatTime(m.createdAt)}</span>
-                </div>
-                <div className="rs-history-content">{m.content}</div>
+                  <span className="rs-history-snippet">{m.content}</span>
+                </button>
               </li>
             )
           })}
