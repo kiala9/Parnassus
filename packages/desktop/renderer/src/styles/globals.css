@@ -33,7 +33,7 @@ button{font-family:inherit;cursor:pointer}
   user-select:none;
   position:relative;z-index:20;
 }
-.title-bar-leading,.title-bar-tabs,.title-bar-trailing{-webkit-app-region:no-drag}
+.title-bar-leading,.title-bar-trailing,.tab,.tab-add{-webkit-app-region:no-drag}
 .title-bar-leading{display:flex;align-items:center;gap:2px;padding:0 6px}
 .title-bar-tabs{min-width:0;overflow:hidden;display:flex;align-items:stretch}
 .title-bar-trailing{display:flex;align-items:center;padding:0 6px;gap:1px}
