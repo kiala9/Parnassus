@@ -1092,6 +1092,40 @@ export class Pipeline {
     return proposal;
   }
 
+  /**
+   * Run the FoundationReviewerAgent against a draft Architect output and
+   * return its audit report. Standalone — does not mutate pipeline state.
+   * Used by the renderer's Workshop bootstrap-cycle to attach audit results
+   * to draft files persisted by BookBibleDraftStore.
+   */
+  async invokeFoundationReviewer(
+    architectOutput: {
+      storyFrame: string;
+      volumeMap: string;
+      roles: string;
+      bookRules: string;
+      pendingHooks: string;
+      rawResponse?: string;
+    },
+    mode: "original" | "fanfic" | "series" = "original",
+  ): Promise<unknown> {
+    const phase = this.sm.phase();
+    if (phase !== "idle" && phase !== "completed") {
+      throw new Error(
+        `Pipeline.invokeFoundationReviewer: only allowed at idle/completed, current phase is ${phase}`,
+      );
+    }
+    // Return type intentionally `unknown` here — typed at handler boundary.
+    // foundation-reviewer agent's BookBibleReviewResult lives in writing-agents.
+    return this.invokeAgent("foundation-reviewer", phase, {
+      foundation: {
+        ...architectOutput,
+        rawResponse: architectOutput.rawResponse ?? "",
+      },
+      mode,
+    });
+  }
+
   /** Apply the pending book bible. State machine stays put. */
   approveBookBible(decidedBy = "user"): RuntimeState {
     if (!this.pendingBookBible) {
@@ -1119,6 +1153,79 @@ export class Pipeline {
       action: "applied",
       actor: decidedBy,
     });
+    return newState;
+  }
+
+  /**
+   * Apply a specific architect-output draft as the bookBible. Unlike
+   * approveBookBible (which reads from this.pendingBookBible singleton),
+   * this method takes draft content directly so the multi-draft Workshop
+   * flow can swap finals.
+   *
+   * Throws if chapter() > 0 (Chapter 1 has started — bookBible locked).
+   * On re-apply (state already has bookBible), overwrites the bookBible slice.
+   */
+  applyBookBibleDraft(
+    architectOutput: {
+      storyFrame: string;
+      volumeMap: string;
+      roles: string;
+      bookRules: string;
+      pendingHooks: string;
+    },
+    decidedBy = "user",
+  ): RuntimeState {
+    if (this.chapter() > 0) {
+      throw new Error(
+        `Pipeline.applyBookBibleDraft: bookBible is locked after chapter 1 starts (current chapter: ${this.chapter()})`,
+      );
+    }
+
+    const seedHooks = parsePendingHooksTable(architectOutput.pendingHooks);
+    const delta: RuntimeStateDelta = {
+      chapter: 0,
+      bookBiblePatch: {
+        storyFrame: architectOutput.storyFrame,
+        volumeMap: architectOutput.volumeMap,
+        roles: architectOutput.roles,
+        bookRules: architectOutput.bookRules,
+        rawPendingHooks: architectOutput.pendingHooks,
+        createdAt: nowIso(),
+      },
+      hookOps: {
+        upsert: seedHooks,
+        mention: [],
+        resolve: [],
+        defer: [],
+      },
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+    };
+
+    const queryArgs: Parameters<Router["resolve"]>[0] = { agent: "architect" };
+    const route = this.router.resolve(queryArgs);
+    const provenance: SliceProvenance = {
+      agent: "architect",
+      promptVersion: "0.0.1",
+      model: route.model,
+      chapter: 0,
+    };
+
+    const newState = applyDelta(this.state, delta, { generatedBy: provenance });
+    this.state = newState;
+
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: 0,
+      proposalId: genId("bb-apply"),
+      action: "applied",
+      actor: decidedBy,
+    });
+
     return newState;
   }
 

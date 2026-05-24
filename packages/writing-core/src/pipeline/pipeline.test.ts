@@ -15,7 +15,7 @@ import type {
   RuntimeState,
   StatePatchProposal,
 } from "@muses/writing-contracts";
-import { emptyRuntimeState } from "@muses/writing-contracts";
+import { emptyRuntimeState, isBlankBook } from "@muses/writing-contracts";
 import { EventBus } from "../events/event-bus.js";
 import { Router } from "../routing/router.js";
 import { InstrumentedLLMClient } from "../llm/instrumented-client.js";
@@ -664,6 +664,62 @@ describe("Pipeline.rejectBookBible archive integration", () => {
       expect(archived.archive.decidedBy).toBe("user");
       expect(archived.archive.reason).toBe("want a different protagonist");
     }
+  });
+});
+
+describe("Pipeline.applyBookBibleDraft", () => {
+  it("applies bookBible to blank state", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const draft = {
+      storyFrame: "frame",
+      volumeMap: "map",
+      roles: "roles",
+      bookRules: "rules",
+      pendingHooks: "",
+    };
+
+    const newState = pipe.applyBookBibleDraft(draft);
+
+    expect(newState.bookBible.storyFrame).toBe("frame");
+    expect(isBlankBook(newState)).toBe(false);
+  });
+
+  it("overwrites existing bookBible when chapter === 0", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+
+    pipe.applyBookBibleDraft({
+      storyFrame: "v1",
+      volumeMap: "m1",
+      roles: "r1",
+      bookRules: "br1",
+      pendingHooks: "",
+    });
+    const newState = pipe.applyBookBibleDraft({
+      storyFrame: "v2",
+      volumeMap: "m2",
+      roles: "r2",
+      bookRules: "br2",
+      pendingHooks: "",
+    });
+
+    expect(newState.bookBible.storyFrame).toBe("v2");
+  });
+
+  it("throws when chapter > 0 (locked after Chapter 1)", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1", initialChapter: 1 });
+
+    expect(() =>
+      pipe.applyBookBibleDraft({
+        storyFrame: "x",
+        volumeMap: "x",
+        roles: "x",
+        bookRules: "x",
+        pendingHooks: "",
+      }),
+    ).toThrow(/locked after chapter/);
   });
 });
 
