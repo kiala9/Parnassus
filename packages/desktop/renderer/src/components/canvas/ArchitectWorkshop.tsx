@@ -26,6 +26,57 @@ function cleanSectionContent(s: string): string {
   return s.replace(/\n?\s*---+\s*END\s+OF\s+OUTPUT\s*---+\s*$/i, '').trimEnd()
 }
 
+interface ParsedRole {
+  name: string
+  tier: string
+  meta: Record<string, string>
+  content: string
+}
+
+/**
+ * Parse the `roles` section's custom `---ROLE---` / `---CONTENT---` block
+ * structure into structured cards. Architect output shape:
+ *
+ *   [optional preamble text]
+ *   ---ROLE---
+ *   tier: major
+ *   name: 夜无涯
+ *   ---CONTENT---
+ *   ## 核心标签
+ *   ...markdown body...
+ *   ---ROLE---
+ *   tier: minor
+ *   ...
+ *
+ * Returns `{ roles, preamble }`. If no `---ROLE---` markers found, returns
+ * empty roles + the full input as preamble (caller falls back to plain MD).
+ */
+function parseRolesSection(raw: string): { roles: ParsedRole[]; preamble: string } {
+  const cleaned = cleanSectionContent(raw)
+  const blocks = cleaned.split(/^---\s*ROLE\s*---\s*$/im)
+  const preamble = blocks[0]?.trim() ?? ''
+  const roleBlocks = blocks.slice(1)
+  const roles: ParsedRole[] = roleBlocks.map((block) => {
+    const parts = block.split(/^---\s*CONTENT\s*---\s*$/im)
+    const metaPart = parts[0] ?? ''
+    const contentPart = parts.slice(1).join('---CONTENT---').trim()
+    const meta: Record<string, string> = {}
+    for (const line of metaPart.split('\n')) {
+      const m = line.match(/^([A-Za-z_][\w-]*)\s*[:：]\s*(.+)$/)
+      if (m && m[1] && m[2]) {
+        meta[m[1].toLowerCase()] = m[2].trim()
+      }
+    }
+    return {
+      name: meta['name'] ?? '(未命名)',
+      tier: meta['tier'] ?? 'unknown',
+      meta,
+      content: contentPart,
+    }
+  })
+  return { roles, preamble }
+}
+
 export interface ArchitectWorkshopProps {
   bookId: string
   bookTitle: string
@@ -55,6 +106,73 @@ function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   if (score < 60) return 'red'
   if (score < 80) return 'yellow'
   return 'green'
+}
+
+/**
+ * Custom renderer for the `roles` section — splits Architect's
+ * `---ROLE---` / `---CONTENT---` blocks into structured cards. Falls back to
+ * plain markdown when no role markers are detected.
+ */
+function RolesView({ raw }: { raw: string }) {
+  const { roles, preamble } = useMemo(() => parseRolesSection(raw), [raw])
+
+  if (roles.length === 0) {
+    return raw.trim() ? (
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+        {cleanSectionContent(raw)}
+      </ReactMarkdown>
+    ) : (
+      <span className="aw-section-empty">(空)</span>
+    )
+  }
+
+  // Other meta keys beyond tier/name to surface in the header (e.g. archetype).
+  const SUPPRESSED_META = new Set(['tier', 'name'])
+
+  return (
+    <>
+      {preamble && (
+        <div className="aw-role-preamble">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{preamble}</ReactMarkdown>
+        </div>
+      )}
+      <div className="aw-roles-grid">
+        {roles.map((r, i) => {
+          const extraMeta = Object.entries(r.meta).filter(
+            ([k]) => !SUPPRESSED_META.has(k),
+          )
+          const tierClass = `aw-role-tier-${r.tier.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}`
+          return (
+            <div key={`${r.name}-${i}`} className="aw-role-card">
+              <div className="aw-role-header">
+                <span className="aw-role-name">{r.name}</span>
+                <span className={`aw-role-tier ${tierClass}`}>{r.tier}</span>
+              </div>
+              {extraMeta.length > 0 && (
+                <div className="aw-role-meta">
+                  {extraMeta.map(([k, v]) => (
+                    <span key={k} className="aw-role-meta-item">
+                      <span className="aw-role-meta-key">{k}</span>
+                      <span className="aw-role-meta-val">{v}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="aw-role-body">
+                {r.content.trim() ? (
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {r.content}
+                  </ReactMarkdown>
+                ) : (
+                  <span className="aw-section-empty">(无内容)</span>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </>
+  )
 }
 
 function statusBadge(status: DraftSummary['status']): ReactNode {
@@ -284,16 +402,20 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                   />
                 ) : (
                   <div className="aw-section-content">
-                    {(() => {
-                      const cleaned = cleanSectionContent(activeDraft.architectOutput[field])
-                      return cleaned.trim() ? (
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {cleaned}
-                        </ReactMarkdown>
-                      ) : (
-                        <span className="aw-section-empty">(空)</span>
-                      )
-                    })()}
+                    {field === 'roles' ? (
+                      <RolesView raw={activeDraft.architectOutput[field]} />
+                    ) : (
+                      (() => {
+                        const cleaned = cleanSectionContent(activeDraft.architectOutput[field])
+                        return cleaned.trim() ? (
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                            {cleaned}
+                          </ReactMarkdown>
+                        ) : (
+                          <span className="aw-section-empty">(空)</span>
+                        )
+                      })()
+                    )}
                   </div>
                 )}
               </section>
