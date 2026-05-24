@@ -78,3 +78,41 @@ describe('pipeline host full chapter run', () => {
     expect(completed.totalCostUsd).toBeGreaterThan(0)
   })
 })
+
+import { providerStore } from './providers/provider-store'
+import { PipelineHost } from './pipeline-host'
+import { StandaloneSubagentClient } from '@muses/writing-core'
+
+describe('PipelineHost.buildSubagentClient', () => {
+  let originalGetActive: typeof providerStore.getActive
+
+  beforeEach(() => {
+    originalGetActive = providerStore.getActive.bind(providerStore)
+  })
+
+  afterEach(() => {
+    ;(providerStore as any).getActive = originalGetActive
+  })
+
+  it('throws when no active provider is configured', () => {
+    ;(providerStore as any).getActive = () => null
+    expect(() => PipelineHost.get().buildSubagentClient()).toThrow(
+      /no active provider/i,
+    )
+  })
+
+  it('returns a StandaloneSubagentClient wrapping the active provider', () => {
+    ;(providerStore as any).getActive = () => ({
+      id: 'test-id',
+      label: 'Test Provider',
+      baseURL: 'https://example.com/v1',
+      apiKey: 'sk-test',
+      defaultModel: 'test-model',
+      temperature: 0.5,
+      isActive: true,
+    })
+    const client = PipelineHost.get().buildSubagentClient()
+    expect(client).toBeInstanceOf(StandaloneSubagentClient)
+  })
+})
+

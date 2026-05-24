@@ -1,12 +1,23 @@
-import { EventBus, MockSubagentClient } from '@muses/writing-core'
+import {
+  EventBus,
+  InstrumentedLLMClient,
+  MockSubagentClient,
+  StandaloneSubagentClient,
+} from '@muses/writing-core'
 import type {
+  MusesEvent,
   SubagentSpawnRequest,
   SubagentSpawnResult,
-  MusesEvent,
+  SubagentClient,
 } from '@muses/writing-contracts'
+import { providerStore } from './providers/provider-store'
+import { createClientFromProfile } from './providers/openai-like-provider-factory'
 
 let _instance: PipelineHost | null = null
 
+// Mock fallback retained ONLY for the legacy chat:send path until it's removed
+// in P2-2 Task 5. After Task 5, the subagent field and FRIENDLY_RESPONSES go
+// away — buildSubagentClient is the only producer of SubagentClient instances.
 const FRIENDLY_RESPONSES = [
   '让我读一下你刚才的稿子，给你两个改写方向。',
   '这段落的节奏可以试着压一压——以物写心比明说更耐读。',
@@ -35,6 +46,26 @@ export class PipelineHost {
   static get(): PipelineHost {
     if (!_instance) _instance = new PipelineHost()
     return _instance
+  }
+
+  /**
+   * Build a fresh SubagentClient bound to the currently active provider.
+   * Throws if no active provider is configured. Each call instantiates new
+   * OpenAILikeClient → InstrumentedLLMClient → StandaloneSubagentClient
+   * wrappers — no caching, so a provider change takes effect on the very
+   * next spawn().
+   *
+   * Mirrors the construction pattern in book-manager.ts:126-130 used for
+   * per-book pipeline subagents. P2-1 had a wrapper in main/index.ts that
+   * fell back to the mock subagent; this method replaces that with a real
+   * provider-bound client.
+   */
+  buildSubagentClient(): SubagentClient {
+    const active = providerStore.getActive()
+    if (!active) throw new Error('No active provider configured')
+    const raw = createClientFromProfile(active)
+    const instrumented = new InstrumentedLLMClient(raw, this.bus)
+    return new StandaloneSubagentClient(instrumented)
   }
 
   emitMockEvent(event: MusesEvent): void {
