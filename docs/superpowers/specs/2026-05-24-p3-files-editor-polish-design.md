@@ -1,7 +1,8 @@
 # P3 · Right-Sidebar Files / Editor / Logs + Sidebar Polish — Design Spec
 
-> **Status**: brainstormed 2026-05-24, awaiting user review.
-> **Branch target**: `feat/gui-rewrite` (continues from P2's last sub-project; expects post-P2 tip of the branch — sessions + sidebar 草稿/书籍 restructure already in place).
+> **Status**: brainstormed 2026-05-24; amended 2026-05-25 post-P2-7 (Architect Workshop) ship — 设定 group source rewritten to read from `bookbible-drafts/` instead of top-level `*.md`.
+> **Branch target**: `feat/gui-rewrite` (continues post `35ac271`; P2-7 ArchitectWorkshop + P2-8 reaudit-harness already shipped).
+> **Hard dependency**: P2-7 (`bookbible-drafts/draft-N.json` + `index.json` schema) — 设定 group resolves bookBible via `index.json.finalIndex`. Without P2-7, that group is empty.
 > **Parent roadmap**: [docs/superpowers/specs/2026-05-24-gui-wireup-roadmap.md](2026-05-24-gui-wireup-roadmap.md)
 > **Successor (preview-only, not the next phase to ship)**: [P4 pi-ai + streaming + OAuth spec](2026-05-24-p4-pi-ai-streaming-design.md) — drafted ahead but waits for P3 to land first.
 > **P5+ explicitly out** (kept off this spec): editable Editor (write mode + autosave UX), DiffDivision real, Approval-gate UIs (plan / book-bible / chapter-proposal), Auditor report viewer (7th right-sidebar division), Custom prompts settings page, 题材 / 市场雷达 / 环境诊断 / 文风 / 导入 real behavior.
@@ -22,15 +23,15 @@ The cost-benefit case for grouping this slice as one phase: the work is small (8
 
 1. **FilesDivision** displays the current book's three logical document groups in a single scroll panel:
    - **章节** — one row per chapter dir under `<bookRoot>/.swarm/chapters/<NNNN>/`, surfacing the canonical `text.md`.
-   - **Truth Files** — per-chapter `truth.json` snapshots + top-level `<bookRoot>/.swarm/state.json` if present.
-   - **设定** — top-level `.md` files under `<bookRoot>/.swarm/` (currently just `book-bible.md`; the architect agent's future outputs land here automatically).
+   - **Truth Files** — per-chapter `truth.json` snapshots (one row per chapter).
+   - **设定** — virtualized from the final `bookbible-drafts/draft-N.json` (resolved via `bookbible-drafts/index.json.finalIndex`). The draft's five string fields (`storyFrame` / `volumeMap` / `roles` / `bookRules` / `pendingHooks`) appear as five virtual rows. Clicking any row opens that field's markdown content in Editor. **Plus** any top-level `<bookRoot>/.swarm/*.md` files (none today post-P2-7 AW, but the group auto-grows if future agents write reference docs there).
 2. **EditorDivision** is fully wired:
    - Tabs persist across app restart (per-book, stored in the existing `<bookRoot>/.swarm/ui-state.json` alongside chat tabs).
    - Click on a FilesDivision row opens that file in a new (or reused) Editor tab AND auto-switches the right-sidebar division to Editor.
    - Read-only display. `.md` rendered via `react-markdown`; `.json` rendered via light syntax-highlighting.
    - Files >2MB show a head-of-file with a "truncated" banner.
 3. **LogsDivision** drops the `LOG_LINES` mock seed. Initial state empty; populates from `event:log` only.
-4. **File watcher (chokidar)** listens to `<bookRoot>/.swarm/**` while a book is open. Changes (debounced 250ms) emit `event:book-files-changed`; renderer rescans via `fs:scan-book`. Pipeline-written new chapters or truth files appear in FilesDivision without user action.
+4. **File watcher (chokidar)** listens to `<bookRoot>/.swarm/**` while a book is open. Changes (debounced 250ms) emit `event:book-files-changed`; renderer rescans via `fs:scan-book`. Pipeline-written new chapters or truth files appear in FilesDivision without user action. **Ignored paths**: `bookbible-drafts/` (AW owns its own browsing UI), `.tmp` files (atomic-write artifacts), `*.bak`.
 5. **Sidebar polish**:
    - "+ 新建书籍" button at the 书籍 section header opens `BookPickerModal` (existing).
    - Clicking a non-active workspace header triggers a confirm dialog ("切换到 X — 当前 Editor / 标签状态会暂存。继续？"), then `book:close()` + `book:open(<path>)`.
@@ -65,8 +66,10 @@ packages/desktop/
   main/
     book/
       book-scanner.ts                — NEW: scanBook(rootDir) → BookFileSnapshot
-                                        (reads chapters dir + top-level .swarm/*.md
-                                         + state.json existence; pure I/O, no caching)
+                                        (reads chapters dir + resolves final bookBible
+                                         draft via bookbible-drafts/index.json + scans
+                                         top-level .swarm/*.md as legacy fallback;
+                                         pure I/O, no caching)
       book-watcher.ts                — NEW: ChokidarWatcher per active book.
                                         On change: debounce 250ms → emit
                                         webContents.send('event:book-files-changed',{bookId,paths})
@@ -204,27 +207,43 @@ export interface ChapterFileEntry {
 }
 
 export interface TruthFileEntry {
-  kind: 'chapter-truth' | 'book-state'
-  chapter?: number                             // present iff kind === 'chapter-truth'
-  filePath: string                             // 'chapters/0001/truth.json' or 'state.json'
+  chapter: number                              // 1..N
+  filePath: string                             // 'chapters/0001/truth.json'
   byteCount: number
 }
 
-export interface SettingFileEntry {
-  filename: string                             // 'book-bible.md'
-  filePath: string                             // '.swarm/book-bible.md'
-  byteCount: number
-}
+export type SettingFileEntry =
+  | {                                          // virtual bookBible section
+      kind: 'bookbible-section'
+      section: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+      draftIndex: number                       // resolved from bookbible-drafts/index.json.finalIndex
+      sourcePath: string                       // '.swarm/bookbible-drafts/draft-N.json'
+      byteCount: number                        // length of the section string
+    }
+  | {                                          // legacy / future top-level .md
+      kind: 'top-md'
+      filename: string                         // e.g. 'reference.md'
+      filePath: string                         // '.swarm/<filename>'
+      byteCount: number
+    }
 
 interface IpcRequest {
   // existing P1/P2 channels unchanged ...
 
   // === NEW in P3-1 — book-aware file IO ===
   'fs:scan-book':       { bookId: string }
-  'fs:read-file':       { bookId: string; relPath: string }
-                                                 // relPath is project-relative inside book root.
-                                                 // Validation: resolved abs path MUST stay inside
-                                                 // bookRoot; otherwise throws 'PathEscape'.
+  'fs:read-file':       {
+    bookId: string
+    relPath: string                                // project-relative inside book root.
+                                                   // Validation: resolved abs path MUST stay inside
+                                                   // bookRoot; otherwise throws 'PathEscape'.
+    extract?: {                                    // OPTIONAL: when set, file is JSON-parsed and
+      kind: 'bookbible-section'                    //   the named field is returned as the markdown
+      section:                                     //   string. Used by FilesDivision's 设定 group
+        | 'storyFrame' | 'volumeMap'                //   virtual rows to read individual bookBible
+        | 'roles' | 'bookRules' | 'pendingHooks'    //   sections from draft-N.json.
+    }
+  }
 
   // === DELETIONS scheduled across P3-1 / P3-2 ===
   // P3-1 deletes: 'fs:list-files'
@@ -435,8 +454,10 @@ P3-3 has no hard dependency on P3-1 or P3-2; it touches only sidebar files. Ship
 |---|---|---|
 | FilesDivision grouping | 3 groups: 章节 / Truth Files / 设定 | User explicit |
 | 章节 source | `<bookRoot>/.swarm/chapters/<NNNN>/text.md` | Canonical chapter file |
-| Truth Files source | per-chapter `chapters/<NNNN>/truth.json` + top-level `state.json` if exists | System-generated state files; lean v1, grows automatically as Muses produces more |
-| 设定 source | top-level `<bookRoot>/.swarm/*.md` | Currently `book-bible.md`; mirrors InkOS `story/story_bible.md` convention; grows as architect agent generates more |
+| Truth Files source | per-chapter `chapters/<NNNN>/truth.json` only | Lean v1; if future writes add book-level state files, extend then. No `state.json` is written today. |
+| 设定 source (primary) | virtualized rows from `bookbible-drafts/draft-N.json` (N = `index.json.finalIndex`); 5 sections: storyFrame / volumeMap / roles / bookRules / pendingHooks | P2-7 (Architect Workshop) is the source of truth for bookBible. Group is empty until user finalizes a draft. |
+| 设定 source (legacy / future) | additionally lists any top-level `<bookRoot>/.swarm/*.md` files | None today; placeholder for future reference docs |
+| Ignored paths (FilesDivision + watcher) | `bookbible-drafts/`, `*.tmp`, `*.bak`, dot-files | bookbible-drafts is AW's territory; tmp/bak are atomic-write artifacts |
 | File watcher | chokidar (new dep) | Cross-platform stability over fs.watch quirks |
 | Watcher scope | `<bookRoot>/.swarm/**` only, depth 4 | Avoid scanning entire book directory; user-authored files outside `.swarm/` not in scope |
 | Watcher debounce | 250ms; `awaitWriteFinish: {stabilityThreshold: 100, pollInterval: 50}` | Pipeline writes burst; coalesce |
@@ -490,9 +511,13 @@ main/book/book-scanner.test.ts                  NEW
   - empty book root → snapshot { chapters:[], truthFiles:[], settings:[] }
   - book root with chapters/0001/{text.md, truth.json} → chapter entry + truth entry
   - multiple chapters → ascending order
-  - top-level book-bible.md → settings entry
-  - top-level state.json present → truthFiles[bookId-state] entry
-  - ignored: dot-files, non-{md,json,jsonl} noise, files in unexpected subdirs
+  - bookbible-drafts/index.json with finalIndex=2 + draft-2.json present → settings entries
+    for all 5 sections, sourcePath = '.swarm/bookbible-drafts/draft-2.json', draftIndex=2
+  - bookbible-drafts/index.json with finalIndex=null → settings group empty for bookbible
+    (but legacy top-md .md files still listed)
+  - top-level legacy `.md` files (e.g. user-created reference.md) → settings 'top-md' entries
+  - ignored: dot-files, bookbible-drafts/ subdir (when iterating top-level scan), *.tmp / *.bak,
+    non-{md,json,jsonl} noise, files in unexpected subdirs
   - byteCount matches fs.stat().size
 main/book/book-watcher.test.ts                  NEW
   - chokidar fires add/change/unlink → 250ms debounce → single emit
@@ -581,14 +606,14 @@ renderer/src/components/common/
 ### Manual smoke (`pnpm dev`, after each sub ships)
 
 **After P3-1**:
-1. Launch with a test fixture book that has `.swarm/chapters/0001/{text.md, truth.json}` and `.swarm/book-bible.md` → FilesDivision shows 3 groups with correct entries.
+1. Launch with a test fixture book that has `.swarm/chapters/0001/{text.md, truth.json}` and a finalized bookBible (`bookbible-drafts/index.json` with `finalIndex` set + matching `draft-N.json`) → FilesDivision shows 章节 row (chapter 0001), Truth Files row (truth.json · 0001), and 5 设定 rows (storyFrame/volumeMap/roles/bookRules/pendingHooks).
 2. Run `pipeline:begin-chapter-full-run` for chapter 2 → FilesDivision auto-updates (章节 row 2 appears, Truth Files row 2 appears) without manual refresh — within 1-2s.
 3. Open a second book → FilesDivision swaps to new book's content.
 
 **After P3-2**:
 4. Click "第 0001 章 · text.md" → right sidebar switches to Editor; tab opens with markdown rendered.
 5. Click "truth.json · 0001" → new tab appears; JSON syntax highlight visible.
-6. Click "book-bible.md" → new tab; markdown.
+6. Click any 设定 row (e.g. "roles") → new tab opens; Editor shows the roles markdown section extracted from draft-N.json.
 7. Close a tab; open another; close all → NoFileSelectedState shown.
 8. Quit + relaunch → previously open editor tabs restored (per book).
 9. Switch books → editor tabs swap to new book's persisted tabs.
@@ -635,7 +660,7 @@ renderer/src/components/common/
 
 - **P4 doesn't depend on P3.** P4's transport swap is renderer-orthogonal; right-sidebar Files/Editor/Logs work doesn't intersect.
 - **P3 + P2 ui-state.json coexistence.** P2 ships `openTabs` + `activeTabId`. P3-2 adds `editorTabs` slice. Same file, additive write. Single-writer-per-book lock from P2 already serializes writes.
-- **Future "approval-gate UIs" (P5+) for plan / book-bible / chapter-proposal review.** Likely live in a new right-sidebar division (or new modal). P3 doesn't add any new divisions; the 6-icon strip in RsIconStrip stays as-is. Approval UIs slot in cleanly later.
+- **bookBible approval gate** = P2-7 ArchitectWorkshop, shipped. Plan / chapter-proposal approval gates remain P5+ (likely new right-sidebar divisions or modals). P3 doesn't add any new divisions; the 6-icon strip in RsIconStrip stays as-is.
 - **Future Editor write mode.** Will need conflict-with-pipeline strategy: pipeline may write text.md while user has it open. P3 read-only side-steps this; write-mode spec will need debouncing, dirty-marker UX, and resolution policy.
 
 ---
