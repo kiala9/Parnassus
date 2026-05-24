@@ -16,4 +16,24 @@ describe('main/index.ts handler wiring', () => {
   it('calls wireBookHandlers() inside the whenReady block', () => {
     expect(indexSource).toMatch(/wireBookHandlers\(\s*\)/)
   })
+
+  it('imports wireSessionHandlers from ./ipc/session-handlers', () => {
+    expect(indexSource).toMatch(
+      /import\s*\{[^}]*\bwireSessionHandlers\b[^}]*\}\s*from\s*['"]\.\/ipc\/session-handlers['"]/,
+    )
+  })
+
+  it('calls wireSessionHandlers() inside the whenReady block with at least one argument', () => {
+    expect(indexSource).toMatch(/wireSessionHandlers\s*\(\s*\{/)
+  })
+
+  it('imports wireUiStateHandlers from ./ipc/ui-state-handlers', () => {
+    expect(indexSource).toMatch(
+      /import\s*\{\s*wireUiStateHandlers\s*\}\s*from\s*['"]\.\/ipc\/ui-state-handlers['"]/,
+    )
+  })
+
+  it('calls wireUiStateHandlers() inside the whenReady block with at least one argument', () => {
+    expect(indexSource).toMatch(/wireUiStateHandlers\s*\(\s*\{/)
+  })
 })

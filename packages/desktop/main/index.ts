@@ -1,8 +1,11 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
 import { wireEventBridge } from './ipc/event-bridge'
 import { wireBookHandlers } from './ipc/book-handlers'
+import { wireSessionHandlers, makeBroadcast } from './ipc/session-handlers'
+import { wireUiStateHandlers } from './ipc/ui-state-handlers'
 import { wireChatHandlers } from './ipc/chat-handlers'
 import { wirePipelineHandlers } from './ipc/pipeline-handlers'
 import { wireSettingsHandlers } from './ipc/settings-handlers'
@@ -11,8 +14,31 @@ import { wireProviderHandlers } from './ipc/provider-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
 import { stopLogsTail, wireLogsTail } from './ipc/logs-tail'
 import { settingsStore } from './stores/settings-store'
+import { SessionStore } from './sessions/session-store'
+import { UiStateStore } from './sessions/ui-state-store'
+import { bookManager } from './book/book-manager'
+import { providerStore } from './providers/provider-store'
+import { PipelineHost } from './pipeline-host'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
+
+function parnassusUserDir(): string {
+  // app.getPath('userData') requires the app event loop to be ready — wrap in
+  // try/catch so the module loads cleanly even before app.whenReady fires.
+  try {
+    return join(app.getPath('userData'), 'parnassus')
+  } catch {
+    return join(homedir(), '.parnassus')
+  }
+}
+
+const parnassusDir = parnassusUserDir()
+const sessionStore = new SessionStore({
+  scratchRoot: join(parnassusDir, 'scratch-sessions'),
+})
+const uiStateStore = new UiStateStore({
+  scratchPath: join(parnassusDir, 'scratch-ui-state.json'),
+})
 
 function createWindow(): BrowserWindow {
   const bounds = settingsStore.get('windowBounds')
@@ -84,6 +110,20 @@ void app.whenReady().then(() => {
   wireProviderHandlers()
   wireDialogHandlers()
   wireBookHandlers()
+  wireSessionHandlers({
+    store: sessionStore,
+    bookManager,
+    providerStore,
+    pipelineHost: {
+      buildSubagentClient: () => PipelineHost.get().subagent,
+    },
+    broadcast: makeBroadcast(),
+    bookManagerCreate: bookManager.create.bind(bookManager),
+  })
+  wireUiStateHandlers({
+    store: uiStateStore,
+    bookManager,
+  })
   wireLogsTail()
 
   createWindow()
