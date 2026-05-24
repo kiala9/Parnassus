@@ -56,7 +56,7 @@ export function CanvasView({
     setComposerInjection(target.content)
   }
 
-  if (!current && !activeSessionId) {
+  if (noActiveSessionProps.scope.kind === 'book' && !current && !activeSessionId) {
     return (
       <main className="canvas" aria-label="Writing canvas">
         <CanvasUtilityBar
@@ -75,7 +75,7 @@ export function CanvasView({
     )
   }
 
-  if (activeSessionId === null && current) {
+  if (activeSessionId === null) {
     return (
       <main className="canvas" aria-label="Writing canvas">
         <CanvasUtilityBar
