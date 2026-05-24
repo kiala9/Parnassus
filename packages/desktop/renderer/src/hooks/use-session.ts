@@ -44,11 +44,18 @@ export function useSession(sessionId: string | null): UseSessionResult {
 
   useEffect(() => {
     currentIdRef.current = sessionId
+    // Reset ALL transient state on sessionId change — prevents previous
+    // session's in-flight UX (sending spinner, "思考中..." ghost bubble,
+    // optimistic pendingUserMsg, pendingReplaceIds for hide-during-retry,
+    // stale error banner) from "warping" onto the new tab when user switches
+    // mid-LLM.
+    setSession(null)
+    setSending(false)
+    setError(null)
+    setPendingReplaceIds(new Set())
+    setPendingUserMsg(null)
     if (!sessionId) {
-      setSession(null)
       setLoading(false)
-      setPendingReplaceIds(new Set())
-      setPendingUserMsg(null)
       return
     }
     setLoading(true)
@@ -117,6 +124,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
   const appendMessage = useCallback(
     async (text: string) => {
       if (!sessionId) throw new Error('No active session')
+      const callId = sessionId
       // Optimistic UX: insert a pending user msg into visibleSession the
       // instant send is clicked. Cleared in the session-updated handler once
       // the real session lands; cleared here on error so user can retry.
@@ -130,15 +138,19 @@ export function useSession(sessionId: string | null): UseSessionResult {
       setSending(true)
       setError(null)
       try {
-        await window.muses?.session.appendMessage(sessionId, text)
-        // event:session-updated will trigger re-read above; pendingUserMsg
-        // cleared there once the real msg is in session.
+        await window.muses?.session.appendMessage(callId, text)
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
-        setPendingUserMsg(null)
+        if (currentIdRef.current === callId) {
+          setError(e instanceof Error ? e.message : String(e))
+          setPendingUserMsg(null)
+        }
         throw e
       } finally {
-        setSending(false)
+        // Only flip sending=false if still on the same session that started
+        // this send — otherwise we'd clobber the new session's own state.
+        if (currentIdRef.current === callId) {
+          setSending(false)
+        }
       }
     },
     [sessionId],
@@ -151,6 +163,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         setError(err.message)
         throw err
       }
+      const callId = sessionId
       const lastAssistant = [...(session ? activeMessages(session) : [])]
         .reverse()
         .find((m) => m.role === 'assistant')
@@ -158,14 +171,17 @@ export function useSession(sessionId: string | null): UseSessionResult {
       setSending(true)
       setError(null)
       try {
-        await window.muses?.session.regenerateLast(sessionId)
-        // event:session-updated will trigger re-read above
+        await window.muses?.session.regenerateLast(callId)
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        if (currentIdRef.current === callId) {
+          setError(e instanceof Error ? e.message : String(e))
+        }
         throw e
       } finally {
-        setSending(false)
-        setPendingReplaceIds(new Set())
+        if (currentIdRef.current === callId) {
+          setSending(false)
+          setPendingReplaceIds(new Set())
+        }
       }
     },
     [session, sessionId],
@@ -197,19 +213,23 @@ export function useSession(sessionId: string | null): UseSessionResult {
         setError(err.message)
         throw err
       }
+      const callId = sessionId
       const targetIdx = session?.messages.findIndex((m) => m.id === messageId) ?? -1
       if (session && targetIdx >= 0) {
         setPendingReplaceIds(new Set(session.messages.slice(targetIdx).map((m) => m.id)))
       }
       setError(null)
       try {
-        await window.muses?.session.rewindTo(sessionId, messageId)
-        // event:session-updated will trigger re-read above
+        await window.muses?.session.rewindTo(callId, messageId)
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        if (currentIdRef.current === callId) {
+          setError(e instanceof Error ? e.message : String(e))
+        }
         throw e
       } finally {
-        setPendingReplaceIds(new Set())
+        if (currentIdRef.current === callId) {
+          setPendingReplaceIds(new Set())
+        }
       }
     },
     [session, sessionId],
@@ -222,6 +242,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         setError(err.message)
         throw err
       }
+      const callId = sessionId
       const editedIdx = session?.messages.findIndex((m) => m.id === messageId) ?? -1
       const oldAssistant =
         session && editedIdx >= 0
@@ -231,14 +252,17 @@ export function useSession(sessionId: string | null): UseSessionResult {
       setSending(true)
       setError(null)
       try {
-        await window.muses?.session.editAndResend(sessionId, messageId, newContent)
-        // event:session-updated will trigger re-read above
+        await window.muses?.session.editAndResend(callId, messageId, newContent)
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        if (currentIdRef.current === callId) {
+          setError(e instanceof Error ? e.message : String(e))
+        }
         throw e
       } finally {
-        setSending(false)
-        setPendingReplaceIds(new Set())
+        if (currentIdRef.current === callId) {
+          setSending(false)
+          setPendingReplaceIds(new Set())
+        }
       }
     },
     [session, sessionId],
