@@ -36,6 +36,30 @@ declare global {
           input: IpcRequest['pipeline:resolve-revise-gate'],
         ) => Promise<void>
         abort: () => Promise<void>
+        bootstrapArchitectCycle: (
+          bookId: string,
+        ) => Promise<IpcResponse['pipeline:bootstrap-architect-cycle']>
+        retryArchitect: (
+          bookId: string,
+        ) => Promise<IpcResponse['pipeline:retry-architect']>
+        saveManualBookBibleEdit: (
+          input: IpcRequest['pipeline:save-manual-bookbible-edit'],
+        ) => Promise<IpcResponse['pipeline:save-manual-bookbible-edit']>
+        reauditBookBibleDraft: (
+          bookId: string,
+          draftIndex: number,
+        ) => Promise<void>
+        setBookBibleFinal: (
+          bookId: string,
+          draftIndex: number,
+        ) => Promise<void>
+        listBookBibleDrafts: (
+          bookId: string,
+        ) => Promise<IpcResponse['pipeline:list-bookbible-drafts']>
+        readBookBibleDraft: (
+          bookId: string,
+          draftIndex: number,
+        ) => Promise<IpcResponse['pipeline:read-bookbible-draft']>
       }
       provider: {
         list: () => Promise<ProviderProfile[]>
@@ -113,6 +137,15 @@ declare global {
         ) => () => void
         onChapterSaved: (
           cb: (p: RendererEvents['event:chapter-saved']) => void,
+        ) => () => void
+        onBookBibleDraftCreated: (
+          cb: (p: RendererEvents['event:bookbible-draft-created']) => void,
+        ) => () => void
+        onBookBibleDraftAudited: (
+          cb: (p: RendererEvents['event:bookbible-draft-audited']) => void,
+        ) => () => void
+        onBookBibleFinalSet: (
+          cb: (p: RendererEvents['event:bookbible-final-set']) => void,
         ) => () => void
         onSessionCreated: (
           cb: (p: RendererEvents['event:session-created']) => void,

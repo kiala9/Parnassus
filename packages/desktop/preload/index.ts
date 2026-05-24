@@ -45,6 +45,52 @@ const api = {
     ): Promise<void> =>
       ipcRenderer.invoke('pipeline:resolve-revise-gate', input),
     abort: (): Promise<void> => ipcRenderer.invoke('pipeline:abort'),
+    bootstrapArchitectCycle: (
+      bookId: string,
+    ): Promise<IpcResponse['pipeline:bootstrap-architect-cycle']> =>
+      ipcRenderer.invoke('pipeline:bootstrap-architect-cycle', {
+        bookId,
+      } satisfies IpcRequest['pipeline:bootstrap-architect-cycle']),
+    retryArchitect: (
+      bookId: string,
+    ): Promise<IpcResponse['pipeline:retry-architect']> =>
+      ipcRenderer.invoke('pipeline:retry-architect', {
+        bookId,
+      } satisfies IpcRequest['pipeline:retry-architect']),
+    saveManualBookBibleEdit: (
+      input: IpcRequest['pipeline:save-manual-bookbible-edit'],
+    ): Promise<IpcResponse['pipeline:save-manual-bookbible-edit']> =>
+      ipcRenderer.invoke('pipeline:save-manual-bookbible-edit', input),
+    reauditBookBibleDraft: (
+      bookId: string,
+      draftIndex: number,
+    ): Promise<void> =>
+      ipcRenderer.invoke('pipeline:reaudit-bookbible-draft', {
+        bookId,
+        draftIndex,
+      } satisfies IpcRequest['pipeline:reaudit-bookbible-draft']),
+    setBookBibleFinal: (
+      bookId: string,
+      draftIndex: number,
+    ): Promise<void> =>
+      ipcRenderer.invoke('pipeline:set-bookbible-final', {
+        bookId,
+        draftIndex,
+      } satisfies IpcRequest['pipeline:set-bookbible-final']),
+    listBookBibleDrafts: (
+      bookId: string,
+    ): Promise<IpcResponse['pipeline:list-bookbible-drafts']> =>
+      ipcRenderer.invoke('pipeline:list-bookbible-drafts', {
+        bookId,
+      } satisfies IpcRequest['pipeline:list-bookbible-drafts']),
+    readBookBibleDraft: (
+      bookId: string,
+      draftIndex: number,
+    ): Promise<IpcResponse['pipeline:read-bookbible-draft']> =>
+      ipcRenderer.invoke('pipeline:read-bookbible-draft', {
+        bookId,
+        draftIndex,
+      } satisfies IpcRequest['pipeline:read-bookbible-draft']),
   },
   provider: {
     list: (): Promise<ProviderProfile[]> => ipcRenderer.invoke('provider:list'),
@@ -189,6 +235,15 @@ const api = {
     onChapterSaved: (
       cb: (p: RendererEvents['event:chapter-saved']) => void,
     ): (() => void) => subscribe('event:chapter-saved', cb),
+    onBookBibleDraftCreated: (
+      cb: (p: RendererEvents['event:bookbible-draft-created']) => void,
+    ): (() => void) => subscribe('event:bookbible-draft-created', cb),
+    onBookBibleDraftAudited: (
+      cb: (p: RendererEvents['event:bookbible-draft-audited']) => void,
+    ): (() => void) => subscribe('event:bookbible-draft-audited', cb),
+    onBookBibleFinalSet: (
+      cb: (p: RendererEvents['event:bookbible-final-set']) => void,
+    ): (() => void) => subscribe('event:bookbible-final-set', cb),
     onSessionCreated: (
       cb: (p: RendererEvents['event:session-created']) => void,
     ): (() => void) => subscribe('event:session-created', cb),

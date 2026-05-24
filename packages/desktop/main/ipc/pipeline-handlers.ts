@@ -18,6 +18,7 @@ import type {
 import type {
   ArchitectInput,
   AuditorInput,
+  BookBibleReviewResult,
   ComposerInput,
   ComposerOutput,
   ConsolidatorInput,
@@ -33,6 +34,11 @@ import type {
 } from '@muses/writing-agents'
 import { bookManager } from '../book/book-manager'
 import { providerStore } from '../providers/provider-store'
+import {
+  bookBibleDraftStore,
+  type BookBibleDraft,
+  type BookBibleDraftContent,
+} from '../sessions/bookbible-draft-store'
 import type {
   AuditGateSummary,
   IpcRequest,
@@ -47,6 +53,7 @@ type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
 type GateDecision = ReviseGateAction | 'abort'
 type GateResolver = (decision: GateDecision) => void
 type RendererEventName = keyof RendererEvents
+type CurrentBook = NonNullable<ReturnType<typeof bookManager.getCurrent>>
 
 interface PipelineInternals {
   readonly bus: EventBus
@@ -161,6 +168,283 @@ export function wirePipelineHandlers(): void {
       resolver('abort')
     }
   })
+
+  ipcMain.handle(
+    'pipeline:bootstrap-architect-cycle',
+    async (
+      _event,
+      input: IpcRequest['pipeline:bootstrap-architect-cycle'],
+    ): Promise<IpcResponse['pipeline:bootstrap-architect-cycle']> =>
+      runBootstrapCycle(input.bookId, true),
+  )
+
+  ipcMain.handle(
+    'pipeline:retry-architect',
+    async (
+      _event,
+      input: IpcRequest['pipeline:retry-architect'],
+    ): Promise<IpcResponse['pipeline:retry-architect']> => {
+      const current = requireActiveBook(input.bookId)
+      return runBootstrapCycle(
+        input.bookId,
+        true,
+        getMostRecentAuditFeedback(current.summary.path),
+      )
+    },
+  )
+
+  ipcMain.handle(
+    'pipeline:save-manual-bookbible-edit',
+    async (
+      _event,
+      input: IpcRequest['pipeline:save-manual-bookbible-edit'],
+    ): Promise<IpcResponse['pipeline:save-manual-bookbible-edit']> => {
+      const current = requireActiveBook(input.bookId)
+      const newDraft: BookBibleDraft = {
+        index: bookBibleDraftStore.list(current.summary.path).nextIndex,
+        architectOutput: { ...input.edited },
+        auditReport: null,
+        status: 'manual-edit',
+        createdAt: nowIso(),
+        parentIndex: input.fromDraftIndex,
+      }
+      bookBibleDraftStore.write(current.summary.path, newDraft)
+      broadcast(null, 'event:bookbible-draft-created', {
+        bookId: input.bookId,
+        index: newDraft.index,
+      })
+      return { draftIndex: newDraft.index }
+    },
+  )
+
+  ipcMain.handle(
+    'pipeline:reaudit-bookbible-draft',
+    async (
+      _event,
+      input: IpcRequest['pipeline:reaudit-bookbible-draft'],
+    ): Promise<void> => {
+      const current = requireActiveBook(input.bookId)
+      const draft = bookBibleDraftStore.read(
+        current.summary.path,
+        input.draftIndex,
+      )
+      if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+
+      const auditReport = await invokeFoundationReviewer(
+        current.pipeline,
+        draft.architectOutput,
+      )
+      bookBibleDraftStore.update(current.summary.path, input.draftIndex, {
+        auditReport,
+        status: 'audited',
+      })
+      broadcast(null, 'event:bookbible-draft-audited', {
+        bookId: input.bookId,
+        index: input.draftIndex,
+        passed: auditReport.passed,
+        totalScore: auditReport.totalScore,
+      })
+    },
+  )
+
+  ipcMain.handle(
+    'pipeline:set-bookbible-final',
+    async (
+      _event,
+      input: IpcRequest['pipeline:set-bookbible-final'],
+    ): Promise<void> => {
+      const current = requireActiveBook(input.bookId)
+      const draft = bookBibleDraftStore.read(
+        current.summary.path,
+        input.draftIndex,
+      )
+      if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+
+      current.pipeline.applyBookBibleDraft(draft.architectOutput, 'user')
+      bookBibleDraftStore.markFinal(current.summary.path, input.draftIndex)
+      current.summary.hasBookBible = true
+      broadcast(null, 'event:bookbible-final-set', {
+        bookId: input.bookId,
+        index: input.draftIndex,
+      })
+    },
+  )
+
+  ipcMain.handle(
+    'pipeline:list-bookbible-drafts',
+    async (
+      _event,
+      input: IpcRequest['pipeline:list-bookbible-drafts'],
+    ): Promise<IpcResponse['pipeline:list-bookbible-drafts']> => {
+      const current = requireActiveBook(input.bookId)
+      return bookBibleDraftStore.list(current.summary.path)
+    },
+  )
+
+  ipcMain.handle(
+    'pipeline:read-bookbible-draft',
+    async (
+      _event,
+      input: IpcRequest['pipeline:read-bookbible-draft'],
+    ): Promise<IpcResponse['pipeline:read-bookbible-draft']> => {
+      const current = requireActiveBook(input.bookId)
+      return bookBibleDraftStore.read(current.summary.path, input.draftIndex)
+    },
+  )
+}
+
+async function runBootstrapCycle(
+  bookId: string,
+  useExistingBrief: boolean,
+  reviewFeedback?: string,
+): Promise<IpcResponse['pipeline:bootstrap-architect-cycle']> {
+  const current = requireActiveBook(bookId)
+  const { summary, pipeline } = current
+
+  const architectInput: ArchitectInput = {
+    bookTitle: summary.bookTitle,
+    genre: summary.genre,
+    platform: summary.platform,
+    targetChapters: summary.targetChapters,
+    chapterWordCount: summary.chapterWordCount,
+    ...(useExistingBrief && summary.brief !== undefined
+      ? { brief: summary.brief }
+      : {}),
+    ...(reviewFeedback ? { reviewFeedback } : {}),
+  }
+  const proposal = await pipeline.createBook(architectInput)
+  const architectOutput = extractArchitectOutput(
+    proposal.jsonDelta.bookBiblePatch,
+  )
+  pipeline.rejectBookBible('superseded-by-workshop', 'system')
+
+  const draft: BookBibleDraft = {
+    index: bookBibleDraftStore.list(summary.path).nextIndex,
+    architectOutput,
+    auditReport: null,
+    status: 'pending',
+    createdAt: nowIso(),
+  }
+  bookBibleDraftStore.write(summary.path, draft)
+  broadcast(null, 'event:bookbible-draft-created', {
+    bookId,
+    index: draft.index,
+  })
+
+  const auditReport = await invokeFoundationReviewer(pipeline, architectOutput)
+  bookBibleDraftStore.update(summary.path, draft.index, {
+    auditReport,
+    status: 'audited',
+  })
+  broadcast(null, 'event:bookbible-draft-audited', {
+    bookId,
+    index: draft.index,
+    passed: auditReport.passed,
+    totalScore: auditReport.totalScore,
+  })
+
+  return { draftIndex: draft.index }
+}
+
+function requireActiveBook(bookId: string): CurrentBook {
+  const current = bookManager.getCurrent()
+  if (!current || current.summary.bookId !== bookId) {
+    throw new Error(`No active book matching ${bookId}`)
+  }
+  return current
+}
+
+function extractArchitectOutput(
+  patch: Awaited<
+    ReturnType<Pipeline['createBook']>
+  >['jsonDelta']['bookBiblePatch'],
+): BookBibleDraftContent {
+  if (!patch) {
+    throw new Error('Architect proposal did not include bookBiblePatch')
+  }
+  return {
+    storyFrame: requirePatchString(patch.storyFrame, 'storyFrame'),
+    volumeMap: requirePatchString(patch.volumeMap, 'volumeMap'),
+    roles: requirePatchString(patch.roles, 'roles'),
+    bookRules: requirePatchString(patch.bookRules, 'bookRules'),
+    pendingHooks:
+      typeof patch.rawPendingHooks === 'string' ? patch.rawPendingHooks : '',
+  }
+}
+
+function requirePatchString(value: string | undefined, field: string): string {
+  if (typeof value !== 'string') {
+    throw new Error(`Architect proposal missing ${field}`)
+  }
+  return value
+}
+
+async function invokeFoundationReviewer(
+  pipeline: Pipeline,
+  architectOutput: BookBibleDraftContent,
+): Promise<BookBibleReviewResult> {
+  const result = await pipeline.invokeFoundationReviewer(
+    architectOutput,
+    'original',
+  )
+  if (!isBookBibleReviewResult(result)) {
+    throw new Error('FoundationReviewer returned invalid review result')
+  }
+  return result
+}
+
+function getMostRecentAuditFeedback(bookRoot: string): string | undefined {
+  const index = bookBibleDraftStore.list(bookRoot)
+  const newestFirst = [...index.drafts].sort((a, b) => b.index - a.index)
+  for (const summary of newestFirst) {
+    const draft = bookBibleDraftStore.read(bookRoot, summary.index)
+    if (draft?.auditReport) return formatReviewFeedback(draft.auditReport)
+  }
+  return undefined
+}
+
+function formatReviewFeedback(report: BookBibleReviewResult): string {
+  const lines = [
+    `Total score: ${report.totalScore}`,
+    `Passed: ${report.passed ? 'yes' : 'no'}`,
+    `Overall feedback: ${report.overallFeedback}`,
+    'Dimension feedback:',
+    ...report.dimensions.map(
+      (dimension) =>
+        `- ${dimension.name}: ${dimension.score} - ${dimension.feedback}`,
+    ),
+  ]
+  return lines.join('\n')
+}
+
+function isBookBibleReviewResult(
+  value: unknown,
+): value is BookBibleReviewResult {
+  if (!isRecord(value)) return false
+  return typeof value.passed === 'boolean'
+    && typeof value.totalScore === 'number'
+    && Number.isFinite(value.totalScore)
+    && typeof value.overallFeedback === 'string'
+    && Array.isArray(value.dimensions)
+    && value.dimensions.every(isBookBibleReviewDimension)
+}
+
+function isBookBibleReviewDimension(
+  value: unknown,
+): value is BookBibleReviewResult['dimensions'][number] {
+  if (!isRecord(value)) return false
+  return typeof value.name === 'string'
+    && typeof value.score === 'number'
+    && Number.isFinite(value.score)
+    && typeof value.feedback === 'string'
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function nowIso(): string {
+  return new Date().toISOString()
 }
 
 export async function runFullChapter(

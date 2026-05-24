@@ -14,6 +14,7 @@ import {
   type AgentHandler,
 } from '@muses/writing-core'
 import { isBlankBook } from '@muses/writing-contracts'
+import * as writingAgents from '@muses/writing-agents'
 import {
   ArchitectAgent,
   AuditorAgent,
@@ -75,7 +76,14 @@ const agentConstructors: readonly AgentConstructor[] = [
   AuditorAgent,
   ReviserAgent,
   ConsolidatorAgent,
+  ...foundationReviewerAgentConstructors(),
 ]
+
+function foundationReviewerAgentConstructors(): readonly AgentConstructor[] {
+  return 'FoundationReviewerAgent' in writingAgents
+    ? [writingAgents.FoundationReviewerAgent]
+    : []
+}
 
 class DefaultBookManager implements BookManager {
   private current: { summary: BookSummary; pipeline: Pipeline } | null = null

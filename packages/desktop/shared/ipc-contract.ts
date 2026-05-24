@@ -91,6 +91,61 @@ export interface AuditGateSummary {
   totalIssues: number
 }
 
+// P3-1 BookBible workshop wire types. These intentionally duplicate the
+// main-process BookBibleDraftStore shapes so shared code does not import main.
+export interface BookBibleReviewResult {
+  passed: boolean
+  totalScore: number
+  dimensions: ReadonlyArray<{
+    name: string
+    score: number
+    feedback: string
+  }>
+  overallFeedback: string
+}
+
+export interface BookBibleDraftContent {
+  storyFrame: string
+  volumeMap: string
+  roles: string
+  bookRules: string
+  pendingHooks: string
+  rawResponse?: string
+}
+
+export type BookBibleDraftEditableContent = Pick<
+  BookBibleDraftContent,
+  'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+>
+
+export type DraftStatus =
+  | 'pending'
+  | 'audited'
+  | 'manual-edit'
+  | 'final'
+  | 'superseded'
+
+export interface BookBibleDraft {
+  index: number
+  architectOutput: BookBibleDraftContent
+  auditReport: BookBibleReviewResult | null
+  status: DraftStatus
+  createdAt: string
+  parentIndex?: number
+}
+
+export interface BookBibleDraftIndex {
+  drafts: Array<{
+    index: number
+    status: DraftStatus
+    createdAt: string
+    auditPassed?: boolean
+    auditTotalScore?: number
+  }>
+  finalIndex: number | null
+  nextIndex: number
+}
+
 // ── Request channels (renderer → main, await for reply) ────────────────────
 
 export interface IpcRequest {
@@ -134,6 +189,19 @@ export interface IpcRequest {
     action: 'skip' | 'run'
   }
   'pipeline:abort': void
+
+  // P3-1: BookBible workshop
+  'pipeline:bootstrap-architect-cycle': { bookId: string }
+  'pipeline:retry-architect': { bookId: string }
+  'pipeline:save-manual-bookbible-edit': {
+    bookId: string
+    fromDraftIndex: number
+    edited: BookBibleDraftEditableContent
+  }
+  'pipeline:reaudit-bookbible-draft': { bookId: string; draftIndex: number }
+  'pipeline:set-bookbible-final': { bookId: string; draftIndex: number }
+  'pipeline:list-bookbible-drafts': { bookId: string }
+  'pipeline:read-bookbible-draft': { bookId: string; draftIndex: number }
 
   // P1: native folder picker (used by NewBookWizard)
   'dialog:pick-folder': void
@@ -198,6 +266,15 @@ export interface IpcResponse {
   'pipeline:begin-chapter-full-run': { runId: string }
   'pipeline:resolve-revise-gate': void
   'pipeline:abort': void
+
+  // P3-1: BookBible workshop
+  'pipeline:bootstrap-architect-cycle': { draftIndex: number }
+  'pipeline:retry-architect': { draftIndex: number }
+  'pipeline:save-manual-bookbible-edit': { draftIndex: number }
+  'pipeline:reaudit-bookbible-draft': void
+  'pipeline:set-bookbible-final': void
+  'pipeline:list-bookbible-drafts': BookBibleDraftIndex
+  'pipeline:read-bookbible-draft': BookBibleDraft | null
 
   // P1: native folder picker
   'dialog:pick-folder': { path: string | null }
@@ -274,6 +351,20 @@ export interface RendererEvents {
   'event:chapter-saved': {
     chapter: number
     path: string
+  }
+  'event:bookbible-draft-created': {
+    bookId: string
+    index: number
+  }
+  'event:bookbible-draft-audited': {
+    bookId: string
+    index: number
+    passed: boolean
+    totalScore: number
+  }
+  'event:bookbible-final-set': {
+    bookId: string
+    index: number
   }
 
   // Books / providers mutated — empty payload, consumers refetch list+current.
