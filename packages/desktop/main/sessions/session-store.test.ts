@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,10 +40,17 @@ describe('SessionStore', () => {
   })
 
   it('list-scratch returns all scratch session refs sorted by updatedAt desc', () => {
-    const a = store.createScratch({ title: 'a' })
-    const b = store.createScratch({ title: 'b' })
-    const refs = store.listScratch()
-    expect(refs.map((r) => r.id)).toEqual([b.id, a.id])
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'))
+      const a = store.createScratch({ title: 'a' })
+      vi.setSystemTime(new Date('2030-01-01T00:00:01.000Z'))
+      const b = store.createScratch({ title: 'b' })
+      const refs = store.listScratch()
+      expect(refs.map((r) => r.id)).toEqual([b.id, a.id])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('list-by-book returns only that book\'s sessions', () => {
@@ -87,6 +94,142 @@ describe('SessionStore', () => {
     expect(session.messages.length).toBe(2)
     expect(session.events.length).toBe(3) // user-message, assistant-message, llm-call
     expect(session.title).toBe('帮我看一下这段过渡') // autogen from first user msg (<24 chars)
+  })
+
+  it('dropMessagesAfter inclusive=false keeps target and drops messages after it', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'u1',
+      assistantText: 'a1',
+    })
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'u2',
+      assistantText: 'a2',
+    })
+    const before = store.read({ id: ref.id, scope: 'scratch' })!
+    const targetId = before.messages[2]!.id
+    const droppedId = before.messages[3]!.id
+
+    store.dropMessagesAfter({
+      id: ref.id,
+      scope: 'scratch',
+      messageId: targetId,
+      inclusive: false,
+    })
+
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.messages.map((m) => m.content)).toEqual(['u1', 'a1', 'u2'])
+    expect(session.events.some((e) => e.refMessageId === droppedId)).toBe(false)
+    expect(session.events.some((e) => e.refMessageId === targetId)).toBe(true)
+  })
+
+  it('dropMessagesAfter inclusive=true drops the target and everything after it', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'u1',
+      assistantText: 'a1',
+    })
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'u2',
+      assistantText: 'a2',
+    })
+    const before = store.read({ id: ref.id, scope: 'scratch' })!
+    const targetId = before.messages[2]!.id
+    const afterTargetId = before.messages[3]!.id
+
+    store.dropMessagesAfter({
+      id: ref.id,
+      scope: 'scratch',
+      messageId: targetId,
+      inclusive: true,
+    })
+
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.messages.map((m) => m.content)).toEqual(['u1', 'a1'])
+    expect(session.events.some((e) => e.refMessageId === targetId)).toBe(false)
+    expect(session.events.some((e) => e.refMessageId === afterTargetId)).toBe(false)
+  })
+
+  it('dropMessagesAfter throws for unknown messageId', () => {
+    const ref = store.createScratch({})
+    expect(() =>
+      store.dropMessagesAfter({
+        id: ref.id,
+        scope: 'scratch',
+        messageId: 'msg-missing-123',
+        inclusive: false,
+      }),
+    ).toThrow(/message not found/i)
+  })
+
+  it('updateMessageContent mutates content and bumps updatedAt while preserving other fields', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'old content',
+      assistantText: 'reply',
+    })
+    const before = store.read({ id: ref.id, scope: 'scratch' })!
+    const target = before.messages[0]!
+
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'))
+      store.updateMessageContent({
+        id: ref.id,
+        scope: 'scratch',
+        messageId: target.id,
+        newContent: 'new content',
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.updatedAt).not.toBe(before.updatedAt)
+    expect(session.messages[0]).toEqual({
+      ...target,
+      content: 'new content',
+    })
+  })
+
+  it('appendAssistantOnly appends one assistant message and two events', () => {
+    const ref = store.createScratch({})
+    const assistantMsg = store.appendAssistantOnly({
+      id: ref.id,
+      scope: 'scratch',
+      assistantText: 'assistant only',
+      assistantTokens: { prompt: 3, completion: 4 },
+      llmCallDetail: {
+        model: 'gpt-mock',
+        latencyMs: 42,
+        tokens: { prompt: 3, completion: 4 },
+      },
+    })
+
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(assistantMsg).toEqual(session.messages[0])
+    expect(session.messages).toHaveLength(1)
+    expect(session.messages[0]).toEqual(
+      expect.objectContaining({
+        id: assistantMsg.id,
+        role: 'assistant',
+        content: 'assistant only',
+        tokens: { prompt: 3, completion: 4 },
+      }),
+    )
+    expect(session.events).toHaveLength(2)
+    expect(session.events.map((e) => e.type)).toEqual(['assistant-message', 'llm-call'])
+    expect(session.events.every((e) => e.refMessageId === assistantMsg.id)).toBe(true)
   })
 
   it('appendMessages truncates long titles to 24 chars + ellipsis', () => {

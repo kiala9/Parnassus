@@ -92,6 +92,25 @@ const api = {
         sessionId,
         text,
       } satisfies IpcRequest['session:append-message']),
+    rewindTo: (sessionId: string, messageId: string): Promise<IpcResponse['session:rewind-to']> =>
+      ipcRenderer.invoke('session:rewind-to', {
+        sessionId,
+        messageId,
+      } satisfies IpcRequest['session:rewind-to']),
+    regenerateLast: (sessionId: string): Promise<IpcResponse['session:regenerate-last']> =>
+      ipcRenderer.invoke('session:regenerate-last', {
+        sessionId,
+      } satisfies IpcRequest['session:regenerate-last']),
+    editAndResend: (
+      sessionId: string,
+      messageId: string,
+      newContent: string,
+    ): Promise<IpcResponse['session:edit-and-resend']> =>
+      ipcRenderer.invoke('session:edit-and-resend', {
+        sessionId,
+        messageId,
+        newContent,
+      } satisfies IpcRequest['session:edit-and-resend']),
     rename: (id: string, title: string): Promise<SessionRef> =>
       ipcRenderer.invoke('session:rename', { id, title } satisfies IpcRequest['session:rename']),
     delete: (id: string): Promise<void> =>

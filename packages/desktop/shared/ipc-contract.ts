@@ -144,6 +144,9 @@ export interface IpcRequest {
   'session:create-in-book':   { bookId: string; title?: string }
   'session:read':             { id: string }
   'session:append-message':   { sessionId: string; text: string }
+  'session:rewind-to':        { sessionId: string; messageId: string }
+  'session:regenerate-last':  { sessionId: string }
+  'session:edit-and-resend':  { sessionId: string; messageId: string; newContent: string }
   'session:rename':           { id: string; title: string }
   'session:delete':           { id: string }
   'session:adopt-to-book':    {
@@ -195,6 +198,9 @@ export interface IpcResponse {
   'session:create-in-book':   SessionRef
   'session:read':             Session
   'session:append-message':   { userMsg: ChatMessage; assistantMsg: ChatMessage }
+  'session:rewind-to':        SessionRef
+  'session:regenerate-last':  { assistantMsg: ChatMessage }
+  'session:edit-and-resend':  { editedMsg: ChatMessage; assistantMsg: ChatMessage }
   'session:rename':           SessionRef
   'session:delete':           void
   'session:adopt-to-book':    { book: BookSummary; sessionId: string }

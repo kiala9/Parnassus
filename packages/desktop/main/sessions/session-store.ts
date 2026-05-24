@@ -43,6 +43,25 @@ type AppendInput = {
   llmCallDetail?: SessionEvent['detail']
 } & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
 
+type DropMessagesAfterInput = {
+  id: string
+  messageId: string
+  inclusive: boolean
+} & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
+
+type UpdateMessageContentInput = {
+  id: string
+  messageId: string
+  newContent: string
+} & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
+
+type AppendAssistantOnlyInput = {
+  id: string
+  assistantText: string
+  assistantTokens?: { prompt: number; completion: number }
+  llmCallDetail?: SessionEvent['detail']
+} & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
+
 const TITLE_MAX_LEN = 24
 const DEFAULT_TITLE = 'untitled'
 
@@ -151,6 +170,73 @@ export class SessionStore {
     session.updatedAt = nowIso()
     this.writeBack(input, session)
     return { userMsg, assistantMsg }
+  }
+
+  dropMessagesAfter(input: DropMessagesAfterInput): void {
+    assertValidSessionId(input.id)
+    const loc = this.locFrom(input)
+    const session = this.requireRead(loc)
+    const idx = session.messages.findIndex((m) => m.id === input.messageId)
+    if (idx < 0) throw new Error(`Message not found: ${input.messageId}`)
+
+    const keepUpTo = input.inclusive ? idx : idx + 1
+    const droppedIds = new Set(session.messages.slice(keepUpTo).map((m) => m.id))
+    session.messages = session.messages.slice(0, keepUpTo)
+    session.events = session.events.filter(
+      (e) => !e.refMessageId || !droppedIds.has(e.refMessageId),
+    )
+    session.updatedAt = nowIso()
+    this.writeBack(loc, session)
+  }
+
+  updateMessageContent(input: UpdateMessageContentInput): void {
+    assertValidSessionId(input.id)
+    const loc = this.locFrom(input)
+    const session = this.requireRead(loc)
+    const target = session.messages.find((m) => m.id === input.messageId)
+    if (!target) throw new Error(`Message not found: ${input.messageId}`)
+
+    target.content = input.newContent
+    session.updatedAt = nowIso()
+    this.writeBack(loc, session)
+  }
+
+  appendAssistantOnly(input: AppendAssistantOnlyInput): ChatMessage {
+    assertValidSessionId(input.id)
+    const loc = this.locFrom(input)
+    const session = this.requireRead(loc)
+    const createdAt = nowIso()
+    const assistantMsg: ChatMessage = {
+      id: genId('msg'),
+      role: 'assistant',
+      content: input.assistantText,
+      createdAt,
+      ...(input.assistantTokens
+        ? { tokens: { ...input.assistantTokens } }
+        : {}),
+    }
+
+    session.messages.push(assistantMsg)
+    session.events.push(
+      {
+        id: genId('evt'),
+        type: 'assistant-message',
+        at: createdAt,
+        refMessageId: assistantMsg.id,
+      },
+      {
+        id: genId('evt'),
+        type: 'llm-call',
+        at: createdAt,
+        refMessageId: assistantMsg.id,
+        ...(input.llmCallDetail
+          ? { detail: { ...input.llmCallDetail } }
+          : {}),
+      },
+    )
+    session.updatedAt = nowIso()
+    this.writeBack(loc, session)
+    return assistantMsg
   }
 
   rename(input: { id: string; scope: SessionScope; title: string; bookRoot?: string }): SessionRef {

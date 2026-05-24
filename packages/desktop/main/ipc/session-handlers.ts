@@ -155,6 +155,100 @@ export class SessionHandlers {
     return { userMsg, assistantMsg }
   }
 
+  async rewindTo(input: IpcRequest['session:rewind-to']): Promise<SessionRef> {
+    const session = this.readEither(input.sessionId)
+    if (!session) throw new Error(`Session not found: ${input.sessionId}`)
+    const locBase = this.locBaseFor(session)
+    this.deps.store.dropMessagesAfter({
+      ...locBase,
+      messageId: input.messageId,
+      inclusive: false,
+    })
+    const updated = this.readEither(session.id)
+    if (!updated) throw new Error(`Session vanished mid-rewind: ${session.id}`)
+    const ref = this.toRef(updated)
+    this.deps.broadcast('event:session-updated', { id: session.id, ref })
+    return ref
+  }
+
+  async regenerateLast(
+    input: IpcRequest['session:regenerate-last'],
+  ): Promise<IpcResponse['session:regenerate-last']> {
+    const session = this.readEither(input.sessionId)
+    if (!session) throw new Error(`Session not found: ${input.sessionId}`)
+    const lastAssistant = findLastAssistant(session.messages)
+    if (!lastAssistant) throw new Error('No assistant message to regenerate')
+    const provider = this.deps.providerStore.getActive()
+    if (!provider) throw new Error('No active provider configured')
+
+    const locBase = this.locBaseFor(session)
+    this.deps.store.dropMessagesAfter({
+      ...locBase,
+      messageId: lastAssistant.id,
+      inclusive: true,
+    })
+    const remaining = this.readEither(session.id)
+    if (!remaining) throw new Error(`Session vanished mid-regenerate: ${session.id}`)
+    const response = await this.chatForSession(remaining, provider)
+    const assistantMsg = this.deps.store.appendAssistantOnly({
+      ...locBase,
+      assistantText: response.content,
+      ...(response.usage ? { assistantTokens: response.usage } : {}),
+      llmCallDetail: {
+        model: provider.defaultModel,
+        latencyMs: response.latencyMs,
+        ...(response.usage ? { tokens: response.usage } : {}),
+      },
+    })
+    const updated = this.readEither(session.id)
+    if (!updated) throw new Error(`Session vanished mid-regenerate append: ${session.id}`)
+    this.deps.broadcast('event:session-updated', { id: session.id, ref: this.toRef(updated) })
+    return { assistantMsg }
+  }
+
+  async editAndResend(
+    input: IpcRequest['session:edit-and-resend'],
+  ): Promise<IpcResponse['session:edit-and-resend']> {
+    const session = this.readEither(input.sessionId)
+    if (!session) throw new Error(`Session not found: ${input.sessionId}`)
+    const target = session.messages.find((m) => m.id === input.messageId)
+    if (!target) throw new Error(`Message not found: ${input.messageId}`)
+    if (target.role !== 'user') throw new Error('Can only edit and resend a user message')
+    const provider = this.deps.providerStore.getActive()
+    if (!provider) throw new Error('No active provider configured')
+
+    const locBase = this.locBaseFor(session)
+    this.deps.store.updateMessageContent({
+      ...locBase,
+      messageId: input.messageId,
+      newContent: input.newContent,
+    })
+    this.deps.store.dropMessagesAfter({
+      ...locBase,
+      messageId: input.messageId,
+      inclusive: false,
+    })
+    const remaining = this.readEither(session.id)
+    if (!remaining) throw new Error(`Session vanished mid-edit: ${session.id}`)
+    const response = await this.chatForSession(remaining, provider)
+    const assistantMsg = this.deps.store.appendAssistantOnly({
+      ...locBase,
+      assistantText: response.content,
+      ...(response.usage ? { assistantTokens: response.usage } : {}),
+      llmCallDetail: {
+        model: provider.defaultModel,
+        latencyMs: response.latencyMs,
+        ...(response.usage ? { tokens: response.usage } : {}),
+      },
+    })
+    const updated = this.readEither(session.id)
+    if (!updated) throw new Error(`Session vanished mid-edit append: ${session.id}`)
+    const editedMsg = updated.messages.find((m) => m.id === input.messageId)
+    if (!editedMsg) throw new Error(`Edited message vanished: ${input.messageId}`)
+    this.deps.broadcast('event:session-updated', { id: session.id, ref: this.toRef(updated) })
+    return { editedMsg, assistantMsg }
+  }
+
   async rename(input: IpcRequest['session:rename']): Promise<SessionRef> {
     const session = this.readEither(input.id)
     if (!session) throw new Error(`Session not found: ${input.id}`)
@@ -265,6 +359,49 @@ export class SessionHandlers {
     return { id: session.id, scope: 'book', bookRoot: current.summary.path }
   }
 
+  private requireBookRoot(): string {
+    const current = this.deps.bookManager.getCurrent()
+    if (!current) throw new Error('Book scope requires active book')
+    return current.summary.path
+  }
+
+  private locBaseFor(
+    session: Session,
+  ): { id: string; scope: 'scratch' } | { id: string; scope: 'book'; bookRoot: string } {
+    if (session.scope === 'scratch') return { id: session.id, scope: 'scratch' }
+    return { id: session.id, scope: 'book', bookRoot: this.requireBookRoot() }
+  }
+
+  private async chatForSession(
+    session: Session,
+    provider: ProviderLike,
+  ): Promise<{ content: string; usage?: { prompt: number; completion: number }; latencyMs: number }> {
+    const llm = this.deps.pipelineHost.buildLLMClient()
+    const systemMsg = lookupSystemPrompt(session.systemPromptKey)
+    const llmMessages: LlmChatMessage[] = [
+      { role: 'system', content: systemMsg },
+      ...session.messages.map((m) => ({ role: m.role, content: m.content })),
+    ]
+    const startedAt = Date.now()
+    const response = await llm.chat({
+      agent: pickAgentName(session) as 'reviser' | 'planner',
+      stage: 'chat' as Parameters<InstrumentedLLMClient['chat']>[0]['stage'],
+      bookId: session.bookId ?? 'scratch',
+      messages: llmMessages,
+      route: {
+        matched: false,
+        provider: 'openai-like',
+        model: provider.defaultModel,
+        temperature: provider.temperature,
+      },
+    })
+    return {
+      content: response.content,
+      ...(response.usage ? { usage: response.usage } : {}),
+      latencyMs: Date.now() - startedAt,
+    }
+  }
+
   private toRef(session: Session): SessionRef {
     return {
       id: session.id,
@@ -297,6 +434,15 @@ export function wireSessionHandlers(deps: SessionHandlersDeps): void {
   ipcMain.handle('session:append-message', (_e, input: IpcRequest['session:append-message']) =>
     h.appendMessage(input),
   )
+  ipcMain.handle('session:rewind-to', (_e, input: IpcRequest['session:rewind-to']) =>
+    h.rewindTo(input),
+  )
+  ipcMain.handle('session:regenerate-last', (_e, input: IpcRequest['session:regenerate-last']) =>
+    h.regenerateLast(input),
+  )
+  ipcMain.handle('session:edit-and-resend', (_e, input: IpcRequest['session:edit-and-resend']) =>
+    h.editAndResend(input),
+  )
   ipcMain.handle('session:rename', (_e, input: IpcRequest['session:rename']) => h.rename(input))
   ipcMain.handle('session:delete', (_e, input: IpcRequest['session:delete']) => h.delete(input))
   ipcMain.handle('session:adopt-to-book', (_e, input: IpcRequest['session:adopt-to-book']) =>
@@ -328,4 +474,12 @@ function takeLastTurns(messages: readonly ChatMessage[], maxPairs: number): Chat
   // last 2*maxPairs entries cover up to maxPairs user/assistant pairs
   const start = Math.max(0, filtered.length - maxPairs * 2)
   return filtered.slice(start)
+}
+
+function findLastAssistant(messages: readonly ChatMessage[]): ChatMessage | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]!
+    if (msg.role === 'assistant') return msg
+  }
+  return null
 }

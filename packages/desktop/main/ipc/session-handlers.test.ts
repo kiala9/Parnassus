@@ -200,6 +200,170 @@ describe('SessionHandlers (basic 6 channels)', () => {
     ).rejects.toThrow(/not found/i)
   })
 
+  it('rewind-to drops messages after the target and drops linked events', async () => {
+    const ref = await handlers.createScratch({})
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'u1',
+      assistantText: 'a1',
+    })
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'u2',
+      assistantText: 'a2',
+    })
+    const before = store.read({ id: ref.id, scope: 'scratch' })!
+    const targetId = before.messages[1]!.id
+    broadcast.mockClear()
+
+    const updated = await handlers.rewindTo({ sessionId: ref.id, messageId: targetId })
+
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(updated.messageCount).toBe(2)
+    expect(session.messages.map((m) => m.content)).toEqual(['u1', 'a1'])
+    expect(session.events).toHaveLength(3)
+    expect(session.events.map((e) => e.refMessageId)).toEqual([
+      before.messages[0]!.id,
+      before.messages[1]!.id,
+      before.messages[1]!.id,
+    ])
+    expect(broadcast).toHaveBeenCalledWith(
+      'event:session-updated',
+      expect.objectContaining({ id: ref.id, ref: expect.objectContaining({ messageCount: 2 }) }),
+    )
+  })
+
+  it('regenerate-last throws when no assistant message exists', async () => {
+    const ref = await handlers.createScratch({})
+    const appended = store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'user only',
+      assistantText: 'remove me',
+    })
+    store.dropMessagesAfter({
+      id: ref.id,
+      scope: 'scratch',
+      messageId: appended.assistantMsg.id,
+      inclusive: true,
+    })
+
+    await expect(handlers.regenerateLast({ sessionId: ref.id })).rejects.toThrow(
+      /No assistant message/,
+    )
+  })
+
+  it('regenerate-last drops the last assistant, appends a new assistant, and broadcasts update', async () => {
+    const ref = await handlers.createScratch({})
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'u1',
+      assistantText: 'a1',
+    })
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'u2',
+      assistantText: 'stale assistant',
+    })
+    pipelineHost.buildLLMClient = vi.fn(() => ({
+      chat: async () => ({
+        content: 'regenerated assistant',
+        provider: 'mock',
+        model: 'gpt-mock',
+        durationMs: 1,
+        usage: { prompt: 7, completion: 2 },
+      }),
+    })) as never
+    broadcast.mockClear()
+
+    const result = await handlers.regenerateLast({ sessionId: ref.id })
+
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(result.assistantMsg.content).toBe('regenerated assistant')
+    expect(session.messages.map((m) => m.content)).toEqual([
+      'u1',
+      'a1',
+      'u2',
+      'regenerated assistant',
+    ])
+    expect(session.messages.some((m) => m.content === 'stale assistant')).toBe(false)
+    expect(broadcast).toHaveBeenCalledWith(
+      'event:session-updated',
+      expect.objectContaining({ id: ref.id }),
+    )
+  })
+
+  it('edit-and-resend updates user content, drops the prior assistant, and appends a new assistant', async () => {
+    const ref = await handlers.createScratch({})
+    const appended = store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'old user',
+      assistantText: 'old assistant',
+    })
+    pipelineHost.buildLLMClient = vi.fn(() => ({
+      chat: async () => ({
+        content: 'new assistant',
+        provider: 'mock',
+        model: 'gpt-mock',
+        durationMs: 1,
+        usage: { prompt: 6, completion: 3 },
+      }),
+    })) as never
+
+    const result = await handlers.editAndResend({
+      sessionId: ref.id,
+      messageId: appended.userMsg.id,
+      newContent: 'edited user',
+    })
+
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(result.editedMsg.content).toBe('edited user')
+    expect(result.assistantMsg.content).toBe('new assistant')
+    expect(session.messages.map((m) => m.content)).toEqual(['edited user', 'new assistant'])
+  })
+
+  it('edit-and-resend throws when targeting an assistant message', async () => {
+    const ref = await handlers.createScratch({})
+    const appended = store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'user',
+      assistantText: 'assistant',
+    })
+
+    await expect(
+      handlers.editAndResend({
+        sessionId: ref.id,
+        messageId: appended.assistantMsg.id,
+        newContent: 'edited assistant',
+      }),
+    ).rejects.toThrow(/user message/i)
+  })
+
+  it('edit-and-resend throws when no active provider is configured', async () => {
+    const ref = await handlers.createScratch({})
+    const appended = store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'user',
+      assistantText: 'assistant',
+    })
+    providerStore.getActive = () => null
+
+    await expect(
+      handlers.editAndResend({
+        sessionId: ref.id,
+        messageId: appended.userMsg.id,
+        newContent: 'edited user',
+      }),
+    ).rejects.toThrow(/No active provider configured/)
+  })
+
   it('rename updates title and broadcasts session-updated', async () => {
     const ref = await handlers.createScratch({})
     broadcast.mockClear()

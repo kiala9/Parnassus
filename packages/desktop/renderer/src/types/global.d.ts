@@ -56,6 +56,13 @@ declare global {
         createInBook: (bookId: string, title?: string) => Promise<SessionRef>
         read: (id: string) => Promise<Session>
         appendMessage: (sessionId: string, text: string) => Promise<IpcResponse['session:append-message']>
+        rewindTo: (sessionId: string, messageId: string) => Promise<IpcResponse['session:rewind-to']>
+        regenerateLast: (sessionId: string) => Promise<IpcResponse['session:regenerate-last']>
+        editAndResend: (
+          sessionId: string,
+          messageId: string,
+          newContent: string,
+        ) => Promise<IpcResponse['session:edit-and-resend']>
         rename: (id: string, title: string) => Promise<SessionRef>
         delete: (id: string) => Promise<void>
         adoptToBook: (sessionId: string, bookCreate: IpcRequest['book:create']) => Promise<IpcResponse['session:adopt-to-book']>
