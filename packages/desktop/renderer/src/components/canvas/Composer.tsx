@@ -242,12 +242,6 @@ export function Composer({
           </button>
         </div>
       </div>
-      {sending && (
-        <div className="composer-thinking-row" aria-live="polite">
-          <span className="composer-thinking-dot" aria-hidden />
-          <span>思考中...</span>
-        </div>
-      )}
       <div className="composer-meta">
         <div className="composer-chip-wrap">
           <button

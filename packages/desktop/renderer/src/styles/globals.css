@@ -291,18 +291,18 @@ button{font-family:inherit;cursor:pointer}
   border-radius:var(--r-sm);
 }
 .composer-error-dismiss:hover{background:rgba(255,255,255,.08)}
-.composer-thinking-row{
-  max-width:720px;margin:6px auto 0;padding:0 4px;
-  display:flex;align-items:center;gap:8px;
+.msg-thinking .msg-body{padding-top:6px}
+.msg-thinking-label{
+  display:inline-flex;align-items:center;gap:8px;
   color:var(--text-3);
-  font:400 12px/1.4 var(--font-sans);
+  font:400 13px var(--font-sans);
 }
-.composer-thinking-dot{
+.msg-thinking-dot{
   width:7px;height:7px;border-radius:50%;
   background:var(--brand);
-  animation:composer-thinking-pulse 1.2s ease-in-out infinite;
+  animation:msg-thinking-pulse 1.2s ease-in-out infinite;
 }
-@keyframes composer-thinking-pulse{
+@keyframes msg-thinking-pulse{
   0%,100%{opacity:.35;transform:scale(.8)}
   50%{opacity:1;transform:scale(1)}
 }

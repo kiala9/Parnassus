@@ -4,6 +4,7 @@ import type { ChatMessage } from '../../../../shared/session'
 
 export interface ThreadProps {
   messages: ChatMessage[]
+  sending?: boolean
 }
 
 function fmtTime(iso: string): string {
@@ -15,11 +16,11 @@ function fmtTime(iso: string): string {
   }
 }
 
-export function Thread({ messages }: ThreadProps) {
+export function Thread({ messages, sending = false }: ThreadProps) {
   const endRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [messages.length])
+  }, [messages.length, sending])
 
   return (
     <div className="thread">
@@ -33,6 +34,19 @@ export function Thread({ messages }: ThreadProps) {
             msgIdx={i}
           />
         ))}
+        {sending && (
+          <div className="msg msg-assistant msg-thinking" aria-live="polite">
+            <div className="msg-avatar" aria-hidden="true">
+              M
+            </div>
+            <div className="msg-body">
+              <div className="msg-thinking-label">
+                <span className="msg-thinking-dot" aria-hidden />
+                <span>思考中...</span>
+              </div>
+            </div>
+          </div>
+        )}
         <div ref={endRef} aria-hidden />
       </div>
     </div>

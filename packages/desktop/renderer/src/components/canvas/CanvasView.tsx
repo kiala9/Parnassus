@@ -66,7 +66,10 @@ export function CanvasView({
         onBeginChapter={onBeginChapter}
         runInFlight={runInFlight}
       />
-      <Thread messages={sessionState.session?.messages ?? []} />
+      <Thread
+        messages={sessionState.session?.messages ?? []}
+        sending={sessionState.sending}
+      />
       <Composer
         onSend={sessionState.appendMessage}
         sending={sessionState.sending}
