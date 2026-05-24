@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
 import { useActiveSession } from '../../hooks/use-active-session'
@@ -36,6 +37,14 @@ export function CanvasView({
   const sessionState = useSession(activeSessionId)
   const { providers } = useProviders()
   const hasActiveProvider = providers.some((p) => p.isActive)
+  const [composerInjection, setComposerInjection] = useState<string | null>(null)
+
+  const handleRewind = async (messageId: string) => {
+    const target = sessionState.session?.messages.find((m) => m.id === messageId)
+    if (!target) return
+    await sessionState.rewindTo(messageId)
+    setComposerInjection(target.content)
+  }
 
   if (!current && !activeSessionId) {
     return (
@@ -70,7 +79,7 @@ export function CanvasView({
         messages={sessionState.session?.messages ?? []}
         sending={sessionState.sending}
         onRetry={() => sessionState.regenerate()}
-        onRewind={(messageId) => sessionState.rewindTo(messageId)}
+        onRewind={handleRewind}
         onEdit={(messageId, newContent) => sessionState.editAndResend(messageId, newContent)}
         actionsDisabled={sessionState.sending}
       />
@@ -81,6 +90,8 @@ export function CanvasView({
         onClearError={sessionState.clearError}
         onOpenSettings={onOpenSettings}
         hasActiveProvider={hasActiveProvider}
+        injectedText={composerInjection}
+        onInjectedTextConsumed={() => setComposerInjection(null)}
       />
     </main>
   )

@@ -54,7 +54,7 @@ export function Thread({
             isLastAssistant={i === lastAssistantIndex}
             disabled={actionsDisabled}
             onRetry={i === lastAssistantIndex ? onRetry : undefined}
-            onRewind={onRewind ? () => onRewind(msg.id) : undefined}
+            onRewind={msg.role === 'user' && onRewind ? () => onRewind(msg.id) : undefined}
             onEdit={msg.role === 'user' && onEdit ? (newContent) => onEdit(msg.id, newContent) : undefined}
           />
         ))}

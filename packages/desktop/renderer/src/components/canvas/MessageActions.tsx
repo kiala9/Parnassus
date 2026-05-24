@@ -58,22 +58,19 @@ export function MessageActions({
           <ActionButton title="编辑" disabled={disabled || !onEdit} onClick={onEdit}>
             <IconEdit size={12} />
           </ActionButton>
-          <ActionButton title="回退到此处" disabled={disabled || !onRewind} onClick={onRewind}>
-            <IconRewind size={12} />
-          </ActionButton>
+          {onRewind && (
+            <ActionButton title="回退到此处" disabled={disabled} onClick={onRewind}>
+              <IconRewind size={12} />
+            </ActionButton>
+          )}
         </>
       )}
       {role === 'assistant' && (
         <>
           {isLastAssistant && (
-            <>
-              <ActionButton title="重试" disabled={disabled || !onRetry} onClick={onRetry}>
-                <IconRetry size={12} />
-              </ActionButton>
-              <ActionButton title="回退到此处" disabled={disabled || !onRewind} onClick={onRewind}>
-                <IconRewind size={12} />
-              </ActionButton>
-            </>
+            <ActionButton title="重试" disabled={disabled || !onRetry} onClick={onRetry}>
+              <IconRetry size={12} />
+            </ActionButton>
           )}
           <ActionButton title="侧聊" disabled={disabled || !onSideChat} onClick={onSideChat}>
             <IconSideChat size={12} />

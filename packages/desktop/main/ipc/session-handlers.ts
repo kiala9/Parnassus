@@ -162,7 +162,7 @@ export class SessionHandlers {
     this.deps.store.dropMessagesAfter({
       ...locBase,
       messageId: input.messageId,
-      inclusive: false,
+      inclusive: true,
     })
     const updated = this.readEither(session.id)
     if (!updated) throw new Error(`Session vanished mid-rewind: ${session.id}`)

@@ -19,6 +19,23 @@ function fakeSession(overrides: Partial<Session> = {}): Session {
   }
 }
 
+function fakeMessage(id: string, role: ChatMessage['role'], content: string): ChatMessage {
+  return {
+    id,
+    role,
+    content,
+    createdAt: '2026-05-24T10:01:00Z',
+  }
+}
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
 describe('useSession', () => {
   let mockSession: Session
   let mockListeners: { [k: string]: ((...args: unknown[]) => void)[] }
@@ -178,6 +195,49 @@ describe('useSession', () => {
     expect(regenerateCalls).toEqual(['session-abc-123456'])
   })
 
+  it('regenerate hides the last assistant while IPC is in flight', async () => {
+    mockSession = fakeSession({
+      messages: [
+        fakeMessage('msg-u1', 'user', 'first'),
+        fakeMessage('msg-a1', 'assistant', 'first reply'),
+        fakeMessage('msg-u2', 'user', 'second'),
+        fakeMessage('msg-a2', 'assistant', 'stale reply'),
+      ],
+    })
+    const pending = deferred<{ assistantMsg: ChatMessage }>()
+    ;(window as {
+      muses?: { session: { regenerateLast: (sessionId: string) => Promise<{ assistantMsg: ChatMessage }> } }
+    }).muses!.session.regenerateLast = vi.fn((sessionId: string) => {
+      regenerateCalls.push(sessionId)
+      return pending.promise
+    })
+    const { result } = renderHook(() => useSession('session-abc-123456'))
+    await waitFor(() => expect(result.current.session?.messages).toHaveLength(4))
+
+    let p: Promise<void> | null = null
+    act(() => {
+      p = result.current.regenerate()
+    })
+
+    expect(result.current.session?.messages.map((m) => m.id)).toEqual([
+      'msg-u1',
+      'msg-a1',
+      'msg-u2',
+    ])
+    expect(result.current.sending).toBe(true)
+
+    await act(async () => {
+      pending.resolve({ assistantMsg: fakeMessage('msg-regen', 'assistant', 'regenerated') })
+      await p
+    })
+    expect(result.current.session?.messages.map((m) => m.id)).toEqual([
+      'msg-u1',
+      'msg-a1',
+      'msg-u2',
+      'msg-a2',
+    ])
+  })
+
   it('rewindTo triggers IPC without flipping sending', async () => {
     const { result } = renderHook(() => useSession('session-abc-123456'))
     await waitFor(() => expect(result.current.session).not.toBeNull())
@@ -214,6 +274,62 @@ describe('useSession', () => {
         messageId: 'msg-1',
         newContent: 'edited text',
       },
+    ])
+  })
+
+  it('editAndResend hides the old assistant after the edited user while IPC is in flight', async () => {
+    mockSession = fakeSession({
+      messages: [
+        fakeMessage('msg-u1', 'user', 'old prompt'),
+        fakeMessage('msg-a1', 'assistant', 'old reply'),
+        fakeMessage('msg-u2', 'user', 'later prompt'),
+        fakeMessage('msg-a2', 'assistant', 'later reply'),
+      ],
+    })
+    const pending = deferred<{ editedMsg: ChatMessage; assistantMsg: ChatMessage }>()
+    ;(window as {
+      muses?: {
+        session: {
+          editAndResend: (
+            sessionId: string,
+            messageId: string,
+            newContent: string,
+          ) => Promise<{ editedMsg: ChatMessage; assistantMsg: ChatMessage }>
+        }
+      }
+    }).muses!.session.editAndResend = vi.fn(
+      (sessionId: string, messageId: string, newContent: string) => {
+        editCalls.push({ sessionId, messageId, newContent })
+        return pending.promise
+      },
+    )
+    const { result } = renderHook(() => useSession('session-abc-123456'))
+    await waitFor(() => expect(result.current.session?.messages).toHaveLength(4))
+
+    let p: Promise<void> | null = null
+    act(() => {
+      p = result.current.editAndResend('msg-u1', 'edited prompt')
+    })
+
+    expect(result.current.session?.messages.map((m) => m.id)).toEqual([
+      'msg-u1',
+      'msg-u2',
+      'msg-a2',
+    ])
+    expect(result.current.sending).toBe(true)
+
+    await act(async () => {
+      pending.resolve({
+        editedMsg: fakeMessage('msg-u1', 'user', 'edited prompt'),
+        assistantMsg: fakeMessage('msg-edit-reply', 'assistant', 'edited reply'),
+      })
+      await p
+    })
+    expect(result.current.session?.messages.map((m) => m.id)).toEqual([
+      'msg-u1',
+      'msg-a1',
+      'msg-u2',
+      'msg-a2',
     ])
   })
 

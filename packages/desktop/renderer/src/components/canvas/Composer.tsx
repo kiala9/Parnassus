@@ -55,6 +55,8 @@ export interface ComposerProps {
   onOpenSettings: () => void
   hasActiveProvider: boolean
   initialAttachments?: { id: string; text: string }[]
+  injectedText?: string | null
+  onInjectedTextConsumed?: () => void
 }
 
 export function Composer({
@@ -65,6 +67,8 @@ export function Composer({
   onOpenSettings,
   hasActiveProvider,
   initialAttachments = [],
+  injectedText,
+  onInjectedTextConsumed,
 }: ComposerProps) {
   const [text, setText] = useState('')
   const [slashIdx, setSlashIdx] = useState(0)
@@ -91,6 +95,14 @@ export function Composer({
   useEffect(() => {
     setSlashOpen(slashLiteral)
   }, [slashLiteral])
+
+  useEffect(() => {
+    if (typeof injectedText === 'string') {
+      setText(injectedText)
+      textareaRef.current?.focus()
+      onInjectedTextConsumed?.()
+    }
+  }, [injectedText, onInjectedTextConsumed])
 
   useEffect(() => {
     const onClick = (e: globalThis.MouseEvent) => {

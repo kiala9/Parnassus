@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '../../../shared/session'
 
 export interface UseSessionResult {
@@ -25,6 +25,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
   const [loading, setLoading] = useState(false)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [pendingReplaceIds, setPendingReplaceIds] = useState<Set<string>>(new Set())
   const currentIdRef = useRef<string | null>(null)
 
   useEffect(() => {
@@ -32,6 +33,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
     if (!sessionId) {
       setSession(null)
       setLoading(false)
+      setPendingReplaceIds(new Set())
       return
     }
     setLoading(true)
@@ -62,6 +64,14 @@ export function useSession(sessionId: string | null): UseSessionResult {
     }
   }, [sessionId])
 
+  const visibleSession = useMemo(() => {
+    if (!session || pendingReplaceIds.size === 0) return session
+    return {
+      ...session,
+      messages: session.messages.filter((m) => !pendingReplaceIds.has(m.id)),
+    }
+  }, [session, pendingReplaceIds])
+
   const appendMessage = useCallback(
     async (text: string) => {
       if (!sessionId) throw new Error('No active session')
@@ -87,6 +97,10 @@ export function useSession(sessionId: string | null): UseSessionResult {
         setError(err.message)
         throw err
       }
+      const lastAssistant = [...(session?.messages ?? [])]
+        .reverse()
+        .find((m) => m.role === 'assistant')
+      if (lastAssistant) setPendingReplaceIds(new Set([lastAssistant.id]))
       setSending(true)
       setError(null)
       try {
@@ -97,9 +111,10 @@ export function useSession(sessionId: string | null): UseSessionResult {
         throw e
       } finally {
         setSending(false)
+        setPendingReplaceIds(new Set())
       }
     },
-    [sessionId],
+    [session, sessionId],
   )
 
   const rewindTo = useCallback(
@@ -109,6 +124,10 @@ export function useSession(sessionId: string | null): UseSessionResult {
         setError(err.message)
         throw err
       }
+      const targetIdx = session?.messages.findIndex((m) => m.id === messageId) ?? -1
+      if (session && targetIdx >= 0) {
+        setPendingReplaceIds(new Set(session.messages.slice(targetIdx).map((m) => m.id)))
+      }
       setError(null)
       try {
         await window.muses?.session.rewindTo(sessionId, messageId)
@@ -116,9 +135,11 @@ export function useSession(sessionId: string | null): UseSessionResult {
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
         throw e
+      } finally {
+        setPendingReplaceIds(new Set())
       }
     },
-    [sessionId],
+    [session, sessionId],
   )
 
   const editAndResend = useCallback(
@@ -128,6 +149,12 @@ export function useSession(sessionId: string | null): UseSessionResult {
         setError(err.message)
         throw err
       }
+      const editedIdx = session?.messages.findIndex((m) => m.id === messageId) ?? -1
+      const oldAssistant =
+        session && editedIdx >= 0
+          ? session.messages.slice(editedIdx + 1).find((m) => m.role === 'assistant')
+          : undefined
+      if (oldAssistant) setPendingReplaceIds(new Set([oldAssistant.id]))
       setSending(true)
       setError(null)
       try {
@@ -138,9 +165,10 @@ export function useSession(sessionId: string | null): UseSessionResult {
         throw e
       } finally {
         setSending(false)
+        setPendingReplaceIds(new Set())
       }
     },
-    [sessionId],
+    [session, sessionId],
   )
 
   const rename = useCallback(
@@ -154,7 +182,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
   const clearError = useCallback(() => setError(null), [])
 
   return {
-    session,
+    session: visibleSession,
     loading,
     sending,
     error,

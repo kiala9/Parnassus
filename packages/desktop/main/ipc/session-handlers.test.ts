@@ -200,7 +200,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
     ).rejects.toThrow(/not found/i)
   })
 
-  it('rewind-to drops messages after the target and drops linked events', async () => {
+  it('rewind-to drops the target message, following messages, and linked events', async () => {
     const ref = await handlers.createScratch({})
     store.appendMessages({
       id: ref.id,
@@ -215,7 +215,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
       assistantText: 'a2',
     })
     const before = store.read({ id: ref.id, scope: 'scratch' })!
-    const targetId = before.messages[1]!.id
+    const targetId = before.messages[2]!.id
     broadcast.mockClear()
 
     const updated = await handlers.rewindTo({ sessionId: ref.id, messageId: targetId })
@@ -223,6 +223,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
     const session = store.read({ id: ref.id, scope: 'scratch' })!
     expect(updated.messageCount).toBe(2)
     expect(session.messages.map((m) => m.content)).toEqual(['u1', 'a1'])
+    expect(session.messages.some((m) => m.id === targetId)).toBe(false)
     expect(session.events).toHaveLength(3)
     expect(session.events.map((e) => e.refMessageId)).toEqual([
       before.messages[0]!.id,

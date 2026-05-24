@@ -75,8 +75,6 @@ export function Message({
 
   useEffect(() => {
     setDraft(content)
-    setIsEditing(false)
-    setSaving(false)
   }, [content])
 
   useEffect(() => {
@@ -102,6 +100,7 @@ export function Message({
     try {
       await onEdit(draft)
       setIsEditing(false)
+      setDraft(content)
     } finally {
       setSaving(false)
     }
