@@ -30,6 +30,9 @@ const api = {
     minimize: (): void => ipcRenderer.send('window:minimize'),
     maximize: (): void => ipcRenderer.send('window:maximize'),
     close: (): void => ipcRenderer.send('window:close'),
+    isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:is-maximized'),
+    onMaximizedChange: (cb: (maximized: boolean) => void): (() => void) =>
+      subscribe('window:maximized-change', cb),
   },
   pipeline: {
     status: (): Promise<PipelineStatus> => ipcRenderer.invoke('pipeline:status'),

@@ -83,6 +83,13 @@ function createWindow(): BrowserWindow {
   win.on('resized', saveBounds)
   win.on('moved', saveBounds)
 
+  win.on('maximize', () => {
+    win.webContents.send('window:maximized-change', true)
+  })
+  win.on('unmaximize', () => {
+    win.webContents.send('window:maximized-change', false)
+  })
+
   return win
 }
 
@@ -99,6 +106,9 @@ function wireWindowControls(): void {
   ipcMain.on('window:close', (e) =>
     BrowserWindow.fromWebContents(e.sender)?.close(),
   )
+  ipcMain.handle('window:is-maximized', (e) => {
+    return BrowserWindow.fromWebContents(e.sender)?.isMaximized() ?? false
+  })
 }
 
 void app.whenReady().then(() => {

@@ -58,6 +58,13 @@ export const IconMaximize = (p: IconProps) => (
   </Ic>
 )
 
+export const IconRestore = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M6.5 3.5h5a1 1 0 0 1 1 1v5" strokeWidth="1.35" />
+    <rect x="3.5" y="6.5" width="6" height="6" rx="1" strokeWidth="1.35" />
+  </Ic>
+)
+
 export const IconBook = (p: IconProps) => (
   <Ic {...p}>
     <path d="M3.5 2.5C3.5 2.5 5.2 2 8 2s4.5.5 4.5.5v11C12.5 13 10.8 12.5 8 12.5s-4.5.5-4.5.5V2.5Z" strokeWidth="1.35" />

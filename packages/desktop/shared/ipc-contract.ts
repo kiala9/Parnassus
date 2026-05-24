@@ -100,6 +100,7 @@ export interface IpcRequest {
   'pipeline:status': void
   'settings:get-theme': void
   'settings:set-theme': { theme: Theme }
+  'window:is-maximized': void
 
   // P1: providers
   'provider:list': void
@@ -169,6 +170,7 @@ export interface IpcResponse {
   'pipeline:status': PipelineStatus
   'settings:get-theme': Theme
   'settings:set-theme': void
+  'window:is-maximized': boolean
 
   // P1: providers
   'provider:list': ProviderProfile[]         // apiKey field redacted to '***'
@@ -224,6 +226,7 @@ export interface RendererEvents {
   // existing
   'event:muses': MusesEvent
   'event:log': LogLine
+  'window:maximized-change': boolean
 
   // P1
   'event:pipeline-phase': {

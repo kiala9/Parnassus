@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react'
-import { IconMaximize, IconMinus, IconSearch, IconSidebarLeft, IconX } from '../icons'
+import { type ReactNode, useEffect, useState, type MouseEvent } from 'react'
+import { IconMaximize, IconMinus, IconRestore, IconSearch, IconSidebarLeft, IconX } from '../icons'
 import { SessionTabStrip } from './SessionTabStrip'
 import type { SessionTab } from '../../hooks/use-tabs'
 
@@ -30,8 +30,27 @@ export function AppTitleBar({
   onAddTab,
   trailing,
 }: AppTitleBarProps) {
+  const [isMaximized, setIsMaximized] = useState(false)
+
+  useEffect(() => {
+    window.muses.window.isMaximized().then(setIsMaximized)
+    return window.muses.window.onMaximizedChange(setIsMaximized)
+  }, [])
+
+  const handleDoubleClick = (e: MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement
+    if (target.closest('button, a, input, select, textarea')) {
+      return
+    }
+    window.muses.window.maximize()
+  }
+
   return (
-    <header className="title-bar" role="banner">
+    <header
+      className="title-bar"
+      role="banner"
+      onDoubleClick={handleDoubleClick}
+    >
       <div className="title-bar-leading">
         <button
           className="title-bar-btn"
@@ -74,10 +93,10 @@ export function AppTitleBar({
         </button>
         <button
           className="wctl wctl-max"
-          aria-label="Maximize"
+          aria-label={isMaximized ? "Restore" : "Maximize"}
           onClick={() => window.muses.window.maximize()}
         >
-          <IconMaximize size={11} />
+          {isMaximized ? <IconRestore size={11} /> : <IconMaximize size={11} />}
         </button>
         <button
           className="wctl wctl-close"

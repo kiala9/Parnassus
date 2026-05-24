@@ -24,6 +24,8 @@ declare global {
         minimize: () => void
         maximize: () => void
         close: () => void
+        isMaximized: () => Promise<boolean>
+        onMaximizedChange: (cb: (maximized: boolean) => void) => () => void
       }
       pipeline: {
         status: () => Promise<PipelineStatus>
