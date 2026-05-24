@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
-import { useActiveSession } from '../../hooks/use-active-session'
 import { useSession } from '../../hooks/use-session'
 import { useProviders } from '../../hooks/use-providers'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
@@ -10,6 +9,7 @@ import { Thread } from './Thread'
 import { NoBookEmptyState } from '../empty-state/NoBookEmptyState'
 
 export interface CanvasViewProps {
+  activeSessionId: string | null
   onToggleRightSidebar: () => void
   isRightSidebarVisible: boolean
   onTogglePipeline: () => void
@@ -22,6 +22,7 @@ export interface CanvasViewProps {
 }
 
 export function CanvasView({
+  activeSessionId,
   onToggleRightSidebar,
   isRightSidebarVisible,
   onTogglePipeline,
@@ -33,7 +34,6 @@ export function CanvasView({
   onOpenSettings,
 }: CanvasViewProps) {
   const { current } = useBook()
-  const { activeSessionId } = useActiveSession()
   const sessionState = useSession(activeSessionId)
   const { providers } = useProviders()
   const hasActiveProvider = providers.some((p) => p.isActive)
@@ -61,6 +61,22 @@ export function CanvasView({
           onOpenExisting={onOpenBookPicker}
           onCreateNew={onOpenNewBookWizard}
         />
+      </main>
+    )
+  }
+
+  if (activeSessionId === null && current) {
+    return (
+      <main className="canvas" aria-label="Writing canvas">
+        <CanvasUtilityBar
+          onToggleRightSidebar={onToggleRightSidebar}
+          isRightSidebarVisible={isRightSidebarVisible}
+          onTogglePipeline={onTogglePipeline}
+          isPipelineOpen={isPipelineOpen}
+          onBeginChapter={onBeginChapter}
+          runInFlight={runInFlight}
+        />
+        <div className="canvas-empty">No active session — open one from the sidebar</div>
       </main>
     )
   }

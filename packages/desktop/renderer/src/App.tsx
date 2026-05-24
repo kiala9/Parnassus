@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppTitleBar } from './components/titlebar/AppTitleBar'
 import { ProviderBadge } from './components/titlebar/ProviderBadge'
 import { SidebarContent } from './components/sidebar/SidebarContent'
@@ -13,14 +13,25 @@ import { SettingsModal } from './components/settings/SettingsModal'
 import { BookPickerModal } from './components/book/BookPickerModal'
 import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
+import { useBook } from './hooks/use-book'
 import { useBeginChapter } from './hooks/use-begin-chapter'
-import { WORKSPACES, INITIAL_TABS } from './mock-data'
+import { WORKSPACES } from './mock-data'
+import type { ScopeRef, SessionRef } from '../../shared/session'
 
 type SidebarState = 'expanded' | 'collapsed'
 
 export function App() {
   useTheme()
-  const { tabs, activeId, setActiveId, addTab, closeTab } = useTabs(INITIAL_TABS)
+  const useBookHook = useBook()
+  const { current: currentBook } = useBookHook
+  const scope: ScopeRef = useMemo(
+    () =>
+      currentBook
+        ? { kind: 'book', bookId: currentBook.bookId }
+        : { kind: 'scratch' },
+    [currentBook?.bookId],
+  )
+  const { tabs, activeTabId, openSession, closeTab, setActive, newTab } = useTabs(scope)
   const [sidebarState, setSidebarState] = useState<SidebarState>('expanded')
   const [hoverPeek, setHoverPeek] = useState(false)
   const [rightOpen, setRightOpen] = useState(true)
@@ -82,6 +93,55 @@ export function App() {
     peekTimer.current = window.setTimeout(() => setHoverPeek(false), 210)
   }
 
+  async function preWriteScratchUiState(sessionId: string) {
+    const existing = await window.muses.uiState.read({ kind: 'scratch' })
+    const openTabs = existing.openTabs.includes(sessionId)
+      ? existing.openTabs
+      : [...existing.openTabs, sessionId]
+    await window.muses.uiState.write(
+      { kind: 'scratch' },
+      { openTabs, activeTabId: sessionId },
+    )
+  }
+
+  async function preWriteBookUiState(bookId: string, sessionId: string) {
+    const bookScope: ScopeRef = { kind: 'book', bookId }
+    const existing = await window.muses.uiState.read(bookScope)
+    const openTabs = existing.openTabs.includes(sessionId)
+      ? existing.openTabs
+      : [...existing.openTabs, sessionId]
+    await window.muses.uiState.write(bookScope, { openTabs, activeTabId: sessionId })
+  }
+
+  async function openSessionFromSidebar(ref: SessionRef) {
+    const current = useBookHook.current
+
+    if (ref.scope === 'scratch') {
+      if (current === null) {
+        openSession(ref.id)
+        return
+      }
+      await preWriteScratchUiState(ref.id)
+      await useBookHook.close()
+      return
+    }
+
+    if (ref.bookId === null) {
+      throw new Error(`Book session ${ref.id} is missing bookId`)
+    }
+    if (current?.bookId === ref.bookId) {
+      openSession(ref.id)
+      return
+    }
+
+    const targetBook = useBookHook.recent.find((book) => book.bookId === ref.bookId)
+    if (!targetBook) {
+      throw new Error(`Book ${ref.bookId} not in recent list`)
+    }
+    await preWriteBookUiState(targetBook.bookId, ref.id)
+    await useBookHook.open(targetBook.path)
+  }
+
   const shellStyle = {
     '--sidebar-col': expanded ? 'var(--w-sidebar)' : '0px',
     '--right-col': rightOpen ? 'var(--w-right-sidebar)' : '0px',
@@ -91,7 +151,7 @@ export function App() {
     <div className="app-shell" style={shellStyle}>
       <AppTitleBar
         tabs={tabs}
-        activeTabId={activeId}
+        activeTabId={activeTabId ?? ''}
         isSidebarPinned={expanded}
         onToggleSidebar={() =>
           setSidebarState((s) => (s === 'expanded' ? 'collapsed' : 'expanded'))
@@ -106,9 +166,9 @@ export function App() {
           if (!expanded) startLeave()
         }}
         onOpenSearch={() => setShowSearch(true)}
-        onSelectTab={setActiveId}
+        onSelectTab={setActive}
         onCloseTab={closeTab}
-        onAddTab={addTab}
+        onAddTab={() => void newTab()}
         trailing={<ProviderBadge onClick={() => setShowSettings(true)} />}
       />
       {expanded && <SidebarContent workspaces={WORKSPACES} />}
@@ -120,6 +180,7 @@ export function App() {
         />
       )}
       <CanvasView
+        activeSessionId={activeTabId}
         onToggleRightSidebar={() => setRightOpen((o) => !o)}
         isRightSidebarVisible={rightOpen}
         onTogglePipeline={() => setShowPipeline((s) => !s)}

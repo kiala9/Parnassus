@@ -1,13 +1,6 @@
 // Mock data ported from the Parnassus design prototype. Replaced with real
 // data once the IPC layer wires this UI to writing-core (Tasks 13-16).
 
-import type { SessionTab } from '../hooks/use-tabs'
-
-export const INITIAL_TABS: SessionTab[] = [
-  { id: 't1', title: '第三章修订' },
-  { id: 't2', title: '第二章结构讨论' },
-]
-
 export interface WorkspaceSession {
   title: string
   timestamp: string
