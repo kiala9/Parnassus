@@ -32,7 +32,14 @@ function activeMessages(session: Session): ChatMessage[] {
 export function useSession(sessionId: string | null): UseSessionResult {
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(false)
-  const [sending, setSending] = useState(false)
+  // `sending` is per-session (Map<id, in-flight count>) so the spinner +
+  // disabled-actions state SURVIVES session switches. If we used a single
+  // boolean and reset it on switch, switching back to a session with an LLM
+  // still in flight would re-enable Retry — letting the user trigger
+  // concurrent regenerate-last calls that race in main, produce duplicate
+  // versionIndex entries in the same group, and surface as duplicate
+  // assistant bubbles.
+  const [sendingBySession, setSendingBySession] = useState<Map<string, number>>(new Map())
   const [error, setError] = useState<string | null>(null)
   const [pendingReplaceIds, setPendingReplaceIds] = useState<Set<string>>(new Set())
   // Optimistic user message inserted into visibleSession the moment the
@@ -42,15 +49,33 @@ export function useSession(sessionId: string | null): UseSessionResult {
   const [pendingUserMsg, setPendingUserMsg] = useState<ChatMessage | null>(null)
   const currentIdRef = useRef<string | null>(null)
 
+  const sending = sessionId ? (sendingBySession.get(sessionId) ?? 0) > 0 : false
+
+  const incSending = useCallback((id: string) => {
+    setSendingBySession((prev) => {
+      const next = new Map(prev)
+      next.set(id, (next.get(id) ?? 0) + 1)
+      return next
+    })
+  }, [])
+  const decSending = useCallback((id: string) => {
+    setSendingBySession((prev) => {
+      const cur = prev.get(id) ?? 0
+      if (cur === 0) return prev
+      const next = new Map(prev)
+      if (cur <= 1) next.delete(id)
+      else next.set(id, cur - 1)
+      return next
+    })
+  }, [])
+
   useEffect(() => {
     currentIdRef.current = sessionId
-    // Reset ALL transient state on sessionId change — prevents previous
-    // session's in-flight UX (sending spinner, "思考中..." ghost bubble,
-    // optimistic pendingUserMsg, pendingReplaceIds for hide-during-retry,
-    // stale error banner) from "warping" onto the new tab when user switches
-    // mid-LLM.
+    // Reset VIEW-LOCAL state on session switch (clears warp from previous
+    // session's optimistic UX) but DELIBERATELY does NOT touch
+    // sendingBySession — that map is per-session by design so in-flight
+    // status survives switching tabs.
     setSession(null)
-    setSending(false)
     setError(null)
     setPendingReplaceIds(new Set())
     setPendingUserMsg(null)
@@ -135,7 +160,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         createdAt: new Date().toISOString(),
       }
       setPendingUserMsg(tempMsg)
-      setSending(true)
+      incSending(callId)
       setError(null)
       try {
         await window.muses?.session.appendMessage(callId, text)
@@ -146,11 +171,9 @@ export function useSession(sessionId: string | null): UseSessionResult {
         }
         throw e
       } finally {
-        // Only flip sending=false if still on the same session that started
-        // this send — otherwise we'd clobber the new session's own state.
-        if (currentIdRef.current === callId) {
-          setSending(false)
-        }
+        // sending is per-session via Map keyed by callId, so decSending
+        // naturally targets the right session — no currentIdRef guard needed.
+        decSending(callId)
       }
     },
     [sessionId],
@@ -168,7 +191,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         .reverse()
         .find((m) => m.role === 'assistant')
       if (lastAssistant) setPendingReplaceIds(new Set([lastAssistant.id]))
-      setSending(true)
+      incSending(callId)
       setError(null)
       try {
         await window.muses?.session.regenerateLast(callId)
@@ -178,8 +201,8 @@ export function useSession(sessionId: string | null): UseSessionResult {
         }
         throw e
       } finally {
+        decSending(callId)
         if (currentIdRef.current === callId) {
-          setSending(false)
           setPendingReplaceIds(new Set())
         }
       }
@@ -249,7 +272,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
           ? session.messages.slice(editedIdx + 1).find((m) => m.role === 'assistant')
           : undefined
       if (oldAssistant) setPendingReplaceIds(new Set([oldAssistant.id]))
-      setSending(true)
+      incSending(callId)
       setError(null)
       try {
         await window.muses?.session.editAndResend(callId, messageId, newContent)
@@ -259,8 +282,8 @@ export function useSession(sessionId: string | null): UseSessionResult {
         }
         throw e
       } finally {
+        decSending(callId)
         if (currentIdRef.current === callId) {
-          setSending(false)
           setPendingReplaceIds(new Set())
         }
       }
