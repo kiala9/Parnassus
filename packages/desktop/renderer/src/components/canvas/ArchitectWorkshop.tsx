@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
-  BookBibleDraft,
   BookBibleDraftEditableContent,
+  BookBibleDraftWithDiff,
 } from '../../../../shared/ipc-contract'
+import { checkHarness, type FieldDiffStats } from '../../../../shared/bookbible-diff'
 import {
   useBookBibleDrafts,
   type DraftSummary,
@@ -318,21 +319,89 @@ function statusBadge(status: DraftSummary['status']): ReactNode {
   }
 }
 
-function extractEditable(draft: BookBibleDraft): BookBibleDraftEditableContent {
+function extractEditable(draft: BookBibleDraftWithDiff): BookBibleDraftEditableContent {
   const { storyFrame, volumeMap, roles, bookRules, pendingHooks } = draft.architectOutput
   return { storyFrame, volumeMap, roles, bookRules, pendingHooks }
 }
 
+/**
+ * P2-8: Diff stats card rendered above the audit panel for any draft with
+ * parentIndex !== undefined. Three implicit states:
+ *   - showVerdict=true + harness.passed=false → unaudited + below threshold
+ *   - showVerdict=true + harness.passed=true  → unaudited + can reaudit
+ *   - showVerdict=false                       → audited child, just show stats
+ */
+function DiffStatsBody({
+  stats,
+  harness,
+  showVerdict,
+}: {
+  stats: ReadonlyArray<FieldDiffStats>
+  harness: { passed: boolean; reason?: string } | null
+  showVerdict: boolean
+}) {
+  const changed = stats.filter((s) => s.added + s.removed > 0)
+  const maxFieldDiff = changed.length > 0
+    ? Math.max(...changed.map((s) => s.added + s.removed))
+    : 0
+  return (
+    <div className="aw-diff-stats-body">
+      <div className="aw-diff-stats-fields">
+        {changed.length === 0 ? (
+          <span className="aw-diff-stats-empty">(无字段改动)</span>
+        ) : (
+          changed.map((s) => (
+            <span key={s.field} className="aw-diff-stats-field-chip">
+              {s.field}{' '}
+              <span className="aw-diff-stats-added">+{s.added}</span>
+              {' / '}
+              <span className="aw-diff-stats-removed">-{s.removed}</span>
+            </span>
+          ))
+        )}
+      </div>
+      {showVerdict && harness && (
+        <div
+          className={
+            harness.passed
+              ? 'aw-diff-stats-verdict-pass'
+              : 'aw-diff-stats-verdict-fail'
+          }
+        >
+          {harness.passed
+            ? `✓ 单字段最大改动 ${maxFieldDiff} ≥ 50 — 可申请重审`
+            : `⚠ ${harness.reason ?? 'harness check pending'}`}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const HOLD_DURATION_MS = 1500
+
 export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps) {
-  const { drafts, finalIndex, loading, openDraft } = useBookBibleDrafts(bookId)
+  const { drafts, finalIndex, loading, openDraft, requestRevisionReaudit } =
+    useBookBibleDrafts(bookId)
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
-  const [activeDraft, setActiveDraft] = useState<BookBibleDraft | null>(null)
+  const [activeDraft, setActiveDraft] = useState<BookBibleDraftWithDiff | null>(null)
   const [running, setRunning] = useState(false)
   const [runningLabel, setRunningLabel] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [editDraft, setEditDraft] = useState<BookBibleDraftEditableContent | null>(null)
   const [autoBootstrapAttempted, setAutoBootstrapAttempted] = useState(false)
+  // P2-8 hold-to-confirm: visually-disabled "选为最终稿" button on unaudited
+  // child can be force-finalized by holding mousedown for HOLD_DURATION_MS.
+  const [holdProgress, setHoldProgress] = useState(0)
+  const holdStartRef = useRef<number | null>(null)
+  const rafRef = useRef<number | null>(null)
+
+  // Cancel any in-flight hold animation if the component unmounts.
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+    }
+  }, [])
 
   const guardedRun = useCallback(
     async (label: string, fn: () => Promise<void>) => {
@@ -440,13 +509,14 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
       }
     })
 
-  const handleReaudit = () =>
-    guardedRun('审核中', async () => {
+  const handleRequestReaudit = () =>
+    guardedRun('双 reviewer 审核中（主分 fresh + 修订针对性 ~30-60s）', async () => {
       if (activeIndex === null) return
-      await window.muses?.pipeline.reauditBookBibleDraft(bookId, activeIndex)
+      await requestRevisionReaudit(activeIndex)
+      // event:bookbible-draft-audited → refresh + cache bust → activeDraft re-fetch
     })
 
-  const handleSetFinal = () =>
+  const handleSetFinal = useCallback(() =>
     guardedRun('应用设定稿', async () => {
       if (activeIndex === null) return
       if (finalIndex !== null && finalIndex !== activeIndex) {
@@ -454,11 +524,47 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
       }
       await window.muses?.pipeline.setBookBibleFinal(bookId, activeIndex)
       // event:bookbible-final-set → App's useBook refresh → hasBookBible=true → this component unmounts
-    })
+    }),
+  [activeIndex, finalIndex, bookId, guardedRun])
+
+  // P2-8 hold-to-confirm: RAF-driven progress, completes → fires handleSetFinal.
+  const cancelHold = useCallback(() => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+    rafRef.current = null
+    holdStartRef.current = null
+    setHoldProgress(0)
+  }, [])
+
+  const tick = useCallback(() => {
+    if (holdStartRef.current === null) return
+    const elapsed = Date.now() - holdStartRef.current
+    const progress = Math.min(1, elapsed / HOLD_DURATION_MS)
+    setHoldProgress(progress)
+    if (progress >= 1) {
+      // Cancel before firing — handleSetFinal may unmount this component.
+      cancelHold()
+      void handleSetFinal()
+    } else {
+      rafRef.current = requestAnimationFrame(tick)
+    }
+  }, [cancelHold, handleSetFinal])
+
+  const startHold = useCallback(() => {
+    holdStartRef.current = Date.now()
+    rafRef.current = requestAnimationFrame(tick)
+  }, [tick])
 
   const isFinal = finalIndex !== null && finalIndex === activeIndex
-  const showReaudit =
+  // P2-8 derived state for child-aware rendering.
+  const isChild = activeDraft?.parentIndex !== undefined
+  const diffStats = activeDraft?.diffAgainstParent
+  const harnessResult = diffStats ? checkHarness(diffStats) : null
+  const isUnauditedManualEdit =
     activeDraft?.status === 'manual-edit' && activeDraft.auditReport === null
+  // Hold-to-confirm only when not already audited + not already final.
+  const requiresHold = isUnauditedManualEdit && !isFinal
+  const auditPassed = activeDraft?.auditReport?.passed ?? false
+  const revisionRelevance = activeDraft?.auditReport?.revisionRelevance
 
   return (
     <div className="aw-workshop">
@@ -559,6 +665,19 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
 
           {!editing && (
             <aside className="aw-audit-panel">
+              {isChild && diffStats && (
+                <section className="aw-diff-stats-card" aria-label="相对原稿的修改统计">
+                  <header className="aw-diff-stats-header">
+                    <IconEdit size={12} />
+                    <span>相对原稿 (#{activeDraft.parentIndex}) 的修改</span>
+                  </header>
+                  <DiffStatsBody
+                    stats={diffStats}
+                    harness={harnessResult}
+                    showVerdict={isUnauditedManualEdit}
+                  />
+                </section>
+              )}
               {activeDraft.auditReport ? (
                 <>
                   <div
@@ -589,11 +708,36 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                       </div>
                     ))}
                   </div>
+                  {revisionRelevance && (
+                    <section
+                      className={
+                        revisionRelevance.passed
+                          ? 'aw-relevance-card aw-relevance-pass'
+                          : 'aw-relevance-card aw-relevance-fail'
+                      }
+                      aria-label="修订针对性"
+                    >
+                      <header className="aw-relevance-header">
+                        <IconSparkle size={12} />
+                        <span>修订针对性</span>
+                      </header>
+                      <div className="aw-relevance-body">
+                        <span className="aw-relevance-verdict">
+                          {revisionRelevance.passed
+                            ? <><IconCheck size={11} /> 切中</>
+                            : <><IconX size={11} /> 未对症</>}
+                        </span>
+                        <span className="aw-relevance-rationale">
+                          — {revisionRelevance.rationale}
+                        </span>
+                      </div>
+                    </section>
+                  )}
                 </>
               ) : (
                 <div className="aw-audit-pending">
-                  {running && runningLabel === '审核中'
-                    ? '🔍 审核中...'
+                  {running
+                    ? <><span className="aw-spinner" aria-hidden /> {runningLabel ?? '审核中...'}</>
                     : '⌛ 审核未完成 — 此版本无评分'}
                 </div>
               )}
@@ -642,26 +786,52 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                 <IconEdit size={13} />
                 手动编辑
               </button>
-              {showReaudit && (
+              {/* P2-8: 申请重审 — only shown on unaudited manual-edit child; gated by harness */}
+              {isUnauditedManualEdit && isChild && (
                 <button
                   className="aw-btn"
-                  onClick={() => void handleReaudit()}
-                  disabled={running}
-                  title="给这份手动编辑后的稿子打分"
+                  onClick={() => void handleRequestReaudit()}
+                  disabled={running || !(harnessResult?.passed ?? false)}
+                  title={
+                    harnessResult?.passed
+                      ? '把修订内容 + 上次反馈送 reviewer 重审（主分盲审 + 修订针对性独立维度）'
+                      : harnessResult?.reason ?? 'harness check pending'
+                  }
                 >
                   <IconSparkle size={13} />
-                  审核此版本
+                  申请重审
                 </button>
               )}
               <span className="aw-actions-spacer" />
               <button
-                className="aw-btn aw-btn-primary"
-                onClick={() => void handleSetFinal()}
-                disabled={!activeDraft || running || isFinal}
-                title={isFinal ? '已经是最终稿' : '将此稿作为正式 bookBible（写入磁盘 + 关闭工作室）'}
+                className={`aw-btn aw-btn-primary${requiresHold ? ' aw-btn-final-hold' : ''}`}
+                onClick={requiresHold ? undefined : () => void handleSetFinal()}
+                onMouseDown={requiresHold && !running ? startHold : undefined}
+                onMouseUp={requiresHold ? cancelHold : undefined}
+                onMouseLeave={requiresHold ? cancelHold : undefined}
+                onTouchStart={requiresHold && !running ? startHold : undefined}
+                onTouchEnd={requiresHold ? cancelHold : undefined}
+                onTouchCancel={requiresHold ? cancelHold : undefined}
+                style={
+                  requiresHold
+                    ? ({ '--hold-progress': `${holdProgress * 100}%` } as React.CSSProperties)
+                    : undefined
+                }
+                disabled={!activeDraft || (running && !requiresHold) || isFinal}
+                title={
+                  requiresHold
+                    ? '请先申请重审通过；或长按 1.5s 强制 finalize 跳过 audit'
+                    : isFinal
+                    ? '已经是最终稿'
+                    : '将此稿作为正式 bookBible（写入磁盘 + 关闭工作室）'
+                }
               >
                 <IconCheck size={13} />
-                {isFinal ? '当前最终稿' : '选为最终稿'}
+                {holdProgress > 0
+                  ? `强制 finalize 中... ${Math.floor(holdProgress * 100)}%`
+                  : isFinal
+                  ? '当前最终稿'
+                  : '选为最终稿'}
               </button>
             </>
           )}

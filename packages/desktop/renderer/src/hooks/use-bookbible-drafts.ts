@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
-  BookBibleDraft,
   BookBibleDraftIndex,
+  BookBibleDraftWithDiff,
 } from '../../../shared/ipc-contract'
 
 export type DraftSummary = BookBibleDraftIndex['drafts'][number]
@@ -10,16 +10,23 @@ export interface UseBookBibleDraftsResult {
   drafts: DraftSummary[]
   finalIndex: number | null
   loading: boolean
-  draftCache: Map<number, BookBibleDraft>
-  openDraft: (index: number) => Promise<BookBibleDraft | null>
+  draftCache: Map<number, BookBibleDraftWithDiff>
+  openDraft: (index: number) => Promise<BookBibleDraftWithDiff | null>
   refresh: () => Promise<void>
+  /**
+   * P2-8: trigger dual-reviewer reaudit on a manual-edit child draft.
+   * Main verifies harness server-side; throw on harness violation or
+   * Call A failure. Call B failure is silently absorbed by main and
+   * reflected in revisionRelevance.passed=false.
+   */
+  requestRevisionReaudit: (childDraftIndex: number) => Promise<void>
 }
 
 export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsResult {
   const [drafts, setDrafts] = useState<DraftSummary[]>([])
   const [finalIndex, setFinalIndex] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
-  const cacheRef = useRef<Map<number, BookBibleDraft>>(new Map())
+  const cacheRef = useRef<Map<number, BookBibleDraftWithDiff>>(new Map())
 
   const refresh = useCallback(async () => {
     if (bookId === null) {
@@ -41,13 +48,22 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
   }, [bookId])
 
   const openDraft = useCallback(
-    async (index: number): Promise<BookBibleDraft | null> => {
+    async (index: number): Promise<BookBibleDraftWithDiff | null> => {
       if (bookId === null) return null
       const cached = cacheRef.current.get(index)
       if (cached) return cached
       const draft = await window.muses?.pipeline.readBookBibleDraft(bookId, index)
       if (draft) cacheRef.current.set(index, draft)
       return draft ?? null
+    },
+    [bookId],
+  )
+
+  const requestRevisionReaudit = useCallback(
+    async (childDraftIndex: number): Promise<void> => {
+      if (bookId === null) throw new Error('No active book')
+      await window.muses?.pipeline.requestRevisionReaudit(bookId, childDraftIndex)
+      // Local cache busts via event:bookbible-draft-audited handler below.
     },
     [bookId],
   )
@@ -75,5 +91,13 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
     }
   }, [bookId, refresh])
 
-  return { drafts, finalIndex, loading, draftCache: cacheRef.current, openDraft, refresh }
+  return {
+    drafts,
+    finalIndex,
+    loading,
+    draftCache: cacheRef.current,
+    openDraft,
+    refresh,
+    requestRevisionReaudit,
+  }
 }
