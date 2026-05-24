@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { wireEventBridge } from './ipc/event-bridge'
+import { wireBookHandlers } from './ipc/book-handlers'
 import { wireChatHandlers } from './ipc/chat-handlers'
 import { wirePipelineHandlers } from './ipc/pipeline-handlers'
 import { wireSettingsHandlers } from './ipc/settings-handlers'
@@ -82,6 +83,7 @@ void app.whenReady().then(() => {
   wireFsHandlers()
   wireProviderHandlers()
   wireDialogHandlers()
+  wireBookHandlers()
   wireLogsTail()
 
   createWindow()
