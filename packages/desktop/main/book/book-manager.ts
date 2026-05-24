@@ -158,7 +158,19 @@ class DefaultBookManager implements BookManager {
   }
 
   async create(input: BookCreateInput): Promise<BookSummary> {
-    const rootDir = resolveSafeBookPath(input.path)
+    // `input.path` is the PARENT folder the user picked; the actual book root
+    // lives at `<parent>/<sanitized-book-title>/`. This way the picked folder
+    // can contain many books side-by-side and the user doesn't need to manually
+    // mkdir a per-book subfolder before creating.
+    const parentDir = resolveSafeBookPath(input.path)
+    const safeTitle = sanitizeBookTitle(input.bookTitle)
+    if (safeTitle.length === 0) {
+      throw new Error(
+        'BookManager: book title contains no filesystem-safe characters',
+      )
+    }
+    const rootDir = path.join(parentDir, safeTitle)
+
     if (this.runInFlight) {
       throw new RunInFlightError()
     }
@@ -218,6 +230,19 @@ function resolveSafeBookPath(rawPath: string): string {
     throw new Error('BookManager: path must not contain ..')
   }
   return path.resolve(rawPath)
+}
+
+/**
+ * Strip filesystem-unsafe characters from a book title so it can be used as a
+ * directory name. Removes Windows-forbidden chars (< > : " / \ | ? *), control
+ * characters, and trailing dots/spaces (which Windows silently strips).
+ */
+function sanitizeBookTitle(title: string): string {
+  return title
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+    .replace(/^[. ]+|[. ]+$/g, '')
+    .trim()
 }
 
 function parseBookMetadata(raw: string, bookJsonPath: string): BookMetadata {

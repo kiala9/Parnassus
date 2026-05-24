@@ -313,14 +313,16 @@ describe('bookManager', () => {
     tempRoots.length = 0
   })
 
-  it('create + open round-trip in tmpdir', async () => {
+  it('create + open round-trip in tmpdir (composes bookRoot = parent/title)', async () => {
     const { bookManager } = await loadBookManager()
-    const rootDir = await makeTempRoot()
+    const parentDir = await makeTempRoot()
+    // Book root is composed inside the picked parent directory.
+    const expectedRoot = path.join(path.resolve(parentDir), 'Test Book')
 
-    const created = await bookManager.create(makeCreateInput(rootDir))
+    const created = await bookManager.create(makeCreateInput(parentDir))
 
     expect(created).toMatchObject({
-      path: path.resolve(rootDir),
+      path: expectedRoot,
       bookTitle: 'Test Book',
       genre: '玄幻',
       platform: '起点',
@@ -336,19 +338,21 @@ describe('bookManager', () => {
       /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
     )
     expect(Date.parse(created.lastOpenedAt)).not.toBeNaN()
-    expect(existsSync(path.join(rootDir, '.swarm', 'chapters'))).toBe(true)
-    expect(existsSync(path.join(rootDir, '.swarm', 'archive'))).toBe(true)
-    expect(existsSync(path.join(rootDir, '.swarm', 'truth'))).toBe(true)
+    expect(existsSync(path.join(expectedRoot, '.swarm', 'chapters'))).toBe(true)
+    expect(existsSync(path.join(expectedRoot, '.swarm', 'archive'))).toBe(true)
+    expect(existsSync(path.join(expectedRoot, '.swarm', 'truth'))).toBe(true)
+    // Parent directory itself should NOT have its own .swarm.
+    expect(existsSync(path.join(parentDir, '.swarm'))).toBe(false)
 
     const stored = JSON.parse(
-      await readFile(path.join(rootDir, '.swarm', 'book.json'), 'utf-8'),
+      await readFile(path.join(expectedRoot, '.swarm', 'book.json'), 'utf-8'),
     ) as BookJson & { path: string }
-    expect(stored.path).toBe(path.resolve(rootDir))
+    expect(stored.path).toBe(expectedRoot)
     expect(stored.bookId).toBe(created.bookId)
     expect(stored.bookTitle).toBe('Test Book')
 
     bookManager.close()
-    const reopened = await bookManager.open(rootDir)
+    const reopened = await bookManager.open(expectedRoot)
 
     expect(reopened.bookId).toBe(created.bookId)
     expect(bookManager.getCurrent()?.summary).toEqual(reopened)
@@ -368,14 +372,42 @@ describe('bookManager', () => {
     ])
   })
 
-  it('create refuses when book.json already exists', async () => {
+  it('create refuses when book.json already exists at composed subfolder', async () => {
     const { bookManager } = await loadBookManager()
-    const rootDir = await makeTempRoot()
-    await writeBookJson(rootDir)
+    const parentDir = await makeTempRoot()
+    // Pre-seed the composed subfolder (parent/Test Book) to simulate a name clash.
+    const composedRoot = path.join(parentDir, 'Test Book')
+    await writeBookJson(composedRoot)
 
-    await expect(bookManager.create(makeCreateInput(rootDir))).rejects.toThrow(
-      `BookManager: book already exists at ${path.resolve(rootDir)}`,
+    await expect(bookManager.create(makeCreateInput(parentDir))).rejects.toThrow(
+      `BookManager: book already exists at ${path.join(path.resolve(parentDir), 'Test Book')}`,
     )
+  })
+
+  it('create rejects when sanitized title is empty', async () => {
+    const { bookManager } = await loadBookManager()
+    const parentDir = await makeTempRoot()
+
+    // Whitespace-only collapses to '' via .trim().
+    await expect(
+      bookManager.create(makeCreateInput(parentDir, { bookTitle: '   ' })),
+    ).rejects.toThrow(/book title contains no filesystem-safe characters/)
+    // Trailing dots get stripped on Windows; "..." sanitizes to ''.
+    await expect(
+      bookManager.create(makeCreateInput(parentDir, { bookTitle: '...' })),
+    ).rejects.toThrow(/book title contains no filesystem-safe characters/)
+  })
+
+  it('create sanitizes filesystem-unsafe chars in title (slashes → underscores)', async () => {
+    const { bookManager } = await loadBookManager()
+    const parentDir = await makeTempRoot()
+    // Forward + back slash + colon get replaced with `_`; title stays intact in metadata.
+    const created = await bookManager.create(
+      makeCreateInput(parentDir, { bookTitle: 'A/B:C\\D' }),
+    )
+    expect(created.path).toBe(path.join(path.resolve(parentDir), 'A_B_C_D'))
+    expect(created.bookTitle).toBe('A/B:C\\D')
+    expect(existsSync(path.join(created.path, '.swarm', 'book.json'))).toBe(true)
   })
 
   it('open refuses when book.json is missing', async () => {

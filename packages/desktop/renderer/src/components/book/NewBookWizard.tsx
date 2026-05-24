@@ -144,12 +144,14 @@ export function NewBookWizard({
       }}
     >
       <label className="nbw-field">
-        <span className="nbw-label">书籍目录</span>
+        <span className="nbw-label">
+          存放位置 <span className="nbw-hint">（父文件夹，书将以书名建子目录）</span>
+        </span>
         <div className="nbw-folder-row">
           <input
             className="nbw-folder-input"
             value={path ?? ''}
-            placeholder="选择一个空文件夹"
+            placeholder="选择父文件夹"
             readOnly
           />
           <button
@@ -160,6 +162,11 @@ export function NewBookWizard({
             <IconFolder size={12} /> 选择…
           </button>
         </div>
+        {path && bookTitle.trim() !== '' && (
+          <div className="nbw-folder-preview">
+            实际目录：<code>{path}{path.includes('\\') ? '\\' : '/'}{bookTitle.trim()}</code>
+          </div>
+        )}
       </label>
 
       <label className="nbw-field">

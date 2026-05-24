@@ -118,6 +118,8 @@
 .nbw-folder-input{flex:1;height:32px;padding:0 10px;background:var(--composer-bg);border:1px solid var(--border);border-radius:var(--r-sm);font:400 12px var(--font-mono);color:var(--text-2);outline:none;font-family:var(--font-mono)}
 .nbw-folder-btn{display:inline-flex;align-items:center;gap:5px;padding:0 10px;background:transparent;border:1px solid var(--border-default);border-radius:var(--r-sm);color:var(--text-2);font:500 12px var(--font-sans);cursor:pointer}
 .nbw-folder-btn:hover{background:var(--surface-hover);color:var(--text-1)}
+.nbw-folder-preview{margin-top:4px;font:400 11px var(--font-sans);color:var(--text-4)}
+.nbw-folder-preview code{font:500 11px var(--font-mono);color:var(--text-2);background:var(--surface-hover);padding:1px 5px;border-radius:var(--r-xs);word-break:break-all}
 .nbw-error{padding:8px 10px;border-radius:var(--r-sm);background:rgba(252,165,165,.12);color:#fca5a5;font:400 11.5px var(--font-sans)}
 .nbw-actions{display:flex;justify-content:flex-end;margin-top:6px}
 .nbw-create-btn{height:34px;padding:0 18px;border-radius:var(--r-md);background:var(--brand);color:#fff;border:none;font:500 13px var(--font-sans);cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.15)}
