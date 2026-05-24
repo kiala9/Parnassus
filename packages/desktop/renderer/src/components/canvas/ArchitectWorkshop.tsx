@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import type {
   BookBibleDraft,
   BookBibleDraftEditableContent,
@@ -105,6 +107,17 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
     setActiveIndex(preferred)
   }, [drafts, finalIndex, activeIndex])
 
+  // Track per-draft summary metadata so the active draft re-fetches when its
+  // status / audit score changes (e.g. audit lands after initial load — cache
+  // was busted by the hook on the event, but the component's activeDraft state
+  // would otherwise keep the stale pre-audit object).
+  const activeSummary = useMemo(
+    () => drafts.find((d) => d.index === activeIndex),
+    [drafts, activeIndex],
+  )
+  const activeStatus = activeSummary?.status
+  const activeScore = activeSummary?.auditTotalScore
+
   // Lazy-load active draft content
   useEffect(() => {
     if (activeIndex === null) {
@@ -118,7 +131,7 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
     return () => {
       cancelled = true
     }
-  }, [activeIndex, openDraft])
+  }, [activeIndex, openDraft, activeStatus, activeScore])
 
   // Exit edit mode when active draft changes (avoid stale edits in new draft view)
   useEffect(() => {
@@ -252,9 +265,15 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                     spellCheck={false}
                   />
                 ) : (
-                  <pre className="aw-section-content">
-                    {activeDraft.architectOutput[field] || '(空)'}
-                  </pre>
+                  <div className="aw-section-content">
+                    {activeDraft.architectOutput[field].trim() ? (
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {activeDraft.architectOutput[field]}
+                      </ReactMarkdown>
+                    ) : (
+                      <span className="aw-section-empty">(空)</span>
+                    )}
+                  </div>
                 )}
               </section>
             ))}
