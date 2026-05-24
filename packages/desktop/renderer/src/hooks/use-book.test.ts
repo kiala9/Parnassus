@@ -21,6 +21,7 @@ const summary = (id: string, title: string): BookSummary => ({
 
 interface Handlers {
   bookChanged?: (() => void) | undefined
+  bibleFinalSet?: (() => void) | undefined
 }
 
 function installMocks(opts: {
@@ -49,6 +50,12 @@ function installMocks(opts: {
         handlers.bookChanged = cb
         return () => {
           handlers.bookChanged = undefined
+        }
+      },
+      onBookBibleFinalSet: (cb: () => void) => {
+        handlers.bibleFinalSet = cb
+        return () => {
+          handlers.bibleFinalSet = undefined
         }
       },
     },
@@ -94,5 +101,23 @@ describe('useBook', () => {
     expect(getCurrent).toHaveBeenCalledTimes(2)
     expect(listRecent).toHaveBeenCalledTimes(2)
     expect(result.current.recent.map((r) => r.bookId)).toEqual(['a', 'b'])
+  })
+
+  it('refreshes when event:bookbible-final-set fires (P2-8: ArchitectWorkshop → chat handoff)', async () => {
+    const initial: BookSummary = { ...summary('a', '甲'), hasBookBible: false }
+    const finalized: BookSummary = { ...summary('a', '甲'), hasBookBible: true }
+    const { handlers, getCurrent } = installMocks({
+      current: initial,
+      recent: [initial],
+    })
+    const { result } = renderHook(() => useBook())
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.current?.hasBookBible).toBe(false)
+    // Simulate set-bookbible-final lands → main broadcasts event.
+    getCurrent.mockResolvedValue(finalized)
+    act(() => {
+      handlers.bibleFinalSet?.()
+    })
+    await waitFor(() => expect(result.current.current?.hasBookBible).toBe(true))
   })
 })

@@ -36,8 +36,18 @@ export function useBook() {
     const off = window.muses?.events.onBookChanged(() => {
       void refresh()
     })
+    // P2-8 hotfix: when a BookBible draft is finalized, the current book's
+    // hasBookBible flips false→true; CanvasView keys ArchitectWorkshop on
+    // hasBookBible, so without this refresh the workshop never unmounts and
+    // the chat canvas never appears. The set-bookbible-final main handler
+    // emits a dedicated event because it lives in pipeline-handlers, not
+    // book-manager — book:changed isn't fired for this transition.
+    const offBibleFinal = window.muses?.events.onBookBibleFinalSet(() => {
+      void refresh()
+    })
     return () => {
       off?.()
+      offBibleFinal?.()
     }
   }, [refresh])
 
