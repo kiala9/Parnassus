@@ -60,6 +60,11 @@ export function Message({
   const [isEditing, setIsEditing] = useState(false)
   const [draft, setDraft] = useState(content)
   const [saving, setSaving] = useState(false)
+  // Optimistic content: when user clicks Save, immediately swap the bubble
+  // back to display mode AND show the draft text — don't wait for the LLM
+  // round-trip + session-updated refresh. Cleared on success (content prop
+  // catches up) or on error (we re-enter edit mode with draft preserved).
+  const [optimisticContent, setOptimisticContent] = useState<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
   useEffect(() => {
@@ -75,6 +80,8 @@ export function Message({
 
   useEffect(() => {
     setDraft(content)
+    // Real content caught up — clear any optimistic override.
+    setOptimisticContent(null)
   }, [content])
 
   useEffect(() => {
@@ -96,11 +103,23 @@ export function Message({
 
   const saveEdit = async () => {
     if (disabled || saving || !onEdit) return
+    const submitted = draft
+    // Optimistic UX (ChatGPT-style): exit edit mode IMMEDIATELY and show the
+    // submitted draft in the bubble. The LLM round-trip happens in background
+    // (thinking ghost bubble appears below). On error, we re-enter edit mode
+    // with the draft preserved.
+    setIsEditing(false)
+    setOptimisticContent(submitted)
     setSaving(true)
     try {
-      await onEdit(draft)
-      setIsEditing(false)
-      setDraft(content)
+      await onEdit(submitted)
+      // Success: keep optimistic content until the real `content` prop
+      // catches up via session-updated (useEffect on [content] clears it).
+    } catch {
+      // Roll back: re-open edit mode with the unsaved draft retained.
+      setIsEditing(true)
+      setOptimisticContent(null)
+      // draft is already `submitted` — no need to reset
     } finally {
       setSaving(false)
     }
@@ -146,7 +165,7 @@ export function Message({
               </div>
             </div>
           ) : (
-            <MsgContent content={content} />
+            <MsgContent content={optimisticContent ?? content} />
           )}
           {time && <span className="msg-time">{time}</span>}
           {!isEditing && (
