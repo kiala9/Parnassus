@@ -88,6 +88,56 @@ describe('SessionHandlers (basic 6 channels)', () => {
     expect(ref.bookId).toBe('b1')
   })
 
+  it('list-by-book resolves via resolveBookRoot injection when book is not current (multi-book sidebar)', async () => {
+    // Scenario: multi-book sidebar renders a WorkspaceFolder for every recent
+    // book. Each calls useBookSessions(bookId) → session:list-by-book(bookId).
+    // Only the current book's call would otherwise succeed; others throw and
+    // leave non-current WorkspaceFolders showing empty lists.
+    const otherBookRoot = join(tmp, 'other-book')
+    mkdirSync(join(otherBookRoot, '.swarm', 'sessions'), { recursive: true })
+    // current STAYS null — simulates "this book is recent but not active".
+    const handlersWithLookup = new SessionHandlers({
+      store,
+      bookManager: bookManager as never,
+      providerStore: providerStore as never,
+      pipelineHost: pipelineHost as never,
+      broadcast,
+      resolveBookRoot: (bookId) =>
+        bookId === 'other-book-id' ? otherBookRoot : null,
+    })
+    // Seed one session directly via store so listByBook has something to return.
+    const seeded = store.createInBook({
+      bookRoot: otherBookRoot,
+      bookId: 'other-book-id',
+      title: 'pre-seeded',
+    })
+
+    const refs = await handlersWithLookup.listByBook({ bookId: 'other-book-id' })
+    expect(refs.length).toBe(1)
+    expect(refs[0]!.id).toBe(seeded.id)
+    expect(refs[0]!.bookId).toBe('other-book-id')
+  })
+
+  it('create-in-book resolves via resolveBookRoot injection when book is not current', async () => {
+    const otherBookRoot = join(tmp, 'other-book-create')
+    mkdirSync(join(otherBookRoot, '.swarm'), { recursive: true })
+    // current STAYS null.
+    const handlersWithLookup = new SessionHandlers({
+      store,
+      bookManager: bookManager as never,
+      providerStore: providerStore as never,
+      pipelineHost: pipelineHost as never,
+      broadcast,
+      resolveBookRoot: (bookId) =>
+        bookId === 'other-book-id' ? otherBookRoot : null,
+    })
+
+    const ref = await handlersWithLookup.createInBook({ bookId: 'other-book-id' })
+    expect(ref.scope).toBe('book')
+    expect(ref.bookId).toBe('other-book-id')
+    expect(broadcast).toHaveBeenCalledWith('event:session-created', { ref })
+  })
+
   it('read returns full session for scratch', async () => {
     const ref = await handlers.createScratch({})
     const session = await handlers.read({ id: ref.id })

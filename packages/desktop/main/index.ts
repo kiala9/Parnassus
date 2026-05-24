@@ -149,6 +149,17 @@ void app.whenReady().then(async () => {
   wireDialogHandlers()
   wireShellHandlers()
   wireBookHandlers()
+  // Shared bookId → bookRoot lookup: consults bookManager.current AND
+  // persisted bookStore.recent. Used by both ui-state handlers (cross-book
+  // pre-write during sidebar switch) and session handlers (multi-book
+  // sidebar listByBook / createInBook for non-current books). Without it,
+  // operations targeting any non-current book throw "No active book matching X".
+  const resolveBookRoot = (bookId: string): string | null => {
+    const current = bookManager.getCurrent()
+    if (current?.summary.bookId === bookId) return current.summary.path
+    const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
+    return fromRecent?.path ?? null
+  }
   wireSessionHandlers({
     store: sessionStore,
     bookManager,
@@ -161,20 +172,12 @@ void app.whenReady().then(async () => {
       bookStore.setActivePath(summary.path)
       return summary
     },
+    resolveBookRoot,
   })
   wireUiStateHandlers({
     store: uiStateStore,
     bookManager,
-    // Broader bookId → bookRoot lookup: covers cross-book ui-state operations
-    // (e.g. pre-write target book's ui-state during sidebar switch BEFORE
-    // bookManager.current changes). Without this, scratch → book click flow
-    // throws "No active book matching X" inside preWriteBookUiState.
-    resolveBookRoot: (bookId) => {
-      const current = bookManager.getCurrent()
-      if (current?.summary.bookId === bookId) return current.summary.path
-      const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
-      return fromRecent?.path ?? null
-    },
+    resolveBookRoot,
   })
   wireLogsTail()
 

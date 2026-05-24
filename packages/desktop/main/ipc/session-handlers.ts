@@ -58,6 +58,15 @@ export interface SessionHandlersDeps {
    */
   bookManagerCreate?: (input: IpcRequest['book:create']) => Promise<BookSummary>
   /**
+   * Optional broader lookup: bookId → bookRoot, consulting both the in-memory
+   * `bookManager.current` AND the persisted `bookStore.recent` list. When
+   * provided, used in preference to the legacy "current must match" check —
+   * which is needed for cross-book listByBook / createInBook (multi-book
+   * sidebar renders WorkspaceFolder for every recent book; only the current
+   * one would otherwise resolve, leaving all others with empty session lists).
+   */
+  resolveBookRoot?: (bookId: string) => string | null
+  /**
    * Side-channel for tests; in prod this is a webContents broadcast wrapper.
    */
   broadcast: <K extends keyof RendererEvents>(
@@ -74,12 +83,9 @@ export class SessionHandlers {
   }
 
   async listByBook(input: IpcRequest['session:list-by-book']): Promise<SessionRef[]> {
-    const current = this.deps.bookManager.getCurrent()
-    if (!current || current.summary.bookId !== input.bookId) {
-      throw new Error(`No active book matching ${input.bookId}`)
-    }
+    const bookRoot = this.resolveBookRootStrict(input.bookId)
     return this.deps.store.listByBook({
-      bookRoot: current.summary.path,
+      bookRoot,
       bookId: input.bookId,
     })
   }
@@ -91,12 +97,9 @@ export class SessionHandlers {
   }
 
   async createInBook(input: IpcRequest['session:create-in-book']): Promise<SessionRef> {
-    const current = this.deps.bookManager.getCurrent()
-    if (!current || current.summary.bookId !== input.bookId) {
-      throw new Error(`No active book matching ${input.bookId}`)
-    }
+    const bookRoot = this.resolveBookRootStrict(input.bookId)
     const ref = this.deps.store.createInBook({
-      bookRoot: current.summary.path,
+      bookRoot,
       bookId: input.bookId,
       ...(input.title ? { title: input.title } : {}),
     })
@@ -426,6 +429,27 @@ export class SessionHandlers {
   private requireBookRoot(): string {
     const current = this.deps.bookManager.getCurrent()
     if (!current) throw new Error('Book scope requires active book')
+    return current.summary.path
+  }
+
+  /**
+   * Resolve bookId → bookRoot for listByBook / createInBook. Prefers the
+   * injected `resolveBookRoot` lookup (which consults bookManager.current
+   * AND persisted bookStore.recent) when wired by production; falls back to
+   * the legacy "current must match" check for tests that don't inject. Used
+   * by multi-book sidebar where non-current WorkspaceFolders also need to
+   * resolve their bookId without flipping the active book.
+   */
+  private resolveBookRootStrict(bookId: string): string {
+    if (this.deps.resolveBookRoot) {
+      const path = this.deps.resolveBookRoot(bookId)
+      if (path !== null) return path
+      throw new Error(`No book matching ${bookId} in current or recent`)
+    }
+    const current = this.deps.bookManager.getCurrent()
+    if (!current || current.summary.bookId !== bookId) {
+      throw new Error(`No active book matching ${bookId}`)
+    }
     return current.summary.path
   }
 
