@@ -1,0 +1,670 @@
+# P3 · Right-Sidebar Files / Editor / Logs + Sidebar Polish — Design Spec
+
+> **Status**: brainstormed 2026-05-24, awaiting user review.
+> **Branch target**: `feat/gui-rewrite` (continues from P2's last sub-project; expects post-P2 tip of the branch — sessions + sidebar 草稿/书籍 restructure already in place).
+> **Parent roadmap**: [docs/superpowers/specs/2026-05-24-gui-wireup-roadmap.md](2026-05-24-gui-wireup-roadmap.md)
+> **Successor (preview-only, not the next phase to ship)**: [P4 pi-ai + streaming + OAuth spec](2026-05-24-p4-pi-ai-streaming-design.md) — drafted ahead but waits for P3 to land first.
+> **P5+ explicitly out** (kept off this spec): editable Editor (write mode + autosave UX), DiffDivision real, Approval-gate UIs (plan / book-bible / chapter-proposal), Auditor report viewer (7th right-sidebar division), Custom prompts settings page, 题材 / 市场雷达 / 环境诊断 / 文风 / 导入 real behavior.
+
+## Context
+
+After P2 ships, Parnassus chat works end-to-end (real provider, persistent sessions, scope-aware tab strip, scratch ↔ book adopt). The sidebar lists real books and sessions. But the **right sidebar** still reads mock data in 3 of its 6 divisions, and several sidebar nav items are dead. Pipeline can write a chapter to disk, but the user can't browse those files in the GUI; they have to switch to Cursor / Explorer.
+
+P3 closes that gap. FilesDivision becomes the three-group document index (chapters / truth files / settings) of the current book. EditorDivision shows whichever file the user clicks, read-only. LogsDivision drops its `LOG_LINES` mock seed and renders only real `event:log` lines. The sidebar's `+ 新建书籍` button, workspace-header click-to-switch, and 系统/工具 nav onClicks all get wired (or marked "Coming soon" with a badge for items still slated for later phases).
+
+The cost-benefit case for grouping this slice as one phase: the work is small (8-12 tasks across 3 sub-projects), shares a common scope ("right-sidebar + sidebar polish") that's easy to test together, and it unblocks the user from needing to leave Parnassus to inspect what the pipeline wrote. P4 (pi-ai transport swap) is a much larger phase queued behind P3 — keeping them in separate brainstorm/spec/plan cycles avoids interleaving risk.
+
+---
+
+## Goals & non-goals
+
+**Goals**
+
+1. **FilesDivision** displays the current book's three logical document groups in a single scroll panel:
+   - **章节** — one row per chapter dir under `<bookRoot>/.swarm/chapters/<NNNN>/`, surfacing the canonical `text.md`.
+   - **Truth Files** — per-chapter `truth.json` snapshots + top-level `<bookRoot>/.swarm/state.json` if present.
+   - **设定** — top-level `.md` files under `<bookRoot>/.swarm/` (currently just `book-bible.md`; the architect agent's future outputs land here automatically).
+2. **EditorDivision** is fully wired:
+   - Tabs persist across app restart (per-book, stored in the existing `<bookRoot>/.swarm/ui-state.json` alongside chat tabs).
+   - Click on a FilesDivision row opens that file in a new (or reused) Editor tab AND auto-switches the right-sidebar division to Editor.
+   - Read-only display. `.md` rendered via `react-markdown`; `.json` rendered via light syntax-highlighting.
+   - Files >2MB show a head-of-file with a "truncated" banner.
+3. **LogsDivision** drops the `LOG_LINES` mock seed. Initial state empty; populates from `event:log` only.
+4. **File watcher (chokidar)** listens to `<bookRoot>/.swarm/**` while a book is open. Changes (debounced 250ms) emit `event:book-files-changed`; renderer rescans via `fs:scan-book`. Pipeline-written new chapters or truth files appear in FilesDivision without user action.
+5. **Sidebar polish**:
+   - "+ 新建书籍" button at the 书籍 section header opens `BookPickerModal` (existing).
+   - Clicking a non-active workspace header triggers a confirm dialog ("切换到 X — 当前 Editor / 标签状态会暂存。继续？"), then `book:close()` + `book:open(<path>)`.
+   - 系统/模型配置 → opens `SettingsModal` (existing, default tab).
+   - 系统/日志 → toggles right-sidebar active division to Logs.
+   - 系统/题材 + all 工具 entries → "Coming soon" badge + disabled state.
+6. **fs IPC contract** rewritten to be book-aware and group-aware. `fs:list-files` (uses `process.cwd()`, broken) and `fs:read-chapter` (over-narrow — chapter-num + canonical filename only) deleted after migration. Replaced with `fs:scan-book` + `fs:read-file` (path scoped to current book root).
+
+**Non-goals (deferred)**
+
+- **Editor write mode.** Read-only only. Editing + autosave + conflict-with-pipeline + Ctrl-S + markdown source-vs-rendered are a separate spec.
+- **DiffDivision real data.** Stays mock; needs a git-style diff engine + Editor write mode coupling. Out.
+- **FilesDivision multi-select, batch operations, drag-reorder.** Out.
+- **In-Editor inline search / find-replace.** Out (Cmd-F passes through to Chromium default).
+- **Approval-gate UIs** (plan / book-bible / chapter-proposal review surfaces). Out.
+- **Auditor report viewer (7th right-sidebar division).** Out.
+- **Recursive revise UI.** Out.
+- **`MusesPipelinePopover` real data.** Stays mock. Optional P4 extension if scope allows there.
+- **GlobalSearchModal real backend.** Stays mock. Slated for P4.
+- **AddToDialoguePopup real inject.** Stays partial. P4 territory.
+- **题材 / 文风 / 市场雷达 / 环境诊断 / 导入 real behavior.** "Coming soon" badges only.
+- **Permissions / MCP / Skills popovers behavior.** Display-only, unchanged.
+
+---
+
+## Architecture
+
+### Layered overview
+
+```
+packages/desktop/
+  main/
+    book/
+      book-scanner.ts                — NEW: scanBook(rootDir) → BookFileSnapshot
+                                        (reads chapters dir + top-level .swarm/*.md
+                                         + state.json existence; pure I/O, no caching)
+      book-watcher.ts                — NEW: ChokidarWatcher per active book.
+                                        On change: debounce 250ms → emit
+                                        webContents.send('event:book-files-changed',{bookId,paths})
+                                        Lifecycle hooked to book:open / book:close.
+    ipc/
+      fs-handlers.ts                 — REWRITE:
+                                        - delete fs:list-files (broken, no callers post P3-1)
+                                        - keep fs:read-chapter through P3-1; delete in P3-2
+                                          after EditorDivision moves off it
+                                        - add fs:scan-book → BookFileSnapshot
+                                        - add fs:read-file{bookId, relPath} → {content, truncated}
+                                        - uses bookManager.getCurrent().summary.path (not cwd)
+                                        - safePath validation in fs:read-file (no symlink escape)
+      book-handlers.ts               — AMEND: book:open registers watcher;
+                                        book:close releases it (synchronously, in handler)
+    index.ts                         — AMEND: same wireFsHandlers; bookWatcher lifecycle
+                                        hooked to PipelineHost.bookOpened/bookClosed events
+  preload/
+    index.ts                         — AMEND:
+                                        - add fs.scanBook(bookId)
+                                        - add fs.readFile(bookId, relPath)
+                                        - add events.onBookFilesChanged(cb)
+                                        - remove fs.listFiles after P3-1 propagation
+                                        - remove fs.readChapter after P3-2 propagation
+  shared/
+    ipc-contract.ts                  — AMEND: new types + channels (see Data model section)
+  renderer/
+    hooks/
+      use-files.ts                   — REWRITE:
+                                        - delete useChapterFiles (replaced)
+                                        - delete useChapterText (replaced by useFileContent)
+                                        - add useBookFiles(): {snapshot, refresh, loading}
+                                        - add useFileContent(bookId, relPath): {content, loading,
+                                            truncated, error}
+                                        - both subscribe to event:book-files-changed
+      use-editor-tabs.ts             — NEW: useEditorTabs(bookId): {tabs, activeTabId,
+                                        openFile(entry), closeTab(id), setActive(id)}
+                                        Reads/writes editorTabs slice of ui-state.json (debounced 200ms)
+      use-logs.ts                    — AMEND: drop LOG_LINES import + initial seed; start empty
+      use-right-sidebar.ts           — AMEND (or extend if exists): setActiveDivision(name) exposed
+                                        for cross-component triggers (FilesDivision → Editor switch,
+                                        SystemNavItem 日志 → Logs)
+    components/
+      right-sidebar/
+        FilesDivision.tsx            — REWRITE: 3 group headers + grouped rows + onSelectFile
+        EditorDivision.tsx           — REWRITE: tabs from useEditorTabs; useFileContent for body;
+                                        react-markdown + json highlight
+        LogsDivision.tsx             — AMEND: drop mock fallback row; clean empty-state copy
+        RightSidebar.tsx             — AMEND: thread setActiveDivision through provider/context;
+                                        FilesDivision row click triggers Editor switch
+      sidebar/
+        WorkspacesSection.tsx        — AMEND: header '+ 新建书籍' button → BookPickerModal;
+                                        workspace header click → confirm dialog → book:close
+                                        + book:open
+        SystemNavItem.tsx            — AMEND: 模型配置/日志 wired; 题材 'Coming soon'
+        ToolsNavItem.tsx             — AMEND: all items 'Coming soon' badge
+      empty-state/
+        NoFileSelectedState.tsx      — NEW: EditorDivision empty state when no active tab
+      common/
+        ComingSoonBadge.tsx          — NEW: small grey badge component (reused by System/Tools)
+```
+
+### Data flow — open a chapter from FilesDivision
+
+```
+[user clicks 'first chapter row' in FilesDivision]
+  │
+  ▼ onSelectFile({ kind:'chapter', chapter:1, relPath:'.swarm/chapters/0001/text.md' })
+  │
+useEditorTabs.openFile(entry)
+  ├─ if (tab with relPath exists) → setActiveTabId(it.id)
+  ├─ else → push new tab { id: genId('tab'), relPath, title: '第 0001 章 · text.md' }
+  │         setActiveTabId(newTab.id)
+  ├─ persist via debounced ui-state:write
+  │
+  ▼
+useRightSidebar.setActiveDivision('editor')
+  │
+  ▼ render: EditorDivision rerenders with new activeTabId
+  │
+useFileContent(bookId, relPath)
+  ├─ ipc.invoke('fs:read-file', { bookId, relPath }) → { content, truncated }
+  ├─ subscribe event:book-files-changed; if changed paths include this relPath → refetch
+  │
+  ▼
+EditorDivision renders content via:
+  - .md  → <ReactMarkdown remarkPlugins={[remarkGfm]}>
+  - .json → <SyntaxHighlighter language='json'> with prism light theme
+  - other → <pre> raw
+  ├─ if truncated → top banner '文件超过 2MB，显示前 2MB'
+```
+
+### File watcher lifecycle
+
+```
+book:open(path) handler
+  ├─ existing: bookManager.open(path) → BookSummary
+  ├─ NEW: bookWatcher.attach(summary.path) ← creates Chokidar watcher on .swarm/**
+  │   options: { ignoreInitial:true,
+  │              awaitWriteFinish:{stabilityThreshold:100, pollInterval:50},
+  │              depth: 4 }
+  │   on add/change/unlink: bufferedPaths.push(relPath); scheduleEmit()
+  │   scheduleEmit (debounced 250ms):
+  │      webContents.send('event:book-files-changed', { bookId, paths: bufferedPaths })
+  │      bufferedPaths = []
+  └─ return summary
+
+book:close() handler
+  ├─ NEW: await bookWatcher.detach()  ← synchronous close before returning
+  └─ existing cleanup
+```
+
+`bookWatcher` is a singleton on PipelineHost (matches the singleton BookManager). Only one watcher active at a time. `attach()` calls `detach()` first if a previous one exists (defensive race-handling).
+
+---
+
+## Data model & IPC contract
+
+```ts
+// shared/ipc-contract.ts — ADDITIONS
+
+export interface BookFileSnapshot {
+  bookId: string
+  chapters: ChapterFileEntry[]                // sorted by chapter ascending
+  truthFiles: TruthFileEntry[]                // per-chapter then book-level
+  settings: SettingFileEntry[]                // sorted by filename
+  scannedAt: string                            // ISO timestamp
+}
+
+export interface ChapterFileEntry {
+  chapter: number                              // 1..N (rendered as 0001 in UI via padStart)
+  textPath: string                             // '.swarm/chapters/0001/text.md'
+  hasText: boolean
+  byteCount: number                            // 0 if !hasText
+}
+
+export interface TruthFileEntry {
+  kind: 'chapter-truth' | 'book-state'
+  chapter?: number                             // present iff kind === 'chapter-truth'
+  filePath: string                             // 'chapters/0001/truth.json' or 'state.json'
+  byteCount: number
+}
+
+export interface SettingFileEntry {
+  filename: string                             // 'book-bible.md'
+  filePath: string                             // '.swarm/book-bible.md'
+  byteCount: number
+}
+
+interface IpcRequest {
+  // existing P1/P2 channels unchanged ...
+
+  // === NEW in P3-1 — book-aware file IO ===
+  'fs:scan-book':       { bookId: string }
+  'fs:read-file':       { bookId: string; relPath: string }
+                                                 // relPath is project-relative inside book root.
+                                                 // Validation: resolved abs path MUST stay inside
+                                                 // bookRoot; otherwise throws 'PathEscape'.
+
+  // === DELETIONS scheduled across P3-1 / P3-2 ===
+  // P3-1 deletes: 'fs:list-files'
+  // P3-2 deletes: 'fs:read-chapter'
+}
+
+interface IpcResponse {
+  'fs:scan-book':       BookFileSnapshot
+  'fs:read-file':       {
+    relPath: string
+    content: string                              // UTF-8; head of file if truncated
+    truncated: boolean                           // true if file > 2MB
+  }
+}
+
+interface RendererEvents {
+  // existing P1/P2 events unchanged ...
+
+  // === NEW in P3-1 ===
+  'event:book-files-changed': {
+    bookId: string
+    paths: string[]                              // changed paths (relative to bookRoot)
+                                                  // empty array → caller should full rescan
+  }
+}
+```
+
+### `UiState` schema extension (P3-2)
+
+```ts
+// shared/session.ts — AMEND existing UiState
+
+export interface UiState {
+  openTabs: string[]                              // existing: chat session ids
+  activeTabId: string | null                      // existing
+  editorTabs?: {                                  // NEW (optional for backward-compat)
+    openFiles: Array<{ id: string; relPath: string }>
+    activeFileId: string | null
+  }
+}
+```
+
+Legacy ui-state.json files without `editorTabs` load as `{ editorTabs: undefined }`; the hook treats that as `{ openFiles: [], activeFileId: null }`. No migration write — only when the user opens a file does the new field get persisted.
+
+### IPC invariants
+
+- `fs:scan-book` rejects sync when `bookId` is not the currently-open book (BookManager singleton). No cross-book scanning.
+- `fs:read-file` enforces `path.resolve(bookRoot, relPath).startsWith(bookRoot)`. Symlinks are dereferenced before the check.
+- `fs:read-file` reads at most 2MB into `content`; remainder discarded with `truncated: true`. 2MB threshold is constant; no override.
+- `event:book-files-changed` is fire-and-forget. Renderer subscribers handle their own debouncing if needed (hook-level useBookFiles already does 0ms — it refetches per event; chokidar already debounced 250ms upstream).
+- On `book:close`, watcher releases synchronously *before* the handler returns, so a subsequent `book:open` always gets a clean slate.
+
+---
+
+## Component behavior detail
+
+### FilesDivision (P3-1)
+
+```
+<FilesDivision>
+  <Group header='章节' count={chapters.length}>
+    {chapters.map(c => (
+      <Row onClick={() => onSelectFile({kind:'chapter', ...c})}>
+        '第 {pad4(c.chapter)} 章 · text.md'  +  '({approxWordCount} 字)'   ← byteCount/3 rounded
+      </Row>
+    ))}
+  </Group>
+  <Group header='Truth Files' count={truthFiles.length}>
+    {truthFiles.map(t => (
+      <Row onClick={() => onSelectFile({kind:'truth', ...t})}>
+        {t.kind === 'chapter-truth' ? `truth.json · ${pad4(t.chapter)}` : t.filePath}
+      </Row>
+    ))}
+  </Group>
+  <Group header='设定' count={settings.length}>
+    {settings.map(s => (
+      <Row onClick={() => onSelectFile({kind:'setting', ...s})}>
+        {s.filename}
+      </Row>
+    ))}
+  </Group>
+  <RefreshButton onClick={refresh} />                    ← also auto-refreshes on event
+</FilesDivision>
+```
+
+**Empty states**:
+- No book opened → "请先打开书籍" + button → `BookPickerModal`.
+- Book opened but all 3 groups empty → "尚未生成章节，运行 begin-chapter 开始" (chapter group hint only).
+- Book opened but a single group empty → that group header still shows with `count=0` and no rows under it (consistent visual).
+
+### EditorDivision (P3-2)
+
+```
+<EditorDivision>
+  <RsTabs
+    tabs={tabs.map(t => ({id: t.id, title: shortTitle(t.relPath)}))}
+    activeId={activeTabId}
+    onSelect={setActive}
+    onClose={closeTab}
+    onAdd={undefined}                                       ← '+' button hidden in P3-2
+                                                              (no "blank tab" concept; tabs always
+                                                              tied to a real file)
+  />
+  {activeTabId === null
+    ? <NoFileSelectedState />
+    : <FileBody relPath={activeTab.relPath} bookId={bookId} />}
+</EditorDivision>
+
+<FileBody>
+  - call useFileContent(bookId, relPath)
+  - if loading → spinner
+  - if error → '(文件已删除或不可访问)' + 灰色 tab styling
+  - if truncated → banner '文件超过 2MB，显示前 2MB'
+  - render by extension:
+      .md  → <ReactMarkdown remarkPlugins={[remarkGfm]} components={{...}}>{content}</ReactMarkdown>
+      .json → <SyntaxHighlighter language='json' style={prism}>{prettyJson(content)}</SyntaxHighlighter>
+      .jsonl → split by '\n', show as numbered list with JSON syntax per line (cap 1000 lines visual)
+      other → <pre className='rs-editor-raw'>{content}</pre>
+</FileBody>
+```
+
+`prettyJson(content)`: tries `JSON.parse` + `JSON.stringify(_, null, 2)`; on parse fail returns raw content.
+
+### LogsDivision (P3-2 — small)
+
+```
+<LogsDivision>
+  {lines.length === 0
+    ? <EmptyHint>'log lines will appear here once activity starts'</EmptyHint>
+    : <Lines lines={lines}>...}
+</LogsDivision>
+```
+
+Remove the existing mock-data fallback row entirely. `useLogs()` starts with `lines: []` and only grows via `event:log`.
+
+### WorkspacesSection (P3-3)
+
+```
+<SectionHeader>
+  '书籍'
+  <IconButton onClick={openBookPickerModal} aria-label='新建书籍'>+</IconButton>
+</SectionHeader>
+{recentBooks.map(book => (
+  <WorkspaceFolder
+    bookId={book.bookId}
+    onHeaderClick={async () => {
+      if (book.bookId === current?.bookId) return    // already active
+      const ok = await confirm('切换到 "' + book.bookTitle + '" — 当前 Editor / 标签状态会暂存。继续？')
+      if (!ok) return
+      await ipc.invoke('book:close')                  // session/ui-state already auto-persisted
+      await ipc.invoke('book:open', { path: book.path })
+    }}
+  />
+))}
+```
+
+The "暂存" wording is accurate: chat session tabs + editor tabs both persist to per-book `ui-state.json`, so re-opening the original book restores them.
+
+### SystemNavItem + ToolsNavItem (P3-3)
+
+```
+const SYSTEM_ITEMS = [
+  { label: '模型配置', icon: ..., onClick: () => openSettingsModal({tab: 'providers'}) },
+  { label: '日志',     icon: ..., onClick: () => setRightSidebarActive('logs') },
+  { label: '题材',     icon: ..., comingSoon: true },
+]
+const TOOLS_ITEMS = [
+  { label: '文风',     icon: ..., comingSoon: true },
+  { label: '导入',     icon: ..., comingSoon: true },
+  { label: '市场雷达', icon: ..., comingSoon: true },
+  { label: '环境诊断', icon: ..., comingSoon: true },
+]
+```
+
+Each row with `comingSoon: true` renders `<ComingSoonBadge />` and ignores clicks (visual disabled state + cursor:not-allowed).
+
+---
+
+## Sub-project decomposition
+
+Each sub-project gets its own brainstorm-light + spec-light + plan + ship cycle when started.
+
+| Sub | Title | Scope | UI Δ | IPC Δ |
+|---|---|---|---|---|
+| **P3-1** | fs IPC reshape + FilesDivision real | book-scanner.ts + book-watcher.ts. fs-handlers rewrite (cwd → bookManager.getCurrent().path; delete fs:list-files; add fs:scan-book + fs:read-file). preload + ipc-contract extensions. useBookFiles hook rewrite. FilesDivision 3-group render. **No Editor / no onClick yet** — clicking a row is a no-op until P3-2. | FilesDivision only | +fs:scan-book, +fs:read-file, +event:book-files-changed, −fs:list-files |
+| **P3-2** | EditorDivision real + Files→Editor wire + Logs de-mock | useEditorTabs hook. ui-state.json schema extends with editorTabs (lazy-write). EditorDivision rewrite with markdown / json render + useFileContent. RightSidebar wiring so FilesDivision row click triggers division switch. LogsDivision drop mock seed. NoFileSelectedState. Delete fs:read-chapter (move EditorDivision off it first). | EditorDivision / RightSidebar / LogsDivision / FilesDivision interaction / NoFileSelectedState | −fs:read-chapter; UiState payload grows |
+| **P3-3** | Sidebar polish | '+ 新建书籍' header button → BookPickerModal. Workspace header click → confirm + book:close + book:open. SystemNavItem (模型配置 → SettingsModal; 日志 → setRightSidebarActive; 题材 → ComingSoon). ToolsNavItem all ComingSoon. New ComingSoonBadge component. | Sidebar full | none |
+
+### Dependency graph
+
+```
+P3-1 (foundation: fs + watcher + Files render)
+  ├──→ P3-2 (Editor needs fs:read-file; cross-div wire needs scan data)
+  └──→ P3-3 (sidebar polish — independent, but post-P2 sidebar restructure must already exist)
+```
+
+P3-3 has no hard dependency on P3-1 or P3-2; it touches only sidebar files. Ship after P3-1/P3-2 anyway for cleaner sub-project boundaries.
+
+### Recommended ship order
+
+`P3-1 → P3-2 → P3-3`. Each ships independently; users see incremental wins (Files visible → Editor usable → sidebar polished).
+
+---
+
+## Locked decisions
+
+| Decision | Locked | Why |
+|---|---|---|
+| FilesDivision grouping | 3 groups: 章节 / Truth Files / 设定 | User explicit |
+| 章节 source | `<bookRoot>/.swarm/chapters/<NNNN>/text.md` | Canonical chapter file |
+| Truth Files source | per-chapter `chapters/<NNNN>/truth.json` + top-level `state.json` if exists | System-generated state files; lean v1, grows automatically as Muses produces more |
+| 设定 source | top-level `<bookRoot>/.swarm/*.md` | Currently `book-bible.md`; mirrors InkOS `story/story_bible.md` convention; grows as architect agent generates more |
+| File watcher | chokidar (new dep) | Cross-platform stability over fs.watch quirks |
+| Watcher scope | `<bookRoot>/.swarm/**` only, depth 4 | Avoid scanning entire book directory; user-authored files outside `.swarm/` not in scope |
+| Watcher debounce | 250ms; `awaitWriteFinish: {stabilityThreshold: 100, pollInterval: 50}` | Pipeline writes burst; coalesce |
+| Editor mode | Read-only v1 | Editable mode is a separate spec (autosave, conflict, source-vs-rendered) |
+| Markdown renderer | `react-markdown` + `remark-gfm` | Safe (no innerHTML), light, sufficient |
+| JSON renderer | `react-syntax-highlighter/dist/esm/light` with `prism` JSON only | <50KB gzipped; sufficient for read-only |
+| JSONL renderer | Split by newline; show first 1000 lines with per-line JSON syntax | Pragmatic; large traces won't blow up renderer |
+| File size limit | 2MB head; truncated banner shown | Prevent loading multi-MB JSONL into memory |
+| File → Editor binding | Click in FilesDivision → useEditorTabs.openFile + setRightSidebarActive('editor') | Recommended UX; one source of truth (useEditorTabs) |
+| Editor tab persistence | Stored as `editorTabs` slice of per-book `ui-state.json` | Single store, debounced 200ms write |
+| '+ 新建书籍' behavior | Opens existing `BookPickerModal` (recent + "new" path) | Reuses existing component |
+| Workspace switch | confirm dialog → `book:close` + `book:open` (chat + editor tabs auto-persisted by P2's ui-state) | Singleton BookManager constraint; explicit user confirmation |
+| 系统/模型配置 | Opens `SettingsModal` at default tab | Existing modal |
+| 系统/日志 | Toggles right-sidebar active division to Logs | New cross-component glue (useRightSidebar.setActiveDivision) |
+| 系统/题材 + 工具 all | ComingSoon badge + disabled | Roadmap deferral |
+| `fs:list-files` deletion | In P3-1 | No callers post P3-1 rewrite |
+| `fs:read-chapter` deletion | In P3-2 (NOT P3-1) | EditorDivision still references it through P3-1's lifecycle |
+| `fs:read-file` size policy | Hard 2MB head; no per-request override | Constant simplicity |
+| Empty-state copy | Chinese, terse; specific to scenario | UX consistency with existing canvas empty states |
+| ComingSoonBadge styling | Small grey badge with "即将上线" text; disabled cursor | Visual consistency |
+
+---
+
+## Error handling
+
+| Scenario | UX | State |
+|---|---|---|
+| No active book + user navigates to Files/Editor/Logs division | Each division shows "请先打开书籍" hint + BookPickerModal entry; no IPC call | Idle |
+| `fs:scan-book` race: book closed mid-call | Main returns empty `BookFileSnapshot`; renderer renders the empty-book hint | No throw, no toast |
+| `fs:read-file` path escape attempt (symlink, ..) | Main throws `PathEscape`; renderer catches → toast "该文件不可访问"; closes the offending tab | Tab closed |
+| `fs:read-file` file deleted between scan and read | Main returns `{content:'', truncated:false}` with empty content; renderer renders "(文件已删除)" + greys the tab | Tab preserved (user can close) |
+| `fs:read-file` file too large (>2MB) | Returns head 2MB + `truncated:true`; Editor shows banner; rest of file accessible via OS filesystem | Tab preserved |
+| Chokidar setup fails (permissions / EMFILE) | Watcher remains detached; renderer relies on manual refresh; console.warn message | No watcher; user can still click Refresh |
+| Watcher burst (pipeline writes 10 files in 100ms) | Debounce 250ms coalesces into one `event:book-files-changed`; renderer rescans once | Eventual consistency |
+| Workspace switch confirm dialog cancelled | Current book + tabs unchanged; no IPC calls fired | No-op |
+| Watcher detach fails on book:close (rare) | console.warn; force-detach on next book:open via attach()'s defensive cleanup | Self-healing |
+| editorTabs persistence write fails | console.warn; in-session tabs still work; on restart loses tab state for that book | Eventual consistency acceptable |
+| react-markdown parse error (malicious / broken .md) | ErrorBoundary catches; renders "failed to render markdown:" + raw content in `<pre>` | Tab preserved |
+| Editor tab restored points to missing file | useFileContent returns error state; Editor shows "(file missing)" + greys tab | Tab preserved until user closes |
+| User clicks workspace header WHILE pipeline is running on current book | Confirm dialog still appears; if confirmed, `book:close` is called which may abort the in-flight run (existing P1/P2 behavior); P3 does not add new protection here | Same as today's book:close |
+
+---
+
+## Testing strategy
+
+### Unit (vitest in `packages/desktop/main/`)
+
+```
+# P3-1
+main/book/book-scanner.test.ts                  NEW
+  - empty book root → snapshot { chapters:[], truthFiles:[], settings:[] }
+  - book root with chapters/0001/{text.md, truth.json} → chapter entry + truth entry
+  - multiple chapters → ascending order
+  - top-level book-bible.md → settings entry
+  - top-level state.json present → truthFiles[bookId-state] entry
+  - ignored: dot-files, non-{md,json,jsonl} noise, files in unexpected subdirs
+  - byteCount matches fs.stat().size
+main/book/book-watcher.test.ts                  NEW
+  - chokidar fires add/change/unlink → 250ms debounce → single emit
+  - rapid bursts coalesce
+  - second attach() detaches first
+  - detach awaits chokidar close (synchronous semantics from caller POV)
+main/ipc/fs-handlers.test.ts                    REWRITE
+  - fs:scan-book happy path (returns book-scanner output)
+  - fs:scan-book without active book → empty snapshot
+  - fs:read-file happy path
+  - fs:read-file path escape via .. → throws PathEscape
+  - fs:read-file path escape via symlink resolved → throws PathEscape
+  - fs:read-file >2MB → truncated head + truncated:true
+  - fs:read-file file missing → returns {content:'', truncated:false}
+  - fs:list-files channel not registered (introspection)
+main/index.wiring.test.ts                       EXTEND
+  - wireBookHandlers still called (existing)
+  - wireFsHandlers still called
+
+# P3-2
+main/sessions/ui-state-store.test.ts            EXTEND
+  - editorTabs slice round-trip
+  - legacy ui-state.json without editorTabs loads as undefined
+  - editorTabs schema: {openFiles: [{id, relPath}], activeFileId}
+  - migration is implicit (lazy) — no rewrite on read
+
+# P3-3 — main has no scope; all renderer-side
+```
+
+### Renderer unit (vitest + @testing-library/react)
+
+```
+# P3-1
+renderer/src/hooks/use-files.test.tsx           NEW
+  - useBookFiles initial load via fs:scan-book
+  - event:book-files-changed triggers refetch
+  - bookId change cancels prior + restarts
+renderer/src/components/right-sidebar/
+  FilesDivision.test.tsx                        NEW
+  - renders 3 group headers + group counts + entries
+  - empty book → empty hint with BookPickerModal trigger
+  - empty group within opened book → header present, count=0, no rows
+  - row click → onSelectFile prop called with entry
+
+# P3-2
+renderer/src/hooks/use-editor-tabs.test.tsx     NEW
+  - openFile adds tab + sets active
+  - openFile on existing relPath reuses tab (no dup)
+  - closeTab removes; if was active, fallback to rightmost remaining
+  - persistence debounced 200ms
+  - bookId change reloads from new ui-state
+renderer/src/components/right-sidebar/
+  EditorDivision.test.tsx                       NEW
+  - .md content renders headings + paragraphs (smoke)
+  - .json content renders JSON syntax with prettify
+  - truncated banner shown when truncated:true
+  - no tabs → NoFileSelectedState
+  - file missing error → tab greyed + message
+  RightSidebar.test.tsx                         AMEND
+  - FilesDivision row click switches active division to 'editor'
+  - useRightSidebar.setActiveDivision plumbed correctly
+  LogsDivision.test.tsx                         NEW
+  - initial empty state (no mock seed)
+  - event:log adds line; renders with level + time
+  - >MAX_LINES → ring buffer drops oldest
+
+# P3-3
+renderer/src/components/sidebar/
+  WorkspacesSection.test.tsx                    NEW
+  - '+ 新建书籍' click opens BookPickerModal
+  - workspace header click on current book → no-op
+  - workspace header click on different book → confirm shown
+  - confirm yes → book:close + book:open invoked in order
+  - confirm no → no IPC
+  SystemNavItem.test.tsx                        NEW
+  - 模型配置 click → openSettingsModal called
+  - 日志 click → setRightSidebarActive('logs') called
+  - 题材 click → no action (ComingSoon)
+  ToolsNavItem.test.tsx                         NEW
+  - all items render ComingSoon badge + ignore clicks
+renderer/src/components/common/
+  ComingSoonBadge.test.tsx                      NEW
+  - renders text + disabled styling
+```
+
+### Manual smoke (`pnpm dev`, after each sub ships)
+
+**After P3-1**:
+1. Launch with a test fixture book that has `.swarm/chapters/0001/{text.md, truth.json}` and `.swarm/book-bible.md` → FilesDivision shows 3 groups with correct entries.
+2. Run `pipeline:begin-chapter-full-run` for chapter 2 → FilesDivision auto-updates (章节 row 2 appears, Truth Files row 2 appears) without manual refresh — within 1-2s.
+3. Open a second book → FilesDivision swaps to new book's content.
+
+**After P3-2**:
+4. Click "第 0001 章 · text.md" → right sidebar switches to Editor; tab opens with markdown rendered.
+5. Click "truth.json · 0001" → new tab appears; JSON syntax highlight visible.
+6. Click "book-bible.md" → new tab; markdown.
+7. Close a tab; open another; close all → NoFileSelectedState shown.
+8. Quit + relaunch → previously open editor tabs restored (per book).
+9. Switch books → editor tabs swap to new book's persisted tabs.
+10. LogsDivision starts empty; trigger a pipeline run → log lines appear from `event:log` only.
+
+**After P3-3**:
+11. Click "+ 新建书籍" in sidebar → BookPickerModal opens.
+12. Click another workspace header → confirm dialog → "继续" → book swaps; chat tabs + editor tabs follow.
+13. Click 系统/模型配置 → SettingsModal opens at Providers tab.
+14. Click 系统/日志 → right sidebar switches to LogsDivision.
+15. Click 系统/题材 or any 工具 item → tooltip / badge "Coming soon"; no action.
+
+### Static regression
+
+- `main/index.wiring.test.ts` extended with `it` blocks for any new wire functions (none expected in P3 — wireFsHandlers / wireBookHandlers already wired in P0/P1).
+
+---
+
+## Migration risks
+
+1. **`fs:read-chapter` deletion timing.** EditorDivision uses it through P3-1's lifecycle (P3-1 doesn't touch EditorDivision). P3-2 must finish migrating Editor to `fs:read-file` *before* deleting `fs:read-chapter`. Both happen in P3-2's commit. Out-of-order risk: don't delete `fs:read-chapter` until EditorDivision is on `useFileContent`.
+
+2. **chokidar Windows performance on large books.** Books with >500 chapters could see watcher cold-start lag (1-2s on Windows for ~500 sub-dirs). Acceptable for v1; if it becomes painful, switch to `polling: true` with longer interval. Document the threshold in the plan.
+
+3. **bookManager.getCurrent() race during book close.** `fs:scan-book` and `fs:read-file` both call `getCurrent()`. If a `book:close` is mid-flight, getCurrent() may return null between handlers. Both handlers return an empty snapshot / empty content rather than throwing — safe degradation.
+
+4. **chokidar `awaitWriteFinish` interaction with snapshot-store atomic-write pattern.** snapshot-store uses `mkdir + writeFile` (not atomic rename). chokidar's `awaitWriteFinish:{stabilityThreshold:100}` should be enough; if it misses an event because file finished writing before stability check, debounce + manual refresh button fills the gap.
+
+5. **react-markdown bundle size.** `react-markdown` + `remark-gfm` adds ~80KB gzipped. Acceptable for a desktop app. If concerned, lazy-load EditorDivision's heavy renderers via `React.lazy` (defer to plan).
+
+6. **ui-state.json schema additive but legacy-aware.** New `editorTabs` field is optional. Loading an old ui-state.json sees `editorTabs: undefined`, hook treats as empty. New writes include `editorTabs`. If user goes back to a pre-P3 build of Parnassus, the new field will be silently dropped on save (or kept, depending on validator strictness in P2). Validator should pass through unknown fields rather than strip — verify in P3-2 implementation.
+
+7. **Workspace switch dialog wording accuracy.** "暂存" claim only holds if both chat + editor tabs are persisted to ui-state.json. P2 already does chat tabs; P3-2 adds editor tabs. P3-3's confirm dialog should ship *after* P3-2 to be honest. If P3-3 ships before P3-2 for some reason, soften wording or hold off.
+
+8. **Cross-component division switch.** `useRightSidebar.setActiveDivision` must be a stable accessor (context-based or a global store) reachable from both FilesDivision and SystemNavItem. If RightSidebar currently holds the active-division state locally as `useState`, refactor to context in P3-2.
+
+9. **Editor tab id collisions on rapid open.** `genId('tab')` uses `ts36-rand6` (project standard). Collision probability negligible. No special handling.
+
+10. **Empty `truth.json` from old runs.** Older chapters may have empty or malformed truth.json. `useFileContent` reads raw; `prettyJson` parses with try-catch; renders raw on failure. No crash.
+
+---
+
+## Cross-phase considerations
+
+- **P4 doesn't depend on P3.** P4's transport swap is renderer-orthogonal; right-sidebar Files/Editor/Logs work doesn't intersect.
+- **P3 + P2 ui-state.json coexistence.** P2 ships `openTabs` + `activeTabId`. P3-2 adds `editorTabs` slice. Same file, additive write. Single-writer-per-book lock from P2 already serializes writes.
+- **Future "approval-gate UIs" (P5+) for plan / book-bible / chapter-proposal review.** Likely live in a new right-sidebar division (or new modal). P3 doesn't add any new divisions; the 6-icon strip in RsIconStrip stays as-is. Approval UIs slot in cleanly later.
+- **Future Editor write mode.** Will need conflict-with-pipeline strategy: pipeline may write text.md while user has it open. P3 read-only side-steps this; write-mode spec will need debouncing, dirty-marker UX, and resolution policy.
+
+---
+
+## Out of scope (recorded for future)
+
+- Editable Editor (write mode + autosave + dirty markers + conflict with pipeline)
+- DiffDivision real
+- Approval-gate UIs (plan / book-bible / chapter-proposal review surfaces)
+- Auditor report viewer (7th right-sidebar division)
+- Recursive revise loop UI
+- Custom prompts settings page (P5+; reference: fanfande_studio)
+- 题材 / 文风 / 市场雷达 / 环境诊断 / 导入 real behavior (sidebar 系统/工具 entries)
+- 右侧栏 Muses / 文风审校 sub-tabs (Inkos migration UI)
+- GlobalSearchModal real backend (P4)
+- `MusesPipelinePopover` real data (P4 optional)
+- AddToDialoguePopup real inject (P4)
+- Inline find-in-file
+- Multi-select file operations, batch open
+- Editor tab drag-reorder
+- File preview thumbnails
+- Watch user-authored files outside `.swarm/`
+- Permissions / MCP / Skills popovers behavior
+
+---
+
+## Known debt entering P3
+
+- `mock-data/index.ts` exports `FILE_TREE`, `LOG_LINES` — P3-1 and P3-2 each drop their respective import. Other mock-data exports (PROGRESS_ITEMS, etc.) may still be consumed by surfaces not in P3 scope; do not chase deletions outside the P3 surface.
+- The existing `RsTabs` component supports an `onAdd` prop (for the `+` button to add a new tab). P3-2's EditorDivision hides this by passing `undefined`. If future Editor adds blank-tab support, the affordance is already there.
+- `FilesDivision`'s existing flat-list code is full delete; no salvageable behavior.
+- `useChapterText` (current name) gets replaced by `useFileContent` with a different signature (`(bookId, relPath)` vs `(chapter)`). One caller (EditorDivision) — update it in P3-2.
