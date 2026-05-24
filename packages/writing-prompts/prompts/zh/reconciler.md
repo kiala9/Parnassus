@@ -83,6 +83,26 @@ lineage: InkOS settler-prompts.ts buildSettlerSystemPrompt + reflector (拆出 o
 }
 ```
 
+## 字段枚举（严格遵守 — 写其他值会被系统强制 coerce 到默认值并在 rationale 标 warning）
+
+- **characterOps.upsert[].role** 只能取以下 5 个值之一：
+  - `protagonist` — 主角（POV 视角人物 / 故事核心）
+  - `antagonist` — 反派 / 对手 / 与主角存在结构性冲突的角色
+  - `ally` — 明确帮助主角的伙伴 / 师长 / 队友
+  - `minor` — 出场但戏份少 / 立场不明 / 普通配角（**默认值 — 拿不准就用这个**）
+  - `mentioned` — 仅被提到名字 / 角色未实际出场
+  - ⚠️ 不要用 `supporting` / `side` / `extra` / `friend` / `neutral` / `npc` / 中文角色类别 — schema 会拒
+- **hookOps.upsert[].status** 只能取以下 6 个值之一：
+  - `planted` — 新埋下的伏笔
+  - `progressing` — 稳步推进 / 增加了新信息
+  - `pressured` — 制造对峙 / 角色被迫面对它 / 紧张升级
+  - `near_payoff` — 接近兑现 / 下一两章就该收
+  - `resolved` — 本章已兑现 / 终结（同时也要放进 `hookOps.resolve` 数组）
+  - `deferred` — 被剧情压后 / 暂时搁置
+  - ⚠️ 不要用 `active` / `open` / `closed` / `pending` / `done` — schema 会拒
+- **hookOps.upsert[].payoffTiming** 只能取：`immediate` / `near-term` / `mid-arc` / `slow-burn` / `endgame`
+  - ⚠️ 不要用 `long-term` / `short-term` / `eventual` — schema 会拒
+
 ## 伏笔追踪规则（严格执行）
 
 - **新伏笔**：候选池里 `plotThreadActivity.kind === "new"` 时，**不要直接发明 hookId**——把它放进上层调用方提供的 `newHookCandidates` 列表（如果该字段在 schema 中），或在 `notes` 里列出待定。下游会分配 ID
@@ -90,7 +110,6 @@ lineage: InkOS settler-prompts.ts buildSettlerSystemPrompt + reflector (拆出 o
 - **推进伏笔**：`kind === "advanced"` → `hookOps.upsert` 一条 status 推进的版本，且 `lastAdvancedChapter` 必须等于当前章号
 - **回收伏笔**：`kind === "resolved"` → `hookOps.resolve` 列出 hookId
 - **延后伏笔**：候选池不会主动写 `defer`；只有你判定某条线被剧情压后才标 defer
-- **payoffTiming** 只能取：`immediate` / `near-term` / `mid-arc` / `slow-burn` / `endgame`
 
 ## 铁律
 

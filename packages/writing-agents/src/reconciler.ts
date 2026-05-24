@@ -67,6 +67,14 @@ export class ReconcilerAgent extends BaseAgent<
     if (typeof parsed !== "object" || parsed === null) {
       throw new Error("ReconcilerAgent: response is not a JSON object");
     }
+    // Defense-in-depth: prompt enumerates the legal enum values, but LLMs
+    // still occasionally emit synonyms ("supporting", "active", "long-term").
+    // Coerce to safe defaults before schema validation so a single bad enum
+    // doesn't kill the entire reconcile phase. All coercions are logged into
+    // `rationale` so the user can audit what the LLM tried to say.
+    const coerceWarnings: string[] = [];
+    coerceDeltaEnums(parsed.delta, coerceWarnings);
+
     const deltaResult = RuntimeStateDeltaSchema.safeParse(parsed.delta);
     if (!deltaResult.success) {
       throw new Error(
@@ -74,9 +82,12 @@ export class ReconcilerAgent extends BaseAgent<
       );
     }
     const delta: RuntimeStateDelta = deltaResult.data;
-    const rationale = typeof parsed.rationale === "string"
+    const baseRationale = typeof parsed.rationale === "string"
       ? parsed.rationale
       : "(no rationale supplied)";
+    const rationale = coerceWarnings.length > 0
+      ? `[reconciler coerced ${coerceWarnings.length} invalid enum value(s) before applying]\n${coerceWarnings.map((w) => `- ${w}`).join("\n")}\n\n${baseRationale}`
+      : baseRationale;
 
     const diffView = generateDiffView(input.currentTruth, delta);
 
@@ -99,5 +110,91 @@ export class ReconcilerAgent extends BaseAgent<
       crossVersionWarnings: [],
       decision: "pending",
     };
+  }
+}
+
+// ─── Enum coercion (defense-in-depth) ─────────────────────────────────────
+// These mirror the z.enum values in @muses/writing-contracts and the
+// "字段枚举" section in prompts/zh/reconciler.md. Keep them in sync.
+
+const VALID_ROLES = new Set([
+  "protagonist",
+  "antagonist",
+  "ally",
+  "minor",
+  "mentioned",
+]);
+const DEFAULT_ROLE = "minor";
+
+const VALID_HOOK_STATUSES = new Set([
+  "planted",
+  "progressing",
+  "pressured",
+  "near_payoff",
+  "resolved",
+  "deferred",
+]);
+const DEFAULT_HOOK_STATUS = "planted";
+
+const VALID_PAYOFF_TIMINGS = new Set([
+  "immediate",
+  "near-term",
+  "mid-arc",
+  "slow-burn",
+  "endgame",
+]);
+const DEFAULT_PAYOFF_TIMING = "mid-arc";
+
+/**
+ * Mutates `delta` in place: rewrite any out-of-enum `role`/`status`/
+ * `payoffTiming` values to safe defaults, pushing a human-readable warning
+ * line into `warnings` for each coercion. No-op when delta is well-formed.
+ */
+export function coerceDeltaEnums(delta: unknown, warnings: string[]): void {
+  if (typeof delta !== "object" || delta === null) return;
+  const d = delta as Record<string, unknown>;
+
+  const charOps = d.characterOps as { upsert?: unknown } | undefined;
+  if (charOps && Array.isArray(charOps.upsert)) {
+    for (let i = 0; i < charOps.upsert.length; i++) {
+      const c = charOps.upsert[i];
+      if (typeof c === "object" && c !== null && "role" in c) {
+        const obj = c as Record<string, unknown>;
+        if (typeof obj.role !== "string" || !VALID_ROLES.has(obj.role)) {
+          warnings.push(
+            `characterOps.upsert[${i}].role: ${JSON.stringify(obj.role)} → "${DEFAULT_ROLE}"`,
+          );
+          obj.role = DEFAULT_ROLE;
+        }
+      }
+    }
+  }
+
+  const hookOps = d.hookOps as { upsert?: unknown } | undefined;
+  if (hookOps && Array.isArray(hookOps.upsert)) {
+    for (let i = 0; i < hookOps.upsert.length; i++) {
+      const h = hookOps.upsert[i];
+      if (typeof h !== "object" || h === null) continue;
+      const obj = h as Record<string, unknown>;
+      if ("status" in obj) {
+        if (typeof obj.status !== "string" || !VALID_HOOK_STATUSES.has(obj.status)) {
+          warnings.push(
+            `hookOps.upsert[${i}].status: ${JSON.stringify(obj.status)} → "${DEFAULT_HOOK_STATUS}"`,
+          );
+          obj.status = DEFAULT_HOOK_STATUS;
+        }
+      }
+      if ("payoffTiming" in obj) {
+        if (
+          typeof obj.payoffTiming !== "string" ||
+          !VALID_PAYOFF_TIMINGS.has(obj.payoffTiming)
+        ) {
+          warnings.push(
+            `hookOps.upsert[${i}].payoffTiming: ${JSON.stringify(obj.payoffTiming)} → "${DEFAULT_PAYOFF_TIMING}"`,
+          );
+          obj.payoffTiming = DEFAULT_PAYOFF_TIMING;
+        }
+      }
+    }
   }
 }
