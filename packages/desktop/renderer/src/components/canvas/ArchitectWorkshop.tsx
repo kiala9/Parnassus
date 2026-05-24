@@ -204,42 +204,40 @@ function BookRulesView({ raw }: { raw: string }) {
   }
 
   return (
-    <>
-      <div className="aw-rules-list">
-        {entries.map((entry, i) => {
-          if (entry.value === '') {
-            return (
-              <div key={i} className="aw-rules-section-header">
-                {entry.key}
-              </div>
-            )
-          }
-          if (Array.isArray(entry.value)) {
-            return (
-              <div key={i} className="aw-rules-row">
-                <span className="aw-rules-key">{entry.key}</span>
-                <span className="aw-rules-chips">
-                  {entry.value.map((item, j) => (
-                    <span key={j} className="aw-rules-chip">{item}</span>
-                  ))}
-                </span>
-              </div>
-            )
-          }
+    <div className="aw-rules-list">
+      {entries.map((entry, i) => {
+        if (entry.value === '') {
+          return (
+            <div key={i} className="aw-rules-section-header">
+              {entry.key}
+            </div>
+          )
+        }
+        if (Array.isArray(entry.value)) {
           return (
             <div key={i} className="aw-rules-row">
               <span className="aw-rules-key">{entry.key}</span>
-              <span className="aw-rules-val">{entry.value}</span>
+              <span className="aw-rules-chips">
+                {entry.value.map((item, j) => (
+                  <span key={j} className="aw-rules-chip">{item}</span>
+                ))}
+              </span>
             </div>
           )
-        })}
-      </div>
+        }
+        return (
+          <div key={i} className="aw-rules-row">
+            <span className="aw-rules-key">{entry.key}</span>
+            <span className="aw-rules-val">{entry.value}</span>
+          </div>
+        )
+      })}
       {mdBody && (
         <div className="aw-rules-md">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{mdBody}</ReactMarkdown>
         </div>
       )}
-    </>
+    </div>
   )
 }
 
