@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
 import type { ChatMessage } from '../../../../shared/session'
@@ -19,35 +21,31 @@ export interface MessageProps {
   onSetActiveVersion: ((groupId: string, versionIndex: number) => void | Promise<void>) | undefined
 }
 
-function renderLine(line: string, i: number): ReactNode {
-  if (!line.trim()) return null
-  if (line.startsWith('「')) {
-    return (
-      <blockquote
-        key={i}
-        className="msg-quote"
-        dangerouslySetInnerHTML={{ __html: applyBold(line) }}
-      />
-    )
-  }
-  if (/^\*\*方向|^\*\*修订版/.test(line)) {
-    const clean = line.replace(/\*\*/g, '')
-    return (
-      <p key={i} className="msg-heading">
-        {clean}
-      </p>
-    )
-  }
-  return <p key={i} dangerouslySetInnerHTML={{ __html: applyBold(line) }} />
-}
-
-function applyBold(line: string): string {
-  return line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+// Preprocess LLM-flavored chat markdown:
+//  - Lines starting with 「 (Chinese typographic quote, not standard markdown >) → blockquote
+//  - Section headings the planner emits as **方向X**: ... / **修订版**: ... → h3
+// Everything else flows through react-markdown + remark-gfm unchanged.
+function preprocessMarkdown(content: string): string {
+  return content
+    .split('\n')
+    .map((line) => {
+      if (line.startsWith('「')) return `> ${line}`
+      if (/^\*\*(方向|修订版)/.test(line)) {
+        return '### ' + line.replace(/\*\*/g, '')
+      }
+      return line
+    })
+    .join('\n')
 }
 
 function MsgContent({ content }: { content: string }) {
-  const lines = content.split('\n')
-  return <div className="msg-content">{lines.map(renderLine).filter(Boolean)}</div>
+  return (
+    <div className="msg-content">
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+        {preprocessMarkdown(content)}
+      </ReactMarkdown>
+    </div>
+  )
 }
 
 export function Message({
