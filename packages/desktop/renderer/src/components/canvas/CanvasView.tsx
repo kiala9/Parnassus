@@ -44,6 +44,7 @@ export function CanvasView({
   onAdopt,
 }: CanvasViewProps) {
   const { current } = useBook()
+  const hasBookBible = current?.hasBookBible ?? true
   const sessionState = useSession(activeSessionId)
   const { providers } = useProviders()
   const hasActiveProvider = providers.some((p) => p.isActive)
@@ -70,6 +71,7 @@ export function CanvasView({
           isPipelineOpen={isPipelineOpen}
           onBeginChapter={onBeginChapter}
           runInFlight={runInFlight}
+          hasBookBible={hasBookBible}
         />
         <NoBookEmptyState
           onOpenExisting={onOpenBookPicker}
@@ -89,6 +91,7 @@ export function CanvasView({
           isPipelineOpen={isPipelineOpen}
           onBeginChapter={onBeginChapter}
           runInFlight={runInFlight}
+          hasBookBible={hasBookBible}
         />
         <NoActiveSessionState {...noActiveSessionProps} />
       </main>
@@ -104,6 +107,7 @@ export function CanvasView({
         isPipelineOpen={isPipelineOpen}
         onBeginChapter={onBeginChapter}
         runInFlight={runInFlight}
+        hasBookBible={hasBookBible}
       />
       <Thread
         messages={sessionState.session?.messages ?? []}

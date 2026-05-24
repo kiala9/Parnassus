@@ -25,9 +25,14 @@ const TAG_LABEL: Record<ChapterTagLite, string> = {
 export interface BeginChapterButtonProps {
   onBegin: (chapter: number, tag: ChapterTagLite) => void
   disabled?: boolean
+  disabledTooltip?: string
 }
 
-export function BeginChapterButton({ onBegin, disabled = false }: BeginChapterButtonProps) {
+export function BeginChapterButton({
+  onBegin,
+  disabled = false,
+  disabledTooltip,
+}: BeginChapterButtonProps) {
   const { current } = useBook()
   const { hasActive } = useProviders()
 
@@ -41,7 +46,7 @@ export function BeginChapterButton({ onBegin, disabled = false }: BeginChapterBu
     : !hasActive
       ? '先配置 Provider'
       : disabled
-        ? '运行中…'
+        ? disabledTooltip ?? '运行中…'
         : `开始第 ${chapter} 章 (${TAG_LABEL[tag]})`
 
   return (

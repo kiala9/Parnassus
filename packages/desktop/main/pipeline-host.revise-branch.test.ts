@@ -6,6 +6,7 @@ import {
   cleanupPipelineHarness,
   createCurrentPipelineBook,
   eventPayloads,
+  makeRuntimeStateWithSummaries,
   phaseEvents,
   readChapterText,
   resetPipelineHarness,
@@ -24,7 +25,9 @@ describe('pipeline host full chapter run revise branch', () => {
   })
 
   it('runs revise once, re-derives audit state, and saves revised text', async () => {
-    const { rootDir } = await createCurrentPipelineBook()
+    const { rootDir } = await createCurrentPipelineBook({
+      initialState: makeRuntimeStateWithSummaries([]),
+    })
 
     const { runId } = await beginFullRun({ chapter: 1, tag: 'opening' })
     await waitForEvent(
@@ -73,7 +76,6 @@ describe('pipeline host full chapter run revise branch', () => {
       .filter((payload) => payload.runId === runId)
       .map((payload) => payload.gate)
     expect(approvedGates).toEqual([
-      'book-bible',
       'plan',
       'chapter-proposal',
     ])

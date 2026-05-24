@@ -516,21 +516,9 @@ export async function runFullChapter(
 
   try {
     if (needsBookBible(pipeline.runtimeState())) {
-      const architectInput: ArchitectInput = {
-        bookTitle: summary.bookTitle,
-        genre: summary.genre,
-        platform: summary.platform,
-        targetChapters: summary.targetChapters,
-        chapterWordCount: summary.chapterWordCount,
-        ...(summary.brief !== undefined ? { brief: summary.brief } : {}),
-      }
-      await callPipeline(() => pipeline.createBook(architectInput))
-      callPipelineSync(() => pipeline.approveBookBible('system'))
-      broadcast(win, 'event:gate-auto-approved', {
-        runId,
-        gate: 'book-bible',
-        chapter: input.chapter,
-      })
+      throw new Error(
+        'pipeline:begin-chapter-full-run: book has no bookBible — bootstrap via Architect Workshop first',
+      )
     }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return

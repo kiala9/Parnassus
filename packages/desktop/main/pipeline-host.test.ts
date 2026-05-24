@@ -6,6 +6,7 @@ import {
   cleanupPipelineHarness,
   createCurrentPipelineBook,
   eventPayloads,
+  makeRuntimeStateWithSummaries,
   phaseEvents,
   readChapterText,
   resetPipelineHarness,
@@ -24,7 +25,9 @@ describe('pipeline host full chapter run', () => {
   })
 
   it('runs the skip-revise branch and saves the writer draft', async () => {
-    const { rootDir } = await createCurrentPipelineBook()
+    const { rootDir } = await createCurrentPipelineBook({
+      initialState: makeRuntimeStateWithSummaries([]),
+    })
 
     const { runId } = await beginFullRun({ chapter: 1, tag: 'opening' })
     await waitForEvent(
@@ -58,7 +61,6 @@ describe('pipeline host full chapter run', () => {
       .filter((payload) => payload.runId === runId)
       .map((payload) => payload.gate)
     expect(approvedGates).toEqual([
-      'book-bible',
       'plan',
       'chapter-proposal',
     ])
@@ -76,6 +78,25 @@ describe('pipeline host full chapter run', () => {
     expect(completed.totalTokens.prompt).toBeGreaterThan(0)
     expect(completed.totalTokens.completion).toBeGreaterThan(0)
     expect(completed.totalCostUsd).toBeGreaterThan(0)
+  })
+
+  it('reports an error when begin-chapter runs without a bookBible', async () => {
+    await createCurrentPipelineBook()
+
+    const { runId } = await beginFullRun({ chapter: 1, tag: 'opening' })
+    const error = await waitForEvent(
+      'event:run-error',
+      (payload) => payload.runId === runId,
+    )
+
+    expect(error.message).toBe(
+      'pipeline:begin-chapter-full-run: book has no bookBible — bootstrap via Architect Workshop first',
+    )
+    expect(
+      eventPayloads('event:gate-auto-approved')
+        .filter((payload) => payload.runId === runId)
+        .map((payload) => payload.gate),
+    ).toEqual([])
   })
 })
 

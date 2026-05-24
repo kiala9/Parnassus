@@ -11,6 +11,7 @@ export interface CanvasUtilityBarProps {
   isPipelineOpen: boolean
   onBeginChapter: (chapter: number, tag: ChapterTagLite) => void
   runInFlight: boolean
+  hasBookBible: boolean
 }
 
 export function CanvasUtilityBar({
@@ -20,6 +21,7 @@ export function CanvasUtilityBar({
   isPipelineOpen,
   onBeginChapter,
   runInFlight,
+  hasBookBible,
 }: CanvasUtilityBarProps) {
   const { current } = useBook()
   const bookTitle = current?.bookTitle ?? '未打开书'
@@ -33,7 +35,13 @@ export function CanvasUtilityBar({
         <span className="util-session">{sessionTitle}</span>
       </div>
       <div className="util-bar-trailing">
-        <BeginChapterButton onBegin={onBeginChapter} disabled={runInFlight} />
+        <BeginChapterButton
+          onBegin={onBeginChapter}
+          disabled={!hasBookBible || runInFlight}
+          {...(!hasBookBible
+            ? { disabledTooltip: '先在 Workshop 完成设定稿' }
+            : {})}
+        />
         <button
           className={`util-btn util-btn-pipeline${isPipelineOpen ? ' util-btn-active' : ''}`}
           onClick={onTogglePipeline}
