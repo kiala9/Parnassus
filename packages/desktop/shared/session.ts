@@ -1,0 +1,101 @@
+/**
+ * Cross-process types for the chat session layer (P2).
+ *
+ * Storage:
+ *   - Book-scoped sessions:    <bookRoot>/.swarm/sessions/<id>.json
+ *   - Scratch sessions:        ~/.parnassus/scratch-sessions/<id>.json
+ *   - Per-book ui-state:       <bookRoot>/.swarm/ui-state.json
+ *   - Scratch ui-state:        ~/.parnassus/scratch-ui-state.json
+ */
+
+export type SessionScope = 'scratch' | 'book'
+
+/**
+ * Hardcoded prompt variants. Real text lives in main/sessions/system-prompts.ts;
+ * sessions store only the key so prompt wording can change without migrating data.
+ */
+export type SystemPromptKey = 'scratch-brainstorm' | 'book-revision'
+
+export interface ChatMessage {
+  /** genId('msg') */
+  id: string
+  role: 'user' | 'assistant' | 'system'
+  content: string
+  /** ISO timestamp */
+  createdAt: string
+  /** Populated for assistant messages when the underlying client returns usage info. */
+  tokens?: { prompt: number; completion: number }
+  /**
+   * Reserved for P4 (Model + Reasoning per-message override popovers).
+   * P2 reads/writes but does not consume these fields.
+   */
+  metadata?: {
+    modelOverride?: string
+    reasoningLevel?: 'low' | 'medium' | 'high'
+  }
+}
+
+export interface SessionEvent {
+  /** genId('evt') */
+  id: string
+  type: 'user-message' | 'assistant-message' | 'llm-call' | 'error'
+  /** ISO timestamp */
+  at: string
+  /** Pointer to a ChatMessage.id in the same session (when applicable). */
+  refMessageId?: string
+  detail?: {
+    model?: string
+    latencyMs?: number
+    tokens?: { prompt: number; completion: number }
+    errorMessage?: string
+  }
+}
+
+export interface Session {
+  /** genId('session') */
+  id: string
+  /** Default 'untitled'; auto-derived from first user message in main. */
+  title: string
+  /** null iff scope === 'scratch'. */
+  bookId: string | null
+  scope: SessionScope
+  systemPromptKey: SystemPromptKey
+  /** ISO. */
+  createdAt: string
+  /** ISO. Updated on every mutation. */
+  updatedAt: string
+  messages: ChatMessage[]
+  events: SessionEvent[]
+}
+
+/**
+ * Lightweight session pointer for list endpoints + sidebar / tab strip rendering.
+ * Excludes messages and events to keep payloads small.
+ */
+export interface SessionRef {
+  id: string
+  title: string
+  scope: SessionScope
+  bookId: string | null
+  updatedAt: string
+  messageCount: number
+}
+
+/**
+ * Per-scope UI state. Stored at <bookRoot>/.swarm/ui-state.json (per book)
+ * or ~/.parnassus/scratch-ui-state.json (global scratch).
+ */
+export interface UiState {
+  /** Session ids in tab-strip order. */
+  openTabs: string[]
+  /** null when openTabs is empty or no tab focused. */
+  activeTabId: string | null
+}
+
+/**
+ * Discriminated scope identifier used by ui-state IPC and renderer hooks.
+ */
+export type ScopeRef = { kind: 'scratch' } | { kind: 'book'; bookId: string }
+
+/** Default UiState shape returned when no file exists yet. */
+export const EMPTY_UI_STATE: UiState = { openTabs: [], activeTabId: null }
