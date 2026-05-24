@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
+import type { Session } from '../../../../shared/session'
 import { useBook } from '../../hooks/use-book'
 import { useSession } from '../../hooks/use-session'
 import { useProviders } from '../../hooks/use-providers'
+import { AdoptToBookBanner } from './AdoptToBookBanner'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
 import { Composer } from './Composer'
 import { Thread } from './Thread'
@@ -24,6 +26,7 @@ export interface CanvasViewProps {
   onOpenNewBookWizard: () => void
   onOpenSettings: () => void
   noActiveSessionProps: NoActiveSessionStateProps
+  onAdopt: (session: Session) => void
 }
 
 export function CanvasView({
@@ -38,6 +41,7 @@ export function CanvasView({
   onOpenNewBookWizard,
   onOpenSettings,
   noActiveSessionProps,
+  onAdopt,
 }: CanvasViewProps) {
   const { current } = useBook()
   const sessionState = useSession(activeSessionId)
@@ -115,6 +119,12 @@ export function CanvasView({
         }
         actionsDisabled={sessionState.sending}
       />
+      {sessionState.session?.scope === 'scratch' && (
+        <AdoptToBookBanner
+          session={sessionState.session}
+          onAdopt={() => onAdopt(sessionState.session!)}
+        />
+      )}
       <Composer
         onSend={sessionState.appendMessage}
         sending={sessionState.sending}

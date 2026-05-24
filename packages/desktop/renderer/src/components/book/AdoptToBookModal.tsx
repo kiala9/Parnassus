@@ -1,0 +1,64 @@
+import { useBook } from '../../hooks/use-book'
+import { NewBookWizard } from './NewBookWizard'
+import type { Session } from '../../../../shared/session'
+import type { BookSummary, IpcRequest } from '../../../../shared/ipc-contract'
+
+export interface AdoptToBookModalProps {
+  session: Session
+  onClose: () => void
+}
+
+function deriveBrief(session: Session): string {
+  const concat = session.messages
+    .map((m) => `[${m.role}] ${m.content}`)
+    .join('\n\n')
+  return concat.length > 1500 ? concat.slice(0, 1500) + '...' : concat
+}
+
+async function preWriteBookUiState(
+  book: BookSummary,
+  sessionId: string,
+): Promise<void> {
+  await window.muses?.uiState.write(
+    { kind: 'book', bookId: book.bookId },
+    { openTabs: [sessionId], activeTabId: sessionId },
+  )
+}
+
+export function AdoptToBookModal({ session, onClose }: AdoptToBookModalProps) {
+  const { refresh: refreshBook } = useBook()
+
+  const handleAdopt = async (input: IpcRequest['book:create']): Promise<void> => {
+    const result = await window.muses?.session.adoptToBook(session.id, input)
+    if (!result) throw new Error('adopt-to-book IPC returned no result')
+    // Pre-write target book's ui-state so useTabs(newScope) finds the adopted
+    // session already active when it reads from disk after scope re-derives.
+    try {
+      await preWriteBookUiState(result.book, result.sessionId)
+    } catch (err) {
+      // best-effort; sidebar still surfaces the adopted session
+      console.warn('[adopt] preWriteBookUiState failed:', err)
+    }
+    await refreshBook()
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="adopt-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="adopt-modal-header">
+          <h2 className="adopt-modal-title">转为新书</h2>
+          <p className="adopt-modal-hint">
+            将草稿「{session.title}」升级为正式书籍
+          </p>
+        </div>
+        <NewBookWizard
+          onCreated={onClose}
+          onCreate={handleAdopt}
+          initialBookTitle={session.title === 'untitled' ? '' : session.title}
+          initialBrief={deriveBrief(session)}
+          submitLabel="升级为书籍"
+        />
+      </div>
+    </div>
+  )
+}

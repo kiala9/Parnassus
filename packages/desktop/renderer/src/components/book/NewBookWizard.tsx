@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { IpcRequest } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
 import { IconChevronDown, IconFolder } from '../icons'
 import { ChipMenu, CmItem } from '../composer-menus/ChipMenu'
@@ -70,6 +71,12 @@ function NbwSelect({
 
 export interface NewBookWizardProps {
   onCreated: () => void
+  /** When set, replaces the default useBook().create call. Used by adopt path. */
+  onCreate?: (input: IpcRequest['book:create']) => Promise<void>
+  initialBookTitle?: string
+  initialBrief?: string
+  /** Defaults to "创建书籍". */
+  submitLabel?: string
 }
 
 const GENRES = [
@@ -78,15 +85,21 @@ const GENRES = [
 
 const PLATFORMS = ['起点', '番茄', '七猫', '晋江', '纵横', '其他'] as const
 
-export function NewBookWizard({ onCreated }: NewBookWizardProps) {
+export function NewBookWizard({
+  onCreated,
+  onCreate,
+  initialBookTitle,
+  initialBrief,
+  submitLabel,
+}: NewBookWizardProps) {
   const { create, pickFolder } = useBook()
   const [path, setPath] = useState<string | null>(null)
-  const [bookTitle, setBookTitle] = useState('')
+  const [bookTitle, setBookTitle] = useState(initialBookTitle ?? '')
   const [genre, setGenre] = useState<(typeof GENRES)[number]>('玄幻')
   const [platform, setPlatform] = useState<(typeof PLATFORMS)[number]>('起点')
   const [targetChapters, setTargetChapters] = useState(300)
   const [chapterWordCount, setChapterWordCount] = useState(2000)
-  const [brief, setBrief] = useState('')
+  const [brief, setBrief] = useState(initialBrief ?? '')
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -103,7 +116,7 @@ export function NewBookWizard({ onCreated }: NewBookWizardProps) {
     setCreating(true)
     setError(null)
     try {
-      await create({
+      const input: IpcRequest['book:create'] = {
         path,
         bookTitle: bookTitle.trim(),
         genre,
@@ -111,7 +124,9 @@ export function NewBookWizard({ onCreated }: NewBookWizardProps) {
         targetChapters,
         chapterWordCount,
         ...(brief.trim() !== '' ? { brief: brief.trim() } : {}),
-      })
+      }
+      const submitFn = onCreate ?? create
+      await submitFn(input)
       onCreated()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -226,7 +241,7 @@ export function NewBookWizard({ onCreated }: NewBookWizardProps) {
           className="nbw-create-btn"
           disabled={!canCreate || creating}
         >
-          {creating ? '创建中…' : '创建书籍'}
+          {creating ? '创建中…' : (submitLabel ?? '创建书籍')}
         </button>
       </div>
     </form>

@@ -11,13 +11,14 @@ import { GlobalSearchModal } from './components/overlays/GlobalSearchModal'
 import { AddToDialoguePopup } from './components/overlays/AddToDialoguePopup'
 import { SettingsModal } from './components/settings/SettingsModal'
 import { BookPickerModal } from './components/book/BookPickerModal'
+import { AdoptToBookModal } from './components/book/AdoptToBookModal'
 import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
 import { useBook } from './hooks/use-book'
 import { useBeginChapter } from './hooks/use-begin-chapter'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
-import type { ScopeRef, SessionRef } from '../../shared/session'
+import type { ScopeRef, Session, SessionRef } from '../../shared/session'
 
 type SidebarState = 'expanded' | 'collapsed'
 
@@ -49,6 +50,7 @@ export function App() {
   const [bookPickerTab, setBookPickerTab] = useState<
     'recent' | 'new' | null
   >(null)
+  const [adoptingSession, setAdoptingSession] = useState<Session | null>(null)
   const [drawerVisible, setDrawerVisible] = useState(false)
 
   const peekTimer = useRef<number | null>(null)
@@ -239,6 +241,7 @@ export function App() {
         onOpenNewBookWizard={() => setBookPickerTab('new')}
         onOpenSettings={() => setShowSettings(true)}
         noActiveSessionProps={noActiveSessionProps}
+        onAdopt={(session) => setAdoptingSession(session)}
       />
       {rightOpen && <RightSidebar activeSessionId={activeTabId} />}
       {showPipeline && <MusesPipelinePopover onClose={() => setShowPipeline(false)} />}
@@ -266,6 +269,12 @@ export function App() {
         <BookPickerModal
           onClose={() => setBookPickerTab(null)}
           initialTab={bookPickerTab}
+        />
+      )}
+      {adoptingSession && (
+        <AdoptToBookModal
+          session={adoptingSession}
+          onClose={() => setAdoptingSession(null)}
         />
       )}
       {drawerVisible && (
