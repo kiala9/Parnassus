@@ -29,6 +29,16 @@ export function useBook() {
 
   useEffect(() => {
     void refresh()
+    // Subscribe to main-side broadcast so every useBook instance (App,
+    // BookPickerModal, NewBookWizard, CanvasUtilityBar, BeginChapterButton,
+    // CanvasView, WorkspacesSection, AdoptToBookModal) refreshes on any book
+    // mutation — not just when the caller manually invokes refresh().
+    const off = window.muses?.events.onBookChanged(() => {
+      void refresh()
+    })
+    return () => {
+      off?.()
+    }
   }, [refresh])
 
   const open = useCallback(

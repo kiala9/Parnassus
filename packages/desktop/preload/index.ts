@@ -198,6 +198,8 @@ const api = {
     onSessionDeleted: (
       cb: (p: RendererEvents['event:session-deleted']) => void,
     ): (() => void) => subscribe('event:session-deleted', cb),
+    onBookChanged: (cb: () => void): (() => void) =>
+      subscribe('event:book-changed', () => cb()),
   },
 } as const
 

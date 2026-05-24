@@ -276,6 +276,13 @@ export interface RendererEvents {
     path: string
   }
 
+  // Books / providers mutated — empty payload, consumers refetch list+current.
+  // useBook / useProviders subscribe so multi-instance consumers stay in sync
+  // (previously each hook instance held independent state and only refreshed
+  // when its owner called refresh()).
+  'event:book-changed':       null
+  'event:provider-changed':   null
+
   // === NEW in P2-1 — Session events ===
   'event:session-created':    { ref: SessionRef }
   'event:session-updated':    { id: string; ref: SessionRef }

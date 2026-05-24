@@ -1,10 +1,21 @@
-import { ipcMain } from 'electron'
+import { ipcMain, BrowserWindow } from 'electron'
 import { bookManager } from '../book/book-manager'
 import { bookStore } from '../book/book-store'
 import type {
   BookSummary,
   IpcRequest,
 } from '../../shared/ipc-contract'
+
+/**
+ * Fire event:book-changed to all renderer windows after every mutation.
+ * useBook subscribes so all hook instances (App / sidebar / wizard / modals /
+ * canvas utility bar) stay in sync without each owner manually invoking refresh.
+ */
+function broadcastBookChanged(): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    win.webContents.send('event:book-changed', null)
+  }
+}
 
 export function wireBookHandlers(): void {
   ipcMain.handle(
@@ -18,6 +29,7 @@ export function wireBookHandlers(): void {
       const summary = await bookManager.open(input.path)
       bookStore.upsertRecent(summary)
       bookStore.setActivePath(summary.path)
+      broadcastBookChanged()
       return summary
     },
   )
@@ -28,6 +40,7 @@ export function wireBookHandlers(): void {
       const summary = await bookManager.create(input)
       bookStore.upsertRecent(summary)
       bookStore.setActivePath(summary.path)
+      broadcastBookChanged()
       return summary
     },
   )
@@ -43,5 +56,6 @@ export function wireBookHandlers(): void {
   ipcMain.handle('book:close', async (): Promise<void> => {
     bookManager.close()
     bookStore.setActivePath(null)
+    broadcastBookChanged()
   })
 }

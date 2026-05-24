@@ -359,6 +359,9 @@ export class SessionHandlers {
     if (newRef) {
       this.deps.broadcast('event:session-created', { ref: newRef })
     }
+    // Adopt creates a brand-new book — let useBook hook instances re-fetch
+    // current+recent so the title bar, picker modal, etc. all reflect it.
+    this.deps.broadcast('event:book-changed', null)
     return {
       book,
       sessionId: input.sessionId,
