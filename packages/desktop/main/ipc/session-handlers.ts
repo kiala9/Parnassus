@@ -38,6 +38,16 @@ export interface SessionHandlersDeps {
   providerStore: ProviderStoreLike
   pipelineHost: PipelineHostLike
   /**
+   * Bound reference to bookManager.create. Optional because only adoptToBook
+   * needs it; basic-channel handlers don't. Production passes
+   * `bookManager.create.bind(bookManager)`; tests can omit when not adopting.
+   */
+  bookManagerCreate?: (input: IpcRequest['book:create']) => Promise<{
+    path: string
+    bookId: string
+    bookTitle: string
+  }>
+  /**
    * Side-channel for tests; in prod this is a webContents broadcast wrapper.
    */
   broadcast: <K extends keyof RendererEvents>(
@@ -149,6 +159,55 @@ export class SessionHandlers {
     })
   }
 
+  async adoptToBook(
+    input: IpcRequest['session:adopt-to-book'],
+  ): Promise<IpcResponse['session:adopt-to-book']> {
+    if (!this.deps.bookManagerCreate) {
+      throw new Error('adoptToBook requires bookManagerCreate dep (wire it in main/index.ts)')
+    }
+    const scratch = this.deps.store.read({ id: input.sessionId, scope: 'scratch' })
+    if (!scratch) throw new Error(`Scratch session not found: ${input.sessionId}`)
+    // 1) Create the book (failure here is fully recoverable: scratch unchanged)
+    const book = await this.deps.bookManagerCreate(input.bookCreate)
+    // 2) Move the scratch file to <bookRoot>/.swarm/sessions/<id>.json
+    try {
+      this.deps.store.moveScratchToBook({
+        id: input.sessionId,
+        bookRoot: book.path,
+        bookId: book.bookId,
+      })
+    } catch (err) {
+      // "Adopted but retained" mode: book created, scratch retained, log + rethrow
+      console.error(
+        '[session:adopt-to-book] book created but scratch move failed:',
+        err,
+      )
+      throw new Error(
+        `Book created (${book.bookId}) but scratch session move failed; both files retained for manual recovery`,
+      )
+    }
+    // 3) Broadcast deletion of scratch ref + creation of new book ref
+    this.deps.broadcast('event:session-deleted', {
+      id: input.sessionId,
+      scope: 'scratch',
+      bookId: null,
+    })
+    const newRef = this.deps.store
+      .listByBook({ bookRoot: book.path, bookId: book.bookId })
+      .find((r) => r.id === input.sessionId)
+    if (newRef) {
+      this.deps.broadcast('event:session-created', { ref: newRef })
+    }
+    return {
+      book: {
+        path: book.path,
+        bookId: book.bookId,
+        bookTitle: book.bookTitle,
+      } as never,
+      sessionId: input.sessionId,
+    }
+  }
+
   // ─── Internals ────────────────────────────────────────────────────────────
 
   /** Try scratch first, then current book. */
@@ -229,7 +288,9 @@ export function wireSessionHandlers(deps: SessionHandlersDeps): void {
   )
   ipcMain.handle('session:rename', (_e, input: IpcRequest['session:rename']) => h.rename(input))
   ipcMain.handle('session:delete', (_e, input: IpcRequest['session:delete']) => h.delete(input))
-  // session:adopt-to-book wired separately in Task 7's wireSessionAdoptHandler.
+  ipcMain.handle('session:adopt-to-book', (_e, input: IpcRequest['session:adopt-to-book']) =>
+    h.adoptToBook(input),
+  )
 }
 
 /**
