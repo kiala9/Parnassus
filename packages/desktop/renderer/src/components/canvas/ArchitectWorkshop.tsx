@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
@@ -9,6 +9,22 @@ import {
   useBookBibleDrafts,
   type DraftSummary,
 } from '../../hooks/use-bookbible-drafts'
+import {
+  IconCheck,
+  IconEdit,
+  IconRetry,
+  IconSparkle,
+  IconX,
+} from '../icons'
+
+/**
+ * Strip common LLM trailing marker that ends up in the last extracted section
+ * (e.g. `--- END OF OUTPUT ---`). Applied at render time so old drafts on disk
+ * get cleaned retroactively without re-running Architect.
+ */
+function cleanSectionContent(s: string): string {
+  return s.replace(/\n?\s*---+\s*END\s+OF\s+OUTPUT\s*---+\s*$/i, '').trimEnd()
+}
 
 export interface ArchitectWorkshopProps {
   bookId: string
@@ -41,12 +57,12 @@ function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   return 'green'
 }
 
-function statusBadge(status: DraftSummary['status']): string | null {
+function statusBadge(status: DraftSummary['status']): ReactNode {
   switch (status) {
-    case 'manual-edit': return '✏️'
-    case 'final': return '🎯'
-    case 'superseded': return '⊘'
-    case 'pending': return '⏳'
+    case 'manual-edit': return <IconEdit size={10} />
+    case 'final': return <IconCheck size={10} />
+    case 'superseded': return <IconX size={10} />
+    case 'pending': return <span className="aw-chip-dot" aria-hidden />
     default: return null
   }
 }
@@ -196,7 +212,7 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
   return (
     <div className="aw-workshop">
       <header className="aw-header">
-        <span className="aw-icon" aria-hidden>📐</span>
+        <span className="aw-icon" aria-hidden><IconSparkle size={16} /></span>
         <span className="aw-title">设定稿工作室 · 《{bookTitle}》</span>
         {drafts.length > 0 && (
           <span className="aw-retry-hint">
@@ -237,14 +253,16 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
       {running && drafts.length === 0 && (
         <div className="aw-status">
           <span className="aw-spinner" aria-hidden />
-          📐 {runningLabel ?? 'Architect 起草中...'}
+          {runningLabel ?? 'Architect 起草中...'}
         </div>
       )}
 
       {error && (
         <div className="aw-error" role="alert">
-          ⚠ {error}
-          <button className="aw-error-dismiss" onClick={() => setError(null)} aria-label="dismiss">×</button>
+          {error}
+          <button className="aw-error-dismiss" onClick={() => setError(null)} aria-label="关闭错误提示">
+            <IconX size={12} />
+          </button>
         </div>
       )}
 
@@ -266,13 +284,16 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                   />
                 ) : (
                   <div className="aw-section-content">
-                    {activeDraft.architectOutput[field].trim() ? (
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {activeDraft.architectOutput[field]}
-                      </ReactMarkdown>
-                    ) : (
-                      <span className="aw-section-empty">(空)</span>
-                    )}
+                    {(() => {
+                      const cleaned = cleanSectionContent(activeDraft.architectOutput[field])
+                      return cleaned.trim() ? (
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {cleaned}
+                        </ReactMarkdown>
+                      ) : (
+                        <span className="aw-section-empty">(空)</span>
+                      )
+                    })()}
                   </div>
                 )}
               </section>
@@ -290,7 +311,8 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                       总分 {activeDraft.auditReport.totalScore}
                     </span>
                     <span className="aw-audit-overall-verdict">
-                      {activeDraft.auditReport.passed ? '✓ 通过' : '需修改'}
+                      {activeDraft.auditReport.passed && <IconCheck size={12} />}
+                      {activeDraft.auditReport.passed ? ' 通过' : '需修改'}
                     </span>
                   </div>
                   <p className="aw-audit-summary">
@@ -332,7 +354,8 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                 onClick={() => void handleSaveEdit()}
                 disabled={running}
               >
-                💾 保存为新稿
+                <IconCheck size={13} />
+                保存为新稿
               </button>
               <button
                 className="aw-btn"
@@ -350,7 +373,8 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                 disabled={running}
                 title="重新起草一份新的设定稿"
               >
-                🔄 Retry
+                <IconRetry size={13} />
+                Retry
               </button>
               <button
                 className="aw-btn"
@@ -358,7 +382,8 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                 disabled={!activeDraft || running}
                 title="基于当前稿手动编辑，保存为新稿"
               >
-                ✏️ 手动编辑
+                <IconEdit size={13} />
+                手动编辑
               </button>
               {showReaudit && (
                 <button
@@ -367,7 +392,8 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                   disabled={running}
                   title="给这份手动编辑后的稿子打分"
                 >
-                  🔍 审核此版本
+                  <IconSparkle size={13} />
+                  审核此版本
                 </button>
               )}
               <span className="aw-actions-spacer" />
@@ -377,7 +403,8 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                 disabled={!activeDraft || running || isFinal}
                 title={isFinal ? '已经是最终稿' : '将此稿作为正式 bookBible（写入磁盘 + 关闭工作室）'}
               >
-                {isFinal ? '✓ 当前最终稿' : '🎯 选为最终稿'}
+                <IconCheck size={13} />
+                {isFinal ? '当前最终稿' : '选为最终稿'}
               </button>
             </>
           )}
