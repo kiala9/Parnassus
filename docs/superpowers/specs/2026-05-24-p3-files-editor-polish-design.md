@@ -28,8 +28,9 @@ The cost-benefit case for grouping this slice as one phase: the work is small (8
 2. **EditorDivision** is fully wired:
    - Tabs persist across app restart (per-book, stored in the existing `<bookRoot>/.swarm/ui-state.json` alongside chat tabs).
    - Click on a FilesDivision row opens that file in a new (or reused) Editor tab AND auto-switches the right-sidebar division to Editor.
-   - Read-only display. `.md` rendered via `react-markdown`; `.json` rendered via light syntax-highlighting.
+   - Read-only body. `.md` rendered with per-line `<MdLine>` gutter (line numbers) + design's tokenizer (h1/h2/quote/p/blank + bold/italic inline); `.json` rendered via light syntax-highlighting; `.jsonl` per-line JSON syntax (first 1000 lines).
    - Files >2MB show a head-of-file with a "truncated" banner.
+   - **Selection UI shell** ported verbatim from `docs/design-assets/parnassus-ui-package/jsx/editor.jsx`: when text is selected in the body, a floating toolbar appears (`B / I / U / S | Prompt ▾`); clicking Prompt opens an inline panel with the selection quoted, a free-form textarea, a Presets dropdown (改长改短 / 改写 / 自定义), and cancel/send buttons. **All mutation/LLM paths are disabled in P3** — format buttons + send button render disabled with tooltip "P4 启用". Cancel / ESC / outside-click close the panel. P4 flips the disabled flags + wires send through pi-ai.
 3. **LogsDivision** drops the `LOG_LINES` mock seed. Initial state empty; populates from `event:log` only.
 4. **File watcher (chokidar)** listens to `<bookRoot>/.swarm/**` while a book is open. Changes (debounced 250ms) emit `event:book-files-changed`; renderer rescans via `fs:scan-book`. Pipeline-written new chapters or truth files appear in FilesDivision without user action. **Ignored paths**: `bookbible-drafts/` (AW owns its own browsing UI), `.tmp` files (atomic-write artifacts), `*.bak`.
 5. **Sidebar polish**:
@@ -42,7 +43,8 @@ The cost-benefit case for grouping this slice as one phase: the work is small (8
 
 **Non-goals (deferred)**
 
-- **Editor write mode.** Read-only only. Editing + autosave + conflict-with-pipeline + Ctrl-S + markdown source-vs-rendered are a separate spec.
+- **Editor write mode / inline format actions.** Body stays read-only; B/I/U/S buttons stay disabled in P3. Editing + autosave + conflict-with-pipeline + Ctrl-S + markdown source-vs-rendered are a separate spec.
+- **Prompt panel functional path (LLM send).** UI shell visible in P3 but disabled; functional send wiring lands in P4 alongside pi-ai transport.
 - **DiffDivision real data.** Stays mock; needs a git-style diff engine + Editor write mode coupling. Out.
 - **FilesDivision multi-select, batch operations, drag-reorder.** Out.
 - **In-Editor inline search / find-replace.** Out (Cmd-F passes through to Chromium default).
@@ -347,25 +349,76 @@ Legacy ui-state.json files without `editorTabs` load as `{ editorTabs: undefined
                                                               (no "blank tab" concept; tabs always
                                                               tied to a real file)
   />
+  <div className="rs-editor-meta">
+    <span>{shortTitle(activeTab.relPath)}</span>
+    <span className="dot">·</span>
+    <span>{approxWordCount} 字</span>
+  </div>
   {activeTabId === null
     ? <NoFileSelectedState />
-    : <FileBody relPath={activeTab.relPath} bookId={bookId} />}
+    : <MarkdownBody relPath={activeTab.relPath} bookId={bookId} />}
+  <EditorSelectionOverlay />                                 ← portal: toolbar + Prompt panel
 </EditorDivision>
-
-<FileBody>
-  - call useFileContent(bookId, relPath)
-  - if loading → spinner
-  - if error → '(文件已删除或不可访问)' + 灰色 tab styling
-  - if truncated → banner '文件超过 2MB，显示前 2MB'
-  - render by extension:
-      .md  → <ReactMarkdown remarkPlugins={[remarkGfm]} components={{...}}>{content}</ReactMarkdown>
-      .json → <SyntaxHighlighter language='json' style={prism}>{prettyJson(content)}</SyntaxHighlighter>
-      .jsonl → split by '\n', show as numbered list with JSON syntax per line (cap 1000 lines visual)
-      other → <pre className='rs-editor-raw'>{content}</pre>
-</FileBody>
 ```
 
+#### Body rendering (`MarkdownBody`)
+
+- Uses the **line-by-line tokenizer** pattern from `docs/design-assets/parnassus-ui-package/jsx/editor.jsx` (`parseMd`):
+  per visible block emits an `<MdLine num kind>` with a left-side line-number gutter and the rendered content. Tokens: `h1`, `h2`, `quote`, `p`, `blank`.
+  `renderInline` handles `**bold**` and `*italic*` inside paragraphs.
+- For `.json` body: skip the markdown parser; render via `react-syntax-highlighter` (prism JSON light theme) inside a single `<MdLine kind="raw">` so the gutter is still consistent.
+- `.jsonl`: split by `\n`; show first 1000 lines, each with JSON syntax + own line number.
+- For unknown extension: raw `<pre>` (no gutter).
+- Loading / error / truncated banners stay as previously specified.
+
 `prettyJson(content)`: tries `JSON.parse` + `JSON.stringify(_, null, 2)`; on parse fail returns raw content.
+
+#### Selection UI shell (P3-2 — disabled functionality, P4 enables)
+
+The Editor renders the **full selection-interaction surface** from the design package (`editor.jsx`), but every mutation / LLM path is **inert in P3**. Goal: visually complete; click-through to "P4 启用" tooltips. When P4 lights up the pi-ai transport + Editor v2 wiring, the same UI starts working without a re-design.
+
+`<EditorSelectionOverlay />` renders into `document.body` via portal. It listens for selection inside the active `MarkdownBody`, tracks `selRect` + `selText` + persistent client-rects (since the native browser selection gets lost when the textarea takes focus).
+
+```
+SELECTION DETECTED in MarkdownBody
+  │
+  ▼ overlay paints persistent highlight rects (mirroring native selection)
+  │
+  ▼ floating toolbar appears above selRect:
+      [ B ] [ I ] [ U ] [ S ]  |  [ ✨ Prompt ▾ ]
+      └─── all 4 format buttons disabled (cursor: not-allowed)
+          tooltip: '行内编辑将在 P4 启用'
+      └─── Prompt button enabled — clicking toggles the Prompt panel
+  │
+USER CLICKS Prompt
+  │
+  ▼ <EditorPromptPanel /> opens, positioned below the selection
+      panel content:
+        ┌─────────────────────────────────────────────┐
+        │ <quote icon> selectedText (truncated 200ch) │
+        ├─────────────────────────────────────────────┤
+        │ <textarea placeholder='描述你想做什么…'>     │
+        │  (autoFocus, fully functional locally —     │
+        │   user can type; state is discarded on      │
+        │   close, no persistence in P3)              │
+        ├─────────────────────────────────────────────┤
+        │ [✨ Presets ▾]          [取消] [↑ 发送]    │
+        │   └ dropdown opens; rows ARE clickable     │
+        │      (pure visual selection state)         │
+        │   └ 取消 closes panel                       │
+        │   └ 发送 disabled, tooltip '将在 P4 启用'  │
+        └─────────────────────────────────────────────┘
+  │
+ESC / outside-click / 取消 → panel closes; selection cleared.
+```
+
+Presets dropdown content matches design's `PROMPT_PRESETS` exactly (3 groups: 改长改短 · 改写 · 自定义). Clicking a preset row sets `activePreset` state but does nothing else; the chosen label appears on the Presets trigger button visually.
+
+**Disabled-state messaging**: each disabled control's tooltip says `行内编辑将在 P4 启用` (format buttons) / `Prompt 发送将在 P4 启用 · 当前仅 UI 预览` (send). The "为什么这是 disabled" answer lives in the tooltip — no separate help text in the UI.
+
+**No LLM IPC calls** from this overlay. No event wiring. P4 will add a `pipeline:editor-prompt` (or similar) IPC channel and hook the send button to it; that decision lands in P4.
+
+References: `docs/design-assets/parnassus-ui-package/jsx/editor.jsx` (full reference implementation including all selection tracking, portal rendering, persistent highlight, ESC/outside-click teardown). Port it verbatim into renderer; gate functional bits per above.
 
 ### LogsDivision (P3-2 — small)
 
@@ -429,7 +482,7 @@ Each sub-project gets its own brainstorm-light + spec-light + plan + ship cycle 
 | Sub | Title | Scope | UI Δ | IPC Δ |
 |---|---|---|---|---|
 | **P3-1** | fs IPC reshape + FilesDivision real | book-scanner.ts + book-watcher.ts. fs-handlers rewrite (cwd → bookManager.getCurrent().path; delete fs:list-files; add fs:scan-book + fs:read-file). preload + ipc-contract extensions. useBookFiles hook rewrite. FilesDivision 3-group render. **No Editor / no onClick yet** — clicking a row is a no-op until P3-2. | FilesDivision only | +fs:scan-book, +fs:read-file, +event:book-files-changed, −fs:list-files |
-| **P3-2** | EditorDivision real + Files→Editor wire + Logs de-mock | useEditorTabs hook. ui-state.json schema extends with editorTabs (lazy-write). EditorDivision rewrite with markdown / json render + useFileContent. RightSidebar wiring so FilesDivision row click triggers division switch. LogsDivision drop mock seed. NoFileSelectedState. Delete fs:read-chapter (move EditorDivision off it first). | EditorDivision / RightSidebar / LogsDivision / FilesDivision interaction / NoFileSelectedState | −fs:read-chapter; UiState payload grows |
+| **P3-2** | EditorDivision real + selection-UI shell + Files→Editor wire + Logs de-mock | useEditorTabs hook. ui-state.json schema extends with editorTabs (lazy-write). EditorDivision rewrite: per-line `<MdLine>` body via design's tokenizer; selection toolbar (B/I/U/S + Prompt) + Prompt panel (selection quote + textarea + Presets dropdown + cancel/send) ported verbatim from `docs/design-assets/parnassus-ui-package/jsx/editor.jsx`, **all mutation/LLM paths disabled** with "P4 启用" tooltips. RightSidebar wiring so FilesDivision row click triggers division switch. LogsDivision drop mock seed. NoFileSelectedState. Delete fs:read-chapter (move EditorDivision off it first). | EditorDivision / RightSidebar / LogsDivision / FilesDivision interaction / NoFileSelectedState + EditorSelectionOverlay portal | −fs:read-chapter; UiState payload grows |
 | **P3-3** | Sidebar polish | '+ 新建书籍' header button → BookPickerModal. Workspace header click → confirm + book:close + book:open. SystemNavItem (模型配置 → SettingsModal; 日志 → setRightSidebarActive; 题材 → ComingSoon). ToolsNavItem all ComingSoon. New ComingSoonBadge component. | Sidebar full | none |
 
 ### Dependency graph
@@ -461,7 +514,10 @@ P3-3 has no hard dependency on P3-1 or P3-2; it touches only sidebar files. Ship
 | File watcher | chokidar (new dep) | Cross-platform stability over fs.watch quirks |
 | Watcher scope | `<bookRoot>/.swarm/**` only, depth 4 | Avoid scanning entire book directory; user-authored files outside `.swarm/` not in scope |
 | Watcher debounce | 250ms; `awaitWriteFinish: {stabilityThreshold: 100, pollInterval: 50}` | Pipeline writes burst; coalesce |
-| Editor mode | Read-only v1 | Editable mode is a separate spec (autosave, conflict, source-vs-rendered) |
+| Editor body mode | Read-only v1 | Editable mode (inline format, AI rewrite) shifts to P4 as Editor v2 sub-project. P3 ports body rendering only. |
+| Editor selection UI shell | Selection toolbar (B/I/U/S + Prompt) + Prompt panel (selectedText quote + textarea + Presets dropdown + cancel/send) rendered visually complete from design package; format buttons + send button disabled with "P4 启用" tooltips; cancel/ESC/outside-click work | Visual completeness now means P4 only needs to flip the disabled-flag + add the IPC send wire; no re-design later. UX downside (disabled buttons feel awkward) is accepted as price of single-design-pass. |
+| Editor body line-numbers | Per-line `<MdLine>` with gutter; matches design's tokenizer | Visual consistency with design package; sub-50 LOC parser |
+| Editor design reference | `docs/design-assets/parnassus-ui-package/jsx/editor.jsx` | Port verbatim; gate functional paths |
 | Markdown renderer | `react-markdown` + `remark-gfm` | Safe (no innerHTML), light, sufficient |
 | JSON renderer | `react-syntax-highlighter/dist/esm/light` with `prism` JSON only | <50KB gzipped; sufficient for read-only |
 | JSONL renderer | Split by newline; show first 1000 lines with per-line JSON syntax | Pragmatic; large traces won't blow up renderer |
