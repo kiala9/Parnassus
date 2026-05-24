@@ -1,6 +1,10 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import type { SubagentClient } from '@muses/writing-contracts'
 import type {
+  ChatMessage as LlmChatMessage,
+  InstrumentedLLMClient,
+} from '@muses/writing-core'
+import type {
   BookSummary,
   IpcRequest,
   IpcResponse,
@@ -31,6 +35,7 @@ interface ProviderStoreLike {
 }
 interface PipelineHostLike {
   buildSubagentClient(bus?: unknown): SubagentClient
+  buildLLMClient(): InstrumentedLLMClient
 }
 
 export interface SessionHandlersDeps {
@@ -104,14 +109,24 @@ export class SessionHandlers {
     if (!session) throw new Error(`Session not found: ${input.sessionId}`)
     const provider = this.deps.providerStore.getActive()
     if (!provider) throw new Error('No active provider configured')
-    const subagent = this.deps.pipelineHost.buildSubagentClient()
+
+    const llm = this.deps.pipelineHost.buildLLMClient()
+    const systemMsg = lookupSystemPrompt(session.systemPromptKey)
+    // Build multi-turn message history: last 20 user/assistant pairs from
+    // existing session.messages, then the new userText as the latest user msg.
+    const history = takeLastTurns(session.messages, 20)
+    const llmMessages: LlmChatMessage[] = [
+      { role: 'system', content: systemMsg },
+      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+      { role: 'user', content: input.text },
+    ]
+
     const startedAt = Date.now()
-    const spawnResult = await subagent.spawn({
-      agent: pickAgentName(session),
-      stage: 'chat',
+    const response = await llm.chat({
+      agent: pickAgentName(session) as 'reviser' | 'planner',
+      stage: 'chat' as Parameters<InstrumentedLLMClient['chat']>[0]['stage'],
       bookId: session.bookId ?? 'scratch',
-      systemMessage: lookupSystemPrompt(session.systemPromptKey),
-      userMessage: input.text,
+      messages: llmMessages,
       route: {
         matched: false,
         provider: 'openai-like',
@@ -123,16 +138,19 @@ export class SessionHandlers {
     const { userMsg, assistantMsg } = this.deps.store.appendMessages(
       this.appendLocFor(session, {
         userText: input.text,
-        assistantText: spawnResult.content,
-        ...(spawnResult.tokens ? { assistantTokens: spawnResult.tokens } : {}),
+        assistantText: response.content,
+        ...(response.usage ? { assistantTokens: response.usage } : {}),
         llmCallDetail: {
           model: provider.defaultModel,
           latencyMs,
-          ...(spawnResult.tokens ? { tokens: spawnResult.tokens } : {}),
+          ...(response.usage ? { tokens: response.usage } : {}),
         },
       }),
     )
-    const updated = this.readEither(session.id)!
+    const updated = this.readEither(session.id)
+    if (!updated) {
+      throw new Error(`Session vanished mid-append: ${session.id}`)
+    }
     this.deps.broadcast('event:session-updated', { id: session.id, ref: this.toRef(updated) })
     return { userMsg, assistantMsg }
   }
@@ -296,4 +314,18 @@ export function makeBroadcast(): SessionHandlersDeps['broadcast'] {
       win.webContents.send(channel as string, payload)
     }
   }
+}
+
+/**
+ * Take the last N user/assistant message pairs from a session's full history.
+ * Excludes system messages (those come from systemPromptKey lookup, not
+ * session storage). Walks backward from the end, counting user+assistant
+ * pairs. Returns oldest-first so they can be prepended to the new user msg.
+ */
+function takeLastTurns(messages: readonly ChatMessage[], maxPairs: number): ChatMessage[] {
+  const filtered = messages.filter((m) => m.role === 'user' || m.role === 'assistant')
+  if (filtered.length === 0) return []
+  // last 2*maxPairs entries cover up to maxPairs user/assistant pairs
+  const start = Math.max(0, filtered.length - maxPairs * 2)
+  return filtered.slice(start)
 }

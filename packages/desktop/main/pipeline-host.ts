@@ -68,6 +68,21 @@ export class PipelineHost {
     return new StandaloneSubagentClient(instrumented)
   }
 
+  /**
+   * Build a fresh InstrumentedLLMClient bound to the currently active provider.
+   * Used by session-handlers.appendMessage to send multi-turn chat conversations
+   * (which need to pass a full `messages: ChatMessage[]` array, not the
+   * single userMessage shape that SubagentClient.spawn() exposes).
+   *
+   * Throws if no active provider is configured.
+   */
+  buildLLMClient(): InstrumentedLLMClient {
+    const active = providerStore.getActive()
+    if (!active) throw new Error('No active provider configured')
+    const raw = createClientFromProfile(active)
+    return new InstrumentedLLMClient(raw, this.bus)
+  }
+
   emitMockEvent(event: MusesEvent): void {
     this.bus.emit(event)
   }

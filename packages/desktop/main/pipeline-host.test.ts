@@ -81,7 +81,10 @@ describe('pipeline host full chapter run', () => {
 
 import { providerStore } from './providers/provider-store'
 import { PipelineHost } from './pipeline-host'
-import { StandaloneSubagentClient } from '@muses/writing-core'
+import {
+  InstrumentedLLMClient,
+  StandaloneSubagentClient,
+} from '@muses/writing-core'
 
 describe('PipelineHost.buildSubagentClient', () => {
   let originalGetActive: typeof providerStore.getActive
@@ -114,5 +117,23 @@ describe('PipelineHost.buildSubagentClient', () => {
     const client = PipelineHost.get().buildSubagentClient()
     expect(client).toBeInstanceOf(StandaloneSubagentClient)
   })
-})
 
+  it('buildLLMClient throws when no active provider is configured', () => {
+    ;(providerStore as any).getActive = () => null
+    expect(() => PipelineHost.get().buildLLMClient()).toThrow(/no active provider/i)
+  })
+
+  it('buildLLMClient returns an InstrumentedLLMClient bound to the active provider', () => {
+    ;(providerStore as any).getActive = () => ({
+      id: 'test-id-2',
+      label: 'Test Provider 2',
+      baseURL: 'https://example.com/v1',
+      apiKey: 'sk-test',
+      defaultModel: 'test-model',
+      temperature: 0.5,
+      isActive: true,
+    })
+    const client = PipelineHost.get().buildLLMClient()
+    expect(client).toBeInstanceOf(InstrumentedLLMClient)
+  })
+})

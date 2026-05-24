@@ -118,6 +118,7 @@ void app.whenReady().then(() => {
     providerStore,
     pipelineHost: {
       buildSubagentClient: () => PipelineHost.get().subagent,
+      buildLLMClient: () => PipelineHost.get().buildLLMClient(),
     },
     broadcast: makeBroadcast(),
     bookManagerCreate: async (input) => {

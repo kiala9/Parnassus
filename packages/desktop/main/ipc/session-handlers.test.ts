@@ -23,7 +23,10 @@ describe('SessionHandlers (basic 6 channels)', () => {
   let bus: EventEmitter
   let bookManager: { getCurrent: () => { summary: { path: string; bookId: string } } | null }
   let providerStore: { getActive: () => { defaultModel: string; temperature: number } | null }
-  let pipelineHost: { buildSubagentClient: () => SubagentClient }
+  let pipelineHost: {
+    buildSubagentClient: () => SubagentClient
+    buildLLMClient: () => { chat: (req: unknown) => Promise<unknown> }
+  }
   let broadcast: ReturnType<typeof vi.fn>
   let handlers: SessionHandlers
 
@@ -36,7 +39,15 @@ describe('SessionHandlers (basic 6 channels)', () => {
     providerStore = {
       getActive: () => ({ defaultModel: 'gpt-mock', temperature: 0.7 }),
     }
-    pipelineHost = { buildSubagentClient: () => makeMockSubagent() }
+    pipelineHost = {
+      buildSubagentClient: () => makeMockSubagent(),
+      buildLLMClient: () => ({
+        chat: async () => ({
+          content: 'mocked reply',
+          tokens: { prompt: 5, completion: 3 },
+        }),
+      }),
+    }
     broadcast = vi.fn()
     handlers = new SessionHandlers({
       store,
@@ -93,11 +104,86 @@ describe('SessionHandlers (basic 6 channels)', () => {
     const result = await handlers.appendMessage({ sessionId: ref.id, text: '帮我看一下' })
     expect(result.userMsg.role).toBe('user')
     expect(result.assistantMsg.role).toBe('assistant')
-    expect(result.assistantMsg.content).toBe('mocked assistant reply')
+    expect(result.assistantMsg.content).toBe('mocked reply')
     expect(broadcast).toHaveBeenCalledWith(
       'event:session-updated',
       expect.objectContaining({ id: ref.id }),
     )
+  })
+
+  it('append-message passes prior session.messages as multi-turn LLM context', async () => {
+    const ref = await handlers.createScratch({})
+    // Pre-seed two prior user/assistant turns by appending directly to the store
+    // (bypass handler so we can isolate "what does handler do with existing history")
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'first user',
+      assistantText: 'first assistant',
+    })
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'second user',
+      assistantText: 'second assistant',
+    })
+
+    // Replace pipelineHost.buildLLMClient with a spy that captures the chat() call
+    let capturedMessages: { role: string; content: string }[] | null = null
+    pipelineHost.buildLLMClient = () => ({
+      chat: async (req: { messages: { role: string; content: string }[] }) => {
+        capturedMessages = req.messages
+        return {
+          content: 'third assistant',
+          tokens: { prompt: 10, completion: 5 },
+        }
+      },
+    }) as never
+
+    await handlers.appendMessage({ sessionId: ref.id, text: 'third user' })
+
+    // Expect: 1 system + 2 prior user + 2 prior assistant + 1 new user = 6 messages
+    expect(capturedMessages).not.toBeNull()
+    expect(capturedMessages!.length).toBe(6)
+    expect(capturedMessages![0]!.role).toBe('system')
+    expect(capturedMessages![1]).toEqual({ role: 'user', content: 'first user' })
+    expect(capturedMessages![2]).toEqual({ role: 'assistant', content: 'first assistant' })
+    expect(capturedMessages![3]).toEqual({ role: 'user', content: 'second user' })
+    expect(capturedMessages![4]).toEqual({ role: 'assistant', content: 'second assistant' })
+    expect(capturedMessages![5]).toEqual({ role: 'user', content: 'third user' })
+  })
+
+  it('append-message caps history at last 20 user/assistant pairs', async () => {
+    const ref = await handlers.createScratch({})
+    // Pre-seed 25 turns
+    for (let i = 0; i < 25; i++) {
+      store.appendMessages({
+        id: ref.id,
+        scope: 'scratch',
+        userText: `u${i}`,
+        assistantText: `a${i}`,
+      })
+    }
+    let capturedMessages: { role: string; content: string }[] | null = null
+    pipelineHost.buildLLMClient = () => ({
+      chat: async (req: { messages: { role: string; content: string }[] }) => {
+        capturedMessages = req.messages
+        return { content: 'reply', tokens: { prompt: 1, completion: 1 } }
+      },
+    }) as never
+
+    await handlers.appendMessage({ sessionId: ref.id, text: 'new' })
+
+    // Expect: 1 system + last 20 user + last 20 assistant + 1 new user = 42
+    expect(capturedMessages!.length).toBe(42)
+    expect(capturedMessages![0]!.role).toBe('system')
+    // First captured user/assistant pair should be u5/a5 (since we kept last 20 pairs of 25)
+    expect(capturedMessages![1]).toEqual({ role: 'user', content: 'u5' })
+    expect(capturedMessages![2]).toEqual({ role: 'assistant', content: 'a5' })
+    expect(capturedMessages![capturedMessages!.length - 1]).toEqual({
+      role: 'user',
+      content: 'new',
+    })
   })
 
   it('append-message errors if no active provider', async () => {
