@@ -233,16 +233,43 @@ function resolveSafeBookPath(rawPath: string): string {
 }
 
 /**
+ * Reserved device names on Windows. Creating a directory whose basename
+ * (case-insensitive, ignoring extension) matches one of these fails at the
+ * filesystem level with a low-level error. Source: MS-DOS device names,
+ * inherited by Win32.
+ *
+ * See: https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
+ */
+const WINDOWS_RESERVED_BASENAMES = new Set<string>([
+  'CON', 'PRN', 'AUX', 'NUL',
+  'COM0', 'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
+  'LPT0', 'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
+])
+
+function isWindowsReservedName(name: string): boolean {
+  const dotIdx = name.indexOf('.')
+  const basename = dotIdx === -1 ? name : name.slice(0, dotIdx)
+  return WINDOWS_RESERVED_BASENAMES.has(basename.toUpperCase())
+}
+
+/**
  * Strip filesystem-unsafe characters from a book title so it can be used as a
  * directory name. Removes Windows-forbidden chars (< > : " / \ | ? *), control
- * characters, and trailing dots/spaces (which Windows silently strips).
+ * characters, and trailing dots/spaces (which Windows silently strips). If the
+ * cleaned name collides with a Windows reserved device basename (CON, PRN,
+ * AUX, NUL, COM0-9, LPT0-9, with or without extension), prepends `_` to make
+ * it safe.
  */
 function sanitizeBookTitle(title: string): string {
-  return title
+  let result = title
     .trim()
     .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
     .replace(/^[. ]+|[. ]+$/g, '')
     .trim()
+  if (result.length > 0 && isWindowsReservedName(result)) {
+    result = `_${result}`
+  }
+  return result
 }
 
 function parseBookMetadata(raw: string, bookJsonPath: string): BookMetadata {

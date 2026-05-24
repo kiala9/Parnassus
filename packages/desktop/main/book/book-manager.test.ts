@@ -410,6 +410,41 @@ describe('bookManager', () => {
     expect(existsSync(path.join(created.path, '.swarm', 'book.json'))).toBe(true)
   })
 
+  it('create escapes Windows reserved device names (CON / COM1 / LPT9 etc.)', async () => {
+    const { bookManager } = await loadBookManager()
+
+    // Plain reserved name.
+    const a = await bookManager.create(
+      makeCreateInput(await makeTempRoot(), { bookTitle: 'CON' }),
+    )
+    expect(path.basename(a.path)).toBe('_CON')
+    expect(a.bookTitle).toBe('CON') // metadata preserves user-facing title
+
+    // Lowercase still detected (case-insensitive match).
+    const b = await bookManager.create(
+      makeCreateInput(await makeTempRoot(), { bookTitle: 'aux' }),
+    )
+    expect(path.basename(b.path)).toBe('_aux')
+
+    // Reserved basename + extension.
+    const c = await bookManager.create(
+      makeCreateInput(await makeTempRoot(), { bookTitle: 'COM1.txt' }),
+    )
+    expect(path.basename(c.path)).toBe('_COM1.txt')
+
+    // Non-reserved superset stays intact.
+    const d = await bookManager.create(
+      makeCreateInput(await makeTempRoot(), { bookTitle: 'CONS' }),
+    )
+    expect(path.basename(d.path)).toBe('CONS')
+
+    // LPT9 (highest reserved port number).
+    const e = await bookManager.create(
+      makeCreateInput(await makeTempRoot(), { bookTitle: 'LPT9' }),
+    )
+    expect(path.basename(e.path)).toBe('_LPT9')
+  })
+
   it('open refuses when book.json is missing', async () => {
     const { bookManager } = await loadBookManager()
     const rootDir = await makeTempRoot()
