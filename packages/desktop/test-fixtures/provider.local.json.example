@@ -1,0 +1,9 @@
+{
+  "id": "opencode-go-test",
+  "label": "OpenCode Go (test)",
+  "baseURL": "https://opencode.ai/zen/go/v1",
+  "apiKey": "REPLACE_WITH_REAL_KEY_AND_RENAME_TO_provider.local.json",
+  "defaultModel": "deepseek-v4-flash",
+  "temperature": 0.7,
+  "isActive": true
+}

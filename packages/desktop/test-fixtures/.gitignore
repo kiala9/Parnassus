@@ -1,0 +1,8 @@
+# Default deny — every file here is local-only unless explicitly allowed.
+# This protects API keys and other test secrets from accidental commit.
+*
+
+# Whitelist: structure / docs only
+!.gitignore
+!README.md
+!*.example

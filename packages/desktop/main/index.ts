@@ -20,6 +20,7 @@ import { bookManager } from './book/book-manager'
 import { bookStore } from './book/book-store'
 import { providerStore } from './providers/provider-store'
 import { PipelineHost } from './pipeline-host'
+import { maybeSeedTestProvider } from './dev-seed'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -131,6 +132,10 @@ void app.whenReady().then(() => {
     bookManager,
   })
   wireLogsTail()
+
+  // Dev-only: seed a test ProviderProfile from packages/desktop/test-fixtures/provider.local.json
+  // if present. Gitignored fixture, no-op in production builds. See dev-seed.ts.
+  maybeSeedTestProvider()
 
   createWindow()
 
