@@ -1510,6 +1510,34 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   background:var(--brand-hover);
 }
 
+/* ── NewBookWizard form fields ─────────────────────────────────── */
+.nbw-select { position: relative; width: 100%; }
+.nbw-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  text-align: left;
+  font: 13px var(--font-sans);
+  color: var(--text-1);
+}
+.nbw-select-trigger-open { border-color: var(--brand); }
+.nbw-select-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 80;
+}
+/* ChipMenu defaults pop UP from a composer chip; override to drop DOWN
+   below the trigger and fill the field width. */
+.nbw-select-menu .chip-menu {
+  position: static;
+  min-width: 0;
+  max-width: none;
+  max-height: 260px;
+}
+
 /* ── Context Menu & NoActiveSessionState ───────────────────────── */
 .context-menu-backdrop {
   position: fixed;

@@ -86,6 +86,31 @@ export function useTabs(scope: ScopeRef): UseTabsResult {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, flushWrite])
 
+  // Listen for session deletion (sidebar right-click → 删除) and prune any
+  // tab pointing to the deleted session. Without this, useSession(staleId)
+  // keeps firing `session:read` and surfaces "Session not found" in the
+  // error banner.
+  useEffect(() => {
+    const off = window.muses?.events.onSessionDeleted((p) => {
+      setOpenSessionIds((prev) => {
+        if (!prev.includes(p.id)) return prev
+        const idx = prev.indexOf(p.id)
+        const next = prev.filter((x) => x !== p.id)
+        let newActive: string | null = activeTabId
+        if (activeTabId === p.id) {
+          // Fall to right neighbor; else left neighbor; else null.
+          newActive = next[idx] ?? next[idx - 1] ?? null
+          setActiveTabId(newActive)
+        }
+        scheduleWrite(next, newActive)
+        return next
+      })
+    })
+    return () => {
+      off?.()
+    }
+  }, [activeTabId, scheduleWrite])
+
   const tabs = useMemo<SessionTab[]>(() => {
     const byId = new Map(refs.map((r) => [r.id, r] as const))
     return openSessionIds
