@@ -384,6 +384,51 @@
 .aw-role-body strong{color:var(--text-1);font-weight:600}
 .aw-role-body em{color:var(--text-2);font-style:italic}
 .aw-role-body code{font:500 11.5px var(--font-mono);background:var(--surface-hover);padding:1px 5px;border-radius:var(--r-xs);color:var(--text-1)}
+
+/* Book rules section — YAML-ish frontmatter as labeled rows + markdown body */
+.aw-rules-list{
+  display:flex;flex-direction:column;gap:6px;
+  padding:10px 12px;
+  background:var(--color-panel-muted);
+  border:1px solid var(--border);border-radius:var(--r-md);
+  margin-bottom:12px;
+}
+.aw-rules-section-header{
+  font:600 10.5px var(--font-sans);color:var(--brand);
+  text-transform:uppercase;letter-spacing:.08em;
+  margin:6px 0 2px;
+  padding-top:6px;border-top:1px solid var(--border-subtle);
+}
+.aw-rules-section-header:first-child{margin-top:0;padding-top:0;border-top:0}
+.aw-rules-row{
+  display:grid;grid-template-columns:120px 1fr;gap:10px;
+  align-items:start;
+  padding:3px 0;
+  font:400 12.5px/1.5 var(--font-sans);
+}
+.aw-rules-key{
+  color:var(--text-3);font:500 11px var(--font-mono);
+  padding-top:3px;
+}
+.aw-rules-val{color:var(--text-1)}
+.aw-rules-chips{
+  display:flex;flex-wrap:wrap;gap:4px;
+}
+.aw-rules-chip{
+  display:inline-flex;align-items:center;
+  padding:2px 8px;
+  background:var(--surface-hover);
+  border:1px solid var(--border-subtle);
+  border-radius:var(--r-pill);
+  font:400 11.5px var(--font-sans);color:var(--text-2);
+}
+.aw-rules-md{
+  padding:0;
+}
+.aw-rules-md > *:first-child{margin-top:0}
+.aw-rules-md ul,
+.aw-rules-md ol{margin:6px 0;padding-left:22px;color:var(--text-1)}
+.aw-rules-md li{margin:3px 0}
 .aw-edit-textarea{
   width:100%;min-height:160px;resize:vertical;
   background:var(--color-panel);border:1px solid var(--border-default);border-radius:var(--r-sm);

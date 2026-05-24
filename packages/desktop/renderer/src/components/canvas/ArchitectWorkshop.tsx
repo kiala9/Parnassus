@@ -108,6 +108,141 @@ function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   return 'green'
 }
 
+interface BookRuleEntry {
+  key: string
+  value: string | string[]  // '' = section header (next entries are its "children"); string = scalar; string[] = array
+}
+
+/**
+ * Parse the `bookRules` section. Architect commonly emits a YAML-ish prefix
+ * (collapsed to a single line by some LLMs) followed by a markdown body of
+ * `prohibitions:` bullets. We split at the first markdown-bullet/heading line,
+ * tokenize the YAML prefix by `\w+:\s*` pattern, and detect arrays via `[...]`
+ * (supports both `,` and `，` separators).
+ *
+ * Returns `{ entries, mdBody }`. Empty entries[] + full mdBody when no YAML
+ * shape is detected → caller falls back to plain markdown.
+ */
+function parseBookRulesContent(raw: string): {
+  entries: BookRuleEntry[]
+  mdBody: string
+} {
+  const cleaned = cleanSectionContent(raw)
+  if (!cleaned.trim()) return { entries: [], mdBody: '' }
+
+  const lines = cleaned.split('\n')
+  let mdStartIdx = lines.length
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i]!.trim()
+    if (!t) continue
+    if (/^(?:[-*+]\s|#{1,6}\s|>\s|\d+\.\s)/.test(t)) {
+      mdStartIdx = i
+      break
+    }
+  }
+  const yamlPart = lines.slice(0, mdStartIdx).join('\n').trim()
+  const mdBody = lines.slice(mdStartIdx).join('\n').trim()
+
+  const entries: BookRuleEntry[] = []
+  if (yamlPart) {
+    const KEY_RE = /([a-zA-Z_][a-zA-Z0-9_]*)\s*[:：]\s*/g
+    const matches: Array<{ key: string; start: number; valueStart: number }> = []
+    let m: RegExpExecArray | null
+    while ((m = KEY_RE.exec(yamlPart)) !== null) {
+      matches.push({
+        key: m[1]!,
+        start: m.index,
+        valueStart: m.index + m[0].length,
+      })
+    }
+    for (let i = 0; i < matches.length; i++) {
+      const cur = matches[i]!
+      const next = matches[i + 1]
+      const valueText = (
+        next ? yamlPart.slice(cur.valueStart, next.start) : yamlPart.slice(cur.valueStart)
+      )
+        .trim()
+        .replace(/^[\s,，]+|[\s,，]+$/g, '')
+
+      if (valueText === '') {
+        entries.push({ key: cur.key, value: '' })
+      } else if (/^\[[\s\S]*\]$/.test(valueText)) {
+        const inner = valueText.slice(1, -1)
+        const items = inner
+          .split(/[,，]/)
+          .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+          .filter(Boolean)
+        entries.push({ key: cur.key, value: items })
+      } else {
+        entries.push({
+          key: cur.key,
+          value: valueText.replace(/^["']|["']$/g, ''),
+        })
+      }
+    }
+  }
+
+  return { entries, mdBody }
+}
+
+/**
+ * Custom renderer for the `bookRules` section — turns YAML-ish frontmatter
+ * into a labeled key/value list (arrays as chip groups, container keys as
+ * section headers) and renders the markdown bullet body below. Falls back
+ * to plain markdown when no YAML structure detected.
+ */
+function BookRulesView({ raw }: { raw: string }) {
+  const { entries, mdBody } = useMemo(() => parseBookRulesContent(raw), [raw])
+
+  if (entries.length === 0) {
+    const cleaned = cleanSectionContent(raw)
+    return cleaned.trim() ? (
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{cleaned}</ReactMarkdown>
+    ) : (
+      <span className="aw-section-empty">(空)</span>
+    )
+  }
+
+  return (
+    <>
+      <div className="aw-rules-list">
+        {entries.map((entry, i) => {
+          if (entry.value === '') {
+            return (
+              <div key={i} className="aw-rules-section-header">
+                {entry.key}
+              </div>
+            )
+          }
+          if (Array.isArray(entry.value)) {
+            return (
+              <div key={i} className="aw-rules-row">
+                <span className="aw-rules-key">{entry.key}</span>
+                <span className="aw-rules-chips">
+                  {entry.value.map((item, j) => (
+                    <span key={j} className="aw-rules-chip">{item}</span>
+                  ))}
+                </span>
+              </div>
+            )
+          }
+          return (
+            <div key={i} className="aw-rules-row">
+              <span className="aw-rules-key">{entry.key}</span>
+              <span className="aw-rules-val">{entry.value}</span>
+            </div>
+          )
+        })}
+      </div>
+      {mdBody && (
+        <div className="aw-rules-md">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{mdBody}</ReactMarkdown>
+        </div>
+      )}
+    </>
+  )
+}
+
 /**
  * Custom renderer for the `roles` section — splits Architect's
  * `---ROLE---` / `---CONTENT---` blocks into structured cards. Falls back to
@@ -404,6 +539,8 @@ export function ArchitectWorkshop({ bookId, bookTitle }: ArchitectWorkshopProps)
                   <div className="aw-section-content">
                     {field === 'roles' ? (
                       <RolesView raw={activeDraft.architectOutput[field]} />
+                    ) : field === 'bookRules' ? (
+                      <BookRulesView raw={activeDraft.architectOutput[field]} />
                     ) : (
                       (() => {
                         const cleaned = cleanSectionContent(activeDraft.architectOutput[field])
