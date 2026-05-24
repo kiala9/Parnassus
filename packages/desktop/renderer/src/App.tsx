@@ -15,6 +15,8 @@ import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
 import { useBook } from './hooks/use-book'
 import { useBeginChapter } from './hooks/use-begin-chapter'
+import { useScratchSessions } from './hooks/use-scratch-sessions'
+import { useBookSessions } from './hooks/use-book-sessions'
 import type { ScopeRef, SessionRef } from '../../shared/session'
 
 type SidebarState = 'expanded' | 'collapsed'
@@ -31,6 +33,13 @@ export function App() {
     [currentBook?.bookId],
   )
   const { tabs, activeTabId, openSession, closeTab, setActive, newTab } = useTabs(scope)
+
+  // Unconditional hook calls per the rules of hooks:
+  const scratchSessions = useScratchSessions()
+  const bookSessions = useBookSessions(scope.kind === 'book' ? scope.bookId : null)
+
+  const activeRefs = scope.kind === 'scratch' ? scratchSessions.refs : bookSessions.refs
+
   const [sidebarState, setSidebarState] = useState<SidebarState>('expanded')
   const [hoverPeek, setHoverPeek] = useState(false)
   const [rightOpen, setRightOpen] = useState(true)
@@ -146,6 +155,21 @@ export function App() {
     if (ref) await openSessionFromSidebar(ref)
   }
 
+  const onSessionRename = async (id: string, newTitle: string) => {
+    await window.muses?.session.rename(id, newTitle)
+  }
+
+  const onSessionDelete = async (id: string) => {
+    await window.muses?.session.delete(id)
+  }
+
+  const noActiveSessionProps = {
+    scope,
+    refs: activeRefs,
+    onOpenSession: openSessionFromSidebar,
+    onNewSession: () => void newTab(),
+  }
+
   const shellStyle = {
     '--sidebar-col': expanded ? 'var(--w-sidebar)' : '0px',
     '--right-col': rightOpen ? 'var(--w-right-sidebar)' : '0px',
@@ -180,6 +204,8 @@ export function App() {
           onOpenSession={openSessionFromSidebar}
           onNewBook={() => setBookPickerTab('new')}
           onNewScratch={() => void createScratchFromSidebar()}
+          onRename={onSessionRename}
+          onDelete={onSessionDelete}
         />
       )}
       {showPeek && (
@@ -189,6 +215,8 @@ export function App() {
           onNewScratch={() => void createScratchFromSidebar()}
           onMouseEnter={cancelLeave}
           onMouseLeave={startLeave}
+          onRename={onSessionRename}
+          onDelete={onSessionDelete}
         />
       )}
       <CanvasView
@@ -202,6 +230,7 @@ export function App() {
         onOpenBookPicker={() => setBookPickerTab('recent')}
         onOpenNewBookWizard={() => setBookPickerTab('new')}
         onOpenSettings={() => setShowSettings(true)}
+        noActiveSessionProps={noActiveSessionProps}
       />
       {rightOpen && <RightSidebar />}
       {showPipeline && <MusesPipelinePopover onClose={() => setShowPipeline(false)} />}

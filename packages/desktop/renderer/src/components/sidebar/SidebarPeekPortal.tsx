@@ -9,6 +9,8 @@ export interface SidebarPeekPortalProps {
   onNewScratch: () => void
   onMouseEnter: () => void
   onMouseLeave: () => void
+  onRename: (id: string, newTitle: string) => Promise<void>
+  onDelete: (id: string) => Promise<void>
 }
 
 export function SidebarPeekPortal({
@@ -17,6 +19,8 @@ export function SidebarPeekPortal({
   onNewScratch,
   onMouseEnter,
   onMouseLeave,
+  onRename,
+  onDelete,
 }: SidebarPeekPortalProps) {
   const [visible, setVisible] = useState(false)
 
@@ -36,6 +40,8 @@ export function SidebarPeekPortal({
         onOpenSession={onOpenSession}
         onNewBook={onNewBook}
         onNewScratch={onNewScratch}
+        onRename={onRename}
+        onDelete={onDelete}
       />
     </aside>,
     document.body,

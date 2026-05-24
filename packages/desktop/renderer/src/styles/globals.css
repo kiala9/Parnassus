@@ -164,6 +164,7 @@ button{font-family:inherit;cursor:pointer}
 .ws-folder-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ws-folder-body{display:flex;flex-direction:column;padding:1px 0 4px 26px;gap:1px}
 .fsess-item{
+  position:relative;
   width:100%;display:flex;align-items:center;gap:8px;
   padding:0 8px;height:26px;
   background:transparent;border:none;border-radius:var(--r-sm);
@@ -1459,4 +1460,147 @@ button{font-family:inherit;cursor:pointer}
 }
 .empty-state-btn-primary:hover{
   background:var(--brand-hover);
+}
+
+/* ── Context Menu & NoActiveSessionState ───────────────────────── */
+.fsess-item { position: relative; }
+.context-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: transparent;
+}
+.context-menu {
+  position: absolute;
+  top: 24px;
+  right: 12px;
+  z-index: 101;
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 4px;
+  min-width: 90px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.context-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  padding: 6px 10px;
+  background: transparent;
+  border: none;
+  border-radius: var(--r-xs);
+  color: var(--text-2);
+  font: 400 12px var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.context-menu-item:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+.context-menu-item-danger {
+  color: var(--brand);
+}
+.context-menu-item-danger:hover {
+  background: var(--close-hover-bg);
+  color: var(--close-hover-color);
+}
+.fsess-rename-input {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--color-panel-muted);
+  border: 1px solid var(--brand);
+  border-radius: var(--r-sm);
+  color: var(--text-1);
+  font: 400 12px var(--font-sans);
+  outline: none;
+}
+.no-active-session {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px;
+  background: var(--color-app);
+  text-align: center;
+  max-width: 480px;
+  margin: 0 auto;
+  width: 100%;
+}
+.no-active-session-title {
+  font: 600 18px var(--font-sans);
+  color: var(--text-1);
+  margin-bottom: 20px;
+}
+.no-active-session-empty {
+  font: 400 13px var(--font-sans);
+  color: var(--text-3);
+  margin-bottom: 24px;
+}
+.no-active-session-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 28px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.no-active-session-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: var(--composer-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+.no-active-session-item:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-default);
+}
+.no-active-session-item .title {
+  font: 500 13px var(--font-sans);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  flex: 1;
+  padding-right: 12px;
+}
+.no-active-session-item .time {
+  font: 400 11px var(--font-sans);
+  color: var(--text-4);
+  flex-shrink: 0;
+}
+.no-active-session-cta {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 20px;
+  border-radius: var(--r-md);
+  font: 500 13px var(--font-sans);
+  cursor: pointer;
+  background: var(--brand);
+  border: 1px solid var(--brand);
+  color: #fff;
+  box-shadow: 0 1px 3px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.15);
+  transition: background var(--t-fast);
+}
+.no-active-session-cta:hover {
+  background: var(--brand-hover);
 }

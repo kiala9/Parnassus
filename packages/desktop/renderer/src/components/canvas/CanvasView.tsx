@@ -7,6 +7,10 @@ import { CanvasUtilityBar } from './CanvasUtilityBar'
 import { Composer } from './Composer'
 import { Thread } from './Thread'
 import { NoBookEmptyState } from '../empty-state/NoBookEmptyState'
+import {
+  NoActiveSessionState,
+  NoActiveSessionStateProps,
+} from '../empty-state/NoActiveSessionState'
 
 export interface CanvasViewProps {
   activeSessionId: string | null
@@ -19,6 +23,7 @@ export interface CanvasViewProps {
   onOpenBookPicker: () => void
   onOpenNewBookWizard: () => void
   onOpenSettings: () => void
+  noActiveSessionProps: NoActiveSessionStateProps
 }
 
 export function CanvasView({
@@ -32,15 +37,20 @@ export function CanvasView({
   onOpenBookPicker,
   onOpenNewBookWizard,
   onOpenSettings,
+  noActiveSessionProps,
 }: CanvasViewProps) {
   const { current } = useBook()
   const sessionState = useSession(activeSessionId)
   const { providers } = useProviders()
   const hasActiveProvider = providers.some((p) => p.isActive)
-  const [composerInjection, setComposerInjection] = useState<string | null>(null)
+  const [composerInjection, setComposerInjection] = useState<string | null>(
+    null,
+  )
 
   const handleRewind = async (messageId: string) => {
-    const target = sessionState.session?.messages.find((m) => m.id === messageId)
+    const target = sessionState.session?.messages.find(
+      (m) => m.id === messageId,
+    )
     if (!target) return
     await sessionState.rewindTo(messageId)
     setComposerInjection(target.content)
@@ -76,7 +86,7 @@ export function CanvasView({
           onBeginChapter={onBeginChapter}
           runInFlight={runInFlight}
         />
-        <div className="canvas-empty">No active session — open one from the sidebar</div>
+        <NoActiveSessionState {...noActiveSessionProps} />
       </main>
     )
   }
@@ -97,7 +107,9 @@ export function CanvasView({
         sending={sessionState.sending}
         onRetry={() => sessionState.regenerate()}
         onRewind={handleRewind}
-        onEdit={(messageId, newContent) => sessionState.editAndResend(messageId, newContent)}
+        onEdit={(messageId, newContent) =>
+          sessionState.editAndResend(messageId, newContent)
+        }
         onSetActiveVersion={(groupId, versionIndex) =>
           sessionState.setActiveVersion(groupId, versionIndex)
         }

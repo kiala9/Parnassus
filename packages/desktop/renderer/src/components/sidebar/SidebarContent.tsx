@@ -18,12 +18,16 @@ export interface SidebarContentProps {
   onOpenSession: (ref: SessionRef) => void
   onNewBook: () => void
   onNewScratch: () => void
+  onRename: (id: string, newTitle: string) => Promise<void>
+  onDelete: (id: string) => Promise<void>
 }
 
 export function SidebarInner({
   onOpenSession,
   onNewBook,
   onNewScratch,
+  onRename,
+  onDelete,
 }: SidebarContentProps) {
   return (
     <>
@@ -31,8 +35,18 @@ export function SidebarInner({
         <ParnassusLogo />
       </div>
 
-      <ScratchSection onOpenSession={onOpenSession} onNewScratch={onNewScratch} />
-      <WorkspacesSection onOpenSession={onOpenSession} onNewBook={onNewBook} />
+      <ScratchSection
+        onOpenSession={onOpenSession}
+        onNewScratch={onNewScratch}
+        onRename={onRename}
+        onDelete={onDelete}
+      />
+      <WorkspacesSection
+        onOpenSession={onOpenSession}
+        onNewBook={onNewBook}
+        onRename={onRename}
+        onDelete={onDelete}
+      />
 
       <SidebarSection title="系统">
         <NavItem icon={<IconHexagon size={15} />} label="题材" />
@@ -54,6 +68,8 @@ export function SidebarContent({
   onOpenSession,
   onNewBook,
   onNewScratch,
+  onRename,
+  onDelete,
 }: SidebarContentProps) {
   return (
     <nav className="sidebar" aria-label="Sidebar">
@@ -61,6 +77,8 @@ export function SidebarContent({
         onOpenSession={onOpenSession}
         onNewBook={onNewBook}
         onNewScratch={onNewScratch}
+        onRename={onRename}
+        onDelete={onDelete}
       />
     </nav>
   )

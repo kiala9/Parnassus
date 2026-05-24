@@ -7,9 +7,16 @@ import type { SessionRef } from '../../../../shared/session'
 export interface ScratchSectionProps {
   onOpenSession: (ref: SessionRef) => void
   onNewScratch: () => void
+  onRename: (id: string, newTitle: string) => Promise<void>
+  onDelete: (id: string) => Promise<void>
 }
 
-export function ScratchSection({ onOpenSession, onNewScratch }: ScratchSectionProps) {
+export function ScratchSection({
+  onOpenSession,
+  onNewScratch,
+  onRename,
+  onDelete,
+}: ScratchSectionProps) {
   const { refs } = useScratchSessions()
   return (
     <SidebarSection
@@ -28,6 +35,8 @@ export function ScratchSection({ onOpenSession, onNewScratch }: ScratchSectionPr
           title={ref.title}
           timestamp={formatRelative(ref.updatedAt)}
           onClick={() => onOpenSession(ref)}
+          onRename={onRename}
+          onDelete={onDelete}
         />
       ))}
     </SidebarSection>

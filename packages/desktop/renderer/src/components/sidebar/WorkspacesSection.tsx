@@ -7,9 +7,16 @@ import type { SessionRef } from '../../../../shared/session'
 export interface WorkspacesSectionProps {
   onOpenSession: (ref: SessionRef) => void
   onNewBook: () => void
+  onRename: (id: string, newTitle: string) => Promise<void>
+  onDelete: (id: string) => Promise<void>
 }
 
-export function WorkspacesSection({ onOpenSession, onNewBook }: WorkspacesSectionProps) {
+export function WorkspacesSection({
+  onOpenSession,
+  onNewBook,
+  onRename,
+  onDelete,
+}: WorkspacesSectionProps) {
   const { recent, current } = useBook()
   return (
     <SidebarSection
@@ -29,6 +36,8 @@ export function WorkspacesSection({ onOpenSession, onNewBook }: WorkspacesSectio
           name={book.bookTitle}
           isActiveBook={current?.bookId === book.bookId}
           onOpenSession={onOpenSession}
+          onRename={onRename}
+          onDelete={onDelete}
         />
       ))}
     </SidebarSection>
