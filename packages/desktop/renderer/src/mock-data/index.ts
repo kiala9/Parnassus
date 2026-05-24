@@ -41,44 +41,6 @@ export const WORKSPACES: WorkspaceData[] = [
   },
 ]
 
-export type MessageRole = 'system' | 'user' | 'assistant'
-
-export interface ThreadMessage {
-  role: MessageRole
-  content: string
-  time?: string
-}
-
-export const THREAD: ThreadMessage[] = [
-  {
-    role: 'system',
-    content: '继续《沉默的列车》第三章修订。上次在第九段——列车离站那个场景。',
-  },
-  {
-    role: 'user',
-    content:
-      '这段过渡太平了，帮我看一下：\n\n「他踏上列车，找到座位，望着窗外逐渐模糊的站台。她没有来送行。他知道她不会来，但还是看了一眼那个出口。」',
-    time: '10:14',
-  },
-  {
-    role: 'assistant',
-    content:
-      '这段的问题在于动作和感受被平行陈述——读者跟不上人物的内心节奏。试两个方向：\n\n**方向一 · 动作细节化**\n他找到座位，把行李架关好，坐下来。站台从窗玻璃里慢慢退远。出口那里人来人往——他扫了一眼，没有找到他在找的那张脸，也不算意外。\n\n**方向二 · 感受内化**\n列车缓缓动了，他才意识到自己一直在看那个出口。他把目光收回来，放到手边的茶杯上。她当然不会来。他不是不知道。\n\n方向二的心理密度更高，更符合前文人物的克制基调。',
-    time: '10:14',
-  },
-  {
-    role: 'user',
-    content: '方向二更接近，但最后一句太直白了，换个不说破的写法',
-    time: '10:16',
-  },
-  {
-    role: 'assistant',
-    content:
-      '修订版：\n\n列车缓缓动了，他才意识到自己一直在看那个出口。他把目光收回来，放到手边的茶杯上。**杯里的水纹还没平。**\n\n以物写心——用动作终止代替感受陈述，比显白的心理独白克制得多。这更像你第一章里那些处理方式。',
-    time: '10:17',
-  },
-]
-
 // Search modal results
 export interface SearchSessionResult {
   id: string
@@ -258,29 +220,4 @@ export const SLASH_CATEGORIES: SlashCategory[] = [
   { id: 'analyze', label: '分析', iconKey: 'activity' },
   { id: 'chat', label: '会话', iconKey: 'sidechat' },
   { id: 'project', label: '项目', iconKey: 'folder' },
-]
-
-export interface SlashCommand {
-  cat: string
-  cmd: string
-  desc: string
-}
-
-export const SLASH_COMMANDS: SlashCommand[] = [
-  { cat: 'compose', cmd: 'expand', desc: '扩写段落，增加细节' },
-  { cat: 'compose', cmd: 'rephrase', desc: '改写选段' },
-  { cat: 'compose', cmd: 'shorten', desc: '精简文字' },
-  { cat: 'compose', cmd: 'critique', desc: '诚实评点这段' },
-  { cat: 'analyze', cmd: 'rhythm', desc: '叙事节奏分析' },
-  { cat: 'analyze', cmd: 'style', desc: '风格一致性检查' },
-  { cat: 'analyze', cmd: 'character', desc: '人物动机 / 原型梳理' },
-  { cat: 'analyze', cmd: 'structure', desc: '章节结构分析' },
-  { cat: 'chat', cmd: 'clear', desc: '清空当前会话' },
-  { cat: 'chat', cmd: 'reasoning', desc: '设置推理调度：low / medium / high' },
-  { cat: 'chat', cmd: 'rewind', desc: '回退到某条消息，丢弃后续' },
-  { cat: 'chat', cmd: 'retry', desc: '重新生成最后一条 AI 回复' },
-  { cat: 'project', cmd: 'new', desc: '新建对话或章节' },
-  { cat: 'project', cmd: 'search', desc: '在项目中搜索' },
-  { cat: 'project', cmd: 'import', desc: '导入文件到对话' },
-  { cat: 'project', cmd: 'export', desc: '导出对话为 Markdown' },
 ]

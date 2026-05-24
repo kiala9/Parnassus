@@ -6,7 +6,6 @@ import { wireEventBridge } from './ipc/event-bridge'
 import { wireBookHandlers } from './ipc/book-handlers'
 import { wireSessionHandlers, makeBroadcast } from './ipc/session-handlers'
 import { wireUiStateHandlers } from './ipc/ui-state-handlers'
-import { wireChatHandlers } from './ipc/chat-handlers'
 import { wirePipelineHandlers } from './ipc/pipeline-handlers'
 import { wireSettingsHandlers } from './ipc/settings-handlers'
 import { wireFsHandlers } from './ipc/fs-handlers'
@@ -105,7 +104,6 @@ function wireWindowControls(): void {
 void app.whenReady().then(() => {
   wireWindowControls()
   wireEventBridge()
-  wireChatHandlers()
   wirePipelineHandlers()
   wireSettingsHandlers()
   wireFsHandlers()
@@ -116,10 +114,7 @@ void app.whenReady().then(() => {
     store: sessionStore,
     bookManager,
     providerStore,
-    pipelineHost: {
-      buildSubagentClient: () => PipelineHost.get().subagent,
-      buildLLMClient: () => PipelineHost.get().buildLLMClient(),
-    },
+    pipelineHost: PipelineHost.get(),
     broadcast: makeBroadcast(),
     bookManagerCreate: async (input) => {
       const summary = await bookManager.create(input)

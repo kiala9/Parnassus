@@ -262,6 +262,35 @@ button{font-family:inherit;cursor:pointer}
   flex-shrink:0;padding:0 28px 16px;
   background:var(--color-app);
 }
+.composer-error-banner{
+  max-width:720px;margin:0 auto 8px;padding:8px 10px;
+  display:flex;align-items:center;gap:8px;
+  background:rgba(210,74,58,.12);
+  border:1px solid rgba(210,74,58,.32);
+  border-radius:var(--r-md);
+  color:var(--text-2);
+  font:400 12px/1.45 var(--font-sans);
+}
+.composer-error-text{flex:1;min-width:0}
+.composer-error-link,
+.composer-error-retry,
+.composer-error-dismiss{
+  border:none;background:transparent;color:var(--text-2);
+  font:500 12px var(--font-sans);
+}
+.composer-error-link,
+.composer-error-retry{
+  padding:3px 6px;border-radius:var(--r-sm);
+}
+.composer-error-link:hover,
+.composer-error-retry:hover{background:rgba(255,255,255,.08)}
+.composer-error-retry:disabled{opacity:.45;cursor:not-allowed}
+.composer-error-dismiss{
+  width:22px;height:22px;
+  display:flex;align-items:center;justify-content:center;
+  border-radius:var(--r-sm);
+}
+.composer-error-dismiss:hover{background:rgba(255,255,255,.08)}
 .composer-box{
   max-width:720px;margin:0 auto;
   background:var(--composer-bg);
@@ -308,7 +337,16 @@ button{font-family:inherit;cursor:pointer}
   box-shadow:0 1px 3px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.18);
 }
 .composer-send:hover{background:var(--brand-hover);transform:translateY(-1px)}
+.composer-send:disabled{opacity:.55;cursor:not-allowed;transform:none}
+.composer-send:disabled:hover{background:var(--brand)}
 .composer-send svg{transform:translateY(-0.5px)}
+.composer-spinner{
+  width:13px;height:13px;border-radius:50%;
+  border:2px solid rgba(255,255,255,.35);
+  border-top-color:#fff;
+  animation:composer-spin .75s linear infinite;
+}
+@keyframes composer-spin{to{transform:rotate(360deg)}}
 
 .composer-meta{
   max-width:720px;margin:7px auto 0;

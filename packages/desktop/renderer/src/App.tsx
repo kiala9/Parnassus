@@ -120,7 +120,6 @@ export function App() {
         />
       )}
       <CanvasView
-        sessionId={activeId}
         onToggleRightSidebar={() => setRightOpen((o) => !o)}
         isRightSidebarVisible={rightOpen}
         onTogglePipeline={() => setShowPipeline((s) => !s)}
@@ -129,6 +128,7 @@ export function App() {
         runInFlight={runInFlight}
         onOpenBookPicker={() => setBookPickerTab('recent')}
         onOpenNewBookWizard={() => setBookPickerTab('new')}
+        onOpenSettings={() => setShowSettings(true)}
       />
       {rightOpen && <RightSidebar />}
       {showPipeline && <MusesPipelinePopover onClose={() => setShowPipeline(false)} />}

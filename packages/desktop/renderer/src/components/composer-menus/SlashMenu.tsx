@@ -2,9 +2,14 @@ import { IconActivity, IconFolder, IconSideChat, IconSparkle, IconWand } from '.
 import {
   SLASH_CATEGORIES,
   type SlashCategory,
-  type SlashCommand,
 } from '../../mock-data'
 import type { ReactNode } from 'react'
+
+interface SlashCommand {
+  cat: string
+  cmd: string
+  desc: string
+}
 
 export interface SlashMenuProps {
   matched: SlashCommand[]

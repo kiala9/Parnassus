@@ -19,26 +19,52 @@ import { ReasoningMenu } from '../composer-menus/ReasoningMenu'
 import { SkillsMenu } from '../composer-menus/SkillsMenu'
 import { SlashMenu } from '../composer-menus/SlashMenu'
 import { QuoteAttach } from './QuoteAttach'
-import { SLASH_COMMANDS, type SlashCommand } from '../../mock-data'
 
 type ChipMenuId = null | 'model' | 'reasoning' | 'permissions' | 'mcp' | 'skills'
 
+interface SlashCommand {
+  cat: string
+  cmd: string
+  desc: string
+}
+
+const SLASH_COMMANDS: SlashCommand[] = [
+  { cat: 'compose', cmd: 'expand', desc: '扩写段落，增加细节' },
+  { cat: 'compose', cmd: 'rephrase', desc: '改写选段' },
+  { cat: 'compose', cmd: 'shorten', desc: '精简文字' },
+  { cat: 'compose', cmd: 'critique', desc: '诚实评点这段' },
+  { cat: 'analyze', cmd: 'rhythm', desc: '叙事节奏分析' },
+  { cat: 'analyze', cmd: 'style', desc: '风格一致性检查' },
+  { cat: 'analyze', cmd: 'character', desc: '人物动机 / 原型梳理' },
+  { cat: 'analyze', cmd: 'structure', desc: '章节结构分析' },
+  { cat: 'chat', cmd: 'clear', desc: '清空当前会话' },
+  { cat: 'chat', cmd: 'reasoning', desc: '设置推理调度：low / medium / high' },
+  { cat: 'chat', cmd: 'rewind', desc: '回退到某条消息，丢弃后续' },
+  { cat: 'chat', cmd: 'retry', desc: '重新生成最后一条 AI 回复' },
+  { cat: 'project', cmd: 'new', desc: '新建对话或章节' },
+  { cat: 'project', cmd: 'search', desc: '在项目中搜索' },
+  { cat: 'project', cmd: 'import', desc: '导入文件到对话' },
+  { cat: 'project', cmd: 'export', desc: '导出对话为 Markdown' },
+]
+
 export interface ComposerProps {
-  onSend?: (text: string) => void
-  disabled?: boolean
+  onSend: (text: string) => Promise<void>
+  sending: boolean
+  error: string | null
+  onClearError: () => void
+  onOpenSettings: () => void
+  hasActiveProvider: boolean
   initialAttachments?: { id: string; text: string }[]
 }
 
 export function Composer({
   onSend,
-  disabled = false,
-  initialAttachments = [
-    {
-      id: 'q1',
-      text:
-        '杯里的水纹还没平。以物写心——用动作终止代替感受陈述，比显白的心理独白克制得多。',
-    },
-  ],
+  sending,
+  error,
+  onClearError,
+  onOpenSettings,
+  hasActiveProvider,
+  initialAttachments = [],
 }: ComposerProps) {
   const [text, setText] = useState('')
   const [slashIdx, setSlashIdx] = useState(0)
@@ -92,12 +118,16 @@ export function Composer({
     textareaRef.current?.focus()
   }
 
-  const handleSend = () => {
+  const handleSend = async () => {
     const trimmed = text.trim()
-    if (!trimmed || disabled) return
-    onSend?.(trimmed)
-    setText('')
-    setSlashOpen(false)
+    if (!trimmed || sending || !hasActiveProvider) return
+    try {
+      await onSend(trimmed)
+      setText('')
+      setSlashOpen(false)
+    } catch {
+      // error already surfaced via prop; keep text so user can retry
+    }
   }
 
   const onTextKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -105,7 +135,7 @@ export function Composer({
       if (e.key === 'Escape' && slashOpen) setSlashOpen(false)
       if (e.key === 'Enter' && !e.shiftKey && !slashOpen) {
         e.preventDefault()
-        handleSend()
+        void handleSend()
       }
       return
     }
@@ -131,6 +161,36 @@ export function Composer({
 
   return (
     <div className="composer-area">
+      {error && (
+        <div className="composer-error-banner" role="alert">
+          <span className="composer-error-text">{error}</span>
+          {error.toLowerCase().includes('no active provider') && (
+            <button
+              type="button"
+              className="composer-error-link"
+              onClick={onOpenSettings}
+            >
+              → 配置 Provider
+            </button>
+          )}
+          <button
+            type="button"
+            className="composer-error-retry"
+            onClick={() => void handleSend()}
+            disabled={!text.trim() || sending}
+          >
+            重试
+          </button>
+          <button
+            type="button"
+            className="composer-error-dismiss"
+            onClick={onClearError}
+            aria-label="dismiss"
+          >
+            ×
+          </button>
+        </div>
+      )}
       <div className="composer-box">
         {showSlash && (
           <SlashMenu
@@ -158,7 +218,7 @@ export function Composer({
           name="composer-input"
           aria-label="消息编辑器"
           className="composer-input"
-          placeholder="随便问点什么...   按 / 触发命令"
+          placeholder={sending ? '思考中...' : '随便问点什么...   按 / 触发命令'}
           rows={3}
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -166,14 +226,19 @@ export function Composer({
           onBlur={() => {
             window.setTimeout(() => setSlashOpen(false), 120)
           }}
-          disabled={disabled}
+          disabled={false}
         />
         <div className="composer-actions">
           <button className="composer-attach" aria-label="附加">
             <IconPlus size={13} />
           </button>
-          <button className="composer-send" aria-label="发送" onClick={handleSend}>
-            <IconArrowUp size={14} />
+          <button
+            className="composer-send"
+            aria-label="发送"
+            onClick={() => void handleSend()}
+            disabled={sending || !text.trim() || !hasActiveProvider}
+          >
+            {sending ? <span className="composer-spinner" aria-hidden /> : <IconArrowUp size={14} />}
           </button>
         </div>
       </div>

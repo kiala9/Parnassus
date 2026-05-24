@@ -9,7 +9,7 @@
 
 import type { MusesEvent } from '@muses/writing-contracts'
 import type {
-  ChatMessage as SessionChatMessage,
+  ChatMessage,
   Session,
   SessionRef,
   SessionScope,
@@ -27,14 +27,6 @@ export interface PipelineStatus {
   chapter: number | null
   chapterTag: string | null
   hasPipeline: boolean
-}
-
-export interface ChatMessage {
-  role: 'assistant'
-  content: string
-  time: string
-  sessionId: string
-  tokens?: { prompt: number; completion: number }
 }
 
 export interface FileEntry {
@@ -103,7 +95,6 @@ export interface AuditGateSummary {
 
 export interface IpcRequest {
   // existing
-  'chat:send': { sessionId: string; text: string }
   'fs:list-files': { dir: string }
   'fs:read-chapter': { chapter: number }
   'pipeline:status': void
@@ -169,7 +160,6 @@ export interface IpcRequest {
 
 export interface IpcResponse {
   // existing
-  'chat:send': ChatMessage
   'fs:list-files': FileEntry[]
   'fs:read-chapter': string
   'pipeline:status': PipelineStatus
@@ -204,7 +194,7 @@ export interface IpcResponse {
   'session:create-scratch':   SessionRef
   'session:create-in-book':   SessionRef
   'session:read':             Session
-  'session:append-message':   { userMsg: SessionChatMessage; assistantMsg: SessionChatMessage }
+  'session:append-message':   { userMsg: ChatMessage; assistantMsg: ChatMessage }
   'session:rename':           SessionRef
   'session:delete':           void
   'session:adopt-to-book':    { book: BookSummary; sessionId: string }

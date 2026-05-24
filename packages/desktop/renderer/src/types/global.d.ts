@@ -1,7 +1,6 @@
 import type {
   AuditGateSummary,
   BookSummary,
-  ChatMessage,
   ChapterTagLite,
   FileEntry,
   IpcRequest,
@@ -25,9 +24,6 @@ declare global {
         minimize: () => void
         maximize: () => void
         close: () => void
-      }
-      chat: {
-        send: (sessionId: string, text: string) => Promise<ChatMessage>
       }
       pipeline: {
         status: () => Promise<PipelineStatus>

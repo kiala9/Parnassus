@@ -1,13 +1,14 @@
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
-import { useChat } from '../../hooks/use-chat'
+import { useActiveSession } from '../../hooks/use-active-session'
+import { useSession } from '../../hooks/use-session'
+import { useProviders } from '../../hooks/use-providers'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
 import { Composer } from './Composer'
 import { Thread } from './Thread'
 import { NoBookEmptyState } from '../empty-state/NoBookEmptyState'
 
 export interface CanvasViewProps {
-  sessionId: string
   onToggleRightSidebar: () => void
   isRightSidebarVisible: boolean
   onTogglePipeline: () => void
@@ -16,10 +17,10 @@ export interface CanvasViewProps {
   runInFlight: boolean
   onOpenBookPicker: () => void
   onOpenNewBookWizard: () => void
+  onOpenSettings: () => void
 }
 
 export function CanvasView({
-  sessionId,
   onToggleRightSidebar,
   isRightSidebarVisible,
   onTogglePipeline,
@@ -28,11 +29,15 @@ export function CanvasView({
   runInFlight,
   onOpenBookPicker,
   onOpenNewBookWizard,
+  onOpenSettings,
 }: CanvasViewProps) {
   const { current } = useBook()
-  const { messages, send, sending } = useChat(sessionId)
+  const { activeSessionId } = useActiveSession()
+  const sessionState = useSession(activeSessionId)
+  const { providers } = useProviders()
+  const hasActiveProvider = providers.some((p) => p.isActive)
 
-  if (!current) {
+  if (!current && !activeSessionId) {
     return (
       <main className="canvas" aria-label="Writing canvas">
         <CanvasUtilityBar
@@ -61,8 +66,15 @@ export function CanvasView({
         onBeginChapter={onBeginChapter}
         runInFlight={runInFlight}
       />
-      <Thread messages={messages} />
-      <Composer onSend={send} disabled={sending} />
+      <Thread messages={sessionState.session?.messages ?? []} />
+      <Composer
+        onSend={sessionState.appendMessage}
+        sending={sessionState.sending}
+        error={sessionState.error}
+        onClearError={sessionState.clearError}
+        onOpenSettings={onOpenSettings}
+        hasActiveProvider={hasActiveProvider}
+      />
     </main>
   )
 }

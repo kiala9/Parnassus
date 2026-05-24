@@ -2,7 +2,6 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AuditGateSummary,
   BookSummary,
-  ChatMessage,
   ChapterTagLite,
   FileEntry,
   IpcRequest,
@@ -31,13 +30,6 @@ const api = {
     minimize: (): void => ipcRenderer.send('window:minimize'),
     maximize: (): void => ipcRenderer.send('window:maximize'),
     close: (): void => ipcRenderer.send('window:close'),
-  },
-  chat: {
-    send: (sessionId: string, text: string): Promise<ChatMessage> =>
-      ipcRenderer.invoke('chat:send', {
-        sessionId,
-        text,
-      } satisfies IpcRequest['chat:send']),
   },
   pipeline: {
     status: (): Promise<PipelineStatus> => ipcRenderer.invoke('pipeline:status'),

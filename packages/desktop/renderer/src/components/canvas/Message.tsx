@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
-import type { MessageRole, ThreadMessage } from '../../mock-data'
 
-export interface MessageProps extends ThreadMessage {
+export interface MessageProps {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+  time?: string
   msgIdx: number
 }
 
@@ -87,5 +89,3 @@ export function Message({ role, content, time, msgIdx }: MessageProps) {
     </div>
   )
 }
-
-export type { MessageRole, ThreadMessage }
