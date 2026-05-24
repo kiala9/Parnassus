@@ -24,6 +24,16 @@ export function useProviders() {
 
   useEffect(() => {
     void refresh()
+    // Subscribe to main-side broadcast so every useProviders instance
+    // (titlebar ProviderBadge, CanvasView's hasActiveProvider banner,
+    // settings ProviderList, BeginChapterButton) refreshes on any mutation —
+    // not just when the caller manually invokes refresh().
+    const off = window.muses?.events.onProviderChanged(() => {
+      void refresh()
+    })
+    return () => {
+      off?.()
+    }
   }, [refresh])
 
   const add = useCallback(

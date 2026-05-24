@@ -124,6 +124,7 @@ declare global {
           cb: (p: RendererEvents['event:session-deleted']) => void,
         ) => () => void
         onBookChanged: (cb: () => void) => () => void
+        onProviderChanged: (cb: () => void) => () => void
       }
     }
   }

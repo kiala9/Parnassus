@@ -200,6 +200,8 @@ const api = {
     ): (() => void) => subscribe('event:session-deleted', cb),
     onBookChanged: (cb: () => void): (() => void) =>
       subscribe('event:book-changed', () => cb()),
+    onProviderChanged: (cb: () => void): (() => void) =>
+      subscribe('event:provider-changed', () => cb()),
   },
 } as const
 
