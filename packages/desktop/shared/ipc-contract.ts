@@ -8,6 +8,14 @@
  */
 
 import type { MusesEvent } from '@muses/writing-contracts'
+import type {
+  ChatMessage as SessionChatMessage,
+  Session,
+  SessionRef,
+  SessionScope,
+  ScopeRef,
+  UiState,
+} from './session'
 
 export type Theme = 'dark' | 'light'
 
@@ -137,6 +145,24 @@ export interface IpcRequest {
 
   // P1: native folder picker (used by NewBookWizard)
   'dialog:pick-folder': void
+
+  // === NEW in P2-1 — Session lifecycle ===
+  'session:list-scratch':     void
+  'session:list-by-book':     { bookId: string }
+  'session:create-scratch':   { title?: string }
+  'session:create-in-book':   { bookId: string; title?: string }
+  'session:read':             { id: string }
+  'session:append-message':   { sessionId: string; text: string }
+  'session:rename':           { id: string; title: string }
+  'session:delete':           { id: string }
+  'session:adopt-to-book':    {
+    sessionId: string
+    bookCreate: IpcRequest['book:create']
+  }
+
+  // === NEW in P2-1 — UI state ===
+  'ui-state:read':            { scope: ScopeRef }
+  'ui-state:write':           { scope: ScopeRef; state: UiState }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -171,6 +197,21 @@ export interface IpcResponse {
 
   // P1: native folder picker
   'dialog:pick-folder': { path: string | null }
+
+  // === NEW in P2-1 — Session lifecycle ===
+  'session:list-scratch':     SessionRef[]
+  'session:list-by-book':     SessionRef[]
+  'session:create-scratch':   SessionRef
+  'session:create-in-book':   SessionRef
+  'session:read':             Session
+  'session:append-message':   { userMsg: SessionChatMessage; assistantMsg: SessionChatMessage }
+  'session:rename':           SessionRef
+  'session:delete':           void
+  'session:adopt-to-book':    { book: BookSummary; sessionId: string }
+
+  // === NEW in P2-1 — UI state ===
+  'ui-state:read':            UiState
+  'ui-state:write':           void
 }
 
 export type IpcChannel = keyof IpcRequest
@@ -221,4 +262,12 @@ export interface RendererEvents {
     chapter: number
     path: string
   }
+
+  // === NEW in P2-1 — Session events ===
+  'event:session-created':    { ref: SessionRef }
+  'event:session-updated':    { id: string; ref: SessionRef }
+  'event:session-deleted':    { id: string; scope: SessionScope; bookId: string | null }
+  // RESERVED — not emitted in P2-1. Reserved for future streaming transport.
+  'event:chat-streaming':     { sessionId: string; messageId: string; delta: string }
+  'event:chat-token-update':  { sessionId: string; messageId: string; tokens: { prompt: number; completion: number } }
 }
