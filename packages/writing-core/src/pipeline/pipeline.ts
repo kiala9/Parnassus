@@ -1035,7 +1035,19 @@ export class Pipeline {
       pendingHooks: string;
     };
 
-    const seedHooks: Hook[] = parsePendingHooksTable(arch.pendingHooks);
+    // Hook table is best-effort: LLM frequently produces malformed markdown
+    // tables (missing headers, swapped separators, etc.). Do NOT block
+    // bookBible creation on parser failures — hooks can be authored later.
+    let seedHooks: Hook[] = [];
+    try {
+      seedHooks = parsePendingHooksTable(arch.pendingHooks);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        "[pipeline.createBook] parsePendingHooksTable failed; proceeding with empty hooks:",
+        err instanceof Error ? err.message : err,
+      );
+    }
 
     const delta: RuntimeStateDelta = {
       chapter: 0,
@@ -1181,7 +1193,18 @@ export class Pipeline {
       );
     }
 
-    const seedHooks = parsePendingHooksTable(architectOutput.pendingHooks);
+    // Hook table is best-effort (see createBook for rationale). Swallow
+    // parser errors so applyBookBibleDraft never fails on malformed tables.
+    let seedHooks: Hook[] = [];
+    try {
+      seedHooks = parsePendingHooksTable(architectOutput.pendingHooks);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        "[pipeline.applyBookBibleDraft] parsePendingHooksTable failed; proceeding with empty hooks:",
+        err instanceof Error ? err.message : err,
+      );
+    }
     const delta: RuntimeStateDelta = {
       chapter: 0,
       bookBiblePatch: {
