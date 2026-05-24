@@ -90,6 +90,9 @@ declare global {
       dialog: {
         pickFolder: () => Promise<{ path: string | null }>
       }
+      shell: {
+        openExternal: (url: string) => Promise<void>
+      }
       events: {
         onMusesEvent: (cb: (event: MusesEvent) => void) => () => void
         onLog: (cb: (line: LogLine) => void) => () => void

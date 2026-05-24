@@ -160,6 +160,12 @@ const api = {
     pickFolder: (): Promise<{ path: string | null }> =>
       ipcRenderer.invoke('dialog:pick-folder'),
   },
+  shell: {
+    openExternal: (url: string): Promise<void> =>
+      ipcRenderer.invoke('shell:open-external', {
+        url,
+      } satisfies IpcRequest['shell:open-external']),
+  },
   events: {
     onMusesEvent: (cb: (event: MusesEvent) => void): (() => void) =>
       subscribe('event:muses', cb),

@@ -138,6 +138,13 @@ export interface IpcRequest {
   // P1: native folder picker (used by NewBookWizard)
   'dialog:pick-folder': void
 
+  // Open external URLs in OS default browser (guard against ReactMarkdown
+  // rendering <a href> elements that would otherwise navigate the
+  // BrowserWindow away from the React app and destroy all state).
+  // Main allowlists http://, https://, mailto: schemes; everything else
+  // (file:, javascript:, etc.) is silently dropped with a warning.
+  'shell:open-external': { url: string }
+
   // === NEW in P2-1 — Session lifecycle ===
   'session:list-scratch':     void
   'session:list-by-book':     { bookId: string }
@@ -194,6 +201,9 @@ export interface IpcResponse {
 
   // P1: native folder picker
   'dialog:pick-folder': { path: string | null }
+
+  // Shell open external — fire-and-forget; resolves once the OS has been asked to open.
+  'shell:open-external': void
 
   // === NEW in P2-1 — Session lifecycle ===
   'session:list-scratch':     SessionRef[]

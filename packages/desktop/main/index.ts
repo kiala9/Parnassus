@@ -12,6 +12,7 @@ import { wireSettingsHandlers } from './ipc/settings-handlers'
 import { wireFsHandlers } from './ipc/fs-handlers'
 import { wireProviderHandlers } from './ipc/provider-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
+import { wireShellHandlers } from './ipc/shell-handlers'
 import { stopLogsTail, wireLogsTail } from './ipc/logs-tail'
 import { settingsStore } from './stores/settings-store'
 import { SessionStore } from './sessions/session-store'
@@ -146,6 +147,7 @@ void app.whenReady().then(async () => {
   wireFsHandlers()
   wireProviderHandlers()
   wireDialogHandlers()
+  wireShellHandlers()
   wireBookHandlers()
   wireSessionHandlers({
     store: sessionStore,

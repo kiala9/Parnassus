@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type AnchorHTMLAttributes, type MouseEvent } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { InlineSideChat } from './InlineSideChat'
@@ -38,10 +38,41 @@ function preprocessMarkdown(content: string): string {
     .join('\n')
 }
 
+// ReactMarkdown renders bare <a href=...>. Without an override, click =
+// BrowserWindow navigates away from the React app (main has no will-navigate
+// / setWindowOpenHandler guard installed). Route every link through
+// window.muses.shell.openExternal — main scheme-allowlists http(s)/mailto and
+// drops everything else, so model-supplied links can't pivot to file:/javascript:.
+function handleMarkdownLinkClick(
+  e: MouseEvent<HTMLAnchorElement>,
+  href: string | undefined,
+): void {
+  e.preventDefault()
+  e.stopPropagation()
+  if (!href) return
+  void window.muses?.shell.openExternal(href)
+}
+
+const markdownComponents = {
+  a: ({
+    href,
+    children,
+    ...rest
+  }: AnchorHTMLAttributes<HTMLAnchorElement>) => (
+    <a
+      {...rest}
+      href={href}
+      onClick={(e) => handleMarkdownLinkClick(e, href)}
+    >
+      {children}
+    </a>
+  ),
+} as const
+
 function MsgContent({ content }: { content: string }) {
   return (
     <div className="msg-content">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
         {preprocessMarkdown(content)}
       </ReactMarkdown>
     </div>
