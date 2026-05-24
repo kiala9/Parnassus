@@ -1,0 +1,245 @@
+import { ipcMain, BrowserWindow } from 'electron'
+import type { SubagentClient } from '@muses/writing-contracts'
+import type {
+  IpcRequest,
+  IpcResponse,
+  RendererEvents,
+} from '../../shared/ipc-contract'
+import type {
+  ChatMessage,
+  Session,
+  SessionEvent,
+  SessionRef,
+} from '../../shared/session'
+import type { SessionStore } from '../sessions/session-store'
+import {
+  lookupSystemPrompt,
+  pickAgentName,
+} from '../sessions/system-prompts'
+
+// Type-only interfaces matching the shapes we need from existing stores.
+interface BookManagerLike {
+  getCurrent(): { summary: { path: string; bookId: string } } | null
+}
+interface ProviderLike {
+  defaultModel: string
+  temperature: number
+}
+interface ProviderStoreLike {
+  getActive(): ProviderLike | null
+}
+interface PipelineHostLike {
+  buildSubagentClient(bus?: unknown): SubagentClient
+}
+
+export interface SessionHandlersDeps {
+  store: SessionStore
+  bookManager: BookManagerLike
+  providerStore: ProviderStoreLike
+  pipelineHost: PipelineHostLike
+  /**
+   * Side-channel for tests; in prod this is a webContents broadcast wrapper.
+   */
+  broadcast: <K extends keyof RendererEvents>(
+    channel: K,
+    payload: RendererEvents[K],
+  ) => void
+}
+
+export class SessionHandlers {
+  constructor(private readonly deps: SessionHandlersDeps) {}
+
+  async listScratch(): Promise<SessionRef[]> {
+    return this.deps.store.listScratch()
+  }
+
+  async listByBook(input: IpcRequest['session:list-by-book']): Promise<SessionRef[]> {
+    const current = this.deps.bookManager.getCurrent()
+    if (!current || current.summary.bookId !== input.bookId) {
+      throw new Error(`No active book matching ${input.bookId}`)
+    }
+    return this.deps.store.listByBook({
+      bookRoot: current.summary.path,
+      bookId: input.bookId,
+    })
+  }
+
+  async createScratch(input: IpcRequest['session:create-scratch']): Promise<SessionRef> {
+    const ref = this.deps.store.createScratch({ ...(input.title ? { title: input.title } : {}) })
+    this.deps.broadcast('event:session-created', { ref })
+    return ref
+  }
+
+  async createInBook(input: IpcRequest['session:create-in-book']): Promise<SessionRef> {
+    const current = this.deps.bookManager.getCurrent()
+    if (!current || current.summary.bookId !== input.bookId) {
+      throw new Error(`No active book matching ${input.bookId}`)
+    }
+    const ref = this.deps.store.createInBook({
+      bookRoot: current.summary.path,
+      bookId: input.bookId,
+      ...(input.title ? { title: input.title } : {}),
+    })
+    this.deps.broadcast('event:session-created', { ref })
+    return ref
+  }
+
+  async read(input: IpcRequest['session:read']): Promise<Session> {
+    const session = this.readEither(input.id)
+    if (!session) throw new Error(`Session not found: ${input.id}`)
+    return session
+  }
+
+  async appendMessage(
+    input: IpcRequest['session:append-message'],
+  ): Promise<IpcResponse['session:append-message']> {
+    const session = this.readEither(input.sessionId)
+    if (!session) throw new Error(`Session not found: ${input.sessionId}`)
+    const provider = this.deps.providerStore.getActive()
+    if (!provider) throw new Error('No active provider configured')
+    const subagent = this.deps.pipelineHost.buildSubagentClient()
+    const startedAt = Date.now()
+    const spawnResult = await subagent.spawn({
+      agent: pickAgentName(session),
+      stage: 'chat',
+      bookId: session.bookId ?? 'scratch',
+      systemMessage: lookupSystemPrompt(session.systemPromptKey),
+      userMessage: input.text,
+      route: {
+        matched: false,
+        provider: 'openai-like',
+        model: provider.defaultModel,
+        temperature: provider.temperature,
+      },
+    })
+    const latencyMs = Date.now() - startedAt
+    const { userMsg, assistantMsg } = this.deps.store.appendMessages(
+      this.appendLocFor(session, {
+        userText: input.text,
+        assistantText: spawnResult.content,
+        ...(spawnResult.tokens ? { assistantTokens: spawnResult.tokens } : {}),
+        llmCallDetail: {
+          model: provider.defaultModel,
+          latencyMs,
+          ...(spawnResult.tokens ? { tokens: spawnResult.tokens } : {}),
+        },
+      }),
+    )
+    const updated = this.readEither(session.id)!
+    this.deps.broadcast('event:session-updated', { id: session.id, ref: this.toRef(updated) })
+    return { userMsg, assistantMsg }
+  }
+
+  async rename(input: IpcRequest['session:rename']): Promise<SessionRef> {
+    const session = this.readEither(input.id)
+    if (!session) throw new Error(`Session not found: ${input.id}`)
+    const renamed = this.deps.store.rename(this.renameLocFor(session, input.title))
+    this.deps.broadcast('event:session-updated', { id: session.id, ref: renamed })
+    return renamed
+  }
+
+  async delete(input: IpcRequest['session:delete']): Promise<void> {
+    const session = this.readEither(input.id)
+    if (!session) return
+    this.deps.store.delete(this.deleteLocFor(session))
+    this.deps.broadcast('event:session-deleted', {
+      id: session.id,
+      scope: session.scope,
+      bookId: session.bookId,
+    })
+  }
+
+  // ─── Internals ────────────────────────────────────────────────────────────
+
+  /** Try scratch first, then current book. */
+  private readEither(id: string): Session | null {
+    const scratch = this.deps.store.read({ id, scope: 'scratch' })
+    if (scratch) return scratch
+    const current = this.deps.bookManager.getCurrent()
+    if (!current) return null
+    return this.deps.store.read({ id, scope: 'book', bookRoot: current.summary.path })
+  }
+
+  private appendLocFor(
+    session: Session,
+    rest: {
+      userText: string
+      assistantText: string
+      assistantTokens?: { prompt: number; completion: number }
+      llmCallDetail?: SessionEvent['detail']
+    },
+  ): Parameters<SessionStore['appendMessages']>[0] {
+    if (session.scope === 'scratch') {
+      return { id: session.id, scope: 'scratch', ...rest }
+    }
+    const current = this.deps.bookManager.getCurrent()
+    if (!current) throw new Error('Book scope requires active book')
+    return { id: session.id, scope: 'book', bookRoot: current.summary.path, ...rest }
+  }
+
+  private renameLocFor(session: Session, title: string): Parameters<SessionStore['rename']>[0] {
+    if (session.scope === 'scratch') {
+      return { id: session.id, scope: 'scratch', title }
+    }
+    const current = this.deps.bookManager.getCurrent()
+    if (!current) throw new Error('Book scope requires active book')
+    return { id: session.id, scope: 'book', title, bookRoot: current.summary.path }
+  }
+
+  private deleteLocFor(session: Session): Parameters<SessionStore['delete']>[0] {
+    if (session.scope === 'scratch') {
+      return { id: session.id, scope: 'scratch' }
+    }
+    const current = this.deps.bookManager.getCurrent()
+    if (!current) throw new Error('Book scope requires active book')
+    return { id: session.id, scope: 'book', bookRoot: current.summary.path }
+  }
+
+  private toRef(session: Session): SessionRef {
+    return {
+      id: session.id,
+      title: session.title,
+      scope: session.scope,
+      bookId: session.bookId,
+      updatedAt: session.updatedAt,
+      messageCount: session.messages.length,
+    }
+  }
+}
+
+/**
+ * Wire the production handler instance into Electron ipcMain.
+ * Called from main/index.ts inside app.whenReady().
+ */
+export function wireSessionHandlers(deps: SessionHandlersDeps): void {
+  const h = new SessionHandlers(deps)
+  ipcMain.handle('session:list-scratch', () => h.listScratch())
+  ipcMain.handle('session:list-by-book', (_e, input: IpcRequest['session:list-by-book']) =>
+    h.listByBook(input),
+  )
+  ipcMain.handle('session:create-scratch', (_e, input: IpcRequest['session:create-scratch']) =>
+    h.createScratch(input),
+  )
+  ipcMain.handle('session:create-in-book', (_e, input: IpcRequest['session:create-in-book']) =>
+    h.createInBook(input),
+  )
+  ipcMain.handle('session:read', (_e, input: IpcRequest['session:read']) => h.read(input))
+  ipcMain.handle('session:append-message', (_e, input: IpcRequest['session:append-message']) =>
+    h.appendMessage(input),
+  )
+  ipcMain.handle('session:rename', (_e, input: IpcRequest['session:rename']) => h.rename(input))
+  ipcMain.handle('session:delete', (_e, input: IpcRequest['session:delete']) => h.delete(input))
+  // session:adopt-to-book wired separately in Task 7's wireSessionAdoptHandler.
+}
+
+/**
+ * Production helper to broadcast events to all renderer windows.
+ * Used by wireSessionHandlers' deps when called from main/index.ts.
+ */
+export function makeBroadcast(): SessionHandlersDeps['broadcast'] {
+  return (channel, payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send(channel as string, payload)
+    }
+  }
+}
