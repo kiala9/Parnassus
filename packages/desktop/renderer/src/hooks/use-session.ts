@@ -35,6 +35,11 @@ export function useSession(sessionId: string | null): UseSessionResult {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pendingReplaceIds, setPendingReplaceIds] = useState<Set<string>>(new Set())
+  // Optimistic user message inserted into visibleSession the moment the
+  // renderer calls appendMessage — cleared once event:session-updated lands
+  // (real msg + assistant). Without this, user bubble would only appear after
+  // the full LLM round-trip because main fires session-updated once at the end.
+  const [pendingUserMsg, setPendingUserMsg] = useState<ChatMessage | null>(null)
   const currentIdRef = useRef<string | null>(null)
 
   useEffect(() => {
@@ -43,6 +48,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
       setSession(null)
       setLoading(false)
       setPendingReplaceIds(new Set())
+      setPendingUserMsg(null)
       return
     }
     setLoading(true)
@@ -62,7 +68,12 @@ export function useSession(sessionId: string | null): UseSessionResult {
       if (p.id !== sessionId) return
       try {
         const s = await window.muses?.session.read(sessionId)
-        if (currentIdRef.current === sessionId && s) setSession(s)
+        if (currentIdRef.current === sessionId && s) {
+          setSession(s)
+          // Real session caught up — drop the optimistic placeholder so
+          // we don't double-render the user msg.
+          setPendingUserMsg(null)
+        }
       } catch {
         // swallow — UI keeps showing last good state
       }
@@ -79,11 +90,14 @@ export function useSession(sessionId: string | null): UseSessionResult {
     if (pendingReplaceIds.size > 0) {
       messages = messages.filter((m) => !pendingReplaceIds.has(m.id))
     }
+    if (pendingUserMsg) {
+      messages = [...messages, pendingUserMsg]
+    }
     return {
       ...session,
       messages,
     }
-  }, [session, pendingReplaceIds])
+  }, [session, pendingReplaceIds, pendingUserMsg])
 
   const messageGroups = useMemo(() => {
     const map = new Map<string, ChatMessage[]>()
@@ -103,13 +117,25 @@ export function useSession(sessionId: string | null): UseSessionResult {
   const appendMessage = useCallback(
     async (text: string) => {
       if (!sessionId) throw new Error('No active session')
+      // Optimistic UX: insert a pending user msg into visibleSession the
+      // instant send is clicked. Cleared in the session-updated handler once
+      // the real session lands; cleared here on error so user can retry.
+      const tempMsg: ChatMessage = {
+        id: `pending-${Date.now()}`,
+        role: 'user',
+        content: text,
+        createdAt: new Date().toISOString(),
+      }
+      setPendingUserMsg(tempMsg)
       setSending(true)
       setError(null)
       try {
         await window.muses?.session.appendMessage(sessionId, text)
-        // event:session-updated will trigger re-read above
+        // event:session-updated will trigger re-read above; pendingUserMsg
+        // cleared there once the real msg is in session.
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
+        setPendingUserMsg(null)
         throw e
       } finally {
         setSending(false)

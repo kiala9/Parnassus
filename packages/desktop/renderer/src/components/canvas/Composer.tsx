@@ -133,12 +133,16 @@ export function Composer({
   const handleSend = async () => {
     const trimmed = text.trim()
     if (!trimmed || sending || !hasActiveProvider) return
+    const saved = trimmed
+    // Optimistic UX (ChatGPT-style): clear textarea IMMEDIATELY so the text
+    // visibly detaches at send. Restore on error so user can retry.
+    setText('')
+    setSlashOpen(false)
     try {
-      await onSend(trimmed)
-      setText('')
-      setSlashOpen(false)
+      await onSend(saved)
     } catch {
-      // error already surfaced via prop; keep text so user can retry
+      // error already surfaced via prop; restore text so user can retry
+      setText(saved)
     }
   }
 
