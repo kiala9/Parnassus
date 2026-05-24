@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
+import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
@@ -111,7 +112,33 @@ function wireWindowControls(): void {
   })
 }
 
-void app.whenReady().then(() => {
+/**
+ * Restore last-active book on cold boot. `bookStore.activePath` is persisted
+ * to disk but `bookManager.current` is in-memory only, so without this the
+ * UI would always start in "未打开书" state until the user manually clicks.
+ *
+ * Best-effort: silently no-ops if no path persisted, clears stale paths whose
+ * folder no longer exists, but keeps the path on transient errors (e.g. no
+ * active provider) so a fix-on-next-boot path stays viable.
+ */
+async function maybeRestoreActiveBook(): Promise<void> {
+  const activePath = bookStore.getActivePath()
+  if (!activePath) return
+  const bookJsonPath = join(activePath, '.swarm', 'book.json')
+  if (!existsSync(bookJsonPath)) {
+    // Folder moved/deleted since last session.
+    bookStore.setActivePath(null)
+    return
+  }
+  try {
+    await bookManager.open(activePath)
+  } catch (err) {
+    console.warn('[boot] failed to restore last active book:', err)
+    // Keep activePath; transient (e.g. no provider yet).
+  }
+}
+
+void app.whenReady().then(async () => {
   wireWindowControls()
   wireEventBridge()
   wirePipelineHandlers()
@@ -142,6 +169,10 @@ void app.whenReady().then(() => {
   // Dev-only: seed a test ProviderProfile from packages/desktop/test-fixtures/provider.local.json
   // if present. Gitignored fixture, no-op in production builds. See dev-seed.ts.
   maybeSeedTestProvider()
+
+  // Restore last active book BEFORE creating window so renderer's initial
+  // `useBook.refresh()` sees `current` populated rather than null.
+  await maybeRestoreActiveBook()
 
   createWindow()
 
