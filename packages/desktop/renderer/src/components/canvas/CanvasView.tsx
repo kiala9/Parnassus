@@ -5,6 +5,7 @@ import { useBook } from '../../hooks/use-book'
 import { useSession } from '../../hooks/use-session'
 import { useProviders } from '../../hooks/use-providers'
 import { AdoptToBookBanner } from './AdoptToBookBanner'
+import { ArchitectWorkshop } from './ArchitectWorkshop'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
 import { Composer } from './Composer'
 import { Thread } from './Thread'
@@ -77,6 +78,26 @@ export function CanvasView({
           onOpenExisting={onOpenBookPicker}
           onCreateNew={onOpenNewBookWizard}
         />
+      </main>
+    )
+  }
+
+  // P3-1: Book loaded but no bookBible yet → ArchitectWorkshop takeover.
+  // Takes precedence over no-active-session: a fresh book may have neither
+  // bookBible nor sessions, and the user must complete the workshop first.
+  if (current && !hasBookBible) {
+    return (
+      <main className="canvas" aria-label="Writing canvas">
+        <CanvasUtilityBar
+          onToggleRightSidebar={onToggleRightSidebar}
+          isRightSidebarVisible={isRightSidebarVisible}
+          onTogglePipeline={onTogglePipeline}
+          isPipelineOpen={isPipelineOpen}
+          onBeginChapter={onBeginChapter}
+          runInFlight={runInFlight}
+          hasBookBible={hasBookBible}
+        />
+        <ArchitectWorkshop bookId={current.bookId} bookTitle={current.bookTitle} />
       </main>
     )
   }
