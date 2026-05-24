@@ -275,6 +275,7 @@ export function App() {
         <AdoptToBookModal
           session={adoptingSession}
           onClose={() => setAdoptingSession(null)}
+          onBookRefresh={useBookHook.refresh}
         />
       )}
       {drawerVisible && (

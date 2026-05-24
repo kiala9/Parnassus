@@ -1,4 +1,3 @@
-import { useBook } from '../../hooks/use-book'
 import { NewBookWizard } from './NewBookWizard'
 import type { Session } from '../../../../shared/session'
 import type { BookSummary, IpcRequest } from '../../../../shared/ipc-contract'
@@ -6,6 +5,13 @@ import type { BookSummary, IpcRequest } from '../../../../shared/ipc-contract'
 export interface AdoptToBookModalProps {
   session: Session
   onClose: () => void
+  /**
+   * MUST be App.tsx's `useBook().refresh` — not a fresh `useBook()` instance.
+   * Each `useBook()` call has independent local state; refreshing a modal-owned
+   * instance does not propagate to App's sidebar / scope-derivation state.
+   * See P2-6 hotfix.
+   */
+  onBookRefresh: () => Promise<void>
 }
 
 function deriveBrief(session: Session): string {
@@ -25,9 +31,11 @@ async function preWriteBookUiState(
   )
 }
 
-export function AdoptToBookModal({ session, onClose }: AdoptToBookModalProps) {
-  const { refresh: refreshBook } = useBook()
-
+export function AdoptToBookModal({
+  session,
+  onClose,
+  onBookRefresh,
+}: AdoptToBookModalProps) {
   const handleAdopt = async (input: IpcRequest['book:create']): Promise<void> => {
     const result = await window.muses?.session.adoptToBook(session.id, input)
     if (!result) throw new Error('adopt-to-book IPC returned no result')
@@ -39,7 +47,7 @@ export function AdoptToBookModal({ session, onClose }: AdoptToBookModalProps) {
       // best-effort; sidebar still surfaces the adopted session
       console.warn('[adopt] preWriteBookUiState failed:', err)
     }
-    await refreshBook()
+    await onBookRefresh()
   }
 
   return (
