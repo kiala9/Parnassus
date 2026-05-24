@@ -1,15 +1,15 @@
 /**
  * Dev-only test-provider seeding.
  *
- * On Electron main startup, if `packages/desktop/test-fixtures/provider.local.json`
+ * On Electron main startup, if `<repo-root>/test-fixtures/provider.local.json`
  * exists, read it and seed a ProviderProfile into the encrypted ProviderStore.
  * Idempotent: if a profile with the same `id` is already in store, skip seed.
  *
- * The fixture file is gitignored (default-deny in test-fixtures/.gitignore +
- * repo-root .gitignore). In production builds the file is absent so the seed
- * no-ops naturally — no env-var gating needed.
+ * The repo-root `test-fixtures/` directory is fully gitignored. In production
+ * builds the file is absent so the seed no-ops naturally — no env-var gating
+ * needed.
  *
- * See packages/desktop/test-fixtures/README.md for full setup instructions.
+ * See docs/dev/test-fixtures.md for full setup instructions.
  */
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -19,8 +19,9 @@ import type { ProviderProfile } from '../shared/ipc-contract'
 import { providerStore } from './providers/provider-store'
 
 const here = dirname(fileURLToPath(import.meta.url))
-// dist/main/dev-seed.js → up two levels lands at packages/desktop/
-const FIXTURE_PATH = join(here, '..', '..', 'test-fixtures', 'provider.local.json')
+// dist/main/dev-seed.js → up four levels lands at repo root.
+// (dist/main → dist → packages/desktop → packages → <repo-root>)
+const FIXTURE_PATH = join(here, '..', '..', '..', '..', 'test-fixtures', 'provider.local.json')
 
 export function maybeSeedTestProvider(): void {
   if (!existsSync(FIXTURE_PATH)) return

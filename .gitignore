@@ -39,10 +39,6 @@ Thumbs.db
 # Personal Claude Code working notes (cross-session passdown, not for team)
 CLAUDE.md
 
-# Test fixtures (double-safety; packages/desktop/test-fixtures/.gitignore has the
-# real default-deny + whitelist. This layer is belt-and-suspenders so an
-# accidental edit to that local .gitignore doesn't immediately leak keys.)
-packages/desktop/test-fixtures/*
-!packages/desktop/test-fixtures/.gitignore
-!packages/desktop/test-fixtures/README.md
-!packages/desktop/test-fixtures/*.example
+# Test fixtures (entire directory — local-only LLM provider configs / api keys).
+# See docs/dev/test-fixtures.md for the convention.
+/test-fixtures/
