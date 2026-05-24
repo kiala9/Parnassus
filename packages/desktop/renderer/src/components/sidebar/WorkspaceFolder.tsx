@@ -31,8 +31,14 @@ export function WorkspaceFolder({
   const [open, setOpen] = useState(defaultOpen ?? isActiveBook)
   const { refs } = useBookSessions(bookId)
 
+  // Creates a new session in THIS book regardless of which book is currently
+  // active. When the clicked folder is not the active book, createInBook IPC
+  // resolves the target book via the bookStore.recent fallback (see
+  // session-handlers resolveBookRootStrict), then onOpenSession routes through
+  // App's openSessionFromSidebar case D — pre-writes target book's ui-state +
+  // opens the book + the new session lands as the active tab. One click, no
+  // "switch first" prerequisite.
   const handleNewSession = async () => {
-    if (!isActiveBook) return
     const created = await window.muses?.session.createInBook(bookId)
     if (created) onOpenSession(created)
   }
@@ -66,8 +72,6 @@ export function WorkspaceFolder({
           ))}
           <button
             className="ws-folder-add"
-            disabled={!isActiveBook}
-            title={isActiveBook ? undefined : '切换到这本书再新建'}
             onClick={() => void handleNewSession()}
           >
             <IconPlus size={11} />
