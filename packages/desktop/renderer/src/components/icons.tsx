@@ -287,3 +287,9 @@ export const IconHistory = (p: IconProps) => (
     <polyline points="8,5 8,8 10.5,9.5" strokeWidth="1.35" />
   </Ic>
 )
+
+export const IconPin = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M13.5 6.5l-1-1a2 2 0 0 0-2.8 0l-5 5a2 2 0 0 0 0 2.8l1 1M11.5 4.5l2 2M5.5 10.5l-3.5 3.5M4 12l2 2" strokeWidth="1.35" />
+  </Ic>
+)

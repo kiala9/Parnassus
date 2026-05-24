@@ -163,6 +163,10 @@ export function App() {
     await window.muses?.session.delete(id)
   }
 
+  const onSessionTogglePin = async (id: string) => {
+    await window.muses?.session.togglePin(id)
+  }
+
   const noActiveSessionProps = {
     scope,
     refs: activeRefs,
@@ -201,15 +205,18 @@ export function App() {
       />
       {expanded && (
         <SidebarContent
+          activeTabId={activeTabId}
           onOpenSession={openSessionFromSidebar}
           onNewBook={() => setBookPickerTab('new')}
           onNewScratch={() => void createScratchFromSidebar()}
           onRename={onSessionRename}
           onDelete={onSessionDelete}
+          onTogglePin={onSessionTogglePin}
         />
       )}
       {showPeek && (
         <SidebarPeekPortal
+          activeTabId={activeTabId}
           onOpenSession={openSessionFromSidebar}
           onNewBook={() => setBookPickerTab('new')}
           onNewScratch={() => void createScratchFromSidebar()}
@@ -217,6 +224,7 @@ export function App() {
           onMouseLeave={startLeave}
           onRename={onSessionRename}
           onDelete={onSessionDelete}
+          onTogglePin={onSessionTogglePin}
         />
       )}
       <CanvasView

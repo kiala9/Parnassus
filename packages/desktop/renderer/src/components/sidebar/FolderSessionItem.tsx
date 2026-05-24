@@ -1,13 +1,16 @@
 import { useState } from 'react'
+import { IconPin, IconX } from '../icons'
 
 export interface FolderSessionItemProps {
   id: string
   title: string
   timestamp: string
   isActive?: boolean
+  pinned?: boolean
   onClick: (id: string) => void
   onRename: (id: string, newTitle: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
+  onTogglePin?: (id: string) => Promise<void> | void
 }
 
 export function FolderSessionItem({
@@ -15,9 +18,11 @@ export function FolderSessionItem({
   title,
   timestamp,
   isActive = false,
+  pinned = false,
   onClick,
   onRename,
   onDelete,
+  onTogglePin,
 }: FolderSessionItemProps) {
   // Viewport-relative click position; menu renders with position: fixed at
   // these coords. null = closed. Without coord capture the menu floats to
@@ -32,7 +37,7 @@ export function FolderSessionItem({
     // Clamp to viewport so the menu doesn't overflow off-screen on narrow
     // windows or right-edge clicks. Approximate dims; CSS sets exact size.
     const menuWidth = 110
-    const menuHeight = 70
+    const menuHeight = 90
     const x = Math.min(e.clientX, window.innerWidth - menuWidth - 8)
     const y = Math.min(e.clientY, window.innerHeight - menuHeight - 8)
     setMenuPos({ x, y })
@@ -79,6 +84,35 @@ export function FolderSessionItem({
         onContextMenu={handleContextMenu}
       >
         <span className="fsess-title">{title}</span>
+        {pinned && (
+          <span className="fsess-pinned-indicator" title="已置顶">
+            <IconPin size={10} />
+          </span>
+        )}
+        {onTogglePin && (
+          <span className="fsess-actions">
+            <button
+              className={`fsess-action-btn${pinned ? ' fsess-action-btn-active' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                void onTogglePin(id)
+              }}
+              title={pinned ? '取消置顶' : '置顶'}
+            >
+              <IconPin size={10} />
+            </button>
+            <button
+              className="fsess-action-btn"
+              onClick={(e) => {
+                e.stopPropagation()
+                void handleDelete()
+              }}
+              title="删除"
+            >
+              <IconX size={10} />
+            </button>
+          </span>
+        )}
         <span className="fsess-time">{timestamp}</span>
       </button>
       {menuPos && (
@@ -88,6 +122,17 @@ export function FolderSessionItem({
             onClick={() => setMenuPos(null)}
           />
           <div className="context-menu" style={{ left: menuPos.x, top: menuPos.y }}>
+            {onTogglePin && (
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  setMenuPos(null)
+                  void onTogglePin(id)
+                }}
+              >
+                {pinned ? '取消置顶' : '置顶'}
+              </button>
+            )}
             <button
               className="context-menu-item"
               onClick={() => {

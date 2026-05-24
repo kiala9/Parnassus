@@ -5,17 +5,21 @@ import { FolderSessionItem } from './FolderSessionItem'
 import type { SessionRef } from '../../../../shared/session'
 
 export interface ScratchSectionProps {
+  activeTabId: string | null
   onOpenSession: (ref: SessionRef) => void
   onNewScratch: () => void
   onRename: (id: string, newTitle: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
+  onTogglePin: (id: string) => Promise<void> | void
 }
 
 export function ScratchSection({
+  activeTabId,
   onOpenSession,
   onNewScratch,
   onRename,
   onDelete,
+  onTogglePin,
 }: ScratchSectionProps) {
   const { refs } = useScratchSessions()
   return (
@@ -34,9 +38,12 @@ export function ScratchSection({
           id={ref.id}
           title={ref.title}
           timestamp={formatRelative(ref.updatedAt)}
+          isActive={ref.id === activeTabId}
+          pinned={!!ref.pinned}
           onClick={() => onOpenSession(ref)}
           onRename={onRename}
           onDelete={onDelete}
+          onTogglePin={onTogglePin}
         />
       ))}
     </SidebarSection>

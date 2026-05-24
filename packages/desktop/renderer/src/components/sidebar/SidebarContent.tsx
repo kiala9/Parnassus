@@ -12,40 +12,64 @@ import { ParnassusLogo } from './ParnassusLogo'
 import { SidebarSection } from './SidebarSection'
 import { ScratchSection } from './ScratchSection'
 import { WorkspacesSection } from './WorkspacesSection'
+import { PinnedSection } from './PinnedSection'
+import { usePinnedSessions } from '../../hooks/use-pinned-sessions'
+import { useBook } from '../../hooks/use-book'
 import type { SessionRef } from '../../../../shared/session'
 
 export interface SidebarContentProps {
+  activeTabId: string | null
   onOpenSession: (ref: SessionRef) => void
   onNewBook: () => void
   onNewScratch: () => void
   onRename: (id: string, newTitle: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
+  onTogglePin: (id: string) => Promise<void> | void
 }
 
 export function SidebarInner({
+  activeTabId,
   onOpenSession,
   onNewBook,
   onNewScratch,
   onRename,
   onDelete,
+  onTogglePin,
 }: SidebarContentProps) {
+  const { recent } = useBook()
+  const recentBookIds = recent.map((b) => b.bookId)
+  const { refs: pinnedRefs } = usePinnedSessions(recentBookIds)
+
   return (
     <>
       <div className="sidebar-logo-wrap">
         <ParnassusLogo />
       </div>
 
+      <PinnedSection
+        pinnedRefs={pinnedRefs}
+        activeTabId={activeTabId}
+        onOpenSession={onOpenSession}
+        onRename={onRename}
+        onDelete={onDelete}
+        onTogglePin={onTogglePin}
+      />
+
       <ScratchSection
+        activeTabId={activeTabId}
         onOpenSession={onOpenSession}
         onNewScratch={onNewScratch}
         onRename={onRename}
         onDelete={onDelete}
+        onTogglePin={onTogglePin}
       />
       <WorkspacesSection
+        activeTabId={activeTabId}
         onOpenSession={onOpenSession}
         onNewBook={onNewBook}
         onRename={onRename}
         onDelete={onDelete}
+        onTogglePin={onTogglePin}
       />
 
       <SidebarSection title="系统">
@@ -65,20 +89,24 @@ export function SidebarInner({
 }
 
 export function SidebarContent({
+  activeTabId,
   onOpenSession,
   onNewBook,
   onNewScratch,
   onRename,
   onDelete,
+  onTogglePin,
 }: SidebarContentProps) {
   return (
     <nav className="sidebar" aria-label="Sidebar">
       <SidebarInner
+        activeTabId={activeTabId}
         onOpenSession={onOpenSession}
         onNewBook={onNewBook}
         onNewScratch={onNewScratch}
         onRename={onRename}
         onDelete={onDelete}
+        onTogglePin={onTogglePin}
       />
     </nav>
   )

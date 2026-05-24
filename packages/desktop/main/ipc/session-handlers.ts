@@ -312,6 +312,14 @@ export class SessionHandlers {
     })
   }
 
+  async togglePin(input: IpcRequest['session:toggle-pin']): Promise<SessionRef> {
+    const session = this.readEither(input.id)
+    if (!session) throw new Error(`Session not found: ${input.id}`)
+    const updated = this.deps.store.togglePin(this.togglePinLocFor(session))
+    this.deps.broadcast('event:session-updated', { id: session.id, ref: updated })
+    return updated
+  }
+
   async adoptToBook(
     input: IpcRequest['session:adopt-to-book'],
   ): Promise<IpcResponse['session:adopt-to-book']> {
@@ -403,6 +411,15 @@ export class SessionHandlers {
     return { id: session.id, scope: 'book', bookRoot: current.summary.path }
   }
 
+  private togglePinLocFor(session: Session): Parameters<SessionStore['togglePin']>[0] {
+    if (session.scope === 'scratch') {
+      return { id: session.id, scope: 'scratch' }
+    }
+    const current = this.deps.bookManager.getCurrent()
+    if (!current) throw new Error('Book scope requires active book')
+    return { id: session.id, scope: 'book', bookRoot: current.summary.path }
+  }
+
   private requireBookRoot(): string {
     const current = this.deps.bookManager.getCurrent()
     if (!current) throw new Error('Book scope requires active book')
@@ -454,6 +471,7 @@ export class SessionHandlers {
       bookId: session.bookId,
       updatedAt: session.updatedAt,
       messageCount: session.messages.length,
+      ...(session.pinned !== undefined ? { pinned: session.pinned } : {}),
     }
   }
 }
@@ -495,6 +513,9 @@ export function wireSessionHandlers(deps: SessionHandlersDeps): void {
   ipcMain.handle('session:delete', (_e, input: IpcRequest['session:delete']) => h.delete(input))
   ipcMain.handle('session:adopt-to-book', (_e, input: IpcRequest['session:adopt-to-book']) =>
     h.adoptToBook(input),
+  )
+  ipcMain.handle('session:toggle-pin', (_e, input: IpcRequest['session:toggle-pin']) =>
+    h.togglePin(input),
   )
 }
 

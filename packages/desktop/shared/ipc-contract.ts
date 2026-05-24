@@ -155,6 +155,7 @@ export interface IpcRequest {
     sessionId: string
     bookCreate: IpcRequest['book:create']
   }
+  'session:toggle-pin':       { id: string }
 
   // === NEW in P2-1 — UI state ===
   'ui-state:read':            { scope: ScopeRef }
@@ -208,6 +209,7 @@ export interface IpcResponse {
   'session:rename':           SessionRef
   'session:delete':           void
   'session:adopt-to-book':    { book: BookSummary; sessionId: string }
+  'session:toggle-pin':       SessionRef
 
   // === NEW in P2-1 — UI state ===
   'ui-state:read':            UiState

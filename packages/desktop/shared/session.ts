@@ -72,6 +72,7 @@ export interface Session {
   events: SessionEvent[]
   /** groupId -> active versionIndex for assistant sibling versions. */
   activeVersionByGroup?: Record<string, number>
+  pinned?: boolean
 }
 
 /**
@@ -85,6 +86,7 @@ export interface SessionRef {
   bookId: string | null
   updatedAt: string
   messageCount: number
+  pinned?: boolean
 }
 
 /**

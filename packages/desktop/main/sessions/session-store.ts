@@ -329,6 +329,15 @@ export class SessionStore {
     return this.toRef(session)
   }
 
+  togglePin(input: { id: string; scope: SessionScope; bookRoot?: string }): SessionRef {
+    assertValidSessionId(input.id)
+    const session = this.requireRead(this.locFrom(input))
+    session.pinned = !session.pinned
+    session.updatedAt = nowIso()
+    this.writeBack(this.locFrom(input), session)
+    return this.toRef(session)
+  }
+
   delete(input: { id: string; scope: SessionScope; bookRoot?: string }): void {
     assertValidSessionId(input.id)
     const path = this.pathFor(this.locFrom(input))
@@ -379,6 +388,7 @@ export class SessionStore {
       bookId: session.bookId,
       updatedAt: session.updatedAt,
       messageCount: session.messages.length,
+      ...(session.pinned !== undefined ? { pinned: session.pinned } : {}),
     }
   }
 

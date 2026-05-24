@@ -10,9 +10,11 @@ export interface WorkspaceFolderProps {
   name: string
   isActiveBook: boolean
   defaultOpen?: boolean
+  activeTabId: string | null
   onOpenSession: (ref: SessionRef) => void
   onRename: (id: string, newTitle: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
+  onTogglePin: (id: string) => Promise<void> | void
 }
 
 export function WorkspaceFolder({
@@ -20,9 +22,11 @@ export function WorkspaceFolder({
   name,
   isActiveBook,
   defaultOpen,
+  activeTabId,
   onOpenSession,
   onRename,
   onDelete,
+  onTogglePin,
 }: WorkspaceFolderProps) {
   const [open, setOpen] = useState(defaultOpen ?? isActiveBook)
   const { refs } = useBookSessions(bookId)
@@ -52,10 +56,12 @@ export function WorkspaceFolder({
               id={ref.id}
               title={ref.title}
               timestamp={formatRelative(ref.updatedAt)}
-              isActive={false}
+              isActive={ref.id === activeTabId}
+              pinned={!!ref.pinned}
               onClick={() => onOpenSession(ref)}
               onRename={onRename}
               onDelete={onDelete}
+              onTogglePin={onTogglePin}
             />
           ))}
           <button

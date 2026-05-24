@@ -73,6 +73,7 @@ declare global {
         rename: (id: string, title: string) => Promise<SessionRef>
         delete: (id: string) => Promise<void>
         adoptToBook: (sessionId: string, bookCreate: IpcRequest['book:create']) => Promise<IpcResponse['session:adopt-to-book']>
+        togglePin: (id: string) => Promise<SessionRef>
       }
       uiState: {
         read: (scope: IpcRequest['ui-state:read']['scope']) => Promise<UiState>

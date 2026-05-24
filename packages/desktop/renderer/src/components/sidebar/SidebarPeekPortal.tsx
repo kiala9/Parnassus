@@ -4,6 +4,7 @@ import { SidebarInner } from './SidebarContent'
 import type { SessionRef } from '../../../../shared/session'
 
 export interface SidebarPeekPortalProps {
+  activeTabId: string | null
   onOpenSession: (ref: SessionRef) => void
   onNewBook: () => void
   onNewScratch: () => void
@@ -11,9 +12,11 @@ export interface SidebarPeekPortalProps {
   onMouseLeave: () => void
   onRename: (id: string, newTitle: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
+  onTogglePin: (id: string) => Promise<void> | void
 }
 
 export function SidebarPeekPortal({
+  activeTabId,
   onOpenSession,
   onNewBook,
   onNewScratch,
@@ -21,6 +24,7 @@ export function SidebarPeekPortal({
   onMouseLeave,
   onRename,
   onDelete,
+  onTogglePin,
 }: SidebarPeekPortalProps) {
   const [visible, setVisible] = useState(false)
 
@@ -37,11 +41,13 @@ export function SidebarPeekPortal({
       aria-label="Sidebar peek"
     >
       <SidebarInner
+        activeTabId={activeTabId}
         onOpenSession={onOpenSession}
         onNewBook={onNewBook}
         onNewScratch={onNewScratch}
         onRename={onRename}
         onDelete={onDelete}
+        onTogglePin={onTogglePin}
       />
     </aside>,
     document.body,

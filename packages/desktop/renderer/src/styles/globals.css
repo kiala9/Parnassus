@@ -176,6 +176,52 @@ button{font-family:inherit;cursor:pointer}
 .fsess-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:400 12px var(--font-sans);color:var(--text-3)}
 .fsess-item-active .fsess-title{color:var(--text-1);font-weight:500}
 .fsess-time{flex-shrink:0;font:400 10.5px var(--font-sans);color:var(--text-4)}
+
+/* Pinned session styling & actions */
+.fsess-pinned-indicator {
+  display: flex;
+  align-items: center;
+  color: var(--brand);
+  opacity: 0.85;
+  flex-shrink: 0;
+  transform: rotate(45deg);
+}
+.fsess-item:hover .fsess-pinned-indicator {
+  display: none;
+}
+.fsess-actions {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.fsess-item:hover .fsess-actions {
+  display: flex;
+}
+.fsess-item:hover .fsess-time {
+  display: none;
+}
+.fsess-action-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  background: transparent;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--text-4);
+  cursor: pointer;
+  transition: color var(--t-fast), background var(--t-fast);
+}
+.fsess-action-btn:hover {
+  background: var(--surface-hover-strong);
+  color: var(--text-2);
+}
+.fsess-action-btn-active {
+  color: var(--brand) !important;
+}
+
 .ws-folder-add{
   display:flex;align-items:center;gap:6px;
   margin-top:1px;padding:0 8px;height:26px;
