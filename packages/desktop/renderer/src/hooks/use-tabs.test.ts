@@ -13,6 +13,23 @@ const scratchRef = (id: string, updatedAt: string): SessionRef => ({
   messageCount: 0,
 })
 
+const bookRef = (bookId: string, id: string, updatedAt: string): SessionRef => ({
+  id,
+  title: `book-${id}`,
+  scope: 'book',
+  bookId,
+  updatedAt,
+  messageCount: 0,
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
 interface MockState {
   uiStateByScope: Map<string, UiState>
   writeCalls: Array<{ scope: ScopeRef; state: UiState }>
@@ -25,11 +42,17 @@ interface MockState {
   }
 }
 
+interface MockOptions extends Partial<MockState> {
+  listScratch?: () => Promise<SessionRef[]>
+  listByBook?: (bookId: string) => Promise<SessionRef[]>
+  uiStateRead?: (scope: ScopeRef) => Promise<UiState>
+}
+
 function scopeKey(s: ScopeRef): string {
   return s.kind === 'scratch' ? 'scratch' : `book:${s.bookId}`
 }
 
-function installMocks(initial: Partial<MockState> = {}): MockState {
+function installMocks(initial: MockOptions = {}): MockState {
   const state: MockState = {
     uiStateByScope: initial.uiStateByScope ?? new Map(),
     writeCalls: [],
@@ -40,9 +63,13 @@ function installMocks(initial: Partial<MockState> = {}): MockState {
   ;(globalThis as Record<string, unknown>).window = globalThis.window ?? {}
   ;(globalThis.window as { muses?: unknown }).muses = {
     session: {
-      listScratch: vi.fn(() => Promise.resolve(state.scratchRefs)),
+      listScratch: vi.fn(() =>
+        initial.listScratch ? initial.listScratch() : Promise.resolve(state.scratchRefs),
+      ),
       listByBook: vi.fn((bookId: string) =>
-        Promise.resolve(state.bookRefsByBook.get(bookId) ?? []),
+        initial.listByBook
+          ? initial.listByBook(bookId)
+          : Promise.resolve(state.bookRefsByBook.get(bookId) ?? []),
       ),
       createScratch: vi.fn(() =>
         Promise.resolve(scratchRef(`new-${state.scratchRefs.length}`, '2026-05-24T12:00:00Z')),
@@ -50,9 +77,11 @@ function installMocks(initial: Partial<MockState> = {}): MockState {
     },
     uiState: {
       read: vi.fn((scope: ScopeRef) =>
-        Promise.resolve(
-          state.uiStateByScope.get(scopeKey(scope)) ?? { openTabs: [], activeTabId: null },
-        ),
+        initial.uiStateRead
+          ? initial.uiStateRead(scope)
+          : Promise.resolve(
+              state.uiStateByScope.get(scopeKey(scope)) ?? { openTabs: [], activeTabId: null },
+            ),
       ),
       write: vi.fn((scope: ScopeRef, ui: UiState) => {
         state.writeCalls.push({ scope, state: ui })
@@ -94,6 +123,37 @@ describe('useTabs', () => {
     expect(result.current.activeTabId).toBeNull()
   })
 
+  it('cold-start restore waits for refs and prunes stale persisted ids before exposing active id', async () => {
+    const scratchList = deferred<SessionRef[]>()
+    const mocks = installMocks({
+      uiStateByScope: new Map([
+        ['scratch', { openTabs: ['missing', 'a'], activeTabId: 'missing' }],
+      ]),
+      listScratch: () => scratchList.promise,
+    })
+    const { result } = renderHook(() => useTabs({ kind: 'scratch' }))
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(result.current.activeTabId).toBeNull()
+    expect(result.current.tabs).toEqual([])
+
+    await act(async () => {
+      scratchList.resolve([scratchRef('a', '2026-05-24T10:00:00Z')])
+      await scratchList.promise
+    })
+
+    await waitFor(() => expect(result.current.tabs.map((t) => t.id)).toEqual(['a']))
+    expect(result.current.activeTabId).toBe('a')
+
+    await act(async () => {
+      vi.advanceTimersByTime(250)
+    })
+    expect(mocks.writeCalls).toHaveLength(1)
+    expect(mocks.writeCalls[0]!.state).toEqual({ openTabs: ['a'], activeTabId: 'a' })
+  })
+
   it('openSession adds to openTabs + setActive + debounced ui-state:write', async () => {
     const mocks = installMocks({
       scratchRefs: [scratchRef('a', '2026-05-24T10:00:00Z')],
@@ -111,6 +171,32 @@ describe('useTabs', () => {
     })
     expect(mocks.writeCalls).toHaveLength(1)
     expect(mocks.writeCalls[0]!.state).toEqual({ openTabs: ['a'], activeTabId: 'a' })
+  })
+
+  it('openSession keeps a new id active until refs catch up', async () => {
+    const mocks = installMocks()
+    const { result } = renderHook(() => useTabs({ kind: 'scratch' }))
+    await waitFor(() => expect(result.current.activeTabId).toBeNull())
+
+    act(() => result.current.openSession('new-id'))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(result.current.activeTabId).toBe('new-id')
+    expect(result.current.tabs).toEqual([])
+
+    await act(async () => {
+      vi.advanceTimersByTime(250)
+    })
+    expect(mocks.writeCalls).toHaveLength(1)
+    expect(mocks.writeCalls[0]!.state).toEqual({ openTabs: ['new-id'], activeTabId: 'new-id' })
+
+    act(() => {
+      mocks.eventHandlers.created?.({
+        ref: scratchRef('new-id', '2026-05-24T12:00:00Z'),
+      })
+    })
+    expect(result.current.tabs.map((t) => t.id)).toEqual(['new-id'])
   })
 
   it('closeTab last → activeTabId falls to right neighbor / null when empty', async () => {
@@ -172,6 +258,42 @@ describe('useTabs', () => {
 
     // verify scratch flush happened
     expect(mocks.writeCalls.some((c) => c.scope.kind === 'scratch')).toBe(true)
+  })
+
+  it('scope change waits for current book refs before restoring and does not write an empty book state', async () => {
+    const bookList = deferred<SessionRef[]>()
+    const mocks = installMocks({
+      uiStateByScope: new Map([
+        ['scratch', { openTabs: ['a'], activeTabId: 'a' }],
+        ['book:bk1', { openTabs: ['x'], activeTabId: 'x' }],
+      ]),
+      scratchRefs: [scratchRef('a', '2026-05-24T10:00:00Z')],
+      listByBook: (bookId: string) =>
+        bookId === 'bk1' ? bookList.promise : Promise.resolve([]),
+    })
+    const { result, rerender } = renderHook(
+      ({ scope }: { scope: ScopeRef }) => useTabs(scope),
+      { initialProps: { scope: { kind: 'scratch' } as ScopeRef } },
+    )
+    await waitFor(() => expect(result.current.tabs.map((t) => t.id)).toEqual(['a']))
+
+    rerender({ scope: { kind: 'book', bookId: 'bk1' } })
+    expect(result.current.activeTabId).toBeNull()
+
+    await act(async () => {
+      await Promise.resolve()
+      vi.advanceTimersByTime(250)
+    })
+    expect(mocks.writeCalls.some((c) => c.scope.kind === 'book')).toBe(false)
+
+    await act(async () => {
+      bookList.resolve([bookRef('bk1', 'x', '2026-05-24T10:00:00Z')])
+      await bookList.promise
+    })
+
+    await waitFor(() => expect(result.current.tabs.map((t) => t.id)).toEqual(['x']))
+    expect(result.current.activeTabId).toBe('x')
+    expect(mocks.writeCalls.some((c) => c.scope.kind === 'book')).toBe(false)
   })
 
   it('event:session-updated triggers tab title refresh', async () => {
