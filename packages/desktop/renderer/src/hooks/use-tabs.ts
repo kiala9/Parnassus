@@ -31,6 +31,7 @@ export function useTabs(scope: ScopeRef): UseTabsResult {
   const scratch = useScratchSessions()
   const book = useBookSessions(scope.kind === 'book' ? scope.bookId : null)
   const refs: SessionRef[] = scope.kind === 'scratch' ? scratch.refs : book.refs
+  const refsLoading: boolean = scope.kind === 'scratch' ? scratch.loading : book.loading
 
   // Track the scope that any pending write should target.
   const writeScopeRef = useRef<ScopeRef>(scope)
@@ -110,6 +111,25 @@ export function useTabs(scope: ScopeRef): UseTabsResult {
       off?.()
     }
   }, [activeTabId, scheduleWrite])
+
+  // Cold-start reconciliation: ui-state.json may carry STALE ids that point
+  // to sessions deleted in a previous app session (debounced write didn't
+  // flush before exit, or live onSessionDeleted handler wasn't subscribed
+  // at the time of delete). Once refs finish loading from the IPC list,
+  // drop any openSessionIds / activeTabId not in refs — otherwise
+  // useSession(staleId) fires `session:read` → "Session not found".
+  useEffect(() => {
+    if (refsLoading) return
+    const validIds = new Set(refs.map((r) => r.id))
+    const currentValid = openSessionIds.filter((id) => validIds.has(id))
+    const needPrune = currentValid.length < openSessionIds.length
+    const activeStale = activeTabId !== null && !validIds.has(activeTabId)
+    if (!needPrune && !activeStale) return
+    const newActive = activeStale ? (currentValid[0] ?? null) : activeTabId
+    if (needPrune) setOpenSessionIds(currentValid)
+    if (activeStale) setActiveTabId(newActive)
+    scheduleWrite(currentValid, newActive)
+  }, [refs, refsLoading, openSessionIds, activeTabId, scheduleWrite])
 
   const tabs = useMemo<SessionTab[]>(() => {
     const byId = new Map(refs.map((r) => [r.id, r] as const))
