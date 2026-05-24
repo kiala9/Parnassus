@@ -12,6 +12,15 @@ interface BookManagerLike {
 export interface UiStateHandlersDeps {
   store: UiStateStore
   bookManager: BookManagerLike
+  /**
+   * Optional broader lookup: bookId → bookRoot, consulting both the in-memory
+   * `bookManager.current` AND the persisted `bookStore.recent` list. When
+   * provided, used in preference to the legacy "current must match" check —
+   * which is needed for cross-book ui-state operations like the pre-write
+   * technique in App.openSessionFromSidebar case D (write target book's
+   * ui-state BEFORE actually switching scope to it).
+   */
+  resolveBookRoot?: (bookId: string) => string | null
 }
 
 export class UiStateHandlers {
@@ -35,6 +44,13 @@ export class UiStateHandlers {
   }
 
   private resolveBookRoot(bookId: string): string {
+    // Prefer caller-injected lookup if available (broader: current + recent).
+    if (this.deps.resolveBookRoot) {
+      const path = this.deps.resolveBookRoot(bookId)
+      if (path !== null) return path
+      throw new Error(`No book matching ${bookId} in current or recent`)
+    }
+    // Legacy fallback: current-only check (kept for tests that don't inject).
     const current = this.deps.bookManager.getCurrent()
     if (!current || current.summary.bookId !== bookId) {
       throw new Error(`No active book matching ${bookId}`)

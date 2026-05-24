@@ -165,6 +165,16 @@ void app.whenReady().then(async () => {
   wireUiStateHandlers({
     store: uiStateStore,
     bookManager,
+    // Broader bookId → bookRoot lookup: covers cross-book ui-state operations
+    // (e.g. pre-write target book's ui-state during sidebar switch BEFORE
+    // bookManager.current changes). Without this, scratch → book click flow
+    // throws "No active book matching X" inside preWriteBookUiState.
+    resolveBookRoot: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) return current.summary.path
+      const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
+      return fromRecent?.path ?? null
+    },
   })
   wireLogsTail()
 
