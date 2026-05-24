@@ -101,16 +101,6 @@ export function FolderSessionItem({
             >
               <IconPin size={10} />
             </button>
-            <button
-              className="fsess-action-btn"
-              onClick={(e) => {
-                e.stopPropagation()
-                void handleDelete()
-              }}
-              title="删除"
-            >
-              <IconX size={10} />
-            </button>
           </span>
         )}
         <span className="fsess-time">{timestamp}</span>
