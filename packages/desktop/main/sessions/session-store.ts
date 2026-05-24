@@ -1,0 +1,280 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
+import { genId, nowIso } from '@muses/writing-core'
+import type {
+  ChatMessage,
+  Session,
+  SessionEvent,
+  SessionRef,
+  SessionScope,
+} from '../../shared/session'
+import { defaultPromptKeyFor } from './system-prompts'
+
+export interface SessionStoreOptions {
+  /** Directory holding scratch sessions, e.g. ~/.parnassus/scratch-sessions */
+  scratchRoot: string
+}
+
+type ReadLocation =
+  | { id: string; scope: 'scratch' }
+  | { id: string; scope: 'book'; bookRoot: string }
+
+type AppendInput = {
+  id: string
+  userText: string
+  assistantText: string
+  assistantTokens?: { prompt: number; completion: number }
+  llmCallDetail?: SessionEvent['detail']
+} & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
+
+const TITLE_MAX_LEN = 24
+const DEFAULT_TITLE = 'untitled'
+
+export class SessionStore {
+  private readonly scratchRoot: string
+
+  constructor(opts: SessionStoreOptions) {
+    this.scratchRoot = opts.scratchRoot
+  }
+
+  // ─── Create ───────────────────────────────────────────────────────────────
+
+  createScratch(input: { title?: string }): SessionRef {
+    const session = this.buildEmpty({
+      title: input.title ?? DEFAULT_TITLE,
+      bookId: null,
+      scope: 'scratch',
+    })
+    this.writeFile(this.scratchPath(session.id), session)
+    return this.toRef(session)
+  }
+
+  createInBook(input: {
+    bookRoot: string
+    bookId: string
+    title?: string
+  }): SessionRef {
+    const session = this.buildEmpty({
+      title: input.title ?? DEFAULT_TITLE,
+      bookId: input.bookId,
+      scope: 'book',
+    })
+    this.writeFile(this.bookPath(input.bookRoot, session.id), session)
+    return this.toRef(session)
+  }
+
+  // ─── List ─────────────────────────────────────────────────────────────────
+
+  listScratch(): SessionRef[] {
+    return this.listDir(this.scratchRoot).sort(byUpdatedAtDesc)
+  }
+
+  listByBook(input: { bookRoot: string; bookId: string }): SessionRef[] {
+    return this.listDir(this.bookSessionsDir(input.bookRoot))
+      .filter((r) => r.bookId === input.bookId)
+      .sort(byUpdatedAtDesc)
+  }
+
+  // ─── Read ─────────────────────────────────────────────────────────────────
+
+  read(loc: ReadLocation): Session | null {
+    const path =
+      loc.scope === 'scratch'
+        ? this.scratchPath(loc.id)
+        : this.bookPath(loc.bookRoot, loc.id)
+    return this.readFile(path)
+  }
+
+  // ─── Mutate ───────────────────────────────────────────────────────────────
+
+  appendMessages(input: AppendInput): {
+    userMsg: ChatMessage
+    assistantMsg: ChatMessage
+  } {
+    const session = this.requireRead(input)
+    const userMsg: ChatMessage = {
+      id: genId('msg'),
+      role: 'user',
+      content: input.userText,
+      createdAt: nowIso(),
+    }
+    const assistantMsg: ChatMessage = {
+      id: genId('msg'),
+      role: 'assistant',
+      content: input.assistantText,
+      createdAt: nowIso(),
+      ...(input.assistantTokens ? { tokens: input.assistantTokens } : {}),
+    }
+    session.messages.push(userMsg, assistantMsg)
+    session.events.push(
+      {
+        id: genId('evt'),
+        type: 'user-message',
+        at: userMsg.createdAt,
+        refMessageId: userMsg.id,
+      },
+      {
+        id: genId('evt'),
+        type: 'assistant-message',
+        at: assistantMsg.createdAt,
+        refMessageId: assistantMsg.id,
+      },
+      {
+        id: genId('evt'),
+        type: 'llm-call',
+        at: assistantMsg.createdAt,
+        refMessageId: assistantMsg.id,
+        ...(input.llmCallDetail ? { detail: input.llmCallDetail } : {}),
+      },
+    )
+    if (session.title === DEFAULT_TITLE && session.messages.filter((m) => m.role === 'user').length === 1) {
+      session.title = deriveTitle(userMsg.content)
+    }
+    session.updatedAt = nowIso()
+    this.writeBack(input, session)
+    return { userMsg, assistantMsg }
+  }
+
+  rename(input: { id: string; scope: SessionScope; title: string; bookRoot?: string }): SessionRef {
+    const session = this.requireRead(this.locFrom(input))
+    session.title = input.title
+    session.updatedAt = nowIso()
+    this.writeBack(this.locFrom(input), session)
+    return this.toRef(session)
+  }
+
+  delete(input: { id: string; scope: SessionScope; bookRoot?: string }): void {
+    const path = this.pathFor(this.locFrom(input))
+    if (existsSync(path)) unlinkSync(path)
+  }
+
+  moveScratchToBook(input: { id: string; bookRoot: string; bookId: string }): void {
+    const src = this.scratchPath(input.id)
+    const dst = this.bookPath(input.bookRoot, input.id)
+    const session = this.readFile(src)
+    if (!session) throw new Error(`Cannot adopt missing scratch session ${input.id}`)
+    session.bookId = input.bookId
+    session.scope = 'book'
+    session.systemPromptKey = defaultPromptKeyFor('book')
+    session.updatedAt = nowIso()
+    mkdirSync(dirname(dst), { recursive: true })
+    this.writeFile(dst, session)
+    unlinkSync(src)
+  }
+
+  // ─── Internals ────────────────────────────────────────────────────────────
+
+  private buildEmpty(input: {
+    title: string
+    bookId: string | null
+    scope: SessionScope
+  }): Session {
+    const now = nowIso()
+    return {
+      id: genId('session'),
+      title: input.title,
+      bookId: input.bookId,
+      scope: input.scope,
+      systemPromptKey: defaultPromptKeyFor(input.scope),
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      events: [],
+    }
+  }
+
+  private toRef(session: Session): SessionRef {
+    return {
+      id: session.id,
+      title: session.title,
+      scope: session.scope,
+      bookId: session.bookId,
+      updatedAt: session.updatedAt,
+      messageCount: session.messages.length,
+    }
+  }
+
+  private scratchPath(id: string): string {
+    return join(this.scratchRoot, `${id}.json`)
+  }
+
+  private bookSessionsDir(bookRoot: string): string {
+    return join(bookRoot, '.swarm', 'sessions')
+  }
+
+  private bookPath(bookRoot: string, id: string): string {
+    return join(this.bookSessionsDir(bookRoot), `${id}.json`)
+  }
+
+  private locFrom(input: {
+    id: string
+    scope: SessionScope
+    bookRoot?: string
+  }): ReadLocation {
+    if (input.scope === 'scratch') return { id: input.id, scope: 'scratch' }
+    if (!input.bookRoot) throw new Error('bookRoot required for book-scope op')
+    return { id: input.id, scope: 'book', bookRoot: input.bookRoot }
+  }
+
+  private pathFor(loc: ReadLocation): string {
+    return loc.scope === 'scratch'
+      ? this.scratchPath(loc.id)
+      : this.bookPath(loc.bookRoot, loc.id)
+  }
+
+  private requireRead(loc: ReadLocation): Session {
+    const session = this.readFile(this.pathFor(loc))
+    if (!session) throw new Error(`Session not found at ${this.pathFor(loc)}`)
+    return session
+  }
+
+  private writeBack(loc: ReadLocation, session: Session): void {
+    this.writeFile(this.pathFor(loc), session)
+  }
+
+  private readFile(path: string): Session | null {
+    if (!existsSync(path)) return null
+    try {
+      const raw = readFileSync(path, 'utf8')
+      return JSON.parse(raw) as Session
+    } catch {
+      return null
+    }
+  }
+
+  private writeFile(path: string, session: Session): void {
+    mkdirSync(dirname(path), { recursive: true })
+    const tmp = `${path}.tmp`
+    writeFileSync(tmp, JSON.stringify(session, null, 2), 'utf8')
+    renameSync(tmp, path)
+  }
+
+  private listDir(dir: string): SessionRef[] {
+    if (!existsSync(dir)) return []
+    const entries = readdirSync(dir).filter((n) => n.endsWith('.json'))
+    const refs: SessionRef[] = []
+    for (const name of entries) {
+      const session = this.readFile(join(dir, name))
+      if (session) refs.push(this.toRef(session))
+    }
+    return refs
+  }
+}
+
+function deriveTitle(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  if (flat.length <= TITLE_MAX_LEN) return flat
+  return flat.slice(0, TITLE_MAX_LEN) + '…'
+}
+
+function byUpdatedAtDesc(a: SessionRef, b: SessionRef): number {
+  return b.updatedAt.localeCompare(a.updatedAt)
+}
