@@ -1,10 +1,13 @@
-# P4 · Pi-AI Native Transport + Streaming + OAuth — Design Spec
+# P4 · Pi-AI Native Transport + Streaming + OAuth + Settings 6-Page + Editor v2 — Design Spec
 
-> **Status**: brainstormed 2026-05-24, awaiting user review. Preview / preparatory spec — P3 (right-sidebar Files/Editor/Logs + sidebar polish) ships first; this spec is the next phase queued behind it.
-> **Branch target**: continues `feat/gui-rewrite` after P3's last sub-project lands. No separate top-level branch needed; P4-1 through P4-5 each get their own implementation worktree per existing workflow.
+> **Status**: brainstormed 2026-05-24; amended 2026-05-25 to incorporate design-package decisions (Settings 6-page, Editor v2 prompt-panel hookup). Preview / preparatory spec — P3 (right-sidebar Files/Editor/Logs + Editor selection-UI shell + sidebar polish) ships first; this spec is the next phase queued behind it.
+> **Branch target**: continues `feat/gui-rewrite` after P3's last sub-project lands. No separate top-level branch needed; P4-1 through P4-7 each get their own implementation worktree per existing workflow.
 > **Parent roadmap**: [docs/superpowers/specs/2026-05-24-gui-wireup-roadmap.md](2026-05-24-gui-wireup-roadmap.md)
-> **Predecessor**: [P2 chat slice spec](2026-05-24-p2-chat-slice-design.md) — locks the IPC contract for `session:append-message` and reserves the `event:chat-streaming` channel that P4 starts emitting.
-> **Successor (P5+, explicitly out)**: per-message model / reasoning override popovers (P4 reserves the metadata, but the popover UX itself stays in P5+); custom prompts settings page; multi-window OAuth races; image / file attachments on chat.
+> **Predecessors**:
+>   - [P2 chat slice spec](2026-05-24-p2-chat-slice-design.md) — locks IPC contract for `session:append-message`; reserves `event:chat-streaming` channel that P4-3 starts emitting.
+>   - [P3 right-sidebar spec](2026-05-24-p3-files-editor-polish-design.md) — P4-7 (Editor v2 prompt hookup) requires P3-2's Editor selection-UI shell (visual surface ported but disabled). P4-7 flips disabled flags + adds send wire.
+> **Design assets**: `docs/design-assets/parnassus-ui-package/jsx/{modals.jsx, settings-pages.jsx}` is the canonical reference for P4-6 (Settings 6-page). `editor.jsx` is the reference for P3-2 shell + P4-7 functional hookup.
+> **Successor (P5+, explicitly out)**: per-message model / reasoning override popovers (P4 reserves the metadata, but the popover UX itself stays in P5+); multi-window OAuth races; image / file attachments on chat; full sidebar redesign per design package (footer "设置" button + drop 系统 section) — slated for a later "UI overhaul" phase.
 
 ## Context
 
@@ -26,7 +29,9 @@ The cost-benefit case for doing this as one phase: the foundation change (retiri
 4. **`ProviderProfile` schema migrated** to a pi-ai-flavored shape with a `provider` field (`'openai' | 'anthropic' | 'google' | 'mistral' | 'openai-codex' | 'github-copilot' | 'vertex-ai' | 'custom'`) and an `authMethod: 'api-key' | 'oauth'` discriminator. Legacy apiKey-only profiles auto-migrate to `provider: 'custom'`. `SettingsModal` gains a provider-type dropdown.
 5. **OAuth Codex/Copilot.** `SettingsModal` gains an "添加 OAuth provider" button. Browser-redirect flow with a local HTTP callback server (random port, `http://127.0.0.1:<port>/callback`). Token stored via Electron `safeStorage`. Auto refresh on 401 mid-call.
 6. **Cost tracking** uses pi-ai's `usage.cost.total`. The manual cost approximation in writing-core is removed. `llm.call` events gain `cost?: number`. `LogsDivision` shows per-call cost; `TranscriptDivision` shows per-message cost; the status bar shows session-cumulative cost.
-7. **Pipeline unchanged behaviorally.** A pipeline run after P4 produces the same chapters/audit reports as before P4; only the transport and the cost numbers change.
+7. **`SettingsModal` 6-page rewrite.** Replace today's ProviderForm-only modal with the 6-page architecture from `docs/design-assets/parnassus-ui-package/jsx/{modals.jsx,settings-pages.jsx}`: Providers (rich), Prompts (bundled + custom library with role mapping), Skills (registry with triggers/tools/stats), MCP (server cards), Tools (group by source + permission selector), Logs (table). Persistence layer added for prompts/skills/MCP-config/tool-perms. Live enforcement of Skills/MCP/Tools may still be partly stubbed if substrate isn't ready, but choices persist and reflect correctly in UI.
+8. **Editor v2 — Prompt panel functional path.** P3-2 shipped the visual shell (selection toolbar + Prompt panel + Presets dropdown all rendered but disabled). P4 flips disabled flags + wires the Prompt panel's "发送" through a new `pipeline:editor-prompt` channel (streaming via the same pi-ai `stream()` seam as composer chat). B/I/U/S inline format buttons also become functional (client-side markdown wrap, no LLM call). Editor body becomes editable; conflict-with-pipeline guard added.
+9. **Pipeline unchanged behaviorally.** A pipeline run after P4 produces the same chapters/audit reports as before P4; only the transport and the cost numbers change.
 
 **Non-goals (deferred)**
 
@@ -427,26 +432,34 @@ Each sub-project gets its own brainstorm-light + spec-light + plan + ship cycle 
 | **P4-3** | Composer streaming UX | Emit `event:chat-streaming` from session-handlers chat path. `useSession` accumulates delta onto pending message. `Message.tsx` renders blinking-cursor pending bubble. `Composer.tsx` drops "思考中..." footer. | Thread / Message / Composer | `event:chat-streaming` starts emitting |
 | **P4-4** | OAuth Codex/Copilot | `oauth-flow.ts` local callback HTTP server + browser launch. `oauth-store.ts` token storage via safeStorage. `oauth-handlers.ts` 3 IPC channels. `AddOauthProviderModal.tsx` wizard. Auto-refresh-on-401 in pi-runner. | SettingsModal + new wizard | `oauth:*` channels + `event:oauth-progress` |
 | **P4-5** | Cost tracking adoption | `LlmCallEvent.cost` field added. `ChatMessage.cost` / `SessionEvent.detail.cost` filled by session-handlers. LogsDivision cost column. TranscriptDivision cost display. Status bar session-cumulative cost. | Logs / Transcript / status bar | event payload shape grows |
+| **P4-6** | SettingsModal 6-page rewrite | Replace existing ProviderForm-only SettingsModal with the 6-page nav + content shell from `docs/design-assets/parnassus-ui-package/jsx/{modals.jsx,settings-pages.jsx}`. Pages: Providers (rich list with provider model registry + advanced settings; consumes P4-2 schema), Prompts (bundled + custom library with role mapping, edit/preview), Skills (Claude-Code-style skill registry with triggers/tools/stats, enable toggle, body editor), MCP (server cards with connect/error/disconnect status, expandable tool list, add server), Tools (built-in / MCP / custom groups with per-tool permission selector + enable), Logs (table with level filter + clear/export). Each page is its own component file; main page index in SettingsModal nav. Backend storage for prompts/skills/MCP-config/tool-perms is part of this sub. Live behavior of Skills/MCP/Tools may stay partly stub if the underlying runtime support isn't there yet — surface persists user choices and shows correct state, but enforcement of disabled MCP / denied tool happens when those substrates land. | SettingsModal full rewrite + 6 page components + persistence stores for prompts/skills/mcp-config/tool-perms | new IPC for prompts/skills/mcp/tools CRUD + persistence; provider:* unchanged from P4-2 |
+| **P4-7** | Editor v2 — Prompt panel LLM hookup | Flip the disabled flags on the selection toolbar's Prompt-send button and the format buttons (B/I/U/S inline format also functional). Send wires through a new `pipeline:editor-prompt` IPC (preferred: streaming via the same pi-ai stream() seam as composer chat). Format buttons either wrap inline syntax client-side (markdown `**bold**` etc) or skip if model handles it. Editor body becomes editable (writes back through new `fs:write-file` channel — must coexist with chokidar / pipeline writes). Conflict handling: simple "another writer changed this file" prompt on save when external change detected mid-edit. | Editor body editable + Prompt panel send functional + new format actions live | +pipeline:editor-prompt streaming, +fs:write-file, +event:file-saved |
 
 ### Dependency graph
 
 ```
-P4-1 (atomic foundation)
-  ├──→ P4-2 (schema)
-  │      └──→ P4-4 (OAuth needs new schema)
-  ├──→ P4-3 (streaming UX)
+P4-1 (atomic foundation: pi-ai swap, agent rewrite)
+  ├──→ P4-2 (ProviderProfile schema migration + minimal SettingsModal update)
+  │      ├──→ P4-4 (OAuth needs new schema)
+  │      └──→ P4-6 (full SettingsModal 6-page rewrite — supersedes P4-2's minimal update)
+  ├──→ P4-3 (composer streaming UX)
+  │      └──→ P4-7 (Editor v2 prompt panel reuses the same pi-ai stream seam)
   └──→ P4-5 (cost surfacing)
+
+P3-2 (Editor selection UI shell, disabled) ──→ P4-7 (flips disabled flags + wires send)
 ```
 
 ### Recommended ship order
 
-`P4-1 → P4-2 → P4-3 → P4-5 → P4-4`
+`P4-1 → P4-2 → P4-3 → P4-5 → P4-6 → P4-7 → P4-4`
 
 Rationale:
 - P4-1 is blocking everything; ship first.
 - P4-2 before P4-3 so when streaming lights up, users can already select non-OpenAI providers in Settings (otherwise mid-window between streaming-enabled and OAuth-enabled would be confusing).
-- P4-5 before P4-4 because cost adoption is small and orthogonal; gets a polish win on the board.
-- P4-4 last because it's the largest (new wizard + browser flow + safeStorage); landing it last means no other sub-project has to coordinate with mid-flight OAuth code.
+- P4-5 before P4-6 because cost adoption is small and orthogonal; gets a polish win + locks LlmCallEvent shape that LogsDivision page in P4-6 consumes.
+- P4-6 before P4-7 because Editor v2's Prompt panel "Presets" list should be edit-able from the new Prompts settings page; shipping P4-7 first would force a re-design when P4-6 lands.
+- P4-7 before P4-4 because Editor v2 is user-facing whereas OAuth is power-user; user feedback rate is higher on the editor.
+- P4-4 last because it's largest (new wizard + browser flow + safeStorage); landing it last avoids forcing other sub-projects to coordinate with mid-flight OAuth code.
 
 ---
 
@@ -472,6 +485,12 @@ Rationale:
 | Verbose-prompt logger | Hook fan-out moves into pi-runner; schema of dumped JSON changes (pi-ai Context vs flat messages); existing readers must update | Necessary breaking change |
 | Cost arithmetic | Naive floating-point accumulation acceptable for session-cumulative cost (errors << $0.01 per session); no kahan summation | YAGNI |
 | `ResolvedRoute.retries` semantics | Split: pi-ai's built-in handling covers rate-limit + timeout retries (its native behavior); agent-side wrappers only retry on `parse-error` (when set). Router's `retries.on: 'any'` maps to "agent-side retry on parse-error AND let pi-ai handle network/rate-limit on top." | pi-ai owns transport-level retry; parse-error is application-level |
+| Settings 6-page rewrite (P4-6) | Replace SettingsModal entirely; persistence layer for prompts/skills/MCP-config/tool-perms ships in same sub-project; live enforcement of Skills/MCP/Tools may be partly stub if substrate not ready | Single design-pass; matches `docs/design-assets/parnassus-ui-package/jsx/{modals.jsx,settings-pages.jsx}` |
+| Editor v2 prompt path (P4-7) | Flips disabled flags on the P3-2 shell + wires send through new `pipeline:editor-prompt` (streaming); B/I/U/S also functional; body editable | Reuses P3-2 visual surface; no design rework |
+| Editor write conflict | Simple "another writer changed this file" prompt on save when external chokidar event lands mid-edit | Pragmatic v1; full conflict resolution is a separate spec |
+| Editor write IPC | `fs:write-file` (counterpart to P3-1's `fs:read-file`) | Symmetric API; same path-validation rules |
+| Settings persistence | Prompts/skills/MCP-config/tool-perms each get their own JSON file under `~/.parnassus/settings/` (user-scope, not per-book) | Same scope as ProviderProfile today |
+| Sidebar full redesign | NOT in P4 — future "UI overhaul" phase (post-P4) | Out-of-scope: per user direction, the design package's sidebar topology (footer settings button, drop 系统 section) is a later goal |
 
 ---
 
@@ -568,6 +587,45 @@ P4-5:
     LogsDivision.cost.test.tsx                                        NEW
   packages/desktop/renderer/src/components/canvas/
     Message.cost.test.tsx                                             NEW
+
+P4-6 (Settings 6-page rewrite):
+  packages/desktop/main/settings/{prompts,skills,mcp,tools}-store.test.ts    NEW (4 files)
+    - per-store CRUD round-trip (JSON under ~/.parnassus/settings/)
+    - legacy-empty load → defaults
+  packages/desktop/main/ipc/{prompts,skills,mcp,tools}-handlers.test.ts     NEW (4 files)
+    - each handler: happy + error path
+  packages/desktop/main/index.wiring.test.ts                          EXTEND
+    - it blocks for wirePromptsHandlers / wireSkillsHandlers / wireMcpHandlers / wireToolsHandlers
+  packages/desktop/renderer/src/components/settings/
+    SettingsModal.test.tsx                                            REWRITE
+    SettingsProvidersPage.test.tsx                                    REWRITE (from P4-2)
+    SettingsPromptsPage.test.tsx                                      NEW
+    SettingsSkillsPage.test.tsx                                       NEW
+    SettingsMCPPage.test.tsx                                          NEW
+    SettingsToolsPage.test.tsx                                        NEW
+    SettingsLogsPage.test.tsx                                         NEW
+    - per-page: render with seed data, toggle/enable, edit/save flows
+  Manual smoke: nav between 6 pages; create + edit + delete a custom prompt;
+                toggle a skill; mock-connect/error an MCP server; flip tool perm
+
+P4-7 (Editor v2 prompt panel + LLM hookup):
+  packages/desktop/main/ipc/editor-prompt-handler.test.ts             NEW
+    - pipeline:editor-prompt streaming: emits chunks; final result; error
+  packages/desktop/main/ipc/fs-handlers.write.test.ts                 EXTEND
+    - fs:write-file happy path
+    - PathEscape rejection
+    - external-change conflict: write fails with 'StaleFile' when chokidar
+      saw a change after the read snapshot
+  packages/desktop/renderer/src/components/right-sidebar/
+    EditorDivision.prompt.test.tsx                                    NEW
+    - Prompt panel send button now enabled; click triggers pipeline:editor-prompt
+    - Streaming chunks accumulate into the response display area
+    - B/I/U/S buttons functional: select + click bold → markdown wrap **...**
+    EditorDivision.write.test.tsx                                     NEW
+    - editable mode: ctrl-S triggers fs:write-file
+    - StaleFile error → modal prompt + user choice
+  Manual smoke: select text → Prompt → Presets → send → see streaming reply;
+                edit a paragraph + save; modify same file externally → save → conflict prompt
 ```
 
 ### Integration (gated; only runs when `PI_AI_LIVE_KEY` env present)
@@ -588,7 +646,7 @@ CI without `PI_AI_LIVE_KEY` skips these integration tests. Local dev runs them w
 
 ### Static regression (extends P0/P2 pattern)
 
-- `main/index.wiring.test.ts` extended with `it` blocks for `wireOauthHandlers` (P4-4) — same source-check regex pattern.
+- `main/index.wiring.test.ts` extended with `it` blocks for `wireOauthHandlers` (P4-4) and `wirePromptsHandlers / wireSkillsHandlers / wireMcpHandlers / wireToolsHandlers` (P4-6) — same source-check regex pattern.
 
 ---
 
@@ -614,6 +672,16 @@ CI without `PI_AI_LIVE_KEY` skips these integration tests. Local dev runs them w
 
 10. **Streaming + session reconciliation race.** A user could send a second message while the first is still streaming. Current `session:append-message` is per-session-write-locked (from P2-1), so the second call queues. UI shows `sending=true` continuously; composer disabled during stream. Acceptable v1.
 
+11. **P4-6 size + "live enforcement" coverage gaps.** Settings 6-page rewrite is large (6 page components + 4 persistence stores + 4 IPC surfaces + ~12 test files). Substrate gaps: Skills runtime doesn't exist; MCP runtime is partial; Tools enforcement is per-agent. P4-6 ships the persistence + UI faithfully but may render "fake" state for Skills/MCP that the runtime can't yet enforce. Document scope in P4-6 spec when brainstormed: which pages have live behavior vs UI-only persistence.
+
+12. **P4-7 conflict-with-pipeline.** Editor v2 makes the body editable; chokidar emits `event:book-files-changed` when the pipeline writes a chapter. If user edits a chapter the pipeline is currently writing, save will collide. P4-7's "StaleFile" prompt is a v1 escape hatch — user picks "overwrite mine / discard mine" — but does not auto-merge. More sophisticated conflict resolution is a P5+ spec.
+
+13. **P4-6 vs P4-2 SettingsModal overlap.** P4-2 ships a minimal SettingsModal update (provider-type dropdown for the new schema); P4-6 replaces the entire SettingsModal. To avoid wasted work, P4-2 should keep its SettingsModal touch minimal (only the provider-type dropdown + showing it in the existing list); P4-6 then replaces wholesale. Whoever picks up P4-2 should NOT polish SettingsModal beyond what schema migration strictly needs.
+
+14. **P4-7 Presets coupling to P4-6 Prompts page.** The Editor v2 Prompt panel's Presets dropdown shows a hardcoded list (`PROMPT_PRESETS`) in P3-2. P4-6's Prompts settings page makes custom prompts editable. P4-7 should switch Presets dropdown to read from the same store P4-6 writes, so user-added prompts appear in the Editor v2 Presets. This is why P4-6 ships before P4-7 in the recommended order.
+
+15. **`fs:write-file` symmetry with `fs:read-file`.** P3-1 added `fs:read-file` with safe-path validation. P4-7's `fs:write-file` must apply the same validation (no path escape, no symlink shenanigans) + add an `expectedByteCount` field (the byteCount from last scan) so main can detect external changes since read. If byteCount mismatch, throws StaleFile; renderer surfaces conflict prompt.
+
 ---
 
 ## Cross-phase considerations
@@ -631,16 +699,20 @@ CI without `PI_AI_LIVE_KEY` skips these integration tests. Local dev runs them w
 - Thinking / tool-call inline visibility in chat UI
 - Per-message Model / Reasoning override popovers (P5+)
 - Pipeline streaming UI
-- Tool calling for pipeline agents
+- Tool calling for pipeline agents (P4-6 ships the Tools settings + permissions UI; actual tool calls from agents stay out)
 - Cross-provider handoff
 - Multi-window OAuth concurrency
 - Composer streaming abort button
 - Per-provider quota / rate-limit display
 - Image / file attachments on chat
-- Custom prompts settings page (reference: fanfande_studio)
+- ~~Custom prompts settings page (reference: fanfande_studio)~~ — moved INTO P4 as P4-6 (Settings 6-page rewrite includes the Prompts library)
 - Verbose-prompt-logger reader UI
 - Cost budget alerts / soft caps
 - Per-agent override of provider/model from Settings (today this is done via route config files only)
+- Full sidebar redesign per design package (footer "设置" button + drop 系统 section + peek portal) — slated for a post-P4 "UI overhaul" phase
+- Editor auto-merge on save conflict (P4-7 ships a "you choose" prompt only)
+- Custom skill body live execution (P4-6 ships the editor surface + persistence; runtime depends on later substrate)
+- MCP server start/stop from UI (P4-6 surfaces status but doesn't manage server lifecycles in v1)
 
 ---
 
