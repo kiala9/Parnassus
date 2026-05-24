@@ -97,7 +97,15 @@ export function CanvasView({
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
         />
-        <ArchitectWorkshop bookId={current.bookId} bookTitle={current.bookTitle} />
+        {/* P2-8 hotfix: key on bookId forces remount when switching books, so
+            no stale activeIndex/activeDraft/edit-state leaks across books.
+            Defense in depth — useBookBibleDrafts also busts its cacheRef
+            on bookId change (see hook impl). */}
+        <ArchitectWorkshop
+          key={current.bookId}
+          bookId={current.bookId}
+          bookTitle={current.bookTitle}
+        />
       </main>
     )
   }

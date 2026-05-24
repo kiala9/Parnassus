@@ -69,6 +69,13 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
   )
 
   useEffect(() => {
+    // P2-8 hotfix: cacheRef is per-hook-instance (one useRef across all
+    // bookId values for a given component). If the hook is reused with a
+    // different bookId (e.g. ArchitectWorkshop without a React key prop),
+    // stale entries from the previous book would be returned by openDraft.
+    // Bust on every bookId change to be safe. CanvasView also keys the
+    // workshop on bookId for defense in depth.
+    cacheRef.current.clear()
     void refresh()
     if (bookId === null) return
     const offCreated = window.muses?.events.onBookBibleDraftCreated((p) => {
