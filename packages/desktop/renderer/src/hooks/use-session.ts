@@ -23,6 +23,10 @@ function activeMessages(session: Session): ChatMessage[] {
   )
 }
 
+// Stable reference for the empty-set fallback so visibleSession's useMemo
+// doesn't recompute every render when there are no pending replace ids.
+const EMPTY_SET: ReadonlySet<string> = new Set()
+
 /**
  * Single-session content + mutations. Renders out the messages/events for
  * the given sessionId, and exposes appendMessage/rename. Subscribes to
@@ -41,15 +45,24 @@ export function useSession(sessionId: string | null): UseSessionResult {
   // assistant bubbles.
   const [sendingBySession, setSendingBySession] = useState<Map<string, number>>(new Map())
   const [error, setError] = useState<string | null>(null)
-  const [pendingReplaceIds, setPendingReplaceIds] = useState<Set<string>>(new Set())
-  // Optimistic user message inserted into visibleSession the moment the
-  // renderer calls appendMessage — cleared once event:session-updated lands
-  // (real msg + assistant). Without this, user bubble would only appear after
-  // the full LLM round-trip because main fires session-updated once at the end.
-  const [pendingUserMsg, setPendingUserMsg] = useState<ChatMessage | null>(null)
+  // Both optimistic states ALSO per-session so the "thinking" / "user-bubble"
+  // UI survives tab switches. Without per-session keying, switching away
+  // while LLM is in flight resets these to defaults; switching back loses
+  // the user msg bubble (you see only 思考中 ghost without the preceding user
+  // bubble — "where is my bubble" reported on 2026-05-24).
+  const [pendingReplaceIdsBySession, setPendingReplaceIdsBySession] = useState<
+    Map<string, Set<string>>
+  >(new Map())
+  const [pendingUserMsgBySession, setPendingUserMsgBySession] = useState<
+    Map<string, ChatMessage>
+  >(new Map())
   const currentIdRef = useRef<string | null>(null)
 
   const sending = sessionId ? (sendingBySession.get(sessionId) ?? 0) > 0 : false
+  const pendingReplaceIds = sessionId
+    ? pendingReplaceIdsBySession.get(sessionId) ?? EMPTY_SET
+    : EMPTY_SET
+  const pendingUserMsg = sessionId ? pendingUserMsgBySession.get(sessionId) ?? null : null
 
   const incSending = useCallback((id: string) => {
     setSendingBySession((prev) => {
@@ -68,28 +81,63 @@ export function useSession(sessionId: string | null): UseSessionResult {
       return next
     })
   }, [])
+  const setPendingUserFor = useCallback((id: string, msg: ChatMessage | null) => {
+    setPendingUserMsgBySession((prev) => {
+      if (msg === null && !prev.has(id)) return prev
+      const next = new Map(prev)
+      if (msg === null) next.delete(id)
+      else next.set(id, msg)
+      return next
+    })
+  }, [])
+  const setReplaceIdsFor = useCallback((id: string, ids: Set<string>) => {
+    setPendingReplaceIdsBySession((prev) => {
+      if (ids.size === 0 && !prev.has(id)) return prev
+      const next = new Map(prev)
+      if (ids.size === 0) next.delete(id)
+      else next.set(id, ids)
+      return next
+    })
+  }, [])
 
   useEffect(() => {
     currentIdRef.current = sessionId
-    // Reset VIEW-LOCAL state on session switch (clears warp from previous
-    // session's optimistic UX) but DELIBERATELY does NOT touch
-    // sendingBySession — that map is per-session by design so in-flight
-    // status survives switching tabs.
+    // Reset VIEW-LOCAL state on session switch. Per-session maps
+    // (sendingBySession / pendingReplaceIdsBySession / pendingUserMsgBySession)
+    // are DELIBERATELY not touched — they're keyed by sessionId so in-flight
+    // optimistic UX (思考中 ghost, optimistic user bubble, hide-old-during-retry)
+    // is preserved when user switches tabs and returns.
     setSession(null)
     setError(null)
-    setPendingReplaceIds(new Set())
-    setPendingUserMsg(null)
     if (!sessionId) {
       setLoading(false)
       return
     }
+    const localSessionId = sessionId
     setLoading(true)
     let cancelled = false
     void (async () => {
       try {
-        const s = await window.muses?.session.read(sessionId)
+        const s = await window.muses?.session.read(localSessionId)
         if (cancelled) return
-        if (s) setSession(s)
+        if (s) {
+          setSession(s)
+          // Fresh read after re-mount/tab-switch — drop stale optimistic
+          // pending user msg if the real session has already absorbed it
+          // (LLM completed while user was on another tab). Content+role
+          // match is best-effort; if LLM is still in flight, keep pending.
+          setPendingUserMsgBySession((prev) => {
+            const pending = prev.get(localSessionId)
+            if (!pending) return prev
+            const landed = s.messages.some(
+              (m) => m.role === 'user' && m.content === pending.content,
+            )
+            if (!landed) return prev
+            const next = new Map(prev)
+            next.delete(localSessionId)
+            return next
+          })
+        }
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
       } finally {
@@ -97,15 +145,21 @@ export function useSession(sessionId: string | null): UseSessionResult {
       }
     })()
     const off = window.muses?.events.onSessionUpdated(async (p) => {
-      if (p.id !== sessionId) return
+      if (p.id !== localSessionId) return
       try {
-        const s = await window.muses?.session.read(sessionId)
-        if (currentIdRef.current === sessionId && s) {
+        const s = await window.muses?.session.read(localSessionId)
+        if (currentIdRef.current === localSessionId && s) {
           setSession(s)
-          // Real session caught up — drop the optimistic placeholder so
-          // we don't double-render the user msg.
-          setPendingUserMsg(null)
         }
+        // Always clear pending for this session id after main confirms
+        // the update — even if user has already switched away. Keeps the
+        // per-session map from leaking stale entries.
+        setPendingUserMsgBySession((prev) => {
+          if (!prev.has(p.id)) return prev
+          const next = new Map(prev)
+          next.delete(p.id)
+          return next
+        })
       } catch {
         // swallow — UI keeps showing last good state
       }
@@ -159,7 +213,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         content: text,
         createdAt: new Date().toISOString(),
       }
-      setPendingUserMsg(tempMsg)
+      setPendingUserFor(callId, tempMsg)
       incSending(callId)
       setError(null)
       try {
@@ -167,12 +221,13 @@ export function useSession(sessionId: string | null): UseSessionResult {
       } catch (e) {
         if (currentIdRef.current === callId) {
           setError(e instanceof Error ? e.message : String(e))
-          setPendingUserMsg(null)
         }
+        setPendingUserFor(callId, null)
         throw e
       } finally {
-        // sending is per-session via Map keyed by callId, so decSending
-        // naturally targets the right session — no currentIdRef guard needed.
+        // All per-session state mutations are keyed by callId — no
+        // currentIdRef guard needed; they target the right session even if
+        // the user has switched tabs mid-await.
         decSending(callId)
       }
     },
@@ -190,7 +245,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
       const lastAssistant = [...(session ? activeMessages(session) : [])]
         .reverse()
         .find((m) => m.role === 'assistant')
-      if (lastAssistant) setPendingReplaceIds(new Set([lastAssistant.id]))
+      if (lastAssistant) setReplaceIdsFor(callId, new Set([lastAssistant.id]))
       incSending(callId)
       setError(null)
       try {
@@ -202,9 +257,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         throw e
       } finally {
         decSending(callId)
-        if (currentIdRef.current === callId) {
-          setPendingReplaceIds(new Set())
-        }
+        setReplaceIdsFor(callId, EMPTY_SET as Set<string>)
       }
     },
     [session, sessionId],
@@ -239,7 +292,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
       const callId = sessionId
       const targetIdx = session?.messages.findIndex((m) => m.id === messageId) ?? -1
       if (session && targetIdx >= 0) {
-        setPendingReplaceIds(new Set(session.messages.slice(targetIdx).map((m) => m.id)))
+        setReplaceIdsFor(callId, new Set(session.messages.slice(targetIdx).map((m) => m.id)))
       }
       setError(null)
       try {
@@ -250,9 +303,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         }
         throw e
       } finally {
-        if (currentIdRef.current === callId) {
-          setPendingReplaceIds(new Set())
-        }
+        setReplaceIdsFor(callId, EMPTY_SET as Set<string>)
       }
     },
     [session, sessionId],
@@ -271,7 +322,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         session && editedIdx >= 0
           ? session.messages.slice(editedIdx + 1).find((m) => m.role === 'assistant')
           : undefined
-      if (oldAssistant) setPendingReplaceIds(new Set([oldAssistant.id]))
+      if (oldAssistant) setReplaceIdsFor(callId, new Set([oldAssistant.id]))
       incSending(callId)
       setError(null)
       try {
@@ -283,9 +334,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         throw e
       } finally {
         decSending(callId)
-        if (currentIdRef.current === callId) {
-          setPendingReplaceIds(new Set())
-        }
+        setReplaceIdsFor(callId, EMPTY_SET as Set<string>)
       }
     },
     [session, sessionId],
