@@ -15,6 +15,7 @@ import {
 } from '@muses/writing-core'
 import { isBlankBook } from '@muses/writing-contracts'
 import * as writingAgents from '@muses/writing-agents'
+import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import {
   ArchitectAgent,
   AuditorAgent,
@@ -160,6 +161,40 @@ class DefaultBookManager implements BookManager {
           }
         : {}),
     })
+
+    // P2-8 hotfix 3: Pipeline.applyBookBibleDraft only mutates in-memory
+    // state. Snapshots are committed at chapter completion, so set-final
+    // before Chapter 1 leaves no snapshot. On restart / book switch we'd
+    // hydrate Pipeline from an empty initial state → hasBookBible=false
+    // → ArchitectWorkshop takeover loops forever. Re-apply the final
+    // draft from bookBibleDraftStore so in-memory state matches what user
+    // already approved. Idempotent: if state already has bookBible from
+    // a real chapter snapshot, isBlankBook returns false and we skip.
+    try {
+      const draftIndex = bookBibleDraftStore.list(rootDir)
+      if (
+        draftIndex.finalIndex !== null &&
+        isBlankBook(pipeline.runtimeState())
+      ) {
+        const finalDraft = bookBibleDraftStore.read(
+          rootDir,
+          draftIndex.finalIndex,
+        )
+        if (finalDraft) {
+          pipeline.applyBookBibleDraft(
+            finalDraft.architectOutput,
+            'system-hydrate',
+          )
+        }
+      }
+    } catch (e) {
+      // Non-fatal — at worst hasBookBible reads false and the workshop
+      // shows; the user can re-finalize from the draft chip strip.
+      console.warn(
+        '[BookManager.open] failed to hydrate bookBible from draft store:',
+        e,
+      )
+    }
 
     const summary = buildSummary({
       rootDir,
