@@ -1463,7 +1463,6 @@ button{font-family:inherit;cursor:pointer}
 }
 
 /* ── Context Menu & NoActiveSessionState ───────────────────────── */
-.fsess-item { position: relative; }
 .context-menu-backdrop {
   position: fixed;
   inset: 0;
@@ -1471,9 +1470,11 @@ button{font-family:inherit;cursor:pointer}
   background: transparent;
 }
 .context-menu {
-  position: absolute;
-  top: 24px;
-  right: 12px;
+  /* Anchored at viewport coords via inline left/top from the click event
+     (see FolderSessionItem.tsx). position: absolute would re-anchor to the
+     nearest positioned ancestor, which floated the menu to the app shell's
+     top-right corner — the previous bug. */
+  position: fixed;
   z-index: 101;
   background: var(--color-panel);
   border: 1px solid var(--border);

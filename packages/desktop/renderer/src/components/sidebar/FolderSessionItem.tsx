@@ -19,13 +19,23 @@ export function FolderSessionItem({
   onRename,
   onDelete,
 }: FolderSessionItemProps) {
-  const [menuOpen, setMenuOpen] = useState(false)
+  // Viewport-relative click position; menu renders with position: fixed at
+  // these coords. null = closed. Without coord capture the menu floats to
+  // whatever ancestor happens to be `position: relative` (often the app
+  // shell), which is why it used to land in the top-right corner.
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [draft, setDraft] = useState(title)
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
-    setMenuOpen(true)
+    // Clamp to viewport so the menu doesn't overflow off-screen on narrow
+    // windows or right-edge clicks. Approximate dims; CSS sets exact size.
+    const menuWidth = 110
+    const menuHeight = 70
+    const x = Math.min(e.clientX, window.innerWidth - menuWidth - 8)
+    const y = Math.min(e.clientY, window.innerHeight - menuHeight - 8)
+    setMenuPos({ x, y })
   }
 
   const handleRenameSubmit = async () => {
@@ -36,7 +46,7 @@ export function FolderSessionItem({
   }
 
   const handleDelete = async () => {
-    setMenuOpen(false)
+    setMenuPos(null)
     if (window.confirm(`删除会话「${title}」？此操作不可撤销。`)) {
       await onDelete(id)
     }
@@ -71,17 +81,17 @@ export function FolderSessionItem({
         <span className="fsess-title">{title}</span>
         <span className="fsess-time">{timestamp}</span>
       </button>
-      {menuOpen && (
+      {menuPos && (
         <>
           <div
             className="context-menu-backdrop"
-            onClick={() => setMenuOpen(false)}
+            onClick={() => setMenuPos(null)}
           />
-          <div className="context-menu">
+          <div className="context-menu" style={{ left: menuPos.x, top: menuPos.y }}>
             <button
               className="context-menu-item"
               onClick={() => {
-                setMenuOpen(false)
+                setMenuPos(null)
                 setRenaming(true)
                 setDraft(title)
               }}
