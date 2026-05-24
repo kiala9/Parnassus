@@ -15,7 +15,6 @@ import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
 import { useBook } from './hooks/use-book'
 import { useBeginChapter } from './hooks/use-begin-chapter'
-import { WORKSPACES } from './mock-data'
 import type { ScopeRef, SessionRef } from '../../shared/session'
 
 type SidebarState = 'expanded' | 'collapsed'
@@ -142,6 +141,11 @@ export function App() {
     await useBookHook.open(targetBook.path)
   }
 
+  async function createScratchFromSidebar() {
+    const ref = await window.muses.session.createScratch()
+    if (ref) await openSessionFromSidebar(ref)
+  }
+
   const shellStyle = {
     '--sidebar-col': expanded ? 'var(--w-sidebar)' : '0px',
     '--right-col': rightOpen ? 'var(--w-right-sidebar)' : '0px',
@@ -171,10 +175,18 @@ export function App() {
         onAddTab={() => void newTab()}
         trailing={<ProviderBadge onClick={() => setShowSettings(true)} />}
       />
-      {expanded && <SidebarContent workspaces={WORKSPACES} />}
+      {expanded && (
+        <SidebarContent
+          onOpenSession={openSessionFromSidebar}
+          onNewBook={() => setBookPickerTab('new')}
+          onNewScratch={() => void createScratchFromSidebar()}
+        />
+      )}
       {showPeek && (
         <SidebarPeekPortal
-          workspaces={WORKSPACES}
+          onOpenSession={openSessionFromSidebar}
+          onNewBook={() => setBookPickerTab('new')}
+          onNewScratch={() => void createScratchFromSidebar()}
           onMouseEnter={cancelLeave}
           onMouseLeave={startLeave}
         />

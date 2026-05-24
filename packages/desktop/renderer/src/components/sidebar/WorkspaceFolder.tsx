@@ -1,16 +1,33 @@
 import { useState } from 'react'
 import { IconChevronDown, IconChevronRight, IconFolder, IconPlus } from '../icons'
+import { useBookSessions } from '../../hooks/use-book-sessions'
 import { FolderSessionItem } from './FolderSessionItem'
-import type { WorkspaceSession } from '../../mock-data'
+import type { SessionRef } from '../../../../shared/session'
 
 export interface WorkspaceFolderProps {
+  bookId: string
+  bookPath: string
   name: string
-  sessions: WorkspaceSession[]
+  isActiveBook: boolean
   defaultOpen?: boolean
+  onOpenSession: (ref: SessionRef) => void
 }
 
-export function WorkspaceFolder({ name, sessions, defaultOpen = true }: WorkspaceFolderProps) {
-  const [open, setOpen] = useState(defaultOpen)
+export function WorkspaceFolder({
+  bookId,
+  name,
+  isActiveBook,
+  defaultOpen,
+  onOpenSession,
+}: WorkspaceFolderProps) {
+  const [open, setOpen] = useState(defaultOpen ?? isActiveBook)
+  const { refs } = useBookSessions(bookId)
+
+  const handleNewSession = async () => {
+    if (!isActiveBook) return
+    const created = await window.muses?.session.createInBook(bookId)
+    if (created) onOpenSession(created)
+  }
 
   return (
     <div className="ws-folder">
@@ -25,15 +42,22 @@ export function WorkspaceFolder({ name, sessions, defaultOpen = true }: Workspac
       </button>
       {open && (
         <div className="ws-folder-body">
-          {sessions.map((s, i) => (
+          {refs.map((ref) => (
             <FolderSessionItem
-              key={i}
-              title={s.title}
-              timestamp={s.timestamp}
-              {...(s.isActive !== undefined ? { isActive: s.isActive } : {})}
+              key={ref.id}
+              id={ref.id}
+              title={ref.title}
+              timestamp={formatRelative(ref.updatedAt)}
+              isActive={false}
+              onClick={() => onOpenSession(ref)}
             />
           ))}
-          <button className="ws-folder-add">
+          <button
+            className="ws-folder-add"
+            disabled={!isActiveBook}
+            title={isActiveBook ? undefined : '切换到这本书再新建'}
+            onClick={() => void handleNewSession()}
+          >
             <IconPlus size={11} />
             <span>新建会话</span>
           </button>
@@ -41,4 +65,13 @@ export function WorkspaceFolder({ name, sessions, defaultOpen = true }: Workspac
       )}
     </div>
   )
+}
+
+function formatRelative(iso: string): string {
+  const ms = Date.now() - new Date(iso).getTime()
+  const min = Math.floor(ms / 60000)
+  if (min < 60) return `${min}分钟`
+  const hr = Math.floor(min / 60)
+  if (hr < 24) return `${hr}小时`
+  return `${Math.floor(hr / 24)}天`
 }

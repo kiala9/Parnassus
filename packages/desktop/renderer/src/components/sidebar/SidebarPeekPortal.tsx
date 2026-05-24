@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { SidebarInner } from './SidebarContent'
-import type { WorkspaceData } from '../../mock-data'
+import type { SessionRef } from '../../../../shared/session'
 
 export interface SidebarPeekPortalProps {
-  workspaces: WorkspaceData[]
+  onOpenSession: (ref: SessionRef) => void
+  onNewBook: () => void
+  onNewScratch: () => void
   onMouseEnter: () => void
   onMouseLeave: () => void
 }
 
 export function SidebarPeekPortal({
-  workspaces,
+  onOpenSession,
+  onNewBook,
+  onNewScratch,
   onMouseEnter,
   onMouseLeave,
 }: SidebarPeekPortalProps) {
@@ -28,7 +32,11 @@ export function SidebarPeekPortal({
       onMouseLeave={onMouseLeave}
       aria-label="Sidebar peek"
     >
-      <SidebarInner workspaces={workspaces} />
+      <SidebarInner
+        onOpenSession={onOpenSession}
+        onNewBook={onNewBook}
+        onNewScratch={onNewScratch}
+      />
     </aside>,
     document.body,
   )

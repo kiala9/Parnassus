@@ -1,38 +1,5 @@
-// Mock data ported from the Parnassus design prototype. Replaced with real
-// data once the IPC layer wires this UI to writing-core (Tasks 13-16).
-
-export interface WorkspaceSession {
-  title: string
-  timestamp: string
-  isActive?: boolean
-}
-
-export interface WorkspaceData {
-  name: string
-  defaultOpen?: boolean
-  sessions: WorkspaceSession[]
-}
-
-export const WORKSPACES: WorkspaceData[] = [
-  {
-    name: '沉默的列车',
-    defaultOpen: true,
-    sessions: [
-      { title: '第三章修订', timestamp: '1小时', isActive: true },
-      { title: '第二章结构讨论', timestamp: '3天' },
-      { title: '开场设定', timestamp: '1周' },
-    ],
-  },
-  {
-    name: '永夜之下，执事的自我修养',
-    defaultOpen: false,
-    sessions: [
-      { title: '准备开始写第二章，要怎么承...', timestamp: '16 天' },
-      { title: '扫描市场趋势', timestamp: '16 天' },
-      { title: '/new ## 一、基本设定与...', timestamp: '17 天' },
-    ],
-  },
-]
+// Mock data ported from the Parnassus design prototype. Remaining exports are
+// used by prototype surfaces that have not been replaced by persisted IPC data.
 
 // Search modal results
 export interface SearchSessionResult {

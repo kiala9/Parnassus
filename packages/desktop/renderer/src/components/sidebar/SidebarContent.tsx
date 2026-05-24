@@ -2,7 +2,6 @@ import {
   IconActivity,
   IconHexagon,
   IconImport,
-  IconPlus,
   IconSettings,
   IconTerminal,
   IconTrending,
@@ -11,37 +10,29 @@ import {
 import { NavItem } from './NavItem'
 import { ParnassusLogo } from './ParnassusLogo'
 import { SidebarSection } from './SidebarSection'
-import { WorkspaceFolder } from './WorkspaceFolder'
-import type { WorkspaceData } from '../../mock-data'
+import { ScratchSection } from './ScratchSection'
+import { WorkspacesSection } from './WorkspacesSection'
+import type { SessionRef } from '../../../../shared/session'
 
 export interface SidebarContentProps {
-  workspaces: WorkspaceData[]
+  onOpenSession: (ref: SessionRef) => void
+  onNewBook: () => void
+  onNewScratch: () => void
 }
 
-export function SidebarInner({ workspaces }: SidebarContentProps) {
+export function SidebarInner({
+  onOpenSession,
+  onNewBook,
+  onNewScratch,
+}: SidebarContentProps) {
   return (
     <>
       <div className="sidebar-logo-wrap">
         <ParnassusLogo />
       </div>
 
-      <SidebarSection
-        title="书籍"
-        action={
-          <>
-            <IconPlus size={11} /> 新建书籍
-          </>
-        }
-      >
-        {workspaces.map((ws, i) => (
-          <WorkspaceFolder
-            key={i}
-            name={ws.name}
-            sessions={ws.sessions}
-            defaultOpen={ws.defaultOpen ?? i === 0}
-          />
-        ))}
-      </SidebarSection>
+      <ScratchSection onOpenSession={onOpenSession} onNewScratch={onNewScratch} />
+      <WorkspacesSection onOpenSession={onOpenSession} onNewBook={onNewBook} />
 
       <SidebarSection title="系统">
         <NavItem icon={<IconHexagon size={15} />} label="题材" />
@@ -59,10 +50,18 @@ export function SidebarInner({ workspaces }: SidebarContentProps) {
   )
 }
 
-export function SidebarContent({ workspaces }: SidebarContentProps) {
+export function SidebarContent({
+  onOpenSession,
+  onNewBook,
+  onNewScratch,
+}: SidebarContentProps) {
   return (
     <nav className="sidebar" aria-label="Sidebar">
-      <SidebarInner workspaces={workspaces} />
+      <SidebarInner
+        onOpenSession={onOpenSession}
+        onNewBook={onNewBook}
+        onNewScratch={onNewScratch}
+      />
     </nav>
   )
 }
