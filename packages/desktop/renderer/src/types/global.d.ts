@@ -4,14 +4,16 @@ import type {
   ChatMessage,
   ChapterTagLite,
   FileEntry,
+  IpcRequest,
+  IpcResponse,
   LogLine,
   PipelineStatus,
   ProviderProfile,
   ProviderTestResult,
   RendererEvents,
   Theme,
-  IpcRequest,
 } from '../../../shared/ipc-contract'
+import type { Session, SessionRef, UiState } from '../../../shared/session'
 import type { MusesEvent } from '@muses/writing-contracts'
 
 export {}
@@ -51,6 +53,21 @@ declare global {
         getCurrent: () => Promise<BookSummary | null>
         close: () => Promise<void>
       }
+      session: {
+        listScratch: () => Promise<SessionRef[]>
+        listByBook: (bookId: string) => Promise<SessionRef[]>
+        createScratch: (title?: string) => Promise<SessionRef>
+        createInBook: (bookId: string, title?: string) => Promise<SessionRef>
+        read: (id: string) => Promise<Session>
+        appendMessage: (sessionId: string, text: string) => Promise<IpcResponse['session:append-message']>
+        rename: (id: string, title: string) => Promise<SessionRef>
+        delete: (id: string) => Promise<void>
+        adoptToBook: (sessionId: string, bookCreate: IpcRequest['book:create']) => Promise<IpcResponse['session:adopt-to-book']>
+      }
+      uiState: {
+        read: (scope: IpcRequest['ui-state:read']['scope']) => Promise<UiState>
+        write: (scope: IpcRequest['ui-state:write']['scope'], state: UiState) => Promise<void>
+      }
       fs: {
         listFiles: (dir: string) => Promise<FileEntry[]>
         readChapter: (chapter: number) => Promise<string>
@@ -82,6 +99,15 @@ declare global {
         ) => () => void
         onChapterSaved: (
           cb: (p: RendererEvents['event:chapter-saved']) => void,
+        ) => () => void
+        onSessionCreated: (
+          cb: (p: RendererEvents['event:session-created']) => void,
+        ) => () => void
+        onSessionUpdated: (
+          cb: (p: RendererEvents['event:session-updated']) => void,
+        ) => () => void
+        onSessionDeleted: (
+          cb: (p: RendererEvents['event:session-deleted']) => void,
         ) => () => void
       }
     }

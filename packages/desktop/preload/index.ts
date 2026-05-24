@@ -6,6 +6,7 @@ import type {
   ChapterTagLite,
   FileEntry,
   IpcRequest,
+  IpcResponse,
   LogLine,
   PipelineStatus,
   ProviderProfile,
@@ -13,6 +14,7 @@ import type {
   RendererEvents,
   Theme,
 } from '../shared/ipc-contract'
+import type { Session, SessionRef, UiState } from '../shared/session'
 import type { MusesEvent } from '@muses/writing-contracts'
 
 function subscribe<K extends keyof RendererEvents>(
@@ -79,6 +81,38 @@ const api = {
       ipcRenderer.invoke('book:get-current'),
     close: (): Promise<void> => ipcRenderer.invoke('book:close'),
   },
+  session: {
+    listScratch: (): Promise<SessionRef[]> =>
+      ipcRenderer.invoke('session:list-scratch'),
+    listByBook: (bookId: string): Promise<SessionRef[]> =>
+      ipcRenderer.invoke('session:list-by-book', { bookId } satisfies IpcRequest['session:list-by-book']),
+    createScratch: (title?: string): Promise<SessionRef> =>
+      ipcRenderer.invoke('session:create-scratch', { ...(title ? { title } : {}) } satisfies IpcRequest['session:create-scratch']),
+    createInBook: (bookId: string, title?: string): Promise<SessionRef> =>
+      ipcRenderer.invoke('session:create-in-book', {
+        bookId,
+        ...(title ? { title } : {}),
+      } satisfies IpcRequest['session:create-in-book']),
+    read: (id: string): Promise<Session> =>
+      ipcRenderer.invoke('session:read', { id } satisfies IpcRequest['session:read']),
+    appendMessage: (sessionId: string, text: string): Promise<IpcResponse['session:append-message']> =>
+      ipcRenderer.invoke('session:append-message', {
+        sessionId,
+        text,
+      } satisfies IpcRequest['session:append-message']),
+    rename: (id: string, title: string): Promise<SessionRef> =>
+      ipcRenderer.invoke('session:rename', { id, title } satisfies IpcRequest['session:rename']),
+    delete: (id: string): Promise<void> =>
+      ipcRenderer.invoke('session:delete', { id } satisfies IpcRequest['session:delete']),
+    adoptToBook: (sessionId: string, bookCreate: IpcRequest['book:create']): Promise<IpcResponse['session:adopt-to-book']> =>
+      ipcRenderer.invoke('session:adopt-to-book', { sessionId, bookCreate } satisfies IpcRequest['session:adopt-to-book']),
+  },
+  uiState: {
+    read: (scope: IpcRequest['ui-state:read']['scope']): Promise<UiState> =>
+      ipcRenderer.invoke('ui-state:read', { scope } satisfies IpcRequest['ui-state:read']),
+    write: (scope: IpcRequest['ui-state:write']['scope'], state: UiState): Promise<void> =>
+      ipcRenderer.invoke('ui-state:write', { scope, state } satisfies IpcRequest['ui-state:write']),
+  },
   fs: {
     listFiles: (dir: string): Promise<FileEntry[]> =>
       ipcRenderer.invoke('fs:list-files', {
@@ -123,6 +157,15 @@ const api = {
     onChapterSaved: (
       cb: (p: RendererEvents['event:chapter-saved']) => void,
     ): (() => void) => subscribe('event:chapter-saved', cb),
+    onSessionCreated: (
+      cb: (p: RendererEvents['event:session-created']) => void,
+    ): (() => void) => subscribe('event:session-created', cb),
+    onSessionUpdated: (
+      cb: (p: RendererEvents['event:session-updated']) => void,
+    ): (() => void) => subscribe('event:session-updated', cb),
+    onSessionDeleted: (
+      cb: (p: RendererEvents['event:session-deleted']) => void,
+    ): (() => void) => subscribe('event:session-deleted', cb),
   },
 } as const
 
@@ -136,4 +179,7 @@ export type {
   ProviderProfile,
   ProviderTestResult,
   AuditGateSummary,
+  Session,
+  SessionRef,
+  UiState,
 }
