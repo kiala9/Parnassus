@@ -1,17 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Session } from '../../../shared/session'
+import type { ChatMessage, Session } from '../../../shared/session'
 
 export interface UseSessionResult {
   session: Session | null
   loading: boolean
   sending: boolean
   error: string | null
+  messageGroups: Map<string, ChatMessage[]>
   appendMessage: (text: string) => Promise<void>
   regenerate: () => Promise<void>
   rewindTo: (messageId: string) => Promise<void>
   editAndResend: (messageId: string, newContent: string) => Promise<void>
+  setActiveVersion: (versionGroupId: string, versionIndex: number) => Promise<void>
   rename: (title: string) => Promise<void>
   clearError: () => void
+}
+
+function activeMessages(session: Session): ChatMessage[] {
+  const active = session.activeVersionByGroup ?? {}
+  return session.messages.filter(
+    (m) => !m.versionGroupId || m.versionIndex === active[m.versionGroupId],
+  )
 }
 
 /**
@@ -65,12 +74,31 @@ export function useSession(sessionId: string | null): UseSessionResult {
   }, [sessionId])
 
   const visibleSession = useMemo(() => {
-    if (!session || pendingReplaceIds.size === 0) return session
+    if (!session) return null
+    let messages = activeMessages(session)
+    if (pendingReplaceIds.size > 0) {
+      messages = messages.filter((m) => !pendingReplaceIds.has(m.id))
+    }
     return {
       ...session,
-      messages: session.messages.filter((m) => !pendingReplaceIds.has(m.id)),
+      messages,
     }
   }, [session, pendingReplaceIds])
+
+  const messageGroups = useMemo(() => {
+    const map = new Map<string, ChatMessage[]>()
+    if (!session) return map
+    for (const msg of session.messages) {
+      if (!msg.versionGroupId) continue
+      const group = map.get(msg.versionGroupId) ?? []
+      group.push(msg)
+      map.set(msg.versionGroupId, group)
+    }
+    for (const group of map.values()) {
+      group.sort((a, b) => (a.versionIndex ?? 0) - (b.versionIndex ?? 0))
+    }
+    return map
+  }, [session])
 
   const appendMessage = useCallback(
     async (text: string) => {
@@ -97,7 +125,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         setError(err.message)
         throw err
       }
-      const lastAssistant = [...(session?.messages ?? [])]
+      const lastAssistant = [...(session ? activeMessages(session) : [])]
         .reverse()
         .find((m) => m.role === 'assistant')
       if (lastAssistant) setPendingReplaceIds(new Set([lastAssistant.id]))
@@ -115,6 +143,25 @@ export function useSession(sessionId: string | null): UseSessionResult {
       }
     },
     [session, sessionId],
+  )
+
+  const setActiveVersion = useCallback(
+    async (versionGroupId: string, versionIndex: number) => {
+      if (!sessionId) {
+        const err = new Error('No active session')
+        setError(err.message)
+        throw err
+      }
+      setError(null)
+      try {
+        await window.muses?.session.setActiveVersion(sessionId, versionGroupId, versionIndex)
+        // event:session-updated will trigger re-read above
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+        throw e
+      }
+    },
+    [sessionId],
   )
 
   const rewindTo = useCallback(
@@ -186,10 +233,12 @@ export function useSession(sessionId: string | null): UseSessionResult {
     loading,
     sending,
     error,
+    messageGroups,
     appendMessage,
     regenerate,
     rewindTo,
     editAndResend,
+    setActiveVersion,
     rename,
     clearError,
   }

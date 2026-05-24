@@ -615,6 +615,18 @@ button{font-family:inherit;cursor:pointer}
 .msg-action:hover{background:var(--surface-hover);color:var(--text-1)}
 .msg-action:disabled{opacity:.38;cursor:not-allowed}
 .msg-action:disabled:hover{background:transparent;color:var(--text-3)}
+.msg-version-nav{
+  display:inline-flex;align-items:center;gap:4px;
+  margin-left:8px;color:var(--text-3);
+  font:400 11px var(--font-sans);
+}
+.msg-version-nav button{
+  width:18px;height:18px;border:none;background:transparent;color:var(--text-3);
+  display:flex;align-items:center;justify-content:center;
+  border-radius:var(--r-sm);font-size:13px;line-height:1;
+}
+.msg-version-nav button:hover:not(:disabled){background:var(--surface-hover);color:var(--text-1)}
+.msg-version-nav button:disabled{opacity:.35;cursor:not-allowed}
 
 .msg-edit-form{
   width:min(540px,100%);

@@ -77,10 +77,14 @@ export function CanvasView({
       />
       <Thread
         messages={sessionState.session?.messages ?? []}
+        messageGroups={sessionState.messageGroups}
         sending={sessionState.sending}
         onRetry={() => sessionState.regenerate()}
         onRewind={handleRewind}
         onEdit={(messageId, newContent) => sessionState.editAndResend(messageId, newContent)}
+        onSetActiveVersion={(groupId, versionIndex) =>
+          sessionState.setActiveVersion(groupId, versionIndex)
+        }
         actionsDisabled={sessionState.sending}
       />
       <Composer

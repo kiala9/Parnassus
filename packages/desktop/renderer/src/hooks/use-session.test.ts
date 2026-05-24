@@ -43,6 +43,7 @@ describe('useSession', () => {
   let regenerateCalls: string[]
   let rewindCalls: { sessionId: string; messageId: string }[]
   let editCalls: { sessionId: string; messageId: string; newContent: string }[]
+  let activeVersionCalls: { sessionId: string; versionGroupId: string; versionIndex: number }[]
 
   beforeEach(() => {
     mockSession = fakeSession()
@@ -51,6 +52,7 @@ describe('useSession', () => {
     regenerateCalls = []
     rewindCalls = []
     editCalls = []
+    activeVersionCalls = []
     ;(globalThis as Record<string, unknown>).window = globalThis.window ?? {}
     ;(globalThis.window as { muses?: unknown }).muses = {
       session: {
@@ -112,6 +114,17 @@ describe('useSession', () => {
             createdAt: '2026-05-24T10:03:00Z',
           }
           return { editedMsg, assistantMsg }
+        }),
+        setActiveVersion: vi.fn(async (sessionId: string, versionGroupId: string, versionIndex: number) => {
+          activeVersionCalls.push({ sessionId, versionGroupId, versionIndex })
+          return {
+            id: sessionId,
+            title: 'untitled',
+            bookId: null,
+            scope: 'scratch',
+            updatedAt: '2026-05-24T10:04:00Z',
+            messageCount: mockSession.messages.length,
+          }
         }),
         rename: vi.fn(async () => mockSession),
       },
@@ -330,6 +343,50 @@ describe('useSession', () => {
       'msg-a1',
       'msg-u2',
       'msg-a2',
+    ])
+  })
+
+  it('setActiveVersion calls IPC without flipping sending', async () => {
+    const { result } = renderHook(() => useSession('session-abc-123456'))
+    await waitFor(() => expect(result.current.session).not.toBeNull())
+
+    let sendingDuringCall: boolean | null = null
+    await act(async () => {
+      const p = result.current.setActiveVersion('grp-1', 0)
+      sendingDuringCall = result.current.sending
+      await p
+    })
+
+    expect(sendingDuringCall).toBe(false)
+    expect(result.current.sending).toBe(false)
+    expect(activeVersionCalls).toEqual([
+      { sessionId: 'session-abc-123456', versionGroupId: 'grp-1', versionIndex: 0 },
+    ])
+  })
+
+  it('visibleSession filters non-active group members and messageGroups exposes raw groups', async () => {
+    const v0 = {
+      ...fakeMessage('msg-a-v0', 'assistant', 'version zero'),
+      versionGroupId: 'grp-visible',
+      versionIndex: 0,
+    }
+    const v1 = {
+      ...fakeMessage('msg-a-v1', 'assistant', 'version one'),
+      versionGroupId: 'grp-visible',
+      versionIndex: 1,
+    }
+    mockSession = fakeSession({
+      activeVersionByGroup: { 'grp-visible': 1 },
+      messages: [fakeMessage('msg-u1', 'user', 'first'), v0, v1],
+    })
+
+    const { result } = renderHook(() => useSession('session-abc-123456'))
+    await waitFor(() => expect(result.current.session).not.toBeNull())
+
+    expect(result.current.session?.messages.map((m) => m.id)).toEqual(['msg-u1', 'msg-a-v1'])
+    expect(result.current.messageGroups.get('grp-visible')?.map((m) => m.id)).toEqual([
+      'msg-a-v0',
+      'msg-a-v1',
     ])
   })
 

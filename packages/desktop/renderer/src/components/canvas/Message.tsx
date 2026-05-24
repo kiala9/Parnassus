@@ -1,17 +1,22 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
+import type { ChatMessage } from '../../../../shared/session'
 
 export interface MessageProps {
   role: 'system' | 'user' | 'assistant'
   content: string
   time?: string
   msgIdx: number
+  versionGroupId: string | undefined
+  versionIndex: number | undefined
+  messageGroups: Map<string, ChatMessage[]>
   isLastAssistant?: boolean
   disabled?: boolean
   onRetry?: (() => void | Promise<void>) | undefined
   onRewind?: (() => void | Promise<void>) | undefined
   onEdit?: ((newContent: string) => Promise<void>) | undefined
+  onSetActiveVersion: ((groupId: string, versionIndex: number) => void | Promise<void>) | undefined
 }
 
 function renderLine(line: string, i: number): ReactNode {
@@ -50,11 +55,15 @@ export function Message({
   content,
   time,
   msgIdx,
+  versionGroupId,
+  versionIndex,
+  messageGroups,
   isLastAssistant = false,
   disabled = false,
   onRetry,
   onRewind,
   onEdit,
+  onSetActiveVersion,
 }: MessageProps) {
   const [showSC, setShowSC] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
@@ -134,6 +143,25 @@ export function Message({
     )
   }
 
+  const group = versionGroupId ? messageGroups.get(versionGroupId) : undefined
+  const groupSize = group?.length ?? 1
+  const currentIndex = versionIndex ?? 0
+  const versionNav =
+    role === 'assistant' && versionGroupId && groupSize > 1
+      ? {
+          groupSize,
+          currentIndex,
+          onPrev:
+            currentIndex > 0 && onSetActiveVersion
+              ? () => onSetActiveVersion(versionGroupId, currentIndex - 1)
+              : undefined,
+          onNext:
+            currentIndex < groupSize - 1 && onSetActiveVersion
+              ? () => onSetActiveVersion(versionGroupId, currentIndex + 1)
+              : undefined,
+        }
+      : undefined
+
   if (role === 'user') {
     return (
       <div className="msg msg-user" data-msg-id={String(msgIdx)}>
@@ -197,6 +225,7 @@ export function Message({
           onRetry={onRetry}
           onRewind={onRewind}
           onSideChat={() => setShowSC(true)}
+          versionNav={versionNav}
         />
       </div>
     </div>

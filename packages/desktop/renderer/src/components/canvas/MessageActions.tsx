@@ -5,6 +5,12 @@ export interface MessageActionsProps {
   role: 'user' | 'assistant'
   isLastAssistant?: boolean
   disabled?: boolean
+  versionNav?: {
+    groupSize: number
+    currentIndex: number
+    onPrev?: (() => void | Promise<void>) | undefined
+    onNext?: (() => void | Promise<void>) | undefined
+  } | undefined
   onSideChat?: (() => void | Promise<void>) | undefined
   onCopy?: (() => void | Promise<void>) | undefined
   onRetry?: (() => void | Promise<void>) | undefined
@@ -40,6 +46,7 @@ export function MessageActions({
   role,
   isLastAssistant = false,
   disabled = false,
+  versionNav,
   onCopy,
   onRetry,
   onEdit,
@@ -75,6 +82,35 @@ export function MessageActions({
           <ActionButton title="侧聊" disabled={disabled || !onSideChat} onClick={onSideChat}>
             <IconSideChat size={12} />
           </ActionButton>
+          {versionNav && (
+            <span className="msg-version-nav">
+              <button
+                type="button"
+                title="上一版本"
+                aria-label="上一版本"
+                disabled={disabled || !versionNav.onPrev}
+                onClick={() => {
+                  if (disabled) return
+                  void versionNav.onPrev?.()
+                }}
+              >
+                ‹
+              </button>
+              <span>{versionNav.currentIndex + 1}/{versionNav.groupSize}</span>
+              <button
+                type="button"
+                title="下一版本"
+                aria-label="下一版本"
+                disabled={disabled || !versionNav.onNext}
+                onClick={() => {
+                  if (disabled) return
+                  void versionNav.onNext?.()
+                }}
+              >
+                ›
+              </button>
+            </span>
+          )}
         </>
       )}
     </div>
