@@ -24,18 +24,22 @@ const DIVISIONS: RsDivisionMeta[] = [
   { id: 'logs', title: 'Logs', icon: <IconTerminal size={14} /> },
 ]
 
-export function RightSidebar() {
+export interface RightSidebarProps {
+  activeSessionId: string | null
+}
+
+export function RightSidebar({ activeSessionId }: RightSidebarProps) {
   const [active, setActive] = useState('transcript')
 
   return (
     <aside className="right-sidebar tabs-mode" aria-label="Right sidebar">
       <RsIconStrip divisions={DIVISIONS} active={active} onChange={setActive} />
       <div className="rs-pane-content">
-        {active === 'transcript' && <TranscriptDivision />}
+        {active === 'transcript' && <TranscriptDivision activeSessionId={activeSessionId} />}
         {active === 'files' && <FilesDivision />}
         {active === 'editor' && <EditorDivision />}
         {active === 'diff' && <DiffDivision />}
-        {active === 'history' && <SessionHistoryDivision />}
+        {active === 'history' && <SessionHistoryDivision activeSessionId={activeSessionId} />}
         {active === 'logs' && <LogsDivision />}
       </div>
     </aside>

@@ -240,7 +240,7 @@ export function App() {
         onOpenSettings={() => setShowSettings(true)}
         noActiveSessionProps={noActiveSessionProps}
       />
-      {rightOpen && <RightSidebar />}
+      {rightOpen && <RightSidebar activeSessionId={activeTabId} />}
       {showPipeline && <MusesPipelinePopover onClose={() => setShowPipeline(false)} />}
       <AddToDialoguePopup
         onAddToDialog={() => window.getSelection()?.removeAllRanges()}

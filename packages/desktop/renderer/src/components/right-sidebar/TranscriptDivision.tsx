@@ -1,95 +1,148 @@
 import { useState } from 'react'
 import { IconSparkle, IconTool, IconUser } from '../icons'
 import { RsTabs, type RsTab } from './RsTabs'
-import { CHAT_PREVIEW, TRANSCRIPT_EVENTS, type TranscriptEvent } from '../../mock-data'
+import { useSession } from '../../hooks/use-session'
+import type { ChatMessage, SessionEvent } from '../../../../shared/session'
 
 type View = 'chat' | 'timeline'
 
-function TranscriptChat() {
+export interface TranscriptDivisionProps {
+  activeSessionId: string | null
+}
+
+function formatTime(iso: string): string {
+  const d = new Date(iso)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function TranscriptChat({ messages }: { messages: ChatMessage[] }) {
+  if (messages.length === 0) {
+    return <div className="rs-empty">暂无消息</div>
+  }
   return (
     <div className="rs-chat">
-      {CHAT_PREVIEW.map((m, i) => (
-        <div key={i} className={`rs-chat-msg rs-chat-${m.role}`}>
-          <div className="rs-chat-bubble">{m.text}</div>
-          <span className="rs-chat-time">{m.time}</span>
+      {messages.map((m) => (
+        <div key={m.id} className={`rs-chat-msg rs-chat-${m.role}`}>
+          <div className="rs-chat-bubble">{m.content}</div>
+          <span className="rs-chat-time">{formatTime(m.createdAt)}</span>
         </div>
       ))}
     </div>
   )
 }
 
-function TranscriptEventRow({ type, label, time, detail }: TranscriptEvent) {
-  return (
-    <div className={`tx-event tx-event-${type}`}>
-      <div className="tx-icon-col">
-        <span className="tx-icon-pill">
-          {type === 'user' && <IconUser size={10} />}
-          {type === 'model' && <IconSparkle size={10} />}
-          {type === 'tool' && <IconTool size={10} />}
-          {type === 'active' && <span className="tx-dot-active" />}
-        </span>
-      </div>
-      <div className="tx-body">
-        <div className="tx-row">
-          <span className="tx-label">{label}</span>
-          {time && <span className="tx-time">{time}</span>}
-        </div>
-        {detail && <div className="tx-detail">{detail}</div>}
-      </div>
-    </div>
-  )
+function eventIcon(type: SessionEvent['type']) {
+  switch (type) {
+    case 'user-message': return <IconUser size={10} />
+    case 'assistant-message': return <IconSparkle size={10} />
+    case 'llm-call': return <IconSparkle size={10} />
+    case 'error': return <IconTool size={10} />
+  }
 }
 
-function TranscriptTimeline() {
+function eventLabel(type: SessionEvent['type']): string {
+  switch (type) {
+    case 'user-message': return '用户消息'
+    case 'assistant-message': return '模型回复'
+    case 'llm-call': return 'model.invoke'
+    case 'error': return '错误'
+  }
+}
+
+// Since all functions in production code must be fully type-safe and 0 any, we explicitly type the event parameter here.
+function eventDetail(e: SessionEvent): string | undefined {
+  if (e.type === 'llm-call' && e.detail) {
+    const { model, latencyMs, tokens } = e.detail
+    const parts: string[] = []
+    if (model) parts.push(model)
+    if (latencyMs != null) parts.push(`${(latencyMs / 1000).toFixed(1)}s`)
+    if (tokens) parts.push(`${tokens.prompt + tokens.completion} tok`)
+    return parts.join(' · ') || undefined
+  }
+  if (e.type === 'error' && e.detail?.errorMessage) return e.detail.errorMessage
+  return undefined
+}
+
+function TranscriptTimeline({ events }: { events: SessionEvent[] }) {
+  if (events.length === 0) {
+    return <div className="rs-empty">暂无事件</div>
+  }
   return (
     <div className="tx-events">
-      {TRANSCRIPT_EVENTS.map((e, i) => (
-        <TranscriptEventRow key={i} {...e} />
+      {events.map((e) => (
+        <div key={e.id} className={`tx-event tx-event-${e.type}`}>
+          <div className="tx-icon-col">
+            <span className="tx-icon-pill">{eventIcon(e.type)}</span>
+          </div>
+          <div className="tx-body">
+            <div className="tx-row">
+              <span className="tx-label">{eventLabel(e.type)}</span>
+              <span className="tx-time">{formatTime(e.at)}</span>
+            </div>
+            {eventDetail(e) && <div className="tx-detail">{eventDetail(e)}</div>}
+          </div>
+        </div>
       ))}
     </div>
   )
 }
 
-export function TranscriptDivision() {
+export function TranscriptDivision({ activeSessionId }: TranscriptDivisionProps) {
+  const { session } = useSession(activeSessionId)
   const [view, setView] = useState<View>('chat')
   const [agents, setAgents] = useState<RsTab[]>([
     { id: 'muses', title: 'Muses' },
     { id: 'style', title: '文风审校' },
   ])
-  const [activeId, setActiveId] = useState('muses')
+  const [activeAgentId, setActiveAgentId] = useState('muses')
+
+  if (!activeSessionId) {
+    return <div className="rs-empty">无会话</div>
+  }
+
+  if (activeAgentId === 'style') {
+    return (
+      <>
+        <RsTabs
+          tabs={agents}
+          activeId={activeAgentId}
+          onSelect={setActiveAgentId}
+          onClose={(id) => setAgents((prev) => prev.filter((t) => t.id !== id))}
+          onAdd={() => {
+            const id = `a${Date.now()}`
+            setAgents((prev) => [...prev, { id, title: '新 Agent' }])
+            setActiveAgentId(id)
+          }}
+        />
+        <div className="rs-coming-soon">Coming soon — 文风审校 agent (P5+)</div>
+      </>
+    )
+  }
 
   return (
     <>
       <RsTabs
         tabs={agents}
-        activeId={activeId}
-        onSelect={setActiveId}
+        activeId={activeAgentId}
+        onSelect={setActiveAgentId}
         onClose={(id) => setAgents((prev) => prev.filter((t) => t.id !== id))}
         onAdd={() => {
           const id = `a${Date.now()}`
           setAgents((prev) => [...prev, { id, title: '新 Agent' }])
-          setActiveId(id)
+          setActiveAgentId(id)
         }}
       />
       <div className="rs-view-toggle">
-        <button
-          className={view === 'chat' ? 'rs-vt-active' : ''}
-          onClick={() => setView('chat')}
-        >
+        <button className={view === 'chat' ? 'rs-vt-active' : ''} onClick={() => setView('chat')}>
           对话
         </button>
-        <button
-          className={view === 'timeline' ? 'rs-vt-active' : ''}
-          onClick={() => setView('timeline')}
-        >
+        <button className={view === 'timeline' ? 'rs-vt-active' : ''} onClick={() => setView('timeline')}>
           时间线
         </button>
-        <span className="rs-vt-status">
-          <span className="tx-running-dot" />
-          进行中
-        </span>
       </div>
-      {view === 'chat' ? <TranscriptChat /> : <TranscriptTimeline />}
+      {view === 'chat'
+        ? <TranscriptChat messages={session?.messages ?? []} />
+        : <TranscriptTimeline events={session?.events ?? []} />}
     </>
   )
 }

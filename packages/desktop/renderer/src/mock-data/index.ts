@@ -39,42 +39,7 @@ export const SEARCH_RESULTS = {
   ] as SearchMessageResult[],
 }
 
-// Transcript division (right sidebar)
-export interface ChatPreviewMessage {
-  role: 'user' | 'assistant'
-  time: string
-  text: string
-}
 
-export const CHAT_PREVIEW: ChatPreviewMessage[] = [
-  { role: 'user', time: '10:14', text: '这段过渡太平了，帮我看一下…' },
-  {
-    role: 'assistant',
-    time: '10:14',
-    text: '这段的问题在于动作和感受被平行陈述——读者跟不上人物的内心节奏。试两个方向…',
-  },
-  { role: 'user', time: '10:16', text: '方向二更接近，但最后一句太直白了…' },
-  { role: 'assistant', time: '10:17', text: '修订版：…杯里的水纹还没平。以物写心。' },
-]
-
-export type TranscriptEventType = 'user' | 'model' | 'tool' | 'active'
-
-export interface TranscriptEvent {
-  type: TranscriptEventType
-  label: string
-  time?: string
-  detail?: string
-}
-
-export const TRANSCRIPT_EVENTS: TranscriptEvent[] = [
-  { type: 'user', label: '用户消息', time: '10:14', detail: '这段过渡太平了，帮我看一下…' },
-  { type: 'model', label: 'model.invoke', time: '10:14', detail: 'deepseek-v4 · 1.8s · 412 tok' },
-  { type: 'tool', label: 'read_file', time: '10:14', detail: '第三章.md · 4,127 字' },
-  { type: 'model', label: 'model.invoke', time: '10:14', detail: 'deepseek-v4 · 2.4s · 856 tok' },
-  { type: 'user', label: '用户消息', time: '10:16', detail: '方向二更接近…' },
-  { type: 'model', label: 'model.invoke', time: '10:17', detail: 'deepseek-v4 · 1.6s · 384 tok' },
-  { type: 'active', label: '正在生成…', detail: '模型推理中' },
-]
 
 // Files tree (right sidebar)
 export interface FileTreeItem {
@@ -94,20 +59,7 @@ export const FILE_TREE: FileTreeItem[] = [
   { kind: 'folder', name: 'research/', depth: 0, open: false },
 ]
 
-// Session history (right sidebar)
-export interface HistoryItem {
-  time: string
-  title: string
-  active?: boolean
-}
 
-export const HISTORY: HistoryItem[] = [
-  { time: '今天 10:17', title: '第三章修订（当前）', active: true },
-  { time: '今天 10:14', title: '第三章修订 · 第一轮' },
-  { time: '昨天 21:30', title: '第二章结构讨论' },
-  { time: '3 天前', title: '开场设定' },
-  { time: '1 周前', title: '人物原型梳理' },
-]
 
 // Logs (right sidebar)
 export type LogLevel = 'info' | 'debug' | 'warn' | 'error'
