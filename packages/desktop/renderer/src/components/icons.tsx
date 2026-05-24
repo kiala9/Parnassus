@@ -1,0 +1,282 @@
+import type { PropsWithChildren, SVGProps } from 'react'
+
+export type IconProps = Omit<SVGProps<SVGSVGElement>, 'children'> & { size?: number }
+
+const Ic = ({ children, size = 16, ...p }: PropsWithChildren<IconProps>) => (
+  <svg
+    viewBox="0 0 16 16"
+    width={size}
+    height={size}
+    fill="none"
+    stroke="currentColor"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    xmlns="http://www.w3.org/2000/svg"
+    {...p}
+  >
+    {children}
+  </svg>
+)
+
+export const IconSidebarLeft = (p: IconProps) => (
+  <Ic {...p}>
+    <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="2.25" strokeWidth="1.35" />
+    <line x1="5.75" y1="2.5" x2="5.75" y2="13.5" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconSearch = (p: IconProps) => (
+  <Ic {...p}>
+    <circle cx="7.2" cy="7.2" r="4.2" strokeWidth="1.35" />
+    <line x1="10.4" y1="10.4" x2="13.8" y2="13.8" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconPlus = (p: IconProps) => (
+  <Ic {...p}>
+    <line x1="8" y1="3" x2="8" y2="13" strokeWidth="1.4" />
+    <line x1="3" y1="8" x2="13" y2="8" strokeWidth="1.4" />
+  </Ic>
+)
+
+export const IconX = (p: IconProps) => (
+  <Ic {...p}>
+    <line x1="4.5" y1="4.5" x2="11.5" y2="11.5" strokeWidth="1.4" />
+    <line x1="11.5" y1="4.5" x2="4.5" y2="11.5" strokeWidth="1.4" />
+  </Ic>
+)
+
+export const IconMinus = (p: IconProps) => (
+  <Ic {...p}>
+    <line x1="3.5" y1="8" x2="12.5" y2="8" strokeWidth="1.4" />
+  </Ic>
+)
+
+export const IconMaximize = (p: IconProps) => (
+  <Ic {...p}>
+    <rect x="3" y="3" width="10" height="10" rx="1.5" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconBook = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M3.5 2.5C3.5 2.5 5.2 2 8 2s4.5.5 4.5.5v11C12.5 13 10.8 12.5 8 12.5s-4.5.5-4.5.5V2.5Z" strokeWidth="1.35" />
+    <line x1="8" y1="2.1" x2="8" y2="12.4" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconSettings = (p: IconProps) => (
+  <Ic {...p}>
+    <circle cx="8" cy="8" r="2.4" strokeWidth="1.35" />
+    <path d="M8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconChevronDown = (p: IconProps) => (
+  <Ic {...p}>
+    <polyline points="4,6.5 8,10.5 12,6.5" strokeWidth="1.4" />
+  </Ic>
+)
+
+export const IconChevronRight = (p: IconProps) => (
+  <Ic {...p}>
+    <polyline points="6.5,4 10.5,8 6.5,12" strokeWidth="1.4" />
+  </Ic>
+)
+
+export const IconFileText = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M4.5 1.5h5L12 4v10.5H4.5z" strokeWidth="1.35" />
+    <polyline points="9.5,1.5 9.5,4 12,4" strokeWidth="1.35" />
+    <line x1="6.2" y1="7" x2="10" y2="7" strokeWidth="1.35" />
+    <line x1="6.2" y1="9.5" x2="10" y2="9.5" strokeWidth="1.35" />
+    <line x1="6.2" y1="12" x2="8.2" y2="12" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconGitBranch = (p: IconProps) => (
+  <Ic {...p}>
+    <circle cx="4.5" cy="3.5" r="1.5" strokeWidth="1.35" />
+    <circle cx="4.5" cy="12.5" r="1.5" strokeWidth="1.35" />
+    <circle cx="11.5" cy="5.5" r="1.5" strokeWidth="1.35" />
+    <line x1="4.5" y1="5" x2="4.5" y2="11" strokeWidth="1.35" />
+    <path d="M4.5 5C4.5 3 11.5 3 11.5 5.5" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconExternalLink = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M7 3H3.5A1.5 1.5 0 0 0 2 4.5v8A1.5 1.5 0 0 0 3.5 14h8A1.5 1.5 0 0 0 13 12.5V9" strokeWidth="1.35" />
+    <polyline points="9.5,2 14,2 14,6.5" strokeWidth="1.35" />
+    <line x1="14" y1="2" x2="8.5" y2="7.5" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconSparkle = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M8 2l1.2 3.6L13 8l-3.8 2.4L8 14l-1.2-3.6L3 8l3.8-2.4Z" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconArrowUp = (p: IconProps) => (
+  <Ic {...p}>
+    <polyline points="4,7.5 8,3.5 12,7.5" strokeWidth="1.5" />
+    <line x1="8" y1="3.5" x2="8" y2="13" strokeWidth="1.5" />
+  </Ic>
+)
+
+export const IconCheck = (p: IconProps) => (
+  <Ic {...p}>
+    <polyline points="3,8.5 6.5,12 13,4.5" strokeWidth="1.6" />
+  </Ic>
+)
+
+export const IconSidebarRight = (p: IconProps) => (
+  <Ic {...p}>
+    <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="2.25" strokeWidth="1.35" />
+    <line x1="10.25" y1="2.5" x2="10.25" y2="13.5" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconFolder = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5z" strokeWidth="1.3" />
+  </Ic>
+)
+
+export const IconHexagon = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M8 1.5l5.5 3.25v6.5L8 14.5l-5.5-3.25v-6.5z" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconTerminal = (p: IconProps) => (
+  <Ic {...p}>
+    <polyline points="3.5,5 6.5,8 3.5,11" strokeWidth="1.55" />
+    <line x1="8" y1="11.5" x2="13" y2="11.5" strokeWidth="1.55" />
+  </Ic>
+)
+
+export const IconWand = (p: IconProps) => (
+  <Ic {...p}>
+    <line x1="11" y1="3" x2="13" y2="5" strokeWidth="1.4" />
+    <path d="M2 13l9-9 2 2-9 9z" strokeWidth="1.35" />
+    <line x1="9.5" y1="2.2" x2="10" y2="2.8" strokeWidth="1.4" />
+    <line x1="13.5" y1="6.5" x2="14" y2="7" strokeWidth="1.4" />
+  </Ic>
+)
+
+export const IconImport = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M3 10v3a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" strokeWidth="1.35" />
+    <polyline points="5,7.5 8,10.5 11,7.5" strokeWidth="1.35" />
+    <line x1="8" y1="2" x2="8" y2="10.5" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconTrending = (p: IconProps) => (
+  <Ic {...p}>
+    <polyline points="2,12 5.5,8.5 8,10.5 11.5,5.5 14,3" strokeWidth="1.4" />
+    <polyline points="10.5,3 14,3 14,6.5" strokeWidth="1.4" />
+  </Ic>
+)
+
+export const IconActivity = (p: IconProps) => (
+  <Ic {...p}>
+    <polyline points="1.5,8.5 4,8.5 6,3 10,13 12,8.5 14.5,8.5" strokeWidth="1.4" />
+  </Ic>
+)
+
+export const IconCopy = (p: IconProps) => (
+  <Ic {...p}>
+    <rect x="4.5" y="3" width="8.5" height="10" rx="1.2" strokeWidth="1.3" />
+    <path d="M2.5 11.5V2.5a1 1 0 0 1 1-1H10" strokeWidth="1.3" />
+  </Ic>
+)
+
+export const IconRetry = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M14 8a6 6 0 1 1-1.76-4.24" strokeWidth="1.35" />
+    <polyline points="14,1.5 14,4.5 11,4.5" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconEdit = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M11 2.5l2.5 2.5L5 13.5l-3 .5.5-3z" strokeWidth="1.3" />
+  </Ic>
+)
+
+export const IconRewind = (p: IconProps) => (
+  <Ic {...p}>
+    <polygon points="13,2.5 6,8 13,13.5" strokeWidth="1.3" />
+    <line x1="3" y1="2.5" x2="3" y2="13.5" strokeWidth="1.5" />
+  </Ic>
+)
+
+export const IconSideChat = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M2 4a1 1 0 0 1 1-1h5.5a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5L2.5 11V4z" strokeWidth="1.3" />
+    <path d="M10.5 7H13a1 1 0 0 1 1 1v3.5l-2-1.3h-1.5a1 1 0 0 1-1-1V9.5" strokeWidth="1.3" />
+  </Ic>
+)
+
+export const IconShield = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M8 1.5L3 3.5v4.5c0 3 2 5 5 6.5 3-1.5 5-3.5 5-6.5V3.5l-5-2z" strokeWidth="1.3" />
+  </Ic>
+)
+
+export const IconUser = (p: IconProps) => (
+  <Ic {...p}>
+    <circle cx="8" cy="5.5" r="2.5" strokeWidth="1.3" />
+    <path d="M3 14c0-3 2.5-5 5-5s5 2 5 5" strokeWidth="1.3" />
+  </Ic>
+)
+
+export const IconTool = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M10 1.5L14.5 6l-1.5 1.5-4.5-4.5 1.5-1.5z" strokeWidth="1.3" />
+    <path d="M9 3L2 10v3.5h3.5L12.5 6.5" strokeWidth="1.3" />
+  </Ic>
+)
+
+export const IconWorkflow = (p: IconProps) => (
+  <Ic {...p}>
+    <rect x="2" y="2" width="4" height="4" rx="0.8" strokeWidth="1.3" />
+    <rect x="10" y="2" width="4" height="4" rx="0.8" strokeWidth="1.3" />
+    <rect x="6" y="10" width="4" height="4" rx="0.8" strokeWidth="1.3" />
+    <path d="M4 6v2a2 2 0 0 0 2 2M12 6v2a2 2 0 0 1-2 2" strokeWidth="1.3" />
+  </Ic>
+)
+
+export const IconDiff = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M4.5 1.5h5L12 4v10.5H4.5z" strokeWidth="1.3" />
+    <polyline points="9.5,1.5 9.5,4 12,4" strokeWidth="1.3" />
+    <line x1="8" y1="6.5" x2="8" y2="10.5" strokeWidth="1.4" />
+    <line x1="6" y1="8.5" x2="10" y2="8.5" strokeWidth="1.4" />
+    <line x1="6" y1="12.5" x2="10" y2="12.5" strokeWidth="1.4" />
+  </Ic>
+)
+
+export const IconQuote = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M3 9V6.5C3 5 4 4 5.5 4v1.5C5 5.5 4.5 6 4.5 6.5v.2H6V9H3z" fill="currentColor" stroke="none" />
+    <path d="M8.5 9V6.5C8.5 5 9.5 4 11 4v1.5c-0.5 0-1 0.5-1 1v.2h1.5V9H8.5z" fill="currentColor" stroke="none" />
+  </Ic>
+)
+
+export const IconPaperclip = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M11 4l-5.5 5.5a1.8 1.8 0 0 0 2.6 2.6L13 7a3 3 0 0 0-4.3-4.3L2.8 8.7" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconHistory = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9" strokeWidth="1.35" />
+    <polyline points="2,2 2,5 5,5" strokeWidth="1.35" />
+    <polyline points="8,5 8,8 10.5,9.5" strokeWidth="1.35" />
+  </Ic>
+)

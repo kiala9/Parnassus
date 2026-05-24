@@ -1,0 +1,100 @@
+import { app, BrowserWindow, ipcMain } from 'electron'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+import { wireEventBridge } from './ipc/event-bridge'
+import { wireChatHandlers } from './ipc/chat-handlers'
+import { wirePipelineHandlers } from './ipc/pipeline-handlers'
+import { wireSettingsHandlers } from './ipc/settings-handlers'
+import { wireFsHandlers } from './ipc/fs-handlers'
+import { wireProviderHandlers } from './ipc/provider-handlers'
+import { wireDialogHandlers } from './ipc/dialog-handlers'
+import { stopLogsTail, wireLogsTail } from './ipc/logs-tail'
+import { settingsStore } from './stores/settings-store'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+
+function createWindow(): BrowserWindow {
+  const bounds = settingsStore.get('windowBounds')
+  const win = new BrowserWindow({
+    width: bounds?.width ?? 1400,
+    height: bounds?.height ?? 900,
+    ...(bounds?.x !== undefined ? { x: bounds.x } : {}),
+    ...(bounds?.y !== undefined ? { y: bounds.y } : {}),
+    minWidth: 960,
+    minHeight: 600,
+    frame: false,
+    titleBarStyle: 'hidden',
+    backgroundColor: '#181311',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      sandbox: false,
+    },
+  })
+
+  if (process.env['ELECTRON_RENDERER_URL']) {
+    void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    win.webContents.openDevTools({ mode: 'detach' })
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+
+  win.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    console.error('[renderer load failed]', code, desc, url)
+  })
+  win.webContents.on('render-process-gone', (_e, details) => {
+    console.error('[render process gone]', details)
+  })
+
+  const saveBounds = () => {
+    if (win.isDestroyed()) return
+    const b = win.getBounds()
+    settingsStore.set('windowBounds', b)
+  }
+  win.on('close', saveBounds)
+  win.on('resized', saveBounds)
+  win.on('moved', saveBounds)
+
+  return win
+}
+
+function wireWindowControls(): void {
+  ipcMain.on('window:minimize', (e) =>
+    BrowserWindow.fromWebContents(e.sender)?.minimize(),
+  )
+  ipcMain.on('window:maximize', (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender)
+    if (!w) return
+    if (w.isMaximized()) w.unmaximize()
+    else w.maximize()
+  })
+  ipcMain.on('window:close', (e) =>
+    BrowserWindow.fromWebContents(e.sender)?.close(),
+  )
+}
+
+void app.whenReady().then(() => {
+  wireWindowControls()
+  wireEventBridge()
+  wireChatHandlers()
+  wirePipelineHandlers()
+  wireSettingsHandlers()
+  wireFsHandlers()
+  wireProviderHandlers()
+  wireDialogHandlers()
+  wireLogsTail()
+
+  createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('before-quit', () => {
+  stopLogsTail()
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})

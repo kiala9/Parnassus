@@ -1,0 +1,90 @@
+import { BrowserWindow } from 'electron'
+import chokidar, { type FSWatcher } from 'chokidar'
+import { promises as fs } from 'node:fs'
+import { join } from 'node:path'
+import type { LogLine } from '../../shared/ipc-contract'
+
+interface DecisionRecord {
+  ts?: string
+  level?: string
+  type?: string
+  msg?: string
+  agent?: string
+  [k: string]: unknown
+}
+
+let watcher: FSWatcher | null = null
+let cursor = 0
+
+function recordToLine(rec: DecisionRecord): LogLine {
+  const time = (rec.ts ?? new Date().toISOString()).slice(11, 19)
+  const levelRaw = String(rec.level ?? 'info').toLowerCase()
+  const level: LogLine['level'] =
+    levelRaw === 'debug' || levelRaw === 'warn' || levelRaw === 'error'
+      ? levelRaw
+      : 'info'
+  const text = rec.msg ?? rec.type ?? JSON.stringify(rec)
+  return { time, level, text: rec.agent ? `${rec.agent} · ${text}` : text }
+}
+
+async function readNewLines(file: string): Promise<LogLine[]> {
+  try {
+    const stat = await fs.stat(file)
+    if (stat.size <= cursor) {
+      cursor = stat.size
+      return []
+    }
+    const handle = await fs.open(file, 'r')
+    try {
+      const length = stat.size - cursor
+      const buf = Buffer.alloc(length)
+      await handle.read(buf, 0, length, cursor)
+      cursor = stat.size
+      const lines: LogLine[] = []
+      for (const raw of buf.toString('utf-8').split('\n')) {
+        if (!raw.trim()) continue
+        try {
+          lines.push(recordToLine(JSON.parse(raw) as DecisionRecord))
+        } catch {
+          // tolerate malformed lines
+        }
+      }
+      return lines
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return []
+  }
+}
+
+export function wireLogsTail(): void {
+  const path = join(process.cwd(), '.swarm', 'decisions.jsonl')
+
+  const dispatch = async () => {
+    const lines = await readNewLines(path)
+    if (lines.length === 0) return
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (w.isDestroyed()) continue
+      for (const l of lines) w.webContents.send('event:log', l)
+    }
+  }
+
+  // Seed cursor at file end so we only push *new* lines after the app starts.
+  fs.stat(path)
+    .then((s) => {
+      cursor = s.size
+    })
+    .catch(() => {
+      cursor = 0
+    })
+
+  watcher = chokidar.watch(path, { persistent: true, ignoreInitial: true })
+  watcher.on('add', dispatch)
+  watcher.on('change', dispatch)
+}
+
+export function stopLogsTail(): void {
+  void watcher?.close()
+  watcher = null
+}

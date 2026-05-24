@@ -1,0 +1,224 @@
+/**
+ * IPC contract between Electron main and renderer.
+ * Both sides import these types to keep the wire format consistent.
+ *
+ * P1 additions (2026-05-24): provider:* / book:* / pipeline:begin-chapter-* /
+ * dialog:pick-folder channels + 5 new event types. Existing channels are
+ * unchanged.
+ */
+
+import type { MusesEvent } from '@muses/writing-contracts'
+
+export type Theme = 'dark' | 'light'
+
+// ── Shared payload types ────────────────────────────────────────────────────
+
+export interface PipelineStatus {
+  bookId: string | null
+  phase: string
+  chapter: number | null
+  chapterTag: string | null
+  hasPipeline: boolean
+}
+
+export interface ChatMessage {
+  role: 'assistant'
+  content: string
+  time: string
+  sessionId: string
+  tokens?: { prompt: number; completion: number }
+}
+
+export interface FileEntry {
+  name: string
+  path: string
+  isDir: boolean
+}
+
+export interface LogLine {
+  time: string
+  level: 'info' | 'debug' | 'warn' | 'error'
+  text: string
+}
+
+// ── P1 new types ────────────────────────────────────────────────────────────
+
+export interface ProviderProfile {
+  id: string
+  label: string
+  baseURL: string
+  apiKey: string          // plaintext over IPC; encrypted at rest via safeStorage
+  defaultModel: string
+  temperature: number
+  maxTokens?: number
+  isActive: boolean
+}
+
+export interface BookSummary {
+  path: string
+  bookId: string
+  bookTitle: string
+  genre: string
+  platform: string
+  targetChapters: number
+  chapterWordCount: number
+  brief?: string
+  lastOpenedAt: string
+  currentChapter: number | null
+  currentPhase: string                       // PipelinePhase as string for IPC stability
+  totalChapters: number
+  hasBookBible: boolean
+}
+
+export type ChapterTagLite =
+  | 'opening' | 'buildup' | 'climax' | 'aftermath' | 'transit' | 'filler'
+
+export interface ProviderTestResult {
+  ok: boolean
+  latencyMs: number
+  modelEcho?: string
+  error?: string
+}
+
+// Subset of AuditReport surfaced to the renderer for the revise-gate panel.
+export interface AuditGateSummary {
+  moduleResults: Array<{
+    module: 'prose-surface' | 'memo-compliance' | 'continuity' | 'structural'
+    passed: boolean
+    issueCount: number
+    topIssues: string[]                      // up to 5 short bullet summaries
+  }>
+  totalIssues: number
+}
+
+// ── Request channels (renderer → main, await for reply) ────────────────────
+
+export interface IpcRequest {
+  // existing
+  'chat:send': { sessionId: string; text: string }
+  'fs:list-files': { dir: string }
+  'fs:read-chapter': { chapter: number }
+  'pipeline:status': void
+  'settings:get-theme': void
+  'settings:set-theme': { theme: Theme }
+
+  // P1: providers
+  'provider:list': void
+  'provider:add': ProviderProfile
+  'provider:remove': { id: string }
+  'provider:set-active': { id: string }
+  'provider:test': { id: string }
+
+  // P1: books
+  'book:list-recent': void
+  'book:open': { path: string }
+  'book:create': {
+    path: string
+    bookTitle: string
+    genre: string
+    platform: string
+    targetChapters: number
+    chapterWordCount: number
+    brief?: string
+  }
+  'book:get-current': void
+  'book:close': void
+
+  // P1: pipeline orchestrator
+  'pipeline:begin-chapter-full-run': {
+    chapter: number
+    tag?: ChapterTagLite
+  }
+  'pipeline:resolve-revise-gate': {
+    runId: string
+    action: 'skip' | 'run'
+  }
+  'pipeline:abort': void
+
+  // P1: native folder picker (used by NewBookWizard)
+  'dialog:pick-folder': void
+}
+
+// ── Response channels (matched 1:1 to requests) ────────────────────────────
+
+export interface IpcResponse {
+  // existing
+  'chat:send': ChatMessage
+  'fs:list-files': FileEntry[]
+  'fs:read-chapter': string
+  'pipeline:status': PipelineStatus
+  'settings:get-theme': Theme
+  'settings:set-theme': void
+
+  // P1: providers
+  'provider:list': ProviderProfile[]         // apiKey field redacted to '***'
+  'provider:add': ProviderProfile
+  'provider:remove': void
+  'provider:set-active': void
+  'provider:test': ProviderTestResult
+
+  // P1: books
+  'book:list-recent': BookSummary[]
+  'book:open': BookSummary
+  'book:create': BookSummary
+  'book:get-current': BookSummary | null
+  'book:close': void
+
+  // P1: pipeline orchestrator
+  'pipeline:begin-chapter-full-run': { runId: string }
+  'pipeline:resolve-revise-gate': void
+  'pipeline:abort': void
+
+  // P1: native folder picker
+  'dialog:pick-folder': { path: string | null }
+}
+
+export type IpcChannel = keyof IpcRequest
+
+// ── One-way events from main → renderer ────────────────────────────────────
+// Current bridge in main/ipc/event-bridge.ts only forwards EventBus.onAny()
+// as 'event:muses'. 'event:log' is sent from main/ipc/logs-tail.ts. The new
+// P1 events below are emitted by the pipeline orchestrator directly via
+// webContents.send (see main/ipc/pipeline-handlers.ts).
+
+export interface RendererEvents {
+  // existing
+  'event:muses': MusesEvent
+  'event:log': LogLine
+
+  // P1
+  'event:pipeline-phase': {
+    runId: string
+    phase: string                            // PipelinePhase as string
+    chapter: number | null
+  }
+  'event:gate-auto-approved': {
+    runId: string
+    gate: 'plan' | 'consolidation' | 'chapter-proposal' | 'book-bible'
+    chapter: number
+  }
+  'event:revise-gate-pending': {
+    runId: string
+    chapter: number
+    auditReport: AuditGateSummary
+    suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
+  }
+  'event:run-error': {
+    runId: string
+    phase: string
+    message: string
+    retriable: boolean
+  }
+  'event:run-completed': {
+    runId: string
+    chapter: number
+    chapterPath: string
+    durationMs: number
+    totalTokens: { prompt: number; completion: number }
+    totalCostUsd: number
+  }
+  'event:chapter-saved': {
+    chapter: number
+    path: string
+  }
+}

@@ -1,0 +1,139 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type {
+  AuditGateSummary,
+  BookSummary,
+  ChatMessage,
+  ChapterTagLite,
+  FileEntry,
+  IpcRequest,
+  LogLine,
+  PipelineStatus,
+  ProviderProfile,
+  ProviderTestResult,
+  RendererEvents,
+  Theme,
+} from '../shared/ipc-contract'
+import type { MusesEvent } from '@muses/writing-contracts'
+
+function subscribe<K extends keyof RendererEvents>(
+  channel: K,
+  cb: (payload: RendererEvents[K]) => void,
+): () => void {
+  const handler = (_: unknown, payload: RendererEvents[K]) => cb(payload)
+  ipcRenderer.on(channel, handler)
+  return () => ipcRenderer.removeListener(channel, handler)
+}
+
+const api = {
+  window: {
+    minimize: (): void => ipcRenderer.send('window:minimize'),
+    maximize: (): void => ipcRenderer.send('window:maximize'),
+    close: (): void => ipcRenderer.send('window:close'),
+  },
+  chat: {
+    send: (sessionId: string, text: string): Promise<ChatMessage> =>
+      ipcRenderer.invoke('chat:send', {
+        sessionId,
+        text,
+      } satisfies IpcRequest['chat:send']),
+  },
+  pipeline: {
+    status: (): Promise<PipelineStatus> => ipcRenderer.invoke('pipeline:status'),
+    beginChapterFullRun: (
+      input: IpcRequest['pipeline:begin-chapter-full-run'],
+    ): Promise<{ runId: string }> =>
+      ipcRenderer.invoke('pipeline:begin-chapter-full-run', input),
+    resolveReviseGate: (
+      input: IpcRequest['pipeline:resolve-revise-gate'],
+    ): Promise<void> =>
+      ipcRenderer.invoke('pipeline:resolve-revise-gate', input),
+    abort: (): Promise<void> => ipcRenderer.invoke('pipeline:abort'),
+  },
+  provider: {
+    list: (): Promise<ProviderProfile[]> => ipcRenderer.invoke('provider:list'),
+    add: (profile: ProviderProfile): Promise<ProviderProfile> =>
+      ipcRenderer.invoke('provider:add', profile),
+    remove: (id: string): Promise<void> =>
+      ipcRenderer.invoke('provider:remove', {
+        id,
+      } satisfies IpcRequest['provider:remove']),
+    setActive: (id: string): Promise<void> =>
+      ipcRenderer.invoke('provider:set-active', {
+        id,
+      } satisfies IpcRequest['provider:set-active']),
+    test: (id: string): Promise<ProviderTestResult> =>
+      ipcRenderer.invoke('provider:test', {
+        id,
+      } satisfies IpcRequest['provider:test']),
+  },
+  book: {
+    listRecent: (): Promise<BookSummary[]> =>
+      ipcRenderer.invoke('book:list-recent'),
+    open: (path: string): Promise<BookSummary> =>
+      ipcRenderer.invoke('book:open', {
+        path,
+      } satisfies IpcRequest['book:open']),
+    create: (input: IpcRequest['book:create']): Promise<BookSummary> =>
+      ipcRenderer.invoke('book:create', input),
+    getCurrent: (): Promise<BookSummary | null> =>
+      ipcRenderer.invoke('book:get-current'),
+    close: (): Promise<void> => ipcRenderer.invoke('book:close'),
+  },
+  fs: {
+    listFiles: (dir: string): Promise<FileEntry[]> =>
+      ipcRenderer.invoke('fs:list-files', {
+        dir,
+      } satisfies IpcRequest['fs:list-files']),
+    readChapter: (chapter: number): Promise<string> =>
+      ipcRenderer.invoke('fs:read-chapter', {
+        chapter,
+      } satisfies IpcRequest['fs:read-chapter']),
+  },
+  settings: {
+    getTheme: (): Promise<Theme> => ipcRenderer.invoke('settings:get-theme'),
+    setTheme: (theme: Theme): Promise<void> =>
+      ipcRenderer.invoke('settings:set-theme', {
+        theme,
+      } satisfies IpcRequest['settings:set-theme']),
+  },
+  dialog: {
+    pickFolder: (): Promise<{ path: string | null }> =>
+      ipcRenderer.invoke('dialog:pick-folder'),
+  },
+  events: {
+    onMusesEvent: (cb: (event: MusesEvent) => void): (() => void) =>
+      subscribe('event:muses', cb),
+    onLog: (cb: (line: LogLine) => void): (() => void) =>
+      subscribe('event:log', cb),
+    onPipelinePhase: (
+      cb: (p: RendererEvents['event:pipeline-phase']) => void,
+    ): (() => void) => subscribe('event:pipeline-phase', cb),
+    onGateAutoApproved: (
+      cb: (p: RendererEvents['event:gate-auto-approved']) => void,
+    ): (() => void) => subscribe('event:gate-auto-approved', cb),
+    onReviseGatePending: (
+      cb: (p: RendererEvents['event:revise-gate-pending']) => void,
+    ): (() => void) => subscribe('event:revise-gate-pending', cb),
+    onRunError: (
+      cb: (p: RendererEvents['event:run-error']) => void,
+    ): (() => void) => subscribe('event:run-error', cb),
+    onRunCompleted: (
+      cb: (p: RendererEvents['event:run-completed']) => void,
+    ): (() => void) => subscribe('event:run-completed', cb),
+    onChapterSaved: (
+      cb: (p: RendererEvents['event:chapter-saved']) => void,
+    ): (() => void) => subscribe('event:chapter-saved', cb),
+  },
+} as const
+
+contextBridge.exposeInMainWorld('muses', api)
+
+export type MusesApi = typeof api
+// Re-export so global.d.ts can build off it
+export type {
+  BookSummary,
+  ChapterTagLite,
+  ProviderProfile,
+  ProviderTestResult,
+  AuditGateSummary,
+}

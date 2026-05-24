@@ -1,0 +1,66 @@
+import { useCallback, useEffect, useState } from 'react'
+import type {
+  BookSummary,
+  IpcRequest,
+} from '../../../shared/ipc-contract'
+
+export function useBook() {
+  const [current, setCurrent] = useState<BookSummary | null>(null)
+  const [recent, setRecent] = useState<BookSummary[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const [cur, rec] = await Promise.all([
+        window.muses?.book.getCurrent() ?? Promise.resolve(null),
+        window.muses?.book.listRecent() ?? Promise.resolve([]),
+      ])
+      setCurrent(cur ?? null)
+      setRecent(rec ?? [])
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  const open = useCallback(
+    async (path: string) => {
+      const summary = await window.muses?.book.open(path)
+      if (summary) setCurrent(summary)
+      await refresh()
+      return summary
+    },
+    [refresh],
+  )
+
+  const create = useCallback(
+    async (input: IpcRequest['book:create']) => {
+      const summary = await window.muses?.book.create(input)
+      if (summary) setCurrent(summary)
+      await refresh()
+      return summary
+    },
+    [refresh],
+  )
+
+  const close = useCallback(async () => {
+    await window.muses?.book.close()
+    setCurrent(null)
+    await refresh()
+  }, [refresh])
+
+  const pickFolder = useCallback(async (): Promise<string | null> => {
+    const result = await window.muses?.dialog.pickFolder()
+    return result?.path ?? null
+  }, [])
+
+  return { current, recent, loading, error, refresh, open, create, close, pickFolder }
+}

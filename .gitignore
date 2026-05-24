@@ -28,3 +28,10 @@ Thumbs.db
 # Env
 .env
 .env.local
+.codex-prompts/
+
+# Local-only scratch / cache (not part of the repo)
+.agy-outsourcing/
+.parnassus-a11y/
+.parnassus-a11y-p1/
+.superpowers/
