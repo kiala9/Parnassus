@@ -23,11 +23,17 @@ describe('useSession', () => {
   let mockSession: Session
   let mockListeners: { [k: string]: ((...args: unknown[]) => void)[] }
   let appendCalls: { sessionId: string; text: string }[]
+  let regenerateCalls: string[]
+  let rewindCalls: { sessionId: string; messageId: string }[]
+  let editCalls: { sessionId: string; messageId: string; newContent: string }[]
 
   beforeEach(() => {
     mockSession = fakeSession()
     mockListeners = {}
     appendCalls = []
+    regenerateCalls = []
+    rewindCalls = []
+    editCalls = []
     ;(globalThis as Record<string, unknown>).window = globalThis.window ?? {}
     ;(globalThis.window as { muses?: unknown }).muses = {
       session: {
@@ -52,6 +58,43 @@ describe('useSession', () => {
             updatedAt: '2026-05-24T10:01:01Z',
           }
           return { userMsg, assistantMsg }
+        }),
+        regenerateLast: vi.fn(async (sessionId: string) => {
+          regenerateCalls.push(sessionId)
+          const assistantMsg: ChatMessage = {
+            id: 'msg-regen',
+            role: 'assistant',
+            content: 'regenerated',
+            createdAt: '2026-05-24T10:02:00Z',
+          }
+          return { assistantMsg }
+        }),
+        rewindTo: vi.fn(async (sessionId: string, messageId: string) => {
+          rewindCalls.push({ sessionId, messageId })
+          return {
+            id: sessionId,
+            title: 'untitled',
+            bookId: null,
+            scope: 'scratch',
+            updatedAt: '2026-05-24T10:03:00Z',
+            messageCount: 1,
+          }
+        }),
+        editAndResend: vi.fn(async (sessionId: string, messageId: string, newContent: string) => {
+          editCalls.push({ sessionId, messageId, newContent })
+          const editedMsg: ChatMessage = {
+            id: messageId,
+            role: 'user',
+            content: newContent,
+            createdAt: '2026-05-24T10:01:00Z',
+          }
+          const assistantMsg: ChatMessage = {
+            id: 'msg-edit-reply',
+            role: 'assistant',
+            content: 'edited reply',
+            createdAt: '2026-05-24T10:03:00Z',
+          }
+          return { editedMsg, assistantMsg }
         }),
         rename: vi.fn(async () => mockSession),
       },
@@ -115,6 +158,63 @@ describe('useSession', () => {
     })
     expect(result.current.error).toMatch(/mocked LLM failure/)
     expect(result.current.sending).toBe(false)
+  })
+
+  it('regenerate triggers IPC and toggles sending true then false', async () => {
+    const { result } = renderHook(() => useSession('session-abc-123456'))
+    await waitFor(() => expect(result.current.session).not.toBeNull())
+
+    let sendingDuringCall: boolean | null = null
+    let p: Promise<void> | null = null
+    act(() => {
+      p = result.current.regenerate()
+    })
+    sendingDuringCall = result.current.sending
+    await act(async () => {
+      await p
+    })
+    expect(sendingDuringCall).toBe(true)
+    expect(result.current.sending).toBe(false)
+    expect(regenerateCalls).toEqual(['session-abc-123456'])
+  })
+
+  it('rewindTo triggers IPC without flipping sending', async () => {
+    const { result } = renderHook(() => useSession('session-abc-123456'))
+    await waitFor(() => expect(result.current.session).not.toBeNull())
+
+    let sendingDuringCall: boolean | null = null
+    await act(async () => {
+      const p = result.current.rewindTo('msg-1')
+      sendingDuringCall = result.current.sending
+      await p
+    })
+    expect(sendingDuringCall).toBe(false)
+    expect(result.current.sending).toBe(false)
+    expect(rewindCalls).toEqual([{ sessionId: 'session-abc-123456', messageId: 'msg-1' }])
+  })
+
+  it('editAndResend triggers IPC with correct args and toggles sending', async () => {
+    const { result } = renderHook(() => useSession('session-abc-123456'))
+    await waitFor(() => expect(result.current.session).not.toBeNull())
+
+    let sendingDuringCall: boolean | null = null
+    let p: Promise<void> | null = null
+    act(() => {
+      p = result.current.editAndResend('msg-1', 'edited text')
+    })
+    sendingDuringCall = result.current.sending
+    await act(async () => {
+      await p
+    })
+    expect(sendingDuringCall).toBe(true)
+    expect(result.current.sending).toBe(false)
+    expect(editCalls).toEqual([
+      {
+        sessionId: 'session-abc-123456',
+        messageId: 'msg-1',
+        newContent: 'edited text',
+      },
+    ])
   })
 
   it('event:session-updated for matching id re-reads session', async () => {

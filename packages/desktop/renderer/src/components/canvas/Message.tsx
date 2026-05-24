@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
 
@@ -7,6 +7,11 @@ export interface MessageProps {
   content: string
   time?: string
   msgIdx: number
+  isLastAssistant?: boolean
+  disabled?: boolean
+  onRetry?: (() => void | Promise<void>) | undefined
+  onRewind?: (() => void | Promise<void>) | undefined
+  onEdit?: ((newContent: string) => Promise<void>) | undefined
 }
 
 function renderLine(line: string, i: number): ReactNode {
@@ -40,8 +45,22 @@ function MsgContent({ content }: { content: string }) {
   return <div className="msg-content">{lines.map(renderLine).filter(Boolean)}</div>
 }
 
-export function Message({ role, content, time, msgIdx }: MessageProps) {
+export function Message({
+  role,
+  content,
+  time,
+  msgIdx,
+  isLastAssistant = false,
+  disabled = false,
+  onRetry,
+  onRewind,
+  onEdit,
+}: MessageProps) {
   const [showSC, setShowSC] = useState(false)
+  const [isEditing, setIsEditing] = useState(false)
+  const [draft, setDraft] = useState(content)
+  const [saving, setSaving] = useState(false)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -53,6 +72,40 @@ export function Message({ role, content, time, msgIdx }: MessageProps) {
     window.addEventListener('parnassus:open-side-chat', onOpen)
     return () => window.removeEventListener('parnassus:open-side-chat', onOpen)
   }, [msgIdx])
+
+  useEffect(() => {
+    setDraft(content)
+    setIsEditing(false)
+    setSaving(false)
+  }, [content])
+
+  useEffect(() => {
+    if (!isEditing) return
+    textareaRef.current?.focus()
+    textareaRef.current?.setSelectionRange(draft.length, draft.length)
+  }, [isEditing])
+
+  const startEdit = () => {
+    if (disabled) return
+    setDraft(content)
+    setIsEditing(true)
+  }
+
+  const cancelEdit = () => {
+    setDraft(content)
+    setIsEditing(false)
+  }
+
+  const saveEdit = async () => {
+    if (disabled || saving || !onEdit) return
+    setSaving(true)
+    try {
+      await onEdit(draft)
+      setIsEditing(false)
+    } finally {
+      setSaving(false)
+    }
+  }
 
   if (role === 'system') {
     return (
@@ -67,9 +120,44 @@ export function Message({ role, content, time, msgIdx }: MessageProps) {
     return (
       <div className="msg msg-user" data-msg-id={String(msgIdx)}>
         <div className="msg-body">
-          <MsgContent content={content} />
+          {isEditing ? (
+            <div className="msg-edit-form">
+              <textarea
+                ref={textareaRef}
+                className="msg-edit-textarea"
+                value={draft}
+                disabled={disabled || saving}
+                onChange={(e) => setDraft(e.target.value)}
+              />
+              <div className="msg-edit-actions">
+                <button
+                  className="msg-edit-btn msg-edit-save"
+                  disabled={disabled || saving}
+                  onClick={() => void saveEdit()}
+                >
+                  保存
+                </button>
+                <button
+                  className="msg-edit-btn"
+                  disabled={disabled || saving}
+                  onClick={cancelEdit}
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          ) : (
+            <MsgContent content={content} />
+          )}
           {time && <span className="msg-time">{time}</span>}
-          <MessageActions role="user" />
+          {!isEditing && (
+            <MessageActions
+              role="user"
+              disabled={disabled}
+              onEdit={startEdit}
+              onRewind={onRewind}
+            />
+          )}
         </div>
       </div>
     )
@@ -84,7 +172,14 @@ export function Message({ role, content, time, msgIdx }: MessageProps) {
         <MsgContent content={content} />
         {time && <span className="msg-time">{time}</span>}
         {showSC && <InlineSideChat onClose={() => setShowSC(false)} />}
-        <MessageActions role="assistant" onSideChat={() => setShowSC(true)} />
+        <MessageActions
+          role="assistant"
+          isLastAssistant={isLastAssistant}
+          disabled={disabled}
+          onRetry={onRetry}
+          onRewind={onRewind}
+          onSideChat={() => setShowSC(true)}
+        />
       </div>
     </div>
   )

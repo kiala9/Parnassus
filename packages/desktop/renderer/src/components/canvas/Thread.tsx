@@ -5,6 +5,10 @@ import type { ChatMessage } from '../../../../shared/session'
 export interface ThreadProps {
   messages: ChatMessage[]
   sending?: boolean
+  onRetry?: (() => void | Promise<void>) | undefined
+  onRewind?: ((messageId: string) => void | Promise<void>) | undefined
+  onEdit?: ((messageId: string, newContent: string) => Promise<void>) | undefined
+  actionsDisabled?: boolean
 }
 
 function fmtTime(iso: string): string {
@@ -16,8 +20,23 @@ function fmtTime(iso: string): string {
   }
 }
 
-export function Thread({ messages, sending = false }: ThreadProps) {
+function findLastAssistantIndex(messages: readonly ChatMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === 'assistant') return i
+  }
+  return -1
+}
+
+export function Thread({
+  messages,
+  sending = false,
+  onRetry,
+  onRewind,
+  onEdit,
+  actionsDisabled = false,
+}: ThreadProps) {
   const endRef = useRef<HTMLDivElement | null>(null)
+  const lastAssistantIndex = findLastAssistantIndex(messages)
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [messages.length, sending])
@@ -32,6 +51,11 @@ export function Thread({ messages, sending = false }: ThreadProps) {
             content={msg.content}
             time={fmtTime(msg.createdAt)}
             msgIdx={i}
+            isLastAssistant={i === lastAssistantIndex}
+            disabled={actionsDisabled}
+            onRetry={i === lastAssistantIndex ? onRetry : undefined}
+            onRewind={onRewind ? () => onRewind(msg.id) : undefined}
+            onEdit={msg.role === 'user' && onEdit ? (newContent) => onEdit(msg.id, newContent) : undefined}
           />
         ))}
         {sending && (

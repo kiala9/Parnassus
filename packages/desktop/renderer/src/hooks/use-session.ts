@@ -7,6 +7,9 @@ export interface UseSessionResult {
   sending: boolean
   error: string | null
   appendMessage: (text: string) => Promise<void>
+  regenerate: () => Promise<void>
+  rewindTo: (messageId: string) => Promise<void>
+  editAndResend: (messageId: string, newContent: string) => Promise<void>
   rename: (title: string) => Promise<void>
   clearError: () => void
 }
@@ -77,6 +80,69 @@ export function useSession(sessionId: string | null): UseSessionResult {
     [sessionId],
   )
 
+  const regenerate = useCallback(
+    async () => {
+      if (!sessionId) {
+        const err = new Error('No active session')
+        setError(err.message)
+        throw err
+      }
+      setSending(true)
+      setError(null)
+      try {
+        await window.muses?.session.regenerateLast(sessionId)
+        // event:session-updated will trigger re-read above
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+        throw e
+      } finally {
+        setSending(false)
+      }
+    },
+    [sessionId],
+  )
+
+  const rewindTo = useCallback(
+    async (messageId: string) => {
+      if (!sessionId) {
+        const err = new Error('No active session')
+        setError(err.message)
+        throw err
+      }
+      setError(null)
+      try {
+        await window.muses?.session.rewindTo(sessionId, messageId)
+        // event:session-updated will trigger re-read above
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+        throw e
+      }
+    },
+    [sessionId],
+  )
+
+  const editAndResend = useCallback(
+    async (messageId: string, newContent: string) => {
+      if (!sessionId) {
+        const err = new Error('No active session')
+        setError(err.message)
+        throw err
+      }
+      setSending(true)
+      setError(null)
+      try {
+        await window.muses?.session.editAndResend(sessionId, messageId, newContent)
+        // event:session-updated will trigger re-read above
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+        throw e
+      } finally {
+        setSending(false)
+      }
+    },
+    [sessionId],
+  )
+
   const rename = useCallback(
     async (title: string) => {
       if (!sessionId) return
@@ -87,5 +153,16 @@ export function useSession(sessionId: string | null): UseSessionResult {
 
   const clearError = useCallback(() => setError(null), [])
 
-  return { session, loading, sending, error, appendMessage, rename, clearError }
+  return {
+    session,
+    loading,
+    sending,
+    error,
+    appendMessage,
+    regenerate,
+    rewindTo,
+    editAndResend,
+    rename,
+    clearError,
+  }
 }

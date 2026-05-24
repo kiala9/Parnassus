@@ -613,6 +613,54 @@ button{font-family:inherit;cursor:pointer}
   transition:background var(--t-fast),color var(--t-fast);
 }
 .msg-action:hover{background:var(--surface-hover);color:var(--text-1)}
+.msg-action:disabled{opacity:.38;cursor:not-allowed}
+.msg-action:disabled:hover{background:transparent;color:var(--text-3)}
+
+.msg-edit-form{
+  width:min(540px,100%);
+  display:flex;flex-direction:column;align-items:flex-end;gap:7px;
+}
+.msg-edit-textarea{
+  width:100%;min-height:92px;max-height:240px;
+  resize:vertical;
+  background:var(--brand-bubble);
+  border:1px solid var(--brand-border);
+  border-radius:var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
+  padding:10px 15px;
+  color:var(--text-1);
+  outline:none;
+  font:400 14px/1.76 var(--font-sans);
+  font-family:var(--font-sans);
+}
+.msg-edit-textarea:focus{
+  border-color:var(--border-default);
+  box-shadow:var(--inset-highlight);
+}
+.msg-edit-textarea:disabled{opacity:.65;cursor:not-allowed}
+.msg-edit-actions{display:flex;align-items:center;gap:6px}
+.msg-edit-btn{
+  height:26px;padding:0 10px;
+  border:1px solid var(--border);
+  border-radius:var(--r-sm);
+  background:transparent;
+  color:var(--text-3);
+  font:500 12px var(--font-sans);
+  transition:background var(--t-fast),color var(--t-fast),border-color var(--t-fast);
+}
+.msg-edit-btn:hover{
+  background:var(--surface-hover);
+  border-color:var(--border-default);
+  color:var(--text-1);
+}
+.msg-edit-save{
+  background:var(--brand);
+  border-color:var(--brand);
+  color:#fff;
+}
+.msg-edit-save:hover{background:var(--brand-hover);border-color:var(--brand-hover);color:#fff}
+.msg-edit-btn:disabled{opacity:.45;cursor:not-allowed}
+.msg-edit-btn:disabled:hover{background:transparent;color:var(--text-3);border-color:var(--border)}
+.msg-edit-save:disabled:hover{background:var(--brand);border-color:var(--brand);color:#fff}
 
 /* ── Inline Side Chat (below AI messages) ──────────────── */
 .inline-sidechat{
