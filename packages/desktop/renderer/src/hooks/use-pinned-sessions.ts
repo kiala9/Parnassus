@@ -11,6 +11,8 @@ export function usePinnedSessions(recentBookIds: string[]): UsePinnedSessionsRes
   const [refs, setRefs] = useState<SessionRef[]>([])
   const [loading, setLoading] = useState(true)
 
+  const bookIdsKey = recentBookIds.join(',')
+
   const refresh = useCallback(async () => {
     setLoading(true)
     try {
@@ -18,7 +20,8 @@ export function usePinnedSessions(recentBookIds: string[]): UsePinnedSessionsRes
       const scratch = (await window.muses?.session.listScratch()) ?? []
       
       // 2. Fetch sessions for all recent books
-      const bookSessionsPromises = recentBookIds.map((id) =>
+      const ids = bookIdsKey ? bookIdsKey.split(',') : []
+      const bookSessionsPromises = ids.map((id) =>
         window.muses?.session.listByBook(id),
       )
       const bookSessionsLists = await Promise.all(bookSessionsPromises)
@@ -37,7 +40,7 @@ export function usePinnedSessions(recentBookIds: string[]): UsePinnedSessionsRes
     } finally {
       setLoading(false)
     }
-  }, [recentBookIds])
+  }, [bookIdsKey])
 
   useEffect(() => {
     void refresh()

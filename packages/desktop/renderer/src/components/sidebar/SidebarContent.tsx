@@ -15,6 +15,7 @@ import { WorkspacesSection } from './WorkspacesSection'
 import { PinnedSection } from './PinnedSection'
 import { usePinnedSessions } from '../../hooks/use-pinned-sessions'
 import { useBook } from '../../hooks/use-book'
+import { useMemo } from 'react'
 import type { SessionRef } from '../../../../shared/session'
 
 export interface SidebarContentProps {
@@ -37,7 +38,7 @@ export function SidebarInner({
   onTogglePin,
 }: SidebarContentProps) {
   const { recent } = useBook()
-  const recentBookIds = recent.map((b) => b.bookId)
+  const recentBookIds = useMemo(() => recent.map((b) => b.bookId), [recent])
   const { refs: pinnedRefs } = usePinnedSessions(recentBookIds)
 
   return (

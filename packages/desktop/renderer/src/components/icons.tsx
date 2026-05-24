@@ -290,6 +290,7 @@ export const IconHistory = (p: IconProps) => (
 
 export const IconPin = (p: IconProps) => (
   <Ic {...p}>
-    <path d="M13.5 6.5l-1-1a2 2 0 0 0-2.8 0l-5 5a2 2 0 0 0 0 2.8l1 1M11.5 4.5l2 2M5.5 10.5l-3.5 3.5M4 12l2 2" strokeWidth="1.35" />
+    <line x1="8" y1="11" x2="8" y2="15" strokeWidth="1.35" />
+    <path d="M4 11h8V9.5L10 6.5V3.5H6v3L4 9.5V11Z" strokeWidth="1.35" />
   </Ic>
 )
