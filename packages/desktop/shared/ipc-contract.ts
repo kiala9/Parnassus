@@ -147,6 +147,7 @@ export interface IpcRequest {
   'session:rewind-to':        { sessionId: string; messageId: string }
   'session:regenerate-last':  { sessionId: string }
   'session:edit-and-resend':  { sessionId: string; messageId: string; newContent: string }
+  'session:set-active-version': { sessionId: string; versionGroupId: string; versionIndex: number }
   'session:rename':           { id: string; title: string }
   'session:delete':           { id: string }
   'session:adopt-to-book':    {
@@ -201,6 +202,7 @@ export interface IpcResponse {
   'session:rewind-to':        SessionRef
   'session:regenerate-last':  { assistantMsg: ChatMessage }
   'session:edit-and-resend':  { editedMsg: ChatMessage; assistantMsg: ChatMessage }
+  'session:set-active-version': SessionRef
   'session:rename':           SessionRef
   'session:delete':           void
   'session:adopt-to-book':    { book: BookSummary; sessionId: string }

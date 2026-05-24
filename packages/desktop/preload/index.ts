@@ -111,6 +111,16 @@ const api = {
         messageId,
         newContent,
       } satisfies IpcRequest['session:edit-and-resend']),
+    setActiveVersion: (
+      sessionId: string,
+      versionGroupId: string,
+      versionIndex: number,
+    ): Promise<SessionRef> =>
+      ipcRenderer.invoke('session:set-active-version', {
+        sessionId,
+        versionGroupId,
+        versionIndex,
+      } satisfies IpcRequest['session:set-active-version']),
     rename: (id: string, title: string): Promise<SessionRef> =>
       ipcRenderer.invoke('session:rename', { id, title } satisfies IpcRequest['session:rename']),
     delete: (id: string): Promise<void> =>

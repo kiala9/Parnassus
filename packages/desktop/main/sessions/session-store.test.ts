@@ -232,6 +232,121 @@ describe('SessionStore', () => {
     expect(session.events.every((e) => e.refMessageId === assistantMsg.id)).toBe(true)
   })
 
+  it('appendAssistantOnly with versionGroupId tags new msg and sets activeVersionByGroup', () => {
+    const ref = store.createScratch({})
+    const msg = store.appendAssistantOnly({
+      id: ref.id,
+      scope: 'scratch',
+      assistantText: 'v1',
+      versionGroupId: 'grp-001',
+      versionIndex: 0,
+    })
+
+    expect(msg.versionGroupId).toBe('grp-001')
+    expect(msg.versionIndex).toBe(0)
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.activeVersionByGroup?.['grp-001']).toBe(0)
+  })
+
+  it('appendAssistantOnly without versionGroupId leaves activeVersionByGroup unchanged', () => {
+    const ref = store.createScratch({})
+    store.appendAssistantOnly({
+      id: ref.id,
+      scope: 'scratch',
+      assistantText: 'plain',
+    })
+
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.activeVersionByGroup ?? {}).toEqual({})
+  })
+
+  it('setActiveVersion mutates activeVersionByGroup and bumps updatedAt', async () => {
+    const ref = store.createScratch({})
+    store.appendAssistantOnly({
+      id: ref.id,
+      scope: 'scratch',
+      assistantText: 'v1',
+      versionGroupId: 'grp-x',
+      versionIndex: 0,
+    })
+    store.appendAssistantOnly({
+      id: ref.id,
+      scope: 'scratch',
+      assistantText: 'v2',
+      versionGroupId: 'grp-x',
+      versionIndex: 1,
+    })
+    const before = store.read({ id: ref.id, scope: 'scratch' })!
+
+    await new Promise((r) => setTimeout(r, 5))
+    store.setActiveVersion({
+      id: ref.id,
+      scope: 'scratch',
+      versionGroupId: 'grp-x',
+      versionIndex: 0,
+    })
+
+    const after = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(after.activeVersionByGroup?.['grp-x']).toBe(0)
+    expect(after.updatedAt > before.updatedAt).toBe(true)
+  })
+
+  it('setActiveVersion throws when no message has that versionIndex in the group', () => {
+    const ref = store.createScratch({})
+    store.appendAssistantOnly({
+      id: ref.id,
+      scope: 'scratch',
+      assistantText: 'only',
+      versionGroupId: 'grp-y',
+      versionIndex: 0,
+    })
+
+    expect(() =>
+      store.setActiveVersion({
+        id: ref.id,
+        scope: 'scratch',
+        versionGroupId: 'grp-y',
+        versionIndex: 5,
+      }),
+    ).toThrow()
+  })
+
+  it('dropMessagesAfter cleans activeVersionByGroup entries whose groupIds vanish entirely', () => {
+    const ref = store.createScratch({})
+    const { userMsg } = store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'hi',
+      assistantText: 'reply',
+    })
+    store.appendAssistantOnly({
+      id: ref.id,
+      scope: 'scratch',
+      assistantText: 'v2',
+      versionGroupId: 'grp-z',
+      versionIndex: 0,
+    })
+    store.appendAssistantOnly({
+      id: ref.id,
+      scope: 'scratch',
+      assistantText: 'v3',
+      versionGroupId: 'grp-z',
+      versionIndex: 1,
+    })
+    expect(store.read({ id: ref.id, scope: 'scratch' })!.activeVersionByGroup?.['grp-z']).toBe(1)
+
+    store.dropMessagesAfter({
+      id: ref.id,
+      scope: 'scratch',
+      messageId: userMsg.id,
+      inclusive: false,
+    })
+
+    const final = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(final.messages.filter((m) => m.role === 'assistant').length).toBe(0)
+    expect(final.activeVersionByGroup?.['grp-z']).toBeUndefined()
+  })
+
   it('appendMessages truncates long titles to 24 chars + ellipsis', () => {
     const ref = store.createScratch({})
     const longText = '这是一段非常非常非常非常非常非常长的初始用户消息，远远超过24字符'

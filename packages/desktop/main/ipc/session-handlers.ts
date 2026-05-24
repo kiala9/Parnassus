@@ -4,6 +4,7 @@ import type {
   ChatMessage as LlmChatMessage,
   InstrumentedLLMClient,
 } from '@muses/writing-core'
+import { genId } from '@muses/writing-core'
 import type {
   BookSummary,
   IpcRequest,
@@ -36,6 +37,13 @@ interface ProviderStoreLike {
 interface PipelineHostLike {
   buildSubagentClient(bus?: unknown): SubagentClient
   buildLLMClient(): InstrumentedLLMClient
+}
+
+function activeMessages(session: Session): ChatMessage[] {
+  const active = session.activeVersionByGroup ?? {}
+  return session.messages.filter(
+    (m) => !m.versionGroupId || m.versionIndex === active[m.versionGroupId],
+  )
 }
 
 export interface SessionHandlersDeps {
@@ -113,8 +121,8 @@ export class SessionHandlers {
     const llm = this.deps.pipelineHost.buildLLMClient()
     const systemMsg = lookupSystemPrompt(session.systemPromptKey)
     // Build multi-turn message history: last 20 user/assistant pairs from
-    // existing session.messages, then the new userText as the latest user msg.
-    const history = takeLastTurns(session.messages, 20)
+    // the active visible messages, then the new userText as the latest user msg.
+    const history = takeLastTurns(activeMessages(session), 20)
     const llmMessages: LlmChatMessage[] = [
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
@@ -176,23 +184,31 @@ export class SessionHandlers {
   ): Promise<IpcResponse['session:regenerate-last']> {
     const session = this.readEither(input.sessionId)
     if (!session) throw new Error(`Session not found: ${input.sessionId}`)
-    const lastAssistant = findLastAssistant(session.messages)
+    const lastAssistant = findLastAssistant(activeMessages(session))
     if (!lastAssistant) throw new Error('No assistant message to regenerate')
     const provider = this.deps.providerStore.getActive()
     if (!provider) throw new Error('No active provider configured')
 
     const locBase = this.locBaseFor(session)
-    this.deps.store.dropMessagesAfter({
-      ...locBase,
-      messageId: lastAssistant.id,
-      inclusive: true,
-    })
-    const remaining = this.readEither(session.id)
-    if (!remaining) throw new Error(`Session vanished mid-regenerate: ${session.id}`)
-    const response = await this.chatForSession(remaining, provider)
+    let versionGroupId = lastAssistant.versionGroupId
+    if (!versionGroupId) {
+      versionGroupId = genVersionGroupId()
+      this.deps.store.tagMessageGroup({
+        ...locBase,
+        messageId: lastAssistant.id,
+        versionGroupId,
+        versionIndex: 0,
+      })
+    }
+    const groupedSession = this.readEither(session.id)
+    if (!groupedSession) throw new Error(`Session vanished mid-regenerate: ${session.id}`)
+    const newIndex = nextVersionIndex(groupedSession.messages, versionGroupId)
+    const response = await this.chatForSession(groupedSession, provider)
     const assistantMsg = this.deps.store.appendAssistantOnly({
       ...locBase,
       assistantText: response.content,
+      versionGroupId,
+      versionIndex: newIndex,
       ...(response.usage ? { assistantTokens: response.usage } : {}),
       llmCallDetail: {
         model: provider.defaultModel,
@@ -204,6 +220,24 @@ export class SessionHandlers {
     if (!updated) throw new Error(`Session vanished mid-regenerate append: ${session.id}`)
     this.deps.broadcast('event:session-updated', { id: session.id, ref: this.toRef(updated) })
     return { assistantMsg }
+  }
+
+  async setActiveVersion(
+    input: IpcRequest['session:set-active-version'],
+  ): Promise<SessionRef> {
+    const session = this.readEither(input.sessionId)
+    if (!session) throw new Error(`Session not found: ${input.sessionId}`)
+    const locBase = this.locBaseFor(session)
+    this.deps.store.setActiveVersion({
+      ...locBase,
+      versionGroupId: input.versionGroupId,
+      versionIndex: input.versionIndex,
+    })
+    const updated = this.readEither(session.id)
+    if (!updated) throw new Error(`Session vanished mid-set-active-version: ${session.id}`)
+    const ref = this.toRef(updated)
+    this.deps.broadcast('event:session-updated', { id: session.id, ref })
+    return ref
   }
 
   async editAndResend(
@@ -380,7 +414,7 @@ export class SessionHandlers {
     const systemMsg = lookupSystemPrompt(session.systemPromptKey)
     const llmMessages: LlmChatMessage[] = [
       { role: 'system', content: systemMsg },
-      ...session.messages.map((m) => ({ role: m.role, content: m.content })),
+      ...activeMessages(session).map((m) => ({ role: m.role, content: m.content })),
     ]
     const startedAt = Date.now()
     const response = await llm.chat({
@@ -443,6 +477,10 @@ export function wireSessionHandlers(deps: SessionHandlersDeps): void {
   ipcMain.handle('session:edit-and-resend', (_e, input: IpcRequest['session:edit-and-resend']) =>
     h.editAndResend(input),
   )
+  ipcMain.handle(
+    'session:set-active-version',
+    (_e, input: IpcRequest['session:set-active-version']) => h.setActiveVersion(input),
+  )
   ipcMain.handle('session:rename', (_e, input: IpcRequest['session:rename']) => h.rename(input))
   ipcMain.handle('session:delete', (_e, input: IpcRequest['session:delete']) => h.delete(input))
   ipcMain.handle('session:adopt-to-book', (_e, input: IpcRequest['session:adopt-to-book']) =>
@@ -482,4 +520,18 @@ function findLastAssistant(messages: readonly ChatMessage[]): ChatMessage | null
     if (msg.role === 'assistant') return msg
   }
   return null
+}
+
+function nextVersionIndex(messages: readonly ChatMessage[], versionGroupId: string): number {
+  let max = -1
+  for (const msg of messages) {
+    if (msg.versionGroupId === versionGroupId && msg.versionIndex !== undefined) {
+      max = Math.max(max, msg.versionIndex)
+    }
+  }
+  return max + 1
+}
+
+function genVersionGroupId(): string {
+  return genId('grp')
 }

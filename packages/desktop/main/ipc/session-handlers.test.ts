@@ -256,7 +256,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
     )
   })
 
-  it('regenerate-last drops the last assistant, appends a new assistant, and broadcasts update', async () => {
+  it('regenerate-last keeps the prior assistant as a version and broadcasts update', async () => {
     const ref = await handlers.createScratch({})
     store.appendMessages({
       id: ref.id,
@@ -289,13 +289,94 @@ describe('SessionHandlers (basic 6 channels)', () => {
       'u1',
       'a1',
       'u2',
+      'stale assistant',
       'regenerated assistant',
     ])
-    expect(session.messages.some((m) => m.content === 'stale assistant')).toBe(false)
+    const versions = session.messages.filter((m) => m.versionGroupId)
+    expect(versions).toHaveLength(2)
+    expect(versions[0]!.versionGroupId).toBe(versions[1]!.versionGroupId)
+    expect(versions.map((m) => m.versionIndex)).toEqual([0, 1])
     expect(broadcast).toHaveBeenCalledWith(
       'event:session-updated',
       expect.objectContaining({ id: ref.id }),
     )
+  })
+
+  it('regenerate-last first time creates a group with prior assistant as v0 and new as v1', async () => {
+    const ref = await handlers.createScratch({})
+    await handlers.appendMessage({ sessionId: ref.id, text: 'user input' })
+    const sessionBefore = await handlers.read({ id: ref.id })
+    const oldAssistant = sessionBefore.messages.find((m) => m.role === 'assistant')!
+    expect(oldAssistant.versionGroupId).toBeUndefined()
+
+    pipelineHost.buildLLMClient = () => ({
+      chat: async () => ({
+        content: 'regenerated reply',
+        tokens: { prompt: 5, completion: 5 },
+      }),
+    }) as never
+
+    await handlers.regenerateLast({ sessionId: ref.id })
+    const sessionAfter = await handlers.read({ id: ref.id })
+    const assistants = sessionAfter.messages.filter((m) => m.role === 'assistant')
+    expect(assistants.length).toBe(2)
+    expect(assistants[0]!.versionGroupId).toBeDefined()
+    expect(assistants[0]!.versionGroupId).toBe(assistants[1]!.versionGroupId)
+    expect(assistants[0]!.versionIndex).toBe(0)
+    expect(assistants[1]!.versionIndex).toBe(1)
+    expect(sessionAfter.activeVersionByGroup?.[assistants[0]!.versionGroupId!]).toBe(1)
+  })
+
+  it('set-active-version IPC mutates active and broadcasts session-updated', async () => {
+    const ref = await handlers.createScratch({})
+    await handlers.appendMessage({ sessionId: ref.id, text: 'hi' })
+    pipelineHost.buildLLMClient = () => ({
+      chat: async () => ({
+        content: 'regen',
+        tokens: { prompt: 3, completion: 3 },
+      }),
+    }) as never
+    await handlers.regenerateLast({ sessionId: ref.id })
+    const session = await handlers.read({ id: ref.id })
+    const grp = session.messages.find((m) => m.versionGroupId)!.versionGroupId!
+
+    broadcast.mockClear()
+    await handlers.setActiveVersion({ sessionId: ref.id, versionGroupId: grp, versionIndex: 0 })
+    expect(broadcast).toHaveBeenCalledWith(
+      'event:session-updated',
+      expect.objectContaining({ id: ref.id }),
+    )
+    const updated = await handlers.read({ id: ref.id })
+    expect(updated.activeVersionByGroup?.[grp]).toBe(0)
+  })
+
+  it('appendMessage and regenerate-last use ACTIVE version content for multi-turn LLM context', async () => {
+    const ref = await handlers.createScratch({})
+    await handlers.appendMessage({ sessionId: ref.id, text: 'first user' })
+    pipelineHost.buildLLMClient = () => ({
+      chat: async () => ({
+        content: 'second-assistant-v2',
+        tokens: { prompt: 1, completion: 1 },
+      }),
+    }) as never
+    await handlers.regenerateLast({ sessionId: ref.id })
+    const session1 = await handlers.read({ id: ref.id })
+    const grp = session1.messages.find((m) => m.versionGroupId)!.versionGroupId!
+    await handlers.setActiveVersion({ sessionId: ref.id, versionGroupId: grp, versionIndex: 0 })
+
+    let capturedMessages: { role: string; content: string }[] | null = null
+    pipelineHost.buildLLMClient = () => ({
+      chat: async (req: { messages: { role: string; content: string }[] }) => {
+        capturedMessages = req.messages
+        return { content: 'third', tokens: { prompt: 1, completion: 1 } }
+      },
+    }) as never
+    await handlers.appendMessage({ sessionId: ref.id, text: 'second user' })
+
+    expect(capturedMessages).not.toBeNull()
+    const assistantInLlm = capturedMessages!.find((m) => m.role === 'assistant')
+    expect(assistantInLlm).toBeDefined()
+    expect(assistantInLlm!.content).not.toBe('second-assistant-v2')
   })
 
   it('edit-and-resend updates user content, drops the prior assistant, and appends a new assistant', async () => {

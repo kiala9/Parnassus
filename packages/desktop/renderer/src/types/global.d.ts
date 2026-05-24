@@ -63,6 +63,11 @@ declare global {
           messageId: string,
           newContent: string,
         ) => Promise<IpcResponse['session:edit-and-resend']>
+        setActiveVersion: (
+          sessionId: string,
+          versionGroupId: string,
+          versionIndex: number,
+        ) => Promise<SessionRef>
         rename: (id: string, title: string) => Promise<SessionRef>
         delete: (id: string) => Promise<void>
         adoptToBook: (sessionId: string, bookCreate: IpcRequest['book:create']) => Promise<IpcResponse['session:adopt-to-book']>

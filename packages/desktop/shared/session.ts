@@ -33,6 +33,10 @@ export interface ChatMessage {
     modelOverride?: string
     reasoningLevel?: 'low' | 'medium' | 'high'
   }
+  /** Shared by assistant sibling versions created by retry. */
+  versionGroupId?: string
+  /** Zero-based index within versionGroupId. */
+  versionIndex?: number
 }
 
 export interface SessionEvent {
@@ -66,6 +70,8 @@ export interface Session {
   updatedAt: string
   messages: ChatMessage[]
   events: SessionEvent[]
+  /** groupId -> active versionIndex for assistant sibling versions. */
+  activeVersionByGroup?: Record<string, number>
 }
 
 /**

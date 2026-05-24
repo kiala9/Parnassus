@@ -60,6 +60,21 @@ type AppendAssistantOnlyInput = {
   assistantText: string
   assistantTokens?: { prompt: number; completion: number }
   llmCallDetail?: SessionEvent['detail']
+  versionGroupId?: string
+  versionIndex?: number
+} & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
+
+type SetActiveVersionInput = {
+  id: string
+  versionGroupId: string
+  versionIndex: number
+} & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
+
+type TagMessageGroupInput = {
+  id: string
+  messageId: string
+  versionGroupId: string
+  versionIndex: number
 } & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
 
 const TITLE_MAX_LEN = 24
@@ -182,6 +197,18 @@ export class SessionStore {
     const keepUpTo = input.inclusive ? idx : idx + 1
     const droppedIds = new Set(session.messages.slice(keepUpTo).map((m) => m.id))
     session.messages = session.messages.slice(0, keepUpTo)
+    if (session.activeVersionByGroup) {
+      const remainingGroupIds = new Set(
+        session.messages
+          .map((m) => m.versionGroupId)
+          .filter((groupId): groupId is string => !!groupId),
+      )
+      for (const groupId of Object.keys(session.activeVersionByGroup)) {
+        if (!remainingGroupIds.has(groupId)) {
+          delete session.activeVersionByGroup[groupId]
+        }
+      }
+    }
     session.events = session.events.filter(
       (e) => !e.refMessageId || !droppedIds.has(e.refMessageId),
     )
@@ -214,6 +241,20 @@ export class SessionStore {
       ...(input.assistantTokens
         ? { tokens: { ...input.assistantTokens } }
         : {}),
+      ...(input.versionGroupId !== undefined
+        ? {
+            versionGroupId: input.versionGroupId,
+            versionIndex: input.versionIndex,
+          }
+        : {}),
+    }
+
+    if (input.versionGroupId !== undefined) {
+      if (input.versionIndex === undefined) {
+        throw new Error('versionIndex is required when versionGroupId is provided')
+      }
+      session.activeVersionByGroup ??= {}
+      session.activeVersionByGroup[input.versionGroupId] = input.versionIndex
     }
 
     session.messages.push(assistantMsg)
@@ -237,6 +278,46 @@ export class SessionStore {
     session.updatedAt = nowIso()
     this.writeBack(loc, session)
     return assistantMsg
+  }
+
+  setActiveVersion(input: SetActiveVersionInput): void {
+    assertValidSessionId(input.id)
+    const loc = this.locFrom(input)
+    const session = this.requireRead(loc)
+    const exists = session.messages.some(
+      (m) =>
+        m.versionGroupId === input.versionGroupId &&
+        m.versionIndex === input.versionIndex,
+    )
+    if (!exists) {
+      throw new Error(
+        `No message in group ${input.versionGroupId} with index ${input.versionIndex}`,
+      )
+    }
+
+    session.activeVersionByGroup ??= {}
+    session.activeVersionByGroup[input.versionGroupId] = input.versionIndex
+    session.updatedAt = nowIso()
+    this.writeBack(loc, session)
+  }
+
+  tagMessageGroup(input: TagMessageGroupInput): ChatMessage {
+    assertValidSessionId(input.id)
+    const loc = this.locFrom(input)
+    const session = this.requireRead(loc)
+    const target = session.messages.find((m) => m.id === input.messageId)
+    if (!target) throw new Error(`Message not found: ${input.messageId}`)
+    if (target.role !== 'assistant') {
+      throw new Error('Can only tag assistant messages with version groups')
+    }
+
+    target.versionGroupId = input.versionGroupId
+    target.versionIndex = input.versionIndex
+    session.activeVersionByGroup ??= {}
+    session.activeVersionByGroup[input.versionGroupId] = input.versionIndex
+    session.updatedAt = nowIso()
+    this.writeBack(loc, session)
+    return target
   }
 
   rename(input: { id: string; scope: SessionScope; title: string; bookRoot?: string }): SessionRef {
