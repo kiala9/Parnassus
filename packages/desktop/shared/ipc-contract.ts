@@ -102,6 +102,19 @@ export interface BookBibleReviewResult {
     feedback: string
   }>
   overallFeedback: string
+  /**
+   * P2-8: 仅修订重审存在；fresh audited / pending 不含此字段。
+   * 不计入 totalScore；UI 单独可视化。
+   */
+  revisionRelevance?: {
+    passed: boolean
+    rationale: string  // 中文短句 ≤ 30 字
+    diffStats: ReadonlyArray<{
+      field: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+      added: number
+      removed: number
+    }>
+  }
 }
 
 export interface BookBibleDraftContent {
@@ -132,6 +145,19 @@ export interface BookBibleDraft {
   status: DraftStatus
   createdAt: string
   parentIndex?: number
+}
+
+// Add near the BookBibleDraft definitions:
+export interface BookBibleDraftWithDiff extends BookBibleDraft {
+  /**
+   * P2-8: present only when this draft is a manual-edit child
+   * (parentIndex !== undefined). Computed by main on-demand each read.
+   */
+  diffAgainstParent?: ReadonlyArray<{
+    field: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+    added: number
+    removed: number
+  }>
 }
 
 export interface BookBibleDraftIndex {
@@ -198,7 +224,7 @@ export interface IpcRequest {
     fromDraftIndex: number
     edited: BookBibleDraftEditableContent
   }
-  'pipeline:reaudit-bookbible-draft': { bookId: string; draftIndex: number }
+  'pipeline:request-revision-reaudit': { bookId: string; childDraftIndex: number }
   'pipeline:set-bookbible-final': { bookId: string; draftIndex: number }
   'pipeline:list-bookbible-drafts': { bookId: string }
   'pipeline:read-bookbible-draft': { bookId: string; draftIndex: number }
@@ -271,10 +297,10 @@ export interface IpcResponse {
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
   'pipeline:retry-architect': { draftIndex: number }
   'pipeline:save-manual-bookbible-edit': { draftIndex: number }
-  'pipeline:reaudit-bookbible-draft': void
+  'pipeline:request-revision-reaudit': void
   'pipeline:set-bookbible-final': void
   'pipeline:list-bookbible-drafts': BookBibleDraftIndex
-  'pipeline:read-bookbible-draft': BookBibleDraft | null
+  'pipeline:read-bookbible-draft': BookBibleDraftWithDiff | null
 
   // P1: native folder picker
   'dialog:pick-folder': { path: string | null }
@@ -361,6 +387,8 @@ export interface RendererEvents {
     index: number
     passed: boolean
     totalScore: number
+    /** P2-8: present only for request-revision-reaudit; fresh audits omit. */
+    revisionRelevancePassed?: boolean
   }
   'event:bookbible-final-set': {
     bookId: string

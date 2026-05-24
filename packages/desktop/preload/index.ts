@@ -61,14 +61,14 @@ const api = {
       input: IpcRequest['pipeline:save-manual-bookbible-edit'],
     ): Promise<IpcResponse['pipeline:save-manual-bookbible-edit']> =>
       ipcRenderer.invoke('pipeline:save-manual-bookbible-edit', input),
-    reauditBookBibleDraft: (
+    requestRevisionReaudit: (
       bookId: string,
-      draftIndex: number,
-    ): Promise<void> =>
-      ipcRenderer.invoke('pipeline:reaudit-bookbible-draft', {
+      childDraftIndex: number,
+    ): Promise<IpcResponse['pipeline:request-revision-reaudit']> =>
+      ipcRenderer.invoke('pipeline:request-revision-reaudit', {
         bookId,
-        draftIndex,
-      } satisfies IpcRequest['pipeline:reaudit-bookbible-draft']),
+        childDraftIndex,
+      } satisfies IpcRequest['pipeline:request-revision-reaudit']),
     setBookBibleFinal: (
       bookId: string,
       draftIndex: number,
