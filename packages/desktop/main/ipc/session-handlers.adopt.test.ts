@@ -64,6 +64,8 @@ describe('SessionHandlers.adoptToBook', () => {
       'event:session-created',
       expect.objectContaining({ ref: expect.objectContaining({ scope: 'book' }) }),
     )
+    expect(result.book.path).toBe(join(tmp, 'book-New-Book'))
+    expect(result.book.bookId).toBe('newbook-1')
   })
 
   it('rolls back when book creation fails: scratch session unchanged', async () => {
@@ -81,7 +83,7 @@ describe('SessionHandlers.adoptToBook', () => {
   it('rejects when sessionId is not a scratch session', async () => {
     await expect(
       handlers.adoptToBook({
-        sessionId: 'session-not-existing-x',
+        sessionId: 'session-notexisting-x',
         bookCreate: { path: '', bookTitle: 'X', genre: '玄幻', platform: '起点', targetChapters: 300, chapterWordCount: 2000 } as never,
       }),
     ).rejects.toThrow(/scratch session not found/i)

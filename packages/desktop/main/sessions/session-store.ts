@@ -18,6 +18,14 @@ import type {
 } from '../../shared/session'
 import { defaultPromptKeyFor } from './system-prompts'
 
+const SESSION_ID_PATTERN = /^session-[0-9a-z]+-[0-9a-z]+$/
+
+function assertValidSessionId(id: string): void {
+  if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) {
+    throw new Error(`Invalid session id: ${JSON.stringify(id)}`)
+  }
+}
+
 export interface SessionStoreOptions {
   /** Directory holding scratch sessions, e.g. ~/.parnassus/scratch-sessions */
   scratchRoot: string
@@ -86,6 +94,7 @@ export class SessionStore {
   // ─── Read ─────────────────────────────────────────────────────────────────
 
   read(loc: ReadLocation): Session | null {
+    assertValidSessionId(loc.id)
     const path =
       loc.scope === 'scratch'
         ? this.scratchPath(loc.id)
@@ -99,6 +108,7 @@ export class SessionStore {
     userMsg: ChatMessage
     assistantMsg: ChatMessage
   } {
+    assertValidSessionId(input.id)
     const session = this.requireRead(input)
     const userMsg: ChatMessage = {
       id: genId('msg'),
@@ -144,6 +154,7 @@ export class SessionStore {
   }
 
   rename(input: { id: string; scope: SessionScope; title: string; bookRoot?: string }): SessionRef {
+    assertValidSessionId(input.id)
     const session = this.requireRead(this.locFrom(input))
     session.title = input.title
     session.updatedAt = nowIso()
@@ -152,11 +163,13 @@ export class SessionStore {
   }
 
   delete(input: { id: string; scope: SessionScope; bookRoot?: string }): void {
+    assertValidSessionId(input.id)
     const path = this.pathFor(this.locFrom(input))
     if (existsSync(path)) unlinkSync(path)
   }
 
   moveScratchToBook(input: { id: string; bookRoot: string; bookId: string }): void {
+    assertValidSessionId(input.id)
     const src = this.scratchPath(input.id)
     const dst = this.bookPath(input.bookRoot, input.id)
     const session = this.readFile(src)

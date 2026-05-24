@@ -152,4 +152,11 @@ describe('SessionStore', () => {
     const session = store.read({ id, scope: 'scratch' })
     expect(session).toBeNull()
   })
+
+  it('rejects ids with path traversal characters', () => {
+    expect(() => store.read({ id: '../../../etc/passwd', scope: 'scratch' })).toThrow(/Invalid session id/)
+    expect(() => store.read({ id: 'session-../../bad', scope: 'scratch' })).toThrow(/Invalid session id/)
+    expect(() => store.delete({ id: 'session/../bad', scope: 'scratch' })).toThrow(/Invalid session id/)
+    expect(() => store.rename({ id: '', scope: 'scratch', title: 'x' })).toThrow(/Invalid session id/)
+  })
 })

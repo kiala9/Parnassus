@@ -1,6 +1,7 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import type { SubagentClient } from '@muses/writing-contracts'
 import type {
+  BookSummary,
   IpcRequest,
   IpcResponse,
   RendererEvents,
@@ -40,13 +41,9 @@ export interface SessionHandlersDeps {
   /**
    * Bound reference to bookManager.create. Optional because only adoptToBook
    * needs it; basic-channel handlers don't. Production passes
-   * `bookManager.create.bind(bookManager)`; tests can omit when not adopting.
+   * `bookManager.create` wrapper from main/index; tests can omit when not adopting.
    */
-  bookManagerCreate?: (input: IpcRequest['book:create']) => Promise<{
-    path: string
-    bookId: string
-    bookTitle: string
-  }>
+  bookManagerCreate?: (input: IpcRequest['book:create']) => Promise<BookSummary>
   /**
    * Side-channel for tests; in prod this is a webContents broadcast wrapper.
    */
@@ -199,11 +196,7 @@ export class SessionHandlers {
       this.deps.broadcast('event:session-created', { ref: newRef })
     }
     return {
-      book: {
-        path: book.path,
-        bookId: book.bookId,
-        bookTitle: book.bookTitle,
-      } as never,
+      book,
       sessionId: input.sessionId,
     }
   }

@@ -17,6 +17,7 @@ import { settingsStore } from './stores/settings-store'
 import { SessionStore } from './sessions/session-store'
 import { UiStateStore } from './sessions/ui-state-store'
 import { bookManager } from './book/book-manager'
+import { bookStore } from './book/book-store'
 import { providerStore } from './providers/provider-store'
 import { PipelineHost } from './pipeline-host'
 
@@ -118,7 +119,12 @@ void app.whenReady().then(() => {
       buildSubagentClient: () => PipelineHost.get().subagent,
     },
     broadcast: makeBroadcast(),
-    bookManagerCreate: bookManager.create.bind(bookManager),
+    bookManagerCreate: async (input) => {
+      const summary = await bookManager.create(input)
+      bookStore.upsertRecent(summary)
+      bookStore.setActivePath(summary.path)
+      return summary
+    },
   })
   wireUiStateHandlers({
     store: uiStateStore,
