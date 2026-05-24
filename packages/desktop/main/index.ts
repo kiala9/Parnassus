@@ -53,7 +53,7 @@ function createWindow(): BrowserWindow {
     titleBarStyle: 'hidden',
     backgroundColor: '#181311',
     webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
+      preload: join(__dirname, '../preload/index.mjs'),
       contextIsolation: true,
       sandbox: false,
     },
