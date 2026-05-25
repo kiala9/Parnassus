@@ -1,8 +1,8 @@
 import type {
   AuditGateSummary,
+  BookFileSnapshot,
   BookSummary,
   ChapterTagLite,
-  FileEntry,
   IpcRequest,
   IpcResponse,
   LogLine,
@@ -101,7 +101,12 @@ declare global {
         write: (scope: IpcRequest['ui-state:write']['scope'], state: UiState) => Promise<void>
       }
       fs: {
-        listFiles: (dir: string) => Promise<FileEntry[]>
+        scanBook: (bookId: string) => Promise<BookFileSnapshot>
+        readFile: (
+          bookId: string,
+          relPath: string,
+          extract?: IpcRequest['fs:read-file']['extract'],
+        ) => Promise<IpcResponse['fs:read-file']>
         readChapter: (chapter: number) => Promise<string>
       }
       settings: {
@@ -143,6 +148,9 @@ declare global {
         ) => () => void
         onBookBibleFinalSet: (
           cb: (p: RendererEvents['event:bookbible-final-set']) => void,
+        ) => () => void
+        onBookFilesChanged: (
+          cb: (p: RendererEvents['event:book-files-changed']) => void,
         ) => () => void
         onSessionCreated: (
           cb: (p: RendererEvents['event:session-created']) => void,

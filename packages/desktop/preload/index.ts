@@ -3,7 +3,6 @@ import type {
   AuditGateSummary,
   BookSummary,
   ChapterTagLite,
-  FileEntry,
   IpcRequest,
   IpcResponse,
   LogLine,
@@ -186,10 +185,22 @@ const api = {
       ipcRenderer.invoke('ui-state:write', { scope, state } satisfies IpcRequest['ui-state:write']),
   },
   fs: {
-    listFiles: (dir: string): Promise<FileEntry[]> =>
-      ipcRenderer.invoke('fs:list-files', {
-        dir,
-      } satisfies IpcRequest['fs:list-files']),
+    // P3-1: fs.listFiles removed (was always-broken; used process.cwd()).
+    scanBook: (bookId: string): Promise<IpcResponse['fs:scan-book']> =>
+      ipcRenderer.invoke('fs:scan-book', {
+        bookId,
+      } satisfies IpcRequest['fs:scan-book']),
+    readFile: (
+      bookId: string,
+      relPath: string,
+      extract?: IpcRequest['fs:read-file']['extract'],
+    ): Promise<IpcResponse['fs:read-file']> =>
+      ipcRenderer.invoke('fs:read-file', {
+        bookId,
+        relPath,
+        ...(extract ? { extract } : {}),
+      } satisfies IpcRequest['fs:read-file']),
+    // Legacy: kept through P3-1, deleted in P3-2.
     readChapter: (chapter: number): Promise<string> =>
       ipcRenderer.invoke('fs:read-chapter', {
         chapter,
@@ -244,6 +255,9 @@ const api = {
     onBookBibleFinalSet: (
       cb: (p: RendererEvents['event:bookbible-final-set']) => void,
     ): (() => void) => subscribe('event:bookbible-final-set', cb),
+    onBookFilesChanged: (
+      cb: (p: RendererEvents['event:book-files-changed']) => void,
+    ): (() => void) => subscribe('event:book-files-changed', cb),
     onSessionCreated: (
       cb: (p: RendererEvents['event:session-created']) => void,
     ): (() => void) => subscribe('event:session-created', cb),
