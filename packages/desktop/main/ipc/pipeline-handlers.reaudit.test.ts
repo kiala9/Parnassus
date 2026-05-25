@@ -470,31 +470,32 @@ describe('pipeline:status (Bug 1 — derive idle from activeRun)', () => {
   })
 
   it('returns kind when activeRun is bookbible-bootstrap', async () => {
-    // Internal activeRun is set via a handler invocation we will add in Task 7.
-    // For this test we register the chapter-run handler which already sets activeRun,
-    // then assert kind='chapter' propagates.
     const { bookManager } = await import('../book/book-manager')
-    vi.mocked(bookManager.getCurrent).mockReturnValue({
-      summary: { bookId: 'bk1', path: '/tmp/bk1', bookTitle: 'T', genre: 'g', platform: 'p', targetChapters: 100, chapterWordCount: 3000 } as unknown as BookSummary,
-      pipeline: { phase: () => 'planning', chapter: () => 1 } as unknown as Pipeline,
-    } as any)
+    const bookId = 'bk1'
+    const current = {
+      summary: makeBookSummary(bookId, '/tmp/bk1'),
+      pipeline: makeBookBibleCyclePipeline() as unknown as Pipeline,
+    }
+    vi.mocked(bookManager.getCurrent).mockReturnValue(current as any)
     vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)
+    vi.mocked(current.pipeline.createBook as any).mockImplementation(() => new Promise(() => {}))
 
-    // Force-set activeRun by invoking the chapter-run handler (it sets activeRun
-    // synchronously before any await).
-    const beginHandler = handlers.get('pipeline:begin-chapter-full-run')
-    expect(beginHandler).toBeDefined()
-    // The handler will reject because providerStore.getActive() returns null in
-    // tests, but activeRun is set BEFORE the active-provider check. Catch.
-    // Actually re-check: in the current impl, the active-provider check is at
-    // line 150 (BEFORE activeRun set). So invoking will throw before setting.
-    // For B2 we directly read internal state — skip this until Task 7 wires
-    // bookbible handlers. Mark B2 as deferred to Task 7's test file.
-    //
-    // For now assert the type field is at least optional in the response:
+    const cycleHandler = handlers.get('pipeline:bootstrap-architect-cycle')
+    expect(cycleHandler).toBeDefined()
+    const cyclePromise = cycleHandler!(null, { bookId })
+    expect(cyclePromise).toBeInstanceOf(Promise)
+
     const statusHandler = handlers.get('pipeline:status')
+    expect(statusHandler).toBeDefined()
     const result = (await statusHandler!(null, undefined)) as PipelineStatus
-    expect(result.kind === undefined || typeof result.kind === 'string').toBe(true)
+    expect(result.kind).toBe('bookbible-bootstrap')
+    expect(result.phase).toBe('bookbible:drafting')
+
+    const abortHandler = handlers.get('pipeline:abort')
+    expect(abortHandler).toBeDefined()
+    await abortHandler!(null, undefined)
+
+    void cyclePromise
   })
 })
 
