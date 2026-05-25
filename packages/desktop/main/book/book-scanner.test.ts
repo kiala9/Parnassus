@@ -46,6 +46,21 @@ describe('scanBook', () => {
     ])
   })
 
+  it('uses the dirent name for truth path and handles non-padded dirs consistently', () => {
+    mkdirSync(join(root, '.swarm/chapters/2'), { recursive: true })
+    writeFileSync(join(root, '.swarm/chapters/2/text.md'), 'two', 'utf-8')
+    writeFileSync(join(root, '.swarm/chapters/2/truth.json'), '{}', 'utf-8')
+
+    const snap = scanBook(root, 'book-1')
+
+    expect(snap.chapters).toEqual([
+      { chapter: 2, textPath: '.swarm/chapters/2/text.md', hasText: true, byteCount: 3 },
+    ])
+    expect(snap.truthFiles).toEqual([
+      { chapter: 2, filePath: '.swarm/chapters/2/truth.json', byteCount: 2 },
+    ])
+  })
+
   it('marks chapter as hasText:false when text.md is missing but the dir exists', () => {
     mkdirSync(join(root, '.swarm/chapters/0001'), { recursive: true })
     writeFileSync(join(root, '.swarm/chapters/0001/truth.json'), '{}', 'utf-8')

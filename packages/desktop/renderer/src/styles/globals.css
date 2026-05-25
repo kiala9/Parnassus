@@ -1093,6 +1093,31 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .rs-files-empty p{margin:0}
 
+/* P3-1 hotfix B4: refresh toolbar + all-empty hint */
+.rs-files-toolbar{
+  display:flex;justify-content:flex-end;align-items:center;
+  padding:4px 14px 0;
+}
+.rs-files-refresh{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:18px;height:18px;
+  background:transparent;border:0;border-radius:var(--r-sm);
+  color:var(--text-4);
+  cursor:pointer;
+  transition:background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.rs-files-refresh:hover{
+  background:var(--surface-hover-subtle);
+  color:var(--text-2);
+}
+.rs-files-hint{
+  margin-top:14px;padding:14px;
+  font:400 11.5px var(--font-sans);color:var(--text-4);
+  text-align:center;
+  border-top:1px dashed var(--border-subtle);
+}
+.rs-files-hint p{margin:0}
+
 /* Group container (one per: 章节 / Truth Files / 设定) */
 .rs-files-group{
   display:flex;flex-direction:column;gap:1px;

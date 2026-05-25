@@ -11,8 +11,6 @@ const SETTING_SECTION_ORDER: ReadonlyArray<
   'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
 > = ['storyFrame', 'volumeMap', 'roles', 'bookRules', 'pendingHooks']
 
-const IGNORED_TOP_EXT = new Set(['.tmp', '.bak'])
-
 /**
  * Scan `<bookRoot>/.swarm/` and return a structured snapshot for FilesDivision.
  *
@@ -21,8 +19,7 @@ const IGNORED_TOP_EXT = new Set(['.tmp', '.bak'])
  */
 export function scanBook(bookRoot: string, bookId: string): BookFileSnapshot {
   const swarmDir = join(bookRoot, '.swarm')
-  const chapters = scanChapters(swarmDir)
-  const truthFiles = scanTruthFiles(swarmDir, chapters)
+  const { chapters, truthFiles } = scanChaptersAndTruth(swarmDir)
   const settings = scanSettings(swarmDir)
   return {
     bookId,
@@ -33,36 +30,42 @@ export function scanBook(bookRoot: string, bookId: string): BookFileSnapshot {
   }
 }
 
-function scanChapters(swarmDir: string): ChapterFileEntry[] {
+function scanChaptersAndTruth(swarmDir: string): {
+  chapters: ChapterFileEntry[]
+  truthFiles: TruthFileEntry[]
+} {
   const chaptersDir = join(swarmDir, 'chapters')
-  if (!existsSync(chaptersDir)) return []
-  const entries: ChapterFileEntry[] = []
+  const chapters: ChapterFileEntry[] = []
+  const truthFiles: TruthFileEntry[] = []
+  if (!existsSync(chaptersDir)) return { chapters, truthFiles }
+  const entries: Array<{ chapter: number; dirName: string }> = []
   for (const dirent of readdirSync(chaptersDir, { withFileTypes: true })) {
     if (!dirent.isDirectory()) continue
     const chapter = parseInt(dirent.name, 10)
     if (!Number.isFinite(chapter) || chapter <= 0) continue
-    const textPath = `.swarm/chapters/${dirent.name}/text.md`
-    const textAbs = join(swarmDir, 'chapters', dirent.name, 'text.md')
-    const hasText = existsSync(textAbs)
-    const byteCount = hasText ? statSync(textAbs).size : 0
-    entries.push({ chapter, textPath, hasText, byteCount })
+    entries.push({ chapter, dirName: dirent.name })
   }
   entries.sort((a, b) => a.chapter - b.chapter)
-  return entries
-}
-
-function scanTruthFiles(swarmDir: string, chapters: ChapterFileEntry[]): TruthFileEntry[] {
-  const out: TruthFileEntry[] = []
-  for (const ch of chapters) {
-    const truthAbs = join(swarmDir, 'chapters', String(ch.chapter).padStart(4, '0'), 'truth.json')
-    if (!existsSync(truthAbs)) continue
-    out.push({
-      chapter: ch.chapter,
-      filePath: `.swarm/chapters/${String(ch.chapter).padStart(4, '0')}/truth.json`,
-      byteCount: statSync(truthAbs).size,
+  for (const { chapter, dirName } of entries) {
+    const chapterDirAbs = join(chaptersDir, dirName)
+    const textAbs = join(chapterDirAbs, 'text.md')
+    const hasText = existsSync(textAbs)
+    chapters.push({
+      chapter,
+      textPath: `.swarm/chapters/${dirName}/text.md`,
+      hasText,
+      byteCount: hasText ? statSync(textAbs).size : 0,
     })
+    const truthAbs = join(chapterDirAbs, 'truth.json')
+    if (existsSync(truthAbs)) {
+      truthFiles.push({
+        chapter,
+        filePath: `.swarm/chapters/${dirName}/truth.json`,
+        byteCount: statSync(truthAbs).size,
+      })
+    }
   }
-  return out
+  return { chapters, truthFiles }
 }
 
 function scanSettings(swarmDir: string): SettingFileEntry[] {
@@ -107,7 +110,6 @@ function scanSettings(swarmDir: string): SettingFileEntry[] {
       if (dot < 0) continue
       const ext = dirent.name.slice(dot)
       if (ext !== '.md') continue
-      if (IGNORED_TOP_EXT.has(ext)) continue
       const abs = join(swarmDir, dirent.name)
       tops.push({
         kind: 'top-md',

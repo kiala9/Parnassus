@@ -1,9 +1,10 @@
-import { IconFileText, IconFolder } from '../icons'
+import { IconFileText, IconFolder, IconRetry } from '../icons'
 import type {
   ChapterFileEntry,
   SettingFileEntry,
   TruthFileEntry,
 } from '../../../../shared/ipc-contract'
+import { useBook } from '../../hooks/use-book'
 import { useBookFiles } from '../../hooks/use-files'
 
 export type SelectedFile =
@@ -27,9 +28,10 @@ function approxWords(bytes: number): string {
 }
 
 export function FilesDivision({ onSelectFile = () => undefined }: FilesDivisionProps) {
-  const { snapshot } = useBookFiles()
+  const { current } = useBook()
+  const { snapshot, loading, refresh } = useBookFiles()
 
-  if (!snapshot) {
+  if (!current) {
     return (
       <div className="rs-files rs-files-empty">
         <p>请先打开书籍</p>
@@ -37,8 +39,38 @@ export function FilesDivision({ onSelectFile = () => undefined }: FilesDivisionP
     )
   }
 
+  if (!snapshot && loading) {
+    return (
+      <div className="rs-files rs-files-empty">
+        <p>正在扫描…</p>
+      </div>
+    )
+  }
+
+  if (!snapshot) {
+    return (
+      <div className="rs-files rs-files-empty">
+        <p>暂无文件</p>
+      </div>
+    )
+  }
+
+  const isAllEmpty = snapshot.chapters.length === 0
+    && snapshot.truthFiles.length === 0
+    && snapshot.settings.length === 0
+
   return (
     <div className="rs-files">
+      <header className="rs-files-toolbar">
+        <button
+          className="rs-files-refresh"
+          onClick={() => void refresh()}
+          title="刷新文件列表"
+          aria-label="刷新文件列表"
+        >
+          <IconRetry size={11} />
+        </button>
+      </header>
       <Group title="章节" count={snapshot.chapters.length}>
         {snapshot.chapters.map((c) => (
           <ChapterRow key={c.chapter} entry={c} onSelectFile={onSelectFile} />
@@ -50,10 +82,18 @@ export function FilesDivision({ onSelectFile = () => undefined }: FilesDivisionP
         ))}
       </Group>
       <Group title="设定" count={snapshot.settings.length}>
-        {snapshot.settings.map((s, i) => (
-          <SettingRow key={i} entry={s} onSelectFile={onSelectFile} />
-        ))}
+        {snapshot.settings.map((s) => {
+          const key = s.kind === 'bookbible-section'
+            ? `bookbible:${s.section}`
+            : `topmd:${s.filename}`
+          return <SettingRow key={key} entry={s} onSelectFile={onSelectFile} />
+        })}
       </Group>
+      {isAllEmpty && (
+        <div className="rs-files-hint">
+          <p>尚未生成章节，运行 begin-chapter 开始</p>
+        </div>
+      )}
     </div>
   )
 }

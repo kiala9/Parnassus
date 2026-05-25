@@ -11,11 +11,18 @@ const useBookFilesMock = vi.hoisted(() => ({
   result: { snapshot: null as BookFileSnapshot | null, loading: false, refresh: async () => undefined },
 }))
 
+const useBookMock = vi.hoisted(() => ({ result: { current: null as null | { bookId: string } } }))
+
+vi.mock('../../hooks/use-book', () => ({
+  useBook: () => ({ current: useBookMock.result.current }),
+}))
+
 vi.mock('../../hooks/use-files', () => ({
   useBookFiles: () => useBookFilesMock.result,
 }))
 
 beforeEach(() => {
+  useBookMock.result.current = null
   useBookFilesMock.result = { snapshot: null, loading: false, refresh: async () => undefined }
 })
 
@@ -30,6 +37,7 @@ describe('FilesDivision', () => {
   })
 
   it('renders three group headers with counts when a snapshot is present', () => {
+    useBookMock.result.current = { bookId: 'book-1' }
     useBookFilesMock.result.snapshot = {
       bookId: 'book-1',
       chapters: [
@@ -50,6 +58,7 @@ describe('FilesDivision', () => {
   })
 
   it('renders a chapter row with padded chapter number', () => {
+    useBookMock.result.current = { bookId: 'book-1' }
     useBookFilesMock.result.snapshot = {
       bookId: 'book-1',
       chapters: [
@@ -65,6 +74,7 @@ describe('FilesDivision', () => {
   })
 
   it('renders virtual bookbible-section rows by section label', () => {
+    useBookMock.result.current = { bookId: 'book-1' }
     useBookFilesMock.result.snapshot = {
       bookId: 'book-1',
       chapters: [],
@@ -81,6 +91,7 @@ describe('FilesDivision', () => {
   })
 
   it('calls onSelectFile prop when a row is clicked', async () => {
+    useBookMock.result.current = { bookId: 'book-1' }
     useBookFilesMock.result.snapshot = {
       bookId: 'book-1',
       chapters: [
@@ -98,5 +109,36 @@ describe('FilesDivision', () => {
       chapter: 1,
       relPath: '.swarm/chapters/0001/text.md',
     }))
+  })
+
+  it('renders "正在扫描…" when current book is set but snapshot is still loading', () => {
+    useBookMock.result.current = { bookId: 'book-1' }
+    useBookFilesMock.result = { snapshot: null, loading: true, refresh: async () => undefined }
+    render(<FilesDivision />)
+    expect(screen.getByText(/正在扫描/)).toBeInTheDocument()
+  })
+
+  it('renders "尚未生成章节" hint when book is open but all 3 groups are empty', () => {
+    useBookMock.result.current = { bookId: 'book-1' }
+    useBookFilesMock.result = {
+      snapshot: { bookId: 'book-1', chapters: [], truthFiles: [], settings: [], scannedAt: '' },
+      loading: false,
+      refresh: async () => undefined,
+    }
+    render(<FilesDivision />)
+    expect(screen.getByText(/尚未生成章节/)).toBeInTheDocument()
+  })
+
+  it('refresh button calls useBookFiles.refresh', async () => {
+    useBookMock.result.current = { bookId: 'book-1' }
+    const refreshSpy = vi.fn(async () => undefined)
+    useBookFilesMock.result = {
+      snapshot: { bookId: 'book-1', chapters: [], truthFiles: [], settings: [], scannedAt: '' },
+      loading: false,
+      refresh: refreshSpy,
+    }
+    render(<FilesDivision />)
+    await userEvent.click(screen.getByLabelText(/刷新/))
+    expect(refreshSpy).toHaveBeenCalledTimes(1)
   })
 })
