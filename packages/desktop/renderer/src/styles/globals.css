@@ -189,7 +189,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .ws-folder-header:hover{background:var(--surface-hover-subtle)}
 .ws-folder-chevron{width:14px;height:14px;flex-shrink:0;display:flex;align-items:center;justify-content:center;color:var(--text-4)}
-.ws-folder-icon{width:16px;height:16px;flex-shrink:0;display:flex;align-items:center;justify-content:center;color:#d6b87f}
+.ws-folder-icon{width:15px;height:15px;flex-shrink:0;display:flex;align-items:center;justify-content:center;color:#d6b87f}
 .ws-folder-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ws-folder-body{display:flex;flex-direction:column;padding:1px 0 4px 26px;gap:1px}
 .fsess-item{
