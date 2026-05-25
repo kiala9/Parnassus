@@ -172,12 +172,62 @@ export interface BookBibleDraftIndex {
   nextIndex: number
 }
 
+// === P3-1 NEW — three-group file snapshot ===
+
+export interface BookFileSnapshot {
+  bookId: string
+  chapters: ChapterFileEntry[]                 // sorted ascending by chapter
+  truthFiles: TruthFileEntry[]                 // sorted ascending by chapter
+  settings: SettingFileEntry[]                 // virtual rows first, then legacy top-md (alphabetical)
+  scannedAt: string                            // ISO timestamp; debugging aid
+}
+
+export interface ChapterFileEntry {
+  chapter: number                              // 1..N (zero-padded to 4 chars in UI)
+  textPath: string                             // '.swarm/chapters/0001/text.md'
+  hasText: boolean                             // text.md present on disk
+  byteCount: number                            // 0 when !hasText
+}
+
+export interface TruthFileEntry {
+  chapter: number                              // 1..N
+  filePath: string                             // '.swarm/chapters/0001/truth.json'
+  byteCount: number
+}
+
+export type SettingFileEntry =
+  | {
+      kind: 'bookbible-section'
+      section:
+        | 'storyFrame' | 'volumeMap'
+        | 'roles' | 'bookRules' | 'pendingHooks'
+      draftIndex: number                       // from bookbible-drafts/index.json.finalIndex
+      sourcePath: string                       // '.swarm/bookbible-drafts/draft-N.json'
+      byteCount: number                        // length of the section string
+    }
+  | {
+      kind: 'top-md'
+      filename: string                         // 'reference.md' etc
+      filePath: string                         // '.swarm/<filename>'
+      byteCount: number
+    }
+
 // ── Request channels (renderer → main, await for reply) ────────────────────
 
 export interface IpcRequest {
   // existing
-  'fs:list-files': { dir: string }
   'fs:read-chapter': { chapter: number }
+  'fs:scan-book':   { bookId: string }
+  'fs:read-file':   {
+    bookId: string
+    relPath: string                                // project-relative inside bookRoot
+    extract?: {                                    // OPTIONAL: JSON-parse + pull one field
+      kind: 'bookbible-section'
+      section:
+        | 'storyFrame' | 'volumeMap'
+        | 'roles' | 'bookRules' | 'pendingHooks'
+    }
+  }
   'pipeline:status': void
   'settings:get-theme': void
   'settings:set-theme': { theme: Theme }
@@ -267,8 +317,13 @@ export interface IpcRequest {
 
 export interface IpcResponse {
   // existing
-  'fs:list-files': FileEntry[]
   'fs:read-chapter': string
+  'fs:scan-book':   BookFileSnapshot
+  'fs:read-file':   {
+    relPath: string
+    content: string                                // UTF-8; head of file if truncated
+    truncated: boolean                             // true if source file > 2MB
+  }
   'pipeline:status': PipelineStatus
   'settings:get-theme': Theme
   'settings:set-theme': void
@@ -401,6 +456,11 @@ export interface RendererEvents {
   // when its owner called refresh()).
   'event:book-changed':       null
   'event:provider-changed':   null
+  'event:book-files-changed': {
+    bookId: string
+    paths: string[]                                // changed paths (relative to bookRoot)
+                                                   // empty array = caller should full rescan
+  }
 
   // === NEW in P2-1 — Session events ===
   'event:session-created':    { ref: SessionRef }
