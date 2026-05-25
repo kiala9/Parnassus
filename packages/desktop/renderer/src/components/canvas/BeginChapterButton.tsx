@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
 import { useProviders } from '../../hooks/use-providers'
@@ -40,20 +40,16 @@ export function BeginChapterButton({
   const [chapter, setChapter] = useState<number>(defaultChapter)
   const [tag, setTag] = useState<ChapterTagLite>('buildup')
 
-  // Sync chapter state when defaultChapter changes (e.g. after a chapter
-  // completes and currentChapter increments). Without this, useState
-  // captures only the mount-time value and the counter drifts behind the
-  // breadcrumb display (which reads currentChapter+1 fresh every render).
-  // Track previous default so a user's manual edit isn't blown away when the
-  // book hasn't actually progressed — only sync if user hasn't customized.
-  const prevDefault = useRef(defaultChapter)
+  // P3-2 hotfix B7: faithfully track defaultChapter (= breadcrumb's
+  // currentChapter+1) without the previous "preserve user edit" optimization
+  // — that guard would silently stick the button label on a stale value if
+  // the local chapter state and the last-known default ever drifted, leaving
+  // the button label out of sync with the breadcrumb. Trade-off accepted:
+  // user-typed input is reset by the next book/chapter mutation. If a manual
+  // override is needed, type, click begin immediately. Background completion
+  // events between typing and clicking will overwrite.
   useEffect(() => {
-    if (prevDefault.current !== defaultChapter) {
-      setChapter((prev) =>
-        prev === prevDefault.current ? defaultChapter : prev,
-      )
-      prevDefault.current = defaultChapter
-    }
+    setChapter(defaultChapter)
   }, [defaultChapter])
 
   const cannot = disabled || !current || !hasActive
