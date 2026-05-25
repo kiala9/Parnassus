@@ -33,6 +33,7 @@ export function AppTitleBar({
   const [isMaximized, setIsMaximized] = useState(false)
 
   useEffect(() => {
+    if (!window.muses?.window) return
     window.muses.window.isMaximized().then(setIsMaximized)
     return window.muses.window.onMaximizedChange(setIsMaximized)
   }, [])
@@ -42,7 +43,7 @@ export function AppTitleBar({
     if (target.closest('button, a, input, select, textarea')) {
       return
     }
-    window.muses.window.maximize()
+    window.muses?.window.maximize()
   }
 
   return (
@@ -87,21 +88,21 @@ export function AppTitleBar({
         <button
           className="wctl wctl-min"
           aria-label="Minimize"
-          onClick={() => window.muses.window.minimize()}
+          onClick={() => window.muses?.window.minimize()}
         >
           <IconMinus size={11} />
         </button>
         <button
           className="wctl wctl-max"
           aria-label={isMaximized ? "Restore" : "Maximize"}
-          onClick={() => window.muses.window.maximize()}
+          onClick={() => window.muses?.window.maximize()}
         >
           {isMaximized ? <IconRestore size={11} /> : <IconMaximize size={11} />}
         </button>
         <button
           className="wctl wctl-close"
           aria-label="Close"
-          onClick={() => window.muses.window.close()}
+          onClick={() => window.muses?.window.close()}
         >
           <IconX size={11} />
         </button>
