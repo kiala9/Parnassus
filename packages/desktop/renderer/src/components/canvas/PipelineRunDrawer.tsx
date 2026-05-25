@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import type { RunState } from '../../hooks/use-begin-chapter'
 import type { BookBibleRunState } from '../../hooks/use-bookbible-run'
 import { IconCheck, IconSparkle, IconX } from '../icons'
+import { StageArcChart } from './StageArcChart'
 
 export interface PipelineRunDrawerProps {
   chapterState: RunState | null
@@ -145,6 +146,12 @@ function ChapterRunView({
           )}
         </div>
       </header>
+
+      <StageArcChart
+        kind="chapter"
+        currentPhaseIndex={Math.max(0, PHASES_ORDER.findIndex((p) => p === state.phase))}
+        totalPhases={PHASES_ORDER.length}
+      />
 
       <ul className="prd-phases">
         {PHASES_ORDER.map((p, i) => {
@@ -315,6 +322,12 @@ function BookBibleRunView({
           )}
         </div>
       </header>
+
+      <StageArcChart
+        kind={state.kind}
+        currentPhaseIndex={state.stage === 'reviewer' ? 1 : 0}
+        totalPhases={state.kind === 'bookbible-reaudit' ? 1 : 2}
+      />
 
       <ul className="prd-bb-stages">
         {state.kind !== 'bookbible-reaudit' && (

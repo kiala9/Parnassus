@@ -91,10 +91,16 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
       if (p.bookId !== bookId) return
       void refresh()
     })
+    const offDeleted = window.muses?.events.onBookBibleDraftDeleted((p) => {
+      if (p.bookId !== bookId) return
+      cacheRef.current.delete(p.index)
+      void refresh()
+    })
     return () => {
       offCreated?.()
       offAudited?.()
       offFinalSet?.()
+      offDeleted?.()
     }
   }, [bookId, refresh])
 

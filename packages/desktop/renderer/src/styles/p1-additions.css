@@ -1100,3 +1100,51 @@
   font-style: italic;
 }
 
+/* P3-2-1: Stage arc chart in drawer header */
+.stage-arc-chart {
+  display: block;
+  width: 100%;
+  height: 90px;
+  margin: 8px 0 4px;
+}
+.stage-arc-dot {
+  transition: cx 0.5s ease, cy 0.5s ease;
+}
+
+/* P3-2-1: Bookbible view in PipelineRunDrawer */
+.pipeline-run-drawer-bookbible .prd-bb-label {
+  font-weight: 500;
+  color: var(--text-1);
+}
+.prd-bb-draft {
+  color: var(--text-3);
+  font-size: 12px;
+  margin-left: 4px;
+}
+.prd-bb-stages {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.prd-bb-stage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+.prd-bb-stage-current {
+  color: var(--text-1);
+}
+.prd-bb-stage-done {
+  color: var(--text-2);
+}
+.prd-bb-stage-icon {
+  width: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

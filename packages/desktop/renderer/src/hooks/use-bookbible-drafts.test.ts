@@ -7,6 +7,7 @@ interface Handlers {
   created?: ((p: { bookId: string; index: number }) => void) | undefined
   audited?: ((p: { bookId: string; index: number; passed: boolean; totalScore: number }) => void) | undefined
   finalSet?: ((p: { bookId: string; index: number }) => void) | undefined
+  deleted?: ((p: { bookId: string; index: number }) => void) | undefined
 }
 
 function installMocks(initial: {
@@ -43,6 +44,10 @@ function installMocks(initial: {
       onBookBibleFinalSet: (cb: ((p: { bookId: string; index: number }) => void) | undefined) => {
         handlers.finalSet = cb
         return () => { handlers.finalSet = undefined }
+      },
+      onBookBibleDraftDeleted: (cb: ((p: { bookId: string; index: number }) => void) | undefined) => {
+        handlers.deleted = cb
+        return () => { handlers.deleted = undefined }
       },
     },
   } as any
@@ -128,5 +133,37 @@ describe('useBookBibleDrafts', () => {
       await result.current.openDraft(1)  // cached
     })
     expect(readMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('F6 — refreshes and clears cache when event:bookbible-draft-deleted fires', async () => {
+    const { handlers, listMock } = installMocks({
+      drafts: [
+        { index: 1, status: 'audited', createdAt: '2026-05-25T00:00:00Z' },
+        { index: 2, status: 'pending', createdAt: '2026-05-25T00:10:00Z' },
+      ],
+      finalIndex: null,
+      nextIndex: 3,
+    })
+    const { result } = renderHook(() => useBookBibleDrafts('bk1'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.drafts).toHaveLength(2)
+
+    await act(async () => {
+      await result.current.openDraft(2)
+    })
+    expect(result.current.draftCache.has(2)).toBe(true)
+
+    // Update the list mock to return the post-delete state
+    listMock.mockResolvedValue({
+      drafts: [{ index: 1, status: 'audited', createdAt: '2026-05-25T00:00:00Z' }],
+      finalIndex: null,
+      nextIndex: 2,
+    })
+
+    act(() => {
+      handlers.deleted?.({ bookId: 'bk1', index: 2 })
+    })
+    await waitFor(() => expect(result.current.drafts).toHaveLength(1))
+    expect(result.current.draftCache.has(2)).toBe(false)
   })
 })

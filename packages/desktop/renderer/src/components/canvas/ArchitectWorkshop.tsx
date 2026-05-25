@@ -418,7 +418,13 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
       try {
         await fn()
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        const msg = e instanceof Error ? e.message : String(e)
+        // P3-2-1: cancel exits silently to idle. The drawer + chip already
+        // signal "cancelled" to the user; showing aw-error red box on cancel
+        // would be misleading. Other errors keep the existing red box flow.
+        if (!msg.toLowerCase().includes('aborted') && !msg.startsWith('PipelineAbortError:')) {
+          setError(msg)
+        }
       } finally {
         setRunning(false)
         setRunningLabel(null)
