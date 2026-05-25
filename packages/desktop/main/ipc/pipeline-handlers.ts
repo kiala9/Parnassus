@@ -129,19 +129,27 @@ export function registerPipelineHandlers(
       }
     }
 
-    const chapter = current.pipeline.chapter()
-    const chapterTag =
-      activeRun?.bookId === current.summary.bookId
-        && activeRun.chapter === chapter
-        ? (activeRun.tag ?? null)
-        : null
+    // KEY FIX (Bug 1): activeRun is the canonical "is work running" signal —
+    // pipeline.phase() does not reset after a run ends, so it can be stale.
+    if (activeRun === null || activeRun.bookId !== current.summary.bookId) {
+      return {
+        bookId: current.summary.bookId,
+        phase: 'idle',
+        chapter: null,
+        chapterTag: null,
+        hasPipeline: true,
+      }
+    }
 
     return {
       bookId: current.summary.bookId,
-      phase: current.pipeline.phase(),
-      chapter: chapter > 0 ? chapter : null,
-      chapterTag,
+      phase: activeRun.kind === 'chapter'
+        ? current.pipeline.phase()
+        : activeRunKindToPhase(activeRun.kind),
+      chapter: activeRun.chapter ?? null,
+      chapterTag: activeRun.tag ?? null,
       hasPipeline: true,
+      kind: activeRun.kind,
     }
   })
 
@@ -570,6 +578,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function nowIso(): string {
   return new Date().toISOString()
 }
+
+function activeRunKindToPhase(
+  k: Exclude<ActiveRunKind, 'chapter'>,
+): string {
+  switch (k) {
+    case 'bookbible-bootstrap': return 'bookbible:drafting'
+    case 'bookbible-retry':     return 'bookbible:redrafting'
+    case 'bookbible-reaudit':   return 'bookbible:reviewing'
+  }
+}
+
 
 export async function runFullChapter(
   runId: string,
