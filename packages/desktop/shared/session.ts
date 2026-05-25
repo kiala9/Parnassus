@@ -92,12 +92,21 @@ export interface SessionRef {
 /**
  * Per-scope UI state. Stored at <bookRoot>/.swarm/ui-state.json (per book)
  * or ~/.parnassus/scratch-ui-state.json (global scratch).
+ *
+ * P3-2 adds `editorTabs` slice. Optional for backward-compat with pre-P3-2
+ * ui-state.json files: legacy files load with editorTabs === undefined,
+ * which the renderer hook treats as no open editor tabs.
  */
 export interface UiState {
   /** Session ids in tab-strip order. */
   openTabs: string[]
   /** null when openTabs is empty or no tab focused. */
   activeTabId: string | null
+  /** P3-2: persisted editor (right-sidebar Editor division) tabs per scope. */
+  editorTabs?: {
+    openFiles: Array<{ id: string; relPath: string }>
+    activeFileId: string | null
+  }
 }
 
 /**

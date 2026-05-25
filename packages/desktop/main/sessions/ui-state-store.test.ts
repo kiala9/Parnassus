@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { UiStateStore } from './ui-state-store'
-import { EMPTY_UI_STATE } from '../../shared/session'
+import { EMPTY_UI_STATE, UiState } from '../../shared/session'
 
 describe('UiStateStore', () => {
   let tmp: string
@@ -32,6 +32,35 @@ describe('UiStateStore', () => {
     const state = { openTabs: ['session-a', 'session-b'], activeTabId: 'session-b' }
     store.write({ kind: 'scratch' }, state)
     expect(store.read({ kind: 'scratch' })).toEqual(state)
+  })
+
+  it('persists editorTabs slice round-trip', () => {
+    const path = join(tmp, 'scratch-ui-state.json')
+    const store = new UiStateStore({ scratchPath: path })
+    const state: UiState = {
+      openTabs: ['s1'],
+      activeTabId: 's1',
+      editorTabs: {
+        openFiles: [
+          { id: 'tab_abc', relPath: '.swarm/chapters/0001/text.md' },
+          { id: 'tab_def', relPath: '.swarm/chapters/0001/truth.json' },
+        ],
+        activeFileId: 'tab_abc',
+      },
+    }
+    store.write({ kind: 'scratch' }, state)
+    const got = store.read({ kind: 'scratch' })
+    expect(got.editorTabs).toEqual(state.editorTabs)
+  })
+
+  it('loads legacy ui-state.json without editorTabs as undefined', () => {
+    const path = join(tmp, 'scratch-ui-state.json')
+    writeFileSync(path, JSON.stringify({ openTabs: ['s1'], activeTabId: 's1' }), 'utf8')
+    const store = new UiStateStore({ scratchPath: path })
+    const got = store.read({ kind: 'scratch' })
+    expect(got.openTabs).toEqual(['s1'])
+    expect(got.activeTabId).toBe('s1')
+    expect(got.editorTabs).toBeUndefined()
   })
 
   it('write + read round-trips book ui-state under <bookRoot>/.swarm/ui-state.json', () => {

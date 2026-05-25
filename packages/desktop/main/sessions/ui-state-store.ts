@@ -33,12 +33,33 @@ export class UiStateStore {
     if (!existsSync(path)) return EMPTY_UI_STATE
     try {
       const raw = readFileSync(path, 'utf8')
-      const parsed = JSON.parse(raw) as UiState
-      // Defensive: ensure both fields present even if file was hand-edited
-      return {
+      const parsed = JSON.parse(raw) as Partial<UiState>
+      const out: UiState = {
         openTabs: Array.isArray(parsed.openTabs) ? parsed.openTabs : [],
         activeTabId: parsed.activeTabId ?? null,
       }
+      // P3-2: passthrough optional editorTabs slice. Defensive — only accept
+      // it if shape matches; malformed legacy hand-edits get dropped silently.
+      const et = parsed.editorTabs
+      if (
+        et &&
+        typeof et === 'object' &&
+        Array.isArray((et as { openFiles?: unknown }).openFiles)
+      ) {
+        const openFiles = (et as {
+          openFiles: Array<{ id?: unknown; relPath?: unknown }>
+        }).openFiles
+          .filter(
+            (f) => typeof f?.id === 'string' && typeof f?.relPath === 'string',
+          )
+          .map((f) => ({ id: f.id as string, relPath: f.relPath as string }))
+        const activeFileId =
+          typeof (et as { activeFileId?: unknown }).activeFileId === 'string'
+            ? ((et as { activeFileId: string }).activeFileId)
+            : null
+        out.editorTabs = { openFiles, activeFileId }
+      }
+      return out
     } catch {
       return EMPTY_UI_STATE
     }
