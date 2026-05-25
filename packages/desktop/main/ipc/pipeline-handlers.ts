@@ -6,6 +6,7 @@ import type {
   Pipeline,
   SnapshotStore,
 } from '@muses/writing-core'
+import { PipelineAbortError } from '@muses/writing-core'
 import type {
   AuditModule,
   AuditReport,
@@ -73,6 +74,7 @@ interface ActiveRunInfo {
   readonly bookId: string
   readonly kind: ActiveRunKind
   readonly startedAt: number  // Date.now()
+  readonly controller: AbortController  // P3-2-1.5: hard abort signal source
   // chapter-specific
   readonly chapter?: number
   readonly tag?: string | null
@@ -165,11 +167,13 @@ export function registerPipelineHandlers(
       if (bookManager.isRunInFlight()) throw new Error('run in flight')
 
       const runId = randomUUID()
+      const controller = new AbortController()
       activeRun = {
         runId,
         bookId: current.summary.bookId,
         kind: 'chapter',
         startedAt: Date.now(),
+        controller,
         chapter: input.chapter,
         tag: input.tag ?? null,
       }
@@ -179,7 +183,12 @@ export function registerPipelineHandlers(
       const focusedWindow = BrowserWindow.getFocusedWindow()
         ?? BrowserWindow.getAllWindows()[0]
         ?? null
-      void runFullChapter(runId, input, focusedWindow).finally(() => {
+      void runFullChapter(
+        runId,
+        input,
+        focusedWindow,
+        controller.signal,
+      ).finally(() => {
         bookManager.markRunInFlight(false)
         if (activeRun?.runId === runId) activeRun = null
       })
@@ -203,6 +212,7 @@ export function registerPipelineHandlers(
 
   handlerIpcMain.handle('pipeline:abort', async (): Promise<void> => {
     if (!activeRun) return
+    activeRun.controller.abort()  // P3-2-1.5: hard abort triggers AbortSignal everywhere
     abortedRunIds.add(activeRun.runId)
     const resolver = pendingReviseGates.get(activeRun.runId)
     if (resolver) {
@@ -284,7 +294,7 @@ export function registerPipelineHandlers(
         input.bookId,
         'bookbible-reaudit',
         input.childDraftIndex,
-        async (runId) => {
+        async (runId, signal) => {
           const current = requireActiveBookForHandler(input.bookId)
           const child = bookBibleDraftStore.read(
             current.summary.path,
@@ -314,15 +324,23 @@ export function registerPipelineHandlers(
           }
 
           const [mainSettled, relevanceSettled] = await Promise.allSettled([
-            invokeFoundationReviewer(current.pipeline, child.architectOutput),
-            invokeRevisionRelevanceReviewer(current.pipeline, {
-              parent: {
-                dimensions: parent.auditReport.dimensions,
-                overallFeedback: parent.auditReport.overallFeedback,
+            invokeFoundationReviewer(
+              current.pipeline,
+              child.architectOutput,
+              signal,
+            ),
+            invokeRevisionRelevanceReviewer(
+              current.pipeline,
+              {
+                parent: {
+                  dimensions: parent.auditReport.dimensions,
+                  overallFeedback: parent.auditReport.overallFeedback,
+                },
+                diffStats,
+                child: child.architectOutput,
               },
-              diffStats,
-              child: child.architectOutput,
-            }),
+              signal,
+            ),
           ])
 
           if (abortedRunIds.has(runId)) return
@@ -448,7 +466,7 @@ async function runWithActiveRun<T>(
   bookId: string,
   kind: BookBibleActiveRunKind,
   draftIndex: number | undefined,
-  body: (runId: string) => Promise<T>,
+  body: (runId: string, signal: AbortSignal) => Promise<T>,
   options: BookBibleRunOptions = {},
 ): Promise<T> {
   if (bookManager.isRunInFlight()) {
@@ -458,11 +476,13 @@ async function runWithActiveRun<T>(
   const requireCurrent = options.requireActiveBook ?? requireActiveBook
   const current = requireCurrent(bookId)
   const runId = randomUUID()
+  const controller = new AbortController()
   activeRun = {
     runId,
     bookId: current.summary.bookId,
     kind,
     startedAt: Date.now(),
+    controller,
     ...(draftIndex !== undefined ? { draftIndex } : {}),
   }
   abortedRunIds.delete(runId)
@@ -473,14 +493,19 @@ async function runWithActiveRun<T>(
     ?? null
 
   let errorReported = false
+  let errorWasAbort = false
   try {
-    return await body(runId)
+    return await body(runId, controller.signal)
   } catch (error) {
-    errorReported = true
+    if (isPipelineAbortError(error)) {
+      errorWasAbort = true
+    } else {
+      errorReported = true
+    }
     throw error
   } finally {
     const terminated: 'completed' | 'aborted' | 'errored' =
-      abortedRunIds.has(runId) ? 'aborted'
+      (errorWasAbort || abortedRunIds.has(runId)) ? 'aborted'
       : errorReported ? 'errored'
       : 'completed'
     emitRunEnded(
@@ -509,7 +534,7 @@ async function runBookBibleCycleWithAbort(
   const requireCurrent = options.requireActiveBook ?? requireActiveBook
   const broadcaster = options.broadcast ?? broadcast
 
-  return runWithActiveRun(bookId, kind, undefined, async (runId) => {
+  return runWithActiveRun(bookId, kind, undefined, async (runId, signal) => {
     const current = requireCurrent(bookId)
     const { summary, pipeline } = current
 
@@ -525,7 +550,7 @@ async function runBookBibleCycleWithAbort(
       ...(reviewFeedback ? { reviewFeedback } : {}),
     }
 
-    const proposal = await pipeline.createBook(architectInput)
+    const proposal = await pipeline.createBook(architectInput, signal)
 
     if (abortedRunIds.has(runId)) {
       return { draftIndex: -1 }
@@ -558,7 +583,11 @@ async function runBookBibleCycleWithAbort(
       return { draftIndex: -1 }
     }
 
-    const auditReport = await invokeFoundationReviewer(pipeline, architectOutput)
+    const auditReport = await invokeFoundationReviewer(
+      pipeline,
+      architectOutput,
+      signal,
+    )
 
     if (abortedRunIds.has(runId)) {
       return { draftIndex: draft.index }
@@ -615,10 +644,12 @@ function requirePatchString(value: string | undefined, field: string): string {
 async function invokeFoundationReviewer(
   pipeline: Pipeline,
   architectOutput: BookBibleDraftContent,
+  signal?: AbortSignal,
 ): Promise<BookBibleReviewResult> {
   const result = await pipeline.invokeFoundationReviewer(
     architectOutput,
     'original',
+    signal,
   )
   if (!isBookBibleReviewResult(result)) {
     throw new Error('FoundationReviewer returned invalid review result')
@@ -644,8 +675,9 @@ async function invokeRevisionRelevanceReviewer(
     }>
     child: BookBibleDraftContent
   },
+  signal?: AbortSignal,
 ): Promise<{ passed: boolean; rationale: string }> {
-  const result = await pipeline.invokeRevisionRelevanceReviewer(input)
+  const result = await pipeline.invokeRevisionRelevanceReviewer(input, signal)
   return result as { passed: boolean; rationale: string }
 }
 
@@ -703,6 +735,15 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
+function isPipelineAbortError(error: unknown): boolean {
+  return error instanceof PipelineAbortError
+    || (typeof error === 'object' && error !== null
+      && (
+        (error as { name?: unknown }).name === 'PipelineAbortError'
+        || (error as { name?: unknown }).name === 'AbortError'
+      ))
+}
+
 function activeRunKindToPhase(
   k: Exclude<ActiveRunKind, 'chapter'>,
 ): string {
@@ -718,11 +759,13 @@ export async function runFullChapter(
   runId: string,
   input: BeginFullRunInput,
   win: BrowserWindow | null,
+  signal?: AbortSignal,
 ): Promise<void> {
   const startedAt = Date.now()
   const totalTokens: TokenTotals = { prompt: 0, completion: 0 }
   let totalCostUsd = 0
   let errorReported = false
+  let errorWasAbort = false
 
   const current = bookManager.getCurrent()
   if (!current) {
@@ -767,6 +810,9 @@ export async function runFullChapter(
     try {
       return await operation()
     } catch (error) {
+      if (isPipelineAbortError(error)) {
+        throw error
+      }
       reportPipelineError(error)
       throw new ReportedPipelineError()
     }
@@ -803,7 +849,7 @@ export async function runFullChapter(
         : {}),
     }
     const plannerOutput = await callPipeline(
-      () => pipeline.plan(plannerInput) as Promise<PlannerOutput>,
+      () => pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>,
     )
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
@@ -820,7 +866,7 @@ export async function runFullChapter(
       runtimeState: pipeline.runtimeState(),
     }
     const composerOutput = await callPipeline(
-      () => pipeline.compose(composerInput) as Promise<ComposerOutput>,
+      () => pipeline.compose(composerInput, signal) as Promise<ComposerOutput>,
     )
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
@@ -831,7 +877,7 @@ export async function runFullChapter(
       targetWords: summary.chapterWordCount,
     }
     const writerOutput = await callPipeline(
-      () => pipeline.write(writerInput) as Promise<WriterOutput>,
+      () => pipeline.write(writerInput, signal) as Promise<WriterOutput>,
     )
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
@@ -842,6 +888,7 @@ export async function runFullChapter(
       writerOutput.chapterTitle,
       writerOutput.chapterText,
       callPipeline,
+      signal,
     )
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
@@ -851,6 +898,7 @@ export async function runFullChapter(
       input.chapter,
       extractorOutput,
       callPipeline,
+      signal,
     )
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
@@ -862,6 +910,7 @@ export async function runFullChapter(
       writerOutput.chapterText,
       plannerOutput.body,
       callPipeline,
+      signal,
     )
 
     const gateDecision = await waitForReviseGate(
@@ -885,7 +934,7 @@ export async function runFullChapter(
         chapterTitle: writerOutput.chapterTitle,
       }
       const reviserOutput = await callPipeline(
-        () => pipeline.revise(reviseInput) as Promise<ReviserOutput>,
+        () => pipeline.revise(reviseInput, signal) as Promise<ReviserOutput>,
       )
       effectiveChapterText = reviserOutput.revisedText
 
@@ -897,12 +946,14 @@ export async function runFullChapter(
         writerOutput.chapterTitle,
         effectiveChapterText,
         callPipeline,
+        signal,
       )
       await reconcileChapter(
         pipeline,
         input.chapter,
         revisedExtractorOutput,
         callPipeline,
+        signal,
       )
       await auditChapter(
         pipeline,
@@ -911,6 +962,7 @@ export async function runFullChapter(
         effectiveChapterText,
         plannerOutput.body,
         callPipeline,
+        signal,
       )
     }
 
@@ -928,6 +980,7 @@ export async function runFullChapter(
       win,
       callPipeline,
       callPipelineSync,
+      signal,
     )
 
     const currentAtSave = bookManager.getCurrent()
@@ -953,7 +1006,9 @@ export async function runFullChapter(
       totalCostUsd,
     })
   } catch (error) {
-    if (!(error instanceof ReportedPipelineError) && !errorReported) {
+    if (isPipelineAbortError(error)) {
+      errorWasAbort = true
+    } else if (!(error instanceof ReportedPipelineError) && !errorReported) {
       errorReported = true
       broadcast(win, 'event:run-error', {
         runId,
@@ -964,7 +1019,7 @@ export async function runFullChapter(
     }
   } finally {
     const terminated: 'completed' | 'aborted' | 'errored' =
-      abortedRunIds.has(runId) ? 'aborted'
+      (errorWasAbort || abortedRunIds.has(runId)) ? 'aborted'
       : errorReported ? 'errored'
       : 'completed'
     emitRunEnded(runId, 'chapter', win, terminated)
@@ -981,6 +1036,7 @@ async function extractChapter(
   chapterTitle: string,
   chapterText: string,
   callPipeline: <T>(operation: () => Promise<T>) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<ExtractorOutput> {
   const extractorInput: ExtractorInput = {
     chapterNumber: chapter,
@@ -988,7 +1044,7 @@ async function extractChapter(
     chapterText,
   }
   return callPipeline(
-    () => pipeline.extract(extractorInput) as Promise<ExtractorOutput>,
+    () => pipeline.extract(extractorInput, signal) as Promise<ExtractorOutput>,
   )
 }
 
@@ -997,13 +1053,14 @@ async function reconcileChapter(
   chapter: number,
   candidates: ExtractorOutput,
   callPipeline: <T>(operation: () => Promise<T>) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<void> {
   const reconcilerInput: ReconcilerInput = {
     chapterNumber: chapter,
     candidates,
     currentTruth: pipeline.runtimeState(),
   }
-  await callPipeline(() => pipeline.reconcile(reconcilerInput))
+  await callPipeline(() => pipeline.reconcile(reconcilerInput, signal))
 }
 
 async function auditChapter(
@@ -1013,6 +1070,7 @@ async function auditChapter(
   chapterText: string,
   memo: string,
   callPipeline: <T>(operation: () => Promise<T>) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<AuditReport> {
   const auditorInput: AuditorInput = {
     chapterNumber: input.chapter,
@@ -1024,7 +1082,7 @@ async function auditChapter(
     ...(input.tag !== undefined ? { chapterTag: input.tag } : {}),
   }
   return callPipeline(
-    () => pipeline.audit(auditorInput) as Promise<AuditReport>,
+    () => pipeline.audit(auditorInput, signal) as Promise<AuditReport>,
   )
 }
 
@@ -1052,6 +1110,7 @@ async function maybeConsolidate(
   win: BrowserWindow | null,
   callPipeline: <T>(operation: () => Promise<T>) => Promise<T>,
   callPipelineSync: <T>(operation: () => T) => T,
+  signal?: AbortSignal,
 ): Promise<void> {
   const unconsolidated = pipeline
     .runtimeState()
@@ -1076,7 +1135,7 @@ async function maybeConsolidate(
       summaries: window,
       currentTruth: pipeline.runtimeState(),
     }
-    await callPipeline(() => pipeline.consolidate(consolidatorInput))
+    await callPipeline(() => pipeline.consolidate(consolidatorInput, signal))
     callPipelineSync(() => pipeline.approveConsolidation('system'))
     broadcast(win, 'event:gate-auto-approved', {
       runId,

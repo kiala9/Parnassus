@@ -553,6 +553,12 @@ function mockArchitectProposal(): Awaited<ReturnType<Pipeline['createBook']>> {
   } as Awaited<ReturnType<Pipeline['createBook']>>
 }
 
+function mockAbortError(): Error {
+  const error = new Error('Aborted') as Error & { name: string }
+  error.name = 'AbortError'
+  return error
+}
+
 function makeBookBibleCyclePipeline(): BookBibleCyclePipeline {
   return {
     createBook: vi.fn(async () => mockArchitectProposal()),
@@ -733,5 +739,116 @@ describe('bookbible cycle abort + rollback (B5-B9, B12, B13)', () => {
       .calls
       .at(-1)
     expect(lastInFlightCall?.[0]).toBe(false)
+  })
+})
+
+describe('AbortController hard abort (P3-2-1.5)', () => {
+  let tmpRoot: string
+  let bookId: string
+  let signalAbortSeen: boolean
+  let receivedSignal: AbortSignal | undefined
+
+  beforeEach(async () => {
+    handlers.clear()
+    electronState.ipcMain.handle.mockReset()
+    fakeIpcMain.handle.mockClear()
+    fakeBroadcast.mockReset()
+    tmpRoot = mkdtempSync(join(tmpdir(), 'muses-bb-hard-abort-'))
+    bookId = 'bk1'
+    signalAbortSeen = false
+    receivedSignal = undefined
+
+    const pipeline: BookBibleCyclePipeline = {
+      createBook: vi.fn(
+        (
+          _input: unknown,
+          signal?: AbortSignal,
+        ): ReturnType<Pipeline['createBook']> => {
+          receivedSignal = signal
+          return new Promise<Awaited<ReturnType<Pipeline['createBook']>>>(
+            (_resolve, reject) => {
+              if (signal?.aborted) {
+                signalAbortSeen = true
+                reject(mockAbortError())
+                return
+              }
+              signal?.addEventListener(
+                'abort',
+                () => {
+                  signalAbortSeen = true
+                  reject(mockAbortError())
+                },
+                { once: true },
+              )
+            },
+          )
+        },
+      ),
+      rejectBookBible: vi.fn((_reason: string, _decidedBy?: string): void => {}),
+      invokeFoundationReviewer: vi.fn(async () => mockMainResult()),
+      phase: vi.fn((): ReturnType<Pipeline['phase']> => 'idle'),
+    }
+
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.isRunInFlight).mockReset()
+    vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)
+    vi.mocked(bookManager.markRunInFlight).mockReset()
+
+    const current = {
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline: pipeline as unknown as Pipeline,
+    } as NonNullable<ReturnType<typeof bookManager.getCurrent>>
+
+    registerPipelineHandlers(fakeIpcMain, {
+      requireActiveBook: () => current,
+      broadcast: fakeBroadcast,
+    })
+  })
+
+  afterEach(() => {
+    rmSync(tmpRoot, { recursive: true, force: true })
+  })
+
+  it('pipeline:abort calls controller.abort() on the active run', async () => {
+    const bootstrapHandler = handlers.get('pipeline:bootstrap-architect-cycle')
+    expect(bootstrapHandler).toBeDefined()
+    const cyclePromise = Promise.resolve(
+      bootstrapHandler!(null, { bookId }),
+    ).catch(() => undefined)
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 5))
+    expect(receivedSignal).toBeDefined()
+
+    const abortHandler = handlers.get('pipeline:abort')
+    expect(abortHandler).toBeDefined()
+    await abortHandler!(null, undefined)
+    await cyclePromise
+
+    expect(signalAbortSeen).toBe(true)
+    expect(receivedSignal?.aborted).toBe(true)
+
+    const runEnded = findBroadcastPayload('event:run-ended')
+    expect(runEnded).toBeDefined()
+    expect(runEnded?.kind).toBe('bookbible-bootstrap')
+    expect(runEnded?.terminated).toBe('aborted')
+  })
+
+  it('hard abort latency: cycle exits within 200ms of pipeline:abort firing', async () => {
+    const bootstrapHandler = handlers.get('pipeline:bootstrap-architect-cycle')
+    expect(bootstrapHandler).toBeDefined()
+    const cyclePromise = Promise.resolve(
+      bootstrapHandler!(null, { bookId }),
+    ).catch(() => undefined)
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 5))
+
+    const abortHandler = handlers.get('pipeline:abort')
+    expect(abortHandler).toBeDefined()
+    const startedAt = Date.now()
+    await abortHandler!(null, undefined)
+    await cyclePromise
+    const elapsedMs = Date.now() - startedAt
+
+    expect(elapsedMs).toBeLessThan(200)
   })
 })
