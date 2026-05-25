@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import type { BookBibleReviewResult } from '@muses/writing-agents'
 
@@ -160,6 +160,44 @@ export class BookBibleDraftStore {
       drafts: updatedDrafts,
       finalIndex: index,
       nextIndex: idx.nextIndex,
+    } satisfies BookBibleDraftIndex)
+  }
+
+  /**
+   * Delete a pending-status draft. Used by the bootstrap cycle rollback path
+   * when cancel fires between Architect-write and Reviewer-call.
+   * Strict status guard prevents accidental loss of audited / manual-edit /
+   * final drafts.
+   */
+  deletePending(bookRoot: string, index: number): void {
+    const draft = this.read(bookRoot, index)
+    if (!draft) {
+      throw new Error(`BookBibleDraftStore.deletePending: draft ${index} not found`)
+    }
+    if (draft.status !== 'pending') {
+      throw new Error(
+        `BookBibleDraftStore.deletePending: refuse to delete non-pending draft ${index} (status=${draft.status})`,
+      )
+    }
+
+    // Remove the draft file (unlink, ignore if already gone).
+    const draftPath = this.draftPathFor(bookRoot, index)
+    if (existsSync(draftPath)) {
+      // node:fs unlinkSync — import alongside existing imports
+      unlinkSync(draftPath)
+    }
+
+    // Update the index: drop the entry. Rewind nextIndex only if `index === nextIndex - 1`
+    // (the just-written latest); otherwise leave nextIndex alone to preserve monotonic invariant.
+    const idx = this.list(bookRoot)
+    const filtered = idx.drafts.filter((d) => d.index !== index)
+    const newNextIndex = (index === idx.nextIndex - 1)
+      ? index  // rewind: deleted entry was the latest
+      : idx.nextIndex
+    this.atomicWriteJson(this.indexPathFor(bookRoot), {
+      drafts: filtered,
+      finalIndex: idx.finalIndex,
+      nextIndex: newNextIndex,
     } satisfies BookBibleDraftIndex)
   }
 

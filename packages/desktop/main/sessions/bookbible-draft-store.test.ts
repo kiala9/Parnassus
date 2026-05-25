@@ -98,4 +98,67 @@ describe('BookBibleDraftStore', () => {
     const updated = store.update(tmp, 2, { status: 'audited' })
     expect(updated.parentIndex).toBe(1)
   })
+
+  describe('BookBibleDraftStore.deletePending (B10)', () => {
+    let tmp: string
+    let store: BookBibleDraftStore
+
+    beforeEach(() => {
+      tmp = mkdtempSync(join(tmpdir(), 'muses-bbds-del-'))
+      store = new BookBibleDraftStore()
+    })
+
+    afterEach(() => {
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    it('deletes a pending draft + removes from index', () => {
+      store.write(tmp, makeDraft(1))
+      expect(store.read(tmp, 1)).not.toBeNull()
+      store.deletePending(tmp, 1)
+      expect(store.read(tmp, 1)).toBeNull()
+      const idx = store.list(tmp)
+      expect(idx.drafts).toHaveLength(0)
+      // nextIndex rewinds if the deleted index was the latest
+      expect(idx.nextIndex).toBe(1)
+    })
+
+    it('rewinds nextIndex only when deleting the latest pending', () => {
+      store.write(tmp, makeDraft(1, { status: 'audited' }))
+      store.write(tmp, makeDraft(2))  // pending
+      store.deletePending(tmp, 2)
+      const idx = store.list(tmp)
+      expect(idx.drafts).toHaveLength(1)
+      expect(idx.drafts[0]!.index).toBe(1)
+      expect(idx.nextIndex).toBe(2)  // rewound from 3 to 2
+    })
+
+    it('does not rewind nextIndex when deleting a non-latest pending', () => {
+      // Edge case: caller deletes index N when N < nextIndex - 1.
+      // (In practice case-b only deletes the latest, but guard the contract.)
+      store.write(tmp, makeDraft(1))                     // pending
+      store.write(tmp, makeDraft(2, { status: 'audited' }))
+      store.write(tmp, makeDraft(3))                     // pending
+      // Force-delete draft 1 (pending). nextIndex should NOT rewind below 4.
+      store.deletePending(tmp, 1)
+      const idx = store.list(tmp)
+      expect(idx.nextIndex).toBe(4)  // unchanged
+    })
+
+    it('throws when draft does not exist', () => {
+      expect(() => store.deletePending(tmp, 99)).toThrow(/not found/)
+    })
+
+    it('throws when draft status is not pending (audited)', () => {
+      store.write(tmp, makeDraft(1, { status: 'audited' }))
+      expect(() => store.deletePending(tmp, 1)).toThrow(/non-pending/)
+    })
+
+    it('throws when draft status is final', () => {
+      store.write(tmp, makeDraft(1))
+      store.markFinal(tmp, 1)
+      expect(() => store.deletePending(tmp, 1)).toThrow(/non-pending/)
+    })
+  })
 })
+
