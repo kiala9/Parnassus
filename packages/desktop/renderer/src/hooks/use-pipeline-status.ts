@@ -14,13 +14,21 @@ export function usePipelineStatus() {
 
   useEffect(() => {
     let cancelled = false
+    let latestRequestId = 0  // monotonic counter; only the latest refresh applies its result
 
     const refresh = async () => {
+      const myId = ++latestRequestId
       try {
         const s = await window.muses?.pipeline.status()
-        if (!cancelled && s) setStatus(s)
+        // P3-2-1.5 BC4: ignore stale responses. A slower in-flight refresh
+        // (e.g. triggered by event:pipeline-phase 200ms ago) must not
+        // overwrite a newer one (e.g. event:run-ended 10ms ago whose
+        // pipeline.status() returned faster).
+        if (cancelled) return
+        if (myId !== latestRequestId) return
+        if (s) setStatus(s)
       } catch {
-        // ignore — keeps INITIAL
+        // ignore — keeps current state
       }
     }
 
