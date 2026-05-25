@@ -1,82 +1,180 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import '@testing-library/jest-dom/vitest'
+import { describe, it, expect, afterEach } from 'vitest'
+import { render, screen, cleanup } from '@testing-library/react'
 import { PipelineRunDrawer } from './PipelineRunDrawer'
-import type { BookBibleRunState } from '../../hooks/use-bookbible-run'
-import type { RunState } from '../../hooks/use-begin-chapter'
-
-const baseChapterState = {
-  runId: 'r1',
-  status: 'running',
-  phase: 'writing',
-  chapter: 1,
-  tokensPrompt: 100,
-  tokensCompletion: 200,
-  llmCallCount: 3,
-  costUsd: 0.05,
-  durationMs: 12000,
-  logTail: [],
-  reviseGate: null,
-  error: null,
-  chapterPath: null,
-} as unknown as RunState
-
-const baseBookBibleState: BookBibleRunState = {
-  kind: 'bookbible-bootstrap',
-  status: 'running',
-  startedAt: Date.now() - 28000,
-  durationMs: 28000,
-  bookId: 'bk1',
-  draftIndex: null,
-  stage: 'architect',
-  logTail: ['phase → architect'],
-  error: null,
-}
 
 afterEach(() => {
   cleanup()
 })
 
-describe('PipelineRunDrawer (F5)', () => {
-  it('renders chapter view when chapterState is set', () => {
-    render(
-      <PipelineRunDrawer
-        chapterState={baseChapterState}
-        bookbibleState={null}
-        onResolveRevise={vi.fn()}
-        onAbort={vi.fn()}
-        onDismiss={vi.fn()}
-      />,
-    )
+const noop = () => {}
 
-    expect(screen.queryByText(/CH·01/)).toBeTruthy()
-  })
+function makeChapterState(overrides: any = {}) {
+  return {
+    runId: 'r1',
+    status: 'running',
+    phase: 'composing',
+    chapter: 3,
+    tokensPrompt: 100,
+    tokensCompletion: 200,
+    llmCallCount: 5,
+    costUsd: 0.0123,
+    durationMs: 12000,
+    logTail: [],
+    reviseGate: null,
+    error: null,
+    chapterPath: 'books/test/ch-03',
+    sources: [],
+    ...overrides,
+  }
+}
 
-  it('renders bookbible view when bookbibleState is set', () => {
-    render(
-      <PipelineRunDrawer
-        chapterState={null}
-        bookbibleState={baseBookBibleState}
-        onResolveRevise={vi.fn()}
-        onAbort={vi.fn()}
-        onDismiss={vi.fn()}
-      />,
-    )
-
-    expect(screen.queryByText(/起草设定稿/)).toBeTruthy()
-  })
-
-  it('renders nothing when both states null', () => {
+describe('PipelineRunDrawer', () => {
+  it('returns null when both chapter and bookbible state are null', () => {
     const { container } = render(
       <PipelineRunDrawer
         chapterState={null}
         bookbibleState={null}
-        onResolveRevise={vi.fn()}
-        onAbort={vi.fn()}
-        onDismiss={vi.fn()}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
       />,
     )
-
     expect(container.firstChild).toBeNull()
+  })
+
+  it('renders ChapterCard when chapterState is provided', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState() as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(container.querySelector('.chc-card')).toBeInTheDocument()
+  })
+
+  it('renders ProgressSection when chapterState is provided', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState() as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(container.querySelector('.prs-section')).toBeInTheDocument()
+  })
+
+  it('renders PipelineCounters with LLM calls + Cost', () => {
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState() as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(screen.getByText('LLM calls')).toBeInTheDocument()
+    expect(screen.getByText('Cost')).toBeInTheDocument()
+    expect(screen.queryByText('Prompt')).not.toBeInTheDocument()
+    expect(screen.queryByText('Completion')).not.toBeInTheDocument()
+  })
+
+  it('does NOT render OutputsSection when outputs is empty', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState() as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(container.querySelector('.outs-section')).not.toBeInTheDocument()
+  })
+
+  it('does NOT render SourcesSection when sources is empty', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({ sources: [] }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(container.querySelector('.srcs-section')).not.toBeInTheDocument()
+  })
+
+  it('renders SourcesSection with pills when sources has items', () => {
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          sources: [{ kind: 'chapter', label: '第二章' }],
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(screen.getByText('来源')).toBeInTheDocument()
+    expect(screen.getByText('章节')).toBeInTheDocument()
+  })
+
+  it('renders ReviseGate when reviseGate is present', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'awaiting-revise-decision',
+          reviseGate: {
+            runId: 'r1',
+            auditReport: {
+              totalIssues: 1,
+              moduleResults: [{ module: 'pacing', passed: false, issueCount: 1, topIssues: ['节奏过快'] }],
+            },
+          },
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(container.querySelector('.rev-gate')).toBeInTheDocument()
+    expect(screen.getByText('接受现稿')).toBeInTheDocument()
+    expect(screen.getByText('运行 Revise')).toBeInTheDocument()
+  })
+
+  it('does NOT render log tail JSX (deleted in C8)', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({ logTail: ['line 1', 'line 2'] }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(container.querySelector('.prd-tail')).not.toBeInTheDocument()
+  })
+
+  it('does NOT render inline phases list JSX (extracted to ProgressSection)', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState() as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(container.querySelector('.prd-phases')).not.toBeInTheDocument()
   })
 })
