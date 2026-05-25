@@ -2022,4 +2022,54 @@ describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
     expect(caught.name).toBe("PipelineAbortError");
     expect(caught.cause).toMatchObject({ name: "AbortError" });
   });
+
+  it("createBook with pre-aborted signal rejects with PipelineAbortError", async () => {
+    const h = buildHarness();
+    const controller = new AbortController();
+    let observedSignal: AbortSignal | undefined;
+
+    h.registry.register({
+      name: "architect",
+      invoke: async (_input: unknown, ctx: AgentContext): Promise<unknown> => {
+        observedSignal = ctx.signal;
+        await ctx.llm.chat({
+          messages: [
+            { role: "system", content: "agent=architect" },
+            { role: "user", content: "input" },
+          ],
+          route: ctx.route,
+          agent: "architect",
+          stage: ctx.stage,
+          bookId: ctx.bookId,
+          chapter: ctx.chapter,
+          ...(ctx.signal ? { signal: ctx.signal } : {}),
+        });
+        return {
+          storyFrame: "story",
+          volumeMap: "volume",
+          roles: "roles",
+          bookRules: "rules",
+          pendingHooks: "",
+          rawResponse: "raw",
+        };
+      },
+    });
+
+    const pipe = new Pipeline({ ...h, bookId: "book-create-abort" });
+    controller.abort();
+
+    await expect(
+      pipe.createBook(
+        {
+          bookTitle: "test",
+          genre: "test",
+          platform: "test",
+          targetChapters: 100,
+          chapterWordCount: 3000,
+        },
+        controller.signal,
+      ),
+    ).rejects.toBeInstanceOf(PipelineAbortError);
+    expect(observedSignal).toBe(controller.signal);
+  });
 });

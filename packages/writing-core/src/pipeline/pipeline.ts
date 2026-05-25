@@ -341,7 +341,7 @@ export class Pipeline {
   // Stage methods (each transitions the state machine + invokes an agent)
   // -------------------------------------------------------------------------
 
-  async plan(input: unknown): Promise<unknown> {
+  async plan(input: unknown, signal?: AbortSignal): Promise<unknown> {
     // Subproject E: from awaiting_plan_review (re-plan after the user
     // rejected the previous memo via re-invocation rather than reject) we
     // need to step back to awaiting_plan first; the contract allows that
@@ -351,7 +351,7 @@ export class Pipeline {
     // Clear any pre-existing memo so the failure-mode test where invoke
     // throws doesn't leave stale state behind.
     this.pendingPlanMemo = undefined;
-    const result = await this.invokeAgent("planner", "planning", input);
+    const result = await this.invokeAgent("planner", "planning", input, signal);
     // Subproject E: halt at the planner-memo approval gate. The caller
     // must invoke approvePlanMemo()/rejectPlanMemo() before composer/
     // writer can run.
@@ -471,7 +471,7 @@ export class Pipeline {
     return this.pendingPlanMemo;
   }
 
-  async compose(input: unknown): Promise<unknown> {
+  async compose(input: unknown, signal?: AbortSignal): Promise<unknown> {
     this.sm.transitionTo("composing", "auto");
     // Subproject G-2 + G-3: enrich the composer input with the frozen
     // style baseline (when one exists) and a small set of style-anchor
@@ -483,7 +483,12 @@ export class Pipeline {
     // or a host that wants to override the auto-pulled anchors can do
     // so. We only fill the slots when the caller left them empty.
     const enriched = this.enrichComposerInput(input);
-    const result = await this.invokeAgent("composer", "composing", enriched);
+    const result = await this.invokeAgent(
+      "composer",
+      "composing",
+      enriched,
+      signal,
+    );
     this.sm.transitionTo("awaiting_write", "auto");
     return result;
   }
@@ -544,7 +549,7 @@ export class Pipeline {
       .filter((a) => a.excerpt.length > 0);
   }
 
-  async write(input: unknown): Promise<unknown> {
+  async write(input: unknown, signal?: AbortSignal): Promise<unknown> {
     const phase = this.sm.phase();
     if (phase === "awaiting_review" || phase === "awaiting_decisions") {
       this.pendingProposal = undefined;
@@ -553,7 +558,7 @@ export class Pipeline {
       this.sm.transitionTo("awaiting_write", "user-invoke");
     }
     this.sm.transitionTo("writing", "user-invoke");
-    const result = await this.invokeAgent("writer", "writing", input);
+    const result = await this.invokeAgent("writer", "writing", input, signal);
     // CORE PROMISE: Writer halts at awaiting_review. No automatic chain.
     this.sm.transitionTo("awaiting_review", "auto");
     if (typeof result === "object" && result !== null && "chapterText" in result) {
@@ -562,21 +567,30 @@ export class Pipeline {
     return result;
   }
 
-  async extract(input: unknown): Promise<unknown> {
+  async extract(input: unknown, signal?: AbortSignal): Promise<unknown> {
     this.sm.transitionTo("awaiting_extract", "user-invoke");
     this.sm.transitionTo("extracting", "user-invoke");
-    const result = await this.invokeAgent("extractor", "extracting", input);
+    const result = await this.invokeAgent(
+      "extractor",
+      "extracting",
+      input,
+      signal,
+    );
     this.latestExtractorCandidates = result;
     this.sm.transitionTo("awaiting_reconcile", "auto");
     return result;
   }
 
-  async reconcile(input: unknown): Promise<StatePatchProposal> {
+  async reconcile(
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<StatePatchProposal> {
     this.sm.transitionTo("reconciling", "user-invoke");
     const raw = (await this.invokeAgent(
       "reconciler",
       "reconciling",
       input,
+      signal,
     )) as StatePatchProposal;
     // Attach cross-version drift warnings (plan §8). Computed here rather
     // than inside the agent so the contract stays narrow: the agent owns
@@ -615,12 +629,13 @@ export class Pipeline {
     return result;
   }
 
-  async audit(input: unknown): Promise<AuditReport> {
+  async audit(input: unknown, signal?: AbortSignal): Promise<AuditReport> {
     this.sm.transitionTo("auditing", "user-invoke");
     const result = (await this.invokeAgent(
       "auditor",
       "auditing",
       input,
+      signal,
     )) as AuditReport;
     this.pendingAudit = result;
     this.bus.emit({
@@ -659,7 +674,7 @@ export class Pipeline {
    * they are re-derived by Extractor/Reconciler if the caller re-runs
    * those stages.
    */
-  async revise(input: unknown): Promise<unknown> {
+  async revise(input: unknown, signal?: AbortSignal): Promise<unknown> {
     const phase = this.sm.phase();
     const mode = extractMode(input);
     const isInstruct = mode === "instruct";
@@ -688,7 +703,7 @@ export class Pipeline {
 
     this.sm.transitionTo("awaiting_revise", "user-invoke");
     this.sm.transitionTo("revising", "user-invoke");
-    const result = await this.invokeAgent("reviser", "revising", input);
+    const result = await this.invokeAgent("reviser", "revising", input, signal);
     // Capture revised text so snapshot at approve-time reflects the revision.
     if (
       typeof result === "object"
@@ -884,7 +899,10 @@ export class Pipeline {
    * summaryConsolidations op. State is NOT yet applied; caller approves
    * via `approveConsolidation()`.
    */
-  async consolidate(input: unknown): Promise<StatePatchProposal> {
+  async consolidate(
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<StatePatchProposal> {
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
       throw new Error(
@@ -902,6 +920,7 @@ export class Pipeline {
       // consolidation does NOT actually transition the state machine.
       phase,
       input,
+      signal,
     )) as StatePatchProposal;
 
     // Compute cross-version drift relative to current state, same shape as
@@ -1035,7 +1054,10 @@ export class Pipeline {
    * Hook entries parsed out of the pending_hooks markdown table). State
    * is NOT yet applied; caller approves via `approveBookBible()`.
    */
-  async createBook(input: unknown): Promise<StatePatchProposal> {
+  async createBook(
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<StatePatchProposal> {
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
       throw new Error(
@@ -1053,7 +1075,7 @@ export class Pipeline {
       );
     }
 
-    const result = await this.invokeAgent("architect", phase, input);
+    const result = await this.invokeAgent("architect", phase, input, signal);
     // The architect returns ArchitectOutput { storyFrame, volumeMap, roles,
     // bookRules, pendingHooks, rawResponse }. Build a delta + proposal here
     // — the agent layer doesn't know about RuntimeState.
@@ -1155,6 +1177,7 @@ export class Pipeline {
       rawResponse?: string;
     },
     mode: "original" | "fanfic" | "series" = "original",
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
@@ -1164,13 +1187,18 @@ export class Pipeline {
     }
     // Return type intentionally `unknown` here — typed at handler boundary.
     // foundation-reviewer agent's BookBibleReviewResult lives in writing-agents.
-    return this.invokeAgent("foundation-reviewer", phase, {
-      foundation: {
-        ...architectOutput,
-        rawResponse: architectOutput.rawResponse ?? "",
+    return this.invokeAgent(
+      "foundation-reviewer",
+      phase,
+      {
+        foundation: {
+          ...architectOutput,
+          rawResponse: architectOutput.rawResponse ?? "",
+        },
+        mode,
       },
-      mode,
-    });
+      signal,
+    );
   }
 
   /**
@@ -1199,6 +1227,7 @@ export class Pipeline {
         pendingHooks: string;
       };
     },
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
@@ -1207,7 +1236,12 @@ export class Pipeline {
       );
     }
     // Return type intentionally `unknown` — typed at handler boundary.
-    return this.invokeAgent("revision-relevance-reviewer", phase, input);
+    return this.invokeAgent(
+      "revision-relevance-reviewer",
+      phase,
+      input,
+      signal,
+    );
   }
 
   /** Apply the pending book bible. State machine stays put. */
