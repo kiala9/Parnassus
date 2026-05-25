@@ -130,6 +130,7 @@ function ChapterRunView({
               aria-label="中止"
             >
               <IconX size={11} />
+              <span className="prd-abort-label">中止</span>
             </button>
           )}
           {(state.status === 'completed' ||
@@ -308,6 +309,7 @@ function BookBibleRunView({
               aria-label="中止"
             >
               <IconX size={11} />
+              <span className="prd-abort-label">中止</span>
             </button>
           )}
           {(state.status === 'completed' || state.status === 'aborted' || state.status === 'errored') && (
