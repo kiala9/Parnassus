@@ -13,6 +13,7 @@ export interface SidebarPeekPortalProps {
   onRename: (id: string, newTitle: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onTogglePin: (id: string) => Promise<void> | void
+  onOpenSettings: () => void
 }
 
 export function SidebarPeekPortal({
@@ -25,6 +26,7 @@ export function SidebarPeekPortal({
   onRename,
   onDelete,
   onTogglePin,
+  onOpenSettings,
 }: SidebarPeekPortalProps) {
   const [visible, setVisible] = useState(false)
 
@@ -48,6 +50,7 @@ export function SidebarPeekPortal({
         onRename={onRename}
         onDelete={onDelete}
         onTogglePin={onTogglePin}
+        onOpenSettings={onOpenSettings}
       />
     </aside>,
     document.body,

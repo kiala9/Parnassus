@@ -221,6 +221,7 @@ export function App() {
           onRename={onSessionRename}
           onDelete={onSessionDelete}
           onTogglePin={onSessionTogglePin}
+          onOpenSettings={() => setShowSettings(true)}
         />
       )}
       {showPeek && (
@@ -234,6 +235,7 @@ export function App() {
           onRename={onSessionRename}
           onDelete={onSessionDelete}
           onTogglePin={onSessionTogglePin}
+          onOpenSettings={() => setShowSettings(true)}
         />
       )}
       <CanvasView

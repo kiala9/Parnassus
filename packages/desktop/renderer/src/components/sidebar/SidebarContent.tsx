@@ -10,6 +10,7 @@ import { SidebarSection } from './SidebarSection'
 import { ScratchSection } from './ScratchSection'
 import { WorkspacesSection } from './WorkspacesSection'
 import { PinnedSection } from './PinnedSection'
+import { SidebarSettingsButton } from './SidebarSettingsButton'
 import { usePinnedSessions } from '../../hooks/use-pinned-sessions'
 import { useBook } from '../../hooks/use-book'
 import { useMemo } from 'react'
@@ -23,6 +24,7 @@ export interface SidebarContentProps {
   onRename: (id: string, newTitle: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onTogglePin: (id: string) => Promise<void> | void
+  onOpenSettings: () => void
 }
 
 export function SidebarInner({
@@ -33,6 +35,7 @@ export function SidebarInner({
   onRename,
   onDelete,
   onTogglePin,
+  onOpenSettings,
 }: SidebarContentProps) {
   const { recent } = useBook()
   const recentBookIds = useMemo(() => recent.map((b) => b.bookId), [recent])
@@ -76,6 +79,8 @@ export function SidebarInner({
         <NavItem icon={<IconTrending size={15} />} label="市场雷达" />
         <NavItem icon={<IconActivity size={15} />} label="环境诊断" />
       </SidebarSection>
+
+      <SidebarSettingsButton onClick={onOpenSettings} />
     </>
   )
 }
@@ -88,6 +93,7 @@ export function SidebarContent({
   onRename,
   onDelete,
   onTogglePin,
+  onOpenSettings,
 }: SidebarContentProps) {
   return (
     <nav className="sidebar" aria-label="Sidebar">
@@ -99,6 +105,7 @@ export function SidebarContent({
         onRename={onRename}
         onDelete={onDelete}
         onTogglePin={onTogglePin}
+        onOpenSettings={onOpenSettings}
       />
     </nav>
   )

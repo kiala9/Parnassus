@@ -151,6 +151,24 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .nav-item-active .nav-item-icon{color:var(--brand)}
 .nav-item-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
+.sidebar-settings-btn{
+  margin-top:auto;
+  width:100%;display:flex;align-items:center;gap:11px;
+  height:32px;padding:0 10px;
+  background:transparent;border:none;border-radius:var(--r-sm);
+  color:var(--text-2);font:400 13px var(--font-sans);
+  text-align:left;cursor:pointer;
+  transition:background var(--t-fast),color var(--t-fast);
+}
+.sidebar-settings-btn:hover{background:var(--surface-hover-subtle)}
+.sidebar-settings-btn-icon{
+  flex-shrink:0;width:16px;height:16px;
+  display:flex;align-items:center;justify-content:center;
+  color:var(--text-4);
+}
+.sidebar-settings-btn:hover .sidebar-settings-btn-icon{color:var(--text-2)}
+.sidebar-settings-btn-label{flex:1;min-width:0}
+
 .ws-folder{display:flex;flex-direction:column}
 .ws-folder-header{
   width:100%;display:flex;align-items:center;gap:6px;
