@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { EditorDivision } from './EditorDivision'
+import { EditorTabsProvider } from '../../hooks/use-editor-tabs'
 import { RightSidebarProvider } from '../../hooks/use-right-sidebar'
 import type { UiState } from '../../../../shared/session'
 
@@ -49,7 +50,9 @@ describe('EditorDivision', () => {
   it('renders restored tab body via fs.readFile + MarkdownBody', async () => {
     render(
       <RightSidebarProvider>
-        <EditorDivision bookId="bk1" />
+        <EditorTabsProvider scope={{ kind: 'book', bookId: 'bk1' }}>
+          <EditorDivision bookId="bk1" />
+        </EditorTabsProvider>
       </RightSidebarProvider>,
     )
     await waitFor(() => expect(screen.getByText('Title')).toBeInTheDocument())
@@ -62,7 +65,9 @@ describe('EditorDivision', () => {
     )
     render(
       <RightSidebarProvider>
-        <EditorDivision bookId="bk1" />
+        <EditorTabsProvider scope={{ kind: 'book', bookId: 'bk1' }}>
+          <EditorDivision bookId="bk1" />
+        </EditorTabsProvider>
       </RightSidebarProvider>,
     )
     await waitFor(() => expect(screen.getByText('未选择文件')).toBeInTheDocument())
@@ -76,7 +81,9 @@ describe('EditorDivision', () => {
     }))
     render(
       <RightSidebarProvider>
-        <EditorDivision bookId="bk1" />
+        <EditorTabsProvider scope={{ kind: 'book', bookId: 'bk1' }}>
+          <EditorDivision bookId="bk1" />
+        </EditorTabsProvider>
       </RightSidebarProvider>,
     )
     await waitFor(() => expect(screen.getByText(/超过 2MB/)).toBeInTheDocument())
@@ -90,7 +97,9 @@ describe('EditorDivision', () => {
     }))
     render(
       <RightSidebarProvider>
-        <EditorDivision bookId="bk1" />
+        <EditorTabsProvider scope={{ kind: 'book', bookId: 'bk1' }}>
+          <EditorDivision bookId="bk1" />
+        </EditorTabsProvider>
       </RightSidebarProvider>,
     )
     await waitFor(() => expect(screen.getByText('(文件已删除)')).toBeInTheDocument())

@@ -12,6 +12,7 @@ import { AddToDialoguePopup } from './components/overlays/AddToDialoguePopup'
 import { SettingsModal } from './components/settings/SettingsModal'
 import { BookPickerModal } from './components/book/BookPickerModal'
 import { AdoptToBookModal } from './components/book/AdoptToBookModal'
+import { EditorTabsProvider } from './hooks/use-editor-tabs'
 import { RightSidebarProvider } from './hooks/use-right-sidebar'
 import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
@@ -184,6 +185,7 @@ export function App() {
 
   return (
     <RightSidebarProvider>
+    <EditorTabsProvider scope={scope}>
     <div className="app-shell" style={shellStyle}>
       <AppTitleBar
         tabs={tabs}
@@ -292,6 +294,7 @@ export function App() {
         />
       )}
     </div>
+    </EditorTabsProvider>
     </RightSidebarProvider>
   )
 }

@@ -1,4 +1,3 @@
-import { useMemo } from 'react'
 import {
   IconDiff,
   IconEdit,
@@ -8,7 +7,7 @@ import {
   IconTerminal,
 } from '../icons'
 import { useBook } from '../../hooks/use-book'
-import { useEditorTabs } from '../../hooks/use-editor-tabs'
+import { useEditorTabsContext } from '../../hooks/use-editor-tabs'
 import { useRightSidebar } from '../../hooks/use-right-sidebar'
 import { DiffDivision } from './DiffDivision'
 import { EditorDivision } from './EditorDivision'
@@ -35,11 +34,7 @@ export function RightSidebar({ activeSessionId }: RightSidebarProps) {
   const { active, setActive } = useRightSidebar()
   const { current } = useBook()
   const bookId = current?.bookId ?? null
-  const scope = useMemo(
-    () => (bookId ? ({ kind: 'book', bookId } as const) : ({ kind: 'scratch' } as const)),
-    [bookId],
-  )
-  const { openFile } = useEditorTabs(scope)
+  const { openFile } = useEditorTabsContext()
 
   const handleSelectFile = (file: SelectedFile): void => {
     let relPath: string

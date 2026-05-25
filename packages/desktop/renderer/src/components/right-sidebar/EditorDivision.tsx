@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect } from 'react'
 import { RsTabs } from './RsTabs'
 import { MarkdownBody } from './markdown-body/MarkdownBody'
 import { NoFileSelectedState } from './NoFileSelectedState'
@@ -7,7 +7,7 @@ import {
   useSelectionTracker,
 } from './EditorSelectionOverlay'
 import { EditorPromptPanel } from './EditorPromptPanel'
-import { useEditorTabs } from '../../hooks/use-editor-tabs'
+import { useEditorTabsContext } from '../../hooks/use-editor-tabs'
 import { useFileContent } from '../../hooks/use-files'
 import type { IpcRequest } from '../../../../shared/ipc-contract'
 
@@ -38,11 +38,7 @@ function stripExtractSuffix(relPath: string): string {
 }
 
 export function EditorDivision({ bookId }: EditorDivisionProps) {
-  const scope = useMemo(
-    () => (bookId ? ({ kind: 'book', bookId } as const) : ({ kind: 'scratch' } as const)),
-    [bookId],
-  )
-  const { tabs, activeTabId, closeTab, setActive } = useEditorTabs(scope)
+  const { tabs, activeTabId, closeTab, setActive } = useEditorTabsContext()
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null
   const relPathForFs = activeTab ? stripExtractSuffix(activeTab.relPath) : null
   const extract = activeTab ? deriveExtract(activeTab.relPath) : undefined

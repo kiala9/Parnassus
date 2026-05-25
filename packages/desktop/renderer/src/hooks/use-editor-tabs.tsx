@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { ScopeRef } from '../../../shared/session'
 
 export interface EditorTab {
@@ -29,6 +38,12 @@ function scopeKey(scope: ScopeRef): string {
   return scope.kind === 'scratch' ? 'scratch' : `book:${scope.bookId}`
 }
 
+/**
+ * Raw hook. Each call creates an independent state instance — use only when
+ * a single owner needs the editor-tabs lifecycle (tests, the provider below).
+ * Application code should use `useEditorTabsContext()` so RightSidebar and
+ * EditorDivision share one source of truth (P3-2 hotfix B1).
+ */
 export function useEditorTabs(scope: ScopeRef): UseEditorTabsReturn {
   const [tabs, setTabs] = useState<EditorTab[]>([])
   const [activeTabId, setActiveTabId] = useState<string | null>(null)
@@ -144,4 +159,48 @@ function shortTitle(relPath: string): string {
   const parts = relPath.split(/[/\\]/)
   if (parts.length <= 2) return relPath
   return parts.slice(-2).join('/')
+}
+
+// ── Provider + context (P3-2 hotfix B1) ──────────────────────────────────
+// Mounted in App.tsx above the right-sidebar tree so RightSidebar (for
+// openFile via FilesDivision row click) and EditorDivision (for tabs render)
+// share one state instance instead of duplicating per-call useEditorTabs.
+
+const EditorTabsContext = createContext<UseEditorTabsReturn | null>(null)
+
+export function EditorTabsProvider({
+  scope,
+  children,
+}: {
+  scope: ScopeRef
+  children: ReactNode
+}) {
+  const value = useEditorTabs(scope)
+  // useMemo to keep referential equality stable across renders that don't
+  // change any of the returned values. The hook already memoizes its
+  // callbacks, so this is mostly defensive against `tabs`/`activeTabId`
+  // shape-equal re-renders.
+  const stable = useMemo(() => value, [
+    value.tabs,
+    value.activeTabId,
+    value.loading,
+    value.openFile,
+    value.closeTab,
+    value.setActive,
+  ])
+  return (
+    <EditorTabsContext.Provider value={stable}>
+      {children}
+    </EditorTabsContext.Provider>
+  )
+}
+
+export function useEditorTabsContext(): UseEditorTabsReturn {
+  const ctx = useContext(EditorTabsContext)
+  if (!ctx) {
+    throw new Error(
+      'useEditorTabsContext must be used inside EditorTabsProvider',
+    )
+  }
+  return ctx
 }
