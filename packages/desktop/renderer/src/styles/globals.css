@@ -2096,3 +2096,66 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   margin-top:2px;
 }
 
+/* ── Progress section (P3-2-2) ──────────────────────────────── */
+.prs-section{display:flex;flex-direction:column;gap:4px}
+.prs-header{
+  display:flex;align-items:center;gap:6px;
+  width:100%;padding:6px 4px;
+  background:transparent;border:none;cursor:pointer;
+  font:500 12px var(--font-sans);color:var(--text-2);
+  text-align:left;
+}
+.prs-header:hover{color:var(--text-1)}
+.prs-chevron{
+  display:inline-flex;color:var(--text-4);
+  transition:transform var(--t-fast);transform:rotate(0deg);
+}
+.prs-chevron-open{transform:rotate(90deg)}
+.prs-title{flex:1}
+.prs-ratio{
+  font:400 11px var(--font-sans);
+  color:var(--text-4);
+  padding:1px 6px;border-radius:var(--r-sm);
+  background:var(--surface-hover-subtle);
+}
+.prs-body{
+  list-style:none;margin:0;padding:2px 0 6px 12px;
+  display:flex;flex-direction:column;gap:2px;
+}
+.prs-phase{
+  display:flex;align-items:center;gap:8px;
+  padding:3px 6px;border-radius:var(--r-sm);
+}
+.prs-phase-icon{
+  flex-shrink:0;width:14px;height:14px;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+.prs-phase-dot{
+  display:inline-block;width:8px;height:8px;
+  border-radius:50%;background:var(--brand);
+  box-shadow:0 0 0 0 var(--brand);
+  animation:prs-pulse 1.6s var(--ease) infinite;
+}
+@keyframes prs-pulse{
+  0%{box-shadow:0 0 0 0 var(--brand-soft)}
+  100%{box-shadow:0 0 0 6px transparent}
+}
+.prs-phase-pending-dot{
+  display:inline-block;width:8px;height:8px;border-radius:50%;
+  border:1.4px solid var(--text-4);
+}
+.prs-phase-label{
+  flex:1;font:400 12px var(--font-sans);
+  color:var(--text-3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.prs-phase-done .prs-phase-label,.prs-phase-done .prs-phase-icon{color:var(--text-2)}
+.prs-phase-done .prs-phase-icon{color:var(--brand)}
+.prs-phase-current .prs-phase-label{color:var(--text-1);font-weight:500}
+.prs-phase-pending .prs-phase-label{color:var(--text-4)}
+.prs-phase-pill{
+  font:500 10.5px var(--font-sans);
+  color:var(--brand);background:var(--brand-soft);
+  padding:1px 7px;border-radius:var(--r-pill);
+}
+

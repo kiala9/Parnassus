@@ -294,3 +294,11 @@ export const IconPin = (p: IconProps) => (
     <path d="M4 11h8V9.5L10 6.5V3.5H6v3L4 9.5V11Z" strokeWidth="1.35" />
   </Ic>
 )
+
+export function IconChevron({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="6 4 10 8 6 12" />
+    </svg>
+  )
+}
