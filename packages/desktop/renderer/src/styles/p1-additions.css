@@ -127,8 +127,25 @@
 .nbw-create-btn:disabled{opacity:.5;cursor:default}
 
 /* ── Pipeline run drawer ───────────────────────────────────────────── */
-.pipeline-run-drawer{position:fixed;right:calc(var(--right-col, 0px) + 14px);bottom:14px;width:340px;max-height:calc(100vh - 80px);background:var(--color-panel);border:1px solid var(--border-default);border-radius:var(--r-lg);box-shadow:var(--shadow-lg);display:flex;flex-direction:column;overflow:hidden;z-index:75;animation:popover-in 200ms var(--ease-out)}
-.prd-header{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--border-subtle)}
+.pipeline-run-drawer {
+  position: fixed;
+  top: calc(var(--h-title-bar) + 46px);
+  right: calc(var(--right-col, 0px) + 16px);
+  width: 316px;
+  max-height: calc(100vh - var(--h-title-bar) - 46px - 140px);
+  background: var(--color-panel);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 14px;
+  z-index: 75;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: popover-in 200ms var(--ease-out);
+}
+.prd-header{display:flex;align-items:center;justify-content:space-between;padding:0 0 4px;border-bottom:none}
 .prd-title{display:inline-flex;align-items:baseline;gap:8px}
 .prd-chapter{font:600 13px var(--font-mono);color:var(--brand);letter-spacing:.04em}
 .prd-duration{font:400 11px var(--font-mono);color:var(--text-3)}
