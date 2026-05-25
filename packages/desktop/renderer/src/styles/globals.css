@@ -2291,4 +2291,18 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .rev-run:hover{background:var(--brand-hover);transform:translateY(-1px)}
 
-
+/* ── Pipeline counters (P3-2-2) ─────────────────────────────── */
+.pcnt{
+  display:grid;grid-template-columns:1fr 1fr;gap:8px;
+  margin:0;padding:6px 4px;
+}
+.pcnt > div{display:flex;flex-direction:column;gap:1px}
+.pcnt dt{
+  font:400 10.5px var(--font-sans);
+  color:var(--text-4);
+}
+.pcnt dd{
+  font:500 13px var(--font-mono);
+  color:var(--text-2);
+  margin:0;
+}
