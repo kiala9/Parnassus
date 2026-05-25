@@ -1973,6 +1973,31 @@ describe("Pipeline.approvePlanMemo / rejectPlanMemo (Subproject E)", () => {
 });
 
 describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
+  it("resetAfterAbort lets beginChapter retry the same chapter after abort at plan review", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", { memo: "draft plan" }));
+    const pipe = new Pipeline({ ...h, bookId: "book-abort-retry" });
+
+    pipe.beginChapter(3);
+    await pipe.plan({});
+    expect(pipe.phase()).toBe("awaiting_plan_review");
+
+    pipe.resetAfterAbort();
+    expect(pipe.phase()).toBe("idle");
+    expect(pipe.chapter()).toBe(3);
+
+    const resetTransition = h.bus.historyOf("pipeline.transition").at(-1);
+    expect(resetTransition).toMatchObject({
+      from: "awaiting_plan_review",
+      to: "idle",
+      chapter: 3,
+    });
+
+    expect(() => pipe.beginChapter(3)).not.toThrow();
+    expect(pipe.phase()).toBe("idle");
+    expect(pipe.chapter()).toBe(3);
+  });
+
   it("threads signal into AgentContext and re-throws AbortError as PipelineAbortError with cause", async () => {
     const h = buildHarness();
     const controller = new AbortController();

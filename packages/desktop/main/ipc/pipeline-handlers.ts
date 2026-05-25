@@ -520,6 +520,7 @@ async function runWithActiveRun<T>(
       (errorWasAbort || abortedRunIds.has(runId)) ? 'aborted'
       : errorReported ? 'errored'
       : 'completed'
+    resetPipelineForRetry(current.pipeline, runId, terminated)
     // P3-2-1.5 BC1: clear active state BEFORE broadcasting event:run-ended.
     // Renderer's usePipelineStatus refreshes on event:run-ended and calls
     // pipeline:status which derives 'idle' from activeRun===null (P3-2-1 T2).
@@ -759,6 +760,24 @@ function isPipelineAbortError(error: unknown): boolean {
         (error as { name?: unknown }).name === 'PipelineAbortError'
         || (error as { name?: unknown }).name === 'AbortError'
       ))
+}
+
+function resetPipelineForRetry(
+  pipeline: Pipeline,
+  runId: string,
+  terminated: 'completed' | 'aborted' | 'errored',
+): void {
+  if (terminated === 'completed') return
+
+  try {
+    pipeline.resetAfterAbort()
+  } catch (error) {
+    console.warn('[pipeline] resetAfterAbort failed:', {
+      runId,
+      terminated,
+      error,
+    })
+  }
 }
 
 function activeRunKindToPhase(
@@ -1039,6 +1058,7 @@ export async function runFullChapter(
       (errorWasAbort || abortedRunIds.has(runId)) ? 'aborted'
       : errorReported ? 'errored'
       : 'completed'
+    resetPipelineForRetry(pipeline, runId, terminated)
     // P3-2-1.5 BC1: clear active state BEFORE broadcasting event:run-ended.
     // Without this, renderer's pipeline:status refresh reads stale activeRun
     // and the chip sticks on the last phase. Mirrors fix in runWithActiveRun.

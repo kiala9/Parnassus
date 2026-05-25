@@ -881,6 +881,25 @@ export class Pipeline {
   }
 
   /**
+   * Recover from an aborted or errored run without rewinding committed data.
+   * The current chapter number and runtime truth are preserved so callers can
+   * immediately begin the same chapter again.
+   */
+  resetAfterAbort(): void {
+    if (
+      this.sm.phase() === "idle"
+      && this.pendingProposal === undefined
+      && this.pendingBookBible === undefined
+    ) {
+      return;
+    }
+
+    this.pendingProposal = undefined;
+    this.pendingBookBible = undefined;
+    this.sm.forceTo("idle", { chapter: this.chapter() });
+  }
+
+  /**
    * Rewind to a previously-committed chapter. Drops every chapter above
    * `targetChapter` from the snapshot store (and disk if FS-backed),
    * restores the truth to the target chapter's snapshot, and force-resets
