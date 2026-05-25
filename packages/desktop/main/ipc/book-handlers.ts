@@ -4,7 +4,22 @@ import { bookStore } from '../book/book-store'
 import type {
   BookSummary,
   IpcRequest,
+  RendererEvents,
 } from '../../shared/ipc-contract'
+
+type SendFn = <K extends keyof RendererEvents>(
+  channel: K,
+  payload: RendererEvents[K],
+) => void
+
+interface BookWatcherLike {
+  attach(bookId: string, bookRoot: string, send: SendFn): void
+  detach(): Promise<void>
+}
+
+interface WireOptions {
+  bookWatcher: BookWatcherLike
+}
 
 /**
  * Fire event:book-changed to all renderer windows after every mutation.
@@ -17,7 +32,17 @@ function broadcastBookChanged(): void {
   }
 }
 
-export function wireBookHandlers(): void {
+function broadcaster(): SendFn {
+  return (channel, payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send(channel, payload)
+    }
+  }
+}
+
+export function wireBookHandlers(opts: WireOptions): void {
+  const { bookWatcher } = opts
+
   ipcMain.handle(
     'book:list-recent',
     async (): Promise<BookSummary[]> => bookStore.listRecent(),
@@ -29,6 +54,7 @@ export function wireBookHandlers(): void {
       const summary = await bookManager.open(input.path)
       bookStore.upsertRecent(summary)
       bookStore.setActivePath(summary.path)
+      bookWatcher.attach(summary.bookId, summary.path, broadcaster())
       broadcastBookChanged()
       return summary
     },
@@ -40,6 +66,7 @@ export function wireBookHandlers(): void {
       const summary = await bookManager.create(input)
       bookStore.upsertRecent(summary)
       bookStore.setActivePath(summary.path)
+      bookWatcher.attach(summary.bookId, summary.path, broadcaster())
       broadcastBookChanged()
       return summary
     },
@@ -54,6 +81,7 @@ export function wireBookHandlers(): void {
   )
 
   ipcMain.handle('book:close', async (): Promise<void> => {
+    await bookWatcher.detach()
     bookManager.close()
     bookStore.setActivePath(null)
     broadcastBookChanged()

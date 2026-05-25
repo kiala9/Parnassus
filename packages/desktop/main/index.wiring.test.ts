@@ -14,7 +14,8 @@ describe('main/index.ts handler wiring', () => {
   })
 
   it('calls wireBookHandlers() inside the whenReady block', () => {
-    expect(indexSource).toMatch(/wireBookHandlers\(\s*\)/)
+    // P3-1: wireBookHandlers now takes an options object with bookWatcher.
+    expect(indexSource).toMatch(/wireBookHandlers\s*\(\s*\{[^}]*bookWatcher/)
   })
 
   it('imports wireSessionHandlers from ./ipc/session-handlers', () => {

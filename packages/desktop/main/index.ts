@@ -19,6 +19,7 @@ import { SessionStore } from './sessions/session-store'
 import { UiStateStore } from './sessions/ui-state-store'
 import { bookManager } from './book/book-manager'
 import { bookStore } from './book/book-store'
+import { BookWatcher } from './book/book-watcher'
 import { providerStore } from './providers/provider-store'
 import { PipelineHost } from './pipeline-host'
 import { maybeSeedTestProvider } from './dev-seed'
@@ -42,6 +43,7 @@ const sessionStore = new SessionStore({
 const uiStateStore = new UiStateStore({
   scratchPath: join(parnassusDir, 'scratch-ui-state.json'),
 })
+const bookWatcher = new BookWatcher()
 
 function createWindow(): BrowserWindow {
   const bounds = settingsStore.get('windowBounds')
@@ -132,7 +134,12 @@ async function maybeRestoreActiveBook(): Promise<void> {
     return
   }
   try {
-    await bookManager.open(activePath)
+    const summary = await bookManager.open(activePath)
+    bookWatcher.attach(summary.bookId, summary.path, (channel, payload) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        win.webContents.send(channel, payload)
+      }
+    })
   } catch (err) {
     console.warn('[boot] failed to restore last active book:', err)
     // Keep activePath; transient (e.g. no provider yet).
@@ -148,7 +155,7 @@ void app.whenReady().then(async () => {
   wireProviderHandlers()
   wireDialogHandlers()
   wireShellHandlers()
-  wireBookHandlers()
+  wireBookHandlers({ bookWatcher })
   // Shared bookId → bookRoot lookup: consults bookManager.current AND
   // persisted bookStore.recent. Used by both ui-state handlers (cross-book
   // pre-write during sidebar switch) and session handlers (multi-book
