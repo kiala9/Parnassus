@@ -13,9 +13,17 @@ export interface RsTabsProps {
   onSelect: (id: string) => void
   onClose: (id: string) => void
   onAdd: () => void
+  /**
+   * When true, the close button stays visible on the last remaining tab so
+   * callers can close it to reach an empty state (e.g. EditorDivision returns
+   * to NoFileSelectedState). Default false preserves chat-tab behavior where
+   * an always-present session is expected.
+   */
+  allowEmpty?: boolean
 }
 
-export function RsTabs({ tabs, activeId, onSelect, onClose, onAdd }: RsTabsProps) {
+export function RsTabs({ tabs, activeId, onSelect, onClose, onAdd, allowEmpty = false }: RsTabsProps) {
+  const showCloseOnSingle = allowEmpty || tabs.length > 1
   return (
     <div className="rs-tab-strip">
       <div className="rs-tab-list">
@@ -27,7 +35,7 @@ export function RsTabs({ tabs, activeId, onSelect, onClose, onAdd }: RsTabsProps
           >
             {t.icon && <span className="rs-tab-icon">{t.icon}</span>}
             <span className="rs-tab-label">{t.title}</span>
-            {tabs.length > 1 && (
+            {showCloseOnSingle && (
               <span
                 className="rs-tab-close"
                 role="button"

@@ -104,6 +104,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
         onSelect={setActive}
         onClose={closeTab}
         onAdd={undefined as unknown as () => void}
+        allowEmpty
       />
       {activeTab && (
         <div className="rs-editor-meta">

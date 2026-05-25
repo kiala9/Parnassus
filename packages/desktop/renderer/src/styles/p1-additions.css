@@ -752,8 +752,8 @@
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 4px 6px;
+  gap: 3px;
+  padding: 5px 8px;
   background: var(--color-panel);
   border: 1px solid var(--border-default);
   border-radius: var(--r-md);
@@ -766,32 +766,47 @@
   border: none;
   background: transparent;
   color: var(--text-2);
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r-xs);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
   cursor: pointer;
-  font-family: var(--font-sans);
-  font-size: 13px;
+  /* Latin-first stack so CJK fallback doesn't desaturate the format glyphs */
+  font-family: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  line-height: 1;
+}
+
+.ed-tb-btn > strong,
+.ed-tb-btn > em,
+.ed-tb-btn > u,
+.ed-tb-btn > s {
+  font-weight: 700;
+}
+.ed-tb-btn > em {
+  font-style: italic;
 }
 
 .ed-tb-btn:disabled {
-  color: var(--text-4);
+  /* P3-2: keep visually legible even though inert (will enable in P4). */
+  color: var(--text-3);
   cursor: not-allowed;
-  opacity: 0.5;
+  opacity: 0.7;
 }
 
 .ed-tb-btn:not(:disabled):hover {
   background: var(--surface-hover);
+  color: var(--text-1);
 }
 
 .ed-tb-sep {
   width: 1px;
-  height: 16px;
+  height: 18px;
   background: var(--border);
-  margin: 0 4px;
+  margin: 0 5px;
 }
 
 .ed-tb-prompt {
@@ -799,13 +814,15 @@
   border: none;
   background: var(--brand-soft);
   color: var(--brand);
-  padding: 4px 10px;
+  padding: 5px 12px;
   border-radius: var(--r-sm);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  line-height: 1;
 }
 
 .ed-tb-prompt:hover {
