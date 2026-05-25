@@ -18,6 +18,7 @@ import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
 import { useBook } from './hooks/use-book'
 import { useBeginChapter } from './hooks/use-begin-chapter'
+import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
 import type { ScopeRef, Session, SessionRef } from '../../shared/session'
@@ -58,15 +59,19 @@ export function App() {
   const peekTimer = useRef<number | null>(null)
 
   const { state: runState, begin, resolveRevise, abort, reset } = useBeginChapter()
-  const runInFlight =
+  const bookbibleState = useBookBibleRun()
+  const chapterRunInFlight =
     runState.status === 'running' || runState.status === 'awaiting-revise-decision'
+  const bookbibleRunInFlight = bookbibleState?.status === 'running'
+  const runInFlight =
+    chapterRunInFlight || bookbibleRunInFlight
 
   // Show drawer when a run starts; auto-hide handled inside drawer for completed.
   useEffect(() => {
-    if (runState.status === 'running' || runState.status === 'awaiting-revise-decision') {
+    if (chapterRunInFlight || bookbibleRunInFlight) {
       setDrawerVisible(true)
     }
-  }, [runState.status])
+  }, [chapterRunInFlight, bookbibleRunInFlight])
 
   const expanded = sidebarState === 'expanded'
   const showPeek = !expanded && hoverPeek
@@ -284,7 +289,8 @@ export function App() {
       )}
       {drawerVisible && (
         <PipelineRunDrawer
-          state={runState}
+          chapterState={runState.status === 'idle' ? null : runState}
+          bookbibleState={bookbibleState}
           onResolveRevise={(action) => void resolveRevise(action)}
           onAbort={() => void abort()}
           onDismiss={() => {

@@ -1,9 +1,11 @@
 import { useEffect } from 'react'
 import type { RunState } from '../../hooks/use-begin-chapter'
-import { IconCheck, IconX } from '../icons'
+import type { BookBibleRunState } from '../../hooks/use-bookbible-run'
+import { IconCheck, IconSparkle, IconX } from '../icons'
 
 export interface PipelineRunDrawerProps {
-  state: RunState
+  chapterState: RunState | null
+  bookbibleState: BookBibleRunState | null
   onResolveRevise: (action: 'skip' | 'run') => void
   onAbort: () => void
   onDismiss: () => void
@@ -57,11 +59,47 @@ function phaseLabel(p: string): string {
 }
 
 export function PipelineRunDrawer({
-  state,
+  chapterState,
+  bookbibleState,
   onResolveRevise,
   onAbort,
   onDismiss,
 }: PipelineRunDrawerProps) {
+  if (bookbibleState !== null) {
+    return (
+      <BookBibleRunView
+        state={bookbibleState}
+        onAbort={onAbort}
+        onDismiss={onDismiss}
+      />
+    )
+  }
+
+  if (chapterState !== null) {
+    return (
+      <ChapterRunView
+        state={chapterState}
+        onResolveRevise={onResolveRevise}
+        onAbort={onAbort}
+        onDismiss={onDismiss}
+      />
+    )
+  }
+
+  return null
+}
+
+function ChapterRunView({
+  state,
+  onResolveRevise,
+  onAbort,
+  onDismiss,
+}: {
+  state: RunState
+  onResolveRevise: (action: 'skip' | 'run') => void
+  onAbort: () => void
+  onDismiss: () => void
+}) {
   // Auto-dismiss on completed after 4s
   useEffect(() => {
     if (state.status === 'completed') {
@@ -217,6 +255,99 @@ export function PipelineRunDrawer({
           {state.error.retriable && (
             <span className="prd-error-retriable"> · 可重试</span>
           )}
+        </div>
+      )}
+    </aside>
+  )
+}
+
+function kindLabel(k: BookBibleRunState['kind']): string {
+  switch (k) {
+    case 'bookbible-bootstrap':
+      return '起草设定稿'
+    case 'bookbible-retry':
+      return '重起草设定稿'
+    case 'bookbible-reaudit':
+      return '重审设定稿'
+  }
+}
+
+function BookBibleRunView({
+  state,
+  onAbort,
+  onDismiss,
+}: {
+  state: BookBibleRunState
+  onAbort: () => void
+  onDismiss: () => void
+}) {
+  return (
+    <aside className="pipeline-run-drawer pipeline-run-drawer-bookbible" role="status" aria-live="polite">
+      <header className="prd-header">
+        <div className="prd-title">
+          <IconSparkle size={12} />
+          <span className="prd-bb-label">{kindLabel(state.kind)}</span>
+          {state.draftIndex !== null && (
+            <span className="prd-bb-draft">· 草稿 {state.draftIndex}</span>
+          )}
+          <span className="prd-duration">{(state.durationMs / 1000).toFixed(1)}s</span>
+        </div>
+        <div className="prd-header-actions">
+          {state.status === 'running' && (
+            <button
+              className="prd-abort"
+              onClick={onAbort}
+              title="中止当前工作"
+              aria-label="中止"
+            >
+              <IconX size={11} />
+            </button>
+          )}
+          {(state.status === 'completed' || state.status === 'aborted' || state.status === 'errored') && (
+            <button
+              className="prd-dismiss"
+              onClick={onDismiss}
+              title="关闭面板"
+              aria-label="关闭"
+            >
+              <IconX size={11} />
+            </button>
+          )}
+        </div>
+      </header>
+
+      <ul className="prd-bb-stages">
+        {state.kind !== 'bookbible-reaudit' && (
+          <li className={`prd-bb-stage${state.stage === 'reviewer' || state.stage === null ? ' prd-bb-stage-done' : ' prd-bb-stage-current'}`}>
+            <span className="prd-bb-stage-icon">
+              {state.stage === 'reviewer' ? <IconCheck size={11} /> : <span className="prd-phase-dot" />}
+            </span>
+            <span>Architect 起草</span>
+          </li>
+        )}
+        <li className={`prd-bb-stage${state.stage === 'reviewer' ? ' prd-bb-stage-current' : ''}`}>
+          <span className="prd-bb-stage-icon">
+            {state.stage === 'reviewer' ? <span className="prd-phase-dot" /> : <span className="prd-phase-pending" />}
+          </span>
+          <span>FoundationReviewer 审核</span>
+        </li>
+      </ul>
+
+      <div className="prd-tail">
+        {state.logTail.length === 0 ? (
+          <span className="prd-tail-empty">…</span>
+        ) : (
+          state.logTail.map((line, i) => (
+            <div key={i} className="prd-tail-line">
+              {line}
+            </div>
+          ))
+        )}
+      </div>
+
+      {state.error && (
+        <div className="prd-error">
+          <strong>错误</strong>（{state.error.phase}）: {state.error.message}
         </div>
       )}
     </aside>
