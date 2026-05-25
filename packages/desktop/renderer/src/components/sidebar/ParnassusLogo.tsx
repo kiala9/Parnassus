@@ -2,13 +2,13 @@ export function ParnassusLogo() {
   return (
     <picture className="parnassus-logo-pic">
       <img
-        src="/logo.png"
+        src="/logo.svg"
         alt="Parnassus"
         className="parnassus-logo parnassus-logo-light"
         draggable={false}
       />
       <img
-        src="/logo-dark.png"
+        src="/logo-dark.svg"
         alt=""
         className="parnassus-logo parnassus-logo-dark"
         draggable={false}
