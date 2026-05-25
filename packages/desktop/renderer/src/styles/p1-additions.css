@@ -811,22 +811,29 @@
 
 .ed-tb-prompt {
   appearance: none;
-  border: none;
+  border: 1px solid var(--brand-border);
   background: var(--brand-soft);
   color: var(--brand);
-  padding: 5px 12px;
+  height: 28px;
+  padding: 0 12px;
   border-radius: var(--r-sm);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   line-height: 1;
+  transition: background var(--t-fast), border-color var(--t-fast);
 }
 
 .ed-tb-prompt:hover {
   background: var(--brand-soft-hover);
+  border-color: rgba(225, 112, 104, 0.32);
+}
+
+[data-theme="light"] .ed-tb-prompt:hover {
+  border-color: rgba(212, 107, 99, 0.32);
 }
 
 .ed-tb-prompt.is-open {

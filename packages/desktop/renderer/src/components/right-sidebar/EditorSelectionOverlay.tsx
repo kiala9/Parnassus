@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import { IconSparkle, IconChevronDown } from '../icons'
 
 export interface SelectionRect {
   top: number
@@ -112,7 +113,9 @@ export function EditorSelToolbar({ rect, isPromptOpen, onPrompt }: EditorSelTool
         aria-haspopup="dialog"
         aria-expanded={isPromptOpen}
       >
-        <span>✨ Prompt ▾</span>
+        <IconSparkle size={12} />
+        <span>Prompt</span>
+        <IconChevronDown size={10} />
       </button>
     </div>
   )
