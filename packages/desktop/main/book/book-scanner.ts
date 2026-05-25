@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
   BookFileSnapshot,
@@ -50,11 +50,13 @@ function scanChaptersAndTruth(swarmDir: string): {
     const chapterDirAbs = join(chaptersDir, dirName)
     const textAbs = join(chapterDirAbs, 'text.md')
     const hasText = existsSync(textAbs)
+    const title = hasText ? readChapterTitle(textAbs) : undefined
     chapters.push({
       chapter,
       textPath: `.swarm/chapters/${dirName}/text.md`,
       hasText,
       byteCount: hasText ? statSync(textAbs).size : 0,
+      ...(title ? { title } : {}),
     })
     const truthAbs = join(chapterDirAbs, 'truth.json')
     if (existsSync(truthAbs)) {
@@ -66,6 +68,33 @@ function scanChaptersAndTruth(swarmDir: string): {
     }
   }
   return { chapters, truthFiles }
+}
+
+/**
+ * Cheap title extraction: read first 1024 bytes of text.md, find first
+ * non-empty line, return its h1 text if it matches `# ...`. Pipeline writes
+ * chapters with the chapter title as the leading h1 by convention.
+ */
+function readChapterTitle(textAbs: string): string | undefined {
+  let fd: number | undefined
+  try {
+    fd = openSync(textAbs, 'r')
+    const buf = Buffer.alloc(1024)
+    const bytesRead = readSync(fd, buf, 0, 1024, 0)
+    const head = buf.slice(0, bytesRead).toString('utf-8')
+    for (const line of head.split('\n')) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      const m = /^#\s+(.+)$/.exec(trimmed)
+      const captured = m?.[1]?.trim()
+      return captured && captured.length > 0 ? captured : undefined
+    }
+    return undefined
+  } catch {
+    return undefined
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
 }
 
 function scanSettings(swarmDir: string): SettingFileEntry[] {

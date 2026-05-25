@@ -117,6 +117,9 @@ function ChapterRow({
   entry: ChapterFileEntry
   onSelectFile: (file: SelectedFile) => void
 }) {
+  const label = entry.title
+    ? `第 ${pad4(entry.chapter)} 章 · ${entry.title}`
+    : `第 ${pad4(entry.chapter)} 章 · text.md`
   return (
     <li>
       <button
@@ -124,7 +127,7 @@ function ChapterRow({
         onClick={() => onSelectFile({ kind: 'chapter', chapter: entry.chapter, relPath: entry.textPath })}
       >
         <IconFileText size={11} />
-        <span>第 {pad4(entry.chapter)} 章 · text.md</span>
+        <span>{label}</span>
         <span className="rs-file-meta">{approxWords(entry.byteCount)}</span>
       </button>
     </li>

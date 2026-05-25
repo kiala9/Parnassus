@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
 import { useProviders } from '../../hooks/use-providers'
@@ -39,6 +39,22 @@ export function BeginChapterButton({
   const defaultChapter = useMemo(() => (current?.currentChapter ?? 0) + 1, [current])
   const [chapter, setChapter] = useState<number>(defaultChapter)
   const [tag, setTag] = useState<ChapterTagLite>('buildup')
+
+  // Sync chapter state when defaultChapter changes (e.g. after a chapter
+  // completes and currentChapter increments). Without this, useState
+  // captures only the mount-time value and the counter drifts behind the
+  // breadcrumb display (which reads currentChapter+1 fresh every render).
+  // Track previous default so a user's manual edit isn't blown away when the
+  // book hasn't actually progressed — only sync if user hasn't customized.
+  const prevDefault = useRef(defaultChapter)
+  useEffect(() => {
+    if (prevDefault.current !== defaultChapter) {
+      setChapter((prev) =>
+        prev === prevDefault.current ? defaultChapter : prev,
+      )
+      prevDefault.current = defaultChapter
+    }
+  }, [defaultChapter])
 
   const cannot = disabled || !current || !hasActive
   const tooltip = !current
