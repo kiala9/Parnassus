@@ -36,9 +36,7 @@ export function BeginChapterButton({
   const { current } = useBook()
   const { hasActive } = useProviders()
 
-  // breadcrumb shows `currentChapter+1` (= "current focus" chapter); next chapter
-  // to write is one beyond that. Button = breadcrumb + 1 = currentChapter + 2.
-  const defaultChapter = useMemo(() => (current?.currentChapter ?? 0) + 2, [current])
+  const defaultChapter = useMemo(() => (current?.currentChapter ?? 0) + 1, [current])
   const [chapter, setChapter] = useState<number>(defaultChapter)
   const [tag, setTag] = useState<ChapterTagLite>('buildup')
 
