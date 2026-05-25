@@ -48,10 +48,23 @@ describe('ChapterCard', () => {
     expect(screen.getByText('沉默的列车')).toBeInTheDocument()
   })
 
-  it('uses 未命名章节 placeholder when title is null', () => {
+  it('uses 第 N 章 fallback when title is null but chapterNumber is provided', () => {
     render(
       <ChapterCard
         chapterNumber={1}
+        chapterTitle={null}
+        wordCount={null}
+        revisionCount={null}
+        progress={0}
+      />,
+    )
+    expect(screen.getByText('第 1 章')).toBeInTheDocument()
+  })
+
+  it('uses 未命名章节 placeholder when both title and chapterNumber are null', () => {
+    render(
+      <ChapterCard
+        chapterNumber={null}
         chapterTitle={null}
         wordCount={null}
         revisionCount={null}

@@ -16,6 +16,12 @@ function formatWordCount(n: number): string {
   return `${n.toLocaleString('en-US')} 字`
 }
 
+function resolveTitle(title: string | null, chapterNumber: number | null): string {
+  if (title !== null && title.trim() !== '') return title
+  if (chapterNumber !== null) return `第 ${chapterNumber} 章`
+  return '未命名章节'
+}
+
 export function ChapterCard({
   chapterNumber,
   chapterTitle,
@@ -31,7 +37,7 @@ export function ChapterCard({
         {chapterNumber !== null && (
           <span className="chc-chapter-no">{formatChapterNo(chapterNumber)}</span>
         )}
-        <h3 className="chc-title">{chapterTitle ?? '未命名章节'}</h3>
+        <h3 className="chc-title">{resolveTitle(chapterTitle, chapterNumber)}</h3>
       </div>
       {hasMeta && (
         <div className="chc-meta">
