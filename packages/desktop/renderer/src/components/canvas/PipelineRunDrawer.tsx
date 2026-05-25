@@ -122,26 +122,34 @@ function WorkflowSection({ title, badge, defaultOpen = false, children }: Workfl
   )
 }
 
-interface ProgressItem {
-  label: string
-  state: 'done' | 'active' | 'todo'
-  meta?: string
+interface ProgressListProps {
+  state: RunState
+  currentIdx: number
 }
 
-function ProgressList({ items }: { items: ProgressItem[] }) {
+function ProgressList({ state, currentIdx }: ProgressListProps) {
   return (
-    <ul className="wf-list">
-      {items.map((it, i) => (
-        <li key={i} className={`wf-item wf-item-${it.state}`}>
-          <span className="wf-icon">
-            {it.state === 'done' && <IconCheck size={11} />}
-            {it.state === 'active' && <span className="wf-dot-active" />}
-            {it.state === 'todo' && <span className="wf-dot-todo" />}
-          </span>
-          <span className="wf-label">{it.label}</span>
-          {it.meta && <span className="wf-meta">{it.meta}</span>}
-        </li>
-      ))}
+    <ul className="wf-list" style={{ maxHeight: '220px', overflowY: 'auto' }}>
+      {PHASES_ORDER.map((p, i) => {
+        const isPast = i < currentIdx
+        const isCurrent = p === state.phase
+        const itemState = isPast ? 'done' : isCurrent ? 'active' : 'todo'
+        return (
+          <li key={p} className={`wf-item wf-item-${itemState}`}>
+            <span className="wf-icon">
+              {itemState === 'done' && <IconCheck size={11} />}
+              {itemState === 'active' && <span className="wf-dot-active" />}
+              {itemState === 'todo' && <span className="wf-dot-todo" />}
+            </span>
+            <span className="wf-label">{phaseLabel(p)}</span>
+            {isCurrent && (
+              <span className="wf-meta">
+                {state.status === 'errored' ? '错误' : '运行中'}
+              </span>
+            )}
+          </li>
+        )
+      })}
     </ul>
   )
 }
@@ -168,57 +176,19 @@ function ChapterRunView({
 
   const currentIdx = PHASES_ORDER.findIndex((p) => p === state.phase)
 
-  // Mapping the 17 runtime phases to the 4 milestones
-  const MILESTONES = [
-    { label: '第一稿', min: 0, max: 7 },
-    { label: '节奏分析', min: 8, max: 13 },
-    { label: '第三次修订', min: 14, max: 15 },
-    { label: '终稿审校', min: 16, max: 16 },
-  ]
-
-  let activeIdx = currentIdx
-  if (state.status === 'completed') {
-    activeIdx = 16
-  } else if (activeIdx === -1) {
-    activeIdx = 0
-  }
-
-  const progressItems: ProgressItem[] = MILESTONES.map((m) => {
-    let itemState: 'done' | 'active' | 'todo' = 'todo'
-    let meta = ''
-
-    if (activeIdx > m.max) {
-      itemState = 'done'
-      meta = '已完成'
-    } else if (activeIdx >= m.min && activeIdx <= m.max) {
-      itemState = 'active'
-      meta = state.status === 'errored' ? '错误' : phaseLabel(state.phase)
-    } else {
-      itemState = 'todo'
-    }
-
-    return {
-      label: m.label,
-      state: itemState,
-      meta,
-    }
-  })
-
-  const progressDone = progressItems.filter((p) => p.state === 'done').length
-
   // Build output files dynamically based on current progress index
   const outputs: Array<{ name: string; size: string; time: string }> = []
   const currentChapter = state.chapter ?? 1
   const chStr = String(currentChapter).padStart(2, '0')
 
-  if (activeIdx >= 3) {
+  if (currentIdx >= 3) {
     outputs.push({
       name: `chapter_${chStr}_plan.md`,
       size: '1.2 KB',
       time: '刚才',
     })
   }
-  if (activeIdx >= 8) {
+  if (currentIdx >= 8) {
     outputs.push({
       name: `chapter_${chStr}_draft.md`,
       size: '12.4 KB',
@@ -232,7 +202,7 @@ function ChapterRunView({
       size: '12.8 KB',
       time: '刚才',
     })
-  } else if (activeIdx >= 16) {
+  } else if (state.status === 'completed') {
     outputs.push({
       name: `chapter_${chStr}_final.md`,
       size: '12.8 KB',
@@ -261,50 +231,26 @@ function ChapterRunView({
     { tag: '文风', name: '起点精选 · 悬疑冷峻风格模板' },
   ]
 
+  // Calculated completed phase count
+  const completedPhases = Math.max(0, currentIdx)
+  const totalPhases = PHASES_ORDER.length
+
   return (
     <aside className="pipeline-popover" role="status" aria-live="polite">
-      <header
-        className="prd-header"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          background: 'transparent',
-          padding: '0 4px',
-          border: 'none',
-          marginBottom: '8px',
-        }}
-      >
-        <div className="prd-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span
-            className="prd-duration"
-            style={{ font: '500 11.5px var(--font-mono)', color: 'var(--text-3)' }}
-          >
-            已运行 {(state.durationMs / 1000).toFixed(1)}s
-          </span>
+      <header className="prd-header">
+        <div className="prd-title">
+          <span className="prd-duration">{(state.durationMs / 1000).toFixed(1)}s</span>
         </div>
-        <div className="prd-header-actions" style={{ display: 'flex', gap: '8px' }}>
+        <div className="prd-header-actions">
           {(state.status === 'running' || state.status === 'awaiting-revise-decision') && (
             <button
               className="prd-abort"
               onClick={onAbort}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '3px 8px',
-                background: 'var(--brand-soft)',
-                border: 'none',
-                borderRadius: 'var(--r-pill)',
-                color: 'var(--brand)',
-                cursor: 'pointer',
-                font: '500 10.5px var(--font-sans)',
-              }}
               title="中止"
               aria-label="中止"
             >
-              <IconX size={10} />
-              <span>中止</span>
+              <IconX size={11} />
+              <span className="prd-abort-label">中止</span>
             </button>
           )}
           {(state.status === 'completed' ||
@@ -313,22 +259,10 @@ function ChapterRunView({
             <button
               className="prd-dismiss"
               onClick={onDismiss}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: '18px',
-                height: '18px',
-                background: 'transparent',
-                border: 'none',
-                borderRadius: '50%',
-                color: 'var(--text-4)',
-                cursor: 'pointer',
-              }}
               title="关闭"
               aria-label="关闭"
             >
-              <IconX size={12} />
+              <IconX size={11} />
             </button>
           )}
         </div>
@@ -338,10 +272,10 @@ function ChapterRunView({
 
       <WorkflowSection
         title="进度"
-        badge={`${progressDone}/4`}
+        badge={`${completedPhases}/${totalPhases}`}
         defaultOpen
       >
-        <ProgressList items={progressItems} />
+        <ProgressList state={state} currentIdx={currentIdx} />
       </WorkflowSection>
 
       <WorkflowSection title="输出" badge={String(outputs.length)}>
@@ -373,39 +307,27 @@ function ChapterRunView({
         </ul>
       </WorkflowSection>
 
-      <WorkflowSection title="运行参数与日志" badge={<IconSettings size={10} />}>
+      <WorkflowSection title="技术参数与日志" badge={<IconSettings size={10} />}>
         <div className="tech-stats-section">
-          <dl
-            className="prd-counters"
-            style={{
-              margin: '8px 0',
-              border: 'none',
-              background: 'var(--surface-hover-subtle)',
-              borderRadius: 'var(--r-sm)',
-              padding: '8px',
-            }}
-          >
+          <dl className="prd-counters">
             <div>
-              <dt style={{ color: 'var(--text-4)' }}>Prompt</dt>
-              <dd style={{ color: 'var(--text-2)' }}>{state.tokensPrompt.toLocaleString()}</dd>
+              <dt>Prompt</dt>
+              <dd>{state.tokensPrompt.toLocaleString()}</dd>
             </div>
             <div>
-              <dt style={{ color: 'var(--text-4)' }}>Completion</dt>
-              <dd style={{ color: 'var(--text-2)' }}>{state.tokensCompletion.toLocaleString()}</dd>
+              <dt>Completion</dt>
+              <dd>{state.tokensCompletion.toLocaleString()}</dd>
             </div>
             <div>
-              <dt style={{ color: 'var(--text-4)' }}>LLM calls</dt>
-              <dd style={{ color: 'var(--text-2)' }}>{state.llmCallCount}</dd>
+              <dt>LLM calls</dt>
+              <dd>{state.llmCallCount}</dd>
             </div>
             <div>
-              <dt style={{ color: 'var(--text-4)' }}>Cost</dt>
-              <dd style={{ color: 'var(--text-2)' }}>${state.costUsd.toFixed(4)}</dd>
+              <dt>Cost</dt>
+              <dd>${state.costUsd.toFixed(4)}</dd>
             </div>
           </dl>
-          <div
-            className="prd-tail"
-            style={{ maxHeight: '120px', overflowY: 'auto', marginTop: '8px' }}
-          >
+          <div className="prd-tail">
             {state.logTail.length === 0 ? (
               <span className="prd-tail-empty">…</span>
             ) : (
@@ -423,7 +345,6 @@ function ChapterRunView({
         <section
           className="prd-revise-gate"
           aria-label="Revise decision"
-          style={{ marginTop: '8px' }}
         >
           <h4 className="prd-revise-title">
             Audit 完成 · 共 {state.reviseGate.auditReport.totalIssues} 个 issue
@@ -469,7 +390,7 @@ function ChapterRunView({
       )}
 
       {state.error && (
-        <div className="prd-error" style={{ marginTop: '8px' }}>
+        <div className="prd-error">
           <strong>错误</strong>（{state.error.phase}）: {state.error.message}
           {state.error.retriable && <span className="prd-error-retriable"> · 可重试</span>}
         </div>
