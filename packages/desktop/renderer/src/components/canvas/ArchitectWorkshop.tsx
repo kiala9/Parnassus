@@ -441,7 +441,7 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
     setAutoBootstrapAttempted(true)
     void guardedRun('Architect 起草中（约 30-60s）', async () => {
       const r = await window.muses?.pipeline.bootstrapArchitectCycle(bookId)
-      if (r) setActiveIndex(r.draftIndex)
+      if (r && r.draftIndex !== -1) setActiveIndex(r.draftIndex)
     })
   }, [loading, drafts.length, bookId, autoBootstrapAttempted, guardedRun])
 
@@ -491,7 +491,7 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
   const handleRetry = () =>
     guardedRun('再次起草中（约 30-60s）', async () => {
       const r = await window.muses?.pipeline.retryArchitect(bookId)
-      if (r) setActiveIndex(r.draftIndex)
+      if (r && r.draftIndex !== -1) setActiveIndex(r.draftIndex)
     })
 
   const handleStartEdit = () => {
