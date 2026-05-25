@@ -54,11 +54,16 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   const [paneRect, setPaneRect] = useState<DOMRect | null>(null)
   const selection = useSelectionTracker(bodyRef, promptOpen)
 
-  useEffect(() => {
-    if (selection.selRect && hostRef.current) {
+  // paneRect is captured synchronously in onPrompt below (hotfix B3) so
+  // PromptPanel mounts with a non-null paneRect on its first render —
+  // eliminates the one-frame flash where useLayoutEffect would otherwise
+  // reposition after paint.
+  const togglePrompt = (): void => {
+    if (!promptOpen && hostRef.current) {
       setPaneRect(hostRef.current.getBoundingClientRect())
     }
-  }, [selection.selRect])
+    setPromptOpen((o) => !o)
+  }
 
   useEffect(() => {
     if (!selection.selRect && !promptOpen) return
@@ -130,7 +135,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
       <EditorSelectionOverlay
         selection={selection}
         promptOpen={promptOpen}
-        onPrompt={() => setPromptOpen((o) => !o)}
+        onPrompt={togglePrompt}
       />
       {promptOpen && selection.selRect && (
         <EditorPromptPanel
