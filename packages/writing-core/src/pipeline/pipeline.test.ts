@@ -39,7 +39,7 @@ import {
   type AgentContext,
   type AgentHandler,
 } from "./agent-registry.js";
-import { Pipeline } from "./pipeline.js";
+import { Pipeline, PipelineAbortError } from "./pipeline.js";
 
 function buildHarness() {
   const bus = new EventBus();
@@ -132,6 +132,15 @@ function makeAuditReport(chapter: number, passed = true): AuditReport {
     },
   };
 }
+
+type PipelineWithInvokeAgentForTest = {
+  invokeAgent(
+    name: AgentName,
+    stage: AgentContext["stage"],
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<unknown>;
+};
 
 describe("Pipeline", () => {
   it("drives the canonical chain and stops at awaiting_review", async () => {
@@ -1960,5 +1969,57 @@ describe("Pipeline.approvePlanMemo / rejectPlanMemo (Subproject E)", () => {
     expect(() => pipe.rejectPlanMemo("bad", "user")).toThrow(/disk full/);
     expect(pipe.phase()).toBe("awaiting_plan_review");
     expect(pipe.pendingPlanMemoView()).toEqual({ memo: "x" });
+  });
+});
+
+describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
+  it("threads signal into AgentContext and re-throws AbortError as PipelineAbortError with cause", async () => {
+    const h = buildHarness();
+    const controller = new AbortController();
+    let observedSignal: AbortSignal | undefined;
+
+    h.registry.register({
+      name: "planner",
+      invoke: async (_input: unknown, ctx: AgentContext): Promise<unknown> => {
+        observedSignal = ctx.signal;
+        await ctx.llm.chat({
+          messages: [
+            { role: "system", content: "agent=planner" },
+            { role: "user", content: "input" },
+          ],
+          route: ctx.route,
+          agent: "planner",
+          stage: ctx.stage,
+          bookId: ctx.bookId,
+          chapter: ctx.chapter,
+          ...(ctx.signal ? { signal: ctx.signal } : {}),
+        });
+        return { ok: true };
+      },
+    });
+
+    const pipe = new Pipeline({ ...h, bookId: "book-abort" });
+    pipe.beginChapter(1);
+    controller.abort();
+
+    let caught: unknown;
+    try {
+      await (pipe as unknown as PipelineWithInvokeAgentForTest).invokeAgent(
+        "planner",
+        "planning",
+        {},
+        controller.signal,
+      );
+    } catch (e) {
+      caught = e;
+    }
+
+    expect(observedSignal).toBe(controller.signal);
+    expect(caught).toBeInstanceOf(PipelineAbortError);
+    if (!(caught instanceof PipelineAbortError)) {
+      throw new Error("expected PipelineAbortError");
+    }
+    expect(caught.name).toBe("PipelineAbortError");
+    expect(caught.cause).toMatchObject({ name: "AbortError" });
   });
 });

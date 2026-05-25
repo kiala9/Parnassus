@@ -48,6 +48,41 @@ import {
   NoopArchiveStore,
 } from "../archive/archive-store.js";
 
+declare module "./agent-registry.js" {
+  interface AgentContext {
+    /**
+     * P3-2-1.5: optional abort signal. Agents pass this into
+     * `ctx.subagent.spawn({ ...req, signal: ctx.signal })`. Pipeline sets it
+     * from the per-cycle AbortController in pipeline-handlers.ts.
+     */
+    readonly signal?: AbortSignal;
+  }
+}
+
+/**
+ * P3-2-1.5: Thrown from Pipeline.invokeAgent when the underlying chat
+ * call rejects with an AbortError (signal-driven cancellation). Distinct
+ * from generic errors so the IPC handler can map this to
+ * `terminated:'aborted'` instead of `terminated:'errored'`.
+ *
+ * Original cause preserved via Error.cause.
+ */
+export class PipelineAbortError extends Error {
+  constructor(cause?: unknown) {
+    super("Pipeline aborted by user", { cause });
+    this.name = "PipelineAbortError";
+    Object.setPrototypeOf(this, PipelineAbortError.prototype);
+  }
+}
+
+function isAbortError(e: unknown): boolean {
+  return (
+    typeof e === "object"
+    && e !== null
+    && (e as { name?: unknown }).name === "AbortError"
+  );
+}
+
 export interface PipelineOptions {
   readonly bus: EventBus;
   readonly router: Router;
@@ -1433,6 +1468,7 @@ export class Pipeline {
     name: AgentName,
     stage: PipelinePhase,
     input: unknown,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const handler = this.registry.require(name);
     const queryArgs: Parameters<Router["resolve"]>[0] = { agent: name };
@@ -1449,8 +1485,16 @@ export class Pipeline {
       chapter: this.chapter(),
       stage,
       route,
+      ...(signal ? { signal } : {}),
     };
-    return handler.invoke(input, ctx);
+    try {
+      return await handler.invoke(input, ctx);
+    } catch (e) {
+      if (isAbortError(e)) {
+        throw new PipelineAbortError(e);
+      }
+      throw e;
+    }
   }
 }
 
