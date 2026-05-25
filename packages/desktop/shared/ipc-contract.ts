@@ -309,7 +309,7 @@ export interface IpcRequest {
 
   // === NEW in P2-1 — UI state ===
   'ui-state:read':            { scope: ScopeRef }
-  'ui-state:write':           { scope: ScopeRef; state: UiState }
+  'ui-state:write':           { scope: ScopeRef; state: Partial<UiState> }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────

@@ -181,7 +181,7 @@ const api = {
   uiState: {
     read: (scope: IpcRequest['ui-state:read']['scope']): Promise<UiState> =>
       ipcRenderer.invoke('ui-state:read', { scope } satisfies IpcRequest['ui-state:read']),
-    write: (scope: IpcRequest['ui-state:write']['scope'], state: UiState): Promise<void> =>
+    write: (scope: IpcRequest['ui-state:write']['scope'], state: Partial<UiState>): Promise<void> =>
       ipcRenderer.invoke('ui-state:write', { scope, state } satisfies IpcRequest['ui-state:write']),
   },
   fs: {

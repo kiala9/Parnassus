@@ -98,7 +98,7 @@ declare global {
       }
       uiState: {
         read: (scope: IpcRequest['ui-state:read']['scope']) => Promise<UiState>
-        write: (scope: IpcRequest['ui-state:write']['scope'], state: UiState) => Promise<void>
+        write: (scope: IpcRequest['ui-state:write']['scope'], state: Partial<UiState>) => Promise<void>
       }
       fs: {
         scanBook: (bookId: string) => Promise<BookFileSnapshot>

@@ -65,11 +65,13 @@ export class UiStateStore {
     }
   }
 
-  write(scope: UiStateScope, state: UiState): void {
+  write(scope: UiStateScope, patch: Partial<UiState>): void {
+    const existing = this.read(scope)
+    const merged: UiState = { ...existing, ...patch }
     const path = this.pathFor(scope)
     mkdirSync(dirname(path), { recursive: true })
     const tmp = `${path}.tmp`
-    writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8')
+    writeFileSync(tmp, JSON.stringify(merged, null, 2), 'utf8')
     renameSync(tmp, path)
   }
 

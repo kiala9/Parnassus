@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ScopeRef, UiState } from '../../../shared/session'
+import type { ScopeRef } from '../../../shared/session'
 
 export interface EditorTab {
   id: string
@@ -87,15 +87,8 @@ export function useEditorTabs(scope: ScopeRef): UseEditorTabsReturn {
         openFiles: tabs.map((t) => ({ id: t.id, relPath: t.relPath })),
         activeFileId: activeTabId,
       }
-      // Read existing state first to preserve openTabs / activeTabId slices
       void (async () => {
-        const existing = (await window.muses?.uiState.read(scope)) ?? null
-        const merged: UiState = {
-          openTabs: existing?.openTabs ?? [],
-          activeTabId: existing?.activeTabId ?? null,
-          editorTabs,
-        }
-        await window.muses?.uiState.write(scope, merged)
+        await window.muses?.uiState.write(scope, { editorTabs })
       })()
     }, DEBOUNCE_MS)
     return () => {

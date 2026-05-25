@@ -34,13 +34,13 @@ export class UiStateHandlers {
     return this.deps.store.read({ kind: 'book', bookRoot })
   }
 
-  async write(input: IpcRequest['ui-state:write']): Promise<void> {
-    if (input.scope.kind === 'scratch') {
-      this.deps.store.write({ kind: 'scratch' }, input.state)
+  async write({ scope, state }: IpcRequest['ui-state:write']): Promise<void> {
+    if (scope.kind === 'scratch') {
+      this.deps.store.write({ kind: 'scratch' }, state)
       return
     }
-    const bookRoot = this.resolveBookRoot(input.scope.bookId)
-    this.deps.store.write({ kind: 'book', bookRoot }, input.state)
+    const bookRoot = this.resolveBookRoot(scope.bookId)
+    this.deps.store.write({ kind: 'book', bookRoot }, state)
   }
 
   private resolveBookRoot(bookId: string): string {

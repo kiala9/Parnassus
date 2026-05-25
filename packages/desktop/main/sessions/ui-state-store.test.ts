@@ -88,4 +88,38 @@ describe('UiStateStore', () => {
     writeFileSync(path, '{not valid json')
     expect(store.read({ kind: 'book', bookRoot })).toEqual(EMPTY_UI_STATE)
   })
+
+  it('write with partial patch preserves untouched slices', () => {
+    const path = join(tmp, 'scratch-ui-state.json')
+    const store = new UiStateStore({ scratchPath: path })
+    store.write({ kind: 'scratch' }, {
+      openTabs: ['s1'],
+      activeTabId: 's1',
+      editorTabs: { openFiles: [{ id: 't1', relPath: 'a.md' }], activeFileId: 't1' },
+    })
+    // Caller updates only editorTabs
+    store.write({ kind: 'scratch' }, {
+      editorTabs: { openFiles: [{ id: 't2', relPath: 'b.md' }], activeFileId: 't2' },
+    })
+    const got = store.read({ kind: 'scratch' })
+    expect(got.openTabs).toEqual(['s1'])
+    expect(got.activeTabId).toBe('s1')
+    expect(got.editorTabs?.openFiles).toEqual([{ id: 't2', relPath: 'b.md' }])
+  })
+
+  it('write with partial patch preserves editorTabs when caller only writes openTabs (the B2 bug fix)', () => {
+    const path = join(tmp, 'scratch-ui-state.json')
+    const store = new UiStateStore({ scratchPath: path })
+    store.write({ kind: 'scratch' }, {
+      openTabs: ['s1'],
+      activeTabId: 's1',
+      editorTabs: { openFiles: [{ id: 't1', relPath: 'a.md' }], activeFileId: 't1' },
+    })
+    // Simulates useTabs writing - no editorTabs
+    store.write({ kind: 'scratch' }, { openTabs: ['s1', 's2'], activeTabId: 's2' })
+    const got = store.read({ kind: 'scratch' })
+    expect(got.openTabs).toEqual(['s1', 's2'])
+    expect(got.activeTabId).toBe('s2')
+    expect(got.editorTabs?.openFiles).toEqual([{ id: 't1', relPath: 'a.md' }])
+  })
 })
