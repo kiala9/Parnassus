@@ -1,6 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SelectionRect } from './EditorSelectionOverlay'
+import {
+  IconSparkle,
+  IconChevronDown,
+  IconArrowUp,
+  IconQuote,
+  IconSettings,
+} from '../icons'
 
 interface Preset {
   id: string
@@ -40,7 +47,12 @@ export const PROMPT_PRESETS: PresetGroup[] = [
   },
 ]
 
-function PresetsMenu({ onPick }: { onPick: (p: Preset) => void }) {
+interface PresetsMenuProps {
+  onPick: (p: Preset) => void
+  onOpenSettings: () => void
+}
+
+function PresetsMenu({ onPick, onOpenSettings }: PresetsMenuProps) {
   return (
     <div className="presets-menu" role="menu">
       <div className="presets-body">
@@ -60,6 +72,11 @@ function PresetsMenu({ onPick }: { onPick: (p: Preset) => void }) {
             ))}
           </div>
         ))}
+      </div>
+      <div className="presets-footer">
+        <button className="presets-settings" onClick={onOpenSettings} role="menuitem">
+          <IconSettings size={11} /> Prompt Settings…
+        </button>
       </div>
     </div>
   )
@@ -135,7 +152,9 @@ export function EditorPromptPanel({
       aria-label="Prompt panel"
     >
       <div className="ed-pp-quote">
-        <span className="ed-pp-quote-icon" aria-hidden="true">"</span>
+        <span className="ed-pp-quote-icon" aria-hidden="true">
+          <IconQuote size={12} />
+        </span>
         <span className="ed-pp-quote-text">{selectedText || '（无选区）'}</span>
       </div>
       <div className="ed-pp-body">
@@ -156,14 +175,22 @@ export function EditorPromptPanel({
             <button
               className={`presets-trigger${activePreset ? ' presets-trigger-has' : ''}`}
               onClick={() => setPresetsOpen((o) => !o)}
+              aria-haspopup="menu"
+              aria-expanded={presetsOpen}
             >
-              <span>✨ {activePreset ? activePreset.label : 'Presets'} ▾</span>
+              <IconSparkle size={11} />
+              <span>{activePreset ? activePreset.label : 'Presets'}</span>
+              <IconChevronDown size={10} />
             </button>
             {presetsOpen && (
               <PresetsMenu
                 onPick={(p) => {
                   setActivePreset(p)
                   setPresetsOpen(false)
+                }}
+                onOpenSettings={() => {
+                  setPresetsOpen(false)
+                  alert('TODO: Prompt Settings')
                 }}
               />
             )}
@@ -177,7 +204,8 @@ export function EditorPromptPanel({
               disabled
               title="Prompt 发送将在 P4 启用 · 当前仅 UI 预览"
             >
-              <span>↑ 发送</span>
+              <IconArrowUp size={12} />
+              <span>发送</span>
             </button>
           </div>
         </div>

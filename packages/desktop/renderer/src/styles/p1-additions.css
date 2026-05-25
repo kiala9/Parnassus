@@ -844,144 +844,158 @@
 /* ─── Prompt panel (portal into body) ────────────────────────── */
 .ed-prompt-panel {
   position: fixed;
+  max-width: calc(100vw - 24px);
   background: var(--color-panel);
   border: 1px solid var(--border-default);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-lg);
   z-index: 1002;
-  overflow: hidden;
+  overflow: visible; /* Prevents absolutely positioned presets-menu from being cut off */
+  animation: popover-in 160ms var(--ease-out);
 }
 
 .ed-pp-quote {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
-  background: var(--surface-hover-subtle);
-  border-bottom: 1px solid var(--border-subtle);
-  font-size: 12px;
-  color: var(--text-3);
-  max-height: 60px;
-  overflow: hidden;
+  gap: 7px;
+  padding: 9px 12px;
+  background: var(--brand-soft);
+  border-bottom: 1px solid var(--brand-border);
 }
 
 .ed-pp-quote-icon {
-  color: var(--text-4);
+  color: var(--brand);
   flex-shrink: 0;
+  padding-top: 1px;
 }
 
 .ed-pp-quote-text {
-  white-space: pre-wrap;
-  word-wrap: break-word;
-  line-height: 1.5;
+  font: 400 11.5px/1.55 var(--font-sans);
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .ed-pp-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  padding: 8px 10px 10px;
 }
 
 .ed-pp-input {
+  display: block;
   width: 100%;
-  resize: vertical;
-  min-height: 48px;
-  padding: 8px 10px;
-  background: var(--composer-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  color: var(--text-1);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.5;
+  background: transparent;
+  border: none;
   outline: none;
+  resize: none;
+  color: var(--text-1);
+  font: 400 13px/1.55 var(--font-sans);
+  font-family: var(--font-sans);
+  padding: 4px 4px;
+  min-height: 42px;
 }
 
-.ed-pp-input:focus {
-  background: var(--composer-bg-focus);
-  border-color: var(--border-default);
+.ed-pp-input::placeholder {
+  color: var(--text-4);
 }
 
 .ed-pp-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  margin-top: 6px;
 }
 
+/* Presets dropdown */
 .presets-host {
   position: relative;
+  display: inline-flex;
 }
 
 .presets-trigger {
-  appearance: none;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-3);
-  padding: 4px 10px;
-  border-radius: var(--r-sm);
-  font-size: 12px;
-  cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  background: var(--surface-hover-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+  font: 500 11.5px var(--font-sans);
+  cursor: pointer;
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
 }
 
 .presets-trigger:hover {
-  background: var(--surface-hover);
-  color: var(--text-2);
+  color: var(--text-1);
+  border-color: var(--border-default);
 }
 
 .presets-trigger-has {
-  color: var(--brand);
-  border-color: var(--brand-border);
   background: var(--brand-soft);
+  border-color: var(--brand-border);
+  color: var(--brand);
+}
+
+.presets-trigger > svg {
+  color: var(--brand);
 }
 
 .presets-menu {
   position: absolute;
-  bottom: calc(100% + 4px);
+  top: calc(100% + 6px);
   left: 0;
-  min-width: 240px;
-  max-height: 320px;
-  overflow-y: auto;
+  width: 300px;
   background: var(--color-panel);
   border: 1px solid var(--border-default);
   border-radius: var(--r-md);
-  box-shadow: var(--shadow-md);
-  z-index: 1003;
+  box-shadow: var(--shadow-lg);
+  z-index: 120;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: 340px;
+  animation: chip-menu-in 140ms var(--ease-out) forwards;
+}
+
+.presets-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
 }
 
 .presets-section {
   padding: 4px 0;
-  border-bottom: 1px solid var(--border-subtle);
 }
 
-.presets-section:last-child {
-  border-bottom: none;
+.presets-section + .presets-section {
+  border-top: 1px solid var(--border-subtle);
+  margin-top: 2px;
+  padding-top: 6px;
 }
 
 .presets-section-title {
-  padding: 4px 12px;
-  font-size: 11px;
+  padding: 3px 12px 3px;
+  font: 600 9.5px var(--font-sans);
   color: var(--text-4);
+  letter-spacing: .08em;
   text-transform: uppercase;
-  letter-spacing: 0.4px;
 }
 
 .presets-item {
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
-  width: 100%;
-  padding: 6px 12px;
-  appearance: none;
-  border: none;
+  gap: 1px;
+  padding: 5px 12px;
   background: transparent;
-  text-align: left;
+  border: none;
   cursor: pointer;
+  text-align: left;
+  transition: background var(--t-fast);
 }
 
 .presets-item:hover {
@@ -989,48 +1003,90 @@
 }
 
 .presets-label {
-  font-size: 13px;
+  font: 500 12px var(--font-sans);
   color: var(--text-1);
 }
 
 .presets-desc {
-  font-size: 11px;
+  font: 400 10.5px var(--font-sans);
   color: var(--text-4);
 }
 
-.ed-pp-right {
-  display: flex;
-  gap: 6px;
+.presets-footer {
+  padding: 5px;
+  border-top: 1px solid var(--border-subtle);
 }
 
-.ed-pp-cancel,
-.ed-pp-send {
-  appearance: none;
-  border: 1px solid var(--border);
+.presets-settings {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
   background: transparent;
-  color: var(--text-2);
-  padding: 4px 12px;
+  border: none;
   border-radius: var(--r-sm);
-  font-size: 12px;
+  color: var(--text-3);
+  font: 500 11.5px var(--font-sans);
+  cursor: pointer;
+  text-align: left;
+}
+
+.presets-settings:hover {
+  color: var(--text-1);
+  background: var(--surface-hover-subtle);
+}
+
+.ed-pp-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ed-pp-cancel {
+  background: transparent;
+  border: none;
+  padding: 5px 10px;
+  border-radius: var(--r-sm);
+  color: var(--text-3);
+  font: 500 11.5px var(--font-sans);
   cursor: pointer;
 }
 
 .ed-pp-cancel:hover {
   background: var(--surface-hover);
+  color: var(--text-2);
 }
 
 .ed-pp-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px 0 9px;
   background: var(--brand);
-  border-color: var(--brand);
-  color: white;
+  border: none;
+  border-radius: var(--r-sm);
+  color: #fff;
+  font: 600 11.5px var(--font-sans);
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.18);
+  transition: background var(--t-fast), transform var(--t-fast);
+}
+
+.ed-pp-send:hover:not(:disabled) {
+  background: var(--brand-hover);
+  transform: translateY(-1px);
 }
 
 .ed-pp-send:disabled {
-  background: var(--surface-hover);
-  border-color: var(--border);
-  color: var(--text-4);
-  cursor: not-allowed;
-  opacity: 0.6;
+  opacity: .45;
+  cursor: default;
+  transform: none;
+}
+
+.ed-pp-send svg {
+  transform: translateY(-0.5px);
 }
 
 /* LogsDivision empty hint */
