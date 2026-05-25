@@ -36,6 +36,16 @@ Thumbs.db
 .parnassus-a11y-p1/
 .superpowers/
 
+# Coding agent byproducts — do NOT track (per user policy)
+# Includes: prompt staging files, design-package extracts, ad-hoc screenshots,
+# tool runtime caches, cadence session-management state, agy HTML renders of
+# spec/plan markdown (the .md is the source of truth; HTML is derived).
+.tmp-*
+.tmp-design/
+.parnassus-design/
+cadence/
+docs/superpowers/**/*.html
+
 # Personal Claude Code working notes (cross-session passdown, not for team)
 CLAUDE.md
 # Local agy (Antigravity) project-level contract — design rules + 反例 cheatsheet for the worker, not for public repo
