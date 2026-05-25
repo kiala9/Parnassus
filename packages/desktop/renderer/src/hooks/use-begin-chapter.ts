@@ -124,6 +124,35 @@ export function useBeginChapter() {
     })
     if (offCompleted) offs.push(offCompleted)
 
+    const offEnded = window.muses?.events.onRunEnded((e) => {
+      // P3-2-1.5 BC2: hard abort via PipelineAbortError exits through this
+      // event (not event:run-error). Without this subscription, the drawer
+      // never transitions out of 'running' state after a hard abort.
+      setState((s) => {
+        if (s.runId !== e.runId) return s
+        if (e.kind !== 'chapter') return s  // bookbible cycles have their own hook
+        // If we already received event:run-completed, status is already 'completed'.
+        // If we already received event:run-error, status is already 'errored'/'aborted'.
+        // event:run-ended is the universal post-cycle event, so ONLY transition if
+        // status is still 'running' / 'awaiting-revise-decision' (no terminal event seen yet).
+        if (s.status !== 'running' && s.status !== 'awaiting-revise-decision') return s
+        const newStatus: RunStatus =
+          e.terminated === 'aborted' ? 'aborted'
+          : e.terminated === 'errored' ? 'errored'
+          : 'completed'
+        return {
+          ...s,
+          status: newStatus,
+          // Clear reviseGate if was awaiting (abort while at gate must drop it)
+          reviseGate: null,
+          // Don't blank phase — leave whatever last phase was so log tail still readable.
+          // The drawer's own auto-dismiss handles the 4s timeout for 'completed'.
+        }
+      })
+      pushTail(`run-ended · ${e.terminated}`)
+    })
+    if (offEnded) offs.push(offEnded)
+
     const offChapter = window.muses?.events.onChapterSaved((c) => {
       pushTail(`chapter saved · ${c.path}`)
     })
