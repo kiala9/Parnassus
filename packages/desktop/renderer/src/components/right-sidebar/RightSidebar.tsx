@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo } from 'react'
 import {
   IconDiff,
   IconEdit,
@@ -7,9 +7,12 @@ import {
   IconSideChat,
   IconTerminal,
 } from '../icons'
+import { useBook } from '../../hooks/use-book'
+import { useEditorTabs } from '../../hooks/use-editor-tabs'
+import { useRightSidebar } from '../../hooks/use-right-sidebar'
 import { DiffDivision } from './DiffDivision'
 import { EditorDivision } from './EditorDivision'
-import { FilesDivision } from './FilesDivision'
+import { FilesDivision, type SelectedFile } from './FilesDivision'
 import { LogsDivision } from './LogsDivision'
 import { RsIconStrip, type RsDivisionMeta } from './RsIconStrip'
 import { SessionHistoryDivision } from './SessionHistoryDivision'
@@ -29,15 +32,51 @@ export interface RightSidebarProps {
 }
 
 export function RightSidebar({ activeSessionId }: RightSidebarProps) {
-  const [active, setActive] = useState('transcript')
+  const { active, setActive } = useRightSidebar()
+  const { current } = useBook()
+  const bookId = current?.bookId ?? null
+  const scope = useMemo(
+    () => (bookId ? ({ kind: 'book', bookId } as const) : ({ kind: 'scratch' } as const)),
+    [bookId],
+  )
+  const { openFile } = useEditorTabs(scope)
+
+  const handleSelectFile = (file: SelectedFile): void => {
+    let relPath: string
+    let title: string
+    switch (file.kind) {
+      case 'chapter':
+        relPath = file.relPath
+        title = `第 ${String(file.chapter).padStart(4, '0')} 章 · text.md`
+        break
+      case 'truth':
+        relPath = file.relPath
+        title = `truth.json · ${String(file.chapter).padStart(4, '0')}`
+        break
+      case 'setting-bookbible':
+        relPath = `${file.section.sourcePath}#section=${file.section.section}`
+        title = `${file.section.section} · draft-${file.section.draftIndex}`
+        break
+      case 'setting-top-md':
+        relPath = file.relPath
+        title = file.filename
+        break
+    }
+    openFile({ relPath, title })
+    setActive('editor')
+  }
 
   return (
     <aside className="right-sidebar tabs-mode" aria-label="Right sidebar">
-      <RsIconStrip divisions={DIVISIONS} active={active} onChange={setActive} />
+      <RsIconStrip
+        divisions={DIVISIONS}
+        active={active}
+        onChange={(id) => setActive(id as typeof active)}
+      />
       <div className="rs-pane-content">
         {active === 'transcript' && <TranscriptDivision activeSessionId={activeSessionId} />}
-        {active === 'files' && <FilesDivision />}
-        {active === 'editor' && <EditorDivision />}
+        {active === 'files' && <FilesDivision onSelectFile={handleSelectFile} />}
+        {active === 'editor' && <EditorDivision bookId={bookId} />}
         {active === 'diff' && <DiffDivision />}
         {active === 'history' && <SessionHistoryDivision activeSessionId={activeSessionId} />}
         {active === 'logs' && <LogsDivision />}

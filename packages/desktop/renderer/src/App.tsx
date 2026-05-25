@@ -12,6 +12,7 @@ import { AddToDialoguePopup } from './components/overlays/AddToDialoguePopup'
 import { SettingsModal } from './components/settings/SettingsModal'
 import { BookPickerModal } from './components/book/BookPickerModal'
 import { AdoptToBookModal } from './components/book/AdoptToBookModal'
+import { RightSidebarProvider } from './hooks/use-right-sidebar'
 import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
 import { useBook } from './hooks/use-book'
@@ -182,6 +183,7 @@ export function App() {
   } as React.CSSProperties
 
   return (
+    <RightSidebarProvider>
     <div className="app-shell" style={shellStyle}>
       <AppTitleBar
         tabs={tabs}
@@ -290,5 +292,6 @@ export function App() {
         />
       )}
     </div>
+    </RightSidebarProvider>
   )
 }
