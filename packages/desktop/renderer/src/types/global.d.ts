@@ -107,7 +107,6 @@ declare global {
           relPath: string,
           extract?: IpcRequest['fs:read-file']['extract'],
         ) => Promise<IpcResponse['fs:read-file']>
-        readChapter: (chapter: number) => Promise<string>
       }
       settings: {
         getTheme: () => Promise<Theme>
