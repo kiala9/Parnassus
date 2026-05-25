@@ -1,35 +1,49 @@
-import { useEffect, useState } from 'react'
-import type { FileEntry } from '../../../shared/ipc-contract'
-import { FILE_TREE, type FileTreeItem } from '../mock-data'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { BookFileSnapshot } from '../../../shared/ipc-contract'
+import { useBook } from './use-book'
 
-function toTreeItems(entries: FileEntry[], depth: number, active?: string): FileTreeItem[] {
-  return entries.map((e) => ({
-    kind: e.isDir ? 'folder' : 'file',
-    name: e.name,
-    depth,
-    ...(active !== undefined && e.name === active ? { active: true } : {}),
-  }))
-}
+export function useBookFiles(): {
+  snapshot: BookFileSnapshot | null
+  loading: boolean
+  refresh: () => Promise<void>
+} {
+  const { current } = useBook()
+  const [snapshot, setSnapshot] = useState<BookFileSnapshot | null>(null)
+  const [loading, setLoading] = useState<boolean>(false)
+  const reqId = useRef<number>(0)
 
-export function useChapterFiles() {
-  const [items, setItems] = useState<FileTreeItem[]>(FILE_TREE)
-
-  useEffect(() => {
-    let cancelled = false
-    void (async () => {
-      const top = await window.muses?.fs.listFiles('.swarm/chapters').catch(() => [])
-      if (cancelled || !top || top.length === 0) return
-      // Show chapter dirs at depth 0; on click we'd lazy-load children. For
-      // v1 keep it flat — just list the top-level chapter folders.
-      const tree = toTreeItems(top, 0)
-      setItems([{ kind: 'folder', name: 'chapters/', depth: 0, open: true }, ...tree])
-    })()
-    return () => {
-      cancelled = true
+  const refresh = useCallback(async (): Promise<void> => {
+    if (!current) {
+      setSnapshot(null)
+      return
     }
-  }, [])
+    const id = ++reqId.current
+    setLoading(true)
+    try {
+      const snap = await window.muses?.fs.scanBook(current.bookId)
+      if (id === reqId.current && snap) setSnapshot(snap)
+    } finally {
+      if (id === reqId.current) setLoading(false)
+    }
+  }, [current])
 
-  return items
+  // Initial scan + on book change
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  // Subscribe to chokidar events
+  useEffect(() => {
+    if (!current) return
+    const off = window.muses?.events.onBookFilesChanged((payload) => {
+      if (payload.bookId === current.bookId) {
+        void refresh()
+      }
+    })
+    return () => off?.()
+  }, [current, refresh])
+
+  return { snapshot, loading, refresh }
 }
 
 export function useChapterText(chapter: number | null) {
