@@ -94,11 +94,42 @@ function revisionRelevanceReviewerAgentConstructors(): readonly AgentConstructor
 }
 
 class DefaultBookManager implements BookManager {
-  private current: { summary: BookSummary; pipeline: Pipeline } | null = null
+  // BC8 hotfix: keep the refs needed to rebuild BookSummary so getCurrent()
+  // can return live pipeline-derived fields (currentChapter, currentPhase,
+  // totalChapters, hasBookBible). The previous design cached `summary` at
+  // open() time and never refreshed it, so the begin-chapter button and
+  // breadcrumb stuck at the open-time chapter count even though the
+  // pipeline + snapshotStore had advanced. useBook event subscriptions
+  // (run-completed, chapter-saved, bookbible-final-set) all called
+  // book.getCurrent() but got back the stale cached summary — the
+  // subscriptions fired, the IPC returned the same values, no UI update.
+  //
+  // Static fields (bookId, bookTitle, genre, platform, targetChapters,
+  // chapterWordCount, brief, path, lastOpenedAt) come from metadata + the
+  // open-time timestamp; dynamic fields come from pipeline + snapshotStore
+  // on each call. buildSummary is microseconds (in-memory lookups + an
+  // O(n log n) snapshot sort) so calling it per getCurrent() is fine.
+  private current:
+    | {
+        rootDir: string
+        metadata: BookMetadata
+        pipeline: Pipeline
+        snapshotStore: FileSystemSnapshotStore
+        lastOpenedAt: string
+      }
+    | null = null
   private runInFlight = false
 
   getCurrent(): { summary: BookSummary; pipeline: Pipeline } | null {
-    return this.current
+    if (!this.current) return null
+    const summary = buildSummary({
+      rootDir: this.current.rootDir,
+      metadata: this.current.metadata,
+      pipeline: this.current.pipeline,
+      snapshotStore: this.current.snapshotStore,
+      lastOpenedAt: this.current.lastOpenedAt,
+    })
+    return { summary, pipeline: this.current.pipeline }
   }
 
   async open(rawPath: string): Promise<BookSummary> {
@@ -196,15 +227,21 @@ class DefaultBookManager implements BookManager {
       )
     }
 
-    const summary = buildSummary({
+    const lastOpenedAt = new Date().toISOString()
+    this.current = {
       rootDir,
       metadata,
       pipeline,
       snapshotStore,
-      lastOpenedAt: new Date().toISOString(),
+      lastOpenedAt,
+    }
+    return buildSummary({
+      rootDir,
+      metadata,
+      pipeline,
+      snapshotStore,
+      lastOpenedAt,
     })
-    this.current = { summary, pipeline }
-    return summary
   }
 
   async create(input: BookCreateInput): Promise<BookSummary> {

@@ -515,4 +515,51 @@ describe('bookManager', () => {
       'BookManager: path must not contain ..',
     )
   })
+
+  // P3-2-1.5 BC8: regression guard. Before this fix, BookSummary was built
+  // once at open() time and cached in `this.current.summary`; subsequent
+  // getCurrent() calls returned the cached object verbatim. useBook's
+  // event subscriptions (run-completed, chapter-saved, bookbible-final-set)
+  // therefore fired but observed no new data, so BeginChapterButton +
+  // CanvasUtilityBar stuck on the open-time chapter count even after the
+  // user completed chapters. The fix restructures `current` to keep refs
+  // (metadata + pipeline + snapshotStore + rootDir + lastOpenedAt) and
+  // rebuilds summary on every getCurrent() call. This test mutates the
+  // mock pipeline + snapshotStore between two getCurrent() calls and
+  // expects the second to reflect the mutation.
+  it('getCurrent rebuilds summary so dynamic fields track live state (BC8 hotfix)', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const resolvedRoot = path.resolve(rootDir)
+    await writeBookJson(rootDir)
+    await bookManager.open(rootDir)
+
+    const initial = bookManager.getCurrent()?.summary
+    expect(initial?.currentChapter).toBeNull()
+    expect(initial?.totalChapters).toBe(0)
+    expect(initial?.hasBookBible).toBe(false)
+
+    // Simulate state advancement: pipeline now reports chapter 4, bookBible
+    // finalized, 2 snapshots committed.
+    const pipeline = testState.pipelineInstances.at(-1)
+    expect(pipeline).toBeDefined()
+    ;(pipeline!.options as { initialChapter?: number }).initialChapter = 4
+    ;(pipeline!.options as { initialState?: MockRuntimeState }).initialState = {
+      worldClock: { currentChapter: 4 },
+      bookBible: { storyFrame: 'a story', roles: 'cast' },
+      summaries: [],
+    }
+    testState.snapshotsByRoot.set(resolvedRoot, [
+      { chapter: 1, truth: emptyRuntimeState() },
+      { chapter: 2, truth: emptyRuntimeState() },
+    ])
+
+    const refreshed = bookManager.getCurrent()?.summary
+    expect(refreshed?.currentChapter).toBe(4)
+    expect(refreshed?.totalChapters).toBe(2)
+    expect(refreshed?.hasBookBible).toBe(true)
+    // currentPhase mock is hardcoded to 'idle'; the three dynamic-field
+    // asserts above already prove getCurrent re-runs buildSummary on each
+    // call, which is the only thing this test needs to verify.
+  })
 })
