@@ -508,6 +508,14 @@ async function runWithActiveRun<T>(
       (errorWasAbort || abortedRunIds.has(runId)) ? 'aborted'
       : errorReported ? 'errored'
       : 'completed'
+    // P3-2-1.5 BC1: clear active state BEFORE broadcasting event:run-ended.
+    // Renderer's usePipelineStatus refreshes on event:run-ended and calls
+    // pipeline:status which derives 'idle' from activeRun===null (P3-2-1 T2).
+    // If we broadcast first, the renderer reads stale activeRun and the chip
+    // sticks on the last phase indefinitely.
+    abortedRunIds.delete(runId)
+    bookManager.markRunInFlight(false)
+    if (activeRun?.runId === runId) activeRun = null
     emitRunEnded(
       runId,
       kind,
@@ -515,9 +523,6 @@ async function runWithActiveRun<T>(
       terminated,
       options.broadcast ?? broadcast,
     )
-    abortedRunIds.delete(runId)
-    bookManager.markRunInFlight(false)
-    if (activeRun?.runId === runId) activeRun = null
   }
 }
 
@@ -1022,11 +1027,18 @@ export async function runFullChapter(
       (errorWasAbort || abortedRunIds.has(runId)) ? 'aborted'
       : errorReported ? 'errored'
       : 'completed'
+    // P3-2-1.5 BC1: clear active state BEFORE broadcasting event:run-ended.
+    // Without this, renderer's pipeline:status refresh reads stale activeRun
+    // and the chip sticks on the last phase. Mirrors fix in runWithActiveRun.
+    // (Outer handler .finally also clears activeRun + markRunInFlight; both
+    // are idempotent via the runId guard, so duplicate is safe.)
+    bookManager.markRunInFlight(false)
+    if (activeRun?.runId === runId) activeRun = null
+    abortedRunIds.delete(runId)
     emitRunEnded(runId, 'chapter', win, terminated)
     unsubscribeLlm()
     unsubscribePhase()
     pendingReviseGates.delete(runId)
-    abortedRunIds.delete(runId)
   }
 }
 
