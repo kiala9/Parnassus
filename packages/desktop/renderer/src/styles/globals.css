@@ -2062,3 +2062,37 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .ars-svg{
   width:100%;height:60px;display:block;
 }
+
+/* ── Chapter card (P3-2-2) ──────────────────────────────────── */
+.chc-card{
+  background:var(--color-panel-muted);
+  border:1px solid var(--border);
+  border-radius:var(--r-lg);
+  padding:14px;
+  display:flex;flex-direction:column;gap:6px;
+}
+.chc-header{display:flex;flex-direction:column;gap:2px}
+.chc-chapter-no{
+  font:600 10.5px var(--font-mono);
+  color:var(--brand);
+  letter-spacing:.04em;
+}
+.chc-title{
+  font:500 13.5px var(--font-sans);
+  color:var(--text-1);
+  margin:0;
+}
+.chc-meta{
+  display:flex;align-items:center;gap:6px;
+  font:400 11.5px var(--font-sans);
+  color:var(--text-3);
+}
+.chc-meta-sep{color:var(--text-4)}
+.chc-sparkline-wrap{margin-top:4px}
+.chc-acts{
+  display:flex;justify-content:space-between;
+  font:400 10.5px var(--font-sans);
+  color:var(--text-4);
+  margin-top:2px;
+}
+
