@@ -829,6 +829,16 @@ export async function runFullChapter(
       chapter: event.chapter ?? null,
     })
   })
+  const unsubscribeComposerContext = internals.bus.on(
+    'pipeline.composerContext',
+    (event) => {
+      if (event.runId !== runId) return
+      broadcast(win, 'event:composer-context', {
+        runId: event.runId,
+        sources: event.sources,
+      })
+    },
+  )
 
   const reportPipelineError = (error: unknown): void => {
     errorReported = true
@@ -897,7 +907,8 @@ export async function runFullChapter(
       chapter: input.chapter,
     })
 
-    const composerInput: ComposerInput = {
+    const composerInput: ComposerInput & { runId: string } = {
+      runId,
       plan: plannerOutput,
       runtimeState: pipeline.runtimeState(),
     }
@@ -1070,6 +1081,7 @@ export async function runFullChapter(
     emitRunEnded(runId, 'chapter', win, terminated)
     unsubscribeLlm()
     unsubscribePhase()
+    unsubscribeComposerContext()
     pendingReviseGates.delete(runId)
   }
 }

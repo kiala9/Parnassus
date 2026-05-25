@@ -124,6 +124,9 @@ declare global {
         onPipelinePhase: (
           cb: (p: RendererEvents['event:pipeline-phase']) => void,
         ) => () => void
+        onComposerContext: (
+          cb: (p: RendererEvents['event:composer-context']) => void,
+        ) => () => void
         onGateAutoApproved: (
           cb: (p: RendererEvents['event:gate-auto-approved']) => void,
         ) => () => void

@@ -24,6 +24,7 @@ export interface RunState {
   costUsd: number
   durationMs: number
   logTail: string[]
+  sources: RendererEvents['event:composer-context']['sources']
   reviseGate: RendererEvents['event:revise-gate-pending'] | null
   error: { phase: string; message: string; retriable: boolean } | null
   chapterPath: string | null
@@ -40,6 +41,7 @@ const INITIAL: RunState = {
   costUsd: 0,
   durationMs: 0,
   logTail: [],
+  sources: [],
   reviseGate: null,
   error: null,
   chapterPath: null,
@@ -69,6 +71,15 @@ export function useBeginChapter() {
       pushTail(`phase → ${p.phase}`)
     })
     if (offPhase) offs.push(offPhase)
+
+    const offSources = window.muses?.events.onComposerContext((c) => {
+      setState((s) =>
+        s.runId === c.runId
+          ? { ...s, sources: c.sources }
+          : s,
+      )
+    })
+    if (offSources) offs.push(offSources)
 
     const offGate = window.muses?.events.onGateAutoApproved((g) => {
       setState((s) =>

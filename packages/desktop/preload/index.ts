@@ -226,6 +226,9 @@ const api = {
     onPipelinePhase: (
       cb: (p: RendererEvents['event:pipeline-phase']) => void,
     ): (() => void) => subscribe('event:pipeline-phase', cb),
+    onComposerContext: (
+      cb: (p: RendererEvents['event:composer-context']) => void,
+    ): (() => void) => subscribe('event:composer-context', cb),
     onGateAutoApproved: (
       cb: (p: RendererEvents['event:gate-auto-approved']) => void,
     ): (() => void) => subscribe('event:gate-auto-approved', cb),

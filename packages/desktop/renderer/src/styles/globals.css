@@ -2193,3 +2193,46 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .outs-size-time{font:400 10.5px var(--font-sans);color:var(--text-4)}
 
 
+/* ── Sources section (P3-2-2) ───────────────────────────────── */
+.srcs-section{display:flex;flex-direction:column;gap:4px}
+.srcs-header{
+  display:flex;align-items:center;gap:6px;
+  width:100%;padding:6px 4px;
+  background:transparent;border:none;cursor:pointer;
+  font:500 12px var(--font-sans);color:var(--text-2);
+  text-align:left;
+}
+.srcs-header:hover{color:var(--text-1)}
+.srcs-chevron{
+  display:inline-flex;color:var(--text-4);
+  transition:transform var(--t-fast);transform:rotate(0deg);
+}
+.srcs-chevron-open{transform:rotate(90deg)}
+.srcs-title{flex:1}
+.srcs-count{
+  font:400 11px var(--font-sans);
+  color:var(--text-4);
+  padding:1px 6px;border-radius:var(--r-sm);
+  background:var(--surface-hover-subtle);
+}
+.srcs-body{
+  list-style:none;margin:0;padding:2px 0 6px 4px;
+  display:flex;flex-direction:column;gap:4px;
+}
+.srcs-item{
+  display:flex;align-items:center;gap:8px;
+  padding:3px 6px;border-radius:var(--r-sm);
+}
+.srcs-item:hover{background:var(--surface-hover-subtle)}
+.srcs-pill{
+  font:500 10.5px var(--font-sans);
+  color:var(--brand);background:var(--brand-soft);
+  padding:2px 7px;border-radius:var(--r-sm);
+  flex-shrink:0;
+}
+.srcs-label{
+  font:400 12px var(--font-sans);
+  color:var(--text-2);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+

@@ -93,6 +93,32 @@ export type PipelineTransitionEvent = z.infer<
 >;
 
 // ---------------------------------------------------------------------------
+// Composer context (sources assembled for the writer context package)
+// ---------------------------------------------------------------------------
+
+export const SourceKindSchema = z.enum(["chapter", "note", "archive", "style"]);
+
+export type SourceKind = z.infer<typeof SourceKindSchema>;
+
+export const ComposerSourceSchema = z.object({
+  kind: SourceKindSchema,
+  label: z.string(),
+});
+
+export type ComposerSource = z.infer<typeof ComposerSourceSchema>;
+
+export const PipelineComposerContextEventSchema = z.object({
+  type: z.literal("pipeline.composerContext"),
+  ...BaseEventFields,
+  runId: z.string(),
+  sources: z.array(ComposerSourceSchema),
+});
+
+export type PipelineComposerContextEvent = z.infer<
+  typeof PipelineComposerContextEventSchema
+>;
+
+// ---------------------------------------------------------------------------
 // Proposal lifecycle (created / approved / rejected / edited)
 // ---------------------------------------------------------------------------
 
@@ -167,6 +193,7 @@ export const MusesEventSchema = z.discriminatedUnion("type", [
   LlmCallEventSchema,
   DegradationEventSchema,
   PipelineTransitionEventSchema,
+  PipelineComposerContextEventSchema,
   ProposalLifecycleEventSchema,
   AuditLifecycleEventSchema,
   SnapshotEventSchema,

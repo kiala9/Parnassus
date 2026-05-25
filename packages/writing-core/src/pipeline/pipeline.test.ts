@@ -1773,6 +1773,44 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
     };
     expect(composerInput.styleAnchors).toHaveLength(3);
   });
+
+  it("emits composer context sources after context assembly", async () => {
+    const h = buildHarness();
+    h.registry.register(makeNoLlmHandler("planner", {}));
+    h.registry.register(
+      makeNoLlmHandler("composer", {
+        contextPackage: {
+          recentSummaries: [{ chapter: 2, title: "告别站台" }],
+          relevantHooks: [{ id: "H001", description: "暗号落地" }],
+          relevantCharacters: [{ name: "林秋" }],
+        },
+        ruleStack: {
+          hard: [],
+          soft: [],
+          diagnostic: [],
+          styleSpec: ["[style] baseline"],
+        },
+        styleAnchors: [{ chapter: 1, excerpt: "anchor" }],
+      }),
+    );
+
+    const pipe = new Pipeline({ ...h, bookId: "book-context-sources" });
+    pipe.beginChapter(3);
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({ runId: "run-c5" });
+
+    const events = h.bus.historyOf("pipeline.composerContext");
+    expect(events).toHaveLength(1);
+    expect(events[0]?.runId).toBe("run-c5");
+    expect(events[0]?.sources).toEqual([
+      { kind: "chapter", label: "第 2 章 · 告别站台" },
+      { kind: "note", label: "伏笔 H001 · 暗号落地" },
+      { kind: "note", label: "角色 · 林秋" },
+      { kind: "style", label: "风格基线" },
+      { kind: "style", label: "风格锚点 · 第 1 章" },
+    ]);
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -17,13 +17,16 @@ import type {
   AgentName,
   AuditReport,
   ChapterTag,
+  ComposerSource,
   CrossVersionWarning,
   Hook,
   PipelinePhase,
+  PipelineComposerContextEvent,
   RuntimeState,
   RuntimeStateDelta,
   SliceProvenance,
   StatePatchProposal,
+  SourceKind,
   SubagentClient,
 } from "@muses/writing-contracts";
 import { isBlankBook } from "@muses/writing-contracts";
@@ -73,6 +76,13 @@ export class PipelineAbortError extends Error {
     this.name = "PipelineAbortError";
     Object.setPrototypeOf(this, PipelineAbortError.prototype);
   }
+}
+
+export type { ComposerSource, SourceKind } from "@muses/writing-contracts";
+
+export interface ComposerContextEvent {
+  runId: string;
+  sources: ComposerSource[];
 }
 
 function isAbortError(e: unknown): boolean {
@@ -489,6 +499,22 @@ export class Pipeline {
       enriched,
       signal,
     );
+    // Composer source mapping for the drawer:
+    // - contextPackage.recentSummaries -> chapter
+    // - contextPackage.relevantHooks / relevantCharacters -> note
+    // - ruleStack.styleSpec / styleAnchors -> style
+    // The composer currently has no archive/research-file input, so archive
+    // sources stay empty until that structured context exists.
+    const contextSources = buildComposerSources(result);
+    this.bus.emit({
+      type: "pipeline.composerContext",
+      eventId: genId("ctx"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      ...(this.chapter() > 0 ? { chapter: this.chapter() } : {}),
+      runId: extractComposerRunId(enriched),
+      sources: contextSources,
+    } satisfies PipelineComposerContextEvent);
     this.sm.transitionTo("awaiting_write", "auto");
     return result;
   }
@@ -1593,6 +1619,93 @@ function extractAnchorExcerpt(text: string, maxChars: number): string {
   const trimmed = text.trim();
   if (trimmed.length === 0) return "";
   return trimmed.slice(0, Math.max(0, maxChars));
+}
+
+function extractComposerRunId(input: unknown): string {
+  if (!isRecord(input)) return "";
+  const runId = input["runId"];
+  return typeof runId === "string" ? runId : "";
+}
+
+function buildComposerSources(output: unknown): ComposerSource[] {
+  const sources: ComposerSource[] = [];
+  const seen = new Set<string>();
+  const add = (kind: SourceKind, label: string): void => {
+    const trimmed = label.trim();
+    if (trimmed.length === 0) return;
+    const key = `${kind}:${trimmed}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    sources.push({ kind, label: trimmed });
+  };
+
+  if (!isRecord(output)) return sources;
+  const contextPackage = output["contextPackage"];
+  if (isRecord(contextPackage)) {
+    for (const summary of recordsFrom(contextPackage["recentSummaries"])) {
+      const chapter = numberFrom(summary["chapter"]);
+      if (chapter === undefined) continue;
+      const title = stringFrom(summary["title"]);
+      add(
+        "chapter",
+        title === undefined || title.trim().length === 0
+          ? `第 ${chapter} 章`
+          : `第 ${chapter} 章 · ${title}`,
+      );
+    }
+
+    for (const hook of recordsFrom(contextPackage["relevantHooks"])) {
+      const id = stringFrom(hook["id"]);
+      const description = stringFrom(hook["description"]);
+      if (id !== undefined && description !== undefined) {
+        add("note", `伏笔 ${id} · ${description}`);
+      } else if (id !== undefined) {
+        add("note", `伏笔 ${id}`);
+      } else if (description !== undefined) {
+        add("note", description);
+      }
+    }
+
+    for (const character of recordsFrom(contextPackage["relevantCharacters"])) {
+      const name = stringFrom(character["name"]);
+      if (name !== undefined) add("note", `角色 · ${name}`);
+    }
+  }
+
+  const ruleStack = output["ruleStack"];
+  if (isRecord(ruleStack) && recordsOrValues(ruleStack["styleSpec"]).length > 0) {
+    add("style", "风格基线");
+  }
+
+  for (const anchor of recordsFrom(output["styleAnchors"])) {
+    const chapter = numberFrom(anchor["chapter"]);
+    add(
+      "style",
+      chapter === undefined ? "风格锚点" : `风格锚点 · 第 ${chapter} 章`,
+    );
+  }
+
+  return sources;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function recordsFrom(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+function recordsOrValues(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function stringFrom(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function numberFrom(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 function emptyState(): RuntimeState {

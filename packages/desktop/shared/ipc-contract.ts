@@ -416,6 +416,10 @@ export interface RendererEvents {
     phase: string                            // PipelinePhase as string
     chapter: number | null
   }
+  'event:composer-context': {
+    runId: string
+    sources: Array<{ kind: 'chapter' | 'note' | 'archive' | 'style'; label: string }>
+  }
   'event:gate-auto-approved': {
     runId: string
     gate: 'plan' | 'consolidation' | 'chapter-proposal' | 'book-bible'

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import type { RunState } from '../../hooks/use-begin-chapter'
 import type { BookBibleRunState } from '../../hooks/use-bookbible-run'
 import { IconCheck, IconSparkle, IconX } from '../icons'
+import { SourcesSection } from './SourcesSection'
 import { StageArcChart } from './StageArcChart'
 
 export interface PipelineRunDrawerProps {
@@ -199,6 +200,8 @@ function ChapterRunView({
           <dd>${state.costUsd.toFixed(4)}</dd>
         </div>
       </dl>
+
+      <SourcesSection sources={state.sources ?? []} />
 
       {state.reviseGate && (
         <section
