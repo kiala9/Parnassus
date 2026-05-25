@@ -2236,3 +2236,59 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 
+/* ── Revise gate (P3-2-2) ───────────────────────────────────── */
+.rev-gate{
+  background:var(--color-panel-muted);
+  border:1px solid var(--brand-border);
+  border-radius:var(--r-md);
+  padding:10px 12px;
+  display:flex;flex-direction:column;gap:8px;
+}
+.rev-title{
+  margin:0;
+  font:600 12px var(--font-sans);
+  color:var(--text-1);
+}
+.rev-modules{
+  list-style:none;margin:0;padding:0;
+  display:flex;flex-direction:column;gap:2px;
+}
+.rev-modules li{
+  display:flex;justify-content:space-between;
+  font:400 11.5px var(--font-sans);
+  color:var(--text-3);
+}
+.rev-mod-name{font-family:var(--font-mono)}
+.rev-mod-ok .rev-mod-count{color:#3aa66f}
+.rev-mod-fail .rev-mod-count{color:var(--brand)}
+.rev-issues{
+  list-style:disc;margin:4px 0 0 16px;padding:0;
+  font:400 11.5px var(--font-sans);
+  color:var(--text-3);
+}
+.rev-actions{
+  display:flex;gap:8px;justify-content:flex-end;
+  margin-top:4px;
+}
+.rev-accept,.rev-run{
+  font:500 11.5px var(--font-sans);
+  padding:5px 12px;
+  border-radius:var(--r-sm);
+  cursor:pointer;
+  transition:background var(--t-fast),color var(--t-fast),transform var(--t-fast);
+}
+.rev-accept{
+  background:transparent;
+  border:1px solid var(--border);
+  color:var(--text-2);
+}
+.rev-accept:hover{background:var(--surface-hover);border-color:var(--border-default)}
+.rev-run{
+  background:var(--brand);
+  border:none;
+  color:#fff;
+  box-shadow:0 1px 3px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.18);
+}
+.rev-run:hover{background:var(--brand-hover);transform:translateY(-1px)}
+
+

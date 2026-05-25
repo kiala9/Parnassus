@@ -1,0 +1,55 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { ReviseGate } from './ReviseGate'
+
+afterEach(() => {
+  cleanup()
+})
+
+const SAMPLE_REPORT = {
+  totalIssues: 3,
+  moduleResults: [
+    { module: 'pacing', passed: false, issueCount: 2, topIssues: ['节奏过快', '场景跳跃'] },
+    { module: 'voice', passed: true, issueCount: 0, topIssues: [] },
+  ],
+}
+
+describe('ReviseGate', () => {
+  it('renders the audit summary with total issue count', () => {
+    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    expect(screen.getByText(/共 3 个 issue/)).toBeInTheDocument()
+  })
+
+  it('renders module results with passed/failed indicators', () => {
+    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    expect(screen.getByText('pacing')).toBeInTheDocument()
+    expect(screen.getByText('voice')).toBeInTheDocument()
+  })
+
+  it('renders the new button label 接受现稿 (NOT 跳过)', () => {
+    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    expect(screen.getByText('接受现稿')).toBeInTheDocument()
+    expect(screen.queryByText('跳过')).not.toBeInTheDocument()
+  })
+
+  it('renders the 运行 Revise button', () => {
+    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    expect(screen.getByText('运行 Revise')).toBeInTheDocument()
+  })
+
+  it('calls onResolve with "skip" when 接受现稿 is clicked', () => {
+    const onResolve = vi.fn()
+    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={onResolve} />)
+    fireEvent.click(screen.getByText('接受现稿'))
+    expect(onResolve).toHaveBeenCalledWith('skip')
+  })
+
+  it('calls onResolve with "run" when 运行 Revise is clicked', () => {
+    const onResolve = vi.fn()
+    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={onResolve} />)
+    fireEvent.click(screen.getByText('运行 Revise'))
+    expect(onResolve).toHaveBeenCalledWith('run')
+  })
+})
