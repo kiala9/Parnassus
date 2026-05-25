@@ -35,6 +35,37 @@ describe('BookWatcher', () => {
     )
   })
 
+  it('ignores writes inside bookbible-drafts/', async () => {
+    const send = vi.fn()
+    watcher.attach('book-1', root, send)
+    await sleep(120)
+    mkdirSync(join(root, '.swarm/bookbible-drafts'), { recursive: true })
+    writeFileSync(join(root, '.swarm/bookbible-drafts/draft-1.json'), '{}', 'utf-8')
+    await sleep(350)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('ignores .tmp and .bak files', async () => {
+    const send = vi.fn()
+    watcher.attach('book-1', root, send)
+    await sleep(120)
+    writeFileSync(join(root, '.swarm/scratch.tmp'), 'x', 'utf-8')
+    writeFileSync(join(root, '.swarm/backup.bak'), 'x', 'utf-8')
+    await sleep(350)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('ignores writes inside sessions/ and ui-state.json', async () => {
+    const send = vi.fn()
+    watcher.attach('book-1', root, send)
+    await sleep(120)
+    mkdirSync(join(root, '.swarm/sessions'), { recursive: true })
+    writeFileSync(join(root, '.swarm/sessions/session-1.json'), '{}', 'utf-8')
+    writeFileSync(join(root, '.swarm/ui-state.json'), '{}', 'utf-8')
+    await sleep(350)
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('coalesces multiple changes inside the debounce window into one emit', async () => {
     const send = vi.fn()
     watcher.attach('book-1', root, send)

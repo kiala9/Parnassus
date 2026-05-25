@@ -52,13 +52,18 @@ export class BookWatcher {
     const swarmGlob = join(bookRoot, '.swarm')
     const watcher = chokidar.watch(swarmGlob, {
       ignored: [
-        // NOTE: do NOT add /(^|[/\\])\../ here — the watch root itself starts
-        // with a dot (`.swarm`), so a dot-segment regex matches the root and
-        // chokidar emits zero events. `.swarm/` is system-managed; no user
-        // dot-files expected inside, so dropping this filter is harmless.
-        '**/bookbible-drafts/**',          // AW owns its own UI
-        '**/*.tmp',
-        '**/*.bak',
+        // chokidar v4: ignored entries are matchers, not globs. Use RegExp.
+        // Spec invariant: bookbible-drafts/ is AW's territory; tmp/bak are atomic-write
+        // artifacts. Also exclude sessions/ + ui-state.json + archive/ + llm-prompts*/
+        // since scanBook does not read them — watching them only causes wasted rescans
+        // on every chat message / tab switch / archive write.
+        /bookbible-drafts/,
+        /[/\\]sessions[/\\]/,
+        /ui-state\.json$/,
+        /[/\\]archive[/\\]/,
+        /[/\\]llm-prompts(-pre-chapter)?[/\\]/,
+        /\.tmp$/,
+        /\.bak$/,
       ],
       ignoreInitial: true,
       depth: 4,
@@ -94,6 +99,10 @@ export class BookWatcher {
     watcher.on('add', onChange)
     watcher.on('change', onChange)
     watcher.on('unlink', onChange)
+    watcher.on('error', (err) => {
+      console.warn('[book-watcher] chokidar:', err)
+      // Don't throw — let manual refresh be the user's escape hatch.
+    })
   }
 
   async detach(): Promise<void> {

@@ -8,24 +8,27 @@ export function useBookFiles(): {
   refresh: () => Promise<void>
 } {
   const { current } = useBook()
+  const currentBookId = current?.bookId
   const [snapshot, setSnapshot] = useState<BookFileSnapshot | null>(null)
   const [loading, setLoading] = useState<boolean>(false)
   const reqId = useRef<number>(0)
 
   const refresh = useCallback(async (): Promise<void> => {
-    if (!current) {
+    if (!currentBookId) {
+      reqId.current++
       setSnapshot(null)
+      setLoading(false)
       return
     }
     const id = ++reqId.current
     setLoading(true)
     try {
-      const snap = await window.muses?.fs.scanBook(current.bookId)
+      const snap = await window.muses?.fs.scanBook(currentBookId)
       if (id === reqId.current && snap) setSnapshot(snap)
     } finally {
       if (id === reqId.current) setLoading(false)
     }
-  }, [current])
+  }, [currentBookId])
 
   // Initial scan + on book change
   useEffect(() => {
@@ -34,14 +37,22 @@ export function useBookFiles(): {
 
   // Subscribe to chokidar events
   useEffect(() => {
-    if (!current) return
-    const off = window.muses?.events.onBookFilesChanged((payload) => {
-      if (payload.bookId === current.bookId) {
+    if (!currentBookId) return
+    const offFiles = window.muses?.events.onBookFilesChanged((payload) => {
+      if (payload.bookId === currentBookId) {
         void refresh()
       }
     })
-    return () => off?.()
-  }, [current, refresh])
+    const offBible = window.muses?.events.onBookBibleFinalSet((payload) => {
+      if (payload.bookId === currentBookId) {
+        void refresh()
+      }
+    })
+    return () => {
+      offFiles?.()
+      offBible?.()
+    }
+  }, [currentBookId, refresh])
 
   return { snapshot, loading, refresh }
 }

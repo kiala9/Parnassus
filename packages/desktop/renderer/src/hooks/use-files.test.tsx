@@ -2,7 +2,7 @@
 
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
-import type { BookFileSnapshot } from '../../../shared/ipc-contract'
+import type { BookFileSnapshot, RendererEvents } from '../../../shared/ipc-contract'
 import { useBookFiles } from './use-files'
 
 const useBookMock = vi.hoisted(() => ({
@@ -13,7 +13,11 @@ vi.mock('./use-book', () => ({
   useBook: () => ({ current: useBookMock.result.current }),
 }))
 
-const fileEventCallbacks: Array<(payload: { bookId: string; paths: string[] }) => void> = []
+type BookFilesChangedPayload = RendererEvents['event:book-files-changed']
+type BookBibleFinalSetPayload = RendererEvents['event:bookbible-final-set']
+
+const fileEventCallbacks: Array<(payload: BookFilesChangedPayload) => void> = []
+const bibleEventCallbacks: Array<(payload: BookBibleFinalSetPayload) => void> = []
 
 const musesMock = {
   fs: {
@@ -26,11 +30,18 @@ const musesMock = {
     })),
   },
   events: {
-    onBookFilesChanged: (cb: (payload: { bookId: string; paths: string[] }) => void) => {
+    onBookFilesChanged: (cb: (payload: BookFilesChangedPayload) => void) => {
       fileEventCallbacks.push(cb)
       return () => {
         const i = fileEventCallbacks.indexOf(cb)
         if (i >= 0) fileEventCallbacks.splice(i, 1)
+      }
+    },
+    onBookBibleFinalSet: (cb: (payload: BookBibleFinalSetPayload) => void) => {
+      bibleEventCallbacks.push(cb)
+      return () => {
+        const i = bibleEventCallbacks.indexOf(cb)
+        if (i >= 0) bibleEventCallbacks.splice(i, 1)
       }
     },
   },
@@ -41,6 +52,7 @@ beforeEach(() => {
   ;(globalThis.window as unknown as { muses?: typeof musesMock }).muses = musesMock
   useBookMock.result.current = null
   fileEventCallbacks.length = 0
+  bibleEventCallbacks.length = 0
   musesMock.fs.scanBook.mockClear()
 })
 
@@ -67,6 +79,17 @@ describe('useBookFiles', () => {
     musesMock.fs.scanBook.mockClear()
     await act(async () => {
       for (const cb of fileEventCallbacks) cb({ bookId: 'book-1', paths: ['x'] })
+    })
+    await waitFor(() => expect(musesMock.fs.scanBook).toHaveBeenCalledTimes(1))
+  })
+
+  it('rescans when event:bookbible-final-set fires for the current book', async () => {
+    useBookMock.result.current = { bookId: 'book-1' }
+    const { result } = renderHook(() => useBookFiles())
+    await waitFor(() => expect(result.current.snapshot).not.toBeNull())
+    musesMock.fs.scanBook.mockClear()
+    await act(async () => {
+      for (const cb of bibleEventCallbacks) cb({ bookId: 'book-1', index: 3 })
     })
     await waitFor(() => expect(musesMock.fs.scanBook).toHaveBeenCalledTimes(1))
   })
