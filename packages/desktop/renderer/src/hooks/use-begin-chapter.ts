@@ -8,6 +8,7 @@ export type RunStatus =
   | 'idle'
   | 'running'
   | 'awaiting-revise-decision'
+  | 'aborting'    // P3-2-1.5 BC7: transient state between user click and event:run-ended
   | 'completed'
   | 'errored'
   | 'aborted'
@@ -135,7 +136,11 @@ export function useBeginChapter() {
         // If we already received event:run-error, status is already 'errored'/'aborted'.
         // event:run-ended is the universal post-cycle event, so ONLY transition if
         // status is still 'running' / 'awaiting-revise-decision' (no terminal event seen yet).
-        if (s.status !== 'running' && s.status !== 'awaiting-revise-decision') return s
+        if (
+          s.status !== 'running' &&
+          s.status !== 'awaiting-revise-decision' &&
+          s.status !== 'aborting'
+        ) return s
         const newStatus: RunStatus =
           e.terminated === 'aborted' ? 'aborted'
           : e.terminated === 'errored' ? 'errored'
@@ -179,7 +184,11 @@ export function useBeginChapter() {
 
   // Duration ticker while running
   useEffect(() => {
-    if (state.status !== 'running' && state.status !== 'awaiting-revise-decision')
+    if (
+      state.status !== 'running' &&
+      state.status !== 'awaiting-revise-decision' &&
+      state.status !== 'aborting'
+    )
       return
     const interval = window.setInterval(() => {
       setState((s) => ({
@@ -226,6 +235,14 @@ export function useBeginChapter() {
   )
 
   const abort = useCallback(async () => {
+    // P3-2-1.5 BC7: optimistically transition to 'aborting' so UI ack is immediate.
+    // event:run-ended will arrive shortly after backend processes the abort,
+    // transitioning to 'aborted' via the existing onRunEnded subscription (BC2).
+    setState((s) =>
+      s.status === 'running' || s.status === 'awaiting-revise-decision'
+        ? { ...s, status: 'aborting' }
+        : s,
+    )
     await window.muses?.pipeline.abort()
   }, [])
 

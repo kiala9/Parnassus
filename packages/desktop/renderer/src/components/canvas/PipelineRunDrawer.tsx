@@ -122,15 +122,18 @@ function ChapterRunView({
           <span className="prd-duration">{(state.durationMs / 1000).toFixed(1)}s</span>
         </div>
         <div className="prd-header-actions">
-          {(state.status === 'running' || state.status === 'awaiting-revise-decision') && (
+          {(state.status === 'running' || state.status === 'awaiting-revise-decision' || state.status === 'aborting') && (
             <button
               className="prd-abort"
               onClick={onAbort}
-              title="中止"
-              aria-label="中止"
+              disabled={state.status === 'aborting'}
+              title={state.status === 'aborting' ? '取消中...' : '中止'}
+              aria-label={state.status === 'aborting' ? '取消中' : '中止'}
             >
               <IconX size={11} />
-              <span className="prd-abort-label">中止</span>
+              <span className="prd-abort-label">
+                {state.status === 'aborting' ? '取消中…' : '中止'}
+              </span>
             </button>
           )}
           {(state.status === 'completed' ||
