@@ -1,9 +1,6 @@
 import {
   IconActivity,
-  IconHexagon,
   IconImport,
-  IconSettings,
-  IconTerminal,
   IconTrending,
   IconWand,
 } from '../icons'
@@ -72,12 +69,6 @@ export function SidebarInner({
         onDelete={onDelete}
         onTogglePin={onTogglePin}
       />
-
-      <SidebarSection title="系统">
-        <NavItem icon={<IconHexagon size={15} />} label="题材" />
-        <NavItem icon={<IconSettings size={15} />} label="模型配置" />
-        <NavItem icon={<IconTerminal size={15} />} label="日志" />
-      </SidebarSection>
 
       <SidebarSection title="工具">
         <NavItem icon={<IconWand size={15} />} label="文风" />
