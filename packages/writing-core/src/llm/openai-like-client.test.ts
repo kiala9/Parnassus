@@ -200,3 +200,59 @@ describe("OpenAILikeClient", () => {
     expect(withoutMaxTokens).not.toHaveProperty("max_tokens");
   });
 });
+
+describe("OpenAILikeClient — AbortSignal (P3-2-1.5)", () => {
+  it("rejects with AbortError when signal is already aborted at call start", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.signal?.aborted) {
+        const err = new Error("Aborted");
+        (err as Error & { name: string }).name = "AbortError";
+        throw err;
+      }
+      return new Response("{}", { status: 200 });
+    });
+    const client = makeClient(fetchMock);
+
+    await expect(
+      client.chat(messages, { ...options, signal: controller.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("rejects with AbortError when signal aborts mid-fetch", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      return await new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          const err = new Error("Aborted");
+          (err as Error & { name: string }).name = "AbortError";
+          reject(err);
+        });
+      });
+    });
+    const client = makeClient(fetchMock);
+
+    const callPromise = client.chat(messages, {
+      ...options,
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 5);
+
+    await expect(callPromise).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("passes signal through to fetch options", async () => {
+    const controller = new AbortController();
+    let observedSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      observedSignal = init.signal ?? undefined;
+      return jsonResponse(successBody("ok"));
+    });
+    const client = makeClient(fetchMock);
+
+    await client.chat(messages, { ...options, signal: controller.signal });
+
+    expect(observedSignal).toBe(controller.signal);
+  });
+});

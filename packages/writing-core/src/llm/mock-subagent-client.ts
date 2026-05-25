@@ -53,6 +53,13 @@ export class MockSubagentClient implements SubagentClient {
   }
 
   async spawn(req: SubagentSpawnRequest): Promise<SubagentSpawnResult> {
+    // P3-2-1.5: signal pre-check.
+    if (req.signal?.aborted) {
+      const err = new Error("Aborted");
+      (err as Error & { name: string }).name = "AbortError";
+      throw err;
+    }
+
     const responder = this.responders.get(req.agent) ?? this.defaultResponder;
     return responder(req);
   }

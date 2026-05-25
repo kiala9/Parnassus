@@ -79,8 +79,13 @@ export class OpenAILikeClient implements LLMClient {
           "Content-Type": "application/json",
         },
         body: JSON.stringify(body),
+        ...(options.signal ? { signal: options.signal } : {}),
       });
     } catch (error) {
+      // P3-2-1.5: AbortError must propagate verbatim so callers can detect
+      // it via `name === 'AbortError'`. Wrapping it as a generic network
+      // error would lose the abort signal at the call site.
+      if (isAbortError(error)) throw error;
       throw new Error(`OpenAILikeClient: network — ${errorMessage(error)}`);
     }
   }
@@ -147,4 +152,12 @@ function parseRetryAfter(header: string | null): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === "object"
+    && error !== null
+    && (error as { name?: unknown }).name === "AbortError"
+  );
 }

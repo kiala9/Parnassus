@@ -50,6 +50,7 @@ export class StandaloneSubagentClient implements SubagentClient {
       messages,
       route: req.route,
       sessionId,
+      ...(req.signal ? { signal: req.signal } : {}),
     });
     return {
       content: response.content,

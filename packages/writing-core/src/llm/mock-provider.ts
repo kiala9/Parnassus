@@ -81,15 +81,24 @@ export class MockProvider implements LLMClient {
     messages: ReadonlyArray<ChatMessage>,
     options: ChatOptions,
   ): Promise<LLMResponse> {
+    // P3-2-1.5: signal pre-check. If already aborted, reject immediately.
+    if (options.signal?.aborted) {
+      throw abortError();
+    }
+
     const req: MockRequest = { messages, options };
     for (const handler of this.handlers) {
       if (!handler.matcher(req)) continue;
       const start = Date.now();
-      const raw = await Promise.resolve(
+      // P3-2-1.5: race responder Promise against signal abort.
+      const responderPromise = Promise.resolve(
         typeof handler.responder === "function"
           ? handler.responder(req)
           : handler.responder,
       );
+      const raw = options.signal
+        ? await raceWithAbort(responderPromise, options.signal)
+        : await responderPromise;
       const elapsed = Date.now() - start;
       if (typeof raw === "string") {
         return {
@@ -121,4 +130,30 @@ export class MockProvider implements LLMClient {
   handlerCount(): number {
     return this.handlers.length;
   }
+}
+
+function abortError(): Error {
+  const err = new Error("Aborted");
+  (err as Error & { name: string }).name = "AbortError";
+  return err;
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(abortError());
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise
+      .then((value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      })
+      .catch((error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      });
+  });
 }

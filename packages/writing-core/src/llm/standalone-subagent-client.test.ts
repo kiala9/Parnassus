@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ResolvedRoute } from "@muses/writing-contracts";
 import { EventBus } from "../events/event-bus.js";
-import { InstrumentedLLMClient } from "./instrumented-client.js";
+import {
+  InstrumentedLLMClient,
+  type InstrumentedChatRequest,
+} from "./instrumented-client.js";
 import { MockProvider } from "./mock-provider.js";
 import { StandaloneSubagentClient } from "./standalone-subagent-client.js";
 
@@ -186,5 +189,77 @@ describe("StandaloneSubagentClient", () => {
       role: "user",
       content: "第一章正文：林秋夜探...",
     });
+  });
+});
+
+describe("StandaloneSubagentClient — AbortSignal (P3-2-1.5)", () => {
+  it("forwards signal into InstrumentedLLMClient.chat", async () => {
+    let observedSignal: AbortSignal | undefined;
+    const fakeInstrumented = {
+      chat: vi.fn(async (req: InstrumentedChatRequest) => {
+        observedSignal = req.signal;
+        return {
+          content: "ok",
+          provider: "x",
+          model: "m",
+          durationMs: 1,
+        };
+      }),
+    };
+    const client = new StandaloneSubagentClient(
+      fakeInstrumented as unknown as InstrumentedLLMClient,
+    );
+    const controller = new AbortController();
+
+    await client.spawn({
+      agent: "test",
+      stage: "writing",
+      bookId: "bk1",
+      systemMessage: "sys",
+      userMessage: "user",
+      route: {
+        matched: true,
+        matchedIndex: 0,
+        provider: "test",
+        model: "m",
+        temperature: 0,
+      },
+      signal: controller.signal,
+    });
+
+    expect(observedSignal).toBe(controller.signal);
+  });
+
+  it("propagates AbortError from inner.chat", async () => {
+    const fakeInstrumented = {
+      chat: vi.fn(async () => {
+        const err = new Error("Aborted");
+        (err as Error & { name: string }).name = "AbortError";
+        throw err;
+      }),
+    };
+    const client = new StandaloneSubagentClient(
+      fakeInstrumented as unknown as InstrumentedLLMClient,
+    );
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      client.spawn({
+        agent: "test",
+        stage: "writing",
+        bookId: "bk1",
+        systemMessage: "sys",
+        userMessage: "user",
+        route: {
+          matched: true,
+          matchedIndex: 0,
+          provider: "test",
+          model: "m",
+          temperature: 0,
+        },
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
   });
 });

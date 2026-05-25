@@ -93,3 +93,48 @@ describe("MockProvider", () => {
     expect(res.content).toBe("first");
   });
 });
+
+describe("MockProvider — AbortSignal (P3-2-1.5)", () => {
+  it("rejects with AbortError when signal is pre-aborted", async () => {
+    const provider = new MockProvider().when(() => true, "ok");
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      provider.chat(
+        [{ role: "user", content: "hi" }],
+        { ...baseOptions, signal: controller.signal },
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("rejects with AbortError when signal aborts during responder", async () => {
+    const provider = new MockProvider().when(
+      () => true,
+      () =>
+        new Promise<string>((resolve) => {
+          setTimeout(() => resolve("ok"), 50);
+        }),
+    );
+    const controller = new AbortController();
+
+    const call = provider.chat(
+      [{ role: "user", content: "hi" }],
+      { ...baseOptions, signal: controller.signal },
+    );
+    setTimeout(() => controller.abort(), 5);
+
+    await expect(call).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("does not abort when signal is not provided", async () => {
+    const provider = new MockProvider().when(() => true, "ok");
+
+    const response = await provider.chat(
+      [{ role: "user", content: "hi" }],
+      baseOptions,
+    );
+
+    expect(response.content).toBe("ok");
+  });
+});

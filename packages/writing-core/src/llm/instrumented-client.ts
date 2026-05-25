@@ -53,6 +53,13 @@ export interface InstrumentedChatRequest {
    * field is then absent from the event.
    */
   readonly sessionId?: string;
+  /**
+   * P3-2-1.5: optional abort signal. Forwarded into ChatOptions.signal
+   * before calling the wrapped inner LLMClient.chat. When aborted mid-call,
+   * the underlying fetch rejects with AbortError, which propagates here as
+   * a regular thrown error (the llm.call event still emits with status:'failed').
+   */
+  readonly signal?: AbortSignal;
 }
 
 export type VerboseCallHandler = (record: VerbosePromptRecord) => void;
@@ -85,11 +92,13 @@ export class InstrumentedLLMClient {
           model: req.route.model,
           temperature: req.route.temperature,
           maxTokens: req.route.maxTokens,
+          ...(req.signal ? { signal: req.signal } : {}),
         }
       : {
           provider: req.route.provider,
           model: req.route.model,
           temperature: req.route.temperature,
+          ...(req.signal ? { signal: req.signal } : {}),
         };
 
     // If the route was a fallback, emit a degradation event BEFORE we even

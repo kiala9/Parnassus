@@ -60,6 +60,12 @@ export interface SubagentSpawnRequest {
    * impl can build a session tree for nested spawns.
    */
   readonly parentSessionId?: string;
+  /**
+   * P3-2-1.5: optional abort signal. Forwarded into the underlying
+   * LLMClient layer (via InstrumentedChatRequest.signal). When aborted
+   * mid-spawn, the underlying fetch rejects with AbortError.
+   */
+  readonly signal?: AbortSignal;
 }
 
 /**

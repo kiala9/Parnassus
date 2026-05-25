@@ -22,6 +22,14 @@ export interface ChatOptions {
   readonly model: string;
   readonly temperature: number;
   readonly maxTokens?: number;
+  /**
+   * P3-2-1.5: optional abort signal forwarded to underlying fetch. When
+   * aborted mid-call, the call rejects with a DOMException whose
+   * `name === 'AbortError'`. Caller is responsible for translating that
+   * into domain-level error types (Pipeline.invokeAgent maps to
+   * PipelineAbortError).
+   */
+  readonly signal?: AbortSignal;
 }
 
 export interface LLMUsage {
