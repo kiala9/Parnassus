@@ -133,7 +133,7 @@ export function EditorPromptPanel({
     const panelH = panelRef.current.offsetHeight || 180
     const vh = window.innerHeight
     const left = paneRect.left + margin
-    let top = anchorRect.top - 4
+    let top = anchorRect.top + 4
     if (top + panelH > vh - 12) {
       top = Math.max(12, vh - panelH - 12)
     }
