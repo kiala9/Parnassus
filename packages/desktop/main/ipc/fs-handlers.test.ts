@@ -1,8 +1,10 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, writeFileSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { EventEmitter } from 'node:events'
+
+const MAX_BYTES_CONST = 2 * 1024 * 1024
 
 // We hand-roll a tiny ipcMain stub so we can call handlers directly.
 type Handler = (event: unknown, input: unknown) => unknown | Promise<unknown>
@@ -113,14 +115,14 @@ describe('fs:read-file', () => {
 
   it('returns truncated:true and head when file > 2MB', async () => {
     const bigPath = join(root, '.swarm/big.md')
-    writeFileSync(bigPath, 'x'.repeat(2 * 1024 * 1024 + 100), 'utf-8')
+    writeFileSync(bigPath, 'x'.repeat(MAX_BYTES_CONST + 100), 'utf-8')
     const res = await ipcMainMock.invoke('fs:read-file', {
       bookId: 'book-1',
       relPath: '.swarm/big.md',
     })
     const r = res as { content: string; truncated: boolean }
     expect(r.truncated).toBe(true)
-    expect(r.content.length).toBe(2 * 1024 * 1024)
+    expect(r.content.length).toBe(MAX_BYTES_CONST)
   })
 
   it('returns empty content (no throw) when file is missing', async () => {
@@ -160,6 +162,74 @@ describe('fs:read-file', () => {
       content: 'roles body',
       truncated: false,
     })
+  })
+})
+
+describe('fs:read-file — bookId validation', () => {
+  it('returns empty when input.bookId does not match the current book', async () => {
+    const res = await ipcMainMock.invoke('fs:read-file', {
+      bookId: 'other-book',
+      relPath: '.swarm/chapters/0001/text.md',
+    })
+    expect(res).toEqual({
+      relPath: '.swarm/chapters/0001/text.md',
+      content: '',
+      truncated: false,
+    })
+  })
+})
+
+describe('fs:read-file — symlink escape', () => {
+  it('rejects a file accessed via a symlink that points outside the book root', async () => {
+    const outside = join(tmpdir(), `outside-secret-${Date.now()}.txt`)
+    writeFileSync(outside, 'SECRET', 'utf-8')
+    const linkPath = join(root, '.swarm/leak.md')
+    try {
+      // Some Windows configurations require admin rights or dev mode for symlinks.
+      // When unavailable, keep the suite green and rely on Mac/Linux CI coverage.
+      try {
+        symlinkSync(outside, linkPath, 'file')
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'EPERM') {
+          console.warn(
+            '[test] skipping symlink test: EPERM (run as admin / dev mode for full coverage)',
+          )
+          return
+        }
+        throw e
+      }
+      await expect(
+        ipcMainMock.invoke('fs:read-file', {
+          bookId: 'book-1',
+          relPath: '.swarm/leak.md',
+        }),
+      ).rejects.toThrow(/PathEscape.*symlink/)
+    } finally {
+      try {
+        unlinkSync(linkPath)
+      } catch {}
+      try {
+        unlinkSync(outside)
+      } catch {}
+    }
+  })
+})
+
+describe('fs:read-file — byte-based 2MB head', () => {
+  it('truncates at 2MB bytes, not 2MB UTF-16 chars', async () => {
+    const oneChar = '一'
+    const content = oneChar.repeat(1_048_576)
+    const path = join(root, '.swarm/big.md')
+    writeFileSync(path, content, 'utf-8')
+    const res = await ipcMainMock.invoke('fs:read-file', {
+      bookId: 'book-1',
+      relPath: '.swarm/big.md',
+    })
+    const r = res as { content: string; truncated: boolean }
+    expect(r.truncated).toBe(true)
+    expect(r.content.length).toBe(Math.floor(MAX_BYTES_CONST / 3))
+    expect(r.content[0]).toBe('一')
+    expect(r.content[r.content.length - 1]).toBe('一')
   })
 })
 
