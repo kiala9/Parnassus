@@ -151,6 +151,9 @@ declare global {
         onBookBibleFinalSet: (
           cb: (p: RendererEvents['event:bookbible-final-set']) => void,
         ) => () => void
+        onBookBibleDraftDeleted: (
+          cb: (p: RendererEvents['event:bookbible-draft-deleted']) => void,
+        ) => () => void
         onBookFilesChanged: (
           cb: (p: RendererEvents['event:book-files-changed']) => void,
         ) => () => void

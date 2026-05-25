@@ -216,8 +216,18 @@ export function registerPipelineHandlers(
     async (
       _event,
       input: IpcRequest['pipeline:bootstrap-architect-cycle'],
-    ): Promise<IpcResponse['pipeline:bootstrap-architect-cycle']> =>
-      runBootstrapCycle(input.bookId, true),
+    ): Promise<IpcResponse['pipeline:bootstrap-architect-cycle']> => {
+      return runBookBibleCycleWithAbort(
+        input.bookId,
+        'bookbible-bootstrap',
+        false,
+        undefined,
+        {
+          requireActiveBook: requireActiveBookForHandler,
+          broadcast: broadcastForHandler,
+        },
+      )
+    },
   )
 
   handlerIpcMain.handle(
@@ -227,10 +237,15 @@ export function registerPipelineHandlers(
       input: IpcRequest['pipeline:retry-architect'],
     ): Promise<IpcResponse['pipeline:retry-architect']> => {
       const current = requireActiveBookForHandler(input.bookId)
-      return runBootstrapCycle(
+      return runBookBibleCycleWithAbort(
         input.bookId,
+        'bookbible-retry',
         true,
         getMostRecentAuditFeedback(current.summary.path),
+        {
+          requireActiveBook: requireActiveBookForHandler,
+          broadcast: broadcastForHandler,
+        },
       )
     },
   )
@@ -264,77 +279,94 @@ export function registerPipelineHandlers(
     async (
       _event,
       input: IpcRequest['pipeline:request-revision-reaudit'],
-    ): Promise<void> => {
-      const current = requireActiveBookForHandler(input.bookId)
-      const child = bookBibleDraftStore.read(
-        current.summary.path,
+    ): Promise<IpcResponse['pipeline:request-revision-reaudit']> => {
+      return runWithActiveRun(
+        input.bookId,
+        'bookbible-reaudit',
         input.childDraftIndex,
-      )
-      if (!child || child.parentIndex === undefined) {
-        throw new Error('Not a manual-edit child draft')
-      }
-      const parent = bookBibleDraftStore.read(
-        current.summary.path,
-        child.parentIndex,
-      )
-      if (!parent) throw new Error('Parent draft not found')
-      if (parent.auditReport === null) {
-        throw new Error(
-          'Parent draft is unaudited; cannot evaluate revision relevance',
-        )
-      }
-
-      const diffStats = computeDiffStats(
-        parent.architectOutput,
-        child.architectOutput,
-      )
-      const harness = checkHarness(diffStats)
-      if (!harness.passed) {
-        throw new HarnessViolationError(harness.reason ?? 'harness failed')
-      }
-
-      const [mainSettled, relevanceSettled] = await Promise.allSettled([
-        invokeFoundationReviewer(current.pipeline, child.architectOutput),
-        invokeRevisionRelevanceReviewer(current.pipeline, {
-          parent: {
-            dimensions: parent.auditReport.dimensions,
-            overallFeedback: parent.auditReport.overallFeedback,
-          },
-          diffStats,
-          child: child.architectOutput,
-        }),
-      ])
-
-      if (mainSettled.status === 'rejected') throw mainSettled.reason
-      const mainResult = mainSettled.value
-
-      const relevance = relevanceSettled.status === 'fulfilled'
-        ? {
-            passed: relevanceSettled.value.passed,
-            rationale: relevanceSettled.value.rationale,
-            diffStats,
+        async (runId) => {
+          const current = requireActiveBookForHandler(input.bookId)
+          const child = bookBibleDraftStore.read(
+            current.summary.path,
+            input.childDraftIndex,
+          )
+          if (!child || child.parentIndex === undefined) {
+            throw new Error('Not a manual-edit child draft')
           }
-        : {
-            passed: false,
-            rationale: '审核失败，未生成针对性评估',
-            diffStats,
+          const parent = bookBibleDraftStore.read(
+            current.summary.path,
+            child.parentIndex,
+          )
+          if (!parent) throw new Error('Parent draft not found')
+          if (parent.auditReport === null) {
+            throw new Error(
+              'Parent draft is unaudited; cannot evaluate revision relevance',
+            )
           }
 
-      const merged: BookBibleReviewResult = {
-        ...mainResult,
-        revisionRelevance: relevance,
-      }
-      bookBibleDraftStore.update(current.summary.path, input.childDraftIndex, {
-        auditReport: merged,
-        status: 'audited',
-      })
-      broadcastForHandler(null, 'event:bookbible-draft-audited', {
-        bookId: input.bookId,
-        index: input.childDraftIndex,
-        passed: merged.passed,
-        totalScore: merged.totalScore,
-        revisionRelevancePassed: relevance.passed,
-      })
+          const diffStats = computeDiffStats(
+            parent.architectOutput,
+            child.architectOutput,
+          )
+          const harness = checkHarness(diffStats)
+          if (!harness.passed) {
+            throw new HarnessViolationError(harness.reason ?? 'harness failed')
+          }
+
+          const [mainSettled, relevanceSettled] = await Promise.allSettled([
+            invokeFoundationReviewer(current.pipeline, child.architectOutput),
+            invokeRevisionRelevanceReviewer(current.pipeline, {
+              parent: {
+                dimensions: parent.auditReport.dimensions,
+                overallFeedback: parent.auditReport.overallFeedback,
+              },
+              diffStats,
+              child: child.architectOutput,
+            }),
+          ])
+
+          if (abortedRunIds.has(runId)) return
+
+          if (mainSettled.status === 'rejected') throw mainSettled.reason
+          const mainResult = mainSettled.value
+
+          const relevance = relevanceSettled.status === 'fulfilled'
+            ? {
+                passed: relevanceSettled.value.passed,
+                rationale: relevanceSettled.value.rationale,
+                diffStats,
+              }
+            : {
+                passed: false,
+                rationale: '审核失败，未生成针对性评估',
+                diffStats,
+              }
+
+          const merged: BookBibleReviewResult = {
+            ...mainResult,
+            revisionRelevance: relevance,
+          }
+          bookBibleDraftStore.update(
+            current.summary.path,
+            input.childDraftIndex,
+            {
+              auditReport: merged,
+              status: 'audited',
+            },
+          )
+          broadcastForHandler(null, 'event:bookbible-draft-audited', {
+            bookId: input.bookId,
+            index: input.childDraftIndex,
+            passed: merged.passed,
+            totalScore: merged.totalScore,
+            revisionRelevancePassed: relevance.passed,
+          })
+        },
+        {
+          requireActiveBook: requireActiveBookForHandler,
+          broadcast: broadcastForHandler,
+        },
+      )
     },
   )
 
@@ -402,57 +434,149 @@ export function registerPipelineHandlers(
   )
 }
 
-async function runBootstrapCycle(
+type BookBibleActiveRunKind = Extract<
+  ActiveRunKind,
+  'bookbible-bootstrap' | 'bookbible-retry' | 'bookbible-reaudit'
+>
+
+interface BookBibleRunOptions {
+  readonly requireActiveBook?: (bookId: string) => CurrentBook
+  readonly broadcast?: typeof broadcast
+}
+
+async function runWithActiveRun<T>(
   bookId: string,
+  kind: BookBibleActiveRunKind,
+  draftIndex: number | undefined,
+  body: (runId: string) => Promise<T>,
+  options: BookBibleRunOptions = {},
+): Promise<T> {
+  if (bookManager.isRunInFlight()) {
+    throw new Error('pipeline: run in flight')
+  }
+
+  const requireCurrent = options.requireActiveBook ?? requireActiveBook
+  const current = requireCurrent(bookId)
+  const runId = randomUUID()
+  activeRun = {
+    runId,
+    bookId: current.summary.bookId,
+    kind,
+    startedAt: Date.now(),
+    ...(draftIndex !== undefined ? { draftIndex } : {}),
+  }
+  abortedRunIds.delete(runId)
+  bookManager.markRunInFlight(true)
+
+  const win = BrowserWindow.getFocusedWindow()
+    ?? BrowserWindow.getAllWindows()[0]
+    ?? null
+
+  let errorReported = false
+  try {
+    return await body(runId)
+  } catch (error) {
+    errorReported = true
+    throw error
+  } finally {
+    const terminated: 'completed' | 'aborted' | 'errored' =
+      abortedRunIds.has(runId) ? 'aborted'
+      : errorReported ? 'errored'
+      : 'completed'
+    emitRunEnded(
+      runId,
+      kind,
+      win,
+      terminated,
+      options.broadcast ?? broadcast,
+    )
+    abortedRunIds.delete(runId)
+    bookManager.markRunInFlight(false)
+    if (activeRun?.runId === runId) activeRun = null
+  }
+}
+
+async function runBookBibleCycleWithAbort(
+  bookId: string,
+  kind: Extract<
+    BookBibleActiveRunKind,
+    'bookbible-bootstrap' | 'bookbible-retry'
+  >,
   useExistingBrief: boolean,
-  reviewFeedback?: string,
+  reviewFeedback: string | undefined,
+  options: BookBibleRunOptions = {},
 ): Promise<IpcResponse['pipeline:bootstrap-architect-cycle']> {
-  const current = requireActiveBook(bookId)
-  const { summary, pipeline } = current
+  const requireCurrent = options.requireActiveBook ?? requireActiveBook
+  const broadcaster = options.broadcast ?? broadcast
 
-  const architectInput: ArchitectInput = {
-    bookTitle: summary.bookTitle,
-    genre: summary.genre,
-    platform: summary.platform,
-    targetChapters: summary.targetChapters,
-    chapterWordCount: summary.chapterWordCount,
-    ...(useExistingBrief && summary.brief !== undefined
-      ? { brief: summary.brief }
-      : {}),
-    ...(reviewFeedback ? { reviewFeedback } : {}),
-  }
-  const proposal = await pipeline.createBook(architectInput)
-  const architectOutput = extractArchitectOutput(
-    proposal.jsonDelta.bookBiblePatch,
-  )
-  pipeline.rejectBookBible('superseded-by-workshop', 'system')
+  return runWithActiveRun(bookId, kind, undefined, async (runId) => {
+    const current = requireCurrent(bookId)
+    const { summary, pipeline } = current
 
-  const draft: BookBibleDraft = {
-    index: bookBibleDraftStore.list(summary.path).nextIndex,
-    architectOutput,
-    auditReport: null,
-    status: 'pending',
-    createdAt: nowIso(),
-  }
-  bookBibleDraftStore.write(summary.path, draft)
-  broadcast(null, 'event:bookbible-draft-created', {
-    bookId,
-    index: draft.index,
-  })
+    const architectInput: ArchitectInput = {
+      bookTitle: summary.bookTitle,
+      genre: summary.genre,
+      platform: summary.platform,
+      targetChapters: summary.targetChapters,
+      chapterWordCount: summary.chapterWordCount,
+      ...(useExistingBrief && summary.brief !== undefined
+        ? { brief: summary.brief }
+        : {}),
+      ...(reviewFeedback ? { reviewFeedback } : {}),
+    }
 
-  const auditReport = await invokeFoundationReviewer(pipeline, architectOutput)
-  bookBibleDraftStore.update(summary.path, draft.index, {
-    auditReport,
-    status: 'audited',
-  })
-  broadcast(null, 'event:bookbible-draft-audited', {
-    bookId,
-    index: draft.index,
-    passed: auditReport.passed,
-    totalScore: auditReport.totalScore,
-  })
+    const proposal = await pipeline.createBook(architectInput)
 
-  return { draftIndex: draft.index }
+    if (abortedRunIds.has(runId)) {
+      return { draftIndex: -1 }
+    }
+
+    const architectOutput = extractArchitectOutput(
+      proposal.jsonDelta.bookBiblePatch,
+    )
+    pipeline.rejectBookBible('superseded-by-workshop', 'system')
+
+    const draft: BookBibleDraft = {
+      index: bookBibleDraftStore.list(summary.path).nextIndex,
+      architectOutput,
+      auditReport: null,
+      status: 'pending',
+      createdAt: nowIso(),
+    }
+    bookBibleDraftStore.write(summary.path, draft)
+    broadcaster(null, 'event:bookbible-draft-created', {
+      bookId,
+      index: draft.index,
+    })
+
+    if (abortedRunIds.has(runId)) {
+      bookBibleDraftStore.deletePending(summary.path, draft.index)
+      broadcaster(null, 'event:bookbible-draft-deleted', {
+        bookId,
+        index: draft.index,
+      })
+      return { draftIndex: -1 }
+    }
+
+    const auditReport = await invokeFoundationReviewer(pipeline, architectOutput)
+
+    if (abortedRunIds.has(runId)) {
+      return { draftIndex: draft.index }
+    }
+
+    bookBibleDraftStore.update(summary.path, draft.index, {
+      auditReport,
+      status: 'audited',
+    })
+    broadcaster(null, 'event:bookbible-draft-audited', {
+      bookId,
+      index: draft.index,
+      passed: auditReport.passed,
+      totalScore: auditReport.totalScore,
+    })
+
+    return { draftIndex: draft.index }
+  }, options)
 }
 
 function requireActiveBook(bookId: string): CurrentBook {
@@ -1042,8 +1166,9 @@ function emitRunEnded(
   kind: ActiveRunKind,
   win: BrowserWindow | null,
   terminated: 'completed' | 'aborted' | 'errored',
+  broadcaster: typeof broadcast = broadcast,
 ): void {
-  broadcast(win, 'event:run-ended', { runId, kind, terminated })
+  broadcaster(win, 'event:run-ended', { runId, kind, terminated })
 }
 
 function addTokens(totalTokens: TokenTotals, event: LlmCallEvent): void {

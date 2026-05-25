@@ -253,6 +253,9 @@ const api = {
     onBookBibleFinalSet: (
       cb: (p: RendererEvents['event:bookbible-final-set']) => void,
     ): (() => void) => subscribe('event:bookbible-final-set', cb),
+    onBookBibleDraftDeleted: (
+      cb: (p: RendererEvents['event:bookbible-draft-deleted']) => void,
+    ): (() => void) => subscribe('event:bookbible-draft-deleted', cb),
     onBookFilesChanged: (
       cb: (p: RendererEvents['event:book-files-changed']) => void,
     ): (() => void) => subscribe('event:book-files-changed', cb),

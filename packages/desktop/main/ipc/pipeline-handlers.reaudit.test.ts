@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +9,7 @@ import type {
   BookBibleReviewResult,
   BookSummary,
   PipelineStatus,
+  RendererEvents,
 } from '../../shared/ipc-contract'
 import { registerPipelineHandlers } from './pipeline-handlers'
 
@@ -529,5 +530,207 @@ describe('runFullChapter abort check density (Bug 3, B4)', () => {
     const fnBody = source.slice(fnStart, fnEnd)
     const matches = fnBody.match(/emitAbortIfRequested\s*\(/g) ?? []
     expect(matches.length).toBeGreaterThanOrEqual(8)
+  })
+})
+
+type BookBibleCyclePipeline = Pick<
+  Pipeline,
+  'createBook' | 'rejectBookBible' | 'invokeFoundationReviewer' | 'phase'
+>
+
+function mockArchitectProposal(): Awaited<ReturnType<Pipeline['createBook']>> {
+  return {
+    jsonDelta: {
+      bookBiblePatch: {
+        storyFrame: 'sf',
+        volumeMap: 'vm',
+        roles: 'r',
+        bookRules: 'br',
+        rawPendingHooks: 'h',
+      },
+    },
+  } as Awaited<ReturnType<Pipeline['createBook']>>
+}
+
+function makeBookBibleCyclePipeline(): BookBibleCyclePipeline {
+  return {
+    createBook: vi.fn(async () => mockArchitectProposal()),
+    rejectBookBible: vi.fn((_reason: string, _decidedBy?: string): void => {}),
+    invokeFoundationReviewer: vi.fn(async () => mockMainResult()),
+    phase: vi.fn((): ReturnType<Pipeline['phase']> => 'idle'),
+  }
+}
+
+function broadcastChannels(): unknown[] {
+  return fakeBroadcast.mock.calls.map(([, channel]) => channel)
+}
+
+function findBroadcastPayload<TName extends keyof RendererEvents>(
+  channel: TName,
+): RendererEvents[TName] | undefined {
+  const call = fakeBroadcast.mock.calls.find(([, eventName]) => {
+    return eventName === channel
+  })
+  return call?.[2] as RendererEvents[TName] | undefined
+}
+
+function isStoredDraft(value: unknown): value is {
+  status: string
+  auditReport: unknown
+} {
+  return typeof value === 'object'
+    && value !== null
+    && 'status' in value
+    && 'auditReport' in value
+}
+
+describe('bookbible cycle abort + rollback (B5-B9, B12, B13)', () => {
+  let tmpRoot: string
+  let bookId: string
+  let pipeline: BookBibleCyclePipeline
+
+  beforeEach(async () => {
+    handlers.clear()
+    electronState.ipcMain.handle.mockReset()
+    fakeIpcMain.handle.mockClear()
+    fakeBroadcast.mockReset()
+    tmpRoot = mkdtempSync(join(tmpdir(), 'muses-bb-abort-'))
+    bookId = 'bk1'
+    pipeline = makeBookBibleCyclePipeline()
+
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReset()
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline: pipeline as unknown as Pipeline,
+    })
+    vi.mocked(bookManager.isRunInFlight).mockReset()
+    vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)
+    vi.mocked(bookManager.markRunInFlight).mockReset()
+
+    registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+  })
+
+  afterEach(() => {
+    rmSync(tmpRoot, { recursive: true, force: true })
+  })
+
+  it('B5 case a — abort during Architect → 0 disk writes, 0 events broadcast', async () => {
+    vi.mocked(pipeline.createBook).mockImplementation(async () => {
+      const abortHandler = handlers.get('pipeline:abort')
+      expect(abortHandler).toBeDefined()
+      await abortHandler!(null, undefined)
+      return mockArchitectProposal()
+    })
+
+    const handler = handlers.get('pipeline:bootstrap-architect-cycle')
+    expect(handler).toBeDefined()
+    const result = await handler!(null, { bookId })
+
+    expect(result).toEqual({ draftIndex: -1 })
+    expect(existsSync(join(tmpRoot, '.swarm', 'bookbible-drafts'))).toBe(false)
+
+    const channels = broadcastChannels()
+    expect(channels).not.toContain('event:bookbible-draft-created')
+    expect(channels).not.toContain('event:bookbible-draft-audited')
+    expect(channels).not.toContain('event:bookbible-draft-deleted')
+    expect(channels).toContain('event:run-ended')
+
+    const runEnded = findBroadcastPayload('event:run-ended')
+    expect(runEnded?.kind).toBe('bookbible-bootstrap')
+    expect(runEnded?.terminated).toBe('aborted')
+  })
+
+  it('B6 case b — abort after Architect-write but before Reviewer → pending draft rolled back + event:bookbible-draft-deleted broadcast', async () => {
+    fakeBroadcast.mockImplementation((_win, channel) => {
+      if (channel !== 'event:bookbible-draft-created') return
+      const abortHandler = handlers.get('pipeline:abort')
+      expect(abortHandler).toBeDefined()
+      void abortHandler!(null, undefined)
+    })
+
+    const handler = handlers.get('pipeline:bootstrap-architect-cycle')
+    expect(handler).toBeDefined()
+    const result = await handler!(null, { bookId })
+
+    expect(result).toEqual({ draftIndex: -1 })
+    expect(existsSync(
+      join(tmpRoot, '.swarm', 'bookbible-drafts', 'draft-1.json'),
+    )).toBe(false)
+    expect(bookBibleDraftStore.list(tmpRoot).drafts).toHaveLength(0)
+    expect(vi.mocked(pipeline.invokeFoundationReviewer)).not.toHaveBeenCalled()
+
+    const channels = broadcastChannels()
+    expect(channels).toContain('event:bookbible-draft-created')
+    expect(channels).toContain('event:bookbible-draft-deleted')
+    expect(channels).not.toContain('event:bookbible-draft-audited')
+
+    const runEnded = findBroadcastPayload('event:run-ended')
+    expect(runEnded?.terminated).toBe('aborted')
+  })
+
+  it('B7 case c — abort during Reviewer → pending draft retained, no auditReport', async () => {
+    vi.mocked(pipeline.invokeFoundationReviewer).mockImplementation(async () => {
+      const abortHandler = handlers.get('pipeline:abort')
+      expect(abortHandler).toBeDefined()
+      await abortHandler!(null, undefined)
+      return mockMainResult()
+    })
+
+    const handler = handlers.get('pipeline:bootstrap-architect-cycle')
+    expect(handler).toBeDefined()
+    const result = await handler!(null, { bookId })
+
+    expect(result).toEqual({ draftIndex: 1 })
+    const draftPath = join(tmpRoot, '.swarm', 'bookbible-drafts', 'draft-1.json')
+    expect(existsSync(draftPath)).toBe(true)
+
+    const storedDraft: unknown = JSON.parse(readFileSync(draftPath, 'utf-8'))
+    expect(isStoredDraft(storedDraft)).toBe(true)
+    if (!isStoredDraft(storedDraft)) throw new Error('draft shape mismatch')
+    expect(storedDraft.status).toBe('pending')
+    expect(storedDraft.auditReport).toBeNull()
+
+    const channels = broadcastChannels()
+    expect(channels).toContain('event:bookbible-draft-created')
+    expect(channels).not.toContain('event:bookbible-draft-audited')
+
+    const runEnded = findBroadcastPayload('event:run-ended')
+    expect(runEnded?.terminated).toBe('aborted')
+  })
+
+  it('B12 — event:run-ended broadcast with kind=bookbible-bootstrap and terminated=completed on natural completion', async () => {
+    const handler = handlers.get('pipeline:bootstrap-architect-cycle')
+    expect(handler).toBeDefined()
+    const result = await handler!(null, { bookId })
+
+    expect(result).toEqual({ draftIndex: 1 })
+    const runEnded = findBroadcastPayload('event:run-ended')
+    expect(runEnded).toBeDefined()
+    expect(runEnded?.kind).toBe('bookbible-bootstrap')
+    expect(runEnded?.terminated).toBe('completed')
+  })
+
+  it('B13 — isRunInFlight returns true during bookbible cycle', async () => {
+    const { bookManager } = await import('../book/book-manager')
+    let inFlightDuringRun = false
+    vi.mocked(pipeline.invokeFoundationReviewer).mockImplementation(async () => {
+      inFlightDuringRun = vi.mocked(bookManager.markRunInFlight)
+        .mock
+        .calls
+        .some(([inFlight]) => inFlight === true)
+      return mockMainResult()
+    })
+
+    const handler = handlers.get('pipeline:bootstrap-architect-cycle')
+    expect(handler).toBeDefined()
+    await handler!(null, { bookId })
+
+    expect(inFlightDuringRun).toBe(true)
+    const lastInFlightCall = vi.mocked(bookManager.markRunInFlight)
+      .mock
+      .calls
+      .at(-1)
+    expect(lastInFlightCall?.[0]).toBe(false)
   })
 })

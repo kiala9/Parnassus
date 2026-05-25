@@ -466,6 +466,10 @@ export interface RendererEvents {
     bookId: string
     index: number
   }
+  'event:bookbible-draft-deleted': {
+    bookId: string
+    index: number
+  }
 
   // Books / providers mutated — empty payload, consumers refetch list+current.
   // useBook / useProviders subscribe so multi-instance consumers stay in sync
