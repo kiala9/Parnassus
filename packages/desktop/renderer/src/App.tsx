@@ -250,7 +250,7 @@ export function App() {
         noActiveSessionProps={noActiveSessionProps}
         onAdopt={(session) => setAdoptingSession(session)}
       />
-      {rightOpen && <RightSidebar activeSessionId={activeTabId} />}
+      <RightSidebar activeSessionId={activeTabId} />
       <AddToDialoguePopup
         onAddToDialog={() => window.getSelection()?.removeAllRanges()}
         onQuoteToSideChat={() => {
