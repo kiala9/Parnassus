@@ -83,7 +83,7 @@ export function StageArcChart({ kind, currentPhaseIndex, totalPhases }: StageArc
       {/* X labels */}
       {labels.map((label, i) => {
         const x = PADDING_X + (labels.length === 1 ? 0.5 : i / (labels.length - 1)) * (VB_WIDTH - 2 * PADDING_X)
-        const anchor = i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle'
+        const anchor = labels.length === 1 ? 'middle' : i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle'
         return (
           <text
             key={label}
