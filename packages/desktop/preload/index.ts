@@ -238,6 +238,9 @@ const api = {
     onRunCompleted: (
       cb: (p: RendererEvents['event:run-completed']) => void,
     ): (() => void) => subscribe('event:run-completed', cb),
+    onRunEnded: (
+      cb: (p: RendererEvents['event:run-ended']) => void,
+    ): (() => void) => subscribe('event:run-ended', cb),
     onChapterSaved: (
       cb: (p: RendererEvents['event:chapter-saved']) => void,
     ): (() => void) => subscribe('event:chapter-saved', cb),

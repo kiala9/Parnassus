@@ -441,6 +441,11 @@ export interface RendererEvents {
     totalTokens: { prompt: number; completion: number }
     totalCostUsd: number
   }
+  'event:run-ended': {
+    runId: string
+    kind: ActiveRunKind
+    terminated: 'completed' | 'aborted' | 'errored'
+  }
   'event:chapter-saved': {
     chapter: number
     path: string

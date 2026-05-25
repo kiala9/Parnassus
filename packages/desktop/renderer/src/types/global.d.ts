@@ -136,6 +136,9 @@ declare global {
         onRunCompleted: (
           cb: (p: RendererEvents['event:run-completed']) => void,
         ) => () => void
+        onRunEnded: (
+          cb: (p: RendererEvents['event:run-ended']) => void,
+        ) => () => void
         onChapterSaved: (
           cb: (p: RendererEvents['event:chapter-saved']) => void,
         ) => () => void

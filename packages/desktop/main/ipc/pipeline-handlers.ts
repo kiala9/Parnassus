@@ -816,6 +816,7 @@ export async function runFullChapter(
     })
   } catch (error) {
     if (!(error instanceof ReportedPipelineError) && !errorReported) {
+      errorReported = true
       broadcast(win, 'event:run-error', {
         runId,
         phase: safePhase(pipeline),
@@ -824,6 +825,11 @@ export async function runFullChapter(
       })
     }
   } finally {
+    const terminated: 'completed' | 'aborted' | 'errored' =
+      abortedRunIds.has(runId) ? 'aborted'
+      : errorReported ? 'errored'
+      : 'completed'
+    emitRunEnded(runId, 'chapter', win, terminated)
     unsubscribeLlm()
     unsubscribePhase()
     pendingReviseGates.delete(runId)
@@ -1015,6 +1021,15 @@ function emitAbortIfRequested(
     retriable: false,
   })
   return true
+}
+
+function emitRunEnded(
+  runId: string,
+  kind: ActiveRunKind,
+  win: BrowserWindow | null,
+  terminated: 'completed' | 'aborted' | 'errored',
+): void {
+  broadcast(win, 'event:run-ended', { runId, kind, terminated })
 }
 
 function addTokens(totalTokens: TokenTotals, event: LlmCallEvent): void {
