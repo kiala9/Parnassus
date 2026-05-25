@@ -270,6 +270,7 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
       systemMessage: prompt.systemPrompt,
       userMessage,
       route: ctx.route,
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
     });
     return parseModuleResponse(module, result.content);
   }

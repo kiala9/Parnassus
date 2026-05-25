@@ -68,6 +68,7 @@ export abstract class BaseAgent<TIn, TOut>
       systemMessage: prompt.systemPrompt,
       userMessage,
       route: ctx.route,
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
     });
     return this.parseResponse(result.content, input, ctx);
   }

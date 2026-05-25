@@ -85,6 +85,7 @@ export class RevisionRelevanceReviewerAgent extends BaseAgent<
       systemMessage: systemPrompt,
       userMessage,
       route: ctx.route,
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
     })
 
     return parseRelevanceResult(result.content)

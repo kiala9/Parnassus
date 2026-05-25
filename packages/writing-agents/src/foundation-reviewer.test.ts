@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { SubagentSpawnRequest } from '@muses/writing-contracts'
+import type {
+  AgentContext,
+  EventBus,
+  InstrumentedLLMClient,
+} from '@muses/writing-core'
 import {
+  FoundationReviewerAgent,
   parseReviewResult,
   originalDimensions,
   derivativeDimensions,
@@ -120,5 +127,72 @@ describe('parseReviewResult', () => {
   it('original vs derivative dimensions differ', () => {
     expect(originalDimensions('zh')).not.toEqual(derivativeDimensions('zh', 'fanfic'))
     expect(originalDimensions('en')).not.toEqual(derivativeDimensions('en', 'series'))
+  })
+})
+
+describe("FoundationReviewerAgent — signal threading (P3-2-1.5)", () => {
+  it("forwards ctx.signal to subagent.spawn", async () => {
+    let observedSignal: AbortSignal | undefined
+    const fakeSubagent = {
+      spawn: vi.fn(async (req: SubagentSpawnRequest) => {
+        observedSignal = req.signal
+        return {
+          content: [
+            "=== DIMENSION: 1 ===",
+            "分数：85",
+            "意见：ok",
+            "=== DIMENSION: 2 ===",
+            "分数：80",
+            "意见：ok",
+            "=== DIMENSION: 3 ===",
+            "分数：80",
+            "意见：ok",
+            "=== DIMENSION: 4 ===",
+            "分数：85",
+            "意见：ok",
+            "=== DIMENSION: 5 ===",
+            "分数：85",
+            "意见：ok",
+            "=== OVERALL ===",
+            "总分：83",
+            "通过：是",
+            "总评：ok",
+          ].join("\n"),
+          sessionId: "s1",
+        }
+      }),
+    }
+    const agent = new FoundationReviewerAgent({ language: "zh" })
+    const controller = new AbortController()
+    const ctx = {
+      subagent: fakeSubagent,
+      llm: {} as InstrumentedLLMClient,
+      bus: {} as EventBus,
+      bookId: "bk1",
+      chapter: 0,
+      stage: "writing",
+      route: {
+        matched: true,
+        provider: "test",
+        model: "m",
+        temperature: 0,
+        retries: { on: "never" },
+      },
+      signal: controller.signal,
+    } as unknown as AgentContext
+    await agent.invoke(
+      {
+        foundation: {
+          storyFrame: "sf",
+          volumeMap: "vm",
+          roles: "r",
+          bookRules: "br",
+          pendingHooks: "h",
+        },
+        mode: "original",
+      },
+      ctx,
+    )
+    expect(observedSignal).toBe(controller.signal)
   })
 })

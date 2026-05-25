@@ -94,6 +94,7 @@ export class FoundationReviewerAgent extends BaseAgent<
       systemMessage: systemPrompt,
       userMessage,
       route: ctx.route,
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
     })
 
     return parseReviewResult(result.content, dimensions)
