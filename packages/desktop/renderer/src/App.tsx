@@ -6,7 +6,6 @@ import { SidebarPeekPortal } from './components/sidebar/SidebarPeekPortal'
 import { CanvasView } from './components/canvas/CanvasView'
 import { PipelineRunDrawer } from './components/canvas/PipelineRunDrawer'
 import { RightSidebar } from './components/right-sidebar/RightSidebar'
-import { MusesPipelinePopover } from './components/overlays/MusesPipelinePopover'
 import { GlobalSearchModal } from './components/overlays/GlobalSearchModal'
 import { AddToDialoguePopup } from './components/overlays/AddToDialoguePopup'
 import { SettingsModal } from './components/settings/SettingsModal'
@@ -47,7 +46,6 @@ export function App() {
   const [sidebarState, setSidebarState] = useState<SidebarState>('expanded')
   const [hoverPeek, setHoverPeek] = useState(false)
   const [rightOpen, setRightOpen] = useState(true)
-  const [showPipeline, setShowPipeline] = useState(false)
   const [showSearch, setShowSearch] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [bookPickerTab, setBookPickerTab] = useState<
@@ -242,8 +240,8 @@ export function App() {
         activeSessionId={activeTabId}
         onToggleRightSidebar={() => setRightOpen((o) => !o)}
         isRightSidebarVisible={rightOpen}
-        onTogglePipeline={() => setShowPipeline((s) => !s)}
-        isPipelineOpen={showPipeline}
+        onTogglePipeline={() => setDrawerVisible((v) => !v)}
+        isPipelineOpen={drawerVisible}
         onBeginChapter={(chapter, tag) => void begin(chapter, tag)}
         runInFlight={runInFlight}
         onOpenBookPicker={() => setBookPickerTab('recent')}
@@ -253,7 +251,6 @@ export function App() {
         onAdopt={(session) => setAdoptingSession(session)}
       />
       {rightOpen && <RightSidebar activeSessionId={activeTabId} />}
-      {showPipeline && <MusesPipelinePopover onClose={() => setShowPipeline(false)} />}
       <AddToDialoguePopup
         onAddToDialog={() => window.getSelection()?.removeAllRanges()}
         onQuoteToSideChat={() => {
