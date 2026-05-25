@@ -45,9 +45,24 @@ export function useBook() {
     const offBibleFinal = window.muses?.events.onBookBibleFinalSet(() => {
       void refresh()
     })
+    // P3-2 hotfix B6: when a chapter run completes the main-side pipeline
+    // advances `currentChapter`, but event:book-changed is not emitted from
+    // pipeline-handlers (it lives outside book-manager). Without refreshing
+    // here, useBook returns the stale BookSummary captured at open time,
+    // and BeginChapterButton/CanvasUtilityBar keep showing the previous
+    // chapter number. chapter-saved is fine as a single trigger since
+    // run-completed always follows it; subscribe to both for resilience.
+    const offRunCompleted = window.muses?.events.onRunCompleted(() => {
+      void refresh()
+    })
+    const offChapterSaved = window.muses?.events.onChapterSaved(() => {
+      void refresh()
+    })
     return () => {
       off?.()
       offBibleFinal?.()
+      offRunCompleted?.()
+      offChapterSaved?.()
     }
   }, [refresh])
 

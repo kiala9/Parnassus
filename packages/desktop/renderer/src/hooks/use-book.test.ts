@@ -22,6 +22,8 @@ const summary = (id: string, title: string): BookSummary => ({
 interface Handlers {
   bookChanged?: (() => void) | undefined
   bibleFinalSet?: (() => void) | undefined
+  runCompleted?: ((p: unknown) => void) | undefined
+  chapterSaved?: ((p: unknown) => void) | undefined
 }
 
 function installMocks(opts: {
@@ -56,6 +58,22 @@ function installMocks(opts: {
         handlers.bibleFinalSet = cb
         return () => {
           handlers.bibleFinalSet = undefined
+        }
+      },
+      // P3-2 hotfix B6: useBook subscribes to chapter completion events to
+      // refresh currentChapter when the pipeline advances. Mocks no-op
+      // unsubscribe; tests for actual refresh-on-completion live alongside
+      // BeginChapterButton if needed.
+      onRunCompleted: (cb: (p: unknown) => void) => {
+        handlers.runCompleted = cb
+        return () => {
+          handlers.runCompleted = undefined
+        }
+      },
+      onChapterSaved: (cb: (p: unknown) => void) => {
+        handlers.chapterSaved = cb
+        return () => {
+          handlers.chapterSaved = undefined
         }
       },
     },
