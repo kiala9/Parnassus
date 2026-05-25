@@ -511,3 +511,23 @@ describe('event:run-ended (B11 — universal cycle finalization)', () => {
     expect(true).toBe(true)
   })
 })
+
+describe('runFullChapter abort check density (Bug 3, B4)', () => {
+  it('runFullChapter has at least 8 emitAbortIfRequested call sites', async () => {
+    const fs = await import('node:fs')
+    const source = fs.readFileSync(
+      new URL('./pipeline-handlers.ts', import.meta.url),
+      'utf-8',
+    )
+
+    const fnStart = source.indexOf('export async function runFullChapter(')
+    expect(fnStart).toBeGreaterThan(-1)
+
+    const fnEnd = source.indexOf('async function extractChapter(', fnStart)
+    expect(fnEnd).toBeGreaterThan(fnStart)
+
+    const fnBody = source.slice(fnStart, fnEnd)
+    const matches = fnBody.match(/emitAbortIfRequested\s*\(/g) ?? []
+    expect(matches.length).toBeGreaterThanOrEqual(8)
+  })
+})

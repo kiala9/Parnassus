@@ -670,6 +670,8 @@ export async function runFullChapter(
       pipeline.beginChapter(input.chapter, input.tag as ChapterTag | undefined),
     )
 
+    if (emitAbortIfRequested(runId, win, pipeline)) return
+
     const plannerInput: PlannerInput = {
       chapterNumber: input.chapter,
       ...(input.chapter > 1
@@ -679,6 +681,8 @@ export async function runFullChapter(
     const plannerOutput = await callPipeline(
       () => pipeline.plan(plannerInput) as Promise<PlannerOutput>,
     )
+
+    if (emitAbortIfRequested(runId, win, pipeline)) return
 
     callPipelineSync(() => pipeline.approvePlanMemo('system'))
     broadcast(win, 'event:gate-auto-approved', {
@@ -694,6 +698,8 @@ export async function runFullChapter(
     const composerOutput = await callPipeline(
       () => pipeline.compose(composerInput) as Promise<ComposerOutput>,
     )
+
+    if (emitAbortIfRequested(runId, win, pipeline)) return
 
     const writerInput: WriterInput = {
       context: composerOutput,
@@ -713,12 +719,18 @@ export async function runFullChapter(
       writerOutput.chapterText,
       callPipeline,
     )
+
+    if (emitAbortIfRequested(runId, win, pipeline)) return
+
     await reconcileChapter(
       pipeline,
       input.chapter,
       extractorOutput,
       callPipeline,
     )
+
+    if (emitAbortIfRequested(runId, win, pipeline)) return
+
     const auditReport = await auditChapter(
       pipeline,
       input,
@@ -752,6 +764,8 @@ export async function runFullChapter(
         () => pipeline.revise(reviseInput) as Promise<ReviserOutput>,
       )
       effectiveChapterText = reviserOutput.revisedText
+
+      if (emitAbortIfRequested(runId, win, pipeline)) return
 
       const revisedExtractorOutput = await extractChapter(
         pipeline,
