@@ -323,7 +323,7 @@ export function registerPipelineHandlers(
             throw new HarnessViolationError(harness.reason ?? 'harness failed')
           }
 
-          const [mainSettled, relevanceSettled] = await Promise.allSettled([
+          const reviewerSettled = Promise.allSettled([
             invokeFoundationReviewer(
               current.pipeline,
               child.architectOutput,
@@ -341,6 +341,18 @@ export function registerPipelineHandlers(
               },
               signal,
             ),
+          ])
+          const abortRace = new Promise<never>((_, reject) => {
+            const rejectAbort = (): void => reject(new PipelineAbortError())
+            if (signal.aborted) {
+              rejectAbort()
+              return
+            }
+            signal.addEventListener('abort', rejectAbort, { once: true })
+          })
+          const [mainSettled, relevanceSettled] = await Promise.race([
+            reviewerSettled,
+            abortRace,
           ])
 
           if (abortedRunIds.has(runId)) return
