@@ -20,7 +20,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   grid-template-columns:var(--sidebar-col,var(--w-sidebar)) 1fr var(--right-col,var(--w-right-sidebar));
   overflow:hidden;
   background:var(--color-app);
-  transition:background var(--t-base) var(--ease);
+  transition:background var(--t-base) var(--ease), grid-template-columns var(--t-base) var(--ease);
 }
 
 /* ── Title bar ──────────────────────────────────────────────── */
@@ -109,7 +109,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   display:flex;flex-direction:column;
   background:var(--color-sidebar);
   border-right:1px solid var(--border-subtle);
-  overflow-y:auto;min-height:0;min-width:0;
+  overflow-y:auto;overflow-x:hidden;min-height:0;min-width:0;
   padding:8px 6px 14px;
   gap:14px;
 }

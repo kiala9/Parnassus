@@ -212,18 +212,16 @@ export function App() {
         onAddTab={() => void newTab()}
         trailing={<ProviderBadge onClick={() => setShowSettings(true)} />}
       />
-      {expanded && (
-        <SidebarContent
-          activeTabId={activeTabId}
-          onOpenSession={openSessionFromSidebar}
-          onNewBook={() => setBookPickerTab('new')}
-          onNewScratch={() => void createScratchFromSidebar()}
-          onRename={onSessionRename}
-          onDelete={onSessionDelete}
-          onTogglePin={onSessionTogglePin}
-          onOpenSettings={() => setShowSettings(true)}
-        />
-      )}
+      <SidebarContent
+        activeTabId={activeTabId}
+        onOpenSession={openSessionFromSidebar}
+        onNewBook={() => setBookPickerTab('new')}
+        onNewScratch={() => void createScratchFromSidebar()}
+        onRename={onSessionRename}
+        onDelete={onSessionDelete}
+        onTogglePin={onSessionTogglePin}
+        onOpenSettings={() => setShowSettings(true)}
+      />
       {showPeek && (
         <SidebarPeekPortal
           activeTabId={activeTabId}
