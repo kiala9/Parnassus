@@ -1,0 +1,134 @@
+import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { scanBook } from './book-scanner'
+
+let root: string
+
+beforeEach(() => {
+  root = join(tmpdir(), `book-scanner-test-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+  mkdirSync(root, { recursive: true })
+})
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true })
+})
+
+describe('scanBook', () => {
+  it('returns empty groups for an empty book root', () => {
+    mkdirSync(join(root, '.swarm'), { recursive: true })
+    const snap = scanBook(root, 'book-1')
+    expect(snap.bookId).toBe('book-1')
+    expect(snap.chapters).toEqual([])
+    expect(snap.truthFiles).toEqual([])
+    expect(snap.settings).toEqual([])
+    expect(snap.scannedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+  })
+
+  it('lists chapters with text.md and per-chapter truth.json', () => {
+    mkdirSync(join(root, '.swarm/chapters/0001'), { recursive: true })
+    writeFileSync(join(root, '.swarm/chapters/0001/text.md'), 'chapter one prose', 'utf-8')
+    writeFileSync(join(root, '.swarm/chapters/0001/truth.json'), '{}', 'utf-8')
+    mkdirSync(join(root, '.swarm/chapters/0002'), { recursive: true })
+    writeFileSync(join(root, '.swarm/chapters/0002/text.md'), 'chapter two prose', 'utf-8')
+    writeFileSync(join(root, '.swarm/chapters/0002/truth.json'), '{"x":1}', 'utf-8')
+
+    const snap = scanBook(root, 'book-1')
+
+    expect(snap.chapters).toEqual([
+      { chapter: 1, textPath: '.swarm/chapters/0001/text.md', hasText: true, byteCount: 17 },
+      { chapter: 2, textPath: '.swarm/chapters/0002/text.md', hasText: true, byteCount: 17 },
+    ])
+    expect(snap.truthFiles).toEqual([
+      { chapter: 1, filePath: '.swarm/chapters/0001/truth.json', byteCount: 2 },
+      { chapter: 2, filePath: '.swarm/chapters/0002/truth.json', byteCount: 7 },
+    ])
+  })
+
+  it('marks chapter as hasText:false when text.md is missing but the dir exists', () => {
+    mkdirSync(join(root, '.swarm/chapters/0001'), { recursive: true })
+    writeFileSync(join(root, '.swarm/chapters/0001/truth.json'), '{}', 'utf-8')
+    const snap = scanBook(root, 'book-1')
+    expect(snap.chapters).toEqual([
+      { chapter: 1, textPath: '.swarm/chapters/0001/text.md', hasText: false, byteCount: 0 },
+    ])
+    expect(snap.truthFiles).toHaveLength(1)
+  })
+
+  it('emits five virtual setting rows when bookbible-drafts has a finalIndex', () => {
+    mkdirSync(join(root, '.swarm/bookbible-drafts'), { recursive: true })
+    const draft = {
+      index: 2,
+      architectOutput: {
+        storyFrame: 'frame body',
+        volumeMap: 'volume body',
+        roles: 'roles body',
+        bookRules: 'rules body',
+        pendingHooks: 'hooks body',
+      },
+      auditReport: null,
+      status: 'final',
+      createdAt: '2026-05-25T00:00:00.000Z',
+    }
+    writeFileSync(
+      join(root, '.swarm/bookbible-drafts/draft-2.json'),
+      JSON.stringify(draft),
+      'utf-8',
+    )
+    writeFileSync(
+      join(root, '.swarm/bookbible-drafts/index.json'),
+      JSON.stringify({ drafts: [], finalIndex: 2, nextIndex: 3 }),
+      'utf-8',
+    )
+
+    const snap = scanBook(root, 'book-1')
+    expect(snap.settings).toHaveLength(5)
+    expect(snap.settings[0]).toEqual({
+      kind: 'bookbible-section',
+      section: 'storyFrame',
+      draftIndex: 2,
+      sourcePath: '.swarm/bookbible-drafts/draft-2.json',
+      byteCount: 'frame body'.length,
+    })
+    // Order: storyFrame, volumeMap, roles, bookRules, pendingHooks
+    expect(snap.settings.map((s) => (s.kind === 'bookbible-section' ? s.section : null))).toEqual([
+      'storyFrame', 'volumeMap', 'roles', 'bookRules', 'pendingHooks',
+    ])
+  })
+
+  it('skips bookbible virtual rows when finalIndex is null', () => {
+    mkdirSync(join(root, '.swarm/bookbible-drafts'), { recursive: true })
+    writeFileSync(
+      join(root, '.swarm/bookbible-drafts/index.json'),
+      JSON.stringify({ drafts: [], finalIndex: null, nextIndex: 1 }),
+      'utf-8',
+    )
+    const snap = scanBook(root, 'book-1')
+    expect(snap.settings).toEqual([])
+  })
+
+  it('lists top-level .swarm/*.md as legacy top-md entries (alphabetical)', () => {
+    mkdirSync(join(root, '.swarm'), { recursive: true })
+    writeFileSync(join(root, '.swarm/zeta.md'), 'z body', 'utf-8')
+    writeFileSync(join(root, '.swarm/alpha.md'), 'a body', 'utf-8')
+
+    const snap = scanBook(root, 'book-1')
+    expect(snap.settings).toEqual([
+      { kind: 'top-md', filename: 'alpha.md', filePath: '.swarm/alpha.md', byteCount: 6 },
+      { kind: 'top-md', filename: 'zeta.md', filePath: '.swarm/zeta.md', byteCount: 6 },
+    ])
+  })
+
+  it('ignores bookbible-drafts/ subdir, dot-files, *.tmp, *.bak in top-level scan', () => {
+    mkdirSync(join(root, '.swarm/bookbible-drafts'), { recursive: true })
+    writeFileSync(join(root, '.swarm/bookbible-drafts/draft-1.json'), '{}', 'utf-8')
+    writeFileSync(join(root, '.swarm/.DS_Store'), 'x', 'utf-8')
+    writeFileSync(join(root, '.swarm/scratch.tmp'), 'x', 'utf-8')
+    writeFileSync(join(root, '.swarm/backup.bak'), 'x', 'utf-8')
+    writeFileSync(join(root, '.swarm/good.md'), 'g', 'utf-8')
+
+    const snap = scanBook(root, 'book-1')
+    expect(snap.settings.map((s) => (s.kind === 'top-md' ? s.filename : null))).toEqual(['good.md'])
+  })
+})
