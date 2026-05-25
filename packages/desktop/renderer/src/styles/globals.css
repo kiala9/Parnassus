@@ -1080,18 +1080,90 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .rs-chat-time{font:400 9.5px var(--font-mono);color:var(--text-4)}
 
-/* Files division */
-.rs-files{list-style:none;padding:6px 0;display:flex;flex-direction:column;gap:0}
+/* Files division (P3-1: 3-group structure — 章节 / Truth Files / 设定) */
+.rs-files{
+  list-style:none;padding:6px 0 12px;
+  display:flex;flex-direction:column;gap:6px;
+}
+
+/* Empty state when no book is open or no entries */
+.rs-files-empty{
+  padding:20px 14px;text-align:center;
+  font:400 11.5px var(--font-sans);color:var(--text-4);
+}
+.rs-files-empty p{margin:0}
+
+/* Group container (one per: 章节 / Truth Files / 设定) */
+.rs-files-group{
+  display:flex;flex-direction:column;gap:1px;
+}
+
+/* Group header row — label + count chip */
+.rs-files-group-head{
+  display:flex;align-items:center;gap:8px;
+  padding:6px 14px 4px;
+  font:500 10px var(--font-sans);
+  color:var(--text-4);
+  text-transform:uppercase;letter-spacing:.04em;
+  user-select:none;
+}
+.rs-files-group-title{flex:0 0 auto}
+.rs-files-group-count{
+  flex:0 0 auto;
+  min-width:16px;padding:0 5px;height:14px;
+  display:inline-flex;align-items:center;justify-content:center;
+  border-radius:var(--r-pill);
+  background:var(--surface-hover-subtle);
+  color:var(--text-4);
+  font:500 9px var(--font-mono);
+  letter-spacing:0;
+}
+
+/* Group body — list of rows */
+.rs-files-group-body{
+  list-style:none;margin:0;padding:0;
+  display:flex;flex-direction:column;gap:0;
+}
+.rs-files-group-body > li{display:contents}
+
+/* Row — button with full button reset (we render <button>, not <li>) */
 .rs-file-item{
   display:flex;align-items:center;gap:7px;
-  padding:4px 14px 4px 14px;
+  width:100%;
+  padding:5px 14px;
+  background:transparent;border:0;
+  text-align:left;
   font:400 11.5px var(--font-sans);color:var(--text-2);
+  font-family:inherit;
   cursor:pointer;
+  transition:background var(--t-fast) var(--ease);
 }
 .rs-file-item:hover{background:var(--surface-hover-subtle)}
-.rs-file-active{background:var(--brand-soft)!important;color:var(--text-1);font-weight:500}
+.rs-file-item:focus-visible{
+  outline:none;
+  background:var(--surface-hover);
+  box-shadow:inset 2px 0 0 var(--brand);
+}
 .rs-file-item > svg{flex-shrink:0;color:var(--text-4)}
+.rs-file-item > span{
+  flex:0 1 auto;min-width:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+
+/* Meta text on right (e.g. "1,234 字" or "draft-N") */
+.rs-file-meta{
+  margin-left:auto;flex:0 0 auto;
+  font:400 10px var(--font-mono);color:var(--text-4);
+  opacity:.85;
+}
+
+/* Active row (P3-2 will wire onSelectFile to set this) */
+.rs-file-active{
+  background:var(--brand-soft)!important;
+  color:var(--text-1);font-weight:500;
+}
 .rs-file-active > svg{color:var(--brand)}
+.rs-file-active .rs-file-meta{color:var(--brand)}
 
 /* Editor division (mock) */
 .rs-editor{padding:10px 14px 14px;display:flex;flex-direction:column;gap:10px}
