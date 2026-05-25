@@ -410,6 +410,27 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
     }
   }, [])
 
+  // P3-2-1.5 BC3: defensive listener — if backend broadcasts event:run-ended
+  // for any bookbible-* kind, clear local `running` state immediately even if
+  // the awaited IPC promise hasn't resolved yet. Prevents the workshop from
+  // staying disabled if backend unwinding is slow (e.g., post-abort cleanup
+  // takes longer than expected).
+  useEffect(() => {
+    const off = window.muses?.events.onRunEnded((e) => {
+      if (
+        e.kind === 'bookbible-bootstrap' ||
+        e.kind === 'bookbible-retry' ||
+        e.kind === 'bookbible-reaudit'
+      ) {
+        setRunning(false)
+        setRunningLabel(null)
+      }
+    })
+    return () => {
+      off?.()
+    }
+  }, [])
+
   const guardedRun = useCallback(
     async (label: string, fn: () => Promise<void>) => {
       setRunning(true)
