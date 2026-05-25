@@ -61,26 +61,6 @@ export function useBookFiles(): {
   return { snapshot, loading, refresh }
 }
 
-export function useChapterText(chapter: number | null) {
-  const [text, setText] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    if (chapter === null) {
-      setText(null)
-      return
-    }
-    void window.muses?.fs.readChapter(chapter).then((t) => {
-      if (!cancelled) setText(t)
-    }).catch(() => undefined)
-    return () => {
-      cancelled = true
-    }
-  }, [chapter])
-
-  return text
-}
-
 export interface UseFileContentResult {
   content: string
   truncated: boolean

@@ -216,7 +216,6 @@ export type SettingFileEntry =
 
 export interface IpcRequest {
   // existing
-  'fs:read-chapter': { chapter: number }
   'fs:scan-book':   { bookId: string }
   'fs:read-file':   {
     bookId: string
@@ -317,7 +316,6 @@ export interface IpcRequest {
 
 export interface IpcResponse {
   // existing
-  'fs:read-chapter': string
   'fs:scan-book':   BookFileSnapshot
   'fs:read-file':   {
     relPath: string

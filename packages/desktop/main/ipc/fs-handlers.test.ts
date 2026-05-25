@@ -233,8 +233,9 @@ describe('fs:read-file — byte-based 2MB head', () => {
   })
 })
 
-describe('fs:read-chapter (legacy, kept through P3-1)', () => {
-  it('still registers', () => {
-    expect(ipcMainMock.handlers.has('fs:read-chapter')).toBe(true)
+describe('deleted legacy chapter reader channel', () => {
+  it('does not register the deleted P3-2 channel', () => {
+    const deletedChannel = ['fs', 'read-chapter'].join(':')
+    expect(ipcMainMock.handlers.has(deletedChannel)).toBe(false)
   })
 })

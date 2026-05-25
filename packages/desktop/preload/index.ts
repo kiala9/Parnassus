@@ -200,11 +200,6 @@ const api = {
         relPath,
         ...(extract ? { extract } : {}),
       } satisfies IpcRequest['fs:read-file']),
-    // Legacy: kept through P3-1, deleted in P3-2.
-    readChapter: (chapter: number): Promise<string> =>
-      ipcRenderer.invoke('fs:read-chapter', {
-        chapter,
-      } satisfies IpcRequest['fs:read-chapter']),
   },
   settings: {
     getTheme: (): Promise<Theme> => ipcRenderer.invoke('settings:get-theme'),

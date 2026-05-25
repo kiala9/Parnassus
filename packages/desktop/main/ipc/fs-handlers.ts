@@ -11,10 +11,6 @@ import type {
 
 const MAX_BYTES = 2 * 1024 * 1024
 
-function currentRoot(): string | null {
-  return bookManager.getCurrent()?.summary.path ?? null
-}
-
 function emptySnapshot(bookId: string): BookFileSnapshot {
   return {
     bookId,
@@ -105,25 +101,6 @@ export function wireFsHandlers(): void {
         }
       }
       return { relPath: input.relPath, content, truncated }
-    },
-  )
-
-  // === Legacy (kept through P3-1; deleted in P3-2) ===
-
-  ipcMain.handle(
-    'fs:read-chapter',
-    async (_e, input: IpcRequest['fs:read-chapter']): Promise<string> => {
-      const root = currentRoot()
-      if (!root) return ''
-      const chapterDir = await safeJoin(root, `.swarm/chapters/${String(input.chapter).padStart(4, '0')}`)
-      for (const name of ['text.md', 'chapter.md', 'draft.md']) {
-        try {
-          return await fs.readFile(resolve(chapterDir, name), 'utf-8')
-        } catch {
-          // try next
-        }
-      }
-      return ''
     },
   )
 }
