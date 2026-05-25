@@ -21,12 +21,20 @@ export type Theme = 'dark' | 'light'
 
 // ── Shared payload types ────────────────────────────────────────────────────
 
+export type ActiveRunKind =
+  | 'chapter'
+  | 'bookbible-bootstrap'
+  | 'bookbible-retry'
+  | 'bookbible-reaudit'
+
 export interface PipelineStatus {
   bookId: string | null
   phase: string
   chapter: number | null
   chapterTag: string | null
   hasPipeline: boolean
+  /** P3-2-1: present when activeRun is set. Used by drawer + chip for kind-aware rendering. */
+  kind?: ActiveRunKind
 }
 
 export interface FileEntry {

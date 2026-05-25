@@ -40,6 +40,7 @@ import {
   type BookBibleDraftContent,
 } from '../sessions/bookbible-draft-store'
 import type {
+  ActiveRunKind,
   AuditGateSummary,
   BookBibleReviewResult,
   IpcRequest,
@@ -70,8 +71,13 @@ interface PipelineInternals {
 interface ActiveRunInfo {
   readonly runId: string
   readonly bookId: string
-  readonly chapter: number
-  readonly tag: string | null
+  readonly kind: ActiveRunKind
+  readonly startedAt: number  // Date.now()
+  // chapter-specific
+  readonly chapter?: number
+  readonly tag?: string | null
+  // bookbible-reaudit-specific
+  readonly draftIndex?: number
 }
 
 interface TokenTotals {
@@ -127,7 +133,7 @@ export function registerPipelineHandlers(
     const chapterTag =
       activeRun?.bookId === current.summary.bookId
         && activeRun.chapter === chapter
-        ? activeRun.tag
+        ? (activeRun.tag ?? null)
         : null
 
     return {
@@ -154,6 +160,8 @@ export function registerPipelineHandlers(
       activeRun = {
         runId,
         bookId: current.summary.bookId,
+        kind: 'chapter',
+        startedAt: Date.now(),
         chapter: input.chapter,
         tag: input.tag ?? null,
       }
