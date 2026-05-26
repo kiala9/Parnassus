@@ -1,0 +1,318 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MusesEvent } from '@muses/writing-contracts'
+import { EventBus } from '../events/event-bus.js'
+import { executeWithInstrumentation } from './pi-runner.js'
+import type { AgentRuntimeRequest } from './agent-runtime.js'
+import type {
+  PresetConfig,
+  ProviderConfig,
+  ProviderStoreReadable,
+} from './model-handle.js'
+
+const piAiMocks = vi.hoisted(() => ({
+  calculateCost: vi.fn(),
+  complete: vi.fn(),
+  getModel: vi.fn(),
+}))
+
+vi.mock('@earendil-works/pi-ai', () => ({
+  calculateCost: piAiMocks.calculateCost,
+  complete: piAiMocks.complete,
+  getModel: piAiMocks.getModel,
+}))
+
+function makeBus(): { bus: EventBus; events: MusesEvent[] } {
+  const bus = new EventBus()
+  const events: MusesEvent[] = []
+  bus.onAny((event) => {
+    events.push(event)
+  })
+  return { bus, events }
+}
+
+const profile: ProviderConfig = {
+  id: 'p1',
+  kind: 'preset',
+  presetId: 'openai',
+  baseURL: 'https://api.openai.com/v1',
+  apiKeySource: 'manual',
+  apiKey: 'sk-test',
+}
+
+const presets: readonly PresetConfig[] = [
+  { id: 'openai', oauthProviderKey: 'openai-codex' },
+]
+
+const providerStore: ProviderStoreReadable = {
+  get: (id) => (id === 'p1' ? profile : undefined),
+  getActive: () => profile,
+  getPreset: (id) => presets.find((preset) => preset.id === id),
+}
+
+function baseReq(
+  overrides: Partial<AgentRuntimeRequest> = {},
+): AgentRuntimeRequest {
+  return {
+    agent: 'writer',
+    stage: 'writing',
+    bookId: 'book-1',
+    chapter: 3,
+    messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'hello' },
+    ],
+    route: {
+      matched: true,
+      provider: 'p1',
+      model: 'gpt-5',
+      temperature: 0.7,
+    },
+    ...overrides,
+  }
+}
+
+function responseWithText(text: string, cost = 0.0042) {
+  return {
+    role: 'assistant',
+    content: [{ type: 'text', text }],
+    api: 'openai-completions',
+    provider: 'openai',
+    model: 'gpt-5',
+    usage: {
+      input: 100,
+      output: 50,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 150,
+      cost: {
+        input: 0.001,
+        output: 0.0032,
+        cacheRead: 0,
+        cacheWrite: 0,
+        total: cost,
+      },
+    },
+    stopReason: 'stop',
+    timestamp: Date.now(),
+  }
+}
+
+beforeEach(() => {
+  piAiMocks.calculateCost.mockReset()
+  piAiMocks.complete.mockReset()
+  piAiMocks.getModel.mockReset()
+  piAiMocks.getModel.mockReturnValue(undefined)
+})
+
+describe('executeWithInstrumentation', () => {
+  it('1. !route.matched triggers pre-call degradation event', async () => {
+    piAiMocks.complete.mockResolvedValue(responseWithText('hi'))
+    const { bus, events } = makeBus()
+    const req = baseReq({
+      route: { ...baseReq().route, matched: false },
+    })
+
+    await executeWithInstrumentation(providerStore, bus, undefined, req)
+
+    const degradations = events.filter((event) => event.type === 'degradation')
+    expect(degradations).toHaveLength(1)
+    expect(degradations[0]).toMatchObject({
+      source: 'router',
+      reason: 'no route matched the query; fell back to defaults',
+      attemptedAction: 'route for agent=writer',
+      fallbackAction: 'using defaults model=gpt-5',
+    })
+  })
+
+  it('2. silent-failure empty content and 0 tokens emits degradation and degraded status', async () => {
+    piAiMocks.complete.mockResolvedValue({
+      ...responseWithText(''),
+      content: [],
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+      },
+    })
+    const { bus, events } = makeBus()
+
+    await executeWithInstrumentation(providerStore, bus, undefined, baseReq())
+
+    const degradations = events.filter((event) => event.type === 'degradation')
+    expect(degradations).toHaveLength(1)
+    expect(degradations[0]).toMatchObject({
+      source: 'pi-runner.silentFailureDetection',
+    })
+    const llmCalls = events.filter((event) => event.type === 'llm.call')
+    expect(llmCalls[0]).toMatchObject({ status: 'degraded' })
+  })
+
+  it('3. normal call emits llm.call success with cost field', async () => {
+    piAiMocks.complete.mockResolvedValue(responseWithText('response text'))
+    const { bus, events } = makeBus()
+
+    const result = await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq(),
+    )
+
+    const llmCalls = events.filter((event) => event.type === 'llm.call')
+    expect(llmCalls).toHaveLength(1)
+    expect(llmCalls[0]).toMatchObject({
+      status: 'success',
+      cost: 0.0042,
+      tokens: { prompt: 100, completion: 50 },
+    })
+    expect(result).toMatchObject({
+      content: 'response text',
+      cost: 0.0042,
+      tokens: { prompt: 100, completion: 50 },
+    })
+  })
+
+  it('4. AbortSignal mid-call emits failed llm.call and rethrows', async () => {
+    const ctrl = new AbortController()
+    piAiMocks.complete.mockImplementation(
+      async (
+        _model: unknown,
+        _context: unknown,
+        opts: { readonly signal?: AbortSignal },
+      ) => {
+        expect(opts.signal).toBe(ctrl.signal)
+        ctrl.abort()
+        const err = new Error('aborted')
+        err.name = 'AbortError'
+        throw err
+      },
+    )
+    const { bus, events } = makeBus()
+
+    await expect(
+      executeWithInstrumentation(
+        providerStore,
+        bus,
+        undefined,
+        baseReq({ signal: ctrl.signal }),
+      ),
+    ).rejects.toThrow(/abort/i)
+
+    const llmCalls = events.filter((event) => event.type === 'llm.call')
+    expect(llmCalls).toHaveLength(1)
+    expect(llmCalls[0]).toMatchObject({
+      status: 'failed',
+      errorMessage: expect.stringMatching(/abort/i),
+    })
+  })
+
+  it('5. verboseHandler throwing emits degradation but result still returned', async () => {
+    piAiMocks.complete.mockResolvedValue(responseWithText('ok'))
+    const { bus, events } = makeBus()
+    const verboseHandler = vi.fn(() => {
+      throw new Error('disk full')
+    })
+
+    const result = await executeWithInstrumentation(
+      providerStore,
+      bus,
+      verboseHandler,
+      baseReq(),
+    )
+
+    expect(result.content).toBe('ok')
+    const degradations = events.filter((event) => event.type === 'degradation')
+    expect(degradations).toHaveLength(1)
+    expect(degradations[0]).toMatchObject({
+      source: 'pi-runner.verbosePromptLogger',
+      reason: 'disk full',
+    })
+  })
+
+  it('6. sessionId undefined generates synthetic session id', async () => {
+    piAiMocks.complete.mockResolvedValue(responseWithText('r'))
+    const { bus } = makeBus()
+
+    const result = await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ sessionId: undefined }),
+    )
+
+    expect(result.sessionId).toMatch(/^session-/)
+  })
+
+  it('7. sessionId provided adds childSessionId to llm.call event', async () => {
+    piAiMocks.complete.mockResolvedValue(responseWithText('r'))
+    const { bus, events } = makeBus()
+
+    await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ sessionId: 'sess-abc' }),
+    )
+
+    const llmCall = events.find((event) => event.type === 'llm.call')
+    expect(llmCall).toMatchObject({ childSessionId: 'sess-abc' })
+  })
+
+  it('8. providerStore.get undefined throws ProviderNotFound before pi-ai call', async () => {
+    const emptyStore: ProviderStoreReadable = {
+      get: () => undefined,
+      getActive: () => undefined,
+      getPreset: () => undefined,
+    }
+    const { bus } = makeBus()
+
+    await expect(
+      executeWithInstrumentation(emptyStore, bus, undefined, baseReq()),
+    ).rejects.toThrow(/ProviderNotFound/)
+    expect(piAiMocks.complete).not.toHaveBeenCalled()
+  })
+
+  it('9. verbose record messages structurally matches req.messages', async () => {
+    piAiMocks.complete.mockResolvedValue(responseWithText('r'))
+    const { bus } = makeBus()
+    const verboseHandler = vi.fn()
+    const req = baseReq()
+
+    await executeWithInstrumentation(providerStore, bus, verboseHandler, req)
+
+    expect(verboseHandler).toHaveBeenCalledTimes(1)
+    const record = verboseHandler.mock.calls[0]?.[0]
+    expect(record?.messages).toEqual([
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'hello' },
+    ])
+    expect(record?.response).toBe('r')
+  })
+
+  it('10. cost field absent returns undefined and llm.call has no cost key', async () => {
+    piAiMocks.complete.mockResolvedValue({
+      ...responseWithText('r'),
+      usage: {
+        input: 10,
+        output: 5,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 15,
+      },
+    })
+    const { bus, events } = makeBus()
+
+    const result = await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq(),
+    )
+
+    expect(result.cost).toBeUndefined()
+    const llmCall = events.find((event) => event.type === 'llm.call')
+    expect(Object.prototype.hasOwnProperty.call(llmCall, 'cost')).toBe(false)
+  })
+})

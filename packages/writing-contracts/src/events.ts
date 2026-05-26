@@ -45,6 +45,7 @@ export const LlmCallEventSchema = z.object({
   route: ResolvedRouteSchema,
   promptHash: z.string(),
   tokens: TokenUsageSchema.optional(),
+  cost: z.number().nonnegative().optional(),
   costUsd: z.number().nonnegative().optional(),
   durationMs: z.number().nonnegative(),
   status: LlmCallStatusSchema,
