@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { SkillListItem } from '../../../../shared/ipc-contract'
-import { IconChevronDown, IconChevronRight, IconSearch } from '../icons'
+import { IconChevronDown, IconChevronRight, IconFolder, IconPlus, IconSearch } from '../icons'
 
 export interface SkillListProps {
   items: SkillListItem[]
@@ -37,22 +37,24 @@ export function SkillList({ items, activeName, onSelect, onAdd }: SkillListProps
 
   return (
     <aside className="skill-list">
-      <header className="skill-list-head">
-        <span className="skill-list-title">Skills</span>
-        <div className="skill-list-actions">
-          <button className="skill-list-icon-btn" aria-label="搜索">
-            <IconSearch size={12} />
-          </button>
-          <button className="skill-list-icon-btn" aria-label="新建" onClick={onAdd}>+</button>
+      <div className="settings-list-head">
+        <div className="settings-search">
+          <IconSearch size={11} />
+          <input
+            type="text"
+            placeholder="搜索 Skill"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         </div>
-      </header>
-      <div className="skill-list-search">
-        <input
-          type="text"
-          placeholder="搜索 skill…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <button
+          className="settings-action-btn"
+          title="新建 skill"
+          aria-label="新建 skill"
+          onClick={onAdd}
+        >
+          <IconPlus size={11} />
+        </button>
       </div>
       <div className="skill-list-body">
         {sections.map((section) => (
@@ -62,6 +64,7 @@ export function SkillList({ items, activeName, onSelect, onAdd }: SkillListProps
               onClick={() => setOpen((o) => ({ ...o, [section.id]: !o[section.id] }))}
             >
               {open[section.id] ? <IconChevronDown size={11} /> : <IconChevronRight size={11} />}
+              <IconFolder size={12} />
               <span>{section.label}</span>
               <span className="skill-list-section-count">{section.items.length}</span>
             </button>

@@ -2304,3 +2304,55 @@
   font-style: italic;
   text-align: center;
 }
+
+/* ─── Generic settings-list-* shells (L2 unification across Providers/Prompts/Skills) ─── */
+
+.settings-list-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 4px 8px;
+}
+
+.settings-search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--surface-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+}
+
+.settings-search input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  font: 400 12px var(--font-sans);
+  color: var(--text-1);
+}
+
+.settings-action-btn {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.settings-action-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.settings-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

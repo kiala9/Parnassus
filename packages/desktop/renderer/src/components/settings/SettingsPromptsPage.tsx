@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { usePrompts } from '../../contexts/PromptsContext'
 import type { Prompt } from '../../../../shared/ipc-contract'
 import { AddPromptModal } from './AddPromptModal'
-import { IconChevronDown, IconChevronRight, IconFolder, IconSearch } from '../icons'
+import { IconChevronDown, IconChevronRight, IconFolder, IconPlus, IconSearch } from '../icons'
 
 export interface SettingsPromptsPageProps {
   initialSelectedId?: string
@@ -97,13 +97,23 @@ export function SettingsPromptsPage({ initialSelectedId }: SettingsPromptsPagePr
   return (
     <div className="prom-page">
       <aside className="prom-list">
-        <div className="prom-search">
-          <IconSearch size={11} />
-          <input
-            placeholder="搜索 prompts"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+        <div className="settings-list-head">
+          <div className="settings-search">
+            <IconSearch size={11} />
+            <input
+              placeholder="搜索 prompts"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <button
+            className="settings-action-btn"
+            title="新建 prompt"
+            aria-label="新建 prompt"
+            onClick={() => setAddOpen(true)}
+          >
+            <IconPlus size={11} />
+          </button>
         </div>
         {filteredGroups.map((g) => (
           <div key={g.id} className="prom-list-group">
@@ -141,9 +151,6 @@ export function SettingsPromptsPage({ initialSelectedId }: SettingsPromptsPagePr
             )}
           </div>
         ))}
-        <button className="prom-add" onClick={() => setAddOpen(true)}>
-          + 新建 prompt
-        </button>
       </aside>
 
       <div className="prom-detail">
