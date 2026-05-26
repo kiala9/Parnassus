@@ -100,6 +100,21 @@ declare global {
         ) => Promise<IpcResponse['prompts:set-role-binding']>
         revealInFolder: (id: string) => Promise<IpcResponse['prompts:reveal-in-folder']>
       }
+      skills: {
+        list: () => Promise<IpcResponse['skills:list']>
+        get: (name: string) => Promise<IpcResponse['skills:get']>
+        update: (
+          name: string,
+          body: string,
+          metaPatch?: IpcRequest['skills:update']['metaPatch'],
+        ) => Promise<IpcResponse['skills:update']>
+        addCustom: (
+          input: IpcRequest['skills:add-custom'],
+        ) => Promise<IpcResponse['skills:add-custom']>
+        deleteCustom: (name: string) => Promise<IpcResponse['skills:delete-custom']>
+        setEnabled: (name: string, enabled: boolean) => Promise<IpcResponse['skills:set-enabled']>
+        revealInFolder: (name: string) => Promise<IpcResponse['skills:reveal-in-folder']>
+      }
       book: {
         listRecent: () => Promise<BookSummary[]>
         open: (path: string) => Promise<BookSummary>
@@ -210,6 +225,7 @@ declare global {
         onBookChanged: (cb: () => void) => () => void
         onProviderChanged: (cb: () => void) => () => void
         onPromptsChanged: (cb: () => void) => () => void
+        onSkillsChanged: (cb: () => void) => () => void
       }
     }
   }

@@ -21,6 +21,7 @@ import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
 import { LogsProvider } from './contexts/LogsContext'
 import { PromptsProvider } from './contexts/PromptsContext'
+import { SkillsProvider } from './contexts/SkillsContext'
 import { SettingsProvider, useSettings } from './contexts/SettingsContext'
 import type { ScopeRef, Session, SessionRef } from '../../shared/session'
 
@@ -30,9 +31,11 @@ export function App() {
   return (
     <LogsProvider>
       <PromptsProvider>
-        <SettingsProvider>
-          <AppContent />
-        </SettingsProvider>
+        <SkillsProvider>
+          <SettingsProvider>
+            <AppContent />
+          </SettingsProvider>
+        </SkillsProvider>
       </PromptsProvider>
     </LogsProvider>
   )
