@@ -19,6 +19,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@earendil-works/pi-ai": "0.74.2",
     "@muses/writing-contracts": "workspace:*",
     "zod": "^4.4.0"
   },
