@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
-import { IconSettings, IconX } from '../icons'
+import { IconSettings, IconTerminal, IconX } from '../icons'
 import { ProviderList } from './ProviderList'
 import { ProviderDetail } from './ProviderDetail'
+import { SettingsLogsPage } from './SettingsLogsPage'
 
 export interface SettingsModalProps {
   onClose: () => void
-  initialPage?: 'providers'
+  initialPage?: Page
 }
 
-type Page = 'providers'
+type Page = 'providers' | 'logs'
 
 interface PageMeta {
   id: Page
@@ -19,6 +20,7 @@ interface PageMeta {
 
 const PAGES: PageMeta[] = [
   { id: 'providers', label: 'Providers', hint: '模型来源、API key、采样参数', Icon: IconSettings },
+  { id: 'logs',      label: '日志',       hint: '请求记录与错误追踪',           Icon: IconTerminal },
 ]
 
 const VERSION_LABEL = 'Parnassus · v0.4 — preview'
@@ -87,6 +89,7 @@ export function SettingsModal({ onClose, initialPage = 'providers' }: SettingsMo
                 <ProviderDetail providerId={activeProviderId} />
               </div>
             )}
+            {page === 'logs' && <SettingsLogsPage />}
           </div>
         </section>
       </div>

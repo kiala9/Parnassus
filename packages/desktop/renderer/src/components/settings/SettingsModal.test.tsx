@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { SettingsModal } from './SettingsModal'
@@ -9,6 +10,9 @@ vi.mock('./ProviderList', () => ({
 }))
 vi.mock('./ProviderDetail', () => ({
   ProviderDetail: () => <div data-testid="provider-detail">detail</div>
+}))
+vi.mock('./SettingsLogsPage', () => ({
+  SettingsLogsPage: () => <div data-testid="settings-logs">logs</div>
 }))
 vi.mock('../../hooks/use-providers', () => ({
   useProviders: () => ({
@@ -23,11 +27,12 @@ afterEach(() => {
 })
 
 describe('SettingsModal shell', () => {
-  it('renders nav with single Providers item', () => {
+  it('renders nav with Providers and Logs items', () => {
     const { container } = render(<SettingsModal onClose={() => {}} />)
-    const navItem = container.querySelector('.settings-nav-label')
-    expect(navItem).toBeDefined()
-    expect(navItem?.textContent).toBe('Providers')
+    const navItems = container.querySelectorAll('.settings-nav-label')
+    expect(navItems).toHaveLength(2)
+    expect(navItems[0]?.textContent).toBe('Providers')
+    expect(navItems[1]?.textContent).toBe('日志')
 
     // No other nav items in P4-1
     expect(screen.queryByText('提示词')).toBeNull()
@@ -36,7 +41,7 @@ describe('SettingsModal shell', () => {
 
   it('renders version footer', () => {
     render(<SettingsModal onClose={() => {}} />)
-    expect(screen.getByText(/Parnassus · v0.4 — preview/)).toBeDefined()
+    expect(screen.getByText(/Parnassus · v0.4 — preview/)).toBeInTheDocument()
   })
 
   it('calls onClose on Escape key', () => {
@@ -56,8 +61,20 @@ describe('SettingsModal shell', () => {
 
   it('renders ProviderList + ProviderDetail in body', () => {
     render(<SettingsModal onClose={() => {}} />)
-    expect(screen.getByTestId('provider-list')).toBeDefined()
-    expect(screen.getByTestId('provider-detail')).toBeDefined()
+    expect(screen.getByTestId('provider-list')).toBeInTheDocument()
+    expect(screen.getByTestId('provider-detail')).toBeInTheDocument()
+  })
+
+  it('renders both Providers and Logs nav items (P4-2)', () => {
+    render(<SettingsModal onClose={() => {}} />)
+    expect(screen.getAllByText('Providers')[0]).toBeInTheDocument()
+    expect(screen.getByText('日志')).toBeInTheDocument()
+  })
+
+  it('switching to logs nav renders SettingsLogsPage', () => {
+    render(<SettingsModal onClose={() => {}} />)
+    fireEvent.click(screen.getByText('日志'))
+    expect(screen.getByTestId('settings-logs')).toBeInTheDocument()
   })
 })
 
