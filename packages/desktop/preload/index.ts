@@ -186,6 +186,32 @@ const api = {
         id,
       } satisfies IpcRequest['prompts:reveal-in-folder']),
   },
+  skills: {
+    list: (): Promise<IpcResponse['skills:list']> =>
+      ipcRenderer.invoke('skills:list'),
+    get: (name: string): Promise<IpcResponse['skills:get']> =>
+      ipcRenderer.invoke('skills:get', { name } satisfies IpcRequest['skills:get']),
+    update: (
+      name: string,
+      body: string,
+      metaPatch?: IpcRequest['skills:update']['metaPatch'],
+    ): Promise<IpcResponse['skills:update']> =>
+      ipcRenderer.invoke('skills:update', {
+        name,
+        body,
+        ...(metaPatch ? { metaPatch } : {}),
+      } satisfies IpcRequest['skills:update']),
+    addCustom: (
+      input: IpcRequest['skills:add-custom'],
+    ): Promise<IpcResponse['skills:add-custom']> =>
+      ipcRenderer.invoke('skills:add-custom', input),
+    deleteCustom: (name: string): Promise<IpcResponse['skills:delete-custom']> =>
+      ipcRenderer.invoke('skills:delete-custom', { name } satisfies IpcRequest['skills:delete-custom']),
+    setEnabled: (name: string, enabled: boolean): Promise<IpcResponse['skills:set-enabled']> =>
+      ipcRenderer.invoke('skills:set-enabled', { name, enabled } satisfies IpcRequest['skills:set-enabled']),
+    revealInFolder: (name: string): Promise<IpcResponse['skills:reveal-in-folder']> =>
+      ipcRenderer.invoke('skills:reveal-in-folder', { name } satisfies IpcRequest['skills:reveal-in-folder']),
+  },
   book: {
     listRecent: (): Promise<BookSummary[]> =>
       ipcRenderer.invoke('book:list-recent'),
@@ -359,6 +385,8 @@ const api = {
       subscribe('event:provider-changed', cb),
     onPromptsChanged: (cb: () => void): (() => void) =>
       subscribe('event:prompts-changed', cb),
+    onSkillsChanged: (cb: () => void): (() => void) =>
+      subscribe('event:skills-changed', cb),
   },
 } as const
 

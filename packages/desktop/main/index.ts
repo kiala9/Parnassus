@@ -14,6 +14,7 @@ import { wireProviderHandlers } from './ipc/provider-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
 import { wireShellHandlers } from './ipc/shell-handlers'
 import { wirePromptsHandlers } from './ipc/prompts-handlers'
+import { wireSkillsHandlers } from './ipc/skills-handlers'
 import { stopLogsTail, wireLogsTail } from './ipc/logs-tail'
 import { settingsStore } from './stores/settings-store'
 import { SessionStore } from './sessions/session-store'
@@ -54,6 +55,26 @@ function resolveBuiltinPromptsDir(): string {
     candidates.find((candidate) => existsSync(candidate)) ??
     candidates[0] ??
     join(appPath, 'main', 'prompts', 'builtin')
+  )
+}
+
+function resolveBuiltinSkillsDir(): string {
+  const appPath = app.getAppPath()
+  const candidates = app.isPackaged
+    ? [
+        join(process.resourcesPath, 'skills-builtin'),
+        join(appPath, 'main', 'skills', 'builtin'),
+      ]
+    : [
+        join(appPath, 'main', 'skills', 'builtin'),
+        join(__dirname, '..', '..', 'main', 'skills', 'builtin'),
+        join(process.cwd(), 'main', 'skills', 'builtin'),
+        join(process.cwd(), 'packages', 'desktop', 'main', 'skills', 'builtin'),
+      ]
+  return (
+    candidates.find((candidate) => existsSync(candidate)) ??
+    candidates[0] ??
+    join(appPath, 'main', 'skills', 'builtin')
   )
 }
 
@@ -189,6 +210,10 @@ void app.whenReady().then(async () => {
   await wirePromptsHandlers({
     userDataDir: app.getPath('userData'),
     builtinDir: resolveBuiltinPromptsDir(),
+  })
+  await wireSkillsHandlers({
+    userDataDir: app.getPath('userData'),
+    builtinDir: resolveBuiltinSkillsDir(),
   })
   wireBookHandlers({ bookWatcher })
   // Shared bookId → bookRoot lookup: consults bookManager.current AND
