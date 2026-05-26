@@ -144,6 +144,23 @@ export interface RoleBindings {
   sideChat: string
 }
 
+// ── P4-4 skills ─────────────────────────────────────────────────────────────
+
+export interface SkillMeta {
+  name: string                              // file slug, kebab-case, equals filename minus .md
+  description: string                       // one-sentence "Use when ..." trigger hint
+  enabled: boolean                          // global toggle: is this skill in the candidate pool
+}
+
+export interface Skill extends SkillMeta {
+  body: string
+  filePath: string                          // relative to skills root, e.g. 'builtin/rhythm-analyst.md'
+  builtin: boolean                          // inferred: filePath.startsWith('builtin/')
+  lastUpdated: string                       // ISO timestamp from fs.statSync(filePath).mtime
+}
+
+export type SkillListItem = SkillMeta & Pick<Skill, 'filePath' | 'builtin' | 'lastUpdated'>
+
 // Subset of AuditReport surfaced to the renderer for the revise-gate panel.
 export interface AuditGateSummary {
   moduleResults: Array<{
@@ -327,6 +344,19 @@ export interface IpcRequest {
   'prompts:set-role-binding':      { role: 'system' | 'plan' | 'sideChat'; promptId: string }
   'prompts:reveal-in-folder':      { id: string }
 
+  // P4-4: skills
+  'skills:list': void
+  'skills:get': { name: string }
+  'skills:update': {
+    name: string
+    body: string
+    metaPatch?: Partial<Pick<SkillMeta, 'name' | 'description'>>
+  }
+  'skills:add-custom': { name: string; description: string; body: string }
+  'skills:delete-custom': { name: string }
+  'skills:set-enabled': { name: string; enabled: boolean }
+  'skills:reveal-in-folder': { name: string }
+
   // P1: books
   'book:list-recent': void
   'book:open': { path: string }
@@ -445,6 +475,15 @@ export interface IpcResponse {
   'prompts:set-role-binding':      RoleBindings
   'prompts:reveal-in-folder':      void
 
+  // P4-4: skills
+  'skills:list': SkillListItem[]
+  'skills:get': Skill
+  'skills:update': Skill
+  'skills:add-custom': Skill
+  'skills:delete-custom': void
+  'skills:set-enabled': Skill
+  'skills:reveal-in-folder': void
+
   // P1: books
   'book:list-recent': BookSummary[]
   'book:open': BookSummary
@@ -507,6 +546,7 @@ export interface RendererEvents {
   'event:muses': MusesEvent
   'event:log': LogLine
   'window:maximized-change': boolean
+  'event:skills-changed': void
 
   // P1
   'event:pipeline-phase': {

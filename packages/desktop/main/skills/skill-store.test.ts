@@ -1,0 +1,136 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { createSkillStore } from './skill-store'
+
+function makeTempDirs(): { userData: string; builtinSrc: string; cleanup: () => void } {
+  const root = mkdtempSync(path.join(tmpdir(), 'p4-4-skills-'))
+  const userData = path.join(root, 'userData')
+  const builtinSrc = path.join(root, 'builtin-src')
+  mkdirSync(userData, { recursive: true })
+  mkdirSync(builtinSrc, { recursive: true })
+  writeFileSync(
+    path.join(builtinSrc, 'demo.md'),
+    `---\nname: demo\ndescription: A test skill.\nenabled: true\n---\n# Demo body\n`,
+    'utf-8',
+  )
+  return { userData, builtinSrc, cleanup: () => rmSync(root, { recursive: true, force: true }) }
+}
+
+describe('createSkillStore', () => {
+  let dirs: ReturnType<typeof makeTempDirs>
+  beforeEach(() => {
+    dirs = makeTempDirs()
+  })
+
+  it('init seeds builtin/ on first run', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    expect(existsSync(path.join(dirs.userData, 'skills', 'builtin', 'demo.md'))).toBe(true)
+    expect(existsSync(path.join(dirs.userData, 'skills', 'custom'))).toBe(true)
+    dirs.cleanup()
+  })
+
+  it('init second run respects user delete (does not re-create deleted builtin)', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    rmSync(path.join(dirs.userData, 'skills', 'builtin', 'demo.md'))
+    const store2 = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store2.init()
+    expect(existsSync(path.join(dirs.userData, 'skills', 'builtin', 'demo.md'))).toBe(false)
+    dirs.cleanup()
+  })
+
+  it('list returns parsed skills', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const items = await store.list()
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ name: 'demo', description: 'A test skill.', enabled: true, builtin: true })
+    dirs.cleanup()
+  })
+
+  it('setEnabled persists across new store instance', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    await store.setEnabled('demo', false)
+    const store2 = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store2.init()
+    const items = await store2.list()
+    expect(items[0]?.enabled).toBe(false)
+    dirs.cleanup()
+  })
+
+  it('addCustom writes to custom/ and creates correct slug', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const created = await store.addCustom({ name: 'my-skill', description: 'test', body: 'body content' })
+    expect(created.name).toBe('my-skill')
+    expect(created.filePath).toBe('custom/my-skill.md')
+    expect(existsSync(path.join(dirs.userData, 'skills', 'custom', 'my-skill.md'))).toBe(true)
+    dirs.cleanup()
+  })
+
+  it('addCustom rejects invalid slug (path traversal / non-kebab)', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    await expect(store.addCustom({ name: '../etc/passwd', description: 'x', body: 'x' })).rejects.toThrow()
+    await expect(store.addCustom({ name: 'Foo Bar', description: 'x', body: 'x' })).rejects.toThrow()
+    await expect(store.addCustom({ name: '中文', description: 'x', body: 'x' })).rejects.toThrow()
+    dirs.cleanup()
+  })
+
+  it('addCustom auto-appends -2 on slug collision', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    await store.addCustom({ name: 'foo', description: 'a', body: 'a' })
+    const second = await store.addCustom({ name: 'foo', description: 'b', body: 'b' })
+    expect(second.name).toBe('foo-2')
+    dirs.cleanup()
+  })
+
+  it('update metaPatch whitelist drops unknown fields', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const updated = await store.update('demo', 'new body', { description: 'new desc', evil: 'x' } as never)
+    expect(updated.description).toBe('new desc')
+    expect(Reflect.get(updated, 'evil')).toBeUndefined()
+    dirs.cleanup()
+  })
+
+  it('update can rename via metaPatch.name (file moves)', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const updated = await store.update('demo', 'body', { name: 'renamed' })
+    expect(updated.name).toBe('renamed')
+    expect(updated.filePath).toBe('builtin/renamed.md')
+    expect(existsSync(path.join(dirs.userData, 'skills', 'builtin', 'demo.md'))).toBe(false)
+    expect(existsSync(path.join(dirs.userData, 'skills', 'builtin', 'renamed.md'))).toBe(true)
+    dirs.cleanup()
+  })
+
+  it('deleteCustom removes custom file', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    await store.addCustom({ name: 'foo', description: 'x', body: 'x' })
+    await store.deleteCustom('foo')
+    expect(existsSync(path.join(dirs.userData, 'skills', 'custom', 'foo.md'))).toBe(false)
+    dirs.cleanup()
+  })
+
+  it('deleteCustom throws on builtin', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    await expect(store.deleteCustom('demo')).rejects.toThrow(/builtin/)
+    dirs.cleanup()
+  })
+
+  it('absolutePathOf returns abs path under skills root', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const abs = await store.absolutePathOf('demo')
+    expect(abs).toBe(path.join(dirs.userData, 'skills', 'builtin', 'demo.md'))
+    dirs.cleanup()
+  })
+})
