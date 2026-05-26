@@ -133,4 +133,54 @@ describe('createSkillStore', () => {
     expect(abs).toBe(path.join(dirs.userData, 'skills', 'builtin', 'demo.md'))
     dirs.cleanup()
   })
+
+  // ─── BC1 regression: BL1 path traversal + BL2 cross-dir rename collision ───
+
+  it('get rejects path-traversal name (returns null, no file leak)', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    // Plant a sentinel file OUTSIDE skills root that an unvalidated get could leak
+    const outside = path.join(dirs.userData, 'secret.md')
+    writeFileSync(outside, '---\nname: secret\ndescription: leak\nenabled: true\n---\nSECRET BODY\n', 'utf-8')
+    expect(await store.get('../secret')).toBeNull()
+    expect(await store.get('..\\secret')).toBeNull()
+    expect(await store.get('../../etc/passwd')).toBeNull()
+    expect(await store.get('Foo Bar')).toBeNull()
+    dirs.cleanup()
+  })
+
+  it('deleteCustom no-ops on path-traversal name (no arbitrary file delete)', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const outside = path.join(dirs.userData, 'victim.md')
+    writeFileSync(outside, '---\nname: victim\ndescription: must survive\nenabled: true\n---\nBODY\n', 'utf-8')
+    await store.deleteCustom('../victim')                                       // get() returns null → early return
+    expect(existsSync(outside)).toBe(true)
+    dirs.cleanup()
+  })
+
+  it('setEnabled rejects path-traversal name', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    await expect(store.setEnabled('../foo', false)).rejects.toThrow(/not found/)
+    dirs.cleanup()
+  })
+
+  it('update rejects path-traversal first-arg name', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    await expect(store.update('../foo', 'body')).rejects.toThrow(/not found/)
+    dirs.cleanup()
+  })
+
+  it('update rename rejects cross-dir slug collision', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    await store.addCustom({ name: 'mine', description: 'a', body: 'a' })
+    // 'demo' exists in builtin/; trying to rename custom/mine → demo must throw
+    await expect(store.update('mine', 'body', { name: 'demo' })).rejects.toThrow(/collides/)
+    // Original custom/mine.md should still exist
+    expect(existsSync(path.join(dirs.userData, 'skills', 'custom', 'mine.md'))).toBe(true)
+    dirs.cleanup()
+  })
 })

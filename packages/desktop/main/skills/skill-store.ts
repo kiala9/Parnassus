@@ -85,6 +85,11 @@ export function createSkillStore(options: SkillStoreOptions) {
   }
 
   async function get(name: string): Promise<Skill | null> {
+    // BC1 BL1: gate by SLUG_RE here — every downstream op (setEnabled / update /
+    // deleteCustom / absolutePathOf) routes through get(), so this single check
+    // closes the path-traversal surface for arbitrary read/write/delete via the
+    // first `name` argument. (metaPatch.name was already SLUG_RE-validated in update.)
+    if (!SLUG_RE.test(name)) return null
     const builtinPath = `${BUILTIN_DIR}/${name}.md`
     if (existsSync(fileAbs(builtinPath))) return loadFile(builtinPath)
     const customPath = `${CUSTOM_DIR}/${name}.md`
@@ -138,7 +143,16 @@ export function createSkillStore(options: SkillStoreOptions) {
       if (!SLUG_RE.test(safePatch.name)) {
         throw new Error(`SkillStore.update: invalid slug: ${safePatch.name}`)
       }
+      // BC1 BL2: prevent cross-directory shadowing — if the target slug already
+      // exists in the OTHER dir, renaming would produce duplicate names in
+      // list() (React key collision + ghost skill). uniqueSlug only handles
+      // same-dir collision; we hard-reject cross-dir collisions instead of
+      // auto-renaming (silent rename would surprise the user).
       const dir = cur.builtin ? 'builtin' : 'custom'
+      const otherDir = cur.builtin ? 'custom' : 'builtin'
+      if (existsSync(fileAbs(`${otherDir}/${safePatch.name}.md`))) {
+        throw new Error(`SkillStore.update: name collides with ${otherDir}/${safePatch.name}.md`)
+      }
       const unique = uniqueSlug(safePatch.name, dir)
       nextName = unique
       nextFilePath = `${dir}/${unique}.md`
