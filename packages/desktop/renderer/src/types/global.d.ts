@@ -6,7 +6,9 @@ import type {
   IpcRequest,
   IpcResponse,
   LogLine,
+  ModelEntry,
   PipelineStatus,
+  PresetProvider,
   ProviderProfile,
   ProviderTestResult,
   RendererEvents,
@@ -60,10 +62,24 @@ declare global {
       }
       provider: {
         list: () => Promise<ProviderProfile[]>
+        listPresets: () => Promise<PresetProvider[]>
         add: (profile: ProviderProfile) => Promise<ProviderProfile>
+        update: (
+          id: string,
+          patch: Partial<ProviderProfile>,
+        ) => Promise<ProviderProfile>
         remove: (id: string) => Promise<void>
-        setActive: (id: string) => Promise<void>
-        test: (id: string) => Promise<ProviderTestResult>
+        setEnabled: (id: string, enabled: boolean) => Promise<void>
+        addModel: (providerId: string, model: ModelEntry) => Promise<ProviderProfile>
+        updateModel: (
+          providerId: string,
+          slug: string,
+          patch: Partial<ModelEntry>,
+        ) => Promise<ProviderProfile>
+        removeModel: (providerId: string, slug: string) => Promise<ProviderProfile>
+        test: (providerId: string) => Promise<ProviderTestResult>
+        testDraft: (profile: ProviderProfile) => Promise<ProviderTestResult>
+        testAll: () => Promise<Record<string, ProviderTestResult>>
       }
       book: {
         listRecent: () => Promise<BookSummary[]>

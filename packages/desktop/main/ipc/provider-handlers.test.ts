@@ -1,0 +1,152 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest'
+
+// Mock electron + providerStore at module load time
+const mockHandlers = new Map<string, (...args: any[]) => any>()
+const mockSentChannels: Array<{ channel: string; payload: any }> = []
+
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (channel: string, fn: (...args: any[]) => any) => {
+      mockHandlers.set(channel, fn)
+    },
+  },
+  BrowserWindow: { getAllWindows: () => [{ webContents: { send: (channel: string, payload: any) => { mockSentChannels.push({ channel, payload }) } } }] },
+}))
+
+vi.mock('../providers/provider-store', () => {
+  const profiles: any[] = []
+  return {
+    providerStore: {
+      list: () => profiles.map((p) => ({ ...p, apiKey: '***' })),
+      listWithKeys: () => profiles,
+      add: vi.fn((p: any) => { profiles.push(p); return { ...p, apiKey: '***' } }),
+      update: vi.fn((id: string, patch: any) => {
+        const i = profiles.findIndex((x) => x.id === id)
+        profiles[i] = { ...profiles[i], ...patch }
+        return { ...profiles[i], apiKey: '***' }
+      }),
+      remove: vi.fn((id: string) => {
+        const i = profiles.findIndex((x) => x.id === id)
+        if (i >= 0) profiles.splice(i, 1)
+      }),
+      setEnabled: vi.fn((id: string, enabled: boolean) => {
+        const p = profiles.find((x) => x.id === id)
+        if (p) p.isEnabled = enabled
+      }),
+      addModel: vi.fn((pid: string, m: any) => {
+        const p = profiles.find((x) => x.id === pid)
+        p.models.push(m)
+        return { ...p, apiKey: '***' }
+      }),
+      updateModel: vi.fn((pid: string, slug: string, patch: any) => {
+        const p = profiles.find((x) => x.id === pid)
+        const mi = p.models.findIndex((m: any) => m.slug === slug)
+        p.models[mi] = { ...p.models[mi], ...patch }
+        return { ...p, apiKey: '***' }
+      }),
+      removeModel: vi.fn((pid: string, slug: string) => {
+        const p = profiles.find((x) => x.id === pid)
+        p.models = p.models.filter((m: any) => m.slug !== slug)
+        return { ...p, apiKey: '***' }
+      }),
+      writeLastTest: vi.fn(),
+      __reset: () => { profiles.length = 0 },
+    },
+  }
+})
+
+vi.mock('../providers/preset-catalog', () => ({
+  PRESET_CATALOG: [
+    { id: 'openai', label: 'OpenAI', baseURL: 'u', envVar: 'OPENAI_API_KEY', letter: 'O', tone: '#fff', defaultModels: [] },
+  ],
+}))
+
+vi.mock('../providers/openai-like-provider-factory', () => ({
+  createClientFromProfile: () => ({ chat: vi.fn(async () => ({ content: 'ok' })) }),
+}))
+
+beforeEach(() => {
+  mockHandlers.clear()
+  mockSentChannels.length = 0
+  // re-register: import path triggers wireProviderHandlers()
+  vi.resetModules()
+})
+
+async function wireFreshHandlers() {
+  const mod = await import('./provider-handlers')
+  mod.wireProviderHandlers()
+  return mockHandlers
+}
+
+describe('provider IPC handlers', () => {
+  it('provider:list returns redacted list', async () => {
+    const handlers = await wireFreshHandlers()
+    // pre-seed via add channel
+    const handler = handlers.get('provider:list')!
+    const result = await handler({})
+    expect(Array.isArray(result)).toBe(true)
+    if (result.length > 0) expect(result[0].apiKey).toBe('***')
+  })
+
+  it('provider:list-presets returns full PRESET_CATALOG', async () => {
+    const handlers = await wireFreshHandlers()
+    const handler = handlers.get('provider:list-presets')!
+    const result = await handler({})
+    expect(result).toHaveLength(1)
+    expect(result[0].id).toBe('openai')
+  })
+
+  it('provider:add broadcasts event:provider-changed', async () => {
+    const handlers = await wireFreshHandlers()
+    const handler = handlers.get('provider:add')!
+    await handler({}, {
+      id: 'p1', label: 'P1', kind: 'custom', baseURL: 'u',
+      apiKeySource: 'manual', apiKey: 'k', models: [],
+      temperature: 0.7, isEnabled: false,
+    })
+    expect(mockSentChannels.some((m) => m.channel === 'event:provider-changed')).toBe(true)
+  })
+
+  it('provider:set-enabled toggles isEnabled + broadcasts', async () => {
+    const handlers = await wireFreshHandlers()
+    const addHandler = handlers.get('provider:add')!
+    await addHandler({}, {
+      id: 'p1', label: 'P1', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+      apiKey: 'k', models: [], temperature: 0.7, isEnabled: false,
+    })
+    mockSentChannels.length = 0
+    const handler = handlers.get('provider:set-enabled')!
+    await handler({}, { id: 'p1', enabled: true })
+    expect(mockSentChannels.some((m) => m.channel === 'event:provider-changed')).toBe(true)
+  })
+
+  it('provider:test-draft does NOT call providerStore mutations', async () => {
+    const handlers = await wireFreshHandlers()
+    const { providerStore } = await import('../providers/provider-store')
+    const writeSpy = providerStore.writeLastTest as any
+    writeSpy.mockClear?.()
+    const handler = handlers.get('provider:test-draft')!
+    await handler({}, {
+      id: 'draft', label: 'D', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+      apiKey: 'k', models: [{ slug: 'm', name: 'm', enabled: true }],
+      temperature: 0.7, isEnabled: false,
+    })
+    expect(writeSpy).not.toHaveBeenCalled()
+  })
+
+  it('provider:test by-id writes lastTest', async () => {
+    const handlers = await wireFreshHandlers()
+    const { providerStore } = await import('../providers/provider-store')
+    const writeSpy = providerStore.writeLastTest as any
+    const addHandler = handlers.get('provider:add')!
+    await addHandler({}, {
+      id: 'p1', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+      apiKey: 'k', models: [{ slug: 'm', name: 'm', enabled: true }],
+      temperature: 0.7, isEnabled: true,
+    })
+    writeSpy.mockClear?.()
+    const handler = handlers.get('provider:test')!
+    await handler({}, { providerId: 'p1' })
+    expect(writeSpy).toHaveBeenCalled()
+  })
+})

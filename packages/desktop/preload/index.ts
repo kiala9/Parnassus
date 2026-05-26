@@ -6,7 +6,9 @@ import type {
   IpcRequest,
   IpcResponse,
   LogLine,
+  ModelEntry,
   PipelineStatus,
+  PresetProvider,
   ProviderProfile,
   ProviderTestResult,
   RendererEvents,
@@ -93,20 +95,54 @@ const api = {
   },
   provider: {
     list: (): Promise<ProviderProfile[]> => ipcRenderer.invoke('provider:list'),
+    listPresets: (): Promise<PresetProvider[]> => ipcRenderer.invoke('provider:list-presets'),
     add: (profile: ProviderProfile): Promise<ProviderProfile> =>
       ipcRenderer.invoke('provider:add', profile),
+    update: (
+      id: string,
+      patch: Partial<ProviderProfile>,
+    ): Promise<ProviderProfile> =>
+      ipcRenderer.invoke('provider:update', {
+        id,
+        patch,
+      } satisfies IpcRequest['provider:update']),
     remove: (id: string): Promise<void> =>
       ipcRenderer.invoke('provider:remove', {
         id,
       } satisfies IpcRequest['provider:remove']),
-    setActive: (id: string): Promise<void> =>
-      ipcRenderer.invoke('provider:set-active', {
+    setEnabled: (id: string, enabled: boolean): Promise<void> =>
+      ipcRenderer.invoke('provider:set-enabled', {
         id,
-      } satisfies IpcRequest['provider:set-active']),
-    test: (id: string): Promise<ProviderTestResult> =>
+        enabled,
+      } satisfies IpcRequest['provider:set-enabled']),
+    addModel: (providerId: string, model: ModelEntry): Promise<ProviderProfile> =>
+      ipcRenderer.invoke('provider:add-model', {
+        providerId,
+        model,
+      } satisfies IpcRequest['provider:add-model']),
+    updateModel: (
+      providerId: string,
+      slug: string,
+      patch: Partial<ModelEntry>,
+    ): Promise<ProviderProfile> =>
+      ipcRenderer.invoke('provider:update-model', {
+        providerId,
+        slug,
+        patch,
+      } satisfies IpcRequest['provider:update-model']),
+    removeModel: (providerId: string, slug: string): Promise<ProviderProfile> =>
+      ipcRenderer.invoke('provider:remove-model', {
+        providerId,
+        slug,
+      } satisfies IpcRequest['provider:remove-model']),
+    test: (providerId: string): Promise<ProviderTestResult> =>
       ipcRenderer.invoke('provider:test', {
-        id,
+        providerId,
       } satisfies IpcRequest['provider:test']),
+    testDraft: (profile: ProviderProfile): Promise<ProviderTestResult> =>
+      ipcRenderer.invoke('provider:test-draft', profile),
+    testAll: (): Promise<Record<string, ProviderTestResult>> =>
+      ipcRenderer.invoke('provider:test-all'),
   },
   book: {
     listRecent: (): Promise<BookSummary[]> =>
@@ -274,7 +310,7 @@ const api = {
     onBookChanged: (cb: () => void): (() => void) =>
       subscribe('event:book-changed', () => cb()),
     onProviderChanged: (cb: () => void): (() => void) =>
-      subscribe('event:provider-changed', () => cb()),
+      subscribe('event:provider-changed', cb),
   },
 } as const
 
@@ -285,6 +321,8 @@ export type MusesApi = typeof api
 export type {
   BookSummary,
   ChapterTagLite,
+  ModelEntry,
+  PresetProvider,
   ProviderProfile,
   ProviderTestResult,
   AuditGateSummary,

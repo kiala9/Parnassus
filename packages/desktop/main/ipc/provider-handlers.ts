@@ -1,84 +1,197 @@
-import { ipcMain, BrowserWindow } from 'electron'
-import { providerStore } from '../providers/provider-store'
-import { createClientFromProfile } from '../providers/openai-like-provider-factory'
+import { BrowserWindow, ipcMain } from 'electron'
 import type {
   IpcRequest,
   IpcResponse,
+  ProviderProfile,
+  ProviderTestResult,
 } from '../../shared/ipc-contract'
+import { providerStore } from '../providers/provider-store'
+import { PRESET_CATALOG } from '../providers/preset-catalog'
+import { createClientFromProfile } from '../providers/openai-like-provider-factory'
 
-/**
- * Fire event:provider-changed to all renderer windows after every mutation.
- * useProviders subscribes so all hook instances (titlebar ProviderBadge,
- * CanvasView's hasActiveProvider banner, settings ProviderList,
- * BeginChapterButton) stay in sync without each owner manually invoking refresh.
- */
 function broadcastProviderChanged(): void {
   for (const win of BrowserWindow.getAllWindows()) {
-    win.webContents.send('event:provider-changed', null)
+    win.webContents.send('event:provider-changed', undefined)
+  }
+}
+
+function resolveApiKey(profile: ProviderProfile): string {
+  if (profile.apiKeySource === 'env') {
+    if (!profile.apiKeyEnv) return ''
+    return process.env[profile.apiKeyEnv] ?? ''
+  }
+  return profile.apiKey
+}
+
+async function runConnectionTest(profile: ProviderProfile): Promise<ProviderTestResult> {
+  const apiKey = resolveApiKey(profile)
+  const firstEnabled = profile.models.find((m) => m.enabled)
+  if (!firstEnabled) {
+    return { ok: false, latencyMs: 0, error: '该 provider 无 enabled model' }
+  }
+  if (apiKey === '' && profile.apiKeySource === 'env') {
+    return {
+      ok: false,
+      latencyMs: 0,
+      error: `env var \`${profile.apiKeyEnv}\` 为空或未设置`,
+    }
+  }
+
+  const profileWithKey: ProviderProfile = { ...profile, apiKey }
+  const client = createClientFromProfile(profileWithKey)
+  const startedAt = Date.now()
+  try {
+    const reply = await client.chat(
+      [{ role: 'user', content: '.' }],
+      {
+        provider: 'openai-like',
+        model: firstEnabled.slug,
+        temperature: profile.temperature,
+        maxTokens: 1,
+      },
+    )
+    return {
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      ...(typeof reply?.content === 'string' && reply.content.length > 0
+        ? { modelEcho: firstEnabled.slug }
+        : {}),
+    }
+  } catch (e) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      error: e instanceof Error ? e.message : String(e),
+    }
+  }
+}
+
+function lastTestFromResult(
+  result: ProviderTestResult,
+  modelTested?: string,
+): NonNullable<ProviderProfile['lastTest']> {
+  return {
+    at: new Date().toISOString(),
+    ok: result.ok,
+    ...(result.latencyMs ? { latencyMs: result.latencyMs } : {}),
+    ...(modelTested ? { modelTested } : {}),
+    ...(result.error ? { error: result.error } : {}),
   }
 }
 
 export function wireProviderHandlers(): void {
-  ipcMain.handle(
-    'provider:list',
-    async (): Promise<IpcResponse['provider:list']> => providerStore.list(),
-  )
+  ipcMain.handle('provider:list', async (): Promise<IpcResponse['provider:list']> => {
+    return providerStore.list()
+  })
+
+  ipcMain.handle('provider:list-presets', async (): Promise<IpcResponse['provider:list-presets']> => {
+    return [...PRESET_CATALOG]
+  })
 
   ipcMain.handle(
     'provider:add',
-    async (_e, profile: IpcRequest['provider:add']): Promise<IpcResponse['provider:add']> => {
-      const saved = providerStore.add(profile)
+    async (_e, input: IpcRequest['provider:add']): Promise<IpcResponse['provider:add']> => {
+      const out = providerStore.add(input)
       broadcastProviderChanged()
-      return saved
+      return out
     },
   )
 
-  ipcMain.handle('provider:remove', async (_e, input: IpcRequest['provider:remove']) => {
-    providerStore.remove(input.id)
+  ipcMain.handle(
+    'provider:update',
+    async (_e, input: IpcRequest['provider:update']): Promise<IpcResponse['provider:update']> => {
+      const out = providerStore.update(input.id, input.patch)
+      broadcastProviderChanged()
+      return out
+    },
+  )
+
+  ipcMain.handle(
+    'provider:remove',
+    async (_e, input: IpcRequest['provider:remove']): Promise<IpcResponse['provider:remove']> => {
+      providerStore.remove(input.id)
+      broadcastProviderChanged()
+    },
+  )
+
+  // @deprecated since P4-1 — remove after next audit
+  ipcMain.handle('provider:set-active', async (_e, input: IpcRequest['provider:set-active']) => {
+    providerStore.setEnabled(input.id, true)
     broadcastProviderChanged()
   })
 
-  ipcMain.handle('provider:set-active', async (_e, input: IpcRequest['provider:set-active']) => {
-    providerStore.setActive(input.id)
-    broadcastProviderChanged()
+  // @deprecated since P4-1 — remove after next audit
+  ipcMain.handle('provider:get-active', async (): Promise<ProviderProfile | null> => {
+    return providerStore.getActive()
   })
+
+  ipcMain.handle(
+    'provider:set-enabled',
+    async (_e, input: IpcRequest['provider:set-enabled']): Promise<IpcResponse['provider:set-enabled']> => {
+      providerStore.setEnabled(input.id, input.enabled)
+      broadcastProviderChanged()
+    },
+  )
+
+  ipcMain.handle(
+    'provider:add-model',
+    async (_e, input: IpcRequest['provider:add-model']): Promise<IpcResponse['provider:add-model']> => {
+      const out = providerStore.addModel(input.providerId, input.model)
+      broadcastProviderChanged()
+      return out
+    },
+  )
+
+  ipcMain.handle(
+    'provider:update-model',
+    async (_e, input: IpcRequest['provider:update-model']): Promise<IpcResponse['provider:update-model']> => {
+      const out = providerStore.updateModel(input.providerId, input.slug, input.patch)
+      broadcastProviderChanged()
+      return out
+    },
+  )
+
+  ipcMain.handle(
+    'provider:remove-model',
+    async (_e, input: IpcRequest['provider:remove-model']): Promise<IpcResponse['provider:remove-model']> => {
+      const out = providerStore.removeModel(input.providerId, input.slug)
+      broadcastProviderChanged()
+      return out
+    },
+  )
 
   ipcMain.handle(
     'provider:test',
     async (_e, input: IpcRequest['provider:test']): Promise<IpcResponse['provider:test']> => {
-      const profile = providerStore
-        .listWithKeys()
-        .find((p) => p.id === input.id)
+      const profile = providerStore.listWithKeys().find((p) => p.id === input.providerId)
       if (!profile) {
-        return { ok: false, latencyMs: 0, error: 'profile not found' }
+        return { ok: false, latencyMs: 0, error: `provider not found: ${input.providerId}` }
       }
-      const client = createClientFromProfile(profile)
-      const t0 = Date.now()
-      try {
-        const r = await client.chat(
-          [{ role: 'user', content: 'ping' }],
-          {
-            provider: 'openai-like',
-            model: profile.defaultModel,
-            temperature: 0,
-          },
-        )
-        const latencyMs = Date.now() - t0
-        return r.content
-          ? { ok: true, latencyMs, modelEcho: profile.defaultModel }
-          : {
-              ok: true,
-              latencyMs,
-              modelEcho: profile.defaultModel,
-              error: 'empty content',
-            }
-      } catch (e) {
-        return {
-          ok: false,
-          latencyMs: Date.now() - t0,
-          error: e instanceof Error ? e.message : String(e),
-        }
-      }
+      const modelTested = profile.models.find((m) => m.enabled)?.slug
+      const result = await runConnectionTest(profile)
+      providerStore.writeLastTest(profile.id, lastTestFromResult(result, modelTested))
+      broadcastProviderChanged()
+      return result
     },
   )
+
+  ipcMain.handle(
+    'provider:test-draft',
+    async (_e, input: IpcRequest['provider:test-draft']): Promise<IpcResponse['provider:test-draft']> => {
+      return runConnectionTest(input)
+    },
+  )
+
+  ipcMain.handle('provider:test-all', async (): Promise<IpcResponse['provider:test-all']> => {
+    const profiles = providerStore.listWithKeys().filter((p) => p.isEnabled)
+    const out: Record<string, ProviderTestResult> = {}
+    for (const p of profiles) {
+      const modelTested = p.models.find((m) => m.enabled)?.slug
+      const result = await runConnectionTest(p)
+      providerStore.writeLastTest(p.id, lastTestFromResult(result, modelTested))
+      out[p.id] = result
+    }
+    broadcastProviderChanged()
+    return out
+  })
 }
