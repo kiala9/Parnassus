@@ -16,7 +16,7 @@ interface DecisionRecord {
 let watcher: FSWatcher | null = null
 let cursor = 0
 
-function recordToLine(rec: DecisionRecord): LogLine {
+export function recordToLine(rec: DecisionRecord): LogLine {
   const time = (rec.ts ?? new Date().toISOString()).slice(11, 19)
   const levelRaw = String(rec.level ?? 'info').toLowerCase()
   const level: LogLine['level'] =
@@ -24,7 +24,8 @@ function recordToLine(rec: DecisionRecord): LogLine {
       ? levelRaw
       : 'info'
   const text = rec.msg ?? rec.type ?? JSON.stringify(rec)
-  return { time, level, text: rec.agent ? `${rec.agent} · ${text}` : text }
+  const src = typeof rec.agent === 'string' && rec.agent.length > 0 ? rec.agent : 'system'
+  return { time, level, text, src }
 }
 
 async function readNewLines(file: string): Promise<LogLine[]> {

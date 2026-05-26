@@ -47,6 +47,7 @@ export interface LogLine {
   time: string
   level: 'info' | 'debug' | 'warn' | 'error'
   text: string
+  src?: string                          // P4-2: optional source label (agent name / 'system' / etc.)
 }
 
 // ── P1 new types ────────────────────────────────────────────────────────────
@@ -335,6 +336,11 @@ export interface IpcRequest {
 
   // P1: native folder picker (used by NewBookWizard)
   'dialog:pick-folder': void
+  'dialog:save-text-file': {
+    content: string
+    defaultName?: string
+    filters?: Array<{ name: string; extensions: string[] }>
+  }
 
   // Open external URLs in OS default browser (guard against ReactMarkdown
   // rendering <a href> elements that would otherwise navigate the
@@ -420,6 +426,7 @@ export interface IpcResponse {
 
   // P1: native folder picker
   'dialog:pick-folder': { path: string | null }
+  'dialog:save-text-file': { path: string | null }
 
   // Shell open external — fire-and-forget; resolves once the OS has been asked to open.
   'shell:open-external': void
