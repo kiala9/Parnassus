@@ -21,6 +21,7 @@ import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
 import { LogsProvider } from './contexts/LogsContext'
+import { PromptsProvider } from './contexts/PromptsContext'
 import type { ScopeRef, Session, SessionRef } from '../../shared/session'
 
 type SidebarState = 'expanded' | 'collapsed'
@@ -189,6 +190,7 @@ export function App() {
 
   return (
     <LogsProvider>
+    <PromptsProvider>
     <RightSidebarProvider>
     <EditorTabsProvider scope={scope}>
     <div className="app-shell" style={shellStyle}>
@@ -301,6 +303,7 @@ export function App() {
     </div>
     </EditorTabsProvider>
     </RightSidebarProvider>
+    </PromptsProvider>
     </LogsProvider>
   )
 }
