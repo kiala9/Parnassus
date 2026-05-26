@@ -88,6 +88,7 @@ export async function executeWithInstrumentation(
         ...(req.signal ? { signal: req.signal } : {}),
       },
     )
+    assertProviderResponseOk(response)
     const artifacts = collectArtifacts(response, modelHandle)
     const isSilentFailure =
       artifacts.promptTokens === 0
@@ -184,6 +185,14 @@ export async function executeWithInstrumentation(
     bus.emit(event)
     throw err
   }
+}
+
+function assertProviderResponseOk(response: AssistantMessage): void {
+  if (response.stopReason !== 'error' && response.stopReason !== 'aborted') {
+    return
+  }
+  const reason = response.errorMessage?.trim() || response.stopReason
+  throw new Error(`PiAiProviderError: ${reason}`)
 }
 
 function toPiAiContext(

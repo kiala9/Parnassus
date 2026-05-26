@@ -149,6 +149,43 @@ describe('executeWithInstrumentation', () => {
     expect(llmCalls[0]).toMatchObject({ status: 'degraded' })
   })
 
+  it('2b. pi-ai error response emits failed llm.call and throws provider error', async () => {
+    piAiMocks.complete.mockResolvedValue({
+      ...responseWithText(''),
+      content: [],
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          total: 0,
+        },
+      },
+      stopReason: 'error',
+      errorMessage: '401 Invalid API key.',
+    })
+    const { bus, events } = makeBus()
+
+    await expect(
+      executeWithInstrumentation(providerStore, bus, undefined, baseReq()),
+    ).rejects.toThrow(/PiAiProviderError: 401 Invalid API key\./)
+
+    const degradations = events.filter((event) => event.type === 'degradation')
+    expect(degradations).toHaveLength(0)
+    const llmCalls = events.filter((event) => event.type === 'llm.call')
+    expect(llmCalls).toHaveLength(1)
+    expect(llmCalls[0]).toMatchObject({
+      status: 'failed',
+      errorMessage: 'PiAiProviderError: 401 Invalid API key.',
+    })
+  })
+
   it('3. normal call emits llm.call success with cost field', async () => {
     piAiMocks.complete.mockResolvedValue(responseWithText('response text'))
     const { bus, events } = makeBus()
