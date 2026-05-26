@@ -16,7 +16,7 @@ P5 picks the still-pending pi-ai work back up and ships it as one phase, plus a 
 Why this can't be a straight resume of the 2026-05-24 P4 spec:
 
 - **ProviderProfile shape diverged.** P4-1 Providers page shipped a richer schema (`kind: 'preset' | 'custom'` + `presetId` + `apiKeySource: 'env' | 'manual'` + `apiKeyEnv` + `models[]` + `lastTest`). The 2026-05-24 spec's proposed `provider: PiAiProviderKey` / `authMethod` discriminator fields don't fit on top of that. P5 layers OAuth as a per-preset auth toggle instead.
-- **PRESET_CATALOG exists** with 13 OpenAI-compatible entries and explicit "Anthropic / Bedrock deferred to a separate transport-adapter sub-project". Model-handle dispatch is uniform `openai-compat` for all API-key paths; only OAuth needs a pi-ai native provider key.
+- **PRESET_CATALOG exists** with 13 OpenAI-compatible entries and explicit "Anthropic / Bedrock deferred to a separate transport-adapter sub-project". Model-handle dispatch uses pi-ai's `/openai-completions` subpath for all API-key paths (preset + custom both go through `openaiCompletions.getModel`); only OAuth uses a different pi-ai native provider module (`/openai-codex-responses` etc).
 - **session-handlers chat path** has been through P3-2-1 pipeline-cancel-unification + P3-2-1.5 hard-abort since 2026-05-24. Streaming changes must contract clearly with those.
 - **Reasoning level** in the 2026-05-24 spec was a 3-enum (`low | medium | high`); pi-ai's native `thinking.level` is 4 (`minimal | low | medium | high`), and the user's Reasoning popover reference shows 4 options. P5 ships the 4-enum.
 
@@ -28,7 +28,7 @@ Cost-benefit: bundling 6 sub-projects under P5 is large but the alternative — 
 
 | Sub | Title | Atomic scope | UI Δ | IPC / event Δ | Tests |
 |---|---|---|---|---|---|
-| **P5-1** | pi-ai foundation + agent rewrite | Drop `LLMClient` + `InstrumentedLLMClient` + `StandaloneSubagentClient` + `MockSubagentClient` + `@muses/writing-contracts/subagent`. Pin `@earendil-works/pi-ai@0.75.5`. Add `writing-core/llm/{pi-runner,model-handle,pi-mock}.ts`. Rewrite all 11 writing-agents (architect / auditor / composer / consolidator / extractor / foundation-reviewer / planner / reconciler / reviser / revision-relevance-reviewer / writer) to consume pi-ai `Context` directly via the new `executeWithInstrumentation` helper. `pipeline-host.ts` exposes `buildAgentRuntime(bus)`. session-handlers + pipeline-handlers consume the new runtime. **Behaviorally backwards-compatible from user POV** (sync `await`, no streaming yet). `omo-adapter` updated in the same atomic commit. | none | none (event schema unchanged) | `pi-runner.test` (stream/complete/degradation/silent-failure); `model-handle.test` (preset→pi-ai key mapping); `pi-mock.test`; rewrite all agent tests; gated live `p5-pipeline-real.test` |
+| **P5-1** | pi-ai foundation + agent rewrite | Drop `LLMClient` + `InstrumentedLLMClient` + `StandaloneSubagentClient` + `MockSubagentClient` + `@muses/writing-contracts/subagent`. Pin `@earendil-works/pi-ai@0.74.2` (legacy-node20 track; see [P5-1 spec](2026-05-26-p5-1-pi-ai-foundation-design.md) § Adjustments for rationale). Add `writing-core/llm/{pi-runner,model-handle,pi-mock}.ts`. Rewrite all 11 writing-agents (architect / auditor / composer / consolidator / extractor / foundation-reviewer / planner / reconciler / reviser / revision-relevance-reviewer / writer) to consume pi-ai `Context` directly via the new `executeWithInstrumentation` helper. `pipeline-host.ts` exposes `buildAgentRuntime(bus)`. session-handlers + pipeline-handlers consume the new runtime. **Behaviorally backwards-compatible from user POV** (sync `await`, no streaming yet). `omo-adapter` updated in the same atomic commit. | none | none (event schema unchanged) | `pi-runner.test` (stream/complete/degradation/silent-failure); `model-handle.test` (preset→pi-ai key mapping); `pi-mock.test`; rewrite all agent tests; gated live `p5-pipeline-real.test` |
 | **P5-3** | Composer text-delta streaming UX | session-handlers chat path uses `pi.stream()`, forwards each `text_delta` as `event:chat-streaming`. `useSession` accumulates delta onto the pending assistant message. `Message.tsx` renders pending bubble with blinking cursor. `Composer.tsx` drops "思考中..." footer. Streaming completion reconciles via final `event:session-updated`. | Thread / Message / Composer | `event:chat-streaming` begins emitting; `session:append-message` response timing shifts to after `done` | `session-handlers.streaming.test`; `use-session.streaming.test`; gated live `p5-chat-real.test` |
 | **P5-4** | Cost tracking adoption | pi-ai `usage.cost.total` lands on `ChatMessage.cost` / `SessionEvent.detail.cost` / `LlmCallEvent.cost`. `LogsDivision` adds cost column; `TranscriptDivision` per-message cost; status bar session-cumulative. Drop writing-core's manual cost approximation table. | Logs / Transcript / status bar | event payload + Session JSON gain optional `cost`; older sessions render gracefully (no cost line) | per-UI unit; `session-handlers.cost.test` |
 | **P5-6** | Composer popovers + per-message override + Slash 3 | Model popover: flat list of enabled `(provider × model)` from `useProviderCatalog`; pick writes `ChatMessage.metadata.modelOverride`; sticky until changed; bottom bar shows current. Reasoning popover: 4 levels (`minimal / low / medium / high`); writes `metadata.reasoningLevel`; sticky. session-handlers consumes metadata to override Router-resolved route + pi-ai `Context.thinking.level`. Slash menu wires `/clear` / `/retry` / `/rewind` to session ops; other 13 entries show "Coming soon". | Composer bottom bar + Model/Reasoning popover + SlashMenu | `session:clear-messages` + `session:rewind` new IPC; `ChatMessage.metadata` begins consumption; `reasoningLevel` enum migrates 3→4 | popover render/click; metadata write-through; session-handlers override read; slash 3 command session actions |
@@ -179,13 +179,14 @@ export function getModelHandle(
     })
   }
 
-  // All API-key paths (preset & custom alike) → openai-compat
+  // All API-key paths (preset & custom alike) → openaiCompletions
+  // (pi-ai 0.74.2 actual: import * as openaiCompletions from '@earendil-works/pi-ai/openai-completions')
   const apiKey = profile.apiKeySource === 'env'
     ? process.env[profile.apiKeyEnv!] ?? ''
     : profile.apiKey
-  return piAi.getModel('openai-compat', modelSlug, {
+  return openaiCompletions.getModel(modelSlug, {
     baseURL: profile.baseURL,
-    auth: { kind: 'api-key', apiKey },
+    apiKey,
   })
 }
 ```
@@ -431,7 +432,7 @@ The P6+ piece is the pipeline-side routing tool — orthogonal to composer popov
 | # | Risk | Severity | Mitigation |
 |---|---|---|---|
 | 1 | **P5-1 atomic commit size** (~30-50 files / ~2000 LOC churn). `git bisect` over a single squash is useless. | High | Internal sequence of 5-8 commits inside the P5-1 worktree (add pi-runner → add model-handle → add pi-mock → rewrite architect → ... → delete old llm/* → omo-adapter patch). Each commit passes `pnpm test` independently. Sub-project boundary stays one logical unit. |
-| 2 | **pi-ai 0.75.5 still actively evolving.** Future bumps may shift event shapes. | Medium | Strict pin exact version at P5-1. Bumps are separate tasks; live integration test serves as bump smoke gate. |
+| 2 | **pi-ai 0.74.2 on legacy-node20 track; upstream won't backport fixes.** Future pi-ai 0.76+ improvements stay on Node 22+ track. | Medium | Accepted trade-off — Node 20 LTS constraint stays. Strict pin exact version at P5-1. Future forced bump (e.g. when OAuth/event-shape changes land in pi-ai 0.76+) is an independent "infra bump" sub-project (Node 22 + Electron 35+ + pi-ai latest), decoupled from P5/P6 sequencing. Live integration test serves as smoke gate when that bump happens. |
 | 3 | **Pipeline behavioral regression.** pi-ai may serialize system messages or tool defs differently from `OpenAILikeClient`. Unit tests use mocked LLM and won't catch this. | Medium | P5-1 must run gated live `p5-pipeline-real.test` (PI_AI_LIVE_KEY env, cheap model like `gpt-4o-mini`, budget ≤$0.10 per run) — full chapter generation end-to-end, file written to disk. |
 | 4 | **ProseClassMixing guard ↔ new pi-ai model ids.** `model-classes.ts` enumeration may miss new ids; guard silently degrades. | Low | P5-1 plan: one-shot import pi-ai's model registry into `model-classes.ts`; unknown ids continue current fallback (skip check). Document loudly. |
 | 5 | **verbose-prompt logger schema break.** Old flat-messages JSON dumps vs new pi-ai Context (content blocks). | Low | Historical logs archived as-is; new logs use new shape. No backward shim. Update dev docs. |
