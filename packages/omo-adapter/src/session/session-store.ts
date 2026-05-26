@@ -21,6 +21,7 @@ import {
   FileSystemSnapshotStore,
   InMemorySnapshotStore,
   InstrumentedLLMClient,
+  MockAgentRuntime,
   NoopArchiveStore,
   Pipeline,
   Router,
@@ -31,6 +32,7 @@ import {
   type LLMClient,
   type SnapshotStore,
 } from "@muses/writing-core";
+import type { AgentName, PipelinePhase } from "@muses/writing-contracts";
 import {
   ArchitectAgent,
   AuditorAgent,
@@ -178,12 +180,44 @@ export class SessionStore {
         ? { baselineSize: init.styleBaselineSize }
         : {}),
     });
+    // P5-1 T6: bridge runtime through the existing InstrumentedLLMClient so
+    // the llm.call + degradation bus events still fire from omo-adapter's
+    // probe / smoke harness. Production wiring (book-manager.ts in desktop)
+    // uses PiAiAgentRuntime directly; this bridge is omo-adapter's parallel.
+    const runtime = new MockAgentRuntime().setDefault(async (req) => {
+      const messages = req.messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+      const response = await llm.chat({
+        agent: req.agent as AgentName,
+        stage: req.stage as PipelinePhase,
+        bookId: req.bookId,
+        ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+        messages,
+        route: req.route,
+        ...(req.signal ? { signal: req.signal } : {}),
+      });
+      return {
+        content: response.content,
+        sessionId: req.sessionId ?? "session-omo",
+        ...(response.usage
+          ? {
+              tokens: {
+                prompt: response.usage.prompt,
+                completion: response.usage.completion,
+              },
+            }
+          : {}),
+      };
+    });
     const pipeline = new Pipeline({
       bus: eventBus,
       router,
       snapshotStore,
       registry,
       llm,
+      runtime,
       bookId: init.bookId,
       styleBaselineStore,
       archiveStore,

@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { SubagentSpawnRequest } from '@muses/writing-contracts'
 import type {
   AgentContext,
   EventBus,
   InstrumentedLLMClient,
+  AgentRuntimeRequest,
+  AgentRuntimeResult,
 } from '@muses/writing-core'
+import { MockAgentRuntime } from '@muses/writing-core'
 import {
   FoundationReviewerAgent,
   parseReviewResult,
@@ -133,39 +135,39 @@ describe('parseReviewResult', () => {
 describe("FoundationReviewerAgent — signal threading (P3-2-1.5)", () => {
   it("forwards ctx.signal to subagent.spawn", async () => {
     let observedSignal: AbortSignal | undefined
-    const fakeSubagent = {
-      spawn: vi.fn(async (req: SubagentSpawnRequest) => {
-        observedSignal = req.signal
-        return {
-          content: [
-            "=== DIMENSION: 1 ===",
-            "分数：85",
-            "意见：ok",
-            "=== DIMENSION: 2 ===",
-            "分数：80",
-            "意见：ok",
-            "=== DIMENSION: 3 ===",
-            "分数：80",
-            "意见：ok",
-            "=== DIMENSION: 4 ===",
-            "分数：85",
-            "意见：ok",
-            "=== DIMENSION: 5 ===",
-            "分数：85",
-            "意见：ok",
-            "=== OVERALL ===",
-            "总分：83",
-            "通过：是",
-            "总评：ok",
-          ].join("\n"),
-          sessionId: "s1",
-        }
-      }),
-    }
+    const responder = vi.fn(async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      observedSignal = req.signal
+      return {
+        content: [
+          "=== DIMENSION: 1 ===",
+          "分数：85",
+          "意见：ok",
+          "=== DIMENSION: 2 ===",
+          "分数：80",
+          "意见：ok",
+          "=== DIMENSION: 3 ===",
+          "分数：80",
+          "意见：ok",
+          "=== DIMENSION: 4 ===",
+          "分数：85",
+          "意见：ok",
+          "=== DIMENSION: 5 ===",
+          "分数：85",
+          "意见：ok",
+          "=== OVERALL ===",
+          "总分：83",
+          "通过：是",
+          "总评：ok",
+        ].join("\n"),
+        sessionId: "s1",
+      }
+    })
+    const runtime = new MockAgentRuntime().setDefault(responder)
     const agent = new FoundationReviewerAgent({ language: "zh" })
     const controller = new AbortController()
     const ctx = {
-      subagent: fakeSubagent,
+      subagent: { spawn: vi.fn() },
+      runtime,
       llm: {} as InstrumentedLLMClient,
       bus: {} as EventBus,
       bookId: "bk1",
@@ -193,6 +195,7 @@ describe("FoundationReviewerAgent — signal threading (P3-2-1.5)", () => {
       },
       ctx,
     )
+    expect(responder).toHaveBeenCalled()
     expect(observedSignal).toBe(controller.signal)
   })
 })

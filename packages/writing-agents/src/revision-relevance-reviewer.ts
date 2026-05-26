@@ -77,13 +77,15 @@ export class RevisionRelevanceReviewerAgent extends BaseAgent<
     const systemPrompt = buildRelevanceSystemPrompt()
     const userMessage = buildRelevanceUserMessage(input)
 
-    const result = await ctx.subagent.spawn({
+    const result = await ctx.runtime.execute({
       agent: this.name,
       stage: ctx.stage,
       bookId: ctx.bookId,
       ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
-      systemMessage: systemPrompt,
-      userMessage,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userMessage },
+      ],
       route: ctx.route,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     })

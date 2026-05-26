@@ -19,6 +19,7 @@ import {
   MockProvider,
   Pipeline,
   Router,
+  MockAgentRuntime,
 } from "@muses/writing-core";
 import {
   type Character,
@@ -284,6 +285,32 @@ function buildBook(): {
     .whenAgent("你是中文网文 structural 审稿子模块", AUDITOR_STRUCTURAL_CANNED);
 
   const llm = new InstrumentedLLMClient(provider, bus);
+
+  // Bridge runtime through InstrumentedLLMClient so the llm.call + degradation
+  // bus events still fire (smoke tests assert on bus history).
+  const runtime = new MockAgentRuntime().setDefault(async (req) => {
+    const messages = req.messages.map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+    const response = await llm.chat({
+      agent: req.agent as any,
+      stage: req.stage as any,
+      bookId: req.bookId,
+      ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+      messages,
+      route: req.route,
+      ...(req.signal ? { signal: req.signal } : {}),
+    });
+    return {
+      content: response.content,
+      sessionId: req.sessionId ?? "session-mock",
+      ...(response.usage
+        ? { tokens: { prompt: response.usage.prompt, completion: response.usage.completion } }
+        : {}),
+    };
+  });
+
   const registry = new AgentRegistry();
   registry.register(new PlannerAgent());
   registry.register(new ComposerAgent());
@@ -317,6 +344,7 @@ function buildBook(): {
     snapshotStore,
     registry,
     llm,
+    runtime,
     bookId: "book-tunpian",
     initialState,
   });

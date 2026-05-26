@@ -13,6 +13,7 @@ import {
   InstrumentedLLMClient,
   MockProvider,
   StandaloneSubagentClient,
+  MockAgentRuntime,
 } from "@muses/writing-core";
 import {
   emptyRuntimeState,
@@ -33,8 +34,31 @@ function buildHarness(): { ctx: AgentContext; provider: MockProvider } {
     temperature: 0.3,
     matched: true,
   };
+  const runtime = new MockAgentRuntime().setDefault(async (req) => {
+    const messages = req.messages.map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+    const response = await llm.chat({
+      agent: req.agent as any,
+      stage: req.stage as any,
+      bookId: req.bookId,
+      ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+      messages,
+      route: req.route,
+      ...(req.signal ? { signal: req.signal } : {}),
+    });
+    return {
+      content: response.content,
+      sessionId: req.sessionId ?? "session-mock",
+      ...(response.usage
+        ? { tokens: { prompt: response.usage.prompt, completion: response.usage.completion } }
+        : {}),
+    };
+  });
   const ctx: AgentContext = {
     subagent,
+    runtime,
     llm,
     bus,
     bookId: "book-test",

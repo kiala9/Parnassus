@@ -212,6 +212,18 @@ vi.mock('@muses/writing-core', () => {
     }
   }
 
+  class PiAiAgentRuntime {
+    readonly providerStore: unknown
+    readonly bus: unknown
+    constructor(providerStore: unknown, bus: unknown) {
+      this.providerStore = providerStore
+      this.bus = bus
+    }
+    async execute() {
+      return { content: '', sessionId: 'session-mock' }
+    }
+  }
+
   return {
     AgentRegistry,
     DecisionsLog,
@@ -219,6 +231,7 @@ vi.mock('@muses/writing-core', () => {
     FileSystemArchiveStore,
     FileSystemSnapshotStore,
     InstrumentedLLMClient,
+    PiAiAgentRuntime,
     Pipeline,
     Router,
     StandaloneSubagentClient,
