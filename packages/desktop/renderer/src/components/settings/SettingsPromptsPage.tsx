@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { usePrompts } from '../../contexts/PromptsContext'
 import type { Prompt } from '../../../../shared/ipc-contract'
 import { AddPromptModal } from './AddPromptModal'
-import { IconChevronDown, IconChevronRight, IconFolder, IconPlus, IconSearch } from '../icons'
+import { IconChevronDown, IconChevronRight, IconFileText, IconFolder, IconPlus, IconSearch } from '../icons'
 
 export interface SettingsPromptsPageProps {
   initialSelectedId?: string
@@ -115,42 +115,45 @@ export function SettingsPromptsPage({ initialSelectedId }: SettingsPromptsPagePr
             <IconPlus size={11} />
           </button>
         </div>
-        {filteredGroups.map((g) => (
-          <div key={g.id} className="prom-list-group">
-            <button
-              className="prom-group-head"
-              onClick={() => setOpenGroups((s) => ({ ...s, [g.id]: !s[g.id] }))}
-            >
-              <span className="prom-group-chev">
-                {openGroups[g.id] ? <IconChevronDown size={10} /> : <IconChevronRight size={10} />}
-              </span>
-              <IconFolder size={12} />
-              <span className="prom-group-label">{g.label}</span>
-              <span className="prom-group-count">{g.items.length}</span>
-            </button>
-            {openGroups[g.id] && (
-              <div className="prom-group-body">
-                {g.items.length === 0 ? (
-                  <div className="prom-group-empty">
-                    {g.id === 'custom' ? 'No custom prompts yet.' : '（空）'}
-                  </div>
-                ) : g.items.map((p) => {
-                  const tag = tagLabel(p, ctx.roleBindings)
-                  return (
-                    <button
-                      key={p.id}
-                      className={`prom-item${activeId === p.id ? ' is-active' : ''}`}
-                      onClick={() => setActiveId(p.id)}
-                    >
-                      <span className="prom-item-label">{p.label}</span>
-                      {tag && <span className={`prom-tag prom-tag-${tag.replace(/\s/g, '-')}`}>{tag}</span>}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        ))}
+        <div className="prom-list-body">
+          {filteredGroups.map((g) => (
+            <div key={g.id} className="prom-list-group">
+              <button
+                className="prom-group-head"
+                onClick={() => setOpenGroups((s) => ({ ...s, [g.id]: !s[g.id] }))}
+              >
+                <span className="prom-group-chev">
+                  {openGroups[g.id] ? <IconChevronDown size={10} /> : <IconChevronRight size={10} />}
+                </span>
+                <IconFolder size={12} />
+                <span className="prom-group-label">{g.label}</span>
+                <span className="prom-group-count">{g.items.length}</span>
+              </button>
+              {openGroups[g.id] && (
+                <div className="prom-group-body">
+                  {g.items.length === 0 ? (
+                    <div className="prom-group-empty">
+                      {g.id === 'custom' ? 'No custom prompts yet.' : '（空）'}
+                    </div>
+                  ) : g.items.map((p) => {
+                    const tag = tagLabel(p, ctx.roleBindings)
+                    return (
+                      <button
+                        key={p.id}
+                        className={`prom-item${activeId === p.id ? ' is-active' : ''}`}
+                        onClick={() => setActiveId(p.id)}
+                      >
+                        <IconFileText size={11} />
+                        <span className="prom-item-label">{p.label}</span>
+                        {tag && <span className={`prom-tag prom-tag-${tag.replace(/\s/g, '-')}`}>{tag}</span>}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
       </aside>
 
       <div className="prom-detail">

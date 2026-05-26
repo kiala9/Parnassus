@@ -1696,6 +1696,17 @@
   font: 400 12px var(--font-sans); color: var(--text-1);
 }
 
+.prom-list-body {
+  /* P4-4 polish-2: groups need a scrollable wrapper inside .prom-list so the
+     sticky search/+ head stays put while the catalog scrolls (mirrors the
+     .prov-list / .prov-list-body split in ProviderList). */
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
 .prom-list-group { display: flex; flex-direction: column; }
 .prom-group-head {
   display: flex; align-items: center; gap: 6px;
