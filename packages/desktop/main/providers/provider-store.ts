@@ -5,6 +5,13 @@ import { PRESET_CATALOG } from './preset-catalog'
 
 const REDACTED_API_KEY = '***'
 const SCHEMA_VERSION = 1
+const OPENCODE_GO_PRESET_ID = 'opencode-go'
+const OPENCODE_GO_LEGACY_BASE_URL = 'https://api.opencode.go/v1'
+const OPENCODE_GO_BASE_URL = 'https://opencode.ai/zen/go/v1'
+const OPENCODE_GO_MODEL_SLUG_MIGRATIONS = new Map([
+  ['opencode-go/deepseek-flash', 'deepseek-v4-flash'],
+  ['opencode-go/deepseek-thinking', 'deepseek-v4-pro'],
+])
 
 interface StoredProfileV1 extends Omit<ProviderProfile, 'apiKey'> {
   encryptedApiKey: string
@@ -65,7 +72,10 @@ function loadProfiles(): StoredProfileV1[] {
   // v0 profile entries (electron-store defaults injection + earlier fast-
   // path-too-eager bug) — detect that mixed state and re-migrate.
   if (raw.schemaVersion === SCHEMA_VERSION && profilesRaw.every(isV1Shape)) {
-    return profilesRaw.filter(isValidV1Profile) as StoredProfileV1[]
+    const validProfiles = profilesRaw.filter(isValidV1Profile) as StoredProfileV1[]
+    const migrated = applyKnownPresetMigrations(validProfiles)
+    if (migrated.changed) saveProfiles(migrated.profiles)
+    return migrated.profiles
   }
   // v0 → v1 (covers fresh v0 files AND half-migrated files with stale v0 entries)
   const upgraded: StoredProfileV1[] = []
@@ -98,8 +108,9 @@ function loadProfiles(): StoredProfileV1[] {
     })
   }
   // Persist upgraded shape so next read is fast-path
-  store.store = { schemaVersion: SCHEMA_VERSION, profiles: upgraded }
-  return upgraded
+  const migrated = applyKnownPresetMigrations(upgraded)
+  store.store = { schemaVersion: SCHEMA_VERSION, profiles: migrated.profiles }
+  return migrated.profiles
 }
 
 /** Cheap v1-shape detector: every v1 profile has `kind` and `models[]`. */
@@ -127,6 +138,38 @@ function isValidV1Profile(p: unknown): boolean {
 
 function saveProfiles(profiles: StoredProfileV1[]): void {
   store.store = { schemaVersion: SCHEMA_VERSION, profiles }
+}
+
+function applyKnownPresetMigrations(
+  profiles: StoredProfileV1[],
+): { profiles: StoredProfileV1[]; changed: boolean } {
+  let changed = false
+  const migratedProfiles = profiles.map((profile) => {
+    const migrated = migrateKnownPresetProfile(profile)
+    if (migrated !== profile) changed = true
+    return migrated
+  })
+  return { profiles: migratedProfiles, changed }
+}
+
+function migrateKnownPresetProfile(profile: StoredProfileV1): StoredProfileV1 {
+  if (profile.kind !== 'preset' || (profile.presetId ?? profile.id) !== OPENCODE_GO_PRESET_ID) {
+    return profile
+  }
+
+  let changed = false
+  const models = profile.models.map((model) => {
+    const slug = OPENCODE_GO_MODEL_SLUG_MIGRATIONS.get(model.slug)
+    if (!slug) return model
+    changed = true
+    return { ...model, slug }
+  })
+  const baseURL = profile.baseURL === OPENCODE_GO_LEGACY_BASE_URL
+    ? OPENCODE_GO_BASE_URL
+    : profile.baseURL
+  if (baseURL !== profile.baseURL) changed = true
+
+  return changed ? { ...profile, baseURL, models } : profile
 }
 
 // ── projection ────────────────────────────────────────────────────────────

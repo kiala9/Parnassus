@@ -62,12 +62,17 @@ describe('PRESET_CATALOG', () => {
     expect(reasoner.profile?.contextTokens).toBe(64000)
 
     const opencodeGo = PRESET_CATALOG.find((p) => p.id === 'opencode-go')!
-    const dsv4Flash = opencodeGo.defaultModels.find((m) => m.slug === 'opencode-go/deepseek-flash')!
-    const dsv4Pro = opencodeGo.defaultModels.find((m) => m.slug === 'opencode-go/deepseek-thinking')!
+    const dsv4Flash = opencodeGo.defaultModels.find((m) => m.slug === 'deepseek-v4-flash')!
+    const dsv4Pro = opencodeGo.defaultModels.find((m) => m.slug === 'deepseek-v4-pro')!
     expect(dsv4Flash.profile?.reasoningEfforts).toEqual(['default', 'low', 'medium', 'high', 'max'])
     expect(dsv4Pro.profile?.reasoningEfforts).toEqual(['default', 'low', 'medium', 'high', 'max'])
     expect(dsv4Flash.profile?.contextTokens).toBe(1000000)
     expect(dsv4Pro.profile?.contextTokens).toBe(200000)
+  })
+
+  it('uses the verified OpenCode Go OpenAI-compatible endpoint', () => {
+    const opencodeGo = PRESET_CATALOG.find((p) => p.id === 'opencode-go')!
+    expect(opencodeGo.baseURL).toBe('https://opencode.ai/zen/go/v1')
   })
 
   it('baseURL begins with http:// or https://', () => {

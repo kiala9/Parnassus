@@ -42,13 +42,13 @@ const providers: ProviderProfile[] = [
     label: 'OpenCode Go',
     kind: 'preset',
     presetId: 'opencode-go',
-    baseURL: 'https://api.opencode.go/v1',
+    baseURL: 'https://opencode.ai/zen/go/v1',
     apiKeySource: 'env',
     apiKeyEnv: 'OPENCODE_API_KEY',
     apiKey: '***',
     models: [
       {
-        slug: 'opencode-go/deepseek-flash',
+        slug: 'deepseek-v4-flash',
         name: 'DeepSeek V4 Flash',
         enabled: true,
         capabilities: ['CTX:1000K', '推理'],
@@ -154,7 +154,7 @@ describe('Composer', () => {
 
     await waitFor(() => expect(onSend).toHaveBeenCalled())
     expect(onSend).toHaveBeenCalledWith('hello dsv4', {
-      modelOverride: 'opencode-go::opencode-go/deepseek-flash',
+      modelOverride: 'opencode-go::deepseek-v4-flash',
       reasoningLevel: 'default',
     })
   })

@@ -56,19 +56,18 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
   {
     id: 'opencode-go',
     label: 'OpenCode Go',
-    // TODO P4-1 T1: verify actual endpoint before ship
-    baseURL: 'https://api.opencode.go/v1',
+    baseURL: 'https://opencode.ai/zen/go/v1',
     envVar: 'OPENCODE_API_KEY',
     letter: 'G',
     tone: '#3f4a5e',
     defaultModels: [
-      { slug: 'opencode-go/deepseek-flash',    name: 'DeepSeek V4 Flash', capabilities: ['CTX:1000K','推理','工具'], profile: {
+      { slug: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash', capabilities: ['CTX:1000K','推理','工具'], profile: {
         contextTokens: 1000000,
         reasoningEfforts: ['default', 'low', 'medium', 'high', 'max'],
         inputModalities: ['text'],
         outputModalities: ['text'],
       } },
-      { slug: 'opencode-go/deepseek-thinking', name: 'DeepSeek V4 Pro',   capabilities: ['CTX:200K','推理','工具','视觉'], profile: {
+      { slug: 'deepseek-v4-pro',   name: 'DeepSeek V4 Pro',   capabilities: ['CTX:200K','推理','工具','视觉'], profile: {
         contextTokens: 200000,
         reasoningEfforts: ['default', 'low', 'medium', 'high', 'max'],
         inputModalities: ['text', 'image'],

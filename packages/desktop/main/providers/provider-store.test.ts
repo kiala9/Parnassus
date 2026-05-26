@@ -347,6 +347,48 @@ describe('providerStore', () => {
       expect(sel?.provider.id).toBe('opencode-go-test')
       expect(sel?.model.slug).toBe('deepseek-v4-flash')
     })
+
+    it('migrates stale OpenCode Go preset data in v1 profiles', async () => {
+      const { providerStore } = await import('./provider-store')
+      ;(global as any).__setStoreRaw?.({
+        schemaVersion: 1,
+        profiles: [
+          {
+            id: 'opencode-go',
+            label: 'OpenCode Go',
+            kind: 'preset',
+            presetId: 'opencode-go',
+            baseURL: 'https://api.opencode.go/v1',
+            apiKeySource: 'manual',
+            encryptedApiKey: 'enc:sk-test',
+            models: [
+              {
+                slug: 'opencode-go/deepseek-flash',
+                name: 'DeepSeek V4 Flash',
+                enabled: true,
+                capabilities: ['CTX:1000K', '推理', '工具'],
+              },
+              {
+                slug: 'opencode-go/deepseek-thinking',
+                name: 'DeepSeek V4 Pro',
+                enabled: true,
+                capabilities: ['CTX:200K', '推理', '工具', '视觉'],
+              },
+            ],
+            temperature: 0.7,
+            isEnabled: true,
+          },
+        ],
+      })
+
+      const [profile] = providerStore.list()
+      expect(profile?.baseURL).toBe('https://opencode.ai/zen/go/v1')
+      expect(profile?.models.map((m) => m.slug)).toEqual([
+        'deepseek-v4-flash',
+        'deepseek-v4-pro',
+      ])
+      expect(providerStore.getDefaultLLM()?.model.slug).toBe('deepseek-v4-flash')
+    })
   })
 
   describe('getDefaultLLM', () => {

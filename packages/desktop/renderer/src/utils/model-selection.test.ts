@@ -130,7 +130,7 @@ describe('model-selection helpers', () => {
         label: 'OpenCode Go',
         kind: 'preset',
         presetId: 'opencode-go',
-        baseURL: 'https://api.opencode.go/v1',
+        baseURL: 'https://opencode.ai/zen/go/v1',
         apiKeySource: 'env',
         apiKeyEnv: 'OPENCODE_API_KEY',
         apiKey: '***',

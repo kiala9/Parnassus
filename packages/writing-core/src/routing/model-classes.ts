@@ -74,8 +74,8 @@ const MODEL_CLASS_MAP: ReadonlyMap<string, ModelClass> = new Map([
   ["deepseek-reasoner", "opus"],
   ["deepseek-flash", "mini"],
   ["deepseek-thinking", "opus"],
-  ["opencode-go/deepseek-flash", "mini"],
-  ["opencode-go/deepseek-thinking", "opus"],
+  ["deepseek-v4-flash", "mini"],
+  ["deepseek-v4-pro", "opus"],
   // Qwen
   ["qwen-max", "sonnet"],
   ["qwen-plus", "sonnet"],

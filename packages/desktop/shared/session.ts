@@ -22,8 +22,8 @@ export type ReasoningEffort =
 
 /**
  * Composite key encoding (providerId, modelSlug) into one string for IPC
- * transport. Uses `::` as delimiter because OpenCode-style model slugs
- * already contain `/` (e.g. `opencode-go/deepseek-flash`).
+ * transport. Uses `::` as delimiter because provider-prefixed model slugs
+ * can contain `/` (e.g. `provider/model-name`).
  *
  * Parse with the first occurrence of `::` (provider ids never contain `::`).
  */
