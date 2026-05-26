@@ -55,6 +55,7 @@ interface MockPipelineOptions {
   bookId: string
   archiveStore: unknown
   subagent: unknown
+  runtime: unknown
   initialState?: MockRuntimeState
   initialChapter?: number
 }
@@ -112,6 +113,10 @@ const testState = vi.hoisted(() => ({
   snapshotsByRoot: new Map<string, readonly MockSnapshot[]>(),
   decisionsLogInstances: [] as MockDecisionsLogInstance[],
   setLogsTailRoot: vi.fn(),
+  buildAgentRuntime: vi.fn((bus: unknown): { kind: 'runtime'; bus: unknown } => ({
+    kind: 'runtime',
+    bus,
+  })),
 }))
 
 vi.mock('@muses/writing-contracts', () => ({
@@ -277,6 +282,14 @@ vi.mock('../ipc/logs-tail', () => ({
   setLogsTailRoot: testState.setLogsTailRoot,
 }))
 
+vi.mock('../pipeline-host', () => ({
+  PipelineHost: {
+    get: vi.fn(() => ({
+      buildAgentRuntime: testState.buildAgentRuntime,
+    })),
+  },
+}))
+
 const tempRoots: string[] = []
 
 function emptyRuntimeState(): MockRuntimeState {
@@ -373,6 +386,7 @@ describe('bookManager', () => {
     testState.snapshotsByRoot.clear()
     testState.decisionsLogInstances.length = 0
     testState.setLogsTailRoot.mockClear()
+    testState.buildAgentRuntime.mockClear()
   })
 
   afterEach(async () => {
@@ -428,6 +442,12 @@ describe('bookManager', () => {
     expect(testState.createClientFromProfile).toHaveBeenCalledWith(
       makeProfile(),
     )
+    const pipeline = testState.pipelineInstances.at(-1)
+    expect(testState.buildAgentRuntime).toHaveBeenCalledWith(pipeline?.options.bus)
+    expect(pipeline?.options.runtime).toEqual({
+      kind: 'runtime',
+      bus: pipeline?.options.bus,
+    })
     expect(testState.registryInstances.at(-1)?.registeredNames).toEqual([
       'architect',
       'planner',

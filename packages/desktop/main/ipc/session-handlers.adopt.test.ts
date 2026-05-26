@@ -2,15 +2,17 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { EventBus } from '@muses/writing-core'
 import { SessionStore } from '../sessions/session-store'
 import { SessionHandlers } from './session-handlers'
 
 describe('SessionHandlers.adoptToBook', () => {
   let tmp: string
   let store: SessionStore
+  let bus: EventBus
   let bookManager: { getCurrent: () => { summary: { path: string; bookId: string } } | null }
-  let providerStore: { getActive: () => { defaultModel: string; temperature: number } | null }
-  let pipelineHost: { buildSubagentClient: () => never }
+  let providerStore: { getActive: () => { id: string; defaultModel: string; temperature: number } | null }
+  let pipelineHost: { buildAgentRuntime: () => never }
   let bookManagerCreate: ReturnType<typeof vi.fn>
   let broadcast: ReturnType<typeof vi.fn>
   let handlers: SessionHandlers
@@ -18,10 +20,11 @@ describe('SessionHandlers.adoptToBook', () => {
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), 'muses-adopt-test-'))
     store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    bus = new EventBus()
     bookManager = { getCurrent: () => null }
-    providerStore = { getActive: () => ({ defaultModel: 'gpt', temperature: 0.7 }) }
+    providerStore = { getActive: () => ({ id: 'provider-1', defaultModel: 'gpt', temperature: 0.7 }) }
     pipelineHost = {
-      buildSubagentClient: () => {
+      buildAgentRuntime: () => {
         throw new Error('not used in adopt tests')
       },
     }
@@ -36,6 +39,7 @@ describe('SessionHandlers.adoptToBook', () => {
       bookManager: bookManager as never,
       providerStore: providerStore as never,
       pipelineHost: pipelineHost as never,
+      bus,
       broadcast,
       bookManagerCreate,
     })

@@ -1,8 +1,8 @@
 import { ipcMain, BrowserWindow } from 'electron'
-import type { SubagentClient } from '@muses/writing-contracts'
 import type {
-  ChatMessage as LlmChatMessage,
-  InstrumentedLLMClient,
+  AgentMessage,
+  AgentRuntime,
+  EventBus,
 } from '@muses/writing-core'
 import { genId } from '@muses/writing-core'
 import type {
@@ -18,16 +18,14 @@ import type {
   SessionRef,
 } from '../../shared/session'
 import type { SessionStore } from '../sessions/session-store'
-import {
-  lookupSystemPrompt,
-  pickAgentName,
-} from '../sessions/system-prompts'
+import { lookupSystemPrompt } from '../sessions/system-prompts'
 
 // Type-only interfaces matching the shapes we need from existing stores.
 interface BookManagerLike {
   getCurrent(): { summary: { path: string; bookId: string } } | null
 }
 interface ProviderLike {
+  id: string
   defaultModel: string
   temperature: number
 }
@@ -35,8 +33,7 @@ interface ProviderStoreLike {
   getActive(): ProviderLike | null
 }
 interface PipelineHostLike {
-  buildSubagentClient(bus?: unknown): SubagentClient
-  buildLLMClient(): InstrumentedLLMClient
+  buildAgentRuntime(bus: EventBus): AgentRuntime
 }
 
 function activeMessages(session: Session): ChatMessage[] {
@@ -51,6 +48,7 @@ export interface SessionHandlersDeps {
   bookManager: BookManagerLike
   providerStore: ProviderStoreLike
   pipelineHost: PipelineHostLike
+  bus: EventBus
   /**
    * Bound reference to bookManager.create. Optional because only adoptToBook
    * needs it; basic-channel handlers don't. Production passes
@@ -121,26 +119,26 @@ export class SessionHandlers {
     const provider = this.deps.providerStore.getActive()
     if (!provider) throw new Error('No active provider configured')
 
-    const llm = this.deps.pipelineHost.buildLLMClient()
+    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
     const systemMsg = lookupSystemPrompt(session.systemPromptKey)
     // Build multi-turn message history: last 20 user/assistant pairs from
     // the active visible messages, then the new userText as the latest user msg.
     const history = takeLastTurns(activeMessages(session), 20)
-    const llmMessages: LlmChatMessage[] = [
+    const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
       { role: 'user', content: input.text },
     ]
 
     const startedAt = Date.now()
-    const response = await llm.chat({
-      agent: pickAgentName(session) as 'reviser' | 'planner',
-      stage: 'chat' as Parameters<InstrumentedLLMClient['chat']>[0]['stage'],
+    const result = await runtime.execute({
+      agent: 'chat',
+      stage: 'chat',
       bookId: session.bookId ?? 'scratch',
-      messages: llmMessages,
+      messages,
       route: {
         matched: false,
-        provider: 'openai-like',
+        provider: provider.id,
         model: provider.defaultModel,
         temperature: provider.temperature,
       },
@@ -149,12 +147,13 @@ export class SessionHandlers {
     const { userMsg, assistantMsg } = this.deps.store.appendMessages(
       this.appendLocFor(session, {
         userText: input.text,
-        assistantText: response.content,
-        ...(response.usage ? { assistantTokens: response.usage } : {}),
+        assistantText: result.content,
+        ...(result.tokens ? { assistantTokens: result.tokens } : {}),
         llmCallDetail: {
           model: provider.defaultModel,
           latencyMs,
-          ...(response.usage ? { tokens: response.usage } : {}),
+          ...(result.tokens ? { tokens: result.tokens } : {}),
+          ...(result.cost !== undefined ? { cost: result.cost } : {}),
         },
       }),
     )
@@ -222,11 +221,12 @@ export class SessionHandlers {
       assistantText: response.content,
       versionGroupId,
       versionIndex: newIndex,
-      ...(response.usage ? { assistantTokens: response.usage } : {}),
+      ...(response.tokens ? { assistantTokens: response.tokens } : {}),
       llmCallDetail: {
         model: provider.defaultModel,
         latencyMs: response.latencyMs,
-        ...(response.usage ? { tokens: response.usage } : {}),
+        ...(response.tokens ? { tokens: response.tokens } : {}),
+        ...(response.cost !== undefined ? { cost: response.cost } : {}),
       },
     })
     const updated = this.readEither(session.id)
@@ -281,11 +281,12 @@ export class SessionHandlers {
     const assistantMsg = this.deps.store.appendAssistantOnly({
       ...locBase,
       assistantText: response.content,
-      ...(response.usage ? { assistantTokens: response.usage } : {}),
+      ...(response.tokens ? { assistantTokens: response.tokens } : {}),
       llmCallDetail: {
         model: provider.defaultModel,
         latencyMs: response.latencyMs,
-        ...(response.usage ? { tokens: response.usage } : {}),
+        ...(response.tokens ? { tokens: response.tokens } : {}),
+        ...(response.cost !== undefined ? { cost: response.cost } : {}),
       },
     })
     const updated = this.readEither(session.id)
@@ -463,29 +464,35 @@ export class SessionHandlers {
   private async chatForSession(
     session: Session,
     provider: ProviderLike,
-  ): Promise<{ content: string; usage?: { prompt: number; completion: number }; latencyMs: number }> {
-    const llm = this.deps.pipelineHost.buildLLMClient()
+  ): Promise<{
+    content: string
+    tokens?: { prompt: number; completion: number }
+    cost?: number
+    latencyMs: number
+  }> {
+    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
     const systemMsg = lookupSystemPrompt(session.systemPromptKey)
-    const llmMessages: LlmChatMessage[] = [
+    const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
       ...activeMessages(session).map((m) => ({ role: m.role, content: m.content })),
     ]
     const startedAt = Date.now()
-    const response = await llm.chat({
-      agent: pickAgentName(session) as 'reviser' | 'planner',
-      stage: 'chat' as Parameters<InstrumentedLLMClient['chat']>[0]['stage'],
+    const result = await runtime.execute({
+      agent: 'chat',
+      stage: 'chat',
       bookId: session.bookId ?? 'scratch',
-      messages: llmMessages,
+      messages,
       route: {
         matched: false,
-        provider: 'openai-like',
+        provider: provider.id,
         model: provider.defaultModel,
         temperature: provider.temperature,
       },
     })
     return {
-      content: response.content,
-      ...(response.usage ? { usage: response.usage } : {}),
+      content: result.content,
+      ...(result.tokens ? { tokens: result.tokens } : {}),
+      ...(result.cost !== undefined ? { cost: result.cost } : {}),
       latencyMs: Date.now() - startedAt,
     }
   }

@@ -2,17 +2,22 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { EventEmitter } from 'node:events'
 import { SessionStore } from '../sessions/session-store'
 import { SessionHandlers } from './session-handlers'
-import type { SubagentClient } from '@muses/writing-contracts'
+import {
+  EventBus,
+  type AgentRuntime,
+  type AgentRuntimeRequest,
+  type AgentRuntimeResult,
+} from '@muses/writing-core'
 
-function makeMockSubagent(content = 'mocked assistant reply'): SubagentClient {
+function makeMockRuntime(content = 'mocked assistant reply'): AgentRuntime {
   return {
-    spawn: vi.fn().mockResolvedValue({
+    execute: vi.fn().mockResolvedValue({
       content,
       sessionId: 'mock-session-1',
       tokens: { prompt: 10, completion: 5 },
+      cost: 0.004,
     }),
   }
 }
@@ -20,12 +25,11 @@ function makeMockSubagent(content = 'mocked assistant reply'): SubagentClient {
 describe('SessionHandlers (basic 6 channels)', () => {
   let tmp: string
   let store: SessionStore
-  let bus: EventEmitter
+  let bus: EventBus
   let bookManager: { getCurrent: () => { summary: { path: string; bookId: string } } | null }
-  let providerStore: { getActive: () => { defaultModel: string; temperature: number } | null }
+  let providerStore: { getActive: () => { id: string; defaultModel: string; temperature: number } | null }
   let pipelineHost: {
-    buildSubagentClient: () => SubagentClient
-    buildLLMClient: () => { chat: (req: unknown) => Promise<unknown> }
+    buildAgentRuntime: (bus: EventBus) => AgentRuntime
   }
   let broadcast: ReturnType<typeof vi.fn>
   let handlers: SessionHandlers
@@ -34,19 +38,13 @@ describe('SessionHandlers (basic 6 channels)', () => {
     tmp = mkdtempSync(join(tmpdir(), 'muses-handlers-test-'))
     const scratchRoot = join(tmp, 'scratch-sessions')
     store = new SessionStore({ scratchRoot })
-    bus = new EventEmitter()
+    bus = new EventBus()
     bookManager = { getCurrent: () => null }
     providerStore = {
-      getActive: () => ({ defaultModel: 'gpt-mock', temperature: 0.7 }),
+      getActive: () => ({ id: 'provider-1', defaultModel: 'gpt-mock', temperature: 0.7 }),
     }
     pipelineHost = {
-      buildSubagentClient: () => makeMockSubagent(),
-      buildLLMClient: () => ({
-        chat: async () => ({
-          content: 'mocked reply',
-          tokens: { prompt: 5, completion: 3 },
-        }),
-      }),
+      buildAgentRuntime: () => makeMockRuntime('mocked reply'),
     }
     broadcast = vi.fn()
     handlers = new SessionHandlers({
@@ -54,6 +52,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
       bookManager: bookManager as never,
       providerStore: providerStore as never,
       pipelineHost: pipelineHost as never,
+      bus,
       broadcast,
     })
   })
@@ -101,6 +100,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
       bookManager: bookManager as never,
       providerStore: providerStore as never,
       pipelineHost: pipelineHost as never,
+      bus,
       broadcast,
       resolveBookRoot: (bookId) =>
         bookId === 'other-book-id' ? otherBookRoot : null,
@@ -127,6 +127,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
       bookManager: bookManager as never,
       providerStore: providerStore as never,
       pipelineHost: pipelineHost as never,
+      bus,
       broadcast,
       resolveBookRoot: (bookId) =>
         bookId === 'other-book-id' ? otherBookRoot : null,
@@ -150,11 +151,37 @@ describe('SessionHandlers (basic 6 channels)', () => {
 
   it('append-message returns user + assistant, broadcasts session-updated', async () => {
     const ref = await handlers.createScratch({})
+    const execute = vi.fn(async (_req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => ({
+      content: 'mocked reply',
+      sessionId: 'mock-session-1',
+      tokens: { prompt: 5, completion: 3 },
+      cost: 0.012,
+    }))
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute }))
     broadcast.mockClear()
     const result = await handlers.appendMessage({ sessionId: ref.id, text: '帮我看一下' })
     expect(result.userMsg.role).toBe('user')
     expect(result.assistantMsg.role).toBe('assistant')
     expect(result.assistantMsg.content).toBe('mocked reply')
+    expect(result.assistantMsg.tokens).toEqual({ prompt: 5, completion: 3 })
+    expect(pipelineHost.buildAgentRuntime).toHaveBeenCalledWith(bus)
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agent: 'chat',
+        stage: 'chat',
+        route: expect.objectContaining({
+          provider: 'provider-1',
+          model: 'gpt-mock',
+          temperature: 0.7,
+        }),
+      }),
+    )
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.events.at(-1)?.detail).toMatchObject({
+      model: 'gpt-mock',
+      tokens: { prompt: 5, completion: 3 },
+      cost: 0.012,
+    })
     expect(broadcast).toHaveBeenCalledWith(
       'event:session-updated',
       expect.objectContaining({ id: ref.id }),
@@ -178,17 +205,18 @@ describe('SessionHandlers (basic 6 channels)', () => {
       assistantText: 'second assistant',
     })
 
-    // Replace pipelineHost.buildLLMClient with a spy that captures the chat() call
+    // Replace pipelineHost.buildAgentRuntime with a spy that captures execute().
     let capturedMessages: { role: string; content: string }[] | null = null
-    pipelineHost.buildLLMClient = () => ({
-      chat: async (req: { messages: { role: string; content: string }[] }) => {
-        capturedMessages = req.messages
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+        capturedMessages = [...req.messages]
         return {
           content: 'third assistant',
+          sessionId: 'mock-session-1',
           tokens: { prompt: 10, completion: 5 },
         }
       },
-    }) as never
+    })
 
     await handlers.appendMessage({ sessionId: ref.id, text: 'third user' })
 
@@ -215,12 +243,12 @@ describe('SessionHandlers (basic 6 channels)', () => {
       })
     }
     let capturedMessages: { role: string; content: string }[] | null = null
-    pipelineHost.buildLLMClient = () => ({
-      chat: async (req: { messages: { role: string; content: string }[] }) => {
-        capturedMessages = req.messages
-        return { content: 'reply', tokens: { prompt: 1, completion: 1 } }
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+        capturedMessages = [...req.messages]
+        return { content: 'reply', sessionId: 'mock-session-1', tokens: { prompt: 1, completion: 1 } }
       },
-    }) as never
+    })
 
     await handlers.appendMessage({ sessionId: ref.id, text: 'new' })
 
@@ -320,15 +348,13 @@ describe('SessionHandlers (basic 6 channels)', () => {
       userText: 'u2',
       assistantText: 'stale assistant',
     })
-    pipelineHost.buildLLMClient = vi.fn(() => ({
-      chat: async () => ({
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({
+      execute: async () => ({
         content: 'regenerated assistant',
-        provider: 'mock',
-        model: 'gpt-mock',
-        durationMs: 1,
-        usage: { prompt: 7, completion: 2 },
+        sessionId: 'mock-session-1',
+        tokens: { prompt: 7, completion: 2 },
       }),
-    })) as never
+    }))
     broadcast.mockClear()
 
     const result = await handlers.regenerateLast({ sessionId: ref.id })
@@ -359,12 +385,13 @@ describe('SessionHandlers (basic 6 channels)', () => {
     const oldAssistant = sessionBefore.messages.find((m) => m.role === 'assistant')!
     expect(oldAssistant.versionGroupId).toBeUndefined()
 
-    pipelineHost.buildLLMClient = () => ({
-      chat: async () => ({
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: async () => ({
         content: 'regenerated reply',
+        sessionId: 'mock-session-1',
         tokens: { prompt: 5, completion: 5 },
       }),
-    }) as never
+    })
 
     await handlers.regenerateLast({ sessionId: ref.id })
     const sessionAfter = await handlers.read({ id: ref.id })
@@ -380,12 +407,13 @@ describe('SessionHandlers (basic 6 channels)', () => {
   it('set-active-version IPC mutates active and broadcasts session-updated', async () => {
     const ref = await handlers.createScratch({})
     await handlers.appendMessage({ sessionId: ref.id, text: 'hi' })
-    pipelineHost.buildLLMClient = () => ({
-      chat: async () => ({
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: async () => ({
         content: 'regen',
+        sessionId: 'mock-session-1',
         tokens: { prompt: 3, completion: 3 },
       }),
-    }) as never
+    })
     await handlers.regenerateLast({ sessionId: ref.id })
     const session = await handlers.read({ id: ref.id })
     const grp = session.messages.find((m) => m.versionGroupId)!.versionGroupId!
@@ -403,24 +431,25 @@ describe('SessionHandlers (basic 6 channels)', () => {
   it('appendMessage and regenerate-last use ACTIVE version content for multi-turn LLM context', async () => {
     const ref = await handlers.createScratch({})
     await handlers.appendMessage({ sessionId: ref.id, text: 'first user' })
-    pipelineHost.buildLLMClient = () => ({
-      chat: async () => ({
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: async () => ({
         content: 'second-assistant-v2',
+        sessionId: 'mock-session-1',
         tokens: { prompt: 1, completion: 1 },
       }),
-    }) as never
+    })
     await handlers.regenerateLast({ sessionId: ref.id })
     const session1 = await handlers.read({ id: ref.id })
     const grp = session1.messages.find((m) => m.versionGroupId)!.versionGroupId!
     await handlers.setActiveVersion({ sessionId: ref.id, versionGroupId: grp, versionIndex: 0 })
 
     let capturedMessages: { role: string; content: string }[] | null = null
-    pipelineHost.buildLLMClient = () => ({
-      chat: async (req: { messages: { role: string; content: string }[] }) => {
-        capturedMessages = req.messages
-        return { content: 'third', tokens: { prompt: 1, completion: 1 } }
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+        capturedMessages = [...req.messages]
+        return { content: 'third', sessionId: 'mock-session-1', tokens: { prompt: 1, completion: 1 } }
       },
-    }) as never
+    })
     await handlers.appendMessage({ sessionId: ref.id, text: 'second user' })
 
     expect(capturedMessages).not.toBeNull()
@@ -439,12 +468,12 @@ describe('SessionHandlers (basic 6 channels)', () => {
     })
 
     let capturedMessages: { role: string; content: string }[] | null = null
-    pipelineHost.buildLLMClient = () => ({
-      chat: async (req: { messages: { role: string; content: string }[] }) => {
-        capturedMessages = req.messages
-        return { content: 'new reply', tokens: { prompt: 1, completion: 1 } }
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+        capturedMessages = [...req.messages]
+        return { content: 'new reply', sessionId: 'mock-session-1', tokens: { prompt: 1, completion: 1 } }
       },
-    }) as never
+    })
 
     await handlers.editAndResend({
       sessionId: ref.id,
@@ -469,12 +498,12 @@ describe('SessionHandlers (basic 6 channels)', () => {
     })
 
     let capturedMessages: { role: string; content: string }[] | null = null
-    pipelineHost.buildLLMClient = () => ({
-      chat: async (req: { messages: { role: string; content: string }[] }) => {
-        capturedMessages = req.messages
-        return { content: 'fresh retry', tokens: { prompt: 1, completion: 1 } }
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+        capturedMessages = [...req.messages]
+        return { content: 'fresh retry', sessionId: 'mock-session-1', tokens: { prompt: 1, completion: 1 } }
       },
-    }) as never
+    })
 
     await handlers.regenerateLast({ sessionId: ref.id })
 
@@ -493,15 +522,13 @@ describe('SessionHandlers (basic 6 channels)', () => {
       userText: 'old user',
       assistantText: 'old assistant',
     })
-    pipelineHost.buildLLMClient = vi.fn(() => ({
-      chat: async () => ({
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({
+      execute: async () => ({
         content: 'new assistant',
-        provider: 'mock',
-        model: 'gpt-mock',
-        durationMs: 1,
-        usage: { prompt: 6, completion: 3 },
+        sessionId: 'mock-session-1',
+        tokens: { prompt: 6, completion: 3 },
       }),
-    })) as never
+    }))
 
     const result = await handlers.editAndResend({
       sessionId: ref.id,

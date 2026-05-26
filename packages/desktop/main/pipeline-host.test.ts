@@ -100,61 +100,55 @@ describe('pipeline host full chapter run', () => {
   })
 })
 
-import { providerStore } from './providers/provider-store'
-import { PipelineHost } from './pipeline-host'
+import { PipelineHost, ProviderStoreAdapter } from './pipeline-host'
 import {
-  InstrumentedLLMClient,
-  StandaloneSubagentClient,
+  EventBus,
+  PiAiAgentRuntime,
 } from '@muses/writing-core'
+import type { ProviderProfile } from '../shared/ipc-contract'
 
-describe('PipelineHost.buildSubagentClient', () => {
-  let originalGetActive: typeof providerStore.getActive
-
-  beforeEach(() => {
-    originalGetActive = providerStore.getActive.bind(providerStore)
-  })
-
-  afterEach(() => {
-    ;(providerStore as any).getActive = originalGetActive
-  })
-
-  it('throws when no active provider is configured', () => {
-    ;(providerStore as any).getActive = () => null
-    expect(() => PipelineHost.get().buildSubagentClient()).toThrow(
-      /no active provider/i,
-    )
-  })
-
-  it('returns a StandaloneSubagentClient wrapping the active provider', () => {
-    ;(providerStore as any).getActive = () => ({
-      id: 'test-id',
-      label: 'Test Provider',
-      baseURL: 'https://example.com/v1',
-      apiKey: 'sk-test',
-      defaultModel: 'test-model',
+describe('ProviderStoreAdapter', () => {
+  it('bridges desktop ProviderProfile data to writing-core ProviderConfig', () => {
+    const decryptedProfile: ProviderProfile = {
+      id: 'profile-1',
+      label: 'Profile 1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.example.test/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-plain',
+      models: [
+        { slug: 'gpt-test', name: 'GPT Test', enabled: true, capabilities: [] },
+      ],
       temperature: 0.5,
-      isActive: true,
+      maxTokens: 4096,
+      isEnabled: true,
+    }
+    const redactedProfile: ProviderProfile = {
+      ...decryptedProfile,
+      apiKey: '***',
+    }
+    const adapter = new ProviderStoreAdapter({
+      listWithKeys: () => [decryptedProfile],
+      getActive: () => redactedProfile,
     })
-    const client = PipelineHost.get().buildSubagentClient()
-    expect(client).toBeInstanceOf(StandaloneSubagentClient)
-  })
 
-  it('buildLLMClient throws when no active provider is configured', () => {
-    ;(providerStore as any).getActive = () => null
-    expect(() => PipelineHost.get().buildLLMClient()).toThrow(/no active provider/i)
-  })
-
-  it('buildLLMClient returns an InstrumentedLLMClient bound to the active provider', () => {
-    ;(providerStore as any).getActive = () => ({
-      id: 'test-id-2',
-      label: 'Test Provider 2',
-      baseURL: 'https://example.com/v1',
-      apiKey: 'sk-test',
-      defaultModel: 'test-model',
-      temperature: 0.5,
-      isActive: true,
+    expect(adapter.get('profile-1')).toEqual({
+      id: 'profile-1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.example.test/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-plain',
     })
-    const client = PipelineHost.get().buildLLMClient()
-    expect(client).toBeInstanceOf(InstrumentedLLMClient)
+    expect(adapter.getActive()?.apiKey).toBe('sk-plain')
+    expect(adapter.getPreset('openai')).toEqual({ id: 'openai' })
+  })
+})
+
+describe('PipelineHost.buildAgentRuntime', () => {
+  it('returns a PiAiAgentRuntime bound to the supplied bus', () => {
+    const runtime = PipelineHost.get().buildAgentRuntime(new EventBus())
+    expect(runtime).toBeInstanceOf(PiAiAgentRuntime)
   })
 })

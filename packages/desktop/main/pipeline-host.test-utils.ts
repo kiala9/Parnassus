@@ -13,6 +13,7 @@ import {
   Router,
   type AgentHandler,
   MockAgentRuntime,
+  type AgentRuntimeResult,
 } from '@muses/writing-core'
 import {
   emptyRuntimeState,
@@ -20,8 +21,6 @@ import {
   type MusesEvent,
   type PipelinePhase,
   type RuntimeState,
-  type SubagentSpawnRequest,
-  type SubagentSpawnResult,
 } from '@muses/writing-contracts'
 import {
   ArchitectAgent,
@@ -45,6 +44,8 @@ import type {
 
 type IpcHandler = (event: unknown, input?: unknown) => unknown
 type AgentConstructor = new (options?: Record<string, never>) => AgentHandler
+type LegacySubagentRequest = Parameters<MockSubagentClient['spawn']>[0]
+type LegacySubagentResult = Awaited<ReturnType<MockSubagentClient['spawn']>>
 
 interface MockWebContents {
   send(channel: string, payload: unknown): void
@@ -195,7 +196,7 @@ export async function createCurrentPipelineBook(
   const subagent = new MockSubagentClient()
   registerAgentResponders(subagent, bus)
 
-  const runtime = new MockAgentRuntime().setDefault(async (req) => {
+  const runtime = new MockAgentRuntime().setDefault(async (req): Promise<AgentRuntimeResult> => {
     const system = req.messages.find((m) => m.role === 'system')?.content ?? ''
     const user = req.messages.find((m) => m.role === 'user')?.content ?? ''
     const spawnRes = await subagent.spawn({
@@ -416,11 +417,11 @@ function registerAgentResponders(
 
 function respond(
   bus: EventBus,
-  req: SubagentSpawnRequest,
+  req: LegacySubagentRequest,
   content: string,
-): SubagentSpawnResult {
+): LegacySubagentResult {
   const sessionId = `mock-session-${llmEventCounter + 1}`
-  const result: SubagentSpawnResult = {
+  const result: LegacySubagentResult = {
     content,
     sessionId,
     tokens: { prompt: 50, completion: 75 },
@@ -432,8 +433,8 @@ function respond(
 
 function emitLlmCall(
   bus: EventBus,
-  req: SubagentSpawnRequest,
-  result: SubagentSpawnResult,
+  req: LegacySubagentRequest,
+  result: LegacySubagentResult,
 ): void {
   llmEventCounter += 1
   const event: MusesEvent = {
@@ -583,7 +584,7 @@ function makeReviserRaw(revisedText: string): string {
   ].join('\n')
 }
 
-function makeConsolidatorRaw(req: SubagentSpawnRequest): string {
+function makeConsolidatorRaw(req: LegacySubagentRequest): string {
   const range = req.userMessage.match(/rangeStart=(\d+), rangeEnd=(\d+)/)
   const rangeStart = range?.[1] ? Number(range[1]) : 1
   const rangeEnd = range?.[2] ? Number(range[2]) : rangeStart + 9

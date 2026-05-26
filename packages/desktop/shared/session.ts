@@ -51,6 +51,7 @@ export interface SessionEvent {
     model?: string
     latencyMs?: number
     tokens?: { prompt: number; completion: number }
+    cost?: number
     errorMessage?: string
   }
 }

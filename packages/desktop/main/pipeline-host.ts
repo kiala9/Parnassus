@@ -1,13 +1,46 @@
 import {
   EventBus,
-  InstrumentedLLMClient,
-  StandaloneSubagentClient,
+  PiAiAgentRuntime,
+  type AgentRuntime,
+  type PresetConfig,
+  type ProviderConfig,
+  type ProviderStoreReadable,
 } from '@muses/writing-core'
-import type { MusesEvent, SubagentClient } from '@muses/writing-contracts'
+import type { MusesEvent } from '@muses/writing-contracts'
+import type { ProviderProfile, PresetProvider } from '../shared/ipc-contract'
 import { providerStore } from './providers/provider-store'
-import { createClientFromProfile } from './providers/openai-like-provider-factory'
+import { PRESET_CATALOG } from './providers/preset-catalog'
 
 let _instance: PipelineHost | null = null
+
+interface ProviderStoreAdapterSource {
+  getActive(): ProviderProfile | null
+  listWithKeys(): ProviderProfile[]
+}
+
+export class ProviderStoreAdapter implements ProviderStoreReadable {
+  constructor(private readonly inner: ProviderStoreAdapterSource) {}
+
+  get(id: string): ProviderConfig | undefined {
+    const profile = this.findProfile(id)
+    return profile ? toProviderConfig(profile) : undefined
+  }
+
+  getActive(): ProviderConfig | undefined {
+    const active = this.inner.getActive()
+    if (!active) return undefined
+    return this.get(active.id) ?? toProviderConfig(active)
+  }
+
+  getPreset(id: string): PresetConfig | undefined {
+    const preset = PRESET_CATALOG.find((candidate) => candidate.id === id)
+    return preset ? toPresetConfig(preset) : undefined
+  }
+
+  private findProfile(id: string): ProviderProfile | undefined {
+    return this.inner.listWithKeys().find((profile) => profile.id === id)
+  }
+}
 
 export class PipelineHost {
   readonly bus = new EventBus()
@@ -19,31 +52,65 @@ export class PipelineHost {
     return _instance
   }
 
-  /**
-   * Build a fresh SubagentClient bound to the currently active provider.
-   * No caching; each call instantiates fresh wrappers.
-   */
-  buildSubagentClient(): SubagentClient {
-    const active = providerStore.getActive()
-    if (!active) throw new Error('No active provider configured')
-    const raw = createClientFromProfile(active)
-    const instrumented = new InstrumentedLLMClient(raw, this.bus)
-    return new StandaloneSubagentClient(instrumented)
-  }
-
-  /**
-   * Build a fresh InstrumentedLLMClient bound to the currently active provider.
-   * Used by session:append-message for multi-turn chat (which passes a full
-   * messages[] array, not the single userMessage shape spawn() exposes).
-   */
-  buildLLMClient(): InstrumentedLLMClient {
-    const active = providerStore.getActive()
-    if (!active) throw new Error('No active provider configured')
-    const raw = createClientFromProfile(active)
-    return new InstrumentedLLMClient(raw, this.bus)
+  buildAgentRuntime(bus: EventBus = this.bus): AgentRuntime {
+    return new PiAiAgentRuntime(
+      new ProviderStoreAdapter(providerStore),
+      bus,
+    )
   }
 
   emitMockEvent(event: MusesEvent): void {
     this.bus.emit(event)
   }
+}
+
+function toProviderConfig(profile: ProviderProfile): ProviderConfig {
+  const useOauth = optionalBooleanField(profile, 'useOauth')
+  const oauthTokenRef = optionalStringField(profile, 'oauthTokenRef')
+  return {
+    id: profile.id,
+    kind: profile.kind,
+    ...(profile.presetId !== undefined ? { presetId: profile.presetId } : {}),
+    baseURL: profile.baseURL,
+    apiKeySource: profile.apiKeySource,
+    ...(profile.apiKeyEnv !== undefined ? { apiKeyEnv: profile.apiKeyEnv } : {}),
+    apiKey: profile.apiKey,
+    ...(useOauth !== undefined ? { useOauth } : {}),
+    ...(oauthTokenRef !== undefined ? { oauthTokenRef } : {}),
+  }
+}
+
+function toPresetConfig(preset: PresetProvider): PresetConfig {
+  const oauthProviderKey = optionalOauthProviderKey(preset)
+  return {
+    id: preset.id,
+    ...(oauthProviderKey !== undefined ? { oauthProviderKey } : {}),
+  }
+}
+
+function optionalBooleanField(value: unknown, key: string): boolean | undefined {
+  const field = fieldValue(value, key)
+  return typeof field === 'boolean' ? field : undefined
+}
+
+function optionalStringField(value: unknown, key: string): string | undefined {
+  const field = fieldValue(value, key)
+  return typeof field === 'string' ? field : undefined
+}
+
+function optionalOauthProviderKey(value: unknown): PresetConfig['oauthProviderKey'] {
+  const field = fieldValue(value, 'oauthProviderKey')
+  return field === 'openai-codex' ||
+    field === 'github-copilot' ||
+    field === 'vertex-ai'
+    ? field
+    : undefined
+}
+
+function fieldValue(value: unknown, key: string): unknown {
+  return isRecord(value) ? value[key] : undefined
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

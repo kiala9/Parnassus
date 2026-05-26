@@ -227,11 +227,13 @@ void app.whenReady().then(async () => {
     const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
     return fromRecent?.path ?? null
   }
+  const pipelineHost = PipelineHost.get()
   wireSessionHandlers({
     store: sessionStore,
     bookManager,
     providerStore: sessionProviderStore,
-    pipelineHost: PipelineHost.get(),
+    pipelineHost,
+    bus: pipelineHost.bus,
     broadcast: makeBroadcast(),
     bookManagerCreate: async (input) => {
       const summary = await bookManager.create(input)
