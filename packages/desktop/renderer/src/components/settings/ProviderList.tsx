@@ -9,7 +9,12 @@ type Mode =
   | { kind: 'add' }
   | { kind: 'edit'; profile: ProviderProfile }
 
-export function ProviderList() {
+export interface ProviderListProps {
+  activeId: string | null
+  onSelect: (id: string | null) => void
+}
+
+export function ProviderList(_props: ProviderListProps) {
   const { providers, add, remove, setActive, test, refresh } = useProviders()
   const [mode, setMode] = useState<Mode>({ kind: 'list' })
 

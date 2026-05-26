@@ -1,79 +1,94 @@
 import { useEffect, useState } from 'react'
-import { IconX } from '../icons'
+import { IconSettings, IconX } from '../icons'
 import { ProviderList } from './ProviderList'
+import { ProviderDetail } from './ProviderDetail'
 
 export interface SettingsModalProps {
   onClose: () => void
-  initialTab?: 'providers' | 'about'
+  initialPage?: 'providers'
 }
 
-type Tab = 'providers' | 'about'
+type Page = 'providers'
 
-export function SettingsModal({ onClose, initialTab = 'providers' }: SettingsModalProps) {
-  const [tab, setTab] = useState<Tab>(initialTab)
+interface PageMeta {
+  id: Page
+  label: string
+  hint: string
+  Icon: typeof IconSettings
+}
+
+const PAGES: PageMeta[] = [
+  { id: 'providers', label: 'Providers', hint: '模型来源、API key、采样参数', Icon: IconSettings },
+]
+
+const VERSION_LABEL = 'Parnassus · v0.4 — preview'
+
+export function SettingsModal({ onClose, initialPage = 'providers' }: SettingsModalProps) {
+  const [page, setPage] = useState<Page>(initialPage)
+  const [activeProviderId, setActiveProviderId] = useState<string | null>(null)
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
+
+  const meta = PAGES.find((p) => p.id === page) ?? PAGES[0]!
 
   return (
     <div
       className="modal-backdrop"
       onMouseDown={onClose}
       role="dialog"
-      aria-label="Settings"
+      aria-label="设置"
     >
       <div
         className="settings-modal"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <header className="settings-header">
-          <h2 className="settings-title">设置</h2>
-          <button
-            className="settings-close"
-            onClick={onClose}
-            aria-label="关闭"
-          >
-            <IconX size={12} />
-          </button>
-        </header>
-
-        <nav className="settings-tabs" role="tablist">
-          <button
-            role="tab"
-            aria-selected={tab === 'providers'}
-            className={`settings-tab${tab === 'providers' ? ' settings-tab-active' : ''}`}
-            onClick={() => setTab('providers')}
-          >
-            Providers
-          </button>
-          <button
-            role="tab"
-            aria-selected={tab === 'about'}
-            className={`settings-tab${tab === 'about' ? ' settings-tab-active' : ''}`}
-            onClick={() => setTab('about')}
-          >
-            关于
-          </button>
-        </nav>
-
-        <div className="settings-body">
-          {tab === 'providers' && <ProviderList />}
-          {tab === 'about' && (
-            <div className="settings-about">
-              <p>
-                <strong>Parnassus</strong> · Muses desktop GUI
-              </p>
-              <p>
-                P1 foundation build · 配置 Provider 后可一键跑章 pipeline
-              </p>
+        <aside className="settings-nav">
+          <div className="settings-nav-header">设置</div>
+          <div className="settings-nav-list">
+            {PAGES.map((p) => {
+              const I = p.Icon
+              return (
+                <button
+                  key={p.id}
+                  className={`settings-nav-item${page === p.id ? ' is-active' : ''}`}
+                  onClick={() => setPage(p.id)}
+                >
+                  <span className="settings-nav-icon"><I size={14} /></span>
+                  <span className="settings-nav-body">
+                    <span className="settings-nav-label">{p.label}</span>
+                    <span className="settings-nav-hint">{p.hint}</span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="settings-nav-foot">
+            <span className="settings-nav-version">{VERSION_LABEL}</span>
+          </div>
+        </aside>
+        <section className="settings-pane">
+          <header className="settings-pane-header">
+            <div>
+              <h2>{meta.label}</h2>
+              <p>{meta.hint}</p>
             </div>
-          )}
-        </div>
+            <button className="settings-close" onClick={onClose} aria-label="关闭">
+              <IconX size={11} />
+            </button>
+          </header>
+          <div className="settings-pane-body">
+            {page === 'providers' && (
+              <div className="prov-page">
+                <ProviderList activeId={activeProviderId} onSelect={setActiveProviderId} />
+                <ProviderDetail providerId={activeProviderId} />
+              </div>
+            )}
+          </div>
+        </section>
       </div>
     </div>
   )
