@@ -1133,7 +1133,10 @@
   max-width: calc(100vw - 40px);
   height: 660px;
   max-height: calc(100vh - 80px);
-  background: var(--color-panel);
+  /* P4-4 polish-2 root-cause: frame uses --color-app (#1c1917) so that the
+     pane body and the inner cards (--color-panel #2a2220) actually float
+     above the chrome instead of all collapsing into the same color. */
+  background: var(--color-app);
   border: 1px solid var(--border);
   border-radius: 16px;
   box-shadow: 0 20px 72px rgba(0,0,0,0.64), 0 6px 20px rgba(0,0,0,0.28);
@@ -1145,7 +1148,9 @@
 .settings-nav {
   display: flex;
   flex-direction: column;
-  background: var(--color-sidebar);
+  /* P4-4 polish-2: rail tier — darkest layer (#181311) to separate nav from
+     the pane body (--color-app) for clear 4-tier stack: rail < app < sidebar < panel. */
+  background: var(--color-rail);
   border-right: 1px solid var(--border-subtle);
   padding: 14px 8px 8px;
   min-height: 0;
@@ -1214,7 +1219,10 @@
 .settings-pane {
   display: flex; flex-direction: column;
   min-width: 0; min-height: 0;
-  background: var(--color-panel);
+  /* P4-4 polish-2: pane body uses --color-app (#1c1917) so that inner
+     .prov-card / .prom-list / .skill-* containers (all --color-panel
+     #2a2220 or --color-sidebar #241f1c) visually float above it. */
+  background: var(--color-app);
 }
 .settings-pane-header {
   display: flex; align-items: flex-start; justify-content: space-between;
