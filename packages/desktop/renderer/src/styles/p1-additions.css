@@ -1598,3 +1598,24 @@
   color: var(--text-1);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+
+/* ── ReviseGate issue chips (level-colored) ──────────────────── */
+.rev-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.rev-issue-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font: 600 9.5px var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.rev-issue-info  .rev-issue-chip { background: rgba(122, 166, 208, .14); color: #7aa6d0; }
+.rev-issue-warn  .rev-issue-chip { background: rgba(249, 115, 22, .14);  color: #f97316; }
+.rev-issue-error .rev-issue-chip { background: rgba(239, 68, 68, .14);   color: #ef4444; }

@@ -7,6 +7,19 @@ export interface ReviseGateProps {
   onResolve: (action: 'skip' | 'run') => void
 }
 
+type IssueLevel = 'info' | 'warn' | 'error' | 'default'
+
+interface ParsedIssue {
+  level: IssueLevel
+  text: string
+}
+
+function parseIssue(raw: string): ParsedIssue {
+  const m = raw.match(/^\[(info|warn|error)\]\s*/i)
+  if (!m) return { level: 'default', text: raw }
+  return { level: m[1]!.toLowerCase() as IssueLevel, text: raw.slice(m[0].length) }
+}
+
 export function ReviseGate({ auditReport, onResolve }: ReviseGateProps) {
   return (
     <section className="rev-gate" aria-label="Revise decision">
@@ -31,9 +44,17 @@ export function ReviseGate({ auditReport, onResolve }: ReviseGateProps) {
           {auditReport.moduleResults
             .flatMap((m) => m.topIssues)
             .slice(0, 5)
-            .map((iss, i) => (
-              <li key={i}>{iss}</li>
-            ))}
+            .map((iss, i) => {
+              const { level, text } = parseIssue(iss)
+              return (
+                <li key={i} className={`rev-issue rev-issue-${level}`}>
+                  {level !== 'default' && (
+                    <span className="rev-issue-chip">{level}</span>
+                  )}
+                  <span>{text}</span>
+                </li>
+              )
+            })}
         </ul>
       )}
       <div className="rev-actions">
