@@ -44,6 +44,16 @@ const uiStateStore = new UiStateStore({
   scratchPath: join(parnassusDir, 'scratch-ui-state.json'),
 })
 const bookWatcher = new BookWatcher()
+const sessionProviderStore = {
+  getActive() {
+    const defaultLLM = providerStore.getDefaultLLM()
+    if (!defaultLLM) return null
+    return {
+      ...defaultLLM.provider,
+      defaultModel: defaultLLM.model.slug,
+    }
+  },
+}
 
 function createWindow(): BrowserWindow {
   const bounds = settingsStore.get('windowBounds')
@@ -170,7 +180,7 @@ void app.whenReady().then(async () => {
   wireSessionHandlers({
     store: sessionStore,
     bookManager,
-    providerStore,
+    providerStore: sessionProviderStore,
     pipelineHost: PipelineHost.get(),
     broadcast: makeBroadcast(),
     bookManagerCreate: async (input) => {

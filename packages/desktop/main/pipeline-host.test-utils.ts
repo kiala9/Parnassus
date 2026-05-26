@@ -436,11 +436,15 @@ function makeProviderProfile(): ProviderProfile {
   return {
     id: 'provider-1',
     label: 'Provider 1',
+    kind: 'custom',
     baseURL: 'https://example.test/v1',
+    apiKeySource: 'manual',
     apiKey: 'secret',
-    defaultModel: 'test-model',
+    models: [
+      { slug: 'test-model', name: 'test-model', enabled: true, capabilities: [] },
+    ],
     temperature: 0.2,
-    isActive: true,
+    isEnabled: true,
   }
 }
 

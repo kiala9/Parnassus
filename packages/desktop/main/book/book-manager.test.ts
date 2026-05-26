@@ -7,12 +7,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 interface MockProviderProfile {
   id: string
   label: string
+  kind: 'preset' | 'custom'
+  presetId?: string
   baseURL: string
+  apiKeySource: 'env' | 'manual'
+  apiKeyEnv?: string
   apiKey: string
-  defaultModel: string
+  models: MockModelEntry[]
   temperature: number
   maxTokens?: number
-  isActive: boolean
+  isEnabled: boolean
+}
+
+interface MockModelEntry {
+  slug: string
+  name: string
+  enabled: boolean
+  capabilities?: string[]
+}
+
+interface MockDefaultLLM {
+  provider: MockProviderProfile
+  model: MockModelEntry
 }
 
 interface MockClient {
@@ -77,6 +93,7 @@ interface BookJson {
 
 const testState = vi.hoisted(() => ({
   activeProfile: null as MockProviderProfile | null,
+  defaultLLM: null as MockDefaultLLM | null,
   createClientFromProfile: vi.fn(
     (profile: MockProviderProfile): MockClient => ({ profileId: profile.id }),
   ),
@@ -215,6 +232,7 @@ vi.mock('@muses/writing-agents', () => {
 vi.mock('../providers/provider-store', () => ({
   providerStore: {
     getActive: vi.fn((): MockProviderProfile | null => testState.activeProfile),
+    getDefaultLLM: vi.fn((): MockDefaultLLM | null => testState.defaultLLM),
   },
 }))
 
@@ -236,13 +254,23 @@ function makeProfile(overrides: Partial<MockProviderProfile> = {}): MockProvider
   return {
     id: 'provider-1',
     label: 'Provider 1',
+    kind: 'custom',
     baseURL: 'https://example.test/v1',
+    apiKeySource: 'manual',
     apiKey: 'secret-key',
-    defaultModel: 'test-model',
+    models: [
+      { slug: 'test-model', name: 'test-model', enabled: true, capabilities: [] },
+    ],
     temperature: 0.7,
-    isActive: true,
+    isEnabled: true,
     ...overrides,
   }
+}
+
+function makeDefaultLLM(profile: MockProviderProfile): MockDefaultLLM {
+  const model = profile.models.find((m) => m.enabled)
+  if (!model) throw new Error(`No enabled model for test profile: ${profile.id}`)
+  return { provider: profile, model }
 }
 
 function makeCreateInput(
@@ -299,7 +327,9 @@ describe('bookManager', () => {
   beforeEach(() => {
     vi.resetModules()
     vi.clearAllMocks()
-    testState.activeProfile = makeProfile()
+    const activeProfile = makeProfile()
+    testState.activeProfile = activeProfile
+    testState.defaultLLM = makeDefaultLLM(activeProfile)
     testState.pipelineInstances.length = 0
     testState.registryInstances.length = 0
     testState.agentConstructions.length = 0
@@ -561,5 +591,48 @@ describe('bookManager', () => {
     // currentPhase mock is hardcoded to 'idle'; the three dynamic-field
     // asserts above already prove getCurrent re-runs buildSummary on each
     // call, which is the only thing this test needs to verify.
+  })
+
+  // P4-1 T3: BookManager.open uses providerStore.getDefaultLLM (not .getActive)
+  it('uses providerStore.getDefaultLLM to pick provider+model (P4-1 T3)', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+    const profile = makeProfile({
+      id: 'p1',
+      label: 'P1',
+      baseURL: 'https://p1.example/v1',
+      apiKey: 'k',
+      models: [
+        { slug: 'disabled-model', name: 'Disabled', enabled: false, capabilities: [] },
+        { slug: 'chosen-model', name: 'Chosen', enabled: true, capabilities: [] },
+      ],
+      temperature: 0.8,
+    })
+    const chosenModel = profile.models[1]
+    expect(chosenModel).toBeDefined()
+    testState.activeProfile = null
+    testState.defaultLLM = { provider: profile, model: chosenModel! }
+
+    const summary = await bookManager.open(rootDir)
+
+    expect(summary).toBeDefined()
+    const pipeline = testState.pipelineInstances.at(-1)
+    expect(pipeline).toBeDefined()
+    const router = pipeline!.options.router as {
+      config: {
+        defaults: {
+          provider: string
+          model: string
+          temperature: number
+        }
+      }
+    }
+    expect(router.config.defaults).toMatchObject({
+      provider: 'p1',
+      model: 'chosen-model',
+      temperature: 0.8,
+    })
+    expect(testState.createClientFromProfile).toHaveBeenLastCalledWith(profile)
   })
 })

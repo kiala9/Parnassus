@@ -180,7 +180,8 @@ export const providerStore = {
     const profiles = loadProfiles()
     const idx = profiles.findIndex((p) => p.id === id)
     if (idx === -1) throw new Error(`ProviderStore.update: not found: ${id}`)
-    const current = toDecrypted(profiles[idx])
+    const currentStored = profiles[idx]!
+    const current = toDecrypted(currentStored)
     const merged: ProviderProfile = { ...current, ...patch, id: current.id }
     const stored = toStored(merged)
     profiles[idx] = stored
@@ -201,37 +202,41 @@ export const providerStore = {
     const profiles = loadProfiles()
     const idx = profiles.findIndex((p) => p.id === providerId)
     if (idx === -1) throw new Error(`ProviderStore.addModel: not found: ${providerId}`)
-    if (profiles[idx].models.some((m) => m.slug === model.slug)) {
+    const current = profiles[idx]!
+    if (current.models.some((m) => m.slug === model.slug)) {
       throw new Error(`ProviderStore.addModel: slug already exists: ${model.slug}`)
     }
-    profiles[idx] = { ...profiles[idx], models: [...profiles[idx].models, model] }
+    profiles[idx] = { ...current, models: [...current.models, model] }
     saveProfiles(profiles)
-    return toRedacted(profiles[idx])
+    return toRedacted(profiles[idx]!)
   },
 
   updateModel(providerId: string, slug: string, patch: Partial<ModelEntry>): ProviderProfile {
     const profiles = loadProfiles()
     const idx = profiles.findIndex((p) => p.id === providerId)
     if (idx === -1) throw new Error(`ProviderStore.updateModel: not found: ${providerId}`)
-    const mIdx = profiles[idx].models.findIndex((m) => m.slug === slug)
+    const current = profiles[idx]!
+    const mIdx = current.models.findIndex((m) => m.slug === slug)
     if (mIdx === -1) throw new Error(`ProviderStore.updateModel: slug not found: ${slug}`)
-    const newModels = [...profiles[idx].models]
-    newModels[mIdx] = { ...newModels[mIdx], ...patch, slug: newModels[mIdx].slug }
-    profiles[idx] = { ...profiles[idx], models: newModels }
+    const newModels = [...current.models]
+    const currentModel = newModels[mIdx]!
+    newModels[mIdx] = { ...currentModel, ...patch, slug: currentModel.slug }
+    profiles[idx] = { ...current, models: newModels }
     saveProfiles(profiles)
-    return toRedacted(profiles[idx])
+    return toRedacted(profiles[idx]!)
   },
 
   removeModel(providerId: string, slug: string): ProviderProfile {
     const profiles = loadProfiles()
     const idx = profiles.findIndex((p) => p.id === providerId)
     if (idx === -1) throw new Error(`ProviderStore.removeModel: not found: ${providerId}`)
+    const current = profiles[idx]!
     profiles[idx] = {
-      ...profiles[idx],
-      models: profiles[idx].models.filter((m) => m.slug !== slug),
+      ...current,
+      models: current.models.filter((m) => m.slug !== slug),
     }
     saveProfiles(profiles)
-    return toRedacted(profiles[idx])
+    return toRedacted(profiles[idx]!)
   },
 
   writeLastTest(id: string, lastTest: NonNullable<ProviderProfile['lastTest']>): void {

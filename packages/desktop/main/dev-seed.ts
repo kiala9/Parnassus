@@ -39,15 +39,15 @@ export function maybeSeedTestProvider(): void {
   }
   const existing = providerStore.list().find((p) => p.id === profile.id)
   if (existing) {
-    if (profile.isActive && !existing.isActive) {
-      providerStore.setActive(profile.id)
+    if (profile.isEnabled && !existing.isEnabled) {
+      providerStore.setEnabled(profile.id, true)
       console.log(`[dev-seed] provider ${profile.id} already present, re-activated`)
     }
     return
   }
   try {
     providerStore.add(profile)
-    if (profile.isActive) providerStore.setActive(profile.id)
+    if (profile.isEnabled) providerStore.setEnabled(profile.id, true)
     console.log(`[dev-seed] seeded provider ${profile.id} from test fixture`)
   } catch (err) {
     console.error('[dev-seed] add failed:', err)

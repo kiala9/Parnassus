@@ -149,10 +149,12 @@ class DefaultBookManager implements BookManager {
       bookJsonPath,
     )
 
-    const activeProfile = providerStore.getActive()
-    if (!activeProfile) {
+    const defaultLLM = providerStore.getDefaultLLM()
+    if (!defaultLLM) {
       throw new Error('BookManager: no active provider')
     }
+    const activeProfile = defaultLLM.provider
+    const chosenModel = defaultLLM.model
 
     const bus = new EventBus()
     const snapshotStore = new FileSystemSnapshotStore({ rootDir })
@@ -160,7 +162,7 @@ class DefaultBookManager implements BookManager {
     const router = new Router({
       defaults: {
         provider: activeProfile.id,
-        model: activeProfile.defaultModel,
+        model: chosenModel.slug,
         temperature: activeProfile.temperature,
         ...(activeProfile.maxTokens !== undefined
           ? { maxTokens: activeProfile.maxTokens }
