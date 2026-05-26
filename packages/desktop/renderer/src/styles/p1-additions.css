@@ -1918,113 +1918,13 @@
   text-align: center;
 }
 
-/* Left list */
-.skill-list {
-  /* polish-2 BC1: mirror .prom-list / .prov-list — needs --color-sidebar
-     background (was inheriting --color-app from .settings-pane after polish-2
-     root-cause stack fix, so list collapsed into the detail pane color) and
-     8px 6px padding so the search head doesn't kiss the modal title-bar. */
-  background: var(--color-sidebar);
-  border-right: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  padding: 8px 6px;
-}
-
-.skill-list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 6px;
-}
-
-.skill-list-title {
-  font-weight: 600;
-  font-size: 13px;
-  color: var(--text-1);
-}
-
-.skill-list-actions {
-  display: flex;
-  gap: 4px;
-}
-
-.skill-list-icon-btn {
-  width: 22px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
-  border-radius: 4px;
-}
-
-.skill-list-icon-btn:hover {
-  background: var(--surface-hover);
-  color: var(--text-1);
-}
-
-.skill-list-search {
-  padding: 0 6px 8px;
-}
-
-.skill-list-search input {
-  width: 100%;
-  padding: 4px 8px;
-  font-size: 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  background: var(--color-sidebar);
-  color: var(--text-1);
-}
-
-.skill-list-body {
-  overflow-y: auto;
-  min-height: 0;
-  flex: 1;
-}
-
-.skill-list-section-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  padding: 4px 6px;
-  background: transparent;
-  border: none;
-  color: var(--text-3);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  cursor: pointer;
-}
-
-.skill-list-section-count {
-  margin-left: auto;
-  color: var(--text-4);
-}
-
-.skill-list-empty {
-  padding: 8px 12px;
-  color: var(--text-4);
-  font-size: 11px;
-  font-style: italic;
-}
-
-.skill-list-items {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-/* polish-2 BC2: skill rows reuse .prom-item / .prom-item-label (defined for
-   Prompts page list) — no avatar / desc / inline-toggle in row. The
-   .skill-avatar base style is preserved because .skill-avatar-lg (detail
-   head) extends it. */
+/* polish-2 BC3: Skills list "wears Prompts' pants" — SkillList renders the
+   exact same className shell as SettingsPromptsPage (.prom-list /
+   .prom-list-body / .prom-list-group / .prom-group-head / .prom-group-body
+   / .prom-group-empty / .prom-item). All .skill-list-* rules from T8 are
+   retired here so there's no chance of cascade drift between the two list
+   pages. .skill-avatar base preserved below for SkillDetail .skill-avatar-lg
+   to extend. */
 .skill-avatar {
   width: 24px;
   height: 24px;
