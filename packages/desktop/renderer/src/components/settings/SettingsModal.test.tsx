@@ -14,6 +14,9 @@ vi.mock('./ProviderDetail', () => ({
 vi.mock('./SettingsLogsPage', () => ({
   SettingsLogsPage: () => <div data-testid="settings-logs">logs</div>
 }))
+vi.mock('./SettingsPromptsPage', () => ({
+  SettingsPromptsPage: ({ initialSelectedId }: any) => <div data-testid="settings-prompts" data-selected-id={initialSelectedId}>prompts</div>
+}))
 vi.mock('../../hooks/use-providers', () => ({
   useProviders: () => ({
     profiles: [],
@@ -27,15 +30,15 @@ afterEach(() => {
 })
 
 describe('SettingsModal shell', () => {
-  it('renders nav with Providers and Logs items', () => {
+  it('renders nav with Providers, Prompts and Logs items', () => {
     const { container } = render(<SettingsModal onClose={() => {}} />)
     const navItems = container.querySelectorAll('.settings-nav-label')
-    expect(navItems).toHaveLength(2)
+    expect(navItems).toHaveLength(3)
     expect(navItems[0]?.textContent).toBe('Providers')
-    expect(navItems[1]?.textContent).toBe('日志')
+    expect(navItems[1]?.textContent).toBe('提示词')
+    expect(navItems[2]?.textContent).toBe('日志')
 
-    // No other nav items in P4-1
-    expect(screen.queryByText('提示词')).toBeNull()
+    expect(screen.queryByText('提示词')).toBeInTheDocument()
     expect(screen.queryByText('Skills')).toBeNull()
   })
 
@@ -75,6 +78,19 @@ describe('SettingsModal shell', () => {
     render(<SettingsModal onClose={() => {}} />)
     fireEvent.click(screen.getByText('日志'))
     expect(screen.getByTestId('settings-logs')).toBeInTheDocument()
+  })
+
+  it('switching to prompts nav renders SettingsPromptsPage (P4-3)', () => {
+    render(<SettingsModal onClose={() => {}} />)
+    fireEvent.click(screen.getByText('提示词'))
+    expect(screen.getByTestId('settings-prompts')).toBeInTheDocument()
+  })
+
+  it('respects initialPage=prompts (P4-3)', () => {
+    render(<SettingsModal onClose={() => {}} initialPage="prompts" initialSelectedId="expand" />)
+    const promptsPage = screen.getByTestId('settings-prompts')
+    expect(promptsPage).toBeInTheDocument()
+    expect(promptsPage.getAttribute('data-selected-id')).toBe('expand')
   })
 })
 

@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react'
-import { IconSettings, IconTerminal, IconX } from '../icons'
+import { IconSettings, IconSparkle, IconTerminal, IconX } from '../icons'
 import { ProviderList } from './ProviderList'
 import { ProviderDetail } from './ProviderDetail'
 import { SettingsLogsPage } from './SettingsLogsPage'
+import { SettingsPromptsPage } from './SettingsPromptsPage'
 
 export interface SettingsModalProps {
   onClose: () => void
   initialPage?: Page
+  initialSelectedId?: string
 }
 
-type Page = 'providers' | 'logs'
+type Page = 'providers' | 'prompts' | 'logs'
 
 interface PageMeta {
   id: Page
@@ -20,12 +22,13 @@ interface PageMeta {
 
 const PAGES: PageMeta[] = [
   { id: 'providers', label: 'Providers', hint: '模型来源、API key、采样参数', Icon: IconSettings },
+  { id: 'prompts',   label: '提示词',     hint: '内置预设 + 自定义指令',         Icon: IconSparkle },
   { id: 'logs',      label: '日志',       hint: '请求记录与错误追踪',           Icon: IconTerminal },
 ]
 
 const VERSION_LABEL = 'Parnassus · v0.4 — preview'
 
-export function SettingsModal({ onClose, initialPage = 'providers' }: SettingsModalProps) {
+export function SettingsModal({ onClose, initialPage = 'providers', initialSelectedId }: SettingsModalProps) {
   const [page, setPage] = useState<Page>(initialPage)
   const [activeProviderId, setActiveProviderId] = useState<string | null>(null)
 
@@ -88,6 +91,11 @@ export function SettingsModal({ onClose, initialPage = 'providers' }: SettingsMo
                 <ProviderList activeId={activeProviderId} onSelect={setActiveProviderId} />
                 <ProviderDetail providerId={activeProviderId} />
               </div>
+            )}
+            {page === 'prompts' && (
+              <SettingsPromptsPage
+                {...(initialSelectedId !== undefined ? { initialSelectedId } : {})}
+              />
             )}
             {page === 'logs' && <SettingsLogsPage />}
           </div>
