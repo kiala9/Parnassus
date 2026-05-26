@@ -1131,7 +1131,7 @@
   max-width: calc(100vw - 40px);
   height: 660px;
   max-height: calc(100vh - 80px);
-  background: var(--surface);
+  background: var(--color-panel);
   border: 1px solid var(--border);
   border-radius: 16px;
   box-shadow: 0 20px 72px rgba(0,0,0,0.64), 0 6px 20px rgba(0,0,0,0.28);
@@ -1143,7 +1143,7 @@
 .settings-nav {
   display: flex;
   flex-direction: column;
-  background: var(--surface-sunken, var(--surface));
+  background: var(--color-sidebar);
   border-right: 1px solid var(--border-subtle);
   padding: 14px 8px 8px;
   min-height: 0;
@@ -1212,7 +1212,7 @@
 .settings-pane {
   display: flex; flex-direction: column;
   min-width: 0; min-height: 0;
-  background: var(--surface);
+  background: var(--color-panel);
 }
 .settings-pane-header {
   display: flex; align-items: flex-start; justify-content: space-between;
@@ -1242,7 +1242,7 @@
 }
 
 .prov-list {
-  background: var(--surface-sunken, var(--surface));
+  background: var(--color-sidebar);
   border-right: 1px solid var(--border-subtle);
   display: flex; flex-direction: column; min-height: 0;
   padding: 8px 6px;
@@ -1321,7 +1321,7 @@
 }
 .prov-detail-empty { color: var(--text-4); font: 400 13px var(--font-sans); padding: 40px; text-align: center; }
 .prov-card {
-  background: var(--surface);
+  background: var(--color-panel);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 16px;
@@ -1456,7 +1456,7 @@
 /* Add modals */
 .add-custom-modal, .add-model-modal {
   width: 400px; max-width: calc(100vw - 40px);
-  background: var(--surface);
+  background: var(--color-panel);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 20px;
