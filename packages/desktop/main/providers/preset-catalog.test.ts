@@ -46,6 +46,30 @@ describe('PRESET_CATALOG', () => {
     }
   })
 
+  it('builtin models expose structured profile data for composer menus', () => {
+    const openai = PRESET_CATALOG.find((p) => p.id === 'openai')!
+    const gpt5 = openai.defaultModels.find((m) => m.slug === 'gpt-5')!
+    expect(gpt5.profile).toEqual({
+      contextTokens: 400000,
+      reasoningEfforts: ['minimal', 'low', 'medium', 'high'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+    })
+
+    const deepseek = PRESET_CATALOG.find((p) => p.id === 'deepseek')!
+    const reasoner = deepseek.defaultModels.find((m) => m.slug === 'deepseek-reasoner')!
+    expect(reasoner.profile?.reasoningEfforts).toEqual(['low', 'medium', 'high'])
+    expect(reasoner.profile?.contextTokens).toBe(64000)
+
+    const opencodeGo = PRESET_CATALOG.find((p) => p.id === 'opencode-go')!
+    const dsv4Flash = opencodeGo.defaultModels.find((m) => m.slug === 'opencode-go/deepseek-flash')!
+    const dsv4Pro = opencodeGo.defaultModels.find((m) => m.slug === 'opencode-go/deepseek-thinking')!
+    expect(dsv4Flash.profile?.reasoningEfforts).toEqual(['default', 'low', 'medium', 'high', 'max'])
+    expect(dsv4Pro.profile?.reasoningEfforts).toEqual(['default', 'low', 'medium', 'high', 'max'])
+    expect(dsv4Flash.profile?.contextTokens).toBe(1000000)
+    expect(dsv4Pro.profile?.contextTokens).toBe(200000)
+  })
+
   it('baseURL begins with http:// or https://', () => {
     for (const p of PRESET_CATALOG) {
       expect(p.baseURL).toMatch(/^https?:\/\//)

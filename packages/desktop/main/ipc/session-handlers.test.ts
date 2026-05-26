@@ -27,7 +27,10 @@ describe('SessionHandlers (basic 6 channels)', () => {
   let store: SessionStore
   let bus: EventBus
   let bookManager: { getCurrent: () => { summary: { path: string; bookId: string } } | null }
-  let providerStore: { getActive: () => { id: string; defaultModel: string; temperature: number } | null }
+  let providerStore: {
+    getActive: () => { id: string; defaultModel: string; temperature: number } | null
+    list?: () => Array<{ id: string; defaultModel: string; temperature: number }>
+  }
   let pipelineHost: {
     buildAgentRuntime: (bus: EventBus) => AgentRuntime
   }
@@ -186,6 +189,66 @@ describe('SessionHandlers (basic 6 channels)', () => {
       'event:session-updated',
       expect.objectContaining({ id: ref.id }),
     )
+  })
+
+  it('append-message persists metadata on user msg + falls back to session default when override provider not in list', async () => {
+    const ref = await handlers.createScratch({})
+    let capturedRouteProvider: string | null = null
+    let capturedRouteModel: string | null = null
+    const execute = vi.fn(async (req: { route: { provider: string; model: string } }) => {
+      capturedRouteProvider = req.route.provider
+      capturedRouteModel = req.route.model
+      return { content: 'reply', sessionId: 'session-mock', tokens: { prompt: 1, completion: 1 } }
+    })
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute }))
+
+    const result = await handlers.appendMessage({
+      sessionId: ref.id,
+      text: 'try high effort',
+      metadata: {
+        modelOverride: 'openai::gpt-5',
+        reasoningLevel: 'high',
+      },
+    })
+
+    // user msg carries metadata for replay / UI / history
+    expect(result.userMsg.metadata).toEqual({
+      modelOverride: 'openai::gpt-5',
+      reasoningLevel: 'high',
+    })
+    expect(result.assistantMsg.metadata).toBeUndefined()
+    // override 'openai' provider not in this test's store (only 'provider-1' is)
+    // -> silent fallback to active session default route
+    expect(capturedRouteProvider).toBe('provider-1')
+    expect(capturedRouteModel).toBe('gpt-mock')
+  })
+
+  it('append-message routes through override when modelOverride references an enabled provider', async () => {
+    const ref = await handlers.createScratch({})
+    let capturedRouteProvider: string | null = null
+    let capturedRouteModel: string | null = null
+    const execute = vi.fn(async (req: { route: { provider: string; model: string } }) => {
+      capturedRouteProvider = req.route.provider
+      capturedRouteModel = req.route.model
+      return { content: 'reply', sessionId: 'session-mock', tokens: { prompt: 1, completion: 1 } }
+    })
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute }))
+    // extend the provider store mock to advertise a second provider so resolver finds it
+    providerStore.list = vi.fn(() => [
+      { id: 'provider-1', defaultModel: 'gpt-mock', temperature: 0.7 },
+      { id: 'openai', defaultModel: 'gpt-default', temperature: 0.5 },
+    ])
+
+    await handlers.appendMessage({
+      sessionId: ref.id,
+      text: 'override',
+      metadata: {
+        modelOverride: 'openai::gpt-5',
+      },
+    })
+
+    expect(capturedRouteProvider).toBe('openai')
+    expect(capturedRouteModel).toBe('gpt-5')
   })
 
   it('append-message passes prior session.messages as multi-turn LLM context', async () => {

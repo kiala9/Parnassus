@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ChatMessage, Session } from '../../../shared/session'
+import type { ChatMessage, ChatMessageMetadata, Session } from '../../../shared/session'
 
 export interface UseSessionResult {
   session: Session | null
@@ -7,7 +7,7 @@ export interface UseSessionResult {
   sending: boolean
   error: string | null
   messageGroups: Map<string, ChatMessage[]>
-  appendMessage: (text: string) => Promise<void>
+  appendMessage: (text: string, metadata?: ChatMessageMetadata) => Promise<void>
   regenerate: () => Promise<void>
   rewindTo: (messageId: string) => Promise<void>
   editAndResend: (messageId: string, newContent: string) => Promise<void>
@@ -201,7 +201,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
   }, [session])
 
   const appendMessage = useCallback(
-    async (text: string) => {
+    async (text: string, metadata?: ChatMessageMetadata) => {
       if (!sessionId) throw new Error('No active session')
       const callId = sessionId
       // Optimistic UX: insert a pending user msg into visibleSession the
@@ -212,12 +212,13 @@ export function useSession(sessionId: string | null): UseSessionResult {
         role: 'user',
         content: text,
         createdAt: new Date().toISOString(),
+        ...(metadata ? { metadata } : {}),
       }
       setPendingUserFor(callId, tempMsg)
       incSending(callId)
       setError(null)
       try {
-        await window.muses?.session.appendMessage(callId, text)
+        await window.muses?.session.appendMessage(callId, text, metadata)
       } catch (e) {
         if (currentIdRef.current === callId) {
           setError(e instanceof Error ? e.message : String(e))

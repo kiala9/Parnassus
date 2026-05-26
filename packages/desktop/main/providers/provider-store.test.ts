@@ -215,6 +215,41 @@ describe('providerStore', () => {
     expect((caught as Error).message).not.toContain('secret-key-1')
   })
 
+  it('enriches existing preset models with current catalog profiles', async () => {
+    ;(global as any).__setStoreRaw?.({
+      schemaVersion: 1,
+      profiles: [
+        {
+          id: 'opencode-go-existing',
+          label: 'OpenCode Go',
+          kind: 'preset',
+          presetId: 'opencode-go',
+          baseURL: 'https://api.opencode.go/v1',
+          apiKeySource: 'env',
+          apiKeyEnv: 'OPENCODE_API_KEY',
+          encryptedApiKey: '',
+          models: [
+            {
+              slug: 'opencode-go/deepseek-thinking',
+              name: 'DeepSeek V4 Pro',
+              enabled: true,
+              capabilities: ['推理'],
+            },
+          ],
+          temperature: 0.7,
+          isEnabled: true,
+        },
+      ],
+    })
+    const providerStore = await loadProviderStore()
+
+    const [profile] = providerStore.list()
+    const [model] = profile?.models ?? []
+
+    expect(model?.profile?.reasoningEfforts).toEqual(['default', 'low', 'medium', 'high', 'max'])
+    expect(model?.profile?.contextTokens).toBe(200000)
+  })
+
   // P4-1 T1: v0 → v1 schema migration
   describe('schema migration v0 → v1', () => {
     function rawWriteV0(profiles: any[]) {

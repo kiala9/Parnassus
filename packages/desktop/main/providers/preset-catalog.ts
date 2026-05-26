@@ -18,8 +18,18 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
     letter: 'O',
     tone: 'oklch(0.55 0.13 165)',
     defaultModels: [
-      { slug: 'gpt-5',      name: 'GPT-5',      capabilities: ['CTX:400K','推理','工具','视觉'] },
-      { slug: 'gpt-5-mini', name: 'GPT-5 mini', capabilities: ['CTX:400K','工具'] },
+      { slug: 'gpt-5',      name: 'GPT-5',      capabilities: ['CTX:400K','推理','工具','视觉'], profile: {
+        contextTokens: 400000,
+        reasoningEfforts: ['minimal', 'low', 'medium', 'high'],
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+      } },
+      { slug: 'gpt-5-mini', name: 'GPT-5 mini', capabilities: ['CTX:400K','工具'], profile: {
+        contextTokens: 400000,
+        reasoningEfforts: ['minimal', 'low', 'medium', 'high'],
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+      } },
     ],
   },
   {
@@ -30,8 +40,17 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
     letter: 'D',
     tone: 'oklch(0.55 0.18 260)',
     defaultModels: [
-      { slug: 'deepseek-chat',     name: 'DeepSeek V3',       capabilities: ['CTX:64K','工具'] },
-      { slug: 'deepseek-reasoner', name: 'DeepSeek Reasoner', capabilities: ['CTX:64K','推理'] },
+      { slug: 'deepseek-chat',     name: 'DeepSeek V3',       capabilities: ['CTX:64K','工具'], profile: {
+        contextTokens: 64000,
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+      } },
+      { slug: 'deepseek-reasoner', name: 'DeepSeek Reasoner', capabilities: ['CTX:64K','推理'], profile: {
+        contextTokens: 64000,
+        reasoningEfforts: ['low', 'medium', 'high'],
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+      } },
     ],
   },
   {
@@ -43,8 +62,18 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
     letter: 'G',
     tone: '#3f4a5e',
     defaultModels: [
-      { slug: 'opencode-go/deepseek-flash',    name: 'DeepSeek V4 Flash', capabilities: ['CTX:1000K','推理','工具'] },
-      { slug: 'opencode-go/deepseek-thinking', name: 'DeepSeek V4 Pro',   capabilities: ['CTX:200K','推理','工具','视觉'] },
+      { slug: 'opencode-go/deepseek-flash',    name: 'DeepSeek V4 Flash', capabilities: ['CTX:1000K','推理','工具'], profile: {
+        contextTokens: 1000000,
+        reasoningEfforts: ['default', 'low', 'medium', 'high', 'max'],
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+      } },
+      { slug: 'opencode-go/deepseek-thinking', name: 'DeepSeek V4 Pro',   capabilities: ['CTX:200K','推理','工具','视觉'], profile: {
+        contextTokens: 200000,
+        reasoningEfforts: ['default', 'low', 'medium', 'high', 'max'],
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+      } },
     ],
   },
   {
@@ -56,8 +85,16 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
     tone: 'oklch(0.50 0.02 30)',
     requiresApiKey: false,
     defaultModels: [
-      { slug: 'qwen3:14b',   name: 'qwen3:14b',   capabilities: ['CTX:32K','本地'] },
-      { slug: 'llama3.2:8b', name: 'llama3.2:8b', capabilities: ['CTX:8K','本地'] },
+      { slug: 'qwen3:14b',   name: 'qwen3:14b',   capabilities: ['CTX:32K','本地'], profile: {
+        contextTokens: 32000,
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+      } },
+      { slug: 'llama3.2:8b', name: 'llama3.2:8b', capabilities: ['CTX:8K','本地'], profile: {
+        contextTokens: 8000,
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+      } },
     ],
   },
   {
@@ -68,8 +105,17 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
     letter: 'A',
     tone: 'oklch(0.62 0.18 50)',
     defaultModels: [
-      { slug: 'qwen3-max',   name: 'Qwen3 Max',   capabilities: ['CTX:256K','工具','视觉'] },
-      { slug: 'qwen3-coder', name: 'Qwen3 Coder', capabilities: ['CTX:128K','工具'] },
+      { slug: 'qwen3-max',   name: 'Qwen3 Max',   capabilities: ['CTX:256K','工具','视觉'], profile: {
+        contextTokens: 256000,
+        reasoningEfforts: ['low', 'medium', 'high'],
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+      } },
+      { slug: 'qwen3-coder', name: 'Qwen3 Coder', capabilities: ['CTX:128K','工具'], profile: {
+        contextTokens: 128000,
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+      } },
     ],
   },
   {

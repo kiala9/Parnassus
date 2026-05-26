@@ -14,7 +14,12 @@ import type {
   RendererEvents,
   Theme,
 } from '../../../shared/ipc-contract'
-import type { Session, SessionRef, UiState } from '../../../shared/session'
+import type {
+  ChatMessageMetadata,
+  Session,
+  SessionRef,
+  UiState,
+} from '../../../shared/session'
 import type { MusesEvent } from '@muses/writing-contracts'
 
 export {}
@@ -128,7 +133,11 @@ declare global {
         createScratch: (title?: string) => Promise<SessionRef>
         createInBook: (bookId: string, title?: string) => Promise<SessionRef>
         read: (id: string) => Promise<Session>
-        appendMessage: (sessionId: string, text: string) => Promise<IpcResponse['session:append-message']>
+        appendMessage: (
+          sessionId: string,
+          text: string,
+          metadata?: ChatMessageMetadata,
+        ) => Promise<IpcResponse['session:append-message']>
         rewindTo: (sessionId: string, messageId: string) => Promise<IpcResponse['session:rewind-to']>
         regenerateLast: (sessionId: string) => Promise<IpcResponse['session:regenerate-last']>
         editAndResend: (

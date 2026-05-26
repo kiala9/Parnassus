@@ -45,6 +45,7 @@ export interface CmItemProps {
 export function CmItem({ icon, label, sub, selected = false, status, onClick }: CmItemProps) {
   return (
     <button
+      type="button"
       className={`cm-item${selected ? ' cm-item-selected' : ''}`}
       onClick={onClick}
     >

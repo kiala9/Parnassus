@@ -1,6 +1,6 @@
 import { safeStorage } from 'electron'
 import Store from 'electron-store'
-import type { ModelEntry, ProviderProfile } from '../../shared/ipc-contract'
+import type { ModelEntry, PresetProvider, ProviderProfile } from '../../shared/ipc-contract'
 import { PRESET_CATALOG } from './preset-catalog'
 
 const REDACTED_API_KEY = '***'
@@ -140,15 +140,44 @@ function toStored(profile: ProviderProfile): StoredProfileV1 {
 }
 
 function toRedacted(stored: StoredProfileV1): ProviderProfile {
-  const { encryptedApiKey: _enc, ...rest } = stored
+  const { encryptedApiKey: _enc, ...rest } = enrichPresetProfile(stored)
   return { ...rest, apiKey: REDACTED_API_KEY }
 }
 
 function toDecrypted(stored: StoredProfileV1): ProviderProfile {
-  const { encryptedApiKey, ...rest } = stored
+  const { encryptedApiKey, ...rest } = enrichPresetProfile(stored)
   return {
     ...rest,
     apiKey: encryptedApiKey === '' ? '' : decryptApiKey(encryptedApiKey),
+  }
+}
+
+function enrichPresetProfile(stored: StoredProfileV1): StoredProfileV1 {
+  if (stored.kind !== 'preset') return stored
+  const preset = PRESET_CATALOG.find((p) => p.id === (stored.presetId ?? stored.id))
+  if (!preset) return stored
+  return {
+    ...stored,
+    models: stored.models.map((model) => enrichPresetModel(preset, model)),
+  }
+}
+
+function enrichPresetModel(preset: PresetProvider, model: ModelEntry): ModelEntry {
+  const catalogModel =
+    preset.defaultModels.find((candidate) => candidate.slug === model.slug) ??
+    preset.defaultModels.find((candidate) => candidate.name === model.name)
+  if (!catalogModel) return model
+  const profile = catalogModel.profile
+    ? { ...catalogModel.profile, ...model.profile }
+    : model.profile
+  return {
+    ...model,
+    name: model.name || catalogModel.name,
+    capabilities:
+      model.capabilities && model.capabilities.length > 0
+        ? model.capabilities
+        : [...catalogModel.capabilities],
+    ...(profile ? { profile } : {}),
   }
 }
 

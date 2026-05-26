@@ -96,6 +96,29 @@ describe('SessionStore', () => {
     expect(session.title).toBe('帮我看一下这段过渡') // autogen from first user msg (<24 chars)
   })
 
+  it('appendMessages persists metadata on the user message only', () => {
+    const ref = store.createScratch({})
+    const { userMsg, assistantMsg } = store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'use this model',
+      assistantText: 'reply',
+      userMetadata: {
+        modelOverride: 'openai::gpt-5',
+        reasoningLevel: 'high',
+      },
+    })
+
+    expect(userMsg.metadata).toEqual({
+      modelOverride: 'openai::gpt-5',
+      reasoningLevel: 'high',
+    })
+    expect(assistantMsg.metadata).toBeUndefined()
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.messages[0]!.metadata).toEqual(userMsg.metadata)
+    expect(session.messages[1]!.metadata).toBeUndefined()
+  })
+
   it('dropMessagesAfter inclusive=false keeps target and drops messages after it', () => {
     const ref = store.createScratch({})
     store.appendMessages({

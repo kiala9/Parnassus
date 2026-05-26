@@ -12,12 +12,21 @@ import {
   IconShield,
   IconSparkle,
 } from '../icons'
+import type { ChatMessageMetadata, ModelOverrideKey, ReasoningEffort } from '../../../../shared/session'
 import { McpMenu } from '../composer-menus/McpMenu'
 import { ModelMenu } from '../composer-menus/ModelMenu'
 import { PermissionsMenu } from '../composer-menus/PermissionsMenu'
 import { ReasoningMenu } from '../composer-menus/ReasoningMenu'
 import { SkillsMenu } from '../composer-menus/SkillsMenu'
 import { SlashMenu } from '../composer-menus/SlashMenu'
+import { useProviders } from '../../hooks/use-providers'
+import {
+  flattenEnabledModels,
+  getDefaultModelOption,
+  getModelOptionByKey,
+  reasoningEffortsForModel,
+  reasoningLabel,
+} from '../../utils/model-selection'
 import { QuoteAttach } from './QuoteAttach'
 
 type ChipMenuId = null | 'model' | 'reasoning' | 'permissions' | 'mcp' | 'skills'
@@ -48,7 +57,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
 ]
 
 export interface ComposerProps {
-  onSend: (text: string) => Promise<void>
+  onSend: (text: string, metadata?: ChatMessageMetadata) => Promise<void>
   sending: boolean
   error: string | null
   onClearError: () => void
@@ -75,8 +84,11 @@ export function Composer({
   const [slashOpen, setSlashOpen] = useState(false)
   const [slashCat, setSlashCat] = useState<string>('all')
   const [openMenu, setOpenMenu] = useState<ChipMenuId>(null)
+  const [selectedModelKey, setSelectedModelKey] = useState<ModelOverrideKey | undefined>(undefined)
+  const [selectedReasoning, setSelectedReasoning] = useState<ReasoningEffort | undefined>(undefined)
   const [attached, setAttached] = useState(initialAttachments)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const { profiles } = useProviders()
 
   const slashLiteral = /^\/[a-zA-Z_-]*$/.test(text)
   const query = slashLiteral ? text.slice(1).toLowerCase() : ''
@@ -87,6 +99,23 @@ export function Composer({
   const visibleItems =
     slashCat === 'all' ? matched : matched.filter((c) => c.cat === slashCat)
   const showSlash = slashOpen && slashLiteral && matched.length > 0
+  const modelOptions = useMemo(() => flattenEnabledModels(profiles), [profiles])
+  const defaultModel = useMemo(() => getDefaultModelOption(profiles), [profiles])
+  const selectedModel = useMemo(
+    () => getModelOptionByKey(profiles, selectedModelKey) ?? defaultModel,
+    [defaultModel, profiles, selectedModelKey],
+  )
+  const reasoningEfforts = useMemo(
+    () => reasoningEffortsForModel(selectedModel),
+    [selectedModel],
+  )
+  const activeModelKey = selectedModel?.key
+  const activeModelLabel = selectedModel?.model.name ?? '选择模型'
+  const activeReasoningLabel = selectedReasoning
+    ? reasoningLabel(selectedReasoning)
+    : reasoningEfforts.length > 0
+      ? '默认'
+      : '无推理'
 
   useEffect(() => {
     setSlashIdx(0)
@@ -95,6 +124,12 @@ export function Composer({
   useEffect(() => {
     setSlashOpen(slashLiteral)
   }, [slashLiteral])
+
+  useEffect(() => {
+    if (selectedReasoning && !reasoningEfforts.includes(selectedReasoning)) {
+      setSelectedReasoning(undefined)
+    }
+  }, [reasoningEfforts, selectedReasoning])
 
   useEffect(() => {
     if (typeof injectedText === 'string') {
@@ -139,7 +174,14 @@ export function Composer({
     setText('')
     setSlashOpen(false)
     try {
-      await onSend(saved)
+      const metadata: ChatMessageMetadata | undefined =
+        activeModelKey || selectedReasoning
+          ? {
+              ...(activeModelKey ? { modelOverride: activeModelKey } : {}),
+              ...(selectedReasoning ? { reasoningLevel: selectedReasoning } : {}),
+            }
+          : undefined
+      await onSend(saved, metadata)
     } catch {
       // error already surfaced via prop; restore text so user can retry
       setText(saved)
@@ -267,10 +309,20 @@ export function Composer({
             <span className="composer-chip-icon">
               <IconSparkle size={12} />
             </span>
-            <span>DeepSeek V4 Flash Free</span>
+            <span>{activeModelLabel}</span>
             <IconChevronDown size={11} />
           </button>
-          {openMenu === 'model' && <ModelMenu />}
+          {openMenu === 'model' && (
+            <ModelMenu
+              models={modelOptions}
+              selectedKey={activeModelKey}
+              defaultKey={defaultModel?.key}
+              onSelect={(key) => {
+                setSelectedModelKey(key)
+                setOpenMenu(null)
+              }}
+            />
+          )}
         </div>
 
         <div className="composer-chip-wrap">
@@ -279,10 +331,19 @@ export function Composer({
             onClick={() => toggle('reasoning')}
             title="推理调度 (reasoning effort)"
           >
-            <span>默认</span>
+            <span>{activeReasoningLabel}</span>
             <IconChevronDown size={11} />
           </button>
-          {openMenu === 'reasoning' && <ReasoningMenu />}
+          {openMenu === 'reasoning' && (
+            <ReasoningMenu
+              efforts={reasoningEfforts}
+              selected={selectedReasoning}
+              onSelect={(effort) => {
+                setSelectedReasoning(effort)
+                setOpenMenu(null)
+              }}
+            />
+          )}
         </div>
 
         <div className="composer-meta-divider" />

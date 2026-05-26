@@ -10,6 +10,8 @@
 import type { MusesEvent } from '@muses/writing-contracts'
 import type {
   ChatMessage,
+  ChatMessageMetadata,
+  ReasoningEffort,
   Session,
   SessionRef,
   SessionScope,
@@ -52,11 +54,19 @@ export interface LogLine {
 
 // ── P1 new types ────────────────────────────────────────────────────────────
 
+export interface ModelProfile {
+  contextTokens?: number
+  reasoningEfforts?: ReasoningEffort[]
+  inputModalities?: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'>
+  outputModalities?: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'>
+}
+
 export interface ModelEntry {
   slug: string
   name: string
   enabled: boolean
   capabilities?: string[]
+  profile?: ModelProfile
 }
 
 export interface ProviderProfile {
@@ -92,6 +102,7 @@ export interface PresetProvider {
     slug: string
     name: string
     capabilities: string[]
+    profile?: ModelProfile
   }>
   requiresApiKey?: boolean
 }
@@ -421,7 +432,7 @@ export interface IpcRequest {
   'session:create-scratch':   { title?: string }
   'session:create-in-book':   { bookId: string; title?: string }
   'session:read':             { id: string }
-  'session:append-message':   { sessionId: string; text: string }
+  'session:append-message':   { sessionId: string; text: string; metadata?: ChatMessageMetadata }
   'session:rewind-to':        { sessionId: string; messageId: string }
   'session:regenerate-last':  { sessionId: string }
   'session:edit-and-resend':  { sessionId: string; messageId: string; newContent: string }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
-import type { ChatMessage, Session } from '../../../shared/session'
+import type { ChatMessage, ChatMessageMetadata, Session } from '../../../shared/session'
 import { useSession } from './use-session'
 
 function fakeSession(overrides: Partial<Session> = {}): Session {
@@ -39,7 +39,7 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 describe('useSession', () => {
   let mockSession: Session
   let mockListeners: { [k: string]: ((...args: unknown[]) => void)[] }
-  let appendCalls: { sessionId: string; text: string }[]
+  let appendCalls: { sessionId: string; text: string; metadata?: ChatMessageMetadata }[]
   let regenerateCalls: string[]
   let rewindCalls: { sessionId: string; messageId: string }[]
   let editCalls: { sessionId: string; messageId: string; newContent: string }[]
@@ -57,13 +57,14 @@ describe('useSession', () => {
     ;(globalThis.window as { muses?: unknown }).muses = {
       session: {
         read: vi.fn(async () => mockSession),
-        appendMessage: vi.fn(async (sessionId: string, text: string) => {
-          appendCalls.push({ sessionId, text })
+        appendMessage: vi.fn(async (sessionId: string, text: string, metadata?: ChatMessageMetadata) => {
+          appendCalls.push({ sessionId, text, ...(metadata ? { metadata } : {}) })
           const userMsg: ChatMessage = {
             id: 'msg-u',
             role: 'user',
             content: text,
             createdAt: '2026-05-24T10:01:00Z',
+            ...(metadata ? { metadata } : {}),
           }
           const assistantMsg: ChatMessage = {
             id: 'msg-a',
@@ -175,6 +176,60 @@ describe('useSession', () => {
     expect(sendingDuringCall).toBe(true)
     expect(result.current.sending).toBe(false)
     expect(appendCalls).toEqual([{ sessionId: 'session-abc-123456', text: 'hello' }])
+  })
+
+  it('appendMessage passes metadata to IPC and optimistic user bubble', async () => {
+    const pending = deferred<{ userMsg: ChatMessage; assistantMsg: ChatMessage }>()
+    ;(window as {
+      muses?: {
+        session: {
+          appendMessage: (
+            sessionId: string,
+            text: string,
+            metadata?: ChatMessageMetadata,
+          ) => Promise<{ userMsg: ChatMessage; assistantMsg: ChatMessage }>
+        }
+      }
+    }).muses!.session.appendMessage = vi.fn(
+      (sessionId: string, text: string, metadata?: ChatMessageMetadata) => {
+        appendCalls.push({ sessionId, text, ...(metadata ? { metadata } : {}) })
+        return pending.promise
+      },
+    )
+    const { result } = renderHook(() => useSession('session-abc-123456'))
+    await waitFor(() => expect(result.current.session).not.toBeNull())
+
+    const metadata: ChatMessageMetadata = {
+      modelOverride: 'openai::gpt-5',
+      reasoningLevel: 'minimal',
+    }
+
+    let p: Promise<void> | null = null
+    act(() => {
+      p = result.current.appendMessage('hello', metadata)
+    })
+
+    expect(appendCalls).toEqual([{ sessionId: 'session-abc-123456', text: 'hello', metadata }])
+    expect(result.current.session?.messages.at(-1)?.metadata).toEqual(metadata)
+
+    await act(async () => {
+      pending.resolve({
+        userMsg: {
+          id: 'msg-u',
+          role: 'user',
+          content: 'hello',
+          createdAt: '2026-05-24T10:01:00Z',
+          metadata,
+        },
+        assistantMsg: {
+          id: 'msg-a',
+          role: 'assistant',
+          content: 'reply',
+          createdAt: '2026-05-24T10:01:01Z',
+        },
+      })
+      await p
+    })
   })
 
   it('appendMessage error sets error state and re-throws', async () => {

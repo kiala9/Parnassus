@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { genId, nowIso } from '@muses/writing-core'
 import type {
   ChatMessage,
+  ChatMessageMetadata,
   Session,
   SessionEvent,
   SessionRef,
@@ -39,6 +40,7 @@ type AppendInput = {
   id: string
   userText: string
   assistantText: string
+  userMetadata?: ChatMessageMetadata
   assistantTokens?: { prompt: number; completion: number }
   llmCallDetail?: SessionEvent['detail']
 } & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
@@ -149,6 +151,7 @@ export class SessionStore {
       role: 'user',
       content: input.userText,
       createdAt: nowIso(),
+      ...(input.userMetadata ? { metadata: { ...input.userMetadata } } : {}),
     }
     const assistantMsg: ChatMessage = {
       id: genId('msg'),

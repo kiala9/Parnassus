@@ -10,6 +10,30 @@
 
 export type SessionScope = 'scratch' | 'book'
 
+export type ReasoningEffort =
+  | 'default'
+  | 'none'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh'
+  | 'max'
+
+/**
+ * Composite key encoding (providerId, modelSlug) into one string for IPC
+ * transport. Uses `::` as delimiter because OpenCode-style model slugs
+ * already contain `/` (e.g. `opencode-go/deepseek-flash`).
+ *
+ * Parse with the first occurrence of `::` (provider ids never contain `::`).
+ */
+export type ModelOverrideKey = `${string}::${string}`
+
+export interface ChatMessageMetadata {
+  modelOverride?: ModelOverrideKey
+  reasoningLevel?: ReasoningEffort
+}
+
 /**
  * Hardcoded prompt variants. Real text lives in main/sessions/system-prompts.ts;
  * sessions store only the key so prompt wording can change without migrating data.
@@ -26,13 +50,10 @@ export interface ChatMessage {
   /** Populated for assistant messages when the underlying client returns usage info. */
   tokens?: { prompt: number; completion: number }
   /**
-   * Reserved for P4 (Model + Reasoning per-message override popovers).
-   * P2 reads/writes but does not consume these fields.
+   * Passive per-message selection metadata. P5-5 writes this for UI/state
+   * continuity; P5-6 owns route consumption.
    */
-  metadata?: {
-    modelOverride?: string
-    reasoningLevel?: 'low' | 'medium' | 'high'
-  }
+  metadata?: ChatMessageMetadata
   /** Shared by assistant sibling versions created by retry. */
   versionGroupId?: string
   /** Zero-based index within versionGroupId. */

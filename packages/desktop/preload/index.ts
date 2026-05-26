@@ -14,7 +14,7 @@ import type {
   RendererEvents,
   Theme,
 } from '../shared/ipc-contract'
-import type { Session, SessionRef, UiState } from '../shared/session'
+import type { ChatMessageMetadata, Session, SessionRef, UiState } from '../shared/session'
 import type { MusesEvent } from '@muses/writing-contracts'
 
 function subscribe<K extends keyof RendererEvents>(
@@ -239,10 +239,15 @@ const api = {
       } satisfies IpcRequest['session:create-in-book']),
     read: (id: string): Promise<Session> =>
       ipcRenderer.invoke('session:read', { id } satisfies IpcRequest['session:read']),
-    appendMessage: (sessionId: string, text: string): Promise<IpcResponse['session:append-message']> =>
+    appendMessage: (
+      sessionId: string,
+      text: string,
+      metadata?: ChatMessageMetadata,
+    ): Promise<IpcResponse['session:append-message']> =>
       ipcRenderer.invoke('session:append-message', {
         sessionId,
         text,
+        ...(metadata ? { metadata } : {}),
       } satisfies IpcRequest['session:append-message']),
     rewindTo: (sessionId: string, messageId: string): Promise<IpcResponse['session:rewind-to']> =>
       ipcRenderer.invoke('session:rewind-to', {

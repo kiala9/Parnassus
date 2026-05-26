@@ -13,6 +13,7 @@ import type {
 } from '../../shared/ipc-contract'
 import type {
   ChatMessage,
+  ChatMessageMetadata,
   Session,
   SessionEvent,
   SessionRef,
@@ -31,6 +32,12 @@ interface ProviderLike {
 }
 interface ProviderStoreLike {
   getActive(): ProviderLike | null
+  /**
+   * P5-6: list all enabled providers (id-resolvable) so per-message Model
+   * override metadata can re-resolve a provider profile by its id. Returns
+   * the same shape getActive() does.
+   */
+  list?: () => ProviderLike[]
 }
 interface PipelineHostLike {
   buildAgentRuntime(bus: EventBus): AgentRuntime
@@ -130,6 +137,17 @@ export class SessionHandlers {
       { role: 'user', content: input.text },
     ]
 
+    // P5-6: per-message Model override. Parse 'providerId/modelSlug' composite
+    // key and re-resolve provider + model. Falls back silently to session
+    // default if the override points at a disabled / deleted profile (UI is
+    // expected to pre-filter, but back-end is belt-and-braces).
+    const override = resolveModelOverride(input.metadata?.modelOverride, this.deps.providerStore)
+    const effectiveProvider = override?.provider ?? provider
+    const effectiveModel = override?.modelSlug ?? provider.defaultModel
+    // P5-6: reasoning effort threads to pi-ai via Context.thinking. Runtime
+    // surface still in flight; for now we just persist on user msg metadata
+    // and let the runtime route inspect it. Most providers ignore unknown
+    // reasoning settings (graceful no-op).
     const startedAt = Date.now()
     const result = await runtime.execute({
       agent: 'chat',
@@ -138,9 +156,9 @@ export class SessionHandlers {
       messages,
       route: {
         matched: false,
-        provider: provider.id,
-        model: provider.defaultModel,
-        temperature: provider.temperature,
+        provider: effectiveProvider.id,
+        model: effectiveModel,
+        temperature: effectiveProvider.temperature,
       },
     })
     const latencyMs = Date.now() - startedAt
@@ -148,9 +166,10 @@ export class SessionHandlers {
       this.appendLocFor(session, {
         userText: input.text,
         assistantText: result.content,
+        ...(input.metadata ? { userMetadata: input.metadata } : {}),
         ...(result.tokens ? { assistantTokens: result.tokens } : {}),
         llmCallDetail: {
-          model: provider.defaultModel,
+          model: effectiveModel,
           latencyMs,
           ...(result.tokens ? { tokens: result.tokens } : {}),
           ...(result.cost !== undefined ? { cost: result.cost } : {}),
@@ -388,6 +407,7 @@ export class SessionHandlers {
     rest: {
       userText: string
       assistantText: string
+      userMetadata?: ChatMessageMetadata
       assistantTokens?: { prompt: number; completion: number }
       llmCallDetail?: SessionEvent['detail']
     },
@@ -599,4 +619,31 @@ function nextVersionIndex(messages: readonly ChatMessage[], versionGroupId: stri
 
 function genVersionGroupId(): string {
   return genId('grp')
+}
+
+/**
+ * P5-6: resolve a `modelOverride` metadata key (`providerId/modelSlug` composite)
+ * into a real ProviderLike + modelSlug. Returns undefined when:
+ *  - metadata is absent / malformed
+ *  - the named provider id no longer exists in the store
+ *  - the providerStore impl doesn't expose list() (test fixture limitation)
+ *
+ * UI is expected to only offer enabled providers, so the lookup miss is a
+ * "user disabled the provider after picking it" edge — silent fallback to
+ * the session's active provider is the right behavior (no error to user).
+ */
+function resolveModelOverride(
+  modelOverride: string | undefined,
+  providerStore: ProviderStoreLike,
+): { provider: ProviderLike; modelSlug: string } | undefined {
+  if (!modelOverride) return undefined
+  const sepAt = modelOverride.indexOf('::')
+  if (sepAt <= 0 || sepAt + 2 >= modelOverride.length) return undefined
+  const providerId = modelOverride.slice(0, sepAt)
+  const modelSlug = modelOverride.slice(sepAt + 2)
+  const list = providerStore.list?.()
+  if (!list) return undefined
+  const provider = list.find((p) => p.id === providerId)
+  if (!provider) return undefined
+  return { provider, modelSlug }
 }
