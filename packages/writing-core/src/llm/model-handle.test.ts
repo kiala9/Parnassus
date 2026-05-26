@@ -1,0 +1,144 @@
+import { describe, it, expect, vi } from 'vitest'
+import { getModelHandle } from './model-handle.js'
+import type { ProviderConfig, PresetConfig } from './model-handle.js'
+
+vi.mock('@earendil-works/pi-ai', () => ({
+  getModel: vi.fn((provider, slug) =>
+    provider === 'openai' && slug === 'gpt-5'
+      ? {
+          id: 'gpt-5',
+          name: 'GPT-5',
+          api: 'openai-responses',
+          provider: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          cost: { input: 1, output: 4, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 400000,
+          maxTokens: 16384,
+          reasoning: true,
+          input: ['text'],
+        }
+      : undefined
+  ),
+}))
+
+const presets: readonly PresetConfig[] = [
+  { id: 'openai', oauthProviderKey: 'openai-codex' },
+  { id: 'deepseek' },
+]
+const presetLookup = (id: string) => presets.find(p => p.id === id)
+
+describe('getModelHandle', () => {
+  it('1. preset openai + known slug gpt-5 -> piGetModel hit, overridden properties', () => {
+    const profile: ProviderConfig = {
+      id: 'p1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://my-proxy.example/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-test-manual',
+    }
+    const result = getModelHandle(profile, 'gpt-5', presetLookup)
+    expect(result.modelSlug).toBe('gpt-5')
+    expect(result.api).toBe('openai-completions')
+    expect(result.apiKey).toBe('sk-test-manual')
+    expect(result.model).toMatchObject({
+      id: 'gpt-5',
+      name: 'GPT-5',
+      api: 'openai-completions', // forced override
+      provider: 'openai',
+      baseUrl: 'https://my-proxy.example/v1', // overridden
+      reasoning: true,
+    })
+  })
+
+  it('2. preset deepseek + unknown slug gpt-5 -> piGetModel returns undefined, manually constructed', () => {
+    const profile: ProviderConfig = {
+      id: 'p2',
+      kind: 'preset',
+      presetId: 'deepseek',
+      baseURL: 'https://api.deepseek.com/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-deepseek',
+    }
+    const result = getModelHandle(profile, 'gpt-5', presetLookup)
+    expect(result.modelSlug).toBe('gpt-5')
+    expect(result.api).toBe('openai-completions')
+    expect(result.apiKey).toBe('sk-deepseek')
+    expect(result.model).toMatchObject({
+      id: 'gpt-5',
+      name: 'gpt-5',
+      api: 'openai-completions',
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    })
+  })
+
+  it('3. preset openai + env apiKey -> resolved from process.env', () => {
+    process.env.TEST_API_KEY = 'sk-from-env'
+    const profile: ProviderConfig = {
+      id: 'p1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'env',
+      apiKeyEnv: 'TEST_API_KEY',
+      apiKey: '',
+    }
+    const result = getModelHandle(profile, 'gpt-5', presetLookup)
+    expect(result.apiKey).toBe('sk-from-env')
+    delete process.env.TEST_API_KEY
+  })
+
+  it('4. custom kind + manual apiKey -> piGetModel skipped, manual Model constructed', () => {
+    const profile: ProviderConfig = {
+      id: 'p3',
+      kind: 'custom',
+      baseURL: 'https://custom-proxy.example/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-custom',
+    }
+    const result = getModelHandle(profile, 'some-custom-model', presetLookup)
+    expect(result.modelSlug).toBe('some-custom-model')
+    expect(result.api).toBe('openai-completions')
+    expect(result.apiKey).toBe('sk-custom')
+    expect(result.model).toMatchObject({
+      id: 'some-custom-model',
+      name: 'some-custom-model',
+      api: 'openai-completions',
+      provider: 'custom',
+      baseUrl: 'https://custom-proxy.example/v1',
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    })
+  })
+
+  it('5. useOauth=true + oauthTokenRef + preset.oauthProviderKey -> throws OAuthNotYetSupported', () => {
+    const profile: ProviderConfig = {
+      id: 'p1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      useOauth: true,
+      oauthTokenRef: 'ref-token-123',
+    }
+    expect(() => getModelHandle(profile, 'gpt-5', presetLookup)).toThrow(/OAuthNotYetSupported/)
+  })
+
+  it('6. useOauth=true + oauthTokenRef + preset without oauthProviderKey -> falls through to API-key path', () => {
+    const profile: ProviderConfig = {
+      id: 'p2',
+      kind: 'preset',
+      presetId: 'deepseek',
+      baseURL: 'https://api.deepseek.com/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-deepseek',
+      useOauth: true,
+      oauthTokenRef: 'ref-token-123',
+    }
+    const result = getModelHandle(profile, 'gpt-5', presetLookup)
+    expect(result.api).toBe('openai-completions')
+    expect(result.apiKey).toBe('sk-deepseek')
+  })
+})

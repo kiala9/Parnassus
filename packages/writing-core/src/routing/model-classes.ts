@@ -61,6 +61,7 @@ const MODEL_CLASS_MAP: ReadonlyMap<string, ModelClass> = new Map([
   ["gpt-4.1-mini", "mini"],
   ["o3-mini", "mini"],
   ["o4-mini", "mini"],
+  ["gpt-5-mini", "mini"],
   // Google / Gemini
   ["gemini-2.5-pro", "opus"],
   ["gemini-1.5-pro", "sonnet"],
@@ -69,10 +70,23 @@ const MODEL_CLASS_MAP: ReadonlyMap<string, ModelClass> = new Map([
   // DeepSeek
   ["deepseek-v3", "sonnet"],
   ["deepseek-v3-flash", "mini"],
+  ["deepseek-chat", "sonnet"],
+  ["deepseek-reasoner", "opus"],
+  ["deepseek-flash", "mini"],
+  ["deepseek-thinking", "opus"],
+  ["opencode-go/deepseek-flash", "mini"],
+  ["opencode-go/deepseek-thinking", "opus"],
   // Qwen
   ["qwen-max", "sonnet"],
   ["qwen-plus", "sonnet"],
   ["qwen-turbo", "mini"],
+  ["qwen3-max", "sonnet"],
+  ["qwen3-coder", "sonnet"],
+  // Ollama
+  ["qwen3:14b", "mini"],
+  ["llama3.2:8b", "mini"],
+  ["14b", "mini"],
+  ["8b", "mini"],
   // Mock providers (used in tests + smoke runs)
   ["mock-opus", "opus"],
   ["mock-sonnet", "sonnet"],
