@@ -23,7 +23,7 @@ export function SettingsSkillsPage({ initialSelectedId }: SettingsSkillsPageProp
     <div className="settings-skills-page">
       <SkillList items={list} activeName={activeName} onSelect={setActiveName} />
       {activeName ? (
-        <SkillDetail name={activeName} />
+        <SkillDetail name={activeName} onDeleted={() => setActiveName(null)} />
       ) : (
         <div className="skill-detail-empty">← 从左侧选择 skill</div>
       )}
