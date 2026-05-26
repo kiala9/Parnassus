@@ -2021,28 +2021,10 @@
   padding: 0;
 }
 
-.skill-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
-  background: transparent;
-  border: none;
-  border-radius: 5px;
-  text-align: left;
-  cursor: pointer;
-  color: var(--text-2);
-  transition: background 120ms;
-}
-
-.skill-row:hover { background: var(--surface-hover); }
-
-.skill-row.is-active {
-  background: var(--brand-soft, rgba(225,112,104,.13));
-  color: var(--brand);
-}
-
+/* polish-2 BC2: skill rows reuse .prom-item / .prom-item-label (defined for
+   Prompts page list) — no avatar / desc / inline-toggle in row. The
+   .skill-avatar base style is preserved because .skill-avatar-lg (detail
+   head) extends it. */
 .skill-avatar {
   width: 24px;
   height: 24px;
@@ -2055,61 +2037,6 @@
   letter-spacing: -0.02em;
   color: #fff;
 }
-
-.skill-row-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.skill-row-name {
-  font: 500 12.5px var(--font-sans);
-  color: inherit;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.skill-row-desc {
-  font: 400 11px var(--font-sans);
-  color: var(--text-4);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.skill-row.is-active .skill-row-desc { color: var(--brand); opacity: 0.7; }
-
-/* Inline row toggle (separate from larger .skill-toggle used in detail head + ProviderModelsCard) */
-.skill-row-toggle {
-  flex-shrink: 0;
-  width: 28px;
-  height: 16px;
-  position: relative;
-  background: var(--surface-hover-strong);
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background 120ms;
-  outline: none;
-}
-
-.skill-row-toggle:focus-visible { box-shadow: 0 0 0 2px var(--brand-soft); }
-.skill-row-toggle.is-on { background: var(--brand); }
-
-.skill-row-toggle-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  background: #fff;
-  border-radius: 999px;
-  transition: transform 120ms;
-}
-
-.skill-row-toggle.is-on .skill-row-toggle-knob { transform: translateX(12px); }
 
 
 /* P4-4 polish-2 T3: SkillDetail head + meta-strip + body card */
