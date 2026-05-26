@@ -3,3 +3,7 @@ extraResources:
     to: prompts-builtin
     filter:
       - '**/*.md'
+  - from: main/skills/builtin
+    to: skills-builtin
+    filter:
+      - '**/*.md'

@@ -17,9 +17,23 @@ function copyPromptBuiltinPlugin() {
   }
 }
 
+function copySkillBuiltinPlugin() {
+  return {
+    name: 'copy-skill-builtin',
+    apply: 'build' as const,
+    closeBundle() {
+      const src = resolve(__dirname, 'main/skills/builtin')
+      const dest = resolve(__dirname, 'dist/main/skills-builtin')
+      if (!existsSync(src)) return
+      mkdirSync(dest, { recursive: true })
+      cpSync(src, dest, { recursive: true })
+    },
+  }
+}
+
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin(), copyPromptBuiltinPlugin()],
+    plugins: [externalizeDepsPlugin(), copyPromptBuiltinPlugin(), copySkillBuiltinPlugin()],
     build: {
       outDir: 'dist/main',
       rollupOptions: {
