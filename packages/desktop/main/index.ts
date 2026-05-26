@@ -95,6 +95,22 @@ const sessionProviderStore = {
       defaultModel: defaultLLM.model.slug,
     }
   },
+  /**
+   * P5-6: lookup-by-id support for per-message modelOverride. Flattens
+   * each enabled provider × each enabled model into a ProviderLike where
+   * `defaultModel` carries the candidate model slug. Resolver matches by
+   * id (the providerId portion of `providerId::modelSlug`); the modelSlug
+   * portion is what session-handlers actually uses to set route.model.
+   */
+  list() {
+    return providerStore
+      .list()
+      .filter((p) => p.isEnabled)
+      .map((p) => ({
+        ...p,
+        defaultModel: p.models[0]?.slug ?? '',
+      }))
+  },
 }
 
 function createWindow(): BrowserWindow {
