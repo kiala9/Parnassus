@@ -21,6 +21,18 @@ export function AddModelModal({ open, onClose, providerId }: AddModelModalProps)
     }
   }, [open])
 
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [open, onClose])
+
   if (!open) return null
   const canSave = slug.trim() !== '' && name.trim() !== ''
 
@@ -39,7 +51,13 @@ export function AddModelModal({ open, onClose, providerId }: AddModelModalProps)
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div
+      className="modal-backdrop"
+      onMouseDown={(e) => {
+        e.stopPropagation()
+        onClose()
+      }}
+    >
       <div className="add-model-modal" onMouseDown={(e) => e.stopPropagation()}>
         <header className="add-model-head">添加模型</header>
         <div className="add-model-body">

@@ -35,6 +35,18 @@ export function AddCustomProviderModal({
     }
   }, [open])
 
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [open, onClose])
+
   if (!open) return null
   const canSave =
     label.trim() !== '' && baseURL.trim() !== '' && apiKey.trim() !== ''
@@ -66,7 +78,13 @@ export function AddCustomProviderModal({
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div
+      className="modal-backdrop"
+      onMouseDown={(e) => {
+        e.stopPropagation()
+        onClose()
+      }}
+    >
       <div className="add-custom-modal" onMouseDown={(e) => e.stopPropagation()}>
         <header className="add-custom-head">添加自定义 Provider</header>
         <div className="add-custom-body">

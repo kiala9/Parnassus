@@ -2,12 +2,20 @@
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { SettingsModal } from './SettingsModal'
+import { AddCustomProviderModal } from './AddCustomProviderModal'
 
 vi.mock('./ProviderList', () => ({
   ProviderList: () => <div data-testid="provider-list">list</div>
 }))
 vi.mock('./ProviderDetail', () => ({
   ProviderDetail: () => <div data-testid="provider-detail">detail</div>
+}))
+vi.mock('../../hooks/use-providers', () => ({
+  useProviders: () => ({
+    profiles: [],
+    presets: [],
+    add: vi.fn(async (p: { id: string }) => p),
+  }),
 }))
 
 afterEach(() => {
@@ -50,5 +58,36 @@ describe('SettingsModal shell', () => {
     render(<SettingsModal onClose={() => {}} />)
     expect(screen.getByTestId('provider-list')).toBeDefined()
     expect(screen.getByTestId('provider-detail')).toBeDefined()
+  })
+})
+
+describe('Nested modal isolation (P4-1 T9.6)', () => {
+  it('AddCustomProviderModal Escape does not bubble to outer SettingsModal', async () => {
+    const outerClose = vi.fn()
+    const innerClose = vi.fn()
+    render(
+      <>
+        <SettingsModal onClose={outerClose} />
+        <AddCustomProviderModal open onClose={innerClose} />
+      </>,
+    )
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(innerClose).toHaveBeenCalled()
+    expect(outerClose).not.toHaveBeenCalled()
+  })
+
+  it('AddCustomProviderModal backdrop click does not bubble to outer SettingsModal', () => {
+    const outerClose = vi.fn()
+    const innerClose = vi.fn()
+    render(
+      <>
+        <SettingsModal onClose={outerClose} />
+        <AddCustomProviderModal open onClose={innerClose} />
+      </>,
+    )
+    const innerBackdrop = document.querySelectorAll('.modal-backdrop')[1] as HTMLElement
+    fireEvent.mouseDown(innerBackdrop)
+    expect(innerClose).toHaveBeenCalled()
+    expect(outerClose).not.toHaveBeenCalled()
   })
 })
