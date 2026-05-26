@@ -130,6 +130,9 @@ declare global {
       }
       dialog: {
         pickFolder: () => Promise<{ path: string | null }>
+        saveTextFile: (
+          input: IpcRequest['dialog:save-text-file'],
+        ) => Promise<IpcResponse['dialog:save-text-file']>
       }
       shell: {
         openExternal: (url: string) => Promise<void>

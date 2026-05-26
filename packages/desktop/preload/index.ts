@@ -247,6 +247,10 @@ const api = {
   dialog: {
     pickFolder: (): Promise<{ path: string | null }> =>
       ipcRenderer.invoke('dialog:pick-folder'),
+    saveTextFile: (
+      input: IpcRequest['dialog:save-text-file'],
+    ): Promise<IpcResponse['dialog:save-text-file']> =>
+      ipcRenderer.invoke('dialog:save-text-file', input),
   },
   shell: {
     openExternal: (url: string): Promise<void> =>
