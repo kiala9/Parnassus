@@ -12,6 +12,73 @@ import { PipelineCounters } from './PipelineCounters'
 import { useChapterCardData } from '../../hooks/use-chapter-card-data'
 import { usePipelineOutputs } from '../../hooks/use-pipeline-outputs'
 
+// ---------------------------------------------------------------------------
+// Error rendering helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Pick a short "headline" version of an error message so the drawer
+ * doesn't get dominated by a multi-hundred-char zod schema dump.
+ *
+ * Strategy (first match wins):
+ *   1. split on " — " (em-dash, U+2014) — agents like ReconcilerAgent and
+ *      ConsolidatorAgent format errors as "<brief> — <zod dump>"
+ *   2. split on first newline
+ *   3. truncate to 120 chars + ellipsis
+ *
+ * Returns `hasMore: false` when the original message already fits as-is,
+ * so the caller can skip the collapsible wrapper entirely.
+ */
+function summarizeError(msg: string): { brief: string; hasMore: boolean } {
+  const MAX_BRIEF = 120
+  const emIdx = msg.indexOf(' — ')
+  if (emIdx > 0 && emIdx < msg.length - 3) {
+    return { brief: msg.slice(0, emIdx), hasMore: true }
+  }
+  const nlIdx = msg.indexOf('\n')
+  if (nlIdx > 0 && nlIdx < msg.length - 1) {
+    return { brief: msg.slice(0, nlIdx), hasMore: true }
+  }
+  if (msg.length > MAX_BRIEF) {
+    return { brief: msg.slice(0, MAX_BRIEF) + '…', hasMore: true }
+  }
+  return { brief: msg, hasMore: false }
+}
+
+interface ErrorBlockProps {
+  phase: string
+  message: string
+  retriable?: boolean
+}
+
+function ErrorBlock({ phase, message, retriable }: ErrorBlockProps) {
+  const { brief, hasMore } = summarizeError(message)
+  const retriableNode = retriable ? (
+    <span className="prd-error-retriable"> · 可重试</span>
+  ) : null
+
+  if (!hasMore) {
+    return (
+      <div className="prd-error">
+        <strong>错误</strong>（{phase}）: {message}
+        {retriableNode}
+      </div>
+    )
+  }
+
+  return (
+    <div className="prd-error prd-error-collapsible">
+      <details>
+        <summary>
+          <strong>错误</strong>（{phase}）: {brief}
+          {retriableNode}
+        </summary>
+        <pre className="prd-error-full">{message}</pre>
+      </details>
+    </div>
+  )
+}
+
 export interface PipelineRunDrawerProps {
   chapterState: RunState | null
   bookbibleState: BookBibleRunState | null
@@ -165,12 +232,11 @@ function ChapterRunView({
       />
 
       {state.error && (
-        <div className="prd-error">
-          <strong>错误</strong>（{state.error.phase}）: {state.error.message}
-          {state.error.retriable && (
-            <span className="prd-error-retriable"> · 可重试</span>
-          )}
-        </div>
+        <ErrorBlock
+          phase={state.error.phase}
+          message={state.error.message}
+          retriable={state.error.retriable}
+        />
       )}
 
       {state.reviseGate && (
@@ -290,9 +356,10 @@ function BookBibleRunView({
       </div>
 
       {state.error && (
-        <div className="prd-error">
-          <strong>错误</strong>（{state.error.phase}）: {state.error.message}
-        </div>
+        <ErrorBlock
+          phase={state.error.phase}
+          message={state.error.message}
+        />
       )}
     </aside>
   )

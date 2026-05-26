@@ -1619,3 +1619,40 @@
 .rev-issue-info  .rev-issue-chip { background: rgba(122, 166, 208, .14); color: #7aa6d0; }
 .rev-issue-warn  .rev-issue-chip { background: rgba(249, 115, 22, .14);  color: #f97316; }
 .rev-issue-error .rev-issue-chip { background: rgba(239, 68, 68, .14);   color: #ef4444; }
+
+/* ── ErrorBlock collapsible (long zod dumps etc.) ──────────────── */
+.prd-error-collapsible details {
+  margin: 0;
+}
+.prd-error-collapsible summary {
+  cursor: pointer;
+  list-style: none;
+  display: block;
+}
+.prd-error-collapsible summary::-webkit-details-marker {
+  display: none;
+}
+.prd-error-collapsible summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 6px;
+  font-size: 9px;
+  color: #fca5a5;
+  opacity: .8;
+  transition: transform 120ms;
+}
+.prd-error-collapsible details[open] summary::before {
+  transform: rotate(90deg);
+}
+.prd-error-full {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  background: rgba(0,0,0,.22);
+  border-radius: 4px;
+  font: 400 10.5px/1.55 var(--font-mono);
+  color: #fca5a5;
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
