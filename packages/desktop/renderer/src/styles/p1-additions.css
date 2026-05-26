@@ -1217,6 +1217,7 @@
 .settings-pane-header {
   display: flex; align-items: flex-start; justify-content: space-between;
   padding: 18px 22px 14px;
+  background: var(--color-rail);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
