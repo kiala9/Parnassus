@@ -1,6 +1,10 @@
 ---
 name: character-archetype
+label: 人物原型师
+short: CA
 description: 用于分析角色塑造时识别原型对照——这个人物在符号学上对应哪种原型、行为是否贴合、是否落入扁平刻板。
+triggers: ["/character"]
+tools: ["Read"]
 enabled: true
 ---
 

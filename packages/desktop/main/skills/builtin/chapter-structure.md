@@ -1,6 +1,10 @@
 ---
 name: chapter-structure
+label: 章节结构师
+short: CS
 description: 用于检查章节宏观结构——是否符合三幕 / 起承转合 / 场景—序列编排，钩子与回收是否到位。
+triggers: ["/structure", "章末自动"]
+tools: ["Read"]
 enabled: true
 ---
 

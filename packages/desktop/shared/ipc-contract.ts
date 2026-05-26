@@ -147,9 +147,13 @@ export interface RoleBindings {
 // ── P4-4 skills ─────────────────────────────────────────────────────────────
 
 export interface SkillMeta {
-  name: string                              // file slug, kebab-case, equals filename minus .md
+  name: string                              // file slug, kebab-case, stable identifier
+  label: string                             // 中文 (or any) 显示名
+  short: string                             // 1-3 char avatar code (auto-derived if missing)
   description: string                       // one-sentence "Use when ..." trigger hint
-  enabled: boolean                          // global toggle: is this skill in the candidate pool
+  triggers: string[]                        // chip labels (e.g. ["章末自动", "/check"])
+  tools: string[]                           // chip labels (e.g. ["Read", "Grep"])
+  enabled: boolean                          // global toggle
 }
 
 export interface Skill extends SkillMeta {
@@ -350,9 +354,9 @@ export interface IpcRequest {
   'skills:update': {
     name: string
     body: string
-    metaPatch?: Partial<Pick<SkillMeta, 'name' | 'description'>>
+    metaPatch?: Partial<Pick<SkillMeta, 'name' | 'label' | 'short' | 'description' | 'triggers' | 'tools'>>
   }
-  'skills:add-custom': { name: string; description: string; body: string }
+  'skills:add-custom': { name: string; label: string; short?: string; description: string; body: string; triggers?: string[]; tools?: string[] }
   'skills:delete-custom': { name: string }
   'skills:set-enabled': { name: string; enabled: boolean }
   'skills:reveal-in-folder': { name: string }

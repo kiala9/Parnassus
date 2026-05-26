@@ -65,7 +65,7 @@ describe('createSkillStore', () => {
   it('addCustom writes to custom/ and creates correct slug', async () => {
     const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
     await store.init()
-    const created = await store.addCustom({ name: 'my-skill', description: 'test', body: 'body content' })
+    const created = await store.addCustom({ name: 'my-skill', label: 'My Skill', description: 'test', body: 'body content' })
     expect(created.name).toBe('my-skill')
     expect(created.filePath).toBe('custom/my-skill.md')
     expect(existsSync(path.join(dirs.userData, 'skills', 'custom', 'my-skill.md'))).toBe(true)
@@ -75,17 +75,17 @@ describe('createSkillStore', () => {
   it('addCustom rejects invalid slug (path traversal / non-kebab)', async () => {
     const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
     await store.init()
-    await expect(store.addCustom({ name: '../etc/passwd', description: 'x', body: 'x' })).rejects.toThrow()
-    await expect(store.addCustom({ name: 'Foo Bar', description: 'x', body: 'x' })).rejects.toThrow()
-    await expect(store.addCustom({ name: '中文', description: 'x', body: 'x' })).rejects.toThrow()
+    await expect(store.addCustom({ name: '../etc/passwd', label: 'x', description: 'x', body: 'x' })).rejects.toThrow()
+    await expect(store.addCustom({ name: 'Foo Bar', label: 'x', description: 'x', body: 'x' })).rejects.toThrow()
+    await expect(store.addCustom({ name: '中文', label: 'x', description: 'x', body: 'x' })).rejects.toThrow()
     dirs.cleanup()
   })
 
   it('addCustom auto-appends -2 on slug collision', async () => {
     const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
     await store.init()
-    await store.addCustom({ name: 'foo', description: 'a', body: 'a' })
-    const second = await store.addCustom({ name: 'foo', description: 'b', body: 'b' })
+    await store.addCustom({ name: 'foo', label: 'Foo', description: 'a', body: 'a' })
+    const second = await store.addCustom({ name: 'foo', label: 'Foo', description: 'b', body: 'b' })
     expect(second.name).toBe('foo-2')
     dirs.cleanup()
   })
@@ -113,7 +113,7 @@ describe('createSkillStore', () => {
   it('deleteCustom removes custom file', async () => {
     const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
     await store.init()
-    await store.addCustom({ name: 'foo', description: 'x', body: 'x' })
+    await store.addCustom({ name: 'foo', label: 'Foo', description: 'x', body: 'x' })
     await store.deleteCustom('foo')
     expect(existsSync(path.join(dirs.userData, 'skills', 'custom', 'foo.md'))).toBe(false)
     dirs.cleanup()
@@ -131,6 +131,119 @@ describe('createSkillStore', () => {
     await store.init()
     const abs = await store.absolutePathOf('demo')
     expect(abs).toBe(path.join(dirs.userData, 'skills', 'builtin', 'demo.md'))
+    dirs.cleanup()
+  })
+
+  it('loadFile parses label, short, triggers, tools from frontmatter', async () => {
+    writeFileSync(
+      path.join(dirs.builtinSrc, 'rich.md'),
+      `---\nname: rich\nlabel: 富文本技能\nshort: RT\ndescription: Rich skill.\ntriggers: ["/rich", "章末自动"]\ntools: ["Read", "Grep"]\nenabled: true\n---\nrich body\n`,
+      'utf-8',
+    )
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const rich = await store.get('rich')
+    expect(rich).toMatchObject({
+      name: 'rich',
+      label: '富文本技能',
+      short: 'RT',
+      description: 'Rich skill.',
+      triggers: ['/rich', '章末自动'],
+      tools: ['Read', 'Grep'],
+    })
+    dirs.cleanup()
+  })
+
+  it('loadFile defaults label, short, triggers, tools when missing', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const demo = await store.get('demo')
+    expect(demo).toMatchObject({
+      label: 'demo',
+      short: 'DEM',
+      triggers: [],
+      tools: [],
+    })
+    dirs.cleanup()
+  })
+
+  it('addCustom auto-derives short when not provided', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const created = await store.addCustom({ name: 'xy', label: '中文显示', description: 'x', body: 'x' })
+    expect(created.short).toBe('XY')
+    dirs.cleanup()
+  })
+
+  it('addCustom accepts triggers and tools arrays', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const created = await store.addCustom({
+      name: 'chips',
+      label: 'Chips',
+      short: 'CH',
+      description: 'x',
+      body: 'x',
+      triggers: ['/chips'],
+      tools: ['Read'],
+    })
+    expect(created).toMatchObject({ triggers: ['/chips'], tools: ['Read'], short: 'CH' })
+    dirs.cleanup()
+  })
+
+  it('update metaPatch whitelist drops triggers containing non-string', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const metaPatch: Parameters<typeof store.update>[2] = { triggers: ['before'] }
+    Reflect.set(metaPatch?.triggers ?? [], 1, 42)
+    const updated = await store.update('demo', 'body', metaPatch)
+    expect(updated.triggers).toEqual([])
+    dirs.cleanup()
+  })
+
+  it('JSON array parse failure returns [] gracefully', async () => {
+    writeFileSync(
+      path.join(dirs.builtinSrc, 'broken-arrays.md'),
+      `---\nname: broken-arrays\nlabel: Broken\nshort: BR\ndescription: Broken arrays.\ntriggers: ["/broken",\ntools: ["Read"\nenabled: true\n---\nbody\n`,
+      'utf-8',
+    )
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const broken = await store.get('broken-arrays')
+    expect(broken?.triggers).toEqual([])
+    expect(broken?.tools).toEqual([])
+    dirs.cleanup()
+  })
+
+  it('roundtrip: addCustom then list then get returns all fields intact', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    await store.addCustom({
+      name: 'roundtrip',
+      label: 'Round Trip',
+      short: 'RT',
+      description: 'roundtrip desc',
+      body: 'roundtrip body',
+      triggers: ['/rt', '章末自动'],
+      tools: ['Read', 'Grep'],
+    })
+    const items = await store.list()
+    expect(items.find((item) => item.name === 'roundtrip')).toMatchObject({
+      label: 'Round Trip',
+      short: 'RT',
+      description: 'roundtrip desc',
+      triggers: ['/rt', '章末自动'],
+      tools: ['Read', 'Grep'],
+    })
+    const full = await store.get('roundtrip')
+    expect(full).toMatchObject({
+      label: 'Round Trip',
+      short: 'RT',
+      description: 'roundtrip desc',
+      triggers: ['/rt', '章末自动'],
+      tools: ['Read', 'Grep'],
+      body: 'roundtrip body',
+    })
     dirs.cleanup()
   })
 
@@ -176,7 +289,7 @@ describe('createSkillStore', () => {
   it('update rename rejects cross-dir slug collision', async () => {
     const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
     await store.init()
-    await store.addCustom({ name: 'mine', description: 'a', body: 'a' })
+    await store.addCustom({ name: 'mine', label: 'Mine', description: 'a', body: 'a' })
     // 'demo' exists in builtin/; trying to rename custom/mine → demo must throw
     await expect(store.update('mine', 'body', { name: 'demo' })).rejects.toThrow(/collides/)
     // Original custom/mine.md should still exist

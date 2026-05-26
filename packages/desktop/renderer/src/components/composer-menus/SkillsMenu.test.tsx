@@ -35,8 +35,8 @@ describe('SkillsMenu', () => {
   it('renders skills from context (including disabled)', () => {
     const ctx = makeCtx({
       list: [
-        { name: 'a', description: 'A skill', enabled: true, filePath: 'builtin/a.md', builtin: true, lastUpdated: '2026-05-26T00:00:00Z' },
-        { name: 'b', description: 'B skill', enabled: false, filePath: 'builtin/b.md', builtin: true, lastUpdated: '2026-05-26T00:00:00Z' },
+        { name: 'a', label: 'a', short: 'A', description: 'A skill', triggers: [], tools: [], enabled: true, filePath: 'builtin/a.md', builtin: true, lastUpdated: '2026-05-26T00:00:00Z' },
+        { name: 'b', label: 'b', short: 'B', description: 'B skill', triggers: [], tools: [], enabled: false, filePath: 'builtin/b.md', builtin: true, lastUpdated: '2026-05-26T00:00:00Z' },
       ],
     })
     render(
@@ -53,7 +53,7 @@ describe('SkillsMenu', () => {
   it('clicking pill calls setEnabled with toggle value', () => {
     const setEnabled = vi.fn().mockResolvedValue({})
     const ctx = makeCtx({
-      list: [{ name: 'a', description: 'x', enabled: true, filePath: 'builtin/a.md', builtin: true, lastUpdated: '2026-05-26T00:00:00Z' }],
+      list: [{ name: 'a', label: 'a', short: 'A', description: 'x', triggers: [], tools: [], enabled: true, filePath: 'builtin/a.md', builtin: true, lastUpdated: '2026-05-26T00:00:00Z' }],
       setEnabled,
     })
     render(

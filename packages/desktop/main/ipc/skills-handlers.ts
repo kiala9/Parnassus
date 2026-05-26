@@ -52,8 +52,12 @@ export async function wireSkillsHandlers(options: WireSkillsHandlersOptions): Pr
     async (_e, input: IpcRequest['skills:add-custom']): Promise<IpcResponse['skills:add-custom']> => {
       const out = await requireStore().addCustom({
         name: input.name,
+        label: input.label,
         description: input.description,
         body: input.body,
+        ...(input.short ? { short: input.short } : {}),
+        ...(input.triggers ? { triggers: input.triggers } : {}),
+        ...(input.tools ? { tools: input.tools } : {}),
       })
       broadcastSkillsChanged()
       return out

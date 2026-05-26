@@ -73,12 +73,57 @@ describe('skills IPC handlers', () => {
     const add = handlers.get('skills:add-custom')!
     const del = handlers.get('skills:delete-custom')!
     const list = handlers.get('skills:list')!
-    await add({}, { name: 'mine', description: 'x', body: 'x' })
+    await add({}, { name: 'mine', label: 'Mine', description: 'x', body: 'x' })
     let items = await list({}, undefined) as Array<unknown>
     expect(items).toHaveLength(2)
     await del({}, { name: 'mine' })
     items = await list({}, undefined) as Array<unknown>
     expect(items).toHaveLength(1)
+    dirs.cleanup()
+  })
+
+  it('skills:add-custom accepts label, short, triggers, tools', async () => {
+    const dirs = setupTempBuiltin()
+    await wireSkillsHandlers({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    const add = handlers.get('skills:add-custom')!
+    const get = handlers.get('skills:get')!
+    const created = await add({}, {
+      name: 'full',
+      label: '完整技能',
+      short: 'FU',
+      description: 'full desc',
+      body: 'full body',
+      triggers: ['/full', '章末自动'],
+      tools: ['Read', 'Grep'],
+    })
+    expect(created).toMatchObject({
+      name: 'full',
+      label: '完整技能',
+      short: 'FU',
+      description: 'full desc',
+      triggers: ['/full', '章末自动'],
+      tools: ['Read', 'Grep'],
+    })
+    const fetched = await get({}, { name: 'full' })
+    expect(fetched).toMatchObject({ label: '完整技能', short: 'FU', triggers: ['/full', '章末自动'], tools: ['Read', 'Grep'] })
+    dirs.cleanup()
+  })
+
+  it('skills:update metaPatch array fields require all string items', async () => {
+    const dirs = setupTempBuiltin()
+    writeFileSync(
+      path.join(dirs.builtinSrc, 'array-demo.md'),
+      `---\nname: array-demo\nlabel: Array Demo\nshort: AD\ndescription: Test.\ntriggers: ["/old"]\ntools: ["Read"]\nenabled: true\n---\nbody`,
+      'utf-8',
+    )
+    await wireSkillsHandlers({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    const update = handlers.get('skills:update')!
+    const result = await update({}, {
+      name: 'array-demo',
+      body: 'x',
+      metaPatch: { triggers: ['/new', 42], tools: [] },
+    })
+    expect(result).toMatchObject({ triggers: ['/old'], tools: [] })
     dirs.cleanup()
   })
 })

@@ -1,6 +1,10 @@
 ---
 name: rhythm-analyst
+label: 节奏分析师
+short: RA
 description: 用于审阅章节草稿时识别叙事节奏断点——信息倾倒后跟着冗长对话冷场、过场缺失、场景拖过钩子的失速段。
+triggers: ["章末自动", "/rhythm"]
+tools: ["Read"]
 enabled: true
 ---
 

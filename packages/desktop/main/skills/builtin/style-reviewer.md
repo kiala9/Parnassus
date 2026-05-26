@@ -1,6 +1,10 @@
 ---
 name: style-reviewer
+label: 文风审校
+short: SR
 description: 用于检查章节内文风一致性——人称口吻、句长波动、修辞密度、词汇层次是否符合本书既定基调。
+triggers: ["/style"]
+tools: ["Read"]
 enabled: true
 ---
 

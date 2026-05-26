@@ -25,8 +25,11 @@ export function SettingsSkillsPage({ initialSelectedId }: SettingsSkillsPageProp
 
   const handleAdd = async () => {
     const slug = makeUntitledSlug(ctx.list.map((s) => s.name))
+    // polish-2 T1 stub: label defaults to slug; T3 (SkillDetail rewrite) will let
+    // user edit label in the new detail form. short defaults derive in store.
     const created = await ctx.addCustom({
       name: slug,
+      label: slug,
       description: '描述这个 skill 何时触发。',
       body: '# 新 skill\n\n指令正文……\n',
     })

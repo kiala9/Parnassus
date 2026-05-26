@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { Skill, SkillListItem, SkillMeta } from '../../../shared/ipc-contract'
+import type { IpcRequest, Skill, SkillListItem } from '../../../shared/ipc-contract'
 
 export interface SkillsContextValue {
   list: SkillListItem[]
@@ -10,9 +10,9 @@ export interface SkillsContextValue {
   update: (
     name: string,
     body: string,
-    metaPatch?: Partial<Pick<SkillMeta, 'name' | 'description'>>,
+    metaPatch?: IpcRequest['skills:update']['metaPatch'],
   ) => Promise<Skill>
-  addCustom: (input: { name: string; description: string; body: string }) => Promise<Skill>
+  addCustom: (input: IpcRequest['skills:add-custom']) => Promise<Skill>
   deleteCustom: (name: string) => Promise<void>
   setEnabled: (name: string, enabled: boolean) => Promise<Skill>
   revealInFolder: (name: string) => Promise<void>

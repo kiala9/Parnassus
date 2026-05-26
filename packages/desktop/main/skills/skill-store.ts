@@ -8,6 +8,7 @@ import { parseFrontmatter, serializeWithFrontmatter } from '../prompts/prompt-st
 const BUILTIN_DIR = 'builtin'
 const CUSTOM_DIR = 'custom'
 const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/
+const SHORT_RE = /^[A-Z0-9]{1,3}$/
 
 export interface SkillStoreOptions {
   userDataDir: string                                  // <userData>; store lives at <userData>/skills/
@@ -19,6 +20,33 @@ export function createSkillStore(options: SkillStoreOptions) {
 
   function fileAbs(filePath: string): string {
     return path.join(skillsRoot, filePath)
+  }
+
+  function parseArrayField(raw: string | undefined): string[] {
+    if (!raw) return []
+    const trimmed = raw.trim()
+    if (trimmed.startsWith('[')) {
+      try {
+        const value: unknown = JSON.parse(trimmed)
+        return Array.isArray(value)
+          ? value.filter((item: unknown): item is string => typeof item === 'string')
+          : []
+      } catch {
+        return []
+      }
+    }
+    return []
+  }
+
+  function deriveShort(slug: string): string {
+    // take leading [a-z0-9] chars, max 3, uppercase
+    const ascii = slug.replace(/[^a-z0-9]/g, '').slice(0, 3).toUpperCase()
+    return ascii || 'SK'
+  }
+
+  function normalizeShort(raw: string | undefined, slug: string): string {
+    const normalized = raw?.trim().toUpperCase()
+    return normalized && SHORT_RE.test(normalized) ? normalized : deriveShort(slug)
   }
 
   async function init(): Promise<void> {
@@ -48,12 +76,20 @@ export function createSkillStore(options: SkillStoreOptions) {
     const raw = readFileSync(abs, 'utf-8')
     const { meta, body } = parseFrontmatter(raw)
     const name = (meta.name && typeof meta.name === 'string') ? meta.name : path.basename(filePath, '.md')
+    const label = (meta.label && typeof meta.label === 'string') ? meta.label : name
+    const short = normalizeShort(meta.short, name)
     const description = (meta.description && typeof meta.description === 'string') ? meta.description : ''
+    const triggers = parseArrayField(meta.triggers)
+    const tools = parseArrayField(meta.tools)
     const enabled = String(meta.enabled).toLowerCase() !== 'false'    // defaults to true unless explicitly 'false'
     const mtime = statSync(abs).mtime.toISOString()
     return {
       name,
+      label,
+      short,
       description,
+      triggers,
+      tools,
       enabled,
       body,
       filePath,
@@ -100,7 +136,11 @@ export function createSkillStore(options: SkillStoreOptions) {
   function writeSkill(skill: Skill): void {
     const fm: Record<string, string | undefined> = {
       name: skill.name,
+      label: skill.label,
+      short: skill.short,
       description: skill.description,
+      triggers: skill.triggers.length > 0 ? JSON.stringify(skill.triggers) : undefined,
+      tools: skill.tools.length > 0 ? JSON.stringify(skill.tools) : undefined,
       enabled: skill.enabled ? 'true' : 'false',
     }
     writeFileSync(fileAbs(skill.filePath), serializeWithFrontmatter(fm, skill.body), 'utf-8')
@@ -128,14 +168,31 @@ export function createSkillStore(options: SkillStoreOptions) {
   async function update(
     name: string,
     body: string,
-    metaPatch?: Partial<Pick<SkillMeta, 'name' | 'description'>>,
+    metaPatch?: Partial<Pick<SkillMeta, 'name' | 'label' | 'short' | 'description' | 'triggers' | 'tools'>>,
   ): Promise<Skill> {
     const cur = await get(name)
     if (!cur) throw new Error(`SkillStore.update: not found: ${name}`)
     // Whitelist patch fields (BL2 pattern from P4-3 BC1)
-    const safePatch: { name?: string; description?: string } = {}
+    const safePatch: {
+      name?: string
+      label?: string
+      short?: string
+      description?: string
+      triggers?: string[]
+      tools?: string[]
+    } = {}
     if (metaPatch && typeof metaPatch.name === 'string') safePatch.name = metaPatch.name
+    if (metaPatch && typeof metaPatch.label === 'string') safePatch.label = metaPatch.label
+    if (metaPatch && typeof metaPatch.short === 'string' && SHORT_RE.test(metaPatch.short.trim().toUpperCase())) {
+      safePatch.short = metaPatch.short.trim().toUpperCase()
+    }
     if (metaPatch && typeof metaPatch.description === 'string') safePatch.description = metaPatch.description
+    if (metaPatch && Array.isArray(metaPatch.triggers) && metaPatch.triggers.every((t) => typeof t === 'string')) {
+      safePatch.triggers = metaPatch.triggers
+    }
+    if (metaPatch && Array.isArray(metaPatch.tools) && metaPatch.tools.every((t) => typeof t === 'string')) {
+      safePatch.tools = metaPatch.tools
+    }
 
     let nextName = cur.name
     let nextFilePath = cur.filePath
@@ -164,14 +221,26 @@ export function createSkillStore(options: SkillStoreOptions) {
       name: nextName,
       filePath: nextFilePath,
       body,
+      label: safePatch.label ?? cur.label,
+      short: safePatch.short ?? cur.short,
       description: safePatch.description ?? cur.description,
+      triggers: safePatch.triggers ?? cur.triggers,
+      tools: safePatch.tools ?? cur.tools,
     }
     writeSkill(next)
     next.lastUpdated = statSync(fileAbs(next.filePath)).mtime.toISOString()
     return next
   }
 
-  async function addCustom(input: { name: string; description: string; body: string }): Promise<Skill> {
+  async function addCustom(input: {
+    name: string
+    label: string
+    short?: string
+    description: string
+    body: string
+    triggers?: string[]
+    tools?: string[]
+  }): Promise<Skill> {
     if (!SLUG_RE.test(input.name)) {
       throw new Error(`SkillStore.addCustom: invalid slug: ${input.name}`)
     }
@@ -179,7 +248,11 @@ export function createSkillStore(options: SkillStoreOptions) {
     const filePath = `${CUSTOM_DIR}/${unique}.md`
     const skill: Skill = {
       name: unique,
+      label: input.label,
+      short: normalizeShort(input.short, unique),
       description: input.description,
+      triggers: input.triggers ?? [],
+      tools: input.tools ?? [],
       enabled: true,
       body: input.body,
       filePath,
