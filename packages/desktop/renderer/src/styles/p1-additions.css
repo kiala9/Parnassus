@@ -1904,11 +1904,13 @@
 /* ─── P4-4 Skills page ─────────────────────────────────────────────────── */
 
 .settings-skills-page {
+  /* polish-2 BC4: width / flex / gap parity with .prom-page so list column
+     matches Prompts exactly (was 260+12px gap, now 268 + no gap). */
   display: grid;
-  grid-template-columns: 260px 1fr;
-  gap: 12px;
-  height: 100%;
+  grid-template-columns: 268px 1fr;
+  flex: 1;
   min-height: 0;
+  overflow: hidden;
 }
 
 .settings-skills-loading,
