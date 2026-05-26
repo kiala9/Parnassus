@@ -6,9 +6,12 @@
 
 import { createHash } from "node:crypto";
 
-import type { ChatMessage } from "../llm/client.js";
+interface HashableMessage {
+  readonly role: string;
+  readonly content: string;
+}
 
-export function hashMessages(messages: ReadonlyArray<ChatMessage>): string {
+export function hashMessages(messages: ReadonlyArray<HashableMessage>): string {
   const h = createHash("sha256");
   for (const m of messages) {
     h.update(m.role);

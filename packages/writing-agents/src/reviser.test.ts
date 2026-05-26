@@ -1,7 +1,7 @@
 /**
  * Reviser-focused tests.
  *
- * Each test wires only the agent + a MockProvider (no full Pipeline) so we
+ * Each test wires only the agent + a scripted runtime (no full Pipeline) so we
  * can verify boundary behavior surgically. The full pipeline integration
  * test lives in smoke.test.ts.
  */
@@ -10,51 +10,22 @@ import { describe, expect, it } from "vitest";
 import type { AgentContext } from "@muses/writing-core";
 import {
   EventBus,
-  InstrumentedLLMClient,
-  MockProvider,
-  StandaloneSubagentClient,
-  MockAgentRuntime,
 } from "@muses/writing-core";
 import type { AuditIssue, RouteSpec } from "@muses/writing-contracts";
 import { ReviserAgent, REVISE_MODES, type ReviserInput } from "./reviser.js";
+import { ScriptedRuntime } from "./test-runtime.js";
 
-function buildHarness(): { ctx: AgentContext; provider: MockProvider } {
+function buildHarness(): { ctx: AgentContext; provider: ScriptedRuntime } {
   const bus = new EventBus();
-  const provider = new MockProvider();
-  const llm = new InstrumentedLLMClient(provider, bus);
-  const subagent = new StandaloneSubagentClient(llm);
+  const provider = new ScriptedRuntime(bus);
   const route: RouteSpec = {
     provider: "mock",
     model: "mock-model",
     temperature: 0.5,
     matched: true,
   };
-  const runtime = new MockAgentRuntime().setDefault(async (req) => {
-    const messages = req.messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-    const response = await llm.chat({
-      agent: req.agent as any,
-      stage: req.stage as any,
-      bookId: req.bookId,
-      ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
-      messages,
-      route: req.route,
-      ...(req.signal ? { signal: req.signal } : {}),
-    });
-    return {
-      content: response.content,
-      sessionId: req.sessionId ?? "session-mock",
-      ...(response.usage
-        ? { tokens: { prompt: response.usage.prompt, completion: response.usage.completion } }
-        : {}),
-    };
-  });
   const ctx: AgentContext = {
-    subagent,
-    runtime,
-    llm,
+    runtime: provider.runtime,
     bus,
     bookId: "book-test",
     chapter: 1,

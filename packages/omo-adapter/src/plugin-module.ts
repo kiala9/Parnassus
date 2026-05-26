@@ -10,11 +10,11 @@
  * ship a builtin set of providers driven by env vars.
  */
 
-import type { LLMClient } from "@muses/writing-core";
+import type { LLMClient } from "./llm-client.js";
 import { createMusesPlugin } from "./plugin-factory.js";
 
 const DEFERRED_ERROR =
-  "Muses LLM provider is not configured. To use this plugin, wrap @muses/omo-adapter and call `createMusesPlugin({ llmProvider })` with your own LLMClient. See docs/configure-provider.md (P2 will ship default providers).";
+  "Muses model provider is not configured. To use this plugin, wrap @muses/omo-adapter and call `createMusesPlugin({ llmProvider })` with your own provider client. See docs/configure-provider.md (P2 will ship default providers).";
 
 const deferredProvider: LLMClient = {
   async chat() {

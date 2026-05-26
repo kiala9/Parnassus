@@ -2,9 +2,9 @@
  * @muses/writing-core
  *
  * Pipeline state machine, EventBus, Router, Diff generator, SnapshotStore,
- * LLMClient interface, and MockProvider. Depends on writing-contracts.
- * Agents register into this layer via factories — core does not know any
- * specific agent.
+ * Agent runtime, pipeline orchestration, routing, events, snapshots, and
+ * audit/archive stores. Depends on writing-contracts. Agents register into
+ * this layer via factories — core does not know any specific agent.
  */
 
 export const MUSES_CORE_VERSION = "0.0.1";
@@ -16,9 +16,6 @@ export * from "./diff/diff-generator.js";
 export * from "./diff/apply-delta.js";
 export * from "./snapshot/snapshot-store.js";
 export * from "./snapshot/fs-snapshot-store.js";
-export * from "./llm/client.js";
-export * from "./llm/mock-provider.js";
-export * from "./llm/instrumented-client.js";
 export {
   type AgentRuntime,
   type AgentRuntimeRequest,
@@ -36,8 +33,6 @@ export {
   getModelHandle,
 } from "./llm/model-handle.js";
 export { MockAgentRuntime, type AgentResponder } from "./llm/pi-mock.js";
-export * from "./llm/standalone-subagent-client.js";
-export * from "./llm/mock-subagent-client.js";
 export * from "./pipeline/state-machine.js";
 export * from "./pipeline/agent-registry.js";
 export * from "./pipeline/pipeline.js";
@@ -51,4 +46,3 @@ export * from "./audit-trail/verbose-prompt-logger.js";
 export * from "./audit-trail/token-cumulator.js";
 export * from "./architect/pending-hooks-parser.js";
 export * from "./archive/index.js";
-export * from "./llm/openai-like-client.js";

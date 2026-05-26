@@ -13,9 +13,9 @@
  */
 
 import type { Hooks, Plugin, PluginModule } from "@opencode-ai/plugin";
-import type { LLMClient } from "@muses/writing-core";
 import { loadMusesConfig } from "./config/loader.js";
 import type { MusesPluginConfig } from "./config/schema.js";
+import type { LLMClient } from "./llm-client.js";
 import { SessionStore } from "./session/session-store.js";
 import { createMusesTools } from "./tools/muses-tools.js";
 import { createToolExecuteBeforeHandler } from "./hooks/tool-execute-before.js";
@@ -58,8 +58,8 @@ export function createMusesPlugin(deps: MusesPluginDeps): CreatedMusesPlugin {
       config: loaded.config,
       bookDir: input.directory,
       // SPIKE (task #26): pass the SDK client so the probe tool can call
-      // session.create + session.prompt. Once SubagentClient abstraction
-      // (J) lands, this becomes the implementation detail of OmoSubagentClient.
+      // session.create + session.prompt. This remains the low-level probe
+      // for future model-session routing.
       opencodeClient: input.client,
     });
 

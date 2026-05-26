@@ -1,6 +1,5 @@
 /**
- * pi-mock — MockAgentRuntime test helper. API mirrors the old MockSubagentClient
- * (onAgent + setDefault) so the 11 agent tests migrate by import-path swap only.
+ * pi-mock — MockAgentRuntime test helper for unit tests and harnesses.
  */
 
 import type { AgentName } from '@muses/writing-contracts'

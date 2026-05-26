@@ -14,10 +14,6 @@ import type {
 } from "@muses/writing-core";
 import {
   EventBus,
-  InstrumentedLLMClient,
-  MockProvider,
-  StandaloneSubagentClient,
-  MockAgentRuntime,
 } from "@muses/writing-core";
 import type {
   RuntimeState,
@@ -33,46 +29,19 @@ import {
   type StyleAnchor,
 } from "./composer.js";
 import type { PlannerOutput } from "./planner.js";
+import { ScriptedRuntime } from "./test-runtime.js";
 
 function buildCtx(): AgentContext {
   const bus = new EventBus();
-  const provider = new MockProvider();
-  const llm = new InstrumentedLLMClient(provider, bus);
-  const subagent = new StandaloneSubagentClient(llm);
+  const scripted = new ScriptedRuntime(bus);
   const route: ResolvedRoute = {
     provider: "mock",
     model: "mock-sonnet",
     temperature: 0.5,
     matched: true,
   };
-  // Bridge runtime through InstrumentedLLMClient so the llm.call + degradation
-  // bus events still fire for tests that assert on bus history.
-  const runtime = new MockAgentRuntime().setDefault(async (req) => {
-    const messages = req.messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-    const response = await llm.chat({
-      agent: req.agent as any,
-      stage: req.stage as any,
-      bookId: req.bookId,
-      ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
-      messages,
-      route: req.route,
-      ...(req.signal ? { signal: req.signal } : {}),
-    });
-    return {
-      content: response.content,
-      sessionId: req.sessionId ?? "session-mock",
-      ...(response.usage
-        ? { tokens: { prompt: response.usage.prompt, completion: response.usage.completion } }
-        : {}),
-    };
-  });
   return {
-    subagent,
-    runtime,
-    llm,
+    runtime: scripted.runtime,
     bus,
     bookId: "book-test",
     chapter: 4,

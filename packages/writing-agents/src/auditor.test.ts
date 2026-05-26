@@ -7,7 +7,7 @@
  *      memo/truth; structural must NOT need memo etc.)
  *   3. merge: issues concatenated + module tags stamped + score aggregated
  *
- * Each module hits the MockProvider with its own system-prompt header,
+ * Each module hits the scripted runtime with its own system-prompt header,
  * so we register one canned response per module.
  */
 
@@ -15,10 +15,6 @@ import { describe, expect, it } from "vitest";
 import type { AgentContext } from "@muses/writing-core";
 import {
   EventBus,
-  InstrumentedLLMClient,
-  MockProvider,
-  StandaloneSubagentClient,
-  MockAgentRuntime,
 } from "@muses/writing-core";
 import {
   type AuditIssue,
@@ -35,50 +31,23 @@ import {
   type AuditorInput,
   type AuditProfile,
 } from "./auditor.js";
+import { ScriptedRuntime } from "./test-runtime.js";
 
 // ---------------------------------------------------------------------------
 // Harness
 // ---------------------------------------------------------------------------
 
-function buildHarness(): { ctx: AgentContext; provider: MockProvider; bus: EventBus } {
+function buildHarness(): { ctx: AgentContext; provider: ScriptedRuntime; bus: EventBus } {
   const bus = new EventBus();
-  const provider = new MockProvider();
-  const llm = new InstrumentedLLMClient(provider, bus);
-  const subagent = new StandaloneSubagentClient(llm);
+  const provider = new ScriptedRuntime(bus);
   const route: RouteSpec = {
     provider: "mock",
     model: "mock-model",
     temperature: 0.4,
     matched: true,
   };
-  // Bridge runtime through InstrumentedLLMClient so the llm.call + degradation
-  // bus events still fire (auditor tests assert on bus.historyOf("llm.call")).
-  const runtime = new MockAgentRuntime().setDefault(async (req) => {
-    const messages = req.messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-    const response = await llm.chat({
-      agent: req.agent as any,
-      stage: req.stage as any,
-      bookId: req.bookId,
-      ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
-      messages,
-      route: req.route,
-      ...(req.signal ? { signal: req.signal } : {}),
-    });
-    return {
-      content: response.content,
-      sessionId: req.sessionId ?? "session-mock",
-      ...(response.usage
-        ? { tokens: { prompt: response.usage.prompt, completion: response.usage.completion } }
-        : {}),
-    };
-  });
   const ctx: AgentContext = {
-    subagent,
-    runtime,
-    llm,
+    runtime: provider.runtime,
     bus,
     bookId: "book-test",
     chapter: 1,
@@ -108,7 +77,7 @@ function cannedResponse(opts: {
 }
 
 function wireAllModules(
-  provider: MockProvider,
+  provider: ScriptedRuntime,
   perModule: Partial<Record<AuditModule, string>> = {},
 ): void {
   const fallback = cannedResponse({

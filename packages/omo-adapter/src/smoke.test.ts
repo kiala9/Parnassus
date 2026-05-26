@@ -2,7 +2,7 @@
  * End-to-end smoke test for the omo-adapter.
  *
  * Simulates the OpenCode plugin runtime:
- *   1. Builds the PluginModule via createMusesPlugin (with MockProvider)
+ *   1. Builds the PluginModule via createMusesPlugin (with a scripted provider)
  *   2. Calls plugin.module.server({ directory, ... }) to get Hooks
  *   3. Drives the muses_* tools in sequence with a mocked ToolContext
  *   4. Asserts the human-in-loop flow: ctx.ask is called on approve,
@@ -24,8 +24,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Hooks, PluginInput } from "@opencode-ai/plugin";
 import type { ToolContext, ToolResult } from "@opencode-ai/plugin/tool";
-import { FileSystemSnapshotStore, MockProvider } from "@muses/writing-core";
+import { FileSystemSnapshotStore } from "@muses/writing-core";
 import { emptyRuntimeState } from "@muses/writing-contracts";
+import type { ChatMessage, ChatOptions, LLMClient, LLMResponse } from "./llm-client.js";
 import { createMusesPlugin } from "./plugin-factory.js";
 
 // ---------------------------------------------------------------------------
@@ -344,13 +345,79 @@ const REVISER_CANNED: (req: { messages: ReadonlyArray<{ role: string; content: s
 // Test harness — minimal mock of OpenCode's PluginInput + ToolContext
 // ---------------------------------------------------------------------------
 
+type ProviderMatcher = (req: {
+  readonly messages: ReadonlyArray<ChatMessage>;
+  readonly options: ChatOptions;
+}) => boolean;
+
+type ProviderResponder =
+  | string
+  | ((req: {
+      readonly messages: ReadonlyArray<ChatMessage>;
+      readonly options: ChatOptions;
+    }) => string | Promise<string>);
+
+class ScriptedProvider implements LLMClient {
+  private readonly handlers: Array<{
+    readonly matcher: ProviderMatcher;
+    readonly responder: ProviderResponder;
+  }> = [];
+
+  whenAgent(agentLabel: string, responder: ProviderResponder): this {
+    this.handlers.push({
+      matcher: (req) => {
+        const system = req.messages.find((message) => message.role === "system");
+        return Boolean(system?.content.includes(agentLabel));
+      },
+      responder,
+    });
+    return this;
+  }
+
+  async chat(
+    messages: ReadonlyArray<ChatMessage>,
+    options: ChatOptions,
+  ): Promise<LLMResponse> {
+    if (options.signal?.aborted) {
+      const err = new Error("Aborted");
+      err.name = "AbortError";
+      throw err;
+    }
+
+    const req = { messages, options };
+    for (const handler of this.handlers) {
+      if (!handler.matcher(req)) continue;
+      const content = await Promise.resolve(
+        typeof handler.responder === "function"
+          ? handler.responder(req)
+          : handler.responder,
+      );
+      return {
+        content,
+        provider: options.provider,
+        model: options.model,
+        durationMs: 1,
+        usage: { prompt: 100, completion: 200 },
+      };
+    }
+
+    throw new Error(
+      `ScriptedProvider: no matching handler for system prompt '${
+        messages
+          .find((message) => message.role === "system")
+          ?.content.slice(0, 80) ?? "<none>"
+      }'`,
+    );
+  }
+}
+
 function buildHarness(opts: {
   directory: string;
   bookId?: string;
   /** SPIKE / task #26: optional mock SDK client for muses_test_spawn tests. */
   opencodeClient?: unknown;
 }) {
-  const provider = new MockProvider()
+  const provider = new ScriptedProvider()
     .whenAgent("你是这本小说的创作总编", PLANNER_CANNED)
     .whenAgent("你是一位专业的中文网文作家", WRITER_CANNED)
     .whenAgent("你是事实抓取专家", EXTRACTOR_CANNED)
@@ -2498,7 +2565,7 @@ describe("Muses omo-adapter P1 smoke", () => {
         await tools["muses_approve_plan"]!.execute({}, ctx);
         await tools["muses_compose"]!.execute({}, ctx);
         // With the override, writer should reach the LLM despite the class
-        // mismatch. MockProvider matches by system-prompt content, not
+        // mismatch. The scripted provider matches by system-prompt content, not
         // model, so this returns a normal canned response.
         await expect(
           tools["muses_write"]!.execute({}, ctx),

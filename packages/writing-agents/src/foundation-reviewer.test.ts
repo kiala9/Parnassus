@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type {
   AgentContext,
   EventBus,
-  InstrumentedLLMClient,
   AgentRuntimeRequest,
   AgentRuntimeResult,
 } from '@muses/writing-core'
@@ -133,7 +132,7 @@ describe('parseReviewResult', () => {
 })
 
 describe("FoundationReviewerAgent — signal threading (P3-2-1.5)", () => {
-  it("forwards ctx.signal to subagent.spawn", async () => {
+  it("forwards ctx.signal to runtime.execute", async () => {
     let observedSignal: AbortSignal | undefined
     const responder = vi.fn(async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
       observedSignal = req.signal
@@ -166,9 +165,7 @@ describe("FoundationReviewerAgent — signal threading (P3-2-1.5)", () => {
     const agent = new FoundationReviewerAgent({ language: "zh" })
     const controller = new AbortController()
     const ctx = {
-      subagent: { spawn: vi.fn() },
       runtime,
-      llm: {} as InstrumentedLLMClient,
       bus: {} as EventBus,
       bookId: "bk1",
       chapter: 0,

@@ -2,8 +2,8 @@
  * FoundationReviewerAgent — 5-dimension audit of the Architect's bookBible.
  *
  * Ported from nice-visvesvaraya (see docs/superpowers/specs/2026-05-25-p3-1-*.md).
- * Adapted to muses' BaseAgent shape: uses ctx.subagent.spawn (not this.chat)
- * with an inline-built system prompt (dimensions list differs by mode/language).
+ * Adapted to muses' BaseAgent shape: uses the agent runtime with an inline-built
+ * system prompt (dimensions list differs by mode/language).
  *
  * Output format the LLM must emit:
  *   === DIMENSION: 1 ===

@@ -37,14 +37,19 @@ async function runConnectionTest(profile: ProviderProfile): Promise<ProviderTest
     }
   }
 
-  const profileWithKey: ProviderProfile = { ...profile, apiKey }
+  const profileWithKey: ProviderProfile = {
+    ...profile,
+    apiKeySource: 'manual',
+    apiKey,
+  }
   const client = createClientFromProfile(profileWithKey)
   const startedAt = Date.now()
   try {
     const reply = await client.chat(
       [{ role: 'user', content: '.' }],
       {
-        provider: 'openai-like',
+        matched: true,
+        provider: profile.id,
         model: firstEnabled.slug,
         temperature: profile.temperature,
         maxTokens: 1,

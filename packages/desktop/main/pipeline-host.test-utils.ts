@@ -6,13 +6,11 @@ import {
   EventBus,
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
-  InstrumentedLLMClient,
-  MockProvider,
-  MockSubagentClient,
   Pipeline,
   Router,
   type AgentHandler,
   MockAgentRuntime,
+  type AgentRuntimeRequest,
   type AgentRuntimeResult,
 } from '@muses/writing-core'
 import {
@@ -44,8 +42,6 @@ import type {
 
 type IpcHandler = (event: unknown, input?: unknown) => unknown
 type AgentConstructor = new (options?: Record<string, never>) => AgentHandler
-type LegacySubagentRequest = Parameters<MockSubagentClient['spawn']>[0]
-type LegacySubagentResult = Awaited<ReturnType<MockSubagentClient['spawn']>>
 
 interface MockWebContents {
   send(channel: string, payload: unknown): void
@@ -151,7 +147,7 @@ export async function cleanupPipelineHarness(): Promise<void> {
 
 export async function createCurrentPipelineBook(
   options: PipelineBookOptions = {},
-): Promise<CurrentBook & { rootDir: string; subagent: MockSubagentClient }> {
+): Promise<CurrentBook & { rootDir: string; runtime: MockAgentRuntime }> {
   const rootDir = await makeTempRoot()
   await mkdir(path.join(rootDir, '.swarm', 'chapters'), { recursive: true })
   await mkdir(path.join(rootDir, '.swarm', 'archive'), { recursive: true })
@@ -192,40 +188,16 @@ export async function createCurrentPipelineBook(
     allowStyleClassMixing: false,
   })
   const registry = buildRegistry()
-  const llm = new InstrumentedLLMClient(new MockProvider(), bus)
-  const subagent = new MockSubagentClient()
-  registerAgentResponders(subagent, bus)
-
-  const runtime = new MockAgentRuntime().setDefault(async (req): Promise<AgentRuntimeResult> => {
-    const system = req.messages.find((m) => m.role === 'system')?.content ?? ''
-    const user = req.messages.find((m) => m.role === 'user')?.content ?? ''
-    const spawnRes = await subagent.spawn({
-      agent: req.agent as any,
-      stage: req.stage as any,
-      bookId: req.bookId,
-      ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
-      systemMessage: system,
-      userMessage: user,
-      route: req.route,
-      ...(req.signal ? { signal: req.signal } : {}),
-    })
-    return {
-      content: spawnRes.content,
-      sessionId: spawnRes.sessionId,
-      ...(spawnRes.tokens ? { tokens: spawnRes.tokens } : {}),
-      ...(spawnRes.costUsd !== undefined ? { cost: spawnRes.costUsd } : {}),
-    }
-  })
+  const runtime = new MockAgentRuntime()
+  registerAgentResponders(runtime, bus)
 
   const pipeline = new Pipeline({
     bus,
     router,
     snapshotStore,
     registry,
-    llm,
     bookId,
     archiveStore,
-    subagent,
     runtime,
     ...(options.initialState !== undefined
       ? { initialState: options.initialState }
@@ -255,7 +227,7 @@ export async function createCurrentPipelineBook(
   }
 
   testState.currentBook = { summary, pipeline }
-  return { summary, pipeline, rootDir, subagent }
+  return { summary, pipeline, rootDir, runtime }
 }
 
 export async function beginFullRun(
@@ -380,28 +352,28 @@ function buildRegistry(): AgentRegistry {
 }
 
 function registerAgentResponders(
-  subagent: MockSubagentClient,
+  runtime: MockAgentRuntime,
   bus: EventBus,
 ): void {
-  subagent.onAgent('architect', (req) =>
+  runtime.onAgent('architect', (req) =>
     respond(bus, req, makeArchitectRaw()),
   )
-  subagent.onAgent('planner', (req) =>
+  runtime.onAgent('planner', (req) =>
     respond(bus, req, makePlannerRaw(req.chapter ?? 1)),
   )
-  subagent.onAgent('writer', (req) =>
+  runtime.onAgent('writer', (req) =>
     respond(bus, req, makeWriterRaw(ORIGINAL_WRITER_TEXT)),
   )
-  subagent.onAgent('extractor', (req) =>
+  runtime.onAgent('extractor', (req) =>
     respond(bus, req, makeExtractorRaw(req.chapter ?? 0)),
   )
-  subagent.onAgent('reconciler', (req) =>
+  runtime.onAgent('reconciler', (req) =>
     respond(bus, req, makeReconcilerRaw(req.chapter ?? 0)),
   )
-  subagent.onAgent('reviser', (req) =>
+  runtime.onAgent('reviser', (req) =>
     respond(bus, req, makeReviserRaw(REVISED_WRITER_TEXT)),
   )
-  subagent.onAgent('consolidator', (req) =>
+  runtime.onAgent('consolidator', (req) =>
     respond(bus, req, makeConsolidatorRaw(req)),
   )
 
@@ -410,22 +382,22 @@ function registerAgentResponders(
     'auditor-memo-compliance',
     'auditor-continuity',
     'auditor-structural',
-  ]) {
-    subagent.onAgent(agent, (req) => respond(bus, req, makeAuditorModuleRaw()))
+  ] as const) {
+    runtime.onAgent(agent, (req) => respond(bus, req, makeAuditorModuleRaw()))
   }
 }
 
 function respond(
   bus: EventBus,
-  req: LegacySubagentRequest,
+  req: AgentRuntimeRequest,
   content: string,
-): LegacySubagentResult {
+): AgentRuntimeResult {
   const sessionId = `mock-session-${llmEventCounter + 1}`
-  const result: LegacySubagentResult = {
+  const result: AgentRuntimeResult = {
     content,
     sessionId,
     tokens: { prompt: 50, completion: 75 },
-    costUsd: 0.001,
+    cost: 0.001,
   }
   emitLlmCall(bus, req, result)
   return result
@@ -433,8 +405,8 @@ function respond(
 
 function emitLlmCall(
   bus: EventBus,
-  req: LegacySubagentRequest,
-  result: LegacySubagentResult,
+  req: AgentRuntimeRequest,
+  result: AgentRuntimeResult,
 ): void {
   llmEventCounter += 1
   const event: MusesEvent = {
@@ -448,7 +420,7 @@ function emitLlmCall(
     route: req.route,
     promptHash: `prompt-${llmEventCounter}`,
     tokens: result.tokens,
-    costUsd: result.costUsd,
+    cost: result.cost,
     durationMs: 1,
     status: 'success',
     childSessionId: result.sessionId,
@@ -584,8 +556,9 @@ function makeReviserRaw(revisedText: string): string {
   ].join('\n')
 }
 
-function makeConsolidatorRaw(req: LegacySubagentRequest): string {
-  const range = req.userMessage.match(/rangeStart=(\d+), rangeEnd=(\d+)/)
+function makeConsolidatorRaw(req: AgentRuntimeRequest): string {
+  const userMessage = req.messages.find((message) => message.role === 'user')?.content ?? ''
+  const range = userMessage.match(/rangeStart=(\d+), rangeEnd=(\d+)/)
   const rangeStart = range?.[1] ? Number(range[1]) : 1
   const rangeEnd = range?.[2] ? Number(range[2]) : rangeStart + 9
   const removeChapters = Array.from(

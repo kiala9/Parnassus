@@ -223,7 +223,7 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
     const planned = profileToModules(profile, tag);
 
     // Run modules in parallel — they don't share state. Each call goes
-    // through the same InstrumentedLLMClient so token accounting + verbose
+    // through the same runtime so token accounting + verbose
     // logging fire as usual.
     const partials = await Promise.all(
       planned.modules.map((m) => this.runModule(m, input, ctx)),

@@ -20,7 +20,7 @@ export function lookupSystemPrompt(key: SystemPromptKey): string {
 }
 
 /**
- * Pick the SubagentClient `agent` name based on session scope. Reuses existing
+ * Pick the runtime `agent` name based on session scope. Reuses existing
  * AgentName values from writing-contracts (no new agent kind introduced in P2).
  */
 export function pickAgentName(session: Session): 'reviser' | 'planner' {

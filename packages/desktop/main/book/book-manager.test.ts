@@ -31,10 +31,6 @@ interface MockDefaultLLM {
   model: MockModelEntry
 }
 
-interface MockClient {
-  profileId: string
-}
-
 interface MockRuntimeState {
   worldClock: { currentChapter: number }
   bookBible: { storyFrame: string; roles: string }
@@ -51,10 +47,8 @@ interface MockPipelineOptions {
   router: unknown
   snapshotStore: unknown
   registry: unknown
-  llm: unknown
   bookId: string
   archiveStore: unknown
-  subagent: unknown
   runtime: unknown
   initialState?: MockRuntimeState
   initialChapter?: number
@@ -101,9 +95,6 @@ interface BookJson {
 const testState = vi.hoisted(() => ({
   activeProfile: null as MockProviderProfile | null,
   defaultLLM: null as MockDefaultLLM | null,
-  createClientFromProfile: vi.fn(
-    (profile: MockProviderProfile): MockClient => ({ profileId: profile.id }),
-  ),
   pipelineInstances: [] as MockPipelineInstance[],
   registryInstances: [] as MockRegistryInstance[],
   agentConstructions: [] as Array<{
@@ -167,24 +158,6 @@ vi.mock('@muses/writing-core', () => {
     }
   }
 
-  class InstrumentedLLMClient {
-    readonly client: unknown
-    readonly bus: unknown
-
-    constructor(client: unknown, bus: unknown) {
-      this.client = client
-      this.bus = bus
-    }
-  }
-
-  class StandaloneSubagentClient {
-    readonly llm: unknown
-
-    constructor(llm: unknown) {
-      this.llm = llm
-    }
-  }
-
   class Pipeline implements MockPipelineInstance {
     readonly options: MockPipelineOptions
 
@@ -235,11 +208,9 @@ vi.mock('@muses/writing-core', () => {
     EventBus,
     FileSystemArchiveStore,
     FileSystemSnapshotStore,
-    InstrumentedLLMClient,
     PiAiAgentRuntime,
     Pipeline,
     Router,
-    StandaloneSubagentClient,
   }
 })
 
@@ -272,10 +243,6 @@ vi.mock('../providers/provider-store', () => ({
     getActive: vi.fn((): MockProviderProfile | null => testState.activeProfile),
     getDefaultLLM: vi.fn((): MockDefaultLLM | null => testState.defaultLLM),
   },
-}))
-
-vi.mock('../providers/openai-like-provider-factory', () => ({
-  createClientFromProfile: testState.createClientFromProfile,
 }))
 
 vi.mock('../ipc/logs-tail', () => ({
@@ -439,9 +406,6 @@ describe('bookManager', () => {
 
     expect(reopened.bookId).toBe(created.bookId)
     expect(bookManager.getCurrent()?.summary).toEqual(reopened)
-    expect(testState.createClientFromProfile).toHaveBeenCalledWith(
-      makeProfile(),
-    )
     const pipeline = testState.pipelineInstances.at(-1)
     expect(testState.buildAgentRuntime).toHaveBeenCalledWith(pipeline?.options.bus)
     expect(pipeline?.options.runtime).toEqual({
@@ -733,6 +697,8 @@ describe('bookManager', () => {
       model: 'chosen-model',
       temperature: 0.8,
     })
-    expect(testState.createClientFromProfile).toHaveBeenLastCalledWith(profile)
+    expect(testState.buildAgentRuntime).toHaveBeenLastCalledWith(
+      pipeline?.options.bus,
+    )
   })
 })

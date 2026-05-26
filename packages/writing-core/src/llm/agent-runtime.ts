@@ -1,11 +1,7 @@
 /**
  * agent-runtime — unified entry point for both pipeline agents and composer chat.
  *
- * Replaces the old SubagentClient interface + StandaloneSubagentClient impl
- * + the parallel buildLLMClient path used by session-handlers. After P5-1,
- * everything that talks to an LLM goes through `AgentRuntime.execute`.
- *
- * T1: types + class skeleton. T4 lands real implementation.
+ * Everything that talks to a model goes through `AgentRuntime.execute`.
  */
 
 import type {

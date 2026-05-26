@@ -2,7 +2,7 @@
  * End-to-end smoke test for the P0 chain.
  *
  * Wires the real agent classes (consuming the real writing-prompts) into
- * a Pipeline backed by MockProvider. Asserts:
+ * a Pipeline backed by a scripted runtime. Asserts:
  *   - chain runs idle → planning → composing → writing → awaiting_review
  *   - explicit invoke advances through extract → reconcile → audit
  *   - approve() applies the proposal, commits a snapshot, lands on completed
@@ -15,11 +15,8 @@ import {
   AgentRegistry,
   EventBus,
   InMemorySnapshotStore,
-  InstrumentedLLMClient,
-  MockProvider,
   Pipeline,
   Router,
-  MockAgentRuntime,
 } from "@muses/writing-core";
 import {
   type Character,
@@ -38,6 +35,7 @@ import {
   type PlannerOutput,
   type ComposerOutput,
 } from "./index.js";
+import { ScriptedRuntime } from "./test-runtime.js";
 
 // ---------------------------------------------------------------------------
 // Canned LLM responses shaped to match each agent's parser
@@ -204,7 +202,7 @@ const RECONCILER_CANNED = JSON.stringify({
 });
 
 // Subproject F: AuditorAgent is now an orchestrator that fans out to 4
-// module sub-agents. Each module hits the MockProvider with its own system
+// module agents. Each module hits the scripted runtime with its own system
 // prompt; we register one canned response per module so the full-profile
 // audit runs cleanly through all four.
 const AUDITOR_PROSE_SURFACE_CANNED = JSON.stringify({
@@ -270,7 +268,7 @@ function buildBook(): {
   } satisfies RouterConfig);
   const snapshotStore = new InMemorySnapshotStore();
 
-  const provider = new MockProvider()
+  const provider = new ScriptedRuntime(bus)
     .whenAgent("你是这本小说的创作总编", PLANNER_CANNED)
     .whenAgent("你是一位专业的中文网文作家", WRITER_CANNED)
     .whenAgent("你是事实抓取专家", EXTRACTOR_CANNED)
@@ -283,33 +281,6 @@ function buildBook(): {
     )
     .whenAgent("你是中文网文 continuity 审稿子模块", AUDITOR_CONTINUITY_CANNED)
     .whenAgent("你是中文网文 structural 审稿子模块", AUDITOR_STRUCTURAL_CANNED);
-
-  const llm = new InstrumentedLLMClient(provider, bus);
-
-  // Bridge runtime through InstrumentedLLMClient so the llm.call + degradation
-  // bus events still fire (smoke tests assert on bus history).
-  const runtime = new MockAgentRuntime().setDefault(async (req) => {
-    const messages = req.messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-    const response = await llm.chat({
-      agent: req.agent as any,
-      stage: req.stage as any,
-      bookId: req.bookId,
-      ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
-      messages,
-      route: req.route,
-      ...(req.signal ? { signal: req.signal } : {}),
-    });
-    return {
-      content: response.content,
-      sessionId: req.sessionId ?? "session-mock",
-      ...(response.usage
-        ? { tokens: { prompt: response.usage.prompt, completion: response.usage.completion } }
-        : {}),
-    };
-  });
 
   const registry = new AgentRegistry();
   registry.register(new PlannerAgent());
@@ -343,8 +314,7 @@ function buildBook(): {
     router,
     snapshotStore,
     registry,
-    llm,
-    runtime,
+    runtime: provider.runtime,
     bookId: "book-tunpian",
     initialState,
   });

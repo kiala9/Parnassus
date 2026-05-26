@@ -1,12 +1,11 @@
 /**
  * Pipeline — the orchestrator that wires StateMachine + Router +
- * EventBus + AgentRegistry + InstrumentedLLMClient + SnapshotStore.
+ * EventBus + AgentRegistry + AgentRuntime + SnapshotStore.
  *
  * Each user-facing method (plan / compose / write / extract / reconcile
  * / audit) drives the state machine through the allowed transitions for
  * its phase and calls the corresponding agent handler. The agent
- * handler is responsible for prompt loading, LLM invocation (via
- * InstrumentedLLMClient — which emits the LlmCallEvent), and parsing.
+ * handler is responsible for prompt loading, runtime invocation, and parsing.
  *
  * The Pipeline emits ProposalLifecycleEvent / AuditLifecycleEvent for
  * the reconciler/auditor outputs, then waits for `approve()` / `reject()`
@@ -27,17 +26,14 @@ import type {
   SliceProvenance,
   StatePatchProposal,
   SourceKind,
-  SubagentClient,
 } from "@muses/writing-contracts";
 import { isBlankBook } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
-import type { InstrumentedLLMClient } from "../llm/instrumented-client.js";
-import { StandaloneSubagentClient } from "../llm/standalone-subagent-client.js";
 import type { Router } from "../routing/router.js";
 import type { SnapshotStore } from "../snapshot/snapshot-store.js";
 import { applyDelta, detectCrossVersionDrift } from "../diff/apply-delta.js";
 import { AgentRegistry, type AgentContext } from "./agent-registry.js";
-import type { AgentRuntime, AgentRuntimeRequest, AgentRuntimeResult } from "../llm/agent-runtime.js";
+import type { AgentRuntime } from "../llm/agent-runtime.js";
 import { PipelineStateMachine } from "./state-machine.js";
 import { genId, nowIso } from "../util/id.js";
 import type { StyleBaselineStore } from "../style/style-baseline-store.js";
@@ -56,7 +52,7 @@ declare module "./agent-registry.js" {
   interface AgentContext {
     /**
      * P3-2-1.5: optional abort signal. Agents pass this into
-     * `ctx.subagent.spawn({ ...req, signal: ctx.signal })`. Pipeline sets it
+     * `ctx.runtime.execute({ ...req, signal: ctx.signal })`. Pipeline sets it
      * from the per-cycle AbortController in pipeline-handlers.ts.
      */
     readonly signal?: AbortSignal;
@@ -99,7 +95,7 @@ export interface PipelineOptions {
   readonly router: Router;
   readonly snapshotStore: SnapshotStore;
   readonly registry: AgentRegistry;
-  readonly llm: InstrumentedLLMClient;
+  readonly runtime: AgentRuntime;
   readonly bookId: string;
   readonly initialState?: RuntimeState;
   readonly initialChapter?: number;
@@ -116,17 +112,6 @@ export interface PipelineOptions {
    * `archivePath` field.
    */
   readonly archiveStore?: ArchiveStore;
-  /**
-   * Subproject J: optional override of the SubagentClient. Defaults to a
-   * StandaloneSubagentClient wrapping `llm`. Tests can pass a
-   * MockSubagentClient here to bypass the LLM entirely; the future
-   * OmoSubagentClient will plug in this slot.
-   */
-  readonly subagent?: SubagentClient;
-  /**
-   * P5-1 T5: parallel AgentRuntime field
-   */
-  readonly runtime?: AgentRuntime;
 }
 
 export class Pipeline {
@@ -134,8 +119,6 @@ export class Pipeline {
   private readonly router: Router;
   private readonly snapshotStore: SnapshotStore;
   private readonly registry: AgentRegistry;
-  private readonly llm: InstrumentedLLMClient;
-  private readonly subagent: SubagentClient;
   private readonly runtime: AgentRuntime;
   private readonly sm: PipelineStateMachine;
   private readonly bookId: string;
@@ -183,19 +166,7 @@ export class Pipeline {
     this.router = options.router;
     this.snapshotStore = options.snapshotStore;
     this.registry = options.registry;
-    this.llm = options.llm;
-    // Subproject J: default to a StandaloneSubagentClient wrapping the
-    // existing InstrumentedLLMClient. Callers can override (e.g. tests
-    // passing a MockSubagentClient, or a future OmoSubagentClient adapter).
-    this.subagent =
-      options.subagent ?? new StandaloneSubagentClient(options.llm);
-    // P5-1 T5: parallel runtime alongside subagent. Default is a no-op stub
-    // that returns empty content — only used by legacy tests that construct
-    // Pipeline without supplying runtime. Production wiring goes through
-    // book-manager.ts which constructs a real PiAiAgentRuntime. T6 migrates
-    // existing test fixtures to inject a MockAgentRuntime explicitly; T7
-    // makes runtime the sole dispatch path; T8 removes the subagent field.
-    this.runtime = options.runtime ?? this.makeNoopRuntimeStub();
+    this.runtime = options.runtime;
     this.bookId = options.bookId;
     this.styleBaselineStore = options.styleBaselineStore;
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
@@ -206,21 +177,6 @@ export class Pipeline {
       initialChapter:
         options.initialChapter ?? options.initialState?.worldClock.currentChapter ?? 0,
     });
-  }
-
-  /**
-   * P5-1 T5: no-op AgentRuntime returned for legacy test fixtures that
-   * construct Pipeline without supplying `options.runtime`. Production
-   * wiring (book-manager.ts) always provides a real PiAiAgentRuntime.
-   * T6 migrates test fixtures to inject MockAgentRuntime explicitly;
-   * this stub is removable once T6 lands.
-   */
-  private makeNoopRuntimeStub(): AgentRuntime {
-    return {
-      async execute(_req: AgentRuntimeRequest): Promise<AgentRuntimeResult> {
-        return { content: "", sessionId: "session-noop" };
-      },
-    };
   }
 
   phase(): PipelinePhase {
@@ -1585,9 +1541,7 @@ export class Pipeline {
     }
     const route = this.router.resolve(queryArgs);
     const ctx: AgentContext = {
-      subagent: this.subagent,
       runtime: this.runtime,
-      llm: this.llm,
       bus: this.bus,
       bookId: this.bookId,
       chapter: this.chapter(),

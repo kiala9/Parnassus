@@ -2,7 +2,7 @@
  * SessionStore — owns one Muses BookSession per bookId.
  *
  * A BookSession holds:
- *   - EventBus, Router, SnapshotStore, AgentRegistry, InstrumentedLLMClient
+ *   - EventBus, Router, SnapshotStore, AgentRegistry, AgentRuntime
  *   - Pipeline (built on top of all of the above)
  *   - Cross-tool cache (last planResult / composeResult / writeResult /
  *     extractResult / proposal / audit) — needed because OpenCode tools
@@ -20,7 +20,6 @@ import {
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
   InMemorySnapshotStore,
-  InstrumentedLLMClient,
   MockAgentRuntime,
   NoopArchiveStore,
   Pipeline,
@@ -29,10 +28,12 @@ import {
   TokenCumulator,
   VerbosePromptLogger,
   type ArchiveStore,
-  type LLMClient,
   type SnapshotStore,
+  genId,
+  hashMessages,
+  nowIso,
 } from "@muses/writing-core";
-import type { AgentName, PipelinePhase } from "@muses/writing-contracts";
+import type { AgentName, LlmCallEvent, PipelinePhase } from "@muses/writing-contracts";
 import {
   ArchitectAgent,
   AuditorAgent,
@@ -56,6 +57,7 @@ import type {
   RuntimeState,
   StatePatchProposal,
 } from "@muses/writing-contracts";
+import type { LLMClient } from "../llm-client.js";
 
 export interface BookSessionInit {
   readonly bookId: string;
@@ -157,22 +159,13 @@ export class SessionStore {
     registry.register(new ArchitectAgent());
 
     // Subproject H §1: when running with a book directory, wire the
-    // VerbosePromptLogger into the InstrumentedClient so every call
-    // dumps its full prompt+response next to the chapter on disk.
+    // VerbosePromptLogger into the runtime bridge so every call dumps its
+    // full prompt+response next to the chapter on disk.
     // In-memory sessions (probes, tests) skip the logger — they have
     // no disk to write to anyway.
     const verbosePromptLogger = init.bookDir
       ? new VerbosePromptLogger({ rootDir: init.bookDir })
       : undefined;
-    const llm = new InstrumentedLLMClient(
-      init.llmProvider,
-      eventBus,
-      verbosePromptLogger
-        ? {
-            verboseCallHandler: (record) => verbosePromptLogger.log(record),
-          }
-        : {},
-    );
     const styleBaselineStore = new StyleBaselineStore({
       bookId: init.bookId,
       ...(init.bookDir ? { rootDir: init.bookDir } : {}),
@@ -180,43 +173,65 @@ export class SessionStore {
         ? { baselineSize: init.styleBaselineSize }
         : {}),
     });
-    // P5-1 T6: bridge runtime through the existing InstrumentedLLMClient so
-    // the llm.call + degradation bus events still fire from omo-adapter's
-    // probe / smoke harness. Production wiring (book-manager.ts in desktop)
-    // uses PiAiAgentRuntime directly; this bridge is omo-adapter's parallel.
     const runtime = new MockAgentRuntime().setDefault(async (req) => {
+      const startedAt = Date.now();
       const messages = req.messages.map((m) => ({
         role: m.role,
         content: m.content,
       }));
-      const response = await llm.chat({
-        agent: req.agent as AgentName,
-        stage: req.stage as PipelinePhase,
-        bookId: req.bookId,
-        ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
-        messages,
-        route: req.route,
-        ...(req.signal ? { signal: req.signal } : {}),
-      });
-      return {
-        content: response.content,
-        sessionId: req.sessionId ?? "session-omo",
-        ...(response.usage
-          ? {
-              tokens: {
-                prompt: response.usage.prompt,
-                completion: response.usage.completion,
-              },
-            }
-          : {}),
-      };
+      try {
+        const response = await init.llmProvider.chat(messages, {
+          provider: req.route.provider,
+          model: req.route.model,
+          temperature: req.route.temperature,
+          ...(req.route.maxTokens !== undefined
+            ? { maxTokens: req.route.maxTokens }
+            : {}),
+          ...(req.signal ? { signal: req.signal } : {}),
+        });
+        const event = makeLlmCallEvent({
+          req,
+          startedAt,
+          messages,
+          status: "success",
+          response,
+        });
+        eventBus.emit(event);
+        if (verbosePromptLogger) {
+          verbosePromptLogger.log({
+            event,
+            messages,
+            response: response.content,
+          });
+        }
+        return {
+          content: response.content,
+          sessionId: req.sessionId ?? "session-omo",
+          ...(response.usage
+            ? {
+                tokens: {
+                  prompt: response.usage.prompt,
+                  completion: response.usage.completion,
+                },
+              }
+            : {}),
+        };
+      } catch (err) {
+        eventBus.emit(makeLlmCallEvent({
+          req,
+          startedAt,
+          messages,
+          status: "failed",
+          errorMessage: err instanceof Error ? err.message : String(err),
+        }));
+        throw err;
+      }
     });
     const pipeline = new Pipeline({
       bus: eventBus,
       router,
       snapshotStore,
       registry,
-      llm,
       runtime,
       bookId: init.bookId,
       styleBaselineStore,
@@ -276,4 +291,44 @@ export class SessionStore {
   size(): number {
     return this.sessions.size;
   }
+}
+
+function makeLlmCallEvent(input: {
+  readonly req: Parameters<MockAgentRuntime["execute"]>[0];
+  readonly startedAt: number;
+  readonly messages: ReadonlyArray<{
+    readonly role: "system" | "user" | "assistant";
+    readonly content: string;
+  }>;
+  readonly status: "success" | "failed";
+  readonly response?: Awaited<ReturnType<LLMClient["chat"]>>;
+  readonly errorMessage?: string;
+}): LlmCallEvent {
+  return {
+    type: "llm.call",
+    eventId: genId("llm"),
+    timestamp: nowIso(),
+    bookId: input.req.bookId,
+    ...(input.req.chapter !== undefined ? { chapter: input.req.chapter } : {}),
+    agent: input.req.agent as AgentName,
+    stage: input.req.stage as PipelinePhase,
+    route: input.req.route,
+    promptHash: hashMessages(input.messages),
+    ...(input.response?.usage
+      ? {
+          tokens: {
+            prompt: input.response.usage.prompt,
+            completion: input.response.usage.completion,
+          },
+        }
+      : {}),
+    durationMs: Date.now() - input.startedAt,
+    status: input.status,
+    ...(input.errorMessage !== undefined
+      ? { errorMessage: input.errorMessage }
+      : {}),
+    ...(input.req.sessionId !== undefined
+      ? { childSessionId: input.req.sessionId }
+      : {}),
+  };
 }

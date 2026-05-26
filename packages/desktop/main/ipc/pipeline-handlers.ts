@@ -820,7 +820,7 @@ export async function runFullChapter(
   const unsubscribeLlm = internals.bus.on('llm.call', (event) => {
     if (event.chapter !== undefined && event.chapter !== input.chapter) return
     addTokens(totalTokens, event)
-    if (event.costUsd !== undefined) totalCostUsd += event.costUsd
+    totalCostUsd += event.cost ?? event.costUsd ?? 0
   })
   const unsubscribePhase = internals.bus.on('pipeline.transition', (event) => {
     broadcast(win, 'event:pipeline-phase', {

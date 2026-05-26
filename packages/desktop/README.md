@@ -42,7 +42,7 @@ packages/desktop/
 ├── shared/ipc-contract.ts         # typed IPC channel shapes (request / response / events)
 ├── main/                          # Electron main process (Node)
 │   ├── index.ts                   # app lifecycle + window + IPC wiring
-│   ├── pipeline-host.ts           # SubagentClient + EventBus factory
+│   ├── pipeline-host.ts           # AgentRuntime + EventBus factory
 │   ├── providers/                 # ProviderStore (electron-store + safeStorage) + OpenAI-like factory
 │   ├── book/                      # BookStore (recent) + BookManager (per-book Pipeline lifecycle)
 │   ├── stores/                    # electron-store wrappers (theme / window bounds)
@@ -83,7 +83,7 @@ packages/desktop/
 | Surface                                                  | Status |
 |----------------------------------------------------------|--------|
 | Provider config (CRUD + test connection)                 | ✅ ProviderStore + SettingsModal; safeStorage encryption |
-| Real LLM (OpenAI-compatible HTTP)                        | ✅ `OpenAILikeClient` in writing-core |
+| Real model calls (OpenAI-compatible HTTP)                 | ✅ pi-ai-backed runtime in writing-core |
 | Book lifecycle (open / create / close)                   | ✅ BookManager + BookStore (recent persistence) |
 | New book wizard (Architect input fields)                 | ✅ `NewBookWizard.tsx` |
 | Begin-chapter full-run orchestrator                      | ✅ `main/ipc/pipeline-handlers.ts` |
@@ -93,7 +93,7 @@ packages/desktop/
 | Pipeline status display                                  | ✅ `PipelinePhaseChip` live from `pipeline:status` + events |
 | Files / Editor reflect chapter saved                     | ✅ `event:chapter-saved` triggers refresh |
 | EventBus → renderer (`event:muses`, llm.call, etc.)      | ✅ `event-bridge.ts` |
-| Composer chat (separate from full-run)                   | ✅ still via MockSubagentClient (real-LLM swap = P2) |
+| Composer chat (separate from full-run)                   | ✅ routed through AgentRuntime |
 | Theme + window bounds + last-opened-book persistence     | ✅ electron-store |
 | Native folder picker (NewBookWizard / open book)         | ✅ `dialog:pick-folder` IPC |
 | Global keyboard shortcuts                                | ✅ ⌘B sidebar, ⌘K search, ⌘, settings, ⌘O book picker |
@@ -102,7 +102,7 @@ packages/desktop/
 
 ## Intentionally deferred (P2 / P3)
 
-- **Composer chat → real LLM via active provider.** Currently chat still uses MockSubagentClient. Trivial swap planned for P2.
+- **Composer chat → active provider.** Chat uses the same runtime path as the pipeline.
 - **Chat history → planner context.** Brainstorm-then-commit flow (P2).
 - **Approval-gate UI for plan / book-bible / chapter-proposal.** Currently auto-approved. P3 adds inline review panels.
 - **Recursive revise.** Only one revise round per run today. P3 adds the "revise again?" loop.

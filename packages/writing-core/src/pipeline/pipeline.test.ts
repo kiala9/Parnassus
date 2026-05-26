@@ -11,6 +11,7 @@ import path from "node:path";
 import type {
   AgentName,
   AuditReport,
+  PipelinePhase,
   RouterConfig,
   RuntimeState,
   StatePatchProposal,
@@ -18,8 +19,8 @@ import type {
 import { emptyRuntimeState, isBlankBook } from "@muses/writing-contracts";
 import { EventBus } from "../events/event-bus.js";
 import { Router } from "../routing/router.js";
-import { InstrumentedLLMClient } from "../llm/instrumented-client.js";
-import { MockProvider } from "../llm/mock-provider.js";
+import type { AgentRuntimeRequest, AgentRuntimeResult } from "../llm/agent-runtime.js";
+import { MockAgentRuntime } from "../llm/pi-mock.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
 import { FileSystemSnapshotStore } from "../snapshot/fs-snapshot-store.js";
 import { StyleBaselineStore } from "../style/style-baseline-store.js";
@@ -49,9 +50,58 @@ function buildHarness() {
   } satisfies RouterConfig);
   const snapshotStore = new InMemorySnapshotStore();
   const registry = new AgentRegistry();
-  const provider = new MockProvider().when(() => true, "ok");
-  const llm = new InstrumentedLLMClient(provider, bus);
-  return { bus, router, snapshotStore, registry, provider, llm };
+  const runtime = makeRuntime(bus);
+  return { bus, router, snapshotStore, registry, runtime };
+}
+
+function makeRuntime(bus: EventBus): MockAgentRuntime {
+  return new MockAgentRuntime().setDefault((req): AgentRuntimeResult => {
+    if (req.signal?.aborted) {
+      throw new DOMException("The operation was aborted.", "AbortError");
+    }
+    emitRuntimeCall(bus, req);
+    return {
+      content: "ok",
+      sessionId: req.sessionId ?? "session-mock",
+      tokens: { prompt: 1, completion: 1 },
+    };
+  });
+}
+
+function emitRuntimeCall(bus: EventBus, req: AgentRuntimeRequest): void {
+  bus.emit({
+    type: "llm.call",
+    eventId: `llm-${bus.historyOf("llm.call").length + 1}`,
+    timestamp: new Date(2026, 4, 21, 12, 0, 0).toISOString(),
+    bookId: req.bookId,
+    ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+    agent: req.agent,
+    stage: req.stage as PipelinePhase,
+    route: req.route,
+    promptHash: "prompt-test",
+    tokens: { prompt: 1, completion: 1 },
+    durationMs: 1,
+    status: req.route.matched ? "success" : "degraded",
+    childSessionId: req.sessionId ?? "session-mock",
+  });
+}
+
+async function invokeRuntimeForTest(
+  ctx: AgentContext,
+  name: AgentName,
+): Promise<void> {
+  await ctx.runtime.execute({
+    messages: [
+      { role: "system", content: `agent=${name}` },
+      { role: "user", content: "input" },
+    ],
+    route: ctx.route,
+    agent: name,
+    stage: ctx.stage,
+    bookId: ctx.bookId,
+    chapter: ctx.chapter,
+    ...(ctx.signal ? { signal: ctx.signal } : {}),
+  });
 }
 
 function makeNoLlmHandler<T>(
@@ -71,17 +121,7 @@ function makeLlmHandler<T>(
   return {
     name,
     invoke: async (_input: unknown, ctx: AgentContext): Promise<T> => {
-      await ctx.llm.chat({
-        messages: [
-          { role: "system", content: `agent=${name}` },
-          { role: "user", content: "input" },
-        ],
-        route: ctx.route,
-        agent: name,
-        stage: ctx.stage,
-        bookId: ctx.bookId,
-        chapter: ctx.chapter,
-      });
+      await invokeRuntimeForTest(ctx, name);
       return result;
     },
   };
@@ -746,15 +786,14 @@ describe("Pipeline.rewind archive integration", () => {
       const snapshotStore = new FileSystemSnapshotStore({ rootDir: tmp });
       const archiveStore = new FileSystemArchiveStore({ rootDir: tmp });
       const registry = new AgentRegistry();
-      const provider = new MockProvider().when(() => true, "ok");
-      const llm = new InstrumentedLLMClient(provider, bus);
+      const runtime = makeRuntime(bus);
 
       const pipe = new Pipeline({
         bus,
         router,
         snapshotStore,
         registry,
-        llm,
+        runtime,
         bookId: "book-1",
         archiveStore,
       });
@@ -852,15 +891,14 @@ describe("Pipeline.rewind archive integration", () => {
     const snapshotStore = new InMemorySnapshotStore();
     const archiveStore = new InMemoryArchiveStore();
     const registry = new AgentRegistry();
-    const provider = new MockProvider().when(() => true, "ok");
-    const llm = new InstrumentedLLMClient(provider, bus);
+    const runtime = makeRuntime(bus);
 
     const pipe = new Pipeline({
       bus,
       router,
       snapshotStore,
       registry,
-      llm,
+      runtime,
       bookId: "book-1",
       archiveStore,
     });
@@ -995,15 +1033,14 @@ describe("Pipeline.rewind failure mode", () => {
       } satisfies RouterConfig);
       const snapshotStore = new FileSystemSnapshotStore({ rootDir: tmp });
       const registry = new AgentRegistry();
-      const provider = new MockProvider().when(() => true, "ok");
-      const llm = new InstrumentedLLMClient(provider, bus);
+      const runtime = makeRuntime(bus);
 
       const pipe = new Pipeline({
         bus,
         router,
         snapshotStore,
         registry,
-        llm,
+        runtime,
         bookId: "book-1",
         archiveStore: failingStore,
       });
@@ -1143,15 +1180,14 @@ describe("Pipeline.rewind target validation", () => {
       const snapshotStore = new FileSystemSnapshotStore({ rootDir: tmp });
       const archiveStore = new FileSystemArchiveStore({ rootDir: tmp });
       const registry = new AgentRegistry();
-      const provider = new MockProvider().when(() => true, "ok");
-      const llm = new InstrumentedLLMClient(provider, bus);
+      const runtime = makeRuntime(bus);
 
       const pipe = new Pipeline({
         bus,
         router,
         snapshotStore,
         registry,
-        llm,
+        runtime,
         bookId: "book-1",
         archiveStore,
       });
@@ -1448,34 +1484,14 @@ describe("Pipeline.editDraft (Subproject C)", () => {
     h.registry.register({
       name: "reconciler",
       invoke: async (_input, ctx) => {
-        await ctx.llm.chat({
-          messages: [
-            { role: "system", content: "agent=reconciler" },
-            { role: "user", content: "input" },
-          ],
-          route: ctx.route,
-          agent: "reconciler",
-          stage: ctx.stage,
-          bookId: ctx.bookId,
-          chapter: ctx.chapter,
-        });
+        await invokeRuntimeForTest(ctx, "reconciler");
         return makeProposal(chapterCounter);
       },
     });
     h.registry.register({
       name: "auditor",
       invoke: async (_input, ctx) => {
-        await ctx.llm.chat({
-          messages: [
-            { role: "system", content: "agent=auditor" },
-            { role: "user", content: "input" },
-          ],
-          route: ctx.route,
-          agent: "auditor",
-          stage: ctx.stage,
-          bookId: ctx.bookId,
-          chapter: ctx.chapter,
-        });
+        await invokeRuntimeForTest(ctx, "auditor");
         return makeAuditReport(chapterCounter);
       },
     });
@@ -2045,18 +2061,7 @@ describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
       name: "planner",
       invoke: async (_input: unknown, ctx: AgentContext): Promise<unknown> => {
         observedSignal = ctx.signal;
-        await ctx.llm.chat({
-          messages: [
-            { role: "system", content: "agent=planner" },
-            { role: "user", content: "input" },
-          ],
-          route: ctx.route,
-          agent: "planner",
-          stage: ctx.stage,
-          bookId: ctx.bookId,
-          chapter: ctx.chapter,
-          ...(ctx.signal ? { signal: ctx.signal } : {}),
-        });
+        await invokeRuntimeForTest(ctx, "planner");
         return { ok: true };
       },
     });
@@ -2095,18 +2100,7 @@ describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
       name: "architect",
       invoke: async (_input: unknown, ctx: AgentContext): Promise<unknown> => {
         observedSignal = ctx.signal;
-        await ctx.llm.chat({
-          messages: [
-            { role: "system", content: "agent=architect" },
-            { role: "user", content: "input" },
-          ],
-          route: ctx.route,
-          agent: "architect",
-          stage: ctx.stage,
-          bookId: ctx.bookId,
-          chapter: ctx.chapter,
-          ...(ctx.signal ? { signal: ctx.signal } : {}),
-        });
+        await invokeRuntimeForTest(ctx, "architect");
         return {
           storyFrame: "story",
           volumeMap: "volume",

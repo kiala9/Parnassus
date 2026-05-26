@@ -16,4 +16,3 @@ export * from "./routing.js";
 export * from "./agent.js";
 export * from "./pipeline.js";
 export * from "./style.js";
-export * from "./subagent.js";

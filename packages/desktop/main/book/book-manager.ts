@@ -8,10 +8,8 @@ import {
   EventBus,
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
-  InstrumentedLLMClient,
   Pipeline,
   Router,
-  StandaloneSubagentClient,
   type AgentHandler,
 } from '@muses/writing-core'
 import { isBlankBook } from '@muses/writing-contracts'
@@ -32,7 +30,6 @@ import type {
   BookSummary,
   IpcRequest,
 } from '../../shared/ipc-contract'
-import { createClientFromProfile } from '../providers/openai-like-provider-factory'
 import { providerStore } from '../providers/provider-store'
 import { setLogsTailRoot } from '../ipc/logs-tail'
 import { PipelineHost } from '../pipeline-host'
@@ -180,11 +177,6 @@ class DefaultBookManager implements BookManager {
       allowStyleClassMixing: false,
     })
     const registry = buildRegistry()
-    const llm = new InstrumentedLLMClient(
-      createClientFromProfile(activeProfile),
-      bus,
-    )
-    const subagent = new StandaloneSubagentClient(llm)
     const runtime = PipelineHost.get().buildAgentRuntime(bus)
 
     const latestSnapshot = snapshotStore.list().at(-1)
@@ -193,10 +185,8 @@ class DefaultBookManager implements BookManager {
       router,
       snapshotStore,
       registry,
-      llm,
       bookId: metadata.bookId,
       archiveStore,
-      subagent,
       runtime,
       ...(latestSnapshot
         ? {

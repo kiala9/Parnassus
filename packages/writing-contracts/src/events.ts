@@ -50,13 +50,7 @@ export const LlmCallEventSchema = z.object({
   durationMs: z.number().nonnegative(),
   status: LlmCallStatusSchema,
   errorMessage: z.string().optional(),
-  /**
-   * Subproject J: the subagent session that owns this call. Synthetic
-   * UUID-shaped id for the Standalone impl; a real OpenCode session id
-   * when the future OmoSubagentClient lands. Optional — events emitted
-   * directly via InstrumentedLLMClient.chat() (without going through a
-   * SubagentClient) omit this field.
-   */
+  /** Optional model-session id associated with this call. */
   childSessionId: z.string().optional(),
 });
 

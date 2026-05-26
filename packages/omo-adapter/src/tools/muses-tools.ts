@@ -35,7 +35,7 @@ import type {
 } from "@muses/writing-agents";
 import { REVISE_MODES } from "@muses/writing-agents";
 import type { MusesPluginConfig } from "../config/schema.js";
-import type { LLMClient } from "@muses/writing-core";
+import type { LLMClient } from "../llm-client.js";
 import type { BookSession, SessionStore } from "../session/session-store.js";
 import { createArchiveTools } from "./archive-tools.js";
 
@@ -1762,7 +1762,7 @@ export function createMusesTools(deps: MusesToolsDeps): MusesTools {
   // -------------------------------------------------------------------------
   // SPIKE (task #26): muses_test_spawn — probe whether a plugin tool can
   // spawn a child session via the SDK client. This tool exists solely to
-  // verify integration assumptions before designing SubagentClient (J).
+  // verify integration assumptions before designing model-session routing.
   // **Remove or hide behind a debug flag once J lands**.
   // -------------------------------------------------------------------------
 
