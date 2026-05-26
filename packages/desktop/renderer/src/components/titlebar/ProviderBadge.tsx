@@ -5,7 +5,9 @@ export interface ProviderBadgeProps {
 }
 
 export function ProviderBadge({ onClick }: ProviderBadgeProps) {
-  const { active, hasActive } = useProviders()
+  const { profiles, hasActive } = useProviders()
+  const providerLabel =
+    profiles.find((profile) => profile.isEnabled)?.label ?? 'No provider'
 
   if (!hasActive) {
     return (
@@ -25,11 +27,11 @@ export function ProviderBadge({ onClick }: ProviderBadgeProps) {
     <button
       className="provider-badge provider-badge-active"
       onClick={onClick}
-      title={`Provider: ${active!.label} (${active!.defaultModel})`}
-      aria-label={`Provider 已配置: ${active!.label}`}
+      title={`Provider: ${providerLabel}`}
+      aria-label={`Provider 已配置: ${providerLabel}`}
     >
       <span className="provider-badge-dot" />
-      <span>{active!.label}</span>
+      <span>{providerLabel}</span>
     </button>
   )
 }

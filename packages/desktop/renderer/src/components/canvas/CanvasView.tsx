@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
-import type { ChapterTagLite } from '../../../../shared/ipc-contract'
+import type {
+  ChapterTagLite,
+  ProviderProfile,
+} from '../../../../shared/ipc-contract'
 import type { Session } from '../../../../shared/session'
 import { useBook } from '../../hooks/use-book'
 import { useSession } from '../../hooks/use-session'
@@ -47,8 +50,8 @@ export function CanvasView({
   const { current } = useBook()
   const hasBookBible = current?.hasBookBible ?? true
   const sessionState = useSession(activeSessionId)
-  const { providers } = useProviders()
-  const hasActiveProvider = providers.some((p) => p.isActive)
+  const { profiles } = useProviders()
+  const hasActiveProvider = profiles.some((p: ProviderProfile) => p.isEnabled)
   const [composerInjection, setComposerInjection] = useState<string | null>(
     null,
   )

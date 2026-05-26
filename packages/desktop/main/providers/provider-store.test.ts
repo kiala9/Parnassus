@@ -241,7 +241,9 @@ describe('providerStore', () => {
       ])
       const list = providerStore.list()
       expect(list).toHaveLength(1)
-      const p = list[0]
+      const [p] = list
+      expect(p).toBeDefined()
+      if (!p) throw new Error('expected migrated provider profile')
       expect(p.kind).toBe('custom')
       expect(p.apiKeySource).toBe('manual')
       expect(p.isEnabled).toBe(true)

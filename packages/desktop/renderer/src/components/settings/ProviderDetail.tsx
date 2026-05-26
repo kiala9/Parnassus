@@ -46,7 +46,7 @@ export function ProviderDetail({ providerId }: ProviderDetailProps) {
         presetId: preset.id,
         baseURL: preset.baseURL,
         apiKeySource: preset.envVar ? 'env' : 'manual',
-        apiKeyEnv: preset.envVar || undefined,
+        ...(preset.envVar ? { apiKeyEnv: preset.envVar } : {}),
         apiKey: '',
         models: preset.defaultModels.map((m) => ({ ...m, enabled: true })),
         temperature: 0.7,
