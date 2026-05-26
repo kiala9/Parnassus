@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import type { SkillListItem } from '../../../../shared/ipc-contract'
+import { useSkills } from '../../contexts/SkillsContext'
 import { IconChevronDown, IconChevronRight, IconFolder, IconPlus, IconSearch } from '../icons'
+import { avatarTone } from './skill-avatar-tone'
 
 export interface SkillListProps {
   items: SkillListItem[]
@@ -25,6 +27,7 @@ function classify(items: SkillListItem[]): Section[] {
 }
 
 export function SkillList({ items, activeName, onSelect, onAdd }: SkillListProps) {
+  const { setEnabled } = useSkills()
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState<Record<Section['id'], boolean>>({ custom: true, builtin: true })
 
@@ -78,10 +81,30 @@ export function SkillList({ items, activeName, onSelect, onAdd }: SkillListProps
                   {section.items.map((s) => (
                     <li key={s.name}>
                       <button
-                        className={`skill-row${activeName === s.name ? ' skill-row-active' : ''}`}
+                        className={`skill-row${activeName === s.name ? ' is-active' : ''}`}
                         onClick={() => onSelect(s.name)}
                       >
-                        {s.name}
+                        <span className="skill-avatar" style={{ background: avatarTone(s.name) }}>{s.short}</span>
+                        <span className="skill-row-text">
+                          <span className="skill-row-name">{s.label}</span>
+                          <span className="skill-row-desc">{s.description}</span>
+                        </span>
+                        <span
+                          role="switch"
+                          tabIndex={0}
+                          aria-checked={s.enabled}
+                          className={`skill-row-toggle${s.enabled ? ' is-on' : ''}`}
+                          onClick={(e) => { e.stopPropagation(); void setEnabled(s.name, !s.enabled) }}
+                          onKeyDown={(e) => {
+                            if (e.key === ' ' || e.key === 'Enter') {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              void setEnabled(s.name, !s.enabled)
+                            }
+                          }}
+                        >
+                          <span className="skill-row-toggle-knob" />
+                        </span>
                       </button>
                     </li>
                   ))}

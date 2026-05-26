@@ -2017,29 +2017,95 @@
 }
 
 .skill-row {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
-  text-align: left;
-  padding: 6px 12px;
+  padding: 8px 10px;
   background: transparent;
   border: none;
-  color: var(--text-2);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  border-radius: 5px;
+  text-align: left;
   cursor: pointer;
-  border-radius: 4px;
+  color: var(--text-2);
+  transition: background 120ms;
 }
 
-.skill-row:hover {
-  background: var(--surface-hover);
-  color: var(--text-1);
+.skill-row:hover { background: var(--surface-hover); }
+
+.skill-row.is-active {
+  background: var(--brand-soft, rgba(225,112,104,.13));
+  color: var(--brand);
 }
 
-.skill-row-active {
+.skill-avatar {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  font: 700 11px var(--font-mono);
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+
+.skill-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.skill-row-name {
+  font: 500 12.5px var(--font-sans);
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-row-desc {
+  font: 400 11px var(--font-sans);
+  color: var(--text-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-row.is-active .skill-row-desc { color: var(--brand); opacity: 0.7; }
+
+/* Inline row toggle (separate from larger .skill-toggle used in detail head + ProviderModelsCard) */
+.skill-row-toggle {
+  flex-shrink: 0;
+  width: 28px;
+  height: 16px;
+  position: relative;
   background: var(--surface-hover-strong);
-  color: var(--text-1);
-  font-weight: 600;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 120ms;
+  outline: none;
 }
+
+.skill-row-toggle:focus-visible { box-shadow: 0 0 0 2px var(--brand-soft); }
+.skill-row-toggle.is-on { background: var(--brand); }
+
+.skill-row-toggle-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  border-radius: 999px;
+  transition: transform 120ms;
+}
+
+.skill-row-toggle.is-on .skill-row-toggle-knob { transform: translateX(12px); }
+
 
 /* Right detail */
 .skill-detail {
