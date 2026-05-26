@@ -16,7 +16,6 @@ function makeUntitledSlug(existing: string[]): string {
 export function SettingsSkillsPage({ initialSelectedId }: SettingsSkillsPageProps = {}) {
   const ctx = useSkills()
   const [activeName, setActiveName] = useState<string | null>(initialSelectedId ?? null)
-  const [pendingEditName, setPendingEditName] = useState<string | null>(null)
 
   useEffect(() => {
     if (activeName !== null) return
@@ -34,7 +33,6 @@ export function SettingsSkillsPage({ initialSelectedId }: SettingsSkillsPageProp
       body: '# 新 skill\n\n指令正文……\n',
     })
     setActiveName(created.name)
-    setPendingEditName(created.name)
   }
 
   if (ctx.loading) return <div className="settings-skills-page settings-skills-loading">加载中…</div>
@@ -47,10 +45,9 @@ export function SettingsSkillsPage({ initialSelectedId }: SettingsSkillsPageProp
         <SkillDetail
           name={activeName}
           onDeleted={() => setActiveName(null)}
-          {...(pendingEditName === activeName ? { startInEditMode: true } : {})}
         />
       ) : (
-        <div className="skill-detail-empty">← 从左侧选择 skill</div>
+        <div className="prom-edit-empty">← 从左侧选择 skill</div>
       )}
     </div>
   )
