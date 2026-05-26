@@ -144,6 +144,48 @@ const api = {
     testAll: (): Promise<Record<string, ProviderTestResult>> =>
       ipcRenderer.invoke('provider:test-all'),
   },
+  prompts: {
+    list: (): Promise<IpcResponse['prompts:list']> =>
+      ipcRenderer.invoke('prompts:list'),
+    get: (id: string): Promise<IpcResponse['prompts:get']> =>
+      ipcRenderer.invoke('prompts:get', {
+        id,
+      } satisfies IpcRequest['prompts:get']),
+    update: (
+      id: string,
+      body: string,
+      metaPatch?: IpcRequest['prompts:update']['metaPatch'],
+    ): Promise<IpcResponse['prompts:update']> =>
+      ipcRenderer.invoke('prompts:update', {
+        id,
+        body,
+        ...(metaPatch ? { metaPatch } : {}),
+      } satisfies IpcRequest['prompts:update']),
+    addCustom: (
+      input: IpcRequest['prompts:add-custom'],
+    ): Promise<IpcResponse['prompts:add-custom']> =>
+      ipcRenderer.invoke('prompts:add-custom', input),
+    deleteCustom: (id: string): Promise<IpcResponse['prompts:delete-custom']> =>
+      ipcRenderer.invoke('prompts:delete-custom', {
+        id,
+      } satisfies IpcRequest['prompts:delete-custom']),
+    reset: (id: string): Promise<IpcResponse['prompts:reset']> =>
+      ipcRenderer.invoke('prompts:reset', {
+        id,
+      } satisfies IpcRequest['prompts:reset']),
+    setRoleBinding: (
+      role: 'system' | 'plan' | 'sideChat',
+      promptId: string,
+    ): Promise<IpcResponse['prompts:set-role-binding']> =>
+      ipcRenderer.invoke('prompts:set-role-binding', {
+        role,
+        promptId,
+      } satisfies IpcRequest['prompts:set-role-binding']),
+    revealInFolder: (id: string): Promise<IpcResponse['prompts:reveal-in-folder']> =>
+      ipcRenderer.invoke('prompts:reveal-in-folder', {
+        id,
+      } satisfies IpcRequest['prompts:reveal-in-folder']),
+  },
   book: {
     listRecent: (): Promise<BookSummary[]> =>
       ipcRenderer.invoke('book:list-recent'),
@@ -315,6 +357,8 @@ const api = {
       subscribe('event:book-changed', () => cb()),
     onProviderChanged: (cb: () => void): (() => void) =>
       subscribe('event:provider-changed', cb),
+    onPromptsChanged: (cb: () => void): (() => void) =>
+      subscribe('event:prompts-changed', cb),
   },
 } as const
 

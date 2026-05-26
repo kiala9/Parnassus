@@ -81,6 +81,25 @@ declare global {
         testDraft: (profile: ProviderProfile) => Promise<ProviderTestResult>
         testAll: () => Promise<Record<string, ProviderTestResult>>
       }
+      prompts: {
+        list: () => Promise<IpcResponse['prompts:list']>
+        get: (id: string) => Promise<IpcResponse['prompts:get']>
+        update: (
+          id: string,
+          body: string,
+          metaPatch?: IpcRequest['prompts:update']['metaPatch'],
+        ) => Promise<IpcResponse['prompts:update']>
+        addCustom: (
+          input: IpcRequest['prompts:add-custom'],
+        ) => Promise<IpcResponse['prompts:add-custom']>
+        deleteCustom: (id: string) => Promise<IpcResponse['prompts:delete-custom']>
+        reset: (id: string) => Promise<IpcResponse['prompts:reset']>
+        setRoleBinding: (
+          role: 'system' | 'plan' | 'sideChat',
+          promptId: string,
+        ) => Promise<IpcResponse['prompts:set-role-binding']>
+        revealInFolder: (id: string) => Promise<IpcResponse['prompts:reveal-in-folder']>
+      }
       book: {
         listRecent: () => Promise<BookSummary[]>
         open: (path: string) => Promise<BookSummary>
@@ -190,6 +209,7 @@ declare global {
         ) => () => void
         onBookChanged: (cb: () => void) => () => void
         onProviderChanged: (cb: () => void) => () => void
+        onPromptsChanged: (cb: () => void) => () => void
       }
     }
   }

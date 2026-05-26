@@ -13,6 +13,7 @@ import { wireFsHandlers } from './ipc/fs-handlers'
 import { wireProviderHandlers } from './ipc/provider-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
 import { wireShellHandlers } from './ipc/shell-handlers'
+import { wirePromptsHandlers } from './ipc/prompts-handlers'
 import { stopLogsTail, wireLogsTail } from './ipc/logs-tail'
 import { settingsStore } from './stores/settings-store'
 import { SessionStore } from './sessions/session-store'
@@ -34,6 +35,26 @@ function parnassusUserDir(): string {
   } catch {
     return join(homedir(), '.parnassus')
   }
+}
+
+function resolveBuiltinPromptsDir(): string {
+  const appPath = app.getAppPath()
+  const candidates = app.isPackaged
+    ? [
+        join(process.resourcesPath, 'prompts-builtin'),
+        join(appPath, 'main', 'prompts', 'builtin'),
+      ]
+    : [
+        join(appPath, 'main', 'prompts', 'builtin'),
+        join(__dirname, '..', '..', 'main', 'prompts', 'builtin'),
+        join(process.cwd(), 'main', 'prompts', 'builtin'),
+        join(process.cwd(), 'packages', 'desktop', 'main', 'prompts', 'builtin'),
+      ]
+  return (
+    candidates.find((candidate) => existsSync(candidate)) ??
+    candidates[0] ??
+    join(appPath, 'main', 'prompts', 'builtin')
+  )
 }
 
 const parnassusDir = parnassusUserDir()
@@ -165,6 +186,10 @@ void app.whenReady().then(async () => {
   wireProviderHandlers()
   wireDialogHandlers()
   wireShellHandlers()
+  await wirePromptsHandlers({
+    userDataDir: app.getPath('userData'),
+    builtinDir: resolveBuiltinPromptsDir(),
+  })
   wireBookHandlers({ bookWatcher })
   // Shared bookId → bookRoot lookup: consults bookManager.current AND
   // persisted bookStore.recent. Used by both ui-state handlers (cross-book
