@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSkills } from '../../contexts/SkillsContext'
 import { SkillList } from './SkillList'
+import { SkillDetail } from './SkillDetail'
 
 export interface SettingsSkillsPageProps {
   initialSelectedId?: string
@@ -21,9 +22,11 @@ export function SettingsSkillsPage({ initialSelectedId }: SettingsSkillsPageProp
   return (
     <div className="settings-skills-page">
       <SkillList items={list} activeName={activeName} onSelect={setActiveName} />
-      <div className="settings-skills-detail-placeholder">
-        {activeName ? `[detail of ${activeName} — pending T5]` : '← 从左侧选择 skill'}
-      </div>
+      {activeName ? (
+        <SkillDetail name={activeName} />
+      ) : (
+        <div className="skill-detail-empty">← 从左侧选择 skill</div>
+      )}
     </div>
   )
 }
