@@ -7,23 +7,45 @@ export interface SettingsSkillsPageProps {
   initialSelectedId?: string
 }
 
+function makeUntitledSlug(existing: string[]): string {
+  let n = 1
+  while (existing.includes(`untitled-${n}`)) n += 1
+  return `untitled-${n}`
+}
+
 export function SettingsSkillsPage({ initialSelectedId }: SettingsSkillsPageProps = {}) {
-  const { list, loading, error } = useSkills()
+  const ctx = useSkills()
   const [activeName, setActiveName] = useState<string | null>(initialSelectedId ?? null)
+  const [pendingEditName, setPendingEditName] = useState<string | null>(null)
 
   useEffect(() => {
     if (activeName !== null) return
-    if (list.length > 0 && list[0]) setActiveName(list[0].name)
-  }, [activeName, list])
+    if (ctx.list.length > 0 && ctx.list[0]) setActiveName(ctx.list[0].name)
+  }, [activeName, ctx.list])
 
-  if (loading) return <div className="settings-skills-page settings-skills-loading">加载中…</div>
-  if (error) return <div className="settings-skills-page settings-skills-error">加载失败：{error}</div>
+  const handleAdd = async () => {
+    const slug = makeUntitledSlug(ctx.list.map((s) => s.name))
+    const created = await ctx.addCustom({
+      name: slug,
+      description: '描述这个 skill 何时触发。',
+      body: '# 新 skill\n\n指令正文……\n',
+    })
+    setActiveName(created.name)
+    setPendingEditName(created.name)
+  }
+
+  if (ctx.loading) return <div className="settings-skills-page settings-skills-loading">加载中…</div>
+  if (ctx.error) return <div className="settings-skills-page settings-skills-error">加载失败：{ctx.error}</div>
 
   return (
     <div className="settings-skills-page">
-      <SkillList items={list} activeName={activeName} onSelect={setActiveName} />
+      <SkillList items={ctx.list} activeName={activeName} onSelect={setActiveName} onAdd={() => void handleAdd()} />
       {activeName ? (
-        <SkillDetail name={activeName} onDeleted={() => setActiveName(null)} />
+        <SkillDetail
+          name={activeName}
+          onDeleted={() => setActiveName(null)}
+          {...(pendingEditName === activeName ? { startInEditMode: true } : {})}
+        />
       ) : (
         <div className="skill-detail-empty">← 从左侧选择 skill</div>
       )}

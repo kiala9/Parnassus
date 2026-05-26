@@ -8,6 +8,7 @@ import { SkillEditForm } from './SkillEditForm'
 export interface SkillDetailProps {
   name: string
   onDeleted?: () => void
+  startInEditMode?: boolean
 }
 
 interface Draft {
@@ -16,7 +17,7 @@ interface Draft {
   body: string
 }
 
-export function SkillDetail({ name, onDeleted }: SkillDetailProps) {
+export function SkillDetail({ name, onDeleted, startInEditMode }: SkillDetailProps) {
   const ctx = useSkills()
   const [skill, setSkill] = useState<Skill | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -29,12 +30,17 @@ export function SkillDetail({ name, onDeleted }: SkillDetailProps) {
     void ctx.get(name).then((sk) => {
       if (cancelled) return
       setSkill(sk)
-      setEditMode(false)
-      setDraft(null)
+      if (sk && startInEditMode) {
+        setDraft({ name: sk.name, description: sk.description, body: sk.body })
+        setEditMode(true)
+      } else {
+        setEditMode(false)
+        setDraft(null)
+      }
       setMenuOpen(false)
     })
     return () => { cancelled = true }
-  }, [ctx, name])
+  }, [ctx, name, startInEditMode])
 
   if (!skill) return <div className="skill-detail-loading">加载中…</div>
 

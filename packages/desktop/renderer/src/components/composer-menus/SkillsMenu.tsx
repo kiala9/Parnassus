@@ -1,41 +1,56 @@
 import { ChipMenu, CmItem } from './ChipMenu'
 import { IconSparkle } from '../icons'
+import { useSkills } from '../../contexts/SkillsContext'
+import { useSettings } from '../../contexts/SettingsContext'
 
 export interface SkillsMenuProps {
   align?: 'left' | 'right'
 }
 
 export function SkillsMenu({ align = 'right' }: SkillsMenuProps) {
+  const { list, setEnabled } = useSkills()
+  const { openSettings } = useSettings()
+
+  const handleToggle = (e: React.MouseEvent, name: string, current: boolean) => {
+    e.stopPropagation()
+    void setEnabled(name, !current)
+  }
+
+  const handleOpenSettings = () => {
+    openSettings({ page: 'skills' })
+  }
+
   return (
     <ChipMenu
       title="当前 Skills"
       align={align}
-      footer={<button className="cm-footer-link">管理 Skills →</button>}
+      footer={
+        <button className="cm-footer-link" onClick={handleOpenSettings}>
+          管理 Skills →
+        </button>
+      }
     >
-      <CmItem
-        icon={<IconSparkle size={11} />}
-        label="节奏分析师"
-        sub="识别叙事节奏断点"
-        status={<span className="skill-pill skill-pill-on">打开</span>}
-      />
-      <CmItem
-        icon={<IconSparkle size={11} />}
-        label="文风审校"
-        sub="风格一致性检查"
-        status={<span className="skill-pill">关闭</span>}
-      />
-      <CmItem
-        icon={<IconSparkle size={11} />}
-        label="人物原型师"
-        sub="人物原型分析"
-        status={<span className="skill-pill">关闭</span>}
-      />
-      <CmItem
-        icon={<IconSparkle size={11} />}
-        label="章节结构师"
-        sub="三幕 / 起承转合"
-        status={<span className="skill-pill skill-pill-on">打开</span>}
-      />
+      {list.length === 0 ? (
+        <div className="cm-empty">暂无 skill — 点 "管理 Skills" 新建</div>
+      ) : (
+        list.map((s) => (
+          <CmItem
+            key={s.name}
+            icon={<IconSparkle size={11} />}
+            label={s.name}
+            sub={s.description}
+            status={
+              <button
+                className={`skill-pill ${s.enabled ? 'skill-pill-on' : ''}`}
+                onClick={(e) => handleToggle(e, s.name, s.enabled)}
+                aria-label={s.enabled ? '禁用' : '启用'}
+              >
+                {s.enabled ? '打开' : '关闭'}
+              </button>
+            }
+          />
+        ))
+      )}
     </ChipMenu>
   )
 }

@@ -2,7 +2,7 @@ import { createContext, useContext, useState, type ReactNode, useCallback } from
 import { SettingsModal } from '../components/settings/SettingsModal'
 
 export interface OpenSettingsOptions {
-  page?: 'providers' | 'prompts' | 'logs'
+  page?: 'providers' | 'prompts' | 'skills' | 'logs'
   selectedId?: string
 }
 

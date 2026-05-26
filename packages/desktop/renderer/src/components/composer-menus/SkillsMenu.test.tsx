@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { SkillsContext, type SkillsContextValue } from '../../contexts/SkillsContext'
+import { SkillsMenu } from './SkillsMenu'
+
+const openSettings = vi.fn()
+vi.mock('../../contexts/SettingsContext', () => ({
+  useSettings: () => ({ openSettings, closeSettings: vi.fn() }),
+}))
+
+function makeCtx(overrides: Partial<SkillsContextValue> = {}): SkillsContextValue {
+  return {
+    list: [],
+    loading: false,
+    error: null,
+    refresh: async () => {},
+    get: async () => null,
+    update: async () => { throw new Error('not mocked') },
+    addCustom: async () => { throw new Error('not mocked') },
+    deleteCustom: async () => {},
+    setEnabled: vi.fn().mockResolvedValue({}),
+    revealInFolder: async () => {},
+    ...overrides,
+  }
+}
+
+afterEach(() => {
+  cleanup()
+  openSettings.mockReset()
+})
+
+describe('SkillsMenu', () => {
+  it('renders skills from context (including disabled)', () => {
+    const ctx = makeCtx({
+      list: [
+        { name: 'a', description: 'A skill', enabled: true, filePath: 'builtin/a.md', builtin: true, lastUpdated: '2026-05-26T00:00:00Z' },
+        { name: 'b', description: 'B skill', enabled: false, filePath: 'builtin/b.md', builtin: true, lastUpdated: '2026-05-26T00:00:00Z' },
+      ],
+    })
+    render(
+      <SkillsContext.Provider value={ctx}>
+        <SkillsMenu />
+      </SkillsContext.Provider>,
+    )
+    expect(screen.getByText('a')).toBeInTheDocument()
+    expect(screen.getByText('b')).toBeInTheDocument()
+    expect(screen.getByText('打开')).toBeInTheDocument()
+    expect(screen.getByText('关闭')).toBeInTheDocument()
+  })
+
+  it('clicking pill calls setEnabled with toggle value', () => {
+    const setEnabled = vi.fn().mockResolvedValue({})
+    const ctx = makeCtx({
+      list: [{ name: 'a', description: 'x', enabled: true, filePath: 'builtin/a.md', builtin: true, lastUpdated: '2026-05-26T00:00:00Z' }],
+      setEnabled,
+    })
+    render(
+      <SkillsContext.Provider value={ctx}>
+        <SkillsMenu />
+      </SkillsContext.Provider>,
+    )
+    fireEvent.click(screen.getByText('打开'))
+    expect(setEnabled).toHaveBeenCalledWith('a', false)
+  })
+
+  it('footer button calls openSettings({ page: "skills" })', () => {
+    const ctx = makeCtx()
+    render(
+      <SkillsContext.Provider value={ctx}>
+        <SkillsMenu />
+      </SkillsContext.Provider>,
+    )
+    fireEvent.click(screen.getByText('管理 Skills →'))
+    expect(openSettings).toHaveBeenCalledWith({ page: 'skills' })
+  })
+
+  it('empty state shows hint', () => {
+    const ctx = makeCtx({ list: [] })
+    render(
+      <SkillsContext.Provider value={ctx}>
+        <SkillsMenu />
+      </SkillsContext.Provider>,
+    )
+    expect(screen.getByText(/暂无 skill/)).toBeInTheDocument()
+  })
+})
