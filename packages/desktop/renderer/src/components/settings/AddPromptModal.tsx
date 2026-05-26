@@ -24,17 +24,33 @@ export function AddPromptModal({ open, onClose, onCreated }: AddPromptModalProps
     }
   }, [open])
 
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [open, onClose])
+
   if (!open) return null
 
   const canSave = label.trim() !== '' && body.trim() !== ''
 
   const handleSave = async () => {
     if (!canSave) return
-    const created = await addCustom({
-      kind, label: label.trim(), body,
-      ...(kind === 'role' ? { role } : {}),
-      ...(kind === 'editor-preset' ? { desc: desc.trim() || undefined, group: group.trim() || undefined } : {}),
-    } as any)
+    const created = kind === 'role'
+      ? await addCustom({ kind, label: label.trim(), body, role })
+      : await addCustom({
+          kind,
+          label: label.trim(),
+          body,
+          ...(desc.trim() ? { desc: desc.trim() } : {}),
+          ...(group.trim() ? { group: group.trim() } : {}),
+        })
     onCreated?.(created.id)
     onClose()
   }

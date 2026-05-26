@@ -1,10 +1,25 @@
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
+import { cpSync, existsSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
+
+function copyPromptBuiltinPlugin() {
+  return {
+    name: 'copy-prompt-builtin',
+    apply: 'build' as const,
+    closeBundle() {
+      const src = resolve(__dirname, 'main/prompts/builtin')
+      const dest = resolve(__dirname, 'dist/main/prompts-builtin')
+      if (!existsSync(src)) return
+      mkdirSync(dest, { recursive: true })
+      cpSync(src, dest, { recursive: true })
+    },
+  }
+}
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), copyPromptBuiltinPlugin()],
     build: {
       outDir: 'dist/main',
       rollupOptions: {

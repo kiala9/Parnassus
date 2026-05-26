@@ -165,6 +165,22 @@ describe('promptStore CRUD (P4-3 T1)', () => {
     })
     expect(created.role).toBe('system')
   })
+
+  it('update with malicious metaPatch ignores frozen fields (BL2)', async () => {
+    const store = await freshStore()
+    const malicious = {
+      label: 'Hacked',
+      filePath: '../../escape.md',
+      kind: 'bundled',
+      role: 'system',
+    } as any
+    const updated = await store.update('expand', 'new body', malicious)
+    expect(updated.filePath).toBe('editor-presets/expand.md')
+    expect(updated.kind).toBe('editor-preset')
+    expect(updated.label).toBe('Hacked')
+    expect(existsSync(path.join(userDataDir, 'prompts', 'editor-presets', 'expand.md'))).toBe(true)
+    expect(existsSync(path.join(userDataDir, 'prompts', '..', '..', 'escape.md'))).toBe(false)
+  })
 })
 
 describe('roleBindingsStore (P4-3 T1)', () => {

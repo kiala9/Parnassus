@@ -122,7 +122,13 @@ export function createPromptStore(options: PromptStoreOptions) {
   ): Promise<Prompt> {
     const cur = await get(id)
     if (!cur) throw new Error(`PromptStore.update: not found: ${id}`)
-    const next: Prompt = { ...cur, body, ...metaPatch }
+    // BL2 hotfix: whitelist renderer-supplied metadata. IPC payload types are
+    // erased at runtime, so frozen fields must be preserved here.
+    const safePatch: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group'>> = {}
+    if (metaPatch && typeof metaPatch.label === 'string') safePatch.label = metaPatch.label
+    if (metaPatch && typeof metaPatch.desc === 'string') safePatch.desc = metaPatch.desc
+    if (metaPatch && typeof metaPatch.group === 'string') safePatch.group = metaPatch.group
+    const next: Prompt = { ...cur, body, ...safePatch }
     const frontmatter: Record<string, string | undefined> = {
       label: next.label,
       kind: next.kind,
@@ -130,7 +136,7 @@ export function createPromptStore(options: PromptStoreOptions) {
     if (next.role) frontmatter.role = next.role
     if (next.desc) frontmatter.desc = next.desc
     if (next.group) frontmatter.group = next.group
-    writeFileSync(fileAbs(next.filePath), serializeWithFrontmatter(frontmatter, body), 'utf-8')
+    writeFileSync(fileAbs(cur.filePath), serializeWithFrontmatter(frontmatter, body), 'utf-8')
     return next
   }
 

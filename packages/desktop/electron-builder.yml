@@ -1,0 +1,5 @@
+extraResources:
+  - from: main/prompts/builtin
+    to: prompts-builtin
+    filter:
+      - '**/*.md'
