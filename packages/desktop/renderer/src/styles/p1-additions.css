@@ -15,12 +15,15 @@
 .pipeline-phase-chip-dot{width:6px;height:6px;border-radius:50%;background:var(--brand);box-shadow:0 0 0 3px var(--brand-soft);animation:pulse 1.6s ease infinite}
 
 /* ── Begin chapter button group ────────────────────────────────────── */
-.begin-chapter-group{display:inline-flex;align-items:center;gap:4px;background:var(--surface-hover-subtle);border:1px solid var(--border);border-radius:var(--r-sm);padding:1px;height:27px}
-.begin-chapter-num{width:46px;height:23px;background:transparent;border:none;outline:none;font:400 11px var(--font-mono);color:var(--text-1);text-align:center;-moz-appearance:textfield}
+.begin-chapter-group{display:inline-flex;align-items:center;gap:4px;background:var(--surface-hover-subtle);border:1px solid var(--border);border-radius:var(--r-sm);padding:1px;height:27px;flex-shrink:0;white-space:nowrap}
+.begin-chapter-num{width:46px;height:23px;background:transparent;border:none;outline:none;font:400 11px var(--font-mono);color:var(--text-1);text-align:center;-moz-appearance:textfield;flex-shrink:0}
 .begin-chapter-num::-webkit-inner-spin-button,.begin-chapter-num::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .begin-chapter-num:disabled,.begin-chapter-btn:disabled{opacity:.45;cursor:default}
-.begin-chapter-btn{display:inline-flex;align-items:center;gap:5px;height:23px;padding:0 9px;border-radius:3px;background:var(--brand);color:#fff;border:none;font:500 11px var(--font-sans);cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.18);transition:background var(--t-fast)}
+.begin-chapter-btn{display:inline-flex;align-items:center;gap:5px;height:23px;padding:0 9px;border-radius:3px;background:var(--brand);color:#fff;border:none;font:500 11px var(--font-sans);cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.18);transition:background var(--t-fast);flex-shrink:0;white-space:nowrap}
 .begin-chapter-btn:hover:not(:disabled){background:var(--brand-hover)}
+
+.begin-chapter-group .chip-select-toolbar{flex-shrink:0}
+.begin-chapter-group .chip-select-toolbar .chip-select-trigger{height:23px;padding:0 8px;min-width:58px;flex-shrink:0;white-space:nowrap}
 
 .prov-test-ok{display:inline-flex;align-items:center;gap:5px;font:500 11px var(--font-sans);color:#65a30d}
 .prov-test-err{display:inline-flex;align-items:center;gap:5px;font:500 11px var(--font-sans);color:#fca5a5;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
