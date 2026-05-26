@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SelectionRect } from './EditorSelectionOverlay'
 import {
@@ -8,55 +8,37 @@ import {
   IconQuote,
   IconSettings,
 } from '../icons'
+import { useEditorPresets } from '../../contexts/PromptsContext'
+import { useSettings } from '../../contexts/SettingsContext'
+import type { Prompt } from '../../../../shared/ipc-contract'
 
-interface Preset {
-  id: string
-  label: string
-  desc: string
+interface PresetsMenuProps {
+  presets: Prompt[]
+  onPick: (p: Prompt) => void
+  onOpenSettings: () => void
 }
 
 interface PresetGroup {
   group: string
-  items: Preset[]
+  items: Prompt[]
 }
 
-export const PROMPT_PRESETS: PresetGroup[] = [
-  {
-    group: '改长改短',
-    items: [
-      { id: 'expand', label: 'Expand', desc: '扩写，增加细节' },
-      { id: 'shorten', label: 'Shorten', desc: '精简文字' },
-    ],
-  },
-  {
-    group: '改写 (Rephrase)',
-    items: [
-      { id: 'r-keep', label: '保留原意', desc: '换个说法但意思不变' },
-      { id: 'r-formal', label: '更书面', desc: '提升正式程度' },
-      { id: 'r-casual', label: '更口语', desc: '更日常的语气' },
-      { id: 'r-tight', label: '更紧凑', desc: '减少冗词，节奏更紧' },
-      { id: 'r-lyrical', label: '更抒情', desc: '增加文学性' },
-    ],
-  },
-  {
-    group: '自定义',
-    items: [
-      { id: 'critique', label: '诚实评点', desc: '指出问题，不修改' },
-      { id: 'continue', label: '续写一段', desc: '接着这段往下写' },
-    ],
-  },
-]
-
-interface PresetsMenuProps {
-  onPick: (p: Preset) => void
-  onOpenSettings: () => void
+function groupPresets(presets: Prompt[]): PresetGroup[] {
+  const map = new Map<string, Prompt[]>()
+  for (const p of presets) {
+    const g = p.group ?? '其他'
+    if (!map.has(g)) map.set(g, [])
+    map.get(g)!.push(p)
+  }
+  return Array.from(map.entries()).map(([group, items]) => ({ group, items }))
 }
 
-function PresetsMenu({ onPick, onOpenSettings }: PresetsMenuProps) {
+function PresetsMenu({ presets, onPick, onOpenSettings }: PresetsMenuProps) {
+  const groups = useMemo(() => groupPresets(presets), [presets])
   return (
     <div className="presets-menu" role="menu">
       <div className="presets-body">
-        {PROMPT_PRESETS.map((g, gi) => (
+        {groups.map((g, gi) => (
           <div key={gi} className="presets-section">
             <div className="presets-section-title">{g.group}</div>
             {g.items.map((p) => (
@@ -67,7 +49,7 @@ function PresetsMenu({ onPick, onOpenSettings }: PresetsMenuProps) {
                 role="menuitem"
               >
                 <span className="presets-label">{p.label}</span>
-                <span className="presets-desc">{p.desc}</span>
+                {p.desc && <span className="presets-desc">{p.desc}</span>}
               </button>
             ))}
           </div>
@@ -82,11 +64,12 @@ function PresetsMenu({ onPick, onOpenSettings }: PresetsMenuProps) {
   )
 }
 
-interface EditorPromptPanelProps {
+export interface EditorPromptPanelProps {
   selectedText: string
   anchorRect: SelectionRect
   paneRect: DOMRect | null
   onClose: () => void
+  onOpenSettings?: (opts?: { selectedId?: string }) => void
 }
 
 export function EditorPromptPanel({
@@ -94,9 +77,12 @@ export function EditorPromptPanel({
   anchorRect,
   paneRect,
   onClose,
+  onOpenSettings,
 }: EditorPromptPanelProps) {
+  const presets = useEditorPresets()
+  const { openSettings } = useSettings()
   const [presetsOpen, setPresetsOpen] = useState(false)
-  const [activePreset, setActivePreset] = useState<Preset | null>(null)
+  const [activePreset, setActivePreset] = useState<Prompt | null>(null)
   const [text, setText] = useState('')
   const panelRef = useRef<HTMLDivElement | null>(null)
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null)
@@ -184,13 +170,19 @@ export function EditorPromptPanel({
             </button>
             {presetsOpen && (
               <PresetsMenu
+                presets={presets}
                 onPick={(p) => {
                   setActivePreset(p)
                   setPresetsOpen(false)
                 }}
                 onOpenSettings={() => {
                   setPresetsOpen(false)
-                  alert('TODO: Prompt Settings')
+                  const opts = activePreset?.id ? { selectedId: activePreset.id } : {}
+                  if (onOpenSettings) {
+                    onOpenSettings(opts)
+                  } else {
+                    openSettings({ page: 'prompts', ...opts })
+                  }
                 }}
               />
             )}

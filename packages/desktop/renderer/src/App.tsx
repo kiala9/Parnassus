@@ -8,7 +8,6 @@ import { PipelineRunDrawer } from './components/canvas/PipelineRunDrawer'
 import { RightSidebar } from './components/right-sidebar/RightSidebar'
 import { GlobalSearchModal } from './components/overlays/GlobalSearchModal'
 import { AddToDialoguePopup } from './components/overlays/AddToDialoguePopup'
-import { SettingsModal } from './components/settings/SettingsModal'
 import { BookPickerModal } from './components/book/BookPickerModal'
 import { AdoptToBookModal } from './components/book/AdoptToBookModal'
 import { EditorTabsProvider } from './hooks/use-editor-tabs'
@@ -22,11 +21,24 @@ import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
 import { LogsProvider } from './contexts/LogsContext'
 import { PromptsProvider } from './contexts/PromptsContext'
+import { SettingsProvider, useSettings } from './contexts/SettingsContext'
 import type { ScopeRef, Session, SessionRef } from '../../shared/session'
 
 type SidebarState = 'expanded' | 'collapsed'
 
 export function App() {
+  return (
+    <LogsProvider>
+      <PromptsProvider>
+        <SettingsProvider>
+          <AppContent />
+        </SettingsProvider>
+      </PromptsProvider>
+    </LogsProvider>
+  )
+}
+
+function AppContent() {
   useTheme()
   const useBookHook = useBook()
   const { current: currentBook } = useBookHook
@@ -49,7 +61,7 @@ export function App() {
   const [hoverPeek, setHoverPeek] = useState(false)
   const [rightOpen, setRightOpen] = useState(true)
   const [showSearch, setShowSearch] = useState(false)
-  const [showSettings, setShowSettings] = useState(false)
+  const { openSettings } = useSettings()
   const [bookPickerTab, setBookPickerTab] = useState<
     'recent' | 'new' | null
   >(null)
@@ -90,7 +102,7 @@ export function App() {
         setShowSearch(true)
       } else if (e.key === ',') {
         e.preventDefault()
-        setShowSettings(true)
+        openSettings()
       } else if (key === 'o') {
         e.preventDefault()
         setBookPickerTab('recent')
@@ -98,7 +110,7 @@ export function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [openSettings])
 
   const cancelLeave = () => {
     if (peekTimer.current !== null) {
@@ -189,8 +201,6 @@ export function App() {
   } as React.CSSProperties
 
   return (
-    <LogsProvider>
-    <PromptsProvider>
     <RightSidebarProvider>
     <EditorTabsProvider scope={scope}>
     <div className="app-shell" style={shellStyle}>
@@ -214,7 +224,7 @@ export function App() {
         onSelectTab={setActive}
         onCloseTab={closeTab}
         onAddTab={() => void newTab()}
-        trailing={<ProviderBadge onClick={() => setShowSettings(true)} />}
+        trailing={<ProviderBadge onClick={() => openSettings()} />}
       />
       <SidebarContent
         activeTabId={activeTabId}
@@ -224,7 +234,7 @@ export function App() {
         onRename={onSessionRename}
         onDelete={onSessionDelete}
         onTogglePin={onSessionTogglePin}
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={() => openSettings()}
       />
       {showPeek && (
         <SidebarPeekPortal
@@ -237,7 +247,7 @@ export function App() {
           onRename={onSessionRename}
           onDelete={onSessionDelete}
           onTogglePin={onSessionTogglePin}
-          onOpenSettings={() => setShowSettings(true)}
+          onOpenSettings={() => openSettings()}
         />
       )}
       <CanvasView
@@ -250,7 +260,7 @@ export function App() {
         runInFlight={runInFlight}
         onOpenBookPicker={() => setBookPickerTab('recent')}
         onOpenNewBookWizard={() => setBookPickerTab('new')}
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={() => openSettings()}
         noActiveSessionProps={noActiveSessionProps}
         onAdopt={(session) => setAdoptingSession(session)}
       />
@@ -274,7 +284,6 @@ export function App() {
         }}
       />
       {showSearch && <GlobalSearchModal onClose={() => setShowSearch(false)} />}
-      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
       {bookPickerTab !== null && (
         <BookPickerModal
           onClose={() => setBookPickerTab(null)}
@@ -303,7 +312,5 @@ export function App() {
     </div>
     </EditorTabsProvider>
     </RightSidebarProvider>
-    </PromptsProvider>
-    </LogsProvider>
   )
 }
