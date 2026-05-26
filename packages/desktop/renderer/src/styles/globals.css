@@ -109,15 +109,35 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   display:flex;flex-direction:column;
   background:var(--color-sidebar);
   border-right:1px solid var(--border-subtle);
-  overflow-y:auto;overflow-x:hidden;min-height:0;min-width:0;
+  overflow:hidden;min-height:0;min-width:0;
+}
+/* Three-zone layout: fixed header + scrollable body + fixed footer.
+ * Body owns the only overflow-y so a long sessions list scrolls
+ * without pushing 工具 / 设置 below the viewport. */
+.sidebar-header{
+  flex-shrink:0;
+  padding:8px 6px 0;
+}
+.sidebar-body{
+  flex:1;min-height:0;
+  overflow-y:auto;overflow-x:hidden;
+  padding:8px 6px;
+  display:flex;flex-direction:column;gap:14px;
+}
+.sidebar-footer{
+  flex-shrink:0;
   padding:8px 6px 14px;
-  gap:14px;
+  display:flex;flex-direction:column;gap:8px;
+  border-top:1px solid var(--border-subtle);
+  background:var(--color-sidebar);
 }
 @keyframes stagger-in {
   from { opacity: 0; transform: translateX(-10px); }
   to   { opacity: 1; transform: translateX(0); }
 }
-.sidebar > *{
+.sidebar-header > *,
+.sidebar-body > *,
+.sidebar-footer > *{
   animation:stagger-in var(--t-slow) var(--ease-out) backwards;
   animation-delay:calc(60ms + var(--stagger-i, 0) * 50ms);
 }

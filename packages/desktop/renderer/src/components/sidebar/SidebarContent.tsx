@@ -43,52 +43,61 @@ export function SidebarInner({
 
   return (
     <>
-      <div className="sidebar-logo-wrap" style={{ '--stagger-i': 0 } as React.CSSProperties}>
-        <ParnassusLogo />
+      {/* Three-zone layout: fixed header (logo) + scroll body (sessions) +
+       * fixed footer (tools + settings). Without this split a long sessions
+       * list would push 工具 / 设置 below the viewport. */}
+      <div className="sidebar-header">
+        <div className="sidebar-logo-wrap" style={{ '--stagger-i': 0 } as React.CSSProperties}>
+          <ParnassusLogo />
+        </div>
       </div>
 
-      <div style={{ '--stagger-i': 1 } as React.CSSProperties}>
-        <PinnedSection
-          pinnedRefs={pinnedRefs}
-          activeTabId={activeTabId}
-          onOpenSession={onOpenSession}
-          onRename={onRename}
-          onDelete={onDelete}
-          onTogglePin={onTogglePin}
-        />
+      <div className="sidebar-body">
+        <div style={{ '--stagger-i': 1 } as React.CSSProperties}>
+          <PinnedSection
+            pinnedRefs={pinnedRefs}
+            activeTabId={activeTabId}
+            onOpenSession={onOpenSession}
+            onRename={onRename}
+            onDelete={onDelete}
+            onTogglePin={onTogglePin}
+          />
+        </div>
+
+        <div style={{ '--stagger-i': 2 } as React.CSSProperties}>
+          <ScratchSection
+            activeTabId={activeTabId}
+            onOpenSession={onOpenSession}
+            onNewScratch={onNewScratch}
+            onRename={onRename}
+            onDelete={onDelete}
+            onTogglePin={onTogglePin}
+          />
+        </div>
+        <div style={{ '--stagger-i': 3 } as React.CSSProperties}>
+          <WorkspacesSection
+            activeTabId={activeTabId}
+            onOpenSession={onOpenSession}
+            onNewBook={onNewBook}
+            onRename={onRename}
+            onDelete={onDelete}
+            onTogglePin={onTogglePin}
+          />
+        </div>
       </div>
 
-      <div style={{ '--stagger-i': 2 } as React.CSSProperties}>
-        <ScratchSection
-          activeTabId={activeTabId}
-          onOpenSession={onOpenSession}
-          onNewScratch={onNewScratch}
-          onRename={onRename}
-          onDelete={onDelete}
-          onTogglePin={onTogglePin}
-        />
-      </div>
-      <div style={{ '--stagger-i': 3 } as React.CSSProperties}>
-        <WorkspacesSection
-          activeTabId={activeTabId}
-          onOpenSession={onOpenSession}
-          onNewBook={onNewBook}
-          onRename={onRename}
-          onDelete={onDelete}
-          onTogglePin={onTogglePin}
-        />
-      </div>
+      <div className="sidebar-footer">
+        <div style={{ '--stagger-i': 4 } as React.CSSProperties}>
+          <SidebarSection title="工具">
+            <NavItem icon={<IconWand size={15} />} label="文风" />
+            <NavItem icon={<IconImport size={15} />} label="导入" />
+            <NavItem icon={<IconTrending size={15} />} label="市场雷达" />
+            <NavItem icon={<IconActivity size={15} />} label="环境诊断" />
+          </SidebarSection>
+        </div>
 
-      <div style={{ '--stagger-i': 4 } as React.CSSProperties}>
-        <SidebarSection title="工具">
-          <NavItem icon={<IconWand size={15} />} label="文风" />
-          <NavItem icon={<IconImport size={15} />} label="导入" />
-          <NavItem icon={<IconTrending size={15} />} label="市场雷达" />
-          <NavItem icon={<IconActivity size={15} />} label="环境诊断" />
-        </SidebarSection>
+        <SidebarSettingsButton onClick={onOpenSettings} />
       </div>
-
-      <SidebarSettingsButton onClick={onOpenSettings} />
     </>
   )
 }
