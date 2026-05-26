@@ -20,6 +20,7 @@ import { useBeginChapter } from './hooks/use-begin-chapter'
 import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
+import { LogsProvider } from './contexts/LogsContext'
 import type { ScopeRef, Session, SessionRef } from '../../shared/session'
 
 type SidebarState = 'expanded' | 'collapsed'
@@ -187,6 +188,7 @@ export function App() {
   } as React.CSSProperties
 
   return (
+    <LogsProvider>
     <RightSidebarProvider>
     <EditorTabsProvider scope={scope}>
     <div className="app-shell" style={shellStyle}>
@@ -299,5 +301,6 @@ export function App() {
     </div>
     </EditorTabsProvider>
     </RightSidebarProvider>
+    </LogsProvider>
   )
 }
