@@ -6,6 +6,21 @@
  */
 
 import { getModel as piGetModel } from '@earendil-works/pi-ai';
+import type { Model } from '@earendil-works/pi-ai';
+
+/** pi-ai Model<'openai-completions'> — what our handle returns regardless of the
+ * builtin provider it queried. We force the OpenAI Chat Completions endpoint for
+ * all our profiles because that's the universal OpenAI-compat protocol. */
+type OpenAiCompatModel = Model<'openai-completions'>;
+
+/** Widened signature: pi-ai's generic getModel scopes modelId to keyof MODELS[TProvider],
+ * but we accept arbitrary (provider, modelId) strings from user-configured profiles.
+ * Unknown combinations return undefined and we fall through to manual construction. */
+type LooseGetModel = (
+  provider: string,
+  modelId: string,
+) => Model<'openai-responses' | 'openai-completions' | string> | undefined;
+const looseGetModel = piGetModel as unknown as LooseGetModel;
 
 // Narrow view of a provider profile. Defined here (not imported from desktop)
 // to keep writing-core package-boundary clean. Desktop's pipeline-host maps
@@ -40,8 +55,8 @@ export interface OauthStore {
 export interface ModelHandle {
   readonly modelSlug: string;
   readonly api: 'openai-completions';
-  readonly model: any;           // the constructed pi-ai Model object
-  readonly apiKey: string;         // resolved from profile (env or manual)
+  readonly model: OpenAiCompatModel;
+  readonly apiKey: string;          // resolved from profile (env or manual)
 }
 
 export function getModelHandle(
@@ -66,36 +81,43 @@ export function getModelHandle(
     ? (profile.apiKeyEnv ? process.env[profile.apiKeyEnv] : '') ?? ''
     : profile.apiKey;
 
-  let model: any = undefined;
-  if (profile.kind === 'preset' && profile.presetId) {
-    model = piGetModel(profile.presetId as any, modelSlug);
-  }
+  // pi-ai's KnownProvider type is a closed literal union of pi-ai's 32 builtin
+  // provider names. Our PRESET_CATALOG ids ('alibaba', 'aihubmix', 'gemini', etc)
+  // are runtime user input and may not be in that union — for unknown ids,
+  // piGetModel returns undefined and we fall through to manual construction.
+  // Using the looseGetModel widened cast (file-level): worst case pi-ai sees a
+  // string that misses its registry, which is the no-op case we explicitly handle.
+  const piHit =
+    profile.kind === 'preset' && profile.presetId
+      ? looseGetModel(profile.presetId, modelSlug)
+      : undefined;
 
-  if (model) {
-    model = {
-      ...model,
-      api: 'openai-completions',
-      baseUrl: profile.baseURL,
-    };
-  } else {
-    model = {
-      id: modelSlug,
-      name: modelSlug,
-      api: 'openai-completions',
-      provider: profile.presetId ?? 'custom',
-      baseUrl: profile.baseURL,
-      reasoning: false,
-      input: ['text'],
-      cost: {
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-      },
-      contextWindow: 128000,
-      maxTokens: 4096,
-    };
-  }
+  // Force api='openai-completions' (universal OpenAI Chat Completions) and
+  // override baseUrl from the user's profile (proxy support). pi-ai's openai
+  // builtin defaults to 'openai-responses' which is wrong for compat proxies.
+  const model: OpenAiCompatModel = piHit
+    ? {
+        ...piHit,
+        api: 'openai-completions',
+        baseUrl: profile.baseURL,
+      }
+    : {
+        id: modelSlug,
+        name: modelSlug,
+        api: 'openai-completions',
+        provider: profile.presetId ?? 'custom',
+        baseUrl: profile.baseURL,
+        reasoning: false,
+        input: ['text'],
+        cost: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+        },
+        contextWindow: 128000,
+        maxTokens: 4096,
+      };
 
   return {
     modelSlug,
