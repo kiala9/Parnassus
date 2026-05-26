@@ -122,6 +122,28 @@ export interface ProviderTestResult {
   error?: string
 }
 
+// ── P4-3 prompts ────────────────────────────────────────────────────────────
+
+export interface PromptMeta {
+  id: string
+  label: string
+  kind: 'bundled' | 'editor-preset' | 'custom'
+  role?: 'system' | 'plan' | 'sideChat'
+  desc?: string
+  group?: string
+  filePath: string                       // relative path under prompts root, e.g. 'bundled/system-default.md'
+}
+
+export interface Prompt extends PromptMeta {
+  body: string
+}
+
+export interface RoleBindings {
+  system: string
+  plan: string
+  sideChat: string
+}
+
 // Subset of AuditReport surfaced to the renderer for the revise-gate panel.
 export interface AuditGateSummary {
   moduleResults: Array<{
@@ -295,6 +317,16 @@ export interface IpcRequest {
   'provider:test-draft':    ProviderProfile
   'provider:test-all':      undefined
 
+  // P4-3: prompts
+  'prompts:list':                  undefined
+  'prompts:get':                   { id: string }
+  'prompts:update':                { id: string; body: string; metaPatch?: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group'>> }
+  'prompts:add-custom':            { kind: 'role' | 'editor-preset'; label: string; body: string; role?: 'system' | 'plan' | 'sideChat'; desc?: string; group?: string }
+  'prompts:delete-custom':         { id: string }
+  'prompts:reset':                 { id: string }
+  'prompts:set-role-binding':      { role: 'system' | 'plan' | 'sideChat'; promptId: string }
+  'prompts:reveal-in-folder':      { id: string }
+
   // P1: books
   'book:list-recent': void
   'book:open': { path: string }
@@ -402,6 +434,16 @@ export interface IpcResponse {
   'provider:test': ProviderTestResult
   'provider:test-draft':    ProviderTestResult
   'provider:test-all':      Record<string, ProviderTestResult>
+
+  // P4-3: prompts
+  'prompts:list':                  { prompts: Prompt[]; roleBindings: RoleBindings }
+  'prompts:get':                   Prompt
+  'prompts:update':                Prompt
+  'prompts:add-custom':            Prompt
+  'prompts:delete-custom':         void
+  'prompts:reset':                 Prompt
+  'prompts:set-role-binding':      RoleBindings
+  'prompts:reveal-in-folder':      void
 
   // P1: books
   'book:list-recent': BookSummary[]
@@ -542,6 +584,7 @@ export interface RendererEvents {
     paths: string[]                                // changed paths (relative to bookRoot)
                                                    // empty array = caller should full rescan
   }
+  'event:prompts-changed':         void
 
   // === NEW in P2-1 — Session events ===
   'event:session-created':    { ref: SessionRef }
