@@ -51,15 +51,48 @@ export interface LogLine {
 
 // ── P1 new types ────────────────────────────────────────────────────────────
 
+export interface ModelEntry {
+  slug: string
+  name: string
+  enabled: boolean
+  capabilities?: string[]
+}
+
 export interface ProviderProfile {
   id: string
   label: string
+  kind: 'preset' | 'custom'
+  presetId?: string
   baseURL: string
-  apiKey: string          // plaintext over IPC; encrypted at rest via safeStorage
-  defaultModel: string
+  apiKeySource: 'env' | 'manual'
+  apiKeyEnv?: string
+  apiKey: string
+  models: ModelEntry[]
   temperature: number
   maxTokens?: number
-  isActive: boolean
+  isEnabled: boolean
+  lastTest?: {
+    at: string
+    ok: boolean
+    latencyMs?: number
+    modelTested?: string
+    error?: string
+  }
+}
+
+export interface PresetProvider {
+  id: string
+  label: string
+  baseURL: string
+  envVar: string
+  letter: string
+  tone: string
+  defaultModels: ReadonlyArray<{
+    slug: string
+    name: string
+    capabilities: string[]
+  }>
+  requiresApiKey?: boolean
 }
 
 export interface BookSummary {
@@ -248,10 +281,18 @@ export interface IpcRequest {
 
   // P1: providers
   'provider:list': void
+  'provider:list-presets':  undefined
   'provider:add': ProviderProfile
+  'provider:update':        { id: string; patch: Partial<ProviderProfile> }
   'provider:remove': { id: string }
   'provider:set-active': { id: string }
-  'provider:test': { id: string }
+  'provider:set-enabled':   { id: string; enabled: boolean }
+  'provider:add-model':     { providerId: string; model: ModelEntry }
+  'provider:update-model':  { providerId: string; slug: string; patch: Partial<ModelEntry> }
+  'provider:remove-model':  { providerId: string; slug: string }
+  'provider:test': { providerId: string }
+  'provider:test-draft':    ProviderProfile
+  'provider:test-all':      undefined
 
   // P1: books
   'book:list-recent': void
@@ -343,10 +384,18 @@ export interface IpcResponse {
 
   // P1: providers
   'provider:list': ProviderProfile[]         // apiKey field redacted to '***'
+  'provider:list-presets':  PresetProvider[]
   'provider:add': ProviderProfile
+  'provider:update':        ProviderProfile
   'provider:remove': void
   'provider:set-active': void
+  'provider:set-enabled':   void
+  'provider:add-model':     ProviderProfile
+  'provider:update-model':  ProviderProfile
+  'provider:remove-model':  ProviderProfile
   'provider:test': ProviderTestResult
+  'provider:test-draft':    ProviderTestResult
+  'provider:test-all':      Record<string, ProviderTestResult>
 
   // P1: books
   'book:list-recent': BookSummary[]
@@ -480,7 +529,7 @@ export interface RendererEvents {
   // (previously each hook instance held independent state and only refreshed
   // when its owner called refresh()).
   'event:book-changed':       null
-  'event:provider-changed':   null
+  'event:provider-changed':   void
   'event:book-files-changed': {
     bookId: string
     paths: string[]                                // changed paths (relative to bookRoot)

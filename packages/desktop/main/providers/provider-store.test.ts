@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ProviderProfile } from '../../shared/ipc-contract'
+import type { ModelEntry, ProviderProfile } from '../../shared/ipc-contract'
 
 const testState = vi.hoisted(() => ({
   values: new Map<string, unknown>(),
@@ -17,6 +17,13 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('electron-store', () => {
+  ;(global as any).__setStoreRaw = (raw: Record<string, unknown>) => {
+    testState.values.clear()
+    for (const [key, value] of Object.entries(raw)) {
+      testState.values.set(key, value)
+    }
+  }
+
   class MockStore<TStore extends object> {
     private readonly values = testState.values
 
@@ -28,6 +35,17 @@ vi.mock('electron-store', () => {
         if (!this.values.has(key)) {
           this.values.set(key, defaults[key])
         }
+      }
+    }
+
+    get store(): TStore {
+      return Object.fromEntries(this.values.entries()) as TStore
+    }
+
+    set store(value: TStore) {
+      this.values.clear()
+      for (const [key, nextValue] of Object.entries(value)) {
+        this.values.set(key, nextValue)
       }
     }
 
@@ -46,15 +64,27 @@ vi.mock('electron-store', () => {
   return { default: MockStore }
 })
 
+function makeModel(overrides: Partial<ModelEntry> = {}): ModelEntry {
+  return {
+    slug: 'test-model',
+    name: 'Test Model',
+    enabled: true,
+    capabilities: [],
+    ...overrides,
+  }
+}
+
 function makeProfile(overrides: Partial<ProviderProfile> = {}): ProviderProfile {
   return {
     id: 'provider-1',
     label: 'Provider 1',
+    kind: 'custom',
     baseURL: 'https://example.test/v1',
+    apiKeySource: 'manual',
     apiKey: 'secret-key-1',
-    defaultModel: 'test-model',
+    models: [makeModel()],
     temperature: 0.7,
-    isActive: false,
+    isEnabled: false,
     ...overrides,
   }
 }
@@ -110,48 +140,48 @@ describe('providerStore', () => {
     expect(providerStore.list()).toEqual([])
   })
 
-  it('setActive leaves exactly one profile active', async () => {
+  it('setEnabled toggles one profile without changing others', async () => {
     const providerStore = await loadProviderStore()
 
-    providerStore.add(makeProfile({ id: 'provider-1', isActive: true }))
+    providerStore.add(makeProfile({ id: 'provider-1', isEnabled: true }))
     providerStore.add(
       makeProfile({
         id: 'provider-2',
         label: 'Provider 2',
         apiKey: 'secret-key-2',
-        isActive: false,
+        isEnabled: false,
       }),
     )
-    providerStore.setActive('provider-2')
+    providerStore.setEnabled('provider-2', true)
+    providerStore.setEnabled('provider-1', false)
 
     const listed = providerStore.list()
-    expect(listed.filter((profile) => profile.isActive)).toHaveLength(1)
-    expect(listed.find((profile) => profile.id === 'provider-1')?.isActive).toBe(
+    expect(listed.find((profile) => profile.id === 'provider-1')?.isEnabled).toBe(
       false,
     )
-    expect(listed.find((profile) => profile.id === 'provider-2')?.isActive).toBe(
+    expect(listed.find((profile) => profile.id === 'provider-2')?.isEnabled).toBe(
       true,
     )
   })
 
-  it('setActive throws for a missing provider id', async () => {
+  it('setEnabled throws for a missing provider id', async () => {
     const providerStore = await loadProviderStore()
 
     providerStore.add(makeProfile())
 
-    expect(() => providerStore.setActive('missing')).toThrow(
-      'ProviderStore: provider not found: missing',
+    expect(() => providerStore.setEnabled('missing', true)).toThrow(
+      'ProviderStore.update: not found: missing',
     )
   })
 
-  it('getActive returns the active profile with decrypted apiKey or null', async () => {
+  it('getActive returns deprecated default provider with decrypted apiKey or null', async () => {
     const providerStore = await loadProviderStore()
 
     expect(providerStore.getActive()).toBeNull()
 
-    providerStore.add(makeProfile({ isActive: true }))
+    providerStore.add(makeProfile({ isEnabled: true }))
 
-    expect(providerStore.getActive()).toEqual(makeProfile({ isActive: true }))
+    expect(providerStore.getActive()).toEqual(makeProfile({ isEnabled: true }))
   })
 
   it('add throws when safeStorage encryption is unavailable', async () => {
@@ -180,8 +210,106 @@ describe('providerStore', () => {
 
     expect(caught).toBeInstanceOf(Error)
     expect((caught as Error).message).toContain(
-      'ProviderStore: failed to decrypt apiKey for provider provider-1',
+      'ProviderStore: failed to decrypt apiKey',
     )
     expect((caught as Error).message).not.toContain('secret-key-1')
+  })
+
+  // P4-1 T1: v0 → v1 schema migration
+  describe('schema migration v0 → v1', () => {
+    function rawWriteV0(profiles: any[]) {
+      // electron-store mock — write the raw v0 shape directly to the underlying file
+      // (test harness lets us inject pre-migration state)
+      // For tests we assume the helper accepts arbitrary JSON.
+      ;(global as any).__setStoreRaw?.({ profiles })
+    }
+
+    it('upgrades v0 single-model profile to v1 custom kind with isEnabled mirror', async () => {
+      const { providerStore } = await import('./provider-store')
+      // simulate v0 shape on disk
+      rawWriteV0([
+        {
+          id: 'p1',
+          label: 'My Provider',
+          baseURL: 'https://api.example.test/v1',
+          encryptedApiKey: 'ENCRYPTED:sk-test',
+          defaultModel: 'gpt-4o-mini',
+          temperature: 0.7,
+          maxTokens: 4096,
+          isActive: true,
+        },
+      ])
+      const list = providerStore.list()
+      expect(list).toHaveLength(1)
+      const p = list[0]
+      expect(p.kind).toBe('custom')
+      expect(p.apiKeySource).toBe('manual')
+      expect(p.isEnabled).toBe(true)
+      expect(p.models).toEqual([
+        { slug: 'gpt-4o-mini', name: 'gpt-4o-mini', enabled: true, capabilities: [] },
+      ])
+      // defaultModel/isActive fields removed from v1 shape
+      expect((p as any).defaultModel).toBeUndefined()
+      expect((p as any).isActive).toBeUndefined()
+    })
+
+    it('migration is idempotent (running twice produces same shape)', async () => {
+      const { providerStore } = await import('./provider-store')
+      rawWriteV0([
+        { id: 'a', label: 'A', baseURL: 'u', encryptedApiKey: 'E', defaultModel: 'm', temperature: 0.5, isActive: false },
+      ])
+      const first = providerStore.list()
+      const second = providerStore.list()
+      expect(second).toEqual(first)
+    })
+
+    it('drops corrupted v0 profile (missing baseURL) without throwing', async () => {
+      const { providerStore } = await import('./provider-store')
+      rawWriteV0([
+        { id: 'good', label: 'OK', baseURL: 'u', encryptedApiKey: 'E', defaultModel: 'm', temperature: 0.5, isActive: false },
+        { id: 'bad', label: 'corrupted' /* baseURL missing */ } as any,
+      ])
+      const list = providerStore.list()
+      expect(list.map((p) => p.id)).toEqual(['good'])
+    })
+  })
+
+  describe('getDefaultLLM', () => {
+    it('returns null when no profile isEnabled', async () => {
+      const { providerStore } = await import('./provider-store')
+      // assume harness exposes a setter helper, otherwise add+remove via API
+      providerStore.add({
+        id: 'p1',
+        label: 'P1',
+        kind: 'custom',
+        baseURL: 'https://x',
+        apiKeySource: 'manual',
+        apiKey: 'sk-test',
+        models: [{ slug: 'm', name: 'm', enabled: true }],
+        temperature: 0.7,
+        isEnabled: false,
+      })
+      expect(providerStore.getDefaultLLM()).toBeNull()
+    })
+
+    it('returns first enabled provider first enabled model', async () => {
+      const { providerStore } = await import('./provider-store')
+      providerStore.add({
+        id: 'p1', label: 'P1', kind: 'custom', baseURL: 'u1', apiKeySource: 'manual', apiKey: 'k1',
+        models: [
+          { slug: 'm1a', name: 'm1a', enabled: false },
+          { slug: 'm1b', name: 'm1b', enabled: true },
+        ],
+        temperature: 0.7, isEnabled: true,
+      })
+      providerStore.add({
+        id: 'p2', label: 'P2', kind: 'custom', baseURL: 'u2', apiKeySource: 'manual', apiKey: 'k2',
+        models: [{ slug: 'm2', name: 'm2', enabled: true }],
+        temperature: 0.7, isEnabled: true,
+      })
+      const sel = providerStore.getDefaultLLM()
+      expect(sel?.provider.id).toBe('p1')
+      expect(sel?.model.slug).toBe('m1b')
+    })
   })
 })

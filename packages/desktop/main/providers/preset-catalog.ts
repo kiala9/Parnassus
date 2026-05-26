@@ -1,0 +1,148 @@
+import type { PresetProvider } from '../../shared/ipc-contract'
+
+/**
+ * P4-1 builtin preset catalog. All entries are OpenAI-compatible (chat/completions
+ * endpoint accessible without transport-layer custom logic). Anthropic / Bedrock
+ * deferred to a separate transport-adapter sub-project.
+ *
+ * baseURL placeholders marked with TODO comment require verification before T1
+ * ships in production. UI exposes baseURL override in the 高级 panel so user can
+ * correct without waiting on a catalog update.
+ */
+export const PRESET_CATALOG: readonly PresetProvider[] = [
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    baseURL: 'https://api.openai.com/v1',
+    envVar: 'OPENAI_API_KEY',
+    letter: 'O',
+    tone: 'oklch(0.55 0.13 165)',
+    defaultModels: [
+      { slug: 'gpt-5',      name: 'GPT-5',      capabilities: ['CTX:400K','推理','工具','视觉'] },
+      { slug: 'gpt-5-mini', name: 'GPT-5 mini', capabilities: ['CTX:400K','工具'] },
+    ],
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseURL: 'https://api.deepseek.com/v1',
+    envVar: 'DEEPSEEK_API_KEY',
+    letter: 'D',
+    tone: 'oklch(0.55 0.18 260)',
+    defaultModels: [
+      { slug: 'deepseek-chat',     name: 'DeepSeek V3',       capabilities: ['CTX:64K','工具'] },
+      { slug: 'deepseek-reasoner', name: 'DeepSeek Reasoner', capabilities: ['CTX:64K','推理'] },
+    ],
+  },
+  {
+    id: 'opencode-go',
+    label: 'OpenCode Go',
+    // TODO P4-1 T1: verify actual endpoint before ship
+    baseURL: 'https://api.opencode.go/v1',
+    envVar: 'OPENCODE_API_KEY',
+    letter: 'G',
+    tone: '#3f4a5e',
+    defaultModels: [
+      { slug: 'opencode-go/deepseek-flash',    name: 'DeepSeek V4 Flash', capabilities: ['CTX:1000K','推理','工具'] },
+      { slug: 'opencode-go/deepseek-thinking', name: 'DeepSeek V4 Pro',   capabilities: ['CTX:200K','推理','工具','视觉'] },
+    ],
+  },
+  {
+    id: 'ollama',
+    label: 'Ollama (本地)',
+    baseURL: 'http://localhost:11434/v1',
+    envVar: '',
+    letter: 'O',
+    tone: 'oklch(0.50 0.02 30)',
+    requiresApiKey: false,
+    defaultModels: [
+      { slug: 'qwen3:14b',   name: 'qwen3:14b',   capabilities: ['CTX:32K','本地'] },
+      { slug: 'llama3.2:8b', name: 'llama3.2:8b', capabilities: ['CTX:8K','本地'] },
+    ],
+  },
+  {
+    id: 'alibaba',
+    label: 'Alibaba (DashScope)',
+    baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    envVar: 'DASHSCOPE_API_KEY',
+    letter: 'A',
+    tone: 'oklch(0.62 0.18 50)',
+    defaultModels: [
+      { slug: 'qwen3-max',   name: 'Qwen3 Max',   capabilities: ['CTX:256K','工具','视觉'] },
+      { slug: 'qwen3-coder', name: 'Qwen3 Coder', capabilities: ['CTX:128K','工具'] },
+    ],
+  },
+  {
+    id: 'alibaba-cn',
+    label: 'Alibaba (China)',
+    baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    envVar: 'DASHSCOPE_API_KEY',
+    letter: 'A',
+    tone: 'oklch(0.62 0.18 50)',
+    defaultModels: [],
+  },
+  {
+    id: 'alibaba-cp',
+    label: 'Alibaba Coding Plan',
+    baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    envVar: 'DASHSCOPE_API_KEY',
+    letter: 'A',
+    tone: 'oklch(0.62 0.18 50)',
+    defaultModels: [],
+  },
+  {
+    id: 'gemini',
+    label: 'Google Gemini',
+    baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    envVar: 'GEMINI_API_KEY',
+    letter: 'G',
+    tone: 'oklch(0.62 0.15 240)',
+    defaultModels: [],
+  },
+  {
+    id: 'kimi',
+    label: 'Moonshot · Kimi',
+    baseURL: 'https://api.moonshot.cn/v1',
+    envVar: 'MOONSHOT_API_KEY',
+    letter: 'K',
+    tone: 'oklch(0.42 0.05 280)',
+    defaultModels: [],
+  },
+  {
+    id: 'aihubmix',
+    label: 'AIHubMix',
+    baseURL: 'https://aihubmix.com/v1',
+    envVar: 'AIHUBMIX_API_KEY',
+    letter: 'H',
+    tone: 'oklch(0.55 0.18 295)',
+    defaultModels: [],
+  },
+  {
+    id: 'abliteration',
+    label: 'abliteration.ai',
+    baseURL: 'https://api.abliteration.ai/v1',
+    envVar: 'ABLITERATION_API_KEY',
+    letter: 'a',
+    tone: 'oklch(0.55 0.02 30)',
+    defaultModels: [],
+  },
+  {
+    id: 'abacus',
+    label: 'Abacus',
+    // TODO P4-1 T1: verify actual endpoint before ship
+    baseURL: 'https://api.abacus.ai/v1',
+    envVar: 'ABACUS_API_KEY',
+    letter: 'A',
+    tone: 'oklch(0.62 0.10 195)',
+    defaultModels: [],
+  },
+  {
+    id: '302ai',
+    label: '302.AI',
+    baseURL: 'https://api.302.ai/v1',
+    envVar: 'AI302_API_KEY',
+    letter: '3',
+    tone: 'oklch(0.62 0.14 35)',
+    defaultModels: [],
+  },
+] as const

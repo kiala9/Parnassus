@@ -1,21 +1,31 @@
 import { safeStorage } from 'electron'
 import Store from 'electron-store'
-import type { ProviderProfile } from '../../shared/ipc-contract'
+import type { ModelEntry, ProviderProfile } from '../../shared/ipc-contract'
+import { PRESET_CATALOG } from './preset-catalog'
 
 const REDACTED_API_KEY = '***'
+const SCHEMA_VERSION = 1
 
-type StoredProfile = Omit<ProviderProfile, 'apiKey'> & {
+interface StoredProfileV1 extends Omit<ProviderProfile, 'apiKey'> {
   encryptedApiKey: string
 }
 
-interface ProviderStoreShape {
-  profiles: StoredProfile[]
+interface ProviderStoreShapeV1 {
+  schemaVersion: 1
+  profiles: StoredProfileV1[]
 }
 
-const store = new Store<ProviderStoreShape>({
+interface ProviderStoreShapeAny {
+  schemaVersion?: number
+  profiles?: unknown[]
+}
+
+const store = new Store<ProviderStoreShapeAny>({
   name: 'parnassus-providers',
-  defaults: { profiles: [] },
+  defaults: { schemaVersion: SCHEMA_VERSION, profiles: [] },
 })
+
+// ── encryption ────────────────────────────────────────────────────────────
 
 function encryptApiKey(apiKey: string): string {
   if (!safeStorage.isEncryptionAvailable()) {
@@ -23,88 +33,228 @@ function encryptApiKey(apiKey: string): string {
       'ProviderStore: safeStorage encryption not available on this platform',
     )
   }
-
   return safeStorage.encryptString(apiKey).toString('base64')
 }
 
-function decryptApiKey(profile: StoredProfile): string {
+function decryptApiKey(encryptedApiKey: string): string {
   try {
-    return safeStorage.decryptString(
-      Buffer.from(profile.encryptedApiKey, 'base64'),
-    )
+    return safeStorage.decryptString(Buffer.from(encryptedApiKey, 'base64'))
   } catch {
-    throw new Error(
-      `ProviderStore: failed to decrypt apiKey for provider ${profile.id}`,
-    )
+    throw new Error('ProviderStore: failed to decrypt apiKey')
   }
 }
 
-function toStoredProfile(profile: ProviderProfile): StoredProfile {
-  const { apiKey, ...profileWithoutApiKey } = profile
+// ── migration ──────────────────────────────────────────────────────────────
 
+/**
+ * Read profiles from disk and upgrade any v0 shape on the fly. Idempotent.
+ * Corrupted entries are dropped with a console.warn rather than thrown — a
+ * single bad profile must not break the entire settings load.
+ */
+function loadProfiles(): StoredProfileV1[] {
+  const raw = store.store as ProviderStoreShapeAny
+  const profilesRaw = Array.isArray(raw.profiles) ? raw.profiles : []
+  if (raw.schemaVersion === SCHEMA_VERSION) {
+    return profilesRaw.filter(isValidV1Profile) as StoredProfileV1[]
+  }
+  // v0 (no schemaVersion) → v1
+  const upgraded: StoredProfileV1[] = []
+  for (const entry of profilesRaw) {
+    const p = entry as Record<string, unknown>
+    if (typeof p.id !== 'string' || typeof p.label !== 'string' || typeof p.baseURL !== 'string') {
+      console.warn('[provider-store] dropping corrupted v0 profile (missing required fields):', p)
+      continue
+    }
+    const defaultModel = typeof p.defaultModel === 'string' ? p.defaultModel : 'unknown'
+    const models: ModelEntry[] = [
+      { slug: defaultModel, name: defaultModel, enabled: true, capabilities: [] },
+    ]
+    upgraded.push({
+      id: p.id,
+      label: p.label,
+      kind: 'custom',
+      baseURL: p.baseURL,
+      apiKeySource: 'manual',
+      encryptedApiKey: typeof p.encryptedApiKey === 'string' ? p.encryptedApiKey : '',
+      models,
+      temperature: typeof p.temperature === 'number' ? p.temperature : 0.7,
+      ...(typeof p.maxTokens === 'number' ? { maxTokens: p.maxTokens } : {}),
+      isEnabled: p.isActive === true,
+    })
+  }
+  // Persist upgraded shape so next read is fast-path
+  store.store = { schemaVersion: SCHEMA_VERSION, profiles: upgraded }
+  return upgraded
+}
+
+function isValidV1Profile(p: unknown): boolean {
+  if (typeof p !== 'object' || p === null) return false
+  const r = p as Record<string, unknown>
+  return (
+    typeof r.id === 'string' &&
+    typeof r.label === 'string' &&
+    typeof r.kind === 'string' &&
+    typeof r.baseURL === 'string' &&
+    typeof r.apiKeySource === 'string' &&
+    typeof r.encryptedApiKey === 'string' &&
+    Array.isArray(r.models) &&
+    typeof r.temperature === 'number' &&
+    typeof r.isEnabled === 'boolean'
+  )
+}
+
+function saveProfiles(profiles: StoredProfileV1[]): void {
+  store.store = { schemaVersion: SCHEMA_VERSION, profiles }
+}
+
+// ── projection ────────────────────────────────────────────────────────────
+
+function toStored(profile: ProviderProfile): StoredProfileV1 {
+  const { apiKey, ...rest } = profile
   return {
-    ...profileWithoutApiKey,
-    encryptedApiKey: encryptApiKey(apiKey),
+    ...rest,
+    encryptedApiKey: apiKey === '' ? '' : encryptApiKey(apiKey),
   }
 }
 
-function toRedactedProfile(profile: StoredProfile): ProviderProfile {
-  const { encryptedApiKey: _encryptedApiKey, ...profileWithoutApiKey } = profile
+function toRedacted(stored: StoredProfileV1): ProviderProfile {
+  const { encryptedApiKey: _enc, ...rest } = stored
+  return { ...rest, apiKey: REDACTED_API_KEY }
+}
 
+function toDecrypted(stored: StoredProfileV1): ProviderProfile {
+  const { encryptedApiKey, ...rest } = stored
   return {
-    ...profileWithoutApiKey,
-    apiKey: REDACTED_API_KEY,
+    ...rest,
+    apiKey: encryptedApiKey === '' ? '' : decryptApiKey(encryptedApiKey),
   }
 }
 
-function toDecryptedProfile(profile: StoredProfile): ProviderProfile {
-  const { encryptedApiKey: _encryptedApiKey, ...profileWithoutApiKey } = profile
+// ── ordering ──────────────────────────────────────────────────────────────
 
-  return {
-    ...profileWithoutApiKey,
-    apiKey: decryptApiKey(profile),
-  }
+/**
+ * Sort so presets come first in catalog order, custom in insertion order.
+ */
+function sortProfiles(profiles: StoredProfileV1[]): StoredProfileV1[] {
+  const presetIndex = new Map(PRESET_CATALOG.map((p, i) => [p.id, i] as const))
+  return [...profiles].sort((a, b) => {
+    const aIsPreset = a.kind === 'preset'
+    const bIsPreset = b.kind === 'preset'
+    if (aIsPreset && !bIsPreset) return -1
+    if (!aIsPreset && bIsPreset) return 1
+    if (aIsPreset && bIsPreset) {
+      return (presetIndex.get(a.presetId ?? '') ?? 999) - (presetIndex.get(b.presetId ?? '') ?? 999)
+    }
+    return 0 // custom: insertion order preserved
+  })
 }
+
+// ── public API ────────────────────────────────────────────────────────────
 
 export const providerStore = {
   list(): ProviderProfile[] {
-    return store.get('profiles').map(toRedactedProfile)
+    return sortProfiles(loadProfiles()).map(toRedacted)
   },
 
   listWithKeys(): ProviderProfile[] {
-    return store.get('profiles').map(toDecryptedProfile)
+    return sortProfiles(loadProfiles()).map(toDecrypted)
   },
 
   add(profile: ProviderProfile): ProviderProfile {
-    const stored = toStoredProfile(profile)
-    store.set('profiles', [...store.get('profiles'), stored])
-    return toRedactedProfile(stored)
+    const profiles = loadProfiles()
+    if (profiles.some((p) => p.id === profile.id)) {
+      throw new Error(`ProviderStore.add: id already exists: ${profile.id}`)
+    }
+    if (profile.kind === 'preset' && profile.presetId !== undefined) {
+      const dupPreset = profiles.find((p) => p.kind === 'preset' && p.presetId === profile.presetId)
+      if (dupPreset) {
+        throw new Error(`ProviderStore.add: preset already in store: ${profile.presetId}`)
+      }
+    }
+    const stored = toStored(profile)
+    saveProfiles([...profiles, stored])
+    return toRedacted(stored)
+  },
+
+  update(id: string, patch: Partial<ProviderProfile>): ProviderProfile {
+    const profiles = loadProfiles()
+    const idx = profiles.findIndex((p) => p.id === id)
+    if (idx === -1) throw new Error(`ProviderStore.update: not found: ${id}`)
+    const current = toDecrypted(profiles[idx])
+    const merged: ProviderProfile = { ...current, ...patch, id: current.id }
+    const stored = toStored(merged)
+    profiles[idx] = stored
+    saveProfiles(profiles)
+    return toRedacted(stored)
   },
 
   remove(id: string): void {
-    store.set(
-      'profiles',
-      store.get('profiles').filter((profile) => profile.id !== id),
-    )
+    const profiles = loadProfiles()
+    saveProfiles(profiles.filter((p) => p.id !== id))
   },
 
-  setActive(id: string): void {
-    const profiles = store.get('profiles')
-    if (!profiles.some((profile) => profile.id === id)) {
-      throw new Error(`ProviderStore: provider not found: ${id}`)
+  setEnabled(id: string, enabled: boolean): void {
+    this.update(id, { isEnabled: enabled })
+  },
+
+  addModel(providerId: string, model: ModelEntry): ProviderProfile {
+    const profiles = loadProfiles()
+    const idx = profiles.findIndex((p) => p.id === providerId)
+    if (idx === -1) throw new Error(`ProviderStore.addModel: not found: ${providerId}`)
+    if (profiles[idx].models.some((m) => m.slug === model.slug)) {
+      throw new Error(`ProviderStore.addModel: slug already exists: ${model.slug}`)
     }
-
-    store.set(
-      'profiles',
-      profiles.map((profile) => ({
-        ...profile,
-        isActive: profile.id === id,
-      })),
-    )
+    profiles[idx] = { ...profiles[idx], models: [...profiles[idx].models, model] }
+    saveProfiles(profiles)
+    return toRedacted(profiles[idx])
   },
 
+  updateModel(providerId: string, slug: string, patch: Partial<ModelEntry>): ProviderProfile {
+    const profiles = loadProfiles()
+    const idx = profiles.findIndex((p) => p.id === providerId)
+    if (idx === -1) throw new Error(`ProviderStore.updateModel: not found: ${providerId}`)
+    const mIdx = profiles[idx].models.findIndex((m) => m.slug === slug)
+    if (mIdx === -1) throw new Error(`ProviderStore.updateModel: slug not found: ${slug}`)
+    const newModels = [...profiles[idx].models]
+    newModels[mIdx] = { ...newModels[mIdx], ...patch, slug: newModels[mIdx].slug }
+    profiles[idx] = { ...profiles[idx], models: newModels }
+    saveProfiles(profiles)
+    return toRedacted(profiles[idx])
+  },
+
+  removeModel(providerId: string, slug: string): ProviderProfile {
+    const profiles = loadProfiles()
+    const idx = profiles.findIndex((p) => p.id === providerId)
+    if (idx === -1) throw new Error(`ProviderStore.removeModel: not found: ${providerId}`)
+    profiles[idx] = {
+      ...profiles[idx],
+      models: profiles[idx].models.filter((m) => m.slug !== slug),
+    }
+    saveProfiles(profiles)
+    return toRedacted(profiles[idx])
+  },
+
+  writeLastTest(id: string, lastTest: NonNullable<ProviderProfile['lastTest']>): void {
+    this.update(id, { lastTest })
+  },
+
+  /**
+   * Returns the deterministic default LLM selection: first enabled provider's
+   * first enabled model in catalog/insertion order. Used by pipeline-host as
+   * the bridge between A's multi-enabled model and G's per-call routing.
+   */
+  getDefaultLLM(): { provider: ProviderProfile; model: ModelEntry } | null {
+    const profiles = sortProfiles(loadProfiles()).map(toDecrypted)
+    for (const p of profiles) {
+      if (!p.isEnabled) continue
+      const m = p.models.find((m) => m.enabled)
+      if (m) return { provider: p, model: m }
+    }
+    return null
+  },
+
+  /** @deprecated since P4-1; use getDefaultLLM() */
   getActive(): ProviderProfile | null {
-    const active = store.get('profiles').find((profile) => profile.isActive)
-    return active ? toDecryptedProfile(active) : null
+    return this.getDefaultLLM()?.provider ?? null
   },
 } as const
