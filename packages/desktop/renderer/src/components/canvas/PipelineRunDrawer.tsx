@@ -164,6 +164,22 @@ function ChapterRunView({
         progress={progress}
       />
 
+      {state.error && (
+        <div className="prd-error">
+          <strong>错误</strong>（{state.error.phase}）: {state.error.message}
+          {state.error.retriable && (
+            <span className="prd-error-retriable"> · 可重试</span>
+          )}
+        </div>
+      )}
+
+      {state.reviseGate && (
+        <ReviseGate
+          auditReport={state.reviseGate.auditReport}
+          onResolve={onResolveRevise}
+        />
+      )}
+
       <ProgressSection
         phases={PHASES_ORDER}
         currentPhaseIndex={currentIdx}
@@ -174,26 +190,10 @@ function ChapterRunView({
 
       <SourcesSection sources={state.sources} />
 
-      {state.reviseGate && (
-        <ReviseGate
-          auditReport={state.reviseGate.auditReport}
-          onResolve={onResolveRevise}
-        />
-      )}
-
       <PipelineCounters
         llmCallCount={state.llmCallCount}
         costUsd={state.costUsd}
       />
-
-      {state.error && (
-        <div className="prd-error">
-          <strong>错误</strong>（{state.error.phase}）: {state.error.message}
-          {state.error.retriable && (
-            <span className="prd-error-retriable"> · 可重试</span>
-          )}
-        </div>
-      )}
     </aside>
   )
 }
