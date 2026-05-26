@@ -1920,11 +1920,16 @@
 
 /* Left list */
 .skill-list {
+  /* polish-2 BC1: mirror .prom-list / .prov-list — needs --color-sidebar
+     background (was inheriting --color-app from .settings-pane after polish-2
+     root-cause stack fix, so list collapsed into the detail pane color) and
+     8px 6px padding so the search head doesn't kiss the modal title-bar. */
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--border-subtle);
-  padding-right: 8px;
+  padding: 8px 6px;
 }
 
 .skill-list-head {
