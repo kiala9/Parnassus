@@ -17,6 +17,9 @@ vi.mock('./SettingsLogsPage', () => ({
 vi.mock('./SettingsPromptsPage', () => ({
   SettingsPromptsPage: ({ initialSelectedId }: any) => <div data-testid="settings-prompts" data-selected-id={initialSelectedId}>prompts</div>
 }))
+vi.mock('./SettingsSkillsPage', () => ({
+  SettingsSkillsPage: ({ initialSelectedId }: any) => <div data-testid="settings-skills" data-selected-id={initialSelectedId}>skills</div>
+}))
 vi.mock('../../hooks/use-providers', () => ({
   useProviders: () => ({
     profiles: [],
@@ -30,16 +33,17 @@ afterEach(() => {
 })
 
 describe('SettingsModal shell', () => {
-  it('renders nav with Providers, Prompts and Logs items', () => {
+  it('renders nav with Providers, Prompts, Skills and Logs items (P4-4)', () => {
     const { container } = render(<SettingsModal onClose={() => {}} />)
     const navItems = container.querySelectorAll('.settings-nav-label')
-    expect(navItems).toHaveLength(3)
+    expect(navItems).toHaveLength(4)
     expect(navItems[0]?.textContent).toBe('Providers')
     expect(navItems[1]?.textContent).toBe('提示词')
-    expect(navItems[2]?.textContent).toBe('日志')
+    expect(navItems[2]?.textContent).toBe('Skills')
+    expect(navItems[3]?.textContent).toBe('日志')
 
     expect(screen.queryByText('提示词')).toBeInTheDocument()
-    expect(screen.queryByText('Skills')).toBeNull()
+    expect(screen.queryByText('Skills')).toBeInTheDocument()
   })
 
   it('renders version footer', () => {
@@ -91,6 +95,19 @@ describe('SettingsModal shell', () => {
     const promptsPage = screen.getByTestId('settings-prompts')
     expect(promptsPage).toBeInTheDocument()
     expect(promptsPage.getAttribute('data-selected-id')).toBe('expand')
+  })
+
+  it('switching to skills nav renders SettingsSkillsPage (P4-4)', () => {
+    render(<SettingsModal onClose={() => {}} />)
+    fireEvent.click(screen.getByText('Skills'))
+    expect(screen.getByTestId('settings-skills')).toBeInTheDocument()
+  })
+
+  it('respects initialPage=skills (P4-4)', () => {
+    render(<SettingsModal onClose={() => {}} initialPage="skills" initialSelectedId="rhythm-analyst" />)
+    const skillsPage = screen.getByTestId('settings-skills')
+    expect(skillsPage).toBeInTheDocument()
+    expect(skillsPage.getAttribute('data-selected-id')).toBe('rhythm-analyst')
   })
 })
 
