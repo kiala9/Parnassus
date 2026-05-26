@@ -20,9 +20,15 @@ interface ProviderStoreShapeAny {
   profiles?: unknown[]
 }
 
+// BC2 fix: do NOT include schemaVersion in defaults. electron-store merges
+// defaults at read time, which would make raw.schemaVersion always equal
+// SCHEMA_VERSION on the very first read — even when the on-disk file is
+// still v0 — and the migration trigger would skip. With defaults limited to
+// profiles=[], a fresh / pre-P4-1 file reads raw.schemaVersion=undefined and
+// the migration path runs as intended.
 const store = new Store<ProviderStoreShapeAny>({
   name: 'parnassus-providers',
-  defaults: { schemaVersion: SCHEMA_VERSION, profiles: [] },
+  defaults: { profiles: [] },
 })
 
 // ── encryption ────────────────────────────────────────────────────────────
@@ -54,15 +60,24 @@ function decryptApiKey(encryptedApiKey: string): string {
 function loadProfiles(): StoredProfileV1[] {
   const raw = store.store as ProviderStoreShapeAny
   const profilesRaw = Array.isArray(raw.profiles) ? raw.profiles : []
-  if (raw.schemaVersion === SCHEMA_VERSION) {
+  // BC2 fix: only take the fast path if schemaVersion=1 AND every profile
+  // already has the v1 shape. Some users ended up with schemaVersion=1 but
+  // v0 profile entries (electron-store defaults injection + earlier fast-
+  // path-too-eager bug) — detect that mixed state and re-migrate.
+  if (raw.schemaVersion === SCHEMA_VERSION && profilesRaw.every(isV1Shape)) {
     return profilesRaw.filter(isValidV1Profile) as StoredProfileV1[]
   }
-  // v0 (no schemaVersion) → v1
+  // v0 → v1 (covers fresh v0 files AND half-migrated files with stale v0 entries)
   const upgraded: StoredProfileV1[] = []
   for (const entry of profilesRaw) {
     const p = entry as Record<string, unknown>
     if (typeof p.id !== 'string' || typeof p.label !== 'string' || typeof p.baseURL !== 'string') {
       console.warn('[provider-store] dropping corrupted v0 profile (missing required fields):', p)
+      continue
+    }
+    // If already v1 shape (mixed state, only some entries are v0), pass through.
+    if (isV1Shape(p)) {
+      upgraded.push(p as unknown as StoredProfileV1)
       continue
     }
     const defaultModel = typeof p.defaultModel === 'string' ? p.defaultModel : 'unknown'
@@ -85,6 +100,13 @@ function loadProfiles(): StoredProfileV1[] {
   // Persist upgraded shape so next read is fast-path
   store.store = { schemaVersion: SCHEMA_VERSION, profiles: upgraded }
   return upgraded
+}
+
+/** Cheap v1-shape detector: every v1 profile has `kind` and `models[]`. */
+function isV1Shape(p: unknown): boolean {
+  if (typeof p !== 'object' || p === null) return false
+  const r = p as Record<string, unknown>
+  return typeof r.kind === 'string' && Array.isArray(r.models)
 }
 
 function isValidV1Profile(p: unknown): boolean {

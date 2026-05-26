@@ -274,6 +274,44 @@ describe('providerStore', () => {
       const list = providerStore.list()
       expect(list.map((p) => p.id)).toEqual(['good'])
     })
+
+    // BC2 fix: when electron-store defaults injected schemaVersion=1 into a
+    // file that still had v0 profile entries, the fast path silently filtered
+    // them out and getDefaultLLM returned null — book.open then threw
+    // "no active provider". This test reproduces that mixed state and asserts
+    // the loader re-migrates the v0 entries.
+    it('re-migrates v0 profile entries even when schemaVersion=1 already present (BC2)', async () => {
+      const { providerStore } = await import('./provider-store')
+      ;(global as any).__setStoreRaw?.({
+        schemaVersion: 1,
+        profiles: [
+          {
+            id: 'opencode-go-test',
+            label: 'OpenCode Go (test)',
+            baseURL: 'https://opencode.ai/zen/go/v1',
+            encryptedApiKey: 'ENCRYPTED:sk-test',
+            defaultModel: 'deepseek-v4-flash',
+            temperature: 0.7,
+            isActive: true,
+          },
+        ],
+      })
+      const list = providerStore.list()
+      expect(list).toHaveLength(1)
+      const [p] = list
+      if (!p) throw new Error('expected migrated provider profile')
+      expect(p.kind).toBe('custom')
+      expect(p.isEnabled).toBe(true)
+      expect(p.models).toEqual([
+        { slug: 'deepseek-v4-flash', name: 'deepseek-v4-flash', enabled: true, capabilities: [] },
+      ])
+      expect((p as any).defaultModel).toBeUndefined()
+      expect((p as any).isActive).toBeUndefined()
+      // getDefaultLLM should now resolve (would have returned null pre-fix)
+      const sel = providerStore.getDefaultLLM()
+      expect(sel?.provider.id).toBe('opencode-go-test')
+      expect(sel?.model.slug).toBe('deepseek-v4-flash')
+    })
   })
 
   describe('getDefaultLLM', () => {
