@@ -1,73 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { IpcRequest } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
-import { IconChevronDown, IconFolder } from '../icons'
-import { ChipMenu, CmItem } from '../composer-menus/ChipMenu'
-
-// Custom dropdown that mirrors the prototype's ChipMenu / CmItem style
-// (see ReasoningMenu) so 题材 / 平台 no longer fall back to the unstyled
-// browser-native <select>. Reused twice below; inlined to avoid a new file.
-function NbwSelect({
-  value,
-  options,
-  onChange,
-  ariaLabel,
-}: {
-  value: string
-  options: readonly string[]
-  onChange: (v: string) => void
-  ariaLabel: string
-}) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const onClick = (e: globalThis.MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', onClick)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onClick)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-
-  return (
-    <div ref={ref} className="nbw-select">
-      <button
-        type="button"
-        aria-label={ariaLabel}
-        className={`nbw-input nbw-select-trigger${open ? ' nbw-select-trigger-open' : ''}`}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <span>{value}</span>
-        <IconChevronDown size={11} />
-      </button>
-      {open && (
-        <div className="nbw-select-menu">
-          <ChipMenu>
-            {options.map((opt) => (
-              <CmItem
-                key={opt}
-                label={opt}
-                selected={opt === value}
-                onClick={() => {
-                  onChange(opt)
-                  setOpen(false)
-                }}
-              />
-            ))}
-          </ChipMenu>
-        </div>
-      )}
-    </div>
-  )
-}
+import { IconFolder } from '../icons'
+import { ChipSelect, type ChipSelectOption } from '../composer-menus/ChipSelect'
 
 export interface NewBookWizardProps {
   onCreated: () => void
@@ -84,6 +19,12 @@ const GENRES = [
 ] as const
 
 const PLATFORMS = ['起点', '番茄', '七猫', '晋江', '纵横', '其他'] as const
+
+const GENRE_OPTIONS: ReadonlyArray<ChipSelectOption<(typeof GENRES)[number]>> =
+  GENRES.map((g) => ({ value: g, label: g }))
+
+const PLATFORM_OPTIONS: ReadonlyArray<ChipSelectOption<(typeof PLATFORMS)[number]>> =
+  PLATFORMS.map((p) => ({ value: p, label: p }))
 
 export function NewBookWizard({
   onCreated,
@@ -183,19 +124,19 @@ export function NewBookWizard({
       <div className="nbw-row">
         <div className="nbw-field nbw-field-half">
           <span className="nbw-label">题材</span>
-          <NbwSelect
+          <ChipSelect
             value={genre}
-            options={GENRES}
-            onChange={(v) => setGenre(v as (typeof GENRES)[number])}
+            options={GENRE_OPTIONS}
+            onChange={setGenre}
             ariaLabel="题材"
           />
         </div>
         <div className="nbw-field nbw-field-half">
           <span className="nbw-label">平台</span>
-          <NbwSelect
+          <ChipSelect
             value={platform}
-            options={PLATFORMS}
-            onChange={(v) => setPlatform(v as (typeof PLATFORMS)[number])}
+            options={PLATFORM_OPTIONS}
+            onChange={setPlatform}
             ariaLabel="平台"
           />
         </div>

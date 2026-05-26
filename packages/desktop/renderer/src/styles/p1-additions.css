@@ -18,8 +18,7 @@
 .begin-chapter-group{display:inline-flex;align-items:center;gap:4px;background:var(--surface-hover-subtle);border:1px solid var(--border);border-radius:var(--r-sm);padding:1px;height:27px}
 .begin-chapter-num{width:46px;height:23px;background:transparent;border:none;outline:none;font:400 11px var(--font-mono);color:var(--text-1);text-align:center;-moz-appearance:textfield}
 .begin-chapter-num::-webkit-inner-spin-button,.begin-chapter-num::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
-.begin-chapter-num:disabled,.begin-chapter-tag:disabled,.begin-chapter-btn:disabled{opacity:.45;cursor:default}
-.begin-chapter-tag{height:23px;background:transparent;border:none;outline:none;font:400 11px var(--font-sans);color:var(--text-2);cursor:pointer;padding:0 4px}
+.begin-chapter-num:disabled,.begin-chapter-btn:disabled{opacity:.45;cursor:default}
 .begin-chapter-btn{display:inline-flex;align-items:center;gap:5px;height:23px;padding:0 9px;border-radius:3px;background:var(--brand);color:#fff;border:none;font:500 11px var(--font-sans);cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.18);transition:background var(--t-fast)}
 .begin-chapter-btn:hover:not(:disabled){background:var(--brand-hover)}
 

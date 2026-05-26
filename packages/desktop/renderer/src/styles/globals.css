@@ -1819,28 +1819,64 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   background:var(--brand-hover);
 }
 
-/* ── NewBookWizard form fields ─────────────────────────────────── */
-.nbw-select { position: relative; width: 100%; }
-.nbw-select-trigger {
+/* ── ChipSelect (reusable trigger + ChipMenu popup) ────────────── */
+.chip-select { position: relative; }
+.chip-select-trigger {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   cursor: pointer;
   text-align: left;
-  font: 13px var(--font-sans);
+  outline: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  color: var(--text-1);
+  font-family: var(--font-sans);
+}
+.chip-select-trigger-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chip-select-trigger:disabled { cursor: default; opacity: .45; }
+
+/* form variant — full-width input-style box */
+.chip-select-form { width: 100%; }
+.chip-select-form .chip-select-trigger {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--composer-bg);
+  border-color: var(--border);
+  font: 400 13px var(--font-sans);
+}
+.chip-select-form .chip-select-trigger-open { border-color: var(--brand); }
+
+/* toolbar variant — chip-sized transparent, hover/open highlight */
+.chip-select-toolbar .chip-select-trigger {
+  height: 23px;
+  padding: 0 6px;
+  font: 400 11px var(--font-sans);
+  color: var(--text-2);
+}
+.chip-select-toolbar .chip-select-trigger:hover:not(:disabled),
+.chip-select-toolbar .chip-select-trigger-open {
+  background: var(--surface-hover);
   color: var(--text-1);
 }
-.nbw-select-trigger-open { border-color: var(--brand); }
-.nbw-select-menu {
+
+/* Popup menu — anchors below trigger, ChipMenu sits inline */
+.chip-select-menu {
   position: absolute;
   top: calc(100% + 4px);
-  left: 0;
-  right: 0;
   z-index: 80;
 }
-/* ChipMenu defaults pop UP from a composer chip; override to drop DOWN
-   below the trigger and fill the field width. */
-.nbw-select-menu .chip-menu {
+.chip-select-menu-left  { left: 0; }
+.chip-select-menu-right { right: 0; }
+.chip-select-form .chip-select-menu { left: 0; right: 0; }
+.chip-select-menu .chip-menu {
   position: static;
   min-width: 0;
   max-width: none;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
 import { useProviders } from '../../hooks/use-providers'
+import { ChipSelect, type ChipSelectOption } from '../composer-menus/ChipSelect'
 import { IconArrowUp } from '../icons'
 
 const TAGS: ChapterTagLite[] = [
@@ -21,6 +22,10 @@ const TAG_LABEL: Record<ChapterTagLite, string> = {
   transit: '过渡',
   filler: '日常',
 }
+
+const TAG_OPTIONS: ReadonlyArray<ChipSelectOption<ChapterTagLite>> = TAGS.map(
+  (t) => ({ value: t, label: TAG_LABEL[t] }),
+)
 
 export interface BeginChapterButtonProps {
   onBegin: (chapter: number, tag: ChapterTagLite) => void
@@ -73,19 +78,14 @@ export function BeginChapterButton({
         disabled={cannot}
         aria-label="章节号"
       />
-      <select
-        className="begin-chapter-tag"
+      <ChipSelect
         value={tag}
-        onChange={(e) => setTag(e.target.value as ChapterTagLite)}
+        options={TAG_OPTIONS}
+        onChange={setTag}
+        ariaLabel="章节标签"
+        variant="toolbar"
         disabled={cannot}
-        aria-label="章节标签"
-      >
-        {TAGS.map((t) => (
-          <option key={t} value={t}>
-            {TAG_LABEL[t]}
-          </option>
-        ))}
-      </select>
+      />
       <button
         className="begin-chapter-btn"
         onClick={() => onBegin(chapter, tag)}
