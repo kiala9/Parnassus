@@ -66,6 +66,12 @@ interface MockPipelineInstance {
   runtimeState(): MockRuntimeState
 }
 
+interface MockDecisionsLogInstance {
+  readonly rootDir: string
+  readonly attach: ReturnType<typeof vi.fn>
+  readonly detach: ReturnType<typeof vi.fn>
+}
+
 interface MockRegistryInstance {
   readonly registeredNames: string[]
 }
@@ -104,6 +110,8 @@ const testState = vi.hoisted(() => ({
     options: Record<string, never> | undefined
   }>,
   snapshotsByRoot: new Map<string, readonly MockSnapshot[]>(),
+  decisionsLogInstances: [] as MockDecisionsLogInstance[],
+  setLogsTailRoot: vi.fn(),
 }))
 
 vi.mock('@muses/writing-contracts', () => ({
@@ -193,8 +201,20 @@ vi.mock('@muses/writing-core', () => {
     }
   }
 
+  class DecisionsLog implements MockDecisionsLogInstance {
+    readonly rootDir: string
+    readonly attach = vi.fn(() => this.detach)
+    readonly detach = vi.fn()
+
+    constructor(options: { rootDir: string }) {
+      this.rootDir = options.rootDir
+      testState.decisionsLogInstances.push(this)
+    }
+  }
+
   return {
     AgentRegistry,
+    DecisionsLog,
     EventBus,
     FileSystemArchiveStore,
     FileSystemSnapshotStore,
@@ -238,6 +258,10 @@ vi.mock('../providers/provider-store', () => ({
 
 vi.mock('../providers/openai-like-provider-factory', () => ({
   createClientFromProfile: testState.createClientFromProfile,
+}))
+
+vi.mock('../ipc/logs-tail', () => ({
+  setLogsTailRoot: testState.setLogsTailRoot,
 }))
 
 const tempRoots: string[] = []
@@ -334,6 +358,8 @@ describe('bookManager', () => {
     testState.registryInstances.length = 0
     testState.agentConstructions.length = 0
     testState.snapshotsByRoot.clear()
+    testState.decisionsLogInstances.length = 0
+    testState.setLogsTailRoot.mockClear()
   })
 
   afterEach(async () => {
@@ -499,6 +525,47 @@ describe('bookManager', () => {
     expect(current?.summary.bookId).toBe('book-2')
     expect(current?.summary.path).toBe(path.resolve(secondRoot))
     expect(current?.pipeline).not.toBe(firstPipeline)
+  })
+
+  it('attaches DecisionsLog after open and detaches it after replacement and close (P4-2 BC1)', async () => {
+    const { bookManager } = await loadBookManager()
+    const firstRoot = await makeTempRoot()
+    const secondRoot = await makeTempRoot()
+    const resolvedFirstRoot = path.resolve(firstRoot)
+    const resolvedSecondRoot = path.resolve(secondRoot)
+    await writeBookJson(firstRoot, makeBookJson({ bookId: 'book-1' }))
+    await writeBookJson(secondRoot, makeBookJson({ bookId: 'book-2' }))
+
+    await bookManager.open(firstRoot)
+
+    const firstPipeline = testState.pipelineInstances.at(-1)
+    const firstDecisionsLog = testState.decisionsLogInstances.at(-1)
+    expect(firstDecisionsLog).toBeDefined()
+    expect(firstDecisionsLog?.rootDir).toBe(resolvedFirstRoot)
+    expect(firstDecisionsLog?.attach).toHaveBeenCalledTimes(1)
+    expect(firstDecisionsLog?.attach).toHaveBeenCalledWith(
+      firstPipeline?.options.bus,
+    )
+    expect(testState.setLogsTailRoot).toHaveBeenLastCalledWith(resolvedFirstRoot)
+
+    await bookManager.open(secondRoot)
+
+    const secondPipeline = testState.pipelineInstances.at(-1)
+    const secondDecisionsLog = testState.decisionsLogInstances.at(-1)
+    expect(firstDecisionsLog?.detach).toHaveBeenCalledTimes(1)
+    expect(secondDecisionsLog).toBeDefined()
+    expect(secondDecisionsLog).not.toBe(firstDecisionsLog)
+    expect(secondDecisionsLog?.rootDir).toBe(resolvedSecondRoot)
+    expect(secondDecisionsLog?.attach).toHaveBeenCalledTimes(1)
+    expect(secondDecisionsLog?.attach).toHaveBeenCalledWith(
+      secondPipeline?.options.bus,
+    )
+    expect(testState.setLogsTailRoot).toHaveBeenLastCalledWith(resolvedSecondRoot)
+
+    bookManager.close()
+
+    expect(secondDecisionsLog?.detach).toHaveBeenCalledTimes(1)
+    expect(testState.setLogsTailRoot).toHaveBeenLastCalledWith(null)
   })
 
   it('open and create throw RunInFlightError while a run is in flight', async () => {

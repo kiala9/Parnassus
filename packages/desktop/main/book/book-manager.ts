@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   AgentRegistry,
+  DecisionsLog,
   EventBus,
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
@@ -33,6 +34,7 @@ import type {
 } from '../../shared/ipc-contract'
 import { createClientFromProfile } from '../providers/openai-like-provider-factory'
 import { providerStore } from '../providers/provider-store'
+import { setLogsTailRoot } from '../ipc/logs-tail'
 
 export type BookCreateInput = IpcRequest['book:create']
 
@@ -115,6 +117,7 @@ class DefaultBookManager implements BookManager {
         metadata: BookMetadata
         pipeline: Pipeline
         snapshotStore: FileSystemSnapshotStore
+        decisionsLog: DecisionsLog
         lastOpenedAt: string
       }
     | null = null
@@ -155,6 +158,10 @@ class DefaultBookManager implements BookManager {
     }
     const activeProfile = defaultLLM.provider
     const chosenModel = defaultLLM.model
+
+    if (this.current) {
+      this.current.decisionsLog.detach()
+    }
 
     const bus = new EventBus()
     const snapshotStore = new FileSystemSnapshotStore({ rootDir })
@@ -229,14 +236,19 @@ class DefaultBookManager implements BookManager {
       )
     }
 
+    const decisionsLog = new DecisionsLog({ rootDir })
+    decisionsLog.attach(bus)
+
     const lastOpenedAt = new Date().toISOString()
     this.current = {
       rootDir,
       metadata,
       pipeline,
       snapshotStore,
+      decisionsLog,
       lastOpenedAt,
     }
+    setLogsTailRoot(rootDir)
     return buildSummary({
       rootDir,
       metadata,
@@ -298,6 +310,8 @@ class DefaultBookManager implements BookManager {
   }
 
   close(): void {
+    this.current?.decisionsLog.detach()
+    setLogsTailRoot(null)
     this.current = null
     this.runInFlight = false
   }

@@ -15,6 +15,9 @@ interface DecisionRecord {
 
 let watcher: FSWatcher | null = null
 let cursor = 0
+let currentRootDir: string | null = null
+let currentPath: string | null = null
+let broadcastLogLines: (lines: readonly LogLine[]) => void = () => {}
 
 export function recordToLine(rec: DecisionRecord): LogLine {
   const time = (rec.ts ?? new Date().toISOString()).slice(11, 19)
@@ -26,6 +29,14 @@ export function recordToLine(rec: DecisionRecord): LogLine {
   const text = rec.msg ?? rec.type ?? JSON.stringify(rec)
   const src = typeof rec.agent === 'string' && rec.agent.length > 0 ? rec.agent : 'system'
   return { time, level, text, src }
+}
+
+function closeWatcher(): void {
+  void watcher?.close()
+  watcher = null
+  cursor = 0
+  currentRootDir = null
+  currentPath = null
 }
 
 async function readNewLines(file: string): Promise<LogLine[]> {
@@ -60,23 +71,39 @@ async function readNewLines(file: string): Promise<LogLine[]> {
 }
 
 export function wireLogsTail(): void {
-  const path = join(process.cwd(), '.swarm', 'decisions.jsonl')
-
-  const dispatch = async () => {
-    const lines = await readNewLines(path)
-    if (lines.length === 0) return
+  broadcastLogLines = (lines) => {
     for (const w of BrowserWindow.getAllWindows()) {
       if (w.isDestroyed()) continue
       for (const l of lines) w.webContents.send('event:log', l)
     }
   }
+}
+
+export function setLogsTailRoot(rootDir: string | null): void {
+  if (rootDir !== null && rootDir === currentRootDir && watcher) return
+
+  closeWatcher()
+  if (rootDir === null) return
+
+  const path = join(rootDir, '.swarm', 'decisions.jsonl')
+  currentRootDir = rootDir
+  currentPath = path
+
+  const dispatch = async () => {
+    if (currentPath !== path) return
+    const lines = await readNewLines(path)
+    if (lines.length === 0 || currentPath !== path) return
+    broadcastLogLines(lines)
+  }
 
   // Seed cursor at file end so we only push *new* lines after the app starts.
   fs.stat(path)
     .then((s) => {
+      if (currentPath !== path) return
       cursor = s.size
     })
     .catch(() => {
+      if (currentPath !== path) return
       cursor = 0
     })
 
@@ -86,6 +113,6 @@ export function wireLogsTail(): void {
 }
 
 export function stopLogsTail(): void {
-  void watcher?.close()
-  watcher = null
+  closeWatcher()
+  broadcastLogLines = () => {}
 }
