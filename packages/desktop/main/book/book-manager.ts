@@ -13,9 +13,12 @@ import {
   Router,
   StandaloneSubagentClient,
   type AgentHandler,
+  PiAiAgentRuntime,
+  type ProviderStoreReadable,
 } from '@muses/writing-core'
 import { isBlankBook } from '@muses/writing-contracts'
 import * as writingAgents from '@muses/writing-agents'
+import { PRESET_CATALOG } from '../providers/preset-catalog'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import {
   ArchitectAgent,
@@ -31,6 +34,7 @@ import {
 import type {
   BookSummary,
   IpcRequest,
+  ProviderProfile,
 } from '../../shared/ipc-contract'
 import { createClientFromProfile } from '../providers/openai-like-provider-factory'
 import { providerStore } from '../providers/provider-store'
@@ -184,6 +188,61 @@ class DefaultBookManager implements BookManager {
       bus,
     )
     const subagent = new StandaloneSubagentClient(llm)
+
+    // P5-1 T5 inline minimal adapter bridging desktop's ProviderProfile (with
+    // its full store API surface) to writing-core's narrower ProviderConfig.
+    // Uses listWithKeys() to get plaintext apiKey (the redacted list() would
+    // give pi-runner an unusable '***'). P5-2 will land useOauth /
+    // oauthTokenRef on ProviderProfile and oauthProviderKey on PresetProvider
+    // — until then we detect via index access and conditionally include them.
+    type LegacyOauthFields = {
+      readonly useOauth?: boolean
+      readonly oauthTokenRef?: string
+    }
+    const toConfig = (p: ProviderProfile) => {
+      const legacy = p as unknown as LegacyOauthFields
+      return {
+        id: p.id,
+        kind: p.kind,
+        ...(p.presetId !== undefined ? { presetId: p.presetId } : {}),
+        baseURL: p.baseURL,
+        apiKeySource: p.apiKeySource,
+        ...(p.apiKeyEnv !== undefined ? { apiKeyEnv: p.apiKeyEnv } : {}),
+        apiKey: p.apiKey,
+        ...(legacy.useOauth !== undefined ? { useOauth: legacy.useOauth } : {}),
+        ...(legacy.oauthTokenRef !== undefined
+          ? { oauthTokenRef: legacy.oauthTokenRef }
+          : {}),
+      }
+    }
+    const findProfile = (id: string): ProviderProfile | undefined =>
+      providerStore.listWithKeys().find((p) => p.id === id)
+    const providerStoreAdapter: ProviderStoreReadable = {
+      get: (id) => {
+        const p = findProfile(id)
+        return p ? toConfig(p) : undefined
+      },
+      getActive: () => {
+        const p = providerStore.getActive()
+        if (!p) return undefined
+        // getActive returns redacted apiKey; re-fetch via listWithKeys for plaintext
+        const decrypted = findProfile(p.id)
+        return decrypted ? toConfig(decrypted) : undefined
+      },
+      getPreset: (id) => {
+        const p = PRESET_CATALOG.find((c) => c.id === id)
+        if (!p) return undefined
+        const legacy = p as { oauthProviderKey?: 'openai-codex' | 'github-copilot' | 'vertex-ai' }
+        return {
+          id: p.id,
+          ...(legacy.oauthProviderKey !== undefined
+            ? { oauthProviderKey: legacy.oauthProviderKey }
+            : {}),
+        }
+      },
+    }
+    const runtime = new PiAiAgentRuntime(providerStoreAdapter, bus)
+
     const latestSnapshot = snapshotStore.list().at(-1)
     const pipeline = new Pipeline({
       bus,
@@ -194,6 +253,7 @@ class DefaultBookManager implements BookManager {
       bookId: metadata.bookId,
       archiveStore,
       subagent,
+      runtime,
       ...(latestSnapshot
         ? {
             initialState: latestSnapshot.truth,

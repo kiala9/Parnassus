@@ -19,6 +19,23 @@ export * from "./snapshot/fs-snapshot-store.js";
 export * from "./llm/client.js";
 export * from "./llm/mock-provider.js";
 export * from "./llm/instrumented-client.js";
+export {
+  type AgentRuntime,
+  type AgentRuntimeRequest,
+  type AgentRuntimeResult,
+  type AgentMessage,
+  type VerboseCallHandler,
+  PiAiAgentRuntime,
+} from "./llm/agent-runtime.js";
+export {
+  type ProviderConfig,
+  type PresetConfig,
+  type ProviderStoreReadable,
+  type OauthStore,
+  type ModelHandle,
+  getModelHandle,
+} from "./llm/model-handle.js";
+export { MockAgentRuntime, type AgentResponder } from "./llm/pi-mock.js";
 export * from "./llm/standalone-subagent-client.js";
 export * from "./llm/mock-subagent-client.js";
 export * from "./pipeline/state-machine.js";

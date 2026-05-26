@@ -15,17 +15,25 @@ import type {
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
 import type { InstrumentedLLMClient } from "../llm/instrumented-client.js";
+import type { AgentRuntime } from "../llm/agent-runtime.js";
 
 export interface AgentContext {
   /**
-   * Subproject J: higher-level subagent dispatch. Agents should prefer
-   * `ctx.subagent.spawn(...)` over `ctx.llm.chat(...)` because it carries
-   * a sessionId visible in events for cost attribution + tracing. The
-   * `llm` field is retained so non-prose subsystems (token cumulator
-   * tests, etc.) can still observe the raw InstrumentedLLMClient if they
-   * need to; new agent code should not call it directly.
+   * P5-1 T5: primary dispatch path. BaseAgent.invoke calls
+   * `ctx.runtime.execute(...)`. Replaces the old SubagentClient/LLMClient
+   * dispatch. Pipeline-host populates this via `buildAgentRuntime(bus)`.
+   */
+  readonly runtime: AgentRuntime;
+  /**
+   * @deprecated P5-1 T5. Retained during T5/T6/T7 transition so existing
+   * mocks compile while the migration lands. T8 removes this field. New
+   * agent code MUST use `ctx.runtime.execute(...)`, not `ctx.subagent.spawn`.
    */
   readonly subagent: SubagentClient;
+  /**
+   * @deprecated P5-1 T5. Retained alongside `subagent` for the same reason
+   * (legacy non-prose subsystems and migration window). T8 removes.
+   */
   readonly llm: InstrumentedLLMClient;
   readonly bus: EventBus;
   readonly bookId: string;

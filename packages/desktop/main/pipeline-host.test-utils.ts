@@ -12,6 +12,7 @@ import {
   Pipeline,
   Router,
   type AgentHandler,
+  MockAgentRuntime,
 } from '@muses/writing-core'
 import {
   emptyRuntimeState,
@@ -194,6 +195,27 @@ export async function createCurrentPipelineBook(
   const subagent = new MockSubagentClient()
   registerAgentResponders(subagent, bus)
 
+  const runtime = new MockAgentRuntime().setDefault(async (req) => {
+    const system = req.messages.find((m) => m.role === 'system')?.content ?? ''
+    const user = req.messages.find((m) => m.role === 'user')?.content ?? ''
+    const spawnRes = await subagent.spawn({
+      agent: req.agent as any,
+      stage: req.stage as any,
+      bookId: req.bookId,
+      ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+      systemMessage: system,
+      userMessage: user,
+      route: req.route,
+      ...(req.signal ? { signal: req.signal } : {}),
+    })
+    return {
+      content: spawnRes.content,
+      sessionId: spawnRes.sessionId,
+      ...(spawnRes.tokens ? { tokens: spawnRes.tokens } : {}),
+      ...(spawnRes.costUsd !== undefined ? { cost: spawnRes.costUsd } : {}),
+    }
+  })
+
   const pipeline = new Pipeline({
     bus,
     router,
@@ -203,6 +225,7 @@ export async function createCurrentPipelineBook(
     bookId,
     archiveStore,
     subagent,
+    runtime,
     ...(options.initialState !== undefined
       ? { initialState: options.initialState }
       : {}),
