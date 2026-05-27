@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { IconChevronDown, IconChevronRight } from '../icons'
 
 export interface ThinkingBlockProps {
   text: string
@@ -37,8 +38,10 @@ export function ThinkingBlock({ text, defaultExpanded, streaming }: ThinkingBloc
         className="thinking-chip"
         onClick={() => setExpanded((v) => !v)}
       >
-        🧠 {label}{dots} {charLen} 字
-        <span className="thinking-chip-toggle">{expanded ? '📕 收起' : '📜 展开'}</span>
+        <span className="thinking-chip-label">{label}{dots} {charLen} 字</span>
+        <span className="thinking-chip-toggle" aria-hidden="true">
+          {expanded ? <IconChevronDown size={11} /> : <IconChevronRight size={11} />}
+        </span>
       </button>
       {expanded && (
         <div className="thinking-body" ref={bodyRef}>

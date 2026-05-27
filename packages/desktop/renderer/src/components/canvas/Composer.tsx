@@ -6,10 +6,12 @@ import {
   type KeyboardEvent,
 } from 'react'
 import {
+  IconArrowUp,
   IconChevronDown,
   IconPlus,
   IconShield,
   IconSparkle,
+  IconSquare,
 } from '../icons'
 import type { ChatMessageMetadata, ModelOverrideKey, ReasoningEffort } from '../../../../shared/session'
 import { McpMenu } from '../composer-menus/McpMenu'
@@ -327,7 +329,7 @@ export function Composer({
             onClick={() => void (sending ? handleStop() : handleSend())}
             disabled={(!sending && (!text.trim() || !hasActiveProvider)) || stopping}
           >
-            {sending ? (stopping ? '⏸ 停止中...' : '⏸ 停止') : '📤 发送'}
+            {sending ? <IconSquare size={13} /> : <IconArrowUp size={13} />}
           </button>
         </div>
       </div>

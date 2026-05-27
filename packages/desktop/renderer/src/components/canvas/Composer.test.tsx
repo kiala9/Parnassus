@@ -228,7 +228,10 @@ describe('Composer stop button', () => {
     expect(stopSpy).toHaveBeenCalledWith('abc')
   })
 
-  it('flips label to 停止中... after stop click until sending toggles off', async () => {
+  it('flips aria-label to 停止中... after stop click until sending toggles off', async () => {
+    // After P5-3 smoke fix 2 the button is icon-only (IconSquare while sending,
+    // IconArrowUp while idle). The stopping state is now expressed through the
+    // aria-label so the assertion targets that instead of visible text.
     const stopSpy = vi.fn(async () => ({ ok: true }))
     installStopChat(stopSpy)
     render(
@@ -243,6 +246,6 @@ describe('Composer stop button', () => {
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: /停止/ }))
-    await waitFor(() => expect(screen.getByText(/停止中/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: /停止中/ })).toBeInTheDocument())
   })
 })
