@@ -282,14 +282,23 @@ export function Message({
             }
             const isLastTextSegment =
               i === segments.length - 1 && seg.kind === 'text'
+            const cursorActive = isPending && isLastTextSegment
             // P5-3 DRB fix 1: route text segments through MsgContent so
             // ReactMarkdown renders **bold** / headings / lists / code blocks.
             // The earlier raw `<div>{text}</div>` lost formatting on every
             // existing assistant message in saved sessions.
+            //
+            // P5-3 DRB fix 1 follow-up: a sibling cursor `<span>` ends up below
+            // the markdown block paragraph, not inline. Instead toggle a class
+            // and let CSS render the cursor as a blinking ::after on the
+            // markdown's last inline node so it appears at end-of-text.
             return (
-              <div className="msg-text-segment" key={i}>
+              <div
+                className={`msg-text-segment${cursorActive ? ' is-pending-last' : ''}`}
+                data-pending-last={cursorActive || undefined}
+                key={i}
+              >
                 <MsgContent content={seg.text} />
-                {isPending && isLastTextSegment && <span className="msg-cursor" aria-hidden="true" />}
               </div>
             )
           })}

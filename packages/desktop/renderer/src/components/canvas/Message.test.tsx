@@ -28,14 +28,16 @@ describe('Message.tsx - assistant segments', () => {
     expect(screen.getByText('legacy answer')).toBeInTheDocument()
   })
 
-  it('renders blinking cursor on last text segment when pending', () => {
+  it('marks last text segment with is-pending-last (cursor rendered via CSS ::after for inline placement)', () => {
     const msg = {
       id: 'm', role: 'assistant', content: 'streaming', createdAt: 't',
       segments: [{ kind: 'text', text: 'streaming' }],
       pending: true,
     } as ChatMessage
     const { container } = render(<Message msg={msg} />)
-    expect(container.querySelector('.msg-cursor')).toBeInTheDocument()
+    const last = container.querySelector('.msg-text-segment.is-pending-last')
+    expect(last).toBeInTheDocument()
+    expect(last?.getAttribute('data-pending-last')).toBe('true')
   })
 
   it('renders aborted chip when aborted=true', () => {

@@ -2429,6 +2429,23 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font-style: italic;
 }
 
+/* P5-3 DRB fix 1 follow-up: streaming cursor as ::after on the last inline node
+ * of the markdown-rendered text segment so it appears inline at end-of-text,
+ * not as a sibling block below the paragraph. The earlier `<span class="msg-cursor">`
+ * was a sibling of the block-level MsgContent wrapper and rendered below. */
+.msg-text-segment.is-pending-last .msg-content > *:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--text-1);
+  animation: msg-cursor-blink 1s steps(2) infinite;
+}
+
+/* Fallback / legacy: keep the old class around in case anywhere still references it.
+ * Pending placeholder ("...") still renders raw with no cursor. */
 .msg-cursor {
   display: inline-block;
   width: 2px;
