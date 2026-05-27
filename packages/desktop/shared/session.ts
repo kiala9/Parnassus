@@ -42,6 +42,10 @@ export interface ChatMessageMetadata {
  */
 export type SystemPromptKey = 'scratch-brainstorm' | 'book-revision'
 
+export type ChatSegment =
+  | { kind: 'text';     text: string }
+  | { kind: 'thinking'; text: string }
+
 export interface ChatMessage {
   /** genId('msg') */
   id: string
@@ -60,6 +64,16 @@ export interface ChatMessage {
   versionGroupId?: string
   /** Zero-based index within versionGroupId. */
   versionIndex?: number
+
+  // === P5-3 additions ===
+  /** Assistant time-ordered segments (text + thinking interleaved). Absent on legacy messages — render falls back to `content` as single text segment. */
+  segments?: ChatSegment[]
+  /** true between beginPendingAssistant and finalizePendingAssistant. */
+  pending?: boolean
+  /** Partial because user pressed stop. */
+  aborted?: boolean
+  /** Partial because stream threw (network / LLM error msg). */
+  error?: string
 }
 
 export interface SessionEvent {

@@ -298,6 +298,8 @@ const api = {
       ipcRenderer.invoke('session:delete', { id } satisfies IpcRequest['session:delete']),
     adoptToBook: (sessionId: string, bookCreate: IpcRequest['book:create']): Promise<IpcResponse['session:adopt-to-book']> =>
       ipcRenderer.invoke('session:adopt-to-book', { sessionId, bookCreate } satisfies IpcRequest['session:adopt-to-book']),
+    stopChat: (sessionId: string): Promise<IpcResponse['session:stop-chat']> =>
+      ipcRenderer.invoke('session:stop-chat', { sessionId } satisfies IpcRequest['session:stop-chat']),
     togglePin: (id: string): Promise<SessionRef> =>
       ipcRenderer.invoke('session:toggle-pin', { id } satisfies IpcRequest['session:toggle-pin']),
   },

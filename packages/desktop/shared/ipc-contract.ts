@@ -447,6 +447,7 @@ export interface IpcRequest {
     sessionId: string
     bookCreate: IpcRequest['book:create']
   }
+  'session:stop-chat':        { sessionId: string }
   'session:toggle-pin':       { id: string }
 
   // === NEW in P2-1 — UI state ===
@@ -552,6 +553,7 @@ export interface IpcResponse {
   'session:rename':           SessionRef
   'session:delete':           void
   'session:adopt-to-book':    { book: BookSummary; sessionId: string }
+  'session:stop-chat':        { ok: boolean; reason?: 'no-active-stream' }
   'session:toggle-pin':       SessionRef
 
   // === NEW in P2-1 — UI state ===
@@ -657,6 +659,17 @@ export interface RendererEvents {
   'event:session-updated':    { id: string; ref: SessionRef }
   'event:session-deleted':    { id: string; scope: SessionScope; bookId: string | null }
   // RESERVED — not emitted in P2-1. Reserved for future streaming transport.
-  'event:chat-streaming':     { sessionId: string; messageId: string; delta: string }
+  'event:chat-streaming': {
+    sessionId: string
+    messageId: string
+    kind: 'text' | 'thinking'
+    delta: string
+  }
+  'event:chat-streaming-done': {
+    sessionId: string
+    messageId: string
+    ok: boolean
+    error?: string   // 'aborted' on user stop; LLM error message on failure
+  }
   'event:chat-token-update':  { sessionId: string; messageId: string; tokens: { prompt: number; completion: number } }
 }

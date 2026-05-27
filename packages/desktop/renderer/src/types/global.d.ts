@@ -156,6 +156,7 @@ declare global {
         rename: (id: string, title: string) => Promise<SessionRef>
         delete: (id: string) => Promise<void>
         adoptToBook: (sessionId: string, bookCreate: IpcRequest['book:create']) => Promise<IpcResponse['session:adopt-to-book']>
+        stopChat: (sessionId: string) => Promise<{ ok: boolean; reason?: 'no-active-stream' }>
         togglePin: (id: string) => Promise<SessionRef>
       }
       uiState: {
