@@ -177,7 +177,7 @@ describe('provider IPC handlers', () => {
 
     const handler = handlers.get('provider:test-model')!
     await handler({}, { providerId: 'p-bug3', modelSlug: 'new-pro' })
-    const route = chatSpy.mock.calls[0]![1] as { model: string }
+    const route = (chatSpy.mock.calls[0] as unknown as [unknown, { model: string }])[1]
     expect(route.model).toBe('new-pro')
   })
 
@@ -246,7 +246,7 @@ describe('provider IPC handlers', () => {
         apiKey: '***', models: [], temperature: 0.7, isEnabled: true,
       },
     })
-    const passed = fetcherSpy.mock.calls[0]![0] as { apiKey: string }
+    const passed = (fetcherSpy.mock.calls[0] as unknown as [{ apiKey: string }])[0]
     expect(passed.apiKey).toBe('real-fm-key')
   })
 
@@ -292,7 +292,7 @@ describe('provider IPC handlers', () => {
       apiKey: '***', models: [{ slug: 'm', name: 'm', enabled: true }],
       temperature: 0.7, isEnabled: true,
     })
-    const passedProfile = factorySpy.mock.calls.at(-1)![0]
+    const passedProfile = (factorySpy.mock.calls.at(-1) as unknown as [{ apiKey: string }])[0]
     expect(passedProfile.apiKey).toBe('real-key-bug2')
   })
 })

@@ -85,6 +85,8 @@ declare global {
         test: (providerId: string) => Promise<ProviderTestResult>
         testDraft: (profile: ProviderProfile) => Promise<ProviderTestResult>
         testAll: () => Promise<Record<string, ProviderTestResult>>
+        testModel: (providerId: string, modelSlug: string) => Promise<ProviderTestResult>
+        fetchModels: (input: IpcRequest['provider:fetch-models']) => Promise<IpcResponse['provider:fetch-models']>
       }
       prompts: {
         list: () => Promise<IpcResponse['prompts:list']>

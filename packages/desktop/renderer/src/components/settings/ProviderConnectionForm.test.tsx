@@ -54,7 +54,7 @@ describe('ProviderConnectionForm', () => {
     })
 
     expect(onTestDraft).toHaveBeenCalled()
-    const passedDraft = onTestDraft.mock.calls[0]![0] as ProviderProfile
+    const passedDraft = (onTestDraft.mock.calls[0] as unknown as [ProviderProfile])[0]
     expect(passedDraft.models).toHaveLength(2)
     expect(passedDraft.models.find((m) => m.slug === 'b')).toBeDefined()
   })
@@ -76,7 +76,7 @@ describe('ProviderConnectionForm', () => {
       await userEvent.click(screen.getByText('测试连接'))
     })
 
-    const passedDraft = onTestDraft.mock.calls[0]![0] as ProviderProfile
+    const passedDraft = (onTestDraft.mock.calls[0] as unknown as [ProviderProfile])[0]
     expect(passedDraft.id).toBe('p2')
     expect(passedDraft.models[0]?.slug).toBe('y')
   })

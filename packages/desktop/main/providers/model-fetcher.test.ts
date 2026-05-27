@@ -44,7 +44,7 @@ describe('fetchUpstreamModels', () => {
     )
     vi.stubGlobal('fetch', fetchSpy)
     await fetchUpstreamModels(baseProfile)
-    const init = fetchSpy.mock.calls[0]![1] as RequestInit
+    const init = (fetchSpy.mock.calls[0] as unknown as [string, RequestInit])[1]
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer sk-test')
   })
 
@@ -54,7 +54,7 @@ describe('fetchUpstreamModels', () => {
     )
     vi.stubGlobal('fetch', fetchSpy)
     await fetchUpstreamModels({ ...baseProfile, apiKey: '***' })
-    const init = fetchSpy.mock.calls[0]![1] as RequestInit
+    const init = (fetchSpy.mock.calls[0] as unknown as [string, RequestInit])[1]
     expect((init.headers as Record<string, string>).Authorization).toBeUndefined()
   })
 
@@ -64,7 +64,7 @@ describe('fetchUpstreamModels', () => {
     )
     vi.stubGlobal('fetch', fetchSpy)
     await fetchUpstreamModels({ ...baseProfile, apiKey: '' })
-    const init = fetchSpy.mock.calls[0]![1] as RequestInit
+    const init = (fetchSpy.mock.calls[0] as unknown as [string, RequestInit])[1]
     expect((init.headers as Record<string, string>).Authorization).toBeUndefined()
   })
 
@@ -112,6 +112,6 @@ describe('fetchUpstreamModels', () => {
     )
     vi.stubGlobal('fetch', fetchSpy)
     await fetchUpstreamModels({ ...baseProfile, baseURL: 'https://api.example.com/v1/' })
-    expect(fetchSpy.mock.calls[0]![0]).toBe('https://api.example.com/v1/models')
+    expect((fetchSpy.mock.calls[0] as unknown as [string])[0]).toBe('https://api.example.com/v1/models')
   })
 })
