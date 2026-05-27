@@ -146,6 +146,7 @@ declare global {
           sessionId: string,
           messageId: string,
           newContent: string,
+          metadata?: ChatMessageMetadata,
         ) => Promise<IpcResponse['session:edit-and-resend']>
         setActiveVersion: (
           sessionId: string,

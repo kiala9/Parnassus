@@ -66,6 +66,7 @@ export interface ComposerProps {
   initialAttachments?: { id: string; text: string }[]
   injectedText?: string | null
   onInjectedTextConsumed?: () => void
+  composerMetadataRef?: React.RefObject<ChatMessageMetadata | undefined>
 }
 
 export function Composer({
@@ -78,6 +79,7 @@ export function Composer({
   initialAttachments = [],
   injectedText,
   onInjectedTextConsumed,
+  composerMetadataRef,
 }: ComposerProps) {
   const [text, setText] = useState('')
   const [slashIdx, setSlashIdx] = useState(0)
@@ -154,6 +156,18 @@ export function Composer({
       document.removeEventListener('keydown', onKey)
     }
   }, [])
+
+  useEffect(() => {
+    if (composerMetadataRef) {
+      (composerMetadataRef as React.MutableRefObject<ChatMessageMetadata | undefined>).current =
+        activeModelKey || selectedReasoning
+          ? {
+              ...(activeModelKey ? { modelOverride: activeModelKey } : {}),
+              ...(selectedReasoning ? { reasoningLevel: selectedReasoning } : {}),
+            }
+          : undefined
+    }
+  }, [activeModelKey, selectedReasoning, composerMetadataRef])
 
   const toggle = (id: Exclude<ChipMenuId, null>) =>
     setOpenMenu((m) => (m === id ? null : id))

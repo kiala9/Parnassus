@@ -306,8 +306,13 @@ export class SessionHandlers {
     const target = session.messages.find((m) => m.id === input.messageId)
     if (!target) throw new Error(`Message not found: ${input.messageId}`)
     if (target.role !== 'user') throw new Error('Can only edit and resend a user message')
-    const provider = this.deps.providerStore.getActive()
-    if (!provider) throw new Error('No active provider configured')
+    const activeProvider = this.deps.providerStore.getActive()
+    if (!activeProvider) throw new Error('No active provider configured')
+
+    const override = resolveModelOverride(input.metadata?.modelOverride, this.deps.providerStore)
+    const effectiveProvider = override?.provider ?? activeProvider
+    const effectiveModel = override?.modelSlug ?? activeProvider.defaultModel
+    const reasoningEffort = mapReasoningEffort(input.metadata?.reasoningLevel)
 
     const locBase = this.locBaseFor(session)
     this.deps.store.updateMessageContent({
@@ -322,16 +327,19 @@ export class SessionHandlers {
     })
     const remaining = this.readEither(session.id)
     if (!remaining) throw new Error(`Session vanished mid-edit: ${session.id}`)
-    const response = await this.chatForSession(remaining, provider)
+    const response = await this.chatForSession(remaining, effectiveProvider, {
+      model: effectiveModel,
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+    })
     const assistantMsg = this.deps.store.appendAssistantOnly({
       ...locBase,
       assistantText: response.content,
       ...(response.tokens ? { assistantTokens: response.tokens } : {}),
       assistantMetadata: {
-        respondedModel: `${provider.id}::${provider.defaultModel}` as ModelOverrideKey,
+        respondedModel: `${effectiveProvider.id}::${effectiveModel}` as ModelOverrideKey,
       },
       llmCallDetail: {
-        model: provider.defaultModel,
+        model: effectiveModel,
         latencyMs: response.latencyMs,
         ...(response.tokens ? { tokens: response.tokens } : {}),
         ...(response.cost !== undefined ? { cost: response.cost } : {}),

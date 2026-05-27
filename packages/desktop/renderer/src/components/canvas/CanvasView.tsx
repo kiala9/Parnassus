@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type {
   ChapterTagLite,
   ProviderProfile,
 } from '../../../../shared/ipc-contract'
-import type { Session } from '../../../../shared/session'
+import type { ChatMessageMetadata, Session } from '../../../../shared/session'
 import { useBook } from '../../hooks/use-book'
 import { useSession } from '../../hooks/use-session'
 import { useProviders } from '../../hooks/use-providers'
@@ -50,6 +50,7 @@ export function CanvasView({
   const { current } = useBook()
   const hasBookBible = current?.hasBookBible ?? true
   const sessionState = useSession(activeSessionId)
+  const composerMetadataRef = useRef<ChatMessageMetadata | undefined>(undefined)
   const { profiles } = useProviders()
   const hasActiveProvider = profiles.some((p: ProviderProfile) => p.isEnabled)
   const [composerInjection, setComposerInjection] = useState<string | null>(
@@ -174,8 +175,8 @@ export function CanvasView({
         sending={sessionState.sending}
         onRetry={() => sessionState.regenerate()}
         onRewind={handleRewind}
-        onEdit={(messageId, newContent) =>
-          sessionState.editAndResend(messageId, newContent)
+        onEdit={(messageId, newContent, metadata) =>
+          sessionState.editAndResend(messageId, newContent, metadata ?? composerMetadataRef.current)
         }
         onSetActiveVersion={(groupId, versionIndex) =>
           sessionState.setActiveVersion(groupId, versionIndex)
@@ -197,6 +198,7 @@ export function CanvasView({
         hasActiveProvider={hasActiveProvider}
         injectedText={composerInjection}
         onInjectedTextConsumed={() => setComposerInjection(null)}
+        composerMetadataRef={composerMetadataRef}
       />
     </main>
   )

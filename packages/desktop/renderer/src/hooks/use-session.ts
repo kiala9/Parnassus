@@ -10,7 +10,7 @@ export interface UseSessionResult {
   appendMessage: (text: string, metadata?: ChatMessageMetadata) => Promise<void>
   regenerate: () => Promise<void>
   rewindTo: (messageId: string) => Promise<void>
-  editAndResend: (messageId: string, newContent: string) => Promise<void>
+  editAndResend: (messageId: string, newContent: string, metadata?: ChatMessageMetadata) => Promise<void>
   setActiveVersion: (versionGroupId: string, versionIndex: number) => Promise<void>
   rename: (title: string) => Promise<void>
   clearError: () => void
@@ -311,7 +311,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
   )
 
   const editAndResend = useCallback(
-    async (messageId: string, newContent: string) => {
+    async (messageId: string, newContent: string, metadata?: ChatMessageMetadata) => {
       if (!sessionId) {
         const err = new Error('No active session')
         setError(err.message)
@@ -327,7 +327,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
       incSending(callId)
       setError(null)
       try {
-        await window.muses?.session.editAndResend(callId, messageId, newContent)
+        await window.muses?.session.editAndResend(callId, messageId, newContent, metadata)
       } catch (e) {
         if (currentIdRef.current === callId) {
           setError(e instanceof Error ? e.message : String(e))

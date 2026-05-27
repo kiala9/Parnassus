@@ -439,7 +439,7 @@ export interface IpcRequest {
   'session:append-message':   { sessionId: string; text: string; metadata?: ChatMessageMetadata }
   'session:rewind-to':        { sessionId: string; messageId: string }
   'session:regenerate-last':  { sessionId: string }
-  'session:edit-and-resend':  { sessionId: string; messageId: string; newContent: string }
+  'session:edit-and-resend':  { sessionId: string; messageId: string; newContent: string; metadata?: ChatMessageMetadata }
   'session:set-active-version': { sessionId: string; versionGroupId: string; versionIndex: number }
   'session:rename':           { id: string; title: string }
   'session:delete':           { id: string }

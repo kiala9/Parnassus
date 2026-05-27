@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Message } from './Message'
-import type { ChatMessage } from '../../../../shared/session'
+import type { ChatMessage, ChatMessageMetadata } from '../../../../shared/session'
 
 export interface ThreadProps {
   messages: ChatMessage[]
@@ -8,7 +8,7 @@ export interface ThreadProps {
   sending?: boolean
   onRetry?: (() => void | Promise<void>) | undefined
   onRewind?: ((messageId: string) => void | Promise<void>) | undefined
-  onEdit?: ((messageId: string, newContent: string) => Promise<void>) | undefined
+  onEdit?: ((messageId: string, newContent: string, metadata?: ChatMessageMetadata) => Promise<void>) | undefined
   onSetActiveVersion?: ((groupId: string, versionIndex: number) => void | Promise<void>) | undefined
   actionsDisabled?: boolean
 }
@@ -63,7 +63,7 @@ export function Thread({
             disabled={actionsDisabled}
             onRetry={i === lastAssistantIndex ? onRetry : undefined}
             onRewind={msg.role === 'user' && onRewind ? () => onRewind(msg.id) : undefined}
-            onEdit={msg.role === 'user' && onEdit ? (newContent) => onEdit(msg.id, newContent) : undefined}
+            onEdit={msg.role === 'user' && onEdit ? (newContent, metadata) => onEdit(msg.id, newContent, metadata) : undefined}
             onSetActiveVersion={onSetActiveVersion}
           />
         ))}

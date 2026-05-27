@@ -274,11 +274,13 @@ const api = {
       sessionId: string,
       messageId: string,
       newContent: string,
+      metadata?: ChatMessageMetadata,
     ): Promise<IpcResponse['session:edit-and-resend']> =>
       ipcRenderer.invoke('session:edit-and-resend', {
         sessionId,
         messageId,
         newContent,
+        ...(metadata ? { metadata } : {}),
       } satisfies IpcRequest['session:edit-and-resend']),
     setActiveVersion: (
       sessionId: string,

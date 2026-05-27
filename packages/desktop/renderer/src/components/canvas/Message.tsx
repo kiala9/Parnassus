@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
-import type { ChatMessage } from '../../../../shared/session'
+import type { ChatMessage, ChatMessageMetadata } from '../../../../shared/session'
 
 export interface MessageProps {
   role: 'system' | 'user' | 'assistant'
@@ -25,7 +25,7 @@ export interface MessageProps {
   disabled?: boolean
   onRetry?: (() => void | Promise<void>) | undefined
   onRewind?: (() => void | Promise<void>) | undefined
-  onEdit?: ((newContent: string) => Promise<void>) | undefined
+  onEdit?: ((newContent: string, metadata?: ChatMessageMetadata) => Promise<void>) | undefined
   onSetActiveVersion: ((groupId: string, versionIndex: number) => void | Promise<void>) | undefined
 }
 
