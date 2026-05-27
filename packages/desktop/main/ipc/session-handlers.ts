@@ -26,6 +26,7 @@ import type {
 import type {
   ChatMessage,
   ChatMessageMetadata,
+  ModelOverrideKey,
   Session,
   SessionEvent,
   SessionRef,
@@ -181,6 +182,9 @@ export class SessionHandlers {
         assistantText: result.content,
         ...(input.metadata ? { userMetadata: input.metadata } : {}),
         ...(result.tokens ? { assistantTokens: result.tokens } : {}),
+        assistantMetadata: {
+          respondedModel: `${effectiveProvider.id}::${effectiveModel}` as ModelOverrideKey,
+        },
         llmCallDetail: {
           model: effectiveModel,
           latencyMs,
@@ -254,6 +258,9 @@ export class SessionHandlers {
       versionGroupId,
       versionIndex: newIndex,
       ...(response.tokens ? { assistantTokens: response.tokens } : {}),
+      assistantMetadata: {
+        respondedModel: `${provider.id}::${provider.defaultModel}` as ModelOverrideKey,
+      },
       llmCallDetail: {
         model: provider.defaultModel,
         latencyMs: response.latencyMs,
@@ -314,6 +321,9 @@ export class SessionHandlers {
       ...locBase,
       assistantText: response.content,
       ...(response.tokens ? { assistantTokens: response.tokens } : {}),
+      assistantMetadata: {
+        respondedModel: `${provider.id}::${provider.defaultModel}` as ModelOverrideKey,
+      },
       llmCallDetail: {
         model: provider.defaultModel,
         latencyMs: response.latencyMs,
@@ -421,6 +431,7 @@ export class SessionHandlers {
       userText: string
       assistantText: string
       userMetadata?: ChatMessageMetadata
+      assistantMetadata?: ChatMessageMetadata
       assistantTokens?: { prompt: number; completion: number }
       llmCallDetail?: SessionEvent['detail']
     },

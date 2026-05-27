@@ -216,7 +216,10 @@ describe('SessionHandlers (basic 6 channels)', () => {
       modelOverride: 'openai::gpt-5',
       reasoningLevel: 'high',
     })
-    expect(result.assistantMsg.metadata).toBeUndefined()
+    // assistant msg now carries respondedModel stamped by the handler
+    expect(result.assistantMsg.metadata).toEqual({
+      respondedModel: 'provider-1::gpt-mock',
+    })
     // override 'openai' provider not in this test's store (only 'provider-1' is)
     // -> silent fallback to active session default route
     expect(capturedRouteProvider).toBe('provider-1')
