@@ -7,15 +7,23 @@ import type {
   AgentRuntime,
   AgentRuntimeRequest,
   AgentRuntimeResult,
+  AgentRuntimeStreamCallbacks,
 } from './agent-runtime.js'
 
 export type AgentResponder = (
   req: AgentRuntimeRequest,
 ) => Promise<AgentRuntimeResult> | AgentRuntimeResult
 
+export type AgentStreamResponder = (
+  req: AgentRuntimeRequest,
+  callbacks: AgentRuntimeStreamCallbacks,
+) => Promise<AgentRuntimeResult> | AgentRuntimeResult
+
 export class MockAgentRuntime implements AgentRuntime {
   private readonly responders = new Map<AgentName | 'chat', AgentResponder>()
   private defaultResponder?: AgentResponder
+  private readonly streamResponders = new Map<AgentName | 'chat', AgentStreamResponder>()
+  private defaultStreamResponder?: AgentStreamResponder
 
   onAgent(name: AgentName | 'chat', responder: AgentResponder): this {
     this.responders.set(name, responder)
@@ -27,6 +35,16 @@ export class MockAgentRuntime implements AgentRuntime {
     return this
   }
 
+  onAgentStream(name: AgentName | 'chat', responder: AgentStreamResponder): this {
+    this.streamResponders.set(name, responder)
+    return this
+  }
+
+  setDefaultStream(responder: AgentStreamResponder): this {
+    this.defaultStreamResponder = responder
+    return this
+  }
+
   async execute(req: AgentRuntimeRequest): Promise<AgentRuntimeResult> {
     const responder = this.responders.get(req.agent) ?? this.defaultResponder
     if (!responder) {
@@ -35,5 +53,32 @@ export class MockAgentRuntime implements AgentRuntime {
       )
     }
     return responder(req)
+  }
+
+  async stream(
+    req: AgentRuntimeRequest,
+    callbacks: AgentRuntimeStreamCallbacks,
+  ): Promise<AgentRuntimeResult> {
+    if (req.signal?.aborted) {
+      const err = new Error('aborted')
+      err.name = 'AbortError'
+      throw err
+    }
+    const streamResponder = this.streamResponders.get(req.agent) ?? this.defaultStreamResponder
+    if (streamResponder) {
+      return streamResponder(req, callbacks)
+    }
+    // Fallback: use the non-stream responder; emit the whole final content as
+    // one text_delta so consumers exercising only the streaming path still see
+    // it arrive via callbacks.
+    const responder = this.responders.get(req.agent) ?? this.defaultResponder
+    if (!responder) {
+      throw new Error(
+        `MockAgentRuntime: no stream responder for agent='${req.agent}' and no fallback non-stream responder either`,
+      )
+    }
+    const result = await responder(req)
+    callbacks.onTextDelta?.(result.content)
+    return result
   }
 }

@@ -14,9 +14,17 @@ import type { VerbosePromptRecord } from '../audit-trail/verbose-prompt-logger.j
 import type { ProviderStoreReadable } from './model-handle.js'
 import { executeWithInstrumentation } from './pi-runner.js'
 
+export interface AgentRuntimeStreamCallbacks {
+  onTextDelta?: (delta: string) => void
+  onThinkingDelta?: (delta: string) => void
+}
+
 export interface AgentRuntime {
   execute(req: AgentRuntimeRequest): Promise<AgentRuntimeResult>
-  // P5-3 will add: stream(req, onDelta): Promise<AgentRuntimeResult>
+  /** Streaming variant. Callbacks fire in event arrival order. Resolves with the
+   * same shape as execute() when stream completes naturally; throws AbortError
+   * when signal aborted; throws underlying error on LLM failure. */
+  stream(req: AgentRuntimeRequest, callbacks: AgentRuntimeStreamCallbacks): Promise<AgentRuntimeResult>
 }
 
 /** pi-ai supported thinking levels. Mirror of pi-ai's `ThinkingLevel`.
@@ -93,5 +101,9 @@ export class PiAiAgentRuntime implements AgentRuntime {
       req,
       this.options.apiCallLogHandler,
     )
+  }
+
+  async stream(_req: AgentRuntimeRequest, _callbacks: AgentRuntimeStreamCallbacks): Promise<AgentRuntimeResult> {
+    throw new Error('PiAiAgentRuntime.stream not yet implemented (T3 fills this in)')
   }
 }
