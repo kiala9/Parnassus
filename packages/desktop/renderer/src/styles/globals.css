@@ -2221,6 +2221,15 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color:var(--brand);background:var(--brand-soft);
   padding:1px 7px;border-radius:var(--r-pill);
 }
+/* P5-4 — per-phase cost cell on ProgressSection row */
+.prs-phase-cost{
+  margin-left:auto;padding-left:12px;
+  font-size:11px;
+  color:var(--text-3);
+  font-variant-numeric:tabular-nums;
+  font-feature-settings:'tnum';
+}
+.prs-phase-pending .prs-phase-cost{color:var(--text-4)}
 
 /* ── Outputs section (P3-2-2) ───────────────────────────────── */
 .outs-section{display:flex;flex-direction:column;gap:4px}

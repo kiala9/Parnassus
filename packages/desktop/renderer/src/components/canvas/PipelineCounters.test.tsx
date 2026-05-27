@@ -10,7 +10,7 @@ afterEach(() => {
 
 describe('PipelineCounters', () => {
   it('renders LLM calls and Cost only (no Prompt/Completion)', () => {
-    render(<PipelineCounters llmCallCount={42} costUsd={0.0123} />)
+    render(<PipelineCounters llmCallCount={42} cost={0.0123} />)
     expect(screen.getByText('LLM calls')).toBeInTheDocument()
     expect(screen.getByText('42')).toBeInTheDocument()
     expect(screen.getByText('Cost')).toBeInTheDocument()
@@ -20,7 +20,7 @@ describe('PipelineCounters', () => {
   })
 
   it('handles zero values', () => {
-    render(<PipelineCounters llmCallCount={0} costUsd={0} />)
+    render(<PipelineCounters llmCallCount={0} cost={0} />)
     expect(screen.getByText('0')).toBeInTheDocument()
     expect(screen.getByText('$0.0000')).toBeInTheDocument()
   })

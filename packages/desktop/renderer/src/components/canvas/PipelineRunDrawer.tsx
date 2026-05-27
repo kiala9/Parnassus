@@ -250,6 +250,7 @@ function ChapterRunView({
         phases={PHASES_ORDER}
         currentPhaseIndex={currentIdx}
         phaseLabels={PHASE_LABELS}
+        costByPhase={state.costByPhase}
       />
 
       <OutputsSection outputs={outputs} />
@@ -258,7 +259,7 @@ function ChapterRunView({
 
       <PipelineCounters
         llmCallCount={state.llmCallCount}
-        costUsd={state.costUsd}
+        cost={state.cost}
       />
     </aside>
   )

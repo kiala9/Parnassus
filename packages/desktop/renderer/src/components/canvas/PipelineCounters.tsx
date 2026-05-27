@@ -1,9 +1,10 @@
 export interface PipelineCountersProps {
   llmCallCount: number
-  costUsd: number
+  /** P5-4: prop renamed from costUsd. Cumulative USD, 4-decimal display. */
+  cost: number
 }
 
-export function PipelineCounters({ llmCallCount, costUsd }: PipelineCountersProps) {
+export function PipelineCounters({ llmCallCount, cost }: PipelineCountersProps) {
   return (
     <dl className="pcnt">
       <div>
@@ -12,7 +13,7 @@ export function PipelineCounters({ llmCallCount, costUsd }: PipelineCountersProp
       </div>
       <div>
         <dt>Cost</dt>
-        <dd>${costUsd.toFixed(4)}</dd>
+        <dd>${cost.toFixed(4)}</dd>
       </div>
     </dl>
   )

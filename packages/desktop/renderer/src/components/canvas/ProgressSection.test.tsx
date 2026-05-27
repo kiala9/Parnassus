@@ -62,4 +62,51 @@ describe('ProgressSection', () => {
     fireEvent.click(header)
     expect(container.querySelector('.prs-collapsed')).not.toBeInTheDocument()
   })
+
+  // P5-4 T4 — per-phase cost cell
+  it('omits cost column entirely when costByPhase prop absent (back-compat)', () => {
+    const { container } = render(
+      <ProgressSection phases={PHASES} currentPhaseIndex={0} phaseLabels={LABELS} />,
+    )
+    expect(container.querySelector('.prs-phase-cost')).toBeNull()
+  })
+
+  it('renders cost for phases present in costByPhase ($0.0xxx 4-decimal)', () => {
+    render(
+      <ProgressSection
+        phases={PHASES}
+        currentPhaseIndex={1}
+        phaseLabels={LABELS}
+        costByPhase={{ p1: 0.0089, p2: 0.0212 }}
+      />,
+    )
+    expect(screen.getByText('$0.0089')).toBeInTheDocument()
+    expect(screen.getByText('$0.0212')).toBeInTheDocument()
+  })
+
+  it('renders em-dash for phases missing in costByPhase', () => {
+    render(
+      <ProgressSection
+        phases={PHASES}
+        currentPhaseIndex={0}
+        phaseLabels={LABELS}
+        costByPhase={{ p1: 0.001 }}
+      />,
+    )
+    // p2, p3, p4 missing → em-dash. At least 3 dashes.
+    const dashes = screen.getAllByText('—')
+    expect(dashes.length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('renders $0.0000 for explicit zero cost (not em-dash)', () => {
+    render(
+      <ProgressSection
+        phases={PHASES}
+        currentPhaseIndex={2}
+        phaseLabels={LABELS}
+        costByPhase={{ p3: 0 }}
+      />,
+    )
+    expect(screen.getByText('$0.0000')).toBeInTheDocument()
+  })
 })

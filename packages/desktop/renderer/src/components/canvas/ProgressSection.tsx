@@ -5,15 +5,30 @@ export interface ProgressSectionProps {
   phases: readonly string[]
   currentPhaseIndex: number
   phaseLabels: Record<string, string>
+  /**
+   * P5-4: per-phase cost attribution. Keys typed loosely (Record<string,
+   * number>) here because the phase list passed in is already string-
+   * typed by the drawer (PHASES_ORDER is `readonly string[]`). Missing
+   * entry → em-dash; 0 → $0.0000; > 0 → $0.0xxx 4-decimal. Omit prop
+   * entirely → no cost column at all (back-compat for other callers).
+   */
+  costByPhase?: Partial<Record<string, number>>
+}
+
+function formatPhaseCost(value: number | undefined): string {
+  if (value === undefined) return '—'
+  return '$' + value.toFixed(4)
 }
 
 export function ProgressSection({
   phases,
   currentPhaseIndex,
   phaseLabels,
+  costByPhase,
 }: ProgressSectionProps) {
   const [collapsed, setCollapsed] = useState(false)
   const ratio = `${Math.max(0, currentPhaseIndex + 1)}/${phases.length}`
+  const showCost = costByPhase !== undefined
 
   return (
     <section className={`prs-section${collapsed ? ' prs-collapsed' : ''}`}>
@@ -52,6 +67,9 @@ export function ProgressSection({
                 </span>
                 <span className="prs-phase-label">{phaseLabels[p] ?? p}</span>
                 {isCurrent && <span className="prs-phase-pill">进行中</span>}
+                {showCost && (
+                  <span className="prs-phase-cost">{formatPhaseCost(costByPhase![p])}</span>
+                )}
               </li>
             )
           })}
