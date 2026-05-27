@@ -55,7 +55,16 @@ export interface ChatMessage {
   createdAt: string
   /** Populated for assistant messages when the underlying client returns usage info. */
   tokens?: { prompt: number; completion: number }
-  /** Per-message cost (USD). Populated when the underlying provider reports it (P5-4 will surface in UI). */
+  /**
+   * Per-message cost (USD float). Populated by `finalizePendingAssistant`
+   * when the underlying provider reports `usage.cost.total`. Undefined when
+   * legacy sessions persisted before P5-1 are loaded, or when a custom
+   * OpenAI-compat backend omits the cost block. NEVER `0` as a sentinel
+   * for missing — `0` means mock or zero-priced model and renders as
+   * `$0.0000`. Surfaced in Message chip, TranscriptDivision per-row, and
+   * (indirectly via LlmCallEvent fan-out on the MusesEvent bus)
+   * LogsDivision rows (P5-4).
+   */
   cost?: number
   /**
    * Passive per-message selection metadata. P5-5 writes this for UI/state

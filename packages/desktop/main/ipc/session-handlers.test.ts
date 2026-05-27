@@ -302,6 +302,57 @@ describe('SessionHandlers (basic 6 channels)', () => {
     )
   })
 
+  // P5-4 T2: cost lands atomically into BOTH ChatMessage.cost AND
+  // SessionEvent.detail.cost from the same stream-done value. P5-3
+  // already wired this via finalizePendingAssistant — these tests
+  // codify the invariant.
+  it('append-message writes cost atomically to ChatMessage and SessionEvent (P5-4 T2)', async () => {
+    const ref = await handlers.createScratch({})
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({
+      execute: vi.fn(),
+      stream: vi.fn(async (_req: AgentRuntimeRequest, callbacks: AgentRuntimeStreamCallbacks): Promise<AgentRuntimeResult> => {
+        callbacks.onTextDelta?.('Hi')
+        return {
+          content: 'Hi',
+          sessionId: 'mock-session-cost',
+          tokens: { prompt: 5, completion: 1 },
+          cost: 0.0042,
+        }
+      }),
+    }))
+    const result = await handlers.appendMessage({ sessionId: ref.id, text: 'hello' })
+    // ChatMessage.cost populated on assistant message
+    expect(result.assistantMsg.cost).toBe(0.0042)
+    // SessionEvent.detail.cost populated atomically (same value, same spread)
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const llmEvent = session.events.find((e) => e.type === 'llm-call')
+    expect(llmEvent?.detail?.cost).toBe(0.0042)
+    // Atomic invariant: ChatMessage.cost === SessionEvent.detail.cost
+    expect(result.assistantMsg.cost).toBe(llmEvent?.detail?.cost)
+  })
+
+  it('append-message leaves cost undefined when runtime returns no cost (P5-4 T2 — custom backend)', async () => {
+    const ref = await handlers.createScratch({})
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({
+      execute: vi.fn(),
+      stream: vi.fn(async (_req: AgentRuntimeRequest, callbacks: AgentRuntimeStreamCallbacks): Promise<AgentRuntimeResult> => {
+        callbacks.onTextDelta?.('Hi')
+        return {
+          content: 'Hi',
+          sessionId: 'mock-session-nocost',
+          tokens: { prompt: 5, completion: 1 },
+          // intentionally no cost field
+        }
+      }),
+    }))
+    const result = await handlers.appendMessage({ sessionId: ref.id, text: 'hello' })
+    expect(result.assistantMsg.cost).toBeUndefined()
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const llmEvent = session.events.find((e) => e.type === 'llm-call')
+    // SessionEvent.detail.cost also undefined (not 0 sentinel)
+    expect(llmEvent?.detail?.cost).toBeUndefined()
+  })
+
   it('append-message persists metadata on user msg + falls back to session default when override provider not in list', async () => {
     const ref = await handlers.createScratch({})
     let capturedRouteProvider: string | null = null

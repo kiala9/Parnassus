@@ -440,6 +440,40 @@ describe('SessionStore', () => {
     expect(() => store.delete({ id: 'session/../bad', scope: 'scratch' })).toThrow(/Invalid session id/)
     expect(() => store.rename({ id: '', scope: 'scratch', title: 'x' })).toThrow(/Invalid session id/)
   })
+
+  // P5-4 T2: legacy session JSON persisted before P5-1 added the cost
+  // field must load cleanly with `cost === undefined` (NOT 0, NOT NaN,
+  // NOT thrown). Backward-compat for sessions on disk pre-cost-tracking.
+  it('loads legacy session JSON with assistant messages missing cost field (P5-4 T2)', () => {
+    const ref = store.createScratch({})
+    const legacyJsonPath = join(scratchDir, `${ref.id}.json`)
+    const legacy: Session = {
+      id: ref.id,
+      title: 'legacy',
+      bookId: null,
+      scope: 'scratch' as SessionScope,
+      systemPromptKey: 'scratch-brainstorm',
+      createdAt: '2025-12-01T00:00:00.000Z',
+      updatedAt: '2025-12-01T00:00:00.000Z',
+      messages: [
+        {
+          id: 'msg-legacy-1',
+          role: 'assistant',
+          content: 'Hello from the past.',
+          createdAt: '2025-12-01T00:00:00.000Z',
+          tokens: { prompt: 5, completion: 3 },
+          // intentionally no `cost` field
+        },
+      ],
+      events: [],
+    }
+    writeFileSync(legacyJsonPath, JSON.stringify(legacy, null, 2), 'utf-8')
+
+    const loaded = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(loaded.messages[0]!.cost).toBeUndefined()
+    expect(loaded.messages[0]!.tokens).toEqual({ prompt: 5, completion: 3 })
+    expect(loaded.messages[0]!.content).toBe('Hello from the past.')
+  })
 })
 
 const pendingAssistantTmpDirs: string[] = []
