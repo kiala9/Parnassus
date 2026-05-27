@@ -20,6 +20,32 @@ cost surfaces in 4 UIs instead (Message chip / TranscriptDivision
 per-message / LogsDivision 5-col + footer / PipelineRunDrawer
 per-phase via ProgressSection).
 
+## §0.2 Errata (post-P5-5 ship, 2026-05-28)
+
+P5-2 (OAuth-ready schema) folded into P5-5 ship as T1 per master
+spec note "mergeable into one sub-project". `ProviderProfile.useOauth?`
++ `oauthTokenRef?` and `PresetProvider.oauthProviderKey?` landed as
+explicit type fields (not P5-2 standalone sub-project ship).
+
+**P5-5 scope narrowed**: ships OAuth for **openai-codex only**.
+`github-copilot` and `vertex-ai` deferred to P6+ when their preset
+entries are added — each requires UX work for additional credentials
+(domain selection / GCP project picker). `OAuthProviderKey` union
+retains all three for future-proofing the schema.
+
+**Provider-store v1→v2 migration intentionally skipped**: the new
+fields are optional, so legacy profiles load as `useOauth: undefined`
+which is semantically equivalent to `false`. Explicit schema bump
+deferred until a future change forces it.
+
+**Manual live-test gating**: OAuth flow requires real ChatGPT Plus
+account + browser interaction; not automated. Manual test plan:
+(1) macOS / Windows (safeStorage available); (2) ProviderForm openai
+preset → "通过 OAuth 登录" → browser auth → confirm tri-state
+advances to "OAuth 已启用"; (3) send chat message and verify
+`openai-codex-responses` is the actual provider on the wire (via
+verbose log).
+
 ---
 
 ## §1 Context

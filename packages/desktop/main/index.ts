@@ -271,6 +271,10 @@ void app.whenReady().then(async () => {
   // ProviderProfile via providerStore.update + broadcasts session-
   // updated so ProviderForm re-renders.
   const oauthStore = new OauthStore({})
+  // P5-5 T8: register OauthStore singleton with PipelineHost so every
+  // AgentRuntime built afterwards can dispatch OAuth profiles through
+  // pi-ai's openai-codex-responses transport + refresh on 401.
+  pipelineHost.setOauthStore(oauthStore)
   wireOauthHandlers({
     store: oauthStore,
     broadcast: makeBroadcast(),

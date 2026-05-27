@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { IconChevronDown } from '../icons'
 import type { ProviderProfile } from '../../../../shared/ipc-contract'
+import { OauthAuthSection } from './OauthAuthSection'
 
 // IconEye and IconEyeOff defined locally since they are not exported by icons.tsx
 const IconEye = ({ size = 16 }: { size?: number }) => (
@@ -40,6 +41,8 @@ export interface ProviderConnectionFormProps {
   envVarDefault?: string                  // from preset catalog
   requiresApiKey?: boolean                // from preset (default true)
   isCustom: boolean
+  /** P5-5: preset's oauthProviderKey when set — renders 身份验证 section. */
+  oauthProviderKey?: 'openai-codex' | 'github-copilot' | 'vertex-ai'
   onSave: (patch: Partial<ProviderProfile>) => Promise<void>
   onDelete?: () => Promise<void>          // custom only
   onTestDraft: (draft: ProviderProfile) => Promise<{ ok: boolean; latencyMs: number; error?: string }>
@@ -50,6 +53,7 @@ export function ProviderConnectionForm({
   envVarDefault,
   requiresApiKey = true,
   isCustom,
+  oauthProviderKey,
   onSave,
   onDelete,
   onTestDraft,
@@ -153,6 +157,15 @@ export function ProviderConnectionForm({
           </div>
         </div>
       )}
+
+      {/* P5-5 — OAuth tri-state section, only rendered for presets with oauthProviderKey */}
+      <OauthAuthSection
+        profile={profile}
+        {...(oauthProviderKey ? { oauthProviderKey } : {})}
+        onUseOauthChange={async (useOauth) => {
+          await onSave({ useOauth })
+        }}
+      />
 
       {isCustom && (
         <div className="prov-section">

@@ -11,7 +11,7 @@ import type {
 } from '@muses/writing-contracts'
 import type { EventBus } from '../events/event-bus.js'
 import type { VerbosePromptRecord } from '../audit-trail/verbose-prompt-logger.js'
-import type { ProviderStoreReadable } from './model-handle.js'
+import type { OauthStore, ProviderStoreReadable } from './model-handle.js'
 import {
   executeStreamWithInstrumentation,
   executeWithInstrumentation,
@@ -87,6 +87,14 @@ export type ApiCallLogHandler = (info: ApiCallLogInfo) => void
 export interface PiAiAgentRuntimeOptions {
   readonly verboseHandler?: VerboseCallHandler
   readonly apiCallLogHandler?: ApiCallLogHandler
+  /**
+   * P5-5: optional OAuth credentials store. When set, profiles with
+   * useOauth: true && oauthTokenRef set && preset.oauthProviderKey
+   * dispatch through pi-ai's openai-codex-responses transport using
+   * the stored access token. On 401, pi-runner calls
+   * oauthStore.refresh() and retries once.
+   */
+  readonly oauthStore?: OauthStore
 }
 
 export class PiAiAgentRuntime implements AgentRuntime {
@@ -103,6 +111,7 @@ export class PiAiAgentRuntime implements AgentRuntime {
       this.options.verboseHandler,
       req,
       this.options.apiCallLogHandler,
+      this.options.oauthStore,
     )
   }
 
@@ -117,6 +126,7 @@ export class PiAiAgentRuntime implements AgentRuntime {
       req,
       callbacks,
       this.options.apiCallLogHandler,
+      this.options.oauthStore,
     )
   }
 }

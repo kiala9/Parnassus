@@ -16,7 +16,10 @@
 import { app, safeStorage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
+import {
+  refreshOpenAICodexToken,
+  type OAuthCredentials,
+} from '@earendil-works/pi-ai/oauth'
 
 interface EncryptedEntry {
   providerId: string
@@ -133,6 +136,27 @@ export class OauthStore {
       store.credentials[ref] = { providerId: entry.providerId, plaintext: credentials }
     }
     this.writeBack(store)
+  }
+
+  /**
+   * P5-5 T7: refresh the OAuth access token via pi-ai's
+   * `refreshOpenAICodexToken`, persist the updated credentials, and
+   * return the new access token. Called by pi-runner on 401.
+   *
+   * Throws if no entry exists for the ref. Throws if pi-ai's refresh
+   * itself fails (treat as `OAuthExpired` upstream).
+   */
+  async refresh(ref: string): Promise<string> {
+    const store = this.readOrInit()
+    const entry = store.credentials[ref]
+    if (!entry) throw new Error(`OauthStore.refresh: ref not found: ${ref}`)
+    const current = this.get(ref)
+    if (!current) throw new Error(`OauthStore.refresh: cannot decrypt ref: ${ref}`)
+    // v1 supports openai-codex only; future github-copilot / vertex-ai
+    // would branch on entry.providerId here.
+    const fresh = await refreshOpenAICodexToken(current.refresh)
+    this.update(ref, fresh)
+    return fresh.access
   }
 
   /** Delete a ref entry. No-op if not present. */

@@ -1,17 +1,29 @@
 /**
  * model-handle — dispatches ProviderConfig + model slug to a pi-ai model handle.
  *
- * P5-1 only supports the API-key path through pi-ai.
- * OAuth branch is stubbed to throw; P5-5 fills it in.
+ * P5-1: API-key path through pi-ai (openai-completions).
+ * P5-5: OAuth Codex dispatch added (openai-codex-responses transport).
  */
 
 import { getModel as piGetModel } from '@earendil-works/pi-ai';
 import type { Model } from '@earendil-works/pi-ai';
 
-/** pi-ai Model<'openai-completions'> — what our handle returns regardless of the
- * builtin provider it queried. We force the OpenAI Chat Completions endpoint for
- * all our profiles because that's the universal OpenAI-compat protocol. */
-type OpenAiCompatModel = Model<'openai-completions'>;
+/**
+ * Union of API transports we return from getModelHandle:
+ *   - 'openai-completions': universal OpenAI Chat Completions (API-key path)
+ *   - 'openai-responses': OpenAI Responses API (OAuth Codex path uses this)
+ */
+type OpenAiCompatModel =
+  | Model<'openai-completions'>
+  | Model<'openai-responses'>;
+
+/** P5-5: OAuth credentials shape (matches pi-ai's @./oauth OAuthCredentials). */
+export interface OauthCredentials {
+  refresh: string;
+  access: string;
+  expires: number;
+  [key: string]: unknown;
+}
 
 /** Widened signature: pi-ai's generic getModel scopes modelId to keyof MODELS[TProvider],
  * but we accept arbitrary (provider, modelId) strings from user-configured profiles.
@@ -48,32 +60,91 @@ export interface ProviderStoreReadable {
   getPreset(id: string): PresetConfig | undefined;
 }
 
+/**
+ * P5-5: minimal OauthStore contract that getModelHandle + pi-runner
+ * call. Real implementation lives in packages/desktop/main/oauth/
+ * oauth-store.ts; keeping the contract narrow here avoids dragging
+ * Electron's safeStorage into writing-core's runtime.
+ */
 export interface OauthStore {
-  get(tokenRef: string): string;
+  /** Return decrypted credentials for the ref, or undefined if missing. */
+  get(tokenRef: string): OauthCredentials | undefined;
+  /**
+   * P5-5 T7: refresh the access token (delegates to pi-ai's refresh
+   * for the provider, persists updated credentials, returns new
+   * access token). Called by pi-runner on 401 responses to retry once.
+   */
+  refresh(tokenRef: string): Promise<string>;
 }
 
 export interface ModelHandle {
   readonly modelSlug: string;
-  readonly api: 'openai-completions';
+  /** API transport used by pi-runner to dispatch via `pi.complete({api, ...})`. */
+  readonly api: 'openai-completions' | 'openai-responses';
   readonly model: OpenAiCompatModel;
-  readonly apiKey: string;          // resolved from profile (env or manual)
+  readonly apiKey: string;          // resolved from profile (env / manual / OAuth access token)
+  /** P5-5: OAuth metadata when dispatched through the OAuth branch (else undefined). */
+  readonly oauth?: {
+    readonly providerKey: 'openai-codex' | 'github-copilot' | 'vertex-ai';
+    readonly tokenRef: string;
+  };
 }
 
 export function getModelHandle(
   profile: ProviderConfig,
   modelSlug: string,
   presetLookup: (id: string) => PresetConfig | undefined,
-  _oauthStore?: OauthStore,
+  oauthStore?: OauthStore,
 ): ModelHandle {
   const preset = profile.kind === 'preset' && profile.presetId
     ? presetLookup(profile.presetId)
     : undefined;
 
-  // OAuth branch — stub in P5-1, real in P5-5
+  // P5-5: OAuth Codex branch — when profile says useOauth, has a token
+  // ref, and the preset declares an oauthProviderKey, dispatch via
+  // pi-ai's openai-codex-responses transport using the OAuth access
+  // token as Bearer. pi-runner's 401 hook (P5-5 T7) handles refresh.
   if (profile.useOauth && profile.oauthTokenRef && preset?.oauthProviderKey) {
-    throw new Error(
-      'OAuthNotYetSupported: model-handle OAuth dispatch is not yet supported',
-    );
+    if (!oauthStore) {
+      throw new Error(
+        'OAuthMissingStore: getModelHandle called for OAuth profile without an OauthStore',
+      );
+    }
+    const credentials = oauthStore.get(profile.oauthTokenRef);
+    if (!credentials) {
+      throw new Error(
+        `OAuthMissingToken: no credentials persisted for oauthTokenRef ${profile.oauthTokenRef}`,
+      );
+    }
+    // Defensive: custom providers cannot reach this branch (no preset),
+    // but assert for clarity in case caller mis-narrows.
+    if (profile.kind !== 'preset') {
+      throw new Error('OAuthUnsupportedPreset: OAuth dispatch requires preset profile');
+    }
+    const piHit = looseGetModel('openai-codex-responses', modelSlug);
+    if (!piHit) {
+      throw new Error(
+        `OAuthUnknownModel: openai-codex-responses has no model ${modelSlug}`,
+      );
+    }
+    // Force api='openai-responses' (Codex transport) + use the OAuth-
+    // provider's native baseUrl (pi-ai's getModel returns it; we don't
+    // override with profile.baseURL because OAuth flows are bound to
+    // OpenAI's own infra, not arbitrary proxies).
+    const model = {
+      ...piHit,
+      api: 'openai-responses' as const,
+    } as Model<'openai-responses'>;
+    return {
+      modelSlug,
+      api: 'openai-responses',
+      model,
+      apiKey: credentials.access,  // Bearer token; refreshed by pi-runner on 401
+      oauth: {
+        providerKey: preset.oauthProviderKey,
+        tokenRef: profile.oauthTokenRef,
+      },
+    };
   }
 
   // API-key path

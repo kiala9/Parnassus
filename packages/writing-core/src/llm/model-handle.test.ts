@@ -3,22 +3,37 @@ import { getModelHandle } from './model-handle.js'
 import type { ProviderConfig, PresetConfig } from './model-handle.js'
 
 vi.mock('@earendil-works/pi-ai', () => ({
-  getModel: vi.fn((provider, slug) =>
-    provider === 'openai' && slug === 'gpt-5'
-      ? {
-          id: 'gpt-5',
-          name: 'GPT-5',
-          api: 'openai-responses',
-          provider: 'openai',
-          baseUrl: 'https://api.openai.com/v1',
-          cost: { input: 1, output: 4, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 400000,
-          maxTokens: 16384,
-          reasoning: true,
-          input: ['text'],
-        }
-      : undefined
-  ),
+  getModel: vi.fn((provider, slug) => {
+    if (provider === 'openai' && slug === 'gpt-5') {
+      return {
+        id: 'gpt-5',
+        name: 'GPT-5',
+        api: 'openai-responses',
+        provider: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        cost: { input: 1, output: 4, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 400000,
+        maxTokens: 16384,
+        reasoning: true,
+        input: ['text'],
+      }
+    }
+    if (provider === 'openai-codex-responses' && slug === 'gpt-5') {
+      return {
+        id: 'gpt-5',
+        name: 'GPT-5 (Codex)',
+        api: 'openai-responses',
+        provider: 'openai-codex-responses',
+        baseUrl: 'https://chatgpt.com/backend-api/codex',
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 400000,
+        maxTokens: 16384,
+        reasoning: true,
+        input: ['text'],
+      }
+    }
+    return undefined
+  }),
 }))
 
 const presets: readonly PresetConfig[] = [
@@ -112,7 +127,9 @@ describe('getModelHandle', () => {
     })
   })
 
-  it('5. useOauth=true + oauthTokenRef + preset.oauthProviderKey -> throws OAuthNotYetSupported', () => {
+  // P5-5 T6: OAuth Codex dispatch. Tests 5-9 cover all branches of
+  // the OAuth path defensively.
+  it('5. useOauth + oauthTokenRef + preset.oauthProviderKey + oauthStore -> OAuth dispatch via openai-codex-responses', () => {
     const profile: ProviderConfig = {
       id: 'p1',
       kind: 'preset',
@@ -123,10 +140,22 @@ describe('getModelHandle', () => {
       useOauth: true,
       oauthTokenRef: 'ref-token-123',
     }
-    expect(() => getModelHandle(profile, 'gpt-5', presetLookup)).toThrow(/OAuthNotYetSupported/)
+    const store = {
+      get: vi.fn(() => ({
+        refresh: 'rt',
+        access: 'at-bearer-xyz',
+        expires: Date.now() + 3600_000,
+      })),
+    }
+    const result = getModelHandle(profile, 'gpt-5', presetLookup, store)
+    expect(result.api).toBe('openai-responses')
+    expect(result.apiKey).toBe('at-bearer-xyz')
+    expect(result.oauth).toEqual({ providerKey: 'openai-codex', tokenRef: 'ref-token-123' })
+    expect(result.model.provider).toBe('openai-codex-responses')
+    expect(store.get).toHaveBeenCalledWith('ref-token-123')
   })
 
-  it('6. useOauth=true + oauthTokenRef + preset without oauthProviderKey -> falls through to API-key path', () => {
+  it('6. useOauth=true + preset without oauthProviderKey -> falls through to API-key path', () => {
     const profile: ProviderConfig = {
       id: 'p2',
       kind: 'preset',
@@ -140,5 +169,52 @@ describe('getModelHandle', () => {
     const result = getModelHandle(profile, 'gpt-5', presetLookup)
     expect(result.api).toBe('openai-completions')
     expect(result.apiKey).toBe('sk-deepseek')
+    expect(result.oauth).toBeUndefined()
+  })
+
+  it('7. useOauth + token + preset OAuth + no oauthStore -> throws OAuthMissingStore', () => {
+    const profile: ProviderConfig = {
+      id: 'p1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      useOauth: true,
+      oauthTokenRef: 'ref-token-123',
+    }
+    expect(() => getModelHandle(profile, 'gpt-5', presetLookup)).toThrow(/OAuthMissingStore/)
+  })
+
+  it('8. useOauth + token + preset OAuth + store has no entry -> throws OAuthMissingToken', () => {
+    const profile: ProviderConfig = {
+      id: 'p1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      useOauth: true,
+      oauthTokenRef: 'ref-missing',
+    }
+    const store = { get: vi.fn(() => undefined) }
+    expect(() => getModelHandle(profile, 'gpt-5', presetLookup, store)).toThrow(/OAuthMissingToken/)
+  })
+
+  it('9. useOauth + token + preset OAuth + unknown slug -> throws OAuthUnknownModel', () => {
+    const profile: ProviderConfig = {
+      id: 'p1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      useOauth: true,
+      oauthTokenRef: 'ref-1',
+    }
+    const store = {
+      get: vi.fn(() => ({ refresh: 'r', access: 'a', expires: Date.now() + 3600_000 })),
+    }
+    expect(() => getModelHandle(profile, 'not-a-real-codex-model', presetLookup, store)).toThrow(/OAuthUnknownModel/)
   })
 })

@@ -2,6 +2,7 @@ import {
   EventBus,
   PiAiAgentRuntime,
   type AgentRuntime,
+  type OauthStore,
   type PresetConfig,
   type ProviderConfig,
   type ProviderStoreReadable,
@@ -45,6 +46,9 @@ export class ProviderStoreAdapter implements ProviderStoreReadable {
 
 export class PipelineHost {
   readonly bus = new EventBus()
+  /** P5-5 T8: set via setOauthStore at app boot — wires the real
+   *  OauthStore singleton into every AgentRuntime built afterwards. */
+  private oauthStore: OauthStore | undefined = undefined
 
   private constructor() {}
 
@@ -53,11 +57,20 @@ export class PipelineHost {
     return _instance
   }
 
+  /** P5-5 T8: register the global OauthStore singleton (called once at
+   *  app boot from main/index.ts after wireOauthHandlers). */
+  setOauthStore(store: OauthStore): void {
+    this.oauthStore = store
+  }
+
   buildAgentRuntime(bus: EventBus = this.bus): AgentRuntime {
     return new PiAiAgentRuntime(
       new ProviderStoreAdapter(providerStore),
       bus,
-      { apiCallLogHandler: broadcastApiCallLog },
+      {
+        apiCallLogHandler: broadcastApiCallLog,
+        ...(this.oauthStore ? { oauthStore: this.oauthStore } : {}),
+      },
     )
   }
 

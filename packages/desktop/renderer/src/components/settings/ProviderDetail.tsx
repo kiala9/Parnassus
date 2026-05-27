@@ -102,6 +102,7 @@ export function ProviderDetail({ providerId }: ProviderDetailProps) {
           profile={profile}
           {...(preset?.envVar ? { envVarDefault: preset.envVar } : {})}
           {...(preset?.requiresApiKey === false ? { requiresApiKey: false } : {})}
+          {...(preset?.oauthProviderKey ? { oauthProviderKey: preset.oauthProviderKey } : {})}
           isCustom={isCustom}
           onSave={handleSave}
           {...(handleDelete ? { onDelete: handleDelete } : {})}

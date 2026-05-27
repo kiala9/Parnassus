@@ -24,7 +24,7 @@ import type {
   VerboseCallHandler,
 } from './agent-runtime.js'
 import { getModelHandle } from './model-handle.js'
-import type { ModelHandle, ProviderStoreReadable } from './model-handle.js'
+import type { ModelHandle, OauthStore, ProviderStoreReadable } from './model-handle.js'
 
 type UsageWithOptionalCost = Partial<Omit<Usage, 'cost'>> & {
   readonly cost?: Partial<Usage['cost']>
@@ -38,12 +38,23 @@ interface CallArtifacts {
   readonly cost: number | undefined
 }
 
+/**
+ * P5-5 T7: detect 401 (auth) errors from pi-ai's complete/stream so
+ * we can refresh the OAuth token and retry once.
+ */
+function looksLikeAuthError(err: unknown): boolean {
+  if (!err) return false
+  const message = err instanceof Error ? err.message : String(err)
+  return /\b401\b|unauthor|invalid_token|expired/i.test(message)
+}
+
 export async function executeWithInstrumentation(
   providerStore: ProviderStoreReadable,
   bus: EventBus,
   verboseHandler: VerboseCallHandler | undefined,
   req: AgentRuntimeRequest,
   apiCallLogHandler?: ApiCallLogHandler,
+  oauthStore?: OauthStore,
 ): Promise<AgentRuntimeResult> {
   const profile = providerStore.get(req.route.provider)
   if (!profile) {
@@ -54,6 +65,7 @@ export async function executeWithInstrumentation(
     profile,
     req.route.model,
     (id) => providerStore.getPreset(id),
+    oauthStore,
   )
 
   const start = Date.now()
@@ -100,21 +112,43 @@ export async function executeWithInstrumentation(
   }
 
   try {
-    const response = await complete(
-      modelHandle.model,
-      toPiAiContext(req, modelHandle),
-      {
-        apiKey: modelHandle.apiKey,
-        temperature: req.route.temperature,
-        ...(req.route.maxTokens !== undefined
-          ? { maxTokens: req.route.maxTokens }
-          : {}),
-        ...(req.reasoningEffort !== undefined
-          ? { reasoning: req.reasoningEffort }
-          : {}),
-        ...(req.signal ? { signal: req.signal } : {}),
-      },
-    )
+    const callOptions = (apiKey: string) => ({
+      apiKey,
+      temperature: req.route.temperature,
+      ...(req.route.maxTokens !== undefined
+        ? { maxTokens: req.route.maxTokens }
+        : {}),
+      ...(req.reasoningEffort !== undefined
+        ? { reasoning: req.reasoningEffort }
+        : {}),
+      ...(req.signal ? { signal: req.signal } : {}),
+    })
+    let response
+    try {
+      response = await complete(
+        modelHandle.model,
+        toPiAiContext(req, modelHandle),
+        callOptions(modelHandle.apiKey),
+      )
+    } catch (err) {
+      // P5-5 T7: 401 → refresh OAuth token → retry once. Only kicks
+      // in when the handle came through the OAuth dispatch branch
+      // (modelHandle.oauth set) AND an oauthStore is available.
+      if (
+        modelHandle.oauth &&
+        oauthStore &&
+        looksLikeAuthError(err)
+      ) {
+        const newAccess = await oauthStore.refresh(modelHandle.oauth.tokenRef)
+        response = await complete(
+          modelHandle.model,
+          toPiAiContext(req, modelHandle),
+          callOptions(newAccess),
+        )
+      } else {
+        throw err
+      }
+    }
     assertProviderResponseOk(response)
     const artifacts = collectArtifacts(response, modelHandle)
     const isSilentFailure =
@@ -221,6 +255,7 @@ export async function executeStreamWithInstrumentation(
   req: AgentRuntimeRequest,
   callbacks: AgentRuntimeStreamCallbacks,
   apiCallLogHandler?: ApiCallLogHandler,
+  oauthStore?: OauthStore,
 ): Promise<AgentRuntimeResult> {
   const profile = providerStore.get(req.route.provider)
   if (!profile) {
@@ -231,6 +266,7 @@ export async function executeStreamWithInstrumentation(
     profile,
     req.route.model,
     (id) => providerStore.getPreset(id),
+    oauthStore,
   )
 
   const start = Date.now()
