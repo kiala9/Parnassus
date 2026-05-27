@@ -75,7 +75,7 @@ export function MessageActions({
       {role === 'assistant' && (
         <>
           {isLastAssistant && (
-            <ActionButton title="重试" disabled={disabled || !onRetry} onClick={onRetry}>
+            <ActionButton title="重试（原模型）" disabled={disabled || !onRetry} onClick={onRetry}>
               <IconRetry size={12} />
             </ActionButton>
           )}
