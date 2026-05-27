@@ -1,9 +1,11 @@
+import * as piAi from '@earendil-works/pi-ai'
 import { calculateCost, complete } from '@earendil-works/pi-ai'
 import type {
   AssistantMessage,
   Context,
   Message,
   TextContent,
+  ThinkingContent,
   Usage,
 } from '@earendil-works/pi-ai'
 import type {
@@ -17,6 +19,7 @@ import { genId, nowIso } from '../util/id.js'
 import type {
   AgentRuntimeRequest,
   AgentRuntimeResult,
+  AgentRuntimeStreamCallbacks,
   ApiCallLogHandler,
   VerboseCallHandler,
 } from './agent-runtime.js'
@@ -211,6 +214,235 @@ export async function executeWithInstrumentation(
   }
 }
 
+export async function executeStreamWithInstrumentation(
+  providerStore: ProviderStoreReadable,
+  bus: EventBus,
+  verboseHandler: VerboseCallHandler | undefined,
+  req: AgentRuntimeRequest,
+  callbacks: AgentRuntimeStreamCallbacks,
+  apiCallLogHandler?: ApiCallLogHandler,
+): Promise<AgentRuntimeResult> {
+  const profile = providerStore.get(req.route.provider)
+  if (!profile) {
+    throw new Error(`ProviderNotFound: ${req.route.provider}`)
+  }
+
+  const modelHandle = getModelHandle(
+    profile,
+    req.route.model,
+    (id) => providerStore.getPreset(id),
+  )
+
+  const start = Date.now()
+  const promptHash = hashMessages(
+    req.messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+    })),
+  )
+
+  if (!req.route.matched) {
+    bus.emit({
+      type: 'degradation',
+      eventId: genId('deg'),
+      timestamp: nowIso(),
+      bookId: req.bookId,
+      ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+      source: 'router',
+      reason: 'no route matched the query; fell back to defaults',
+      attemptedAction: `route for agent=${req.agent}`,
+      fallbackAction: `using defaults model=${req.route.model}`,
+    })
+  }
+
+  const sessionId = req.sessionId ?? genId('session')
+
+  if (apiCallLogHandler) {
+    try {
+      apiCallLogHandler({
+        agent: String(req.agent),
+        stage: String(req.stage),
+        provider: req.route.provider,
+        modelSlug: modelHandle.model.id,
+        baseURL: modelHandle.model.baseUrl ?? '',
+        api: modelHandle.model.api,
+        reasoning: Boolean(
+          (modelHandle.model as { reasoning?: boolean }).reasoning,
+        ),
+        ...(req.reasoningEffort !== undefined
+          ? { reasoningEffort: req.reasoningEffort }
+          : {}),
+        temperature: req.route.temperature,
+        ...(req.route.maxTokens !== undefined
+          ? { maxTokens: req.route.maxTokens }
+          : {}),
+      })
+    } catch {
+      // never let a logging hook break the LLM call
+    }
+  }
+
+  let text = ''
+  let thinking = ''
+
+  try {
+    throwIfAborted(req.signal)
+    const stream = piAi.stream(
+      modelHandle.model,
+      toPiAiContext(req, modelHandle),
+      {
+        apiKey: modelHandle.apiKey,
+        temperature: req.route.temperature,
+        ...(req.route.maxTokens !== undefined
+          ? { maxTokens: req.route.maxTokens }
+          : {}),
+        ...(req.reasoningEffort !== undefined
+          ? { reasoning: req.reasoningEffort }
+          : {}),
+        ...(req.signal ? { signal: req.signal } : {}),
+      },
+    )
+
+    let finalMessage: AssistantMessage | undefined
+    for await (const event of stream) {
+      throwIfAborted(req.signal)
+
+      switch (event.type) {
+        case 'text_delta': {
+          text += event.delta
+          callbacks.onTextDelta?.(event.delta)
+          throwIfAborted(req.signal)
+          break
+        }
+        case 'thinking_delta': {
+          thinking += event.delta
+          callbacks.onThinkingDelta?.(event.delta)
+          throwIfAborted(req.signal)
+          break
+        }
+        case 'done': {
+          finalMessage = event.message
+          break
+        }
+        case 'error': {
+          finalMessage = event.error
+          assertProviderResponseOk(event.error)
+          break
+        }
+        default:
+          break
+      }
+    }
+
+    const artifacts = finalMessage
+      ? collectArtifacts(finalMessage, modelHandle)
+      : {
+          content: text,
+          usage: undefined,
+          promptTokens: 0,
+          completionTokens: 0,
+          cost: undefined,
+        }
+    const content = text.length > 0 ? text : artifacts.content
+    const observedThinking =
+      thinking.length > 0 || !finalMessage
+        ? thinking
+        : collectThinking(finalMessage)
+    const isSilentFailure =
+      content.trim().length === 0 && observedThinking.trim().length === 0
+
+    if (isSilentFailure) {
+      bus.emit({
+        type: 'degradation',
+        eventId: genId('deg'),
+        timestamp: nowIso(),
+        bookId: req.bookId,
+        ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+        source: 'pi-runner.silentFailureDetection',
+        reason:
+          'LLM stream returned empty content and empty thinking — likely provider quota '
+          + 'exhausted, upstream rate limit, or a stub provider that forgot to '
+          + 'report failures explicitly',
+        attemptedAction:
+          `${req.agent} ${req.stage} via ${req.route.provider}/${req.route.model}`,
+        fallbackAction:
+          'LlmCallEvent marked status:degraded; caller receives empty response',
+      })
+    }
+
+    const status: LlmCallStatus = isSilentFailure
+      ? 'degraded'
+      : req.route.matched
+        ? 'success'
+        : 'degraded'
+
+    const event = makeLlmCallEvent({
+      req,
+      promptHash,
+      start,
+      status,
+      usage: artifacts.usage,
+      promptTokens: artifacts.promptTokens,
+      completionTokens: artifacts.completionTokens,
+      cost: artifacts.cost,
+    })
+    bus.emit(event)
+
+    if (verboseHandler) {
+      try {
+        verboseHandler({
+          event,
+          messages: req.messages.map((message) => ({
+            role: message.role,
+            content: message.content,
+          })),
+          response: content,
+        })
+      } catch (verboseErr) {
+        bus.emit({
+          type: 'degradation',
+          eventId: genId('deg'),
+          timestamp: nowIso(),
+          bookId: req.bookId,
+          ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+          source: 'pi-runner.verbosePromptLogger',
+          reason:
+            verboseErr instanceof Error
+              ? verboseErr.message
+              : String(verboseErr),
+          attemptedAction: 'write verbose prompt log to disk',
+          fallbackAction:
+            'logged via degradation event; LLM call result still returned',
+        })
+      }
+    }
+
+    return {
+      content,
+      sessionId,
+      ...(artifacts.usage
+        ? {
+            tokens: {
+              prompt: artifacts.promptTokens,
+              completion: artifacts.completionTokens,
+            },
+          }
+        : {}),
+      ...(artifacts.cost !== undefined ? { cost: artifacts.cost } : {}),
+    }
+  } catch (err) {
+    const event = makeLlmCallEvent({
+      req,
+      promptHash,
+      start,
+      status: 'failed',
+      errorMessage: err instanceof Error ? err.message : String(err),
+    })
+    bus.emit(event)
+    throw err
+  }
+}
+
 function assertProviderResponseOk(response: AssistantMessage): void {
   if (response.stopReason !== 'error' && response.stopReason !== 'aborted') {
     return
@@ -275,6 +507,13 @@ function collectArtifacts(
   }
 }
 
+function collectThinking(response: AssistantMessage): string {
+  return response.content
+    .filter((block): block is ThinkingContent => block.type === 'thinking')
+    .map((block) => block.thinking)
+    .join('')
+}
+
 function resolveCost(
   modelHandle: ModelHandle,
   usage: UsageWithOptionalCost | undefined,
@@ -311,6 +550,13 @@ function isCompleteUsage(
     && typeof usage.totalTokens === 'number'
     && usage.cost !== undefined
   )
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (!signal?.aborted) return
+  const err = new Error('aborted')
+  err.name = 'AbortError'
+  throw err
 }
 
 function zeroUsage(): Usage {

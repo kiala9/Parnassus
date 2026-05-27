@@ -12,7 +12,10 @@ import type {
 import type { EventBus } from '../events/event-bus.js'
 import type { VerbosePromptRecord } from '../audit-trail/verbose-prompt-logger.js'
 import type { ProviderStoreReadable } from './model-handle.js'
-import { executeWithInstrumentation } from './pi-runner.js'
+import {
+  executeStreamWithInstrumentation,
+  executeWithInstrumentation,
+} from './pi-runner.js'
 
 export interface AgentRuntimeStreamCallbacks {
   onTextDelta?: (delta: string) => void
@@ -103,7 +106,17 @@ export class PiAiAgentRuntime implements AgentRuntime {
     )
   }
 
-  async stream(_req: AgentRuntimeRequest, _callbacks: AgentRuntimeStreamCallbacks): Promise<AgentRuntimeResult> {
-    throw new Error('PiAiAgentRuntime.stream not yet implemented (T3 fills this in)')
+  async stream(
+    req: AgentRuntimeRequest,
+    callbacks: AgentRuntimeStreamCallbacks,
+  ): Promise<AgentRuntimeResult> {
+    return executeStreamWithInstrumentation(
+      this.providerStore,
+      this.bus,
+      this.options.verboseHandler,
+      req,
+      callbacks,
+      this.options.apiCallLogHandler,
+    )
   }
 }

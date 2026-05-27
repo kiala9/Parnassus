@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MusesEvent } from '@muses/writing-contracts'
 import { EventBus } from '../events/event-bus.js'
-import { executeWithInstrumentation } from './pi-runner.js'
+import {
+  executeStreamWithInstrumentation,
+  executeWithInstrumentation,
+} from './pi-runner.js'
 import type { AgentRuntimeRequest } from './agent-runtime.js'
 import type {
   PresetConfig,
@@ -13,12 +16,14 @@ const piAiMocks = vi.hoisted(() => ({
   calculateCost: vi.fn(),
   complete: vi.fn(),
   getModel: vi.fn(),
+  stream: vi.fn(),
 }))
 
 vi.mock('@earendil-works/pi-ai', () => ({
   calculateCost: piAiMocks.calculateCost,
   complete: piAiMocks.complete,
   getModel: piAiMocks.getModel,
+  stream: piAiMocks.stream,
 }))
 
 function makeBus(): { bus: EventBus; events: MusesEvent[] } {
@@ -102,6 +107,7 @@ beforeEach(() => {
   piAiMocks.complete.mockReset()
   piAiMocks.getModel.mockReset()
   piAiMocks.getModel.mockReturnValue(undefined)
+  piAiMocks.stream.mockReset()
 })
 
 describe('executeWithInstrumentation', () => {
@@ -351,5 +357,138 @@ describe('executeWithInstrumentation', () => {
     expect(result.cost).toBeUndefined()
     const llmCall = events.find((event) => event.type === 'llm.call')
     expect(Object.prototype.hasOwnProperty.call(llmCall, 'cost')).toBe(false)
+  })
+})
+
+describe('executeStreamWithInstrumentation', () => {
+  it('emits text and thinking deltas in event order and returns final usage', async () => {
+    const { bus, events } = makeBus()
+    const fakeStream = async function* () {
+      yield { type: 'thinking_delta', delta: 'analyzing' } as const
+      yield { type: 'text_delta', delta: 'Hi' } as const
+      yield { type: 'text_delta', delta: ' world' } as const
+      yield {
+        type: 'done',
+        reason: 'stop',
+        message: responseWithText('Hi world', 0.0001),
+      } as const
+    }
+    piAiMocks.stream.mockImplementation(() => fakeStream())
+    const seenText: string[] = []
+    const seenThink: string[] = []
+
+    const result = await executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq(),
+      {
+        onTextDelta: (d) => seenText.push(d),
+        onThinkingDelta: (d) => seenThink.push(d),
+      },
+    )
+
+    expect(seenText).toEqual(['Hi', ' world'])
+    expect(seenThink).toEqual(['analyzing'])
+    expect(result.content).toBe('Hi world')
+    expect(result.tokens).toEqual({ prompt: 100, completion: 50 })
+    expect(result.cost).toBe(0.0001)
+    const llmCall = events.find((e) => e.type === 'llm.call')
+    expect(llmCall).toMatchObject({
+      status: 'success',
+      tokens: { prompt: 100, completion: 50 },
+      cost: 0.0001,
+    })
+  })
+
+  it('throws AbortError when signal aborts mid-stream', async () => {
+    const { bus, events } = makeBus()
+    const fakeStream = async function* () {
+      yield { type: 'text_delta', delta: 'partial' } as const
+      yield { type: 'text_delta', delta: 'never' } as const
+    }
+    piAiMocks.stream.mockImplementation(() => fakeStream())
+    const controller = new AbortController()
+
+    await expect(
+      executeStreamWithInstrumentation(
+        providerStore,
+        bus,
+        undefined,
+        baseReq({ signal: controller.signal }),
+        {
+          onTextDelta: (d) => {
+            if (d === 'partial') controller.abort()
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+
+    const llmCall = events.find((e) => e.type === 'llm.call')
+    expect(llmCall).toMatchObject({
+      status: 'failed',
+      errorMessage: expect.stringMatching(/abort/i),
+    })
+  })
+
+  it('throws underlying error when pi-ai stream throws and emits failed llm.call', async () => {
+    const { bus, events } = makeBus()
+    piAiMocks.stream.mockImplementation(() => {
+      throw new Error('pi-ai network failure')
+    })
+
+    await expect(
+      executeStreamWithInstrumentation(
+        providerStore,
+        bus,
+        undefined,
+        baseReq(),
+        {},
+      ),
+    ).rejects.toThrow('pi-ai network failure')
+
+    const llmCall = events.find((e) => e.type === 'llm.call')
+    expect(llmCall).toMatchObject({
+      status: 'failed',
+      errorMessage: 'pi-ai network failure',
+    })
+  })
+
+  it('treats empty content + empty thinking as silent-failure degradation', async () => {
+    const { bus, events } = makeBus()
+    const fakeStream = async function* () {
+      yield {
+        type: 'done',
+        reason: 'stop',
+        message: {
+          ...responseWithText(''),
+          content: [],
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+          },
+        },
+      } as const
+    }
+    piAiMocks.stream.mockImplementation(() => fakeStream())
+
+    const result = await executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq(),
+      {},
+    )
+
+    expect(result.content).toBe('')
+    const degradation = events.find((e) => e.type === 'degradation')
+    expect(degradation).toMatchObject({
+      source: 'pi-runner.silentFailureDetection',
+    })
+    const llmCall = events.find((e) => e.type === 'llm.call')
+    expect(llmCall).toMatchObject({ status: 'degraded' })
   })
 })
