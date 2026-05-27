@@ -2201,8 +2201,10 @@
 }
 
 /* ─── P5-7: generic modal chrome (used by FetchModelsModal) ─── */
+/* Uses settings 4-tier color stack: panel > app > sidebar > rail.
+ * Modal floats above everything → --color-panel (highest tier). */
 .modal-box {
-  background: var(--surface);
+  background: var(--color-panel);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
@@ -2257,7 +2259,7 @@
   gap: 8px;
   padding: 12px 18px;
   border-top: 1px solid var(--border-subtle);
-  background: var(--surface-hover);
+  background: var(--color-panel-muted);
 }
 
 /* FetchModelsModal specific */
@@ -2271,7 +2273,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: 7px;
   padding: 4px;
-  background: var(--surface-hover);
+  background: var(--color-app);
 }
 .fetch-model-row {
   display: flex;
