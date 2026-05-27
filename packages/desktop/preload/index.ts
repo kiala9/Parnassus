@@ -143,6 +143,18 @@ const api = {
       ipcRenderer.invoke('provider:test-draft', profile),
     testAll: (): Promise<Record<string, ProviderTestResult>> =>
       ipcRenderer.invoke('provider:test-all'),
+    testModel: (
+      providerId: string,
+      modelSlug: string,
+    ): Promise<ProviderTestResult> =>
+      ipcRenderer.invoke('provider:test-model', {
+        providerId,
+        modelSlug,
+      } satisfies IpcRequest['provider:test-model']),
+    fetchModels: (
+      input: IpcRequest['provider:fetch-models'],
+    ): Promise<IpcResponse['provider:fetch-models']> =>
+      ipcRenderer.invoke('provider:fetch-models', input),
   },
   prompts: {
     list: (): Promise<IpcResponse['prompts:list']> =>

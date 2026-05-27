@@ -348,6 +348,10 @@ export interface IpcRequest {
   'provider:test': { providerId: string }
   'provider:test-draft':    ProviderProfile
   'provider:test-all':      undefined
+  'provider:test-model':    { providerId: string; modelSlug: string }
+  'provider:fetch-models':
+    | { kind: 'persisted'; providerId: string }
+    | { kind: 'draft'; profile: ProviderProfile }
 
   // P4-3: prompts
   'prompts:list':                  undefined
@@ -479,6 +483,13 @@ export interface IpcResponse {
   'provider:test': ProviderTestResult
   'provider:test-draft':    ProviderTestResult
   'provider:test-all':      Record<string, ProviderTestResult>
+  'provider:test-model':    ProviderTestResult
+  'provider:fetch-models': {
+    ok: boolean
+    models?: Array<{ slug: string; alreadyAdded: boolean }>
+    error?: string
+    latencyMs: number
+  }
 
   // P4-3: prompts
   'prompts:list':                  { prompts: Prompt[]; roleBindings: RoleBindings }
