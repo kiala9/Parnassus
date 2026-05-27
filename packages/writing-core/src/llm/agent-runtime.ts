@@ -45,8 +45,27 @@ export interface AgentRuntimeResult {
 
 export type VerboseCallHandler = (record: VerbosePromptRecord) => void
 
+/** Snapshot of the actual model + request shape sent to the upstream API.
+ * Emitted from pi-runner immediately before `complete()` is invoked, so the
+ * caller can verify what model slug + reasoning config actually hit the wire
+ * (rather than whatever the user thought they'd configured). */
+export interface ApiCallLogInfo {
+  readonly agent: string
+  readonly stage: string
+  readonly provider: string
+  readonly modelSlug: string
+  readonly baseURL: string
+  readonly api: string
+  readonly reasoning: boolean
+  readonly temperature: number
+  readonly maxTokens?: number
+}
+
+export type ApiCallLogHandler = (info: ApiCallLogInfo) => void
+
 export interface PiAiAgentRuntimeOptions {
   readonly verboseHandler?: VerboseCallHandler
+  readonly apiCallLogHandler?: ApiCallLogHandler
 }
 
 export class PiAiAgentRuntime implements AgentRuntime {
@@ -62,6 +81,7 @@ export class PiAiAgentRuntime implements AgentRuntime {
       this.bus,
       this.options.verboseHandler,
       req,
+      this.options.apiCallLogHandler,
     )
   }
 }

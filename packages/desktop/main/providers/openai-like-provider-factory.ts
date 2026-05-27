@@ -9,6 +9,7 @@ import {
 import type { ResolvedRoute } from '@muses/writing-contracts'
 import type { ProviderProfile } from '../../shared/ipc-contract'
 import { PRESET_CATALOG } from './preset-catalog'
+import { broadcastApiCallLog } from './api-call-logger'
 
 export interface ProviderTestClient {
   chat(
@@ -18,7 +19,11 @@ export interface ProviderTestClient {
 }
 
 export function createClientFromProfile(profile: ProviderProfile): ProviderTestClient {
-  const runtime = new PiAiAgentRuntime(new SingleProfileStore(profile), new EventBus())
+  const runtime = new PiAiAgentRuntime(
+    new SingleProfileStore(profile),
+    new EventBus(),
+    { apiCallLogHandler: broadcastApiCallLog },
+  )
   return {
     async chat(messages, route) {
       const result = await runtime.execute({

@@ -10,6 +10,7 @@ import type { MusesEvent } from '@muses/writing-contracts'
 import type { ProviderProfile, PresetProvider } from '../shared/ipc-contract'
 import { providerStore } from './providers/provider-store'
 import { PRESET_CATALOG } from './providers/preset-catalog'
+import { broadcastApiCallLog } from './providers/api-call-logger'
 
 let _instance: PipelineHost | null = null
 
@@ -56,6 +57,7 @@ export class PipelineHost {
     return new PiAiAgentRuntime(
       new ProviderStoreAdapter(providerStore),
       bus,
+      { apiCallLogHandler: broadcastApiCallLog },
     )
   }
 

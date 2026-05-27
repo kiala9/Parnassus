@@ -17,6 +17,7 @@ import { genId, nowIso } from '../util/id.js'
 import type {
   AgentRuntimeRequest,
   AgentRuntimeResult,
+  ApiCallLogHandler,
   VerboseCallHandler,
 } from './agent-runtime.js'
 import { getModelHandle } from './model-handle.js'
@@ -39,6 +40,7 @@ export async function executeWithInstrumentation(
   bus: EventBus,
   verboseHandler: VerboseCallHandler | undefined,
   req: AgentRuntimeRequest,
+  apiCallLogHandler?: ApiCallLogHandler,
 ): Promise<AgentRuntimeResult> {
   const profile = providerStore.get(req.route.provider)
   if (!profile) {
@@ -74,6 +76,24 @@ export async function executeWithInstrumentation(
   }
 
   const sessionId = req.sessionId ?? genId('session')
+
+  if (apiCallLogHandler) {
+    try {
+      apiCallLogHandler({
+        agent: String(req.agent),
+        stage: String(req.stage),
+        provider: req.route.provider,
+        modelSlug: modelHandle.model.id,
+        baseURL: modelHandle.model.baseUrl ?? '',
+        api: modelHandle.model.api,
+        reasoning: Boolean((modelHandle.model as { reasoning?: boolean }).reasoning),
+        temperature: req.route.temperature,
+        ...(req.route.maxTokens !== undefined ? { maxTokens: req.route.maxTokens } : {}),
+      })
+    } catch {
+      // never let a logging hook break the LLM call
+    }
+  }
 
   try {
     const response = await complete(
