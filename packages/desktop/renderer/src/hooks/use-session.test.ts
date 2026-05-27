@@ -137,6 +137,7 @@ describe('useSession', () => {
           }
         },
       },
+      on: vi.fn(() => () => {}),
     }
   })
 
@@ -478,4 +479,107 @@ describe('useSession', () => {
     })
     expect(result.current.error).toBeNull()
   })
+
+  describe('useSession streaming reducer', () => {
+    it('appends same-kind deltas to last segment', async () => {
+      const { result, emit } = renderUseSessionWithIpcMock()
+      act(() => {
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'text', delta: 'Hello' })
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'text', delta: ' world' })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']).toEqual([
+        { kind: 'text', text: 'Hello world' },
+      ])
+    })
+
+    it('opens new segment on kind change', async () => {
+      const { result, emit } = renderUseSessionWithIpcMock()
+      act(() => {
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'thinking', delta: 'analyzing' })
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'text', delta: 'answer' })
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'thinking', delta: ' wait more' })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']).toEqual([
+        { kind: 'thinking', text: 'analyzing' },
+        { kind: 'text', text: 'answer' },
+        { kind: 'thinking', text: ' wait more' },
+      ])
+    })
+
+    it('clears msgId state when chat-streaming-done fires', async () => {
+      const { result, emit } = renderUseSessionWithIpcMock()
+      act(() => {
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'text', delta: 'hi' })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']).toBeDefined()
+      act(() => {
+        emit('event:chat-streaming-done', { sessionId: 's1', messageId: 'm1', ok: true })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']).toBeUndefined()
+    })
+
+    it('resolveVisible substitutes streaming segments for pending message', async () => {
+      const { result, emit, seedSession } = renderUseSessionWithIpcMock()
+      seedSession({
+        id: 's1',
+        title: 'untitled',
+        bookId: null,
+        scope: 'scratch',
+        systemPromptKey: 'scratch-brainstorm',
+        createdAt: '2026-05-24T10:00:00Z',
+        updatedAt: '2026-05-24T10:00:00Z',
+        messages: [
+          { id: 'um', role: 'user', content: 'q', createdAt: 't' },
+          { id: 'm1', role: 'assistant', content: '', segments: [], pending: true, createdAt: 't' },
+        ],
+        events: [],
+      })
+      
+      // Wait for hook to load the seeded session
+      await waitFor(() => {
+        expect(result.current.session?.messages).toHaveLength(2)
+      })
+
+      act(() => {
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'text', delta: 'Hi' })
+      })
+      const visible = result.current.session?.messages.find((m) => m.id === 'm1')
+      expect(visible?.segments).toEqual([{ kind: 'text', text: 'Hi' }])
+    })
+  })
+
+  function renderUseSessionWithIpcMock() {
+    const localListeners: { [k: string]: ((...args: any[]) => void)[] } = {}
+
+    const onMock = vi.fn((channel: string, cb: (...args: any[]) => void) => {
+      ;(localListeners[channel] ??= []).push(cb)
+      return () => {
+        localListeners[channel] = (localListeners[channel] ?? []).filter((c) => c !== cb)
+      }
+    })
+
+    const musesObj = (window as any).muses
+    ;(window as any).muses = {
+      ...musesObj,
+      on: onMock,
+    }
+
+    const emit = (channel: string, payload: any) => {
+      localListeners[channel]?.forEach((cb) => cb(payload))
+    }
+
+    const seedSession = (session: Session) => {
+      mockSession = session
+      mockListeners['session-updated']?.forEach((cb) => cb({ id: session.id }))
+    }
+
+    const hookResult = renderHook(() => useSession('s1'))
+
+    return {
+      result: hookResult.result,
+      emit,
+      seedSession,
+    }
+  }
 })
+

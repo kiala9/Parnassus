@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ChatMessage, ChatMessageMetadata, Session } from '../../../shared/session'
+import type { ChatMessage, ChatMessageMetadata, ChatSegment, Session } from '../../../shared/session'
+import type { MusesApi } from '../../../preload'
 
 export interface UseSessionResult {
   session: Session | null
@@ -14,6 +15,7 @@ export interface UseSessionResult {
   setActiveVersion: (versionGroupId: string, versionIndex: number) => Promise<void>
   rename: (title: string) => Promise<void>
   clearError: () => void
+  streamingSegmentsByMsgId: Record<string, ChatSegment[]>
 }
 
 function activeMessages(session: Session): ChatMessage[] {
@@ -56,6 +58,9 @@ export function useSession(sessionId: string | null): UseSessionResult {
   const [pendingUserMsgBySession, setPendingUserMsgBySession] = useState<
     Map<string, ChatMessage>
   >(new Map())
+  const [streamingSegmentsByMsgId, setStreamingSegmentsByMsgId] = useState<
+    Record<string, ChatSegment[]>
+  >({})
   const currentIdRef = useRef<string | null>(null)
 
   const sending = sessionId ? (sendingBySession.get(sessionId) ?? 0) > 0 : false
@@ -170,9 +175,42 @@ export function useSession(sessionId: string | null): UseSessionResult {
     }
   }, [sessionId])
 
+  useEffect(() => {
+    const offStreaming = window.muses!.on('event:chat-streaming', (payload) => {
+      const { messageId, kind, delta } = payload
+      if (!kind || !delta) return
+      setStreamingSegmentsByMsgId((prev) => {
+        const segs = prev[messageId] ?? []
+        const last = segs[segs.length - 1]
+        if (last && last.kind === kind) {
+          return { ...prev, [messageId]: [...segs.slice(0, -1), { kind: last.kind, text: last.text + delta }] }
+        }
+        return { ...prev, [messageId]: [...segs, { kind, text: delta }] }
+      })
+    })
+    const offDone = window.muses!.on('event:chat-streaming-done', (payload) => {
+      const { messageId } = payload
+      setStreamingSegmentsByMsgId((prev) => {
+        const next = { ...prev }
+        delete next[messageId]
+        return next
+      })
+    })
+    return () => {
+      offStreaming()
+      offDone()
+    }
+  }, [])
+
   const visibleSession = useMemo(() => {
     if (!session) return null
-    let messages = activeMessages(session)
+    let messages = activeMessages(session).map((m) => {
+      const streaming = streamingSegmentsByMsgId[m.id]
+      if (streaming && m.pending) {
+        return { ...m, segments: streaming }
+      }
+      return m
+    })
     if (pendingReplaceIds.size > 0) {
       messages = messages.filter((m) => !pendingReplaceIds.has(m.id))
     }
@@ -183,7 +221,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
       ...session,
       messages,
     }
-  }, [session, pendingReplaceIds, pendingUserMsg])
+  }, [session, pendingReplaceIds, pendingUserMsg, streamingSegmentsByMsgId])
 
   const messageGroups = useMemo(() => {
     const map = new Map<string, ChatMessage[]>()
@@ -364,5 +402,24 @@ export function useSession(sessionId: string | null): UseSessionResult {
     setActiveVersion,
     rename,
     clearError,
+    streamingSegmentsByMsgId,
+  }
+}
+
+declare global {
+  interface Window {
+    muses: MusesApi & {
+      on: (
+        channel: 'event:chat-streaming' | 'event:chat-streaming-done',
+        cb: (payload: {
+          sessionId: string
+          messageId: string
+          kind?: 'text' | 'thinking'
+          delta?: string
+          ok?: boolean
+          error?: string
+        }) => void,
+      ) => () => void
+    }
   }
 }
