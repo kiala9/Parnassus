@@ -24,8 +24,8 @@ export interface RunState {
   llmCallCount: number
   /**
    * P5-4: cumulative USD cost across all LLM calls in this run. Sums
-   * `event.cost ?? 0`; events without cost contribute 0. Renamed from
-   * costUsd; unified `cost` field matches LlmCallEventSchema after T1.
+   * `event.cost ?? 0`; events without cost contribute 0. Unified `cost`
+   * field matches LlmCallEventSchema after T1's alias drop.
    */
   cost: number
   /**

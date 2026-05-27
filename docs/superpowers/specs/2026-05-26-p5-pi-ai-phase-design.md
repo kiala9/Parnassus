@@ -7,6 +7,21 @@
 
 ---
 
+## §0.1 Errata (post-P5-4 ship, 2026-05-28)
+
+P5-4 row (§2 table) originally said "Drop writing-core's manual cost
+approximation table." There was no such table — `token-cumulator.ts`
+is a passive ledger consuming `LlmCallEvent.cost` upstream, not a
+`token × price` approximation. Retained as the disk visibility
+artifact at `<root>/.swarm/cost.json`. What P5-4 actually dropped
+was the `costUsd` legacy alias from `LlmCallEvent` (now unified to
+`cost`). Status-bar session-cumulative also deferred per brainstorm;
+cost surfaces in 4 UIs instead (Message chip / TranscriptDivision
+per-message / LogsDivision 5-col + footer / PipelineRunDrawer
+per-phase via ProgressSection).
+
+---
+
 ## §1 Context
 
 P4 in practice landed only the Settings shell + 4 pages (Providers / Logs / Prompts / Skills) — what the 2026-05-24 P4 pi-ai spec called "P4-6". Everything else from that spec — pi-ai transport replacement, composer streaming, cost tracking, OAuth, Editor v2 prompt-panel — never started.
