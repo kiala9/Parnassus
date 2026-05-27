@@ -65,6 +65,14 @@ vi.mock('../providers/openai-like-provider-factory', () => ({
   createClientFromProfile: vi.fn(() => ({ chat: vi.fn(async () => ({ content: 'ok' })) })),
 }))
 
+vi.mock('../providers/model-fetcher', () => ({
+  fetchUpstreamModels: vi.fn(async () => ({
+    ok: true,
+    slugs: ['gpt-5', 'gpt-5-mini'],
+    latencyMs: 100,
+  })),
+}))
+
 beforeEach(() => {
   mockHandlers.clear()
   mockSentChannels.length = 0
@@ -201,6 +209,69 @@ describe('provider IPC handlers', () => {
     const result = await handler({}, { providerId: 'p-bug3-n', modelSlug: 'unknown' })
     expect(result.ok).toBe(false)
     expect(result.error).toContain('not found')
+  })
+
+  it('provider:fetch-models persisted returns slug list with alreadyAdded flags', async () => {
+    const handlers = await wireFreshHandlers()
+    const addHandler = handlers.get('provider:add')!
+    await addHandler({}, {
+      id: 'p-fm-1', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+      apiKey: 'k', models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true }],
+      temperature: 0.7, isEnabled: true,
+    })
+    const handler = handlers.get('provider:fetch-models')!
+    const result = await handler({}, { kind: 'persisted', providerId: 'p-fm-1' })
+    expect(result.ok).toBe(true)
+    expect(result.models).toEqual([
+      { slug: 'gpt-5', alreadyAdded: true },
+      { slug: 'gpt-5-mini', alreadyAdded: false },
+    ])
+  })
+
+  it('provider:fetch-models draft resolves *** apiKey from persisted', async () => {
+    const handlers = await wireFreshHandlers()
+    const addHandler = handlers.get('provider:add')!
+    await addHandler({}, {
+      id: 'p-fm-2', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+      apiKey: 'real-fm-key', models: [], temperature: 0.7, isEnabled: true,
+    })
+    const { fetchUpstreamModels } = await import('../providers/model-fetcher')
+    const fetcherSpy = fetchUpstreamModels as ReturnType<typeof vi.fn>
+    fetcherSpy.mockClear?.()
+    const handler = handlers.get('provider:fetch-models')!
+    await handler({}, {
+      kind: 'draft',
+      profile: {
+        id: 'p-fm-2', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+        apiKey: '***', models: [], temperature: 0.7, isEnabled: true,
+      },
+    })
+    const passed = fetcherSpy.mock.calls[0]![0] as { apiKey: string }
+    expect(passed.apiKey).toBe('real-fm-key')
+  })
+
+  it('provider:fetch-models returns ok:false on persisted lookup miss', async () => {
+    const handlers = await wireFreshHandlers()
+    const handler = handlers.get('provider:fetch-models')!
+    const result = await handler({}, { kind: 'persisted', providerId: 'missing-xyz' })
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('not found')
+  })
+
+  it('provider:fetch-models propagates fetcher error', async () => {
+    const handlers = await wireFreshHandlers()
+    const addHandler = handlers.get('provider:add')!
+    await addHandler({}, {
+      id: 'p-fm-err', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+      apiKey: 'k', models: [], temperature: 0.7, isEnabled: true,
+    })
+    const { fetchUpstreamModels } = await import('../providers/model-fetcher')
+    const fetcherSpy = fetchUpstreamModels as ReturnType<typeof vi.fn>
+    fetcherSpy.mockResolvedValueOnce({ ok: false, error: 'HTTP 401', latencyMs: 50 })
+    const handler = handlers.get('provider:fetch-models')!
+    const result = await handler({}, { kind: 'persisted', providerId: 'p-fm-err' })
+    expect(result.ok).toBe(false)
+    expect(result.error).toBe('HTTP 401')
   })
 
   it('provider:test-draft resolves apiKey *** from persisted store (Bug 2)', async () => {

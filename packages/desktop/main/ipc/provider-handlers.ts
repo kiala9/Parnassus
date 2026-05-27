@@ -8,6 +8,7 @@ import type {
 import { providerStore } from '../providers/provider-store'
 import { PRESET_CATALOG } from '../providers/preset-catalog'
 import { createClientFromProfile } from '../providers/openai-like-provider-factory'
+import { fetchUpstreamModels } from '../providers/model-fetcher'
 
 function broadcastProviderChanged(): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -239,4 +240,53 @@ export function wireProviderHandlers(): void {
     broadcastProviderChanged()
     return out
   })
+
+  ipcMain.handle(
+    'provider:fetch-models',
+    async (
+      _e,
+      input: IpcRequest['provider:fetch-models'],
+    ): Promise<IpcResponse['provider:fetch-models']> => {
+      let profile: ProviderProfile | undefined
+      if (input.kind === 'persisted') {
+        profile = providerStore
+          .listWithKeys()
+          .find((p) => p.id === input.providerId)
+        if (!profile) {
+          return {
+            ok: false,
+            error: `provider not found: ${input.providerId}`,
+            latencyMs: 0,
+          }
+        }
+      } else {
+        profile = input.profile
+        if (
+          profile.apiKeySource === 'manual'
+          && profile.apiKey === '***'
+        ) {
+          const persisted = providerStore
+            .listWithKeys()
+            .find((p) => p.id === profile!.id)
+          if (persisted) profile = { ...profile, apiKey: persisted.apiKey }
+        }
+        if (profile.apiKeySource === 'env' && profile.apiKeyEnv) {
+          profile = { ...profile, apiKey: process.env[profile.apiKeyEnv] ?? '' }
+        }
+      }
+      const result = await fetchUpstreamModels(profile)
+      if (!result.ok) {
+        return { ok: false, error: result.error, latencyMs: result.latencyMs }
+      }
+      const existing = new Set(profile.models.map((m) => m.slug))
+      return {
+        ok: true,
+        models: result.slugs.map((slug) => ({
+          slug,
+          alreadyAdded: existing.has(slug),
+        })),
+        latencyMs: result.latencyMs,
+      }
+    },
+  )
 }
