@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { renderHook, act } from '@testing-library/react'
+import { useBeginChapter } from './use-begin-chapter'
+
+/**
+ * P5-4 T3 — cost accumulation contracts:
+ *   1. RunState renames costUsd → cost; INITIAL has cost: 0 (no costUsd).
+ *   2. costByPhase accumulates per `event.stage` (NOT s.phase — race-free
+ *      by construction; see spec §10#6 / writing-contracts/events.ts:44).
+ *   3. Missing cost on event contributes 0; llmCallCount still increments.
+ */
+
+type MockEmitter = {
+  emit: (e: unknown) => void
+}
+
+function setupMuses(): MockEmitter {
+  let museCb: ((e: unknown) => void) | null = null
+  ;(window as unknown as { muses: unknown }).muses = {
+    events: {
+      onMusesEvent: (fn: (e: unknown) => void) => {
+        museCb = fn
+        return () => { museCb = null }
+      },
+      // Other event subscriptions used by the hook need at least an
+      // empty unsubscribe-returning shim so the hook's useEffect cleanup
+      // path doesn't crash on `off?.()` calls.
+      onPipelinePhase: () => () => {},
+      onComposerContext: () => () => {},
+      onGateAutoApproved: () => () => {},
+      onReviseGatePending: () => () => {},
+      onRunError: () => () => {},
+      onRunCompleted: () => () => {},
+      onRunEnded: () => () => {},
+      onChapterSaved: () => () => {},
+    },
+    pipeline: {
+      beginChapterFullRun: vi.fn(),
+      resolveReviseGate: vi.fn(),
+      abort: vi.fn(),
+    },
+  }
+  return {
+    emit: (e: unknown) => { museCb?.(e) },
+  }
+}
+
+const baseEvent = {
+  type: 'llm.call' as const,
+  eventId: 'evt-1',
+  timestamp: '2026-05-28T14:32:00.000Z',
+  bookId: 'book-1',
+  agent: 'writer',
+  route: {
+    matched: true,
+    matchedIndex: 0,
+    provider: 'mock',
+    model: 'mock-model',
+    temperature: 0.7,
+  },
+  promptHash: 'h',
+  durationMs: 500,
+  status: 'success' as const,
+}
+
+describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
+  let emitter: MockEmitter
+
+  beforeEach(() => {
+    emitter = setupMuses()
+  })
+
+  it('INITIAL renames cost (was costUsd) — costUsd is no longer in state', () => {
+    const { result } = renderHook(() => useBeginChapter())
+    expect(result.current.state.cost).toBe(0)
+    // Type-level: TS guarantees costUsd no longer exists; runtime cross-check:
+    expect((result.current.state as unknown as Record<string, unknown>).costUsd).toBeUndefined()
+  })
+
+  it('INITIAL has costByPhase as an empty object', () => {
+    const { result } = renderHook(() => useBeginChapter())
+    expect(result.current.state.costByPhase).toEqual({})
+  })
+
+  it('accumulates cost by event.stage across two phases (race-free)', () => {
+    const { result } = renderHook(() => useBeginChapter())
+    act(() => {
+      emitter.emit({ ...baseEvent, stage: 'planning', cost: 0.001 })
+      emitter.emit({ ...baseEvent, eventId: 'evt-2', stage: 'planning', cost: 0.002 })
+      emitter.emit({ ...baseEvent, eventId: 'evt-3', stage: 'writing', cost: 0.005 })
+    })
+    expect(result.current.state.cost).toBeCloseTo(0.008, 6)
+    expect(result.current.state.costByPhase.planning).toBeCloseTo(0.003, 6)
+    expect(result.current.state.costByPhase.writing).toBeCloseTo(0.005, 6)
+    expect(result.current.state.llmCallCount).toBe(3)
+  })
+
+  it('event.cost === undefined contributes 0 (no throw, no NaN); llmCallCount still increments', () => {
+    const { result } = renderHook(() => useBeginChapter())
+    act(() => {
+      emitter.emit({
+        ...baseEvent,
+        eventId: 'evt-nocost',
+        stage: 'writing',
+        // cost intentionally absent
+      })
+    })
+    expect(result.current.state.cost).toBe(0)
+    expect(result.current.state.costByPhase.writing).toBe(0)
+    expect(result.current.state.llmCallCount).toBe(1)
+  })
+
+  it('ignores non-llm.call events (e.g. pipeline.transition does not bump cost)', () => {
+    const { result } = renderHook(() => useBeginChapter())
+    act(() => {
+      emitter.emit({
+        type: 'pipeline.transition',
+        eventId: 'pt-1',
+        timestamp: '2026-05-28T14:32:01.000Z',
+        bookId: 'book-1',
+        from: 'idle',
+        to: 'awaiting_plan',
+        trigger: 'user-invoke',
+      })
+    })
+    expect(result.current.state.cost).toBe(0)
+    expect(result.current.state.costByPhase).toEqual({})
+    expect(result.current.state.llmCallCount).toBe(0)
+  })
+})

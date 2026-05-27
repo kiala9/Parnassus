@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { PipelinePhase } from '@muses/writing-contracts'
 import type {
   ChapterTagLite,
   RendererEvents,
@@ -21,7 +22,20 @@ export interface RunState {
   tokensPrompt: number
   tokensCompletion: number
   llmCallCount: number
-  costUsd: number
+  /**
+   * P5-4: cumulative USD cost across all LLM calls in this run. Sums
+   * `event.cost ?? 0`; events without cost contribute 0. Renamed from
+   * costUsd; unified `cost` field matches LlmCallEventSchema after T1.
+   */
+  cost: number
+  /**
+   * P5-4: per-phase cost attribution. Keyed by `LlmCallEvent.stage` at
+   * emit time (NOT `state.phase` from reducer state — reading the
+   * event-intrinsic stage is race-free by construction; see spec §10#6).
+   * Partial because phases with zero LLM calls have no entry — UI
+   * renders "—" for missing keys.
+   */
+  costByPhase: Partial<Record<PipelinePhase, number>>
   durationMs: number
   logTail: string[]
   sources: RendererEvents['event:composer-context']['sources']
@@ -38,7 +52,8 @@ const INITIAL: RunState = {
   tokensPrompt: 0,
   tokensCompletion: 0,
   llmCallCount: 0,
-  costUsd: 0,
+  cost: 0,
+  costByPhase: {},
   durationMs: 0,
   logTail: [],
   sources: [],
@@ -128,7 +143,11 @@ export function useBeginChapter() {
               durationMs: c.durationMs,
               tokensPrompt: c.totalTokens.prompt,
               tokensCompletion: c.totalTokens.completion,
-              costUsd: c.totalCostUsd,
+              // IPC payload `totalCostUsd` is unchanged by P5-4 (main
+              // process IPC contract). We map it to the renamed local
+              // state field `cost` here. costByPhase keeps the
+              // incremental entries built up via onMusesEvent below.
+              cost: c.totalCostUsd,
             }
           : s,
       )
@@ -175,14 +194,30 @@ export function useBeginChapter() {
     if (offChapter) offs.push(offChapter)
 
     // Aggregate token/cost from raw muses LLM events.
+    //
+    // CRITICAL: phase attribution reads `event.stage` (the LlmCallEvent's
+    // intrinsic stage field, declared as required at
+    // writing-contracts/events.ts:44). It does NOT read `s.phase` from
+    // reducer state — that would be a race (s.phase only catches up to a
+    // new phase after the phase-transition event lands, but an LLM event
+    // for the new phase can arrive before that transition flushes through
+    // React's batched updates). Reading event.stage is race-free by
+    // construction: the stage is stamped at emit time in writing-core,
+    // atomic with the cost value.
     const offMuses = window.muses?.events.onMusesEvent((event) => {
       if (event.type === 'llm.call') {
+        const stage = event.stage  // required per LlmCallEventSchema
+        const delta = event.cost ?? 0
         setState((s) => ({
           ...s,
           llmCallCount: s.llmCallCount + 1,
           tokensPrompt: s.tokensPrompt + (event.tokens?.prompt ?? 0),
           tokensCompletion: s.tokensCompletion + (event.tokens?.completion ?? 0),
-          costUsd: s.costUsd + (event.costUsd ?? 0),
+          cost: s.cost + delta,
+          costByPhase: {
+            ...s.costByPhase,
+            [stage]: (s.costByPhase[stage] ?? 0) + delta,
+          },
         }))
       }
     })
