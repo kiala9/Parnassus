@@ -268,26 +268,36 @@ interface RunState {
   // ===
   // P5-4 rename costUsd → cost
   cost: number
-  // P5-4 add
+  // P5-4 add — phase keyed by LlmCallEvent.stage (NOT state.phase — see note below)
   costByPhase: Record<string, number>
   // (other existing fields unchanged)
 }
 
-// Accumulator update in the onMusesEvent handler — phase is read from the
-// closure's current state (use-begin-chapter already tracks state.phase via
-// separate phase-transition events; LlmCallEvent itself does NOT carry phase):
+// Accumulator update in the onMusesEvent handler.
+//
+// CRITICAL: phase is read from `event.stage` (the LlmCallEvent's intrinsic
+// stage field — already declared in writing-contracts/src/events.ts:44 as
+// `stage: PipelinePhaseSchema`). It is NOT read from `s.phase` (renderer
+// reducer state). Reading `s.phase` would be racy: an LlmCallEvent emitted by
+// pipeline-host could arrive on the renderer BEFORE the corresponding
+// `event:pipeline-phase` event (different IPC subscriptions, no inter-event
+// ordering guarantee), so `s.phase` would still hold the old phase and the
+// cost would be misattributed.
+//
+// Using `event.stage` is race-free by construction: the phase is stamped at
+// emit time inside writing-core's AgentRuntime, atomic with the cost value.
 setState((s) => ({
   ...s,
   llmCallCount: s.llmCallCount + 1,
   cost: s.cost + (event.cost ?? 0),
   costByPhase: {
     ...s.costByPhase,
-    [s.phase]: (s.costByPhase[s.phase] ?? 0) + (event.cost ?? 0),
+    [event.stage]: (s.costByPhase[event.stage] ?? 0) + (event.cost ?? 0),
   },
 }))
 ```
 
-`PhaseKey` is not an enum — `state.phase` is a free-form string updated by pipeline-host phase-transition events (see use-begin-chapter.ts line 68 / 109 / 126 / 228). LlmCallEvent does **not** carry `phase`; T3 does not modify `writing-contracts/events.ts` to add one. Per-phase attribution happens client-side using the latest `state.phase` at the moment the LLM call event arrives — race-free because phase transitions and LLM events serialize through the same event bus.
+`PhaseKey` is `PipelinePhaseSchema` (already exported from `writing-contracts/src/pipeline.ts`). `LlmCallEvent.stage` is already a required field in the existing schema — **no contract change is needed for per-phase attribution**. T3 imports `PipelinePhaseSchema` (or its TS type) to type `RunState.costByPhase` keys; no edit to `writing-contracts/src/events.ts` for this purpose.
 
 ### §4.5 `useLogs` LogLine — structured union
 
@@ -336,7 +346,22 @@ pi-ai stream() lifecycle (from P5-3):
 - Cost lands in the same atomic spread that produces the final non-pending assistant message.
 - User aborts mid-stream (P5-3 stop button) → no done frame → cost not written → ChatMessage.cost remains undefined → UI hides chip. Truncated messages don't get cost; this is correct (we genuinely don't know what fraction of the request was billed).
 
-The P5-3 final-reconcile function is the **single insertion point** for the chat-side cost write. T2 commit (this sub-project) modifies that function.
+### §5.1 Concrete insertion point — `finalizePendingAssistant`
+
+At HEAD (post-P5-3-merge), the chat-side stream-done flow is:
+
+- `packages/desktop/main/ipc/session-handlers.ts` :: `runStreamingChatTurn` orchestrates the stream and calls the final reconcile.
+- `packages/desktop/main/sessions/session-store.ts` :: `finalizePendingAssistant(input)` is that reconcile. It already accepts `cost?: number` and writes BOTH `ChatMessage.cost` (via spread) AND a `SessionEvent.detail.cost` (via `llmCallDetail.cost`) in a single `mutateSession` transaction — i.e. the double-write is already atomic in P5-3.
+
+What P5-4 T2 actually does at this insertion point:
+
+1. **Verify** `runStreamingChatTurn` (session-handlers.ts) is already threading `result.cost` from the stream return value into both `cost` and `llmCallDetail.cost` parameters of `finalizePendingAssistant`. P5-3 wired this in; T2 only adds tests + the corresponding `ChatMessage.cost` schema field declaration.
+2. **Add** a unit test in `session-handlers.test.ts` that asserts: when `runtime.stream()` returns `{ cost: 0.0042 }`, the resulting `ChatMessage.cost === 0.0042` AND the appended `SessionEvent` of type `'llm-call'` has `detail.cost === 0.0042` — i.e. both writes use the same value (consistency assertion).
+3. **Add** a unit test asserting that when `runtime.stream()` returns `{ cost: undefined }`, both `ChatMessage.cost` and `SessionEvent.detail.cost` are absent (no `0` sentinel).
+
+Because the write is already a single atomic mutation in `finalizePendingAssistant`, there is no risk of `ChatMessage.cost` and `SessionEvent.detail.cost` diverging — they are always set together from the same `input.cost` value. T2 does **not** restructure this; it adds the `ChatMessage.cost` schema field declaration and the consistency assertion tests.
+
+T2 commit (this sub-project) modifies `packages/desktop/shared/session.ts` (schema add) and `session-handlers.test.ts` (new assertions). The runtime code in `runStreamingChatTurn` and `finalizePendingAssistant` is already wired by P5-3 and only audited for correctness during T2.
 
 ---
 
@@ -374,7 +399,7 @@ packages/desktop/renderer/src/components/canvas/PipelineRunDrawer.test.tsx  fixt
 packages/omo-adapter/**                                                     check + replace if any (T9)
 ```
 
-No deprecated alias preserved. CI grep gate at end of T1: `! grep -r "costUsd" packages/ --include='*.ts' --include='*.tsx'`.
+No deprecated alias preserved. T1 ends with a **narrow** CI grep gate scoped to `packages/writing-contracts/` only (where T1 actually drops the schema field). The full-repo zero-output gate is the responsibility of **T9** (final sweep), because intermediate commits T2–T8 will legitimately still carry `costUsd` in renderer + writing-core code that is migrated incrementally — that's expected and not a failure. See §8.4 for the two grep gates.
 
 ### §6.3 Session JSON backward-compat
 
@@ -409,10 +434,10 @@ M  packages/writing-contracts/src/events.ts                                     
 M  packages/writing-contracts/src/subagent.ts                                    -1 line
 M  packages/writing-core/src/audit-trail/token-cumulator.ts                      -1 line
 M  packages/writing-core/src/audit-trail/token-cumulator.test.ts                 fixture
-M  packages/desktop/main/ipc/session-handlers.ts                                 stream-done cost spread
-M  packages/desktop/main/ipc/session-handlers.test.ts                            cost assertions
-M  packages/desktop/main/sessions/session-store.ts                               AppendInput +assistantCost field; appendMessages spreads to ChatMessage.cost
-M  packages/desktop/main/sessions/session-store.test.ts                          backward-compat fixture
+M  packages/desktop/main/ipc/session-handlers.ts                                 (audit only — already threads result.cost → finalizePendingAssistant)
+M  packages/desktop/main/ipc/session-handlers.test.ts                            ChatMessage.cost == SessionEvent.detail.cost consistency assertions
+M  packages/desktop/main/sessions/session-store.ts                               (audit only — finalizePendingAssistant already accepts cost?, writes both fields atomically in one mutateSession)
+M  packages/desktop/main/sessions/session-store.test.ts                          backward-compat fixture (legacy session w/o cost loads with cost === undefined)
 M  packages/desktop/renderer/src/hooks/use-begin-chapter.ts                      rename + costByPhase
 M  packages/desktop/renderer/src/hooks/use-begin-chapter.test.tsx                idem
 M  packages/desktop/renderer/src/hooks/use-logs.ts                               structured union
@@ -481,15 +506,29 @@ Total: ~24 M + 2 A + 1 ?. Mid-size sub-project.
 
 Worker is not blocked by this test in CI. Failures gate the user smoke (§8.5).
 
-### §8.4 CI grep gate
+### §8.4 CI grep gates (two-phase)
 
-End-of-T1 sanity:
+#### §8.4.1 T1 narrow gate (writing-contracts only)
+
+End-of-T1 sanity — verifies the schema drop is clean **inside writing-contracts** without false-failing on consumer code that gets migrated later:
 
 ```bash
-! grep -r "costUsd" packages/ --include='*.ts' --include='*.tsx'
+! grep -rn "costUsd" packages/writing-contracts/ --include='*.ts'
 ```
 
 Should produce zero output. Plan task T1 includes this check as part of the commit acceptance.
+
+Intermediate commits T2–T8 will legitimately still contain `costUsd` references in `packages/writing-core/` (token-cumulator fallback) and `packages/desktop/renderer/` (RunState field, PipelineCounters prop, drawer wiring) — those are migrated incrementally per the task plan. Running a full-repo grep mid-ship would false-fail.
+
+#### §8.4.2 T9 full sweep gate
+
+End-of-T9 (final commit before ship) — verifies the entire repo is clean:
+
+```bash
+! grep -rn "costUsd" packages/ --include='*.ts' --include='*.tsx'
+```
+
+Should produce zero output across all packages (writing-contracts, writing-core, desktop, omo-adapter). T9 is the **single completion checkpoint** for the full alias removal.
 
 ### §8.5 User smoke (manual, post-merge)
 
@@ -515,7 +554,7 @@ P5-4 worktree internal commits, each independently passing `pnpm test`:
 | # | Title | Δ | Hard-block by |
 |---|---|---|---|
 | **T1** | drop `costUsd` schema field + token-cumulator fallback | events.ts / subagent.ts schema drop · token-cumulator.ts:150 fallback removed · token-cumulator.test.ts fixture · CI grep gate | — |
-| **T2** | `ChatMessage.cost` + chat path spread | shared/session.ts +1 field · session-store.ts `AppendInput` adds `assistantCost?: number`, `appendMessages` spreads to `message.cost` · session-handlers.ts stream-done write passes `assistantCost` + writes `SessionEvent.detail.cost` consistently · session-handlers.test.ts double assertion · session-store.cost-backcompat.test.ts asserts legacy fixture loads with `cost === undefined` | T1 |
+| **T2** | `ChatMessage.cost` + chat path audit | shared/session.ts +1 `cost?: number` field on ChatMessage · audit `finalizePendingAssistant` (session-store.ts) and `runStreamingChatTurn` (session-handlers.ts) — confirm P5-3 already threads `result.cost` through and writes `ChatMessage.cost` + `SessionEvent.detail.cost` atomically in one `mutateSession` · session-handlers.test.ts adds consistency assertion (both fields equal, both absent when cost === undefined) · session-store.cost-backcompat.test.ts asserts legacy fixture loads with `cost === undefined` | T1 |
 | **T3** | pipeline state rename + per-phase | use-begin-chapter.ts: `cost` rename + `costByPhase` accumulator · hook test fixture | T1 |
 | **T4** | pipeline UI prop rename + per-phase row | PipelineCounters / PipelineRunDrawer / ProgressSection prop rename · ProgressSection adds `costByPhase` rendering with `—` / `$0.0xxx` rules · 3 component tests | T3 |
 | **T5** | `useLogs` structured union | use-logs.ts discriminated union · LogsContext source emit `llm-call` kind · 2 hook/context tests with `kind` cases | T1 |
@@ -545,7 +584,7 @@ P5-4 worktree is **strict-block by P5-3 merging into `feat/gui-rewrite`**. The s
 
 - All T1-T9 commits land.
 - `pnpm test` green across all packages (including typecheck).
-- CI grep gate (`! grep -r "costUsd" packages/`) zero output.
+- T9 full-sweep CI grep gate (`! grep -rn "costUsd" packages/ --include='*.ts' --include='*.tsx'`) zero output. See §8.4.2.
 - User smoke (§8.5) passes.
 - Master spec errata commit landed.
 - `git status` shows no residual changes.
@@ -561,7 +600,7 @@ P5-4 worktree is **strict-block by P5-3 merging into `feat/gui-rewrite`**. The s
 | 3 | Custom OpenAI-compat backends (DeepSeek / 智谱 / OpenCode) do not return `usage.cost` | Medium | pi-runner's `resolveCost` returns `undefined`; downstream propagates `undefined`; UI hides chip / shows `—`. No throw, no zero-fallback. |
 | 4 | User aborts mid-stream (P5-3 stop button) → no done frame → no cost | Low | Truncated message marked by P5-3; `cost` stays undefined; UI naturally hides chip. Correct behavior (we genuinely don't know billed amount). |
 | 5 | `useLogs` structured union refactor is invasive (global context) | Medium | T5 / T6 commits independent; `kind: 'text'` preserves current emit paths and rendering; only new `kind: 'llm-call'` adds a code branch. |
-| 6 | Per-phase attribution race — LLM event arrives before / after phase transition | Low | Verified: writing-contracts `LlmCallEvent` does not carry `phase`; per-phase classification happens client-side via `state.phase` at event-arrival time. Since pipeline-host serializes phase transitions and LLM events through the same bus, no race. T3 tests cover both orderings with mock events. |
+| 6 | Per-phase attribution race — LLM event arrives before / after phase transition event | Eliminated | **Race-free by construction.** The renderer accumulator reads `event.stage` directly from each `LlmCallEvent` (intrinsic field, already declared as `stage: PipelinePhaseSchema` in `writing-contracts/src/events.ts:44`), NOT `s.phase` (reducer state populated by a separate `event:pipeline-phase` IPC stream). Phase is stamped on the event at emit time in writing-core, atomic with the cost value, so inter-event arrival order on the renderer is irrelevant. No schema change required — the field already exists. T3 tests still cover both orderings as regression guard. |
 | 7 | New optional `ChatMessage.cost` not understood by an older Parnassus build reading the same session JSON | Low | Field is optional; older code ignores unknown JSON keys (TypeScript structural typing). No migration risk. |
 | 8 | omo-adapter implicit dependency on `costUsd` (it transitively imports writing-contracts) | Medium | T9 grep sweeps; if omo-adapter has costUsd consumers, replace in same commit. omo-adapter test suite gates. |
 | 9 | TranscriptDivision currently reads `messages` vs `events` — exact source ambiguous at brainstorm | Low | T7 confirms during implementation; reads whichever has cost. Both will have it after T2. |
