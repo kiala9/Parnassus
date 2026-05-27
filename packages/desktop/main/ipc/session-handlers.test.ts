@@ -34,6 +34,11 @@ function makeStreamingRuntime(input: {
   streamEvents?: TestStreamEvent[]
   result?: AgentRuntimeResult
   error?: Error
+  /** When set, after N events delivered the runtime yields to a microtask and
+   * checks `req.signal?.aborted` — if true it throws AbortError. Lets T7-style
+   * tests trigger a mid-stream abort by aborting from outside while the loop
+   * iterates. */
+  abortAfterEventCount?: number
 }): AgentRuntime {
   return {
     execute: vi.fn().mockResolvedValue({
@@ -41,12 +46,32 @@ function makeStreamingRuntime(input: {
       sessionId: 'mock-session-legacy',
       tokens: { prompt: 9, completion: 9 },
     }),
-    stream: vi.fn(async (_req: AgentRuntimeRequest, callbacks: AgentRuntimeStreamCallbacks) => {
-      for (const event of input.streamEvents ?? []) {
+    stream: vi.fn(async (req: AgentRuntimeRequest, callbacks: AgentRuntimeStreamCallbacks) => {
+      const events = input.streamEvents ?? []
+      for (let i = 0; i < events.length; i++) {
+        const event = events[i]!
+        // Yield so a stop-chat IPC call that lands between events can register
+        // its abort() on the signal before this iteration proceeds.
+        await Promise.resolve()
+        if (req.signal?.aborted) {
+          const err = new Error('aborted')
+          err.name = 'AbortError'
+          throw err
+        }
         if (event.kind === 'text') {
           callbacks.onTextDelta?.(event.delta)
         } else {
           callbacks.onThinkingDelta?.(event.delta)
+        }
+        if (input.abortAfterEventCount !== undefined && i + 1 >= input.abortAfterEventCount) {
+          // Yield once more so the test can schedule abort() before we hit the
+          // post-event abort check.
+          await Promise.resolve()
+          if (req.signal?.aborted) {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            throw err
+          }
         }
       }
       if (input.error) throw input.error
