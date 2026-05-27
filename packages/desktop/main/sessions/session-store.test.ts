@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionStore } from './session-store'
-import type { Session } from '../../shared/session'
+import type { ChatMessage, ChatSegment, Session, SessionEvent, SessionScope } from '../../shared/session'
 
 describe('SessionStore', () => {
   let tmp: string
@@ -439,5 +439,208 @@ describe('SessionStore', () => {
     expect(() => store.read({ id: 'session-../../bad', scope: 'scratch' })).toThrow(/Invalid session id/)
     expect(() => store.delete({ id: 'session/../bad', scope: 'scratch' })).toThrow(/Invalid session id/)
     expect(() => store.rename({ id: '', scope: 'scratch', title: 'x' })).toThrow(/Invalid session id/)
+  })
+})
+
+const pendingAssistantTmpDirs: string[] = []
+
+type LooseMessageMetadata = {
+  modelOverride?: string
+  reasoningLevel?: string
+  respondedModel?: string
+}
+
+type TestMessages = {
+  length: number
+  [index: number]: ChatMessage & { cost?: number }
+}
+
+type TestSession = Omit<Session, 'messages'> & {
+  messages: TestMessages
+}
+
+type TestBeginPendingAssistantInput = {
+  id: string
+  scope: SessionScope
+  bookRoot?: string
+  userText: string
+  userMetadata?: LooseMessageMetadata
+  assistantId?: string
+}
+
+type TestFinalizePendingAssistantInput = {
+  id: string
+  scope?: SessionScope
+  bookRoot?: string
+  assistantMsgId: string
+  segments: ChatSegment[]
+  tokens?: { prompt: number; completion: number }
+  cost?: number
+  llmCallDetail?: SessionEvent['detail']
+  assistantMetadata?: LooseMessageMetadata
+  outcome:
+    | { kind: 'ok' }
+    | { kind: 'aborted' }
+    | { kind: 'error'; message: string }
+}
+
+type PendingAssistantTestStore = {
+  createSession(input: { scope: 'scratch'; title?: string }): Promise<TestSession>
+  getSession(id: string): TestSession
+  appendMessages: SessionStore['appendMessages']
+  beginPendingAssistant(input: TestBeginPendingAssistantInput): ReturnType<SessionStore['beginPendingAssistant']>
+  beginPendingAssistantOnly: SessionStore['beginPendingAssistantOnly']
+  finalizePendingAssistant(input: TestFinalizePendingAssistantInput): void
+}
+
+afterEach(() => {
+  for (const dir of pendingAssistantTmpDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+async function createStore(): Promise<PendingAssistantTestStore> {
+  const tmp = mkdtempSync(join(tmpdir(), 'muses-session-pending-test-'))
+  pendingAssistantTmpDirs.push(tmp)
+  const scratchDir = join(tmp, 'scratch-sessions')
+  const store = new SessionStore({ scratchRoot: scratchDir })
+
+  return {
+    async createSession(input) {
+      const ref = store.createScratch(input.title !== undefined ? { title: input.title } : {})
+      const session = store.read({ id: ref.id, scope: input.scope })
+      if (!session) throw new Error(`Session not found: ${ref.id}`)
+      return session as TestSession
+    },
+    getSession(id) {
+      const session = store.read({ id, scope: 'scratch' })
+      if (!session) throw new Error(`Session not found: ${id}`)
+      return session as TestSession
+    },
+    appendMessages: store.appendMessages.bind(store),
+    beginPendingAssistant(input) {
+      return store.beginPendingAssistant(
+        input as Parameters<SessionStore['beginPendingAssistant']>[0],
+      )
+    },
+    beginPendingAssistantOnly: store.beginPendingAssistantOnly.bind(store),
+    finalizePendingAssistant(input) {
+      store.finalizePendingAssistant({
+        scope: 'scratch',
+        ...input,
+      } as Parameters<SessionStore['finalizePendingAssistant']>[0])
+    },
+  }
+}
+
+describe('beginPendingAssistant', () => {
+  it('atomically writes user message + pending assistant placeholder; returns both ids', async () => {
+    const store = await createStore()  // existing helper; uses scratch scope by default
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { userMsgId, assistantMsgId } = store.beginPendingAssistant({
+      id: session.id,
+      scope: 'scratch',
+      userText: '你好',
+      userMetadata: { modelOverride: 'p:m' },
+    })
+    expect(userMsgId).toBeTruthy()
+    expect(assistantMsgId).toBeTruthy()
+    const after = store.getSession(session.id)
+    expect(after.messages).toHaveLength(2)
+    expect(after.messages[0]!).toMatchObject({
+      id: userMsgId, role: 'user', content: '你好',
+      metadata: { modelOverride: 'p:m' },
+    })
+    expect(after.messages[1]!).toMatchObject({
+      id: assistantMsgId, role: 'assistant', content: '', pending: true,
+    })
+    expect(after.messages[1]!.segments).toEqual([])
+  })
+})
+
+describe('finalizePendingAssistant', () => {
+  it('replaces pending placeholder content/segments and clears pending flag on OK outcome', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { assistantMsgId } = store.beginPendingAssistant({
+      id: session.id, scope: 'scratch', userText: 'q',
+    })
+    store.finalizePendingAssistant({
+      id: session.id,
+      assistantMsgId,
+      segments: [
+        { kind: 'thinking', text: 'reasoning' },
+        { kind: 'text', text: 'answer' },
+      ],
+      tokens: { prompt: 1, completion: 2 },
+      cost: 0.0001,
+      assistantMetadata: { respondedModel: 'p:m' },
+      outcome: { kind: 'ok' },
+    })
+    const after = store.getSession(session.id)
+    const msg = after.messages[1]!
+    expect(msg.pending).toBe(false)
+    expect(msg.aborted).toBeUndefined()
+    expect(msg.error).toBeUndefined()
+    expect(msg.content).toBe('answer')  // derived from text segments
+    expect(msg.segments).toEqual([
+      { kind: 'thinking', text: 'reasoning' },
+      { kind: 'text', text: 'answer' },
+    ])
+    expect(msg.tokens).toEqual({ prompt: 1, completion: 2 })
+    expect(msg.cost).toBe(0.0001)
+    expect(msg.metadata?.respondedModel).toBe('p:m')
+  })
+
+  it('marks aborted=true on aborted outcome, preserving partial segments', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { assistantMsgId } = store.beginPendingAssistant({
+      id: session.id, scope: 'scratch', userText: 'q',
+    })
+    store.finalizePendingAssistant({
+      id: session.id,
+      assistantMsgId,
+      segments: [{ kind: 'text', text: 'partial...' }],
+      outcome: { kind: 'aborted' },
+    })
+    const msg = store.getSession(session.id).messages[1]!
+    expect(msg.aborted).toBe(true)
+    expect(msg.pending).toBe(false)
+    expect(msg.content).toBe('partial...')
+  })
+
+  it('marks error=msg on error outcome', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { assistantMsgId } = store.beginPendingAssistant({
+      id: session.id, scope: 'scratch', userText: 'q',
+    })
+    store.finalizePendingAssistant({
+      id: session.id,
+      assistantMsgId,
+      segments: [],
+      outcome: { kind: 'error', message: 'rate limited' },
+    })
+    const msg = store.getSession(session.id).messages[1]!
+    expect(msg.error).toBe('rate limited')
+    expect(msg.pending).toBe(false)
+  })
+
+  it('beginPendingAssistantOnly writes only assistant pending (used by regenerate/edit paths)', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    // seed an existing message pair
+    store.appendMessages({ id: session.id, scope: 'scratch', userText: 'q', assistantText: 'a' })
+    const before = store.getSession(session.id).messages.length
+    const { assistantMsgId } = store.beginPendingAssistantOnly({
+      id: session.id, scope: 'scratch',
+    })
+    const after = store.getSession(session.id)
+    expect(after.messages.length).toBe(before + 1)
+    const tail = after.messages[after.messages.length - 1]!
+    expect(tail.id).toBe(assistantMsgId)
+    expect(tail.role).toBe('assistant')
+    expect(tail.pending).toBe(true)
   })
 })

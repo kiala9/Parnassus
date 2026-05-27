@@ -12,6 +12,7 @@ import { genId, nowIso } from '@muses/writing-core'
 import type {
   ChatMessage,
   ChatMessageMetadata,
+  ChatSegment,
   Session,
   SessionEvent,
   SessionRef,
@@ -20,6 +21,7 @@ import type {
 import { defaultPromptKeyFor } from './system-prompts'
 
 const SESSION_ID_PATTERN = /^session-[0-9a-z]+-[0-9a-z]+$/
+type ChatMessageWithCost = ChatMessage & { cost?: number }
 
 function assertValidSessionId(id: string): void {
   if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) {
@@ -146,8 +148,6 @@ export class SessionStore {
     userMsg: ChatMessage
     assistantMsg: ChatMessage
   } {
-    assertValidSessionId(input.id)
-    const session = this.requireRead(input)
     const userMsg: ChatMessage = {
       id: genId('msg'),
       role: 'user',
@@ -163,34 +163,145 @@ export class SessionStore {
       ...(input.assistantTokens ? { tokens: input.assistantTokens } : {}),
       ...(input.assistantMetadata ? { metadata: { ...input.assistantMetadata } } : {}),
     }
-    session.messages.push(userMsg, assistantMsg)
-    session.events.push(
-      {
-        id: genId('evt'),
-        type: 'user-message',
-        at: userMsg.createdAt,
-        refMessageId: userMsg.id,
-      },
-      {
-        id: genId('evt'),
-        type: 'assistant-message',
-        at: assistantMsg.createdAt,
-        refMessageId: assistantMsg.id,
-      },
-      {
-        id: genId('evt'),
-        type: 'llm-call',
-        at: assistantMsg.createdAt,
-        refMessageId: assistantMsg.id,
-        ...(input.llmCallDetail ? { detail: input.llmCallDetail } : {}),
+    this.mutateSession(
+      input.id,
+      input.scope,
+      input.scope === 'book' ? input.bookRoot : undefined,
+      (session) => {
+        session.messages.push(userMsg, assistantMsg)
+        session.events.push(
+          {
+            id: genId('evt'),
+            type: 'user-message',
+            at: userMsg.createdAt,
+            refMessageId: userMsg.id,
+          },
+          {
+            id: genId('evt'),
+            type: 'assistant-message',
+            at: assistantMsg.createdAt,
+            refMessageId: assistantMsg.id,
+          },
+          {
+            id: genId('evt'),
+            type: 'llm-call',
+            at: assistantMsg.createdAt,
+            refMessageId: assistantMsg.id,
+            ...(input.llmCallDetail ? { detail: input.llmCallDetail } : {}),
+          },
+        )
+        if (session.title === DEFAULT_TITLE && session.messages.filter((m) => m.role === 'user').length === 1) {
+          session.title = deriveTitle(userMsg.content)
+        }
+        session.updatedAt = nowIso()
       },
     )
-    if (session.title === DEFAULT_TITLE && session.messages.filter((m) => m.role === 'user').length === 1) {
-      session.title = deriveTitle(userMsg.content)
-    }
-    session.updatedAt = nowIso()
-    this.writeBack(input, session)
     return { userMsg, assistantMsg }
+  }
+
+  beginPendingAssistant(input: {
+    id: string
+    scope: SessionScope
+    bookRoot?: string
+    userText: string
+    userMetadata?: ChatMessageMetadata
+    assistantId?: string
+  }): { userMsgId: string; assistantMsgId: string } {
+    const now = new Date().toISOString()
+    const userMsg: ChatMessage = {
+      id: genId('msg'),
+      role: 'user',
+      content: input.userText,
+      createdAt: now,
+      ...(input.userMetadata ? { metadata: input.userMetadata } : {}),
+    }
+    const assistantMsg: ChatMessage = {
+      id: input.assistantId ?? genId('msg'),
+      role: 'assistant',
+      content: '',
+      createdAt: now,
+      segments: [],
+      pending: true,
+    }
+    this.mutateSession(input.id, input.scope, input.bookRoot, (session) => {
+      session.messages.push(userMsg, assistantMsg)
+      session.updatedAt = now
+    })
+    return { userMsgId: userMsg.id, assistantMsgId: assistantMsg.id }
+  }
+
+  beginPendingAssistantOnly(input: {
+    id: string
+    scope: SessionScope
+    bookRoot?: string
+    assistantId?: string
+    versionGroupId?: string
+    versionIndex?: number
+  }): { assistantMsgId: string } {
+    const now = new Date().toISOString()
+    const assistantMsg: ChatMessage = {
+      id: input.assistantId ?? genId('msg'),
+      role: 'assistant',
+      content: '',
+      createdAt: now,
+      segments: [],
+      pending: true,
+      ...(input.versionGroupId !== undefined ? { versionGroupId: input.versionGroupId } : {}),
+      ...(input.versionIndex !== undefined ? { versionIndex: input.versionIndex } : {}),
+    }
+    this.mutateSession(input.id, input.scope, input.bookRoot, (session) => {
+      session.messages.push(assistantMsg)
+      session.updatedAt = now
+    })
+    return { assistantMsgId: assistantMsg.id }
+  }
+
+  finalizePendingAssistant(input: {
+    id: string
+    scope: SessionScope
+    bookRoot?: string
+    assistantMsgId: string
+    segments: ChatSegment[]
+    tokens?: { prompt: number; completion: number }
+    cost?: number
+    llmCallDetail?: SessionEvent['detail']
+    assistantMetadata?: ChatMessageMetadata
+    outcome:
+      | { kind: 'ok' }
+      | { kind: 'aborted' }
+      | { kind: 'error'; message: string }
+  }): void {
+    const content = input.segments.filter((s) => s.kind === 'text').map((s) => s.text).join('')
+    this.mutateSession(input.id, input.scope, input.bookRoot, (session) => {
+      const idx = session.messages.findIndex((m) => m.id === input.assistantMsgId)
+      if (idx < 0) throw new Error(`finalizePendingAssistant: msg ${input.assistantMsgId} not found`)
+      const existing = session.messages[idx]!
+      const merged: ChatMessageWithCost = {
+        ...existing,
+        content,
+        segments: input.segments,
+        pending: false,
+        ...(input.tokens ? { tokens: input.tokens } : {}),
+        ...(input.cost !== undefined ? { cost: input.cost } : {}),
+        ...(input.assistantMetadata
+          ? { metadata: { ...(existing.metadata ?? {}), ...input.assistantMetadata } }
+          : {}),
+        ...(input.outcome.kind === 'aborted' ? { aborted: true } : {}),
+        ...(input.outcome.kind === 'error' ? { error: input.outcome.message } : {}),
+      }
+      session.messages[idx] = merged
+      session.updatedAt = new Date().toISOString()
+      if (input.llmCallDetail) {
+        session.events = session.events ?? []
+        session.events.push({
+          id: genId('evt'),
+          type: 'llm-call',
+          at: session.updatedAt,
+          refMessageId: input.assistantMsgId,
+          detail: input.llmCallDetail,
+        })
+      }
+    })
   }
 
   dropMessagesAfter(input: DropMessagesAfterInput): void {
@@ -235,9 +346,6 @@ export class SessionStore {
   }
 
   appendAssistantOnly(input: AppendAssistantOnlyInput): ChatMessage {
-    assertValidSessionId(input.id)
-    const loc = this.locFrom(input)
-    const session = this.requireRead(loc)
     const createdAt = nowIso()
     const assistantMsg: ChatMessage = {
       id: genId('msg'),
@@ -256,34 +364,40 @@ export class SessionStore {
         : {}),
     }
 
-    if (input.versionGroupId !== undefined) {
-      if (input.versionIndex === undefined) {
-        throw new Error('versionIndex is required when versionGroupId is provided')
-      }
-      session.activeVersionByGroup ??= {}
-      session.activeVersionByGroup[input.versionGroupId] = input.versionIndex
-    }
+    this.mutateSession(
+      input.id,
+      input.scope,
+      input.scope === 'book' ? input.bookRoot : undefined,
+      (session) => {
+        if (input.versionGroupId !== undefined) {
+          if (input.versionIndex === undefined) {
+            throw new Error('versionIndex is required when versionGroupId is provided')
+          }
+          session.activeVersionByGroup ??= {}
+          session.activeVersionByGroup[input.versionGroupId] = input.versionIndex
+        }
 
-    session.messages.push(assistantMsg)
-    session.events.push(
-      {
-        id: genId('evt'),
-        type: 'assistant-message',
-        at: createdAt,
-        refMessageId: assistantMsg.id,
-      },
-      {
-        id: genId('evt'),
-        type: 'llm-call',
-        at: createdAt,
-        refMessageId: assistantMsg.id,
-        ...(input.llmCallDetail
-          ? { detail: { ...input.llmCallDetail } }
-          : {}),
+        session.messages.push(assistantMsg)
+        session.events.push(
+          {
+            id: genId('evt'),
+            type: 'assistant-message',
+            at: createdAt,
+            refMessageId: assistantMsg.id,
+          },
+          {
+            id: genId('evt'),
+            type: 'llm-call',
+            at: createdAt,
+            refMessageId: assistantMsg.id,
+            ...(input.llmCallDetail
+              ? { detail: { ...input.llmCallDetail } }
+              : {}),
+          },
+        )
+        session.updatedAt = nowIso()
       },
     )
-    session.updatedAt = nowIso()
-    this.writeBack(loc, session)
     return assistantMsg
   }
 
@@ -431,6 +545,22 @@ export class SessionStore {
     const session = this.readFile(this.pathFor(loc))
     if (!session) throw new Error(`Session not found at ${this.pathFor(loc)}`)
     return session
+  }
+
+  private mutateSession(
+    id: string,
+    scope: SessionScope,
+    bookRoot: string | undefined,
+    mutate: (session: Session) => void,
+  ): void {
+    assertValidSessionId(id)
+    const loc =
+      bookRoot !== undefined
+        ? this.locFrom({ id, scope, bookRoot })
+        : this.locFrom({ id, scope })
+    const session = this.requireRead(loc)
+    mutate(session)
+    this.writeBack(loc, session)
   }
 
   private writeBack(loc: ReadLocation, session: Session): void {
