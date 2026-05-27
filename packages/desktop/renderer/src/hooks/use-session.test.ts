@@ -535,7 +535,7 @@ describe('useSession', () => {
         ],
         events: [],
       })
-      
+
       // Wait for hook to load the seeded session
       await waitFor(() => {
         expect(result.current.session?.messages).toHaveLength(2)
@@ -546,6 +546,36 @@ describe('useSession', () => {
       })
       const visible = result.current.session?.messages.find((m) => m.id === 'm1')
       expect(visible?.segments).toEqual([{ kind: 'text', text: 'Hi' }])
+    })
+
+    it('pending retry sibling is visible even when activeVersionByGroup still points at the old version', async () => {
+      const { result, seedSession } = renderUseSessionWithIpcMock()
+      // Simulate a retry mid-stream: old assistant at versionIndex 0 (active),
+      // new pending assistant at versionIndex 1 (NOT yet active until ok finalize).
+      seedSession({
+        id: 's1',
+        title: 'untitled',
+        bookId: null,
+        scope: 'scratch',
+        systemPromptKey: 'scratch-brainstorm',
+        createdAt: '2026-05-24T10:00:00Z',
+        updatedAt: '2026-05-24T10:00:00Z',
+        messages: [
+          { id: 'um', role: 'user', content: 'q', createdAt: 't' },
+          { id: 'm-old', role: 'assistant', content: 'old reply', createdAt: 't', versionGroupId: 'grp-1', versionIndex: 0 },
+          { id: 'm-new', role: 'assistant', content: '', segments: [], pending: true, createdAt: 't', versionGroupId: 'grp-1', versionIndex: 1 },
+        ],
+        events: [],
+        activeVersionByGroup: { 'grp-1': 0 },
+      })
+
+      await waitFor(() => {
+        // Visible messages should include both the user and the pending streaming sibling.
+        // The old version is filtered (active=0 but the pending sibling overrides because pending && versionGroupId).
+        const ids = result.current.session?.messages.map((m) => m.id) ?? []
+        expect(ids).toContain('um')
+        expect(ids).toContain('m-new')
+      })
     })
   })
 

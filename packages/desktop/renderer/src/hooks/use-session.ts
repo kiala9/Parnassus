@@ -20,9 +20,15 @@ export interface UseSessionResult {
 
 function activeMessages(session: Session): ChatMessage[] {
   const active = session.activeVersionByGroup ?? {}
-  return session.messages.filter(
-    (m) => !m.versionGroupId || m.versionIndex === active[m.versionGroupId],
-  )
+  return session.messages.filter((m) => {
+    // P5-3 DRB fix 2: a pending streaming sibling is always visible regardless
+    // of activeVersionByGroup. activeVersionByGroup only flips to the new index
+    // on ok finalize (so prior version stays active if user aborts/errors), but
+    // we still want the user to see the streaming bubble in real time.
+    if (m.pending && m.versionGroupId) return true
+    if (!m.versionGroupId) return true
+    return m.versionIndex === active[m.versionGroupId]
+  })
 }
 
 // Stable reference for the empty-set fallback so visibleSession's useMemo
