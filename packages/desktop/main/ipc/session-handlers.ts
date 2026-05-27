@@ -4,7 +4,6 @@ import type {
   AgentReasoningEffort,
   AgentRuntime,
   AgentRuntimeRequest,
-  AgentRuntimeResult,
   AgentRuntimeStreamCallbacks,
   EventBus,
 } from '@muses/writing-core'
@@ -380,36 +379,44 @@ export class SessionHandlers {
     if (!groupedSession) throw new Error(`Session vanished mid-regenerate: ${session.id}`)
     const newIndex = nextVersionIndex(groupedSession.messages, versionGroupId)
     // Build LLM history WITHOUT the assistant being regenerated. Otherwise
-    // the model sees its own prior response and treats retry as a
-    // continuation ("just gave you 4 paths, but you may still be thinking..."
-    // — bug reported 2026-05-24). Retry's whole point is a fresh response
-    // to the SAME prompt, so the prompt ends at the user message that
-    // preceded lastAssistant.
+    // the model sees its own prior response and treats retry as a continuation.
     const sessionForRegenerate: Session = {
       ...groupedSession,
       messages: groupedSession.messages.filter((m) => m.id !== lastAssistant.id),
     }
-    const response = await this.chatForSession(sessionForRegenerate, retryProvider, { model: retryModel })
-    const assistantMsg = this.deps.store.appendAssistantOnly({
-      ...locBase,
-      assistantText: response.content,
+    const lastUser = findLastUser(activeMessages(sessionForRegenerate))
+    if (!lastUser) throw new Error('No user message to regenerate from')
+    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
+    const systemMsg = lookupSystemPrompt(sessionForRegenerate.systemPromptKey)
+    const history = takeLastTurns(activeMessages(sessionForRegenerate), 20)
+    const messages: AgentMessage[] = [
+      { role: 'system', content: systemMsg },
+      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+    ]
+    const reasoningEffort = mapReasoningEffort(lastUser.metadata?.reasoningLevel)
+    const result = await runStreamingChatTurn({
+      sessionId: input.sessionId,
+      scope: locBase.scope,
+      ...(locBase.scope === 'book' ? { bookRoot: locBase.bookRoot } : {}),
+      bookId: session.bookId ?? 'scratch',
+      userText: lastUser.content,
+      newUserMessage: false,
+      history: messages,
+      route: {
+        matched: false,
+        provider: retryProvider.id,
+        model: retryModel,
+        temperature: retryProvider.temperature,
+      },
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      respondedModelKey: `${retryProvider.id}::${retryModel}` as ModelOverrideKey,
       versionGroupId,
       versionIndex: newIndex,
-      ...(response.tokens ? { assistantTokens: response.tokens } : {}),
-      assistantMetadata: {
-        respondedModel: `${retryProvider.id}::${retryModel}` as ModelOverrideKey,
-      },
-      llmCallDetail: {
-        model: retryModel,
-        latencyMs: response.latencyMs,
-        ...(response.tokens ? { tokens: response.tokens } : {}),
-        ...(response.cost !== undefined ? { cost: response.cost } : {}),
-      },
+      broadcast: this.deps.broadcast,
+      store: this.deps.store,
+      runtime,
     })
-    const updated = this.readEither(session.id)
-    if (!updated) throw new Error(`Session vanished mid-regenerate append: ${session.id}`)
-    this.deps.broadcast('event:session-updated', { id: session.id, ref: this.toRef(updated) })
-    return { assistantMsg }
+    return { assistantMsg: result.assistantMsg }
   }
 
   async setActiveVersion(
@@ -451,6 +458,7 @@ export class SessionHandlers {
       ...locBase,
       messageId: input.messageId,
       newContent: input.newContent,
+      ...(input.metadata ? { metadata: input.metadata } : {}),
     })
     this.deps.store.dropMessagesAfter({
       ...locBase,
@@ -459,30 +467,39 @@ export class SessionHandlers {
     })
     const remaining = this.readEither(session.id)
     if (!remaining) throw new Error(`Session vanished mid-edit: ${session.id}`)
-    const response = await this.chatForSession(remaining, effectiveProvider, {
-      model: effectiveModel,
-      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
-    })
-    const assistantMsg = this.deps.store.appendAssistantOnly({
-      ...locBase,
-      assistantText: response.content,
-      ...(response.tokens ? { assistantTokens: response.tokens } : {}),
-      assistantMetadata: {
-        respondedModel: `${effectiveProvider.id}::${effectiveModel}` as ModelOverrideKey,
-      },
-      llmCallDetail: {
+    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
+    const systemMsg = lookupSystemPrompt(remaining.systemPromptKey)
+    const history = takeLastTurns(activeMessages(remaining), 20)
+    const messages: AgentMessage[] = [
+      { role: 'system', content: systemMsg },
+      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+    ]
+    const result = await runStreamingChatTurn({
+      sessionId: input.sessionId,
+      scope: locBase.scope,
+      ...(locBase.scope === 'book' ? { bookRoot: locBase.bookRoot } : {}),
+      bookId: session.bookId ?? 'scratch',
+      userText: input.newContent,
+      ...(input.metadata ? { userMetadata: input.metadata } : {}),
+      newUserMessage: false,
+      history: messages,
+      route: {
+        matched: false,
+        provider: effectiveProvider.id,
         model: effectiveModel,
-        latencyMs: response.latencyMs,
-        ...(response.tokens ? { tokens: response.tokens } : {}),
-        ...(response.cost !== undefined ? { cost: response.cost } : {}),
+        temperature: effectiveProvider.temperature,
       },
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      respondedModelKey: `${effectiveProvider.id}::${effectiveModel}` as ModelOverrideKey,
+      broadcast: this.deps.broadcast,
+      store: this.deps.store,
+      runtime,
     })
     const updated = this.readEither(session.id)
     if (!updated) throw new Error(`Session vanished mid-edit append: ${session.id}`)
     const editedMsg = updated.messages.find((m) => m.id === input.messageId)
     if (!editedMsg) throw new Error(`Edited message vanished: ${input.messageId}`)
-    this.deps.broadcast('event:session-updated', { id: session.id, ref: this.toRef(updated) })
-    return { editedMsg, assistantMsg }
+    return { editedMsg, assistantMsg: result.assistantMsg }
   }
 
   async rename(input: IpcRequest['session:rename']): Promise<SessionRef> {
@@ -632,45 +649,6 @@ export class SessionHandlers {
     return { id: session.id, scope: 'book', bookRoot: this.requireBookRoot() }
   }
 
-  private async chatForSession(
-    session: Session,
-    provider: ProviderLike,
-    opts?: { model?: string; reasoningEffort?: AgentReasoningEffort },
-  ): Promise<{
-    content: string
-    tokens?: { prompt: number; completion: number }
-    cost?: number
-    latencyMs: number
-  }> {
-    const effectiveModel = opts?.model ?? provider.defaultModel
-    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
-    const systemMsg = lookupSystemPrompt(session.systemPromptKey)
-    const messages: AgentMessage[] = [
-      { role: 'system', content: systemMsg },
-      ...activeMessages(session).map((m) => ({ role: m.role, content: m.content })),
-    ]
-    const startedAt = Date.now()
-    const result = await runtime.execute({
-      agent: 'chat',
-      stage: 'chat',
-      bookId: session.bookId ?? 'scratch',
-      messages,
-      route: {
-        matched: false,
-        provider: provider.id,
-        model: effectiveModel,
-        temperature: provider.temperature,
-      },
-      ...(opts?.reasoningEffort !== undefined ? { reasoningEffort: opts.reasoningEffort } : {}),
-    })
-    return {
-      content: result.content,
-      ...(result.tokens ? { tokens: result.tokens } : {}),
-      ...(result.cost !== undefined ? { cost: result.cost } : {}),
-      latencyMs: Date.now() - startedAt,
-    }
-  }
-
   private toRef(session: Session): SessionRef {
     return sessionToRef(session)
   }
@@ -794,6 +772,14 @@ function findLastAssistant(messages: readonly ChatMessage[]): ChatMessage | null
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i]!
     if (msg.role === 'assistant') return msg
+  }
+  return null
+}
+
+function findLastUser(messages: readonly ChatMessage[]): ChatMessage | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]!
+    if (msg.role === 'user') return msg
   }
   return null
 }

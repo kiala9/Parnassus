@@ -12,16 +12,6 @@ import {
   type AgentRuntimeStreamCallbacks,
 } from '@muses/writing-core'
 
-/** Stream stub for inline mocks used by tests for handlers that haven't migrated
- * to streaming yet (regenerate-last / edit-and-resend until T6). Throwing here
- * keeps the type happy while making it obvious if a streaming call accidentally
- * lands on these stubs. */
-function stubStreamFor(handlerName: string): AgentRuntime['stream'] {
-  return async () => {
-    throw new Error(`stream() unused: ${handlerName} has not migrated to streaming yet (T6)`)
-  }
-}
-
 function makeMockRuntime(content = 'mocked assistant reply'): AgentRuntime {
   const result = {
     content,
@@ -514,15 +504,12 @@ describe('SessionHandlers (basic 6 channels)', () => {
       userText: 'u2',
       assistantText: 'stale assistant',
     })
-    pipelineHost.buildAgentRuntime = vi.fn(() => ({
-      execute: async () => ({
+    pipelineHost.buildAgentRuntime = vi.fn(() => makeStreamingRuntime({
+      streamEvents: [{ kind: 'text', delta: 'regenerated assistant' }],
+      result: {
         content: 'regenerated assistant',
-        sessionId: 'mock-session-1',
+        sessionId: 'mock-session-stream',
         tokens: { prompt: 7, completion: 2 },
-      }),
-      // T6 will migrate regenerate-last to stream; until then this stub satisfies the interface.
-      stream: async (): Promise<AgentRuntimeResult> => {
-        throw new Error('stream() unused: regenerate-last has not migrated to streaming yet (T6)')
       },
     }))
     broadcast.mockClear()
@@ -555,13 +542,13 @@ describe('SessionHandlers (basic 6 channels)', () => {
     const oldAssistant = sessionBefore.messages.find((m) => m.role === 'assistant')!
     expect(oldAssistant.versionGroupId).toBeUndefined()
 
-    pipelineHost.buildAgentRuntime = () => ({
-      execute: async () => ({
+    pipelineHost.buildAgentRuntime = () => makeStreamingRuntime({
+      streamEvents: [{ kind: 'text', delta: 'regenerated reply' }],
+      result: {
         content: 'regenerated reply',
-        sessionId: 'mock-session-1',
+        sessionId: 'mock-session-stream',
         tokens: { prompt: 5, completion: 5 },
-      }),
-      stream: stubStreamFor('regenerate-last'),
+      },
     })
 
     await handlers.regenerateLast({ sessionId: ref.id })
@@ -578,13 +565,13 @@ describe('SessionHandlers (basic 6 channels)', () => {
   it('set-active-version IPC mutates active and broadcasts session-updated', async () => {
     const ref = await handlers.createScratch({})
     await handlers.appendMessage({ sessionId: ref.id, text: 'hi' })
-    pipelineHost.buildAgentRuntime = () => ({
-      execute: async () => ({
+    pipelineHost.buildAgentRuntime = () => makeStreamingRuntime({
+      streamEvents: [{ kind: 'text', delta: 'regen' }],
+      result: {
         content: 'regen',
-        sessionId: 'mock-session-1',
+        sessionId: 'mock-session-stream',
         tokens: { prompt: 3, completion: 3 },
-      }),
-      stream: stubStreamFor('regenerate-last'),
+      },
     })
     await handlers.regenerateLast({ sessionId: ref.id })
     const session = await handlers.read({ id: ref.id })
@@ -603,13 +590,13 @@ describe('SessionHandlers (basic 6 channels)', () => {
   it('appendMessage and regenerate-last use ACTIVE version content for multi-turn LLM context', async () => {
     const ref = await handlers.createScratch({})
     await handlers.appendMessage({ sessionId: ref.id, text: 'first user' })
-    pipelineHost.buildAgentRuntime = () => ({
-      execute: async () => ({
+    pipelineHost.buildAgentRuntime = () => makeStreamingRuntime({
+      streamEvents: [{ kind: 'text', delta: 'second-assistant-v2' }],
+      result: {
         content: 'second-assistant-v2',
-        sessionId: 'mock-session-1',
+        sessionId: 'mock-session-stream',
         tokens: { prompt: 1, completion: 1 },
-      }),
-      stream: stubStreamFor('regenerate-last'),
+      },
     })
     await handlers.regenerateLast({ sessionId: ref.id })
     const session1 = await handlers.read({ id: ref.id })
@@ -651,10 +638,16 @@ describe('SessionHandlers (basic 6 channels)', () => {
     let capturedMessages: { role: string; content: string }[] | null = null
     pipelineHost.buildAgentRuntime = () => ({
       execute: async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
-        capturedMessages = [...req.messages]
-        return { content: 'new reply', sessionId: 'mock-session-1', tokens: { prompt: 1, completion: 1 } }
+        throw new Error(`execute() unused in streaming test with ${req.messages.length} messages`)
       },
-      stream: stubStreamFor('edit-and-resend'),
+      stream: async (
+        req: AgentRuntimeRequest,
+        callbacks: AgentRuntimeStreamCallbacks,
+      ): Promise<AgentRuntimeResult> => {
+        capturedMessages = [...req.messages]
+        callbacks.onTextDelta?.('new reply')
+        return { content: 'new reply', sessionId: 'mock-session-stream', tokens: { prompt: 1, completion: 1 } }
+      },
     })
 
     await handlers.editAndResend({
@@ -682,10 +675,16 @@ describe('SessionHandlers (basic 6 channels)', () => {
     let capturedMessages: { role: string; content: string }[] | null = null
     pipelineHost.buildAgentRuntime = () => ({
       execute: async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
-        capturedMessages = [...req.messages]
-        return { content: 'fresh retry', sessionId: 'mock-session-1', tokens: { prompt: 1, completion: 1 } }
+        throw new Error(`execute() unused in streaming test with ${req.messages.length} messages`)
       },
-      stream: stubStreamFor('regenerate-last'),
+      stream: async (
+        req: AgentRuntimeRequest,
+        callbacks: AgentRuntimeStreamCallbacks,
+      ): Promise<AgentRuntimeResult> => {
+        capturedMessages = [...req.messages]
+        callbacks.onTextDelta?.('fresh retry')
+        return { content: 'fresh retry', sessionId: 'mock-session-stream', tokens: { prompt: 1, completion: 1 } }
+      },
     })
 
     await handlers.regenerateLast({ sessionId: ref.id })
@@ -705,15 +704,12 @@ describe('SessionHandlers (basic 6 channels)', () => {
       userText: 'old user',
       assistantText: 'old assistant',
     })
-    pipelineHost.buildAgentRuntime = vi.fn(() => ({
-      execute: async () => ({
+    pipelineHost.buildAgentRuntime = vi.fn(() => makeStreamingRuntime({
+      streamEvents: [{ kind: 'text', delta: 'new assistant' }],
+      result: {
         content: 'new assistant',
-        sessionId: 'mock-session-1',
+        sessionId: 'mock-session-stream',
         tokens: { prompt: 6, completion: 3 },
-      }),
-      // T6 will migrate edit-and-resend to stream; until then this stub satisfies the interface.
-      stream: async (): Promise<AgentRuntimeResult> => {
-        throw new Error('stream() unused: edit-and-resend has not migrated to streaming yet (T6)')
       },
     }))
 
@@ -764,6 +760,90 @@ describe('SessionHandlers (basic 6 channels)', () => {
         newContent: 'edited user',
       }),
     ).rejects.toThrow(/No active provider configured/)
+  })
+
+  describe('session:regenerate-last (streaming)', () => {
+    it('writes assistant pending placeholder, streams, and finalizes with versionGroupId preserved', async () => {
+      const ref = await handlers.createScratch({ title: 't' })
+      store.appendMessages({
+        id: ref.id,
+        scope: 'scratch',
+        userText: 'q',
+        assistantText: 'old-answer',
+      })
+      const runtime = makeStreamingRuntime({
+        streamEvents: [{ kind: 'text', delta: 'new-answer' }],
+        result: {
+          content: 'new-answer',
+          sessionId: 'mock-session-stream',
+          tokens: { prompt: 1, completion: 1 },
+        },
+      })
+      pipelineHost.buildAgentRuntime = vi.fn(() => runtime)
+      broadcast.mockClear()
+
+      await handlers.regenerateLast({ sessionId: ref.id })
+
+      const after = store.read({ id: ref.id, scope: 'scratch' })!
+      expect(after.messages).toHaveLength(3)
+      expect(after.messages[2]).toMatchObject({
+        role: 'assistant',
+        content: 'new-answer',
+        pending: false,
+      })
+      expect(after.messages[1]!.versionGroupId).toBe(after.messages[2]!.versionGroupId)
+      expect(after.messages[2]!.versionIndex).toBe(1)
+      expect(runtime.stream).toHaveBeenCalled()
+      expect(runtime.execute).not.toHaveBeenCalled()
+      expect(broadcast.mock.calls.some((c) => c[0] === 'event:chat-streaming')).toBe(true)
+      expect(broadcast.mock.calls.some((c) => c[0] === 'event:chat-streaming-done')).toBe(true)
+    })
+  })
+
+  describe('session:edit-and-resend (streaming)', () => {
+    it('truncates trailing, updates user metadata, writes pending assistant, and streams new response', async () => {
+      const ref = await handlers.createScratch({ title: 't' })
+      const appended = store.appendMessages({
+        id: ref.id,
+        scope: 'scratch',
+        userText: 'q1',
+        assistantText: 'a1',
+      })
+      const runtime = makeStreamingRuntime({
+        streamEvents: [{ kind: 'text', delta: 'edited-answer' }],
+        result: {
+          content: 'edited-answer',
+          sessionId: 'mock-session-stream',
+          tokens: { prompt: 1, completion: 1 },
+        },
+      })
+      pipelineHost.buildAgentRuntime = vi.fn(() => runtime)
+      broadcast.mockClear()
+
+      await handlers.editAndResend({
+        sessionId: ref.id,
+        messageId: appended.userMsg.id,
+        newContent: 'q1-edited',
+        metadata: { modelOverride: 'provider-1::gpt-mock' },
+      })
+
+      const after = store.read({ id: ref.id, scope: 'scratch' })!
+      expect(after.messages).toHaveLength(2)
+      expect(after.messages[0]).toMatchObject({
+        role: 'user',
+        content: 'q1-edited',
+        metadata: { modelOverride: 'provider-1::gpt-mock' },
+      })
+      expect(after.messages[1]).toMatchObject({
+        role: 'assistant',
+        content: 'edited-answer',
+        pending: false,
+      })
+      expect(runtime.stream).toHaveBeenCalled()
+      expect(runtime.execute).not.toHaveBeenCalled()
+      expect(broadcast.mock.calls.some((c) => c[0] === 'event:chat-streaming')).toBe(true)
+      expect(broadcast.mock.calls.some((c) => c[0] === 'event:chat-streaming-done')).toBe(true)
+    })
   })
 
   it('rename updates title and broadcasts session-updated', async () => {

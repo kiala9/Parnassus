@@ -57,6 +57,7 @@ type UpdateMessageContentInput = {
   id: string
   messageId: string
   newContent: string
+  metadata?: ChatMessageMetadata
 } & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
 
 type AppendAssistantOnlyInput = {
@@ -351,6 +352,9 @@ export class SessionStore {
     if (!target) throw new Error(`Message not found: ${input.messageId}`)
 
     target.content = input.newContent
+    if (input.metadata !== undefined) {
+      target.metadata = { ...input.metadata }
+    }
     session.updatedAt = nowIso()
     this.writeBack(loc, session)
   }
