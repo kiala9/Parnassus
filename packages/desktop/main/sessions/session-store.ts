@@ -225,6 +225,24 @@ export class SessionStore {
     }
     this.mutateSession(input.id, input.scope, input.bookRoot, (session) => {
       session.messages.push(userMsg, assistantMsg)
+      session.events.push(
+        {
+          id: genId('evt'),
+          type: 'user-message',
+          at: userMsg.createdAt,
+          refMessageId: userMsg.id,
+        },
+        {
+          id: genId('evt'),
+          type: 'assistant-message',
+          at: assistantMsg.createdAt,
+          refMessageId: assistantMsg.id,
+        },
+      )
+      // Parity with appendMessages: derive title from the first user message.
+      if (session.title === DEFAULT_TITLE && session.messages.filter((m) => m.role === 'user').length === 1) {
+        session.title = deriveTitle(userMsg.content)
+      }
       session.updatedAt = now
     })
     return { userMsgId: userMsg.id, assistantMsgId: assistantMsg.id }
@@ -251,6 +269,12 @@ export class SessionStore {
     }
     this.mutateSession(input.id, input.scope, input.bookRoot, (session) => {
       session.messages.push(assistantMsg)
+      session.events.push({
+        id: genId('evt'),
+        type: 'assistant-message',
+        at: assistantMsg.createdAt,
+        refMessageId: assistantMsg.id,
+      })
       session.updatedAt = now
     })
     return { assistantMsgId: assistantMsg.id }

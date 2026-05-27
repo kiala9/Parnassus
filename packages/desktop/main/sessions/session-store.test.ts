@@ -556,6 +556,33 @@ describe('beginPendingAssistant', () => {
     })
     expect(after.messages[1]!.segments).toEqual([])
   })
+
+  it('pushes user-message + assistant-message session events (parity with appendMessages)', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { userMsgId, assistantMsgId } = store.beginPendingAssistant({
+      id: session.id, scope: 'scratch', userText: 'hi',
+    })
+    const after = store.getSession(session.id)
+    const eventTypes = after.events.map((e) => e.type)
+    expect(eventTypes).toEqual(['user-message', 'assistant-message'])
+    expect(after.events[0]!.refMessageId).toBe(userMsgId)
+    expect(after.events[1]!.refMessageId).toBe(assistantMsgId)
+  })
+
+  it('derives session title from first user message when session is still untitled', async () => {
+    const store = await createStore()
+    // Untitled session
+    const session = await store.createSession({ scope: 'scratch' })
+    expect(store.getSession(session.id).title).toBe('untitled')
+    store.beginPendingAssistant({
+      id: session.id, scope: 'scratch',
+      userText: 'How does P5-3 streaming work?',
+    })
+    const title = store.getSession(session.id).title
+    expect(title).not.toBe('untitled')
+    expect(title.length).toBeGreaterThan(0)
+  })
 })
 
 describe('finalizePendingAssistant', () => {
@@ -642,6 +669,21 @@ describe('finalizePendingAssistant', () => {
     expect(tail.id).toBe(assistantMsgId)
     expect(tail.role).toBe('assistant')
     expect(tail.pending).toBe(true)
+  })
+
+  it('beginPendingAssistantOnly pushes an assistant-message event (parity with appendAssistantOnly)', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    store.appendMessages({ id: session.id, scope: 'scratch', userText: 'q', assistantText: 'a' })
+    const eventsBefore = store.getSession(session.id).events.length
+    const { assistantMsgId } = store.beginPendingAssistantOnly({
+      id: session.id, scope: 'scratch',
+    })
+    const after = store.getSession(session.id)
+    expect(after.events.length).toBe(eventsBefore + 1)
+    const newEv = after.events[after.events.length - 1]!
+    expect(newEv.type).toBe('assistant-message')
+    expect(newEv.refMessageId).toBe(assistantMsgId)
   })
 
   it('finalizePendingAssistant on ok outcome bumps activeVersionByGroup when versionGroupId set', async () => {
