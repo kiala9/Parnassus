@@ -403,6 +403,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .msg-content td{color:var(--text-2)}
 .msg-time{font:400 10.5px var(--font-sans);color:var(--text-4);margin-top:5px;display:block}
 .msg-user .msg-time{text-align:right}
+/* P5-4 — per-message cost chip on assistant bubble (right of error/abort status, left of time) */
+.msg-cost-chip{
+  font:400 11px var(--font-sans);
+  color:var(--text-4);
+  font-variant-numeric:tabular-nums;
+  margin-left:6px;
+}
 
 /* ── Composer ───────────────────────────────────────────────── */
 .composer-area{
@@ -1168,6 +1175,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-radius:9px 9px 9px 3px;
 }
 .rs-chat-time{font:400 9.5px var(--font-mono);color:var(--text-4)}
+/* P5-4 — TranscriptChat row meta line (time + cost chip side by side) */
+.rs-chat-meta{display:inline-flex;gap:6px;align-items:baseline}
+.rs-chat-cost{
+  font:400 9.5px var(--font-mono);
+  color:var(--text-4);
+  font-variant-numeric:tabular-nums;
+}
 
 /* Files division (P3-1: 3-group structure — 章节 / Truth Files / 设定) */
 .rs-files{

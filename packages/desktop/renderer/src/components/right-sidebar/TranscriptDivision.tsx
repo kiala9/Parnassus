@@ -24,7 +24,14 @@ function TranscriptChat({ messages }: { messages: ChatMessage[] }) {
       {messages.map((m) => (
         <div key={m.id} className={`rs-chat-msg rs-chat-${m.role}`}>
           <div className="rs-chat-bubble">{m.content}</div>
-          <span className="rs-chat-time">{formatTime(m.createdAt)}</span>
+          <span className="rs-chat-meta">
+            <span className="rs-chat-time">{formatTime(m.createdAt)}</span>
+            {m.role === 'assistant' && m.cost !== undefined && (
+              <span className="rs-chat-cost" title="本次响应费用">
+                ${m.cost.toFixed(4)}
+              </span>
+            )}
+          </span>
         </div>
       ))}
     </div>
@@ -52,11 +59,12 @@ function eventLabel(type: SessionEvent['type']): string {
 // Since all functions in production code must be fully type-safe and 0 any, we explicitly type the event parameter here.
 function eventDetail(e: SessionEvent): string | undefined {
   if (e.type === 'llm-call' && e.detail) {
-    const { model, latencyMs, tokens } = e.detail
+    const { model, latencyMs, tokens, cost } = e.detail
     const parts: string[] = []
     if (model) parts.push(model)
     if (latencyMs != null) parts.push(`${(latencyMs / 1000).toFixed(1)}s`)
     if (tokens) parts.push(`${tokens.prompt + tokens.completion} tok`)
+    if (cost !== undefined) parts.push(`$${cost.toFixed(4)}`)
     return parts.join(' · ') || undefined
   }
   if (e.type === 'error' && e.detail?.errorMessage) return e.detail.errorMessage

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { ChatMessage } from '../../../../shared/session'
 import { Message } from './Message'
+
+afterEach(cleanup)
 
 describe('Message.tsx - assistant segments', () => {
   it('renders thinking + text segments in order', () => {
@@ -91,5 +93,43 @@ describe('Message.tsx - assistant segments', () => {
     // Chip label reflects streaming state (not "已推理")
     expect(container.textContent).toContain('思考中')
     expect(container.textContent).not.toContain('已推理')
+  })
+
+  // P5-4 T7 — cost chip rendering rules
+  it('hides cost chip when msg.cost is undefined', () => {
+    const msg = { id: 'm', role: 'assistant', content: 'hi', createdAt: 't' } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    expect(container.querySelector('.msg-cost-chip')).toBeNull()
+  })
+
+  it('renders $0.0000 when msg.cost is 0', () => {
+    const msg = { id: 'm', role: 'assistant', content: 'hi', createdAt: 't', cost: 0 } as ChatMessage
+    render(<Message msg={msg} />)
+    expect(screen.getByText('$0.0000')).toBeInTheDocument()
+  })
+
+  it('renders 4-decimal $0.0023 for positive cost', () => {
+    const msg = { id: 'm', role: 'assistant', content: 'hi', createdAt: 't', cost: 0.00234 } as ChatMessage
+    render(<Message msg={msg} />)
+    expect(screen.getByText('$0.0023')).toBeInTheDocument()
+  })
+
+  it('rounds tiny costs (< $0.0001) to $0.0000', () => {
+    const msg = { id: 'm', role: 'assistant', content: 'hi', createdAt: 't', cost: 0.000045 } as ChatMessage
+    render(<Message msg={msg} />)
+    expect(screen.getByText('$0.0000')).toBeInTheDocument()
+  })
+
+  it('does NOT render cost chip on user messages', () => {
+    const msg = { id: 'm', role: 'user', content: 'hi', createdAt: 't', cost: 0.001 } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    expect(container.querySelector('.msg-cost-chip')).toBeNull()
+  })
+
+  it('cost chip carries title="本次响应费用" for accessibility', () => {
+    const msg = { id: 'm', role: 'assistant', content: 'hi', createdAt: 't', cost: 0.001 } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    const chip = container.querySelector('.msg-cost-chip')
+    expect(chip?.getAttribute('title')).toBe('本次响应费用')
   })
 })

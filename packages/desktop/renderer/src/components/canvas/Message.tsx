@@ -308,6 +308,15 @@ export function Message({
         </div>
         {msg.aborted && <span className="msg-status msg-status-aborted">⏸ 已中止</span>}
         {msg.error && <span className="msg-status msg-status-error">✗ 流式中断: {msg.error}</span>}
+        {msg.cost !== undefined && (
+          <span
+            className="msg-cost-chip"
+            title="本次响应费用"
+            aria-label={`本次响应费用 $${msg.cost.toFixed(4)}`}
+          >
+            ${msg.cost.toFixed(4)}
+          </span>
+        )}
         {time && <span className="msg-time">{time}</span>}
         {showSC && <InlineSideChat onClose={() => setShowSC(false)} />}
         <MessageActions
