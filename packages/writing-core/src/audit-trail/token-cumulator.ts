@@ -147,7 +147,7 @@ export class TokenCumulator {
     const promptTokens = llm.tokens?.prompt ?? 0;
     const completionTokens = llm.tokens?.completion ?? 0;
     const tokens = promptTokens + completionTokens;
-    const cost = llm.cost ?? llm.costUsd ?? 0;
+    const cost = llm.cost ?? 0;
 
     current.totalPromptTokens += promptTokens;
     current.totalCompletionTokens += completionTokens;

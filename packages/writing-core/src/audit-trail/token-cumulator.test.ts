@@ -31,7 +31,7 @@ function makeLlmCall(overrides: Partial<LlmCallEvent> = {}): LlmCallEvent {
     durationMs: 10,
     status: "success",
     tokens: { prompt: 100, completion: 200 },
-    costUsd: 0.003,
+    cost: 0.003,
     ...overrides,
   };
 }
@@ -84,7 +84,7 @@ describe("TokenCumulator", () => {
         eventId: "llm-a",
         agent: "planner",
         tokens: { prompt: 100, completion: 50 },
-        costUsd: 0.002,
+        cost: 0.002,
         chapter: 1,
       }),
     );
@@ -93,7 +93,7 @@ describe("TokenCumulator", () => {
         eventId: "llm-b",
         agent: "writer",
         tokens: { prompt: 500, completion: 1200 },
-        costUsd: 0.018,
+        cost: 0.018,
         chapter: 1,
       }),
     );
@@ -102,7 +102,7 @@ describe("TokenCumulator", () => {
         eventId: "llm-c",
         agent: "writer",
         tokens: { prompt: 600, completion: 1300 },
-        costUsd: 0.020,
+        cost: 0.020,
         chapter: 2,
       }),
     );
@@ -121,7 +121,7 @@ describe("TokenCumulator", () => {
         eventId: "1",
         agent: "writer",
         tokens: { prompt: 100, completion: 200 },
-        costUsd: 0.01,
+        cost: 0.01,
       }),
     );
     bus.emit(
@@ -129,7 +129,7 @@ describe("TokenCumulator", () => {
         eventId: "2",
         agent: "writer",
         tokens: { prompt: 200, completion: 300 },
-        costUsd: 0.02,
+        cost: 0.02,
       }),
     );
     bus.emit(
@@ -137,7 +137,7 @@ describe("TokenCumulator", () => {
         eventId: "3",
         agent: "auditor",
         tokens: { prompt: 50, completion: 100 },
-        costUsd: 0.005,
+        cost: 0.005,
       }),
     );
 
@@ -157,7 +157,7 @@ describe("TokenCumulator", () => {
         eventId: "1",
         chapter: 1,
         tokens: { prompt: 100, completion: 200 },
-        costUsd: 0.01,
+        cost: 0.01,
       }),
     );
     bus.emit(
@@ -165,7 +165,7 @@ describe("TokenCumulator", () => {
         eventId: "2",
         chapter: 2,
         tokens: { prompt: 300, completion: 400 },
-        costUsd: 0.02,
+        cost: 0.02,
       }),
     );
 
@@ -181,7 +181,7 @@ describe("TokenCumulator", () => {
     const ev = makeLlmCall({
       agent: "architect",
       tokens: { prompt: 500, completion: 800 },
-      costUsd: 0.04,
+      cost: 0.04,
     });
     const { chapter: _omit, ...rest } = ev;
     bus.emit(rest as LlmCallEvent);
@@ -215,7 +215,7 @@ describe("TokenCumulator", () => {
       makeLlmCall({
         status: "degraded",
         tokens: { prompt: 80, completion: 0 },
-        costUsd: 0.001,
+        cost: 0.001,
       }),
     );
     const totals = cum.read();
@@ -227,7 +227,7 @@ describe("TokenCumulator", () => {
   it("handles events without a tokens object (no usage reported)", () => {
     const cum = new TokenCumulator({ rootDir: tmp, bookId: "b" });
     cum.attach(bus);
-    bus.emit(makeLlmCall({ tokens: undefined, costUsd: undefined }));
+    bus.emit(makeLlmCall({ tokens: undefined, cost: undefined }));
     const totals = cum.read();
     expect(totals.totalPromptTokens).toBe(0);
     expect(totals.totalCostUsd).toBe(0);
@@ -271,5 +271,18 @@ describe("TokenCumulator", () => {
       next = cum.read().updatedAt;
     }
     expect(next).not.toBe(first);
+  });
+
+  it("ignores stale costUsd field — only consumes cost (no fallback)", () => {
+    const cum = new TokenCumulator({ rootDir: tmp, bookId: "b" });
+    cum.attach(bus);
+    // P5-4 T1 regression guard: costUsd was removed from
+    // LlmCallEventSchema (no schema field, no `?? llm.costUsd` fallback
+    // in token-cumulator.ts:150). Cast through `unknown` to simulate a
+    // stale emitter that still attaches costUsd. The cumulator must
+    // ignore it — totalCostUsd stays 0 because `llm.cost` is undefined.
+    const ev = makeLlmCall({ cost: undefined });
+    bus.emit({ ...ev, costUsd: 0.99 } as unknown as LlmCallEvent);
+    expect(cum.read().totalCostUsd).toBe(0);
   });
 });
