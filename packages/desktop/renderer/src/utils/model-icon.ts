@@ -1,17 +1,22 @@
 /**
  * Resolve a model slug to an icon URL via keyword matching.
- * Local bundled PNGs for common models, CDN fallback for others.
+ * Local bundled SVGs for common models, CDN fallback for others.
  */
 
 // Bundled icons — imported as asset URLs by Vite
-import claudeIcon from '../assets/model-icons/claude.png'
-import openaiIcon from '../assets/model-icons/openai.png'
-import geminiIcon from '../assets/model-icons/gemini-color.png'
-import deepseekIcon from '../assets/model-icons/deepseek-color.png'
-import qwenIcon from '../assets/model-icons/qwen-color.png'
-import mistralIcon from '../assets/model-icons/mistral-color.png'
-import metaIcon from '../assets/model-icons/meta-color.png'
-import grokIcon from '../assets/model-icons/grok.png'
+import claudeIcon from '../assets/model-icons/claude.svg'
+import openaiIcon from '../assets/model-icons/openai.svg'
+import geminiIcon from '../assets/model-icons/gemini-color.svg'
+import deepseekIcon from '../assets/model-icons/deepseek-color.svg'
+import qwenIcon from '../assets/model-icons/qwen-color.svg'
+import mistralIcon from '../assets/model-icons/mistral-color.svg'
+import metaIcon from '../assets/model-icons/meta-color.svg'
+import grokIcon from '../assets/model-icons/grok.svg'
+import moonshotIcon from '../assets/model-icons/moonshot.svg'
+import zhipuIcon from '../assets/model-icons/zhipu-color.svg'
+import minimaxIcon from '../assets/model-icons/minimax-color.svg'
+import hunyuanIcon from '../assets/model-icons/hunyuan-color.svg'
+import mimoIcon from '../assets/model-icons/xiaomimimo.svg'
 
 interface IconEntry {
   keywords: string[]
@@ -20,17 +25,22 @@ interface IconEntry {
 }
 
 const ICON_MAP: IconEntry[] = [
-  { keywords: ['claude'], local: claudeIcon, cdnFile: 'claude.png' },
-  { keywords: ['gpt', 'openai', 'o1-', 'o3-', 'o4-'], local: openaiIcon, cdnFile: 'openai.png' },
-  { keywords: ['gemini'], local: geminiIcon, cdnFile: 'gemini-color.png' },
-  { keywords: ['deepseek'], local: deepseekIcon, cdnFile: 'deepseek-color.png' },
-  { keywords: ['qwen'], local: qwenIcon, cdnFile: 'qwen-color.png' },
-  { keywords: ['mistral'], local: mistralIcon, cdnFile: 'mistral-color.png' },
-  { keywords: ['llama', 'meta'], local: metaIcon, cdnFile: 'meta-color.png' },
-  { keywords: ['grok'], local: grokIcon, cdnFile: 'grok.png' },
+  { keywords: ['claude'], local: claudeIcon, cdnFile: 'claude.svg' },
+  { keywords: ['gpt', 'openai', 'o1-', 'o3-', 'o4-'], local: openaiIcon, cdnFile: 'openai.svg' },
+  { keywords: ['gemini'], local: geminiIcon, cdnFile: 'gemini-color.svg' },
+  { keywords: ['deepseek'], local: deepseekIcon, cdnFile: 'deepseek-color.svg' },
+  { keywords: ['qwen'], local: qwenIcon, cdnFile: 'qwen-color.svg' },
+  { keywords: ['mistral'], local: mistralIcon, cdnFile: 'mistral-color.svg' },
+  { keywords: ['llama', 'meta'], local: metaIcon, cdnFile: 'meta-color.svg' },
+  { keywords: ['grok'], local: grokIcon, cdnFile: 'grok.svg' },
+  { keywords: ['kimi', 'moonshot'], local: moonshotIcon, cdnFile: 'moonshot.svg' },
+  { keywords: ['glm', 'chatglm', 'zhipu'], local: zhipuIcon, cdnFile: 'zhipu-color.svg' },
+  { keywords: ['minimax'], local: minimaxIcon, cdnFile: 'minimax-color.svg' },
+  { keywords: ['hunyuan', 'hy3'], local: hunyuanIcon, cdnFile: 'hunyuan-color.svg' },
+  { keywords: ['mimo'], local: mimoIcon, cdnFile: 'xiaomimimo.svg' },
 ]
 
-const CDN_BASE = 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png/dark'
+const CDN_BASE = 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.90.0/icons'
 
 function extractSlug(respondedModel: string): string {
   const sep = respondedModel.indexOf('::')
