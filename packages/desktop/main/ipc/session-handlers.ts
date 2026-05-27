@@ -5,6 +5,7 @@ import type {
   AgentRuntime,
   AgentRuntimeRequest,
   AgentRuntimeResult,
+  AgentRuntimeStreamCallbacks,
   EventBus,
 } from '@muses/writing-core'
 import { genId } from '@muses/writing-core'
@@ -61,18 +62,6 @@ interface PipelineHostLike {
   buildAgentRuntime(bus: EventBus): AgentRuntime
 }
 
-interface AgentRuntimeStreamCallbacks {
-  onTextDelta?: (delta: string) => void
-  onThinkingDelta?: (delta: string) => void
-}
-
-interface StreamingAgentRuntime extends AgentRuntime {
-  stream(
-    req: AgentRuntimeRequest,
-    callbacks: AgentRuntimeStreamCallbacks,
-  ): Promise<AgentRuntimeResult>
-}
-
 function activeMessages(session: Session): ChatMessage[] {
   const active = session.activeVersionByGroup ?? {}
   return session.messages.filter(
@@ -126,7 +115,7 @@ interface RunStreamingChatTurnArgs {
   versionIndex?: number
   broadcast: SessionHandlersDeps['broadcast']
   store: SessionStore
-  runtime: StreamingAgentRuntime
+  runtime: AgentRuntime
 }
 
 interface RunStreamingChatTurnResult {
@@ -296,7 +285,7 @@ export class SessionHandlers {
     const provider = this.deps.providerStore.getActive()
     if (!provider) throw new Error('No active provider configured')
 
-    const runtime = requireStreamingRuntime(this.deps.pipelineHost.buildAgentRuntime(this.deps.bus))
+    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
     const systemMsg = lookupSystemPrompt(session.systemPromptKey)
     // Build multi-turn message history: last 20 user/assistant pairs from
     // the active visible messages, then the new userText as the latest user msg.
@@ -730,17 +719,6 @@ function sessionToRef(session: Session): SessionRef {
 
 function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError'
-}
-
-function requireStreamingRuntime(runtime: AgentRuntime): StreamingAgentRuntime {
-  if (!hasStreamingRuntime(runtime)) {
-    throw new Error('Agent runtime does not support streaming')
-  }
-  return runtime
-}
-
-function hasStreamingRuntime(runtime: AgentRuntime): runtime is StreamingAgentRuntime {
-  return 'stream' in runtime && typeof runtime.stream === 'function'
 }
 
 /**

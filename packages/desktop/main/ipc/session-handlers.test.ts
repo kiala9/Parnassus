@@ -9,21 +9,20 @@ import {
   type AgentRuntime,
   type AgentRuntimeRequest,
   type AgentRuntimeResult,
+  type AgentRuntimeStreamCallbacks,
 } from '@muses/writing-core'
 
-interface AgentRuntimeStreamCallbacks {
-  onTextDelta?: (delta: string) => void
-  onThinkingDelta?: (delta: string) => void
+/** Stream stub for inline mocks used by tests for handlers that haven't migrated
+ * to streaming yet (regenerate-last / edit-and-resend until T6). Throwing here
+ * keeps the type happy while making it obvious if a streaming call accidentally
+ * lands on these stubs. */
+function stubStreamFor(handlerName: string): AgentRuntime['stream'] {
+  return async () => {
+    throw new Error(`stream() unused: ${handlerName} has not migrated to streaming yet (T6)`)
+  }
 }
 
-interface StreamingAgentRuntime extends AgentRuntime {
-  stream(
-    req: AgentRuntimeRequest,
-    callbacks: AgentRuntimeStreamCallbacks,
-  ): Promise<AgentRuntimeResult>
-}
-
-function makeMockRuntime(content = 'mocked assistant reply'): StreamingAgentRuntime {
+function makeMockRuntime(content = 'mocked assistant reply'): AgentRuntime {
   const result = {
     content,
     sessionId: 'mock-session-1',
@@ -45,7 +44,7 @@ function makeStreamingRuntime(input: {
   streamEvents?: TestStreamEvent[]
   result?: AgentRuntimeResult
   error?: Error
-}): StreamingAgentRuntime {
+}): AgentRuntime {
   return {
     execute: vi.fn().mockResolvedValue({
       content: 'legacy execute reply',
@@ -521,6 +520,10 @@ describe('SessionHandlers (basic 6 channels)', () => {
         sessionId: 'mock-session-1',
         tokens: { prompt: 7, completion: 2 },
       }),
+      // T6 will migrate regenerate-last to stream; until then this stub satisfies the interface.
+      stream: async (): Promise<AgentRuntimeResult> => {
+        throw new Error('stream() unused: regenerate-last has not migrated to streaming yet (T6)')
+      },
     }))
     broadcast.mockClear()
 
@@ -558,6 +561,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
         sessionId: 'mock-session-1',
         tokens: { prompt: 5, completion: 5 },
       }),
+      stream: stubStreamFor('regenerate-last'),
     })
 
     await handlers.regenerateLast({ sessionId: ref.id })
@@ -580,6 +584,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
         sessionId: 'mock-session-1',
         tokens: { prompt: 3, completion: 3 },
       }),
+      stream: stubStreamFor('regenerate-last'),
     })
     await handlers.regenerateLast({ sessionId: ref.id })
     const session = await handlers.read({ id: ref.id })
@@ -604,6 +609,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
         sessionId: 'mock-session-1',
         tokens: { prompt: 1, completion: 1 },
       }),
+      stream: stubStreamFor('regenerate-last'),
     })
     await handlers.regenerateLast({ sessionId: ref.id })
     const session1 = await handlers.read({ id: ref.id })
@@ -648,6 +654,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
         capturedMessages = [...req.messages]
         return { content: 'new reply', sessionId: 'mock-session-1', tokens: { prompt: 1, completion: 1 } }
       },
+      stream: stubStreamFor('edit-and-resend'),
     })
 
     await handlers.editAndResend({
@@ -678,6 +685,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
         capturedMessages = [...req.messages]
         return { content: 'fresh retry', sessionId: 'mock-session-1', tokens: { prompt: 1, completion: 1 } }
       },
+      stream: stubStreamFor('regenerate-last'),
     })
 
     await handlers.regenerateLast({ sessionId: ref.id })
@@ -703,6 +711,10 @@ describe('SessionHandlers (basic 6 channels)', () => {
         sessionId: 'mock-session-1',
         tokens: { prompt: 6, completion: 3 },
       }),
+      // T6 will migrate edit-and-resend to stream; until then this stub satisfies the interface.
+      stream: async (): Promise<AgentRuntimeResult> => {
+        throw new Error('stream() unused: edit-and-resend has not migrated to streaming yet (T6)')
+      },
     }))
 
     const result = await handlers.editAndResend({

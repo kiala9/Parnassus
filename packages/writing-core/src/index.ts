@@ -20,6 +20,7 @@ export {
   type AgentRuntime,
   type AgentRuntimeRequest,
   type AgentRuntimeResult,
+  type AgentRuntimeStreamCallbacks,
   type AgentMessage,
   type VerboseCallHandler,
   type ApiCallLogInfo,
@@ -28,6 +29,7 @@ export {
   type PiAiAgentRuntimeOptions,
   PiAiAgentRuntime,
 } from "./llm/agent-runtime.js";
+export { type AgentStreamResponder } from "./llm/pi-mock.js";
 export {
   type ProviderConfig,
   type PresetConfig,
