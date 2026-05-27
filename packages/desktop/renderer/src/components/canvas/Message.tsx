@@ -3,33 +3,23 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
+import { ThinkingBlock } from './ThinkingBlock'
 import { resolveModelIcon } from '../../utils/model-icon'
-import type { ChatMessage, ChatMessageMetadata } from '../../../../shared/session'
+import type { ChatMessage, ChatMessageMetadata, ChatSegment } from '../../../../shared/session'
 
 export interface MessageProps {
-  role: 'system' | 'user' | 'assistant'
-  content: string
+  msg: ChatMessage
   time?: string
-  msgIdx: number
-  /**
-   * Stable `ChatMessage.id`. Used for `data-msg-id` (DOM-level identity) and
-   * side-chat event correlation. Distinct from `msgIdx` which is the positional
-   * index, used only for "is this the last assistant?" and retry-button
-   * placement. Positional indices shift when optimistic ghosts appear / version
-   * swaps happen; `msgId` does not.
-   */
-  msgId: string
-  versionGroupId: string | undefined
-  versionIndex: number | undefined
-  messageGroups: Map<string, ChatMessage[]>
+  messageGroups?: Map<string, ChatMessage[]>
   isLastAssistant?: boolean
   disabled?: boolean
   onRetry?: (() => void | Promise<void>) | undefined
   onRewind?: (() => void | Promise<void>) | undefined
-  metadata?: ChatMessageMetadata | undefined
   onEdit?: ((newContent: string, metadata?: ChatMessageMetadata) => Promise<void>) | undefined
-  onSetActiveVersion: ((groupId: string, versionIndex: number) => void | Promise<void>) | undefined
+  onSetActiveVersion?: ((groupId: string, versionIndex: number) => void | Promise<void>) | undefined
 }
+
+const EMPTY_MESSAGE_GROUPS = new Map<string, ChatMessage[]>()
 
 // Preprocess LLM-flavored chat markdown:
 //  - Lines starting with 「 (Chinese typographic quote, not standard markdown >) → blockquote
@@ -110,22 +100,17 @@ function MsgContent({ content }: { content: string }) {
 }
 
 export function Message({
-  role,
-  content,
+  msg,
   time,
-  msgIdx,
-  msgId,
-  versionGroupId,
-  versionIndex,
-  messageGroups,
+  messageGroups = EMPTY_MESSAGE_GROUPS,
   isLastAssistant = false,
   disabled = false,
-  metadata,
   onRetry,
   onRewind,
   onEdit,
   onSetActiveVersion,
 }: MessageProps) {
+  const { role, content, id: msgId, versionGroupId, versionIndex, metadata } = msg
   const [showSC, setShowSC] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
   const [draft, setDraft] = useState(content)
@@ -270,11 +255,40 @@ export function Message({
     )
   }
 
+  const segments: ChatSegment[] = msg.segments ?? [{ kind: 'text', text: msg.content }]
+  const isPending = msg.pending === true
+
   return (
-    <div className="msg msg-assistant" data-msg-id={msgId}>
+    <div className="msg msg-assistant" data-msg-id={msgId} data-pending={isPending}>
       <ModelAvatar respondedModel={metadata?.respondedModel} />
       <div className="msg-body">
-        <MsgContent content={content} />
+        <div className="msg-segments">
+          {segments.map((seg, i) => {
+            if (seg.kind === 'thinking') {
+              return (
+                <ThinkingBlock
+                  key={i}
+                  text={seg.text}
+                  defaultExpanded={isPending}
+                  streaming={isPending && i === segments.length - 1}
+                />
+              )
+            }
+            const isLastTextSegment =
+              i === segments.length - 1 && seg.kind === 'text'
+            return (
+              <div className="msg-text-segment" key={i}>
+                {seg.text}
+                {isPending && isLastTextSegment && <span className="msg-cursor" aria-hidden="true" />}
+              </div>
+            )
+          })}
+          {isPending && segments.length === 0 && (
+            <div className="msg-text-segment msg-text-placeholder">...</div>
+          )}
+        </div>
+        {msg.aborted && <span className="msg-status msg-status-aborted">⏸ 已中止</span>}
+        {msg.error && <span className="msg-status msg-status-error">✗ 流式中断: {msg.error}</span>}
         {time && <span className="msg-time">{time}</span>}
         {showSC && <InlineSideChat onClose={() => setShowSC(false)} />}
         <MessageActions

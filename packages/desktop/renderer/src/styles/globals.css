@@ -2411,3 +2411,68 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   line-height: 1.5;
   white-space: pre-wrap;
 }
+
+/* ── Message streaming segments (P5-3 T10) ───────────────────── */
+.msg-segments {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.msg-text-segment {
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+
+.msg-text-placeholder {
+  color: var(--text-4);
+  font-style: italic;
+}
+
+.msg-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--text-1);
+  animation: msg-cursor-blink 1s steps(2) infinite;
+}
+
+@keyframes msg-cursor-blink {
+  0%, 50% { opacity: 1; }
+  50.01%, 100% { opacity: 0; }
+}
+
+.msg-status {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.82rem;
+}
+
+.msg-status-aborted {
+  color: var(--text-3);
+  background: var(--surface-hover);
+}
+
+.msg-status-error {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.composer-send-btn {
+  width: auto;
+  min-width: 64px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.composer-send-btn.is-streaming {
+  background: var(--surface-hover-strong);
+  color: var(--text-1);
+}

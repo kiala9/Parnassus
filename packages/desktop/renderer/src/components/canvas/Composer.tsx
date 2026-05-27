@@ -6,7 +6,6 @@ import {
   type KeyboardEvent,
 } from 'react'
 import {
-  IconArrowUp,
   IconChevronDown,
   IconPlus,
   IconShield,
@@ -57,6 +56,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
 ]
 
 export interface ComposerProps {
+  sessionId: string | null
   onSend: (text: string, metadata?: ChatMessageMetadata) => Promise<void>
   sending: boolean
   error: string | null
@@ -70,6 +70,7 @@ export interface ComposerProps {
 }
 
 export function Composer({
+  sessionId,
   onSend,
   sending,
   error,
@@ -86,6 +87,7 @@ export function Composer({
   const [slashOpen, setSlashOpen] = useState(false)
   const [slashCat, setSlashCat] = useState<string>('all')
   const [openMenu, setOpenMenu] = useState<ChipMenuId>(null)
+  const [stopping, setStopping] = useState(false)
   const [selectedModelKey, setSelectedModelKey] = useState<ModelOverrideKey | undefined>(undefined)
   const [selectedReasoning, setSelectedReasoning] = useState<ReasoningEffort | undefined>(undefined)
   const [attached, setAttached] = useState(initialAttachments)
@@ -140,6 +142,10 @@ export function Composer({
       onInjectedTextConsumed?.()
     }
   }, [injectedText, onInjectedTextConsumed])
+
+  useEffect(() => {
+    if (!sending) setStopping(false)
+  }, [sending])
 
   useEffect(() => {
     const onClick = (e: globalThis.MouseEvent) => {
@@ -199,6 +205,16 @@ export function Composer({
     } catch {
       // error already surfaced via prop; restore text so user can retry
       setText(saved)
+    }
+  }
+
+  const handleStop = async () => {
+    if (!sessionId) return
+    setStopping(true)
+    try {
+      await window.muses.session.stopChat(sessionId)
+    } catch {
+      setStopping(false)
     }
   }
 
@@ -298,19 +314,20 @@ export function Composer({
           onBlur={() => {
             window.setTimeout(() => setSlashOpen(false), 120)
           }}
-          disabled={false}
+          disabled={sending}
         />
         <div className="composer-actions">
           <button className="composer-attach" aria-label="附加">
             <IconPlus size={13} />
           </button>
           <button
-            className="composer-send"
-            aria-label="发送"
-            onClick={() => void handleSend()}
-            disabled={sending || !text.trim() || !hasActiveProvider}
+            type="button"
+            className={`composer-send composer-send-btn${sending ? ' is-streaming' : ''}`}
+            aria-label={sending ? (stopping ? '停止中...' : '停止') : '发送'}
+            onClick={() => void (sending ? handleStop() : handleSend())}
+            disabled={(!sending && (!text.trim() || !hasActiveProvider)) || stopping}
           >
-            {sending ? <span className="composer-spinner" aria-hidden /> : <IconArrowUp size={14} />}
+            {sending ? (stopping ? '⏸ 停止中...' : '⏸ 停止') : '📤 发送'}
           </button>
         </div>
       </div>

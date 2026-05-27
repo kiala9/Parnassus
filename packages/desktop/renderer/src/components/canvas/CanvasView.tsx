@@ -190,6 +190,7 @@ export function CanvasView({
         />
       )}
       <Composer
+        sessionId={activeSessionId}
         onSend={sessionState.appendMessage}
         sending={sessionState.sending}
         error={sessionState.error}

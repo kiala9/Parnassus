@@ -74,11 +74,28 @@ vi.mock('../../hooks/use-providers', () => ({
 
 afterEach(cleanup)
 
+const originalMuses = window.muses
+
+function installStopChat(stopChat: (sessionId: string) => Promise<{ ok: boolean }>) {
+  window.muses = {
+    ...(window.muses ?? {}),
+    session: {
+      ...(window.muses?.session ?? {}),
+      stopChat,
+    },
+  } as Window['muses']
+}
+
+afterEach(() => {
+  window.muses = originalMuses
+})
+
 describe('Composer', () => {
   it('shows current model, lets user choose reasoning, then sends metadata', async () => {
     const onSend = vi.fn(async () => {})
     render(
       <Composer
+        sessionId="s"
         onSend={onSend}
         sending={false}
         error={null}
@@ -105,6 +122,7 @@ describe('Composer', () => {
     const onSend = vi.fn(async () => {})
     render(
       <Composer
+        sessionId="s"
         onSend={onSend}
         sending={false}
         error={null}
@@ -129,6 +147,7 @@ describe('Composer', () => {
     const onSend = vi.fn(async () => {})
     render(
       <Composer
+        sessionId="s"
         onSend={onSend}
         sending={false}
         error={null}
@@ -157,5 +176,73 @@ describe('Composer', () => {
       modelOverride: 'opencode-go::deepseek-v4-flash',
       reasoningLevel: 'default',
     })
+  })
+})
+
+describe('Composer stop button', () => {
+  it('shows 发送 label when not sending', () => {
+    render(
+      <Composer
+        sessionId="s"
+        onSend={vi.fn()}
+        sending={false}
+        error={null}
+        onClearError={vi.fn()}
+        onOpenSettings={vi.fn()}
+        hasActiveProvider
+      />,
+    )
+    expect(screen.getByRole('button', { name: /发送/ })).toBeInTheDocument()
+  })
+
+  it('shows 停止 label when sending=true', () => {
+    render(
+      <Composer
+        sessionId="s"
+        onSend={vi.fn()}
+        sending
+        error={null}
+        onClearError={vi.fn()}
+        onOpenSettings={vi.fn()}
+        hasActiveProvider
+      />,
+    )
+    expect(screen.getByRole('button', { name: /停止/ })).toBeInTheDocument()
+  })
+
+  it('calls window.muses.session.stopChat with sessionId on stop click', async () => {
+    const stopSpy = vi.fn(async () => ({ ok: true }))
+    installStopChat(stopSpy)
+    render(
+      <Composer
+        sessionId="abc"
+        onSend={vi.fn()}
+        sending
+        error={null}
+        onClearError={vi.fn()}
+        onOpenSettings={vi.fn()}
+        hasActiveProvider
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /停止/ }))
+    expect(stopSpy).toHaveBeenCalledWith('abc')
+  })
+
+  it('flips label to 停止中... after stop click until sending toggles off', async () => {
+    const stopSpy = vi.fn(async () => ({ ok: true }))
+    installStopChat(stopSpy)
+    render(
+      <Composer
+        sessionId="s"
+        onSend={vi.fn()}
+        sending
+        error={null}
+        onClearError={vi.fn()}
+        onOpenSettings={vi.fn()}
+        hasActiveProvider
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /停止/ }))
+    await waitFor(() => expect(screen.getByText(/停止中/)).toBeInTheDocument())
   })
 })
