@@ -24,21 +24,29 @@ function resolveApiKey(profile: ProviderProfile): string {
 }
 
 async function runConnectionTest(profile: ProviderProfile): Promise<ProviderTestResult> {
-  const apiKey = resolveApiKey(profile)
-  const firstEnabled = profile.models.find((m) => m.enabled)
+  // P5-7 Bug 2 fix: '***' is the redacted sentinel; never send it upstream.
+  // Drafts re-built from list() carry '***' when the user hasn't retyped
+  // the key. Resolve from the persisted store before testing.
+  let resolved = profile
+  if (profile.apiKeySource === 'manual' && profile.apiKey === '***') {
+    const persisted = providerStore.listWithKeys().find((p) => p.id === profile.id)
+    if (persisted) resolved = { ...profile, apiKey: persisted.apiKey }
+  }
+  const apiKey = resolveApiKey(resolved)
+  const firstEnabled = resolved.models.find((m) => m.enabled)
   if (!firstEnabled) {
     return { ok: false, latencyMs: 0, error: '该 provider 无 enabled model' }
   }
-  if (apiKey === '' && profile.apiKeySource === 'env') {
+  if (apiKey === '' && resolved.apiKeySource === 'env') {
     return {
       ok: false,
       latencyMs: 0,
-      error: `env var \`${profile.apiKeyEnv}\` 为空或未设置`,
+      error: `env var \`${resolved.apiKeyEnv}\` 为空或未设置`,
     }
   }
 
   const profileWithKey: ProviderProfile = {
-    ...profile,
+    ...resolved,
     apiKeySource: 'manual',
     apiKey,
   }
@@ -49,9 +57,9 @@ async function runConnectionTest(profile: ProviderProfile): Promise<ProviderTest
       [{ role: 'user', content: '.' }],
       {
         matched: true,
-        provider: profile.id,
+        provider: resolved.id,
         model: firstEnabled.slug,
-        temperature: profile.temperature,
+        temperature: resolved.temperature,
         maxTokens: 1,
       },
     )

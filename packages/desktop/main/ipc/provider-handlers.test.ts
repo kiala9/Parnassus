@@ -62,7 +62,7 @@ vi.mock('../providers/preset-catalog', () => ({
 }))
 
 vi.mock('../providers/openai-like-provider-factory', () => ({
-  createClientFromProfile: () => ({ chat: vi.fn(async () => ({ content: 'ok' })) }),
+  createClientFromProfile: vi.fn(() => ({ chat: vi.fn(async () => ({ content: 'ok' })) })),
 }))
 
 beforeEach(() => {
@@ -148,5 +148,27 @@ describe('provider IPC handlers', () => {
     const handler = handlers.get('provider:test')!
     await handler({}, { providerId: 'p1' })
     expect(writeSpy).toHaveBeenCalled()
+  })
+
+  it('provider:test-draft resolves apiKey *** from persisted store (Bug 2)', async () => {
+    const handlers = await wireFreshHandlers()
+    const addHandler = handlers.get('provider:add')!
+    await addHandler({}, {
+      id: 'p-bug2', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+      apiKey: 'real-key-bug2', models: [{ slug: 'm', name: 'm', enabled: true }],
+      temperature: 0.7, isEnabled: true,
+    })
+    const { createClientFromProfile } = await import('../providers/openai-like-provider-factory')
+    const factorySpy = createClientFromProfile as ReturnType<typeof vi.fn>
+    factorySpy.mockClear?.()
+
+    const handler = handlers.get('provider:test-draft')!
+    await handler({}, {
+      id: 'p-bug2', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+      apiKey: '***', models: [{ slug: 'm', name: 'm', enabled: true }],
+      temperature: 0.7, isEnabled: true,
+    })
+    const passedProfile = factorySpy.mock.calls.at(-1)![0]
+    expect(passedProfile.apiKey).toBe('real-key-bug2')
   })
 })
