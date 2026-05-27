@@ -11,13 +11,61 @@ import {
   type AgentRuntimeResult,
 } from '@muses/writing-core'
 
-function makeMockRuntime(content = 'mocked assistant reply'): AgentRuntime {
+interface AgentRuntimeStreamCallbacks {
+  onTextDelta?: (delta: string) => void
+  onThinkingDelta?: (delta: string) => void
+}
+
+interface StreamingAgentRuntime extends AgentRuntime {
+  stream(
+    req: AgentRuntimeRequest,
+    callbacks: AgentRuntimeStreamCallbacks,
+  ): Promise<AgentRuntimeResult>
+}
+
+function makeMockRuntime(content = 'mocked assistant reply'): StreamingAgentRuntime {
+  const result = {
+    content,
+    sessionId: 'mock-session-1',
+    tokens: { prompt: 10, completion: 5 },
+    cost: 0.004,
+  } satisfies AgentRuntimeResult
+  return {
+    execute: vi.fn().mockResolvedValue(result),
+    stream: vi.fn(async (_req: AgentRuntimeRequest, callbacks: AgentRuntimeStreamCallbacks) => {
+      callbacks.onTextDelta?.(content)
+      return result
+    }),
+  }
+}
+
+type TestStreamEvent = { kind: 'text' | 'thinking'; delta: string }
+
+function makeStreamingRuntime(input: {
+  streamEvents?: TestStreamEvent[]
+  result?: AgentRuntimeResult
+  error?: Error
+}): StreamingAgentRuntime {
   return {
     execute: vi.fn().mockResolvedValue({
-      content,
-      sessionId: 'mock-session-1',
-      tokens: { prompt: 10, completion: 5 },
-      cost: 0.004,
+      content: 'legacy execute reply',
+      sessionId: 'mock-session-legacy',
+      tokens: { prompt: 9, completion: 9 },
+    }),
+    stream: vi.fn(async (_req: AgentRuntimeRequest, callbacks: AgentRuntimeStreamCallbacks) => {
+      for (const event of input.streamEvents ?? []) {
+        if (event.kind === 'text') {
+          callbacks.onTextDelta?.(event.delta)
+        } else {
+          callbacks.onThinkingDelta?.(event.delta)
+        }
+      }
+      if (input.error) throw input.error
+      return input.result ?? {
+        content: '',
+        sessionId: 'mock-session-stream',
+        tokens: { prompt: 0, completion: 0 },
+      }
     }),
   }
 }
@@ -154,13 +202,25 @@ describe('SessionHandlers (basic 6 channels)', () => {
 
   it('append-message returns user + assistant, broadcasts session-updated', async () => {
     const ref = await handlers.createScratch({})
-    const execute = vi.fn(async (_req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => ({
+    const stream = vi.fn(async (
+      _req: AgentRuntimeRequest,
+      callbacks: AgentRuntimeStreamCallbacks,
+    ): Promise<AgentRuntimeResult> => {
+      callbacks.onTextDelta?.('mocked reply')
+      return {
+        content: 'mocked reply',
+        sessionId: 'mock-session-1',
+        tokens: { prompt: 5, completion: 3 },
+        cost: 0.012,
+      }
+    })
+    const execute = vi.fn(async (): Promise<AgentRuntimeResult> => ({
       content: 'mocked reply',
       sessionId: 'mock-session-1',
       tokens: { prompt: 5, completion: 3 },
       cost: 0.012,
     }))
-    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute }))
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute, stream }))
     broadcast.mockClear()
     const result = await handlers.appendMessage({ sessionId: ref.id, text: '帮我看一下' })
     expect(result.userMsg.role).toBe('user')
@@ -168,7 +228,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
     expect(result.assistantMsg.content).toBe('mocked reply')
     expect(result.assistantMsg.tokens).toEqual({ prompt: 5, completion: 3 })
     expect(pipelineHost.buildAgentRuntime).toHaveBeenCalledWith(bus)
-    expect(execute).toHaveBeenCalledWith(
+    expect(stream).toHaveBeenCalledWith(
       expect.objectContaining({
         agent: 'chat',
         stage: 'chat',
@@ -178,7 +238,12 @@ describe('SessionHandlers (basic 6 channels)', () => {
           temperature: 0.7,
         }),
       }),
+      expect.objectContaining({
+        onTextDelta: expect.any(Function),
+        onThinkingDelta: expect.any(Function),
+      }),
     )
+    expect(execute).not.toHaveBeenCalled()
     const session = store.read({ id: ref.id, scope: 'scratch' })!
     expect(session.events.at(-1)?.detail).toMatchObject({
       model: 'gpt-mock',
@@ -195,12 +260,22 @@ describe('SessionHandlers (basic 6 channels)', () => {
     const ref = await handlers.createScratch({})
     let capturedRouteProvider: string | null = null
     let capturedRouteModel: string | null = null
-    const execute = vi.fn(async (req: { route: { provider: string; model: string } }) => {
+    const stream = vi.fn(async (
+      req: AgentRuntimeRequest,
+      callbacks: AgentRuntimeStreamCallbacks,
+    ): Promise<AgentRuntimeResult> => {
       capturedRouteProvider = req.route.provider
       capturedRouteModel = req.route.model
+      callbacks.onTextDelta?.('reply')
       return { content: 'reply', sessionId: 'session-mock', tokens: { prompt: 1, completion: 1 } }
     })
-    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute }))
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({
+      execute: vi.fn(async (): Promise<AgentRuntimeResult> => ({
+        content: 'unused',
+        sessionId: 'session-mock',
+      })),
+      stream,
+    }))
 
     const result = await handlers.appendMessage({
       sessionId: ref.id,
@@ -230,12 +305,22 @@ describe('SessionHandlers (basic 6 channels)', () => {
     const ref = await handlers.createScratch({})
     let capturedRouteProvider: string | null = null
     let capturedRouteModel: string | null = null
-    const execute = vi.fn(async (req: { route: { provider: string; model: string } }) => {
+    const stream = vi.fn(async (
+      req: AgentRuntimeRequest,
+      callbacks: AgentRuntimeStreamCallbacks,
+    ): Promise<AgentRuntimeResult> => {
       capturedRouteProvider = req.route.provider
       capturedRouteModel = req.route.model
+      callbacks.onTextDelta?.('reply')
       return { content: 'reply', sessionId: 'session-mock', tokens: { prompt: 1, completion: 1 } }
     })
-    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute }))
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({
+      execute: vi.fn(async (): Promise<AgentRuntimeResult> => ({
+        content: 'unused',
+        sessionId: 'session-mock',
+      })),
+      stream,
+    }))
     // extend the provider store mock to advertise a second provider so resolver finds it
     providerStore.list = vi.fn(() => [
       { id: 'provider-1', defaultModel: 'gpt-mock', temperature: 0.7 },
@@ -271,11 +356,19 @@ describe('SessionHandlers (basic 6 channels)', () => {
       assistantText: 'second assistant',
     })
 
-    // Replace pipelineHost.buildAgentRuntime with a spy that captures execute().
+    // Replace pipelineHost.buildAgentRuntime with a spy that captures stream().
     let capturedMessages: { role: string; content: string }[] | null = null
     pipelineHost.buildAgentRuntime = () => ({
-      execute: async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      execute: async (): Promise<AgentRuntimeResult> => ({
+        content: 'unused',
+        sessionId: 'mock-session-1',
+      }),
+      stream: async (
+        req: AgentRuntimeRequest,
+        callbacks: AgentRuntimeStreamCallbacks,
+      ): Promise<AgentRuntimeResult> => {
         capturedMessages = [...req.messages]
+        callbacks.onTextDelta?.('third assistant')
         return {
           content: 'third assistant',
           sessionId: 'mock-session-1',
@@ -310,8 +403,16 @@ describe('SessionHandlers (basic 6 channels)', () => {
     }
     let capturedMessages: { role: string; content: string }[] | null = null
     pipelineHost.buildAgentRuntime = () => ({
-      execute: async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      execute: async (): Promise<AgentRuntimeResult> => ({
+        content: 'unused',
+        sessionId: 'mock-session-1',
+      }),
+      stream: async (
+        req: AgentRuntimeRequest,
+        callbacks: AgentRuntimeStreamCallbacks,
+      ): Promise<AgentRuntimeResult> => {
         capturedMessages = [...req.messages]
+        callbacks.onTextDelta?.('reply')
         return { content: 'reply', sessionId: 'mock-session-1', tokens: { prompt: 1, completion: 1 } }
       },
     })
@@ -511,8 +612,16 @@ describe('SessionHandlers (basic 6 channels)', () => {
 
     let capturedMessages: { role: string; content: string }[] | null = null
     pipelineHost.buildAgentRuntime = () => ({
-      execute: async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      execute: async (): Promise<AgentRuntimeResult> => ({
+        content: 'unused',
+        sessionId: 'mock-session-1',
+      }),
+      stream: async (
+        req: AgentRuntimeRequest,
+        callbacks: AgentRuntimeStreamCallbacks,
+      ): Promise<AgentRuntimeResult> => {
         capturedMessages = [...req.messages]
+        callbacks.onTextDelta?.('third')
         return { content: 'third', sessionId: 'mock-session-1', tokens: { prompt: 1, completion: 1 } }
       },
     })
@@ -665,5 +774,80 @@ describe('SessionHandlers (basic 6 channels)', () => {
       expect.objectContaining({ id: ref.id, scope: 'scratch', bookId: null }),
     )
     expect(await handlers.listScratch()).toEqual([])
+  })
+
+  describe('runStreamingChatTurn (via session:append-message)', () => {
+    it('writes pending bubble immediately, emits chat-streaming deltas, finalizes on OK', async () => {
+      const ref = await handlers.createScratch({ title: 't' })
+      pipelineHost.buildAgentRuntime = vi.fn(() => makeStreamingRuntime({
+        streamEvents: [
+          { kind: 'text', delta: 'Hello' },
+          { kind: 'text', delta: ' world' },
+        ],
+        result: {
+          content: 'Hello world',
+          sessionId: 'mock-session-stream',
+          tokens: { prompt: 1, completion: 2 },
+        },
+      }))
+      broadcast.mockClear()
+
+      await handlers.appendMessage({ sessionId: ref.id, text: 'hi', metadata: {} })
+
+      const events = broadcast.mock.calls.map((c) => c[0])
+      expect(events.filter((e) => e === 'event:chat-streaming').length).toBe(2)
+      expect(events).toContain('event:chat-streaming-done')
+      expect(events[0]).toBe('event:session-updated')
+      expect(events.at(-1)).toBe('event:session-updated')
+
+      const final = store.read({ id: ref.id, scope: 'scratch' })!
+      const assistantMsg = final.messages[1]!
+      expect(assistantMsg.pending).toBe(false)
+      expect(assistantMsg.content).toBe('Hello world')
+    })
+
+    it('emits chat-streaming with kind=text and kind=thinking', async () => {
+      const ref = await handlers.createScratch({ title: 't' })
+      pipelineHost.buildAgentRuntime = vi.fn(() => makeStreamingRuntime({
+        streamEvents: [
+          { kind: 'thinking', delta: 'thinking...' },
+          { kind: 'text', delta: 'answer' },
+        ],
+        result: {
+          content: 'answer',
+          sessionId: 'mock-session-stream',
+          tokens: { prompt: 1, completion: 2 },
+        },
+      }))
+      broadcast.mockClear()
+
+      await handlers.appendMessage({ sessionId: ref.id, text: 'q' })
+
+      const streamingPayloads = broadcast.mock.calls
+        .filter((c) => c[0] === 'event:chat-streaming')
+        .map((c) => c[1])
+      expect(streamingPayloads).toEqual([
+        expect.objectContaining({ sessionId: ref.id, kind: 'thinking', delta: 'thinking...' }),
+        expect.objectContaining({ sessionId: ref.id, kind: 'text', delta: 'answer' }),
+      ])
+    })
+
+    it('finalizes with error outcome when runtime.stream throws', async () => {
+      const ref = await handlers.createScratch({ title: 't' })
+      pipelineHost.buildAgentRuntime = vi.fn(() => makeStreamingRuntime({
+        error: new Error('LLM down'),
+      }))
+      broadcast.mockClear()
+
+      await handlers.appendMessage({ sessionId: ref.id, text: 'q' })
+
+      const final = store.read({ id: ref.id, scope: 'scratch' })!
+      const msg = final.messages[1]!
+      expect(msg.pending).toBe(false)
+      expect(msg.error).toBe('LLM down')
+
+      const done = broadcast.mock.calls.find((c) => c[0] === 'event:chat-streaming-done')
+      expect(done?.[1]).toMatchObject({ ok: false, error: 'LLM down' })
+    })
   })
 })

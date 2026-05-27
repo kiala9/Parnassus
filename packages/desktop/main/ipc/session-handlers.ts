@@ -3,6 +3,8 @@ import type {
   AgentMessage,
   AgentReasoningEffort,
   AgentRuntime,
+  AgentRuntimeRequest,
+  AgentRuntimeResult,
   EventBus,
 } from '@muses/writing-core'
 import { genId } from '@muses/writing-core'
@@ -26,13 +28,16 @@ import type {
 import type {
   ChatMessage,
   ChatMessageMetadata,
+  ChatSegment,
   ModelOverrideKey,
   Session,
-  SessionEvent,
   SessionRef,
+  SessionScope,
 } from '../../shared/session'
 import type { SessionStore } from '../sessions/session-store'
 import { lookupSystemPrompt } from '../sessions/system-prompts'
+
+const activeStreams = new Map<string, AbortController>()
 
 // Type-only interfaces matching the shapes we need from existing stores.
 interface BookManagerLike {
@@ -54,6 +59,18 @@ interface ProviderStoreLike {
 }
 interface PipelineHostLike {
   buildAgentRuntime(bus: EventBus): AgentRuntime
+}
+
+interface AgentRuntimeStreamCallbacks {
+  onTextDelta?: (delta: string) => void
+  onThinkingDelta?: (delta: string) => void
+}
+
+interface StreamingAgentRuntime extends AgentRuntime {
+  stream(
+    req: AgentRuntimeRequest,
+    callbacks: AgentRuntimeStreamCallbacks,
+  ): Promise<AgentRuntimeResult>
 }
 
 function activeMessages(session: Session): ChatMessage[] {
@@ -91,6 +108,146 @@ export interface SessionHandlersDeps {
     channel: K,
     payload: RendererEvents[K],
   ) => void
+}
+
+interface RunStreamingChatTurnArgs {
+  sessionId: string
+  scope: SessionScope
+  bookRoot?: string
+  bookId: string
+  userText: string
+  userMetadata?: ChatMessageMetadata
+  newUserMessage: boolean
+  history: AgentMessage[]
+  route: AgentRuntimeRequest['route']
+  reasoningEffort?: AgentReasoningEffort
+  respondedModelKey: ModelOverrideKey
+  versionGroupId?: string
+  versionIndex?: number
+  broadcast: SessionHandlersDeps['broadcast']
+  store: SessionStore
+  runtime: StreamingAgentRuntime
+}
+
+interface RunStreamingChatTurnResult {
+  userMsg?: ChatMessage
+  assistantMsg: ChatMessage
+}
+
+async function runStreamingChatTurn(
+  args: RunStreamingChatTurnArgs,
+): Promise<RunStreamingChatTurnResult> {
+  const { sessionId, broadcast, store, runtime } = args
+  let userMsgId: string | undefined
+  let assistantMsgId: string
+
+  if (args.newUserMessage) {
+    const result = store.beginPendingAssistant({
+      id: sessionId,
+      scope: args.scope,
+      ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+      userText: args.userText,
+      ...(args.userMetadata ? { userMetadata: args.userMetadata } : {}),
+    })
+    userMsgId = result.userMsgId
+    assistantMsgId = result.assistantMsgId
+  } else {
+    const result = store.beginPendingAssistantOnly({
+      id: sessionId,
+      scope: args.scope,
+      ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+      ...(args.versionGroupId !== undefined ? { versionGroupId: args.versionGroupId } : {}),
+      ...(args.versionIndex !== undefined ? { versionIndex: args.versionIndex } : {}),
+    })
+    assistantMsgId = result.assistantMsgId
+  }
+
+  emitSessionUpdated(store, broadcast, sessionId, args.scope, args.bookRoot)
+
+  const segments: ChatSegment[] = []
+  let lastKind: 'text' | 'thinking' | null = null
+  const append = (kind: 'text' | 'thinking', delta: string): void => {
+    if (lastKind === kind) {
+      segments[segments.length - 1]!.text += delta
+    } else {
+      segments.push({ kind, text: delta })
+      lastKind = kind
+    }
+    broadcast('event:chat-streaming', { sessionId, messageId: assistantMsgId, kind, delta })
+  }
+
+  const abortController = new AbortController()
+  activeStreams.set(sessionId, abortController)
+  let finalSession: Session | null = null
+  try {
+    const startedAt = Date.now()
+    const result = await runtime.stream(
+      {
+        agent: 'chat',
+        stage: 'chat',
+        bookId: args.bookId,
+        messages: args.history,
+        route: args.route,
+        signal: abortController.signal,
+        ...(args.reasoningEffort !== undefined ? { reasoningEffort: args.reasoningEffort } : {}),
+      },
+      {
+        onTextDelta: (delta) => append('text', delta),
+        onThinkingDelta: (delta) => append('thinking', delta),
+      },
+    )
+    const latencyMs = Date.now() - startedAt
+    store.finalizePendingAssistant({
+      id: sessionId,
+      scope: args.scope,
+      ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+      assistantMsgId,
+      segments,
+      ...(result.tokens ? { tokens: result.tokens } : {}),
+      ...(result.cost !== undefined ? { cost: result.cost } : {}),
+      llmCallDetail: {
+        model: args.route.model,
+        latencyMs,
+        ...(result.tokens ? { tokens: result.tokens } : {}),
+        ...(result.cost !== undefined ? { cost: result.cost } : {}),
+      },
+      assistantMetadata: { respondedModel: args.respondedModelKey },
+      outcome: { kind: 'ok' },
+    })
+    broadcast('event:chat-streaming-done', { sessionId, messageId: assistantMsgId, ok: true })
+  } catch (err) {
+    const aborted = isAbortError(err)
+    const message = err instanceof Error ? err.message : String(err)
+    store.finalizePendingAssistant({
+      id: sessionId,
+      scope: args.scope,
+      ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+      assistantMsgId,
+      segments,
+      outcome: aborted ? { kind: 'aborted' } : { kind: 'error', message },
+    })
+    broadcast('event:chat-streaming-done', {
+      sessionId,
+      messageId: assistantMsgId,
+      ok: false,
+      error: aborted ? 'aborted' : message,
+    })
+  } finally {
+    activeStreams.delete(sessionId)
+    finalSession = emitSessionUpdated(store, broadcast, sessionId, args.scope, args.bookRoot)
+  }
+
+  if (!finalSession) throw new Error(`Session vanished mid-stream: ${sessionId}`)
+  const assistantMsg = finalSession.messages.find((m) => m.id === assistantMsgId)
+  if (!assistantMsg) throw new Error(`Assistant message vanished: ${assistantMsgId}`)
+  const userMsg = userMsgId
+    ? finalSession.messages.find((m) => m.id === userMsgId)
+    : undefined
+  if (userMsgId && !userMsg) throw new Error(`User message vanished: ${userMsgId}`)
+  return {
+    ...(userMsg ? { userMsg } : {}),
+    assistantMsg,
+  }
 }
 
 export class SessionHandlers {
@@ -139,7 +296,7 @@ export class SessionHandlers {
     const provider = this.deps.providerStore.getActive()
     if (!provider) throw new Error('No active provider configured')
 
-    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
+    const runtime = requireStreamingRuntime(this.deps.pipelineHost.buildAgentRuntime(this.deps.bus))
     const systemMsg = lookupSystemPrompt(session.systemPromptKey)
     // Build multi-turn message history: last 20 user/assistant pairs from
     // the active visible messages, then the new userText as the latest user msg.
@@ -161,12 +318,16 @@ export class SessionHandlers {
     // Mapping happens in mapReasoningEffort (above); 'default'/'none' skip the
     // option entirely (server default applies); 'max' clamps up to 'xhigh'.
     const reasoningEffort = mapReasoningEffort(input.metadata?.reasoningLevel)
-    const startedAt = Date.now()
-    const result = await runtime.execute({
-      agent: 'chat',
-      stage: 'chat',
+    const locBase = this.locBaseFor(session)
+    const result = await runStreamingChatTurn({
+      sessionId: input.sessionId,
+      scope: locBase.scope,
+      ...(locBase.scope === 'book' ? { bookRoot: locBase.bookRoot } : {}),
       bookId: session.bookId ?? 'scratch',
-      messages,
+      userText: input.text,
+      ...(input.metadata ? { userMetadata: input.metadata } : {}),
+      newUserMessage: true,
+      history: messages,
       route: {
         matched: false,
         provider: effectiveProvider.id,
@@ -174,31 +335,13 @@ export class SessionHandlers {
         temperature: effectiveProvider.temperature,
       },
       ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      respondedModelKey: `${effectiveProvider.id}::${effectiveModel}` as ModelOverrideKey,
+      broadcast: this.deps.broadcast,
+      store: this.deps.store,
+      runtime,
     })
-    const latencyMs = Date.now() - startedAt
-    const { userMsg, assistantMsg } = this.deps.store.appendMessages(
-      this.appendLocFor(session, {
-        userText: input.text,
-        assistantText: result.content,
-        ...(input.metadata ? { userMetadata: input.metadata } : {}),
-        ...(result.tokens ? { assistantTokens: result.tokens } : {}),
-        assistantMetadata: {
-          respondedModel: `${effectiveProvider.id}::${effectiveModel}` as ModelOverrideKey,
-        },
-        llmCallDetail: {
-          model: effectiveModel,
-          latencyMs,
-          ...(result.tokens ? { tokens: result.tokens } : {}),
-          ...(result.cost !== undefined ? { cost: result.cost } : {}),
-        },
-      }),
-    )
-    const updated = this.readEither(session.id)
-    if (!updated) {
-      throw new Error(`Session vanished mid-append: ${session.id}`)
-    }
-    this.deps.broadcast('event:session-updated', { id: session.id, ref: this.toRef(updated) })
-    return { userMsg, assistantMsg }
+    if (!result.userMsg) throw new Error(`User message vanished mid-append: ${session.id}`)
+    return { userMsg: result.userMsg, assistantMsg: result.assistantMsg }
   }
 
   async rewindTo(input: IpcRequest['session:rewind-to']): Promise<SessionRef> {
@@ -439,25 +582,6 @@ export class SessionHandlers {
     return this.deps.store.read({ id, scope: 'book', bookRoot: current.summary.path })
   }
 
-  private appendLocFor(
-    session: Session,
-    rest: {
-      userText: string
-      assistantText: string
-      userMetadata?: ChatMessageMetadata
-      assistantMetadata?: ChatMessageMetadata
-      assistantTokens?: { prompt: number; completion: number }
-      llmCallDetail?: SessionEvent['detail']
-    },
-  ): Parameters<SessionStore['appendMessages']>[0] {
-    if (session.scope === 'scratch') {
-      return { id: session.id, scope: 'scratch', ...rest }
-    }
-    const current = this.deps.bookManager.getCurrent()
-    if (!current) throw new Error('Book scope requires active book')
-    return { id: session.id, scope: 'book', bookRoot: current.summary.path, ...rest }
-  }
-
   private renameLocFor(session: Session, title: string): Parameters<SessionStore['rename']>[0] {
     if (session.scope === 'scratch') {
       return { id: session.id, scope: 'scratch', title }
@@ -559,16 +683,64 @@ export class SessionHandlers {
   }
 
   private toRef(session: Session): SessionRef {
-    return {
-      id: session.id,
-      title: session.title,
-      scope: session.scope,
-      bookId: session.bookId,
-      updatedAt: session.updatedAt,
-      messageCount: session.messages.length,
-      ...(session.pinned !== undefined ? { pinned: session.pinned } : {}),
-    }
+    return sessionToRef(session)
   }
+}
+
+function emitSessionUpdated(
+  store: SessionStore,
+  broadcast: SessionHandlersDeps['broadcast'],
+  id: string,
+  scope: SessionScope,
+  bookRoot: string | undefined,
+): Session {
+  const session = readSessionByScope(store, id, scope, bookRoot)
+  broadcast('event:session-updated', { id, ref: sessionToRef(session) })
+  return session
+}
+
+function readSessionByScope(
+  store: SessionStore,
+  id: string,
+  scope: SessionScope,
+  bookRoot: string | undefined,
+): Session {
+  if (scope === 'scratch') {
+    const session = store.read({ id, scope: 'scratch' })
+    if (!session) throw new Error(`Session not found: ${id}`)
+    return session
+  }
+  if (!bookRoot) throw new Error('Book scope requires bookRoot')
+  const session = store.read({ id, scope: 'book', bookRoot })
+  if (!session) throw new Error(`Session not found: ${id}`)
+  return session
+}
+
+function sessionToRef(session: Session): SessionRef {
+  return {
+    id: session.id,
+    title: session.title,
+    scope: session.scope,
+    bookId: session.bookId,
+    updatedAt: session.updatedAt,
+    messageCount: session.messages.length,
+    ...(session.pinned !== undefined ? { pinned: session.pinned } : {}),
+  }
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError'
+}
+
+function requireStreamingRuntime(runtime: AgentRuntime): StreamingAgentRuntime {
+  if (!hasStreamingRuntime(runtime)) {
+    throw new Error('Agent runtime does not support streaming')
+  }
+  return runtime
+}
+
+function hasStreamingRuntime(runtime: AgentRuntime): runtime is StreamingAgentRuntime {
+  return 'stream' in runtime && typeof runtime.stream === 'function'
 }
 
 /**
