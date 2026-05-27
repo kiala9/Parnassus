@@ -66,6 +66,16 @@ export function ProviderConnectionForm({
     setTestMsg('')
   }, [profile.id])
 
+  // Sync models + lastTest when parent updates them (e.g. after addModel IPC),
+  // without clobbering dirty user-edited fields like apiKey or baseURL.
+  useEffect(() => {
+    setDraft((d) => ({
+      ...d,
+      models: profile.models,
+      ...(profile.lastTest !== undefined ? { lastTest: profile.lastTest } : {}),
+    }))
+  }, [profile.models, profile.lastTest])
+
   const setField = <K extends keyof ProviderProfile>(k: K, v: ProviderProfile[K]) =>
     setDraft((d) => ({ ...d, [k]: v }))
 
