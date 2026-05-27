@@ -43,11 +43,13 @@ export function ThinkingBlock({ text, defaultExpanded, streaming }: ThinkingBloc
           {expanded ? <IconChevronDown size={11} /> : <IconChevronRight size={11} />}
         </span>
       </button>
-      {expanded && (
+      {/* Always mount the body so CSS can transition the collapse via the
+       * wrapper's grid-template-rows. Children clipping handled by CSS. */}
+      <div className="thinking-body-wrap">
         <div className="thinking-body" ref={bodyRef}>
           {text}
         </div>
-      )}
+      </div>
     </div>
   )
 }

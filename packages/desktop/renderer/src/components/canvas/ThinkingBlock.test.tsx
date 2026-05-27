@@ -6,6 +6,17 @@ import { ThinkingBlock } from './ThinkingBlock'
 
 afterEach(cleanup)
 
+/**
+ * The body is now always mounted (CSS grid-template-rows transitions handle the
+ * visual collapse). Visibility-state assertions check the `data-expanded`
+ * attribute on the outer `.thinking-block` element rather than `queryByText`.
+ */
+function getBlock(container: HTMLElement): HTMLElement {
+  const block = container.querySelector('.thinking-block')
+  if (!block) throw new Error('thinking-block not found')
+  return block as HTMLElement
+}
+
 describe('ThinkingBlock', () => {
   it('renders chip with char count and 思考中 label when streaming', () => {
     render(<ThinkingBlock text="hello" defaultExpanded={true} streaming={true} />)
@@ -18,27 +29,40 @@ describe('ThinkingBlock', () => {
     expect(screen.getByText(/已推理/)).toBeInTheDocument()
   })
 
-  it('shows body when defaultExpanded=true', () => {
-    render(<ThinkingBlock text="reasoning content here" defaultExpanded={true} streaming={true} />)
+  it('data-expanded=true when defaultExpanded=true (body visible via CSS)', () => {
+    const { container } = render(
+      <ThinkingBlock text="reasoning content here" defaultExpanded={true} streaming={true} />,
+    )
+    expect(getBlock(container)).toHaveAttribute('data-expanded', 'true')
+    // Body content stays in the DOM (CSS handles collapse animation),
+    // confirming both that the body is mounted and that the text is preserved.
     expect(screen.getByText('reasoning content here')).toBeInTheDocument()
   })
 
-  it('hides body when defaultExpanded=false', () => {
-    render(<ThinkingBlock text="reasoning content" defaultExpanded={false} streaming={false} />)
-    expect(screen.queryByText('reasoning content')).not.toBeInTheDocument()
+  it('data-expanded=false when defaultExpanded=false (body collapsed via CSS)', () => {
+    const { container } = render(
+      <ThinkingBlock text="reasoning content" defaultExpanded={false} streaming={false} />,
+    )
+    expect(getBlock(container)).toHaveAttribute('data-expanded', 'false')
+    // Body text still in DOM; CSS grid-template-rows: 0fr clips it visually.
+    expect(screen.getByText('reasoning content')).toBeInTheDocument()
   })
 
-  it('toggles body on chip click', () => {
-    render(<ThinkingBlock text="some thinking" defaultExpanded={false} streaming={false} />)
-    expect(screen.queryByText('some thinking')).not.toBeInTheDocument()
+  it('toggles data-expanded on chip click', () => {
+    const { container } = render(
+      <ThinkingBlock text="some thinking" defaultExpanded={false} streaming={false} />,
+    )
+    expect(getBlock(container)).toHaveAttribute('data-expanded', 'false')
     fireEvent.click(screen.getByRole('button'))
-    expect(screen.getByText('some thinking')).toBeInTheDocument()
+    expect(getBlock(container)).toHaveAttribute('data-expanded', 'true')
   })
 
-  it('auto-collapses when streaming flips from true to false', () => {
-    const { rerender } = render(<ThinkingBlock text="t" defaultExpanded={true} streaming={true} />)
-    expect(screen.getByText('t')).toBeInTheDocument()
+  it('auto-collapses (data-expanded flips false) when streaming flips from true to false', () => {
+    const { container, rerender } = render(
+      <ThinkingBlock text="t" defaultExpanded={true} streaming={true} />,
+    )
+    expect(getBlock(container)).toHaveAttribute('data-expanded', 'true')
     rerender(<ThinkingBlock text="t" defaultExpanded={true} streaming={false} />)
-    expect(screen.queryByText('t')).not.toBeInTheDocument()
+    expect(getBlock(container)).toHaveAttribute('data-expanded', 'false')
   })
 })
