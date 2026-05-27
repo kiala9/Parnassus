@@ -326,6 +326,15 @@ export async function executeStreamWithInstrumentation(
         }
         case 'error': {
           finalMessage = event.error
+          // P5-3 fix: pi-ai delivers stop-induced cancellation as an error event
+          // with stopReason='aborted'. Promote to AbortError so session-handlers
+          // classifies the finalize as outcome.aborted (preserves ⏸ chip),
+          // not a generic error (red ✗ chip).
+          if (event.error.stopReason === 'aborted') {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            throw err
+          }
           assertProviderResponseOk(event.error)
           break
         }

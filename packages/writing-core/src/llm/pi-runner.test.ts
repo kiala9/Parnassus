@@ -431,6 +431,35 @@ describe('executeStreamWithInstrumentation', () => {
     })
   })
 
+  it('classifies pi-ai error event with stopReason=aborted as AbortError (preserves stop UX)', async () => {
+    const { bus, events } = makeBus()
+    const fakeStream = async function* () {
+      yield { type: 'text_delta', delta: 'partial' } as const
+      yield {
+        type: 'error',
+        error: {
+          role: 'assistant',
+          content: [],
+          stopReason: 'aborted',
+        },
+      } as const
+    }
+    piAiMocks.stream.mockImplementation(() => fakeStream())
+
+    await expect(
+      executeStreamWithInstrumentation(
+        providerStore,
+        bus,
+        undefined,
+        baseReq({}),
+        { onTextDelta: () => {} },
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+
+    const llmCall = events.find((e) => e.type === 'llm.call')
+    expect(llmCall).toMatchObject({ status: 'failed' })
+  })
+
   it('throws underlying error when pi-ai stream throws and emits failed llm.call', async () => {
     const { bus, events } = makeBus()
     piAiMocks.stream.mockImplementation(() => {
