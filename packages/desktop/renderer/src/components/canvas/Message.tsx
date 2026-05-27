@@ -265,20 +265,30 @@ export function Message({
         <div className="msg-segments">
           {segments.map((seg, i) => {
             if (seg.kind === 'thinking') {
+              // P5-3 DRB fix 5: streaming = isPending (the whole message is in
+              // flight), NOT "this is the last segment". Spec says thinking
+              // blocks stay expanded while the message is pending; only collapse
+              // when the message is fully done. Earlier wiring tied `streaming`
+              // to "last segment" which collapsed mid-stream the moment a text
+              // segment started, hiding reasoning that's still relevant.
               return (
                 <ThinkingBlock
                   key={i}
                   text={seg.text}
                   defaultExpanded={isPending}
-                  streaming={isPending && i === segments.length - 1}
+                  streaming={isPending}
                 />
               )
             }
             const isLastTextSegment =
               i === segments.length - 1 && seg.kind === 'text'
+            // P5-3 DRB fix 1: route text segments through MsgContent so
+            // ReactMarkdown renders **bold** / headings / lists / code blocks.
+            // The earlier raw `<div>{text}</div>` lost formatting on every
+            // existing assistant message in saved sessions.
             return (
               <div className="msg-text-segment" key={i}>
-                {seg.text}
+                <MsgContent content={seg.text} />
                 {isPending && isLastTextSegment && <span className="msg-cursor" aria-hidden="true" />}
               </div>
             )
