@@ -441,6 +441,47 @@ describe('SessionStore', () => {
     expect(() => store.rename({ id: '', scope: 'scratch', title: 'x' })).toThrow(/Invalid session id/)
   })
 
+  // P5-6 residual — /clear slash backing store
+  it('clearMessages empties messages, resets activeVersionByGroup, preserves events + title (P5-6)', () => {
+    const ref = store.createScratch({ title: 'before' })
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'hi',
+      assistantText: 'hello back',
+    })
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: 'q2',
+      assistantText: 'a2',
+    })
+    const before = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(before.messages.length).toBeGreaterThan(0)
+    expect(before.events.length).toBeGreaterThan(0)
+    const beforeUpdatedAt = before.updatedAt
+
+    // Force a sub-millisecond tick so updatedAt strictly advances on Windows.
+    return new Promise<void>((resolve) => {
+      setTimeout(() => {
+        const updatedRef = store.clearMessages({ id: ref.id, scope: 'scratch' })
+        const after = store.read({ id: ref.id, scope: 'scratch' })!
+        expect(after.messages).toEqual([])
+        expect(after.activeVersionByGroup).toEqual({})
+        expect(after.events.length).toBe(before.events.length)
+        expect(after.title).toBe(before.title)
+        expect(after.updatedAt).not.toBe(beforeUpdatedAt)
+        expect(updatedRef.id).toBe(ref.id)
+        expect(updatedRef.messageCount).toBe(0)
+        resolve()
+      }, 5)
+    })
+  })
+
+  it('clearMessages throws for unknown session id (P5-6)', () => {
+    expect(() => store.clearMessages({ id: 'session-doesnotexist', scope: 'scratch' })).toThrow()
+  })
+
   // P5-4 T2: legacy session JSON persisted before P5-1 added the cost
   // field must load cleanly with `cost === undefined` (NOT 0, NOT NaN,
   // NOT thrown). Backward-compat for sessions on disk pre-cost-tracking.

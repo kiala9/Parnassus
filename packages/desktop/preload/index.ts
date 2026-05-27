@@ -302,6 +302,8 @@ const api = {
       ipcRenderer.invoke('session:stop-chat', { sessionId } satisfies IpcRequest['session:stop-chat']),
     togglePin: (id: string): Promise<SessionRef> =>
       ipcRenderer.invoke('session:toggle-pin', { id } satisfies IpcRequest['session:toggle-pin']),
+    clearMessages: (sessionId: string): Promise<IpcResponse['session:clear-messages']> =>
+      ipcRenderer.invoke('session:clear-messages', { sessionId } satisfies IpcRequest['session:clear-messages']),
   },
   uiState: {
     read: (scope: IpcRequest['ui-state:read']['scope']): Promise<UiState> =>

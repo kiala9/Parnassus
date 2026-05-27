@@ -192,6 +192,7 @@ export function CanvasView({
       <Composer
         sessionId={activeSessionId}
         onSend={sessionState.appendMessage}
+        onClearMessages={sessionState.clearMessages}
         sending={sessionState.sending}
         error={sessionState.error}
         onClearError={sessionState.clearError}

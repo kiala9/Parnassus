@@ -60,6 +60,11 @@ type UpdateMessageContentInput = {
   metadata?: ChatMessageMetadata
 } & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
 
+// P5-6 residual: /clear slash command.
+type ClearMessagesInput = {
+  id: string
+} & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
+
 type AppendAssistantOnlyInput = {
   id: string
   assistantText: string
@@ -337,6 +342,25 @@ export class SessionStore {
         session.activeVersionByGroup[merged.versionGroupId] = merged.versionIndex
       }
     })
+  }
+
+  /**
+   * P5-6 residual `/clear` slash command: truncate messages array on
+   * the session and reset any dangling activeVersionByGroup entries
+   * (all referent messages just got deleted). Events / title /
+   * createdAt / pinned / systemPromptKey preserved — only the
+   * conversation history goes blank. Bumps updatedAt so the sidebar
+   * tab re-sorts. Throws if session not found (caller's bug).
+   */
+  clearMessages(input: ClearMessagesInput): SessionRef {
+    assertValidSessionId(input.id)
+    const loc = this.locFrom(input)
+    const session = this.requireRead(loc)
+    session.messages = []
+    session.activeVersionByGroup = {}
+    session.updatedAt = nowIso()
+    this.writeBack(loc, session)
+    return this.toRef(session)
   }
 
   dropMessagesAfter(input: DropMessagesAfterInput): void {

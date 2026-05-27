@@ -538,6 +538,27 @@ export class SessionHandlers {
     return updated
   }
 
+  async clearMessages(
+    input: IpcRequest['session:clear-messages'],
+  ): Promise<IpcResponse['session:clear-messages']> {
+    const session = this.readEither(input.sessionId)
+    if (!session) throw new Error(`Session not found: ${input.sessionId}`)
+    let ref: SessionRef
+    if (session.scope === 'scratch') {
+      ref = this.deps.store.clearMessages({ id: session.id, scope: 'scratch' })
+    } else {
+      const current = this.deps.bookManager.getCurrent()
+      if (!current) throw new Error('Book scope requires active book')
+      ref = this.deps.store.clearMessages({
+        id: session.id,
+        scope: 'book',
+        bookRoot: current.summary.path,
+      })
+    }
+    this.deps.broadcast('event:session-updated', { id: session.id, ref })
+    return ref
+  }
+
   async adoptToBook(
     input: IpcRequest['session:adopt-to-book'],
   ): Promise<IpcResponse['session:adopt-to-book']> {
@@ -751,6 +772,9 @@ export function wireSessionHandlers(deps: SessionHandlersDeps): void {
   )
   ipcMain.handle('session:toggle-pin', (_e, input: IpcRequest['session:toggle-pin']) =>
     h.togglePin(input),
+  )
+  ipcMain.handle('session:clear-messages', (_e, input: IpcRequest['session:clear-messages']) =>
+    h.clearMessages(input),
   )
 }
 

@@ -100,6 +100,7 @@ describe('Composer', () => {
         sending={false}
         error={null}
         onClearError={vi.fn()}
+        onClearMessages={vi.fn().mockResolvedValue(undefined)}
         onOpenSettings={vi.fn()}
         hasActiveProvider
       />,
@@ -127,6 +128,7 @@ describe('Composer', () => {
         sending={false}
         error={null}
         onClearError={vi.fn()}
+        onClearMessages={vi.fn().mockResolvedValue(undefined)}
         onOpenSettings={vi.fn()}
         hasActiveProvider
       />,
@@ -152,6 +154,7 @@ describe('Composer', () => {
         sending={false}
         error={null}
         onClearError={vi.fn()}
+        onClearMessages={vi.fn().mockResolvedValue(undefined)}
         onOpenSettings={vi.fn()}
         hasActiveProvider
       />,
@@ -188,6 +191,7 @@ describe('Composer stop button', () => {
         sending={false}
         error={null}
         onClearError={vi.fn()}
+        onClearMessages={vi.fn().mockResolvedValue(undefined)}
         onOpenSettings={vi.fn()}
         hasActiveProvider
       />,
@@ -203,6 +207,7 @@ describe('Composer stop button', () => {
         sending
         error={null}
         onClearError={vi.fn()}
+        onClearMessages={vi.fn().mockResolvedValue(undefined)}
         onOpenSettings={vi.fn()}
         hasActiveProvider
       />,
@@ -220,6 +225,7 @@ describe('Composer stop button', () => {
         sending
         error={null}
         onClearError={vi.fn()}
+        onClearMessages={vi.fn().mockResolvedValue(undefined)}
         onOpenSettings={vi.fn()}
         hasActiveProvider
       />,
@@ -241,6 +247,7 @@ describe('Composer stop button', () => {
         sending
         error={null}
         onClearError={vi.fn()}
+        onClearMessages={vi.fn().mockResolvedValue(undefined)}
         onOpenSettings={vi.fn()}
         hasActiveProvider
       />,

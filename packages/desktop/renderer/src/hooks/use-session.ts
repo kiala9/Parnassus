@@ -14,6 +14,8 @@ export interface UseSessionResult {
   editAndResend: (messageId: string, newContent: string, metadata?: ChatMessageMetadata) => Promise<void>
   setActiveVersion: (versionGroupId: string, versionIndex: number) => Promise<void>
   rename: (title: string) => Promise<void>
+  /** P5-6 residual `/clear` slash: blank the conversation history. Events preserved. */
+  clearMessages: () => Promise<void>
   clearError: () => void
   streamingSegmentsByMsgId: Record<string, ChatSegment[]>
 }
@@ -393,6 +395,12 @@ export function useSession(sessionId: string | null): UseSessionResult {
     [sessionId],
   )
 
+  const clearMessages = useCallback(async () => {
+    if (!sessionId) return
+    await window.muses?.session.clearMessages(sessionId)
+    // event:session-updated arrives next tick; useSession re-renders from updated session JSON
+  }, [sessionId])
+
   const clearError = useCallback(() => setError(null), [])
 
   return {
@@ -407,6 +415,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
     editAndResend,
     setActiveVersion,
     rename,
+    clearMessages,
     clearError,
     streamingSegmentsByMsgId,
   }

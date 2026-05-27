@@ -38,28 +38,21 @@ interface SlashCommand {
   desc: string
 }
 
+// P5-6 residual: reduce 16 → 1. The dropped 13 placeholder commands
+// (expand/rephrase/shorten/critique/rhythm/style/character/structure/
+// reasoning/new/search/import/export) are removed entirely (not
+// "coming soon" placeholders). /retry + /rewind are dropped because
+// MessageActions already exposes both via per-message buttons —
+// slash equivalents would duplicate the UI.
 const SLASH_COMMANDS: SlashCommand[] = [
-  { cat: 'compose', cmd: 'expand', desc: '扩写段落，增加细节' },
-  { cat: 'compose', cmd: 'rephrase', desc: '改写选段' },
-  { cat: 'compose', cmd: 'shorten', desc: '精简文字' },
-  { cat: 'compose', cmd: 'critique', desc: '诚实评点这段' },
-  { cat: 'analyze', cmd: 'rhythm', desc: '叙事节奏分析' },
-  { cat: 'analyze', cmd: 'style', desc: '风格一致性检查' },
-  { cat: 'analyze', cmd: 'character', desc: '人物动机 / 原型梳理' },
-  { cat: 'analyze', cmd: 'structure', desc: '章节结构分析' },
   { cat: 'chat', cmd: 'clear', desc: '清空当前会话' },
-  { cat: 'chat', cmd: 'reasoning', desc: '设置推理调度：low / medium / high' },
-  { cat: 'chat', cmd: 'rewind', desc: '回退到某条消息，丢弃后续' },
-  { cat: 'chat', cmd: 'retry', desc: '重新生成最后一条 AI 回复' },
-  { cat: 'project', cmd: 'new', desc: '新建对话或章节' },
-  { cat: 'project', cmd: 'search', desc: '在项目中搜索' },
-  { cat: 'project', cmd: 'import', desc: '导入文件到对话' },
-  { cat: 'project', cmd: 'export', desc: '导出对话为 Markdown' },
 ]
 
 export interface ComposerProps {
   sessionId: string | null
   onSend: (text: string, metadata?: ChatMessageMetadata) => Promise<void>
+  /** P5-6 residual: dispatch /clear slash command — blanks session messages. */
+  onClearMessages: () => Promise<void>
   sending: boolean
   error: string | null
   onClearError: () => void
@@ -74,6 +67,7 @@ export interface ComposerProps {
 export function Composer({
   sessionId,
   onSend,
+  onClearMessages,
   sending,
   error,
   onClearError,
@@ -191,6 +185,23 @@ export function Composer({
     const trimmed = text.trim()
     if (!trimmed || sending || !hasActiveProvider) return
     const saved = trimmed
+
+    // P5-6 residual: detect /clear slash command before normal send.
+    // Only the literal '/clear' (trimmed exact match) triggers; other
+    // text like '/clear extra' falls through to onSend. No confirm
+    // modal — slash commands are deliberate (user typed + Enter).
+    if (trimmed === '/clear') {
+      setText('')
+      setSlashOpen(false)
+      try {
+        await onClearMessages()
+      } catch {
+        // restore so user can retry
+        setText(saved)
+      }
+      return
+    }
+
     // Optimistic UX (ChatGPT-style): clear textarea IMMEDIATELY so the text
     // visibly detaches at send. Restore on error so user can retry.
     setText('')

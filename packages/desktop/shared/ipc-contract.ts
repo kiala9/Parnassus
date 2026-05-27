@@ -471,6 +471,7 @@ export interface IpcRequest {
   }
   'session:stop-chat':        { sessionId: string }
   'session:toggle-pin':       { id: string }
+  'session:clear-messages':   { sessionId: string }
 
   // === NEW in P2-1 — UI state ===
   'ui-state:read':            { scope: ScopeRef }
@@ -577,6 +578,7 @@ export interface IpcResponse {
   'session:adopt-to-book':    { book: BookSummary; sessionId: string }
   'session:stop-chat':        { ok: boolean; reason?: 'no-active-stream' }
   'session:toggle-pin':       SessionRef
+  'session:clear-messages':   SessionRef
 
   // === NEW in P2-1 — UI state ===
   'ui-state:read':            UiState

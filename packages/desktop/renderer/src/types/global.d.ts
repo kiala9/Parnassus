@@ -158,6 +158,7 @@ declare global {
         adoptToBook: (sessionId: string, bookCreate: IpcRequest['book:create']) => Promise<IpcResponse['session:adopt-to-book']>
         stopChat: (sessionId: string) => Promise<{ ok: boolean; reason?: 'no-active-stream' }>
         togglePin: (id: string) => Promise<SessionRef>
+        clearMessages: (sessionId: string) => Promise<SessionRef>
       }
       uiState: {
         read: (scope: IpcRequest['ui-state:read']['scope']) => Promise<UiState>
