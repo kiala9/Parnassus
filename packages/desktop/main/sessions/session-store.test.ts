@@ -643,4 +643,52 @@ describe('finalizePendingAssistant', () => {
     expect(tail.role).toBe('assistant')
     expect(tail.pending).toBe(true)
   })
+
+  it('finalizePendingAssistant on ok outcome bumps activeVersionByGroup when versionGroupId set', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { assistantMsgId } = store.beginPendingAssistantOnly({
+      id: session.id, scope: 'scratch',
+      versionGroupId: 'grp-y', versionIndex: 2,
+    })
+    expect(store.getSession(session.id).activeVersionByGroup ?? {}).toEqual({})
+    store.finalizePendingAssistant({
+      id: session.id, scope: 'scratch',
+      assistantMsgId,
+      segments: [{ kind: 'text', text: 'ok' }],
+      outcome: { kind: 'ok' },
+    })
+    expect(store.getSession(session.id).activeVersionByGroup?.['grp-y']).toBe(2)
+  })
+
+  it('finalizePendingAssistant on aborted outcome leaves activeVersionByGroup unchanged', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { assistantMsgId } = store.beginPendingAssistantOnly({
+      id: session.id, scope: 'scratch',
+      versionGroupId: 'grp-z', versionIndex: 1,
+    })
+    store.finalizePendingAssistant({
+      id: session.id, scope: 'scratch',
+      assistantMsgId,
+      segments: [{ kind: 'text', text: 'partial' }],
+      outcome: { kind: 'aborted' },
+    })
+    expect(store.getSession(session.id).activeVersionByGroup ?? {}).toEqual({})
+  })
+
+  it('finalizePendingAssistant without versionGroupId never touches activeVersionByGroup', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { assistantMsgId } = store.beginPendingAssistant({
+      id: session.id, scope: 'scratch', userText: 'q',
+    })
+    store.finalizePendingAssistant({
+      id: session.id, scope: 'scratch',
+      assistantMsgId,
+      segments: [{ kind: 'text', text: 'a' }],
+      outcome: { kind: 'ok' },
+    })
+    expect(store.getSession(session.id).activeVersionByGroup ?? {}).toEqual({})
+  })
 })

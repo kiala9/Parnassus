@@ -55,6 +55,8 @@ export interface ChatMessage {
   createdAt: string
   /** Populated for assistant messages when the underlying client returns usage info. */
   tokens?: { prompt: number; completion: number }
+  /** Per-message cost (USD). Populated when the underlying provider reports it (P5-4 will surface in UI). */
+  cost?: number
   /**
    * Passive per-message selection metadata. P5-5 writes this for UI/state
    * continuity; P5-6 owns route consumption.

@@ -21,7 +21,6 @@ import type {
 import { defaultPromptKeyFor } from './system-prompts'
 
 const SESSION_ID_PATTERN = /^session-[0-9a-z]+-[0-9a-z]+$/
-type ChatMessageWithCost = ChatMessage & { cost?: number }
 
 function assertValidSessionId(id: string): void {
   if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) {
@@ -276,7 +275,7 @@ export class SessionStore {
       const idx = session.messages.findIndex((m) => m.id === input.assistantMsgId)
       if (idx < 0) throw new Error(`finalizePendingAssistant: msg ${input.assistantMsgId} not found`)
       const existing = session.messages[idx]!
-      const merged: ChatMessageWithCost = {
+      const merged: ChatMessage = {
         ...existing,
         content,
         segments: input.segments,
@@ -300,6 +299,17 @@ export class SessionStore {
           refMessageId: input.assistantMsgId,
           detail: input.llmCallDetail,
         })
+      }
+      // P5-3 T4 follow-up: only successful finalize is worth navigating to via
+      // version chips. Aborted/error retries leave activeVersionByGroup unchanged
+      // so the prior version stays active (matches appendAssistantOnly semantics).
+      if (
+        input.outcome.kind === 'ok' &&
+        merged.versionGroupId !== undefined &&
+        merged.versionIndex !== undefined
+      ) {
+        session.activeVersionByGroup = session.activeVersionByGroup ?? {}
+        session.activeVersionByGroup[merged.versionGroupId] = merged.versionIndex
       }
     })
   }
