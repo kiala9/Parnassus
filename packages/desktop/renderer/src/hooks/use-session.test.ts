@@ -136,8 +136,9 @@ describe('useSession', () => {
             mockListeners['session-updated'] = (mockListeners['session-updated'] ?? []).filter((c) => c !== cb)
           }
         },
+        onChatStreaming: vi.fn(() => () => {}),
+        onChatStreamingDone: vi.fn(() => () => {}),
       },
-      on: vi.fn(() => () => {}),
     }
   })
 
@@ -551,17 +552,21 @@ describe('useSession', () => {
   function renderUseSessionWithIpcMock() {
     const localListeners: { [k: string]: ((...args: any[]) => void)[] } = {}
 
-    const onMock = vi.fn((channel: string, cb: (...args: any[]) => void) => {
+    const subscribe = (channel: string, cb: (...args: any[]) => void) => {
       ;(localListeners[channel] ??= []).push(cb)
       return () => {
         localListeners[channel] = (localListeners[channel] ?? []).filter((c) => c !== cb)
       }
-    })
+    }
 
     const musesObj = (window as any).muses
     ;(window as any).muses = {
       ...musesObj,
-      on: onMock,
+      events: {
+        ...musesObj.events,
+        onChatStreaming: vi.fn((cb: (...args: any[]) => void) => subscribe('event:chat-streaming', cb)),
+        onChatStreamingDone: vi.fn((cb: (...args: any[]) => void) => subscribe('event:chat-streaming-done', cb)),
+      },
     }
 
     const emit = (channel: string, payload: any) => {

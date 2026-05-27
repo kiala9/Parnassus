@@ -176,7 +176,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
   }, [sessionId])
 
   useEffect(() => {
-    const offStreaming = window.muses!.on('event:chat-streaming', (payload) => {
+    const offStreaming = window.muses!.events.onChatStreaming((payload) => {
       const { messageId, kind, delta } = payload
       if (!kind || !delta) return
       setStreamingSegmentsByMsgId((prev) => {
@@ -188,7 +188,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         return { ...prev, [messageId]: [...segs, { kind, text: delta }] }
       })
     })
-    const offDone = window.muses!.on('event:chat-streaming-done', (payload) => {
+    const offDone = window.muses!.events.onChatStreamingDone((payload) => {
       const { messageId } = payload
       setStreamingSegmentsByMsgId((prev) => {
         const next = { ...prev }
@@ -406,20 +406,3 @@ export function useSession(sessionId: string | null): UseSessionResult {
   }
 }
 
-declare global {
-  interface Window {
-    muses: MusesApi & {
-      on: (
-        channel: 'event:chat-streaming' | 'event:chat-streaming-done',
-        cb: (payload: {
-          sessionId: string
-          messageId: string
-          kind?: 'text' | 'thinking'
-          delta?: string
-          ok?: boolean
-          error?: string
-        }) => void,
-      ) => () => void
-    }
-  }
-}

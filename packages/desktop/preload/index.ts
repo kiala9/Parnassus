@@ -400,6 +400,12 @@ const api = {
     onSessionDeleted: (
       cb: (p: RendererEvents['event:session-deleted']) => void,
     ): (() => void) => subscribe('event:session-deleted', cb),
+    onChatStreaming: (
+      cb: (p: RendererEvents['event:chat-streaming']) => void,
+    ): (() => void) => subscribe('event:chat-streaming', cb),
+    onChatStreamingDone: (
+      cb: (p: RendererEvents['event:chat-streaming-done']) => void,
+    ): (() => void) => subscribe('event:chat-streaming-done', cb),
     onBookChanged: (cb: () => void): (() => void) =>
       subscribe('event:book-changed', () => cb()),
     onProviderChanged: (cb: () => void): (() => void) =>

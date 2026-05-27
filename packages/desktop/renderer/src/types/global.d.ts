@@ -235,6 +235,12 @@ declare global {
         onSessionDeleted: (
           cb: (p: RendererEvents['event:session-deleted']) => void,
         ) => () => void
+        onChatStreaming: (
+          cb: (p: RendererEvents['event:chat-streaming']) => void,
+        ) => () => void
+        onChatStreamingDone: (
+          cb: (p: RendererEvents['event:chat-streaming-done']) => void,
+        ) => () => void
         onBookChanged: (cb: () => void) => () => void
         onProviderChanged: (cb: () => void) => () => void
         onPromptsChanged: (cb: () => void) => () => void
