@@ -440,6 +440,53 @@ export async function executeStreamWithInstrumentation(
       ...(artifacts.cost !== undefined ? { cost: artifacts.cost } : {}),
     }
   } catch (err) {
+    // Abort wins outright — never fall back, never swallow.
+    if (err instanceof Error && err.name === 'AbortError') {
+      const event = makeLlmCallEvent({
+        req,
+        promptHash,
+        start,
+        status: 'failed',
+        errorMessage: err.message,
+      })
+      bus.emit(event)
+      throw err
+    }
+
+    // P5-3 smoke fix: detect provider/model that does not support streaming
+    // (e.g. qwen3.7-max via OpenAI-compat returns 401 "Model X is not
+    // supported for format oa-compat") and fall back to the non-streaming
+    // path so the user doesn't see a hard error. Forward the final content
+    // as a single text_delta so the streaming consumer (renderer reducer)
+    // still sees the content arrive via the callback it registered.
+    const errMsg = err instanceof Error ? err.message : String(err)
+    const isStreamingUnsupported =
+      /not supported for format/i.test(errMsg) ||
+      /streaming.*not supported/i.test(errMsg) ||
+      /does not support stream/i.test(errMsg)
+    if (isStreamingUnsupported) {
+      bus.emit({
+        type: 'degradation',
+        eventId: genId('deg'),
+        timestamp: nowIso(),
+        bookId: req.bookId,
+        ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+        source: 'pi-runner.stream',
+        reason: `provider/model does not support streaming: ${errMsg}`,
+        attemptedAction: 'pi.stream() chat call',
+        fallbackAction: 'retry via non-streaming pi.complete() and emit content as one text_delta',
+      })
+      const result = await executeWithInstrumentation(
+        providerStore,
+        bus,
+        verboseHandler,
+        req,
+        apiCallLogHandler,
+      )
+      if (result.content) callbacks.onTextDelta?.(result.content)
+      return result
+    }
+
     const event = makeLlmCallEvent({
       req,
       promptHash,

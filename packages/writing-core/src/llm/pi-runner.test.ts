@@ -460,6 +460,67 @@ describe('executeStreamWithInstrumentation', () => {
     expect(llmCall).toMatchObject({ status: 'failed' })
   })
 
+  it('falls back to pi.complete() when provider reports streaming unsupported (e.g. qwen 401 "not supported for format oa-compat")', async () => {
+    const { bus, events } = makeBus()
+    // Stream attempt blows up with the pi-ai "not supported for format" signature.
+    piAiMocks.stream.mockImplementation(() => {
+      throw new Error('PiAiProviderError: 401 Model qwen3.7-max is not supported for format oa-compat')
+    })
+    // Non-streaming complete() succeeds.
+    piAiMocks.complete.mockResolvedValueOnce({
+      role: 'assistant',
+      content: [{ type: 'text', text: '你好！这里是 qwen 的回答。' }],
+      stopReason: 'stop',
+      usage: { inputTokens: 3, outputTokens: 12 },
+    })
+
+    const seenText: string[] = []
+    const result = await executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({}),
+      {
+        onTextDelta: (d) => seenText.push(d),
+      },
+    )
+
+    // The streaming consumer still gets the content via the callback.
+    expect(seenText.join('')).toBe('你好！这里是 qwen 的回答。')
+    expect(result.content).toBe('你好！这里是 qwen 的回答。')
+
+    // One degradation event flagged the streaming-unsupported fallback.
+    const degradations = events.filter((e) => e.type === 'degradation')
+    expect(degradations.some((d) => /not supported for format/i.test(d.reason))).toBe(true)
+
+    // The downstream complete() emits a successful llm.call event — no failed event.
+    const succeededCalls = events.filter((e) => e.type === 'llm.call' && e.status === 'success')
+    expect(succeededCalls.length).toBe(1)
+    expect(events.filter((e) => e.type === 'llm.call' && e.status === 'failed').length).toBe(0)
+  })
+
+  it('does NOT fall back on AbortError (abort wins outright)', async () => {
+    const { bus, events } = makeBus()
+    piAiMocks.stream.mockImplementation(() => {
+      const err = new Error('aborted')
+      err.name = 'AbortError'
+      throw err
+    })
+    await expect(
+      executeStreamWithInstrumentation(
+        providerStore,
+        bus,
+        undefined,
+        baseReq({}),
+        { onTextDelta: () => {} },
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    // Did NOT call complete() (no fallback).
+    expect(piAiMocks.complete).not.toHaveBeenCalled()
+    // Emitted a failed llm.call event.
+    expect(events.some((e) => e.type === 'llm.call' && e.status === 'failed')).toBe(true)
+  })
+
   it('throws underlying error when pi-ai stream throws and emits failed llm.call', async () => {
     const { bus, events } = makeBus()
     piAiMocks.stream.mockImplementation(() => {
