@@ -15,6 +15,8 @@ import { wireDialogHandlers } from './ipc/dialog-handlers'
 import { wireShellHandlers } from './ipc/shell-handlers'
 import { wirePromptsHandlers } from './ipc/prompts-handlers'
 import { wireSkillsHandlers } from './ipc/skills-handlers'
+import { wireOauthHandlers } from './ipc/oauth-handlers'
+import { OauthStore } from './oauth/oauth-store'
 import { stopLogsTail, wireLogsTail } from './ipc/logs-tail'
 import { settingsStore } from './stores/settings-store'
 import { SessionStore } from './sessions/session-store'
@@ -263,6 +265,25 @@ void app.whenReady().then(async () => {
     store: uiStateStore,
     bookManager,
     resolveBookRoot,
+  })
+  // P5-5: OAuth flow + IPC. Singleton OauthStore writes to ~/.parnassus/
+  // oauth-credentials.json. Successful login updates the matching
+  // ProviderProfile via providerStore.update + broadcasts session-
+  // updated so ProviderForm re-renders.
+  const oauthStore = new OauthStore({})
+  wireOauthHandlers({
+    store: oauthStore,
+    broadcast: makeBroadcast(),
+    onLoginSuccess: ({ providerId, oauthTokenRef }) => {
+      providerStore.update(providerId, {
+        useOauth: true,
+        oauthTokenRef,
+      })
+      // Broadcast event:provider-changed so ProviderForm re-renders
+      // from the patched profile + flipped state.
+      const broadcast = makeBroadcast()
+      broadcast('event:provider-changed', undefined as never)
+    },
   })
   wireLogsTail()
 

@@ -305,6 +305,14 @@ const api = {
     clearMessages: (sessionId: string): Promise<IpcResponse['session:clear-messages']> =>
       ipcRenderer.invoke('session:clear-messages', { sessionId } satisfies IpcRequest['session:clear-messages']),
   },
+  oauth: {
+    start: (providerId: string): Promise<IpcResponse['oauth:start']> =>
+      ipcRenderer.invoke('oauth:start', { providerId } satisfies IpcRequest['oauth:start']),
+    status: (): Promise<IpcResponse['oauth:status']> =>
+      ipcRenderer.invoke('oauth:status', {} satisfies IpcRequest['oauth:status']),
+    cancel: (): Promise<IpcResponse['oauth:cancel']> =>
+      ipcRenderer.invoke('oauth:cancel', {} satisfies IpcRequest['oauth:cancel']),
+  },
   uiState: {
     read: (scope: IpcRequest['ui-state:read']['scope']): Promise<UiState> =>
       ipcRenderer.invoke('ui-state:read', { scope } satisfies IpcRequest['ui-state:read']),
@@ -408,6 +416,9 @@ const api = {
     onChatStreamingDone: (
       cb: (p: RendererEvents['event:chat-streaming-done']) => void,
     ): (() => void) => subscribe('event:chat-streaming-done', cb),
+    onOauthProgress: (
+      cb: (p: RendererEvents['event:oauth-progress']) => void,
+    ): (() => void) => subscribe('event:oauth-progress', cb),
     onBookChanged: (cb: () => void): (() => void) =>
       subscribe('event:book-changed', () => cb()),
     onProviderChanged: (cb: () => void): (() => void) =>

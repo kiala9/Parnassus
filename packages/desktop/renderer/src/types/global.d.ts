@@ -160,6 +160,11 @@ declare global {
         togglePin: (id: string) => Promise<SessionRef>
         clearMessages: (sessionId: string) => Promise<SessionRef>
       }
+      oauth: {
+        start: (providerId: string) => Promise<IpcResponse['oauth:start']>
+        status: () => Promise<IpcResponse['oauth:status']>
+        cancel: () => Promise<IpcResponse['oauth:cancel']>
+      }
       uiState: {
         read: (scope: IpcRequest['ui-state:read']['scope']) => Promise<UiState>
         write: (scope: IpcRequest['ui-state:write']['scope'], state: Partial<UiState>) => Promise<void>
@@ -241,6 +246,9 @@ declare global {
         ) => () => void
         onChatStreamingDone: (
           cb: (p: RendererEvents['event:chat-streaming-done']) => void,
+        ) => () => void
+        onOauthProgress: (
+          cb: (p: RendererEvents['event:oauth-progress']) => void,
         ) => () => void
         onBookChanged: (cb: () => void) => () => void
         onProviderChanged: (cb: () => void) => () => void

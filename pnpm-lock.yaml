@@ -20,6 +20,9 @@ importers:
 
   packages/desktop:
     dependencies:
+      '@earendil-works/pi-ai':
+        specifier: 0.74.2
+        version: 0.74.2(ws@8.21.0)(zod@4.4.3)
       '@muses/writing-agents':
         specifier: workspace:*
         version: link:../writing-agents

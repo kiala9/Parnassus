@@ -14,6 +14,7 @@
     "package": "electron-vite build && electron-builder"
   },
   "dependencies": {
+    "@earendil-works/pi-ai": "0.74.2",
     "@muses/writing-agents": "workspace:*",
     "@muses/writing-contracts": "workspace:*",
     "@muses/writing-core": "workspace:*",
