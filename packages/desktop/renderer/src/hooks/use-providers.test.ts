@@ -56,6 +56,9 @@ function installMocksExtended(options: {
   testSpy: ReturnType<typeof vi.fn>
   testDraftSpy: ReturnType<typeof vi.fn>
   testAllSpy: ReturnType<typeof vi.fn>
+  testModelSpy: ReturnType<typeof vi.fn>
+  fetchModelsSpy: ReturnType<typeof vi.fn>
+  // already listed above — but explicitly listed so tests can destructure
 } {
   const handlers: Handlers = {}
   const list = vi.fn(() => Promise.resolve(options.current))
@@ -70,6 +73,10 @@ function installMocksExtended(options: {
   const testSpy = vi.fn(() => Promise.resolve({ ok: true, latencyMs: 10 }))
   const testDraftSpy = vi.fn(() => Promise.resolve({ ok: true, latencyMs: 10 }))
   const testAllSpy = vi.fn(() => Promise.resolve({}))
+  const testModelSpy = vi.fn((_providerId: string, _modelSlug: string) => Promise.resolve({ ok: true, latencyMs: 10 }))
+  const fetchModelsSpy = vi.fn((_input: any) =>
+    Promise.resolve({ ok: true, models: [], latencyMs: 10 }),
+  )
 
   ;(globalThis as Record<string, any>).window = globalThis.window ?? {}
   ;(globalThis.window as { muses?: any }).muses = {
@@ -86,6 +93,8 @@ function installMocksExtended(options: {
       test: testSpy,
       testDraft: testDraftSpy,
       testAll: testAllSpy,
+      testModel: (providerId: string, modelSlug: string) => testModelSpy(providerId, modelSlug),
+      fetchModels: (input: any) => fetchModelsSpy(input),
     },
     events: {
       onProviderChanged: (cb: () => void) => {
@@ -108,6 +117,8 @@ function installMocksExtended(options: {
     testSpy,
     testDraftSpy,
     testAllSpy,
+    testModelSpy,
+    fetchModelsSpy,
   }
 }
 
@@ -210,5 +221,23 @@ describe('useProviders', () => {
     const m = { slug: 'x', name: 'x', enabled: true }
     await act(async () => { await result.current.addModel('p1', m as any) })
     expect(addModelSpy).toHaveBeenCalledWith('p1', m)
+  })
+
+  it('testModel calls IPC bridge with providerId and modelSlug', async () => {
+    const { testModelSpy } = installMocksExtended({ current: [], presets: [] })
+    const { result } = renderHook(() => useProviders())
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    await act(async () => { await result.current.testModel('p1', 'gpt-5') })
+    expect(testModelSpy).toHaveBeenCalledWith('p1', 'gpt-5')
+  })
+
+  it('fetchModels calls IPC bridge and returns result', async () => {
+    const { fetchModelsSpy } = installMocksExtended({ current: [], presets: [] })
+    const { result } = renderHook(() => useProviders())
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    let out: any
+    await act(async () => { out = await result.current.fetchModels({ kind: 'persisted', providerId: 'p1' }) })
+    expect(fetchModelsSpy).toHaveBeenCalledWith({ kind: 'persisted', providerId: 'p1' })
+    expect(out.ok).toBe(true)
   })
 })

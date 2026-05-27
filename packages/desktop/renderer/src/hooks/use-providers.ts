@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ProviderProfile, ModelEntry, PresetProvider, ProviderTestResult } from '../../../shared/ipc-contract'
+import type { IpcRequest, IpcResponse, ProviderProfile, ModelEntry, PresetProvider, ProviderTestResult } from '../../../shared/ipc-contract'
 
 export function useProviders() {
   const [profiles, setProfiles] = useState<ProviderProfile[]>([])
@@ -84,6 +84,14 @@ export function useProviders() {
     return out
   }, [refresh])
 
+  const testModel = useCallback(async (providerId: string, modelSlug: string): Promise<ProviderTestResult> => {
+    return window.muses!.provider.testModel(providerId, modelSlug)
+  }, [])
+
+  const fetchModels = useCallback(async (input: IpcRequest['provider:fetch-models']): Promise<IpcResponse['provider:fetch-models']> => {
+    return window.muses!.provider.fetchModels(input)
+  }, [])
+
   // Convenience for legacy callers: hasActive = at least one enabled provider with at least one enabled model
   const hasActive = profiles.some(
     (p) => p.isEnabled && p.models.some((m) => m.enabled),
@@ -93,7 +101,7 @@ export function useProviders() {
     profiles, presets, loading, error, hasActive,
     refresh, add, update, remove, setEnabled,
     addModel, updateModel, removeModel,
-    test, testDraft, testAll,
+    test, testDraft, testAll, testModel, fetchModels,
   }
 }
 
