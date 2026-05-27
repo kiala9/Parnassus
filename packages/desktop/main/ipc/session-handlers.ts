@@ -276,6 +276,15 @@ export class SessionHandlers {
     return session
   }
 
+  async stopChat(
+    input: IpcRequest['session:stop-chat'],
+  ): Promise<IpcResponse['session:stop-chat']> {
+    const controller = activeStreams.get(input.sessionId)
+    if (!controller) return { ok: false, reason: 'no-active-stream' }
+    controller.abort()
+    return { ok: true }
+  }
+
   async appendMessage(
     input: IpcRequest['session:append-message'],
   ): Promise<IpcResponse['session:append-message']> {
@@ -716,6 +725,9 @@ export function wireSessionHandlers(deps: SessionHandlersDeps): void {
     h.createInBook(input),
   )
   ipcMain.handle('session:read', (_e, input: IpcRequest['session:read']) => h.read(input))
+  ipcMain.handle('session:stop-chat', (_e, input: IpcRequest['session:stop-chat']) =>
+    h.stopChat(input),
+  )
   ipcMain.handle('session:append-message', (_e, input: IpcRequest['session:append-message']) =>
     h.appendMessage(input),
   )

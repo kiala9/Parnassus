@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionStore } from '../sessions/session-store'
-import { SessionHandlers } from './session-handlers'
+import { SessionHandlers, wireSessionHandlers } from './session-handlers'
 import {
   EventBus,
   type AgentRuntime,
@@ -11,6 +11,19 @@ import {
   type AgentRuntimeResult,
   type AgentRuntimeStreamCallbacks,
 } from '@muses/writing-core'
+
+type IpcHandler = (event: unknown, input: unknown) => unknown | Promise<unknown>
+
+const ipcHandlers = vi.hoisted(() => new Map<string, IpcHandler>())
+
+vi.mock('electron', () => ({
+  BrowserWindow: { getAllWindows: () => [] },
+  ipcMain: {
+    handle: (channel: string, fn: IpcHandler) => {
+      ipcHandlers.set(channel, fn)
+    },
+  },
+}))
 
 function makeMockRuntime(content = 'mocked assistant reply'): AgentRuntime {
   const result = {
@@ -100,6 +113,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
   let handlers: SessionHandlers
 
   beforeEach(() => {
+    ipcHandlers.clear()
     tmp = mkdtempSync(join(tmpdir(), 'muses-handlers-test-'))
     const scratchRoot = join(tmp, 'scratch-sessions')
     store = new SessionStore({ scratchRoot })
@@ -121,6 +135,24 @@ describe('SessionHandlers (basic 6 channels)', () => {
       broadcast,
     })
   })
+
+  function wireIpcHandlers(): void {
+    ipcHandlers.clear()
+    wireSessionHandlers({
+      store,
+      bookManager: bookManager as never,
+      providerStore: providerStore as never,
+      pipelineHost: pipelineHost as never,
+      bus,
+      broadcast,
+    })
+  }
+
+  function getIpcHandler(channel: string): IpcHandler {
+    const handler = ipcHandlers.get(channel)
+    if (!handler) throw new Error(`missing IPC handler: ${channel}`)
+    return handler
+  }
 
   afterEach(() => {
     rmSync(tmp, { recursive: true, force: true })
@@ -965,6 +997,66 @@ describe('SessionHandlers (basic 6 channels)', () => {
 
       const done = broadcast.mock.calls.find((c) => c[0] === 'event:chat-streaming-done')
       expect(done?.[1]).toMatchObject({ ok: false, error: 'LLM down' })
+    })
+  })
+
+  describe('session:stop-chat', () => {
+    it('returns ok:false reason:no-active-stream when no stream is in flight', async () => {
+      const ref = await handlers.createScratch({ title: 't' })
+      wireIpcHandlers()
+
+      const stopChat = getIpcHandler('session:stop-chat')
+      const result = await stopChat({}, { sessionId: ref.id })
+
+      expect(result).toEqual({ ok: false, reason: 'no-active-stream' })
+    })
+
+    it('aborts in-flight stream; assistant message finalizes with aborted=true', async () => {
+      const ref = await handlers.createScratch({ title: 't' })
+      const runtime = makeStreamingRuntime({
+        streamEvents: [
+          { kind: 'text', delta: 'partial' },
+          { kind: 'text', delta: 'unreached' },
+        ],
+        result: {
+          content: 'partial unreached',
+          sessionId: 'mock-session-stream',
+          tokens: { prompt: 1, completion: 2 },
+        },
+        abortAfterEventCount: 1,
+      })
+      pipelineHost.buildAgentRuntime = vi.fn(() => runtime)
+      wireIpcHandlers()
+      const appendMessage = getIpcHandler('session:append-message')
+      const stopChat = getIpcHandler('session:stop-chat')
+      const stopResults: Array<Promise<unknown>> = []
+      broadcast.mockClear()
+      broadcast.mockImplementation((channel: string) => {
+        if (channel === 'event:chat-streaming' && stopResults.length === 0) {
+          stopResults.push(Promise.resolve(stopChat({}, { sessionId: ref.id })))
+        }
+      })
+
+      const appendPromise = appendMessage({}, { sessionId: ref.id, text: 'q' })
+      await appendPromise
+      const stopResult = await stopResults[0]
+
+      expect(stopResult).toEqual({ ok: true })
+
+      const final = store.read({ id: ref.id, scope: 'scratch' })!
+      const assistantMsg = final.messages[1]!
+      expect(assistantMsg.aborted).toBe(true)
+      expect(assistantMsg.content).toBe('partial')
+
+      const streamingPayloads = broadcast.mock.calls
+        .filter((c) => c[0] === 'event:chat-streaming')
+        .map((c) => c[1])
+      expect(streamingPayloads).toEqual([
+        expect.objectContaining({ sessionId: ref.id, kind: 'text', delta: 'partial' }),
+      ])
+
+      const done = broadcast.mock.calls.find((c) => c[0] === 'event:chat-streaming-done')
+      expect(done?.[1]).toMatchObject({ ok: false, error: 'aborted' })
     })
   })
 })
