@@ -32,6 +32,8 @@ export type ModelOverrideKey = `${string}::${string}`
 export interface ChatMessageMetadata {
   modelOverride?: ModelOverrideKey
   reasoningLevel?: ReasoningEffort
+  /** Written on assistant messages: "providerId::modelSlug" of the model that produced this response. */
+  respondedModel?: ModelOverrideKey
 }
 
 /**
