@@ -23,7 +23,10 @@ function resolveApiKey(profile: ProviderProfile): string {
   return profile.apiKey
 }
 
-async function runConnectionTest(profile: ProviderProfile): Promise<ProviderTestResult> {
+async function runConnectionTest(
+  profile: ProviderProfile,
+  forcedModelSlug?: string,
+): Promise<ProviderTestResult> {
   // P5-7 Bug 2 fix: '***' is the redacted sentinel; never send it upstream.
   // Drafts re-built from list() carry '***' when the user hasn't retyped
   // the key. Resolve from the persisted store before testing.
@@ -33,9 +36,18 @@ async function runConnectionTest(profile: ProviderProfile): Promise<ProviderTest
     if (persisted) resolved = { ...profile, apiKey: persisted.apiKey }
   }
   const apiKey = resolveApiKey(resolved)
-  const firstEnabled = resolved.models.find((m) => m.enabled)
-  if (!firstEnabled) {
-    return { ok: false, latencyMs: 0, error: '该 provider 无 enabled model' }
+  // P5-7 Bug 3: prefer explicit slug; else first-enabled
+  const targetModel = forcedModelSlug
+    ? resolved.models.find((m) => m.slug === forcedModelSlug)
+    : resolved.models.find((m) => m.enabled)
+  if (!targetModel) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      error: forcedModelSlug
+        ? `model not found: ${forcedModelSlug}`
+        : '该 provider 无 enabled model',
+    }
   }
   if (apiKey === '' && resolved.apiKeySource === 'env') {
     return {
@@ -58,7 +70,7 @@ async function runConnectionTest(profile: ProviderProfile): Promise<ProviderTest
       {
         matched: true,
         provider: resolved.id,
-        model: firstEnabled.slug,
+        model: targetModel.slug,
         temperature: resolved.temperature,
         maxTokens: 1,
       },
@@ -67,7 +79,7 @@ async function runConnectionTest(profile: ProviderProfile): Promise<ProviderTest
       ok: true,
       latencyMs: Date.now() - startedAt,
       ...(typeof reply?.content === 'string' && reply.content.length > 0
-        ? { modelEcho: firstEnabled.slug }
+        ? { modelEcho: targetModel.slug }
         : {}),
     }
   } catch (e) {
@@ -192,6 +204,26 @@ export function wireProviderHandlers(): void {
     'provider:test-draft',
     async (_e, input: IpcRequest['provider:test-draft']): Promise<IpcResponse['provider:test-draft']> => {
       return runConnectionTest(input)
+    },
+  )
+
+  ipcMain.handle(
+    'provider:test-model',
+    async (
+      _e,
+      input: IpcRequest['provider:test-model'],
+    ): Promise<IpcResponse['provider:test-model']> => {
+      const profile = providerStore
+        .listWithKeys()
+        .find((p) => p.id === input.providerId)
+      if (!profile) {
+        return {
+          ok: false,
+          latencyMs: 0,
+          error: `provider not found: ${input.providerId}`,
+        }
+      }
+      return runConnectionTest(profile, input.modelSlug)
     },
   )
 

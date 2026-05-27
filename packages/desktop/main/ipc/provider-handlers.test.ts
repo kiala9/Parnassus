@@ -150,6 +150,59 @@ describe('provider IPC handlers', () => {
     expect(writeSpy).toHaveBeenCalled()
   })
 
+  it('runConnectionTest uses explicit modelSlug when provided (Bug 3)', async () => {
+    const handlers = await wireFreshHandlers()
+    const addHandler = handlers.get('provider:add')!
+    await addHandler({}, {
+      id: 'p-bug3', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+      apiKey: 'k',
+      models: [
+        { slug: 'old-flash', name: 'Old', enabled: true },
+        { slug: 'new-pro', name: 'New', enabled: true },
+      ],
+      temperature: 0.7, isEnabled: true,
+    })
+    const { createClientFromProfile } = await import('../providers/openai-like-provider-factory')
+    const factory = createClientFromProfile as ReturnType<typeof vi.fn>
+    const chatSpy = vi.fn(async () => ({ content: 'ok' }))
+    factory.mockReturnValueOnce({ chat: chatSpy })
+
+    const handler = handlers.get('provider:test-model')!
+    await handler({}, { providerId: 'p-bug3', modelSlug: 'new-pro' })
+    const route = chatSpy.mock.calls[0]![1] as { model: string }
+    expect(route.model).toBe('new-pro')
+  })
+
+  it('provider:test-model does NOT write lastTest (Bug 3 per-model safety)', async () => {
+    const handlers = await wireFreshHandlers()
+    const { providerStore } = await import('../providers/provider-store')
+    const writeSpy = providerStore.writeLastTest as any
+    const addHandler = handlers.get('provider:add')!
+    await addHandler({}, {
+      id: 'p-bug3-w', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+      apiKey: 'k', models: [{ slug: 'm1', name: 'm1', enabled: true }],
+      temperature: 0.7, isEnabled: true,
+    })
+    writeSpy.mockClear?.()
+    const handler = handlers.get('provider:test-model')!
+    await handler({}, { providerId: 'p-bug3-w', modelSlug: 'm1' })
+    expect(writeSpy).not.toHaveBeenCalled()
+  })
+
+  it('provider:test-model returns ok:false for unknown slug (Bug 3)', async () => {
+    const handlers = await wireFreshHandlers()
+    const addHandler = handlers.get('provider:add')!
+    await addHandler({}, {
+      id: 'p-bug3-n', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
+      apiKey: 'k', models: [{ slug: 'm1', name: 'm1', enabled: true }],
+      temperature: 0.7, isEnabled: true,
+    })
+    const handler = handlers.get('provider:test-model')!
+    const result = await handler({}, { providerId: 'p-bug3-n', modelSlug: 'unknown' })
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('not found')
+  })
+
   it('provider:test-draft resolves apiKey *** from persisted store (Bug 2)', async () => {
     const handlers = await wireFreshHandlers()
     const addHandler = handlers.get('provider:add')!
