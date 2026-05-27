@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
+import { resolveModelIcon } from '../../utils/model-icon'
 import type { ChatMessage, ChatMessageMetadata } from '../../../../shared/session'
 
 export interface MessageProps {
@@ -25,6 +26,7 @@ export interface MessageProps {
   disabled?: boolean
   onRetry?: (() => void | Promise<void>) | undefined
   onRewind?: (() => void | Promise<void>) | undefined
+  metadata?: ChatMessageMetadata | undefined
   onEdit?: ((newContent: string, metadata?: ChatMessageMetadata) => Promise<void>) | undefined
   onSetActiveVersion: ((groupId: string, versionIndex: number) => void | Promise<void>) | undefined
 }
@@ -77,6 +79,26 @@ const markdownComponents = {
   ),
 } as const
 
+function ModelAvatar({ respondedModel }: { respondedModel?: string | undefined }) {
+  const iconSrc = resolveModelIcon(respondedModel)
+  if (!iconSrc) {
+    return <div className="msg-avatar" aria-hidden="true">M</div>
+  }
+  return (
+    <div className="msg-avatar" aria-hidden="true">
+      <img
+        src={iconSrc}
+        alt=""
+        className="msg-avatar-icon"
+        onError={(e) => {
+          const parent = (e.target as HTMLElement).parentElement
+          if (parent) parent.textContent = 'M'
+        }}
+      />
+    </div>
+  )
+}
+
 function MsgContent({ content }: { content: string }) {
   return (
     <div className="msg-content">
@@ -98,6 +120,7 @@ export function Message({
   messageGroups,
   isLastAssistant = false,
   disabled = false,
+  metadata,
   onRetry,
   onRewind,
   onEdit,
@@ -249,9 +272,7 @@ export function Message({
 
   return (
     <div className="msg msg-assistant" data-msg-id={msgId}>
-      <div className="msg-avatar" aria-hidden="true">
-        M
-      </div>
+      <ModelAvatar respondedModel={metadata?.respondedModel} />
       <div className="msg-body">
         <MsgContent content={content} />
         {time && <span className="msg-time">{time}</span>}

@@ -61,6 +61,7 @@ export function Thread({
             messageGroups={messageGroups}
             isLastAssistant={i === lastAssistantIndex}
             disabled={actionsDisabled}
+            metadata={msg.metadata}
             onRetry={i === lastAssistantIndex ? onRetry : undefined}
             onRewind={msg.role === 'user' && onRewind ? () => onRewind(msg.id) : undefined}
             onEdit={msg.role === 'user' && onEdit ? (newContent, metadata) => onEdit(msg.id, newContent, metadata) : undefined}
