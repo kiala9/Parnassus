@@ -1567,16 +1567,17 @@
 }
 .settings-log-row {
   display: grid;
-  grid-template-columns: 76px 56px 96px 1fr;
-  align-items: center;
+  grid-template-columns: 76px 56px 120px 1fr;
+  /* top-align so a multi-line msg doesn't push time/level off-center */
+  align-items: start;
   gap: 8px;
-  padding: 4px 16px;
+  padding: 6px 16px;
   font: 400 11px var(--font-mono);
   color: var(--text-2);
   border-bottom: 1px solid var(--border-subtle);
 }
 .settings-log-row:hover { background: var(--surface-hover-subtle); }
-.settings-log-time { color: var(--text-4); }
+.settings-log-time { color: var(--text-4); padding-top: 2px; }
 .settings-log-level {
   font-size: 9px; font-weight: 600;
   text-transform: uppercase;
@@ -1602,11 +1603,19 @@
 }
 .settings-log-src {
   color: var(--text-3);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  /* P5-7: no longer truncate — let long src wrap so user sees full agent/stage */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .settings-log-msg {
   color: var(--text-1);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  /* P5-7: full message visible — wrap long lines, preserve whitespace, allow
+   * mid-word break for URLs / long slugs. Removes the previous nowrap+ellipsis
+   * that hid most of the API call details. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.5;
 }
 
 /* ── ReviseGate issue chips (level-colored) ──────────────────── */

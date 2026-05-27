@@ -19,6 +19,11 @@ export interface AgentRuntime {
   // P5-3 will add: stream(req, onDelta): Promise<AgentRuntimeResult>
 }
 
+/** pi-ai supported thinking levels. Mirror of pi-ai's `ThinkingLevel`.
+ * Kept in writing-core (no pi-ai import) so callers don't have to peek at the
+ * external lib. Map your domain reasoning level into this union before passing. */
+export type AgentReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'
+
 export interface AgentRuntimeRequest {
   readonly agent: AgentName | 'chat'
   readonly stage: PipelinePhase | 'chat'
@@ -26,6 +31,8 @@ export interface AgentRuntimeRequest {
   readonly chapter?: number
   readonly messages: ReadonlyArray<AgentMessage>
   readonly route: ResolvedRoute
+  /** When set, forwarded to pi-ai as `options.reasoning`. Omit for default. */
+  readonly reasoningEffort?: AgentReasoningEffort
   readonly signal?: AbortSignal
   readonly sessionId?: string
   readonly parentSessionId?: string
@@ -56,7 +63,10 @@ export interface ApiCallLogInfo {
   readonly modelSlug: string
   readonly baseURL: string
   readonly api: string
+  /** Whether the model declares reasoning support (static flag). */
   readonly reasoning: boolean
+  /** Effective reasoning effort sent upstream (or undefined when not set). */
+  readonly reasoningEffort?: AgentReasoningEffort
   readonly temperature: number
   readonly maxTokens?: number
 }

@@ -95,14 +95,22 @@ export function SettingsLogsPage() {
               : '没有匹配的日志'}
           </div>
         ) : (
-          filtered.map((l, i) => (
-            <div key={i} className={`settings-log-row settings-log-${l.level}`}>
-              <span className="settings-log-time">{l.time}</span>
-              <span className="settings-log-level">{l.level}</span>
-              <span className="settings-log-src">{l.src ?? ''}</span>
-              <span className="settings-log-msg">{l.text}</span>
-            </div>
-          ))
+          filtered.map((l, i) => {
+            const full = `${l.time} [${l.level}] ${l.src ?? ''} ${l.text}`
+            return (
+              <div
+                key={i}
+                className={`settings-log-row settings-log-${l.level}`}
+                title={full}
+                onDoubleClick={() => { void navigator.clipboard.writeText(full).then(() => showToast('已复制此行')) }}
+              >
+                <span className="settings-log-time">{l.time}</span>
+                <span className="settings-log-level">{l.level}</span>
+                <span className="settings-log-src" title={l.src ?? ''}>{l.src ?? ''}</span>
+                <span className="settings-log-msg">{l.text}</span>
+              </div>
+            )
+          })
         )}
       </div>
     </div>

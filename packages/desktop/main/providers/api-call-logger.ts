@@ -16,7 +16,13 @@ function broadcastLog(line: LogLine): void {
  * actually hit the wire — independent of what the dropdown showed. */
 export const broadcastApiCallLog: ApiCallLogHandler = (info) => {
   const max = info.maxTokens !== undefined ? `, max=${info.maxTokens}` : ''
-  const text = `→ ${info.provider}/${info.modelSlug} @ ${info.baseURL} (api=${info.api}, reasoning=${info.reasoning}, temp=${info.temperature}${max})`
+  // reasoning column: show effort if a real one was sent (e.g. "high"),
+  // otherwise show the model's static reasoning-capable flag (true/false).
+  const reasoningCol =
+    info.reasoningEffort !== undefined
+      ? `effort=${info.reasoningEffort}`
+      : `reasoning=${info.reasoning}`
+  const text = `→ ${info.provider}/${info.modelSlug} @ ${info.baseURL} (api=${info.api}, ${reasoningCol}, temp=${info.temperature}${max})`
   const time = new Date().toISOString().slice(11, 19)
   broadcastLog({
     time,

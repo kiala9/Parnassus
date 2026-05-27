@@ -24,6 +24,7 @@ export {
   type VerboseCallHandler,
   type ApiCallLogInfo,
   type ApiCallLogHandler,
+  type AgentReasoningEffort,
   type PiAiAgentRuntimeOptions,
   PiAiAgentRuntime,
 } from "./llm/agent-runtime.js";

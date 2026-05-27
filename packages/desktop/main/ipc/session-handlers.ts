@@ -1,10 +1,22 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import type {
   AgentMessage,
+  AgentReasoningEffort,
   AgentRuntime,
   EventBus,
 } from '@muses/writing-core'
 import { genId } from '@muses/writing-core'
+import type { ReasoningEffort } from '../../shared/session'
+
+/** Map our Composer-side ReasoningEffort vocabulary to pi-ai's ThinkingLevel.
+ * - 'default' / 'none': skip — upstream falls back to server-side default
+ * - 'max': clamp up to 'xhigh' (pi-ai's highest)
+ * - others pass through */
+function mapReasoningEffort(level: ReasoningEffort | undefined): AgentReasoningEffort | undefined {
+  if (!level || level === 'default' || level === 'none') return undefined
+  if (level === 'max') return 'xhigh'
+  return level
+}
 import type {
   BookSummary,
   IpcRequest,
@@ -144,10 +156,10 @@ export class SessionHandlers {
     const override = resolveModelOverride(input.metadata?.modelOverride, this.deps.providerStore)
     const effectiveProvider = override?.provider ?? provider
     const effectiveModel = override?.modelSlug ?? provider.defaultModel
-    // P5-6: reasoning effort threads to pi-ai via Context.thinking. Runtime
-    // surface still in flight; for now we just persist on user msg metadata
-    // and let the runtime route inspect it. Most providers ignore unknown
-    // reasoning settings (graceful no-op).
+    // P5-7: forward reasoning effort to pi-ai via AgentRuntimeRequest.
+    // Mapping happens in mapReasoningEffort (above); 'default'/'none' skip the
+    // option entirely (server default applies); 'max' clamps up to 'xhigh'.
+    const reasoningEffort = mapReasoningEffort(input.metadata?.reasoningLevel)
     const startedAt = Date.now()
     const result = await runtime.execute({
       agent: 'chat',
@@ -160,6 +172,7 @@ export class SessionHandlers {
         model: effectiveModel,
         temperature: effectiveProvider.temperature,
       },
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     })
     const latencyMs = Date.now() - startedAt
     const { userMsg, assistantMsg } = this.deps.store.appendMessages(

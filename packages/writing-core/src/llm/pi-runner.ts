@@ -87,6 +87,7 @@ export async function executeWithInstrumentation(
         baseURL: modelHandle.model.baseUrl ?? '',
         api: modelHandle.model.api,
         reasoning: Boolean((modelHandle.model as { reasoning?: boolean }).reasoning),
+        ...(req.reasoningEffort !== undefined ? { reasoningEffort: req.reasoningEffort } : {}),
         temperature: req.route.temperature,
         ...(req.route.maxTokens !== undefined ? { maxTokens: req.route.maxTokens } : {}),
       })
@@ -104,6 +105,9 @@ export async function executeWithInstrumentation(
         temperature: req.route.temperature,
         ...(req.route.maxTokens !== undefined
           ? { maxTokens: req.route.maxTokens }
+          : {}),
+        ...(req.reasoningEffort !== undefined
+          ? { reasoning: req.reasoningEffort }
           : {}),
         ...(req.signal ? { signal: req.signal } : {}),
       },
