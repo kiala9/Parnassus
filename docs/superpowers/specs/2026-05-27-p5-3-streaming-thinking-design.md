@@ -340,9 +340,11 @@ export async function executeStreamWithInstrumentation(args: {
 }): Promise<{ text: string; thinking: string; tokens: TokenUsage; cost?: number; llmCallDetail: ... }>
 ```
 
-Internally: `for await (const event of pi.stream(...))` → dispatch by `event.type` ('text_delta' | 'thinking_delta' | 'message_stop' | ...) → emit bus events (per existing `executeWithInstrumentation` 12-step contract) → invoke user callbacks for delta types → accumulate.
+Internally: `for await (const event of pi.stream(...))` → dispatch by `event.type` (`text_delta` | `thinking_delta` | `done` | `error`, plus delta-bracketed `*_start` / `*_end` markers and `toolcall_*`) → emit bus events (per existing `executeWithInstrumentation` observability shape) → invoke user callbacks for delta types → accumulate. Final usage rides on the `done` event's `message.response.usage` (input/output tokens + cost.total). Error termination rides on the `error` event with `stopReason: 'aborted' | 'error'`.
 
-The 12-step contract (degradation handling, silent-failure detection, etc.) parallels `executeWithInstrumentation`. Same observability story.
+The observability shape mirrors `executeWithInstrumentation` verbatim: emits a single `{ type: 'llm.call', status: 'success' | 'degraded' | 'failed', ... }` event at stream completion plus separate `{ type: 'degradation', source, reason, ... }` events for router-fallback / silent-failure / verbose-logger errors. The "12-step contract" phrase from earlier drafts is rhetorical — there is no enumerated step list; what matters is that the streaming variant matches the existing non-streaming bus contract so the LogsDivision UI consumes both paths uniformly.
+
+> **Note**: An earlier draft of this section referred to a pi-ai event named `message_stop` and bus events `llm-call-start` / `llm-call-end` / `llm-call-failed`. Neither exists. `message_stop` was an invented name; the real pi-ai terminal events are `done` and `error`. The bus contract has always been `type: 'llm.call'` with `status` plus separate `type: 'degradation'` events — never split `start/end/failed` kinds. T3 implementation corrected these.
 
 ---
 
