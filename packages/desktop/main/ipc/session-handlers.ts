@@ -224,8 +224,14 @@ export class SessionHandlers {
     if (!session) throw new Error(`Session not found: ${input.sessionId}`)
     const lastAssistant = findLastAssistant(activeMessages(session))
     if (!lastAssistant) throw new Error('No assistant message to regenerate')
-    const provider = this.deps.providerStore.getActive()
-    if (!provider) throw new Error('No active provider configured')
+    const activeProvider = this.deps.providerStore.getActive()
+    if (!activeProvider) throw new Error('No active provider configured')
+    const originalOverride = resolveModelOverride(
+      lastAssistant.metadata?.respondedModel,
+      this.deps.providerStore,
+    )
+    const retryProvider = originalOverride?.provider ?? activeProvider
+    const retryModel = originalOverride?.modelSlug ?? activeProvider.defaultModel
 
     const locBase = this.locBaseFor(session)
     let versionGroupId = lastAssistant.versionGroupId
@@ -251,7 +257,7 @@ export class SessionHandlers {
       ...groupedSession,
       messages: groupedSession.messages.filter((m) => m.id !== lastAssistant.id),
     }
-    const response = await this.chatForSession(sessionForRegenerate, provider)
+    const response = await this.chatForSession(sessionForRegenerate, retryProvider, { model: retryModel })
     const assistantMsg = this.deps.store.appendAssistantOnly({
       ...locBase,
       assistantText: response.content,
@@ -259,10 +265,10 @@ export class SessionHandlers {
       versionIndex: newIndex,
       ...(response.tokens ? { assistantTokens: response.tokens } : {}),
       assistantMetadata: {
-        respondedModel: `${provider.id}::${provider.defaultModel}` as ModelOverrideKey,
+        respondedModel: `${retryProvider.id}::${retryModel}` as ModelOverrideKey,
       },
       llmCallDetail: {
-        model: provider.defaultModel,
+        model: retryModel,
         latencyMs: response.latencyMs,
         ...(response.tokens ? { tokens: response.tokens } : {}),
         ...(response.cost !== undefined ? { cost: response.cost } : {}),
@@ -508,12 +514,14 @@ export class SessionHandlers {
   private async chatForSession(
     session: Session,
     provider: ProviderLike,
+    opts?: { model?: string; reasoningEffort?: AgentReasoningEffort },
   ): Promise<{
     content: string
     tokens?: { prompt: number; completion: number }
     cost?: number
     latencyMs: number
   }> {
+    const effectiveModel = opts?.model ?? provider.defaultModel
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
     const systemMsg = lookupSystemPrompt(session.systemPromptKey)
     const messages: AgentMessage[] = [
@@ -529,9 +537,10 @@ export class SessionHandlers {
       route: {
         matched: false,
         provider: provider.id,
-        model: provider.defaultModel,
+        model: effectiveModel,
         temperature: provider.temperature,
       },
+      ...(opts?.reasoningEffort !== undefined ? { reasoningEffort: opts.reasoningEffort } : {}),
     })
     return {
       content: result.content,
