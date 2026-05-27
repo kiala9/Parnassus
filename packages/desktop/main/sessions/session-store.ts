@@ -41,6 +41,7 @@ type AppendInput = {
   userText: string
   assistantText: string
   userMetadata?: ChatMessageMetadata
+  assistantMetadata?: ChatMessageMetadata
   assistantTokens?: { prompt: number; completion: number }
   llmCallDetail?: SessionEvent['detail']
 } & ({ scope: 'scratch' } | { scope: 'book'; bookRoot: string })
@@ -60,6 +61,7 @@ type UpdateMessageContentInput = {
 type AppendAssistantOnlyInput = {
   id: string
   assistantText: string
+  assistantMetadata?: ChatMessageMetadata
   assistantTokens?: { prompt: number; completion: number }
   llmCallDetail?: SessionEvent['detail']
   versionGroupId?: string
@@ -159,6 +161,7 @@ export class SessionStore {
       content: input.assistantText,
       createdAt: nowIso(),
       ...(input.assistantTokens ? { tokens: input.assistantTokens } : {}),
+      ...(input.assistantMetadata ? { metadata: { ...input.assistantMetadata } } : {}),
     }
     session.messages.push(userMsg, assistantMsg)
     session.events.push(
@@ -244,6 +247,7 @@ export class SessionStore {
       ...(input.assistantTokens
         ? { tokens: { ...input.assistantTokens } }
         : {}),
+      ...(input.assistantMetadata ? { metadata: { ...input.assistantMetadata } } : {}),
       ...(input.versionGroupId !== undefined
         ? {
             versionGroupId: input.versionGroupId,
