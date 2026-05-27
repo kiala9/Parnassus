@@ -154,174 +154,243 @@ git commit -m "P5-3 T1: ChatSegment + pending/aborted/error fields + chat-stream
 
 ## Task T2: AgentRuntime.stream interface + Mock implementation
 
+> **Revised after first T2 dispatch BLOCKED.** Existing `MockAgentRuntime` lives in `packages/writing-core/src/llm/pi-mock.ts` (not `agent-runtime.ts`) and uses a **responder-based** pattern (`onAgent(name, responder)` + `setDefault(responder)`), not a queue/`enqueue`. 6 callers depend on this shape: `pipeline.test.ts`, `pi-mock.test.ts`, `writing-agents/src/test-runtime.ts`, `writing-agents/src/foundation-reviewer.test.ts`, `omo-adapter/src/session/session-store.ts`, `desktop/main/pipeline-host.test-utils.ts`. Must NOT break them. This T2 revision adds streaming additively on top of the responder pattern.
+>
+> Additional fact corrections vs the original T2 draft: `AgentRuntimeRequest.agent` (not `agentLabel`), `route: { matched, provider, model, temperature }` (with `matched` boolean), `AgentRuntimeResult` has `{ content, sessionId, tokens?, cost? }` and NO `thinking` field (thinking flows via callbacks only — segments are reconstructed on the consumer side).
+
 **Files:**
-- Modify: `packages/writing-core/src/llm/agent-runtime.ts`
-- Modify: `packages/writing-core/src/llm/agent-runtime.test.ts`
+- Modify: `packages/writing-core/src/llm/agent-runtime.ts` (add `AgentRuntimeStreamCallbacks` + interface method + production stub)
+- Modify: `packages/writing-core/src/llm/pi-mock.ts` (add stream responder map + `stream()` with fallback)
+- Modify: `packages/writing-core/src/llm/pi-mock.test.ts` (new test cases)
 
 ---
 
-- [ ] **Step T2.1: Read current AgentRuntime interface**
+- [ ] **Step T2.1: Read current AgentRuntime interface + Mock**
 
-Read `packages/writing-core/src/llm/agent-runtime.ts` start to end. Note the stub comment near line 19 (`// P5-3 will add: stream(req, onDelta): Promise<AgentRuntimeResult>`) — this task implements that.
+Read in order:
+- `packages/writing-core/src/llm/agent-runtime.ts` — note stub comment near line 19; note actual `AgentRuntimeRequest` shape (`agent`, `stage`, `bookId`, `messages`, `route`, `reasoningEffort?`, `signal?`, `sessionId?`, etc.); note actual `AgentRuntimeResult` shape (`content`, `sessionId`, `tokens?`, `cost?` — NO `thinking`).
+- `packages/writing-core/src/llm/pi-mock.ts` — note `MockAgentRuntime` is here with `responders: Map<AgentName|'chat', AgentResponder>` + `defaultResponder`. `onAgent`/`setDefault`/`execute` are the existing API.
+- `packages/writing-core/src/llm/pi-mock.test.ts` — note existing test style: uses `makeReq` helper, `route: { matched: true, provider: 'p1', model: 'm', temperature: 0 }`.
 
-- [ ] **Step T2.2: Write failing test for MockAgentRuntime.stream**
+- [ ] **Step T2.2: Write failing tests in pi-mock.test.ts**
 
-In `packages/writing-core/src/llm/agent-runtime.test.ts`, append:
+In `packages/writing-core/src/llm/pi-mock.test.ts`, append after the existing `MockAgentRuntime` describe block:
 
 ```ts
 describe('MockAgentRuntime.stream', () => {
-  it('invokes onTextDelta callbacks in queued order then resolves with final result', async () => {
-    const runtime = new MockAgentRuntime()
-    runtime.enqueue({
-      streamEvents: [
-        { kind: 'text', delta: 'Hello' },
-        { kind: 'text', delta: ' world' },
-      ],
-      result: { content: 'Hello world', thinking: '', tokens: { prompt: 5, completion: 2 } },
+  it('uses stream responder to emit text deltas in order then resolves', async () => {
+    const m = new MockAgentRuntime()
+    m.setDefaultStream(async (_req, callbacks) => {
+      callbacks.onTextDelta?.('Hello')
+      callbacks.onTextDelta?.(' world')
+      return { content: 'Hello world', sessionId: 'sess-x', tokens: { prompt: 5, completion: 2 } }
     })
-    const seen: Array<{ kind: 'text' | 'thinking'; delta: string }> = []
-    const result = await runtime.stream(
-      { messages: [], route: { provider: 'p', model: 'm', temperature: 0.7 }, agentLabel: 'test' },
-      {
-        onTextDelta: (delta) => seen.push({ kind: 'text', delta }),
-        onThinkingDelta: (delta) => seen.push({ kind: 'thinking', delta }),
-      },
-    )
-    expect(seen).toEqual([
-      { kind: 'text', delta: 'Hello' },
-      { kind: 'text', delta: ' world' },
-    ])
+    const seen: string[] = []
+    const result = await m.stream(makeReq('chat'), {
+      onTextDelta: (d) => seen.push(d),
+    })
+    expect(seen).toEqual(['Hello', ' world'])
     expect(result.content).toBe('Hello world')
     expect(result.tokens).toEqual({ prompt: 5, completion: 2 })
   })
 
-  it('invokes onThinkingDelta and onTextDelta interleaved in event order', async () => {
-    const runtime = new MockAgentRuntime()
-    runtime.enqueue({
-      streamEvents: [
-        { kind: 'thinking', delta: 'analyzing...' },
-        { kind: 'text', delta: 'Answer: ' },
-        { kind: 'thinking', delta: ' wait, more thinking' },
-        { kind: 'text', delta: '42' },
-      ],
-      result: { content: 'Answer: 42', thinking: 'analyzing... wait, more thinking', tokens: { prompt: 1, completion: 4 } },
+  it('interleaves text and thinking deltas in responder-emitted order', async () => {
+    const m = new MockAgentRuntime()
+    m.setDefaultStream(async (_req, callbacks) => {
+      callbacks.onThinkingDelta?.('analyzing')
+      callbacks.onTextDelta?.('answer ')
+      callbacks.onThinkingDelta?.(' more')
+      callbacks.onTextDelta?.('42')
+      return { content: 'answer 42', sessionId: 'sess-x' }
     })
     const calls: string[] = []
-    await runtime.stream(
-      { messages: [], route: { provider: 'p', model: 'm', temperature: 0.7 }, agentLabel: 'test' },
-      {
-        onTextDelta: (d) => calls.push(`text:${d}`),
-        onThinkingDelta: (d) => calls.push(`thinking:${d}`),
-      },
-    )
+    await m.stream(makeReq('chat'), {
+      onTextDelta: (d) => calls.push(`text:${d}`),
+      onThinkingDelta: (d) => calls.push(`thinking:${d}`),
+    })
     expect(calls).toEqual([
-      'thinking:analyzing...',
-      'text:Answer: ',
-      'thinking: wait, more thinking',
+      'thinking:analyzing',
+      'text:answer ',
+      'thinking: more',
       'text:42',
     ])
   })
 
-  it('throws AbortError when signal aborted mid-stream', async () => {
-    const runtime = new MockAgentRuntime()
-    runtime.enqueue({
-      streamEvents: [
-        { kind: 'text', delta: 'partial' },
-        { kind: 'text', delta: 'never seen' },  // never reached
-      ],
-      result: { content: 'partial', thinking: '', tokens: { prompt: 1, completion: 1 } },
-      abortAfterEventCount: 1,
-    })
-    const controller = new AbortController()
+  it('falls back to non-stream responder, emitting whole content as one text delta', async () => {
+    const m = new MockAgentRuntime()
+    m.setDefault(() => ({ content: 'fallback-content', sessionId: 'sess-d' }))
     const seen: string[] = []
-    await expect(
-      runtime.stream(
-        { messages: [], route: { provider: 'p', model: 'm', temperature: 0.7 }, agentLabel: 'test', signal: controller.signal },
-        { onTextDelta: (d) => { seen.push(d); controller.abort() } },
-      ),
-    ).rejects.toMatchObject({ name: 'AbortError' })
-    expect(seen).toEqual(['partial'])
+    const result = await m.stream(makeReq('chat'), {
+      onTextDelta: (d) => seen.push(d),
+    })
+    expect(seen).toEqual(['fallback-content'])
+    expect(result.content).toBe('fallback-content')
+  })
+
+  it('onAgentStream registers per-agent stream responder', async () => {
+    const m = new MockAgentRuntime()
+    m.onAgentStream('chat', async (_req, callbacks) => {
+      callbacks.onTextDelta?.('chat-stream-reply')
+      return { content: 'chat-stream-reply', sessionId: 'sess-c' }
+    })
+    const seen: string[] = []
+    const result = await m.stream(makeReq('chat'), {
+      onTextDelta: (d) => seen.push(d),
+    })
+    expect(seen).toEqual(['chat-stream-reply'])
+    expect(result.content).toBe('chat-stream-reply')
+  })
+
+  it('unregistered agent + no default stream + no fallback responder → throws clear error', async () => {
+    const m = new MockAgentRuntime()
+    await expect(m.stream(makeReq('writer'), {})).rejects.toThrow(
+      /MockAgentRuntime: no stream responder for agent='writer' and no fallback non-stream responder/,
+    )
+  })
+
+  it('throws AbortError when signal is aborted before stream() is invoked', async () => {
+    const m = new MockAgentRuntime()
+    m.setDefaultStream(async () => ({ content: 'never', sessionId: 'sess-x' }))
+    const controller = new AbortController()
+    controller.abort()
+    const req = { ...makeReq('chat'), signal: controller.signal }
+    await expect(m.stream(req, {})).rejects.toMatchObject({ name: 'AbortError' })
   })
 })
 ```
 
 - [ ] **Step T2.3: Run failing test**
 
-Run: `pnpm --filter @muses/writing-core test -- agent-runtime`
-Expected: FAIL — `runtime.stream is not a function` (or `runtime.enqueue does not accept streamEvents`).
+Run: `pnpm --filter @muses/writing-core test -- pi-mock`
+Expected: FAIL — `m.stream is not a function` or `m.setDefaultStream is not a function`.
 
-- [ ] **Step T2.4: Extend `AgentRuntime` interface and `MockAgentRuntime`**
+- [ ] **Step T2.4: Extend `AgentRuntime` interface in agent-runtime.ts**
 
-In `packages/writing-core/src/llm/agent-runtime.ts`, add the callbacks type and stream method:
+In `packages/writing-core/src/llm/agent-runtime.ts`:
+
+Add the callbacks type (exported, before the interface):
 
 ```ts
 export interface AgentRuntimeStreamCallbacks {
   onTextDelta?: (delta: string) => void
   onThinkingDelta?: (delta: string) => void
 }
+```
 
+Extend the `AgentRuntime` interface to require `stream`. **Remove** the `// P5-3 will add:` comment:
+
+```ts
 export interface AgentRuntime {
   execute(req: AgentRuntimeRequest): Promise<AgentRuntimeResult>
-  /** Streaming variant. Callbacks fire in event arrival order. Resolves with the same shape as execute() when stream completes naturally; throws AbortError when signal aborted; throws underlying error on LLM failure. */
+  /** Streaming variant. Callbacks fire in event arrival order. Resolves with the
+   * same shape as execute() when stream completes naturally; throws AbortError
+   * when signal aborted; throws underlying error on LLM failure. */
   stream(req: AgentRuntimeRequest, callbacks: AgentRuntimeStreamCallbacks): Promise<AgentRuntimeResult>
 }
 ```
 
-In the `MockAgentRuntime` class:
-
-1. Replace the existing `enqueue` queue item type to include optional stream control:
+Add a placeholder `stream` to `PiAiAgentRuntime` so the production class still satisfies the interface. T3 replaces this with the real impl:
 
 ```ts
-interface MockQueueItem {
-  result: AgentRuntimeResult
-  streamEvents?: Array<{ kind: 'text' | 'thinking'; delta: string }>
-  abortAfterEventCount?: number  // if set, AbortError thrown after Nth event delivered
+async stream(_req: AgentRuntimeRequest, _callbacks: AgentRuntimeStreamCallbacks): Promise<AgentRuntimeResult> {
+  throw new Error('PiAiAgentRuntime.stream not yet implemented (T3 fills this in)')
 }
 ```
 
-2. Add the `stream` method:
+- [ ] **Step T2.5: Implement stream on MockAgentRuntime in pi-mock.ts**
+
+In `packages/writing-core/src/llm/pi-mock.ts`:
+
+1. Update the import to include the new callbacks type:
 
 ```ts
-async stream(req: AgentRuntimeRequest, callbacks: AgentRuntimeStreamCallbacks): Promise<AgentRuntimeResult> {
-  const item = this.queue.shift()
-  if (!item) {
-    throw new Error('MockAgentRuntime: no queued item for stream()')
-  }
-  const events = item.streamEvents ?? []
-  for (let i = 0; i < events.length; i++) {
-    // Yield to microtask to allow synchronous abort() in callbacks to register on the signal
-    await Promise.resolve()
-    if (req.signal?.aborted) {
-      const err = new Error('aborted')
-      err.name = 'AbortError'
-      throw err
-    }
-    const ev = events[i]
-    if (ev.kind === 'text') callbacks.onTextDelta?.(ev.delta)
-    else callbacks.onThinkingDelta?.(ev.delta)
-    if (item.abortAfterEventCount !== undefined && i + 1 >= item.abortAfterEventCount) {
-      await Promise.resolve()
-      if (req.signal?.aborted) {
-        const err = new Error('aborted')
-        err.name = 'AbortError'
-        throw err
-      }
-    }
-  }
-  return item.result
+import type {
+  AgentRuntime,
+  AgentRuntimeRequest,
+  AgentRuntimeResult,
+  AgentRuntimeStreamCallbacks,
+} from './agent-runtime.js'
+```
+
+2. Add the stream responder type (exported, alongside `AgentResponder`):
+
+```ts
+export type AgentStreamResponder = (
+  req: AgentRuntimeRequest,
+  callbacks: AgentRuntimeStreamCallbacks,
+) => Promise<AgentRuntimeResult> | AgentRuntimeResult
+```
+
+3. In `MockAgentRuntime`, add stream responder map fields (after the existing two responder fields):
+
+```ts
+private readonly streamResponders = new Map<AgentName | 'chat', AgentStreamResponder>()
+private defaultStreamResponder?: AgentStreamResponder
+```
+
+4. Add registration methods (after the existing `onAgent` and `setDefault`):
+
+```ts
+onAgentStream(name: AgentName | 'chat', responder: AgentStreamResponder): this {
+  this.streamResponders.set(name, responder)
+  return this
+}
+
+setDefaultStream(responder: AgentStreamResponder): this {
+  this.defaultStreamResponder = responder
+  return this
 }
 ```
 
-- [ ] **Step T2.5: Run test, verify pass**
+5. Add the `stream` method (after the existing `execute`):
 
-Run: `pnpm --filter @muses/writing-core test -- agent-runtime`
-Expected: PASS (3 new tests + previous suite).
+```ts
+async stream(
+  req: AgentRuntimeRequest,
+  callbacks: AgentRuntimeStreamCallbacks,
+): Promise<AgentRuntimeResult> {
+  if (req.signal?.aborted) {
+    const err = new Error('aborted')
+    err.name = 'AbortError'
+    throw err
+  }
+  const streamResponder = this.streamResponders.get(req.agent) ?? this.defaultStreamResponder
+  if (streamResponder) {
+    return streamResponder(req, callbacks)
+  }
+  // Fallback: use the non-stream responder; emit the whole final content as
+  // one text_delta so consumers exercising only the streaming path still see
+  // it arrive via callbacks.
+  const responder = this.responders.get(req.agent) ?? this.defaultResponder
+  if (!responder) {
+    throw new Error(
+      `MockAgentRuntime: no stream responder for agent='${req.agent}' and no fallback non-stream responder either`,
+    )
+  }
+  const result = await responder(req)
+  callbacks.onTextDelta?.(result.content)
+  return result
+}
+```
 
-- [ ] **Step T2.6: Commit**
+- [ ] **Step T2.6: Run test, verify pass**
+
+Run: `pnpm --filter @muses/writing-core test -- pi-mock`
+Expected: PASS — 6 new stream tests + 4 existing execute tests = 10 tests, all green.
+
+Then verify nothing downstream broke:
+
+Run: `pnpm --filter @muses/writing-core test`
+Expected: ALL PASS.
+
+Run: `pnpm --filter @muses/writing-agents test`
+Expected: ALL PASS.
+
+- [ ] **Step T2.7: Commit**
 
 ```bash
-git add packages/writing-core/src/llm/agent-runtime.ts packages/writing-core/src/llm/agent-runtime.test.ts
-git commit -m "P5-3 T2: AgentRuntime.stream interface + MockAgentRuntime.stream impl with interleaved deltas and abort"
+git add packages/writing-core/src/llm/agent-runtime.ts packages/writing-core/src/llm/pi-mock.ts packages/writing-core/src/llm/pi-mock.test.ts
+git commit -m "P5-3 T2: AgentRuntime.stream interface + MockAgentRuntime.stream impl with responder fallback"
 ```
 
 ---
