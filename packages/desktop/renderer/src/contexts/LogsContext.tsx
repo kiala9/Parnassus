@@ -35,9 +35,18 @@ export function formatLogsForExport(lines: LogLine[]): string {
   const body = lines
     .map((l) => {
       const time = l.time
-      const level = padOrTrunc(l.level.toUpperCase(), LEVEL_WIDTH)
-      const src = padOrTrunc(l.src ?? '', SRC_WIDTH)
-      return `${time} ${level} ${src} ${l.text}`
+      if (l.kind === 'text') {
+        const level = padOrTrunc(l.level.toUpperCase(), LEVEL_WIDTH)
+        const src = padOrTrunc(l.src ?? '', SRC_WIDTH)
+        return `${time} ${level} ${src} ${l.text}`
+      }
+      // llm-call row: render columns inline in export
+      const costStr = l.cost !== undefined ? `$${l.cost.toFixed(4)}` : '—'
+      const tokensStr = l.tokens
+        ? `${l.tokens.prompt}↑/${l.tokens.completion}↓`
+        : ''
+      const agentCol = padOrTrunc(l.agent, SRC_WIDTH)
+      return `${time} LLM    ${agentCol} ${l.model} ${tokensStr} ${costStr}`
     })
     .join('\n')
   return header + body
@@ -53,13 +62,41 @@ export function LogsProvider({ children }: { children: ReactNode }) {
   const [lines, setLines] = useState<LogLine[]>([])
 
   useEffect(() => {
-    const off = window.muses?.events.onLog((line) => {
+    // P5-4: text-rows come through the legacy event:log channel. Main-
+    // process emitters set `kind: 'text'` on the LogLine union; the
+    // typed contract enforces it.
+    const offText = window.muses?.events.onLog((line) => {
       setLines((prev) => {
         const next = [...prev, line]
         return next.length > MAX_LINES ? next.slice(-MAX_LINES) : next
       })
     })
-    return () => off?.()
+
+    // P5-4: llm-call rows come from the MusesEvent bus. We materialize
+    // them into the same lines store so LogsDivision can render mixed
+    // text + llm-call rows in time order without two separate streams.
+    const offMuses = window.muses?.events.onMusesEvent((event) => {
+      if (event.type !== 'llm.call') return
+      const time = new Date(event.timestamp).toISOString().slice(11, 19)
+      const row: LogLine = {
+        kind: 'llm-call',
+        time,
+        agent: event.agent,
+        model: `${event.route.provider}::${event.route.model}`,
+        ...(event.tokens ? { tokens: event.tokens } : {}),
+        ...(event.cost !== undefined ? { cost: event.cost } : {}),
+        durationMs: event.durationMs,
+      }
+      setLines((prev) => {
+        const next = [...prev, row]
+        return next.length > MAX_LINES ? next.slice(-MAX_LINES) : next
+      })
+    })
+
+    return () => {
+      offText?.()
+      offMuses?.()
+    }
   }, [])
 
   const clear = useCallback(() => setLines([]), [])

@@ -7,7 +7,7 @@ import { useLogs } from './use-logs'
 describe('useLogs', () => {
   it('returns the LogsContext value', () => {
     const fake: LogsContextValue = {
-      lines: [{ time: '14:00:00', level: 'info', text: 'x' }],
+      lines: [{ kind: 'text', time: '14:00:00', level: 'info', text: 'x' }],
       clear: () => {},
       exportText: () => 'mock',
       copyToClipboard: async () => 1,
@@ -19,7 +19,10 @@ describe('useLogs', () => {
       ),
     })
     expect(result.current).toBe(fake)
-    expect(result.current.lines[0]!.text).toBe('x')
+    const first = result.current.lines[0]!
+    if (first.kind === 'text') {
+      expect(first.text).toBe('x')
+    }
   })
 
   it('returns default empty value when no provider', () => {

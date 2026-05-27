@@ -82,7 +82,11 @@ describe('pipeline host consolidation window', () => {
     expect(
       eventPayloads('event:gate-auto-approved').map((payload) => payload.gate),
     ).not.toContain('consolidation')
-    expect(eventPayloads('event:log').map((payload) => payload.text)).toContain(
+    expect(
+      eventPayloads('event:log')
+        .filter((p): p is Extract<typeof p, { kind: 'text' }> => p.kind === 'text')
+        .map((p) => p.text),
+    ).toContain(
       'consolidate skipped: no contiguous 10-window in unconsolidated summaries',
     )
   })

@@ -4,7 +4,10 @@ import { act, render, renderHook, waitFor } from '@testing-library/react'
 import { useContext } from 'react'
 import { LogsContext, LogsProvider, formatLogsForExport } from './LogsContext'
 
-interface LogHandlers { onLog?: ((line: any) => void) | undefined }
+interface LogHandlers {
+  onLog?: ((line: any) => void) | undefined
+  onMusesEvent?: ((event: any) => void) | undefined
+}
 
 function installMockWindow(): LogHandlers {
   const handlers: LogHandlers = {}
@@ -14,6 +17,10 @@ function installMockWindow(): LogHandlers {
       onLog: (cb: (p: unknown) => void) => {
         handlers.onLog = cb
         return () => { handlers.onLog = undefined }
+      },
+      onMusesEvent: (cb: (p: unknown) => void) => {
+        handlers.onMusesEvent = cb
+        return () => { handlers.onMusesEvent = undefined }
       },
     },
     dialog: {
@@ -40,10 +47,11 @@ describe('LogsProvider + useContext(LogsContext)', () => {
     })
     await waitFor(() => expect(typeof handlers.onLog).toBe('function'))
     act(() => {
-      handlers.onLog?.({ time: '14:00:00', level: 'info', text: 'hi', src: 'system' })
+      handlers.onLog?.({ kind: 'text', time: '14:00:00', level: 'info', text: 'hi', src: 'system' })
     })
     await waitFor(() => expect(result.current.lines).toHaveLength(1))
-    expect(result.current.lines[0]!.text).toBe('hi')
+    const row = result.current.lines[0]!
+    if (row.kind === 'text') expect(row.text).toBe('hi')
   })
 
   it('clear empties the buffer', async () => {
@@ -53,8 +61,8 @@ describe('LogsProvider + useContext(LogsContext)', () => {
     })
     await waitFor(() => expect(typeof handlers.onLog).toBe('function'))
     act(() => {
-      handlers.onLog?.({ time: '14:00:00', level: 'info', text: 'a', src: 's' })
-      handlers.onLog?.({ time: '14:00:01', level: 'info', text: 'b', src: 's' })
+      handlers.onLog?.({ kind: 'text', time: '14:00:00', level: 'info', text: 'a', src: 's' })
+      handlers.onLog?.({ kind: 'text', time: '14:00:01', level: 'info', text: 'b', src: 's' })
     })
     await waitFor(() => expect(result.current.lines).toHaveLength(2))
     act(() => { result.current.clear() })
@@ -69,12 +77,14 @@ describe('LogsProvider + useContext(LogsContext)', () => {
     await waitFor(() => expect(typeof handlers.onLog).toBe('function'))
     act(() => {
       for (let i = 0; i < 250; i++) {
-        handlers.onLog?.({ time: '14:00:00', level: 'info', text: String(i), src: 's' })
+        handlers.onLog?.({ kind: 'text', time: '14:00:00', level: 'info', text: String(i), src: 's' })
       }
     })
     await waitFor(() => expect(result.current.lines).toHaveLength(200))
-    expect(result.current.lines[0]!.text).toBe('50')
-    expect(result.current.lines[199]!.text).toBe('249')
+    const first = result.current.lines[0]!
+    const last = result.current.lines[199]!
+    if (first.kind === 'text') expect(first.text).toBe('50')
+    if (last.kind === 'text') expect(last.text).toBe('249')
   })
 
   it('copyToClipboard writes formatted text and returns line count', async () => {
@@ -85,7 +95,7 @@ describe('LogsProvider + useContext(LogsContext)', () => {
     })
     await waitFor(() => expect(typeof handlers.onLog).toBe('function'))
     act(() => {
-      handlers.onLog?.({ time: '14:00:00', level: 'info', text: 'a', src: 's' })
+      handlers.onLog?.({ kind: 'text', time: '14:00:00', level: 'info', text: 'a', src: 's' })
     })
     await waitFor(() => expect(result.current.lines).toHaveLength(1))
     const count = await result.current.copyToClipboard()
@@ -111,8 +121,8 @@ describe('LogsProvider + useContext(LogsContext)', () => {
 describe('formatLogsForExport', () => {
   it('produces header + body with column alignment', () => {
     const out = formatLogsForExport([
-      { time: '14:32:08', level: 'info', text: 'drafted plan', src: 'architect' },
-      { time: '14:31:55', level: 'warn', text: 'deprecated', src: 'pipeline' },
+      { kind: 'text', time: '14:32:08', level: 'info', text: 'drafted plan', src: 'architect' },
+      { kind: 'text', time: '14:31:55', level: 'warn', text: 'deprecated', src: 'pipeline' },
     ])
     expect(out).toMatch(/^# Muses logs — exported /)
     expect(out).toContain('# 2 lines total')
@@ -128,8 +138,93 @@ describe('formatLogsForExport', () => {
 
   it('handles missing src as empty column', () => {
     const out = formatLogsForExport([
-      { time: '14:00:00', level: 'info', text: 'no src' },
+      { kind: 'text', time: '14:00:00', level: 'info', text: 'no src' },
     ])
     expect(out).toMatch(/14:00:00 +INFO +.* +no src/)
+  })
+
+  it('renders llm-call rows with agent / model / tokens / cost columns (P5-4 T5)', () => {
+    const out = formatLogsForExport([
+      {
+        kind: 'llm-call',
+        time: '14:32:21',
+        agent: 'writer',
+        model: 'openai::gpt-5-mini',
+        tokens: { prompt: 138, completion: 421 },
+        cost: 0.0023,
+        durationMs: 1234,
+      },
+    ])
+    expect(out).toMatch(/14:32:21 +LLM +writer +openai::gpt-5-mini +138↑\/421↓ +\$0\.0023/)
+  })
+
+  it('llm-call with missing cost renders em-dash (P5-4 T5)', () => {
+    const out = formatLogsForExport([
+      {
+        kind: 'llm-call',
+        time: '14:32:21',
+        agent: 'writer',
+        model: 'openai::gpt-5-mini',
+        durationMs: 1234,
+      },
+    ])
+    expect(out).toMatch(/—/)
+  })
+})
+
+describe('LogsContext llm-call subscription (P5-4 T5)', () => {
+  it('materializes llm.call MusesEvents as kind: llm-call rows', async () => {
+    const handlers = installMockWindow()
+    const { result } = renderHook(() => useContext(LogsContext), {
+      wrapper: ({ children }) => <LogsProvider>{children}</LogsProvider>,
+    })
+    await waitFor(() => expect(typeof handlers.onMusesEvent).toBe('function'))
+    act(() => {
+      handlers.onMusesEvent?.({
+        type: 'llm.call',
+        eventId: 'evt-1',
+        timestamp: '2026-05-28T14:32:21.000Z',
+        bookId: 'book-1',
+        agent: 'writer',
+        stage: 'writing',
+        route: { matched: true, matchedIndex: 0, provider: 'openai', model: 'gpt-5-mini', temperature: 0.7 },
+        promptHash: 'h',
+        tokens: { prompt: 138, completion: 421 },
+        cost: 0.0023,
+        durationMs: 1234,
+        status: 'success',
+      })
+    })
+    await waitFor(() => expect(result.current.lines).toHaveLength(1))
+    const row = result.current.lines[0]!
+    expect(row.kind).toBe('llm-call')
+    if (row.kind === 'llm-call') {
+      expect(row.agent).toBe('writer')
+      expect(row.model).toBe('openai::gpt-5-mini')
+      expect(row.cost).toBe(0.0023)
+      expect(row.tokens).toEqual({ prompt: 138, completion: 421 })
+    }
+  })
+
+  it('ignores non-llm.call MusesEvents (e.g. pipeline.transition)', async () => {
+    const handlers = installMockWindow()
+    const { result } = renderHook(() => useContext(LogsContext), {
+      wrapper: ({ children }) => <LogsProvider>{children}</LogsProvider>,
+    })
+    await waitFor(() => expect(typeof handlers.onMusesEvent).toBe('function'))
+    act(() => {
+      handlers.onMusesEvent?.({
+        type: 'pipeline.transition',
+        eventId: 'pt-1',
+        timestamp: '2026-05-28T14:32:00.000Z',
+        bookId: 'book-1',
+        from: 'idle',
+        to: 'awaiting_plan',
+        trigger: 'user-invoke',
+      })
+    })
+    // Settle microtasks
+    await new Promise((r) => setTimeout(r, 10))
+    expect(result.current.lines).toHaveLength(0)
   })
 })

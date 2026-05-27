@@ -1307,8 +1307,9 @@ function messageFromUnknown(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function makeLogLine(level: LogLine['level'], text: string): LogLine {
+function makeLogLine(level: 'info' | 'debug' | 'warn' | 'error', text: string): LogLine {
   return {
+    kind: 'text',
     time: new Date().toISOString().slice(11, 19),
     level,
     text,

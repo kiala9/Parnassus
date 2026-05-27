@@ -11,7 +11,9 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'error', label: '错误' },
 ]
 
-function matchesFilter(line: LogLine, filter: Filter): boolean {
+type TextLine = Extract<LogLine, { kind: 'text' }>
+
+function matchesFilter(line: TextLine, filter: Filter): boolean {
   if (filter === 'all') return true
   return line.level === filter
 }
@@ -21,7 +23,17 @@ export function SettingsLogsPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const [toast, setToast] = useState<string | null>(null)
 
-  const filtered = useMemo(() => lines.filter((l) => matchesFilter(l, filter)), [lines, filter])
+  // P5-4: SettingsLogsPage shows free-form text logs only. llm-call
+  // structured audit rows render in the right-sidebar LogsDivision; the
+  // settings page is the legacy verbose text view (info/warn/error).
+  const textLines = useMemo(
+    () => lines.filter((l): l is TextLine => l.kind === 'text'),
+    [lines],
+  )
+  const filtered = useMemo(
+    () => textLines.filter((l) => matchesFilter(l, filter)),
+    [textLines, filter],
+  )
 
   // auto-stick-to-bottom when user already at bottom
   const containerRef = useRef<HTMLDivElement>(null)
@@ -74,7 +86,7 @@ export function SettingsLogsPage() {
         </div>
         <div style={{ flex: 1 }} />
         <span className="settings-logs-count">
-          已显 <strong>{filtered.length}</strong> / {lines.length}
+          已显 <strong>{filtered.length}</strong> / {textLines.length}
         </span>
         <button className="settings-btn-ghost" onClick={handleCopy} disabled={lines.length === 0}>
           复制

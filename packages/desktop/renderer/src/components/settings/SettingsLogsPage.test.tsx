@@ -30,7 +30,7 @@ describe('SettingsLogsPage', () => {
 
   it('renders rows with time / level / src / message', () => {
     const ctx = makeContext([
-      { time: '14:32:08', level: 'info', text: 'drafted plan', src: 'architect' },
+      { kind: 'text', time: '14:32:08', level: 'info', text: 'drafted plan', src: 'architect' },
     ])
     render(
       <LogsContext.Provider value={ctx}>
@@ -45,9 +45,9 @@ describe('SettingsLogsPage', () => {
 
   it('filter segment narrows visible rows', () => {
     const ctx = makeContext([
-      { time: '14:32:08', level: 'info', text: 'a', src: 's' },
-      { time: '14:32:09', level: 'warn', text: 'b', src: 's' },
-      { time: '14:32:10', level: 'error', text: 'c', src: 's' },
+      { kind: 'text', time: '14:32:08', level: 'info', text: 'a', src: 's' },
+      { kind: 'text', time: '14:32:09', level: 'warn', text: 'b', src: 's' },
+      { kind: 'text', time: '14:32:10', level: 'error', text: 'c', src: 's' },
     ])
     render(
       <LogsContext.Provider value={ctx}>
@@ -62,7 +62,7 @@ describe('SettingsLogsPage', () => {
 
   it('clear button calls context.clear', () => {
     const ctx = makeContext([
-      { time: '14:32:08', level: 'info', text: 'a', src: 's' },
+      { kind: 'text', time: '14:32:08', level: 'info', text: 'a', src: 's' },
     ])
     render(
       <LogsContext.Provider value={ctx}>
@@ -75,7 +75,7 @@ describe('SettingsLogsPage', () => {
 
   it('copy button calls context.copyToClipboard', () => {
     const ctx = makeContext([
-      { time: '14:32:08', level: 'info', text: 'a', src: 's' },
+      { kind: 'text', time: '14:32:08', level: 'info', text: 'a', src: 's' },
     ])
     render(
       <LogsContext.Provider value={ctx}>
@@ -88,7 +88,7 @@ describe('SettingsLogsPage', () => {
 
   it('save button calls context.saveToFile', () => {
     const ctx = makeContext([
-      { time: '14:32:08', level: 'info', text: 'a', src: 's' },
+      { kind: 'text', time: '14:32:08', level: 'info', text: 'a', src: 's' },
     ])
     render(
       <LogsContext.Provider value={ctx}>
@@ -101,7 +101,7 @@ describe('SettingsLogsPage', () => {
 
   it('shows filter-empty message when current filter excludes all rows', () => {
     const ctx = makeContext([
-      { time: '14:32:08', level: 'info', text: 'a', src: 's' },
+      { kind: 'text', time: '14:32:08', level: 'info', text: 'a', src: 's' },
     ])
     render(
       <LogsContext.Provider value={ctx}>

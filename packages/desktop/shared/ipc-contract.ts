@@ -45,12 +45,34 @@ export interface FileEntry {
   isDir: boolean
 }
 
-export interface LogLine {
-  time: string
-  level: 'info' | 'debug' | 'warn' | 'error'
-  text: string
-  src?: string                          // P4-2: optional source label (agent name / 'system' / etc.)
-}
+/**
+ * Right-sidebar Logs Division row.
+ *
+ * P5-4 restructured this into a discriminated union to carry structured
+ * LLM-call metadata (agent / model / tokens / cost) alongside the
+ * existing free-form text rows. Renderers branch on `kind`:
+ *   - `text`: legacy single-line message (info / debug / warn / error)
+ *   - `llm-call`: structured row showing per-call audit columns
+ */
+export type LogLine =
+  | {
+      kind: 'text'
+      time: string
+      level: 'info' | 'debug' | 'warn' | 'error'
+      text: string
+      /** P4-2: optional source label (agent name / 'system' / etc.) */
+      src?: string
+    }
+  | {
+      kind: 'llm-call'
+      time: string
+      agent: string
+      /** Composite identifier 'providerId::modelSlug' for icon lookup. */
+      model: string
+      tokens?: { prompt: number; completion: number }
+      cost?: number
+      durationMs?: number
+    }
 
 // ── P1 new types ────────────────────────────────────────────────────────────
 

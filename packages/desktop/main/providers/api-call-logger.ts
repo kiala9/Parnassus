@@ -25,6 +25,7 @@ export const broadcastApiCallLog: ApiCallLogHandler = (info) => {
   const text = `→ ${info.provider}/${info.modelSlug} @ ${info.baseURL} (api=${info.api}, ${reasoningCol}, temp=${info.temperature}${max})`
   const time = new Date().toISOString().slice(11, 19)
   broadcastLog({
+    kind: 'text',
     time,
     level: 'info',
     text,

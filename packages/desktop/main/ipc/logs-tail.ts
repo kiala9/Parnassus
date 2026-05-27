@@ -19,16 +19,18 @@ let currentRootDir: string | null = null
 let currentPath: string | null = null
 let broadcastLogLines: (lines: readonly LogLine[]) => void = () => {}
 
-export function recordToLine(rec: DecisionRecord): LogLine {
+type TextLogLine = Extract<LogLine, { kind: 'text' }>
+
+export function recordToLine(rec: DecisionRecord): TextLogLine {
   const time = (rec.ts ?? new Date().toISOString()).slice(11, 19)
   const levelRaw = String(rec.level ?? 'info').toLowerCase()
-  const level: LogLine['level'] =
+  const level: TextLogLine['level'] =
     levelRaw === 'debug' || levelRaw === 'warn' || levelRaw === 'error'
       ? levelRaw
       : 'info'
   const text = rec.msg ?? rec.type ?? JSON.stringify(rec)
   const src = typeof rec.agent === 'string' && rec.agent.length > 0 ? rec.agent : 'system'
-  return { time, level, text, src }
+  return { kind: 'text', time, level, text, src }
 }
 
 function closeWatcher(): void {
