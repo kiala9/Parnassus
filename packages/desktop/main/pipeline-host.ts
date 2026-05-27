@@ -66,9 +66,11 @@ export class PipelineHost {
   }
 }
 
+// P5-5 T1: shim helpers (optionalBooleanField/optionalStringField/
+// optionalOauthProviderKey/fieldValue/isRecord) removed — ProviderProfile
+// and PresetProvider now carry the OAuth fields as explicit type members,
+// so we read them directly.
 function toProviderConfig(profile: ProviderProfile): ProviderConfig {
-  const useOauth = optionalBooleanField(profile, 'useOauth')
-  const oauthTokenRef = optionalStringField(profile, 'oauthTokenRef')
   return {
     id: profile.id,
     kind: profile.kind,
@@ -77,42 +79,14 @@ function toProviderConfig(profile: ProviderProfile): ProviderConfig {
     apiKeySource: profile.apiKeySource,
     ...(profile.apiKeyEnv !== undefined ? { apiKeyEnv: profile.apiKeyEnv } : {}),
     apiKey: profile.apiKey,
-    ...(useOauth !== undefined ? { useOauth } : {}),
-    ...(oauthTokenRef !== undefined ? { oauthTokenRef } : {}),
+    ...(profile.useOauth !== undefined ? { useOauth: profile.useOauth } : {}),
+    ...(profile.oauthTokenRef !== undefined ? { oauthTokenRef: profile.oauthTokenRef } : {}),
   }
 }
 
 function toPresetConfig(preset: PresetProvider): PresetConfig {
-  const oauthProviderKey = optionalOauthProviderKey(preset)
   return {
     id: preset.id,
-    ...(oauthProviderKey !== undefined ? { oauthProviderKey } : {}),
+    ...(preset.oauthProviderKey !== undefined ? { oauthProviderKey: preset.oauthProviderKey } : {}),
   }
-}
-
-function optionalBooleanField(value: unknown, key: string): boolean | undefined {
-  const field = fieldValue(value, key)
-  return typeof field === 'boolean' ? field : undefined
-}
-
-function optionalStringField(value: unknown, key: string): string | undefined {
-  const field = fieldValue(value, key)
-  return typeof field === 'string' ? field : undefined
-}
-
-function optionalOauthProviderKey(value: unknown): PresetConfig['oauthProviderKey'] {
-  const field = fieldValue(value, 'oauthProviderKey')
-  return field === 'openai-codex' ||
-    field === 'github-copilot' ||
-    field === 'vertex-ai'
-    ? field
-    : undefined
-}
-
-function fieldValue(value: unknown, key: string): unknown {
-  return isRecord(value) ? value[key] : undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

@@ -80,4 +80,18 @@ describe('PRESET_CATALOG', () => {
       expect(p.baseURL).toMatch(/^https?:\/\//)
     }
   })
+
+  // P5-5 T1: only openai gets oauthProviderKey in this ship.
+  // github-copilot / vertex-ai deferred to P6+.
+  it('openai preset has oauthProviderKey: "openai-codex" (P5-5)', () => {
+    const openai = PRESET_CATALOG.find((p) => p.id === 'openai')!
+    expect(openai.oauthProviderKey).toBe('openai-codex')
+  })
+
+  it('non-openai presets do NOT have oauthProviderKey set (P5-5)', () => {
+    for (const p of PRESET_CATALOG) {
+      if (p.id === 'openai') continue
+      expect(p.oauthProviderKey).toBeUndefined()
+    }
+  })
 })

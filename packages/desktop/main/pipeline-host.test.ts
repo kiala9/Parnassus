@@ -142,7 +142,8 @@ describe('ProviderStoreAdapter', () => {
       apiKey: 'sk-plain',
     })
     expect(adapter.getActive()?.apiKey).toBe('sk-plain')
-    expect(adapter.getPreset('openai')).toEqual({ id: 'openai' })
+    // P5-5: openai preset now carries oauthProviderKey for OAuth-via-ChatGPT path.
+    expect(adapter.getPreset('openai')).toEqual({ id: 'openai', oauthProviderKey: 'openai-codex' })
   })
 })
 

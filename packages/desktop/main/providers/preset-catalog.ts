@@ -17,6 +17,9 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
     envVar: 'OPENAI_API_KEY',
     letter: 'O',
     tone: 'oklch(0.55 0.13 165)',
+    // P5-5: OAuth-via-ChatGPT Plus available through pi-ai's
+    // openai-codex provider. Surfaces in ProviderForm 身份验证 section.
+    oauthProviderKey: 'openai-codex',
     defaultModels: [
       { slug: 'gpt-5',      name: 'GPT-5',      capabilities: ['CTX:400K','推理','工具','视觉'], profile: {
         contextTokens: 400000,

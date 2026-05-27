@@ -111,7 +111,26 @@ export interface ProviderProfile {
     modelTested?: string
     error?: string
   }
+
+  // === P5-5 additions (lifts P5-2 schema) ===
+  /**
+   * Opaque key into the OAuth credentials store (`oauth-store.ts`).
+   * Set by oauth-flow on successful login; cleared on un-bind.
+   */
+  oauthTokenRef?: string
+  /**
+   * User toggle: true && oauthTokenRef set ⇒ OAuth dispatch.
+   * false || undefined ⇒ API key dispatch (current behavior).
+   */
+  useOauth?: boolean
 }
+
+/**
+ * OAuth provider identifiers exposed by `@earendil-works/pi-ai/oauth`.
+ * P5-5 only ships `openai-codex`; `github-copilot` and `vertex-ai` are
+ * deferred to P6+ when their respective preset entries are added.
+ */
+export type OAuthProviderKey = 'openai-codex' | 'github-copilot' | 'vertex-ai'
 
 export interface PresetProvider {
   id: string
@@ -127,6 +146,14 @@ export interface PresetProvider {
     profile?: ModelProfile
   }>
   requiresApiKey?: boolean
+
+  // === P5-5 addition ===
+  /**
+   * Presence ⇒ this preset offers OAuth as alternative auth.
+   * Value identifies pi-ai's OAuth provider id (matches
+   * `@earendil-works/pi-ai/oauth` registered providers).
+   */
+  oauthProviderKey?: OAuthProviderKey
 }
 
 export interface BookSummary {
