@@ -9,6 +9,7 @@ import { providerStore } from '../providers/provider-store'
 import { PRESET_CATALOG } from '../providers/preset-catalog'
 import { createClientFromProfile } from '../providers/openai-like-provider-factory'
 import { fetchUpstreamModels } from '../providers/model-fetcher'
+import { getModels } from '@earendil-works/pi-ai'
 
 function broadcastProviderChanged(): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -274,6 +275,35 @@ export function wireProviderHandlers(): void {
           profile = { ...profile, apiKey: process.env[profile.apiKeyEnv] ?? '' }
         }
       }
+      // P5-5 follow-up: OAuth profiles can't HTTP-fetch /models with
+      // an empty apiKey. Short-circuit to pi-ai's bundled catalog for
+      // the preset's oauthProviderKey instead. No network call needed
+      // — the catalog is what model-handle dispatches through anyway,
+      // so it's authoritative for what actually works at runtime.
+      const preset =
+        profile.kind === 'preset' && profile.presetId
+          ? PRESET_CATALOG.find((p) => p.id === profile.presetId)
+          : undefined
+      if (
+        profile.useOauth &&
+        profile.oauthTokenRef &&
+        preset?.oauthProviderKey
+      ) {
+        const startedAt = Date.now()
+        const codexSlugs = getModels(
+          preset.oauthProviderKey as Parameters<typeof getModels>[0],
+        ).map((m) => m.id)
+        const existing = new Set(profile.models.map((m) => m.slug))
+        return {
+          ok: true,
+          models: codexSlugs.map((slug) => ({
+            slug,
+            alreadyAdded: existing.has(slug),
+          })),
+          latencyMs: Date.now() - startedAt,
+        }
+      }
+
       const result = await fetchUpstreamModels(profile)
       if (!result.ok) {
         return { ok: false, error: result.error, latencyMs: result.latencyMs }
