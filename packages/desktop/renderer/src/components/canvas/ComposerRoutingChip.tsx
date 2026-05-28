@@ -8,72 +8,7 @@ interface Props {
   onOpenSettings: () => void;
 }
 
-function localModelClassOf(model: string): ModelClass | undefined {
-  if (!model) return undefined;
-  
-  let bare = model;
-  const slash = model.indexOf("/");
-  if (slash > 0) bare = model.slice(slash + 1);
-  const colon = model.indexOf(":");
-  if (colon > 0) bare = model.slice(colon + 1);
-  
-  const map: Record<string, ModelClass> = {
-    "claude-opus-4": "opus",
-    "claude-opus-4-5": "opus",
-    "claude-opus-4-7": "opus",
-    "claude-opus-4-1": "opus",
-    "claude-sonnet-4": "sonnet",
-    "claude-sonnet-4-5": "sonnet",
-    "claude-sonnet-3-7": "sonnet",
-    "claude-sonnet-3-5": "sonnet",
-    "claude-haiku-4": "mini",
-    "claude-haiku-4.5": "mini",
-    "claude-haiku-3-5": "mini",
-    "claude-haiku-3": "mini",
-    "gpt-5": "opus",
-    "o3": "opus",
-    "o1": "opus",
-    "gpt-4o": "sonnet",
-    "gpt-4-turbo": "sonnet",
-    "gpt-4.1": "sonnet",
-    "gpt-4o-mini": "mini",
-    "gpt-4.1-mini": "mini",
-    "o3-mini": "mini",
-    "o4-mini": "mini",
-    "gpt-5-mini": "mini",
-    "gemini-2.5-pro": "opus",
-    "gemini-1.5-pro": "sonnet",
-    "gemini-2.5-flash": "mini",
-    "gemini-1.5-flash": "mini",
-    "deepseek-v3": "sonnet",
-    "deepseek-v3-flash": "mini",
-    "deepseek-chat": "sonnet",
-    "deepseek-reasoner": "opus",
-    "deepseek-flash": "mini",
-    "deepseek-thinking": "opus",
-    "deepseek-v4-flash": "mini",
-    "deepseek-v4-pro": "opus",
-    "qwen-max": "sonnet",
-    "qwen-plus": "sonnet",
-    "qwen-turbo": "mini",
-    "qwen3-max": "sonnet",
-    "qwen3-coder": "sonnet",
-    "qwen3:14b": "mini",
-    "llama3.2:8b": "mini",
-    "14b": "mini",
-    "8b": "mini",
-    "mock-opus": "opus",
-    "mock-sonnet": "sonnet",
-    "mock-mini": "mini",
-  };
-  
-  return map[bare];
-}
-
-function classOfModel(model: string): ModelClass {
-  const cls = localModelClassOf(model);
-  return cls ?? "sonnet";
-}
+import { modelClassOf } from "../../utils/model-classes";
 
 export function ComposerRoutingChip({ onOpenSettings }: Props) {
   const { config } = useRoutingConfig();
@@ -81,17 +16,21 @@ export function ComposerRoutingChip({ onOpenSettings }: Props) {
 
   const summary = useMemo(() => {
     if (!config) return "routing: …";
-    const defaultsClass = classOfModel(config.defaults.model);
+    const defaultsClass = modelClassOf(config.defaults.model);
     const overrides = config.routes
       .filter((r) => !r.when && MAIN_AGENTS.includes(r.agent as any))
       .map((r) => {
-        const cls = classOfModel(r.model);
+        const cls = modelClassOf(r.model);
         return { agent: r.agent, cls, isDefault: cls === defaultsClass };
       })
       .filter((p) => !p.isDefault);
 
-    if (overrides.length === 0) return `routing: all defaults (${defaultsClass})`;
-    const head = overrides.slice(0, 2).map((o) => `${o.agent}→${o.cls}`).join(" · ");
+    if (overrides.length === 0) {
+      return defaultsClass
+        ? `routing: all defaults (${defaultsClass})`
+        : `routing: all defaults (${config.defaults.model})`;
+    }
+    const head = overrides.slice(0, 2).map((o) => `${o.agent}→${o.cls ?? "—"}`).join(" · ");
     const tail = overrides.length > 2 ? ` · ${overrides.length - 2} more` : "";
     return `routing: ${head}${tail}`;
   }, [config]);

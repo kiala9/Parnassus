@@ -1,7 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useRoutingConfig } from "../../hooks/use-routing-config";
 import { MAIN_AGENTS } from "./routing-main-agents";
 import type { RouterConfig, RouteSpec, AgentName, ModelClass, ChapterTag } from "@muses/writing-contracts";
+import { useProviders } from "../../hooks/use-providers";
+import { flattenEnabledModels, modelKey } from "../../utils/model-selection";
+import { modelClassOf } from "../../utils/model-classes";
 
 const ALL_AGENTS: AgentName[] = [
   "architect",
@@ -21,92 +24,13 @@ const ALL_AGENTS: AgentName[] = [
   "revision-relevance-reviewer",
 ];
 
-const HARDCODED_MODELS = [
-  { provider: "anthropic", model: "claude-opus-4", name: "Claude 4 Opus", class: "opus" },
-  { provider: "anthropic", model: "claude-sonnet-4", name: "Claude 4 Sonnet", class: "sonnet" },
-  { provider: "anthropic", model: "claude-haiku-4.5", name: "Claude 4.5 Haiku", class: "mini" },
-  { provider: "anthropic", model: "claude-haiku-4", name: "Claude 4 Haiku", class: "mini" },
-  { provider: "openai", model: "gpt-4o", name: "GPT-4o", class: "sonnet" },
-  { provider: "openai", model: "gpt-4o-mini", name: "GPT-4o Mini", class: "mini" },
-  { provider: "openai", model: "o1", name: "o1", class: "opus" },
-  { provider: "openai", model: "o3-mini", name: "o3-mini", class: "mini" },
-  { provider: "google", model: "gemini-2.5-pro", name: "Gemini 2.5 Pro", class: "opus" },
-  { provider: "google", model: "gemini-2.5-flash", name: "Gemini 2.5 Flash", class: "mini" },
-  { provider: "google", model: "gemini-1.5-pro", name: "Gemini 1.5 Pro", class: "sonnet" },
-  { provider: "google", model: "gemini-1.5-flash", name: "Gemini 1.5 Flash", class: "mini" },
-  { provider: "deepseek", model: "deepseek-chat", name: "DeepSeek V3 (Chat)", class: "sonnet" },
-  { provider: "deepseek", model: "deepseek-reasoner", name: "DeepSeek R1 (Reasoner)", class: "opus" },
-  { provider: "mock", model: "mock-opus", name: "Mock Opus", class: "opus" },
-  { provider: "mock", model: "mock-sonnet", name: "Mock Sonnet", class: "sonnet" },
-  { provider: "mock", model: "mock-mini", name: "Mock Mini", class: "mini" },
-];
-
-function localModelClassOf(model: string): ModelClass | undefined {
-  if (!model) return undefined;
-  
-  let bare = model;
-  const slash = model.indexOf("/");
-  if (slash > 0) bare = model.slice(slash + 1);
-  const colon = model.indexOf(":");
-  if (colon > 0) bare = model.slice(colon + 1);
-  
-  const map: Record<string, ModelClass> = {
-    "claude-opus-4": "opus",
-    "claude-opus-4-5": "opus",
-    "claude-opus-4-7": "opus",
-    "claude-opus-4-1": "opus",
-    "claude-sonnet-4": "sonnet",
-    "claude-sonnet-4-5": "sonnet",
-    "claude-sonnet-3-7": "sonnet",
-    "claude-sonnet-3-5": "sonnet",
-    "claude-haiku-4": "mini",
-    "claude-haiku-4.5": "mini",
-    "claude-haiku-3-5": "mini",
-    "claude-haiku-3": "mini",
-    "gpt-5": "opus",
-    "o3": "opus",
-    "o1": "opus",
-    "gpt-4o": "sonnet",
-    "gpt-4-turbo": "sonnet",
-    "gpt-4.1": "sonnet",
-    "gpt-4o-mini": "mini",
-    "gpt-4.1-mini": "mini",
-    "o3-mini": "mini",
-    "o4-mini": "mini",
-    "gpt-5-mini": "mini",
-    "gemini-2.5-pro": "opus",
-    "gemini-1.5-pro": "sonnet",
-    "gemini-2.5-flash": "mini",
-    "gemini-1.5-flash": "mini",
-    "deepseek-v3": "sonnet",
-    "deepseek-v3-flash": "mini",
-    "deepseek-chat": "sonnet",
-    "deepseek-reasoner": "opus",
-    "deepseek-flash": "mini",
-    "deepseek-thinking": "opus",
-    "deepseek-v4-flash": "mini",
-    "deepseek-v4-pro": "opus",
-    "qwen-max": "sonnet",
-    "qwen-plus": "sonnet",
-    "qwen-turbo": "mini",
-    "qwen3-max": "sonnet",
-    "qwen3-coder": "sonnet",
-    "qwen3:14b": "mini",
-    "llama3.2:8b": "mini",
-    "14b": "mini",
-    "8b": "mini",
-    "mock-opus": "opus",
-    "mock-sonnet": "sonnet",
-    "mock-mini": "mini",
-  };
-  
-  return map[bare];
-}
-
 export function SettingsRoutingPage() {
   const { config, save } = useRoutingConfig();
   const [view, setView] = useState<"simple" | "advanced">("simple");
   const [draft, setDraft] = useState<RouterConfig | null>(null);
+
+  const { profiles } = useProviders();
+  const modelOptions = useMemo(() => flattenEnabledModels(profiles), [profiles]);
 
   useEffect(() => {
     if (config) {
@@ -118,18 +42,40 @@ export function SettingsRoutingPage() {
     return <div className="srp-loading">Loading routing config...</div>;
   }
 
+  const renderModelOptions = (currentProvider?: string, currentModel?: string) => {
+    const provider = currentProvider || draft.defaults.provider;
+    const model = currentModel || draft.defaults.model;
+    const currentKey = modelKey(provider, model);
+    const exists = modelOptions.some((opt) => opt.key === currentKey);
+    const options = modelOptions.map((opt) => (
+      <option key={opt.key} value={opt.key}>
+        {opt.model.name} ({opt.provider.label})
+      </option>
+    ));
+    if (!exists && provider && model) {
+      options.unshift(
+        <option key={currentKey} value={currentKey}>
+          {provider}/{model} (unavailable)
+        </option>
+      );
+    }
+    return options;
+  };
+
   // Calculate classes for simple view nudge
   const writerRoute = draft.routes.find((r) => r.agent === "writer" && !r.when);
   const reviserRoute = draft.routes.find((r) => r.agent === "reviser" && !r.when);
-  const writerClass = writerRoute ? localModelClassOf(writerRoute.model) : localModelClassOf(draft.defaults.model);
-  const reviserClass = reviserRoute ? localModelClassOf(reviserRoute.model) : localModelClassOf(draft.defaults.model);
+  const writerClass = writerRoute ? modelClassOf(writerRoute.model) : modelClassOf(draft.defaults.model);
+  const reviserClass = reviserRoute ? modelClassOf(reviserRoute.model) : modelClassOf(draft.defaults.model);
   const showNudge = writerClass && reviserClass && writerClass !== reviserClass;
 
   const hasConditional = draft.routes.some((r) => r.when && Object.keys(r.when).length > 0);
 
-  const handleSimpleModelChange = (agent: AgentName, modelSlug: string) => {
-    const selected = HARDCODED_MODELS.find((m) => m.model === modelSlug);
-    const provider = selected ? selected.provider : "anthropic";
+  const handleSimpleModelChange = (agent: AgentName, key: string) => {
+    const idx = key.indexOf("::");
+    if (idx === -1) return;
+    const provider = key.slice(0, idx);
+    const model = key.slice(idx + 2);
 
     const existingIndex = draft.routes.findIndex((r) => r.agent === agent && !r.when);
     let newRoutes = [...draft.routes];
@@ -137,13 +83,13 @@ export function SettingsRoutingPage() {
     if (existingIndex >= 0) {
       newRoutes[existingIndex] = {
         ...newRoutes[existingIndex]!,
-        model: modelSlug,
+        model,
         provider,
       };
     } else {
       newRoutes.push({
         agent,
-        model: modelSlug,
+        model,
         provider,
         temperature: draft.defaults.temperature,
       });
@@ -195,8 +141,8 @@ export function SettingsRoutingPage() {
       // 2. Compute class-lock fields
       const writerR = unconditional.find((r) => r.agent === "writer");
       const reviserR = unconditional.find((r) => r.agent === "reviser");
-      const wCls = writerR ? localModelClassOf(writerR.model) : localModelClassOf(draft.defaults.model);
-      const rCls = reviserR ? localModelClassOf(reviserR.model) : localModelClassOf(draft.defaults.model);
+      const wCls = writerR ? modelClassOf(writerR.model) : modelClassOf(draft.defaults.model);
+      const rCls = reviserR ? modelClassOf(reviserR.model) : modelClassOf(draft.defaults.model);
 
       let proseModelClass: ModelClass | undefined = draft.proseModelClass;
       let allowStyleClassMixing: boolean = draft.allowStyleClassMixing ?? false;
@@ -244,16 +190,23 @@ export function SettingsRoutingPage() {
   const handleAdvancedRouteFieldChange = (index: number, field: keyof RouteSpec, value: any) => {
     const newRoutes = [...draft.routes];
     if (newRoutes[index]) {
-      newRoutes[index] = {
-        ...newRoutes[index]!,
-        [field]: value,
-      };
-      // If changing model, auto-fill provider from catalog
       if (field === "model") {
-        const found = HARDCODED_MODELS.find((m) => m.model === value);
-        if (found) {
-          newRoutes[index]!.provider = found.provider;
+        const key = value as string;
+        const idx = key.indexOf("::");
+        if (idx !== -1) {
+          const provider = key.slice(0, idx);
+          const model = key.slice(idx + 2);
+          newRoutes[index] = {
+            ...newRoutes[index]!,
+            provider,
+            model,
+          };
         }
+      } else {
+        newRoutes[index] = {
+          ...newRoutes[index]!,
+          [field]: value,
+        };
       }
     }
     setDraft({ ...draft, routes: newRoutes });
@@ -367,9 +320,10 @@ export function SettingsRoutingPage() {
             <div className="srp-table-body">
               {MAIN_AGENTS.map((agent) => {
                 const route = draft.routes.find((r) => r.agent === agent && !r.when);
+                const currentProvider = route?.provider || draft.defaults.provider;
                 const currentModel = route?.model || draft.defaults.model;
                 const currentTemp = route?.temperature ?? draft.defaults.temperature;
-                const mClass = localModelClassOf(currentModel) || "unknown";
+                const mClass = modelClassOf(currentModel);
 
                 return (
                   <div key={agent} className="srp-table-row" data-row="agent">
@@ -377,18 +331,14 @@ export function SettingsRoutingPage() {
                     <div className="srp-model-select-wrapper">
                       <select
                         className="srp-select"
-                        value={currentModel}
+                        value={modelKey(currentProvider, currentModel)}
                         onChange={(e) => handleSimpleModelChange(agent, e.target.value)}
                       >
-                        {HARDCODED_MODELS.map((m) => (
-                          <option key={`${m.provider}/${m.model}`} value={m.model}>
-                            {m.name} ({m.provider})
-                          </option>
-                        ))}
+                        {renderModelOptions(currentProvider, currentModel)}
                       </select>
                     </div>
                     <div className="srp-model-class">
-                      <span className={`srp-class-badge is-${mClass}`}>{mClass}</span>
+                      <span className={`srp-class-badge is-${mClass}`}>{mClass ?? "—"}</span>
                     </div>
                     <div className="srp-temp-input-wrapper">
                       <input
@@ -413,6 +363,8 @@ export function SettingsRoutingPage() {
               {draft.routes.map((route, idx) => {
                 const condition = route.when || {};
                 const range = condition.chapterRange || {};
+                const currentProvider = route.provider || draft.defaults.provider;
+                const currentModel = route.model || draft.defaults.model;
 
                 return (
                   <div key={idx} className="srp-route-card">
@@ -449,27 +401,11 @@ export function SettingsRoutingPage() {
                         <label className="srp-label">Model</label>
                         <select
                           className="srp-select"
-                          value={route.model}
+                          value={modelKey(currentProvider, currentModel)}
                           onChange={(e) => handleAdvancedRouteFieldChange(idx, "model", e.target.value)}
                         >
-                          {HARDCODED_MODELS.map((m) => (
-                            <option key={`${m.provider}/${m.model}`} value={m.model}>
-                              {m.name} ({m.provider})
-                            </option>
-                          ))}
+                          {renderModelOptions(currentProvider, currentModel)}
                         </select>
-                      </div>
-
-                      {/* Provider Field */}
-                      <div className="srp-form-group">
-                        <label className="srp-label">Provider</label>
-                        <input
-                          className="srp-input-text"
-                          type="text"
-                          value={route.provider || ""}
-                          placeholder="e.g. anthropic"
-                          onChange={(e) => handleAdvancedRouteFieldChange(idx, "provider", e.target.value)}
-                        />
                       </div>
 
                       {/* Temperature Field */}
@@ -571,38 +507,24 @@ export function SettingsRoutingPage() {
               <h4 className="srp-section-title">System Defaults</h4>
               <div className="srp-card-grid">
                 <div className="srp-form-group">
-                  <label className="srp-label">Default Provider</label>
-                  <input
-                    className="srp-input-text"
-                    type="text"
-                    value={draft.defaults.provider}
-                    onChange={(e) => setDraft({
-                      ...draft,
-                      defaults: { ...draft.defaults, provider: e.target.value },
-                    })}
-                  />
-                </div>
-
-                <div className="srp-form-group">
                   <label className="srp-label">Default Model</label>
                   <select
                     className="srp-select"
-                    value={draft.defaults.model}
+                    value={modelKey(draft.defaults.provider, draft.defaults.model)}
                     onChange={(e) => {
-                      const modelVal = e.target.value;
-                      const found = HARDCODED_MODELS.find((m) => m.model === modelVal);
-                      const providerVal = found ? found.provider : draft.defaults.provider;
-                      setDraft({
-                        ...draft,
-                        defaults: { ...draft.defaults, model: modelVal, provider: providerVal },
-                      });
+                      const key = e.target.value;
+                      const idx = key.indexOf("::");
+                      if (idx !== -1) {
+                        const providerVal = key.slice(0, idx);
+                        const modelVal = key.slice(idx + 2);
+                        setDraft({
+                          ...draft,
+                          defaults: { ...draft.defaults, model: modelVal, provider: providerVal },
+                        });
+                      }
                     }}
                   >
-                    {HARDCODED_MODELS.map((m) => (
-                      <option key={`${m.provider}/${m.model}`} value={m.model}>
-                        {m.name} ({m.provider})
-                      </option>
-                    ))}
+                    {renderModelOptions(draft.defaults.provider, draft.defaults.model)}
                   </select>
                 </div>
 

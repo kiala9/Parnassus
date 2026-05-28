@@ -9,12 +9,25 @@ afterEach(() => {
   cleanup();
 });
 
+vi.mock('../../hooks/use-providers', () => ({
+  useProviders: () => ({ profiles: [
+    { id: 'openai', label: 'OpenAI', isEnabled: true, models: [
+      { slug: 'gpt-5.1', name: 'GPT-5.1', enabled: true, capabilities: [] },
+    ] },
+    { id: 'anthropic', label: 'Anthropic', isEnabled: true, models: [
+      { slug: 'claude-opus-4-7', name: 'Claude Opus 4.7', enabled: true, capabilities: [] },
+      { slug: 'claude-sonnet-4', name: 'Claude Sonnet 4', enabled: true, capabilities: [] },
+      { slug: 'claude-haiku-4', name: 'Claude Haiku 4', enabled: true, capabilities: [] },
+    ] },
+  ] }),
+}))
+
 const baseCfg: RouterConfig = {
   defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
   routes: [
-    { agent: "writer", model: "claude-opus-4", temperature: 0.8 },
-    { agent: "reviser", model: "claude-opus-4", temperature: 0.8 },
-    { agent: "auditor", model: "claude-haiku-4.5", temperature: 0.3 },
+    { agent: "writer", model: "claude-opus-4-7", provider: "anthropic", temperature: 0.8 },
+    { agent: "reviser", model: "claude-opus-4-7", provider: "anthropic", temperature: 0.8 },
+    { agent: "auditor", model: "claude-haiku-4", provider: "anthropic", temperature: 0.3 },
   ],
   allowStyleClassMixing: false,
 };
@@ -47,8 +60,8 @@ describe("SettingsRoutingPage", () => {
     stubWindow({
       ...baseCfg,
       routes: [
-        { agent: "writer", model: "claude-opus-4", temperature: 0.8 },
-        { agent: "reviser", model: "claude-sonnet-4", temperature: 0.7 },
+        { agent: "writer", model: "claude-opus-4-7", provider: "anthropic", temperature: 0.8 },
+        { agent: "reviser", model: "claude-sonnet-4", provider: "anthropic", temperature: 0.7 },
       ],
     });
     render(<SettingsRoutingPage />);
@@ -83,8 +96,8 @@ describe("SettingsRoutingPage", () => {
     stubWindow({
       ...baseCfg,
       routes: [
-        { agent: "writer", when: { chapterTag: "climax" }, model: "claude-opus-4", temperature: 0.85 },
-        { agent: "writer", model: "claude-sonnet-4", temperature: 0.7 },
+        { agent: "writer", when: { chapterTag: "climax" }, model: "claude-opus-4-7", provider: "anthropic", temperature: 0.85 },
+        { agent: "writer", model: "claude-sonnet-4", provider: "anthropic", temperature: 0.7 },
       ],
     });
     render(<SettingsRoutingPage />);
