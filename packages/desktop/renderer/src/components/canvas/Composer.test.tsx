@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from '../../../../shared/ipc-contract'
 import { Composer } from './Composer'
 
@@ -75,6 +75,21 @@ vi.mock('../../hooks/use-providers', () => ({
 afterEach(cleanup)
 
 const originalMuses = window.muses
+
+beforeEach(() => {
+  window.muses = {
+    ...(window.muses ?? {}),
+    routing: {
+      get: vi.fn(async () => ({
+        defaults: { provider: 'anthropic', model: 'claude-sonnet-4', temperature: 0.7 },
+        routes: [],
+        allowStyleClassMixing: false,
+      })),
+      set: vi.fn(async () => ({ ok: true })),
+      onUpdated: vi.fn(() => () => undefined),
+    },
+  } as any
+})
 
 function installStopChat(stopChat: (sessionId: string) => Promise<{ ok: boolean }>) {
   window.muses = {

@@ -29,6 +29,8 @@ import {
   reasoningLabel,
 } from '../../utils/model-selection'
 import { QuoteAttach } from './QuoteAttach'
+import { useSettings } from '../../contexts/SettingsContext'
+import { ComposerRoutingChip } from './ComposerRoutingChip'
 
 type ChipMenuId = null | 'model' | 'reasoning' | 'permissions' | 'mcp' | 'skills'
 
@@ -78,6 +80,7 @@ export function Composer({
   onInjectedTextConsumed,
   composerMetadataRef,
 }: ComposerProps) {
+  const { openSettings } = useSettings()
   const [text, setText] = useState('')
   const [slashIdx, setSlashIdx] = useState(0)
   const [slashOpen, setSlashOpen] = useState(false)
@@ -293,6 +296,7 @@ export function Composer({
         </div>
       )}
       <div className="composer-box">
+        <ComposerRoutingChip onOpenSettings={() => openSettings({ page: 'routing' })} />
         {showSlash && (
           <SlashMenu
             matched={matched}
