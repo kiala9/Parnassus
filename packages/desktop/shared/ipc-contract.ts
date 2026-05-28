@@ -127,10 +127,11 @@ export interface ProviderProfile {
 
 /**
  * OAuth provider identifiers exposed by `@earendil-works/pi-ai/oauth`.
- * P5-5 only ships `openai-codex`; `github-copilot` and `vertex-ai` are
+ * P5-5 ships `openai-codex`; Anthropic adds Claude Pro/Max OAuth.
+ * `github-copilot` and `vertex-ai` are
  * deferred to P6+ when their respective preset entries are added.
  */
-export type OAuthProviderKey = 'openai-codex' | 'github-copilot' | 'vertex-ai'
+export type OAuthProviderKey = 'openai-codex' | 'anthropic' | 'github-copilot' | 'vertex-ai'
 
 export interface PresetProvider {
   id: string

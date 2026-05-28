@@ -36,6 +36,38 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
     ],
   },
   {
+    id: 'anthropic',
+    label: 'Anthropic',
+    baseURL: 'https://api.anthropic.com',
+    envVar: 'ANTHROPIC_API_KEY',
+    letter: 'A',
+    tone: 'oklch(0.62 0.14 35)',
+    // Anthropic OAuth (Claude Pro/Max) via pi-ai's anthropic provider.
+    // API-key path dispatches through the native anthropic-messages
+    // transport (NOT openai-completions) — see model-handle T5.
+    oauthProviderKey: 'anthropic',
+    defaultModels: [
+      // Slugs verified via getModels('anthropic') at impl (Step 1).
+      { slug: 'claude-opus-4-7', name: 'Claude Opus 4.7', capabilities: ['CTX:200K','推理','视觉'], profile: {
+        contextTokens: 200000,
+        reasoningEfforts: ['low', 'medium', 'high'],
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+      } },
+      { slug: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', capabilities: ['CTX:200K','推理','视觉'], profile: {
+        contextTokens: 200000,
+        reasoningEfforts: ['low', 'medium', 'high'],
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+      } },
+      { slug: 'claude-haiku-4-5', name: 'Claude Haiku 4.5', capabilities: ['CTX:200K','工具'], profile: {
+        contextTokens: 200000,
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+      } },
+    ],
+  },
+  {
     id: 'deepseek',
     label: 'DeepSeek',
     baseURL: 'https://api.deepseek.com/v1',

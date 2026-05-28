@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { PRESET_CATALOG } from './preset-catalog'
 
 describe('PRESET_CATALOG', () => {
-  it('ships exactly 13 entries', () => {
-    expect(PRESET_CATALOG).toHaveLength(13)
+  it('ships exactly 14 entries', () => {
+    expect(PRESET_CATALOG).toHaveLength(14)
   })
 
   it('every entry has unique id', () => {
@@ -81,17 +81,27 @@ describe('PRESET_CATALOG', () => {
     }
   })
 
-  // P5-5 T1: only openai gets oauthProviderKey in this ship.
-  // github-copilot / vertex-ai deferred to P6+.
+  // P5-5 T1: openai gets oauthProviderKey in that ship.
+  // Anthropic is added by the Anthropic provider project.
   it('openai preset has oauthProviderKey: "openai-codex" (P5-5)', () => {
     const openai = PRESET_CATALOG.find((p) => p.id === 'openai')!
     expect(openai.oauthProviderKey).toBe('openai-codex')
   })
 
-  it('non-openai presets do NOT have oauthProviderKey set (P5-5)', () => {
+  it('non-OAuth presets do NOT have oauthProviderKey set', () => {
     for (const p of PRESET_CATALOG) {
-      if (p.id === 'openai') continue
+      if (p.id === 'openai' || p.id === 'anthropic') continue
       expect(p.oauthProviderKey).toBeUndefined()
     }
+  })
+
+  it('includes an Anthropic preset wired for OAuth (Claude Pro/Max)', () => {
+    const anthropic = PRESET_CATALOG.find((p) => p.id === 'anthropic')
+    expect(anthropic).toBeDefined()
+    expect(anthropic!.oauthProviderKey).toBe('anthropic')
+    expect(anthropic!.baseURL).toBe('https://api.anthropic.com')
+    expect(anthropic!.envVar).toBe('ANTHROPIC_API_KEY')
+    // Seeded with at least one Claude model (full list arrives via getModels).
+    expect(anthropic!.defaultModels.length).toBeGreaterThan(0)
   })
 })
