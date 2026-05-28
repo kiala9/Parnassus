@@ -24,7 +24,11 @@ export interface CanvasViewProps {
   isRightSidebarVisible: boolean
   onTogglePipeline: () => void
   isPipelineOpen: boolean
-  onBeginChapter: (chapter: number, tag: ChapterTagLite) => void
+  onBeginChapter: (
+    chapter: number,
+    tag: ChapterTagLite,
+    metadata?: ChatMessageMetadata,
+  ) => void
   runInFlight: boolean
   onOpenBookPicker: () => void
   onOpenNewBookWizard: () => void
@@ -84,6 +88,10 @@ export function CanvasView({
     setComposerInjection(target.content)
   }
 
+  const handleBeginChapter = (chapter: number, tag: ChapterTagLite) => {
+    onBeginChapter(chapter, tag, composerMetadataRef.current)
+  }
+
   if (noActiveSessionProps.scope.kind === 'book' && !current && !activeSessionId) {
     return (
       <main className="canvas" aria-label="Writing canvas">
@@ -92,7 +100,7 @@ export function CanvasView({
           isRightSidebarVisible={isRightSidebarVisible}
           onTogglePipeline={onTogglePipeline}
           isPipelineOpen={isPipelineOpen}
-          onBeginChapter={onBeginChapter}
+          onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
         />
@@ -117,7 +125,7 @@ export function CanvasView({
           isRightSidebarVisible={isRightSidebarVisible}
           onTogglePipeline={onTogglePipeline}
           isPipelineOpen={isPipelineOpen}
-          onBeginChapter={onBeginChapter}
+          onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
         />
@@ -147,7 +155,7 @@ export function CanvasView({
           isRightSidebarVisible={isRightSidebarVisible}
           onTogglePipeline={onTogglePipeline}
           isPipelineOpen={isPipelineOpen}
-          onBeginChapter={onBeginChapter}
+          onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
@@ -164,7 +172,7 @@ export function CanvasView({
         isRightSidebarVisible={isRightSidebarVisible}
         onTogglePipeline={onTogglePipeline}
         isPipelineOpen={isPipelineOpen}
-        onBeginChapter={onBeginChapter}
+        onBeginChapter={handleBeginChapter}
         runInFlight={runInFlight}
         hasBookBible={hasBookBible}
         onReopenWorkshop={() => setWorkshopReopened(true)}

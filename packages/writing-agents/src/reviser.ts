@@ -9,7 +9,11 @@
 
 import type { AgentName, AuditIssue, Severity } from "@muses/writing-contracts";
 import type { AgentContext } from "@muses/writing-core";
-import { BaseAgent, extractSection } from "./base.js";
+import {
+  BaseAgent,
+  extractSection,
+  extractSectionUntilRequiredEnd,
+} from "./base.js";
 
 /**
  * Seven revision modes.
@@ -136,7 +140,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       `## 原文`,
       input.chapterText,
       ``,
-      `按 prompt 指定的四个 === 区块输出。**只输出指定区块**。`,
+      `按 prompt 指定的 === 区块输出，并在正文后单独一行写出 === REVISION_END === 哨兵。**只输出指定区块和最终哨兵**。`,
     );
     return lines.join("\n");
   }
@@ -204,7 +208,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       `## 原文（完整章节）`,
       input.chapterText,
       ``,
-      `按 prompt 指定的四个 === 区块输出。**只输出指定区块**。FIXED_ISSUES 区块应留空（本模式不依赖 issue 列表）。`,
+      `按 prompt 指定的 === 区块输出，并在正文后单独一行写出 === REVISION_END === 哨兵。**只输出指定区块和最终哨兵**。FIXED_ISSUES 区块应留空（本模式不依赖 issue 列表）。`,
     );
     return lines.join("\n");
   }
@@ -225,7 +229,12 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       );
     }
 
-    const revisedText = extractSection(raw, "REVISED_CONTENT");
+    const revisedText = extractSectionUntilRequiredEnd(
+      raw,
+      "REVISED_CONTENT",
+      "REVISION_END",
+      "ReviserAgent",
+    );
     if (!revisedText) {
       throw new Error("ReviserAgent: missing REVISED_CONTENT block");
     }

@@ -1061,15 +1061,16 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .rs-log-warn  .rs-log-level{background:rgba(180,83,9,.16);color:#b45309}
 .rs-log-text{color:var(--text-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-/* P5-4 — LogsDivision structured llm-call row (5-column grid) */
+/* P5-4 — LogsDivision structured llm-call row (6-column grid) */
 .rs-log-llm-row{
   display:grid;
   grid-template-columns:
     minmax(58px,max-content)   /* time */
     minmax(56px,max-content)   /* agent */
-    minmax(60px,1fr)           /* model (flex, ellipsis if narrow) */
+    minmax(56px,1fr)           /* model (flex, ellipsis if narrow) */
     minmax(72px,max-content)   /* tokens */
-    minmax(58px,max-content);  /* cost */
+    minmax(58px,max-content)   /* cost */
+    minmax(0,.85fr);           /* status */
   column-gap:6px;
   align-items:baseline;
   padding:3px 14px;
@@ -1083,6 +1084,14 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .rs-log-llm-row .rs-log-model{color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .rs-log-llm-row .rs-log-tokens{color:var(--text-4)}
 .rs-log-llm-row .rs-log-cost{color:var(--text-2);text-align:right}
+.rs-log-llm-row .rs-log-status{
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  font-size:9.5px;
+  color:var(--text-4);
+}
 
 .rs-log-footer{
   display:flex;justify-content:flex-end;gap:12px;

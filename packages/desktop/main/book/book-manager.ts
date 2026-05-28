@@ -116,6 +116,7 @@ class DefaultBookManager implements BookManager {
         pipeline: Pipeline
         snapshotStore: FileSystemSnapshotStore
         decisionsLog: DecisionsLog
+        busBridge: () => void
         lastOpenedAt: string
       }
     | null = null
@@ -170,7 +171,7 @@ class DefaultBookManager implements BookManager {
     const chosenModel = defaultLLM.model
 
     if (this.current) {
-      this.current.decisionsLog.detach()
+      this.detachCurrent()
     }
 
     const bus = new EventBus()
@@ -250,6 +251,9 @@ class DefaultBookManager implements BookManager {
 
     const decisionsLog = new DecisionsLog({ rootDir })
     decisionsLog.attach(bus)
+    const busBridge = bus.onAny((event) => {
+      PipelineHost.get().bus.emit(event)
+    })
 
     const lastOpenedAt = new Date().toISOString()
     this.current = {
@@ -258,6 +262,7 @@ class DefaultBookManager implements BookManager {
       pipeline,
       snapshotStore,
       decisionsLog,
+      busBridge,
       lastOpenedAt,
     }
     setLogsTailRoot(rootDir)
@@ -322,7 +327,7 @@ class DefaultBookManager implements BookManager {
   }
 
   close(): void {
-    this.current?.decisionsLog.detach()
+    this.detachCurrent()
     setLogsTailRoot(null)
     this.current = null
     this.runInFlight = false
@@ -334,6 +339,11 @@ class DefaultBookManager implements BookManager {
 
   isRunInFlight(): boolean {
     return this.runInFlight
+  }
+
+  private detachCurrent(): void {
+    this.current?.decisionsLog.detach()
+    this.current?.busBridge()
   }
 }
 

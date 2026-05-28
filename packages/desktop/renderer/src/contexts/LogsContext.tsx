@@ -1,4 +1,4 @@
-import { createContext, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import type { LogLine } from '../../../shared/ipc-contract'
 
 const MAX_LINES = 200
@@ -46,10 +46,39 @@ export function formatLogsForExport(lines: LogLine[]): string {
         ? `${l.tokens.prompt}↑/${l.tokens.completion}↓`
         : ''
       const agentCol = padOrTrunc(l.agent, SRC_WIDTH)
-      return `${time} LLM    ${agentCol} ${l.model} ${tokensStr} ${costStr}`
+      const reason = compactLlmReason(l)
+      const suffix = reason ? ` ${reason}` : ''
+      return `${time} LLM    ${agentCol} ${l.model} ${tokensStr} ${costStr}${suffix}`
     })
     .join('\n')
   return header + body
+}
+
+function compactLlmReason(line: Extract<LogLine, { kind: 'llm-call' }>): string {
+  const status = line.status
+  const reason = line.stopReason ?? line.errorMessage
+  if ((status === undefined || status === 'success') && reason === undefined) {
+    return ''
+  }
+  return [status, reason].filter(Boolean).join(' · ')
+}
+
+function optionalStringField<T extends object>(
+  value: T,
+  key: string,
+): string | undefined {
+  const field = (value as Record<string, unknown>)[key]
+  return typeof field === 'string' ? field : undefined
+}
+
+function pushBoundedLine(
+  setLines: Dispatch<SetStateAction<LogLine[]>>,
+  line: LogLine,
+): void {
+  setLines((prev) => {
+    const next = [...prev, line]
+    return next.length > MAX_LINES ? next.slice(-MAX_LINES) : next
+  })
 }
 
 function defaultExportName(): string {
@@ -66,18 +95,27 @@ export function LogsProvider({ children }: { children: ReactNode }) {
     // process emitters set `kind: 'text'` on the LogLine union; the
     // typed contract enforces it.
     const offText = window.muses?.events.onLog((line) => {
-      setLines((prev) => {
-        const next = [...prev, line]
-        return next.length > MAX_LINES ? next.slice(-MAX_LINES) : next
-      })
+      pushBoundedLine(setLines, line)
     })
 
     // P5-4: llm-call rows come from the MusesEvent bus. We materialize
     // them into the same lines store so LogsDivision can render mixed
     // text + llm-call rows in time order without two separate streams.
     const offMuses = window.muses?.events.onMusesEvent((event) => {
+      if (event.type === 'degradation') {
+        const time = new Date(event.timestamp).toISOString().slice(11, 19)
+        pushBoundedLine(setLines, {
+          kind: 'text',
+          time,
+          level: 'warn',
+          src: event.source,
+          text: `${event.source}: ${event.reason}`,
+        })
+        return
+      }
       if (event.type !== 'llm.call') return
       const time = new Date(event.timestamp).toISOString().slice(11, 19)
+      const stopReason = optionalStringField(event, 'stopReason')
       const row: LogLine = {
         kind: 'llm-call',
         time,
@@ -86,11 +124,11 @@ export function LogsProvider({ children }: { children: ReactNode }) {
         ...(event.tokens ? { tokens: event.tokens } : {}),
         ...(event.cost !== undefined ? { cost: event.cost } : {}),
         durationMs: event.durationMs,
+        status: event.status,
+        ...(stopReason !== undefined ? { stopReason } : {}),
+        ...(event.errorMessage !== undefined ? { errorMessage: event.errorMessage } : {}),
       }
-      setLines((prev) => {
-        const next = [...prev, row]
-        return next.length > MAX_LINES ? next.slice(-MAX_LINES) : next
-      })
+      pushBoundedLine(setLines, row)
     })
 
     return () => {

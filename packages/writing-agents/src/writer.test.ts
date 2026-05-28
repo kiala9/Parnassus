@@ -1,0 +1,202 @@
+import { describe, expect, it } from "vitest";
+import type { AgentContext } from "@muses/writing-core";
+import { EventBus } from "@muses/writing-core";
+import type { RouteSpec } from "@muses/writing-contracts";
+import type { ComposerOutput } from "./composer.js";
+import type { PlannerOutput } from "./planner.js";
+import { ScriptedRuntime } from "./test-runtime.js";
+import { WriterAgent, type WriterInput } from "./writer.js";
+
+function buildHarness(): { ctx: AgentContext; provider: ScriptedRuntime } {
+  const bus = new EventBus();
+  const provider = new ScriptedRuntime(bus);
+  const route: RouteSpec = {
+    provider: "mock",
+    model: "mock-model",
+    temperature: 0.5,
+    matched: true,
+  };
+  const ctx: AgentContext = {
+    runtime: provider.runtime,
+    bus,
+    bookId: "book-test",
+    chapter: 1,
+    stage: "writing",
+    route,
+  };
+  return { ctx, provider };
+}
+
+function buildPlannerOutput(): PlannerOutput {
+  return {
+    frontmatter: {
+      chapter: 1,
+      goal: "测试目标",
+      isGoldenOpening: false,
+      threadRefs: [],
+    },
+    body: "测试 memo",
+    rawResponse: "raw planner",
+  };
+}
+
+function buildComposerOutput(): ComposerOutput {
+  return {
+    contextPackage: {
+      plan: buildPlannerOutput(),
+      recentSummaries: [],
+      relevantHooks: [],
+      relevantCharacters: [],
+    },
+    ruleStack: {
+      hard: [],
+      soft: [],
+      diagnostic: [],
+      styleSpec: [],
+    },
+    styleAnchors: [],
+  };
+}
+
+function buildInput(overrides: Partial<WriterInput> = {}): WriterInput {
+  return {
+    context: buildComposerOutput(),
+    memo: "按 memo 写正文",
+    targetWords: 100,
+    softMin: 20,
+    ...overrides,
+  };
+}
+
+function cannedResponse(opts: {
+  title?: string;
+  chapterText: string;
+  includeEnd?: boolean;
+}): string {
+  return [
+    "=== CHAPTER_TITLE ===",
+    opts.title ?? "测试章",
+    "",
+    "=== CHAPTER_CONTENT ===",
+    opts.chapterText,
+    ...(opts.includeEnd ? ["", "=== CHAPTER_END ==="] : []),
+  ].join("\n");
+}
+
+describe("WriterAgent — output completeness gate", () => {
+  it("rejects CHAPTER_CONTENT that reaches EOF without CHAPTER_END", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位专业的中文网文作家",
+      cannedResponse({
+        chapterText: "这是一段看起来完整但没有结束哨兵的正文内容，不能把 EOF 当作区块结束。",
+      }),
+    );
+
+    const agent = new WriterAgent();
+    await expect(agent.invoke(buildInput(), ctx)).rejects.toThrow(
+      /WriterAgent.*missing CHAPTER_END/i,
+    );
+  });
+
+  it("rejects an extra section tag between CHAPTER_CONTENT and CHAPTER_END", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位专业的中文网文作家",
+      [
+        "=== CHAPTER_TITLE ===",
+        "测试章",
+        "",
+        "=== CHAPTER_CONTENT ===",
+        "他推门进来，看见桌上的旧信。灯火压得很低，没人说话，只剩纸页边缘轻轻发颤。",
+        "",
+        "=== SUMMARY ===",
+        "这是不该由 Writer 输出的摘要。",
+        "",
+        "=== CHAPTER_END ===",
+      ].join("\n"),
+    );
+
+    const agent = new WriterAgent();
+    await expect(agent.invoke(buildInput({ softMin: 10 }), ctx)).rejects.toThrow(
+      /WriterAgent.*CHAPTER_END/i,
+    );
+  });
+
+  it("rejects CHAPTER_END when the sentinel line has trailing text", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位专业的中文网文作家",
+      [
+        "=== CHAPTER_TITLE ===",
+        "测试章",
+        "",
+        "=== CHAPTER_CONTENT ===",
+        "他推门进来，看见桌上的旧信。灯火压得很低，没人说话，只剩纸页边缘轻轻发颤。",
+        "",
+        "=== CHAPTER_END === trailing",
+      ].join("\n"),
+    );
+
+    const agent = new WriterAgent();
+    await expect(agent.invoke(buildInput({ softMin: 10 }), ctx)).rejects.toThrow(
+      /WriterAgent.*CHAPTER_END/i,
+    );
+  });
+
+  it("rejects malformed CHAPTER_END inside content even when a later CHAPTER_END is valid", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位专业的中文网文作家",
+      [
+        "=== CHAPTER_TITLE ===",
+        "测试章",
+        "",
+        "=== CHAPTER_CONTENT ===",
+        "他推门进来，看见桌上的旧信。灯火压得很低，没人说话，只剩纸页边缘轻轻发颤。",
+        "=== CHAPTER_END === trailing",
+        "",
+        "=== CHAPTER_END ===",
+      ].join("\n"),
+    );
+
+    const agent = new WriterAgent();
+    await expect(agent.invoke(buildInput({ softMin: 10 }), ctx)).rejects.toThrow(
+      /WriterAgent.*CHAPTER_END/i,
+    );
+  });
+
+  it("rejects CHAPTER_CONTENT below softMin even when CHAPTER_END is present", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位专业的中文网文作家",
+      cannedResponse({
+        chapterText: "太短。",
+        includeEnd: true,
+      }),
+    );
+
+    const agent = new WriterAgent();
+    await expect(agent.invoke(buildInput({ softMin: 20 }), ctx)).rejects.toThrow(
+      /WriterAgent.*below softMin/i,
+    );
+  });
+
+  it("accepts CHAPTER_CONTENT with CHAPTER_END at or above softMin and strips the sentinel", async () => {
+    const { ctx, provider } = buildHarness();
+    const chapterText = "他推门进来，看见桌上的旧信。灯火压得很低，没人说话，只剩纸页边缘轻轻发颤。";
+    provider.whenAgent(
+      "你是一位专业的中文网文作家",
+      cannedResponse({
+        chapterText,
+        includeEnd: true,
+      }),
+    );
+
+    const agent = new WriterAgent();
+    const out = await agent.invoke(buildInput({ softMin: 10 }), ctx);
+    expect(out.chapterTitle).toBe("测试章");
+    expect(out.chapterText).toBe(chapterText);
+    expect(out.chapterText).not.toContain("CHAPTER_END");
+  });
+});

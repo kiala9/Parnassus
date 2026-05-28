@@ -6,6 +6,7 @@
 
 import type {
   AgentName,
+  LlmCallStatus,
   PipelinePhase,
   ResolvedRoute,
 } from '@muses/writing-contracts'
@@ -57,6 +58,8 @@ export interface AgentMessage {
 export interface AgentRuntimeResult {
   readonly content: string
   readonly sessionId: string
+  readonly status?: LlmCallStatus
+  readonly stopReason?: string
   readonly tokens?: { readonly prompt: number; readonly completion: number }
   readonly cost?: number
 }

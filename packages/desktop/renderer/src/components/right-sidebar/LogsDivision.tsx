@@ -6,12 +6,22 @@ function formatCost(cost: number | undefined): string {
   return '$' + cost.toFixed(4)
 }
 
+function compactStatus(line: Extract<LogLine, { kind: 'llm-call' }>): string {
+  const status = line.status
+  const reason = line.stopReason ?? line.errorMessage
+  if ((status === undefined || status === 'success') && reason === undefined) {
+    return ''
+  }
+  return [status, reason].filter(Boolean).join(' · ')
+}
+
 function LlmCallRow({ line }: { line: Extract<LogLine, { kind: 'llm-call' }> }) {
   const tokens = line.tokens
     ? `${line.tokens.prompt}↑/${line.tokens.completion}↓`
     : '—'
   // Display model as "modelSlug" only (drop providerId prefix for compactness).
   const modelDisplay = line.model.split('::')[1] ?? line.model
+  const status = compactStatus(line)
   return (
     <div className="rs-log-line rs-log-llm-row" role="row">
       <span className="rs-log-time" role="cell">{line.time}</span>
@@ -19,6 +29,7 @@ function LlmCallRow({ line }: { line: Extract<LogLine, { kind: 'llm-call' }> }) 
       <span className="rs-log-model" role="cell" title={line.model}>{modelDisplay}</span>
       <span className="rs-log-tokens" role="cell">{tokens}</span>
       <span className="rs-log-cost" role="cell">{formatCost(line.cost)}</span>
+      {status && <span className="rs-log-status" role="cell">{status}</span>}
     </div>
   )
 }

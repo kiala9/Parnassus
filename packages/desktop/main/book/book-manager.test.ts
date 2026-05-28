@@ -109,6 +109,12 @@ const testState = vi.hoisted(() => ({
     bus,
   })),
   routingListeners: new Set<(cfg: any) => void>(),
+  hostBusEvents: [] as unknown[],
+  hostBus: {
+    emit: vi.fn((event: unknown) => {
+      testState.hostBusEvents.push(event)
+    }),
+  },
 }))
 
 vi.mock('@muses/writing-contracts', () => ({
@@ -117,7 +123,24 @@ vi.mock('@muses/writing-contracts', () => ({
 }))
 
 vi.mock('@muses/writing-core', () => {
-  class EventBus {}
+  class EventBus {
+    private readonly listeners = new Set<(event: unknown) => void>()
+
+    onAny(listener: (event: unknown) => void): () => void {
+      this.listeners.add(listener)
+      return () => {
+        this.listeners.delete(listener)
+      }
+    }
+
+    emit(event: unknown): void {
+      for (const listener of this.listeners) listener(event)
+    }
+
+    listenerCount(): number {
+      return this.listeners.size
+    }
+  }
 
   class FileSystemSnapshotStore {
     readonly rootDir: string
@@ -268,6 +291,7 @@ vi.mock('../ipc/logs-tail', () => ({
 vi.mock('../pipeline-host', () => ({
   PipelineHost: {
     get: vi.fn(() => ({
+      bus: testState.hostBus,
       buildAgentRuntime: testState.buildAgentRuntime,
     })),
   },
@@ -370,6 +394,8 @@ describe('bookManager', () => {
     testState.decisionsLogInstances.length = 0
     testState.setLogsTailRoot.mockClear()
     testState.buildAgentRuntime.mockClear()
+    testState.hostBusEvents.length = 0
+    testState.hostBus.emit.mockClear()
   })
 
   afterEach(async () => {
@@ -579,6 +605,49 @@ describe('bookManager', () => {
 
     expect(secondDecisionsLog?.detach).toHaveBeenCalledTimes(1)
     expect(testState.setLogsTailRoot).toHaveBeenLastCalledWith(null)
+  })
+
+  it('bridges active book bus events into PipelineHost bus and detaches old bridges on switch/close', async () => {
+    const { bookManager } = await loadBookManager()
+    const firstRoot = await makeTempRoot()
+    const secondRoot = await makeTempRoot()
+    await writeBookJson(firstRoot, makeBookJson({ bookId: 'book-1' }))
+    await writeBookJson(secondRoot, makeBookJson({ bookId: 'book-2' }))
+
+    await bookManager.open(firstRoot)
+    const firstBus = testState.pipelineInstances.at(-1)?.options.bus as {
+      emit: (event: unknown) => void
+      listenerCount: () => number
+    }
+    const llmEvent = { type: 'llm.call', eventId: 'llm-1' }
+    firstBus.emit(llmEvent)
+    expect(testState.hostBus.emit).toHaveBeenCalledWith(llmEvent)
+    expect(firstBus.listenerCount()).toBe(1)
+
+    await bookManager.open(secondRoot)
+    const secondBus = testState.pipelineInstances.at(-1)?.options.bus as {
+      emit: (event: unknown) => void
+      listenerCount: () => number
+    }
+    const degradationEvent = { type: 'degradation', eventId: 'deg-1' }
+    firstBus.emit({ type: 'llm.call', eventId: 'old-llm' })
+    secondBus.emit(degradationEvent)
+
+    expect(firstBus.listenerCount()).toBe(0)
+    expect(secondBus.listenerCount()).toBe(1)
+    expect(testState.hostBus.emit).not.toHaveBeenCalledWith({
+      type: 'llm.call',
+      eventId: 'old-llm',
+    })
+    expect(testState.hostBus.emit).toHaveBeenCalledWith(degradationEvent)
+
+    bookManager.close()
+    secondBus.emit({ type: 'degradation', eventId: 'after-close' })
+    expect(secondBus.listenerCount()).toBe(0)
+    expect(testState.hostBus.emit).not.toHaveBeenCalledWith({
+      type: 'degradation',
+      eventId: 'after-close',
+    })
   })
 
   it('open and create throw RunInFlightError while a run is in flight', async () => {

@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { LogsContext, type LogsContextValue } from '../../contexts/LogsContext'
 import { LogsDivision } from './LogsDivision'
+
+const globalsCss = readFileSync(
+  path.join(process.cwd(), 'renderer/src/styles/globals.css'),
+  'utf-8',
+)
 
 afterEach(cleanup)
 
@@ -88,6 +95,45 @@ describe('LogsDivision structured rendering (P5-4 T6)', () => {
     ])
     const costCells = Array.from(container.querySelectorAll('.rs-log-llm-row .rs-log-cost'))
     expect(costCells.map((c) => c.textContent)).toEqual(['—', '$0.0000'])
+  })
+
+  it('renders degraded and failed llm-call status/reason compactly', () => {
+    const { container } = renderWith([
+      {
+        kind: 'llm-call',
+        time: '14:32:00',
+        agent: 'writer',
+        model: 'p::m',
+        status: 'degraded',
+        stopReason: 'length',
+        durationMs: 1,
+      },
+      {
+        kind: 'llm-call',
+        time: '14:33:00',
+        agent: 'reviser',
+        model: 'p::m',
+        status: 'failed',
+        errorMessage: 'quota exhausted',
+        durationMs: 1,
+      },
+    ])
+    const statusCells = Array.from(container.querySelectorAll('.rs-log-status'))
+    expect(statusCells.map((c) => c.textContent)).toEqual([
+      'degraded · length',
+      'failed · quota exhausted',
+    ])
+  })
+
+  it('keeps llm-call CSS grid aligned with the status/reason cell', () => {
+    const gridBlock = globalsCss.match(/\.rs-log-llm-row\{[\s\S]*?\n\}/)?.[0] ?? ''
+    expect(gridBlock).toContain('/* status */')
+    expect(gridBlock).toMatch(/grid-template-columns:[\s\S]*\/\* cost \*\/[\s\S]*\/\* status \*\//)
+    const statusBlock = globalsCss.match(/\.rs-log-llm-row \.rs-log-status\{[\s\S]*?\}/)?.[0] ?? ''
+    expect(statusBlock).toContain('min-width:0')
+    expect(statusBlock).toContain('overflow:hidden')
+    expect(statusBlock).toContain('text-overflow:ellipsis')
+    expect(statusBlock).toContain('white-space:nowrap')
   })
 
   it('footer hidden when only text rows present (no priced llm-call rows)', () => {

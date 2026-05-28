@@ -75,6 +75,9 @@ lineage: InkOS writer-prompts.ts buildWriterSystemPrompt (slim P0 port, 去掉 s
 
 === CHAPTER_CONTENT ===
 （正文内容，目标 ${lengthSpec.target} 字，允许区间 ${lengthSpec.softMin}-${lengthSpec.softMax} 字）
+
+=== CHAPTER_END ===
+（固定结束哨兵，必须在正文完整输出后单独一行写出）
 ```
 
-**本次只需输出以上两个区块**。状态卡、伏笔池、摘要等由后续 agent 处理，请勿输出。
+**本次只需输出以上两个正文区块和最后的 `=== CHAPTER_END ===` 哨兵**。状态卡、伏笔池、摘要等由后续 agent 处理，请勿输出。

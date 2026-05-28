@@ -11,6 +11,7 @@ import type { MusesEvent, RouterConfig } from '@muses/writing-contracts'
 import type {
   ChatMessage,
   ChatMessageMetadata,
+  ModelOverrideKey,
   ReasoningEffort,
   Session,
   SessionRef,
@@ -72,6 +73,9 @@ export type LogLine =
       tokens?: { prompt: number; completion: number }
       cost?: number
       durationMs?: number
+      status?: 'success' | 'retry' | 'degraded' | 'failed'
+      stopReason?: string
+      errorMessage?: string
     }
 
 // ── P1 new types ────────────────────────────────────────────────────────────
@@ -445,6 +449,7 @@ export interface IpcRequest {
   'pipeline:begin-chapter-full-run': {
     chapter: number
     tag?: ChapterTagLite
+    modelOverride?: ModelOverrideKey
   }
   'pipeline:resolve-revise-gate': {
     runId: string

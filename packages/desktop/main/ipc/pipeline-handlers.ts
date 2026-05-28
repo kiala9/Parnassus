@@ -4,6 +4,7 @@ import { BrowserWindow, ipcMain } from 'electron'
 import type {
   EventBus,
   Pipeline,
+  PipelineRouteOverride,
   SnapshotStore,
 } from '@muses/writing-core'
 import { PipelineAbortError } from '@muses/writing-core'
@@ -816,6 +817,8 @@ export async function runFullChapter(
 
   const { summary, pipeline } = current
   const internals = pipeline as unknown as PipelineInternals
+  const routeOverride = resolveFullRunRouteOverride(input.modelOverride)
+  if (routeOverride) pipeline.setRouteOverrideForRun(routeOverride)
 
   const unsubscribeLlm = internals.bus.on('llm.call', (event) => {
     if (event.chapter !== undefined && event.chapter !== input.chapter) return
@@ -1065,6 +1068,7 @@ export async function runFullChapter(
       })
     }
   } finally {
+    pipeline.setRouteOverrideForRun(undefined)
     const terminated: 'completed' | 'aborted' | 'errored' =
       (errorWasAbort || abortedRunIds.has(runId)) ? 'aborted'
       : errorReported ? 'errored'
@@ -1216,6 +1220,31 @@ function previousChapterExcerpt(
   const previous = snapshotStore.get(chapter - 1)
   if (!previous) return {}
   return { previousChapterExcerpt: previous.text.slice(-500) }
+}
+
+function resolveFullRunRouteOverride(
+  modelOverride: BeginFullRunInput['modelOverride'],
+): PipelineRouteOverride | undefined {
+  if (!modelOverride) return undefined
+  const sepAt = modelOverride.indexOf('::')
+  if (sepAt <= 0 || sepAt + 2 >= modelOverride.length) return undefined
+
+  const providerId = modelOverride.slice(0, sepAt)
+  const modelSlug = modelOverride.slice(sepAt + 2)
+  const profile = providerStore
+    .listWithKeys()
+    .find((candidate) => candidate.id === providerId && candidate.isEnabled)
+  if (!profile) return undefined
+  const model = profile.models.find(
+    (candidate) => candidate.slug === modelSlug && candidate.enabled,
+  )
+  if (!model) return undefined
+
+  return {
+    provider: profile.id,
+    model: model.slug,
+    temperature: profile.temperature,
+  }
 }
 
 function needsBookBible(state: RuntimeState): boolean {

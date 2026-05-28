@@ -1,0 +1,173 @@
+import { describe, expect, it } from "vitest";
+import type {
+  AgentContext,
+  AgentRuntimeResult,
+} from "@muses/writing-core";
+import {
+  EventBus,
+  MockAgentRuntime,
+} from "@muses/writing-core";
+import type { AgentName, ResolvedRoute } from "@muses/writing-contracts";
+import { BaseAgent } from "./base.js";
+import type { ComposerOutput } from "./composer.js";
+import type { PlannerOutput } from "./planner.js";
+import { ReviserAgent, type ReviserInput } from "./reviser.js";
+import { WriterAgent, type WriterInput } from "./writer.js";
+
+type RuntimeMetadata = {
+  readonly status?: string;
+  readonly stopReason?: string;
+};
+
+class MinimalPipelineAgent extends BaseAgent<{ readonly memo: string }, string> {
+  override readonly name: AgentName = "planner";
+  parseCalls = 0;
+
+  protected override buildUserMessage(input: { readonly memo: string }): string {
+    return input.memo;
+  }
+
+  protected override parseResponse(raw: string): string {
+    this.parseCalls += 1;
+    return `parsed:${raw}`;
+  }
+}
+
+function runtimeResult(
+  content: string,
+  metadata: RuntimeMetadata,
+): AgentRuntimeResult {
+  return {
+    content,
+    sessionId: "runtime-result-guard",
+    tokens: { prompt: 10, completion: 20 },
+    ...metadata,
+  } as AgentRuntimeResult;
+}
+
+function buildCtx(
+  agent: AgentName,
+  result: AgentRuntimeResult,
+  stage: AgentContext["stage"] = "writing",
+): AgentContext {
+  const runtime = new MockAgentRuntime().onAgent(agent, () => result);
+  const route: ResolvedRoute = {
+    provider: "mock",
+    model: "mock-model",
+    temperature: 0.5,
+    matched: true,
+  };
+  return {
+    runtime,
+    bus: new EventBus(),
+    bookId: "book-runtime-guard",
+    chapter: 1,
+    stage,
+    route,
+  };
+}
+
+function buildPlannerOutput(): PlannerOutput {
+  return {
+    frontmatter: {
+      chapter: 1,
+      goal: "测试目标",
+      isGoldenOpening: false,
+      threadRefs: [],
+    },
+    body: "测试 memo",
+    rawResponse: "raw planner",
+  };
+}
+
+function buildComposerOutput(): ComposerOutput {
+  return {
+    contextPackage: {
+      plan: buildPlannerOutput(),
+      recentSummaries: [],
+      relevantHooks: [],
+      relevantCharacters: [],
+    },
+    ruleStack: {
+      hard: [],
+      soft: [],
+      diagnostic: [],
+      styleSpec: [],
+    },
+    styleAnchors: [],
+  };
+}
+
+const WRITER_RESPONSE = [
+  "=== CHAPTER_TITLE ===",
+  "半截章",
+  "",
+  "=== CHAPTER_CONTENT ===",
+  "这是一段被 runtime 标记为不完整的正文。",
+].join("\n");
+
+const REVISER_RESPONSE = [
+  "=== MODE_CONFIRMED ===",
+  "instruct",
+  "",
+  "=== FIXED_ISSUES ===",
+  "",
+  "=== REVISED_CONTENT ===",
+  "这是一段被 runtime 标记为不完整的修订正文。",
+  "",
+  "=== NOTES ===",
+].join("\n");
+
+describe("BaseAgent runtime result guards", () => {
+  it("rejects length-truncated runtime results before parsing", async () => {
+    const agent = new MinimalPipelineAgent();
+    const ctx = buildCtx(
+      "planner",
+      runtimeResult("partial but parseable", { stopReason: "length" }),
+      "planning",
+    );
+
+    await expect(agent.invoke({ memo: "请规划一章" }, ctx)).rejects.toThrow(
+      /planner.*stopReason.*length/i,
+    );
+    expect(agent.parseCalls).toBe(0);
+  });
+
+  it("rejects degraded WriterAgent runtime results before parsing", async () => {
+    const agent = new WriterAgent();
+    const input: WriterInput = {
+      context: buildComposerOutput(),
+      memo: "按 memo 写正文",
+      targetWords: 1000,
+    };
+    const ctx = buildCtx(
+      "writer",
+      runtimeResult(WRITER_RESPONSE, { status: "degraded" }),
+      "writing",
+    );
+
+    await expect(agent.invoke(input, ctx)).rejects.toThrow(
+      /writer.*status.*degraded/i,
+    );
+  });
+
+  it("rejects degraded ReviserAgent runtime results before parsing", async () => {
+    const agent = new ReviserAgent();
+    const input: ReviserInput = {
+      mode: "instruct",
+      instruction: "压缩一点",
+      chapterText: "原文。",
+      chapterNumber: 1,
+      chapterTitle: "测试章",
+    };
+    const ctx = buildCtx(
+      "reviser",
+      runtimeResult(REVISER_RESPONSE, { status: "degraded" }),
+      "revising",
+    );
+
+    await expect(agent.invoke(input, ctx)).rejects.toThrow(
+      /reviser.*status.*degraded/i,
+    );
+  });
+});

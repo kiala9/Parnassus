@@ -72,10 +72,12 @@ interface PipelineBookOptions {
 const testState = vi.hoisted(() => ({
   ipcHandlers: new Map<string, IpcHandler>(),
   sent: [] as SentEvent[],
+  llmRequests: [] as AgentRuntimeRequest[],
   windows: [] as MockWindow[],
   currentBook: null as CurrentBook | null,
   runInFlight: false,
   activeProvider: null as ProviderProfile | null,
+  providerProfiles: [] as ProviderProfile[],
   ipcMain: {
     handle: vi.fn((channel: string, handler: IpcHandler) => {
       testState.ipcHandlers.set(channel, handler)
@@ -114,6 +116,7 @@ vi.mock('./book/book-manager', () => ({
 vi.mock('./providers/provider-store', () => ({
   providerStore: {
     getActive: vi.fn((): ProviderProfile | null => testState.activeProvider),
+    listWithKeys: vi.fn((): ProviderProfile[] => testState.providerProfiles),
   },
 }))
 
@@ -128,9 +131,21 @@ export async function resetPipelineHarness(): Promise<void> {
   vi.clearAllMocks()
   testState.ipcHandlers.clear()
   testState.sent.length = 0
+  testState.llmRequests.length = 0
   testState.currentBook = null
   testState.runInFlight = false
   testState.activeProvider = makeProviderProfile()
+  testState.providerProfiles = [
+    testState.activeProvider,
+    makeProviderProfile({
+      id: 'provider-2',
+      label: 'Provider 2',
+      maxTokens: 64,
+      models: [
+        { slug: 'selected-model', name: 'Selected Model', enabled: true, capabilities: [] },
+      ],
+    }),
+  ]
   testState.windows = [makeWindow()]
   llmEventCounter = 0
 
@@ -302,6 +317,10 @@ export function phaseEvents(): string[] {
   return eventPayloads('event:pipeline-phase').map((payload) => payload.phase)
 }
 
+export function llmRequests(): AgentRuntimeRequest[] {
+  return [...testState.llmRequests]
+}
+
 export function makeRuntimeStateWithSummaries(
   chapters: readonly number[],
 ): RuntimeState {
@@ -392,6 +411,7 @@ function respond(
   req: AgentRuntimeRequest,
   content: string,
 ): AgentRuntimeResult {
+  testState.llmRequests.push(req)
   const sessionId = `mock-session-${llmEventCounter + 1}`
   const result: AgentRuntimeResult = {
     content,
@@ -428,7 +448,9 @@ function emitLlmCall(
   bus.emit(event)
 }
 
-function makeProviderProfile(): ProviderProfile {
+function makeProviderProfile(
+  patch: Partial<ProviderProfile> = {},
+): ProviderProfile {
   return {
     id: 'provider-1',
     label: 'Provider 1',
@@ -441,6 +463,7 @@ function makeProviderProfile(): ProviderProfile {
     ],
     temperature: 0.2,
     isEnabled: true,
+    ...patch,
   }
 }
 
@@ -462,8 +485,13 @@ async function makeTempRoot(): Promise<string> {
 }
 
 function makeLongText(label: string): string {
-  const sentence = `${label} keeps the chapter body stable for the pipeline host test. `
-  return sentence.repeat(Math.ceil(2100 / sentence.length)).trim()
+  const tokenBase =
+    label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') ||
+    'text'
+  return Array.from(
+    { length: 2100 },
+    (_value, index) => `${tokenBase}-${index + 1}`,
+  ).join(' ')
 }
 
 function makeArchitectRaw(): string {
@@ -503,6 +531,7 @@ function makeWriterRaw(chapterText: string): string {
     'Test CH',
     '=== CHAPTER_CONTENT ===',
     chapterText,
+    '=== CHAPTER_END ===',
   ].join('\n')
 }
 
@@ -551,8 +580,7 @@ function makeReviserRaw(revisedText: string): string {
     '=== FIXED_ISSUES ===',
     '=== REVISED_CONTENT ===',
     revisedText,
-    '=== NOTES ===',
-    '- revised',
+    '=== REVISION_END ===',
   ].join('\n')
 }
 

@@ -23,7 +23,12 @@ import { LogsProvider } from './contexts/LogsContext'
 import { PromptsProvider } from './contexts/PromptsContext'
 import { SkillsProvider } from './contexts/SkillsContext'
 import { SettingsProvider, useSettings } from './contexts/SettingsContext'
-import type { ScopeRef, Session, SessionRef } from '../../shared/session'
+import type {
+  ChatMessageMetadata,
+  ScopeRef,
+  Session,
+  SessionRef,
+} from '../../shared/session'
 
 type SidebarState = 'expanded' | 'collapsed'
 
@@ -259,7 +264,11 @@ function AppContent() {
         isRightSidebarVisible={rightOpen}
         onTogglePipeline={() => setDrawerVisible((v) => !v)}
         isPipelineOpen={drawerVisible}
-        onBeginChapter={(chapter, tag) => void begin(chapter, tag)}
+        onBeginChapter={(
+          chapter,
+          tag,
+          metadata?: ChatMessageMetadata,
+        ) => void begin(chapter, tag, metadata)}
         runInFlight={runInFlight}
         onOpenBookPicker={() => setBookPickerTab('recent')}
         onOpenNewBookWizard={() => setBookPickerTab('new')}

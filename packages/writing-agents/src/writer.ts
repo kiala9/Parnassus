@@ -8,7 +8,11 @@
 
 import type { AgentName } from "@muses/writing-contracts";
 import type { AgentContext } from "@muses/writing-core";
-import { BaseAgent, extractSection } from "./base.js";
+import {
+  BaseAgent,
+  extractSection,
+  extractSectionUntilRequiredEnd,
+} from "./base.js";
 import type { ComposerOutput } from "./composer.js";
 
 export interface WriterInput {
@@ -97,24 +101,43 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
 
     lines.push(
       ``,
-      `按提示格式输出 === CHAPTER_TITLE === 和 === CHAPTER_CONTENT === 两个区块。**只输出这两个区块，其他任何后置内容（状态卡、伏笔、摘要等）一概不要写**。`,
+      `按提示格式输出 === CHAPTER_TITLE ===、=== CHAPTER_CONTENT === 两个区块，并在正文完整输出后单独一行写出 === CHAPTER_END === 哨兵。**只输出这两个区块和最终哨兵，其他任何后置内容（状态卡、伏笔、摘要等）一概不要写**。`,
     );
     return lines.join("\n");
   }
 
   protected override parseResponse(
     raw: string,
-    _input: WriterInput,
+    input: WriterInput,
     _ctx: AgentContext,
   ): WriterOutput {
     const chapterTitle = extractSection(raw, "CHAPTER_TITLE");
-    const chapterText = extractSection(raw, "CHAPTER_CONTENT");
+    const chapterText = extractSectionUntilRequiredEnd(
+      raw,
+      "CHAPTER_CONTENT",
+      "CHAPTER_END",
+      "WriterAgent",
+    );
     if (!chapterTitle) {
       throw new Error("WriterAgent: missing CHAPTER_TITLE block");
     }
     if (!chapterText) {
       throw new Error("WriterAgent: missing CHAPTER_CONTENT block");
     }
+    const softMin = input.softMin ?? Math.floor(input.targetWords * 0.85);
+    const wordCount = countChineseLikeWords(chapterText);
+    if (wordCount < softMin) {
+      throw new Error(
+        `WriterAgent: chapterText below softMin (${wordCount} < ${softMin})`,
+      );
+    }
     return { chapterTitle, chapterText, rawResponse: raw };
   }
+}
+
+function countChineseLikeWords(text: string): number {
+  const cjkChars = text.match(/[\u3400-\u9fff]/g)?.length ?? 0;
+  const latinWords = text.match(/[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*/g)?.length
+    ?? 0;
+  return cjkChars + latinWords;
 }

@@ -36,7 +36,7 @@ function setupMuses(): MockEmitter {
       onChapterSaved: () => () => {},
     },
     pipeline: {
-      beginChapterFullRun: vi.fn(),
+      beginChapterFullRun: vi.fn(async () => ({ runId: 'run-1' })),
       resolveReviseGate: vi.fn(),
       abort: vi.fn(),
     },
@@ -127,5 +127,56 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.cost).toBe(0)
     expect(result.current.state.costByPhase).toEqual({})
     expect(result.current.state.llmCallCount).toBe(0)
+  })
+
+  it('adds readable logTail entries for degraded/failed llm.call and degradation events', () => {
+    const { result } = renderHook(() => useBeginChapter())
+    act(() => {
+      emitter.emit({
+        ...baseEvent,
+        eventId: 'evt-degraded',
+        stage: 'writing',
+        status: 'degraded',
+        stopReason: 'length',
+      })
+      emitter.emit({
+        ...baseEvent,
+        eventId: 'evt-failed',
+        stage: 'revision',
+        status: 'failed',
+        errorMessage: 'quota exhausted',
+      })
+      emitter.emit({
+        type: 'degradation',
+        eventId: 'deg-1',
+        timestamp: '2026-05-28T14:32:02.000Z',
+        bookId: 'book-1',
+        source: 'pi-runner.missingFinishReasonRecovery',
+        reason: 'Stream ended without finish_reason',
+        attemptedAction: 'stream',
+        fallbackAction: 'use accumulated text',
+      })
+    })
+    expect(result.current.state.logTail).toEqual([
+      'llm degraded · writer: length',
+      'llm failed · writer: quota exhausted',
+      'degradation · pi-runner.missingFinishReasonRecovery: Stream ended without finish_reason',
+    ])
+  })
+
+  it('forwards the selected composer model override when beginning a chapter', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(8, 'buildup', {
+        modelOverride: 'opencode-go::deepseek-v4-flash',
+      })
+    })
+
+    expect(window.muses.pipeline.beginChapterFullRun).toHaveBeenCalledWith({
+      chapter: 8,
+      tag: 'buildup',
+      modelOverride: 'opencode-go::deepseek-v4-flash',
+    })
   })
 })

@@ -50,6 +50,7 @@ function cannedResponse(opts: {
   fixedIds: string[];
   revisedText: string;
   notes?: string[];
+  includeEnd?: boolean;
 }): string {
   const notes = (opts.notes ?? []).map((n) => `- ${n}`).join("\n");
   return [
@@ -61,6 +62,7 @@ function cannedResponse(opts: {
     "",
     "=== REVISED_CONTENT ===",
     opts.revisedText,
+    ...(opts.includeEnd === false ? [] : ["", "=== REVISION_END ==="]),
     "",
     "=== NOTES ===",
     notes,
@@ -117,6 +119,166 @@ describe("ReviserAgent — happy path", () => {
       expect(out.mode).toBe(mode);
       expect(out.revisedText).toContain(mode);
     }
+  });
+});
+
+describe("ReviserAgent — output completeness gate", () => {
+  it("rejects REVISED_CONTENT that reaches EOF without REVISION_END", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位严谨的中文网文改稿编辑",
+      [
+        "=== MODE_CONFIRMED ===",
+        "instruct",
+        "",
+        "=== FIXED_ISSUES ===",
+        "",
+        "=== REVISED_CONTENT ===",
+        "这是一段没有结束哨兵的修订正文。",
+      ].join("\n"),
+    );
+
+    const agent = new ReviserAgent();
+    await expect(
+      agent.invoke(
+        {
+          mode: "instruct",
+          instruction: "压缩一点",
+          chapterText: "原文。",
+          chapterNumber: 1,
+          chapterTitle: "测试章",
+        },
+        ctx,
+      ),
+    ).rejects.toThrow(/ReviserAgent.*missing REVISION_END/i);
+  });
+
+  it("rejects an extra section tag between REVISED_CONTENT and REVISION_END", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位严谨的中文网文改稿编辑",
+      [
+        "=== MODE_CONFIRMED ===",
+        "instruct",
+        "",
+        "=== FIXED_ISSUES ===",
+        "",
+        "=== REVISED_CONTENT ===",
+        "这是一段修订正文。",
+        "",
+        "=== NOTES ===",
+        "- 这不应夹在正文和结束哨兵之间。",
+        "",
+        "=== REVISION_END ===",
+      ].join("\n"),
+    );
+
+    const agent = new ReviserAgent();
+    await expect(
+      agent.invoke(
+        {
+          mode: "instruct",
+          instruction: "压缩一点",
+          chapterText: "原文。",
+          chapterNumber: 1,
+          chapterTitle: "测试章",
+        },
+        ctx,
+      ),
+    ).rejects.toThrow(/ReviserAgent.*REVISION_END/i);
+  });
+
+  it("rejects REVISION_END when the sentinel line has trailing text", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位严谨的中文网文改稿编辑",
+      [
+        "=== MODE_CONFIRMED ===",
+        "instruct",
+        "",
+        "=== FIXED_ISSUES ===",
+        "",
+        "=== REVISED_CONTENT ===",
+        "这是一段修订正文。",
+        "",
+        "=== REVISION_END === trailing",
+      ].join("\n"),
+    );
+
+    const agent = new ReviserAgent();
+    await expect(
+      agent.invoke(
+        {
+          mode: "instruct",
+          instruction: "压缩一点",
+          chapterText: "原文。",
+          chapterNumber: 1,
+          chapterTitle: "测试章",
+        },
+        ctx,
+      ),
+    ).rejects.toThrow(/ReviserAgent.*REVISION_END/i);
+  });
+
+  it("rejects malformed REVISION_END inside content even when a later REVISION_END is valid", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位严谨的中文网文改稿编辑",
+      [
+        "=== MODE_CONFIRMED ===",
+        "instruct",
+        "",
+        "=== FIXED_ISSUES ===",
+        "",
+        "=== REVISED_CONTENT ===",
+        "这是一段修订正文。",
+        "=== REVISION_END === trailing",
+        "",
+        "=== REVISION_END ===",
+      ].join("\n"),
+    );
+
+    const agent = new ReviserAgent();
+    await expect(
+      agent.invoke(
+        {
+          mode: "instruct",
+          instruction: "压缩一点",
+          chapterText: "原文。",
+          chapterNumber: 1,
+          chapterTitle: "测试章",
+        },
+        ctx,
+      ),
+    ).rejects.toThrow(/ReviserAgent.*REVISION_END/i);
+  });
+
+  it("accepts REVISED_CONTENT with REVISION_END and strips the sentinel", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位严谨的中文网文改稿编辑",
+      cannedResponse({
+        mode: "instruct",
+        fixedIds: [],
+        revisedText: "这是带结束哨兵的修订正文。",
+        includeEnd: true,
+      }),
+    );
+
+    const agent = new ReviserAgent();
+    const out = await agent.invoke(
+      {
+        mode: "instruct",
+        instruction: "压缩一点",
+        chapterText: "原文。",
+        chapterNumber: 1,
+        chapterTitle: "测试章",
+      },
+      ctx,
+    );
+
+    expect(out.revisedText).toBe("这是带结束哨兵的修订正文。");
+    expect(out.revisedText).not.toContain("REVISION_END");
   });
 });
 
