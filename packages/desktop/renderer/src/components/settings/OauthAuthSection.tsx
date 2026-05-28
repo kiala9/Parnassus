@@ -10,17 +10,32 @@
  * is active; cancel button calls window.muses.oauth.cancel.
  */
 import { useEffect, useState } from 'react'
-import type { ProviderProfile, RendererEvents } from '../../../../shared/ipc-contract'
+import type { ProviderProfile, RendererEvents, OAuthProviderKey } from '../../../../shared/ipc-contract'
 
 export interface OauthAuthSectionProps {
   profile: ProviderProfile
   /** Set by ProviderDetail from the preset's oauthProviderKey. Render
    *  nothing when undefined (preset has no OAuth path). */
-  oauthProviderKey?: 'openai-codex' | 'github-copilot' | 'vertex-ai'
+  oauthProviderKey?: OAuthProviderKey
   onUseOauthChange: (useOauth: boolean) => Promise<void>
 }
 
 type ProgressEvent = RendererEvents['event:oauth-progress']
+
+// Provider-specific copy for the 身份验证 section, keyed by oauthProviderKey
+// so each OAuth provider explains its own subscription + transport. Unknown
+// keys fall back to the openai-codex copy.
+const OAUTH_COPY: Partial<Record<OAuthProviderKey, { loginHint: string; enabledHint: string }>> = {
+  'openai-codex': {
+    loginHint: '授权后可使用 ChatGPT Plus / Team / Enterprise 订阅的 Codex 配额，无需 API Key。',
+    enabledHint: '启用 OAuth 后, 请求将使用 Responses 传输, 而非 Chat Completions。',
+  },
+  anthropic: {
+    loginHint: '授权后可使用 Claude Pro / Max 订阅配额，无需 API Key。',
+    enabledHint:
+      '启用 OAuth 后, 请求将使用 Anthropic Messages 传输并附带 Claude Code 身份头。严肃长文生成建议改用 API Key（更干净的系统提示）。',
+  },
+}
 
 export function OauthAuthSection({
   profile,
@@ -56,6 +71,8 @@ export function OauthAuthSection({
 
   const hasToken = !!profile.oauthTokenRef
   const enabled = !!profile.useOauth && hasToken
+  // oauthProviderKey is defined here (guarded by the early return above).
+  const copy = OAUTH_COPY[oauthProviderKey] ?? OAUTH_COPY['openai-codex']!
 
   const startLogin = async () => {
     setError(null)
@@ -126,9 +143,7 @@ export function OauthAuthSection({
           >
             通过 OAuth 登录
           </button>
-          <p className="prov-oauth-hint">
-            授权后可使用 ChatGPT Plus / Team / Enterprise 订阅的 Codex 配额，无需 API Key。
-          </p>
+          <p className="prov-oauth-hint">{copy.loginHint}</p>
         </div>
       )}
 
@@ -175,9 +190,7 @@ export function OauthAuthSection({
           >
             ↻ 重新授权
           </button>
-          <p className="prov-oauth-hint">
-            启用 OAuth 后, 请求将使用 Responses 传输, 而非 Chat Completions。
-          </p>
+          <p className="prov-oauth-hint">{copy.enabledHint}</p>
         </div>
       )}
 

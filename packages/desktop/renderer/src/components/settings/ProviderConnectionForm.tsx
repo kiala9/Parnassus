@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { IconChevronDown } from '../icons'
-import type { ProviderProfile } from '../../../../shared/ipc-contract'
+import type { ProviderProfile, OAuthProviderKey } from '../../../../shared/ipc-contract'
 import { OauthAuthSection } from './OauthAuthSection'
 
 // IconEye and IconEyeOff defined locally since they are not exported by icons.tsx
@@ -42,7 +42,7 @@ export interface ProviderConnectionFormProps {
   requiresApiKey?: boolean                // from preset (default true)
   isCustom: boolean
   /** P5-5: preset's oauthProviderKey when set — renders 身份验证 section. */
-  oauthProviderKey?: 'openai-codex' | 'github-copilot' | 'vertex-ai'
+  oauthProviderKey?: OAuthProviderKey
   onSave: (patch: Partial<ProviderProfile>) => Promise<void>
   onDelete?: () => Promise<void>          // custom only
   onTestDraft: (draft: ProviderProfile) => Promise<{ ok: boolean; latencyMs: number; error?: string }>
