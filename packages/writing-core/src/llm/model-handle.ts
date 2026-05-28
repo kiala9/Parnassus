@@ -3,6 +3,7 @@
  *
  * P5-1: API-key path through pi-ai (openai-completions).
  * P5-5: OAuth Codex dispatch added (openai-codex-responses transport).
+ * Anthropic provider: OAuth + API-key route through anthropic-messages.
  */
 
 import { getModel as piGetModel } from '@earendil-works/pi-ai';
@@ -13,11 +14,15 @@ import type { Model } from '@earendil-works/pi-ai';
  *   - 'openai-completions': universal OpenAI Chat Completions (API-key path)
  *   - 'openai-responses': OpenAI Responses API
  *   - 'openai-codex-responses': ChatGPT backend Codex Responses API (OAuth path)
+ *   - 'anthropic-messages': Anthropic native Messages API
  */
 type OpenAiCompatModel =
   | Model<'openai-completions'>
   | Model<'openai-responses'>
   | Model<'openai-codex-responses'>;
+type AnyModelHandleModel = OpenAiCompatModel | Model<'anthropic-messages'>;
+
+type OAuthProviderKey = 'openai-codex' | 'anthropic' | 'github-copilot' | 'vertex-ai';
 
 /** P5-5: OAuth credentials shape (matches pi-ai's @./oauth OAuthCredentials). */
 export interface OauthCredentials {
@@ -53,7 +58,7 @@ export interface ProviderConfig {
 
 export interface PresetConfig {
   readonly id: string;
-  readonly oauthProviderKey?: 'openai-codex' | 'github-copilot' | 'vertex-ai';
+  readonly oauthProviderKey?: OAuthProviderKey;
 }
 
 export interface ProviderStoreReadable {
@@ -82,12 +87,12 @@ export interface OauthStore {
 export interface ModelHandle {
   readonly modelSlug: string;
   /** API transport used by pi-runner to dispatch via `pi.complete({api, ...})`. */
-  readonly api: 'openai-completions' | 'openai-responses' | 'openai-codex-responses';
-  readonly model: OpenAiCompatModel;
+  readonly api: 'openai-completions' | 'openai-responses' | 'openai-codex-responses' | 'anthropic-messages';
+  readonly model: AnyModelHandleModel;
   readonly apiKey: string;          // resolved from profile (env / manual / OAuth access token)
   /** P5-5: OAuth metadata when dispatched through the OAuth branch (else undefined). */
   readonly oauth?: {
-    readonly providerKey: 'openai-codex' | 'github-copilot' | 'vertex-ai';
+    readonly providerKey: OAuthProviderKey;
     readonly tokenRef: string;
   };
 }
@@ -132,19 +137,17 @@ export function getModelHandle(
         `OAuthUnknownModel: ${preset.oauthProviderKey} has no model ${modelSlug}`,
       );
     }
-    if (piHit.api !== 'openai-codex-responses') {
+    const OAUTH_APIS = ['openai-codex-responses', 'anthropic-messages'] as const;
+    if (!OAUTH_APIS.includes(piHit.api as (typeof OAUTH_APIS)[number])) {
       throw new Error(
         `OAuthUnsupportedApi: ${preset.oauthProviderKey}/${modelSlug} resolved to ${piHit.api}`,
       );
     }
-    // Preserve pi-ai's Codex transport + native ChatGPT backend baseUrl.
-    // OAuth flows are bound to OpenAI's own infra, not arbitrary proxies.
-    const model = piHit as Model<'openai-codex-responses'>;
     return {
       modelSlug,
-      api: 'openai-codex-responses',
-      model,
-      apiKey: credentials.access,  // Bearer token; refreshed by pi-runner on 401
+      api: piHit.api as ModelHandle['api'],
+      model: piHit as AnyModelHandleModel,
+      apiKey: credentials.access,  // sk-ant-oat... for anthropic; refreshed by pi-runner on 401
       oauth: {
         providerKey: preset.oauthProviderKey,
         tokenRef: profile.oauthTokenRef,
@@ -167,6 +170,17 @@ export function getModelHandle(
     profile.kind === 'preset' && profile.presetId
       ? looseGetModel(profile.presetId, modelSlug)
       : undefined;
+
+  // Native Anthropic Messages transport (NOT openai-completions). pi-ai
+  // uses x-api-key for sk-ant-api... keys; sk-ant-oat... would be OAuth (handled above).
+  if (piHit?.api === 'anthropic-messages') {
+    return {
+      modelSlug,
+      api: 'anthropic-messages',
+      model: { ...piHit, baseUrl: profile.baseURL || piHit.baseUrl } as Model<'anthropic-messages'>,
+      apiKey,
+    };
+  }
 
   // Force api='openai-completions' (universal OpenAI Chat Completions) and
   // override baseUrl from the user's profile (proxy support). pi-ai's openai

@@ -32,12 +32,21 @@ vi.mock('@earendil-works/pi-ai', () => ({
         input: ['text'],
       }
     }
+    if (provider === 'anthropic' && slug === 'claude-sonnet') {
+      return {
+        id: 'claude-sonnet', name: 'Claude Sonnet', api: 'anthropic-messages',
+        provider: 'anthropic', baseUrl: 'https://api.anthropic.com',
+        cost: { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 200000, maxTokens: 8192, reasoning: true, input: ['text', 'image'],
+      }
+    }
     return undefined
   }),
 }))
 
 const presets: readonly PresetConfig[] = [
   { id: 'openai', oauthProviderKey: 'openai-codex' },
+  { id: 'anthropic', oauthProviderKey: 'anthropic' },
   { id: 'deepseek' },
 ]
 const presetLookup = (id: string) => presets.find(p => p.id === id)
@@ -220,5 +229,30 @@ describe('getModelHandle', () => {
       get: vi.fn(() => ({ refresh: 'r', access: 'a', expires: Date.now() + 3600_000 })),
     }
     expect(() => getModelHandle(profile, 'not-a-real-codex-model', presetLookup, store)).toThrow(/OAuthUnknownModel/)
+  })
+
+  it('10. anthropic OAuth profile -> anthropic-messages api + access token + oauth meta', () => {
+    const profile: ProviderConfig = {
+      id: 'anthropic', kind: 'preset', presetId: 'anthropic',
+      baseURL: 'https://api.anthropic.com', apiKeySource: 'manual', apiKey: '',
+      useOauth: true, oauthTokenRef: 'ref-an',
+    }
+    const store = { get: vi.fn(() => ({ refresh: 'r', access: 'sk-ant-oat-XXX', expires: Date.now() + 3600_000 })) }
+    const result = getModelHandle(profile, 'claude-sonnet', presetLookup, store)
+    expect(result.api).toBe('anthropic-messages')
+    expect(result.apiKey).toBe('sk-ant-oat-XXX')
+    expect(result.oauth).toEqual({ providerKey: 'anthropic', tokenRef: 'ref-an' })
+  })
+
+  it('11. anthropic API-key profile -> anthropic-messages api (NOT openai-completions)', () => {
+    const profile: ProviderConfig = {
+      id: 'anthropic', kind: 'preset', presetId: 'anthropic',
+      baseURL: 'https://api.anthropic.com', apiKeySource: 'manual', apiKey: 'sk-ant-api-YYY',
+    }
+    const result = getModelHandle(profile, 'claude-sonnet', presetLookup)
+    expect(result.api).toBe('anthropic-messages')
+    expect(result.apiKey).toBe('sk-ant-api-YYY')
+    expect(result.oauth).toBeUndefined()
+    expect(result.model).toMatchObject({ api: 'anthropic-messages', provider: 'anthropic' })
   })
 })
