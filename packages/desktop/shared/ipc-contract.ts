@@ -7,7 +7,7 @@
  * unchanged.
  */
 
-import type { MusesEvent } from '@muses/writing-contracts'
+import type { MusesEvent, RouterConfig } from '@muses/writing-contracts'
 import type {
   ChatMessage,
   ChatMessageMetadata,
@@ -510,6 +510,10 @@ export interface IpcRequest {
   // === NEW in P2-1 — UI state ===
   'ui-state:read':            { scope: ScopeRef }
   'ui-state:write':           { scope: ScopeRef; state: Partial<UiState> }
+
+  // === NEW in P6-1 — Routing ===
+  'routing:get':              void
+  'routing:set':              RouterConfig
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -623,6 +627,10 @@ export interface IpcResponse {
   // === NEW in P2-1 — UI state ===
   'ui-state:read':            UiState
   'ui-state:write':           void
+
+  // === NEW in P6-1 — Routing ===
+  'routing:get':              RouterConfig
+  'routing:set':              { ok: true }
 }
 
 export type IpcChannel = keyof IpcRequest
@@ -739,4 +747,7 @@ export interface RendererEvents {
 
   // P5-5 — OAuth progress strip in ProviderForm
   'event:oauth-progress':     { providerId: string; message: string; kind?: 'info' | 'warn' | 'error' | 'done' | 'awaiting-code' }
+
+  // === NEW in P6-1 — Routing ===
+  'event:routing-updated':    RouterConfig
 }

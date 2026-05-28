@@ -15,7 +15,7 @@ import type {
   Theme,
 } from '../shared/ipc-contract'
 import type { ChatMessageMetadata, Session, SessionRef, UiState } from '../shared/session'
-import type { MusesEvent } from '@muses/writing-contracts'
+import type { MusesEvent, RouterConfig } from '@muses/writing-contracts'
 
 function subscribe<K extends keyof RendererEvents>(
   channel: K,
@@ -155,6 +155,16 @@ const api = {
       input: IpcRequest['provider:fetch-models'],
     ): Promise<IpcResponse['provider:fetch-models']> =>
       ipcRenderer.invoke('provider:fetch-models', input),
+  },
+  routing: {
+    get: (): Promise<RouterConfig> => ipcRenderer.invoke('routing:get'),
+    set: (cfg: RouterConfig): Promise<{ ok: true }> =>
+      ipcRenderer.invoke('routing:set', cfg),
+    onUpdated: (cb: (cfg: RouterConfig) => void) => {
+      const handler = (_e: unknown, cfg: RouterConfig) => cb(cfg)
+      ipcRenderer.on('event:routing-updated', handler)
+      return () => ipcRenderer.removeListener('event:routing-updated', handler)
+    },
   },
   prompts: {
     list: (): Promise<IpcResponse['prompts:list']> =>
@@ -447,4 +457,5 @@ export type {
   Session,
   SessionRef,
   UiState,
+  RouterConfig,
 }

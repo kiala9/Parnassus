@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelEntry, ProviderProfile } from '../../shared/ipc-contract'
+import type { RouterConfig } from '@muses/writing-contracts'
 
 const testState = vi.hoisted(() => ({
   values: new Map<string, unknown>(),
@@ -427,6 +428,37 @@ describe('providerStore', () => {
       const sel = providerStore.getDefaultLLM()
       expect(sel?.provider.id).toBe('p1')
       expect(sel?.model.slug).toBe('m1b')
+    })
+  })
+
+  describe('ProviderStore.routing', () => {
+    it('returns a minimal default RouterConfig when not yet set', async () => {
+      const providerStore = await loadProviderStore()
+      const cfg = providerStore.getRoutingConfig()
+      expect(cfg.routes).toEqual([])
+      expect(cfg.defaults.provider).toBeTruthy()
+      expect(cfg.defaults.model).toBeTruthy()
+    })
+
+    it('persists and round-trips a full RouterConfig', async () => {
+      const providerStore = await loadProviderStore()
+      const cfg: RouterConfig = {
+        defaults: { provider: 'anthropic', model: 'claude-sonnet-4', temperature: 0.7 },
+        routes: [
+          { agent: 'writer', model: 'claude-opus-4', temperature: 0.8 },
+        ],
+        proseModelClass: 'opus',
+        allowStyleClassMixing: false,
+      }
+      providerStore.setRoutingConfig(cfg)
+      const back = providerStore.getRoutingConfig()
+      expect(back.routes).toHaveLength(1)
+      expect(back.routes[0]!.model).toBe('claude-opus-4')
+    })
+
+    it('rejects an invalid RouterConfig payload (parse error)', async () => {
+      const providerStore = await loadProviderStore()
+      expect(() => providerStore.setRoutingConfig({} as any)).toThrow()
     })
   })
 })

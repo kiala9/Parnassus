@@ -11,6 +11,7 @@ import { wirePipelineHandlers } from './ipc/pipeline-handlers'
 import { wireSettingsHandlers } from './ipc/settings-handlers'
 import { wireFsHandlers } from './ipc/fs-handlers'
 import { wireProviderHandlers } from './ipc/provider-handlers'
+import { registerRoutingHandlers } from './ipc/routing-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
 import { wireShellHandlers } from './ipc/shell-handlers'
 import { wirePromptsHandlers } from './ipc/prompts-handlers'
@@ -226,6 +227,7 @@ void app.whenReady().then(async () => {
   wireSettingsHandlers()
   wireFsHandlers()
   wireProviderHandlers()
+  registerRoutingHandlers()
   wireDialogHandlers()
   wireShellHandlers()
   await wirePromptsHandlers({

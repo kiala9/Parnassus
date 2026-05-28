@@ -2129,4 +2129,18 @@ describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
     ).rejects.toBeInstanceOf(PipelineAbortError);
     expect(observedSignal).toBe(controller.signal);
   });
+
+  it("allows hot-swapping the router via setRouter", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-hot-swap" });
+    const initialRouter = pipe.router;
+    expect(initialRouter).toBe(h.router);
+
+    const newRouter = new Router({
+      defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
+      routes: [],
+    });
+    pipe.setRouter(newRouter);
+    expect(pipe.router).toBe(newRouter);
+  });
 });

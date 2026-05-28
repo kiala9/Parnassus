@@ -108,6 +108,7 @@ const testState = vi.hoisted(() => ({
     kind: 'runtime',
     bus,
   })),
+  routingListeners: new Set<(cfg: any) => void>(),
 }))
 
 vi.mock('@muses/writing-contracts', () => ({
@@ -160,10 +161,16 @@ vi.mock('@muses/writing-core', () => {
 
   class Pipeline implements MockPipelineInstance {
     readonly options: MockPipelineOptions
+    router: Router
 
     constructor(options: MockPipelineOptions) {
       this.options = options
+      this.router = options.router as Router
       testState.pipelineInstances.push(this)
+    }
+
+    setRouter(router: Router) {
+      this.router = router
     }
 
     phase(): string {
@@ -242,6 +249,15 @@ vi.mock('../providers/provider-store', () => ({
   providerStore: {
     getActive: vi.fn((): MockProviderProfile | null => testState.activeProfile),
     getDefaultLLM: vi.fn((): MockDefaultLLM | null => testState.defaultLLM),
+    onRoutingChanged: vi.fn((cb: any) => {
+      testState.routingListeners.add(cb)
+      return () => testState.routingListeners.delete(cb)
+    }),
+    setRoutingConfig: vi.fn((cfg: any) => {
+      for (const cb of testState.routingListeners) {
+        cb(cfg)
+      }
+    }),
   },
 }))
 
@@ -700,5 +716,30 @@ describe('bookManager', () => {
     expect(testState.buildAgentRuntime).toHaveBeenLastCalledWith(
       pipeline?.options.bus,
     )
+  })
+
+  it('hot-reloads the router when ProviderStore.routing changes', async () => {
+    const { bookManager } = await loadBookManager()
+    const { providerStore } = await import('../providers/provider-store')
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+    await bookManager.open(rootDir)
+
+    const initialCfg = (bookManager.getCurrent()!.pipeline as any).router.config
+    expect(initialCfg.routes).toEqual([])
+
+    const newCfg = {
+      defaults: initialCfg.defaults,
+      routes: [{ agent: 'writer', model: 'claude-opus-4', temperature: 0.8 }],
+      allowStyleClassMixing: false,
+    }
+    providerStore.setRoutingConfig(newCfg as any)
+
+    // Allow microtask flush:
+    await Promise.resolve()
+
+    const after = (bookManager.getCurrent()!.pipeline as any).router.config
+    expect(after.routes).toHaveLength(1)
+    expect(after.routes[0]!.model).toBe('claude-opus-4')
   })
 })

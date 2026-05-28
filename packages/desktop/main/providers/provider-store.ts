@@ -2,6 +2,8 @@ import { safeStorage } from 'electron'
 import Store from 'electron-store'
 import type { ModelEntry, PresetProvider, ProviderProfile } from '../../shared/ipc-contract'
 import { PRESET_CATALOG } from './preset-catalog'
+import { EventEmitter } from 'events'
+import { RouterConfigSchema, type RouterConfig } from '@muses/writing-contracts'
 
 const REDACTED_API_KEY = '***'
 const SCHEMA_VERSION = 1
@@ -243,8 +245,11 @@ function sortProfiles(profiles: StoredProfileV1[]): StoredProfileV1[] {
   })
 }
 
-// ── public API ────────────────────────────────────────────────────────────
+const emitter = new EventEmitter()
+const ROUTING_KEY = 'routing-config'
 
+// ── public API ────────────────────────────────────────────────────────────
+ 
 export const providerStore = {
   list(): ProviderProfile[] {
     return sortProfiles(loadProfiles()).map(toRedacted)
@@ -355,5 +360,41 @@ export const providerStore = {
   /** @deprecated since P4-1; use getDefaultLLM() */
   getActive(): ProviderProfile | null {
     return this.getDefaultLLM()?.provider ?? null
+  },
+
+  getRoutingConfig(): RouterConfig {
+    const raw = store.get(ROUTING_KEY)
+    if (raw === undefined) {
+      const firstPreset = this.firstAvailablePreset()
+      return {
+        defaults: {
+          provider: firstPreset?.providerKey ?? 'anthropic',
+          model: firstPreset?.modelId ?? 'claude-sonnet-4',
+          temperature: 0.7,
+        },
+        routes: [],
+        allowStyleClassMixing: false,
+      }
+    }
+    return RouterConfigSchema.parse(raw)
+  },
+
+  setRoutingConfig(config: RouterConfig): void {
+    const parsed = RouterConfigSchema.parse(config)
+    store.set(ROUTING_KEY, parsed)
+    emitter.emit('routing-changed', parsed)
+  },
+
+  onRoutingChanged(cb: (cfg: RouterConfig) => void): () => void {
+    emitter.on('routing-changed', cb)
+    return () => {
+      emitter.off('routing-changed', cb)
+    }
+  },
+
+  firstAvailablePreset(): { providerKey: string; modelId: string } | undefined {
+    const profiles = this.list()
+    const p = profiles[0]
+    return p ? { providerKey: p.id, modelId: p.models[0]?.slug ?? 'unknown' } : undefined
   },
 } as const

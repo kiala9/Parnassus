@@ -116,7 +116,7 @@ export interface PipelineOptions {
 
 export class Pipeline {
   private readonly bus: EventBus;
-  private readonly router: Router;
+  public router: Router;
   private readonly snapshotStore: SnapshotStore;
   private readonly registry: AgentRegistry;
   private readonly runtime: AgentRuntime;
@@ -189,6 +189,14 @@ export class Pipeline {
 
   runtimeState(): RuntimeState {
     return this.state;
+  }
+
+  get eventBus(): EventBus {
+    return this.bus;
+  }
+
+  setRouter(router: Router): void {
+    this.router = router;
   }
 
   /** Begin a new chapter cycle. Must be called before plan(). */

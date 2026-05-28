@@ -121,6 +121,18 @@ class DefaultBookManager implements BookManager {
     | null = null
   private runInFlight = false
 
+  constructor() {
+    providerStore.onRoutingChanged((cfg) => {
+      if (this.current) {
+        const nextRouter = new Router(cfg, {
+          bus: this.current.pipeline.eventBus,
+          bookId: this.current.metadata.bookId,
+        })
+        this.current.pipeline.setRouter(nextRouter)
+      }
+    })
+  }
+
   getCurrent(): { summary: BookSummary; pipeline: Pipeline } | null {
     if (!this.current) return null
     const summary = buildSummary({
@@ -164,18 +176,24 @@ class DefaultBookManager implements BookManager {
     const bus = new EventBus()
     const snapshotStore = new FileSystemSnapshotStore({ rootDir })
     const archiveStore = new FileSystemArchiveStore({ rootDir })
-    const router = new Router({
-      defaults: {
-        provider: activeProfile.id,
-        model: chosenModel.slug,
-        temperature: activeProfile.temperature,
-        ...(activeProfile.maxTokens !== undefined
-          ? { maxTokens: activeProfile.maxTokens }
-          : {}),
+    const router = new Router(
+      {
+        defaults: {
+          provider: activeProfile.id,
+          model: chosenModel.slug,
+          temperature: activeProfile.temperature,
+          ...(activeProfile.maxTokens !== undefined
+            ? { maxTokens: activeProfile.maxTokens }
+            : {}),
+        },
+        routes: [],
+        allowStyleClassMixing: false,
       },
-      routes: [],
-      allowStyleClassMixing: false,
-    })
+      {
+        bus,
+        bookId: metadata.bookId,
+      },
+    )
     const registry = buildRegistry()
     const runtime = PipelineHost.get().buildAgentRuntime(bus)
 

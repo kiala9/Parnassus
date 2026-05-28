@@ -20,7 +20,7 @@ import type {
   SessionRef,
   UiState,
 } from '../../../shared/session'
-import type { MusesEvent } from '@muses/writing-contracts'
+import type { MusesEvent, RouterConfig } from '@muses/writing-contracts'
 
 export {}
 
@@ -87,6 +87,11 @@ declare global {
         testAll: () => Promise<Record<string, ProviderTestResult>>
         testModel: (providerId: string, modelSlug: string) => Promise<ProviderTestResult>
         fetchModels: (input: IpcRequest['provider:fetch-models']) => Promise<IpcResponse['provider:fetch-models']>
+      }
+      routing: {
+        get: () => Promise<RouterConfig>
+        set: (cfg: RouterConfig) => Promise<{ ok: true }>
+        onUpdated: (cb: (cfg: RouterConfig) => void) => () => void
       }
       prompts: {
         list: () => Promise<IpcResponse['prompts:list']>
