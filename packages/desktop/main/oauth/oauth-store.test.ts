@@ -4,6 +4,27 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
 import { OauthStore } from './oauth-store'
+import { OAUTH_PROVIDERS } from './oauth-providers'
+
+const mockedOAuthProviders = vi.hoisted(() => ({
+  'openai-codex': {
+    login: vi.fn(),
+    refresh: vi.fn(async () => ({ refresh: 'cx-r2', access: 'cx-a2', expires: Date.now() + 3600_000 })),
+  },
+  anthropic: {
+    login: vi.fn(),
+    refresh: vi.fn(async () => ({ refresh: 'an-r2', access: 'an-a2', expires: Date.now() + 3600_000 })),
+  },
+}))
+
+vi.mock('@earendil-works/pi-ai/oauth', () => ({
+  refreshOpenAICodexToken: vi.fn(async () => ({ refresh: 'legacy-r2', access: 'legacy-a2', expires: Date.now() + 3600_000 })),
+}))
+
+vi.mock('./oauth-providers', () => ({
+  OAUTH_PROVIDERS: mockedOAuthProviders,
+  getOAuthProvider: (k: string) => (mockedOAuthProviders as Record<string, unknown>)[k],
+}))
 
 // Mock electron's safeStorage so tests can run without real keyring.
 vi.mock('electron', () => ({
@@ -29,6 +50,7 @@ describe('OauthStore', () => {
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), 'muses-oauth-test-'))
+    vi.clearAllMocks()
   })
 
   afterEach(() => {
@@ -101,7 +123,7 @@ describe('OauthStore', () => {
     const file = join(tmp, 'oauth.json')
     const store = new OauthStore({ file, encryptionAvailable: true })
     const ref = store.save('openai-codex', makeCreds({ access: 'v1' }))
-    const reused = store.save('openai-codex', makeCreds({ access: 'v2' }), ref)
+    const reused = store.save('openai-codex', makeCreds({ access: 'v2' }), undefined, ref)
     expect(reused).toBe(ref)
     expect(store.get(ref)?.access).toBe('v2')
   })
@@ -118,5 +140,24 @@ describe('OauthStore', () => {
     const store = new OauthStore({ file, encryptionAvailable: true })
     // Should not throw; treats as empty.
     expect(store.get('any-ref')).toBeUndefined()
+  })
+
+  it('refresh dispatches to the provider stored on the entry', async () => {
+    const file = join(tmp, 'oauth.json')
+    const store = new OauthStore({ file, encryptionAvailable: false })
+    const ref = store.save('anthropic', { refresh: 'an-r1', access: 'an-a1', expires: 1 }, 'anthropic')
+    const access = await store.refresh(ref)
+    expect(access).toBe('an-a2')
+    expect(OAUTH_PROVIDERS['anthropic']!.refresh).toHaveBeenCalledWith('an-r1')
+    expect(OAUTH_PROVIDERS['openai-codex']!.refresh).not.toHaveBeenCalled()
+  })
+
+  it('refresh defaults legacy entries (no key) to openai-codex', async () => {
+    const file = join(tmp, 'oauth.json')
+    const store = new OauthStore({ file, encryptionAvailable: false })
+    const ref = store.save('openai', { refresh: 'cx-r1', access: 'cx-a1', expires: 1 }) // no key arg
+    const access = await store.refresh(ref)
+    expect(access).toBe('cx-a2')
+    expect(OAUTH_PROVIDERS['openai-codex']!.refresh).toHaveBeenCalledWith('cx-r1')
   })
 })

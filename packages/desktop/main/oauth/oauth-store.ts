@@ -16,18 +16,19 @@
 import { app, safeStorage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import {
-  refreshOpenAICodexToken,
-  type OAuthCredentials,
-} from '@earendil-works/pi-ai/oauth'
+import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
+import { getOAuthProvider } from './oauth-providers'
+import type { OAuthProviderKey } from '../../shared/ipc-contract'
 
 interface EncryptedEntry {
   providerId: string
+  oauthProviderKey?: OAuthProviderKey
   encrypted: string  // base64 of safeStorage.encryptString(JSON.stringify(creds))
 }
 
 interface PlaintextEntry {
   providerId: string
+  oauthProviderKey?: OAuthProviderKey
   plaintext: OAuthCredentials
 }
 
@@ -90,6 +91,7 @@ export class OauthStore {
   save(
     providerId: string,
     credentials: OAuthCredentials,
+    oauthProviderKey?: OAuthProviderKey,
     existingRef?: string,
   ): string {
     const store = this.readOrInit()
@@ -98,9 +100,9 @@ export class OauthStore {
       const encrypted = safeStorage
         .encryptString(JSON.stringify(credentials))
         .toString('base64')
-      store.credentials[ref] = { providerId, encrypted }
+      store.credentials[ref] = { providerId, oauthProviderKey, encrypted }
     } else {
-      store.credentials[ref] = { providerId, plaintext: credentials }
+      store.credentials[ref] = { providerId, oauthProviderKey, plaintext: credentials }
     }
     this.writeBack(store)
     return ref
@@ -131,16 +133,16 @@ export class OauthStore {
       const encrypted = safeStorage
         .encryptString(JSON.stringify(credentials))
         .toString('base64')
-      store.credentials[ref] = { providerId: entry.providerId, encrypted }
+      store.credentials[ref] = { providerId: entry.providerId, oauthProviderKey: entry.oauthProviderKey, encrypted }
     } else {
-      store.credentials[ref] = { providerId: entry.providerId, plaintext: credentials }
+      store.credentials[ref] = { providerId: entry.providerId, oauthProviderKey: entry.oauthProviderKey, plaintext: credentials }
     }
     this.writeBack(store)
   }
 
   /**
-   * P5-5 T7: refresh the OAuth access token via pi-ai's
-   * `refreshOpenAICodexToken`, persist the updated credentials, and
+   * Refresh the OAuth access token via the provider registry, persist the
+   * updated credentials, and
    * return the new access token. Called by pi-runner on 401.
    *
    * Throws if no entry exists for the ref. Throws if pi-ai's refresh
@@ -152,9 +154,9 @@ export class OauthStore {
     if (!entry) throw new Error(`OauthStore.refresh: ref not found: ${ref}`)
     const current = this.get(ref)
     if (!current) throw new Error(`OauthStore.refresh: cannot decrypt ref: ${ref}`)
-    // v1 supports openai-codex only; future github-copilot / vertex-ai
-    // would branch on entry.providerId here.
-    const fresh = await refreshOpenAICodexToken(current.refresh)
+    // Legacy entries (P5-5, codex-only) lack oauthProviderKey → default codex.
+    const key: OAuthProviderKey = entry.oauthProviderKey ?? 'openai-codex'
+    const fresh = await getOAuthProvider(key).refresh(current.refresh)
     this.update(ref, fresh)
     return fresh.access
   }
