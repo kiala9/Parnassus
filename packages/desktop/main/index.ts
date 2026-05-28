@@ -26,6 +26,8 @@ import { bookStore } from './book/book-store'
 import { BookWatcher } from './book/book-watcher'
 import { providerStore } from './providers/provider-store'
 import { PRESET_CATALOG } from './providers/preset-catalog'
+import { getModels } from '@earendil-works/pi-ai'
+import type { ModelEntry } from '../shared/ipc-contract'
 import { PipelineHost } from './pipeline-host'
 import { maybeSeedTestProvider } from './dev-seed'
 
@@ -302,6 +304,27 @@ void app.whenReady().then(async () => {
             `onLoginSuccess: providerId '${providerId}' is neither a configured profile nor a preset id`,
           )
         }
+        // P5-5 follow-up: when promoting a preset-draft via OAuth,
+        // populate models from pi-ai's full catalog for the OAuth
+        // provider (e.g. 'openai-codex' has ~10 Codex models — gpt-
+        // 5.1/5.2/5.3-codex/etc) rather than the preset's
+        // defaultModels (gpt-5 + gpt-5-mini which are openai-
+        // completions models, not Codex). Falls back to defaultModels
+        // when getModels has no entries (custom OAuth provider).
+        const codexModels: ModelEntry[] = preset.oauthProviderKey
+          ? getModels(
+              preset.oauthProviderKey as Parameters<typeof getModels>[0],
+            ).map((m) => ({
+              slug: m.id,
+              name: m.id,
+              capabilities: [],
+              enabled: true,
+            }))
+          : []
+        const models =
+          codexModels.length > 0
+            ? codexModels
+            : preset.defaultModels.map((m) => ({ ...m, enabled: true }))
         providerStore.add({
           id: preset.id,
           label: preset.label,
@@ -311,7 +334,7 @@ void app.whenReady().then(async () => {
           apiKeySource: preset.envVar ? 'env' : 'manual',
           ...(preset.envVar ? { apiKeyEnv: preset.envVar } : {}),
           apiKey: '',
-          models: preset.defaultModels.map((m) => ({ ...m, enabled: true })),
+          models,
           temperature: 0.7,
           isEnabled: true,
           useOauth: true,
