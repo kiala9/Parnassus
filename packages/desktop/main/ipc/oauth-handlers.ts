@@ -48,6 +48,9 @@ export function wireOauthHandlers(deps: OauthHandlersDeps): OauthFlow {
   ipcMain.handle('oauth:cancel', async () => {
     return flow.cancel() as IpcResponse['oauth:cancel']
   })
+  ipcMain.handle('oauth:submit-code', async (_e, input: IpcRequest['oauth:submit-code']) => {
+    return flow.submitCode(input) as IpcResponse['oauth:submit-code']
+  })
 
   return flow
 }

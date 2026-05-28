@@ -312,6 +312,8 @@ const api = {
       ipcRenderer.invoke('oauth:status', {} satisfies IpcRequest['oauth:status']),
     cancel: (): Promise<IpcResponse['oauth:cancel']> =>
       ipcRenderer.invoke('oauth:cancel', {} satisfies IpcRequest['oauth:cancel']),
+    submitCode: (code: string): Promise<IpcResponse['oauth:submit-code']> =>
+      ipcRenderer.invoke('oauth:submit-code', { code } satisfies IpcRequest['oauth:submit-code']),
   },
   uiState: {
     read: (scope: IpcRequest['ui-state:read']['scope']): Promise<UiState> =>

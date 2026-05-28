@@ -30,6 +30,8 @@ export function OauthAuthSection({
   const [active, setActive] = useState(false)
   const [progress, setProgress] = useState<ProgressEvent | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [pasteCode, setPasteCode] = useState('')
+  const [submittingCode, setSubmittingCode] = useState(false)
 
   useEffect(() => {
     if (!window.muses) return
@@ -77,6 +79,26 @@ export function OauthAuthSection({
     } finally {
       setActive(false)
       setProgress(null)
+      setPasteCode('')
+    }
+  }
+
+  const submitCode = async () => {
+    const code = pasteCode.trim()
+    if (!code) return
+    setSubmittingCode(true)
+    setError(null)
+    try {
+      const result = await window.muses?.oauth.submitCode(code)
+      if (result && !result.ok) {
+        setError(`提交授权码失败: ${result.error}`)
+      } else {
+        setPasteCode('')
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSubmittingCode(false)
     }
   }
 
@@ -171,6 +193,42 @@ export function OauthAuthSection({
           >
             ✖ 取消
           </button>
+        </div>
+      )}
+
+      {/* P5-5 follow-up: manual code paste fallback. Fires when pi-ai's
+        * flow asks for the auth code (browser callback couldn't reach
+        * local server — firewall, port collision, network policy). */}
+      {active && progress?.kind === 'awaiting-code' && (
+        <div className="prov-oauth-paste">
+          <p className="prov-oauth-hint">
+            从浏览器登录成功页面的 URL 中复制 <code>?code=…</code> 后的授权码，粘贴在下方:
+          </p>
+          <div className="prov-oauth-paste-row">
+            <input
+              className="settings-input"
+              type="text"
+              placeholder="粘贴授权码…"
+              value={pasteCode}
+              disabled={submittingCode}
+              onChange={(e) => setPasteCode(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  void submitCode()
+                }
+              }}
+              autoFocus
+            />
+            <button
+              type="button"
+              className="prov-oauth-btn prov-oauth-btn-primary"
+              disabled={!pasteCode.trim() || submittingCode}
+              onClick={() => void submitCode()}
+            >
+              {submittingCode ? '提交中…' : '提交授权码'}
+            </button>
+          </div>
         </div>
       )}
 

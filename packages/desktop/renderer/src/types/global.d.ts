@@ -164,6 +164,7 @@ declare global {
         start: (providerId: string) => Promise<IpcResponse['oauth:start']>
         status: () => Promise<IpcResponse['oauth:status']>
         cancel: () => Promise<IpcResponse['oauth:cancel']>
+        submitCode: (code: string) => Promise<IpcResponse['oauth:submit-code']>
       }
       uiState: {
         read: (scope: IpcRequest['ui-state:read']['scope']) => Promise<UiState>

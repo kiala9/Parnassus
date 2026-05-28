@@ -1420,6 +1420,12 @@
 .prov-oauth-progress-line { flex: 1; font: 400 11.5px var(--font-mono); color: var(--text-2); }
 .prov-oauth-success { padding: 6px 10px; color: #3aa66f; font: 500 11.5px var(--font-sans); }
 .prov-oauth-error { margin-top: 6px; padding: 6px 10px; color: #e57471; background: rgba(229, 116, 113, 0.08); border: 1px solid rgba(229, 116, 113, 0.32); border-radius: 6px; font: 400 11.5px var(--font-sans); }
+/* P5-5 follow-up — manual code paste fallback */
+.prov-oauth-paste { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.prov-oauth-paste .prov-oauth-hint { margin: 0; }
+.prov-oauth-paste code { padding: 1px 4px; background: var(--surface-hover); border-radius: 3px; font-family: var(--font-mono); font-size: 11px; }
+.prov-oauth-paste-row { display: flex; gap: 8px; align-items: center; }
+.prov-oauth-paste-row .settings-input { flex: 1; font-family: var(--font-mono); font-size: 12px; }
 
 .prov-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
 .prov-actions-spacer { flex: 1; }

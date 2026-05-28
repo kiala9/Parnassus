@@ -504,6 +504,7 @@ export interface IpcRequest {
   'oauth:start':              { providerId: string }
   'oauth:status':             Record<string, never>
   'oauth:cancel':             Record<string, never>
+  'oauth:submit-code':        { code: string }
 
   // === NEW in P2-1 — UI state ===
   'ui-state:read':            { scope: ScopeRef }
@@ -616,6 +617,7 @@ export interface IpcResponse {
   'oauth:start':              { ok: true } | { ok: false; error: 'oauth-in-progress' | 'cancelled' | 'timeout' | 'pi-ai-error'; message?: string }
   'oauth:status':             { active: false } | { active: true; providerId: string; startedAt: string; currentMessage: string }
   'oauth:cancel':             { ok: true }
+  'oauth:submit-code':        { ok: true } | { ok: false; error: 'no-pending' | 'no-active-flow' }
 
   // === NEW in P2-1 — UI state ===
   'ui-state:read':            UiState
@@ -735,5 +737,5 @@ export interface RendererEvents {
   'event:chat-token-update':  { sessionId: string; messageId: string; tokens: { prompt: number; completion: number } }
 
   // P5-5 — OAuth progress strip in ProviderForm
-  'event:oauth-progress':     { providerId: string; message: string; kind?: 'info' | 'warn' | 'error' | 'done' }
+  'event:oauth-progress':     { providerId: string; message: string; kind?: 'info' | 'warn' | 'error' | 'done' | 'awaiting-code' }
 }

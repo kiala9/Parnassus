@@ -18,7 +18,7 @@ import type { OauthStore } from './oauth-store'
 export type OauthProgressEmit = (payload: {
   providerId: string
   message: string
-  kind?: 'info' | 'warn' | 'error' | 'done'
+  kind?: 'info' | 'warn' | 'error' | 'done' | 'awaiting-code'
 }) => void
 
 export interface OauthFlowDeps {
@@ -51,6 +51,14 @@ interface ActiveFlow {
   abortController: AbortController
   startedAt: string
   currentMessage: string
+  /**
+   * P5-5 follow-up: when pi-ai's flow can't auto-redirect (firewall /
+   * port collision / network), it calls onPrompt/onManualCodeInput
+   * expecting the user to paste the authorization code from the URL.
+   * We expose this via `submitCode(code)` IPC and stash the resolver
+   * here while waiting.
+   */
+  pendingCodeResolver: ((code: string) => void) | null
 }
 
 export type StartLoginResult =
@@ -85,6 +93,22 @@ export class OauthFlow {
     return { ok: true }
   }
 
+  /**
+   * P5-5 follow-up: deliver a user-pasted authorization code into the
+   * waiting login flow. Returns no-pending if no flow is currently
+   * blocked on manual code input.
+   */
+  submitCode(input: { code: string }):
+    | { ok: true }
+    | { ok: false; error: 'no-pending' | 'no-active-flow' } {
+    if (!this.active) return { ok: false, error: 'no-active-flow' }
+    if (!this.active.pendingCodeResolver) return { ok: false, error: 'no-pending' }
+    const resolver = this.active.pendingCodeResolver
+    this.active.pendingCodeResolver = null
+    resolver(input.code.trim())
+    return { ok: true }
+  }
+
   /** Begin OAuth login for the given providerId. Returns immediately
    *  with start status; actual completion fires through emit + the
    *  provider store update on success. */
@@ -100,13 +124,36 @@ export class OauthFlow {
       abortController,
       startedAt,
       currentMessage: '初始化授权流程…',
+      pendingCodeResolver: null,
     }
     this.active = flow
 
-    const emit = (message: string, kind: 'info' | 'warn' | 'error' | 'done' = 'info') => {
+    const emit = (
+      message: string,
+      kind: 'info' | 'warn' | 'error' | 'done' | 'awaiting-code' = 'info',
+    ) => {
       flow.currentMessage = message
       this.deps.emit({ providerId: input.providerId, message, kind })
     }
+
+    // P5-5 follow-up: manual code paste fallback. pi-ai's onPrompt /
+    // onManualCodeInput callbacks return a Promise that the UI
+    // resolves via the `oauth:submit-code` IPC.
+    const awaitManualCode = () =>
+      new Promise<string>((resolve, reject) => {
+        if (abortController.signal.aborted) {
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+          return
+        }
+        flow.pendingCodeResolver = resolve
+        emit('请从浏览器复制授权码后粘贴到此处', 'awaiting-code')
+        abortController.signal.addEventListener('abort', () => {
+          if (flow.pendingCodeResolver === resolve) {
+            flow.pendingCodeResolver = null
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+          }
+        })
+      })
 
     const timeoutMs = this.deps.timeoutMs ?? 5 * 60_000
     const timeoutId = setTimeout(() => {
@@ -127,14 +174,15 @@ export class OauthFlow {
           emit('正在打开浏览器登录页…')
           void openExternal(info.url)
         },
-        onPrompt: async (_prompt: { message: string }) => {
-          // v1 does not surface manual paste UX through prompt callback.
-          // We reject — the browser flow is the primary path; users
-          // who can't auto-redirect can still use the URL shown in the
-          // inline progress strip.
-          emit('需要交互式输入，但 v1 不支持手动粘贴', 'error')
-          throw new Error('OauthFlow: onPrompt unsupported in v1')
-        },
+        // pi-ai falls back to onPrompt when its local callback server
+        // can't be reached (firewall / port / browser security). We
+        // hand off to the manual-paste path so users can copy the
+        // code from the post-auth URL and paste it in the UI.
+        onPrompt: async (_prompt: { message: string }) => awaitManualCode(),
+        // onManualCodeInput races with browser callback; either path
+        // completes the flow. Expose immediately so the user sees the
+        // paste field as soon as the browser opens.
+        onManualCodeInput: () => awaitManualCode(),
         onProgress: (message: string) => {
           emit(message)
         },
