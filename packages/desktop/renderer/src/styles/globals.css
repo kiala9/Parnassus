@@ -2664,10 +2664,10 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   padding: 6px 12px;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   font: 500 12px var(--font-sans);
   color: var(--text-3);
-  transition: all 120ms;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
 .srp-tab-btn:hover {
@@ -2685,9 +2685,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .srp-nudge {
   display: flex;
   align-items: flex-start;
-  background: rgba(225, 112, 104, 0.08);
-  border: 1px solid rgba(225, 112, 104, 0.3);
-  border-radius: 6px;
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-md);
   padding: 10px 14px;
   margin-bottom: 16px;
   font-size: 12px;
@@ -2699,12 +2699,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   flex-shrink: 0;
   margin-top: 2px;
   margin-right: 8px;
+  color: var(--brand);
 }
 
 .srp-hint {
   background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--r-md);
   padding: 10px 14px;
   margin-bottom: 16px;
   font-size: 12px;
@@ -2720,9 +2721,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--r-md);
   overflow: hidden;
-  background: var(--color-panel-muted, rgba(30, 30, 30, 0.2));
+  background: var(--color-panel-muted);
 }
 
 .srp-table-header {
@@ -2760,13 +2761,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .srp-select {
   width: 100%;
   padding: 6px 10px;
-  background: var(--color-panel-muted, #1a1a1a);
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
+  background: var(--color-app);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   font-size: 12px;
   color: var(--text-2);
   outline: none;
-  transition: border-color 120ms;
+  transition: border-color var(--t-fast) var(--ease);
 }
 
 .srp-select:focus {
@@ -2776,35 +2777,37 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .srp-class-badge {
   display: inline-block;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   font: 600 10px var(--font-mono);
+  letter-spacing: 0.03em;
   text-transform: uppercase;
+  color: var(--text-4);
 }
 
 .srp-class-badge.is-opus {
-  background: rgba(225, 172, 104, 0.15);
-  color: #e1ac68;
+  background: var(--brand-soft);
+  color: var(--brand);
 }
 
 .srp-class-badge.is-sonnet {
-  background: rgba(104, 172, 225, 0.15);
-  color: #68ace1;
+  background: var(--surface-hover-strong);
+  color: var(--text-2);
 }
 
 .srp-class-badge.is-mini {
-  background: rgba(150, 150, 150, 0.15);
-  color: var(--text-3);
+  background: var(--surface-hover);
+  color: var(--text-4);
 }
 
 .srp-input-number, .srp-input-text {
   padding: 6px 10px;
-  background: var(--color-panel-muted, #1a1a1a);
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
+  background: var(--color-app);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   font-size: 12px;
   color: var(--text-2);
   outline: none;
-  transition: border-color 120ms;
+  transition: border-color var(--t-fast) var(--ease);
 }
 
 .srp-input-number:focus, .srp-input-text:focus {
@@ -2841,9 +2844,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 
 .srp-route-card {
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--r-md);
   padding: 14px;
-  background: var(--color-panel-muted, rgba(30, 30, 30, 0.2));
+  background: var(--color-panel-muted);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2909,9 +2912,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 
 .srp-defaults-section {
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--r-md);
   padding: 14px;
-  background: var(--color-panel-muted, rgba(30, 30, 30, 0.1));
+  background: var(--color-panel-muted);
   margin-top: 12px;
 }
 
@@ -2919,10 +2922,10 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   padding: 8px 16px;
   background: var(--brand);
   border: none;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   font: 600 13px var(--font-sans);
   color: #fff;
-  transition: background 120ms;
+  transition: background var(--t-fast) var(--ease);
 }
 
 .srp-btn-primary:hover {
@@ -2933,10 +2936,10 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   padding: 8px 16px;
   background: transparent;
   border: 1px dashed var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   font: 500 12px var(--font-sans);
   color: var(--text-3);
-  transition: all 120ms;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
 .srp-btn-secondary:hover {
@@ -2948,16 +2951,17 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .srp-btn-danger {
   padding: 4px 8px;
   background: transparent;
-  border: 1px solid rgba(225, 112, 104, 0.3);
-  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
   font: 500 11px var(--font-sans);
-  color: #e57471;
-  transition: all 120ms;
+  color: var(--text-3);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
 .srp-btn-danger:hover {
-  background: rgba(225, 112, 104, 0.1);
-  border-color: #e57471;
+  background: var(--close-hover-bg);
+  border-color: transparent;
+  color: var(--close-hover-color);
 }
 
 .srp-footer-actions {
