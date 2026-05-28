@@ -76,4 +76,48 @@ describe("ComposerRoutingChip", () => {
     fireEvent.click(screen.getByText(/Manage in Settings/));
     expect(open).toHaveBeenCalledTimes(1);
   });
+
+  it("requests pipeline close when its popover opens", async () => {
+    stubWindow({
+      defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
+      routes: [],
+      allowStyleClassMixing: false,
+    });
+    const onClosePipeline = vi.fn();
+    render(
+      <ComposerRoutingChip
+        onOpenSettings={() => undefined}
+        isPipelineOpen={false}
+        onClosePipeline={onClosePipeline}
+      />,
+    );
+    await waitFor(() => screen.getByText(/routing/));
+    // open
+    fireEvent.click(screen.getByRole("button", { name: /routing/ }));
+    expect(onClosePipeline).toHaveBeenCalledTimes(1);
+    // closing again must NOT request another pipeline close
+    fireEvent.click(screen.getByRole("button", { name: /routing/ }));
+    expect(onClosePipeline).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes its popover when the pipeline drawer opens", async () => {
+    stubWindow({
+      defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
+      routes: [],
+      allowStyleClassMixing: false,
+    });
+    const { rerender } = render(
+      <ComposerRoutingChip onOpenSettings={() => undefined} isPipelineOpen={false} />,
+    );
+    await waitFor(() => screen.getByText(/routing/));
+    fireEvent.click(screen.getByRole("button", { name: /routing/ }));
+    expect(screen.getByText(/Manage in Settings/)).toBeInTheDocument();
+    // pipeline drawer opens -> chip popover must close
+    rerender(
+      <ComposerRoutingChip onOpenSettings={() => undefined} isPipelineOpen={true} />,
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/Manage in Settings/)).not.toBeInTheDocument(),
+    );
+  });
 });

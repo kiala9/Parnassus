@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useRoutingConfig } from "../../hooks/use-routing-config";
 import { MAIN_AGENTS } from "../settings/routing-main-agents";
 import { IconGitBranch } from "../icons";
@@ -6,13 +6,27 @@ import type { ModelClass } from "@muses/writing-contracts";
 
 interface Props {
   onOpenSettings: () => void;
+  /** Pipeline drawer open-state. When it opens, this popover closes (mutual exclusion). */
+  isPipelineOpen?: boolean;
+  /** Close the pipeline drawer; called when this popover opens. */
+  onClosePipeline?: () => void;
 }
 
 import { modelClassOf } from "../../utils/model-classes";
 
-export function ComposerRoutingChip({ onOpenSettings }: Props) {
+export function ComposerRoutingChip({
+  onOpenSettings,
+  isPipelineOpen,
+  onClosePipeline,
+}: Props) {
   const { config } = useRoutingConfig();
   const [popover, setPopover] = useState(false);
+
+  // Mutual exclusion: when the pipeline drawer opens, close this popover so
+  // the two top-bar floating layers never coexist.
+  useEffect(() => {
+    if (isPipelineOpen) setPopover(false);
+  }, [isPipelineOpen]);
 
   const summary = useMemo(() => {
     if (!config) return "routing: …";
@@ -39,11 +53,17 @@ export function ComposerRoutingChip({ onOpenSettings }: Props) {
     <div className="composer-routing">
       <button
         className="composer-routing-chip"
-        onClick={() => setPopover((p) => !p)}
+        onClick={() =>
+          setPopover((p) => {
+            const next = !p;
+            if (next) onClosePipeline?.();
+            return next;
+          })
+        }
         type="button"
       >
         <IconGitBranch size={12} className="composer-routing-icon" style={{ opacity: 0.8 }} />
-        <span>{summary}</span>
+        <span className="composer-routing-summary">{summary}</span>
       </button>
       {popover && config && (
         <div className="composer-routing-pop">
