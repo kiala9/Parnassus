@@ -358,6 +358,72 @@ describe('executeWithInstrumentation', () => {
     const llmCall = events.find((event) => event.type === 'llm.call')
     expect(Object.prototype.hasOwnProperty.call(llmCall, 'cost')).toBe(false)
   })
+
+  // P5-5 fix: OAuth Codex transport rejects temperature/maxTokens
+  // ("Unsupported parameter: temperature"). The OAuth dispatch path
+  // must omit them; non-OAuth keeps them.
+  it('11. OAuth Codex dispatch omits temperature + maxTokens from complete() options', async () => {
+    piAiMocks.complete.mockResolvedValue(responseWithText('codex reply'))
+    piAiMocks.getModel.mockReturnValue({
+      id: 'gpt-5.5',
+      name: 'gpt-5.5',
+      api: 'openai-codex-responses',
+      provider: 'openai-codex',
+      baseUrl: 'https://chatgpt.com/backend-api',
+      reasoning: true,
+      input: ['text'],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 400000,
+      maxTokens: 16384,
+    })
+    const oauthProfile: ProviderProfile = {
+      ...profile,
+      useOauth: true,
+      oauthTokenRef: 'ref-1',
+      apiKey: '',
+    }
+    const oauthProviderStore: ProviderStoreReadable = {
+      get: (id) => (id === 'p1' ? oauthProfile : undefined),
+      getActive: () => oauthProfile,
+      getPreset: (id) => presets.find((p) => p.id === id),
+    }
+    const oauthStore = {
+      get: () => ({ refresh: 'r', access: 'at-bearer', expires: Date.now() + 3600_000 }),
+      refresh: async () => 'at-bearer',
+    }
+    const { bus } = makeBus()
+
+    await executeWithInstrumentation(
+      oauthProviderStore,
+      bus,
+      undefined,
+      baseReq({ route: { ...baseReq().route, model: 'gpt-5.5', maxTokens: 4096 } }),
+      undefined,
+      oauthStore,
+    )
+
+    const opts = piAiMocks.complete.mock.calls[0]?.[2] as Record<string, unknown>
+    expect(opts).toBeDefined()
+    expect('temperature' in opts).toBe(false)
+    expect('maxTokens' in opts).toBe(false)
+    expect(opts.apiKey).toBe('at-bearer')
+  })
+
+  it('12. non-OAuth dispatch keeps temperature + maxTokens', async () => {
+    piAiMocks.complete.mockResolvedValue(responseWithText('reply'))
+    const { bus } = makeBus()
+
+    await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ route: { ...baseReq().route, maxTokens: 2048 } }),
+    )
+
+    const opts = piAiMocks.complete.mock.calls[0]?.[2] as Record<string, unknown>
+    expect(opts.temperature).toBe(0.7)
+    expect(opts.maxTokens).toBe(2048)
+  })
 })
 
 describe('executeStreamWithInstrumentation', () => {

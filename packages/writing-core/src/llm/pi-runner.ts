@@ -48,6 +48,42 @@ function looksLikeAuthError(err: unknown): boolean {
   return /\b401\b|unauthor|invalid_token|expired/i.test(message)
 }
 
+/**
+ * P5-5: build per-call options for pi-ai's complete() / stream().
+ *
+ * OAuth Codex (openai-codex-responses transport) rejects sampling
+ * parameters the standard OpenAI APIs accept — confirmed:
+ * "Unsupported parameter: temperature". The Codex Responses surface
+ * only honors reasoning effort (+ serviceTier / textVerbosity, which
+ * we don't set). So when the handle came through the OAuth dispatch
+ * branch (modelHandle.oauth set), fall back to the Codex-safe subset:
+ * apiKey + reasoning + signal only. Non-OAuth transports keep the
+ * full set (temperature + maxTokens).
+ *
+ * This is deliberately a hard fork by transport rather than a
+ * try/strip/retry loop: the unsupported-param set is a fixed property
+ * of the Codex API, not a per-request surprise, so omitting up front
+ * avoids a guaranteed-failed first attempt on every Codex call.
+ */
+function buildLlmCallOptions(
+  modelHandle: ModelHandle,
+  req: AgentRuntimeRequest,
+  apiKey: string,
+): Record<string, unknown> {
+  const isOauthCodex = modelHandle.oauth !== undefined
+  return {
+    apiKey,
+    ...(isOauthCodex ? {} : { temperature: req.route.temperature }),
+    ...(!isOauthCodex && req.route.maxTokens !== undefined
+      ? { maxTokens: req.route.maxTokens }
+      : {}),
+    ...(req.reasoningEffort !== undefined
+      ? { reasoning: req.reasoningEffort }
+      : {}),
+    ...(req.signal ? { signal: req.signal } : {}),
+  }
+}
+
 export async function executeWithInstrumentation(
   providerStore: ProviderStoreReadable,
   bus: EventBus,
@@ -112,17 +148,8 @@ export async function executeWithInstrumentation(
   }
 
   try {
-    const callOptions = (apiKey: string) => ({
-      apiKey,
-      temperature: req.route.temperature,
-      ...(req.route.maxTokens !== undefined
-        ? { maxTokens: req.route.maxTokens }
-        : {}),
-      ...(req.reasoningEffort !== undefined
-        ? { reasoning: req.reasoningEffort }
-        : {}),
-      ...(req.signal ? { signal: req.signal } : {}),
-    })
+    const callOptions = (apiKey: string) =>
+      buildLlmCallOptions(modelHandle, req, apiKey)
     let response
     try {
       response = await complete(
@@ -326,17 +353,7 @@ export async function executeStreamWithInstrumentation(
     const stream = piAi.stream(
       modelHandle.model,
       toPiAiContext(req, modelHandle),
-      {
-        apiKey: modelHandle.apiKey,
-        temperature: req.route.temperature,
-        ...(req.route.maxTokens !== undefined
-          ? { maxTokens: req.route.maxTokens }
-          : {}),
-        ...(req.reasoningEffort !== undefined
-          ? { reasoning: req.reasoningEffort }
-          : {}),
-        ...(req.signal ? { signal: req.signal } : {}),
-      },
+      buildLlmCallOptions(modelHandle, req, modelHandle.apiKey),
     )
 
     let finalMessage: AssistantMessage | undefined
