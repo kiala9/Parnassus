@@ -27,13 +27,31 @@ import type {
   RouteQuery,
   RouteSpec,
   RouterConfig,
+  RouterDecisionEvent,
 } from "@muses/writing-contracts";
+import type { EventBus } from "../events/event-bus.js";
 import { isProseAgent, modelClassOf } from "./model-classes.js";
+import { genId } from "../util/id.js";
+
+export interface RouterOptions {
+  bus?: EventBus;
+  bookId?: string;
+}
 
 export class Router {
-  constructor(private readonly config: RouterConfig) {}
+  constructor(
+    private readonly config: RouterConfig,
+    private readonly opts: RouterOptions = {},
+  ) {}
 
   resolve(query: RouteQuery): ResolvedRoute {
+    const resolved = this.resolveInternal(query);
+    this.emit(query, resolved);
+    this.enforceClassLock(query, resolved);
+    return resolved;
+  }
+
+  private resolveInternal(query: RouteQuery): ResolvedRoute {
     let resolved: ResolvedRoute | undefined;
     for (let i = 0; i < this.config.routes.length; i++) {
       const route = this.config.routes[i];
@@ -54,8 +72,22 @@ export class Router {
       }
     }
     if (!resolved) resolved = this.fallback();
-    this.enforceClassLock(query, resolved);
     return resolved;
+  }
+
+  private emit(query: RouteQuery, resolved: ResolvedRoute): void {
+    const { bus, bookId } = this.opts;
+    if (!bus) return;
+    const event: RouterDecisionEvent = {
+      type: "router.decision",
+      eventId: genId("evt"),
+      timestamp: new Date().toISOString(),
+      bookId: bookId ?? "unknown",
+      query,
+      resolved,
+      reason: resolved.matched ? "matched-route" : "defaults-fallback",
+    };
+    bus.emit(event);
   }
 
   /** Returns the fallback route used when no match is found. */

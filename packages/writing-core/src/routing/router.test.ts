@@ -300,3 +300,53 @@ describe("Router", () => {
     });
   });
 });
+
+import { EventBus } from "../events/event-bus.js";
+import type {
+  MusesEvent,
+  RouterDecisionEvent,
+} from "@muses/writing-contracts";
+
+function makeBus(): { bus: EventBus; events: MusesEvent[] } {
+  const events: MusesEvent[] = [];
+  const bus = new EventBus();
+  bus.onAny((e) => events.push(e));
+  return { bus, events };
+}
+
+describe("Router.resolve emit", () => {
+  it("emits router.decision reason=matched-route on a hit", () => {
+    const { bus, events } = makeBus();
+    const router = new Router(
+      makeConfig({
+        routes: [{ agent: "writer", model: "claude-opus-4", temperature: 0.8 }],
+      }),
+      { bus, bookId: "book-1" },
+    );
+    router.resolve({ agent: "writer" });
+    const decisions = events.filter(
+      (e): e is RouterDecisionEvent => e.type === "router.decision",
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]!.reason).toBe("matched-route");
+    expect(decisions[0]!.resolved.model).toBe("claude-opus-4");
+    expect(decisions[0]!.bookId).toBe("book-1");
+  });
+
+  it("emits router.decision reason=defaults-fallback on miss", () => {
+    const { bus, events } = makeBus();
+    const router = new Router(makeConfig(), { bus, bookId: "book-1" });
+    router.resolve({ agent: "auditor" });
+    const decisions = events.filter(
+      (e): e is RouterDecisionEvent => e.type === "router.decision",
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]!.reason).toBe("defaults-fallback");
+    expect(decisions[0]!.resolved.matched).toBe(false);
+  });
+
+  it("does not emit and does not throw when bus is not provided", () => {
+    const router = new Router(makeConfig());
+    expect(() => router.resolve({ agent: "writer" })).not.toThrow();
+  });
+});
