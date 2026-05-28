@@ -4,7 +4,6 @@ import remarkGfm from 'remark-gfm'
 import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
 import { ThinkingBlock } from './ThinkingBlock'
-import { resolveModelIcon } from '../../utils/model-icon'
 import type { ChatMessage, ChatMessageMetadata, ChatSegment } from '../../../../shared/session'
 
 export interface MessageProps {
@@ -69,24 +68,10 @@ const markdownComponents = {
   ),
 } as const
 
-function ModelAvatar({ respondedModel }: { respondedModel?: string | undefined }) {
-  const iconSrc = resolveModelIcon(respondedModel)
-  if (!iconSrc) {
-    return <div className="msg-avatar" aria-hidden="true">M</div>
-  }
-  return (
-    <div className="msg-avatar" aria-hidden="true">
-      <img
-        src={iconSrc}
-        alt=""
-        className="msg-avatar-icon"
-        onError={(e) => {
-          const parent = (e.target as HTMLElement).parentElement
-          if (parent) parent.textContent = 'M'
-        }}
-      />
-    </div>
-  )
+/** Extract the bare model slug from a "providerId::modelSlug" key. */
+function modelSlugOf(respondedModel?: string): string | undefined {
+  if (!respondedModel) return undefined
+  return respondedModel.split('::')[1] ?? respondedModel
 }
 
 function MsgContent({ content }: { content: string }) {
@@ -258,9 +243,10 @@ export function Message({
   const segments: ChatSegment[] = msg.segments ?? [{ kind: 'text', text: msg.content }]
   const isPending = msg.pending === true
 
+  const modelSlug = modelSlugOf(metadata?.respondedModel)
+
   return (
     <div className="msg msg-assistant" data-msg-id={msgId} data-pending={isPending}>
-      <ModelAvatar respondedModel={metadata?.respondedModel} />
       <div className="msg-body">
         <div className="msg-segments">
           {segments.map((seg, i) => {
@@ -308,16 +294,21 @@ export function Message({
         </div>
         {msg.aborted && <span className="msg-status msg-status-aborted">⏸ 已中止</span>}
         {msg.error && <span className="msg-status msg-status-error">✗ 流式中断: {msg.error}</span>}
-        {msg.cost !== undefined && (
-          <span
-            className="msg-cost-chip"
-            title="本次响应费用"
-            aria-label={`本次响应费用 $${msg.cost.toFixed(4)}`}
-          >
-            ${msg.cost.toFixed(4)}
-          </span>
+        {/* Byline footer: model slug · cost · time, one muted row. The
+         * `·` dividers are CSS pseudo-elements between present items, so
+         * missing fields (e.g. legacy msg without cost/model) don't leave
+         * dangling separators. */}
+        {(modelSlug || msg.cost !== undefined || time) && (
+          <div className="msg-footer">
+            {time && <span className="msg-footer-time">{time}</span>}
+            {modelSlug && <span className="msg-footer-model">{modelSlug}</span>}
+            {msg.cost !== undefined && (
+              <span className="msg-footer-cost" title="本次响应费用">
+                ${msg.cost.toFixed(4)}
+              </span>
+            )}
+          </div>
         )}
-        {time && <span className="msg-time">{time}</span>}
         {showSC && <InlineSideChat onClose={() => setShowSC(false)} />}
         <MessageActions
           role="assistant"

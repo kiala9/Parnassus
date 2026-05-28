@@ -99,7 +99,7 @@ describe('Message.tsx - assistant segments', () => {
   it('hides cost chip when msg.cost is undefined', () => {
     const msg = { id: 'm', role: 'assistant', content: 'hi', createdAt: 't' } as ChatMessage
     const { container } = render(<Message msg={msg} />)
-    expect(container.querySelector('.msg-cost-chip')).toBeNull()
+    expect(container.querySelector('.msg-footer-cost')).toBeNull()
   })
 
   it('renders $0.0000 when msg.cost is 0', () => {
@@ -123,13 +123,13 @@ describe('Message.tsx - assistant segments', () => {
   it('does NOT render cost chip on user messages', () => {
     const msg = { id: 'm', role: 'user', content: 'hi', createdAt: 't', cost: 0.001 } as ChatMessage
     const { container } = render(<Message msg={msg} />)
-    expect(container.querySelector('.msg-cost-chip')).toBeNull()
+    expect(container.querySelector('.msg-footer-cost')).toBeNull()
   })
 
   it('cost chip carries title="本次响应费用" for accessibility', () => {
     const msg = { id: 'm', role: 'assistant', content: 'hi', createdAt: 't', cost: 0.001 } as ChatMessage
     const { container } = render(<Message msg={msg} />)
-    const chip = container.querySelector('.msg-cost-chip')
+    const chip = container.querySelector('.msg-footer-cost')
     expect(chip?.getAttribute('title')).toBe('本次响应费用')
   })
 })
