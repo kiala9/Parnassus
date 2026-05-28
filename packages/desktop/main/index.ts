@@ -289,13 +289,41 @@ void app.whenReady().then(async () => {
       // ProviderDetail.tsx:43). Upsert here: try update first; if not
       // found, configure the preset by promoting the draft to a real
       // profile with useOauth + oauthTokenRef set.
+      // Helper: build codex catalog ModelEntry[] from pi-ai for a given preset.
+      const codexCatalogFor = (oauthProviderKey: string | undefined): ModelEntry[] => {
+        if (!oauthProviderKey) return []
+        return getModels(
+          oauthProviderKey as Parameters<typeof getModels>[0],
+        ).map((m) => ({
+          slug: m.id,
+          name: m.id,
+          capabilities: [],
+          enabled: true,
+        }))
+      }
+
       const existing = providerStore
         .listWithKeys()
         .find((p) => p.id === providerId)
       if (existing) {
+        // Existing profile path. Flip useOauth + tokenRef AND merge
+        // the codex catalog into models (preserve user customizations:
+        // keep all existing entries, add only new codex slugs that
+        // aren't present yet). Re-authorize on an OAuth-already-
+        // enabled profile is a no-op for models.
+        const preset =
+          existing.kind === 'preset' && existing.presetId
+            ? PRESET_CATALOG.find((p) => p.id === existing.presetId)
+            : undefined
+        const codexModels = codexCatalogFor(preset?.oauthProviderKey)
+        const existingSlugs = new Set(existing.models.map((m) => m.slug))
+        const additions = codexModels.filter((m) => !existingSlugs.has(m.slug))
         providerStore.update(providerId, {
           useOauth: true,
           oauthTokenRef,
+          ...(additions.length > 0
+            ? { models: [...existing.models, ...additions] }
+            : {}),
         })
       } else {
         const preset = PRESET_CATALOG.find((p) => p.id === providerId)
@@ -311,16 +339,7 @@ void app.whenReady().then(async () => {
         // defaultModels (gpt-5 + gpt-5-mini which are openai-
         // completions models, not Codex). Falls back to defaultModels
         // when getModels has no entries (custom OAuth provider).
-        const codexModels: ModelEntry[] = preset.oauthProviderKey
-          ? getModels(
-              preset.oauthProviderKey as Parameters<typeof getModels>[0],
-            ).map((m) => ({
-              slug: m.id,
-              name: m.id,
-              capabilities: [],
-              enabled: true,
-            }))
-          : []
+        const codexModels = codexCatalogFor(preset.oauthProviderKey)
         const models =
           codexModels.length > 0
             ? codexModels
