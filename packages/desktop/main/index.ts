@@ -25,6 +25,7 @@ import { bookManager } from './book/book-manager'
 import { bookStore } from './book/book-store'
 import { BookWatcher } from './book/book-watcher'
 import { providerStore } from './providers/provider-store'
+import { PRESET_CATALOG } from './providers/preset-catalog'
 import { PipelineHost } from './pipeline-host'
 import { maybeSeedTestProvider } from './dev-seed'
 
@@ -279,10 +280,44 @@ void app.whenReady().then(async () => {
     store: oauthStore,
     broadcast: makeBroadcast(),
     onLoginSuccess: ({ providerId, oauthTokenRef }) => {
-      providerStore.update(providerId, {
-        useOauth: true,
-        oauthTokenRef,
-      })
+      // P5-5 follow-up: providerId may be either (a) a configured
+      // ProviderProfile.id, OR (b) a preset.id when the user clicks
+      // OAuth on a preset-draft (未启用) that hasn't been saved yet.
+      // ProviderDetail builds drafts with id === preset.id (see
+      // ProviderDetail.tsx:43). Upsert here: try update first; if not
+      // found, configure the preset by promoting the draft to a real
+      // profile with useOauth + oauthTokenRef set.
+      const existing = providerStore
+        .listWithKeys()
+        .find((p) => p.id === providerId)
+      if (existing) {
+        providerStore.update(providerId, {
+          useOauth: true,
+          oauthTokenRef,
+        })
+      } else {
+        const preset = PRESET_CATALOG.find((p) => p.id === providerId)
+        if (!preset) {
+          throw new Error(
+            `onLoginSuccess: providerId '${providerId}' is neither a configured profile nor a preset id`,
+          )
+        }
+        providerStore.add({
+          id: preset.id,
+          label: preset.label,
+          kind: 'preset',
+          presetId: preset.id,
+          baseURL: preset.baseURL,
+          apiKeySource: preset.envVar ? 'env' : 'manual',
+          ...(preset.envVar ? { apiKeyEnv: preset.envVar } : {}),
+          apiKey: '',
+          models: preset.defaultModels.map((m) => ({ ...m, enabled: true })),
+          temperature: 0.7,
+          isEnabled: true,
+          useOauth: true,
+          oauthTokenRef,
+        })
+      }
       // Broadcast event:provider-changed so ProviderForm re-renders
       // from the patched profile + flipped state.
       const broadcast = makeBroadcast()
