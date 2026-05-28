@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { EventBus } from "../events/event-bus.js";
 import { DecisionsLog } from "./decisions-log.js";
+import type { RouterDecisionEvent } from "@muses/writing-contracts";
+
 
 describe("DecisionsLog", () => {
   let tmp: string;
@@ -134,5 +136,32 @@ describe("DecisionsLog", () => {
     });
     const lines = readFileSync(log.filePath(), "utf-8").trim().split("\n");
     expect(lines).toHaveLength(1);
+  });
+
+  it("records router.decision events into decisions.jsonl by default", () => {
+    const log = new DecisionsLog({ rootDir: tmp });
+    log.attach(bus);
+
+    const event: RouterDecisionEvent = {
+      type: "router.decision",
+      eventId: "evt-1",
+      timestamp: "2026-05-28T10:00:00.000Z",
+      bookId: "book-1",
+      query: { agent: "writer" },
+      resolved: {
+        matched: false,
+        provider: "anthropic",
+        model: "claude-sonnet-4",
+        temperature: 0.7,
+      },
+      reason: "defaults-fallback",
+    };
+    bus.emit(event);
+
+    const lines = readFileSync(log.filePath(), "utf-8").trim().split("\n");
+    expect(lines).toHaveLength(1);
+    const parsed = JSON.parse(lines[0]!);
+    expect(parsed.type).toBe("router.decision");
+    expect(parsed.resolved.model).toBe("claude-sonnet-4");
   });
 });
