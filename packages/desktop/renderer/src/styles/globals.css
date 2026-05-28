@@ -2625,3 +2625,337 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   background: var(--surface-hover-strong);
   color: var(--text-1);
 }
+
+/* ── Settings Routing Page (srp-*) ────────────────────────────── */
+.srp-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 16px 20px;
+  overflow-y: auto;
+  color: var(--text-2);
+}
+
+.srp-loading {
+  padding: 40px;
+  text-align: center;
+  color: var(--text-4);
+  font: 400 13px var(--font-sans);
+}
+
+.srp-header-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 8px;
+}
+
+.srp-tab-btn {
+  padding: 6px 12px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font: 500 12px var(--font-sans);
+  color: var(--text-3);
+  transition: all 120ms;
+}
+
+.srp-tab-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.srp-tab-btn.is-active {
+  background: var(--surface-hover-strong);
+  border-color: var(--border);
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.srp-nudge {
+  display: flex;
+  align-items: flex-start;
+  background: rgba(225, 112, 104, 0.08);
+  border: 1px solid rgba(225, 112, 104, 0.3);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-1);
+}
+
+.srp-nudge-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  margin-right: 8px;
+}
+
+.srp-hint {
+  background: var(--surface-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.srp-body-content {
+  flex: 1;
+}
+
+.srp-simple-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--color-panel-muted, rgba(30, 30, 30, 0.2));
+}
+
+.srp-table-header {
+  display: grid;
+  grid-template-columns: 120px 1fr 100px 120px;
+  padding: 10px 14px;
+  background: var(--surface-hover);
+  border-bottom: 1px solid var(--border-subtle);
+  font: 600 12px var(--font-sans);
+  color: var(--text-3);
+}
+
+.srp-table-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.srp-table-row {
+  display: grid;
+  grid-template-columns: 120px 1fr 100px 120px;
+  padding: 10px 14px;
+  align-items: center;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.srp-table-row:last-child {
+  border-bottom: none;
+}
+
+.srp-agent-name {
+  font: 500 13px var(--font-sans);
+  color: var(--text-1);
+}
+
+.srp-select {
+  width: 100%;
+  padding: 6px 10px;
+  background: var(--color-panel-muted, #1a1a1a);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-2);
+  outline: none;
+  transition: border-color 120ms;
+}
+
+.srp-select:focus {
+  border-color: var(--brand);
+}
+
+.srp-class-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font: 600 10px var(--font-mono);
+  text-transform: uppercase;
+}
+
+.srp-class-badge.is-opus {
+  background: rgba(225, 172, 104, 0.15);
+  color: #e1ac68;
+}
+
+.srp-class-badge.is-sonnet {
+  background: rgba(104, 172, 225, 0.15);
+  color: #68ace1;
+}
+
+.srp-class-badge.is-mini {
+  background: rgba(150, 150, 150, 0.15);
+  color: var(--text-3);
+}
+
+.srp-input-number, .srp-input-text {
+  padding: 6px 10px;
+  background: var(--color-panel-muted, #1a1a1a);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-2);
+  outline: none;
+  transition: border-color 120ms;
+}
+
+.srp-input-number:focus, .srp-input-text:focus {
+  border-color: var(--brand);
+}
+
+.srp-input-number {
+  width: 80px;
+}
+
+.srp-input-text {
+  width: 100%;
+}
+
+.srp-advanced-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.srp-section-title {
+  font: 600 13px var(--font-sans);
+  color: var(--text-1);
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 4px;
+}
+
+.srp-routes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.srp-route-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 14px;
+  background: var(--color-panel-muted, rgba(30, 30, 30, 0.2));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.srp-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 8px;
+}
+
+.srp-card-title {
+  font: 600 12px var(--font-sans);
+  color: var(--text-2);
+}
+
+.srp-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.srp-form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.srp-label {
+  font: 500 11px var(--font-sans);
+  color: var(--text-3);
+}
+
+.srp-condition-section {
+  border-top: 1px dashed var(--border-subtle);
+  padding-top: 10px;
+  margin-top: 4px;
+}
+
+.srp-condition-title {
+  font: 600 11px var(--font-sans);
+  color: var(--text-3);
+  margin-bottom: 8px;
+}
+
+.srp-range-inputs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.srp-range-inputs .srp-input-number {
+  flex: 1;
+  width: 100%;
+}
+
+.srp-range-sep {
+  font-size: 11px;
+  color: var(--text-4);
+}
+
+.srp-defaults-section {
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 14px;
+  background: var(--color-panel-muted, rgba(30, 30, 30, 0.1));
+  margin-top: 12px;
+}
+
+.srp-btn-primary {
+  padding: 8px 16px;
+  background: var(--brand);
+  border: none;
+  border-radius: 4px;
+  font: 600 13px var(--font-sans);
+  color: #fff;
+  transition: background 120ms;
+}
+
+.srp-btn-primary:hover {
+  background: var(--brand-hover);
+}
+
+.srp-btn-secondary {
+  padding: 8px 16px;
+  background: transparent;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  font: 500 12px var(--font-sans);
+  color: var(--text-3);
+  transition: all 120ms;
+}
+
+.srp-btn-secondary:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+  background: var(--surface-hover);
+}
+
+.srp-btn-danger {
+  padding: 4px 8px;
+  background: transparent;
+  border: 1px solid rgba(225, 112, 104, 0.3);
+  border-radius: 4px;
+  font: 500 11px var(--font-sans);
+  color: #e57471;
+  transition: all 120ms;
+}
+
+.srp-btn-danger:hover {
+  background: rgba(225, 112, 104, 0.1);
+  border-color: #e57471;
+}
+
+.srp-footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 20px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
+}
+

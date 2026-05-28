@@ -5,6 +5,8 @@ import { ProviderDetail } from './ProviderDetail'
 import { SettingsLogsPage } from './SettingsLogsPage'
 import { SettingsPromptsPage } from './SettingsPromptsPage'
 import { SettingsSkillsPage } from './SettingsSkillsPage'
+import { SettingsRoutingPage } from './SettingsRoutingPage'
+
 
 export interface SettingsModalProps {
   onClose: () => void
@@ -12,7 +14,7 @@ export interface SettingsModalProps {
   initialSelectedId?: string
 }
 
-type Page = 'providers' | 'prompts' | 'skills' | 'logs'
+type Page = 'providers' | 'routing' | 'prompts' | 'skills' | 'logs'
 
 interface PageMeta {
   id: Page
@@ -23,6 +25,7 @@ interface PageMeta {
 
 const PAGES: PageMeta[] = [
   { id: 'providers', label: 'Providers', hint: '模型来源、API key、采样参数', Icon: IconSettings },
+  { id: 'routing',   label: 'Routing',   hint: '配置智能体模型的条件路由', Icon: IconSettings },
   { id: 'prompts',   label: '提示词',     hint: '内置预设 + 自定义指令',         Icon: IconSparkle },
   { id: 'skills',    label: 'Skills',    hint: '可激活的写作技能包',           Icon: IconSparkle },
   { id: 'logs',      label: '日志',       hint: '请求记录与错误追踪',           Icon: IconTerminal },
@@ -104,6 +107,7 @@ export function SettingsModal({ onClose, initialPage = 'providers', initialSelec
                 {...(initialSelectedId !== undefined ? { initialSelectedId } : {})}
               />
             )}
+            {page === 'routing' && <SettingsRoutingPage />}
             {page === 'logs' && <SettingsLogsPage />}
           </div>
         </section>
