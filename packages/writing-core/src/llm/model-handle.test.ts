@@ -18,13 +18,13 @@ vi.mock('@earendil-works/pi-ai', () => ({
         input: ['text'],
       }
     }
-    if (provider === 'openai-codex-responses' && slug === 'gpt-5') {
+    if (provider === 'openai-codex' && slug === 'gpt-5') {
       return {
         id: 'gpt-5',
         name: 'GPT-5 (Codex)',
-        api: 'openai-responses',
-        provider: 'openai-codex-responses',
-        baseUrl: 'https://chatgpt.com/backend-api/codex',
+        api: 'openai-codex-responses',
+        provider: 'openai-codex',
+        baseUrl: 'https://chatgpt.com/backend-api',
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: 400000,
         maxTokens: 16384,
@@ -151,7 +151,7 @@ describe('getModelHandle', () => {
     expect(result.api).toBe('openai-responses')
     expect(result.apiKey).toBe('at-bearer-xyz')
     expect(result.oauth).toEqual({ providerKey: 'openai-codex', tokenRef: 'ref-token-123' })
-    expect(result.model.provider).toBe('openai-codex-responses')
+    expect(result.model.provider).toBe('openai-codex')
     expect(store.get).toHaveBeenCalledWith('ref-token-123')
   })
 

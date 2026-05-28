@@ -121,10 +121,13 @@ export function getModelHandle(
     if (profile.kind !== 'preset') {
       throw new Error('OAuthUnsupportedPreset: OAuth dispatch requires preset profile');
     }
-    const piHit = looseGetModel('openai-codex-responses', modelSlug);
+    // pi-ai's MODELS catalog is keyed by `provider` (e.g. 'openai-codex'),
+    // NOT by `api` (e.g. 'openai-codex-responses'). preset.oauthProviderKey
+    // IS the provider key. Use it directly.
+    const piHit = looseGetModel(preset.oauthProviderKey, modelSlug);
     if (!piHit) {
       throw new Error(
-        `OAuthUnknownModel: openai-codex-responses has no model ${modelSlug}`,
+        `OAuthUnknownModel: ${preset.oauthProviderKey} has no model ${modelSlug}`,
       );
     }
     // Force api='openai-responses' (Codex transport) + use the OAuth-
