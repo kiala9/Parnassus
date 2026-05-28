@@ -13,7 +13,7 @@
 
 import { z } from "zod";
 import { PipelinePhaseSchema, TransitionTriggerSchema } from "./pipeline.js";
-import { ResolvedRouteSchema } from "./routing.js";
+import { ResolvedRouteSchema, RouteQuerySchema } from "./routing.js";
 import { TokenUsageSchema } from "./agent.js";
 import { StyleDriftSchema } from "./style.js";
 
@@ -180,6 +180,26 @@ export const StyleDriftEventSchema = z.object({
 export type StyleDriftEvent = z.infer<typeof StyleDriftEventSchema>;
 
 // ---------------------------------------------------------------------------
+// Router decision (every Router.resolve outcome, matched or fallback)
+// ---------------------------------------------------------------------------
+
+export const RouterDecisionReasonSchema = z.enum([
+  "matched-route",
+  "defaults-fallback",
+]);
+
+export const RouterDecisionEventSchema = z.object({
+  type: z.literal("router.decision"),
+  ...BaseEventFields,
+  query: RouteQuerySchema,
+  resolved: ResolvedRouteSchema,
+  reason: RouterDecisionReasonSchema,
+});
+
+export type RouterDecisionReason = z.infer<typeof RouterDecisionReasonSchema>;
+export type RouterDecisionEvent = z.infer<typeof RouterDecisionEventSchema>;
+
+// ---------------------------------------------------------------------------
 // Discriminated union
 // ---------------------------------------------------------------------------
 
@@ -192,6 +212,7 @@ export const MusesEventSchema = z.discriminatedUnion("type", [
   AuditLifecycleEventSchema,
   SnapshotEventSchema,
   StyleDriftEventSchema,
+  RouterDecisionEventSchema,
 ]);
 
 export type MusesEvent = z.infer<typeof MusesEventSchema>;

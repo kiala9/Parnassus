@@ -15,6 +15,10 @@ import {
   LlmCallEventSchema,
   DegradationEventSchema,
   MusesEventSchema,
+  MusesEvent,
+  MusesEventType,
+  RouterDecisionEventSchema,
+  RouterDecisionEvent,
   RouterConfigSchema,
   PipelinePhaseSchema,
   isAllowedTransition,
@@ -282,5 +286,55 @@ describe("events: archivePath additions", () => {
         actor: "user",
       }),
     ).not.toThrow();
+  });
+});
+
+describe("RouterDecisionEvent", () => {
+  const validEvent = {
+    type: "router.decision" as const,
+    eventId: "evt-1",
+    timestamp: "2026-05-28T10:00:00.000Z",
+    bookId: "book-1",
+    query: { agent: "writer", chapterTag: "climax" as const },
+    resolved: {
+      matched: true,
+      matchedIndex: 0,
+      provider: "anthropic",
+      model: "claude-opus-4",
+      temperature: 0.8,
+    },
+    reason: "matched-route" as const,
+  };
+
+  it("parses a valid matched-route event", () => {
+    const parsed = RouterDecisionEventSchema.safeParse(validEvent);
+    expect(parsed.success).toBe(true);
+  });
+
+  it("parses a defaults-fallback event", () => {
+    const parsed = RouterDecisionEventSchema.safeParse({
+      ...validEvent,
+      reason: "defaults-fallback",
+      resolved: { ...validEvent.resolved, matched: false, matchedIndex: undefined },
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects an unknown reason", () => {
+    const parsed = RouterDecisionEventSchema.safeParse({
+      ...validEvent,
+      reason: "magic",
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("is a member of the MusesEvent union", () => {
+    const parsed = MusesEventSchema.safeParse(validEvent);
+    expect(parsed.success).toBe(true);
+  });
+
+  it("MusesEventType derive includes router.decision", () => {
+    const t: MusesEventType = "router.decision";
+    expect(t).toBe("router.decision");
   });
 });
