@@ -2976,26 +2976,31 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .composer-routing {
   position: relative;
   display: flex;
-  margin: 10px 14px 2px;
 }
 
 .composer-routing-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 10px;
-  background: var(--surface-hover);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-pill);
+  gap: 5px;
+  height: 25px;
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   color: var(--text-3);
-  font: 500 11px var(--font-sans);
+  font: 400 11px var(--font-mono);
   cursor: pointer;
   transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
 }
+.composer-routing-summary {
+  max-width: 168px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .composer-routing-chip:hover {
-  background: var(--surface-hover-strong);
+  background: var(--surface-hover);
   border-color: var(--border-default);
   color: var(--text-2);
 }
@@ -3007,7 +3012,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .composer-routing-pop {
   position: absolute;
   top: calc(100% + 4px);
-  left: 0;
+  right: 0;
+  left: auto;
   width: 240px;
   background: var(--color-panel);
   border: 1px solid var(--border-default);
