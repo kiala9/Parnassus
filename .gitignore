@@ -35,6 +35,10 @@ Thumbs.db
 .parnassus-a11y/
 .parnassus-a11y-p1/
 .superpowers/
+# Isolated sub-project worktrees (git worktree add / EnterWorktree land here).
+# Each is an embedded checkout; never track them (git add -A would pull them
+# in as submodule gitlinks — see feedback_git_add_dash_a_violation memory).
+.claude/worktrees/
 
 # Coding agent byproducts — do NOT track (per user policy)
 # Includes: prompt staging files, design-package extracts, ad-hoc screenshots,
