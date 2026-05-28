@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { IconSparkle, IconTool, IconUser } from '../icons'
+import { modelSlugOf } from '../canvas/Message'
 import { RsTabs, type RsTab } from './RsTabs'
 import { useSession } from '../../hooks/use-session'
 import type { ChatMessage, SessionEvent } from '../../../../shared/session'
@@ -21,19 +22,28 @@ function TranscriptChat({ messages }: { messages: ChatMessage[] }) {
   }
   return (
     <div className="rs-chat">
-      {messages.map((m) => (
-        <div key={m.id} className={`rs-chat-msg rs-chat-${m.role}`}>
-          <div className="rs-chat-bubble">{m.content}</div>
-          <span className="rs-chat-meta">
-            <span className="rs-chat-time">{formatTime(m.createdAt)}</span>
-            {m.role === 'assistant' && m.cost !== undefined && (
-              <span className="rs-chat-cost" title="本次响应费用">
-                ${m.cost.toFixed(4)}
-              </span>
-            )}
-          </span>
-        </div>
-      ))}
+      {messages.map((m) => {
+        const slug =
+          m.role === 'assistant' ? modelSlugOf(m.metadata?.respondedModel) : undefined
+        return (
+          <div key={m.id} className={`rs-chat-msg rs-chat-${m.role}`}>
+            <div className="rs-chat-bubble">{m.content}</div>
+            <span className="rs-chat-meta">
+              <span className="rs-chat-time">{formatTime(m.createdAt)}</span>
+              {slug && (
+                <span className="rs-chat-model" title={slug}>
+                  {slug}
+                </span>
+              )}
+              {m.role === 'assistant' && m.cost !== undefined && (
+                <span className="rs-chat-cost" title="本次响应费用">
+                  ${m.cost.toFixed(4)}
+                </span>
+              )}
+            </span>
+          </div>
+        )
+      })}
     </div>
   )
 }

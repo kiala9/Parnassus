@@ -69,7 +69,7 @@ const markdownComponents = {
 } as const
 
 /** Extract the bare model slug from a "providerId::modelSlug" key. */
-function modelSlugOf(respondedModel?: string): string | undefined {
+export function modelSlugOf(respondedModel?: string): string | undefined {
   if (!respondedModel) return undefined
   return respondedModel.split('::')[1] ?? respondedModel
 }

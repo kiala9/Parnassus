@@ -119,3 +119,55 @@ describe('TranscriptDivision cost render (P5-4 T7)', () => {
     }
   })
 })
+
+describe('TranscriptDivision model-slug byline (P5 wrap-up)', () => {
+  it('chat view: shows model slug (decoded from respondedModel) for assistant messages', () => {
+    ;(useSession as any).mockReturnValue(
+      fakeSession({
+        messages: [
+          {
+            id: 'm', role: 'assistant', content: 'hi',
+            createdAt: '2026-05-28T14:32:21.000Z',
+            cost: 0.0023,
+            metadata: { respondedModel: 'openai::gpt-5.4' },
+          },
+        ],
+      }),
+    )
+    const { container } = render(<TranscriptDivision activeSessionId="s" />)
+    const model = container.querySelector('.rs-chat-model')
+    expect(model?.textContent).toBe('gpt-5.4')
+  })
+
+  it('chat view: omits model slug when respondedModel is absent', () => {
+    ;(useSession as any).mockReturnValue(
+      fakeSession({
+        messages: [
+          {
+            id: 'm', role: 'assistant', content: 'hi',
+            createdAt: '2026-05-28T14:32:21.000Z',
+            cost: 0.0023,
+          },
+        ],
+      }),
+    )
+    const { container } = render(<TranscriptDivision activeSessionId="s" />)
+    expect(container.querySelector('.rs-chat-model')).toBeNull()
+  })
+
+  it('chat view: does NOT render model slug on user messages (even if respondedModel set)', () => {
+    ;(useSession as any).mockReturnValue(
+      fakeSession({
+        messages: [
+          {
+            id: 'u', role: 'user', content: 'hi',
+            createdAt: '2026-05-28T14:32:00.000Z',
+            metadata: { respondedModel: 'openai::gpt-5.4' },
+          },
+        ],
+      }),
+    )
+    const { container } = render(<TranscriptDivision activeSessionId="s" />)
+    expect(container.querySelector('.rs-chat-model')).toBeNull()
+  })
+})
