@@ -281,6 +281,17 @@ void app.whenReady().then(async () => {
   wireOauthHandlers({
     store: oauthStore,
     broadcast: makeBroadcast(),
+    resolveOauthProviderKey: (providerId) => {
+      // Configured profile → its preset's key; else treat providerId as a
+      // preset id (preset-draft OAuth). Throw if neither carries a key.
+      const profile = providerStore.listWithKeys().find((p) => p.id === providerId)
+      const presetId = profile?.presetId ?? providerId
+      const preset = PRESET_CATALOG.find((p) => p.id === presetId)
+      if (!preset?.oauthProviderKey) {
+        throw new Error(`resolveOauthProviderKey: no OAuth provider key for '${providerId}'`)
+      }
+      return preset.oauthProviderKey
+    },
     onLoginSuccess: ({ providerId, oauthTokenRef }) => {
       // P5-5 follow-up: providerId may be either (a) a configured
       // ProviderProfile.id, OR (b) a preset.id when the user clicks

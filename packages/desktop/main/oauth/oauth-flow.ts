@@ -11,9 +11,10 @@
  * design.md §4.
  */
 import { shell } from 'electron'
-import { openaiCodexOAuthProvider } from '@earendil-works/pi-ai/oauth'
 import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
 import type { OauthStore } from './oauth-store'
+import { getOAuthProvider } from './oauth-providers'
+import type { OAuthProviderKey } from '../../shared/ipc-contract'
 
 export type OauthProgressEmit = (payload: {
   providerId: string
@@ -31,6 +32,11 @@ export interface OauthFlowDeps {
    * updated.
    */
   onLoginSuccess: (input: { providerId: string; oauthTokenRef: string }) => void
+  /** Resolve the pi-ai OAuth provider key for a given providerId
+   *  (ProviderProfile.presetId → PRESET_CATALOG.oauthProviderKey, or a
+   *  bare preset id for preset-drafts). Injected so the flow stays
+   *  provider-agnostic. */
+  resolveOauthProviderKey: (providerId: string) => OAuthProviderKey
   /** Default 5 * 60_000 ms. Tests override to keep wall-clock cheap. */
   timeoutMs?: number
   /** For tests: override the actual login function. */
@@ -189,12 +195,13 @@ export class OauthFlow {
         signal: abortController.signal,
       }
 
+      const oauthProviderKey = this.deps.resolveOauthProviderKey(input.providerId)
       const credentials = this.deps.loginOverride
         ? await this.deps.loginOverride(callbacks)
-        : await openaiCodexOAuthProvider.login(callbacks)
+        : await getOAuthProvider(oauthProviderKey).login(callbacks)
 
       emit('授权码已收到，正在交换 token…')
-      const ref = this.deps.store.save(input.providerId, credentials)
+      const ref = this.deps.store.save(input.providerId, credentials, oauthProviderKey)
       emit('授权完成，绑定中…')
       this.deps.onLoginSuccess({ providerId: input.providerId, oauthTokenRef: ref })
       emit('授权成功', 'done')

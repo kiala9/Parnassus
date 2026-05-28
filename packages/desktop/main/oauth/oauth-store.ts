@@ -100,9 +100,17 @@ export class OauthStore {
       const encrypted = safeStorage
         .encryptString(JSON.stringify(credentials))
         .toString('base64')
-      store.credentials[ref] = { providerId, oauthProviderKey, encrypted }
+      store.credentials[ref] = {
+        providerId,
+        ...(oauthProviderKey ? { oauthProviderKey } : {}),
+        encrypted,
+      }
     } else {
-      store.credentials[ref] = { providerId, oauthProviderKey, plaintext: credentials }
+      store.credentials[ref] = {
+        providerId,
+        ...(oauthProviderKey ? { oauthProviderKey } : {}),
+        plaintext: credentials,
+      }
     }
     this.writeBack(store)
     return ref
@@ -133,9 +141,17 @@ export class OauthStore {
       const encrypted = safeStorage
         .encryptString(JSON.stringify(credentials))
         .toString('base64')
-      store.credentials[ref] = { providerId: entry.providerId, oauthProviderKey: entry.oauthProviderKey, encrypted }
+      store.credentials[ref] = {
+        providerId: entry.providerId,
+        ...(entry.oauthProviderKey ? { oauthProviderKey: entry.oauthProviderKey } : {}),
+        encrypted,
+      }
     } else {
-      store.credentials[ref] = { providerId: entry.providerId, oauthProviderKey: entry.oauthProviderKey, plaintext: credentials }
+      store.credentials[ref] = {
+        providerId: entry.providerId,
+        ...(entry.oauthProviderKey ? { oauthProviderKey: entry.oauthProviderKey } : {}),
+        plaintext: credentials,
+      }
     }
     this.writeBack(store)
   }

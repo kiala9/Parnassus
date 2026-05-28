@@ -17,6 +17,7 @@ import { ipcMain } from 'electron'
 import type {
   IpcRequest,
   IpcResponse,
+  OAuthProviderKey,
   RendererEvents,
 } from '../../shared/ipc-contract'
 import { OauthFlow } from '../oauth/oauth-flow'
@@ -26,6 +27,7 @@ export interface OauthHandlersDeps {
   store: OauthStore
   /** Updates ProviderProfile.useOauth + oauthTokenRef after successful login + broadcasts session-updated. */
   onLoginSuccess: (input: { providerId: string; oauthTokenRef: string }) => void
+  resolveOauthProviderKey: (providerId: string) => OAuthProviderKey
   /** Broadcasts to all renderer windows. Use makeBroadcast() from session-handlers. */
   broadcast: <TName extends keyof RendererEvents>(channel: TName, payload: RendererEvents[TName]) => void
 }
@@ -34,6 +36,7 @@ export function wireOauthHandlers(deps: OauthHandlersDeps): OauthFlow {
   const flow = new OauthFlow({
     store: deps.store,
     onLoginSuccess: deps.onLoginSuccess,
+    resolveOauthProviderKey: deps.resolveOauthProviderKey,
     emit: (payload) => {
       deps.broadcast('event:oauth-progress', payload)
     },

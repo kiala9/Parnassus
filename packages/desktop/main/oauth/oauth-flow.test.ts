@@ -1,6 +1,19 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
 import { OauthFlow, type OauthFlowDeps } from './oauth-flow'
+import type { OauthStore } from './oauth-store'
+import { OAUTH_PROVIDERS } from './oauth-providers'
+
+const mockedOAuthProviders = vi.hoisted(() => {
+  const anthropicLogin = vi.fn(async () => ({ refresh: 'an-r', access: 'an-a', expires: Date.now() + 3600_000 }))
+  return {
+    'openai-codex': {
+      login: vi.fn(async () => ({ refresh: 'cx-r', access: 'cx-a', expires: Date.now() + 3600_000 })),
+      refresh: vi.fn(),
+    },
+    anthropic: { login: anthropicLogin, refresh: vi.fn() },
+  }
+})
 
 vi.mock('electron', () => ({
   shell: { openExternal: vi.fn(async () => undefined) },
@@ -10,6 +23,17 @@ vi.mock('electron', () => ({
     encryptString: (s: string) => Buffer.from(s, 'utf-8'),
     decryptString: (b: Buffer) => b.toString('utf-8'),
   },
+}))
+
+vi.mock('@earendil-works/pi-ai/oauth', () => ({
+  openaiCodexOAuthProvider: {
+    login: vi.fn(async () => ({ refresh: 'legacy-r', access: 'legacy-a', expires: Date.now() + 3600_000 })),
+  },
+}))
+
+vi.mock('./oauth-providers', () => ({
+  OAUTH_PROVIDERS: mockedOAuthProviders,
+  getOAuthProvider: (k: string) => (mockedOAuthProviders as Record<string, unknown>)[k],
 }))
 
 function makeCreds(): OAuthCredentials {
@@ -25,7 +49,7 @@ function makeDeps(overrides: Partial<OauthFlowDeps> = {}): {
   const emitSpy = vi.fn()
   const successSpy = vi.fn()
   const store = {
-    save: vi.fn((_pid: string, _c: OAuthCredentials, _ref?: string) => 'ref-test'),
+    save: vi.fn((_pid: string, _c: OAuthCredentials, _oauthProviderKey?: string, _ref?: string) => 'ref-test'),
     get: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
@@ -38,6 +62,7 @@ function makeDeps(overrides: Partial<OauthFlowDeps> = {}): {
       store: store as any,
       emit: emitSpy,
       onLoginSuccess: successSpy,
+      resolveOauthProviderKey: () => 'openai-codex',
       ...overrides,
     },
     emitSpy,
@@ -58,7 +83,7 @@ describe('OauthFlow (P5-5 T3)', () => {
     const flow = new OauthFlow(deps)
     const result = await flow.startLogin({ providerId: 'profile-1' })
     expect(result).toEqual({ ok: true })
-    expect(store.save).toHaveBeenCalledWith('profile-1', expect.objectContaining({ refresh: 'r' }))
+    expect(store.save).toHaveBeenCalledWith('profile-1', expect.objectContaining({ refresh: 'r' }), 'openai-codex')
     expect(successSpy).toHaveBeenCalledWith({ providerId: 'profile-1', oauthTokenRef: 'ref-test' })
     const messages = emitSpy.mock.calls.map((c) => c[0].message)
     expect(messages).toContain('授权成功')
@@ -154,5 +179,19 @@ describe('OauthFlow (P5-5 T3)', () => {
       providerId: 'p1',
       oauthTokenRef: 'explicit-ref-xyz',
     })
+  })
+
+  it('dispatches login by resolved provider key and saves the key', async () => {
+    const save = vi.fn(() => 'ref-1')
+    const flow = new OauthFlow({
+      store: { save } as unknown as OauthStore,
+      emit: vi.fn(),
+      onLoginSuccess: vi.fn(),
+      resolveOauthProviderKey: () => 'anthropic',
+    })
+    const res = await flow.startLogin({ providerId: 'anthropic' })
+    expect(res.ok).toBe(true)
+    expect(OAUTH_PROVIDERS['anthropic']!.login).toHaveBeenCalled()
+    expect(save).toHaveBeenCalledWith('anthropic', expect.objectContaining({ access: 'an-a' }), 'anthropic')
   })
 })

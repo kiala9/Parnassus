@@ -13,9 +13,9 @@ import { OAUTH_PROVIDERS } from './oauth-providers'
 
 describe('OAUTH_PROVIDERS registry', () => {
   it('registers openai-codex and anthropic with login + refresh', () => {
-    expect(typeof OAUTH_PROVIDERS['openai-codex'].login).toBe('function')
-    expect(typeof OAUTH_PROVIDERS['openai-codex'].refresh).toBe('function')
-    expect(typeof OAUTH_PROVIDERS['anthropic'].login).toBe('function')
-    expect(typeof OAUTH_PROVIDERS['anthropic'].refresh).toBe('function')
+    expect(typeof OAUTH_PROVIDERS['openai-codex']!.login).toBe('function')
+    expect(typeof OAUTH_PROVIDERS['openai-codex']!.refresh).toBe('function')
+    expect(typeof OAUTH_PROVIDERS['anthropic']!.login).toBe('function')
+    expect(typeof OAUTH_PROVIDERS['anthropic']!.refresh).toBe('function')
   })
 })
