@@ -6,6 +6,7 @@ import {
   cleanupPipelineHarness,
   createCurrentPipelineBook,
   eventPayloads,
+  llmRequests,
   makeRuntimeStateWithSummaries,
   phaseEvents,
   readChapterText,
@@ -78,6 +79,40 @@ describe('pipeline host full chapter run', () => {
     expect(completed.totalTokens.prompt).toBeGreaterThan(0)
     expect(completed.totalTokens.completion).toBeGreaterThan(0)
     expect(completed.totalCostUsd).toBeGreaterThan(0)
+  })
+
+  it('routes a full chapter run through the requested composer model override', async () => {
+    await createCurrentPipelineBook({
+      initialState: makeRuntimeStateWithSummaries([]),
+    })
+
+    const { runId } = await beginFullRun({
+      chapter: 1,
+      tag: 'opening',
+      modelOverride: 'provider-2::selected-model',
+    })
+    await waitForEvent(
+      'event:revise-gate-pending',
+      (payload) => payload.runId === runId,
+    )
+
+    const requests = llmRequests()
+    expect(requests.length).toBeGreaterThan(0)
+    expect(
+      requests.map((request) => ({
+        agent: request.agent,
+        provider: request.route.provider,
+        model: request.route.model,
+        maxTokens: request.route.maxTokens,
+      })),
+    ).toEqual(
+      requests.map((request) => ({
+        agent: request.agent,
+        provider: 'provider-2',
+        model: 'selected-model',
+        maxTokens: undefined,
+      })),
+    )
   })
 
   it('reports an error when begin-chapter runs without a bookBible', async () => {

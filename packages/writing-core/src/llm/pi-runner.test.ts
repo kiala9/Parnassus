@@ -245,6 +245,32 @@ describe('executeWithInstrumentation', () => {
     })
   })
 
+  it('marks length stopReason responses as degraded while preserving content', async () => {
+    piAiMocks.complete.mockResolvedValue({
+      ...responseWithText('partial response text'),
+      stopReason: 'length',
+    })
+    const { bus, events } = makeBus()
+
+    const result = await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq(),
+    )
+
+    expect(result).toMatchObject({
+      content: 'partial response text',
+      status: 'degraded',
+      stopReason: 'length',
+    })
+    const llmCall = events.find((event) => event.type === 'llm.call')
+    expect(llmCall).toMatchObject({
+      status: 'degraded',
+      stopReason: 'length',
+    })
+  })
+
   it('4. AbortSignal mid-call emits failed llm.call and rethrows', async () => {
     const ctrl = new AbortController()
     piAiMocks.complete.mockImplementation(
@@ -452,6 +478,35 @@ describe('executeWithInstrumentation', () => {
     expect(opts.temperature).toBe(0.7)
     expect(opts.maxTokens).toBe(2048)
   })
+
+  it('recovers non-streaming content when an OpenAI-compatible provider omits finish_reason', async () => {
+    piAiMocks.complete.mockResolvedValue({
+      ...responseWithText('recovered chapter text'),
+      stopReason: 'error',
+      errorMessage: 'Stream ended without finish_reason',
+    })
+    const { bus, events } = makeBus()
+
+    const result = await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq(),
+    )
+
+    expect(result.content).toBe('recovered chapter text')
+    expect(result).toMatchObject({
+      status: 'degraded',
+      stopReason: 'missing_finish_reason',
+    })
+    expect(events.find((e) => e.type === 'degradation')).toMatchObject({
+      source: 'pi-runner.missingFinishReasonRecovery',
+    })
+    expect(events.find((e) => e.type === 'llm.call')).toMatchObject({
+      status: 'degraded',
+      stopReason: 'missing_finish_reason',
+    })
+  })
 })
 
 describe('executeStreamWithInstrumentation', () => {
@@ -492,6 +547,38 @@ describe('executeStreamWithInstrumentation', () => {
       status: 'success',
       tokens: { prompt: 100, completion: 50 },
       cost: 0.0001,
+    })
+  })
+
+  it('marks streams that close without done as degraded while preserving content', async () => {
+    const { bus, events } = makeBus()
+    const fakeStream = async function* () {
+      yield { type: 'text_delta', delta: 'partial ' } as const
+      yield { type: 'text_delta', delta: 'stream' } as const
+    }
+    piAiMocks.stream.mockImplementation(() => fakeStream())
+    const seenText: string[] = []
+
+    const result = await executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq(),
+      {
+        onTextDelta: (d) => seenText.push(d),
+      },
+    )
+
+    expect(seenText.join('')).toBe('partial stream')
+    expect(result).toMatchObject({
+      content: 'partial stream',
+      status: 'degraded',
+      stopReason: 'stream_closed_without_done',
+    })
+    const llmCall = events.find((event) => event.type === 'llm.call')
+    expect(llmCall).toMatchObject({
+      status: 'degraded',
+      stopReason: 'stream_closed_without_done',
     })
   })
 
@@ -635,6 +722,49 @@ describe('executeStreamWithInstrumentation', () => {
     expect(llmCall).toMatchObject({
       status: 'failed',
       errorMessage: 'pi-ai network failure',
+    })
+  })
+
+  it('recovers streamed content when an OpenAI-compatible provider omits finish_reason', async () => {
+    const { bus, events } = makeBus()
+    const fakeStream = async function* () {
+      yield { type: 'text_delta', delta: 'streamed ' } as const
+      yield { type: 'text_delta', delta: 'chapter' } as const
+      yield {
+        type: 'error',
+        error: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'streamed chapter' }],
+          stopReason: 'error',
+          errorMessage: 'Stream ended without finish_reason',
+        },
+      } as const
+    }
+    piAiMocks.stream.mockImplementation(() => fakeStream())
+    const seenText: string[] = []
+
+    const result = await executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq(),
+      {
+        onTextDelta: (d) => seenText.push(d),
+      },
+    )
+
+    expect(seenText.join('')).toBe('streamed chapter')
+    expect(result.content).toBe('streamed chapter')
+    expect(result).toMatchObject({
+      status: 'degraded',
+      stopReason: 'missing_finish_reason',
+    })
+    expect(events.find((e) => e.type === 'degradation')).toMatchObject({
+      source: 'pi-runner.missingFinishReasonRecovery',
+    })
+    expect(events.find((e) => e.type === 'llm.call')).toMatchObject({
+      status: 'degraded',
+      stopReason: 'missing_finish_reason',
     })
   })
 

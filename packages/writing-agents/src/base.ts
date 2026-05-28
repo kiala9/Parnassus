@@ -19,6 +19,7 @@ import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
 import type {
   AgentContext,
   AgentHandler,
+  AgentRuntimeResult,
 } from "@muses/writing-core";
 
 export interface BaseAgentOptions {
@@ -29,6 +30,11 @@ export interface BaseAgentOptions {
   /** Domain segment for the prompt registry (default "webnovel"). */
   readonly domain?: Domain;
 }
+
+type RuntimeResultMetadata = {
+  readonly status?: string;
+  readonly stopReason?: string;
+};
 
 export abstract class BaseAgent<TIn, TOut>
   implements AgentHandler<TIn, TOut>
@@ -67,7 +73,28 @@ export abstract class BaseAgent<TIn, TOut>
       route: ctx.route,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     });
+    this.assertRuntimeResultUsable(result);
     return this.parseResponse(result.content, input, ctx);
+  }
+
+  private assertRuntimeResultUsable(result: AgentRuntimeResult): void {
+    const metadata = result as AgentRuntimeResult & RuntimeResultMetadata;
+    const stopReason = metadata.stopReason?.toLowerCase();
+    if (stopReason === "length") {
+      throw new Error(
+        `${this.name}: runtime result rejected (stopReason=${metadata.stopReason})`,
+      );
+    }
+
+    const status = metadata.status?.toLowerCase();
+    if (
+      (this.name === "writer" || this.name === "reviser")
+      && status === "degraded"
+    ) {
+      throw new Error(
+        `${this.name}: runtime result rejected (status=${metadata.status})`,
+      );
+    }
   }
 
   protected loadOwnPrompt(): LoadedPrompt {
@@ -97,6 +124,82 @@ export function extractSection(raw: string, tag: string): string {
   );
   const match = raw.match(pattern);
   return match?.[1]?.trim() ?? "";
+}
+
+/**
+ * Extract a section whose content must be directly terminated by a specific
+ * standalone end sentinel. The next standalone `=== TAG ===` line after
+ * sectionTag must be endTag, and malformed end sentinel lookalikes inside
+ * the content are rejected instead of being folded into prose.
+ */
+export function extractSectionUntilRequiredEnd(
+  raw: string,
+  sectionTag: string,
+  endTag: string,
+  agentName: string,
+): string {
+  const section = findStandaloneSectionTag(raw, sectionTag);
+  if (!section) {
+    throw new Error(`${agentName}: missing ${sectionTag} block`);
+  }
+
+  let contentStart = section.index + section.text.length;
+  const lineBreak = raw.slice(contentStart).match(/^\r?\n/);
+  if (lineBreak) {
+    contentStart += lineBreak[0].length;
+  }
+
+  const next = findNextStandaloneSectionTag(raw, contentStart);
+  if (!next) {
+    throw new Error(`${agentName}: missing ${endTag} after ${sectionTag}`);
+  }
+  if (next.tag !== endTag) {
+    throw new Error(
+      `${agentName}: ${sectionTag} must be directly terminated by ${endTag}; found ${next.tag}`,
+    );
+  }
+
+  const content = raw.slice(contentStart, next.index);
+  assertNoMalformedEndSentinel(content, endTag, agentName, sectionTag);
+  return content.trim();
+}
+
+function assertNoMalformedEndSentinel(
+  content: string,
+  endTag: string,
+  agentName: string,
+  sectionTag: string,
+): void {
+  const escaped = endTag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const startsLikeEnd = new RegExp(`^===\\s*${escaped}\\s*===`, "im");
+  const legalEnd = new RegExp(`^===\\s*${escaped}\\s*===\\s*$`, "im");
+  if (startsLikeEnd.test(content) && !legalEnd.test(content)) {
+    throw new Error(
+      `${agentName}: malformed ${endTag} sentinel inside ${sectionTag}`,
+    );
+  }
+}
+
+function findStandaloneSectionTag(
+  raw: string,
+  tag: string,
+): { index: number; text: string } | null {
+  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`^===\\s*${escaped}\\s*===\\s*$`, "im");
+  const match = raw.match(pattern);
+  if (match?.index === undefined) return null;
+  return { index: match.index, text: match[0] };
+}
+
+function findNextStandaloneSectionTag(
+  raw: string,
+  startIndex: number,
+): { index: number; tag: string } | null {
+  const pattern = /^===\s*([A-Z0-9_ :]+?)\s*===\s*$/gim;
+  pattern.lastIndex = startIndex;
+  const match = pattern.exec(raw);
+  if (!match || match.index < startIndex) return null;
+  return { index: match.index, tag: (match[1] ?? "").trim().toUpperCase() };
 }
 
 /**

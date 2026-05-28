@@ -48,6 +48,7 @@ export const LlmCallEventSchema = z.object({
   cost: z.number().nonnegative().optional(),
   durationMs: z.number().nonnegative(),
   status: LlmCallStatusSchema,
+  stopReason: z.string().optional(),
   errorMessage: z.string().optional(),
   /** Optional model-session id associated with this call. */
   childSessionId: z.string().optional(),

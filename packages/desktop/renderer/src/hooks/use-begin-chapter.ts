@@ -4,6 +4,7 @@ import type {
   ChapterTagLite,
   RendererEvents,
 } from '../../../shared/ipc-contract'
+import type { ChatMessageMetadata } from '../../../shared/session'
 
 export type RunStatus =
   | 'idle'
@@ -63,6 +64,23 @@ const INITIAL: RunState = {
 }
 
 const TAIL_MAX = 6
+
+function compactEventReason(
+  value: string | undefined,
+  fallback = 'unknown',
+): string {
+  const trimmed = value?.trim()
+  if (!trimmed) return fallback
+  return trimmed.length > 96 ? `${trimmed.slice(0, 93)}...` : trimmed
+}
+
+function optionalStringField<T extends object>(
+  value: T,
+  key: string,
+): string | undefined {
+  const field = (value as Record<string, unknown>)[key]
+  return typeof field === 'string' ? field : undefined
+}
 
 export function useBeginChapter() {
   const [state, setState] = useState<RunState>(INITIAL)
@@ -219,6 +237,20 @@ export function useBeginChapter() {
             [stage]: (s.costByPhase[stage] ?? 0) + delta,
           },
         }))
+        if (event.status === 'degraded' || event.status === 'failed') {
+          const stopReason = optionalStringField(event, 'stopReason')
+          pushTail(
+            `llm ${event.status} · ${event.agent}: ${
+              compactEventReason(stopReason ?? event.errorMessage)
+            }`,
+          )
+        }
+        return
+      }
+      if (event.type === 'degradation') {
+        pushTail(
+          `degradation · ${event.source}: ${compactEventReason(event.reason)}`,
+        )
       }
     })
     if (offMuses) offs.push(offMuses)
@@ -245,13 +277,20 @@ export function useBeginChapter() {
     return () => window.clearInterval(interval)
   }, [state.status])
 
-  const begin = useCallback(async (chapter: number, tag?: ChapterTagLite) => {
+  const begin = useCallback(async (
+    chapter: number,
+    tag?: ChapterTagLite,
+    metadata?: ChatMessageMetadata,
+  ) => {
     setState({ ...INITIAL })
     startTimeRef.current = Date.now()
     try {
       const result = await window.muses?.pipeline.beginChapterFullRun({
         chapter,
         ...(tag !== undefined ? { tag } : {}),
+        ...(metadata?.modelOverride !== undefined
+          ? { modelOverride: metadata.modelOverride }
+          : {}),
       })
       if (!result) throw new Error('preload unavailable')
       setState((s) => ({ ...s, runId: result.runId, status: 'running' }))

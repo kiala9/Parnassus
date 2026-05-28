@@ -21,6 +21,7 @@ import type {
   Hook,
   PipelinePhase,
   PipelineComposerContextEvent,
+  ResolvedRoute,
   RuntimeState,
   RuntimeStateDelta,
   SliceProvenance,
@@ -114,6 +115,11 @@ export interface PipelineOptions {
   readonly archiveStore?: ArchiveStore;
 }
 
+export type PipelineRouteOverride = Pick<
+  ResolvedRoute,
+  "provider" | "model" | "temperature"
+>;
+
 export class Pipeline {
   private readonly bus: EventBus;
   private readonly router: Router;
@@ -125,6 +131,7 @@ export class Pipeline {
   private readonly styleBaselineStore: StyleBaselineStore | undefined;
   private readonly archiveStore: ArchiveStore;
   private state: RuntimeState;
+  private routeOverride: PipelineRouteOverride | undefined = undefined;
 
   // Cross-stage cache for the current chapter cycle.
   // These use explicit `T | undefined` (not `?:`) so we can null them out
@@ -189,6 +196,15 @@ export class Pipeline {
 
   runtimeState(): RuntimeState {
     return this.state;
+  }
+
+  /**
+   * Host-scoped override for a single full run. This lets desktop pipe the
+   * Composer's current model into Pipeline agents without rebuilding the
+   * book's Router or changing persisted routing policy.
+   */
+  setRouteOverrideForRun(override: PipelineRouteOverride | undefined): void {
+    this.routeOverride = override;
   }
 
   /** Begin a new chapter cycle. Must be called before plan(). */
@@ -404,7 +420,7 @@ export class Pipeline {
     }
     const memoSerialized = safeStringify(this.pendingPlanMemo);
     const proposalId = `plan-memo-${this.chapter()}`;
-    const route = this.router.resolve({ agent: "planner" });
+    const route = this.resolveRoute({ agent: "planner" });
 
     // Archive FIRST — failure here must NOT clear pendingPlanMemo so the
     // user can retry. The lifecycle emit + state transition + clear only
@@ -1157,7 +1173,7 @@ export class Pipeline {
     };
 
     const queryArgs: Parameters<Router["resolve"]>[0] = { agent: "architect" };
-    const route = this.router.resolve(queryArgs);
+    const route = this.resolveRoute(queryArgs);
     const proposal: StatePatchProposal = {
       proposalId: genId("bb"),
       generatedAt: nowIso(),
@@ -1362,7 +1378,7 @@ export class Pipeline {
     };
 
     const queryArgs: Parameters<Router["resolve"]>[0] = { agent: "architect" };
-    const route = this.router.resolve(queryArgs);
+    const route = this.resolveRoute(queryArgs);
     const provenance: SliceProvenance = {
       agent: "architect",
       promptVersion: "0.0.1",
@@ -1539,7 +1555,7 @@ export class Pipeline {
     if (this.currentChapterTag !== undefined) {
       queryArgs.chapterTag = this.currentChapterTag;
     }
-    const route = this.router.resolve(queryArgs);
+    const route = this.resolveRoute(queryArgs);
     const ctx: AgentContext = {
       runtime: this.runtime,
       bus: this.bus,
@@ -1557,6 +1573,28 @@ export class Pipeline {
       }
       throw e;
     }
+  }
+
+  private resolveRoute(
+    queryArgs: Parameters<Router["resolve"]>[0],
+  ): ResolvedRoute {
+    const route = this.router.resolve(queryArgs);
+    const override = this.routeOverride;
+    if (!override) return route;
+
+    const resolved: ResolvedRoute = {
+      matched: true,
+      provider: override.provider,
+      model: override.model,
+      temperature: override.temperature,
+    };
+    if (route.matchedIndex !== undefined) {
+      resolved.matchedIndex = route.matchedIndex;
+    }
+    if (route.retries !== undefined) {
+      resolved.retries = route.retries;
+    }
+    return resolved;
   }
 }
 

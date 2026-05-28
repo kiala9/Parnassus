@@ -178,8 +178,15 @@ export async function executeWithInstrumentation(
         throw err
       }
     }
-    assertProviderResponseOk(response)
+    const recoveredMissingFinishReason =
+      isRecoverableMissingFinishReason(response)
+    if (recoveredMissingFinishReason) {
+      emitMissingFinishReasonRecovery(bus, req)
+    } else {
+      assertProviderResponseOk(response)
+    }
     const artifacts = collectArtifacts(response, modelHandle)
+    const providerDegradedStopReason = degradedProviderStopReason(response)
     const isSilentFailure =
       artifacts.promptTokens === 0
       && artifacts.completionTokens === 0
@@ -206,15 +213,24 @@ export async function executeWithInstrumentation(
 
     const status: LlmCallStatus = isSilentFailure
       ? 'degraded'
+      : recoveredMissingFinishReason
+        ? 'degraded'
+      : providerDegradedStopReason !== undefined
+        ? 'degraded'
       : req.route.matched
         ? 'success'
         : 'degraded'
+    const resultStopReason =
+      providerDegradedStopReason
+      ?? (recoveredMissingFinishReason ? 'missing_finish_reason' : undefined)
+      ?? (isSilentFailure ? 'silent_failure' : undefined)
 
     const event = makeLlmCallEvent({
       req,
       promptHash,
       start,
       status,
+      stopReason: resultStopReason,
       usage: artifacts.usage,
       promptTokens: artifacts.promptTokens,
       completionTokens: artifacts.completionTokens,
@@ -254,6 +270,7 @@ export async function executeWithInstrumentation(
     return {
       content: artifacts.content,
       sessionId,
+      ...degradedResultFields(status, resultStopReason),
       ...(artifacts.usage
         ? {
             tokens: {
@@ -349,6 +366,7 @@ export async function executeStreamWithInstrumentation(
 
   let text = ''
   let thinking = ''
+  let recoveredMissingFinishReason = false
 
   try {
     throwIfAborted(req.signal)
@@ -390,7 +408,17 @@ export async function executeStreamWithInstrumentation(
             err.name = 'AbortError'
             throw err
           }
-          assertProviderResponseOk(event.error)
+          if (
+            isRecoverableMissingFinishReason(event.error, {
+              text,
+              thinking,
+            })
+          ) {
+            recoveredMissingFinishReason = true
+            emitMissingFinishReasonRecovery(bus, req)
+          } else {
+            assertProviderResponseOk(event.error)
+          }
           break
         }
         default:
@@ -408,6 +436,9 @@ export async function executeStreamWithInstrumentation(
           cost: undefined,
         }
     const content = text.length > 0 ? text : artifacts.content
+    const degradedStopReason = finalMessage
+      ? degradedProviderStopReason(finalMessage)
+      : 'stream_closed_without_done'
     const observedThinking =
       thinking.length > 0 || !finalMessage
         ? thinking
@@ -436,15 +467,24 @@ export async function executeStreamWithInstrumentation(
 
     const status: LlmCallStatus = isSilentFailure
       ? 'degraded'
+      : recoveredMissingFinishReason
+        ? 'degraded'
+      : degradedStopReason !== undefined
+        ? 'degraded'
       : req.route.matched
         ? 'success'
         : 'degraded'
+    const resultStopReason =
+      degradedStopReason
+      ?? (recoveredMissingFinishReason ? 'missing_finish_reason' : undefined)
+      ?? (isSilentFailure ? 'silent_failure' : undefined)
 
     const event = makeLlmCallEvent({
       req,
       promptHash,
       start,
       status,
+      stopReason: resultStopReason,
       usage: artifacts.usage,
       promptTokens: artifacts.promptTokens,
       completionTokens: artifacts.completionTokens,
@@ -484,6 +524,7 @@ export async function executeStreamWithInstrumentation(
     return {
       content,
       sessionId,
+      ...degradedResultFields(status, resultStopReason),
       ...(artifacts.usage
         ? {
             tokens: {
@@ -560,6 +601,68 @@ function assertProviderResponseOk(response: AssistantMessage): void {
   }
   const reason = response.errorMessage?.trim() || response.stopReason
   throw new Error(`PiAiProviderError: ${reason}`)
+}
+
+function degradedProviderStopReason(
+  response: AssistantMessage,
+): string | undefined {
+  return response.stopReason === 'length' ? response.stopReason : undefined
+}
+
+function degradedResultFields(
+  status: LlmCallStatus,
+  stopReason: string | undefined,
+): Pick<AgentRuntimeResult, 'status' | 'stopReason'> {
+  if (status !== 'degraded' || stopReason === undefined) return {}
+  return {
+    status,
+    stopReason,
+  }
+}
+
+function isRecoverableMissingFinishReason(
+  response: AssistantMessage,
+  accumulated?: { readonly text: string; readonly thinking: string },
+): boolean {
+  const reason = response.errorMessage?.trim() ?? ''
+  if (
+    response.stopReason !== 'error'
+    || !/stream ended without finish_reason/i.test(reason)
+  ) {
+    return false
+  }
+
+  const content = response.content
+    .filter((block): block is TextContent => block.type === 'text')
+    .map((block) => block.text)
+    .join('')
+  const thinking = collectThinking(response)
+  return (
+    content.trim().length > 0
+    || thinking.trim().length > 0
+    || (accumulated?.text.trim().length ?? 0) > 0
+    || (accumulated?.thinking.trim().length ?? 0) > 0
+  )
+}
+
+function emitMissingFinishReasonRecovery(
+  bus: EventBus,
+  req: AgentRuntimeRequest,
+): void {
+  bus.emit({
+    type: 'degradation',
+    eventId: genId('deg'),
+    timestamp: nowIso(),
+    bookId: req.bookId,
+    ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+    source: 'pi-runner.missingFinishReasonRecovery',
+    reason:
+      'OpenAI-compatible stream ended without finish_reason after emitting content',
+    attemptedAction:
+      `${req.agent} ${req.stage} via ${req.route.provider}/${req.route.model}`,
+    fallbackAction:
+      'treat accumulated content as usable and mark LlmCallEvent status:degraded',
+  })
 }
 
 function toPiAiContext(
@@ -696,6 +799,7 @@ function makeLlmCallEvent(opts: {
   readonly promptTokens?: number | undefined
   readonly completionTokens?: number | undefined
   readonly cost?: number | undefined
+  readonly stopReason?: string | undefined
   readonly errorMessage?: string | undefined
 }): LlmCallEvent {
   return {
@@ -710,6 +814,7 @@ function makeLlmCallEvent(opts: {
     promptHash: opts.promptHash,
     durationMs: Date.now() - opts.start,
     status: opts.status,
+    ...(opts.stopReason !== undefined ? { stopReason: opts.stopReason } : {}),
     ...(opts.usage
       ? {
           tokens: {

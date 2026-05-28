@@ -98,6 +98,9 @@ lineage: InkOS reviser.ts MODE_DESCRIPTIONS (Muses 改造：模式只能显式�
 === REVISED_CONTENT ===
 （改稿后的完整正文。即使 spot-fix 或 instruct 也输出完整章节，不要只输出 diff。）
 
+=== REVISION_END ===
+（固定结束哨兵，必须在修订正文完整输出后单独一行写出）
+
 === NOTES ===
 （可选区块。如果你发现了 issue 列表外的问题，写在这里，但不要为此改正文。每条以 `- ` 开头。）
 ```

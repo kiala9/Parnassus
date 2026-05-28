@@ -101,7 +101,9 @@ const WRITER_CANNED = `=== CHAPTER_TITLE ===
 
 他撕下那一页，揣进怀里。窗外，更夫的梆子刚响过三声。
 
-他没听见身后那双眼睛是从哪个时辰开始盯着他的。`;
+他没听见身后那双眼睛是从哪个时辰开始盯着他的。
+
+=== CHAPTER_END ===`;
 
 const EXTRACTOR_CANNED = JSON.stringify({
   chapter: 1,
@@ -349,6 +351,7 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
       context: composeResult,
       memo: planResult.body,
       targetWords: 3000,
+      softMin: 80,
     })) as { chapterTitle: string; chapterText: string };
     expect(writeResult.chapterTitle).toBe("红点");
     expect(writeResult.chapterText).toContain("林秋");
@@ -381,6 +384,7 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
       context: composeResult,
       memo: planResult.body,
       targetWords: 3000,
+      softMin: 80,
     })) as { chapterTitle: string; chapterText: string };
 
     const extractResult = await pipeline.extract({
@@ -428,6 +432,7 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
       context: composeResult,
       memo: planResult.body,
       targetWords: 3000,
+      softMin: 80,
     })) as { chapterTitle: string; chapterText: string };
     const extractResult = await pipeline.extract({
       chapterNumber: 1,
@@ -504,6 +509,7 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
       context: composeResult,
       memo: planResult.body,
       targetWords: 3000,
+      softMin: 80,
     });
     const degradations = bus.historyOf("degradation");
     // Writer call for buildup chapter has no matching route → fallback.

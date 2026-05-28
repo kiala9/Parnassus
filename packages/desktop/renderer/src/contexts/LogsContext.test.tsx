@@ -206,6 +206,69 @@ describe('LogsContext llm-call subscription (P5-4 T5)', () => {
     }
   })
 
+  it('materializes llm.call status, stopReason, and errorMessage onto rows', async () => {
+    const handlers = installMockWindow()
+    const { result } = renderHook(() => useContext(LogsContext), {
+      wrapper: ({ children }) => <LogsProvider>{children}</LogsProvider>,
+    })
+    await waitFor(() => expect(typeof handlers.onMusesEvent).toBe('function'))
+    act(() => {
+      handlers.onMusesEvent?.({
+        type: 'llm.call',
+        eventId: 'evt-degraded',
+        timestamp: '2026-05-28T14:32:21.000Z',
+        bookId: 'book-1',
+        agent: 'writer',
+        stage: 'writing',
+        route: { matched: true, matchedIndex: 0, provider: 'openai', model: 'gpt-5-mini', temperature: 0.7 },
+        promptHash: 'h',
+        durationMs: 1234,
+        status: 'failed',
+        stopReason: 'length',
+        errorMessage: 'context limit reached',
+      })
+    })
+    await waitFor(() => expect(result.current.lines).toHaveLength(1))
+    const row = result.current.lines[0]!
+    expect(row).toMatchObject({
+      kind: 'llm-call',
+      status: 'failed',
+      stopReason: 'length',
+      errorMessage: 'context limit reached',
+    })
+  })
+
+  it('materializes degradation MusesEvents as warn text rows with source and reason', async () => {
+    const handlers = installMockWindow()
+    const { result } = renderHook(() => useContext(LogsContext), {
+      wrapper: ({ children }) => <LogsProvider>{children}</LogsProvider>,
+    })
+    await waitFor(() => expect(typeof handlers.onMusesEvent).toBe('function'))
+    act(() => {
+      handlers.onMusesEvent?.({
+        type: 'degradation',
+        eventId: 'deg-1',
+        timestamp: '2026-05-28T14:32:21.000Z',
+        bookId: 'book-1',
+        source: 'pi-runner.missingFinishReasonRecovery',
+        reason: 'Stream ended without finish_reason',
+        attemptedAction: 'stream',
+        fallbackAction: 'use accumulated text',
+      })
+    })
+    await waitFor(() => expect(result.current.lines).toHaveLength(1))
+    const row = result.current.lines[0]!
+    expect(row).toMatchObject({
+      kind: 'text',
+      level: 'warn',
+      src: 'pi-runner.missingFinishReasonRecovery',
+    })
+    if (row.kind === 'text') {
+      expect(row.text).toContain('pi-runner.missingFinishReasonRecovery')
+      expect(row.text).toContain('Stream ended without finish_reason')
+    }
+  })
+
   it('ignores non-llm.call MusesEvents (e.g. pipeline.transition)', async () => {
     const handlers = installMockWindow()
     const { result } = renderHook(() => useContext(LogsContext), {

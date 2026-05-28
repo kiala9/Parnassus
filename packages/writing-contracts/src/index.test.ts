@@ -138,6 +138,33 @@ describe("Events", () => {
     expect(direct.success).toBe(true);
   });
 
+  it("accepts optional stopReason on LlmCallEvent through direct and union schemas", () => {
+    const event = {
+      type: "llm.call" as const,
+      eventId: "e-stop",
+      timestamp: "2026-05-28T00:00:00Z",
+      bookId: "book-1",
+      agent: "writer",
+      stage: "writing" as const,
+      route: {
+        matched: true,
+        matchedIndex: 0,
+        provider: "mock",
+        model: "mock-model",
+        temperature: 0.7,
+      },
+      promptHash: "abc",
+      durationMs: 100,
+      status: "degraded" as const,
+      stopReason: "length",
+    };
+    expect(LlmCallEventSchema.parse(event).stopReason).toBe("length");
+    expect(MusesEventSchema.parse(event)).toMatchObject({
+      type: "llm.call",
+      stopReason: "length",
+    });
+  });
+
   it("accepts a DegradationEvent", () => {
     const parsed = DegradationEventSchema.safeParse({
       type: "degradation",
