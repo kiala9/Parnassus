@@ -1,8 +1,10 @@
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
-import { IconExternalLink, IconGitBranch, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
+import { IconExternalLink, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
 import { PipelinePhaseChip } from '../status/PipelinePhaseChip'
 import { BeginChapterButton } from './BeginChapterButton'
+import { ComposerRoutingChip } from './ComposerRoutingChip'
+import { useSettings } from '../../contexts/SettingsContext'
 
 export interface CanvasUtilityBarProps {
   onToggleRightSidebar: () => void
@@ -32,6 +34,7 @@ export function CanvasUtilityBar({
   onReopenWorkshop,
 }: CanvasUtilityBarProps) {
   const { current } = useBook()
+  const { openSettings } = useSettings()
   const bookTitle = current?.bookTitle ?? '未打开书'
   const sessionTitle = current ? `第 ${(current.currentChapter ?? 0) + 1} 章` : '—'
   // Reopen-workshop button only when:
@@ -78,10 +81,13 @@ export function CanvasUtilityBar({
           <IconWorkflow size={13} />
           <PipelinePhaseChip />
         </button>
-        <button className="util-btn" title="Git branch" aria-label="Git branch">
-          <IconGitBranch size={13} />
-          <span>main</span>
-        </button>
+        <ComposerRoutingChip
+          onOpenSettings={() => openSettings({ page: 'routing' })}
+          isPipelineOpen={isPipelineOpen}
+          onClosePipeline={() => {
+            if (isPipelineOpen) onTogglePipeline()
+          }}
+        />
         <button
           className="util-btn util-btn-icon"
           title="在编辑器中打开"
