@@ -11,11 +11,13 @@ import type { Model } from '@earendil-works/pi-ai';
 /**
  * Union of API transports we return from getModelHandle:
  *   - 'openai-completions': universal OpenAI Chat Completions (API-key path)
- *   - 'openai-responses': OpenAI Responses API (OAuth Codex path uses this)
+ *   - 'openai-responses': OpenAI Responses API
+ *   - 'openai-codex-responses': ChatGPT backend Codex Responses API (OAuth path)
  */
 type OpenAiCompatModel =
   | Model<'openai-completions'>
-  | Model<'openai-responses'>;
+  | Model<'openai-responses'>
+  | Model<'openai-codex-responses'>;
 
 /** P5-5: OAuth credentials shape (matches pi-ai's @./oauth OAuthCredentials). */
 export interface OauthCredentials {
@@ -80,7 +82,7 @@ export interface OauthStore {
 export interface ModelHandle {
   readonly modelSlug: string;
   /** API transport used by pi-runner to dispatch via `pi.complete({api, ...})`. */
-  readonly api: 'openai-completions' | 'openai-responses';
+  readonly api: 'openai-completions' | 'openai-responses' | 'openai-codex-responses';
   readonly model: OpenAiCompatModel;
   readonly apiKey: string;          // resolved from profile (env / manual / OAuth access token)
   /** P5-5: OAuth metadata when dispatched through the OAuth branch (else undefined). */
@@ -130,17 +132,17 @@ export function getModelHandle(
         `OAuthUnknownModel: ${preset.oauthProviderKey} has no model ${modelSlug}`,
       );
     }
-    // Force api='openai-responses' (Codex transport) + use the OAuth-
-    // provider's native baseUrl (pi-ai's getModel returns it; we don't
-    // override with profile.baseURL because OAuth flows are bound to
-    // OpenAI's own infra, not arbitrary proxies).
-    const model = {
-      ...piHit,
-      api: 'openai-responses' as const,
-    } as Model<'openai-responses'>;
+    if (piHit.api !== 'openai-codex-responses') {
+      throw new Error(
+        `OAuthUnsupportedApi: ${preset.oauthProviderKey}/${modelSlug} resolved to ${piHit.api}`,
+      );
+    }
+    // Preserve pi-ai's Codex transport + native ChatGPT backend baseUrl.
+    // OAuth flows are bound to OpenAI's own infra, not arbitrary proxies.
+    const model = piHit as Model<'openai-codex-responses'>;
     return {
       modelSlug,
-      api: 'openai-responses',
+      api: 'openai-codex-responses',
       model,
       apiKey: credentials.access,  // Bearer token; refreshed by pi-runner on 401
       oauth: {

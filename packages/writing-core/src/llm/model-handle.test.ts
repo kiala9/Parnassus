@@ -148,10 +148,14 @@ describe('getModelHandle', () => {
       })),
     }
     const result = getModelHandle(profile, 'gpt-5', presetLookup, store)
-    expect(result.api).toBe('openai-responses')
+    expect(result.api).toBe('openai-codex-responses')
     expect(result.apiKey).toBe('at-bearer-xyz')
     expect(result.oauth).toEqual({ providerKey: 'openai-codex', tokenRef: 'ref-token-123' })
-    expect(result.model.provider).toBe('openai-codex')
+    expect(result.model).toMatchObject({
+      api: 'openai-codex-responses',
+      provider: 'openai-codex',
+      baseUrl: 'https://chatgpt.com/backend-api',
+    })
     expect(store.get).toHaveBeenCalledWith('ref-token-123')
   })
 
