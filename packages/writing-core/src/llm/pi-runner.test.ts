@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MusesEvent } from '@muses/writing-contracts'
 import { EventBus } from '../events/event-bus.js'
 import {
+  buildLlmCallOptions,
   executeStreamWithInstrumentation,
   executeWithInstrumentation,
 } from './pi-runner.js'
 import type { AgentRuntimeRequest } from './agent-runtime.js'
 import type {
+  ModelHandle,
   PresetConfig,
   ProviderConfig,
   ProviderStoreReadable,
@@ -108,6 +110,32 @@ beforeEach(() => {
   piAiMocks.getModel.mockReset()
   piAiMocks.getModel.mockReturnValue(undefined)
   piAiMocks.stream.mockReset()
+})
+
+describe('buildLlmCallOptions', () => {
+  it('Codex OAuth handle omits temperature + maxTokens, keeps reasoning', () => {
+    const h = { api: 'openai-codex-responses', oauth: { providerKey: 'openai-codex', tokenRef: 'r' } } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({ route: { ...baseReq().route, maxTokens: 4096 }, reasoningEffort: 'high' }),
+      'tok',
+    )
+    expect(opts.temperature).toBeUndefined()
+    expect(opts.maxTokens).toBeUndefined()
+    expect(opts.reasoning).toBe('high')
+  })
+
+  it('Anthropic handle keeps maxTokens (and temperature)', () => {
+    const h = { api: 'anthropic-messages', oauth: { providerKey: 'anthropic', tokenRef: 'r' } } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({ route: { ...baseReq().route, maxTokens: 4096 }, reasoningEffort: 'high' }),
+      'tok',
+    )
+    expect(opts.temperature).toBe(0.7)
+    expect(opts.maxTokens).toBe(4096)
+    expect(opts.reasoning).toBe('high')
+  })
 })
 
 describe('executeWithInstrumentation', () => {

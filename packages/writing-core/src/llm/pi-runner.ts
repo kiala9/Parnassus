@@ -51,30 +51,32 @@ function looksLikeAuthError(err: unknown): boolean {
 /**
  * P5-5: build per-call options for pi-ai's complete() / stream().
  *
- * OAuth Codex (openai-codex-responses transport) rejects sampling
+ * Codex Responses (openai-codex-responses transport) rejects sampling
  * parameters the standard OpenAI APIs accept — confirmed:
  * "Unsupported parameter: temperature". The Codex Responses surface
  * only honors reasoning effort (+ serviceTier / textVerbosity, which
- * we don't set). So when the handle came through the OAuth dispatch
- * branch (modelHandle.oauth set), fall back to the Codex-safe subset:
- * apiKey + reasoning + signal only. Non-OAuth transports keep the
- * full set (temperature + maxTokens).
+ * we don't set). Anthropic Messages accepts maxTokens and pi-ai drops
+ * temperature internally when thinking is on, so only the Codex
+ * transport gets the safe subset.
  *
  * This is deliberately a hard fork by transport rather than a
  * try/strip/retry loop: the unsupported-param set is a fixed property
  * of the Codex API, not a per-request surprise, so omitting up front
  * avoids a guaranteed-failed first attempt on every Codex call.
  */
-function buildLlmCallOptions(
+export function buildLlmCallOptions(
   modelHandle: ModelHandle,
   req: AgentRuntimeRequest,
   apiKey: string,
 ): Record<string, unknown> {
-  const isOauthCodex = modelHandle.oauth !== undefined
+  // Codex Responses (openai-codex-responses) rejects temperature + maxTokens.
+  // Anthropic (anthropic-messages) accepts maxTokens and drops temperature
+  // internally when thinking is on — so only gate on the Codex transport.
+  const isCodexResponses = modelHandle.api === 'openai-codex-responses'
   return {
     apiKey,
-    ...(isOauthCodex ? {} : { temperature: req.route.temperature }),
-    ...(!isOauthCodex && req.route.maxTokens !== undefined
+    ...(isCodexResponses ? {} : { temperature: req.route.temperature }),
+    ...(!isCodexResponses && req.route.maxTokens !== undefined
       ? { maxTokens: req.route.maxTokens }
       : {}),
     ...(req.reasoningEffort !== undefined
