@@ -432,28 +432,73 @@ describe('providerStore', () => {
   })
 
   describe('ProviderStore.routing', () => {
-    it('returns a minimal default RouterConfig when not yet set', async () => {
+    it('returns a minimal default RouterConfig v2 when not yet set', async () => {
       const providerStore = await loadProviderStore()
       const cfg = providerStore.getRoutingConfig()
-      expect(cfg.routes).toEqual([])
+      expect(cfg.schemaVersion).toBe(2)
+      expect(cfg.agents).toEqual({})
       expect(cfg.defaults.provider).toBeTruthy()
       expect(cfg.defaults.model).toBeTruthy()
     })
 
-    it('persists and round-trips a full RouterConfig', async () => {
+    it('migrates persisted v1 routing config to v2 and re-persists it', async () => {
       const providerStore = await loadProviderStore()
-      const cfg: RouterConfig = {
+      testState.values.set('routing-config', {
         defaults: { provider: 'anthropic', model: 'claude-sonnet-4', temperature: 0.7 },
         routes: [
-          { agent: 'writer', model: 'claude-opus-4', temperature: 0.8 },
+          {
+            agent: 'writer',
+            provider: 'anthropic',
+            model: 'claude-opus-4',
+            temperature: 0.8,
+          },
         ],
+      })
+
+      const cfg = providerStore.getRoutingConfig()
+      expect(cfg.schemaVersion).toBe(2)
+      expect(cfg.agents.writer?.models).toEqual([
+        expect.objectContaining({
+          provider: 'anthropic',
+          model: 'claude-opus-4',
+          primary: true,
+          tags: [],
+          temperature: 0.8,
+        }),
+      ])
+
+      const persisted = testState.values.get('routing-config') as RouterConfig
+      expect(persisted.schemaVersion).toBe(2)
+      expect((persisted as any).routes).toBeUndefined()
+      expect(providerStore.getRoutingConfig()).toEqual(persisted)
+    })
+
+    it('persists and round-trips a full RouterConfig v2', async () => {
+      const providerStore = await loadProviderStore()
+      const cfg: RouterConfig = {
+        schemaVersion: 2,
+        agents: {
+          writer: {
+            models: [
+              {
+                id: 'writer-primary',
+                provider: 'anthropic',
+                model: 'claude-opus-4',
+                primary: true,
+                tags: [],
+                temperature: 0.8,
+              },
+            ],
+          },
+        },
+        defaults: { provider: 'anthropic', model: 'claude-sonnet-4', temperature: 0.7 },
         proseModelClass: 'opus',
         allowStyleClassMixing: false,
       }
       providerStore.setRoutingConfig(cfg)
       const back = providerStore.getRoutingConfig()
-      expect(back.routes).toHaveLength(1)
-      expect(back.routes[0]!.model).toBe('claude-opus-4')
+      expect(back.agents.writer?.models).toHaveLength(1)
+      expect(back.agents.writer?.models[0]?.model).toBe('claude-opus-4')
     })
 
     it('rejects an invalid RouterConfig payload (parse error)', async () => {

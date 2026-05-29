@@ -8,13 +8,17 @@ function broadcastRoutingUpdated(config: RouterConfig): void {
   }
 }
 
+function parseRoutingConfigPayload(payload: unknown): RouterConfig {
+  return RouterConfigSchema.parse(payload)
+}
+
 export function registerRoutingHandlers(): void {
   ipcMain.handle('routing:get', async () => {
     return providerStore.getRoutingConfig()
   })
 
   ipcMain.handle('routing:set', async (_evt, payload: unknown) => {
-    const cfg = RouterConfigSchema.parse(payload)
+    const cfg = parseRoutingConfigPayload(payload)
     providerStore.setRoutingConfig(cfg)
     broadcastRoutingUpdated(cfg)
     return { ok: true }

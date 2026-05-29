@@ -179,6 +179,8 @@ class DefaultBookManager implements BookManager {
     const archiveStore = new FileSystemArchiveStore({ rootDir })
     const router = new Router(
       {
+        schemaVersion: 2,
+        agents: {},
         defaults: {
           provider: activeProfile.id,
           model: chosenModel.slug,
@@ -187,7 +189,6 @@ class DefaultBookManager implements BookManager {
             ? { maxTokens: activeProfile.maxTokens }
             : {}),
         },
-        routes: [],
         allowStyleClassMixing: false,
       },
       {

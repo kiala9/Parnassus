@@ -194,12 +194,13 @@ export async function createCurrentPipelineBook(
   })
   const archiveStore = new FileSystemArchiveStore({ rootDir })
   const router = new Router({
+    schemaVersion: 2,
+    agents: {},
     defaults: {
       provider: 'provider-1',
       model: 'test-model',
       temperature: 0.2,
     },
-    routes: [],
     allowStyleClassMixing: false,
   })
   const registry = buildRegistry()

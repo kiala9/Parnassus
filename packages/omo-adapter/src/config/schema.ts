@@ -40,8 +40,9 @@ export type MusesPluginConfig = z.infer<typeof MusesPluginConfigSchema>;
 /** A neutral default that lets the plugin boot without external config. */
 export function defaultRouterConfig(): RouterConfig {
   return {
+    schemaVersion: 2,
+    agents: {},
     defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
-    routes: [],
     allowStyleClassMixing: false,
   };
 }

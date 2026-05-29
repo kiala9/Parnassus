@@ -4,6 +4,7 @@ import type { ModelEntry, PresetProvider, ProviderProfile } from '../../shared/i
 import { PRESET_CATALOG } from './preset-catalog'
 import { EventEmitter } from 'events'
 import { RouterConfigSchema, type RouterConfig } from '@muses/writing-contracts'
+import { migrateRouterConfig } from '@muses/writing-core'
 
 const REDACTED_API_KEY = '***'
 const SCHEMA_VERSION = 1
@@ -248,6 +249,35 @@ function sortProfiles(profiles: StoredProfileV1[]): StoredProfileV1[] {
 const emitter = new EventEmitter()
 const ROUTING_KEY = 'routing-config'
 
+function makeDefaultRoutingConfig(
+  firstPreset: { providerKey: string; modelId: string } | undefined,
+): RouterConfig {
+  return RouterConfigSchema.parse({
+    schemaVersion: 2,
+    agents: {},
+    defaults: {
+      provider: firstPreset?.providerKey ?? 'anthropic',
+      model: firstPreset?.modelId ?? 'claude-sonnet-4',
+      temperature: 0.7,
+    },
+    allowStyleClassMixing: false,
+  })
+}
+
+function isRoutingConfigV2(raw: unknown): boolean {
+  return (
+    typeof raw === 'object' &&
+    raw !== null &&
+    (raw as { schemaVersion?: unknown }).schemaVersion === 2
+  )
+}
+
+function logRoutingMigrationWarnings(warnings: string[]): void {
+  for (const warning of warnings) {
+    console.warn('[provider-store] routing config migration:', warning)
+  }
+}
+
 // ── public API ────────────────────────────────────────────────────────────
  
 export const providerStore = {
@@ -366,17 +396,16 @@ export const providerStore = {
     const raw = store.get(ROUTING_KEY)
     if (raw === undefined) {
       const firstPreset = this.firstAvailablePreset()
-      return {
-        defaults: {
-          provider: firstPreset?.providerKey ?? 'anthropic',
-          model: firstPreset?.modelId ?? 'claude-sonnet-4',
-          temperature: 0.7,
-        },
-        routes: [],
-        allowStyleClassMixing: false,
-      }
+      const cfg = makeDefaultRoutingConfig(firstPreset)
+      store.set(ROUTING_KEY, cfg)
+      return cfg
     }
-    return RouterConfigSchema.parse(raw)
+    const { config, warnings } = migrateRouterConfig(raw)
+    if (!isRoutingConfigV2(raw) || warnings.length > 0) {
+      store.set(ROUTING_KEY, config)
+      logRoutingMigrationWarnings(warnings)
+    }
+    return config
   },
 
   setRoutingConfig(config: RouterConfig): void {
