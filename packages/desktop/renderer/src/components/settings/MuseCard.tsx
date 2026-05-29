@@ -25,6 +25,11 @@ export function MuseCard({ card, resolveDisplayName, onAddModel, onEditModel }: 
         <h3 className="rt-card-muse">{card.muse}</h3>
         <span className="rt-card-role" style={roleStyle}>{card.role}</span>
         {card.isPlaceholder && <span className="rt-card-placeholder">待设计部确认</span>}
+        {card.models.length > 0 && !card.models.some((m) => m.primary) && (
+          <span className="rt-card-fallback" title="无主要模型，未命中节拍时回退全局默认">
+            回退默认
+          </span>
+        )}
       </div>
       {card.desc && <div className="rt-card-desc">{card.desc}</div>}
       <div className="rt-card-divider" />
