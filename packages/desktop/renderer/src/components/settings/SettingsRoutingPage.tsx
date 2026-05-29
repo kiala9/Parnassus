@@ -56,6 +56,7 @@ export function SettingsRoutingPage() {
   const wrapRef = useRef<HTMLDivElement>(null);
   const cols = useColumnCount(wrapRef);
   const columns = useMemo(() => distributeColumns(cards, cols), [cards, cols]);
+  const editingCard = editing ? cards.find((c) => c.agent === editing.agent) : null;
 
   const openAdd = (agent: AgentName) => {
     if (!config) return;
@@ -147,13 +148,9 @@ export function SettingsRoutingPage() {
           ))}
         </div>
       </div>
-      {editing && (
+      {editing && editingCard && (
         <EditModelModal
-          meta={{
-            agent: editing.agent,
-            muse: AGENT_META[editing.agent].muse,
-            role: AGENT_META[editing.agent].role,
-          }}
+          meta={{ agent: editing.agent, muse: editingCard.muse, role: editingCard.role }}
           model={editing.model}
           isNew={editing.isNew}
           modelOptions={modelOptions}
