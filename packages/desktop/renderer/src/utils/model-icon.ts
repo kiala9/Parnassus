@@ -4,7 +4,7 @@
  */
 
 // Bundled icons — imported as asset URLs by Vite
-import claudeIcon from '../assets/model-icons/claude.svg'
+import claudeIcon from '../assets/model-icons/claude-color.svg'
 import openaiIcon from '../assets/model-icons/openai.svg'
 import geminiIcon from '../assets/model-icons/gemini-color.svg'
 import deepseekIcon from '../assets/model-icons/deepseek-color.svg'
@@ -27,7 +27,7 @@ interface IconEntry {
 }
 
 const ICON_MAP: IconEntry[] = [
-  { keywords: ['claude'], local: claudeIcon, cdnFile: 'claude.svg', mono: true },
+  { keywords: ['claude'], local: claudeIcon, cdnFile: 'claude.svg' },
   { keywords: ['gpt', 'openai', 'o1-', 'o3-', 'o4-'], local: openaiIcon, cdnFile: 'openai.svg', mono: true },
   { keywords: ['gemini'], local: geminiIcon, cdnFile: 'gemini-color.svg' },
   { keywords: ['deepseek'], local: deepseekIcon, cdnFile: 'deepseek-color.svg' },
