@@ -1,13 +1,9 @@
 /**
- * Router — condition-based multi-model routing resolver.
+ * Router — per-agent multi-model routing resolver.
  *
- * Routes are walked top-to-bottom; the first match wins. Match logic:
- *   - agent: strict equality
- *   - mode (sugar): if `route.mode` set, must equal `query.mode`
- *   - when.chapterTag: equality if set
- *   - when.mode: equality if set
- *   - when.intentTag: equality if set
- *   - when.chapterRange: query.chapterNumber must fall within [from, to]
+ * Agent models are selected by chapter beat first, then primary model.
+ * RouteQuery.mode / intentTag remain on the public type for compatibility,
+ * but v2 selection intentionally ignores them.
  *
  * No match → returns the resolved defaults with `matched: false`. The
  * caller is responsible for emitting a DegradationEvent
@@ -23,9 +19,9 @@
 
 import type {
   ModelClass,
+  ModelRoute,
   ResolvedRoute,
   RouteQuery,
-  RouteSpec,
   RouterConfig,
   RouterDecisionEvent,
 } from "@muses/writing-contracts";
@@ -52,26 +48,23 @@ export class Router {
   }
 
   private resolveInternal(query: RouteQuery): ResolvedRoute {
-    let resolved: ResolvedRoute | undefined;
-    for (let i = 0; i < this.config.routes.length; i++) {
-      const route = this.config.routes[i];
-      if (!route) continue;
-      if (this.matches(route, query)) {
-        const r: ResolvedRoute = {
-          matched: true,
-          matchedIndex: i,
-          provider: route.provider ?? this.config.defaults.provider,
-          model: route.model,
-          temperature: route.temperature,
-        };
-        const max = route.maxTokens ?? this.config.defaults.maxTokens;
-        if (max !== undefined) r.maxTokens = max;
-        if (route.retries) r.retries = route.retries;
-        resolved = r;
-        break;
+    const models = this.config.agents?.[query.agent]?.models ?? [];
+    let chosen: ModelRoute | undefined;
+    if (models.length) {
+      if (query.chapterTag) {
+        chosen = models.find((m) => m.tags.includes(query.chapterTag!));
       }
+      if (!chosen) chosen = models.find((m) => m.primary);
     }
-    if (!resolved) resolved = this.fallback();
+    if (!chosen) return this.fallback();
+    const resolved: ResolvedRoute = {
+      matched: true,
+      provider: chosen.provider,
+      model: chosen.model,
+      temperature: chosen.temperature,
+    };
+    if (chosen.maxTokens !== undefined) resolved.maxTokens = chosen.maxTokens;
+    if (chosen.retries) resolved.retries = chosen.retries;
     return resolved;
   }
 
@@ -104,9 +97,12 @@ export class Router {
     return resolved;
   }
 
-  /** Number of configured non-default routes. */
+  /** Number of configured non-default agent models. */
   routeCount(): number {
-    return this.config.routes.length;
+    return Object.values(this.config.agents ?? {}).reduce(
+      (sum, agent) => sum + agent.models.length,
+      0,
+    );
   }
 
   /**
@@ -140,30 +136,4 @@ export class Router {
     );
   }
 
-  private matches(route: RouteSpec, query: RouteQuery): boolean {
-    if (route.agent !== query.agent) return false;
-
-    // mode-shortcut: top-level route.mode acts like a when.mode constraint
-    if (route.mode !== undefined && route.mode !== query.mode) return false;
-
-    if (!route.when) return true;
-    const when = route.when;
-
-    if (when.chapterTag !== undefined && when.chapterTag !== query.chapterTag) {
-      return false;
-    }
-    if (when.mode !== undefined && when.mode !== query.mode) return false;
-    if (when.intentTag !== undefined && when.intentTag !== query.intentTag) {
-      return false;
-    }
-    if (when.chapterRange && query.chapterNumber !== undefined) {
-      const { from, to } = when.chapterRange;
-      if (from !== undefined && query.chapterNumber < from) return false;
-      if (to !== undefined && query.chapterNumber > to) return false;
-    } else if (when.chapterRange && query.chapterNumber === undefined) {
-      // Range constraint set but query has no chapter — cannot match
-      return false;
-    }
-    return true;
-  }
 }
