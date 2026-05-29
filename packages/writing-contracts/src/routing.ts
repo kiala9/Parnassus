@@ -1,15 +1,10 @@
 /**
- * RouterConfig — condition-based multi-model routing, not per-stage.
- *
- * Per the plan §4: routing supports `when` conditions so the same agent
- * can use Opus for `chapterTag: climax` and Sonnet for everything else.
- * This is strictly more expressive than per-stage routing and avoids the
- * pain InkOS users hit ("有些 agent 不能自定义路由").
+ * RouterConfig v2 — each agent owns a list of candidate models.
  *
  * Resolution order:
- *   1. Walk `routes` top-to-bottom; first matching entry wins.
- *   2. If none match, use `defaults` and emit a `route-fallback` warning
- *      via DegradationEvent (NoSilentFallback principle).
+ *   1. If query.chapterTag is set, use the first model tagged for that beat.
+ *   2. Otherwise use the agent's primary model.
+ *   3. If no agent model applies, use defaults and emit a degradation event.
  */
 
 import { z } from "zod";
@@ -24,36 +19,30 @@ export const ChapterTagSchema = z.enum([
   "filler", // explicitly low-stakes
 ]);
 
-export const RouteConditionSchema = z.object({
-  chapterTag: ChapterTagSchema.optional(),
-  chapterRange: z
-    .object({
-      from: z.number().int().nonnegative().optional(),
-      to: z.number().int().nonnegative().optional(),
-    })
-    .optional(),
-  /** For Reviser per-mode routing. */
-  mode: z.string().optional(),
-  /** Arbitrary user-defined tag the planner can set on a chapter intent. */
-  intentTag: z.string().optional(),
-});
-
 export const RetryPolicySchema = z.object({
   max: z.number().int().min(0).max(5),
   on: z.enum(["parse-error", "timeout", "rate-limit", "any"]),
 });
 
-export const RouteSpecSchema = z.object({
-  agent: AgentNameSchema,
-  when: RouteConditionSchema.optional(),
-  /** Reviser shortcut: `mode: spot-fix` is sugar for `when.mode = "spot-fix"`. */
-  mode: z.string().optional(),
-  provider: z.string().optional(),
+export const ModelRouteSchema = z.object({
+  id: z.string(),
+  provider: z.string(),
   model: z.string(),
+  primary: z.boolean().default(false),
+  tags: z.array(ChapterTagSchema).default([]),
   temperature: z.number().min(0).max(2),
   maxTokens: z.number().int().positive().optional(),
+  contextWindow: z.number().int().positive().optional(),
   retries: RetryPolicySchema.optional(),
 });
+
+export type ModelRoute = z.infer<typeof ModelRouteSchema>;
+
+export const AgentModelsSchema = z.object({
+  models: z.array(ModelRouteSchema).default([]),
+});
+
+export type AgentModels = z.infer<typeof AgentModelsSchema>;
 
 export const RouterDefaultsSchema = z.object({
   provider: z.string(),
@@ -74,8 +63,9 @@ export const ModelClassSchema = z.enum(["opus", "sonnet", "mini"]);
 export type ModelClass = z.infer<typeof ModelClassSchema>;
 
 export const RouterConfigSchema = z.object({
+  schemaVersion: z.literal(2),
+  agents: z.partialRecord(AgentNameSchema, AgentModelsSchema).default({}),
   defaults: RouterDefaultsSchema,
-  routes: z.array(RouteSpecSchema).default([]),
   /**
    * Locks Writer + Reviser routing to a single model class. When set,
    * Router.resolve() throws if the resolved model lands in a different
@@ -93,8 +83,6 @@ export const RouterConfigSchema = z.object({
   allowStyleClassMixing: z.boolean().optional().default(false),
 });
 
-export type RouteCondition = z.infer<typeof RouteConditionSchema>;
-export type RouteSpec = z.infer<typeof RouteSpecSchema>;
 export type RouterDefaults = z.infer<typeof RouterDefaultsSchema>;
 export type RouterConfig = z.infer<typeof RouterConfigSchema>;
 export type ChapterTag = z.infer<typeof ChapterTagSchema>;

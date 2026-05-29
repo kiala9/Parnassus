@@ -185,30 +185,41 @@ describe("Events", () => {
 });
 
 describe("RouterConfig", () => {
-  it("accepts a config with defaults only", () => {
+  it("accepts a v2 config with defaults only", () => {
     const parsed = RouterConfigSchema.safeParse({
+      schemaVersion: 2,
+      agents: {},
       defaults: { provider: "anthropic", model: "sonnet-4", temperature: 0.7 },
     });
     expect(parsed.success).toBe(true);
   });
 
-  it("accepts condition-based routes", () => {
+  it("accepts per-agent models", () => {
     const parsed = RouterConfigSchema.safeParse({
+      schemaVersion: 2,
       defaults: { provider: "anthropic", model: "sonnet-4", temperature: 0.7 },
-      routes: [
-        {
-          agent: "writer",
-          when: { chapterTag: "climax" },
-          model: "opus-4",
-          temperature: 0.85,
+      agents: {
+        writer: {
+          models: [
+            {
+              id: "writer-opus",
+              provider: "anthropic",
+              model: "opus-4",
+              primary: true,
+              tags: ["climax"],
+              temperature: 0.85,
+            },
+          ],
         },
-      ],
+      },
     });
     expect(parsed.success).toBe(true);
   });
 
   it("accepts proseModelClass + allowStyleClassMixing (Subproject G)", () => {
     const parsed = RouterConfigSchema.safeParse({
+      schemaVersion: 2,
+      agents: {},
       defaults: { provider: "anthropic", model: "sonnet-4", temperature: 0.7 },
       proseModelClass: "sonnet",
       allowStyleClassMixing: false,
@@ -222,6 +233,8 @@ describe("RouterConfig", () => {
 
   it("rejects an invalid model class string", () => {
     const parsed = RouterConfigSchema.safeParse({
+      schemaVersion: 2,
+      agents: {},
       defaults: { provider: "anthropic", model: "sonnet-4", temperature: 0.7 },
       proseModelClass: "huge", // not a valid ModelClass
     });
@@ -230,6 +243,8 @@ describe("RouterConfig", () => {
 
   it("defaults allowStyleClassMixing to false when omitted", () => {
     const parsed = RouterConfigSchema.parse({
+      schemaVersion: 2,
+      agents: {},
       defaults: { provider: "anthropic", model: "sonnet-4", temperature: 0.7 },
       proseModelClass: "opus",
     });

@@ -13,6 +13,7 @@ export * from "./proposal.js";
 export * from "./audit.js";
 export * from "./events.js";
 export * from "./routing.js";
+export * from "./routing-agents.js";
 export * from "./agent.js";
 export * from "./pipeline.js";
 export * from "./style.js";
