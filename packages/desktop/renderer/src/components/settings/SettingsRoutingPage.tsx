@@ -121,31 +121,31 @@ export function SettingsRoutingPage() {
     commit(editing.agent, (models) => models.filter((m) => m.id !== id));
   };
 
-  if (!config) {
-    return (
-      <div className="rt-page-v2">
-        <div className="rt-card-empty">Loading…</div>
-      </div>
-    );
-  }
-
   return (
     <div className="settings-page rt-page-v2">
+      {/* Always render the ref'd .rt-kanban-wrap (even while config loads via IPC)
+          so useColumnCount measures it on mount. Early-returning a different tree
+          while config is null left the ref unattached, so cols stuck at its initial
+          value and the masonry never reflowed to the real width. */}
       <div className="rt-kanban-wrap" ref={wrapRef}>
         <div className="rt-masonry">
-          {columns.map((col, ci) => (
-            <div className="rt-masonry-col" key={ci}>
-              {col.map((c) => (
-                <MuseCard
-                  key={c.agent}
-                  card={c}
-                  resolveDisplayName={resolveDisplayName}
-                  onAddModel={openAdd}
-                  onEditModel={openEdit}
-                />
-              ))}
-            </div>
-          ))}
+          {config ? (
+            columns.map((col, ci) => (
+              <div className="rt-masonry-col" key={ci}>
+                {col.map((c) => (
+                  <MuseCard
+                    key={c.agent}
+                    card={c}
+                    resolveDisplayName={resolveDisplayName}
+                    onAddModel={openAdd}
+                    onEditModel={openEdit}
+                  />
+                ))}
+              </div>
+            ))
+          ) : (
+            <div className="rt-card-empty">Loading…</div>
+          )}
         </div>
       </div>
       {editing && editingCard && (
