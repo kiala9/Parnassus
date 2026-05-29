@@ -51,8 +51,9 @@ describe('routing IPC handlers', () => {
     const setHandler = handleFn.mock.calls.find((c) => c[0] === 'routing:set')?.[1]
     expect(setHandler).toBeDefined()
     const payload = {
+      schemaVersion: 2,
       defaults: { provider: 'anthropic', model: 'claude-sonnet-4', temperature: 0.7 },
-      routes: [],
+      agents: {},
       allowStyleClassMixing: false,
     }
     await setHandler!({} as never, payload)

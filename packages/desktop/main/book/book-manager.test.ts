@@ -795,11 +795,14 @@ describe('bookManager', () => {
     await bookManager.open(rootDir)
 
     const initialCfg = (bookManager.getCurrent()!.pipeline as any).router.config
-    expect(initialCfg.routes).toEqual([])
+    expect(initialCfg.schemaVersion).toBe(2)
 
     const newCfg = {
+      schemaVersion: 2,
       defaults: initialCfg.defaults,
-      routes: [{ agent: 'writer', model: 'claude-opus-4', temperature: 0.8 }],
+      agents: {
+        writer: { models: [{ id: 'writer-p', provider: 'anthropic', model: 'claude-opus-4', primary: true, tags: [], temperature: 0.8 }] },
+      },
       allowStyleClassMixing: false,
     }
     providerStore.setRoutingConfig(newCfg as any)
@@ -808,7 +811,7 @@ describe('bookManager', () => {
     await Promise.resolve()
 
     const after = (bookManager.getCurrent()!.pipeline as any).router.config
-    expect(after.routes).toHaveLength(1)
-    expect(after.routes[0]!.model).toBe('claude-opus-4')
+    expect(after.agents.writer.models).toHaveLength(1)
+    expect(after.agents.writer.models[0].model).toBe('claude-opus-4')
   })
 })
