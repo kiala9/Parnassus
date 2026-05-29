@@ -1,157 +1,80 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { render, screen, within, cleanup } from "@testing-library/react";
 import { SettingsRoutingPage } from "./SettingsRoutingPage";
 import type { RouterConfig } from "@muses/writing-contracts";
 
-afterEach(() => {
-  cleanup();
-});
+afterEach(() => cleanup());
 
+// Mock the providers hook (same pattern as the prior transitional test) so we
+// don't depend on its internal IPC wiring.
 vi.mock('../../hooks/use-providers', () => ({
   useProviders: () => ({ profiles: [
-    { id: 'openai', label: 'OpenAI', isEnabled: true, models: [
-      { slug: 'gpt-5.1', name: 'GPT-5.1', enabled: true, capabilities: [] },
-    ] },
     { id: 'anthropic', label: 'Anthropic', isEnabled: true, models: [
-      { slug: 'claude-opus-4-7', name: 'Claude Opus 4.7', enabled: true, capabilities: [] },
-      { slug: 'claude-sonnet-4', name: 'Claude Sonnet 4', enabled: true, capabilities: [] },
-      { slug: 'claude-haiku-4', name: 'Claude Haiku 4', enabled: true, capabilities: [] },
+      { slug: 'claude-opus-4-6', name: 'Claude Opus 4.6', enabled: true, capabilities: [] },
+      { slug: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', enabled: true, capabilities: [] },
     ] },
   ] }),
 }))
 
-function agent(model: string, temperature = 0.7) {
-  return { models: [{ id: `${model}-p`, provider: "anthropic", model, primary: true, tags: [], temperature }] };
-}
+// Avoid real .svg asset imports in jsdom; the read-path test asserts on text,
+// not the brand glyph (undefined → fallback square).
+vi.mock('../../utils/model-icon', () => ({
+  resolveModelIcon: () => undefined,
+  cdnModelIconUrl: () => undefined,
+}))
 
-// baseCfg: writer + reviser share the opus class (no nudge).
-const baseCfg: RouterConfig = {
+const v2: RouterConfig = {
   schemaVersion: 2,
-  agents: {
-    writer: agent("claude-opus-4-7", 0.8),
-    reviser: agent("claude-opus-4-7", 0.8),
-    auditor: agent("claude-haiku-4", 0.3),
-  },
-  defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
+  defaults: { provider: "anthropic", model: "claude-sonnet-4-6", temperature: 0.7 },
   allowStyleClassMixing: false,
+  agents: {
+    writer: {
+      models: [
+        { id: "w1", provider: "anthropic", model: "claude-opus-4-6", primary: true, tags: ["climax"], temperature: 0.8 },
+        { id: "w2", provider: "anthropic", model: "claude-sonnet-4-6", primary: false, tags: ["filler"], temperature: 1 },
+      ],
+    },
+    auditor: { models: [] },
+  },
 };
 
-function stubWindow(initial: RouterConfig) {
-  const setSpy = vi.fn(async (_next: RouterConfig) => ({ ok: true }));
+beforeEach(() => {
+  vi.clearAllMocks();
   (globalThis.window as any).muses = {
     routing: {
-      get: vi.fn(async () => initial),
-      set: setSpy,
+      get: vi.fn(async () => v2),
+      set: vi.fn(async () => ({ ok: true })),
       onUpdated: vi.fn(() => () => undefined),
     },
   };
-  return { setSpy };
-}
+});
 
-describe("SettingsRoutingPage (v2 transitional)", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("renders one row per routable agent", async () => {
-    stubWindow(baseCfg);
-    const { container } = render(<SettingsRoutingPage />);
-    await waitFor(() => expect(screen.getByText("writer")).toBeInTheDocument());
-    for (const id of ["writer", "architect", "reviser", "extractor", "reconciler", "auditor", "planner", "composer", "consolidator"]) {
-      expect(screen.getByText(id)).toBeInTheDocument();
+describe("SettingsRoutingPage (muse-card read path)", () => {
+  it("renders one card per routable agent (9), each muse name shown", async () => {
+    render(<SettingsRoutingPage />);
+    expect(await screen.findByText("厄拉托")).toBeInTheDocument();
+    for (const muse of ["卡利俄佩", "波吕许谟尼亚", "克利俄", "墨尔波墨涅", "忒耳普西科瑞", "欧忒耳佩", "塔利亚", "乌拉尼亚"]) {
+      expect(screen.getByText(muse)).toBeInTheDocument();
     }
-    expect(container.querySelectorAll("[data-row='agent']").length).toBe(9);
   });
 
-  it("shows nudge when writer and reviser are different classes", async () => {
-    stubWindow({
-      ...baseCfg,
-      agents: {
-        writer: agent("claude-opus-4-7", 0.8),
-        reviser: agent("claude-sonnet-4", 0.7),
-      },
-    });
+  it("placeholder agents carry the 待设计部确认 marker (3 of them)", async () => {
     render(<SettingsRoutingPage />);
-    await waitFor(() => expect(screen.getByText(/文风可能漂移/)).toBeInTheDocument());
+    expect(await screen.findAllByText("待设计部确认")).toHaveLength(3);
   });
 
-  it("hides nudge when writer and reviser share a class", async () => {
-    stubWindow(baseCfg);
+  it("writer card shows primary model first and resolves its display name", async () => {
     render(<SettingsRoutingPage />);
-    await waitFor(() => screen.getByText("writer"));
-    expect(screen.queryByText(/文风可能漂移/)).toBeNull();
+    const card = (await screen.findByText("厄拉托")).closest(".rt-card")!;
+    const names = within(card as HTMLElement).getAllByText(/Claude (Opus|Sonnet)/);
+    expect(names[0]!.textContent).toContain("Claude Opus 4.6");
   });
 
-  it("Save calls routing.set with a v2 RouterConfig", async () => {
-    const { setSpy } = stubWindow(baseCfg);
+  it("empty agent shows the empty state", async () => {
     render(<SettingsRoutingPage />);
-    await waitFor(() => screen.getByText("writer"));
-    fireEvent.click(screen.getByRole("button", { name: /save/i }));
-    await waitFor(() => expect(setSpy).toHaveBeenCalledTimes(1));
-    const saved = setSpy.mock.calls[0]![0] as RouterConfig;
-    expect(saved.schemaVersion).toBe(2);
-  });
-
-  it("preserves an existing prose lock and mixing override when primary classes match", async () => {
-    const cfg: RouterConfig = {
-      ...baseCfg,
-      proseModelClass: "sonnet",
-      allowStyleClassMixing: true,
-      agents: {
-        writer: {
-          models: [
-            {
-              id: "writer-primary",
-              provider: "anthropic",
-              model: "claude-opus-4-7",
-              primary: true,
-              tags: [],
-              temperature: 0.8,
-            },
-            {
-              id: "writer-climax",
-              provider: "anthropic",
-              model: "claude-sonnet-4",
-              primary: false,
-              tags: ["climax"],
-              temperature: 0.7,
-            },
-          ],
-        },
-        reviser: agent("claude-opus-4-7", 0.8),
-      },
-    };
-    const { setSpy } = stubWindow(cfg);
-
-    render(<SettingsRoutingPage />);
-    await waitFor(() => screen.getByText("writer"));
-    fireEvent.click(screen.getByRole("button", { name: /save/i }));
-
-    await waitFor(() => expect(setSpy).toHaveBeenCalledTimes(1));
-    const saved = setSpy.mock.calls[0]![0] as RouterConfig;
-    expect(saved.proseModelClass).toBe("sonnet");
-    expect(saved.allowStyleClassMixing).toBe(true);
-  });
-
-  it("opens allowStyleClassMixing without clearing proseModelClass when primary classes differ", async () => {
-    const cfg: RouterConfig = {
-      ...baseCfg,
-      proseModelClass: "sonnet",
-      allowStyleClassMixing: false,
-      agents: {
-        writer: agent("claude-opus-4-7", 0.8),
-        reviser: agent("claude-sonnet-4", 0.7),
-      },
-    };
-    const { setSpy } = stubWindow(cfg);
-
-    render(<SettingsRoutingPage />);
-    await waitFor(() => screen.getByText("writer"));
-    fireEvent.click(screen.getByRole("button", { name: /save/i }));
-
-    await waitFor(() => expect(setSpy).toHaveBeenCalledTimes(1));
-    const saved = setSpy.mock.calls[0]![0] as RouterConfig;
-    expect(saved.proseModelClass).toBe("sonnet");
-    expect(saved.allowStyleClassMixing).toBe(true);
+    const card = (await screen.findByText("忒耳普西科瑞")).closest(".rt-card")!;
+    expect(within(card as HTMLElement).getByText("尚未配置模型")).toBeInTheDocument();
   });
 });
