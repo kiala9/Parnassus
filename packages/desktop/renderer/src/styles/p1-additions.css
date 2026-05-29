@@ -2334,3 +2334,257 @@
   color: var(--brand);
 }
 .fetch-empty { padding: 24px 0; text-align: center; color: var(--text-4); font: 400 12px var(--font-sans); }
+
+/* ── Routing v2 muse cards (sub-project B) ── */
+/* Ported 1:1 from design_handoff_parnassus/design_files/Parnassus UI Prototype.html (.rt-* block).
+   Two B-additions not present in the 6-card prototype: .rt-card-placeholder chip +
+   modal footer delete layout (.rt-modal-delete / .rt-modal-footer-right). */
+
+/* Routing page v2 (card kanban + modal) */
+.rt-page-v2{gap:0;padding:0!important;display:flex;flex-direction:column;min-height:0;overflow:hidden;position:relative}
+
+/* Kanban scroll — wrapping grid, cards hug content */
+.rt-kanban-wrap{
+  flex:1;min-height:0;
+  overflow-y:auto;overflow-x:hidden;
+  scrollbar-gutter:stable;
+  scrollbar-width:thin;
+  scrollbar-color:var(--surface-hover-strong) transparent;
+}
+.rt-masonry{
+  display:flex;align-items:flex-start;gap:14px;
+  padding:20px 22px 26px;
+}
+.rt-masonry-col{
+  flex:1 1 0;min-width:0;
+  display:flex;flex-direction:column;gap:14px;
+}
+.rt-kanban-wrap::-webkit-scrollbar{width:8px}
+.rt-kanban-wrap::-webkit-scrollbar-track{background:transparent}
+.rt-kanban-wrap::-webkit-scrollbar-thumb{background:var(--surface-hover-strong);border-radius:4px;border:2px solid transparent;background-clip:padding-box}
+
+/* Agent card — natural height inside a masonry column */
+.rt-card{
+  display:flex;flex-direction:column;gap:10px;
+  padding:16px 16px 14px;
+  background:rgb(28, 25, 23);
+  border:1px solid var(--border-subtle);border-radius:var(--r-lg);
+  transition:border-color var(--t-fast),box-shadow var(--t-fast),transform var(--t-fast);
+}
+.rt-card:hover{box-shadow:var(--shadow-sm)}
+
+.rt-card-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rt-card-muse{
+  margin:0;
+  font-family:'Songti SC','STSong','SimSun','Noto Serif CJK SC',serif;
+  font-weight:700;font-size:21px;line-height:1.1;
+  color:var(--text-1);
+}
+.rt-card-role{
+  flex-shrink:0;
+  font:600 9.5px var(--font-mono);
+  letter-spacing:.07em;text-transform:uppercase;
+  padding:3px 8px;border-radius:var(--r-pill);
+  border:1px solid transparent;
+  color:var(--text-4);
+}
+/* B-addition: 「待设计部确认」chip beside the role on planner/composer/consolidator cards */
+.rt-card-placeholder{
+  flex-shrink:0;
+  font:500 10px var(--font-sans);color:var(--text-4);
+  border:1px solid var(--border);border-radius:var(--r-pill);
+  padding:1px 7px;white-space:nowrap;
+}
+.rt-card-desc{
+  font:400 11.5px var(--font-sans);color:var(--text-3);
+  line-height:1.45;margin-top:-2px;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  overflow:hidden;
+}
+.rt-card-divider{height:1px;background:var(--border-subtle);margin:2px 0}
+.rt-card-empty{
+  font:400 11px var(--font-mono);color:var(--text-4);
+  padding:5px 2px 3px;opacity:.7;
+}
+
+/* Model rows inside card */
+.rt-card-models{display:flex;flex-direction:column;gap:6px}
+.rt-model-row{
+  display:flex;align-items:center;gap:11px;
+  padding:9px 11px;
+  background:var(--surface-hover-subtle);
+  border:1px solid var(--border-subtle);border-radius:var(--r-md);
+  cursor:pointer;text-align:left;
+  transition:all var(--t-fast);
+}
+.rt-model-row:hover{
+  border-color:var(--border-default);
+  background:var(--surface-hover);
+}
+.rt-model-row-glyph{
+  width:28px;height:28px;flex-shrink:0;
+  display:flex;align-items:center;justify-content:center;
+}
+.rt-logo-img{
+  display:block;object-fit:contain;
+}
+.rt-logo-fallback{display:flex;align-items:center;justify-content:center}
+.rt-model-row-text{
+  flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;
+}
+.rt-model-row-name{
+  font:500 12px var(--font-sans);color:var(--text-1);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.rt-model-row-meta{
+  display:flex;align-items:center;gap:5px;flex-wrap:wrap;
+  font:400 10px var(--font-sans);color:var(--text-4);
+  line-height:1.3;
+}
+.rt-meta-dot{color:var(--text-4);opacity:.6}
+.rt-meta-primary{color:var(--brand);font-weight:600}
+.rt-model-row-edit{
+  width:20px;height:20px;flex-shrink:0;align-self:flex-start;margin-top:1px;
+  display:flex;align-items:center;justify-content:center;
+  color:var(--text-4);opacity:.5;
+  transition:opacity var(--t-fast),color var(--t-fast);
+}
+.rt-model-row:hover .rt-model-row-edit{opacity:1;color:var(--text-2)}
+
+.rt-card-add{
+  display:flex;align-items:center;gap:6px;justify-content:center;
+  padding:7px;margin-top:1px;
+  background:transparent;
+  border:1px dashed var(--border-default);border-radius:var(--r-sm);
+  color:var(--text-4);font:500 11.5px var(--font-sans);
+  cursor:pointer;transition:all var(--t-fast);
+}
+.rt-card-add:hover{
+  border-color:var(--brand-border);color:var(--brand);
+  background:var(--brand-soft);
+}
+
+/* Edit Model Modal */
+.rt-modal-backdrop{
+  position:absolute;inset:0;
+  background:rgba(12,10,9,.55);
+  display:flex;align-items:center;justify-content:center;
+  z-index:10;
+  animation:rt-fade-in 120ms var(--ease-out);
+}
+@keyframes rt-fade-in{from{opacity:0}to{opacity:1}}
+
+.rt-modal{
+  width:440px;max-width:calc(100% - 32px);
+  max-height:calc(100% - 32px);
+  background:var(--color-panel);
+  border:1px solid var(--border-default);
+  border-radius:var(--r-lg);
+  box-shadow:var(--shadow-modal);
+  display:flex;flex-direction:column;
+  overflow:hidden;
+  animation:rt-modal-in 180ms var(--ease-out);
+}
+@keyframes rt-modal-in{
+  from{opacity:0;transform:translateY(12px) scale(.97)}
+  to{opacity:1;transform:translateY(0) scale(1)}
+}
+
+.rt-modal-header{
+  display:flex;align-items:flex-start;justify-content:space-between;
+  padding:16px 18px 12px;
+  border-bottom:1px solid var(--border-subtle);
+}
+.rt-modal-title-wrap{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rt-modal-title-row{display:flex;align-items:center;gap:9px}
+.rt-modal-title{margin:0;font:600 14px var(--font-sans);color:var(--text-1)}
+.rt-modal-sub{font:400 11.5px var(--font-sans);color:var(--text-4)}
+.rt-star-toggle{
+  display:flex;align-items:center;justify-content:center;
+  width:24px;height:24px;flex-shrink:0;
+  background:transparent;border:1px solid var(--border-default);
+  border-radius:var(--r-sm);color:var(--text-4);
+  cursor:pointer;transition:all var(--t-fast);
+}
+.rt-star-toggle:hover{color:#e0b341;border-color:color-mix(in oklch,#e0b341 45%,transparent)}
+.rt-star-toggle.is-on{
+  color:#f0c040;
+  border-color:color-mix(in oklch,#f0c040 50%,transparent);
+  background:color-mix(in oklch,#f0c040 14%,transparent);
+}
+
+.rt-modal-body{
+  flex:1;min-height:0;overflow-y:auto;
+  padding:14px 18px;
+  display:flex;flex-direction:column;gap:14px;
+}
+
+.rt-modal-field{display:flex;flex-direction:column;gap:6px}
+.rt-modal-label{
+  font:500 11px var(--font-sans);color:var(--text-3);
+  letter-spacing:.03em;
+}
+
+/* Number inputs — replace default browser spinners with subtle styling */
+.rt-adv-body input[type="number"]{
+  -moz-appearance:textfield;
+}
+.rt-adv-body input[type="number"]::-webkit-outer-spin-button,
+.rt-adv-body input[type="number"]::-webkit-inner-spin-button{
+  -webkit-appearance:none;margin:0;
+}
+.rt-modal-model-select{width:100%}
+.rt-modal-model-select select{width:100%;height:32px;font-size:12.5px}
+
+/* Chapter tags */
+.rt-tags-grid{display:flex;flex-wrap:wrap;gap:6px}
+.rt-tag-btn{
+  padding:5px 12px;
+  background:var(--surface-hover-subtle);
+  border:1px solid var(--border);border-radius:var(--r-pill);
+  color:var(--text-3);font:400 12px var(--font-sans);
+  cursor:pointer;transition:all var(--t-fast);
+}
+.rt-tag-btn:hover{border-color:var(--border-default);color:var(--text-1)}
+.rt-tag-btn.is-on{
+  background:var(--brand-soft);border-color:var(--brand-border);
+  color:var(--brand);font-weight:500;
+}
+
+/* Advanced */
+.rt-adv-toggle{
+  display:flex;align-items:center;gap:6px;
+  padding:6px 0;margin-top:2px;
+  background:transparent;border:none;
+  color:var(--text-2);font:500 12px var(--font-sans);
+  cursor:pointer;transition:color var(--t-fast);
+  align-self:flex-start;
+}
+.rt-adv-toggle:hover{color:var(--text-1)}
+.rt-adv-chev{color:var(--text-4);transition:transform var(--t-fast)}
+.rt-adv-toggle.is-open .rt-adv-chev{transform:rotate(180deg)}
+
+.rt-adv-body{
+  display:flex;flex-direction:column;gap:14px;
+  padding:14px;
+  background:var(--surface-hover-subtle);
+  border:1px solid var(--border-subtle);border-radius:var(--r-md);
+  animation:rt-fade-in 140ms var(--ease-out);
+}
+.rt-adv-field{display:flex;flex-direction:column;gap:6px}
+.rt-adv-label-row{display:flex;align-items:center;justify-content:space-between}
+.rt-adv-val{
+  font:500 12px var(--font-mono);color:var(--text-1);
+  font-variant-numeric:tabular-nums;
+}
+.rt-adv-row-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+
+/* Modal footer — delete on the LEFT, 取消/保存 on the RIGHT (B layout) */
+.rt-modal-footer{
+  display:flex;align-items:center;justify-content:flex-end;gap:8px;
+  padding:12px 18px;
+  border-top:1px solid var(--border-subtle);
+}
+.rt-modal-footer button{white-space:nowrap;flex-shrink:0}
+.rt-modal-delete{margin-right:auto}
+.rt-modal-footer-right{display:flex;gap:8px}

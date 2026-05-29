@@ -220,6 +220,16 @@ export const IconEdit = (p: IconProps) => (
   </Ic>
 )
 
+export const IconStar = ({ filled, ...p }: IconProps & { filled?: boolean }) => (
+  <Ic {...p}>
+    <path
+      d="M8 1.7l1.78 3.6 3.97.58-2.87 2.8.68 3.96L8 11.95 4.46 12.7l.68-3.96L2.27 5.94l3.97-.58z"
+      strokeWidth="1.3"
+      fill={filled ? "currentColor" : "none"}
+    />
+  </Ic>
+)
+
 export const IconRewind = (p: IconProps) => (
   <Ic {...p}>
     <polygon points="13,2.5 6,8 13,13.5" strokeWidth="1.3" />
