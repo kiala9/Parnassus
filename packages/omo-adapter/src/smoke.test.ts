@@ -85,7 +85,10 @@ const WRITER_CANNED = `=== CHAPTER_TITLE ===
 
 他翻了三本名册才找到那一页。父亲的名字写在末尾，被一个红点盖住。
 
-他撕下那一页，揣进怀里。`;
+他撕下那一页，揣进怀里。
+
+${"他把残纸压在袖底，沿着檐影一步一步往回走。风声盖住了更夫的梆子，也盖住了他急促的呼吸。\n\n".repeat(70)}
+=== CHAPTER_END ===`;
 
 const EXTRACTOR_CANNED = JSON.stringify({
   chapter: 1,
@@ -308,6 +311,8 @@ spot-fix
 
 他撕下那一页，揣进怀里。
 
+=== REVISION_END ===
+
 === NOTES ===
 - 第二段开头节奏可再短促，但未纳入本次修改范围
 `;
@@ -322,6 +327,8 @@ instruct
 按指令冷了一点的改稿后正文。
 
 林秋蹲在文书房窗外。
+
+=== REVISION_END ===
 
 === NOTES ===
 `;

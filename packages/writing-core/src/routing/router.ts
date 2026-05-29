@@ -63,7 +63,8 @@ export class Router {
       model: chosen.model,
       temperature: chosen.temperature,
     };
-    if (chosen.maxTokens !== undefined) resolved.maxTokens = chosen.maxTokens;
+    const maxTokens = chosen.maxTokens ?? this.config.defaults.maxTokens;
+    if (maxTokens !== undefined) resolved.maxTokens = maxTokens;
     if (chosen.retries) resolved.retries = chosen.retries;
     return resolved;
   }

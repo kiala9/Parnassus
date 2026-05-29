@@ -91,4 +91,67 @@ describe("SettingsRoutingPage (v2 transitional)", () => {
     const saved = setSpy.mock.calls[0]![0] as RouterConfig;
     expect(saved.schemaVersion).toBe(2);
   });
+
+  it("preserves an existing prose lock and mixing override when primary classes match", async () => {
+    const cfg: RouterConfig = {
+      ...baseCfg,
+      proseModelClass: "sonnet",
+      allowStyleClassMixing: true,
+      agents: {
+        writer: {
+          models: [
+            {
+              id: "writer-primary",
+              provider: "anthropic",
+              model: "claude-opus-4-7",
+              primary: true,
+              tags: [],
+              temperature: 0.8,
+            },
+            {
+              id: "writer-climax",
+              provider: "anthropic",
+              model: "claude-sonnet-4",
+              primary: false,
+              tags: ["climax"],
+              temperature: 0.7,
+            },
+          ],
+        },
+        reviser: agent("claude-opus-4-7", 0.8),
+      },
+    };
+    const { setSpy } = stubWindow(cfg);
+
+    render(<SettingsRoutingPage />);
+    await waitFor(() => screen.getByText("writer"));
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    await waitFor(() => expect(setSpy).toHaveBeenCalledTimes(1));
+    const saved = setSpy.mock.calls[0]![0] as RouterConfig;
+    expect(saved.proseModelClass).toBe("sonnet");
+    expect(saved.allowStyleClassMixing).toBe(true);
+  });
+
+  it("opens allowStyleClassMixing without clearing proseModelClass when primary classes differ", async () => {
+    const cfg: RouterConfig = {
+      ...baseCfg,
+      proseModelClass: "sonnet",
+      allowStyleClassMixing: false,
+      agents: {
+        writer: agent("claude-opus-4-7", 0.8),
+        reviser: agent("claude-sonnet-4", 0.7),
+      },
+    };
+    const { setSpy } = stubWindow(cfg);
+
+    render(<SettingsRoutingPage />);
+    await waitFor(() => screen.getByText("writer"));
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    await waitFor(() => expect(setSpy).toHaveBeenCalledTimes(1));
+    const saved = setSpy.mock.calls[0]![0] as RouterConfig;
+    expect(saved.proseModelClass).toBe("sonnet");
+    expect(saved.allowStyleClassMixing).toBe(true);
+  });
 });

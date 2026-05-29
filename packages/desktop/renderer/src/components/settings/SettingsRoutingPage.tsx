@@ -6,7 +6,6 @@ import type {
   RouterConfig,
   ModelRoute,
   AgentName,
-  ModelClass,
 } from "@muses/writing-contracts";
 import { useProviders } from "../../hooks/use-providers";
 import { flattenEnabledModels, modelKey } from "../../utils/model-selection";
@@ -100,20 +99,11 @@ export function SettingsRoutingPage() {
   const showNudge = writerClass && reviserClass && writerClass !== reviserClass;
 
   const handleSave = async () => {
-    // Keep the Style Consistency Guard (G) in sync with writer/reviser primary
-    // class: same class -> lock; different -> allow mixing.
-    let proseModelClass: ModelClass | undefined = draft.proseModelClass;
-    let allowStyleClassMixing = draft.allowStyleClassMixing ?? false;
-    if (writerClass && reviserClass) {
-      if (writerClass === reviserClass) {
-        proseModelClass = writerClass;
-        allowStyleClassMixing = false;
-      } else {
-        proseModelClass = undefined;
-        allowStyleClassMixing = true;
-      }
-    }
-    await save({ ...draft, proseModelClass, allowStyleClassMixing });
+    const allowStyleClassMixing =
+      writerClass && reviserClass && writerClass !== reviserClass
+        ? true
+        : draft.allowStyleClassMixing;
+    await save({ ...draft, allowStyleClassMixing });
   };
 
   return (

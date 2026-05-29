@@ -157,6 +157,35 @@ describe("Router", () => {
     });
   });
 
+  it("inherits defaults.maxTokens when a matched model omits maxTokens", () => {
+    const router = new Router(
+      makeConfig({
+        defaults: {
+          provider: "anthropic",
+          model: "D",
+          temperature: 0.7,
+          maxTokens: 2048,
+        },
+        agents: {
+          writer: {
+            models: [
+              {
+                id: "writer-primary",
+                provider: "anthropic",
+                model: "A",
+                primary: true,
+                tags: [],
+                temperature: 0.7,
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    expect(router.resolve({ agent: "writer" }).maxTokens).toBe(2048);
+  });
+
   it("ignores mode and intentTag during model selection", () => {
     const router = new Router(makeSelectionConfig());
 

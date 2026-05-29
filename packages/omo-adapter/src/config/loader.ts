@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
+import { migrateRouterConfig } from "@muses/writing-core";
 import {
   MusesPluginConfigSchema,
   type MusesPluginConfig,
@@ -72,6 +73,16 @@ export function loadMusesConfig(
   // Routing default if still missing
   if (merged.routing === undefined) {
     merged = { ...merged, routing: defaultRouterConfig() };
+  } else {
+    try {
+      merged = { ...merged, routing: migrateRouterConfig(merged.routing).config };
+    } catch (error) {
+      throw new Error(
+        `Muses plugin config routing is invalid (sources: ${sources.join(", ") || "(none — using inline only)"}): ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   const parsed = MusesPluginConfigSchema.safeParse(merged);
