@@ -2367,7 +2367,7 @@
 .rt-card{
   display:flex;flex-direction:column;gap:10px;
   padding:16px 16px 14px;
-  background:rgb(28, 25, 23);
+  background:var(--color-panel);
   border:1px solid var(--border-subtle);border-radius:var(--r-lg);
   transition:border-color var(--t-fast),box-shadow var(--t-fast),transform var(--t-fast);
 }
@@ -2428,6 +2428,10 @@
 .rt-logo-img{
   display:block;object-fit:contain;
 }
+/* Monochrome brand marks (currentColor SVGs) render black via <img>; invert on
+   the dark theme so they're visible, leave them as-is on light. */
+.rt-logo-img.is-mono{filter:invert(1)}
+[data-theme="light"] .rt-logo-img.is-mono{filter:none}
 .rt-logo-fallback{width:26px;height:26px;display:flex;align-items:center;justify-content:center}
 .rt-logo-fallback::before{content:"";width:11px;height:11px;border-radius:3px;background:var(--text-4)}
 .rt-card-fallback{font:500 10px var(--font-sans);color:var(--text-4);border:1px dashed var(--border-default);border-radius:var(--r-sm);padding:1px 7px;white-space:nowrap}

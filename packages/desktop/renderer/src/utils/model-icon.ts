@@ -22,22 +22,24 @@ interface IconEntry {
   keywords: string[]
   local: string
   cdnFile: string
+  /** Monochrome (fill="currentColor") marks render black via <img>; need theme-aware invert. */
+  mono?: boolean
 }
 
 const ICON_MAP: IconEntry[] = [
-  { keywords: ['claude'], local: claudeIcon, cdnFile: 'claude.svg' },
-  { keywords: ['gpt', 'openai', 'o1-', 'o3-', 'o4-'], local: openaiIcon, cdnFile: 'openai.svg' },
+  { keywords: ['claude'], local: claudeIcon, cdnFile: 'claude.svg', mono: true },
+  { keywords: ['gpt', 'openai', 'o1-', 'o3-', 'o4-'], local: openaiIcon, cdnFile: 'openai.svg', mono: true },
   { keywords: ['gemini'], local: geminiIcon, cdnFile: 'gemini-color.svg' },
   { keywords: ['deepseek'], local: deepseekIcon, cdnFile: 'deepseek-color.svg' },
   { keywords: ['qwen'], local: qwenIcon, cdnFile: 'qwen-color.svg' },
   { keywords: ['mistral'], local: mistralIcon, cdnFile: 'mistral-color.svg' },
   { keywords: ['llama', 'meta'], local: metaIcon, cdnFile: 'meta-color.svg' },
-  { keywords: ['grok'], local: grokIcon, cdnFile: 'grok.svg' },
-  { keywords: ['kimi', 'moonshot'], local: moonshotIcon, cdnFile: 'moonshot.svg' },
+  { keywords: ['grok'], local: grokIcon, cdnFile: 'grok.svg', mono: true },
+  { keywords: ['kimi', 'moonshot'], local: moonshotIcon, cdnFile: 'moonshot.svg', mono: true },
   { keywords: ['glm', 'chatglm', 'zhipu'], local: zhipuIcon, cdnFile: 'zhipu-color.svg' },
   { keywords: ['minimax'], local: minimaxIcon, cdnFile: 'minimax-color.svg' },
   { keywords: ['hunyuan', 'hy3'], local: hunyuanIcon, cdnFile: 'hunyuan-color.svg' },
-  { keywords: ['mimo'], local: mimoIcon, cdnFile: 'xiaomimimo.svg' },
+  { keywords: ['mimo'], local: mimoIcon, cdnFile: 'xiaomimimo.svg', mono: true },
 ]
 
 const CDN_BASE = 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.90.0/icons'
@@ -75,4 +77,21 @@ export function cdnModelIconUrl(respondedModel: string | undefined): string | un
     }
   }
   return undefined
+}
+
+/**
+ * Whether the resolved icon is a monochrome (fill="currentColor") mark. Such
+ * SVGs render black when loaded via <img> (currentColor resolves to black in an
+ * external document), so callers apply a theme-aware invert on the dark theme to
+ * keep them visible. Color icons (hardcoded fills) return false.
+ */
+export function isMonochromeModelIcon(respondedModel: string | undefined): boolean {
+  if (!respondedModel) return false
+  const slug = extractSlug(respondedModel).toLowerCase()
+  for (const entry of ICON_MAP) {
+    if (entry.keywords.some((kw) => slug.includes(kw))) {
+      return entry.mono === true
+    }
+  }
+  return false
 }

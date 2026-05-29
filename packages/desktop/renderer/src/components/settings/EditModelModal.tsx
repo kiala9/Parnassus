@@ -4,6 +4,7 @@ import type { AgentName, ChapterTag, ModelRoute } from "@muses/writing-contracts
 import type { ComposerModelOption } from "../../utils/model-selection";
 import { modelKey } from "../../utils/model-selection";
 import { IconStar, IconX, IconChevronDown } from "../icons";
+import { ChipSelect, type ChipSelectOption } from "../composer-menus/ChipSelect";
 
 interface EditModelModalProps {
   meta: { agent: AgentName; muse: string; role: string };
@@ -58,6 +59,13 @@ export function EditModelModal({
       tags: d.tags.includes(tag) ? d.tags.filter((t) => t !== tag) : [...d.tags, tag],
     }));
 
+  const modelChoices: ChipSelectOption<string>[] = [
+    ...(knownKeys.has(currentKey)
+      ? []
+      : [{ value: currentKey, label: `${draft.provider}/${draft.model}（unavailable）` }]),
+    ...modelOptions.map((o) => ({ value: o.key, label: o.model.name, sub: o.provider.label })),
+  ];
+
   return (
     <div className="rt-modal-backdrop" onMouseDown={onClose}>
       <div className="rt-modal" onMouseDown={(e) => e.stopPropagation()}>
@@ -85,28 +93,14 @@ export function EditModelModal({
 
         <div className="rt-modal-body">
           <div className="rt-modal-field">
-            <label className="rt-modal-label" htmlFor="rt-model-select">
-              模型
-            </label>
-            <div className="settings-select rt-modal-model-select">
-              <select
-                id="rt-model-select"
-                value={currentKey}
-                onChange={(e) => onModelChange(e.target.value)}
-              >
-                {!knownKeys.has(currentKey) && (
-                  <option value={currentKey}>
-                    {draft.provider}/{draft.model}（unavailable）
-                  </option>
-                )}
-                {modelOptions.map((o) => (
-                  <option key={o.key} value={o.key}>
-                    {o.model.name}（{o.provider.label}）
-                  </option>
-                ))}
-              </select>
-              <IconChevronDown size={10} />
-            </div>
+            <label className="rt-modal-label">模型</label>
+            <ChipSelect
+              value={currentKey}
+              options={modelChoices}
+              onChange={onModelChange}
+              ariaLabel="模型"
+              variant="form"
+            />
           </div>
 
           <div className="rt-modal-field">

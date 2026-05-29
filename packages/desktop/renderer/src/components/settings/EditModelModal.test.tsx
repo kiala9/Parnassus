@@ -33,10 +33,11 @@ describe("EditModelModal", () => {
     expect(saved.tags).toEqual(["filler"]);
   });
 
-  it("changing the model select updates provider+model", () => {
+  it("changing the model via the ChipSelect dropdown updates provider+model", () => {
     const onSave = vi.fn();
     render(<EditModelModal meta={meta} model={base} isNew={false} modelOptions={options} onClose={() => {}} onSave={onSave} onDelete={() => {}} />);
-    fireEvent.change(screen.getByLabelText("模型"), { target: { value: "anthropic::claude-sonnet-4-6" } });
+    fireEvent.click(screen.getByLabelText("模型"));            // open the dark dropdown
+    fireEvent.click(screen.getByText("Claude Sonnet 4.6"));   // pick the option
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     const saved = onSave.mock.calls[0]![0] as ModelRoute;
     expect(saved.model).toBe("claude-sonnet-4-6");

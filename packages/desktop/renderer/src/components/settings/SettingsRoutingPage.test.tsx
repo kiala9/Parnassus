@@ -23,6 +23,7 @@ vi.mock('../../hooks/use-providers', () => ({
 vi.mock('../../utils/model-icon', () => ({
   resolveModelIcon: () => undefined,
   cdnModelIconUrl: () => undefined,
+  isMonochromeModelIcon: () => false,
 }))
 
 const v2: RouterConfig = {

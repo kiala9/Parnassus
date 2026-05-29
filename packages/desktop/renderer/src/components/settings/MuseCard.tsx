@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import type { CSSProperties } from "react";
 import type { AgentName, ModelRoute } from "@muses/writing-contracts";
-import { resolveModelIcon } from "../../utils/model-icon";
+import { resolveModelIcon, isMonochromeModelIcon } from "../../utils/model-icon";
 import { modelKey } from "../../utils/model-selection";
 import { IconPlus, IconEdit } from "../icons";
 import { sortModels, modelMeta, type AgentCard } from "./routing-masonry";
@@ -36,12 +36,14 @@ export function MuseCard({ card, resolveDisplayName, onAddModel, onEditModel }: 
       <div className="rt-card-models">
         {card.models.length === 0 && <div className="rt-card-empty">尚未配置模型</div>}
         {sortModels(card.models).map((m) => {
-          const icon = resolveModelIcon(modelKey(m.provider, m.model));
+          const mk = modelKey(m.provider, m.model);
+          const icon = resolveModelIcon(mk);
+          const mono = isMonochromeModelIcon(mk);
           return (
             <button key={m.id} className="rt-model-row" onClick={() => onEditModel(card.agent, m.id)}>
               <span className="rt-model-row-glyph">
                 {icon
-                  ? <img className="rt-logo-img" src={icon} alt="" width={26} height={26} />
+                  ? <img className={`rt-logo-img${mono ? " is-mono" : ""}`} src={icon} alt="" width={26} height={26} />
                   : <span className="rt-logo-fallback" />}
               </span>
               <span className="rt-model-row-text">
