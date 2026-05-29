@@ -51,4 +51,28 @@ describe("EditModelModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     expect(onDelete).toHaveBeenCalledWith("m1");
   });
+
+  it("Escape closes the modal without bubbling to an outer (parent) document handler", () => {
+    const onClose = vi.fn();
+    const outer = vi.fn();
+    document.addEventListener("keydown", outer); // bubble-phase, mirrors SettingsModal's handler
+    render(<EditModelModal meta={meta} model={base} isNew={false} modelOptions={options} onClose={onClose} onSave={() => {}} onDelete={() => {}} />);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+    expect(outer).not.toHaveBeenCalled();
+    document.removeEventListener("keydown", outer);
+  });
+
+  it("clamps non-positive contextWindow / maxTokens to undefined (schema requires positive)", () => {
+    const onSave = vi.fn();
+    render(<EditModelModal meta={meta} model={base} isNew={false} modelOptions={options} onClose={() => {}} onSave={onSave} onDelete={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "高级设置" })); // expand advanced
+    const nums = screen.getAllByRole("spinbutton");
+    fireEvent.change(nums[0]!, { target: { value: "0" } }); // contextWindow
+    fireEvent.change(nums[1]!, { target: { value: "0" } }); // maxTokens
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    const saved = onSave.mock.calls[0]![0] as ModelRoute;
+    expect(saved.contextWindow).toBeUndefined();
+    expect(saved.maxTokens).toBeUndefined();
+  });
 });

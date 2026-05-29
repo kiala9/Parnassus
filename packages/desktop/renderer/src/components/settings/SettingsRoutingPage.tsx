@@ -150,6 +150,7 @@ export function SettingsRoutingPage() {
       </div>
       {editing && editingCard && (
         <EditModelModal
+          key={`${editing.agent}:${editing.model.id}`}
           meta={{ agent: editing.agent, muse: editingCard.muse, role: editingCard.role }}
           model={editing.model}
           isNew={editing.isNew}

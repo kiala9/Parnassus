@@ -30,11 +30,17 @@ export function EditModelModal({
   const [advOpen, setAdvOpen] = useState(false);
 
   useEffect(() => {
+    // Capture phase + stopPropagation so Escape closes only this modal, not the
+    // parent SettingsModal (which has its own bubble-phase document handler).
+    // Matches AddModelModal / AddCustomProviderModal nested-modal isolation.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
   const currentKey = modelKey(draft.provider, draft.model);
@@ -155,12 +161,10 @@ export function EditModelModal({
                     min="0"
                     step="1000"
                     value={draft.contextWindow ?? ""}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        contextWindow: e.target.value ? parseInt(e.target.value, 10) : undefined,
-                      }))
-                    }
+                    onChange={(e) => {
+                      const n = parseInt(e.target.value, 10);
+                      setDraft((d) => ({ ...d, contextWindow: Number.isFinite(n) && n > 0 ? n : undefined }));
+                    }}
                   />
                 </div>
                 <div className="rt-adv-field">
@@ -171,12 +175,10 @@ export function EditModelModal({
                     min="0"
                     step="256"
                     value={draft.maxTokens ?? ""}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        maxTokens: e.target.value ? parseInt(e.target.value, 10) : undefined,
-                      }))
-                    }
+                    onChange={(e) => {
+                      const n = parseInt(e.target.value, 10);
+                      setDraft((d) => ({ ...d, maxTokens: Number.isFinite(n) && n > 0 ? n : undefined }));
+                    }}
                   />
                 </div>
               </div>
