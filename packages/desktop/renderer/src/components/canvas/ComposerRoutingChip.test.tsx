@@ -22,10 +22,23 @@ vi.mock('../../hooks/use-providers', () => ({
   ] }),
 }))
 
-function stubWindow(cfg: RouterConfig) {
+const DEFAULTS = { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 };
+
+// Build a v2 RouterConfig with one primary model per listed agent.
+function cfg(primaries: Record<string, string> = {}): RouterConfig {
+  const agents: RouterConfig["agents"] = {};
+  for (const [agent, model] of Object.entries(primaries)) {
+    (agents as any)[agent] = {
+      models: [{ id: `${agent}-p`, provider: "anthropic", model, primary: true, tags: [], temperature: 0.7 }],
+    };
+  }
+  return { schemaVersion: 2, agents, defaults: DEFAULTS, allowStyleClassMixing: false };
+}
+
+function stubWindow(c: RouterConfig) {
   (globalThis.window as any).muses = {
     routing: {
-      get: vi.fn(async () => cfg),
+      get: vi.fn(async () => c),
       set: vi.fn(),
       onUpdated: vi.fn(() => () => undefined),
     },
@@ -33,12 +46,8 @@ function stubWindow(cfg: RouterConfig) {
 }
 
 describe("ComposerRoutingChip", () => {
-  it("renders 'all defaults' when no overrides", async () => {
-    stubWindow({
-      defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
-      routes: [],
-      allowStyleClassMixing: false,
-    });
+  it("renders 'all defaults' when no agent overrides", async () => {
+    stubWindow(cfg());
     render(<ComposerRoutingChip onOpenSettings={() => undefined} />);
     await waitFor(() =>
       expect(screen.getByText(/routing: all defaults/)).toBeInTheDocument(),
@@ -46,15 +55,11 @@ describe("ComposerRoutingChip", () => {
   });
 
   it("renders the first 2 non-default agents and 'N more'", async () => {
-    stubWindow({
-      defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
-      routes: [
-        { agent: "writer", model: "claude-opus-4-7", provider: "anthropic", temperature: 0.8 },
-        { agent: "auditor", model: "claude-haiku-4", provider: "anthropic", temperature: 0.3 },
-        { agent: "planner", model: "claude-haiku-4", provider: "anthropic", temperature: 0.3 },
-      ],
-      allowStyleClassMixing: false,
-    });
+    stubWindow(cfg({
+      writer: "claude-opus-4-7",
+      auditor: "claude-haiku-4",
+      planner: "claude-haiku-4",
+    }));
     render(<ComposerRoutingChip onOpenSettings={() => undefined} />);
     await waitFor(() =>
       expect(screen.getByText(/writer→opus/)).toBeInTheDocument(),
@@ -64,11 +69,7 @@ describe("ComposerRoutingChip", () => {
   });
 
   it("opens popover on click and exposes Settings link", async () => {
-    stubWindow({
-      defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
-      routes: [],
-      allowStyleClassMixing: false,
-    });
+    stubWindow(cfg());
     const open = vi.fn();
     render(<ComposerRoutingChip onOpenSettings={open} />);
     await waitFor(() => screen.getByText(/routing/));
@@ -78,11 +79,7 @@ describe("ComposerRoutingChip", () => {
   });
 
   it("requests pipeline close when its popover opens", async () => {
-    stubWindow({
-      defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
-      routes: [],
-      allowStyleClassMixing: false,
-    });
+    stubWindow(cfg());
     const onClosePipeline = vi.fn();
     render(
       <ComposerRoutingChip
@@ -92,7 +89,6 @@ describe("ComposerRoutingChip", () => {
       />,
     );
     await waitFor(() => screen.getByText(/routing/));
-    // open
     fireEvent.click(screen.getByRole("button", { name: /routing/ }));
     expect(onClosePipeline).toHaveBeenCalledTimes(1);
     // closing again must NOT request another pipeline close
@@ -101,18 +97,13 @@ describe("ComposerRoutingChip", () => {
   });
 
   it("closes its popover when the pipeline drawer opens", async () => {
-    stubWindow({
-      defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
-      routes: [],
-      allowStyleClassMixing: false,
-    });
+    stubWindow(cfg());
     const { rerender } = render(
       <ComposerRoutingChip onOpenSettings={() => undefined} isPipelineOpen={false} />,
     );
     await waitFor(() => screen.getByText(/routing/));
     fireEvent.click(screen.getByRole("button", { name: /routing/ }));
     expect(screen.getByText(/Manage in Settings/)).toBeInTheDocument();
-    // pipeline drawer opens -> chip popover must close
     rerender(
       <ComposerRoutingChip onOpenSettings={() => undefined} isPipelineOpen={true} />,
     );

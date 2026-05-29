@@ -22,18 +22,24 @@ vi.mock('../../hooks/use-providers', () => ({
   ] }),
 }))
 
+function agent(model: string, temperature = 0.7) {
+  return { models: [{ id: `${model}-p`, provider: "anthropic", model, primary: true, tags: [], temperature }] };
+}
+
+// baseCfg: writer + reviser share the opus class (no nudge).
 const baseCfg: RouterConfig = {
+  schemaVersion: 2,
+  agents: {
+    writer: agent("claude-opus-4-7", 0.8),
+    reviser: agent("claude-opus-4-7", 0.8),
+    auditor: agent("claude-haiku-4", 0.3),
+  },
   defaults: { provider: "anthropic", model: "claude-sonnet-4", temperature: 0.7 },
-  routes: [
-    { agent: "writer", model: "claude-opus-4-7", provider: "anthropic", temperature: 0.8 },
-    { agent: "reviser", model: "claude-opus-4-7", provider: "anthropic", temperature: 0.8 },
-    { agent: "auditor", model: "claude-haiku-4", provider: "anthropic", temperature: 0.3 },
-  ],
   allowStyleClassMixing: false,
 };
 
 function stubWindow(initial: RouterConfig) {
-  const setSpy = vi.fn(async () => ({ ok: true }));
+  const setSpy = vi.fn(async (_next: RouterConfig) => ({ ok: true }));
   (globalThis.window as any).muses = {
     routing: {
       get: vi.fn(async () => initial),
@@ -44,76 +50,45 @@ function stubWindow(initial: RouterConfig) {
   return { setSpy };
 }
 
-describe("SettingsRoutingPage", () => {
+describe("SettingsRoutingPage (v2 transitional)", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("renders Simple view with 6 MAIN_AGENTS rows", async () => {
+  it("renders one row per routable agent", async () => {
     stubWindow(baseCfg);
-    render(<SettingsRoutingPage />);
+    const { container } = render(<SettingsRoutingPage />);
     await waitFor(() => expect(screen.getByText("writer")).toBeInTheDocument());
-    for (const name of ["writer", "reviser", "planner", "extractor", "reconciler", "auditor"]) {
-      expect(screen.getByText(name)).toBeInTheDocument();
+    for (const id of ["writer", "architect", "reviser", "extractor", "reconciler", "auditor", "planner", "composer", "consolidator"]) {
+      expect(screen.getByText(id)).toBeInTheDocument();
     }
+    expect(container.querySelectorAll("[data-row='agent']").length).toBe(9);
   });
 
   it("shows nudge when writer and reviser are different classes", async () => {
     stubWindow({
       ...baseCfg,
-      routes: [
-        { agent: "writer", model: "claude-opus-4-7", provider: "anthropic", temperature: 0.8 },
-        { agent: "reviser", model: "claude-sonnet-4", provider: "anthropic", temperature: 0.7 },
-      ],
+      agents: {
+        writer: agent("claude-opus-4-7", 0.8),
+        reviser: agent("claude-sonnet-4", 0.7),
+      },
     });
     render(<SettingsRoutingPage />);
-    await waitFor(() =>
-      expect(screen.getByText(/文风可能漂移/)).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByText(/文风可能漂移/)).toBeInTheDocument());
   });
 
   it("hides nudge when writer and reviser share a class", async () => {
     stubWindow(baseCfg);
     render(<SettingsRoutingPage />);
-    await waitFor(() => expect(screen.queryByText(/文风可能漂移/)).toBeNull());
+    await waitFor(() => screen.getByText("writer"));
+    expect(screen.queryByText(/文风可能漂移/)).toBeNull();
   });
 
-  it("Save calls routing.set with constructed RouterConfig", async () => {
+  it("Save calls routing.set with a v2 RouterConfig", async () => {
     const { setSpy } = stubWindow(baseCfg);
     render(<SettingsRoutingPage />);
     await waitFor(() => screen.getByText("writer"));
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await waitFor(() => expect(setSpy).toHaveBeenCalledTimes(1));
-  });
-
-  it("switches to Advanced view when toggle clicked", async () => {
-    stubWindow(baseCfg);
-    render(<SettingsRoutingPage />);
-    await waitFor(() => screen.getByText("writer"));
-    fireEvent.click(screen.getByRole("button", { name: /advanced/i }));
-    expect(screen.getByText(/add route/i)).toBeInTheDocument();
-  });
-
-  it("Advanced view shows hint when conditional routes exist & user toggles back to Simple", async () => {
-    stubWindow({
-      ...baseCfg,
-      routes: [
-        { agent: "writer", when: { chapterTag: "climax" }, model: "claude-opus-4-7", provider: "anthropic", temperature: 0.85 },
-        { agent: "writer", model: "claude-sonnet-4", provider: "anthropic", temperature: 0.7 },
-      ],
-    });
-    render(<SettingsRoutingPage />);
-    await waitFor(() => screen.getByText("writer"));
-    expect(screen.getByText(/这份 routing 包含高级 condition routing/)).toBeInTheDocument();
-  });
-
-  it("Simple view lists only MAIN_AGENTS, Advanced exposes all 13 in dropdown", async () => {
-    stubWindow(baseCfg);
-    const { container } = render(<SettingsRoutingPage />);
-    await waitFor(() => screen.getByText("writer"));
-    // Simple: count rows; expect 6
-    expect(container.querySelectorAll("[data-row='agent']").length).toBe(6);
-    fireEvent.click(screen.getByRole("button", { name: /advanced/i }));
-    fireEvent.click(screen.getByRole("button", { name: /add route/i }));
-    const dropdown = container.querySelector("select[data-field='agent']") as HTMLSelectElement;
-    expect(dropdown.options.length).toBeGreaterThanOrEqual(13);
+    const saved = setSpy.mock.calls[0]![0] as RouterConfig;
+    expect(saved.schemaVersion).toBe(2);
   });
 });

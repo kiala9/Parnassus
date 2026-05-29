@@ -31,11 +31,11 @@ export function ComposerRoutingChip({
   const summary = useMemo(() => {
     if (!config) return "routing: …";
     const defaultsClass = modelClassOf(config.defaults.model);
-    const overrides = config.routes
-      .filter((r) => !r.when && MAIN_AGENTS.includes(r.agent as any))
-      .map((r) => {
-        const cls = modelClassOf(r.model);
-        return { agent: r.agent, cls, isDefault: cls === defaultsClass };
+    const overrides = MAIN_AGENTS
+      .map((agent) => {
+        const primary = config.agents?.[agent]?.models.find((m) => m.primary);
+        const cls = modelClassOf(primary?.model ?? config.defaults.model);
+        return { agent, cls, isDefault: cls === defaultsClass };
       })
       .filter((p) => !p.isDefault);
 
@@ -68,9 +68,9 @@ export function ComposerRoutingChip({
       {popover && config && (
         <div className="composer-routing-pop">
           {MAIN_AGENTS.map((a) => {
-            const r = config.routes.find((x) => x.agent === a && !x.when);
-            const model = r?.model ?? config.defaults.model;
-            const provider = r?.provider ?? config.defaults.provider;
+            const primary = config.agents?.[a]?.models.find((m) => m.primary);
+            const model = primary?.model ?? config.defaults.model;
+            const provider = primary?.provider ?? config.defaults.provider;
             return (
               <div key={a} className="composer-routing-pop-row">
                 <span className="crp-agent">{a}</span>

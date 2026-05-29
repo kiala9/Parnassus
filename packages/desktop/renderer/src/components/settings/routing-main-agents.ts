@@ -1,17 +1,12 @@
-import type { AgentName } from "@muses/writing-contracts";
+import { ROUTABLE_AGENTS } from "@muses/writing-contracts";
 
 /**
- * Agents listed in the Simple view of Settings.Routing. New agents added to
- * AgentNameSchema are NOT automatically surfaced here — extend this list
- * explicitly when a new agent becomes user-relevant.
+ * Agents shown in the routing UI (Settings page + composer chip). Sourced
+ * from the shared ROUTABLE_AGENTS constant — the 9 top-level routable agents
+ * (writer / architect / reviser / extractor / reconciler / auditor / planner /
+ * composer / consolidator). The auditor sub-modules + reviewers are
+ * intentionally excluded; they route via global defaults.
  */
-export const MAIN_AGENTS = [
-  "writer",
-  "reviser",
-  "planner",
-  "extractor",
-  "reconciler",
-  "auditor",
-] as const satisfies readonly AgentName[];
+export const MAIN_AGENTS = ROUTABLE_AGENTS;
 
-export type MainAgent = (typeof MAIN_AGENTS)[number];
+export type MainAgent = (typeof ROUTABLE_AGENTS)[number];
