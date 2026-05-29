@@ -2346,6 +2346,7 @@
 /* Kanban scroll — wrapping grid, cards hug content */
 .rt-kanban-wrap{
   flex:1;min-height:0;
+  background:var(--color-panel);
   overflow-y:auto;overflow-x:hidden;
   scrollbar-gutter:stable;
   scrollbar-width:thin;
@@ -2367,7 +2368,7 @@
 .rt-card{
   display:flex;flex-direction:column;gap:10px;
   padding:16px 16px 14px;
-  background:var(--color-panel);
+  background:var(--color-app);
   border:1px solid var(--border-subtle);border-radius:var(--r-lg);
   transition:border-color var(--t-fast),box-shadow var(--t-fast),transform var(--t-fast);
 }
