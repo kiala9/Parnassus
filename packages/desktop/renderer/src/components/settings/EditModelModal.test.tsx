@@ -1,0 +1,54 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { EditModelModal } from "./EditModelModal";
+import type { ModelRoute } from "@muses/writing-contracts";
+import type { ComposerModelOption } from "../../utils/model-selection";
+
+afterEach(() => cleanup());
+
+const options = [
+  { key: "anthropic::claude-opus-4-6", provider: { id: "anthropic", label: "Anthropic" } as any, model: { slug: "claude-opus-4-6", name: "Claude Opus 4.6", enabled: true } as any },
+  { key: "anthropic::claude-sonnet-4-6", provider: { id: "anthropic", label: "Anthropic" } as any, model: { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", enabled: true } as any },
+] as unknown as ComposerModelOption[];
+
+const base: ModelRoute = {
+  id: "m1", provider: "anthropic", model: "claude-opus-4-6", primary: false,
+  tags: ["climax"], temperature: 0.8, contextWindow: 200000, maxTokens: 8192,
+};
+
+const meta = { agent: "writer" as const, muse: "厄拉托", role: "Writer" };
+
+describe("EditModelModal", () => {
+  it("toggles primary via the star, toggles beat tags (zh label → en enum), saves mapped draft", () => {
+    const onSave = vi.fn();
+    render(<EditModelModal meta={meta} model={base} isNew={false} modelOptions={options} onClose={() => {}} onSave={onSave} onDelete={() => {}} />);
+    fireEvent.click(screen.getByLabelText("设为主要模型"));      // star → primary true
+    fireEvent.click(screen.getByRole("button", { name: "日常" })); // add filler
+    fireEvent.click(screen.getByRole("button", { name: "高潮" })); // remove climax
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    const saved = onSave.mock.calls[0]![0] as ModelRoute;
+    expect(saved.primary).toBe(true);
+    expect(saved.tags).toEqual(["filler"]);
+  });
+
+  it("changing the model select updates provider+model", () => {
+    const onSave = vi.fn();
+    render(<EditModelModal meta={meta} model={base} isNew={false} modelOptions={options} onClose={() => {}} onSave={onSave} onDelete={() => {}} />);
+    fireEvent.change(screen.getByLabelText("模型"), { target: { value: "anthropic::claude-sonnet-4-6" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    const saved = onSave.mock.calls[0]![0] as ModelRoute;
+    expect(saved.model).toBe("claude-sonnet-4-6");
+    expect(saved.provider).toBe("anthropic");
+  });
+
+  it("shows delete only when editing existing; calls onDelete with id", () => {
+    const onDelete = vi.fn();
+    const { rerender } = render(<EditModelModal meta={meta} model={base} isNew={true} modelOptions={options} onClose={() => {}} onSave={() => {}} onDelete={onDelete} />);
+    expect(screen.queryByRole("button", { name: "删除" })).toBeNull();
+    rerender(<EditModelModal meta={meta} model={base} isNew={false} modelOptions={options} onClose={() => {}} onSave={() => {}} onDelete={onDelete} />);
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    expect(onDelete).toHaveBeenCalledWith("m1");
+  });
+});
