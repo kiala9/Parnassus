@@ -24,6 +24,8 @@ export interface CanvasViewProps {
   isRightSidebarVisible: boolean
   onTogglePipeline: () => void
   isPipelineOpen: boolean
+  isRoutingOpen: boolean
+  onToggleRouting: () => void
   onBeginChapter: (
     chapter: number,
     tag: ChapterTagLite,
@@ -43,6 +45,8 @@ export function CanvasView({
   isRightSidebarVisible,
   onTogglePipeline,
   isPipelineOpen,
+  isRoutingOpen,
+  onToggleRouting,
   onBeginChapter,
   runInFlight,
   onOpenBookPicker,
@@ -100,6 +104,8 @@ export function CanvasView({
           isRightSidebarVisible={isRightSidebarVisible}
           onTogglePipeline={onTogglePipeline}
           isPipelineOpen={isPipelineOpen}
+          isRoutingOpen={isRoutingOpen}
+          onToggleRouting={onToggleRouting}
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
@@ -125,6 +131,8 @@ export function CanvasView({
           isRightSidebarVisible={isRightSidebarVisible}
           onTogglePipeline={onTogglePipeline}
           isPipelineOpen={isPipelineOpen}
+          isRoutingOpen={isRoutingOpen}
+          onToggleRouting={onToggleRouting}
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
@@ -155,6 +163,8 @@ export function CanvasView({
           isRightSidebarVisible={isRightSidebarVisible}
           onTogglePipeline={onTogglePipeline}
           isPipelineOpen={isPipelineOpen}
+          isRoutingOpen={isRoutingOpen}
+          onToggleRouting={onToggleRouting}
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
@@ -172,6 +182,8 @@ export function CanvasView({
         isRightSidebarVisible={isRightSidebarVisible}
         onTogglePipeline={onTogglePipeline}
         isPipelineOpen={isPipelineOpen}
+        isRoutingOpen={isRoutingOpen}
+        onToggleRouting={onToggleRouting}
         onBeginChapter={handleBeginChapter}
         runInFlight={runInFlight}
         hasBookBible={hasBookBible}

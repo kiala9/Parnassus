@@ -5,6 +5,7 @@ import { SidebarContent } from './components/sidebar/SidebarContent'
 import { SidebarPeekPortal } from './components/sidebar/SidebarPeekPortal'
 import { CanvasView } from './components/canvas/CanvasView'
 import { PipelineRunDrawer } from './components/canvas/PipelineRunDrawer'
+import { RoutingOverlayPanel } from './components/canvas/RoutingOverlayPanel'
 import { RightSidebar } from './components/right-sidebar/RightSidebar'
 import { GlobalSearchModal } from './components/overlays/GlobalSearchModal'
 import { AddToDialoguePopup } from './components/overlays/AddToDialoguePopup'
@@ -75,6 +76,7 @@ function AppContent() {
   >(null)
   const [adoptingSession, setAdoptingSession] = useState<Session | null>(null)
   const [drawerVisible, setDrawerVisible] = useState(false)
+  const [routingOpen, setRoutingOpen] = useState(false)
 
   const peekTimer = useRef<number | null>(null)
 
@@ -92,6 +94,13 @@ function AppContent() {
       setDrawerVisible(true)
     }
   }, [chapterRunInFlight, bookbibleRunInFlight])
+
+  // Routing overlay and pipeline drawer are mutually exclusive top-bar layers.
+  // Closing routing when the drawer opens covers both manual toggle and the
+  // auto-open on run above.
+  useEffect(() => {
+    if (drawerVisible) setRoutingOpen(false)
+  }, [drawerVisible])
 
   const expanded = sidebarState === 'expanded'
   const showPeek = !expanded && hoverPeek
@@ -264,6 +273,14 @@ function AppContent() {
         isRightSidebarVisible={rightOpen}
         onTogglePipeline={() => setDrawerVisible((v) => !v)}
         isPipelineOpen={drawerVisible}
+        isRoutingOpen={routingOpen}
+        onToggleRouting={() =>
+          setRoutingOpen((v) => {
+            const next = !v
+            if (next) setDrawerVisible(false)
+            return next
+          })
+        }
         onBeginChapter={(
           chapter,
           tag,
@@ -320,6 +337,9 @@ function AppContent() {
             reset()
           }}
         />
+      )}
+      {routingOpen && (
+        <RoutingOverlayPanel onClose={() => setRoutingOpen(false)} />
       )}
     </div>
     </EditorTabsProvider>

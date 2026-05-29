@@ -118,6 +118,8 @@ describe('CanvasView begin chapter model forwarding', () => {
         isRightSidebarVisible
         onTogglePipeline={vi.fn()}
         isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
         onBeginChapter={onBeginChapter}
         runInFlight={false}
         onOpenBookPicker={vi.fn()}

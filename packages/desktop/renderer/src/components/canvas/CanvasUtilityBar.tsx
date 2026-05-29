@@ -3,14 +3,15 @@ import { useBook } from '../../hooks/use-book'
 import { IconExternalLink, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
 import { PipelinePhaseChip } from '../status/PipelinePhaseChip'
 import { BeginChapterButton } from './BeginChapterButton'
-import { ComposerRoutingChip } from './ComposerRoutingChip'
-import { useSettings } from '../../contexts/SettingsContext'
+import { RoutingButton } from './RoutingButton'
 
 export interface CanvasUtilityBarProps {
   onToggleRightSidebar: () => void
   isRightSidebarVisible: boolean
   onTogglePipeline: () => void
   isPipelineOpen: boolean
+  isRoutingOpen: boolean
+  onToggleRouting: () => void
   onBeginChapter: (chapter: number, tag: ChapterTagLite) => void
   runInFlight: boolean
   hasBookBible: boolean
@@ -28,13 +29,14 @@ export function CanvasUtilityBar({
   isRightSidebarVisible,
   onTogglePipeline,
   isPipelineOpen,
+  isRoutingOpen,
+  onToggleRouting,
   onBeginChapter,
   runInFlight,
   hasBookBible,
   onReopenWorkshop,
 }: CanvasUtilityBarProps) {
   const { current } = useBook()
-  const { openSettings } = useSettings()
   const bookTitle = current?.bookTitle ?? '未打开书'
   const sessionTitle = current ? `第 ${(current.currentChapter ?? 0) + 1} 章` : '—'
   // Reopen-workshop button only when:
@@ -81,13 +83,7 @@ export function CanvasUtilityBar({
           <IconWorkflow size={13} />
           <PipelinePhaseChip />
         </button>
-        <ComposerRoutingChip
-          onOpenSettings={() => openSettings({ page: 'routing' })}
-          isPipelineOpen={isPipelineOpen}
-          onClosePipeline={() => {
-            if (isPipelineOpen) onTogglePipeline()
-          }}
-        />
+        <RoutingButton isRoutingOpen={isRoutingOpen} onToggleRouting={onToggleRouting} />
         <button
           className="util-btn util-btn-icon"
           title="在编辑器中打开"
