@@ -188,6 +188,11 @@ declare global {
       content: string,
     ) => Promise<IpcResponse['fs:write-file']>
       }
+      editorPrompt: {
+        assemble: (
+          req: IpcRequest['editor-prompt:assemble'],
+        ) => Promise<IpcResponse['editor-prompt:assemble']>
+      }
       settings: {
         getTheme: () => Promise<Theme>
         setTheme: (theme: Theme) => Promise<void>

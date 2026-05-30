@@ -388,6 +388,14 @@ export interface IpcRequest {
     relPath: string                                // must resolve inside bookRoot; chapter text.md only
     content: string                                // full UTF-8 chapter prose
   }
+  'editor-prompt:assemble': {
+    bookId: string
+    promptId: string
+    chapter: number
+    selection: string
+    range?: { from: number; to: number }
+    instruction?: string
+  }
   'pipeline:status': void
   'settings:get-theme': void
   'settings:set-theme': { theme: Theme }
@@ -537,6 +545,11 @@ export interface IpcResponse {
     truncated: boolean                             // true if source file > 2MB
   }
   'fs:write-file':  { relPath: string; bytesWritten: number; savedAt: string }
+  'editor-prompt:assemble': {
+    system: string
+    user: string
+    matchedCharacters: Array<{ id: string; name: string; role: string }>
+  }
   'pipeline:status': PipelineStatus
   'settings:get-theme': Theme
   'settings:set-theme': void
