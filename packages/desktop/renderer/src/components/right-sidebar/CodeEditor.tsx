@@ -1,10 +1,14 @@
 import { useEffect, useRef } from 'react'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Annotation, Compartment, EditorState, Transaction } from '@codemirror/state'
 import { EditorView, keymap, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags as t } from '@lezer/highlight'
+
+// Marks a transaction as a parent-driven external value sync, so it is kept out
+// of undo history and is not echoed back to the parent as a user edit.
+const externalSync = Annotation.define<boolean>()
 
 export interface SelectionRect {
   top: number
@@ -185,7 +189,8 @@ export function CodeEditor({
   useEffect(() => {
     if (!hostRef.current) return
     const updateListener = EditorView.updateListener.of((update: ViewUpdate) => {
-      if (update.docChanged) {
+      const isExternalSync = update.transactions.some((tr) => tr.annotation(externalSync))
+      if (update.docChanged && !isExternalSync) {
         onChangeRef.current(update.state.doc.toString())
       }
       if (update.docChanged || update.selectionSet) {
@@ -241,7 +246,11 @@ export function CodeEditor({
     if (!view) return
     const current = view.state.doc.toString()
     if (value !== current) {
-      view.dispatch({ changes: { from: 0, to: current.length, insert: value } })
+      view.dispatch({
+        changes: { from: 0, to: current.length, insert: value },
+        // Keep external syncs out of undo history and don't echo them as edits.
+        annotations: [externalSync.of(true), Transaction.addToHistory.of(false)],
+      })
     }
   }, [value])
 

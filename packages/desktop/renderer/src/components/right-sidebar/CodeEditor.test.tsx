@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { EditorView } from '@codemirror/view'
+import { undo } from '@codemirror/commands'
 import { CodeEditor, type CodeEditorApi } from './CodeEditor'
 
 // CodeMirror measures layout through ResizeObserver, which jsdom does not provide.
@@ -88,5 +89,38 @@ describe('CodeEditor (CodeMirror 6)', () => {
     content.focus()
     fireEvent.keyDown(content, { key: 's', ctrlKey: true })
     expect(onSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('syncs an external value change into the doc WITHOUT firing onChange', () => {
+    let api: CodeEditorApi | null = null
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <CodeEditor value="first" onChange={onChange} onReady={(a) => { api = a }} />,
+    )
+    onChange.mockClear()
+    rerender(<CodeEditor value="second loaded externally" onChange={onChange} onReady={(a) => { api = a }} />)
+    expect(api!.getValue()).toBe('second loaded externally')
+    // External sync is not a user edit — it must not trigger autosave via onChange.
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('excludes external value syncs from undo history (no chapter-switch data loss)', () => {
+    let api: CodeEditorApi | null = null
+    const { container, rerender } = render(
+      <CodeEditor value="chapter A" onChange={vi.fn()} onReady={(a) => { api = a }} />,
+    )
+    rerender(<CodeEditor value="chapter B" onChange={vi.fn()} onReady={(a) => { api = a }} />)
+    expect(api!.getValue()).toBe('chapter B')
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!
+    undo(view)
+    // Undo must NOT revert the doc back to the previously-loaded chapter text.
+    expect(api!.getValue()).toBe('chapter B')
+  })
+
+  it('still accepts programmatic replaceRange while readOnly (③ streaming writes)', () => {
+    let api: CodeEditorApi | null = null
+    render(<CodeEditor value="locked text" onChange={vi.fn()} readOnly onReady={(a) => { api = a }} />)
+    api!.replaceRange(0, 6, 'OPEN')
+    expect(api!.getValue()).toBe('OPEN text')
   })
 })

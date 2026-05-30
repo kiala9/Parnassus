@@ -164,10 +164,12 @@ describe('EditorDivision', () => {
       </RightSidebarProvider>,
     )
 
-    // Chapter files mount the CodeMirror editor (not MarkdownBody).
+    // Chapter files mount the CodeMirror editor (not MarkdownBody) and load the doc.
+    // The doc text arrives async (fs.readFile -> setLocalContent -> controlled sync),
+    // so wait for the content itself, not just the editor shell.
     await waitFor(() => {
       expect(container.querySelector('.cm-editor')).toBeTruthy()
+      expect(container.querySelector('.cm-content')?.textContent).toContain('body paragraph')
     })
-    expect(container.querySelector('.cm-content')?.textContent).toContain('body paragraph')
   })
 })

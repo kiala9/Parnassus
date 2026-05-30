@@ -92,7 +92,9 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   
   const [promptOpen, setPromptOpen] = useState(false)
   const [paneRect, setPaneRect] = useState<DOMRect | null>(null)
-  const [editorSelection, setEditorSelection] = useState<any>(null)
+  const [editorSelection, setEditorSelection] = useState<
+    { from: number; to: number; text: string; rect: SelectionRect } | null
+  >(null)
   
   const nativeSelection = useSelectionTracker(bodyRef, promptOpen)
 
