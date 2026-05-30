@@ -396,6 +396,17 @@ export interface IpcRequest {
     range?: { from: number; to: number }
     instruction?: string
   }
+  'editor-prompt:run': {
+    bookId: string
+    promptId: string
+    chapter: number
+    selection: string
+    range?: { from: number; to: number }
+    instruction?: string
+    attach?: string[]
+    modelOverride?: string                          // 'providerId::modelSlug'
+  }
+  'editor-prompt:stop': { streamId: string }
   'pipeline:status': void
   'settings:get-theme': void
   'settings:set-theme': { theme: Theme }
@@ -550,6 +561,8 @@ export interface IpcResponse {
     user: string
     matchedCharacters: Array<{ id: string; name: string; role: string }>
   }
+  'editor-prompt:run': { streamId: string }
+  'editor-prompt:stop': void
   'pipeline:status': PipelineStatus
   'settings:get-theme': Theme
   'settings:set-theme': void

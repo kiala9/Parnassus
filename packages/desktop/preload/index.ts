@@ -428,6 +428,12 @@ const api = {
     onChatStreamingDone: (
       cb: (p: RendererEvents['event:chat-streaming-done']) => void,
     ): (() => void) => subscribe('event:chat-streaming-done', cb),
+    onEditorStream: (
+      cb: (p: RendererEvents['event:editor-stream']) => void,
+    ): (() => void) => subscribe('event:editor-stream', cb),
+    onEditorStreamDone: (
+      cb: (p: RendererEvents['event:editor-stream-done']) => void,
+    ): (() => void) => subscribe('event:editor-stream-done', cb),
     onOauthProgress: (
       cb: (p: RendererEvents['event:oauth-progress']) => void,
     ): (() => void) => subscribe('event:oauth-progress', cb),

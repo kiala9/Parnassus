@@ -192,6 +192,10 @@ declare global {
         assemble: (
           req: IpcRequest['editor-prompt:assemble'],
         ) => Promise<IpcResponse['editor-prompt:assemble']>
+        run: (
+          req: IpcRequest['editor-prompt:run'],
+        ) => Promise<IpcResponse['editor-prompt:run']>
+        stop: (streamId: string) => Promise<IpcResponse['editor-prompt:stop']>
       }
       settings: {
         getTheme: () => Promise<Theme>
@@ -262,6 +266,12 @@ declare global {
         ) => () => void
         onChatStreamingDone: (
           cb: (p: RendererEvents['event:chat-streaming-done']) => void,
+        ) => () => void
+        onEditorStream: (
+          cb: (p: RendererEvents['event:editor-stream']) => void,
+        ) => () => void
+        onEditorStreamDone: (
+          cb: (p: RendererEvents['event:editor-stream-done']) => void,
         ) => () => void
         onOauthProgress: (
           cb: (p: RendererEvents['event:oauth-progress']) => void,
