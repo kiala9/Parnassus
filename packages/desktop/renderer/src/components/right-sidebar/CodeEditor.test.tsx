@@ -123,4 +123,56 @@ describe('CodeEditor (CodeMirror 6)', () => {
     api!.replaceRange(0, 6, 'OPEN')
     expect(api!.getValue()).toBe('OPEN text')
   })
+
+  // --- B/I/U/S formatting must TOGGLE, not accumulate markers (bug: infinite re-wrap) ---
+
+  function selectRange(container: HTMLElement, anchor: number, head: number): void {
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!
+    view.dispatch({ selection: { anchor, head } })
+  }
+
+  it('wrapSelection toggles OFF when applied twice (bold)', () => {
+    let api: CodeEditorApi | null = null
+    const { container } = render(
+      <CodeEditor value="make me bold" onChange={vi.fn()} onReady={(a) => { api = a }} />,
+    )
+    selectRange(container, 8, 12) // 'bold'
+    api!.wrapSelection('**', '**')
+    expect(api!.getValue()).toBe('make me **bold**')
+    api!.wrapSelection('**', '**') // second click must remove, not add another pair
+    expect(api!.getValue()).toBe('make me bold')
+  })
+
+  it('wrapSelection toggles OFF when applied twice (italic)', () => {
+    let api: CodeEditorApi | null = null
+    const { container } = render(
+      <CodeEditor value="make me bold" onChange={vi.fn()} onReady={(a) => { api = a }} />,
+    )
+    selectRange(container, 8, 12)
+    api!.wrapSelection('*', '*')
+    expect(api!.getValue()).toBe('make me *bold*')
+    api!.wrapSelection('*', '*')
+    expect(api!.getValue()).toBe('make me bold')
+  })
+
+  it('toggling italic on already-bold text adds italic without corrupting the bold markers', () => {
+    let api: CodeEditorApi | null = null
+    const { container } = render(
+      <CodeEditor value="make me bold" onChange={vi.fn()} onReady={(a) => { api = a }} />,
+    )
+    selectRange(container, 8, 12)
+    api!.wrapSelection('**', '**') // -> make me **bold**, selection is the inner 'bold'
+    api!.wrapSelection('*', '*') // italic must NOT peel a star off the bold pair
+    expect(api!.getValue()).toBe('make me ***bold***')
+  })
+
+  it('wrapSelection toggles OFF when the selection itself includes the markers', () => {
+    let api: CodeEditorApi | null = null
+    const { container } = render(
+      <CodeEditor value="make me **bold**" onChange={vi.fn()} onReady={(a) => { api = a }} />,
+    )
+    selectRange(container, 8, 16) // '**bold**'
+    api!.wrapSelection('**', '**')
+    expect(api!.getValue()).toBe('make me bold')
+  })
 })

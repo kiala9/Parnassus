@@ -165,16 +165,56 @@ export function CodeEditor({
       wrapSelection(prefix: string, suffix: string) {
         const view = viewRef.current
         if (!view) return
-        const sel = view.state.selection.main
-        const text = view.state.sliceDoc(sel.from, sel.to)
-        view.dispatch({
-          changes: { from: sel.from, to: sel.to, insert: prefix + text + suffix },
-          selection: {
-            anchor: sel.from + prefix.length,
-            head: sel.from + prefix.length + text.length,
-          },
-        })
-        view.focus()
+        const { from, to } = view.state.selection.main
+        const docLen = view.state.doc.length
+        const peek = (a: number, b: number): string =>
+          view.state.sliceDoc(Math.max(0, a), Math.min(docLen, b))
+        const selected = view.state.sliceDoc(from, to)
+        // A marker made of one repeated char ("*", "**", "~~") must not be matched
+        // as part of a longer run of that same char — otherwise toggling italic
+        // ("*") would peel a star off bold ("**") and corrupt it.
+        const repeated = (m: string): boolean => m.length > 0 && [...m].every((c) => c === m[0])
+        const applyWrap = (
+          cFrom: number,
+          cTo: number,
+          insert: string,
+          selStart: number,
+          selLen: number,
+        ): void => {
+          view.dispatch({
+            changes: { from: cFrom, to: cTo, insert },
+            selection: { anchor: selStart, head: selStart + selLen },
+          })
+          view.focus()
+        }
+
+        // Toggle OFF — markers sit immediately outside the selection (repeat-click case).
+        const outerBefore =
+          peek(from - prefix.length, from) === prefix &&
+          !(repeated(prefix) && peek(from - prefix.length - 1, from - prefix.length) === prefix[0])
+        const outerAfter =
+          peek(to, to + suffix.length) === suffix &&
+          !(repeated(suffix) && peek(to + suffix.length, to + suffix.length + 1) === suffix[0])
+        if (outerBefore && outerAfter) {
+          applyWrap(from - prefix.length, to + suffix.length, selected, from - prefix.length, selected.length)
+          return
+        }
+
+        // Toggle OFF — the selection itself includes the markers.
+        const innerWrapped =
+          selected.length >= prefix.length + suffix.length &&
+          selected.startsWith(prefix) &&
+          selected.endsWith(suffix) &&
+          !(repeated(prefix) && selected[prefix.length] === prefix[0]) &&
+          !(repeated(suffix) && selected[selected.length - suffix.length - 1] === suffix[0])
+        if (innerWrapped) {
+          const inner = selected.slice(prefix.length, selected.length - suffix.length)
+          applyWrap(from, to, inner, from, inner.length)
+          return
+        }
+
+        // Wrap ON.
+        applyWrap(from, to, prefix + selected + suffix, from + prefix.length, selected.length)
       },
       focus() {
         viewRef.current?.focus()
