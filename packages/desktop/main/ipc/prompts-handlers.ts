@@ -23,6 +23,12 @@ export interface WirePromptsHandlersOptions {
 }
 
 let store: ReturnType<typeof createPromptStore> | null = null
+
+/** Accessor for the singleton prompt store (used by editor-prompt handlers). */
+export function getPromptStore(): NonNullable<typeof store> {
+  if (!store) throw new Error('prompt store not initialized')
+  return store
+}
 let bindings: ReturnType<typeof createRoleBindingsStore> | null = null
 
 function requireStores(): {

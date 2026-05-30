@@ -15,6 +15,7 @@ import { registerRoutingHandlers } from './ipc/routing-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
 import { wireShellHandlers } from './ipc/shell-handlers'
 import { wirePromptsHandlers } from './ipc/prompts-handlers'
+import { wireEditorPromptHandlers } from './ipc/editor-prompt-handlers'
 import { wireSkillsHandlers } from './ipc/skills-handlers'
 import { wireOauthHandlers } from './ipc/oauth-handlers'
 import { OauthStore } from './oauth/oauth-store'
@@ -234,6 +235,7 @@ void app.whenReady().then(async () => {
     userDataDir: app.getPath('userData'),
     builtinDir: resolveBuiltinPromptsDir(),
   })
+  wireEditorPromptHandlers()
   await wireSkillsHandlers({
     userDataDir: app.getPath('userData'),
     builtinDir: resolveBuiltinSkillsDir(),
