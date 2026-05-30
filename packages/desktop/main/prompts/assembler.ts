@@ -18,7 +18,7 @@ import {
 } from './character-matcher.js'
 
 export const DEFAULT_EDITOR_SYSTEM =
-  '你是一位资深中文小说编辑。严格遵循用户的改写指令，保留原文的人称、时态、语气与风格。只输出改写后的正文本身，不要任何解释、前后缀或额外评论。'
+  '你是一位资深中文小说编辑，精通中文网络小说的写作与润色。请严格按照下面给出的具体任务处理选中的文字，保留原文的人称、时态、语气与风格。按任务的输出要求作答，不要添加与任务无关的前后缀或寒暄。'
 
 export interface AssembleHook {
   status?: string
