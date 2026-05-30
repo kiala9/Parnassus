@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron'
 import { promises as fs } from 'node:fs'
-import { resolve, isAbsolute, sep } from 'node:path'
+import { resolve, isAbsolute, sep, dirname } from 'node:path'
 import { bookManager } from '../book/book-manager'
 import { scanBook } from '../book/book-scanner'
 import type {
@@ -101,6 +101,37 @@ export function wireFsHandlers(): void {
         }
       }
       return { relPath: input.relPath, content, truncated }
+    },
+  )
+
+  ipcMain.handle(
+    'fs:write-file',
+    async (_e, input: IpcRequest['fs:write-file']): Promise<IpcResponse['fs:write-file']> => {
+      const current = bookManager.getCurrent()
+      if (!current || current.summary.bookId !== input.bookId) {
+        throw new Error(`fs:write-file: no active book matching ${input.bookId}`)
+      }
+      // Chapter-text whitelist: only .swarm/chapters/NNNN/text.md is writable —
+      // never settings / truth.json / arbitrary paths.
+      const normalized = input.relPath.replace(/\\/g, '/')
+      if (!/^\.swarm\/chapters\/\d{4}\/text\.md$/.test(normalized)) {
+        throw new Error(
+          `NotWritable: only chapter text.md is writable: ${input.relPath}`,
+        )
+      }
+      const abs = await safeJoin(current.summary.path, input.relPath)
+      // Atomic write: write a sibling temp file then rename over the target so a
+      // crash mid-write never leaves a half-written chapter (mirrors
+      // bookbible-draft-store's atomicWriteJson). renameSync overwrites on Win32.
+      await fs.mkdir(dirname(abs), { recursive: true })
+      const tmp = `${abs}.tmp`
+      await fs.writeFile(tmp, input.content, 'utf-8')
+      await fs.rename(tmp, abs)
+      return {
+        relPath: input.relPath,
+        bytesWritten: Buffer.byteLength(input.content, 'utf-8'),
+        savedAt: new Date().toISOString(),
+      }
     },
   )
 }

@@ -383,6 +383,11 @@ export interface IpcRequest {
         | 'roles' | 'bookRules' | 'pendingHooks'
     }
   }
+  'fs:write-file':  {
+    bookId: string
+    relPath: string                                // must resolve inside bookRoot; chapter text.md only
+    content: string                                // full UTF-8 chapter prose
+  }
   'pipeline:status': void
   'settings:get-theme': void
   'settings:set-theme': { theme: Theme }

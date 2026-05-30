@@ -182,6 +182,11 @@ declare global {
           relPath: string,
           extract?: IpcRequest['fs:read-file']['extract'],
         ) => Promise<IpcResponse['fs:read-file']>
+    writeFile: (
+      bookId: string,
+      relPath: string,
+      content: string,
+    ) => Promise<IpcResponse['fs:write-file']>
       }
       settings: {
         getTheme: () => Promise<Theme>
