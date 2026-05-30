@@ -3,8 +3,8 @@ import type {
   AgentRuntimeRequest,
 } from '@muses/writing-core'
 
-/** ChatTurnResult, without needing the named import (it's the resolved
- * return type of AgentRuntime.stream). { text, tokens?, cost?, stopReason?, raw? } */
+/** AgentRuntimeResult — the resolved return type of AgentRuntime.stream.
+ * { content, sessionId, status?, stopReason?, tokens?, cost? } */
 type StreamResult = Awaited<ReturnType<AgentRuntime['stream']>>
 
 export interface RunStreamingTurnArgs {
@@ -29,7 +29,7 @@ export function isAbortError(err: unknown): boolean {
  * abort/error normalization + latency timing. Deliberately knows NOTHING about
  * sessions, persistence, or broadcasts — the caller owns those. Deltas are
  * forwarded live via the callbacks; the full text is also available on the
- * resolved result (result.text) for callers that don't accumulate deltas.
+ * resolved result (result.content) for callers that don't accumulate deltas.
  */
 export async function runStreamingTurn(
   args: RunStreamingTurnArgs,

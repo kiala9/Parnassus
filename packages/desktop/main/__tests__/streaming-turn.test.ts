@@ -22,9 +22,11 @@ describe('runStreamingTurn', () => {
     const runtime = fakeRuntime(async (_r, cb) => {
       cb?.onTextDelta?.('你')
       cb?.onTextDelta?.('好')
-      return { text: '你好', tokens: { input: 1, output: 2 } } as Awaited<
-        ReturnType<AgentRuntime['stream']>
-      >
+      return {
+        content: '你好',
+        sessionId: 's',
+        tokens: { prompt: 1, completion: 2 },
+      } as Awaited<ReturnType<AgentRuntime['stream']>>
     })
     const out = await runStreamingTurn({
       runtime,
@@ -34,7 +36,7 @@ describe('runStreamingTurn', () => {
     expect(seen).toEqual(['你', '好'])
     expect(out.ok).toBe(true)
     if (out.ok) {
-      expect(out.result.text).toBe('你好')
+      expect(out.result.content).toBe('你好')
       expect(out.latencyMs).toBeGreaterThanOrEqual(0)
     }
   })
@@ -71,7 +73,9 @@ describe('runStreamingTurn', () => {
     let received: unknown = null
     const runtime = fakeRuntime(async (r) => {
       received = r
-      return { text: '' } as Awaited<ReturnType<AgentRuntime['stream']>>
+      return { content: '', sessionId: 's' } as Awaited<
+        ReturnType<AgentRuntime['stream']>
+      >
     })
     await runStreamingTurn({ runtime, request: reqWithSignal })
     expect(received).toBe(reqWithSignal)
