@@ -781,6 +781,15 @@ export interface RendererEvents {
     error?: string   // 'aborted' on user stop; LLM error message on failure
   }
   'event:chat-token-update':  { sessionId: string; messageId: string; tokens: { prompt: number; completion: number } }
+  'event:editor-stream': {
+    streamId: string
+    delta: string
+  }
+  'event:editor-stream-done': {
+    streamId: string
+    ok: boolean
+    error?: string   // 'aborted' on user stop; LLM error message on failure
+  }
 
   // P5-5 — OAuth progress strip in ProviderForm
   'event:oauth-progress':     { providerId: string; message: string; kind?: 'info' | 'warn' | 'error' | 'done' | 'awaiting-code' }

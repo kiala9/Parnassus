@@ -38,6 +38,8 @@ import type { ChapterSnapshot, SnapshotStore } from "./snapshot-store.js";
 export interface FileSystemSnapshotStoreOptions {
   /** Project root for the book. `.swarm/` will live inside this directory. */
   readonly rootDir: string;
+  /** Clock injection for deterministic history snapshot names in tests. */
+  readonly now?: () => string;
   /**
    * If true, scan rootDir/.swarm/chapters at construction time and hydrate
    * the in-memory cache. Default true — only flip off in tests that build
@@ -50,10 +52,12 @@ const PAD = 4;
 
 export class FileSystemSnapshotStore implements SnapshotStore {
   private readonly rootDir: string;
+  private readonly now: () => string;
   private readonly snapshots = new Map<number, ChapterSnapshot>();
 
   constructor(options: FileSystemSnapshotStoreOptions) {
     this.rootDir = options.rootDir;
+    this.now = options.now ?? (() => new Date().toISOString());
     if (options.hydrate !== false) {
       this.hydrate();
     }
@@ -63,7 +67,9 @@ export class FileSystemSnapshotStore implements SnapshotStore {
     this.snapshots.set(snapshot.chapter, snapshot);
     const dir = this.chapterDir(snapshot.chapter);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, "text.md"), snapshot.text, "utf-8");
+    const textPath = path.join(dir, "text.md");
+    this.snapshotExistingText(textPath, dir);
+    writeFileSync(textPath, snapshot.text, "utf-8");
     writeFileSync(
       path.join(dir, "truth.json"),
       JSON.stringify(snapshot.truth, null, 2),
@@ -140,6 +146,24 @@ export class FileSystemSnapshotStore implements SnapshotStore {
   private chapterDir(chapter: number): string {
     const padded = String(chapter).padStart(PAD, "0");
     return path.join(this.rootDir, ".swarm", "chapters", padded);
+  }
+
+  private snapshotExistingText(textPath: string, dir: string): void {
+    if (!existsSync(textPath)) return;
+    try {
+      const previousText = readFileSync(textPath, "utf-8");
+      const stamp = this.now().replace(/[:.]/g, "-");
+      const historyDir = path.join(dir, "history");
+      mkdirSync(historyDir, { recursive: true });
+      writeFileSync(
+        path.join(historyDir, `text-${stamp}.md`),
+        previousText,
+        "utf-8",
+      );
+    } catch {
+      // allow-silent-fallback: chapter history snapshots are best-effort;
+      // failed archival must not block the pipeline's canonical text write.
+    }
   }
 
   /** Read whatever chapters already exist on disk into the in-memory cache. */

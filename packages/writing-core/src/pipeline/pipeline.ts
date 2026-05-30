@@ -1152,6 +1152,8 @@ export class Pipeline {
     try {
       seedHooks = parsePendingHooksTable(arch.pendingHooks);
     } catch (err) {
+      // allow-silent-fallback: pendingHooks table parsing is best-effort;
+      // malformed LLM markdown should not block bookBible creation.
       // eslint-disable-next-line no-console
       console.warn(
         "[pipeline.createBook] parsePendingHooksTable failed; proceeding with empty hooks:",
@@ -1358,6 +1360,8 @@ export class Pipeline {
     try {
       seedHooks = parsePendingHooksTable(architectOutput.pendingHooks);
     } catch (err) {
+      // allow-silent-fallback: pendingHooks table parsing is best-effort;
+      // malformed draft markdown should not block applying the bookBible.
       // eslint-disable-next-line no-console
       console.warn(
         "[pipeline.applyBookBibleDraft] parsePendingHooksTable failed; proceeding with empty hooks:",

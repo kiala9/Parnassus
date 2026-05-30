@@ -258,15 +258,22 @@ function buildBook(): {
 } {
   const bus = new EventBus();
   const router = new Router({
+    schemaVersion: 2,
     defaults: { provider: "mock", model: "mock-model", temperature: 0.7 },
-    routes: [
-      {
-        agent: "writer",
-        when: { chapterTag: "opening" },
-        model: "mock-opus",
-        temperature: 0.8,
+    agents: {
+      writer: {
+        models: [
+          {
+            id: "writer-opening",
+            provider: "mock",
+            model: "mock-opus",
+            primary: false,
+            tags: ["opening"],
+            temperature: 0.8,
+          },
+        ],
       },
-    ],
+    },
   } satisfies RouterConfig);
   const snapshotStore = new InMemorySnapshotStore();
 

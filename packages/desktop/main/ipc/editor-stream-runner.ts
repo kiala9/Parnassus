@@ -16,7 +16,7 @@ export interface EditorStreamDeps {
     input: IpcRequest['editor-prompt:run'],
   ): Promise<{ system: string; user: string }>
   /** Resolve the model route, honoring an optional 'providerId::modelSlug'. */
-  resolveRoute(modelOverride?: string): EditorRoute
+  resolveRoute(modelOverride?: string): EditorRoute | Promise<EditorRoute>
   runtime: AgentRuntime
   broadcast: <K extends keyof RendererEvents>(
     channel: K,
@@ -25,6 +25,13 @@ export interface EditorStreamDeps {
   genStreamId(): string
   /** Shared single-flight registry (D8: one in-place rewrite at a time). */
   activeStreams: Map<string, AbortController>
+}
+
+function throwIfAborted(signal: AbortSignal): void {
+  if (!signal.aborted) return
+  const err = new Error('aborted')
+  err.name = 'AbortError'
+  throw err
 }
 
 export interface StartEditorStreamResult {
@@ -55,7 +62,9 @@ export function startEditorStream(
   const done = (async (): Promise<void> => {
     try {
       const { system, user } = await deps.assemble(input)
-      const route = deps.resolveRoute(input.modelOverride)
+      throwIfAborted(ac.signal)
+      const route = await deps.resolveRoute(input.modelOverride)
+      throwIfAborted(ac.signal)
       const messages: AgentMessage[] = [
         { role: 'system', content: system },
         { role: 'user', content: user },

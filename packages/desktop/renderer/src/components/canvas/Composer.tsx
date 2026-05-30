@@ -13,7 +13,12 @@ import {
   IconSparkle,
   IconSquare,
 } from '../icons'
-import type { ChatMessageMetadata, ModelOverrideKey, ReasoningEffort } from '../../../../shared/session'
+import type {
+  ChatMessageMetadata,
+  EditorAttach,
+  ModelOverrideKey,
+  ReasoningEffort,
+} from '../../../../shared/session'
 import { McpMenu } from '../composer-menus/McpMenu'
 import { ModelMenu } from '../composer-menus/ModelMenu'
 import { PermissionsMenu } from '../composer-menus/PermissionsMenu'
@@ -38,6 +43,25 @@ interface SlashCommand {
   desc: string
 }
 
+type QuoteAttachment = { id: string; text: string }
+type ComposerAttachment = QuoteAttachment | (QuoteAttachment & EditorAttach)
+
+function isEditorAttachment(a: ComposerAttachment): a is QuoteAttachment & EditorAttach {
+  return 'kind' in a && a.kind === 'editor'
+}
+
+function toEditorAttach(a: QuoteAttachment & EditorAttach): EditorAttach {
+  return {
+    kind: 'editor',
+    selection: a.selection,
+    context: a.context,
+    bookId: a.bookId,
+    chapter: a.chapter,
+    ...(a.range ? { range: a.range } : {}),
+    ...(a.promptLabel ? { promptLabel: a.promptLabel } : {}),
+  }
+}
+
 // P5-6 residual: reduce 16 → 1. The dropped 13 placeholder commands
 // (expand/rephrase/shorten/critique/rhythm/style/character/structure/
 // reasoning/new/search/import/export) are removed entirely (not
@@ -58,7 +82,7 @@ export interface ComposerProps {
   onClearError: () => void
   onOpenSettings: () => void
   hasActiveProvider: boolean
-  initialAttachments?: { id: string; text: string }[]
+  initialAttachments?: QuoteAttachment[]
   injectedText?: string | null
   onInjectedTextConsumed?: () => void
   composerMetadataRef?: React.RefObject<ChatMessageMetadata | undefined>
@@ -86,9 +110,40 @@ export function Composer({
   const [stopping, setStopping] = useState(false)
   const [selectedModelKey, setSelectedModelKey] = useState<ModelOverrideKey | undefined>(undefined)
   const [selectedReasoning, setSelectedReasoning] = useState<ReasoningEffort | undefined>(undefined)
-  const [attached, setAttached] = useState(initialAttachments)
+  const [attached, setAttached] = useState<ComposerAttachment[]>(initialAttachments)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const { profiles } = useProviders()
+
+  useEffect(() => {
+    const handleAddAttach = (e: Event) => {
+      const customEvent = e as CustomEvent<EditorAttach>
+      const detail = customEvent.detail
+      if (!detail) return
+      
+      const newAttach: ComposerAttachment = {
+        id: 'editor-' + Date.now() + '-' + Math.random().toString(36).slice(2, 9),
+        text: `来自编辑器·第 ${String(detail.chapter).padStart(4, '0')} 章选段`,
+        kind: 'editor',
+        selection: detail.selection,
+        context: detail.context,
+        bookId: detail.bookId,
+        chapter: detail.chapter,
+        range: detail.range,
+        promptLabel: detail.promptLabel,
+      }
+      
+      setAttached((a) => {
+        const exists = a.some((x) => isEditorAttachment(x) && x.selection === detail.selection)
+        if (exists) return a
+        return [...a, newAttach]
+      })
+    }
+    
+    window.addEventListener('add-editor-attachment', handleAddAttach)
+    return () => {
+      window.removeEventListener('add-editor-attachment', handleAddAttach)
+    }
+  }, [])
 
   const slashLiteral = /^\/[a-zA-Z_-]*$/.test(text)
   const query = slashLiteral ? text.slice(1).toLowerCase() : ''
@@ -161,15 +216,19 @@ export function Composer({
 
   useEffect(() => {
     if (composerMetadataRef) {
-      (composerMetadataRef as React.MutableRefObject<ChatMessageMetadata | undefined>).current =
-        activeModelKey || selectedReasoning
+      const editorAttaches = attached
+        .filter(isEditorAttachment)
+        .map(toEditorAttach)
+      ;(composerMetadataRef as React.MutableRefObject<ChatMessageMetadata | undefined>).current =
+        activeModelKey || selectedReasoning || editorAttaches.length > 0
           ? {
               ...(activeModelKey ? { modelOverride: activeModelKey } : {}),
               ...(selectedReasoning ? { reasoningLevel: selectedReasoning } : {}),
+              ...(editorAttaches.length > 0 ? { attachments: editorAttaches } : {}),
             }
           : undefined
     }
-  }, [activeModelKey, selectedReasoning, composerMetadataRef])
+  }, [activeModelKey, selectedReasoning, attached, composerMetadataRef])
 
   const toggle = (id: Exclude<ChipMenuId, null>) =>
     setOpenMenu((m) => (m === id ? null : id))
@@ -186,37 +245,34 @@ export function Composer({
     if (!trimmed || sending || !hasActiveProvider) return
     const saved = trimmed
 
-    // P5-6 residual: detect /clear slash command before normal send.
-    // Only the literal '/clear' (trimmed exact match) triggers; other
-    // text like '/clear extra' falls through to onSend. No confirm
-    // modal — slash commands are deliberate (user typed + Enter).
     if (trimmed === '/clear') {
       setText('')
       setSlashOpen(false)
       try {
         await onClearMessages()
       } catch {
-        // restore so user can retry
         setText(saved)
       }
       return
     }
 
-    // Optimistic UX (ChatGPT-style): clear textarea IMMEDIATELY so the text
-    // visibly detaches at send. Restore on error so user can retry.
     setText('')
     setSlashOpen(false)
     try {
+      const editorAttaches = attached
+        .filter(isEditorAttachment)
+        .map(toEditorAttach)
       const metadata: ChatMessageMetadata | undefined =
-        activeModelKey || selectedReasoning
+        activeModelKey || selectedReasoning || editorAttaches.length > 0
           ? {
               ...(activeModelKey ? { modelOverride: activeModelKey } : {}),
               ...(selectedReasoning ? { reasoningLevel: selectedReasoning } : {}),
+              ...(editorAttaches.length > 0 ? { attachments: editorAttaches } : {}),
             }
           : undefined
       await onSend(saved, metadata)
+      setAttached([])
     } catch {
-      // error already surfaced via prop; restore text so user can retry
       setText(saved)
     }
   }

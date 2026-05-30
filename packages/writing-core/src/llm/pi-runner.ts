@@ -145,6 +145,8 @@ export async function executeWithInstrumentation(
         ...(req.route.maxTokens !== undefined ? { maxTokens: req.route.maxTokens } : {}),
       })
     } catch {
+      // allow-silent-fallback: API-call telemetry is observability-only and
+      // must never break the LLM call itself.
       // never let a logging hook break the LLM call
     }
   }
@@ -360,6 +362,8 @@ export async function executeStreamWithInstrumentation(
           : {}),
       })
     } catch {
+      // allow-silent-fallback: API-call telemetry is observability-only and
+      // must never break the streaming LLM call itself.
       // never let a logging hook break the LLM call
     }
   }

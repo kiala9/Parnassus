@@ -1,10 +1,8 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { genId } from '@muses/writing-core'
+import { genId, type AgentRuntime } from '@muses/writing-core'
 import { bookManager } from '../book/book-manager'
-import { providerStore } from '../providers/provider-store'
-import { PipelineHost } from '../pipeline-host'
 import { getPromptStore } from './prompts-handlers'
 import { assembleEditorPrompt, type AssembleRuntime } from '../prompts/assembler'
 import {
@@ -59,36 +57,9 @@ async function assembleForBook(
   })
 }
 
-/** Resolve the model route for a run, honoring 'providerId::modelSlug'. */
-function resolveEditorRoute(modelOverride?: string): EditorRoute {
-  if (modelOverride) {
-    const sep = modelOverride.indexOf('::')
-    if (sep > 0 && sep + 2 < modelOverride.length) {
-      const providerId = modelOverride.slice(0, sep)
-      const modelSlug = modelOverride.slice(sep + 2)
-      const p = providerStore.list().find((x) => x.id === providerId)
-      if (p) {
-        return {
-          matched: false,
-          provider: p.id,
-          model: modelSlug,
-          temperature: p.temperature,
-          ...(p.maxTokens !== undefined ? { maxTokens: p.maxTokens } : {}),
-        }
-      }
-    }
-  }
-  const def = providerStore.getDefaultLLM()
-  if (!def) throw new Error('editor-prompt:run: no active provider configured')
-  return {
-    matched: false,
-    provider: def.provider.id,
-    model: def.model.slug,
-    temperature: def.provider.temperature,
-    ...(def.provider.maxTokens !== undefined
-      ? { maxTokens: def.provider.maxTokens }
-      : {}),
-  }
+export interface EditorPromptHandlerDeps {
+  buildRuntime?: () => AgentRuntime
+  resolveRoute?: (modelOverride?: string) => EditorRoute | Promise<EditorRoute>
 }
 
 function broadcast<K extends keyof RendererEvents>(
@@ -100,7 +71,7 @@ function broadcast<K extends keyof RendererEvents>(
   }
 }
 
-export function wireEditorPromptHandlers(): void {
+export function wireEditorPromptHandlers(deps: EditorPromptHandlerDeps = {}): void {
   ipcMain.handle(
     'editor-prompt:assemble',
     async (
@@ -115,10 +86,13 @@ export function wireEditorPromptHandlers(): void {
       _e,
       input: IpcRequest['editor-prompt:run'],
     ): Promise<IpcResponse['editor-prompt:run']> => {
-      const runtime = PipelineHost.get().buildAgentRuntime(PipelineHost.get().bus)
+      if (!deps.buildRuntime || !deps.resolveRoute) {
+        throw new Error('editor-prompt:run: handler dependencies not configured')
+      }
+      const runtime = deps.buildRuntime()
       const { streamId } = startEditorStream(input, {
         assemble: (i) => assembleForBook(i),
-        resolveRoute: resolveEditorRoute,
+        resolveRoute: deps.resolveRoute,
         runtime,
         broadcast,
         genStreamId: () => genId('estream'),

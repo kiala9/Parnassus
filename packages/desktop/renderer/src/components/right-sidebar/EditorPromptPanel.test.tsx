@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EditorPromptPanel } from './EditorPromptPanel'
+import type { Prompt, ProviderProfile } from '../../../../shared/ipc-contract'
+
+const mockPresets: Prompt[] = [
+  {
+    id: 'expand',
+    label: '扩写',
+    kind: 'editor-preset',
+    group: '改写',
+    desc: '丰富细节',
+    filePath: 'bundled/expand.md',
+    body: '扩写: {选区}',
+  },
+]
+
+const mockProviders: ProviderProfile[] = [
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    kind: 'preset',
+    presetId: 'openai',
+    baseURL: 'https://api.openai.com/v1',
+    apiKeySource: 'env',
+    apiKey: '***',
+    models: [
+      { slug: 'gpt-5', name: 'GPT-5', enabled: true },
+    ],
+    temperature: 0.7,
+    isEnabled: true,
+  },
+]
+
+vi.mock('../../contexts/PromptsContext', () => ({
+  useEditorPresets: () => mockPresets,
+}))
+
+vi.mock('../../contexts/SettingsContext', () => ({
+  useSettings: () => ({
+    openSettings: vi.fn(),
+  }),
+}))
+
+vi.mock('../../hooks/use-providers', () => ({
+  useProviders: () => ({
+    profiles: mockProviders,
+    loading: false,
+    error: null,
+  }),
+}))
+
+describe('EditorPromptPanel', () => {
+  beforeEach(() => {
+    window.muses = {
+      ...(window.muses ?? {}),
+      routing: {
+        get: vi.fn(async () => ({
+          defaults: { provider: 'openai', model: 'gpt-5', temperature: 0.7 },
+        })),
+      },
+    } as any
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('renders selected text and handles preset picking', async () => {
+    render(
+      <EditorPromptPanel
+        selectedText="测试段落"
+        anchorRect={{ top: 100, left: 100, width: 50, height: 20 }}
+        paneRect={null}
+        onClose={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('测试段落')).toBeInTheDocument()
+
+    // Open presets
+    fireEvent.click(screen.getByText('Presets'))
+    expect(screen.getByText('扩写')).toBeInTheDocument()
+  })
+
+  it('toggles context attachments and sends model selection on send', async () => {
+    const onSend = vi.fn()
+    render(
+      <EditorPromptPanel
+        selectedText="测试选段"
+        anchorRect={{ top: 100, left: 100, width: 50, height: 20 }}
+        paneRect={null}
+        onClose={vi.fn()}
+        onSend={onSend}
+      />,
+    )
+
+    // Open attach menu (paperclip)
+    const paperclip = screen.getByLabelText('添加上下文及选择模型')
+    fireEvent.click(paperclip)
+
+    // Check context selection
+    expect(screen.getByText('相关角色 ({相关角色})')).toBeInTheDocument()
+    expect(screen.getByText('GPT-5')).toBeInTheDocument()
+
+    // Trigger send
+    const sendButton = screen.getByTitle('发送指令')
+    fireEvent.click(sendButton)
+
+    expect(onSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        promptId: 'custom',
+        attach: expect.arrayContaining(['storySoFar', 'characters', 'hooks', 'bible']),
+      }),
+    )
+  })
+})

@@ -7,9 +7,13 @@ import {
   IconArrowUp,
   IconQuote,
   IconSettings,
+  IconPaperclip,
+  IconCheck,
 } from '../icons'
 import { useEditorPresets } from '../../contexts/PromptsContext'
 import { useSettings } from '../../contexts/SettingsContext'
+import { useProviders } from '../../hooks/use-providers'
+import { flattenEnabledModels, getDefaultModelOption } from '../../utils/model-selection'
 import type { Prompt } from '../../../../shared/ipc-contract'
 
 interface PresetsMenuProps {
@@ -70,6 +74,14 @@ export interface EditorPromptPanelProps {
   paneRect: DOMRect | null
   onClose: () => void
   onOpenSettings?: (opts?: { selectedId?: string }) => void
+  onSend?: (params: {
+    promptId: string
+    instruction: string
+    attach: string[]
+    modelOverride?: string
+  }) => void
+  sending?: boolean
+  chapterLocked?: boolean
 }
 
 export function EditorPromptPanel({
@@ -78,6 +90,9 @@ export function EditorPromptPanel({
   paneRect,
   onClose,
   onOpenSettings,
+  onSend,
+  sending = false,
+  chapterLocked = false,
 }: EditorPromptPanelProps) {
   const presets = useEditorPresets()
   const { openSettings } = useSettings()
@@ -86,6 +101,18 @@ export function EditorPromptPanel({
   const [text, setText] = useState('')
   const panelRef = useRef<HTMLDivElement | null>(null)
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null)
+
+  const [attachOpen, setAttachOpen] = useState(false)
+  const [attachToggles, setAttachToggles] = useState<Record<string, boolean>>({
+    storySoFar: true,
+    characters: true,
+    hooks: true,
+    bible: true,
+  })
+  const { profiles } = useProviders()
+  const modelOptions = useMemo(() => flattenEnabledModels(profiles), [profiles])
+  const defaultModel = useMemo(() => getDefaultModelOption(profiles), [profiles])
+  const [modelOverride, setModelOverride] = useState<string | undefined>(undefined)
 
   useEffect(() => {
     const onClick = (e: MouseEvent): void => {
@@ -97,10 +124,17 @@ export function EditorPromptPanel({
       ) {
         setPresetsOpen(false)
       }
+      if (
+        !target.closest('.chip-menu') &&
+        !target.closest('.attach-trigger')
+      ) {
+        setAttachOpen(false)
+      }
     }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         setPresetsOpen(false)
+        setAttachOpen(false)
         onClose()
       }
     }
@@ -127,6 +161,20 @@ export function EditorPromptPanel({
   }, [anchorRect, paneRect])
 
   if (typeof document === 'undefined') return null
+
+  const handleSendClick = () => {
+    if (!onSend) return
+    const activeAttaches = Object.entries(attachToggles)
+      .filter(([_, active]) => active)
+      .map(([key]) => key)
+    onSend({
+      promptId: activePreset ? activePreset.id : 'custom',
+      instruction: text.trim(),
+      attach: activeAttaches,
+      ...(modelOverride ? { modelOverride } : {}),
+    })
+    onClose()
+  }
 
   const node = (
     <div
@@ -156,8 +204,18 @@ export function EditorPromptPanel({
           onChange={(e) => setText(e.target.value)}
           autoFocus
         />
+        <div className="ed-pp-placeholder-tip" style={{ fontSize: '10.5px', color: 'var(--text-4)', marginTop: '4px', display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+          <span>可用占位:</span>
+          <span>{`{选区}`}</span>
+          <span>{`{前文}`}</span>
+          <span>{`{后文}`}</span>
+          <span>{`{前情}`}</span>
+          <span>{`{相关角色}`}</span>
+          <span>{`{相关钩子}`}</span>
+          <span>{`{世界观}`}</span>
+        </div>
         <div className="ed-pp-actions">
-          <div className="presets-host">
+          <div className="presets-host" style={{ display: 'flex', alignItems: 'center' }}>
             <button
               className={`presets-trigger${activePreset ? ' presets-trigger-has' : ''}`}
               onClick={() => setPresetsOpen((o) => !o)}
@@ -186,15 +244,79 @@ export function EditorPromptPanel({
                 }}
               />
             )}
+
+            {/* Attach dropdown menu trigger */}
+            <div className="presets-host attach-host" style={{ marginLeft: '8px', position: 'relative' }}>
+              <button
+                type="button"
+                className={`presets-trigger attach-trigger${attachOpen ? ' presets-trigger-has' : ''}`}
+                style={{ padding: '0 6px', background: 'transparent', border: 'none', color: 'var(--text-3)' }}
+                onClick={() => setAttachOpen((o) => !o)}
+                title="添加上下文及选择模型"
+                aria-label="添加上下文及选择模型"
+              >
+                <IconPaperclip size={13} />
+              </button>
+              {attachOpen && (
+                <div className="chip-menu" style={{ position: 'absolute', bottom: '100%', left: 0, zIndex: 100, width: '220px', background: 'var(--color-panel)', border: '1px solid var(--border-default)', borderRadius: 'var(--r-md)', boxShadow: 'var(--shadow-lg)', padding: '6px' }}>
+                  <div className="cm-section" style={{ padding: '4px 6px' }}>
+                    <div className="cm-section-title" style={{ fontSize: '10.5px', fontWeight: 600, color: 'var(--text-4)', textTransform: 'uppercase', marginBottom: '4px' }}>添加上下文</div>
+                    {[
+                      { key: 'storySoFar', label: '前情摘要 ({前情})' },
+                      { key: 'characters', label: '相关角色 ({相关角色})' },
+                      { key: 'hooks', label: '相关预留钩子 ({相关钩子})' },
+                      { key: 'bible', label: '设定集世界观 ({世界观})' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        className="cm-item"
+                        style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px', background: 'transparent', border: 'none', borderRadius: '4px', cursor: 'pointer', textAlign: 'left', color: 'var(--text-2)' }}
+                        onClick={() => setAttachToggles((prev) => ({ ...prev, [opt.key]: !prev[opt.key] }))}
+                      >
+                        <span style={{ fontSize: '12px' }}>{opt.label}</span>
+                        {attachToggles[opt.key] && <IconCheck size={11} style={{ color: 'var(--brand)' }} />}
+                      </button>
+                    ))}
+                  </div>
+                  
+                  <div className="cm-section" style={{ padding: '4px 6px', borderTop: '1px solid var(--border-subtle)', marginTop: '4px' }}>
+                    <div className="cm-section-title" style={{ fontSize: '10.5px', fontWeight: 600, color: 'var(--text-4)', textTransform: 'uppercase', marginBottom: '4px' }}>选择模型</div>
+                    <div style={{ maxHeight: '120px', overflowY: 'auto' }}>
+                      {modelOptions.map((opt) => {
+                        const isSelected = modelOverride === opt.key || (modelOverride === undefined && opt.key === defaultModel?.key)
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            className="cm-item"
+                            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 6px', background: 'transparent', border: 'none', borderRadius: '4px', cursor: 'pointer', textAlign: 'left', color: isSelected ? 'var(--text-1)' : 'var(--text-3)' }}
+                            onClick={() => setModelOverride(opt.key)}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column' }}>
+                              <span style={{ fontSize: '11.5px', fontWeight: isSelected ? 500 : 400 }}>{opt.model.name}</span>
+                              <span style={{ fontSize: '9.5px', color: 'var(--text-4)' }}>{opt.provider.label}</span>
+                            </div>
+                            {isSelected && <IconCheck size={11} style={{ color: 'var(--brand)' }} />}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
           <div className="ed-pp-right">
-            <button className="ed-pp-cancel" onClick={onClose}>
+            <button className="ed-pp-cancel" onClick={onClose} disabled={sending}>
               取消
             </button>
             <button
+              type="button"
               className="ed-pp-send"
-              disabled
-              title="Prompt 发送将在 P4 启用 · 当前仅 UI 预览"
+              disabled={sending || chapterLocked}
+              title={chapterLocked ? '当前章节正在生成，发送已禁用' : '发送指令'}
+              onClick={handleSendClick}
             >
               <IconArrowUp size={12} />
               <span>发送</span>

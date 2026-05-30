@@ -100,7 +100,8 @@ describe('promptStore CRUD (P4-3 T1)', () => {
   it('get returns prompt with body content', async () => {
     const store = await freshStore()
     const p = await store.get('expand')
-    expect(p?.body).toContain('扩写选中的段落')
+    expect(p?.body).toContain('{选区}')
+    expect(p?.body).toContain('{世界观}')
   })
 
   it('update modifies body and persists to disk', async () => {

@@ -8,11 +8,12 @@ import type { Prompt, PromptMeta } from '../../shared/ipc-contract'
 // ── frontmatter parser (intentionally tiny) ─────────────────────────────────
 
 export function parseFrontmatter(raw: string): { meta: Record<string, string>; body: string } {
-  if (!raw.startsWith('---\n')) return { meta: {}, body: raw }
-  const end = raw.indexOf('\n---\n', 4)
+  const normalized = raw.replace(/\r\n/g, '\n')
+  if (!normalized.startsWith('---\n')) return { meta: {}, body: raw }
+  const end = normalized.indexOf('\n---\n', 4)
   if (end === -1) return { meta: {}, body: raw }
-  const fmYaml = raw.slice(4, end)
-  const body = raw.slice(end + 5)
+  const fmYaml = normalized.slice(4, end)
+  const body = normalized.slice(end + 5)
   const meta: Record<string, string> = {}
   for (const line of fmYaml.split('\n')) {
     const m = line.match(/^(\w+):\s*(.*)$/)

@@ -9,8 +9,22 @@ import type { UiState } from '../../../../shared/session'
 
 type MusesMock = {
   uiState: { read: ReturnType<typeof vi.fn>; write: ReturnType<typeof vi.fn> }
-  fs: { readFile: ReturnType<typeof vi.fn> }
-  events: { onBookFilesChanged: ReturnType<typeof vi.fn> }
+  fs: { readFile: ReturnType<typeof vi.fn>; writeFile?: ReturnType<typeof vi.fn> }
+  pipeline?: { status: ReturnType<typeof vi.fn> }
+  editorPrompt?: {
+    assemble: ReturnType<typeof vi.fn>
+    run: ReturnType<typeof vi.fn>
+    stop: ReturnType<typeof vi.fn>
+  }
+  events: {
+    onBookFilesChanged: ReturnType<typeof vi.fn>
+    onPipelinePhase?: ReturnType<typeof vi.fn>
+    onRunEnded?: ReturnType<typeof vi.fn>
+    onRunCompleted?: ReturnType<typeof vi.fn>
+    onChapterSaved?: ReturnType<typeof vi.fn>
+    onEditorStream?: ReturnType<typeof vi.fn>
+    onEditorStreamDone?: ReturnType<typeof vi.fn>
+  }
 }
 
 beforeEach(() => {
@@ -18,7 +32,7 @@ beforeEach(() => {
     openTabs: [],
     activeTabId: null,
     editorTabs: {
-      openFiles: [{ id: 't1', relPath: '.swarm/chapters/0001/text.md' }],
+      openFiles: [{ id: 't1', relPath: '.swarm/storyFrame.md' }],
       activeFileId: 't1',
     },
   }
@@ -33,9 +47,24 @@ beforeEach(() => {
         content: '# Title\n\nbody paragraph',
         truncated: false,
       })),
+      writeFile: vi.fn(async () => undefined),
+    },
+    pipeline: {
+      status: vi.fn(async () => ({ hasPipeline: false, chapter: null })),
+    },
+    editorPrompt: {
+      assemble: vi.fn(async () => ({ system: '', user: '', matchedCharacters: [] })),
+      run: vi.fn(async () => ({ streamId: 'estream123' })),
+      stop: vi.fn(async () => undefined),
     },
     events: {
       onBookFilesChanged: vi.fn(() => () => undefined),
+      onPipelinePhase: vi.fn(() => () => undefined),
+      onRunEnded: vi.fn(() => () => undefined),
+      onRunCompleted: vi.fn(() => () => undefined),
+      onChapterSaved: vi.fn(() => () => undefined),
+      onEditorStream: vi.fn(() => () => undefined),
+      onEditorStreamDone: vi.fn(() => () => undefined),
     },
   }
   ;(window as unknown as { muses: MusesMock }).muses = mock
@@ -75,7 +104,7 @@ describe('EditorDivision', () => {
 
   it('shows truncated banner when fs.readFile returns truncated:true', async () => {
     ;(window as unknown as { muses: MusesMock }).muses.fs.readFile = vi.fn(async () => ({
-      relPath: '.swarm/chapters/0001/text.md',
+      relPath: '.swarm/storyFrame.md',
       content: 'head',
       truncated: true,
     }))
@@ -91,7 +120,7 @@ describe('EditorDivision', () => {
 
   it('shows "(文件已删除)" when content empty', async () => {
     ;(window as unknown as { muses: MusesMock }).muses.fs.readFile = vi.fn(async () => ({
-      relPath: '.swarm/chapters/0001/text.md',
+      relPath: '.swarm/storyFrame.md',
       content: '',
       truncated: false,
     }))
@@ -103,5 +132,31 @@ describe('EditorDivision', () => {
       </RightSidebarProvider>,
     )
     await waitFor(() => expect(screen.getByText('(文件已删除)')).toBeInTheDocument())
+  })
+
+  it('renders CodeEditor for a chapter file path', async () => {
+    const chapterState: UiState = {
+      openTabs: [],
+      activeTabId: null,
+      editorTabs: {
+        openFiles: [{ id: 't2', relPath: '.swarm/chapters/0001/text.md' }],
+        activeFileId: 't2',
+      },
+    }
+    ;(window as unknown as { muses: MusesMock }).muses.uiState.read = vi.fn(async () => chapterState)
+
+    render(
+      <RightSidebarProvider>
+        <EditorTabsProvider scope={{ kind: 'book', bookId: 'bk1' }}>
+          <EditorDivision bookId="bk1" />
+        </EditorTabsProvider>
+      </RightSidebarProvider>,
+    )
+
+    await waitFor(() => {
+      const textarea = screen.getByPlaceholderText('开始写作...') as HTMLTextAreaElement
+      expect(textarea).toBeInTheDocument()
+      expect(textarea.value).toBe('# Title\n\nbody paragraph')
+    })
   })
 })

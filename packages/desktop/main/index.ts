@@ -223,6 +223,7 @@ async function maybeRestoreActiveBook(): Promise<void> {
 
 void app.whenReady().then(async () => {
   wireWindowControls()
+  const pipelineHost = PipelineHost.get()
   wireEventBridge()
   wirePipelineHandlers()
   wireSettingsHandlers()
@@ -235,7 +236,39 @@ void app.whenReady().then(async () => {
     userDataDir: app.getPath('userData'),
     builtinDir: resolveBuiltinPromptsDir(),
   })
-  wireEditorPromptHandlers()
+  wireEditorPromptHandlers({
+    buildRuntime: () => pipelineHost.buildAgentRuntime(pipelineHost.bus),
+    resolveRoute: (modelOverride?: string) => {
+      if (modelOverride) {
+        const sep = modelOverride.indexOf('::')
+        if (sep > 0 && sep + 2 < modelOverride.length) {
+          const providerId = modelOverride.slice(0, sep)
+          const modelSlug = modelOverride.slice(sep + 2)
+          const p = providerStore.list().find((x) => x.id === providerId)
+          if (p) {
+            return {
+              matched: false,
+              provider: p.id,
+              model: modelSlug,
+              temperature: p.temperature,
+              ...(p.maxTokens !== undefined ? { maxTokens: p.maxTokens } : {}),
+            }
+          }
+        }
+      }
+      const def = providerStore.getDefaultLLM()
+      if (!def) throw new Error('editor-prompt:run: no active provider configured')
+      return {
+        matched: false,
+        provider: def.provider.id,
+        model: def.model.slug,
+        temperature: def.provider.temperature,
+        ...(def.provider.maxTokens !== undefined
+          ? { maxTokens: def.provider.maxTokens }
+          : {}),
+      }
+    },
+  })
   await wireSkillsHandlers({
     userDataDir: app.getPath('userData'),
     builtinDir: resolveBuiltinSkillsDir(),
@@ -252,7 +285,6 @@ void app.whenReady().then(async () => {
     const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
     return fromRecent?.path ?? null
   }
-  const pipelineHost = PipelineHost.get()
   wireSessionHandlers({
     store: sessionStore,
     bookManager,

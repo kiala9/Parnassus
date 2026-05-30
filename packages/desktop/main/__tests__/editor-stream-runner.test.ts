@@ -69,8 +69,8 @@ describe('startEditorStream', () => {
     const { done } = startEditorStream(input, deps)
     await done
     expect(captured).toMatchObject({
-      agent: 'editor',
-      stage: 'rewrite',
+      agent: 'chat',
+      stage: 'chat',
       bookId: 'b1',
       messages: [
         { role: 'system', content: 'SYS' },
