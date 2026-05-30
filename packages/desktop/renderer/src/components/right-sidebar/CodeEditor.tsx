@@ -1,4 +1,10 @@
 import { useEffect, useRef } from 'react'
+import { Compartment, EditorState } from '@codemirror/state'
+import { EditorView, keymap, type ViewUpdate } from '@codemirror/view'
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { tags as t } from '@lezer/highlight'
 
 export interface SelectionRect {
   top: number
@@ -21,9 +27,58 @@ interface CodeEditorProps {
   onChange: (next: string) => void
   readOnly?: boolean
   onReady?: (api: CodeEditorApi) => void
-  onSelectionChange?: (sel: { from: number; to: number; text: string; rect: SelectionRect } | null) => void
+  onSelectionChange?: (
+    sel: { from: number; to: number; text: string; rect: SelectionRect } | null,
+  ) => void
   onSave?: () => void
 }
+
+/**
+ * Live-preview weighting (warm-stone, editorial). Bold renders heavier, headings
+ * scale up, emphasis italicizes — while the markdown markers (** , #, >) stay
+ * legible but de-emphasized so the prose dominates. This is the whole point of
+ * using CodeMirror over a plain textarea.
+ */
+const highlightStyle = HighlightStyle.define([
+  { tag: t.heading1, fontSize: '1.5em', fontWeight: '700', lineHeight: '1.5' },
+  { tag: t.heading2, fontSize: '1.3em', fontWeight: '700', lineHeight: '1.5' },
+  { tag: t.heading3, fontSize: '1.15em', fontWeight: '650' },
+  { tag: [t.heading4, t.heading5, t.heading6], fontWeight: '650' },
+  { tag: t.strong, fontWeight: '680', color: 'var(--text-1)' },
+  { tag: t.emphasis, fontStyle: 'italic' },
+  { tag: t.strikethrough, textDecoration: 'line-through' },
+  { tag: [t.link, t.url], color: 'var(--brand)' },
+  { tag: t.quote, color: 'var(--text-3)', fontStyle: 'italic' },
+  { tag: t.monospace, fontFamily: 'var(--font-mono, ui-monospace, monospace)' },
+  // Markdown syntax markers — keep visible but quiet.
+  { tag: [t.processingInstruction, t.meta], color: 'var(--text-4)' },
+])
+
+const editorTheme = EditorView.theme({
+  '&': {
+    height: '100%',
+    backgroundColor: 'transparent',
+    color: 'var(--text-1)',
+    fontFamily: 'var(--font-sans)',
+    fontSize: '15px',
+  },
+  '.cm-scroller': {
+    fontFamily: 'inherit',
+    lineHeight: '1.7',
+    overflowY: 'auto',
+  },
+  '.cm-content': {
+    padding: '16px',
+    caretColor: 'var(--brand)',
+    maxWidth: '100%',
+  },
+  '.cm-line': { padding: '0' },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--brand)' },
+  '.cm-selectionBackground, .cm-content ::selection': {
+    backgroundColor: 'var(--brand-soft, rgba(225, 112, 104, 0.18))',
+  },
+})
 
 export function CodeEditor({
   value,
@@ -33,201 +88,180 @@ export function CodeEditor({
   onSelectionChange,
   onSave,
 }: CodeEditorProps) {
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const viewRef = useRef<EditorView | null>(null)
+  const editableComp = useRef(new Compartment())
 
-  // Calculate coordinates of the selected text in the textarea
-  const calculateSelectionRect = (): SelectionRect | null => {
-    const textarea = textareaRef.current
-    if (!textarea) return null
-    const { selectionStart, selectionEnd } = textarea
-    if (selectionStart === selectionEnd) return null
+  // Latest-callback refs so the once-created view always calls current props.
+  const onChangeRef = useRef(onChange)
+  const onSaveRef = useRef(onSave)
+  const onSelectionChangeRef = useRef(onSelectionChange)
+  onChangeRef.current = onChange
+  onSaveRef.current = onSave
+  onSelectionChangeRef.current = onSelectionChange
 
-    const doc = textarea.ownerDocument || document
-    const mirror = doc.createElement('div')
-    const style = window.getComputedStyle(textarea)
-
-    const properties = [
-      'direction', 'boxSizing', 'width', 'height', 'overflowX', 'overflowY',
-      'borderWidth', 'borderStyle', 'borderColor',
-      'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
-      'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant',
-      'textTransform', 'wordSpacing', 'letterSpacing', 'lineHeight',
-      'textIndent', 'whiteSpace', 'wordBreak', 'wordWrap'
-    ]
-
-    properties.forEach((prop) => {
-      (mirror.style as any)[prop] = (style as any)[prop]
+  const emitSelection = (view: EditorView): void => {
+    const cb = onSelectionChangeRef.current
+    if (!cb) return
+    const sel = view.state.selection.main
+    if (sel.empty) {
+      cb(null)
+      return
+    }
+    const text = view.state.sliceDoc(sel.from, sel.to)
+    const a = view.coordsAtPos(sel.from)
+    if (!a) {
+      // No layout (e.g. jsdom): report the selection without a positioned rect.
+      cb({ from: sel.from, to: sel.to, text, rect: { top: 0, left: 0, width: 0, height: 0 } })
+      return
+    }
+    const b = view.coordsAtPos(sel.to) ?? a
+    const top = Math.min(a.top, b.top)
+    const left = Math.min(a.left, b.left)
+    const right = Math.max(a.right, b.right)
+    const bottom = Math.max(a.bottom, b.bottom)
+    cb({
+      from: sel.from,
+      to: sel.to,
+      text,
+      rect: {
+        top,
+        left,
+        width: Math.max(right - left, 0),
+        height: Math.max(bottom - top, a.bottom - a.top),
+      },
     })
-
-    mirror.style.position = 'absolute'
-    mirror.style.visibility = 'hidden'
-    mirror.style.whiteSpace = 'pre-wrap'
-    mirror.style.wordWrap = 'break-word'
-    mirror.style.top = '0px'
-    mirror.style.left = '-9999px'
-
-    const textBefore = textarea.value.slice(0, selectionStart)
-    const textSelected = textarea.value.slice(selectionStart, selectionEnd)
-
-    mirror.textContent = textBefore
-    const span = doc.createElement('span')
-    span.textContent = textSelected
-    mirror.appendChild(span)
-
-    doc.body.appendChild(mirror)
-
-    const textareaRect = textarea.getBoundingClientRect()
-    const mirrorRect = mirror.getBoundingClientRect()
-    const spanRect = span.getBoundingClientRect()
-
-    const localSpanTop = spanRect.top - mirrorRect.top
-    const localSpanLeft = spanRect.left - mirrorRect.left
-
-    const top = textareaRect.top + localSpanTop - textarea.scrollTop
-    const left = textareaRect.left + localSpanLeft - textarea.scrollLeft
-    const width = spanRect.width
-    const height = spanRect.height
-
-    doc.body.removeChild(mirror)
-
-    return { top, left, width, height }
   }
 
-  const handleSelection = () => {
-    if (!onSelectionChange) return
-    const textarea = textareaRef.current
-    if (!textarea) {
-      onSelectionChange(null)
-      return
-    }
-
-    const { selectionStart, selectionEnd } = textarea
-    if (selectionStart === selectionEnd) {
-      onSelectionChange(null)
-      return
-    }
-
-    const text = textarea.value.slice(selectionStart, selectionEnd)
-    const rect = calculateSelectionRect()
-    if (rect) {
-      onSelectionChange({
-        from: selectionStart,
-        to: selectionEnd,
-        text,
-        rect,
+  const buildApi = (): CodeEditorApi => {
+    const doReplaceRange = (from: number, to: number, text: string): void => {
+      const view = viewRef.current
+      if (!view) return
+      view.dispatch({
+        changes: { from, to, insert: text },
+        selection: { anchor: from, head: from + text.length },
       })
-    } else {
-      onSelectionChange(null)
+      view.focus()
     }
-  }
-
-  // Construct API methods to expose
-  const getApi = (): CodeEditorApi => {
     return {
       getSelection() {
-        const textarea = textareaRef.current
-        if (!textarea) return null
-        const { selectionStart, selectionEnd } = textarea
-        if (selectionStart === selectionEnd) return null
-        return {
-          from: selectionStart,
-          to: selectionEnd,
-          text: textarea.value.slice(selectionStart, selectionEnd),
-        }
+        const view = viewRef.current
+        if (!view) return null
+        const sel = view.state.selection.main
+        if (sel.empty) return null
+        return { from: sel.from, to: sel.to, text: view.state.sliceDoc(sel.from, sel.to) }
       },
       replaceSelection(text: string) {
-        const textarea = textareaRef.current
-        if (!textarea) return
-        const from = textarea.selectionStart
-        const to = textarea.selectionEnd
-        this.replaceRange(from, to, text)
+        const view = viewRef.current
+        if (!view) return
+        const sel = view.state.selection.main
+        doReplaceRange(sel.from, sel.to, text)
       },
-      replaceRange(from: number, to: number, text: string) {
-        const textarea = textareaRef.current
-        if (!textarea) return
-        const val = textarea.value
-        const nextVal = val.slice(0, from) + text + val.slice(to)
-        textarea.value = nextVal
-        onChange(nextVal)
-        
-        // Restore focus and selection
-        textarea.focus()
-        textarea.selectionStart = from
-        textarea.selectionEnd = from + text.length
-        
-        // Trigger selection change update
-        setTimeout(handleSelection, 0)
-      },
+      replaceRange: doReplaceRange,
       wrapSelection(prefix: string, suffix: string) {
-        const textarea = textareaRef.current
-        if (!textarea) return
-        const from = textarea.selectionStart
-        const to = textarea.selectionEnd
-        const text = textarea.value.slice(from, to)
-        const wrapped = prefix + text + suffix
-        this.replaceRange(from, to, wrapped)
-
-        // Reset caret position inside wraps
-        textarea.focus()
-        textarea.selectionStart = from + prefix.length
-        textarea.selectionEnd = from + prefix.length + text.length
-        
-        setTimeout(handleSelection, 0)
+        const view = viewRef.current
+        if (!view) return
+        const sel = view.state.selection.main
+        const text = view.state.sliceDoc(sel.from, sel.to)
+        view.dispatch({
+          changes: { from: sel.from, to: sel.to, insert: prefix + text + suffix },
+          selection: {
+            anchor: sel.from + prefix.length,
+            head: sel.from + prefix.length + text.length,
+          },
+        })
+        view.focus()
       },
       focus() {
-        textareaRef.current?.focus()
+        viewRef.current?.focus()
       },
       getValue() {
-        return textareaRef.current?.value ?? ''
+        return viewRef.current?.state.doc.toString() ?? ''
       },
     }
   }
 
+  // Create the editor once; tear it down on unmount.
   useEffect(() => {
-    if (onReady) {
-      onReady(getApi())
-    }
-  }, [onReady])
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-      e.preventDefault()
-      if (onSave) {
-        onSave()
+    if (!hostRef.current) return
+    const updateListener = EditorView.updateListener.of((update: ViewUpdate) => {
+      if (update.docChanged) {
+        onChangeRef.current(update.state.doc.toString())
       }
+      if (update.docChanged || update.selectionSet) {
+        emitSelection(update.view)
+      }
+    })
+
+    const view = new EditorView({
+      parent: hostRef.current,
+      state: EditorState.create({
+        doc: value,
+        extensions: [
+          history(),
+          EditorView.lineWrapping,
+          markdown({ base: markdownLanguage }),
+          syntaxHighlighting(highlightStyle),
+          keymap.of([
+            {
+              key: 'Mod-s',
+              preventDefault: true,
+              run: () => {
+                onSaveRef.current?.()
+                return true
+              },
+            },
+            ...historyKeymap,
+            ...defaultKeymap,
+          ]),
+          updateListener,
+          editableComp.current.of([
+            EditorView.editable.of(!readOnly),
+            EditorState.readOnly.of(readOnly),
+          ]),
+          editorTheme,
+        ],
+      }),
+    })
+    viewRef.current = view
+    onReady?.(buildApi())
+
+    return () => {
+      view.destroy()
+      viewRef.current = null
     }
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Controlled sync: push external value changes into the doc, but never clobber
+  // local edits — only dispatch when the incoming value actually differs (this
+  // also prevents the caret from jumping while typing).
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const current = view.state.doc.toString()
+    if (value !== current) {
+      view.dispatch({ changes: { from: 0, to: current.length, insert: value } })
+    }
+  }, [value])
+
+  // React to readOnly toggles (generation lock / non-chapter files).
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: editableComp.current.reconfigure([
+        EditorView.editable.of(!readOnly),
+        EditorState.readOnly.of(readOnly),
+      ]),
+    })
+  }, [readOnly])
 
   return (
-    <div className="code-editor-container" style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <textarea
-        ref={textareaRef}
-        className="code-editor-textarea"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onSelect={handleSelection}
-        onKeyUp={handleSelection}
-        onMouseUp={handleSelection}
-        onScroll={handleSelection}
-        onKeyDown={handleKeyDown}
-        readOnly={readOnly}
-        style={{
-          width: '100%',
-          height: '100%',
-          flex: 1,
-          resize: 'none',
-          border: 'none',
-          outline: 'none',
-          background: 'transparent',
-          color: 'var(--text-1)',
-          fontFamily: 'var(--font-sans)',
-          fontSize: '15px',
-          lineHeight: '1.6',
-          padding: '16px',
-          overflowY: 'auto',
-        }}
-        placeholder="开始写作..."
-      />
-    </div>
+    <div
+      ref={hostRef}
+      className="code-editor-container"
+      style={{ width: '100%', height: '100%', overflow: 'hidden' }}
+    />
   )
 }

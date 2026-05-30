@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { cleanup, fireEvent, render } from '@testing-library/react'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { EditorView } from '@codemirror/view'
+import { CodeEditor, type CodeEditorApi } from './CodeEditor'
+
+// CodeMirror measures layout through ResizeObserver, which jsdom does not provide.
+beforeAll(() => {
+  if (!('ResizeObserver' in globalThis)) {
+    ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+  }
+})
+
+afterEach(() => cleanup())
+
+describe('CodeEditor (CodeMirror 6)', () => {
+  it('mounts a CodeMirror editor rather than a plain textarea', () => {
+    const { container } = render(<CodeEditor value="hello" onChange={vi.fn()} />)
+    expect(container.querySelector('.cm-editor')).toBeTruthy()
+    expect(container.querySelector('textarea')).toBeNull()
+  })
+
+  it('does not render a line-number gutter', () => {
+    const { container } = render(<CodeEditor value={'a\nb\nc'} onChange={vi.fn()} />)
+    expect(container.querySelector('.cm-gutters')).toBeNull()
+    expect(container.querySelector('.cm-lineNumbers')).toBeNull()
+  })
+
+  it('renders the provided document value', () => {
+    let api: CodeEditorApi | null = null
+    const { container } = render(
+      <CodeEditor value="第一段正文" onChange={vi.fn()} onReady={(a) => { api = a }} />,
+    )
+    expect(api!.getValue()).toBe('第一段正文')
+    expect(container.querySelector('.cm-content')?.textContent).toContain('第一段正文')
+  })
+
+  it('exposes the imperative API through onReady', () => {
+    let api: CodeEditorApi | null = null
+    render(<CodeEditor value="" onChange={vi.fn()} onReady={(a) => { api = a }} />)
+    for (const method of [
+      'getSelection',
+      'replaceSelection',
+      'replaceRange',
+      'wrapSelection',
+      'focus',
+      'getValue',
+    ] as const) {
+      expect(typeof api![method]).toBe('function')
+    }
+  })
+
+  it('replaceRange edits the document and reports the new value', () => {
+    let api: CodeEditorApi | null = null
+    const onChange = vi.fn()
+    render(<CodeEditor value="hello world" onChange={onChange} onReady={(a) => { api = a }} />)
+    api!.replaceRange(0, 5, 'HI')
+    expect(api!.getValue()).toBe('HI world')
+    expect(onChange).toHaveBeenLastCalledWith('HI world')
+  })
+
+  it('wrapSelection wraps the active selection with the given markers', () => {
+    let api: CodeEditorApi | null = null
+    const { container } = render(
+      <CodeEditor value="make me bold" onChange={vi.fn()} onReady={(a) => { api = a }} />,
+    )
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)
+    expect(view).toBeTruthy()
+    view!.dispatch({ selection: { anchor: 8, head: 12 } })
+    api!.wrapSelection('**', '**')
+    expect(api!.getValue()).toBe('make me **bold**')
+  })
+
+  it('makes the content non-editable when readOnly', () => {
+    const { container } = render(<CodeEditor value="x" onChange={vi.fn()} readOnly />)
+    expect(container.querySelector('.cm-content')?.getAttribute('contenteditable')).toBe('false')
+  })
+
+  it('invokes onSave on Ctrl-S', () => {
+    const onSave = vi.fn()
+    const { container } = render(<CodeEditor value="x" onChange={vi.fn()} onSave={onSave} />)
+    const content = container.querySelector('.cm-content') as HTMLElement
+    content.focus()
+    fireEvent.keyDown(content, { key: 's', ctrlKey: true })
+    expect(onSave).toHaveBeenCalledTimes(1)
+  })
+})

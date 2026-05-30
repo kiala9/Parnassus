@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, beforeAll, describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { EditorDivision } from './EditorDivision'
 import { EditorTabsProvider } from '../../hooks/use-editor-tabs'
@@ -26,6 +26,17 @@ type MusesMock = {
     onEditorStreamDone?: ReturnType<typeof vi.fn>
   }
 }
+
+// CodeMirror (chapter editor) measures layout via ResizeObserver, absent in jsdom.
+beforeAll(() => {
+  if (!('ResizeObserver' in globalThis)) {
+    ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+  }
+})
 
 beforeEach(() => {
   const initialState: UiState = {
@@ -145,7 +156,7 @@ describe('EditorDivision', () => {
     }
     ;(window as unknown as { muses: MusesMock }).muses.uiState.read = vi.fn(async () => chapterState)
 
-    render(
+    const { container } = render(
       <RightSidebarProvider>
         <EditorTabsProvider scope={{ kind: 'book', bookId: 'bk1' }}>
           <EditorDivision bookId="bk1" />
@@ -153,10 +164,10 @@ describe('EditorDivision', () => {
       </RightSidebarProvider>,
     )
 
+    // Chapter files mount the CodeMirror editor (not MarkdownBody).
     await waitFor(() => {
-      const textarea = screen.getByPlaceholderText('开始写作...') as HTMLTextAreaElement
-      expect(textarea).toBeInTheDocument()
-      expect(textarea.value).toBe('# Title\n\nbody paragraph')
+      expect(container.querySelector('.cm-editor')).toBeTruthy()
     })
+    expect(container.querySelector('.cm-content')?.textContent).toContain('body paragraph')
   })
 })
