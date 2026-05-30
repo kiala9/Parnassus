@@ -37,6 +37,7 @@ import type {
 import type { SessionStore } from '../sessions/session-store'
 import { lookupSystemPrompt } from '../sessions/system-prompts'
 import { runStreamingTurn } from './streaming-turn'
+import { foldEditorAttachments } from '../sessions/fold-attachments'
 
 const activeStreams = new Map<string, AbortController>()
 
@@ -300,10 +301,17 @@ export class SessionHandlers {
     // Build multi-turn message history: last 20 user/assistant pairs from
     // the active visible messages, then the new userText as the latest user msg.
     const history = takeLastTurns(activeMessages(session), 20)
+    // Path B (P6-2-③): editor attachments are folded into the LLM-facing user
+    // content as a reference block. The stored user message keeps only the
+    // typed text (userText below), so the transcript isn't polluted.
+    const userContentForLlm = foldEditorAttachments(
+      input.text,
+      input.metadata?.attachments,
+    )
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
-      { role: 'user', content: input.text },
+      { role: 'user', content: userContentForLlm },
     ]
 
     // P5-6: per-message Model override. Parse 'providerId/modelSlug' composite
