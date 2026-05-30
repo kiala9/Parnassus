@@ -34,6 +34,23 @@ export interface ChatMessageMetadata {
   reasoningLevel?: ReasoningEffort
   /** Written on assistant messages: "providerId::modelSlug" of the model that produced this response. */
   respondedModel?: ModelOverrideKey
+  /** P6-2-③ Path B: editor selections sent into the chat from the editor. */
+  attachments?: EditorAttach[]
+}
+
+/**
+ * An editor selection forwarded into a chat turn (P6-2-③ "compose" dispatch).
+ * Carries the selected prose plus the ② assembled context so the chat agent can
+ * locate and discuss it.
+ */
+export interface EditorAttach {
+  kind: 'editor'
+  selection: string
+  context: string
+  bookId: string
+  chapter: number
+  range?: { from: number; to: number }
+  promptLabel?: string
 }
 
 /**
