@@ -208,6 +208,20 @@ const api = {
         id,
       } satisfies IpcRequest['prompts:reveal-in-folder']),
   },
+  editorPrompt: {
+    assemble: (
+      req: IpcRequest['editor-prompt:assemble'],
+    ): Promise<IpcResponse['editor-prompt:assemble']> =>
+      ipcRenderer.invoke('editor-prompt:assemble', req),
+    run: (
+      req: IpcRequest['editor-prompt:run'],
+    ): Promise<IpcResponse['editor-prompt:run']> =>
+      ipcRenderer.invoke('editor-prompt:run', req),
+    stop: (streamId: string): Promise<IpcResponse['editor-prompt:stop']> =>
+      ipcRenderer.invoke('editor-prompt:stop', {
+        streamId,
+      } satisfies IpcRequest['editor-prompt:stop']),
+  },
   skills: {
     list: (): Promise<IpcResponse['skills:list']> =>
       ipcRenderer.invoke('skills:list'),

@@ -9,7 +9,7 @@ import {
 } from './EditorSelectionOverlay'
 import { EditorPromptPanel } from './EditorPromptPanel'
 import { CodeEditor, type CodeEditorApi } from './CodeEditor'
-import { EditorRewriteOverlay } from './EditorRewriteOverlay'
+import { EditorRewriteOverlay, type RewritePhase } from './EditorRewriteOverlay'
 import { useEditorTabsContext } from '../../hooks/use-editor-tabs'
 import { useFileContent } from '../../hooks/use-files'
 import { useFileWrite, selfWrittenFingerprints } from '../../hooks/use-file-write'
@@ -101,9 +101,12 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   const activeSelection = isChapterFile
     ? (editorSelection
         ? {
+            // Toolbar anchors on CM6's coordsAtPos rect (reliable), but the
+            // persistent highlight uses the native per-line client rects so a
+            // multi-line selection hugs each line instead of one start-aligned box.
             selRect: editorSelection.rect,
             selText: editorSelection.text,
-            selRects: [editorSelection.rect],
+            selRects: nativeSelection.selRects,
           }
         : EMPTY)
     : nativeSelection
@@ -116,6 +119,38 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   const [externalConflict, setExternalConflict] = useState(false)
   
   const presets = useEditorPresets()
+
+  // ── Rewrite overlay anchoring (chapter editor) ────────────────────────────
+  // Anchor the streaming/review toolbar to the bound region's START via CM6
+  // coordinates — never the live selection — and re-resolve on scroll/geometry
+  // change. This is what stops the toolbar jittering as text streams in and
+  // stops it following an unrelated selection after completion.
+  const [geomTick, setGeomTick] = useState(0)
+  const [regionRect, setRegionRect] = useState<SelectionRect | null>(null)
+  const regionFrom = rewrite.region?.from ?? null
+  useEffect(() => {
+    const api = editorApiRef.current
+    if (!isChapterFile || regionFrom == null || !api?.coordsAtPos) {
+      setRegionRect(null)
+      return
+    }
+    setRegionRect(api.coordsAtPos(regionFrom))
+  }, [regionFrom, geomTick, isChapterFile])
+
+  // Single owner of the in-editor highlight decoration: the live rewrite region
+  // while a rewrite is active, otherwise the parked selection while the prompt
+  // panel is open (so the highlight survives focus moving into the textarea).
+  const markFrom = rewrite.region?.from ?? (promptOpen ? editorSelection?.from ?? null : null)
+  const markTo = rewrite.region?.to ?? (promptOpen ? editorSelection?.to ?? null : null)
+  useEffect(() => {
+    const api = editorApiRef.current
+    if (!api?.setActiveRegion) return
+    if (markFrom != null && markTo != null && markTo > markFrom) {
+      api.setActiveRegion(markFrom, markTo)
+    } else {
+      api.setActiveRegion(-1, -1)
+    }
+  }, [markFrom, markTo])
 
   // Sync with filesystem content
   useEffect(() => {
@@ -191,6 +226,35 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
       document.removeEventListener('mousedown', onDown)
     }
   }, [activeSelection.selRect, promptOpen])
+
+  // Dismiss the rewrite overlay via Esc / click-outside (the toolbar's own
+  // buttons stay authoritative). Without this an error toolbar could only be
+  // closed via its small 关闭 button — and if its anchor scrolled off-screen,
+  // not at all. Phase-aware so a stray click never destroys in-flight work:
+  //   streaming → only Esc (= stop); a click elsewhere is ignored
+  //   done      → click-away keeps the rewrite (accept); Esc discards (reject)
+  //   error     → Esc or click-away both dismiss (reject; nothing to keep)
+  useEffect(() => {
+    if (rewrite.state === 'idle') return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      if (rewrite.state === 'streaming') rewrite.stop()
+      else rewrite.reject()
+    }
+    const onDown = (e: MouseEvent): void => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('.ed-rewrite-toolbar')) return
+      if (rewrite.state === 'streaming') return
+      if (rewrite.state === 'done') rewrite.accept()
+      else rewrite.reject()
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onDown)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('mousedown', onDown)
+    }
+  }, [rewrite.state, rewrite.stop, rewrite.reject, rewrite.accept])
 
   const handleSendPrompt = async (params: {
     promptId: string
@@ -350,6 +414,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
               }}
               onSelectionChange={(sel) => setEditorSelection(sel)}
               onSave={() => write.save(localContent)}
+              onGeometryChange={() => setGeomTick((t) => t + 1)}
             />
           ) : (
             <MarkdownBody
@@ -360,27 +425,28 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
           )}
         </div>
       )}
-      <EditorSelectionOverlay
-        selection={activeSelection}
-        promptOpen={promptOpen}
-        onPrompt={togglePrompt}
-        onFormat={(action) => {
-          if (!editorApiRef.current) return
-          if (action === 'B') editorApiRef.current.wrapSelection('**', '**')
-          if (action === 'I') editorApiRef.current.wrapSelection('*', '*')
-          if (action === 'U') editorApiRef.current.wrapSelection('<u>', '</u>')
-          if (action === 'S') editorApiRef.current.wrapSelection('~~', '~~')
-        }}
-        sending={rewrite.state === 'streaming'}
-        onStop={rewrite.stop}
-      />
-      {promptOpen && activeSelection.selRect && (
+      {rewrite.state === 'idle' && (
+        <EditorSelectionOverlay
+          selection={activeSelection}
+          promptOpen={promptOpen}
+          onPrompt={togglePrompt}
+          onFormat={(action) => {
+            if (!editorApiRef.current) return
+            if (action === 'B') editorApiRef.current.wrapSelection('**', '**')
+            if (action === 'I') editorApiRef.current.wrapSelection('*', '*')
+            if (action === 'U') editorApiRef.current.wrapSelection('<u>', '</u>')
+            if (action === 'S') editorApiRef.current.wrapSelection('~~', '~~')
+          }}
+          paintHighlight={!isChapterFile}
+        />
+      )}
+      {promptOpen && activeSelection.selRect && rewrite.state === 'idle' && (
         <EditorPromptPanel
           selectedText={activeSelection.selText}
           anchorRect={activeSelection.selRect}
           paneRect={paneRect}
           onSend={handleSendPrompt}
-          sending={rewrite.state === 'streaming'}
+          sending={false}
           chapterLocked={locked}
           onClose={() => {
             setPromptOpen(false)
@@ -389,9 +455,12 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
           }}
         />
       )}
-      {(rewrite.state === 'done' || rewrite.state === 'error') && (
+      {rewrite.state !== 'idle' && (
         <EditorRewriteOverlay
-          rect={editorSelection?.rect || null}
+          rect={regionRect}
+          phase={rewrite.state as RewritePhase}
+          error={rewrite.error}
+          onStop={rewrite.stop}
           onAccept={rewrite.accept}
           onReject={rewrite.reject}
           onRetry={async () => {

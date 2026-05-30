@@ -704,13 +704,16 @@
   color: var(--text-4);
 }
 
-/* ─── Selection persistent highlight (portal into body) ──────── */
+/* ─── Selection persistent highlight (portal into body) ──────────
+   Sole highlight (native ::selection is transparent). Text-hugging per-line
+   rects, restrained warm tint, no radius so stacked lines read as one block. */
 .ed-sel-highlight {
   position: fixed;
-  background: var(--brand-soft);
   pointer-events: none;
   z-index: 1000;
-  border-radius: var(--r-xs);
+  background: var(--brand-soft-hover);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--brand-border) inset;
 }
 
 /* ─── Selection toolbar (portal into body) ───────────────────── */
@@ -806,6 +809,56 @@
 .ed-tb-prompt.is-open {
   background: var(--brand);
   color: white;
+}
+
+/* ─── Rewrite toolbar: streaming / review / error ────────────── */
+/* Anchored to the bound region's start (left edge), not centered on a
+   selection, so it stays put as text streams in. */
+.ed-rewrite-toolbar {
+  transform: none;
+}
+
+/* Labelled buttons (接受 / 重试 / 还原 / 停止) need to size to their text,
+   not the 28px icon-button square. */
+.ed-rewrite-toolbar .ed-tb-btn {
+  width: auto;
+  padding: 0 9px;
+}
+
+.ed-rw-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 6px;
+  font: 500 11.5px var(--font-sans);
+  color: var(--brand);
+  white-space: nowrap;
+}
+
+.ed-rw-dot {
+  font-size: 9px;
+  line-height: 1;
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.ed-rewrite-btn-stop {
+  color: var(--brand);
+}
+
+.ed-rw-error {
+  max-width: 280px;
+  padding: 0 4px 0 8px;
+  font: 500 11.5px/1.4 var(--font-sans);
+  color: var(--danger, #e0584e);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ed-rw-dot {
+    animation: none;
+  }
 }
 
 /* ─── Prompt panel (portal into body) ────────────────────────── */

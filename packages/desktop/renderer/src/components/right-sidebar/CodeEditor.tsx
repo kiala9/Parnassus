@@ -1,6 +1,19 @@
 import { useEffect, useRef } from 'react'
-import { Annotation, Compartment, EditorState, Transaction } from '@codemirror/state'
-import { EditorView, keymap, type ViewUpdate } from '@codemirror/view'
+import {
+  Annotation,
+  Compartment,
+  EditorState,
+  StateEffect,
+  StateField,
+  Transaction,
+} from '@codemirror/state'
+import {
+  Decoration,
+  EditorView,
+  keymap,
+  type DecorationSet,
+  type ViewUpdate,
+} from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
@@ -9,6 +22,30 @@ import { tags as t } from '@lezer/highlight'
 // Marks a transaction as a parent-driven external value sync, so it is kept out
 // of undo history and is not echoed back to the parent as a user edit.
 const externalSync = Annotation.define<boolean>()
+
+// ── Active-region decoration ─────────────────────────────────────────────────
+// A single highlighted span ([from,to)) painted INSIDE the editor (so it scrolls
+// and reflows with the content, unlike a body-portal box). Drives both the
+// "selection parked while the prompt panel is open" highlight and the live
+// rewrite region. Empty range (from>=to) clears it.
+const setRegionEffect = StateEffect.define<{ from: number; to: number } | null>()
+const regionMark = Decoration.mark({ class: 'cm-ed-region' })
+const regionField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    deco = deco.map(tr.changes)
+    for (const e of tr.effects) {
+      if (e.is(setRegionEffect)) {
+        deco =
+          e.value && e.value.to > e.value.from
+            ? Decoration.set([regionMark.range(e.value.from, e.value.to)])
+            : Decoration.none
+      }
+    }
+    return deco
+  },
+  provide: (f) => EditorView.decorations.from(f),
+})
 
 export interface SelectionRect {
   top: number
@@ -24,6 +61,10 @@ export interface CodeEditorApi {
   wrapSelection(prefix: string, suffix: string): void
   focus(): void
   getValue(): string
+  /** Viewport rect of a doc position (caret-style, width 0). null if not laid out. */
+  coordsAtPos(pos: number): SelectionRect | null
+  /** Paint/clear the active-region highlight. Pass from>=to (e.g. -1,-1) to clear. */
+  setActiveRegion(from: number, to: number): void
 }
 
 interface CodeEditorProps {
@@ -35,6 +76,9 @@ interface CodeEditorProps {
     sel: { from: number; to: number; text: string; rect: SelectionRect } | null,
   ) => void
   onSave?: () => void
+  /** Fires on scroll / viewport / geometry change so floating overlays anchored
+   * to doc positions can re-resolve their screen coordinates. */
+  onGeometryChange?: () => void
 }
 
 /**
@@ -79,8 +123,16 @@ const editorTheme = EditorView.theme({
   '.cm-line': { padding: '0' },
   '&.cm-focused': { outline: 'none' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--brand)' },
-  '.cm-selectionBackground, .cm-content ::selection': {
-    backgroundColor: 'var(--brand-soft, rgba(225, 112, 104, 0.18))',
+  // Live selection is rendered natively (it scrolls + reflows with the content,
+  // no body-portal drift). The persistent parked / rewrite highlight is the
+  // .cm-ed-region decoration below, sharing the same hue so overlap never doubles.
+  '.cm-content ::selection': {
+    backgroundColor: 'var(--brand-soft)',
+  },
+  '.cm-ed-region': {
+    backgroundColor: 'var(--brand-soft-hover)',
+    borderRadius: '2px',
+    boxShadow: '0 0 0 1px var(--brand-border) inset',
   },
 })
 
@@ -91,6 +143,7 @@ export function CodeEditor({
   onReady,
   onSelectionChange,
   onSave,
+  onGeometryChange,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -100,9 +153,11 @@ export function CodeEditor({
   const onChangeRef = useRef(onChange)
   const onSaveRef = useRef(onSave)
   const onSelectionChangeRef = useRef(onSelectionChange)
+  const onGeometryChangeRef = useRef(onGeometryChange)
   onChangeRef.current = onChange
   onSaveRef.current = onSave
   onSelectionChangeRef.current = onSelectionChange
+  onGeometryChangeRef.current = onGeometryChange
 
   const emitSelection = (view: EditorView): void => {
     const cb = onSelectionChangeRef.current
@@ -222,6 +277,24 @@ export function CodeEditor({
       getValue() {
         return viewRef.current?.state.doc.toString() ?? ''
       },
+      coordsAtPos(pos: number) {
+        const view = viewRef.current
+        if (!view) return null
+        const clamped = Math.max(0, Math.min(pos, view.state.doc.length))
+        const c = view.coordsAtPos(clamped)
+        if (!c) return null
+        return { top: c.top, left: c.left, width: 0, height: c.bottom - c.top }
+      },
+      setActiveRegion(from: number, to: number) {
+        const view = viewRef.current
+        if (!view) return
+        const len = view.state.doc.length
+        const value =
+          to > from
+            ? { from: Math.max(0, Math.min(from, len)), to: Math.max(0, Math.min(to, len)) }
+            : null
+        view.dispatch({ effects: setRegionEffect.of(value) })
+      },
     }
   }
 
@@ -236,6 +309,17 @@ export function CodeEditor({
       if (update.docChanged || update.selectionSet) {
         emitSelection(update.view)
       }
+      if (update.geometryChanged || update.viewportChanged) {
+        onGeometryChangeRef.current?.()
+      }
+    })
+
+    // Scrolling alone may not flag geometryChanged; re-anchor overlays on scroll too.
+    const scrollNotifier = EditorView.domEventHandlers({
+      scroll: () => {
+        onGeometryChangeRef.current?.()
+        return false
+      },
     })
 
     const view = new EditorView({
@@ -260,6 +344,8 @@ export function CodeEditor({
             ...defaultKeymap,
           ]),
           updateListener,
+          scrollNotifier,
+          regionField,
           editableComp.current.of([
             EditorView.editable.of(!readOnly),
             EditorState.readOnly.of(readOnly),

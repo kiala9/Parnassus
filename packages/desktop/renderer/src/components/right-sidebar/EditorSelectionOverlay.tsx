@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { IconSparkle, IconChevronDown, IconSquare } from '../icons'
+import { IconSparkle, IconChevronDown } from '../icons'
 
 export interface SelectionRect {
   top: number
@@ -77,21 +77,18 @@ interface EditorSelToolbarProps {
   isPromptOpen: boolean
   onPrompt: () => void
   onFormat?: ((action: 'B' | 'I' | 'U' | 'S') => void) | undefined
-  sending?: boolean | undefined
-  onStop?: (() => void) | undefined
 }
 
 /**
- * Floating toolbar above the selection. B/I/U/S are active in edit mode,
- * and Prompt button supports sending/spinner/stop states.
+ * Floating toolbar above the selection: B/I/U/S formatting + the Prompt entry.
+ * Only shown while idle — streaming / review states are handled by
+ * EditorRewriteOverlay, anchored to the bound region instead of the selection.
  */
 export function EditorSelToolbar({
   rect,
   isPromptOpen,
   onPrompt,
   onFormat,
-  sending = false,
-  onStop,
 }: EditorSelToolbarProps) {
   const style = {
     top: `${rect.top - 40}px`,
@@ -116,30 +113,16 @@ export function EditorSelToolbar({
         <s>S</s>
       </button>
       <span className="ed-tb-sep" />
-      {sending ? (
-        <button
-          className="ed-tb-prompt is-sending"
-          onClick={onStop}
-          title="停止生成"
-          aria-label="停止"
-          style={{ background: 'var(--brand-soft)', color: 'var(--brand)' }}
-        >
-          <span className="rs-editor-meta-dot" style={{ animation: 'pulse 1s infinite' }}>●</span>
-          <span>Generating...</span>
-          <IconSquare size={10} style={{ marginLeft: '4px' }} />
-        </button>
-      ) : (
-        <button
-          className={`ed-tb-prompt${isPromptOpen ? ' is-open' : ''}`}
-          onClick={onPrompt}
-          aria-haspopup="dialog"
-          aria-expanded={isPromptOpen}
-        >
-          <IconSparkle size={12} />
-          <span>Prompt</span>
-          <IconChevronDown size={10} />
-        </button>
-      )}
+      <button
+        className={`ed-tb-prompt${isPromptOpen ? ' is-open' : ''}`}
+        onClick={onPrompt}
+        aria-haspopup="dialog"
+        aria-expanded={isPromptOpen}
+      >
+        <IconSparkle size={12} />
+        <span>Prompt</span>
+        <IconChevronDown size={10} />
+      </button>
     </div>
   )
 }
@@ -149,26 +132,30 @@ interface OverlayPortalProps {
   promptOpen: boolean
   onPrompt: () => void
   onFormat?: ((action: 'B' | 'I' | 'U' | 'S') => void) | undefined
-  sending?: boolean | undefined
-  onStop?: (() => void) | undefined
+  /** Paint the body-portal highlight boxes. Off for the CM6 chapter editor,
+   * which highlights natively (`::selection` + the .cm-ed-region decoration)
+   * so the highlight scrolls and reflows with the content instead of drifting. */
+  paintHighlight?: boolean | undefined
 }
 
 /**
- * Renders the persistent highlight rects (mirrors native selection so we
- * don't lose it when textarea takes focus) + the floating toolbar. Both go
- * into document.body via portal so they escape RightSidebar's overflow:hidden.
+ * Renders the floating selection toolbar, plus — for non-CM6 surfaces only —
+ * the body-portal highlight rects. Both go into document.body via portal so
+ * they escape RightSidebar's overflow:hidden.
  */
 export function EditorSelectionOverlay({
   selection,
   promptOpen,
   onPrompt,
   onFormat,
-  sending = false,
-  onStop,
+  paintHighlight = true,
 }: OverlayPortalProps) {
   if (typeof document === 'undefined') return null
   const portals: React.ReactNode[] = []
-  if (selection.selRects.length > 0) {
+  // Body-portal highlight: one text-hugging rect per line. Used only by
+  // non-CM6 surfaces (e.g. read-only MarkdownBody); the chapter editor paints
+  // its own in-content highlight that survives scrolling.
+  if (paintHighlight && selection.selRects.length > 0) {
     portals.push(
       createPortal(
         <>
@@ -198,8 +185,6 @@ export function EditorSelectionOverlay({
           isPromptOpen={promptOpen}
           onPrompt={onPrompt}
           onFormat={onFormat}
-          sending={sending}
-          onStop={onStop}
         />,
         document.body,
         'ed-sel-toolbar',

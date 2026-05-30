@@ -14,6 +14,14 @@ export interface StartRewriteParams {
   modelOverride?: string
 }
 
+/** The doc span the rewrite is bound to. During streaming `to` grows with each
+ * delta; after completion it spans the freshly written text. Drives both the
+ * in-editor highlight and the floating toolbar anchor. */
+export interface RewriteRegion {
+  from: number
+  to: number
+}
+
 export interface UseEditorRewriteProps {
   editorApi: CodeEditorApi | null
   bookId: string | null
@@ -26,32 +34,38 @@ export function useEditorRewrite({
   chapter,
 }: UseEditorRewriteProps) {
   const [state, setState] = useState<RewriteState>('idle')
-  const [streamId, setStreamId] = useState<string | null>(null)
+  const [region, setRegion] = useState<RewriteRegion | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // Tracking references to manage mutable states in callbacks safely
   const originalTextRef = useRef<string>('')
   const fromRef = useRef<number>(0)
-  const toRef = useRef<number>(0)
-  const cursorRef = useRef<number>(0)
+  // Current end of the written region (= insertion cursor). Equals the original
+  // selection end until the first delta deletes it.
+  const writtenToRef = useRef<number>(0)
   const isFirstDeltaRef = useRef<boolean>(true)
+  // True once the original selection has been deleted and writing has begun.
+  // Guards revert: if a run errors before any delta, there is nothing to undo —
+  // reverting in that case would *insert* a duplicate (the old bug).
+  const wroteRef = useRef<boolean>(false)
   const streamIdRef = useRef<string | null>(null)
+  const stoppedRef = useRef<boolean>(false)
   const currentParamsRef = useRef<StartRewriteParams | null>(null)
 
   const start = useCallback(
     async (params: StartRewriteParams) => {
       if (!editorApi || !bookId || chapter === null) return
-      
+
       setState('streaming')
       setError(null)
-      setStreamId(null)
-      
       originalTextRef.current = params.selection
       fromRef.current = params.range.from
-      toRef.current = params.range.to
-      cursorRef.current = params.range.from
+      writtenToRef.current = params.range.to
       isFirstDeltaRef.current = true
+      wroteRef.current = false
+      stoppedRef.current = false
+      streamIdRef.current = null
       currentParamsRef.current = params
+      setRegion({ from: params.range.from, to: params.range.to })
 
       try {
         const runParams = {
@@ -64,10 +78,7 @@ export function useEditorRewrite({
           ...(params.attach ? { attach: params.attach } : {}),
           ...(params.modelOverride ? { modelOverride: params.modelOverride } : {}),
         }
-        
         const res = await window.muses.editorPrompt.run(runParams)
-        
-        setStreamId(res.streamId)
         streamIdRef.current = res.streamId
       } catch (err) {
         setState('error')
@@ -79,60 +90,74 @@ export function useEditorRewrite({
 
   const stop = useCallback(async () => {
     const sId = streamIdRef.current
-    if (sId) {
-      try {
-        await window.muses.editorPrompt.stop(sId)
-      } catch (err) {}
-      setState('done')
+    if (!sId) return
+    stoppedRef.current = true
+    try {
+      await window.muses.editorPrompt.stop(sId)
+    } catch {
+      /* abort is best-effort; the done event still drives the terminal state */
     }
   }, [])
 
-  const accept = useCallback(() => {
+  // Restore the original selection text, but ONLY if we actually started writing.
+  // Without the wroteRef guard a failed/aborted-before-first-delta run would
+  // insert the original at `from` on top of the untouched selection → duplicate.
+  const revertToOriginal = useCallback(() => {
+    if (!editorApi || !wroteRef.current) return
+    editorApi.replaceRange(fromRef.current, writtenToRef.current, originalTextRef.current)
+    writtenToRef.current = fromRef.current + originalTextRef.current.length
+    wroteRef.current = false
+  }, [editorApi])
+
+  const resetSession = useCallback(() => {
+    setRegion(null)
     setState('idle')
-    setStreamId(null)
+    setError(null)
     streamIdRef.current = null
   }, [])
 
-  const reject = useCallback(() => {
-    if (!editorApi) return
-    // Revert what has been written so far back to original selected text
-    editorApi.replaceRange(fromRef.current, cursorRef.current, originalTextRef.current)
-    setState('idle')
-    setStreamId(null)
-    streamIdRef.current = null
-  }, [editorApi])
+  const accept = useCallback(() => {
+    resetSession()
+    currentParamsRef.current = null
+  }, [resetSession])
 
-  const retry = useCallback(() => {
-    if (!editorApi) return null
-    // Revert the written text
-    editorApi.replaceRange(fromRef.current, cursorRef.current, originalTextRef.current)
+  const reject = useCallback(() => {
+    revertToOriginal()
+    resetSession()
+    currentParamsRef.current = null
+  }, [revertToOriginal, resetSession])
+
+  const retry = useCallback((): StartRewriteParams | null => {
     const params = currentParamsRef.current
-    setState('idle')
-    setStreamId(null)
-    streamIdRef.current = null
-    return params // Return the original params so the caller can trigger generate again
-  }, [editorApi])
+    revertToOriginal()
+    resetSession()
+    // currentParamsRef is intentionally kept — the caller re-runs start(params).
+    return params
+  }, [revertToOriginal, resetSession])
 
   useEffect(() => {
     const offStream = window.muses?.events?.onEditorStream?.((payload) => {
       if (payload.streamId !== streamIdRef.current || !editorApi) return
-      
+
       if (isFirstDeltaRef.current) {
-        // Delete original text first
-        editorApi.replaceRange(fromRef.current, toRef.current, '')
+        // First delta: delete the original selection, then stream in its place.
+        editorApi.replaceRange(fromRef.current, writtenToRef.current, '')
+        writtenToRef.current = fromRef.current
         isFirstDeltaRef.current = false
+        wroteRef.current = true
       }
-      
-      // Insert delta at cursor position
-      const currentCursor = cursorRef.current
-      editorApi.replaceRange(currentCursor, currentCursor, payload.delta)
-      cursorRef.current = currentCursor + payload.delta.length
+
+      const at = writtenToRef.current
+      editorApi.replaceRange(at, at, payload.delta)
+      writtenToRef.current = at + payload.delta.length
+      setRegion({ from: fromRef.current, to: writtenToRef.current })
     })
 
     const offDone = window.muses?.events?.onEditorStreamDone?.((payload) => {
       if (payload.streamId !== streamIdRef.current) return
-      
-      if (payload.ok) {
+
+      if (payload.ok || stoppedRef.current || payload.error === 'aborted') {
+        // Success, or a user-initiated stop: keep whatever streamed and review.
         setState('done')
       } else {
         setState('error')
@@ -148,7 +173,7 @@ export function useEditorRewrite({
 
   return {
     state,
-    streamId,
+    region,
     error,
     start,
     stop,
