@@ -536,6 +536,7 @@ export interface IpcResponse {
     content: string                                // UTF-8; head of file if truncated
     truncated: boolean                             // true if source file > 2MB
   }
+  'fs:write-file':  { relPath: string; bytesWritten: number; savedAt: string }
   'pipeline:status': PipelineStatus
   'settings:get-theme': Theme
   'settings:set-theme': void
