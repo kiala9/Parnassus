@@ -36,6 +36,7 @@ import type {
 } from '../../shared/session'
 import type { SessionStore } from '../sessions/session-store'
 import { lookupSystemPrompt } from '../sessions/system-prompts'
+import { runStreamingTurn } from './streaming-turn'
 
 const activeStreams = new Map<string, AbortController>()
 
@@ -168,9 +169,12 @@ async function runStreamingChatTurn(
   activeStreams.set(sessionId, abortController)
   let finalSession: Session | null = null
   try {
-    const startedAt = Date.now()
-    const result = await runtime.stream(
-      {
+    // Raw streaming + abort/error normalization is shared with the editor
+    // rewrite loop via runStreamingTurn; this turn owns only the session
+    // persistence + broadcast around it.
+    const turn = await runStreamingTurn({
+      runtime,
+      request: {
         agent: 'chat',
         stage: 'chat',
         bookId: args.bookId,
@@ -179,47 +183,45 @@ async function runStreamingChatTurn(
         signal: abortController.signal,
         ...(args.reasoningEffort !== undefined ? { reasoningEffort: args.reasoningEffort } : {}),
       },
-      {
-        onTextDelta: (delta) => append('text', delta),
-        onThinkingDelta: (delta) => append('thinking', delta),
-      },
-    )
-    const latencyMs = Date.now() - startedAt
-    store.finalizePendingAssistant({
-      id: sessionId,
-      scope: args.scope,
-      ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
-      assistantMsgId,
-      segments,
-      ...(result.tokens ? { tokens: result.tokens } : {}),
-      ...(result.cost !== undefined ? { cost: result.cost } : {}),
-      llmCallDetail: {
-        model: args.route.model,
-        latencyMs,
+      onTextDelta: (delta) => append('text', delta),
+      onThinkingDelta: (delta) => append('thinking', delta),
+    })
+    if (turn.ok) {
+      const { result } = turn
+      store.finalizePendingAssistant({
+        id: sessionId,
+        scope: args.scope,
+        ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+        assistantMsgId,
+        segments,
         ...(result.tokens ? { tokens: result.tokens } : {}),
         ...(result.cost !== undefined ? { cost: result.cost } : {}),
-      },
-      assistantMetadata: { respondedModel: args.respondedModelKey },
-      outcome: { kind: 'ok' },
-    })
-    broadcast('event:chat-streaming-done', { sessionId, messageId: assistantMsgId, ok: true })
-  } catch (err) {
-    const aborted = isAbortError(err)
-    const message = err instanceof Error ? err.message : String(err)
-    store.finalizePendingAssistant({
-      id: sessionId,
-      scope: args.scope,
-      ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
-      assistantMsgId,
-      segments,
-      outcome: aborted ? { kind: 'aborted' } : { kind: 'error', message },
-    })
-    broadcast('event:chat-streaming-done', {
-      sessionId,
-      messageId: assistantMsgId,
-      ok: false,
-      error: aborted ? 'aborted' : message,
-    })
+        llmCallDetail: {
+          model: args.route.model,
+          latencyMs: turn.latencyMs,
+          ...(result.tokens ? { tokens: result.tokens } : {}),
+          ...(result.cost !== undefined ? { cost: result.cost } : {}),
+        },
+        assistantMetadata: { respondedModel: args.respondedModelKey },
+        outcome: { kind: 'ok' },
+      })
+      broadcast('event:chat-streaming-done', { sessionId, messageId: assistantMsgId, ok: true })
+    } else {
+      store.finalizePendingAssistant({
+        id: sessionId,
+        scope: args.scope,
+        ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+        assistantMsgId,
+        segments,
+        outcome: turn.aborted ? { kind: 'aborted' } : { kind: 'error', message: turn.error },
+      })
+      broadcast('event:chat-streaming-done', {
+        sessionId,
+        messageId: assistantMsgId,
+        ok: false,
+        error: turn.aborted ? 'aborted' : turn.error,
+      })
+    }
   } finally {
     activeStreams.delete(sessionId)
     finalSession = emitSessionUpdated(store, broadcast, sessionId, args.scope, args.bookRoot)
@@ -723,10 +725,6 @@ function sessionToRef(session: Session): SessionRef {
     messageCount: session.messages.length,
     ...(session.pinned !== undefined ? { pinned: session.pinned } : {}),
   }
-}
-
-function isAbortError(err: unknown): boolean {
-  return err instanceof Error && err.name === 'AbortError'
 }
 
 /**
