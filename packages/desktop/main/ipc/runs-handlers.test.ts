@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { InMemoryRunArchiveStore } from '@muses/writing-core'
+import { InMemoryRunArchiveStore, type RunArchiveStore, type RunPurgeResult } from '@muses/writing-core'
+import type { RunArchiveEvent, RunIndexEntry, RunMeta } from '@muses/writing-contracts'
 import {
   handlePurgeStagedRun,
   handleRunsList,
@@ -26,6 +27,39 @@ function seeded() {
     recordingComplete: true,
   })
   return store
+}
+
+class NonTombstoningStore implements RunArchiveStore {
+  readonly meta: RunMeta = {
+    runId: 'r-stage',
+    chapter: 12,
+    bookId: 'b1',
+    startedAt: 1000,
+    status: 'staged',
+    staged: {
+      reason: 'stage-error',
+      phase: 'auditing',
+      recoverable: true,
+      availableActions: ['purge'],
+    },
+    recordingComplete: true,
+  }
+
+  beginRun(_meta: RunMeta): void {}
+  appendEvent(_runId: string, _event: RunArchiveEvent): void {}
+  finalizeRun(_meta: RunMeta): void {}
+  purgeRun(_runId: string): RunPurgeResult {
+    return { purgedRefs: 0 }
+  }
+  list(): readonly RunIndexEntry[] {
+    return []
+  }
+  readEvents(_runId: string): readonly RunArchiveEvent[] {
+    return []
+  }
+  readMeta(_runId: string): RunMeta {
+    return this.meta
+  }
 }
 
 describe('runs handlers', () => {
@@ -63,5 +97,10 @@ describe('runs handlers', () => {
 
     expect(handlePurgeStagedRun(store, { runId: 'r-stage' })).toEqual({ purgedRefs: 0 })
     expect(store.readMeta('r-stage').status).toBe('purged')
+  })
+
+  it('pipeline:purge-staged-run rejects false success when the run remains staged', () => {
+    expect(() => handlePurgeStagedRun(new NonTombstoningStore(), { runId: 'r-stage' }))
+      .toThrow(/did not tombstone/i)
   })
 })

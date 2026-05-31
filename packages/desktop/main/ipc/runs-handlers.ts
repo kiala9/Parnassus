@@ -26,5 +26,10 @@ export function handlePurgeStagedRun(
   if (meta.status !== 'staged') {
     throw new Error('pipeline:purge-staged-run: only staged runs can be purged')
   }
-  return store.purgeRun(input.runId)
+  const result = store.purgeRun(input.runId)
+  const after = store.readMeta(input.runId)
+  if (after.status !== 'purged') {
+    throw new Error('pipeline:purge-staged-run: purge did not tombstone run')
+  }
+  return result
 }

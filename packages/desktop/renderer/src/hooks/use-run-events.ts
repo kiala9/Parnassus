@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
 import { reduceRunEvents, type RunView } from '../components/right-sidebar/transcript/run-view.js'
+import { onRendererRunPurged } from '../utils/run-purge-notification'
 
 const LIVE_META = (runId: string): RunMeta => ({
   runId, chapter: 0, bookId: '', startedAt: 0, status: 'running', recordingComplete: true,
@@ -75,7 +76,7 @@ export function useRunEvents(
         availableActions: p.availableActions,
       }])
     })
-    const offPurged = window.muses?.events.onRunPurged?.((p) => {
+    const handlePurged = (p: { runId: string; chapter: number; purgedRefs: number }) => {
       if (p.runId !== runId) return
       setStatus('purged')
       setEvents((prev) => [...prev, {
@@ -85,8 +86,10 @@ export function useRunEvents(
         chapter: p.chapter,
         purgedRefs: p.purgedRefs,
       }])
-    })
-    return () => { offStream?.(); offPhase?.(); offDone?.(); offAudit?.(); offStaged?.(); offPurged?.() }
+    }
+    const offPurged = window.muses?.events.onRunPurged?.(handlePurged)
+    const offLocalPurged = onRendererRunPurged(handlePurged)
+    return () => { offStream?.(); offPhase?.(); offDone?.(); offAudit?.(); offStaged?.(); offPurged?.(); offLocalPurged() }
   }, [runId, opts.live])
 
   return useMemo(() => {

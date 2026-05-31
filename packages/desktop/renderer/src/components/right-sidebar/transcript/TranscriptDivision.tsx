@@ -3,6 +3,7 @@ import { IconTrash } from '../../icons.js'
 import { RsTabs, type RsTab } from '../RsTabs.js'
 import { useRunEvents } from '../../../hooks/use-run-events.js'
 import { useRunTabsContext } from '../../../hooks/use-run-tabs.js'
+import { emitRendererRunPurged } from '../../../utils/run-purge-notification.js'
 import { RunTheatre } from './RunTheatre.js'
 import type { RunView } from './run-view.js'
 
@@ -74,7 +75,12 @@ function ActiveRun({
     try {
       const purgeStagedRun = window.muses?.pipeline.purgeStagedRun
       if (!purgeStagedRun) return
-      await purgeStagedRun(runId)
+      const result = await purgeStagedRun(runId)
+      emitRendererRunPurged({
+        runId,
+        chapter: view.chapter,
+        purgedRefs: result.purgedRefs,
+      })
       didPurge = true
     } finally {
       setPurging(false)

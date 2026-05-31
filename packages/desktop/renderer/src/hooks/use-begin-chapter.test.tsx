@@ -16,14 +16,31 @@ type MockEmitter = {
   emitPhase: (e: { runId: string; phase: string; chapter: number | null }) => void
   emitRunError: (e: { runId: string; phase: string; message: string; retriable: boolean }) => void
   emitRunEnded: (e: { runId: string; kind: string; terminated: string }) => void
+  emitRunStaged: (e: {
+    runId: string
+    chapter: number
+    reason: 'user-cancelled' | 'stage-error' | 'contract-violation' | 'manual-pause'
+    phase: string
+    recoverable: boolean
+    availableActions: ['purge']
+  }) => void
   emitRunPurged: (e: { runId: string; chapter: number; purgedRefs: number }) => void
 }
 
-function setupMuses(): MockEmitter {
+function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitter {
+  const exposeRunPurgedEvent = options.exposeRunPurgedEvent ?? true
   let museCb: ((e: unknown) => void) | null = null
   let phaseCb: ((e: { runId: string; phase: string; chapter: number | null }) => void) | null = null
   let runErrorCb: ((e: { runId: string; phase: string; message: string; retriable: boolean }) => void) | null = null
   let runEndedCb: ((e: { runId: string; kind: string; terminated: string }) => void) | null = null
+  let runStagedCb: ((e: {
+    runId: string
+    chapter: number
+    reason: 'user-cancelled' | 'stage-error' | 'contract-violation' | 'manual-pause'
+    phase: string
+    recoverable: boolean
+    availableActions: ['purge']
+  }) => void) | null = null
   let runPurgedCb: ((e: { runId: string; chapter: number; purgedRefs: number }) => void) | null = null
   ;(window as unknown as { muses: unknown }).muses = {
     events: {
@@ -50,10 +67,18 @@ function setupMuses(): MockEmitter {
         runEndedCb = fn
         return () => { runEndedCb = null }
       },
-      onRunPurged: (fn: typeof runPurgedCb) => {
-        runPurgedCb = fn
-        return () => { runPurgedCb = null }
+      onRunStaged: (fn: typeof runStagedCb) => {
+        runStagedCb = fn
+        return () => { runStagedCb = null }
       },
+      ...(exposeRunPurgedEvent
+        ? {
+            onRunPurged: (fn: typeof runPurgedCb) => {
+              runPurgedCb = fn
+              return () => { runPurgedCb = null }
+            },
+          }
+        : {}),
       onChapterSaved: () => () => {},
     },
     pipeline: {
@@ -67,6 +92,7 @@ function setupMuses(): MockEmitter {
     emitPhase: (e) => { phaseCb?.(e) },
     emitRunError: (e) => { runErrorCb?.(e) },
     emitRunEnded: (e) => { runEndedCb?.(e) },
+    emitRunStaged: (e) => { runStagedCb?.(e) },
     emitRunPurged: (e) => { runPurgedCb?.(e) },
   }
 }
@@ -272,6 +298,70 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       emitter.emitPhase({ runId: 'run-1', phase: 'planning', chapter: 10 })
       emitter.emitRunEnded({ runId: 'run-1', kind: 'chapter', terminated: 'staged' })
       emitter.emitRunPurged({ runId: 'run-1', chapter: 10, purgedRefs: 1 })
+    })
+
+    expect(result.current.state.status).toBe('idle')
+    expect(result.current.state.runId).toBeNull()
+    expect(result.current.state.chapter).toBeNull()
+  })
+
+  it('does not resurrect a purged run if stale staged events arrive later', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(10)
+    })
+
+    act(() => {
+      emitter.emitRunStaged({
+        runId: 'run-1',
+        chapter: 10,
+        reason: 'user-cancelled',
+        phase: 'writing',
+        recoverable: true,
+        availableActions: ['purge'],
+      })
+      emitter.emitRunPurged({ runId: 'run-1', chapter: 10, purgedRefs: 1 })
+      emitter.emitRunEnded({ runId: 'run-1', kind: 'chapter', terminated: 'staged' })
+      emitter.emitRunStaged({
+        runId: 'run-1',
+        chapter: 10,
+        reason: 'user-cancelled',
+        phase: 'writing',
+        recoverable: true,
+        availableActions: ['purge'],
+      })
+    })
+
+    expect(result.current.state.status).toBe('idle')
+    expect(result.current.state.runId).toBeNull()
+    expect(result.current.state.chapter).toBeNull()
+  })
+
+  it('resets when a same-renderer purge notification fires without preload run-purged support', async () => {
+    emitter = setupMuses({ exposeRunPurgedEvent: false })
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(10)
+    })
+
+    act(() => {
+      emitter.emitRunStaged({
+        runId: 'run-1',
+        chapter: 10,
+        reason: 'user-cancelled',
+        phase: 'writing',
+        recoverable: true,
+        availableActions: ['purge'],
+      })
+    })
+    expect(result.current.state.status).toBe('staged')
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('parnassus:run-purged', {
+        detail: { runId: 'run-1', chapter: 10, purgedRefs: 1 },
+      }))
     })
 
     expect(result.current.state.status).toBe('idle')

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { PipelineStatus } from '../../../shared/ipc-contract'
+import { onRendererRunPurged } from '../utils/run-purge-notification'
 
 const INITIAL: PipelineStatus = {
   bookId: null,
@@ -48,6 +49,9 @@ export function usePipelineStatus() {
     const offPurged = window.muses?.events.onRunPurged?.(() => {
       void refresh()
     })
+    const offLocalPurged = onRendererRunPurged(() => {
+      void refresh()
+    })
 
     return () => {
       cancelled = true
@@ -55,6 +59,7 @@ export function usePipelineStatus() {
       offCompleted?.()
       offEnded?.()
       offPurged?.()
+      offLocalPurged()
     }
   }, [])
 

@@ -1,6 +1,7 @@
 // use-runs.ts
 import { useCallback, useEffect, useState } from 'react'
 import type { RunIndexEntry } from '@muses/writing-contracts'
+import { onRendererRunPurged } from '../utils/run-purge-notification'
 
 export interface UseRunsResult {
   runs: RunIndexEntry[]
@@ -34,7 +35,10 @@ export function useRuns(): UseRunsResult {
     const offPurged = window.muses?.events.onRunPurged?.(() => {
       void refresh()
     })
-    return () => { offEnded?.(); offPurged?.() }
+    const offLocalPurged = onRendererRunPurged(() => {
+      void refresh()
+    })
+    return () => { offEnded?.(); offPurged?.(); offLocalPurged() }
   }, [refresh])
 
   return { runs, loading, refresh }

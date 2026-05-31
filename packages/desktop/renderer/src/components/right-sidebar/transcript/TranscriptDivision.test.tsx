@@ -74,6 +74,8 @@ describe('TranscriptDivision', () => {
   })
 
   it('renders staged run controls and purges the staged tab', async () => {
+    const localPurged = vi.fn()
+    window.addEventListener('parnassus:run-purged', localPurged)
     vi.mocked(window.muses.runs.read).mockResolvedValueOnce({
       meta: {
         runId: 'rS',
@@ -105,6 +107,10 @@ describe('TranscriptDivision', () => {
     fireEvent.click(screen.getByRole('button', { name: '清除暂存运行' }))
 
     await waitFor(() => expect(window.muses.pipeline.purgeStagedRun).toHaveBeenCalledWith('rS'))
+    expect(localPurged).toHaveBeenCalledWith(expect.objectContaining({
+      detail: { runId: 'rS', chapter: 12, purgedRefs: 1 },
+    }))
     await waitFor(() => expect(screen.getByText(/尚无运行/)).toBeInTheDocument())
+    window.removeEventListener('parnassus:run-purged', localPurged)
   })
 })

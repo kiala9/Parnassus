@@ -5,6 +5,7 @@ import type {
   RendererEvents,
 } from '../../../shared/ipc-contract'
 import type { ChatMessageMetadata } from '../../../shared/session'
+import { onRendererRunPurged } from '../utils/run-purge-notification'
 
 export type RunStatus =
   | 'idle'
@@ -168,11 +169,13 @@ export function useBeginChapter() {
     })
     if (offStaged) offs.push(offStaged)
 
-    const offPurged = window.muses?.events.onRunPurged?.((e) => {
+    const handlePurged = (e: RendererEvents['event:run-purged']) => {
       setState((s) => (s.runId === e.runId ? { ...INITIAL } : s))
       pushTail(`purged · chapter ${e.chapter}`)
-    })
+    }
+    const offPurged = window.muses?.events.onRunPurged?.(handlePurged)
     if (offPurged) offs.push(offPurged)
+    offs.push(onRendererRunPurged(handlePurged))
 
     const offCompleted = window.muses?.events.onRunCompleted((c) => {
       setState((s) =>
