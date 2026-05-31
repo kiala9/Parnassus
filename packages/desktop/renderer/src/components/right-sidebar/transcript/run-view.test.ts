@@ -18,6 +18,20 @@ describe('reduceRunEvents — skeleton', () => {
     expect(v.unplacedIssues).toEqual([])
     expect(v.totals.issues).toEqual({ block: 0, warn: 0, info: 0 })
   })
+
+  it('allows staged archive metadata as a first-class run status', () => {
+    const v = reduceRunEvents([], {
+      ...meta,
+      status: 'staged',
+      staged: {
+        reason: 'stage-error',
+        phase: 'auditing',
+        recoverable: true,
+        availableActions: ['purge'],
+      },
+    })
+    expect(v.status).toBe('staged')
+  })
 })
 
 describe('reduceRunEvents — stages + text', () => {

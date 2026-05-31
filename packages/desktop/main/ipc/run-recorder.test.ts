@@ -76,6 +76,34 @@ describe('RunRecorder', () => {
     expect(broadcasts.some((b) => b.channel === 'event:pipeline-stream-done')).toBe(true)
   })
 
+  it('stage writes run-staged, run-ended(staged), staged meta, and done broadcast', () => {
+    const { store, broadcasts, rec, tick } = setup()
+    rec.begin()
+    rec.stageEntered('writing', 'writer')
+    rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: '短稿' })
+    tick(500)
+
+    rec.stage({
+      reason: 'contract-violation',
+      phase: 'writing',
+      message: 'chapterText below softMin',
+      recoverable: true,
+      availableActions: ['purge'],
+    }, { tokens: { prompt: 1, completion: 2 }, cost: 0.01, durationMs: 500 })
+
+    const events = store.readEvents('r1')
+    expect(events.some((event) => event.type === 'run-staged')).toBe(true)
+    expect(events.some((event) =>
+      event.type === 'run-ended' && event.terminated === 'staged',
+    )).toBe(true)
+    expect(store.readMeta('r1').status).toBe('staged')
+    expect(store.readMeta('r1').staged?.reason).toBe('contract-violation')
+    expect(broadcasts).toContainEqual({
+      channel: 'event:pipeline-stream-done',
+      payload: { runId: 'r1', ok: false, error: 'staged' },
+    })
+  })
+
   it('auditReport writes archive event and broadcasts live audit report', () => {
     const { store, broadcasts, rec } = setup()
     rec.begin()

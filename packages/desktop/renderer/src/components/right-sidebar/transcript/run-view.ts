@@ -43,7 +43,7 @@ export interface StageView {
 export interface RunView {
   runId: string
   chapter: number
-  status: 'running' | 'completed' | 'aborted' | 'errored'
+  status: RunMeta['status']
   recordingComplete: boolean
   stages: StageView[]
   totals: {

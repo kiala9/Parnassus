@@ -9,7 +9,7 @@
  *
  * Resilience: recording is best-effort, and record() never throws.
  */
-import type { AuditReport } from '@muses/writing-contracts'
+import type { AuditReport, RunStagedInfo } from '@muses/writing-contracts'
 import type {
   AgentDelta,
   RunArchiveEvent,
@@ -207,6 +207,41 @@ export class RunRecorder {
       runId: this.o.runId,
       ok: terminated === 'completed',
       ...(terminated !== 'completed' ? { error: terminated } : {}),
+    })
+  }
+
+  stage(
+    staged: RunStagedInfo,
+    totals: { tokens: { prompt: number; completion: number }; cost: number; durationMs: number },
+  ): void {
+    this.flush()
+    this.append({
+      type: 'run-staged',
+      t: this.rel(),
+      runId: this.o.runId,
+      ...staged,
+    })
+    this.append({ type: 'run-ended', t: this.rel(), terminated: 'staged', totals })
+    const endedAt = this.o.now()
+    try {
+      this.store.finalizeRun({
+        runId: this.o.runId,
+        chapter: this.o.chapter,
+        bookId: this.o.bookId,
+        startedAt: this.startedAt,
+        endedAt,
+        status: 'staged',
+        staged,
+        totals,
+        recordingComplete: this.recordingComplete,
+      })
+    } catch {
+      this.recordingComplete = false
+    }
+    this.safeBroadcast('event:pipeline-stream-done', {
+      runId: this.o.runId,
+      ok: false,
+      error: 'staged',
     })
   }
 }
