@@ -31,6 +31,11 @@ function copySkillBuiltinPlugin() {
   }
 }
 
+const rendererDevPort = Number.parseInt(
+  process.env['PARNASSUS_RENDERER_PORT'] ?? '5174',
+  10,
+)
+
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin(), copyPromptBuiltinPlugin(), copySkillBuiltinPlugin()],
@@ -59,6 +64,11 @@ export default defineConfig({
   renderer: {
     root: resolve(__dirname, 'renderer'),
     plugins: [react()],
+    server: {
+      host: '127.0.0.1',
+      port: Number.isFinite(rendererDevPort) ? rendererDevPort : 5174,
+      strictPort: false,
+    },
     build: {
       outDir: resolve(__dirname, 'dist/renderer'),
       rollupOptions: {
