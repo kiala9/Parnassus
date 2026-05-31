@@ -14,6 +14,13 @@ export interface ProgressSectionProps {
    */
   costByPhase?: Partial<Record<string, number>>
   onPhaseSelect?: (phase: string) => void
+  /**
+   * Only these phases get a clickable jump button; the rest render as plain
+   * rows. Gate phases have no transcript anchor to scroll to, so jumping
+   * there would silently no-op. Pass the shared CONTENT_PHASES set from
+   * run-view.ts. Omit → every row is jumpable (back-compat).
+   */
+  jumpablePhases?: ReadonlySet<string>
 }
 
 function formatPhaseCost(value: number | undefined): string {
@@ -27,6 +34,7 @@ export function ProgressSection({
   phaseLabels,
   costByPhase,
   onPhaseSelect,
+  jumpablePhases,
 }: ProgressSectionProps) {
   const [collapsed, setCollapsed] = useState(false)
   const ratio = `${Math.max(0, currentPhaseIndex + 1)}/${phases.length}`
@@ -75,14 +83,16 @@ export function ProgressSection({
                 )}
               </>
             )
+            const jumpable =
+              onPhaseSelect != null && (jumpablePhases == null || jumpablePhases.has(p))
             return (
               <li key={p} className={cls}>
-                {onPhaseSelect ? (
+                {jumpable ? (
                   <button
                     type="button"
                     className="prs-phase-jump"
                     aria-label={`跳转到 ${label}`}
-                    onClick={() => onPhaseSelect(p)}
+                    onClick={() => onPhaseSelect!(p)}
                   >
                     {row}
                   </button>

@@ -5,6 +5,7 @@ import { IconCheck, IconSparkle, IconX } from '../icons'
 import { StageArcChart } from './StageArcChart'
 import { ChapterCard } from './ChapterCard'
 import { ProgressSection } from './ProgressSection'
+import { CONTENT_PHASES } from '../right-sidebar/transcript/run-view'
 import { OutputsSection } from './OutputsSection'
 import { SourcesSection } from './SourcesSection'
 import { ReviseGate } from './ReviseGate'
@@ -259,6 +260,7 @@ function ChapterRunView({
         phaseLabels={PHASE_LABELS}
         costByPhase={state.costByPhase}
         onPhaseSelect={scrollTranscriptStage}
+        jumpablePhases={CONTENT_PHASES}
       />
 
       <OutputsSection outputs={outputs} />
