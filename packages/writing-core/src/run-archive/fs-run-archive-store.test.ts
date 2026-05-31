@@ -95,4 +95,61 @@ describe("FsRunArchiveStore", () => {
     expect(existsSync(path.join(checkpointsDir, "auditing-attempt-1.json"))).toBe(false);
     expect(s.readEvents("r-stage").some((event) => event.type === "run-purged")).toBe(true);
   });
+
+  it("writeCheckpoint writes a json envelope + text sidecar and reads back", () => {
+    const s = new FsRunArchiveStore({ rootDir: root });
+    s.beginRun(meta({ runId: "r-cp", status: "running" }));
+
+    s.writeCheckpoint("r-cp", {
+      checkpoint: {
+        runId: "r-cp",
+        chapter: 12,
+        stage: "writing",
+        agent: "writer",
+        attempt: 1,
+        status: "completed",
+        productKind: "chapter-draft",
+        productRef: "checkpoints/writing-attempt-1.json",
+        startedAt: 1000,
+        endedAt: 2000,
+      },
+      productJson: { chapterTitle: "T", chapterText: "正文" },
+      productText: "正文",
+    });
+
+    const jsonPath = path.join(root, ".swarm", "runs", "r-cp", "checkpoints", "writing-attempt-1.json");
+    const textPath = path.join(root, ".swarm", "runs", "r-cp", "checkpoints", "writing-attempt-1.text.md");
+    expect(existsSync(jsonPath)).toBe(true);
+    expect(existsSync(textPath)).toBe(true);
+    expect(readFileSync(textPath, "utf-8")).toBe("正文");
+
+    const list = s.readCheckpoints("r-cp");
+    expect(list.map((c) => c.productKind)).toEqual(["chapter-draft"]);
+    expect(s.readCheckpointProduct("r-cp", "checkpoints/writing-attempt-1.json")).toEqual({
+      chapterTitle: "T",
+      chapterText: "正文",
+    });
+  });
+
+  it("purge counts checkpoint json + sidecars in purgedRefs", () => {
+    const s = new FsRunArchiveStore({ rootDir: root });
+    s.beginRun(meta({
+      runId: "r-cp2",
+      status: "staged",
+      staged: { reason: "stage-error", phase: "writing", recoverable: true, availableActions: ["purge"] },
+    }));
+    s.writeCheckpoint("r-cp2", {
+      checkpoint: {
+        runId: "r-cp2", chapter: 12, stage: "writing", agent: "writer", attempt: 1,
+        status: "completed", productKind: "chapter-draft",
+        productRef: "checkpoints/writing-attempt-1.json", startedAt: 1000,
+      },
+      productJson: { chapterText: "正文" },
+      productText: "正文",
+    });
+
+    const result = s.purgeRun("r-cp2");
+    expect(result.purgedRefs).toBe(2); // json + text.md
+    expect(s.readCheckpoints("r-cp2")).toEqual([]);
+  });
 });

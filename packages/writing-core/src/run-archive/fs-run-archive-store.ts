@@ -20,11 +20,17 @@ import path from "node:path";
 import {
   RunArchiveEventSchema,
   RunMetaSchema,
+  RunStageCheckpointSchema,
   type RunArchiveEvent,
   type RunIndexEntry,
   type RunMeta,
+  type RunStageCheckpoint,
 } from "@muses/writing-contracts";
-import type { RunArchiveStore, RunPurgeResult } from "./run-archive-store.js";
+import type {
+  RunArchiveStore,
+  RunCheckpointInput,
+  RunPurgeResult,
+} from "./run-archive-store.js";
 
 export interface FsRunArchiveStoreOptions {
   readonly rootDir: string;
@@ -63,6 +69,19 @@ export class FsRunArchiveStore implements RunArchiveStore {
   private dirOf(runId: string): string {
     assertSafeRunId(runId);
     return path.join(this.runsDir, runId);
+  }
+
+  private checkpointsDirOf(runId: string): string {
+    return path.join(this.dirOf(runId), "checkpoints");
+  }
+
+  private jsonPathOf(runId: string, productRef: string): string {
+    // productRef is run-relative, e.g. "checkpoints/writing-attempt-1.json".
+    const safe = productRef.replace(/^checkpoints\//, "");
+    if (safe.includes("/") || safe.includes("\\") || safe.includes("..")) {
+      throw new Error(`FsRunArchiveStore: unsafe productRef "${productRef}"`);
+    }
+    return path.join(this.checkpointsDirOf(runId), safe);
   }
 
   beginRun(meta: RunMeta): void {
@@ -124,6 +143,47 @@ export class FsRunArchiveStore implements RunArchiveStore {
       status: "purged",
     });
     return { purgedRefs };
+  }
+
+  writeCheckpoint(runId: string, input: RunCheckpointInput): void {
+    try {
+      const dir = this.checkpointsDirOf(runId);
+      mkdirSync(dir, { recursive: true });
+      const jsonPath = this.jsonPathOf(runId, input.checkpoint.productRef);
+      const envelope = { checkpoint: input.checkpoint, product: input.productJson };
+      writeFileSync(jsonPath, JSON.stringify(envelope, null, 2), "utf-8");
+      if (input.productText !== undefined) {
+        writeFileSync(jsonPath.replace(/\.json$/, ".text.md"), input.productText, "utf-8");
+      }
+    } catch (e) {
+      console.warn(`FsRunArchiveStore.writeCheckpoint failed for ${runId}:`, e);
+      // allow-silent-fallback: checkpoint writes are best-effort recovery data.
+    }
+  }
+
+  readCheckpoints(runId: string): readonly RunStageCheckpoint[] {
+    const dir = this.checkpointsDirOf(runId);
+    if (!existsSync(dir)) return [];
+    const out: RunStageCheckpoint[] = [];
+    for (const name of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) {
+      try {
+        const envelope = JSON.parse(readFileSync(path.join(dir, name), "utf-8"));
+        out.push(RunStageCheckpointSchema.parse(envelope.checkpoint));
+      } catch {
+        // allow-silent-fallback: skip corrupt checkpoint files
+      }
+    }
+    return out;
+  }
+
+  readCheckpointProduct(runId: string, productRef: string): unknown {
+    const jsonPath = this.jsonPathOf(runId, productRef);
+    if (!existsSync(jsonPath)) return undefined;
+    try {
+      return JSON.parse(readFileSync(jsonPath, "utf-8")).product;
+    } catch {
+      return undefined;
+    }
   }
 
   list(): readonly RunIndexEntry[] {
