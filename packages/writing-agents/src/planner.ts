@@ -34,6 +34,10 @@ export interface PlannerOutput {
 export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
   override readonly name: AgentName = "planner";
 
+  protected override get streamsText(): boolean {
+    return true;
+  }
+
   protected override buildUserMessage(input: PlannerInput): string {
     const lines = [
       `# 第 ${input.chapterNumber} 章 memo 请求`,

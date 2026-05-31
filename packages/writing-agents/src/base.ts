@@ -36,6 +36,13 @@ type RuntimeResultMetadata = {
   readonly stopReason?: string;
 };
 
+type AgentDeltaSink = (delta: {
+  readonly agent: AgentName;
+  readonly stage: AgentContext["stage"];
+  readonly kind: "text" | "thinking";
+  readonly delta: string;
+}) => void;
+
 export abstract class BaseAgent<TIn, TOut>
   implements AgentHandler<TIn, TOut>
 {
@@ -58,21 +65,47 @@ export abstract class BaseAgent<TIn, TOut>
     ctx: AgentContext,
   ): TOut;
 
+  /**
+   * P6-3a: when ctx.onAgentDelta is present, dispatch through runtime.stream()
+   * and forward deltas. thinking deltas always forward (all agents); text
+   * deltas forward only for prose agents (streamsText). The resolved result
+   * shape is identical to execute(), so parseResponse is unchanged.
+   */
+  protected get streamsText(): boolean {
+    return false;
+  }
+
   async invoke(input: TIn, ctx: AgentContext): Promise<TOut> {
     const prompt = this.loadOwnPrompt();
     const userMessage = this.buildUserMessage(input, ctx);
-    const result = await ctx.runtime.execute({
+    const req = {
       agent: this.name,
       stage: ctx.stage,
       bookId: ctx.bookId,
       ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
       messages: [
-        { role: "system", content: prompt.systemPrompt },
-        { role: "user", content: userMessage },
+        { role: "system" as const, content: prompt.systemPrompt },
+        { role: "user" as const, content: userMessage },
       ],
       route: ctx.route,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
-    });
+    };
+
+    const sink = (ctx as AgentContext & { readonly onAgentDelta?: AgentDeltaSink })
+      .onAgentDelta;
+    const result = sink
+      ? await ctx.runtime.stream(req, {
+          onThinkingDelta: (delta) =>
+            sink({ agent: this.name, stage: ctx.stage, kind: "thinking", delta }),
+          ...(this.streamsText
+            ? {
+                onTextDelta: (delta) =>
+                  sink({ agent: this.name, stage: ctx.stage, kind: "text", delta }),
+              }
+            : {}),
+        })
+      : await ctx.runtime.execute(req);
+
     this.assertRuntimeResultUsable(result);
     return this.parseResponse(result.content, input, ctx);
   }

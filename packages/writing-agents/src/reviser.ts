@@ -101,6 +101,10 @@ export interface ReviserOutput {
 export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
   override readonly name: AgentName = "reviser";
 
+  protected override get streamsText(): boolean {
+    return true;
+  }
+
   protected override buildUserMessage(input: ReviserInput): string {
     if (!isReviseMode(input.mode)) {
       throw new Error(

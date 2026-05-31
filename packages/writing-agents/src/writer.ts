@@ -32,6 +32,10 @@ export interface WriterOutput {
 export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
   override readonly name: AgentName = "writer";
 
+  protected override get streamsText(): boolean {
+    return true;
+  }
+
   protected override buildUserMessage(input: WriterInput): string {
     const softMin = input.softMin ?? Math.floor(input.targetWords * 0.85);
     const softMax = input.softMax ?? Math.ceil(input.targetWords * 1.15);
