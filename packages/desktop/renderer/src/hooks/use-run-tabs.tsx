@@ -1,5 +1,5 @@
 // use-run-tabs.tsx
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { RunIndexEntry } from '@muses/writing-contracts'
 
 export interface RunTab {
@@ -64,8 +64,29 @@ export function useRunTabs(): UseRunTabsReturn {
 
 const RunTabsContext = createContext<UseRunTabsReturn | null>(null)
 
+type StageRecoveryEvent = { runId: string }
+type StageRecoveryEvents = {
+  onStageRetryStarted?: (cb: (event: StageRecoveryEvent) => void) => (() => void)
+  onStageResumeStarted?: (cb: (event: StageRecoveryEvent) => void) => (() => void)
+}
+
 export function RunTabsProvider({ children }: { children: ReactNode }) {
   const value = useRunTabs()
+  useEffect(() => {
+    const offs: Array<() => void> = []
+    const toRunning = (event: StageRecoveryEvent): void => {
+      value.patchRun(event.runId, { status: 'running' })
+    }
+    const events = window.muses?.events as StageRecoveryEvents | undefined
+    const offRetry = events?.onStageRetryStarted?.(toRunning)
+    const offResume = events?.onStageResumeStarted?.(toRunning)
+    if (offRetry) offs.push(offRetry)
+    if (offResume) offs.push(offResume)
+    return () => {
+      for (const off of offs) off()
+    }
+  }, [value.patchRun])
+
   const stable = useMemo(() => value, [
     value.runTabs, value.activeRunId, value.openRun,
     value.closeRun, value.setActiveRun, value.patchRun,

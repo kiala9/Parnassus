@@ -1,14 +1,20 @@
 // @vitest-environment jsdom
 // use-run-tabs.test.tsx
-import { describe, it, expect } from 'vitest'
+import type { ReactNode } from 'react'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { useRunTabs } from './use-run-tabs.js'
+import { RunTabsProvider, useRunTabs, useRunTabsContext } from './use-run-tabs.js'
 import type { RunIndexEntry } from '@muses/writing-contracts'
 
 const rA: RunIndexEntry = { runId: 'rA', chapter: 11, startedAt: 1000, status: 'completed' }
 const rB: RunIndexEntry = { runId: 'rB', chapter: 12, startedAt: 2000, status: 'running' }
 
 describe('useRunTabs', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    delete (window as unknown as { muses?: unknown }).muses
+  })
+
   it('opens a tab and makes it active; no duplicate by runId', () => {
     const { result } = renderHook(() => useRunTabs())
     act(() => { result.current.openRun(rA) })
@@ -26,5 +32,34 @@ describe('useRunTabs', () => {
     act(() => { result.current.closeRun('rA') })
     expect(result.current.runTabs).toHaveLength(0)
     expect(result.current.activeRunId).toBeNull()
+  })
+
+  it('marks an open staged tab running when stage retry starts', () => {
+    let onRetry: ((event: { runId: string }) => void) | null = null
+    ;(window as unknown as {
+      muses: {
+        events: {
+          onStageRetryStarted: (cb: (event: { runId: string }) => void) => () => void
+        }
+      }
+    }).muses = {
+      events: {
+        onStageRetryStarted: (cb) => {
+          onRetry = cb
+          return vi.fn()
+        },
+      },
+    }
+    const staged: RunIndexEntry = { runId: 'r-staged', chapter: 12, startedAt: 3000, status: 'staged' }
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <RunTabsProvider>{children}</RunTabsProvider>
+    )
+    const { result } = renderHook(() => useRunTabsContext(), { wrapper })
+
+    act(() => { result.current.openRun(staged) })
+    expect(result.current.runTabs[0]?.status).toBe('staged')
+    act(() => { onRetry?.({ runId: 'r-staged' }) })
+
+    expect(result.current.runTabs[0]?.status).toBe('running')
   })
 })
