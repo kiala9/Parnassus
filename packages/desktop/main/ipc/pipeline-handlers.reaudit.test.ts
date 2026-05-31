@@ -657,6 +657,14 @@ async function waitForRunEnded(): Promise<void> {
   throw new Error('timed out waiting for event:run-ended')
 }
 
+async function waitForReviseGatePending(): Promise<void> {
+  for (let i = 0; i < 50; i += 1) {
+    if (findBroadcastPayload('event:revise-gate-pending')) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('timed out waiting for event:revise-gate-pending')
+}
+
 async function registerFullChapterBook(
   bookId: string,
   root: string,
@@ -707,6 +715,33 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   afterEach(() => {
     rmSync(tmpRoot, { recursive: true, force: true })
   })
+
+  it("a completed full run writes checkpoints for each stage product", async () => {
+    const store = new InMemoryRunArchiveStore();
+    const pipeline = makeFullChapterPipeline({ store });
+    await registerFullChapterBook(bookId, tmpRoot, pipeline);
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!;
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string };
+    // resolve the revise gate with skip so the run completes without revision
+    await waitForReviseGatePending();
+    const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!;
+    await resolveReviseGate(null, { runId, action: "skip" });
+    await waitForRunEnded();
+
+    expect(store.readMeta(runId).status).toBe("completed");
+    const kinds = store.readCheckpoints(runId).map((c) => c.productKind);
+    expect(kinds).toEqual([
+      "plan",
+      "composer-context",
+      "chapter-draft",
+      "extractor-output",
+      "reconciler-proposal",
+      "audit-report",
+    ]);
+    const events = store.readEvents(runId).filter((e) => e.type === "checkpoint-written");
+    expect(events).toHaveLength(6);
+  });
 
   it('stages a chapter run cancelled during writing and resets the pipeline to idle', async () => {
     const store = new InMemoryRunArchiveStore()

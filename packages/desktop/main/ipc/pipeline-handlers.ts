@@ -14,6 +14,7 @@ import type {
   AuditReport,
   ChapterSummary,
   ChapterTag,
+  CheckpointProductKind,
   LlmCallEvent,
   PipelinePhase,
   RunStagedInfo,
@@ -990,6 +991,31 @@ export async function runFullChapter(
     }
   }
 
+  const recordCheckpoint = (
+    stage: PipelinePhase,
+    agent: string,
+    productKind: CheckpointProductKind,
+    productJson: unknown,
+    productText?: string,
+  ): void => {
+    activeRecorder?.checkpoint({
+      checkpoint: {
+        runId,
+        chapter: input.chapter,
+        stage,
+        agent,
+        attempt: 1,
+        status: 'completed',
+        productKind,
+        productRef: `checkpoints/${stage}-attempt-1.json`,
+        startedAt: 0,
+        endedAt: Math.max(0, Date.now() - startedAt),
+      },
+      productJson,
+      ...(productText !== undefined ? { productText } : {}),
+    })
+  }
+
   try {
     if (needsBookBible(pipeline.runtimeState())) {
       throw new Error(
@@ -1014,6 +1040,7 @@ export async function runFullChapter(
     const plannerOutput = await callPipeline(
       () => pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>,
     )
+    recordCheckpoint('planning', 'planner', 'plan', plannerOutput, plannerOutput.body)
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
@@ -1032,6 +1059,7 @@ export async function runFullChapter(
     const composerOutput = await callPipeline(
       () => pipeline.compose(composerInput, signal) as Promise<ComposerOutput>,
     )
+    recordCheckpoint('composing', 'composer', 'composer-context', composerOutput)
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
@@ -1043,6 +1071,7 @@ export async function runFullChapter(
     const writerOutput = await callPipeline(
       () => pipeline.write(writerInput, signal) as Promise<WriterOutput>,
     )
+    recordCheckpoint('writing', 'writer', 'chapter-draft', writerOutput, writerOutput.chapterText)
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
@@ -1054,16 +1083,18 @@ export async function runFullChapter(
       callPipeline,
       signal,
     )
+    recordCheckpoint('extracting', 'extractor', 'extractor-output', extractorOutput)
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    await reconcileChapter(
+    const reconcileResult = await reconcileChapter(
       pipeline,
       input.chapter,
       extractorOutput,
       callPipeline,
       signal,
     )
+    recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', reconcileResult)
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
@@ -1077,6 +1108,7 @@ export async function runFullChapter(
       signal,
     )
     activeRecorder?.auditReport(auditReport)
+    recordCheckpoint('auditing', 'auditor', 'audit-report', auditReport)
 
     const gateDecision = await waitForReviseGate(
       runId,
@@ -1102,6 +1134,7 @@ export async function runFullChapter(
         () => pipeline.revise(reviseInput, signal) as Promise<ReviserOutput>,
       )
       effectiveChapterText = reviserOutput.revisedText
+      recordCheckpoint('revising', 'reviser', 'revision-draft', reviserOutput, reviserOutput.revisedText)
 
       if (emitAbortIfRequested(runId, win, pipeline)) return
 
@@ -1113,13 +1146,15 @@ export async function runFullChapter(
         callPipeline,
         signal,
       )
-      await reconcileChapter(
+      recordCheckpoint('extracting', 'extractor', 'extractor-output', revisedExtractorOutput)
+      const revisedReconcileResult = await reconcileChapter(
         pipeline,
         input.chapter,
         revisedExtractorOutput,
         callPipeline,
         signal,
       )
+      recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', revisedReconcileResult)
       const revisedAuditReport = await auditChapter(
         pipeline,
         input,
@@ -1130,6 +1165,7 @@ export async function runFullChapter(
         signal,
       )
       activeRecorder?.auditReport(revisedAuditReport)
+      recordCheckpoint('auditing', 'auditor', 'audit-report', revisedAuditReport)
     }
 
     callPipelineSync(() => pipeline.approve('system'))
@@ -1139,7 +1175,7 @@ export async function runFullChapter(
       chapter: input.chapter,
     })
 
-    await maybeConsolidate(
+    const consolidateResult = await maybeConsolidate(
       runId,
       input.chapter,
       pipeline,
@@ -1148,6 +1184,14 @@ export async function runFullChapter(
       callPipelineSync,
       signal,
     )
+    if (consolidateResult !== null) {
+      recordCheckpoint(
+        pipeline.phase(),
+        'consolidator',
+        'consolidation-proposal',
+        consolidateResult,
+      )
+    }
 
     const currentAtSave = bookManager.getCurrent()
     if (!currentAtSave) throw new Error('no active book')
@@ -1276,13 +1320,14 @@ async function reconcileChapter(
   candidates: ExtractorOutput,
   callPipeline: <T>(operation: () => Promise<T>) => Promise<T>,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<unknown> {
   const reconcilerInput: ReconcilerInput = {
     chapterNumber: chapter,
     candidates,
     currentTruth: pipeline.runtimeState(),
   }
-  await callPipeline(() => pipeline.reconcile(reconcilerInput, signal))
+  const result = await callPipeline(() => pipeline.reconcile(reconcilerInput, signal))
+  return result ?? { applied: true }
 }
 
 async function auditChapter(
@@ -1333,16 +1378,15 @@ async function maybeConsolidate(
   callPipeline: <T>(operation: () => Promise<T>) => Promise<T>,
   callPipelineSync: <T>(operation: () => T) => T,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<unknown | null> {
   const unconsolidated = pipeline
     .runtimeState()
     .summaries
     .filter((summary): summary is ChapterSummary => summary.kind === 'chapter')
     .sort((a, b) => a.chapter - b.chapter)
 
-  if (unconsolidated.length < 10) return
+  if (unconsolidated.length < 10) return null
 
-  let foundWindow = false
   for (let start = 0; start <= unconsolidated.length - 10; start += 1) {
     const window = unconsolidated.slice(start, start + 10)
     const first = window[0]
@@ -1350,29 +1394,27 @@ async function maybeConsolidate(
     if (!first || !last) continue
     if (last.chapter - first.chapter !== 9) continue
 
-    foundWindow = true
     const consolidatorInput: ConsolidatorInput = {
       rangeStart: first.chapter,
       rangeEnd: last.chapter,
       summaries: window,
       currentTruth: pipeline.runtimeState(),
     }
-    await callPipeline(() => pipeline.consolidate(consolidatorInput, signal))
+    const consolidateResult = await callPipeline(() => pipeline.consolidate(consolidatorInput, signal))
     callPipelineSync(() => pipeline.approveConsolidation('system'))
     broadcast(win, 'event:gate-auto-approved', {
       runId,
       gate: 'consolidation',
       chapter,
     })
-    break
+    return consolidateResult ?? { applied: true }
   }
 
-  if (!foundWindow) {
-    broadcast(win, 'event:log', makeLogLine(
-      'info',
-      'consolidate skipped: no contiguous 10-window in unconsolidated summaries',
-    ))
-  }
+  broadcast(win, 'event:log', makeLogLine(
+    'info',
+    'consolidate skipped: no contiguous 10-window in unconsolidated summaries',
+  ))
+  return null
 }
 
 function previousChapterExcerpt(
