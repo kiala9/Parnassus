@@ -251,6 +251,7 @@ function ChapterRunView({
         <ReviseGate
           auditReport={state.reviseGate.auditReport}
           onResolve={onResolveRevise}
+          onOpenComments={() => scrollTranscriptStage('writing')}
         />
       )}
 

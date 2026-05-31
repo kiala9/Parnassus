@@ -1720,6 +1720,24 @@
 .rev-issue-warn  .rev-issue-chip { background: rgba(249, 115, 22, .14);  color: #f97316; }
 .rev-issue-error .rev-issue-chip { background: rgba(239, 68, 68, .14);   color: #ef4444; }
 
+.rev-comments-link {
+  display: inline-flex;
+  width: fit-content;
+  color: var(--brand);
+  font: 600 11px var(--font-sans);
+  text-decoration: none;
+}
+.rev-comments-link:hover {
+  color: var(--brand-hover);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.rev-comments-link:focus-visible {
+  outline: 1px solid var(--brand-border);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
 /* ── ErrorBlock collapsible (long zod dumps etc.) ──────────────── */
 .prd-error-collapsible details {
   margin: 0;

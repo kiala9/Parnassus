@@ -52,4 +52,19 @@ describe('ReviseGate', () => {
     fireEvent.click(screen.getByText('运行 Revise'))
     expect(onResolve).toHaveBeenCalledWith('run')
   })
+
+  it('renders a link back to Writer comments when audit issues exist', () => {
+    const onOpenComments = vi.fn()
+    render(
+      <ReviseGate
+        auditReport={SAMPLE_REPORT as any}
+        onResolve={() => {}}
+        onOpenComments={onOpenComments}
+      />,
+    )
+    const link = screen.getByRole('link', { name: '查看 Writer 输出评论' })
+    expect(link).toHaveAttribute('href', '#stage-writing')
+    fireEvent.click(link)
+    expect(onOpenComments).toHaveBeenCalledTimes(1)
+  })
 })

@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react'
 import type { RendererEvents } from '../../../../shared/ipc-contract'
 
 export type AuditReport = RendererEvents['event:revise-gate-pending']['auditReport']
@@ -5,6 +6,7 @@ export type AuditReport = RendererEvents['event:revise-gate-pending']['auditRepo
 export interface ReviseGateProps {
   auditReport: AuditReport
   onResolve: (action: 'skip' | 'run') => void
+  onOpenComments?: () => void
 }
 
 type IssueLevel = 'info' | 'warn' | 'error' | 'default'
@@ -20,12 +22,23 @@ function parseIssue(raw: string): ParsedIssue {
   return { level: m[1]!.toLowerCase() as IssueLevel, text: raw.slice(m[0].length) }
 }
 
-export function ReviseGate({ auditReport, onResolve }: ReviseGateProps) {
+export function ReviseGate({ auditReport, onResolve, onOpenComments }: ReviseGateProps) {
+  const openComments = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!onOpenComments) return
+    event.preventDefault()
+    onOpenComments()
+  }
+
   return (
     <section className="rev-gate" aria-label="Revise decision">
       <h4 className="rev-title">
         Audit 完成 · 共 {auditReport.totalIssues} 个 issue
       </h4>
+      {auditReport.totalIssues > 0 && (
+        <a className="rev-comments-link" href="#stage-writing" onClick={openComments}>
+          查看 Writer 输出评论
+        </a>
+      )}
       <ul className="rev-modules">
         {auditReport.moduleResults.map((m) => (
           <li

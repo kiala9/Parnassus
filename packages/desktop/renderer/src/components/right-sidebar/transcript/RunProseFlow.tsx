@@ -13,7 +13,29 @@ function issuesByLine(issues: AnchoredIssue[]): Map<number, AnchoredIssue[]> {
   return byLine
 }
 
-function StageBlock({ stage, live, isLastStage }: { stage: StageView; live: boolean; isLastStage: boolean }) {
+function UnplacedIssues({ issues }: { issues: AnchoredIssue[] }) {
+  if (issues.length === 0) return null
+  return (
+    <section className="tx-unplaced" aria-label="未定位评论">
+      <div className="tx-unplaced-head">未定位评论 · {issues.length}</div>
+      {issues.map((anchored) => (
+        <AuditCard key={anchored.issue.id} issue={anchored.issue} />
+      ))}
+    </section>
+  )
+}
+
+function StageBlock({
+  stage,
+  live,
+  isLastStage,
+  unplacedIssues = [],
+}: {
+  stage: StageView
+  live: boolean
+  isLastStage: boolean
+  unplacedIssues?: AnchoredIssue[]
+}) {
   const flagged = stage.inlineIssues.map((ai) => ai.line).filter((line): line is number => line != null)
   const byLine = issuesByLine(stage.inlineIssues)
 
@@ -26,6 +48,7 @@ function StageBlock({ stage, live, isLastStage }: { stage: StageView; live: bool
           <span>思考 · {stage.thinkingTokens} tok</span>
         </button>
       )}
+      <UnplacedIssues issues={unplacedIssues} />
       <ProseLines
         lines={stage.textLines}
         flaggedLines={flagged}
@@ -41,19 +64,27 @@ function StageBlock({ stage, live, isLastStage }: { stage: StageView; live: bool
 }
 
 export function RunProseFlow({ view, live }: { view: RunView; live: boolean }) {
+  const unplacedStageIndex = (() => {
+    if (view.unplacedIssues.length === 0) return -1
+    for (let i = view.stages.length - 1; i >= 0; i -= 1) {
+      const stage = view.stages[i]!.stage
+      if (stage === 'writing' || stage === 'revising') return i
+    }
+    return -1
+  })()
+
   return (
     <div className="tx-prose-flow">
+      {unplacedStageIndex < 0 && <UnplacedIssues issues={view.unplacedIssues} />}
       {view.stages.map((stage, index) => (
-        <StageBlock key={stage.anchorId} stage={stage} live={live} isLastStage={index === view.stages.length - 1} />
+        <StageBlock
+          key={stage.anchorId}
+          stage={stage}
+          live={live}
+          isLastStage={index === view.stages.length - 1}
+          unplacedIssues={index === unplacedStageIndex ? view.unplacedIssues : []}
+        />
       ))}
-      {view.unplacedIssues.length > 0 && (
-        <section className="tx-unplaced" aria-label="未定位评论">
-          <div className="tx-unplaced-head">未定位评论 · {view.unplacedIssues.length}</div>
-          {view.unplacedIssues.map((anchored) => (
-            <AuditCard key={anchored.issue.id} issue={anchored.issue} />
-          ))}
-        </section>
-      )}
     </div>
   )
 }

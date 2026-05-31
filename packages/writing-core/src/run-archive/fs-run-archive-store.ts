@@ -60,6 +60,8 @@ export class FsRunArchiveStore implements RunArchiveStore {
       writeFileSync(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf-8");
     } catch (e) {
       console.warn(`FsRunArchiveStore.beginRun failed for ${meta.runId}:`, e);
+      // allow-silent-fallback: run archive writes are best-effort; the
+      // recorder leaves recordingComplete=false when persistence degrades.
     }
   }
 
@@ -70,6 +72,8 @@ export class FsRunArchiveStore implements RunArchiveStore {
       appendFileSync(path.join(dir, "events.jsonl"), JSON.stringify(event) + "\n", "utf-8");
     } catch (e) {
       console.warn(`FsRunArchiveStore.appendEvent failed for ${runId}:`, e);
+      // allow-silent-fallback: run archive writes are best-effort; the
+      // recorder leaves recordingComplete=false when persistence degrades.
     }
   }
 
@@ -80,6 +84,8 @@ export class FsRunArchiveStore implements RunArchiveStore {
       writeFileSync(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf-8");
     } catch (e) {
       console.warn(`FsRunArchiveStore.finalizeRun failed for ${meta.runId}:`, e);
+      // allow-silent-fallback: run archive writes are best-effort; the
+      // recorder leaves recordingComplete=false when persistence degrades.
     }
   }
 
