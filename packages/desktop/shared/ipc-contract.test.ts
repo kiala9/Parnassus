@@ -23,5 +23,19 @@ describe('P6-3a IPC contract', () => {
       meta: RunMeta
       events: RunArchiveEvent[]
     }>()
+    expectTypeOf<IpcRequest['pipeline:purge-staged-run']>().toEqualTypeOf<{ runId: string }>()
+    expectTypeOf<IpcResponse['pipeline:purge-staged-run']>().toEqualTypeOf<{ purgedRefs: number }>()
+    expectTypeOf<RendererEvents['event:run-staged']>().toMatchTypeOf<{
+      runId: string
+      chapter: number
+      phase: string
+      recoverable: boolean
+      availableActions: Array<'resume' | 'retry' | 'release' | 'purge'>
+    }>()
+    expectTypeOf<RendererEvents['event:run-purged']>().toMatchTypeOf<{
+      runId: string
+      chapter: number
+      purgedRefs: number
+    }>()
   })
 })

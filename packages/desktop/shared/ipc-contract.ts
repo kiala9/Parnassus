@@ -14,6 +14,7 @@ import type {
   RunArchiveEvent,
   RunIndexEntry,
   RunMeta,
+  RunStagedInfo,
 } from '@muses/writing-contracts'
 import type {
   ChatMessage,
@@ -487,6 +488,7 @@ export interface IpcRequest {
     action: 'skip' | 'run'
   }
   'pipeline:abort': void
+  'pipeline:purge-staged-run': { runId: string }
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { bookId: string }
@@ -631,6 +633,7 @@ export interface IpcResponse {
   'pipeline:begin-chapter-full-run': { runId: string }
   'pipeline:resolve-revise-gate': void
   'pipeline:abort': void
+  'pipeline:purge-staged-run': { purgedRefs: number }
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
@@ -738,7 +741,16 @@ export interface RendererEvents {
   'event:run-ended': {
     runId: string
     kind: ActiveRunKind
-    terminated: 'completed' | 'aborted' | 'errored'
+    terminated: 'completed' | 'aborted' | 'errored' | 'staged' | 'purged'
+  }
+  'event:run-staged': {
+    runId: string
+    chapter: number
+  } & RunStagedInfo
+  'event:run-purged': {
+    runId: string
+    chapter: number
+    purgedRefs: number
   }
   'event:chapter-saved': {
     chapter: number

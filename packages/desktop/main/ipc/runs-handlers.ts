@@ -17,3 +17,14 @@ export function handleRunsRead(
     events: [...store.readEvents(input.runId)],
   }
 }
+
+export function handlePurgeStagedRun(
+  store: RunArchiveStore,
+  input: IpcRequest['pipeline:purge-staged-run'],
+): IpcResponse['pipeline:purge-staged-run'] {
+  const meta = store.readMeta(input.runId)
+  if (meta.status !== 'staged') {
+    throw new Error('pipeline:purge-staged-run: only staged runs can be purged')
+  }
+  return store.purgeRun(input.runId)
+}

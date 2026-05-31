@@ -46,6 +46,12 @@ const api = {
     ): Promise<void> =>
       ipcRenderer.invoke('pipeline:resolve-revise-gate', input),
     abort: (): Promise<void> => ipcRenderer.invoke('pipeline:abort'),
+    purgeStagedRun: (
+      runId: string,
+    ): Promise<IpcResponse['pipeline:purge-staged-run']> =>
+      ipcRenderer.invoke('pipeline:purge-staged-run', {
+        runId,
+      } satisfies IpcRequest['pipeline:purge-staged-run']),
     bootstrapArchitectCycle: (
       bookId: string,
     ): Promise<IpcResponse['pipeline:bootstrap-architect-cycle']> =>
@@ -415,6 +421,12 @@ const api = {
     onRunEnded: (
       cb: (p: RendererEvents['event:run-ended']) => void,
     ): (() => void) => subscribe('event:run-ended', cb),
+    onRunStaged: (
+      cb: (p: RendererEvents['event:run-staged']) => void,
+    ): (() => void) => subscribe('event:run-staged', cb),
+    onRunPurged: (
+      cb: (p: RendererEvents['event:run-purged']) => void,
+    ): (() => void) => subscribe('event:run-purged', cb),
     onChapterSaved: (
       cb: (p: RendererEvents['event:chapter-saved']) => void,
     ): (() => void) => subscribe('event:chapter-saved', cb),

@@ -43,6 +43,9 @@ declare global {
           input: IpcRequest['pipeline:resolve-revise-gate'],
         ) => Promise<void>
         abort: () => Promise<void>
+        purgeStagedRun: (
+          runId: string,
+        ) => Promise<IpcResponse['pipeline:purge-staged-run']>
         bootstrapArchitectCycle: (
           bookId: string,
         ) => Promise<IpcResponse['pipeline:bootstrap-architect-cycle']>
@@ -237,6 +240,12 @@ declare global {
         ) => () => void
         onRunEnded: (
           cb: (p: RendererEvents['event:run-ended']) => void,
+        ) => () => void
+        onRunStaged: (
+          cb: (p: RendererEvents['event:run-staged']) => void,
+        ) => () => void
+        onRunPurged: (
+          cb: (p: RendererEvents['event:run-purged']) => void,
         ) => () => void
         onChapterSaved: (
           cb: (p: RendererEvents['event:chapter-saved']) => void,
