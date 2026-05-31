@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { InMemoryRunArchiveStore, type RunArchiveStore, type RunPurgeResult } from '@muses/writing-core'
+import {
+  InMemoryRunArchiveStore,
+  type RunArchiveStore,
+  type RunCheckpointInput,
+  type RunPurgeResult,
+  type RunStageCheckpoint,
+} from '@muses/writing-core'
 import type { RunArchiveEvent, RunIndexEntry, RunMeta } from '@muses/writing-contracts'
 import {
   handlePurgeStagedRun,
@@ -50,6 +56,13 @@ class NonTombstoningStore implements RunArchiveStore {
   finalizeRun(_meta: RunMeta): void {}
   purgeRun(_runId: string): RunPurgeResult {
     return { purgedRefs: 0 }
+  }
+  writeCheckpoint(_runId: string, _input: RunCheckpointInput): void {}
+  readCheckpoints(_runId: string): readonly RunStageCheckpoint[] {
+    return []
+  }
+  readCheckpointProduct(_runId: string, _productRef: string): unknown {
+    return undefined
   }
   list(): readonly RunIndexEntry[] {
     return []
