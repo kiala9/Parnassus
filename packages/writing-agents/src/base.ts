@@ -19,6 +19,7 @@ import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
 import type {
   AgentContext,
   AgentHandler,
+  AgentMessage,
   AgentRuntimeResult,
 } from "@muses/writing-core";
 
@@ -78,15 +79,32 @@ export abstract class BaseAgent<TIn, TOut>
   async invoke(input: TIn, ctx: AgentContext): Promise<TOut> {
     const prompt = this.loadOwnPrompt();
     const userMessage = this.buildUserMessage(input, ctx);
+    const continuationFrom = (
+      ctx as AgentContext & { readonly continuationFrom?: string }
+    ).continuationFrom;
+    const baseMessages: AgentMessage[] = [
+      { role: "system", content: prompt.systemPrompt },
+      { role: "user", content: userMessage },
+    ];
+    const messages: AgentMessage[] =
+      continuationFrom !== undefined
+        ? [
+            ...baseMessages,
+            { role: "assistant", content: continuationFrom },
+            {
+              role: "user",
+              content:
+                "上面是被中断或未完成的输出。请从最后一个完整句子（或完整 JSON 片段）继续生成，"
+                + "不要重复已经写出的内容，直到这一阶段完成。",
+            },
+          ]
+        : baseMessages;
     const req = {
       agent: this.name,
       stage: ctx.stage,
       bookId: ctx.bookId,
       ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
-      messages: [
-        { role: "system" as const, content: prompt.systemPrompt },
-        { role: "user" as const, content: userMessage },
-      ],
+      messages,
       route: ctx.route,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     };

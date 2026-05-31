@@ -182,6 +182,10 @@ type PipelineWithInvokeAgentForTest = {
   ): Promise<unknown>;
 };
 
+type PipelineWithResumeContinuationForTest = Pipeline & {
+  setResumeContinuation(partial: string | null): void;
+};
+
 describe("Pipeline", () => {
   it("drives the canonical chain and stops at awaiting_review", async () => {
     const h = buildHarness();
@@ -532,6 +536,35 @@ describe("Pipeline.rehydrateForRetry", () => {
 
     expect(pipe.phase()).toBe("awaiting_audit");
     expect(pipe.chapter()).toBe(12);
+  });
+
+  it("setResumeContinuation passes continuationFrom into the next agent ctx, then clears", async () => {
+    const h = buildHarness();
+    const seen: Array<string | undefined> = [];
+    h.registry.register({
+      name: "writer",
+      invoke: async (_input: unknown, ctx: AgentContext): Promise<unknown> => {
+        seen.push(
+          (ctx as AgentContext & { readonly continuationFrom?: string })
+            .continuationFrom,
+        );
+        return { chapterText: "完整正文" };
+      },
+    });
+    const pipe = new Pipeline({ ...h, bookId: "book-retry-continuation" });
+    const pipeWithContinuation = pipe as PipelineWithResumeContinuationForTest;
+    pipe.resetAfterAbort();
+    pipe.rehydrateForRetry({
+      chapter: 5,
+      targetPhase: "awaiting_write",
+    });
+    pipeWithContinuation.setResumeContinuation("截断的草稿");
+
+    await pipe.write({ chapter: 5 });
+    await pipe.write({ chapter: 5 });
+
+    expect(seen[0]).toBe("截断的草稿");
+    expect(seen[1]).toBeUndefined();
   });
 
   it("after rehydrateForRetry to awaiting_audit, audit() then approve() works", async () => {

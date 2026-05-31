@@ -149,6 +149,7 @@ export class Pipeline {
   private state: RuntimeState;
   private routeOverride: PipelineRouteOverride | undefined = undefined;
   private streamSink: ((d: AgentDelta) => void) | null = null;
+  private resumeContinuation: string | undefined = undefined;
 
   // Cross-stage cache for the current chapter cycle.
   // These use explicit `T | undefined` (not `?:`) so we can null them out
@@ -232,6 +233,11 @@ export class Pipeline {
     this.streamSink = sink;
   }
 
+  /** P6-3c Ship 4 — one-shot continuation context for the next agent call. */
+  setResumeContinuation(partial: string | null): void {
+    this.resumeContinuation = partial ?? undefined;
+  }
+
   /**
    * Host-scoped override for a single full run. This lets desktop pipe the
    * Composer's current model into Pipeline agents without rebuilding the
@@ -259,6 +265,7 @@ export class Pipeline {
     this.pendingPlanMemo = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
+    this.resumeContinuation = undefined;
     this.userEditedThisChapter = false;
   }
 
@@ -289,6 +296,7 @@ export class Pipeline {
     this.pendingPlanMemo = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
+    this.resumeContinuation = undefined;
     this.userEditedThisChapter = false;
     this.sm.transitionTo("awaiting_compose", "user-invoke");
   }
@@ -322,6 +330,7 @@ export class Pipeline {
     this.pendingPlanMemo = undefined;
     this.latestChapterText = input.text;
     this.latestExtractorCandidates = undefined;
+    this.resumeContinuation = undefined;
     // Imported chapters are also user-authored — treat them the same as a
     // direct editDraft() for style-baseline purposes.
     this.userEditedThisChapter = true;
@@ -937,6 +946,7 @@ export class Pipeline {
 
   /** After completed/failed, call this to begin the next chapter. */
   reset(): void {
+    this.resumeContinuation = undefined;
     this.sm.transitionTo("idle", "user-invoke");
   }
 
@@ -956,6 +966,7 @@ export class Pipeline {
 
     this.pendingProposal = undefined;
     this.pendingBookBible = undefined;
+    this.resumeContinuation = undefined;
     this.sm.forceTo("idle", { chapter: this.chapter() });
   }
 
@@ -984,6 +995,7 @@ export class Pipeline {
     this.pendingProposal = input.reconcilerProposal;
     this.pendingAudit = input.auditReport;
     this.pendingPlanMemo = undefined;
+    this.resumeContinuation = undefined;
     this.userEditedThisChapter = false;
     this.sm.forceTo(input.targetPhase, { chapter: input.chapter });
   }
@@ -1590,6 +1602,7 @@ export class Pipeline {
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
     this.currentChapterTag = undefined;
+    this.resumeContinuation = undefined;
     this.userEditedThisChapter = false;
     this.sm.forceTo("idle", { chapter: targetChapter });
     this.bus.emit({
@@ -1623,6 +1636,8 @@ export class Pipeline {
       queryArgs.chapterTag = this.currentChapterTag;
     }
     const route = this.resolveRoute(queryArgs);
+    const continuationFrom = this.resumeContinuation;
+    this.resumeContinuation = undefined;
     const ctx: AgentContext = {
       runtime: this.runtime,
       bus: this.bus,
@@ -1632,6 +1647,7 @@ export class Pipeline {
       route,
       ...(signal ? { signal } : {}),
       ...(this.streamSink ? { onAgentDelta: this.streamSink } : {}),
+      ...(continuationFrom !== undefined ? { continuationFrom } : {}),
     };
     try {
       return await handler.invoke(input, ctx);

@@ -18,6 +18,18 @@ import {
   executeWithInstrumentation,
 } from './pi-runner.js'
 
+declare module '../pipeline/agent-registry.js' {
+  interface AgentContext {
+    /**
+     * P6-3c Ship 4 — one-shot continuation context for resumed prose stages.
+     * BaseAgent.invoke() appends the prior assistant output and a continue
+     * instruction to the request messages. Provider session IDs remain
+     * bookkeeping-only here; no runtime forwards native session continuity yet.
+     */
+    readonly continuationFrom?: string
+  }
+}
+
 export interface AgentRuntimeStreamCallbacks {
   onTextDelta?: (delta: string) => void
   onThinkingDelta?: (delta: string) => void
