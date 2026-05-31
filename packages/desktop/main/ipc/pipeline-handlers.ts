@@ -863,17 +863,52 @@ export async function runFullChapter(
   const routeOverride = resolveFullRunRouteOverride(input.modelOverride)
   if (routeOverride) pipeline.setRouteOverrideForRun(routeOverride)
 
+  const stageExitMeta = new Map<PipelinePhase, {
+    model?: string
+    tokens?: TokenTotals
+    cost?: number
+  }>()
+  let activeStage: PipelinePhase | null = null
+  const accumulateStageExit = (event: LlmCallEvent): void => {
+    if (activeStage !== null && event.stage !== activeStage) return
+
+    const meta = stageExitMeta.get(event.stage) ?? {}
+    const model = event.route?.model
+    if (model) meta.model = model
+    if (event.tokens) {
+      if (!meta.tokens) meta.tokens = { prompt: 0, completion: 0 }
+      addTokens(meta.tokens, event)
+    }
+    if (event.cost !== undefined) {
+      meta.cost = (meta.cost ?? 0) + event.cost
+    }
+    stageExitMeta.set(event.stage, meta)
+  }
+  const flushStageExit = (stage: PipelinePhase): void => {
+    const meta = stageExitMeta.get(stage)
+    if (!meta) return
+    activeRecorder?.stageExited(stage, {
+      ...(meta.model ? { model: meta.model } : {}),
+      ...(meta.tokens ? { tokens: meta.tokens } : {}),
+      ...(meta.cost !== undefined ? { cost: meta.cost } : {}),
+    })
+    stageExitMeta.delete(stage)
+  }
+  const flushPendingStageExits = (): void => {
+    for (const stage of [...stageExitMeta.keys()]) {
+      flushStageExit(stage)
+    }
+  }
+
   const unsubscribeLlm = internals.bus.on('llm.call', (event) => {
     if (event.chapter !== undefined && event.chapter !== input.chapter) return
     addTokens(totalTokens, event)
     totalCostUsd += event.cost ?? 0
-    activeRecorder?.stageExited(event.stage, {
-      model: event.route.model,
-      ...(event.tokens ? { tokens: event.tokens } : {}),
-      ...(event.cost !== undefined ? { cost: event.cost } : {}),
-    })
+    accumulateStageExit(event)
   })
   const unsubscribePhase = internals.bus.on('pipeline.transition', (event) => {
+    flushStageExit(event.from)
+    activeStage = event.to
     activeRecorder?.stageEntered(event.to, agentForPhase(event.to))
     broadcast(win, 'event:pipeline-phase', {
       runId,
@@ -1127,6 +1162,7 @@ export async function runFullChapter(
       : errorReported ? 'errored'
       : 'completed'
     const totals = terminalTotals ?? makeRunTotals(startedAt, totalTokens, totalCostUsd)
+    flushPendingStageExits()
     pipeline.setStreamSink(null)
     try {
       activeRecorder?.finalize(terminated, totals)

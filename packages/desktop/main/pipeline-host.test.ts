@@ -6,6 +6,7 @@ import {
   cleanupPipelineHarness,
   createCurrentPipelineBook,
   eventPayloads,
+  invokeIpc,
   llmRequests,
   makeRuntimeStateWithSummaries,
   phaseEvents,
@@ -81,6 +82,66 @@ describe('pipeline host full chapter run', () => {
     expect(completed.totalCostUsd).toBeGreaterThan(0)
   })
 
+  it('archives one stage-exited event per pipeline stage with accumulated llm metadata', async () => {
+    const { pipeline } = await createCurrentPipelineBook({
+      initialState: makeRuntimeStateWithSummaries([]),
+    })
+    ;(pipeline as unknown as { runArchiveStore: InMemoryRunArchiveStore }).runArchiveStore =
+      new InMemoryRunArchiveStore()
+
+    const { runId } = await beginFullRun({ chapter: 1, tag: 'opening' })
+    await waitForEvent(
+      'event:revise-gate-pending',
+      (payload) => payload.runId === runId,
+    )
+    await resolveReviseGate({ runId, action: 'skip' })
+    await waitForRunCompleted(runId)
+
+    const { events } = await invokeIpc('runs:read', { runId })
+    const stageExited = events.filter((event) => event.type === 'stage-exited')
+    const auditExited = stageExited.filter((event) => event.stage === 'auditing')
+
+    expect(auditExited).toHaveLength(1)
+    expect(auditExited[0]).toMatchObject({
+      model: 'test-model',
+      tokens: { prompt: 200, completion: 300 },
+      cost: 0.004,
+    })
+  })
+
+  it('does not throw when a degraded llm.call is missing route metadata', async () => {
+    const { pipeline } = await createCurrentPipelineBook({
+      initialState: makeRuntimeStateWithSummaries([]),
+    })
+    ;(pipeline as unknown as { runArchiveStore: InMemoryRunArchiveStore }).runArchiveStore =
+      new InMemoryRunArchiveStore()
+
+    const { runId } = await beginFullRun({ chapter: 1, tag: 'opening' })
+    await waitForEvent(
+      'event:revise-gate-pending',
+      (payload) => payload.runId === runId,
+    )
+
+    expect(() => {
+      pipeline.eventBus.emit({
+        type: 'llm.call',
+        eventId: 'llm-missing-route',
+        timestamp: new Date().toISOString(),
+        bookId: 'book-1',
+        chapter: 1,
+        agent: 'auditor',
+        stage: 'auditing',
+        promptHash: 'missing-route',
+        tokens: { prompt: 1, completion: 2 },
+        durationMs: 1,
+        status: 'degraded',
+      } as Parameters<typeof pipeline.eventBus.emit>[0])
+    }).not.toThrow()
+
+    await resolveReviseGate({ runId, action: 'skip' })
+    await waitForRunCompleted(runId)
+  })
+
   it('routes a full chapter run through the requested composer model override', async () => {
     await createCurrentPipelineBook({
       initialState: makeRuntimeStateWithSummaries([]),
@@ -138,6 +199,7 @@ describe('pipeline host full chapter run', () => {
 import { PipelineHost, ProviderStoreAdapter } from './pipeline-host'
 import {
   EventBus,
+  InMemoryRunArchiveStore,
   PiAiAgentRuntime,
 } from '@muses/writing-core'
 import type { ProviderProfile } from '../shared/ipc-contract'
