@@ -1222,6 +1222,20 @@ export async function runFullChapter(
     } finally {
       activeRecorder = null
     }
+    // P6-3c fix: a staged chapter run archives its evidence (above) but MUST
+    // release the shared pipeline state machine back to idle. runFullChapter
+    // previously left the pipeline mid-phase (e.g. 'writing' / 'auditing'), so
+    // the NEXT beginChapter() threw "only allowed at idle" and the new chapter
+    // immediately re-staged ("creates a new staged instance"). Ship-1 has no
+    // resume, so the preserved mid-phase state is unused; the durable staged
+    // record lives in the RunArchiveStore independent of this reset.
+    if (terminated === 'staged') {
+      try {
+        pipeline.resetAfterAbort()
+      } catch (error) {
+        console.warn('[pipeline] resetAfterAbort after stage failed:', { runId, error })
+      }
+    }
     // P3-2-1.5 BC1: clear active state BEFORE broadcasting event:run-ended.
     // Without this, renderer's pipeline:status refresh reads stale activeRun
     // and the chip sticks on the last phase. Mirrors fix in runWithActiveRun.

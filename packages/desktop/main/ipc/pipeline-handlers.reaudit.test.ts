@@ -539,6 +539,7 @@ type FullChapterPipeline = {
   runArchiveStore: InMemoryRunArchiveStore
   snapshotStore: { get: ReturnType<typeof vi.fn> }
   resetAfterAbort: ReturnType<typeof vi.fn>
+  phase: ReturnType<typeof vi.fn>
 }
 
 function nonBlankRuntimeState() {
@@ -707,7 +708,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     rmSync(tmpRoot, { recursive: true, force: true })
   })
 
-  it('stages a chapter run cancelled during writing and does not reset the pipeline', async () => {
+  it('stages a chapter run cancelled during writing and resets the pipeline to idle', async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -728,7 +729,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(store.readMeta(runId).status).toBe('staged')
     expect(store.readMeta(runId).staged?.reason).toBe('user-cancelled')
-    expect(pipeline.resetAfterAbort).not.toHaveBeenCalled()
+    // P6-3c fix: the run is archived as staged, but the shared pipeline state
+    // machine MUST be released back to idle so the next chapter can begin —
+    // otherwise beginChapter throws "only allowed at idle" and re-stages.
+    expect(pipeline.resetAfterAbort).toHaveBeenCalled()
+    expect(pipeline.phase()).toBe('idle')
     expect(findBroadcastPayload('event:run-staged')?.runId).toBe(runId)
     expect(findBroadcastPayload('event:run-ended')?.terminated).toBe('staged')
   })
@@ -756,7 +761,8 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       recoverable: true,
       availableActions: ['purge'],
     })
-    expect(pipeline.resetAfterAbort).not.toHaveBeenCalled()
+    expect(pipeline.resetAfterAbort).toHaveBeenCalled()
+    expect(pipeline.phase()).toBe('idle')
   })
 })
 
