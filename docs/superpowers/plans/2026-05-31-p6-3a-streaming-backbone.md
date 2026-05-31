@@ -1151,13 +1151,29 @@ export function stampAnchors(
 }
 ```
 
-Then call it where the final `AuditReport.issues` is assembled in `mergeReports`
-(the auditor already has the chapter text as input — pass it through). Replace the
-`issues` assignment in the merged report with `stampAnchors(mergedIssues, chapterText)`.
+Then thread the chapter prose into the merge. **Confirmed shapes:** the auditor's
+input field is `input.chapterText` (`AuditorInput.chapterText`), and the merge fn is
+`mergeReports(chapter: number, moduleResults: ModulePartial[], meta: {...})` at
+`auditor.ts:304`. Add a `chapterText` param:
 
-> If `mergeReports` doesn't currently receive the chapter text, thread it from
-> `invoke()` (the auditor's input carries the chapter text it audits). Keep the
-> change minimal: add a `chapterText` param to `mergeReports`.
+```ts
+// auditor.ts — change signature (line ~304):
+function mergeReports(
+  chapter: number,
+  chapterText: string,                 // ADD
+  moduleResults: ModulePartial[],
+  meta: { agent: AgentRef; promptRef: PromptRef; model: string; provider: string },
+): AuditReport {
+  // ...where the merged issues array is assembled, wrap it:
+  //   issues: stampAnchors(mergedIssues, chapterText),
+}
+```
+
+And update the single call site in `invoke()` (line ~234) to pass `input.chapterText`:
+
+```ts
+  const report = mergeReports(input.chapter, input.chapterText, moduleResults, { /* meta */ });
+```
 
 - [ ] **Step 4: Run test + full agents suite**
 
@@ -1656,91 +1672,91 @@ export function handleRunsRead(
 }
 ```
 
-- [ ] **Step 3b: Expose the store on the pipeline host**
+- [ ] **Step 3b: Expose the store on the pipeline host** (confirmed approach)
 
-In `packages/desktop/main/book/pipeline-host.ts`, construct an `FsRunArchiveStore`
-and add it to the returned handle. Add the import to the existing
-`@muses/writing-core` import block:
+`PipelineHostHandle` is defined in **writing-core** and already carries
+`archiveStore` / `snapshotStore`. Add `runArchiveStore` the same way (3 edits):
 
-```ts
-  FsRunArchiveStore,
-```
-
-Construct it alongside the archive store (near line 54) and expose on the handle
-(extend `PipelineHostHandle` if it's a local interface, or return it):
+1. **writing-core** `src/pipeline/pipeline-host.ts` — add to the `PipelineHostHandle`
+   interface and to the builder's accepted args + returned handle:
 
 ```ts
-  const runArchiveStore = new FsRunArchiveStore({ rootDir: bookRoot });
-  // ...include `runArchiveStore` in the returned handle object...
+   // interface PipelineHostHandle:
+   readonly runArchiveStore: RunArchiveStore;
+   // builder args: accept `runArchiveStore: RunArchiveStore` and include it in
+   // the returned object (mirror exactly how archiveStore is threaded).
 ```
 
-> If `PipelineHostHandle` is defined in writing-core and can't carry a main-only
-> field, expose `runArchiveStore` as a sibling return value from
-> `buildPipelineHost` (change its return type to `{ host, runArchiveStore }`)
-> and update the single call site in book-manager accordingly. Pick whichever
-> matches how `pipeline` itself is surfaced to pipeline-handlers.
+   Import `RunArchiveStore` from the run-archive module. Rebuild writing-core dist.
+
+2. **desktop/main** `src/book/pipeline-host.ts` — add `FsRunArchiveStore` to the
+   `@muses/writing-core` import block and construct it next to the archive store
+   (line ~54):
+
+```ts
+   runArchiveStore: new FsRunArchiveStore({ rootDir: bookRoot }),
+```
+
+3. It now reaches pipeline-handlers via `bookManager.getCurrent().host.runArchiveStore`
+   (confirmed: `ActiveBook = { bookId, summary, pipeline, host: PipelineHostHandle }`).
 
 - [ ] **Step 3c: Wire RunRecorder into pipeline-handlers**
 
 In `packages/desktop/main/ipc/pipeline-handlers.ts`:
 
-1. Import: `import { RunRecorder } from './run-recorder.js'`.
-2. In the `pipeline:begin-chapter-full-run` handler (after `activeRun = {...}`, line ~180), create and start the recorder, and install the sink on the pipeline:
+Confirmed accessors: `bookManager.getCurrent()` → `{ bookId, summary, pipeline, host }`;
+`host.runArchiveStore` (after Step 3b); `current.pipeline.setStreamSink(...)` mirrors
+the `setRouter` call already in `routing-handlers.ts`.
+
+1. Import: `import { RunRecorder } from './run-recorder.js'` and `{ handleRunsList, handleRunsRead } from './runs-handlers.js'`. Add a module-level `let activeRecorder: RunRecorder | null = null` next to `activeRun`.
+2. In the `pipeline:begin-chapter-full-run` handler (after `activeRun = {...}`, line ~180), create and start the recorder, install the sink:
 
 ```ts
-      const host = bookManager.getCurrentHost() // however the host/pipeline is reached
       const recorder = new RunRecorder({
         runId,
         chapter: input.chapter,
         bookId: current.summary.bookId,
-        store: host.runArchiveStore,
+        store: current.host.runArchiveStore,
         broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
       })
       recorder.begin()
-      host.pipeline.setStreamSink((d) => recorder.record(d))
-      activeRecorder = recorder // module-level, paralleling activeRun
+      current.pipeline.setStreamSink((d) => recorder.record(d))
+      activeRecorder = recorder
 ```
 
-3. Hook stage boundaries: the pipeline already emits `pipeline.transition` on the
-   bus and `event:pipeline-phase` is derived from it (line ~828). In that same
-   bus listener, call `activeRecorder?.stageEntered(phase, agentForPhase(phase))`.
-   Map phase→agent with a small lookup (`planning→planner`, `writing→writer`,
-   `revising→reviser`, `auditing→auditor`, etc.). For `stage-exited` + the
-   `llm.call` metadata (model/tokens/cost), use the existing `onMusesEvent` bus
-   listener that already aggregates per-phase tokens/cost (line ~225) — call
-   `activeRecorder?.stageExited(stage, { model, tokens, cost })` there.
-4. Hook audit-report: where the auditor's `AuditReport` becomes available (the
-   revise-gate path / `audit.lifecycle`), call `activeRecorder?.auditReport(report)`.
-5. Finalize: in `runFullChapter(...).finally(...)` (line ~192) and the error/abort
-   paths, call:
+3. Hook stage-enter: in the `bus.on('pipeline.transition', ...)` listener that emits
+   `event:pipeline-phase` (line ~828), add
+   `activeRecorder?.stageEntered(e.to, agentForPhase(e.to))`. Add a small local
+   `agentForPhase` lookup (`planning→planner`, `writing→writer`, `revising→reviser`,
+   `auditing→auditor`, `extracting→extractor`, `reconciling→reconciler`).
+4. Hook stage-exit: in the `bus.on('llm.call', ...)` listener that aggregates
+   per-phase tokens/cost (line ~225), add
+   `activeRecorder?.stageExited(e.stage, { model: e.model, tokens: e.tokens, cost: e.cost })`.
+5. Hook audit-report: right after `const auditReport = await pipeline.audit()` in
+   `runFullChapter` (line ~960), add `activeRecorder?.auditReport(auditReport)`.
+6. Finalize: in `runFullChapter(...).finally(...)` (line ~192) and the error/abort
+   paths, reusing the `terminated` + `totals` already computed for
+   `event:run-ended` / `event:run-completed` (lines ~1050, ~1085) — do not recompute:
 
 ```ts
-        host.pipeline.setStreamSink(null)
-        activeRecorder?.finalize(terminated, totals) // terminated/totals from the existing run-ended/run-completed computation
+        current.pipeline.setStreamSink(null) // guard: current may be re-fetched; null-safe
+        activeRecorder?.finalize(terminated, totals)
         activeRecorder = null
 ```
 
-   Reuse the same `terminated` + `totals` already computed for `event:run-ended`
-   / `event:run-completed` (lines ~1050, ~1085) — do not recompute.
-
-6. Register IPC: near the other `handlerIpcMain.handle(...)` calls, add:
+7. Register IPC near the other `handlerIpcMain.handle(...)` calls:
 
 ```ts
   handlerIpcMain.handle('runs:list', async () => {
-    const host = bookManager.getCurrentHost()
-    return host ? handleRunsList(host.runArchiveStore) : []
+    const current = bookManager.getCurrent()
+    return current ? handleRunsList(current.host.runArchiveStore) : []
   })
   handlerIpcMain.handle('runs:read', async (_e, input: IpcRequest['runs:read']) => {
-    const host = bookManager.getCurrentHost()
-    if (!host) throw new Error('no active book')
-    return handleRunsRead(host.runArchiveStore, input)
+    const current = bookManager.getCurrent()
+    if (!current) throw new Error('no active book')
+    return handleRunsRead(current.host.runArchiveStore, input)
   })
 ```
-
-> Exact accessor names (`getCurrentHost`, `host.pipeline`, `host.runArchiveStore`)
-> depend on how book-manager surfaces the host — match the existing pattern used
-> to reach `pipeline` for begin-chapter. If pipeline-handlers already holds a
-> pipeline reference, thread `runArchiveStore` the same way.
 
 - [ ] **Step 4: Run tests + full desktop suite + typecheck (regression red line)**
 
