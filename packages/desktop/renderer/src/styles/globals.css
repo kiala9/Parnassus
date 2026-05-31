@@ -2995,7 +2995,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color: var(--text-1);
 }
 
-/* --- Routing Overlay Panel (Sub-project C) --- */
+/* --- Routing Overlay Panel v2 (Overview ritual ring + Details agent timeline) --- */
 .routing-popover{
   position:fixed;
   top:calc(var(--h-title-bar) + 46px);
@@ -3010,22 +3010,18 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   display:flex;flex-direction:column;
   animation:popover-in var(--t-fast) var(--ease-out);
 }
-.rtp-head{padding:10px 10px 8px}
+.rtp-head{padding:10px 10px 8px;min-height:18px}
 .rtp-head-title{font:600 13px var(--font-sans);color:var(--text-1)}
 .rtp-head-sub{font:400 11px var(--font-sans);color:var(--text-4);margin-top:2px}
-.rtp-list{
-  display:flex;flex-direction:column;
-  overflow-y:auto;min-height:0;
-  scrollbar-width:thin;scrollbar-color:var(--surface-hover-strong) transparent;
+.rtp-back{
+  display:inline-flex;align-items:center;gap:5px;
+  background:none;border:none;padding:0;margin:0;cursor:pointer;
+  font:600 13px var(--font-sans);color:var(--text-1);
 }
-.rtp-agent{padding:9px 10px;border-radius:var(--r-md)}
-.rtp-agent:hover{background:var(--surface-hover-subtle)}
-.rtp-agent-head{display:flex;align-items:baseline;gap:8px;margin-bottom:7px}
-.rtp-agent-muse{
-  font-family:'Songti SC','STSong','SimSun','Noto Serif CJK SC',serif;
-  font-weight:700;font-size:15px;line-height:1;color:var(--text-1);
-}
-.rtp-models{display:flex;flex-direction:column;gap:5px}
+.rtp-back svg{transform:rotate(180deg);color:var(--text-4);transition:color var(--t-fast)}
+.rtp-back:hover svg{color:var(--brand)}
+
+/* shared model row (details rows) */
 .rtp-model{
   display:flex;align-items:center;gap:8px;
   padding:6px 11px 6px 7px;
@@ -3036,29 +3032,153 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .rtp-model.is-primary .rtp-model-name{color:var(--text-1)}
 .rtp-logo{flex-shrink:0;border-radius:4px;object-fit:contain}
 [data-theme="dark"] .rtp-logo.is-mono{filter:invert(1) brightness(1.6)}
-.rtp-logo-fallback{
-  width:15px;height:15px;flex-shrink:0;border-radius:4px;
-  background:var(--surface-hover-strong);
-}
+.rtp-logo-fallback{width:15px;height:15px;flex-shrink:0;border-radius:4px;background:var(--surface-hover-strong)}
 .rtp-star{display:inline-flex;align-items:center;color:#f0c040;flex-shrink:0}
 .rtp-model-name{
   flex:1;min-width:0;
   font:500 12px var(--font-sans);color:var(--text-2);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-.rtp-empty{font:400 11px var(--font-mono);color:var(--text-4);opacity:.7;padding:2px 0}
+
+/* --- Overview: default model + ritual ring --- */
+/* Ring geometry is px-based (chip offset = --dx/--dy from center) so it stays a
+   true circle regardless of the popover's width/height — never an ellipse. */
+.rtp-overview{padding:2px 4px 6px;overflow:hidden}
+.rtp-ring{position:relative;width:100%;height:248px}
+.rtp-ring-track{
+  position:absolute;left:50%;top:50%;width:208px;height:208px;
+  transform:translate(-50%,-50%);border-radius:50%;
+  border:1px dashed var(--border-default);opacity:.55;
+  animation:rtp-track-in .4s var(--ease-out) backwards;
+}
+/* broadcast: a ring that radiates from the center model icon out to the muses */
+.rtp-broadcast{
+  position:absolute;left:50%;top:50%;width:200px;height:200px;border-radius:50%;
+  border:1.5px solid var(--brand);pointer-events:none;opacity:0;
+  transform:translate(-50%,-50%) scale(.16);
+  animation:rtp-broadcast 4.6s ease-in-out 1.2s infinite;
+}
+.rtp-broadcast-2{animation-delay:3.5s}
+.rtp-chip{
+  position:absolute;left:50%;top:50%;
+  transform:translate(
+    calc(-50% + var(--dx) + var(--ux) * var(--wamp) * var(--bob)),
+    calc(-50% + var(--dy) + var(--uy) * var(--wamp) * var(--bob))
+  );
+  max-width:80px;padding:3px 9px;border-radius:999px;
+  background:var(--color-panel);border:1px solid var(--border-default);
+  font:600 10px var(--font-sans);color:var(--text-3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;
+  transition:color var(--t-fast),border-color var(--t-fast),background var(--t-fast),box-shadow var(--t-fast);
+  animation:
+    rtp-chip-in .34s var(--ease-out) calc(var(--i) * 30ms + 60ms) backwards,
+    rtp-bob var(--wdur,3s) ease-in-out var(--wdelay,0s) infinite,
+    rtp-ping 4.6s ease-in-out 1.2s infinite;
+}
+.rtp-chip:hover{
+  color:var(--brand);border-color:var(--brand-border);background:var(--brand-soft);
+  box-shadow:0 2px 8px -2px var(--brand-border);
+  transform:translate(
+    calc(-50% + var(--dx) + var(--ux) * var(--wamp) * var(--bob)),
+    calc(-50% + var(--dy) + var(--uy) * var(--wamp) * var(--bob))
+  ) scale(1.07);
+}
+.rtp-ring-center{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  display:flex;flex-direction:column;align-items:center;gap:3px;
+  width:130px;text-align:center;pointer-events:none;
+  animation:rtp-center-in .3s var(--ease-out) backwards;
+}
+.rtp-center-id{
+  display:flex;flex-direction:column;align-items:center;gap:3px;
+  animation:rtp-swap .32s var(--ease-out);
+}
+.rtp-center-logo{border-radius:7px;object-fit:contain}
+[data-theme="dark"] .rtp-logo.is-mono,
+[data-theme="dark"] .rtp-center-logo.is-mono{filter:invert(1) brightness(1.6)}
+.rtp-center-name{display:inline-flex;align-items:center;gap:4px;font:600 14px var(--font-sans);color:var(--text-1)}
+.rtp-center-name svg{color:#f0c040;flex-shrink:0}
+.rtp-center-meta{font:400 10px var(--font-mono);color:var(--text-4);letter-spacing:.01em}
+
+/* --- Details: agent-centric timeline --- */
+.rtp-details{
+  position:relative;padding:2px 8px 6px;overflow-y:auto;overflow-x:hidden;min-height:0;
+  scrollbar-width:thin;scrollbar-color:var(--surface-hover-strong) transparent;
+}
+.rtp-watermark{
+  position:absolute;right:-26px;top:22px;width:184px;height:184px;
+  object-fit:contain;opacity:.05;pointer-events:none;filter:grayscale(1);
+  animation:rtp-watermark-in .42s var(--ease-out) backwards;
+}
+[data-theme="dark"] .rtp-watermark{opacity:.08;filter:grayscale(1) invert(1) brightness(1.4)}
+.rtp-details-status{font:400 10px var(--font-mono);color:var(--text-4);margin:0 0 10px 3px;letter-spacing:.02em}
+.rtp-timeline{list-style:none;margin:0;padding:0;position:relative}
+.rtp-timeline::before{
+  content:"";position:absolute;left:5px;top:4px;bottom:8px;width:1px;background:var(--border-default);
+  transform-origin:top;animation:rtp-line-in .5s var(--ease-out) backwards;
+}
+.rtp-tl-node{
+  position:relative;padding:0 4px 13px 20px;
+  animation:rtp-node-in .26s var(--ease-out) backwards;
+  animation-delay:calc(var(--i) * 30ms + 80ms);
+}
+.rtp-tl-agent{display:flex;align-items:center;gap:7px;margin-bottom:5px}
+.rtp-tl-dot{
+  position:absolute;left:0;top:1px;width:11px;height:11px;border-radius:50%;
+  background:var(--color-panel);border:2px solid var(--brand);box-sizing:border-box;
+}
+.rtp-tl-node.is-inherited .rtp-tl-dot{border-color:var(--border-default)}
+.rtp-tl-node.is-focused .rtp-tl-dot{box-shadow:0 0 0 3px var(--brand-soft)}
+.rtp-tl-label{font:600 12px var(--font-sans);color:var(--brand);letter-spacing:.01em}
+.rtp-tl-node.is-inherited .rtp-tl-label{color:var(--text-3)}
+.rtp-tl-node.is-focused .rtp-tl-label{text-decoration:underline;text-underline-offset:3px}
+.rtp-tl-rows{
+  display:flex;flex-direction:column;gap:5px;
+  animation:rtp-rows-in .26s var(--ease-out) backwards;
+  animation-delay:calc(var(--i) * 30ms + 120ms);
+}
+.rtp-tl-default{font:400 11px var(--font-mono);color:var(--text-4);opacity:.75;padding-left:1px}
+
+/* footer link */
 .rtp-link{
   display:flex;align-items:center;justify-content:space-between;gap:6px;
   margin:6px 4px 4px;padding:9px 11px;
-  background:transparent;
-  border:1px solid var(--border-subtle);border-radius:var(--r-md);
-  color:var(--text-2);font:500 12px var(--font-sans);
-  cursor:pointer;transition:all var(--t-fast);
+  background:transparent;border:1px solid var(--border-subtle);border-radius:var(--r-md);
+  color:var(--text-2);font:500 12px var(--font-sans);cursor:pointer;transition:all var(--t-fast);
 }
 .rtp-link:hover{border-color:var(--brand-border);color:var(--brand);background:var(--brand-soft)}
+.rtp-link svg{transition:transform var(--t-fast)}
+.rtp-link:hover svg{transform:translateX(2px)}
 
 /* --- Routing trigger button (util bar) --- */
 .util-btn-routing{white-space:nowrap}
 .util-btn-routing svg{color:var(--brand)}
+
+/* --- Motion: chips radiate in, idle-float radially, and pulse on each broadcast --- */
+@property --bob{syntax:"<number>";inherits:false;initial-value:0}
+@keyframes rtp-chip-in{from{opacity:0;transform:translate(-50%,-50%) scale(.4)}}
+@keyframes rtp-track-in{from{opacity:0;transform:translate(-50%,-50%) scale(.8)}}
+@keyframes rtp-center-in{from{opacity:0;transform:translate(-50%,-50%) scale(.9)}}
+@keyframes rtp-watermark-in{from{opacity:0;transform:scale(.55)}}
+@keyframes rtp-line-in{from{transform:scaleY(0)}}
+@keyframes rtp-node-in{from{opacity:0;transform:translateY(-8px)}}
+@keyframes rtp-rows-in{from{opacity:0;transform:translateX(18px)}}
+/* idle radial float — --bob in [-1,1] pushes each pill out/in along its radius */
+@keyframes rtp-bob{0%,100%{--bob:-1}50%{--bob:1}}
+/* broadcast — ring expands from the icon out to the orbit, easing in and out */
+@keyframes rtp-broadcast{
+  0%{transform:translate(-50%,-50%) scale(.16);opacity:0}
+  18%{opacity:.45}
+  100%{transform:translate(-50%,-50%) scale(1);opacity:0}
+}
+/* pill catches the broadcast as it arrives */
+@keyframes rtp-ping{0%,80%,100%{box-shadow:0 0 0 0 transparent}90%{box-shadow:0 0 0 2px var(--brand-soft)}}
+/* center model swaps in when the routing default changes (synced with the composer menu) */
+@keyframes rtp-swap{from{opacity:0;transform:translateY(5px) scale(.94)}}
+@media (prefers-reduced-motion: reduce){
+  .routing-popover,.rtp-chip,.rtp-ring-track,.rtp-broadcast,.rtp-ring-center,.rtp-center-id,
+  .rtp-watermark,.rtp-timeline::before,.rtp-tl-node,.rtp-tl-rows{animation:none}
+  .rtp-chip:hover{transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy)))}
+}
 
 
