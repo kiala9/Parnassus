@@ -39,6 +39,22 @@ export const AuditModuleSchema = z.enum([
 
 export type AuditModule = z.infer<typeof AuditModuleSchema>;
 
+/**
+ * P6-3a: where in the chapter prose an audit issue applies, so 3b can inline
+ * the comment card at the offending line. Computed deterministically at audit
+ * time from the issue's `evidence` quote (see writing-core computeAnchor).
+ */
+export const AuditAnchorSchema = z.object({
+  /** 1-based line number in the chapter prose where the issue applies. */
+  line: z.number().int().positive().optional(),
+  /** Optional char offsets (into the full prose) for finer placement. */
+  charStart: z.number().int().nonnegative().optional(),
+  charEnd: z.number().int().nonnegative().optional(),
+  /** How confidently the evidence quote was located in the prose. */
+  matchQuality: z.enum(["exact", "fuzzy", "none"]),
+});
+export type AuditAnchor = z.infer<typeof AuditAnchorSchema>;
+
 export const AuditIssueSchema = z.object({
   id: z.string(), // stable per-issue id so UI can track selection
   severity: SeveritySchema,
@@ -55,6 +71,9 @@ export const AuditIssueSchema = z.object({
   // back-compat with legacy single-call auditor output and existing tests;
   // the new orchestrator ALWAYS stamps this on issues it emits.
   module: AuditModuleSchema.optional(),
+  // P6-3a: where in the chapter prose this issue applies, so 3b can inline
+  // the comment card at the offending line. Optional for back-compat.
+  anchor: AuditAnchorSchema.optional(),
 });
 
 export const AuditReportSchema = z.object({
