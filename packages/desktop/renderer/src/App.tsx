@@ -97,6 +97,13 @@ function AppContent() {
     }
   }, [chapterRunInFlight, bookbibleRunInFlight])
 
+  // A staged run is owned by the Transcript, not the drawer. When a chapter run
+  // stages, close the live-monitor drawer (it renders nothing for staged anyway)
+  // so the top-bar pipeline toggle state stays honest.
+  useEffect(() => {
+    if (runState.status === 'staged') setDrawerVisible(false)
+  }, [runState.status])
+
   // Routing overlay and pipeline drawer are mutually exclusive top-bar layers.
   // Closing routing when the drawer opens covers both manual toggle and the
   // auto-open on run above.

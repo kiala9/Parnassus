@@ -156,7 +156,10 @@ export function PipelineRunDrawer({
     )
   }
 
-  if (chapterState !== null) {
+  // The drawer is a live run monitor. Staged runs are owned exclusively by the
+  // Transcript (store-authoritative + the purge button). Never render staged
+  // here, so a lingering runState cannot resurrect the staged view on reopen.
+  if (chapterState !== null && chapterState.status !== 'staged') {
     return (
       <ChapterRunView
         state={chapterState}
@@ -201,8 +204,7 @@ function ChapterRunView({
   const isTerminal =
     state.status === 'completed' ||
     state.status === 'errored' ||
-    state.status === 'aborted' ||
-    state.status === 'staged'
+    state.status === 'aborted'
 
   return (
     <aside className="pipeline-run-drawer" role="status" aria-live="polite">
@@ -245,13 +247,6 @@ function ChapterRunView({
         revisionCount={cardData?.revisionCount ?? null}
         progress={progress}
       />
-
-      {state.status === 'staged' && (
-        <div className="prd-staged">
-          <strong>已暂存</strong>
-          <span>运行现场已保留，可从 Transcript 清除暂存记录。</span>
-        </div>
-      )}
 
       {state.error && (
         <ErrorBlock

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup } from '@testing-library/react'
 import { PipelineRunDrawer } from './PipelineRunDrawer'
 
 afterEach(() => {
@@ -198,8 +198,8 @@ describe('PipelineRunDrawer', () => {
     expect(scrollSpy).toHaveBeenCalled()
   })
 
-  it('renders staged chapter runs as terminal, not in-progress', () => {
-    render(
+  it('renders nothing for staged chapter runs (Transcript owns staged)', () => {
+    const { container } = render(
       <PipelineRunDrawer
         chapterState={makeChapterState({ status: 'staged', phase: 'planning' }) as any}
         bookbibleState={null}
@@ -208,26 +208,23 @@ describe('PipelineRunDrawer', () => {
         onDismiss={noop}
       />,
     )
-
-    expect(screen.getByText('已暂存')).toBeInTheDocument()
-    expect(screen.queryByText('进行中')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '中止' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '关闭' })).toBeInTheDocument()
+    expect(container.firstChild).toBeNull()
+    expect(screen.queryByText('已暂存')).not.toBeInTheDocument()
   })
 
-  it('dismisses staged chapter runs from the drawer', () => {
-    const onDismiss = vi.fn()
-    render(
+  it('still renders errored chapter runs (pre-flight failures have no Transcript tab)', () => {
+    const { container } = render(
       <PipelineRunDrawer
-        chapterState={makeChapterState({ status: 'staged', phase: 'planning' }) as any}
+        chapterState={makeChapterState({
+          status: 'errored',
+          error: { phase: 'pre-flight', message: 'no active provider', retriable: false },
+        }) as any}
         bookbibleState={null}
         onResolveRevise={noop}
         onAbort={noop}
-        onDismiss={onDismiss}
+        onDismiss={noop}
       />,
     )
-
-    fireEvent.click(screen.getByRole('button', { name: '关闭' }))
-    expect(onDismiss).toHaveBeenCalled()
+    expect(container.querySelector('.chc-card')).toBeInTheDocument()
   })
 })
