@@ -1,5 +1,27 @@
 import type { AuditReport, AuditIssue, RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
 
+/**
+ * The PipelinePhase values that actually run an agent and produce streamed
+ * text. Every other phase (the `awaiting_*` gates plus `applying` /
+ * `completed` / `idle` / `failed`) is a no-content transition: the main
+ * process and the live hook both emit a stage-entered for them, but they
+ * never stream a delta. We skip them here so the transcript shows a stage
+ * block per real agent run instead of a wall of empty gate blocks.
+ *
+ * Shared so the canvas progress-jump (ProgressSection / PipelineRunDrawer)
+ * can mark only these rows as jumpable — those are the only phases with a
+ * transcript anchor to scroll to.
+ */
+export const CONTENT_PHASES: ReadonlySet<string> = new Set([
+  'planning',
+  'composing',
+  'writing',
+  'extracting',
+  'reconciling',
+  'auditing',
+  'revising',
+])
+
 export interface AnchoredIssue {
   issue: AuditIssue
   line?: number // 1-based into the bound stage's textLines
@@ -68,6 +90,11 @@ export function reduceRunEvents(events: readonly RunArchiveEvent[], meta: RunMet
   for (const ev of events) {
     switch (ev.type) {
       case 'stage-entered': {
+        // Only content phases produce streamed text. Gate / non-content
+        // phases (awaiting_*, applying, completed, idle, failed) emit a
+        // stage-entered too, but never a delta — skip them so the
+        // transcript isn't padded with empty stage blocks.
+        if (!CONTENT_PHASES.has(ev.stage)) break
         curIdx = ensureStage(ev.stage, ev.agent)
         break
       }

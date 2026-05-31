@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { reduceRunEvents, type RunView } from './run-view.js'
+import { reduceRunEvents, CONTENT_PHASES, type RunView } from './run-view.js'
 import type { RunMeta } from '@muses/writing-contracts'
 
 const meta: RunMeta = {
@@ -57,6 +57,57 @@ describe('reduceRunEvents — stages + text', () => {
     ], meta)
     expect(v.stages[0]!.stage).toBe('planning')
     expect(v.stages[0]!.textLines).toEqual(['纲要一'])
+  })
+})
+
+describe('reduceRunEvents — gate-phase filtering', () => {
+  it('CONTENT_PHASES contains exactly the 7 content-producing phases', () => {
+    expect([...CONTENT_PHASES].sort()).toEqual(
+      ['auditing', 'composing', 'extracting', 'planning', 'reconciling', 'revising', 'writing'].sort(),
+    )
+  })
+
+  it('creates NO stage for gate / non-content stage-entered events', () => {
+    const v = reduceRunEvents([
+      { type: 'stage-entered', t: 0, stage: 'awaiting_plan', agent: 'awaiting_plan' },
+      { type: 'stage-entered', t: 1, stage: 'awaiting_compose', agent: 'awaiting_compose' },
+      { type: 'stage-entered', t: 2, stage: 'applying', agent: 'applying' },
+      { type: 'stage-entered', t: 3, stage: 'completed', agent: 'completed' },
+    ], meta)
+    expect(v.stages).toEqual([])
+  })
+
+  it('still creates stages for content phases like writing / auditing', () => {
+    const v = reduceRunEvents([
+      { type: 'stage-entered', t: 0, stage: 'awaiting_write', agent: 'awaiting_write' },
+      { type: 'stage-entered', t: 1, stage: 'writing', agent: 'writer' },
+      { type: 'stage-entered', t: 2, stage: 'awaiting_audit', agent: 'awaiting_audit' },
+      { type: 'stage-entered', t: 3, stage: 'auditing', agent: 'auditor' },
+    ], meta)
+    expect(v.stages.map((s) => s.stage)).toEqual(['writing', 'auditing'])
+  })
+
+  it('ignores stage-exited for non-content phases without throwing or mutating', () => {
+    const v = reduceRunEvents([
+      { type: 'stage-entered', t: 0, stage: 'writing', agent: 'writer' },
+      { type: 'delta', t: 1, stage: 'writing', agent: 'writer', kind: 'text', text: 'L1' },
+      { type: 'stage-entered', t: 2, stage: 'applying', agent: 'applying' },
+      { type: 'stage-exited', t: 3, stage: 'applying', model: 'm', cost: 0.5 },
+      { type: 'stage-exited', t: 4, stage: 'writing', model: 'm', tokens: { prompt: 1, completion: 2 }, cost: 0.01 },
+    ], meta)
+    expect(v.stages).toHaveLength(1)
+    expect(v.stages[0]!.stage).toBe('writing')
+    expect(v.stages[0]!.running).toBe(false)
+    expect(v.stages[0]!.meta.cost).toBe(0.01)
+  })
+
+  it('defensively opens a stage when a delta arrives for an unopened content phase', () => {
+    const v = reduceRunEvents([
+      { type: 'delta', t: 0, stage: 'composing', agent: 'composer', kind: 'text', text: '上下文' },
+    ], meta)
+    expect(v.stages).toHaveLength(1)
+    expect(v.stages[0]!.stage).toBe('composing')
+    expect(v.stages[0]!.textLines).toEqual(['上下文'])
   })
 })
 
