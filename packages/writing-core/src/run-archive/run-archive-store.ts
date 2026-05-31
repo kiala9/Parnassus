@@ -11,16 +11,27 @@ import type {
   RunArchiveEvent,
   RunIndexEntry,
   RunMeta,
+  RunStageCheckpoint,
 } from "@muses/writing-contracts";
 
 export type {
   RunArchiveEvent,
   RunIndexEntry,
   RunMeta,
+  RunStageCheckpoint,
 } from "@muses/writing-contracts";
 
 export interface RunPurgeResult {
   readonly purgedRefs: number;
+}
+
+export interface RunCheckpointInput {
+  /** Metadata envelope. `productRef` is the run-relative path of the json file. */
+  readonly checkpoint: RunStageCheckpoint;
+  /** Structured product serialized into the checkpoint json. */
+  readonly productJson: unknown;
+  /** Optional prose sidecar written to `<base>.text.md` (human-readable). */
+  readonly productText?: string;
 }
 
 export interface RunArchiveStore {
@@ -32,6 +43,12 @@ export interface RunArchiveStore {
   finalizeRun(meta: RunMeta): void;
   /** Tombstone a staged run and remove recovery-only artifacts. */
   purgeRun(runId: string): RunPurgeResult;
+  /** Persist a stage product as a recovery checkpoint. Best-effort; never throws. */
+  writeCheckpoint(runId: string, input: RunCheckpointInput): void;
+  /** Checkpoint metadata for a run, in write order. */
+  readCheckpoints(runId: string): readonly RunStageCheckpoint[];
+  /** The structured product json for a checkpoint (by productRef). */
+  readCheckpointProduct(runId: string, productRef: string): unknown;
   /** Newest-first list of recorded runs. */
   list(): readonly RunIndexEntry[];
   /** Full event stream for a run (for replay). */
@@ -48,6 +65,13 @@ export class NoopRunArchiveStore implements RunArchiveStore {
   purgeRun(_runId: string): RunPurgeResult {
     return { purgedRefs: 0 };
   }
+  writeCheckpoint(_runId: string, _input: RunCheckpointInput): void {}
+  readCheckpoints(_runId: string): readonly RunStageCheckpoint[] {
+    return [];
+  }
+  readCheckpointProduct(_runId: string, _productRef: string): unknown {
+    return undefined;
+  }
   list(): readonly RunIndexEntry[] {
     return [];
   }
@@ -63,6 +87,8 @@ export class NoopRunArchiveStore implements RunArchiveStore {
 export class InMemoryRunArchiveStore implements RunArchiveStore {
   private readonly metas = new Map<string, RunMeta>();
   private readonly events = new Map<string, RunArchiveEvent[]>();
+  private readonly checkpoints = new Map<string, RunStageCheckpoint[]>();
+  private readonly products = new Map<string, unknown>();
 
   beginRun(meta: RunMeta): void {
     this.metas.set(meta.runId, meta);
@@ -93,7 +119,20 @@ export class InMemoryRunArchiveStore implements RunArchiveStore {
       endedAt,
       status: "purged",
     });
+    this.checkpoints.delete(runId);
     return { purgedRefs };
+  }
+  writeCheckpoint(runId: string, input: RunCheckpointInput): void {
+    const arr = this.checkpoints.get(runId) ?? [];
+    arr.push(input.checkpoint);
+    this.checkpoints.set(runId, arr);
+    this.products.set(`${runId}::${input.checkpoint.productRef}`, input.productJson);
+  }
+  readCheckpoints(runId: string): readonly RunStageCheckpoint[] {
+    return this.checkpoints.get(runId) ?? [];
+  }
+  readCheckpointProduct(runId: string, productRef: string): unknown {
+    return this.products.get(`${runId}::${productRef}`);
   }
   list(): readonly RunIndexEntry[] {
     return [...this.metas.values()]

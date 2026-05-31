@@ -59,4 +59,40 @@ describe("InMemoryRunArchiveStore", () => {
     expect(s.list().map((entry) => entry.runId)).toEqual([]);
     expect(s.readEvents("r1").some((event) => event.type === "run-purged")).toBe(true);
   });
+
+  it("writeCheckpoint stores metadata and product, readable back", () => {
+    const s = new InMemoryRunArchiveStore();
+    s.beginRun(meta({ runId: "r1", status: "running" }));
+
+    s.writeCheckpoint("r1", {
+      checkpoint: {
+        runId: "r1",
+        chapter: 12,
+        stage: "writing",
+        agent: "writer",
+        attempt: 1,
+        status: "completed",
+        productKind: "chapter-draft",
+        productRef: "checkpoints/writing-attempt-1.json",
+        startedAt: 1000,
+        endedAt: 2000,
+      },
+      productJson: { chapterTitle: "T", chapterText: "正文" },
+      productText: "正文",
+    });
+
+    const list = s.readCheckpoints("r1");
+    expect(list).toHaveLength(1);
+    expect(list[0].productKind).toBe("chapter-draft");
+    expect(s.readCheckpointProduct("r1", "checkpoints/writing-attempt-1.json")).toEqual({
+      chapterTitle: "T",
+      chapterText: "正文",
+    });
+  });
+
+  it("readCheckpoints returns empty for a run with none", () => {
+    const s = new InMemoryRunArchiveStore();
+    s.beginRun(meta({ runId: "r2", status: "running" }));
+    expect(s.readCheckpoints("r2")).toEqual([]);
+  });
 });
