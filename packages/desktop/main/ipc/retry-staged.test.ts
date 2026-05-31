@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryRunArchiveStore } from "@muses/writing-core";
-import { latestCheckpoint, buildResumeFromCheckpoints } from "./retry-staged.js";
+import {
+  latestCheckpoint,
+  buildResumeFromCheckpoints,
+  extractStagePartial,
+} from "./retry-staged.js";
 
 function seedRun(store: InMemoryRunArchiveStore, runId: string): void {
   store.beginRun({
@@ -162,5 +166,65 @@ describe("buildResumeFromCheckpoints", () => {
     });
 
     expect(() => buildResumeFromCheckpoints(store, runId, "revising")).toThrow(/checkpoint.*plan/i);
+  });
+});
+
+describe("extractStagePartial", () => {
+  it("concatenates text deltas for the failed stage", () => {
+    const store = new InMemoryRunArchiveStore();
+    store.beginRun({
+      runId: "rp",
+      chapter: 5,
+      bookId: "b",
+      startedAt: 0,
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "writing",
+        recoverable: true,
+        availableActions: ["resume", "retry", "purge"],
+      },
+      recordingComplete: true,
+    });
+    store.appendEvent("rp", {
+      type: "stage-entered",
+      t: 1,
+      stage: "writing",
+      agent: "writer",
+    });
+    store.appendEvent("rp", {
+      type: "delta",
+      t: 2,
+      stage: "writing",
+      agent: "writer",
+      kind: "text",
+      text: "第一段。",
+    });
+    store.appendEvent("rp", {
+      type: "delta",
+      t: 3,
+      stage: "writing",
+      agent: "writer",
+      kind: "thinking",
+      text: "(思考)",
+    });
+    store.appendEvent("rp", {
+      type: "delta",
+      t: 4,
+      stage: "writing",
+      agent: "writer",
+      kind: "text",
+      text: "第二段。",
+    });
+    store.appendEvent("rp", {
+      type: "delta",
+      t: 5,
+      stage: "auditing",
+      agent: "auditor",
+      kind: "text",
+      text: "无关",
+    });
+
+    expect(extractStagePartial(store, "rp", "writing")).toBe("第一段。第二段。");
   });
 });

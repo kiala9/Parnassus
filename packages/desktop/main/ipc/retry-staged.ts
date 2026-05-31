@@ -20,6 +20,21 @@ export function latestCheckpoint(
   return best;
 }
 
+/** Reconstruct the text emitted for a stage before failure from events.jsonl. */
+export function extractStagePartial(
+  store: RunArchiveStore,
+  runId: string,
+  stage: PipelinePhase,
+): string {
+  let out = "";
+  for (const event of store.readEvents(runId)) {
+    if (event.type === "delta" && event.stage === stage && event.kind === "text") {
+      out += event.text;
+    }
+  }
+  return out;
+}
+
 export interface ResumePlan {
   readonly runId: string;
   readonly chapter: number;
@@ -33,6 +48,7 @@ export interface ResumePlan {
     reconcilerProposal?: StatePatchProposal;
     auditReport?: AuditReport;
   };
+  readonly continuation?: { stage: PipelinePhase; partialOutput: string };
   /** Inputs the live downstream stages need, reconstructed from checkpoints. */
   readonly products: {
     memo?: string;
