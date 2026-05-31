@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { RunArchiveEventSchema, RunMetaSchema } from "./run-archive.js";
+import { RunArchiveEventSchema, RunMetaSchema, RunStageCheckpointSchema } from "./run-archive.js";
 
 describe("RunArchiveEvent", () => {
   it("parses each event variant by discriminator", () => {
@@ -88,5 +88,53 @@ describe("RunArchiveEvent", () => {
       terminated: "staged",
       totals: { tokens: { prompt: 1, completion: 2 }, cost: 0.01, durationMs: 31 },
     }).terminated).toBe("staged");
+  });
+
+  it("parses a stage checkpoint", () => {
+    const cp = RunStageCheckpointSchema.parse({
+      runId: "r1",
+      chapter: 12,
+      stage: "writing",
+      agent: "writer",
+      attempt: 1,
+      status: "completed",
+      productKind: "chapter-draft",
+      productRef: "checkpoints/writing-attempt-1.json",
+      startedAt: 1000,
+      endedAt: 2000,
+    });
+    expect(cp.productKind).toBe("chapter-draft");
+    expect(cp.attempt).toBe(1);
+  });
+
+  it("rejects a non-positive checkpoint attempt", () => {
+    expect(() =>
+      RunStageCheckpointSchema.parse({
+        runId: "r1",
+        chapter: 12,
+        stage: "writing",
+        agent: "writer",
+        attempt: 0,
+        status: "completed",
+        productKind: "chapter-draft",
+        productRef: "checkpoints/writing-attempt-0.json",
+        startedAt: 1000,
+      }),
+    ).toThrow();
+  });
+
+  it("parses a checkpoint-written archive event", () => {
+    expect(
+      RunArchiveEventSchema.parse({
+        type: "checkpoint-written",
+        t: 40,
+        runId: "r1",
+        stage: "auditing",
+        attempt: 1,
+        productKind: "audit-report",
+        productRef: "checkpoints/auditing-attempt-1.json",
+        status: "completed",
+      }).type,
+    ).toBe("checkpoint-written");
   });
 });

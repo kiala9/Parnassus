@@ -43,6 +43,43 @@ export const RunStagedInfoSchema = z.object({
 });
 export type RunStagedInfo = z.infer<typeof RunStagedInfoSchema>;
 
+export const CheckpointStatusSchema = z.enum([
+  "partial",
+  "completed",
+  "failed",
+  "released",
+]);
+export type CheckpointStatus = z.infer<typeof CheckpointStatusSchema>;
+
+export const CheckpointProductKindSchema = z.enum([
+  "plan",
+  "composer-context",
+  "chapter-draft",
+  "extractor-output",
+  "reconciler-proposal",
+  "audit-report",
+  "revision-draft",
+  "consolidation-proposal",
+]);
+export type CheckpointProductKind = z.infer<typeof CheckpointProductKindSchema>;
+
+export const RunStageCheckpointSchema = z.object({
+  runId: z.string(),
+  chapter: z.number().int().nonnegative(),
+  stage: z.string(),
+  agent: z.string(),
+  attempt: z.number().int().positive(),
+  status: CheckpointStatusSchema,
+  productKind: CheckpointProductKindSchema,
+  productRef: z.string(),
+  sessionId: z.string().optional(),
+  parentSessionId: z.string().optional(),
+  startedAt: z.number().int().nonnegative(),
+  endedAt: z.number().int().nonnegative().optional(),
+  errorMessage: z.string().optional(),
+});
+export type RunStageCheckpoint = z.infer<typeof RunStageCheckpointSchema>;
+
 const TokensSchema = z.object({
   prompt: z.number().int().nonnegative(),
   completion: z.number().int().nonnegative(),
@@ -99,6 +136,16 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     runId: z.string(),
     chapter: z.number().int().nonnegative(),
     purgedRefs: z.number().int().nonnegative(),
+  }),
+  z.object({
+    type: z.literal("checkpoint-written"),
+    t: z.number().int().nonnegative(),
+    runId: z.string(),
+    stage: z.string(),
+    attempt: z.number().int().positive(),
+    productKind: CheckpointProductKindSchema,
+    productRef: z.string(),
+    status: CheckpointStatusSchema,
   }),
   z.object({
     type: z.literal("run-ended"),
