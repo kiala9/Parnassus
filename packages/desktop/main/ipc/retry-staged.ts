@@ -134,6 +134,7 @@ export function buildResumeFromCheckpoints(
       need(reconcilerProduct !== undefined, "reconciler-proposal");
       break;
     case "revising":
+      need(planProduct?.body !== undefined, "plan");
       need(writerProduct?.chapterText !== undefined, "chapter-draft");
       need(auditProduct !== undefined, "audit-report");
       break;

@@ -114,4 +114,53 @@ describe("buildResumeFromCheckpoints", () => {
 
     expect(() => buildResumeFromCheckpoints(store, "r2", "auditing")).toThrow(/checkpoint/i);
   });
+
+  it("throws for revising retry when the plan checkpoint is missing", () => {
+    const store = new InMemoryRunArchiveStore();
+    const runId = "r3";
+    store.beginRun({
+      runId,
+      chapter: 12,
+      bookId: "b1",
+      startedAt: 1000,
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "revising",
+        recoverable: true,
+        availableActions: ["purge", "retry"],
+      },
+      recordingComplete: true,
+    });
+    store.writeCheckpoint(runId, {
+      checkpoint: {
+        runId,
+        chapter: 12,
+        stage: "writing",
+        agent: "writer",
+        attempt: 1,
+        status: "completed",
+        productKind: "chapter-draft",
+        productRef: "checkpoints/writing-attempt-1.json",
+        startedAt: 0,
+      },
+      productJson: { chapterTitle: "T", chapterText: "正文草稿" },
+    });
+    store.writeCheckpoint(runId, {
+      checkpoint: {
+        runId,
+        chapter: 12,
+        stage: "auditing",
+        agent: "auditor",
+        attempt: 1,
+        status: "completed",
+        productKind: "audit-report",
+        productRef: "checkpoints/auditing-attempt-1.json",
+        startedAt: 0,
+      },
+      productJson: { reportId: "a1" },
+    });
+
+    expect(() => buildResumeFromCheckpoints(store, runId, "revising")).toThrow(/checkpoint.*plan/i);
+  });
 });
