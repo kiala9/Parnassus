@@ -16,6 +16,7 @@ type MockEmitter = {
   emitPhase: (e: { runId: string; phase: string; chapter: number | null }) => void
   emitRunError: (e: { runId: string; phase: string; message: string; retriable: boolean }) => void
   emitRunEnded: (e: { runId: string; kind: string; terminated: string }) => void
+  emitRunPurged: (e: { runId: string; chapter: number; purgedRefs: number }) => void
 }
 
 function setupMuses(): MockEmitter {
@@ -23,6 +24,7 @@ function setupMuses(): MockEmitter {
   let phaseCb: ((e: { runId: string; phase: string; chapter: number | null }) => void) | null = null
   let runErrorCb: ((e: { runId: string; phase: string; message: string; retriable: boolean }) => void) | null = null
   let runEndedCb: ((e: { runId: string; kind: string; terminated: string }) => void) | null = null
+  let runPurgedCb: ((e: { runId: string; chapter: number; purgedRefs: number }) => void) | null = null
   ;(window as unknown as { muses: unknown }).muses = {
     events: {
       onMusesEvent: (fn: (e: unknown) => void) => {
@@ -48,6 +50,10 @@ function setupMuses(): MockEmitter {
         runEndedCb = fn
         return () => { runEndedCb = null }
       },
+      onRunPurged: (fn: typeof runPurgedCb) => {
+        runPurgedCb = fn
+        return () => { runPurgedCb = null }
+      },
       onChapterSaved: () => () => {},
     },
     pipeline: {
@@ -61,6 +67,7 @@ function setupMuses(): MockEmitter {
     emitPhase: (e) => { phaseCb?.(e) },
     emitRunError: (e) => { runErrorCb?.(e) },
     emitRunEnded: (e) => { runEndedCb?.(e) },
+    emitRunPurged: (e) => { runPurgedCb?.(e) },
   }
 }
 
@@ -198,6 +205,21 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     })
   })
 
+  it('seeds chapter and first phase immediately after begin result', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(10)
+    })
+
+    expect(result.current.state).toMatchObject({
+      runId: 'run-1',
+      status: 'running',
+      chapter: 10,
+      phase: 'awaiting_plan',
+    })
+  })
+
   it('run-error pins phase to the failing phase so progress does not reset to 0/17', async () => {
     const { result } = renderHook(() => useBeginChapter())
 
@@ -237,5 +259,23 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     })
 
     expect(result.current.state.status).toBe('staged')
+  })
+
+  it('event:run-purged resets the purged chapter run state', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(10)
+    })
+
+    act(() => {
+      emitter.emitPhase({ runId: 'run-1', phase: 'planning', chapter: 10 })
+      emitter.emitRunEnded({ runId: 'run-1', kind: 'chapter', terminated: 'staged' })
+      emitter.emitRunPurged({ runId: 'run-1', chapter: 10, purgedRefs: 1 })
+    })
+
+    expect(result.current.state.status).toBe('idle')
+    expect(result.current.state.runId).toBeNull()
+    expect(result.current.state.chapter).toBeNull()
   })
 })

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { PipelineRunDrawer } from './PipelineRunDrawer'
 
 afterEach(() => {
@@ -196,5 +196,38 @@ describe('PipelineRunDrawer', () => {
     )
     screen.getByRole('button', { name: /跳转到 组装上下文/ }).click()
     expect(scrollSpy).toHaveBeenCalled()
+  })
+
+  it('renders staged chapter runs as terminal, not in-progress', () => {
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({ status: 'staged', phase: 'planning' }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+
+    expect(screen.getByText('已暂存')).toBeInTheDocument()
+    expect(screen.queryByText('进行中')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '中止' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '关闭' })).toBeInTheDocument()
+  })
+
+  it('dismisses staged chapter runs from the drawer', () => {
+    const onDismiss = vi.fn()
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({ status: 'staged', phase: 'planning' }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={onDismiss}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+    expect(onDismiss).toHaveBeenCalled()
   })
 })

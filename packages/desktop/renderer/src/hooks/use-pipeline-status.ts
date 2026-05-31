@@ -45,12 +45,16 @@ export function usePipelineStatus() {
     const offEnded = window.muses?.events.onRunEnded(() => {
       void refresh()
     })
+    const offPurged = window.muses?.events.onRunPurged?.(() => {
+      void refresh()
+    })
 
     return () => {
       cancelled = true
       offPhase?.()
       offCompleted?.()
       offEnded?.()
+      offPurged?.()
     }
   }, [])
 

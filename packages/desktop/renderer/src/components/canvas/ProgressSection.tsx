@@ -14,6 +14,7 @@ export interface ProgressSectionProps {
    */
   costByPhase?: Partial<Record<string, number>>
   onPhaseSelect?: (phase: string) => void
+  active?: boolean
   /**
    * Only these phases get a clickable jump button; the rest render as plain
    * rows. Gate phases have no transcript anchor to scroll to, so jumping
@@ -34,6 +35,7 @@ export function ProgressSection({
   phaseLabels,
   costByPhase,
   onPhaseSelect,
+  active = true,
   jumpablePhases,
 }: ProgressSectionProps) {
   const [collapsed, setCollapsed] = useState(false)
@@ -57,8 +59,8 @@ export function ProgressSection({
       {!collapsed && (
         <ul className="prs-body">
           {phases.map((p, i) => {
-            const isPast = i < currentPhaseIndex
-            const isCurrent = i === currentPhaseIndex
+            const isPast = active ? i < currentPhaseIndex : i <= currentPhaseIndex
+            const isCurrent = active && i === currentPhaseIndex
             const cls = isPast
               ? 'prs-phase prs-phase-done'
               : isCurrent

@@ -132,6 +132,8 @@
 .prd-tail{padding:8px 14px;font-family:var(--font-mono);max-height:88px;overflow-y:auto}
 .prd-tail-empty{color:var(--text-4);font-size:10px}
 .prd-tail-line{font:400 10.5px/1.55 var(--font-mono);color:var(--text-3)}
+.prd-staged{display:flex;flex-direction:column;gap:3px;padding:9px 14px;background:var(--brand-soft);border:1px solid var(--brand-border);border-radius:var(--r-sm);font:400 11.5px/1.5 var(--font-sans);color:var(--text-2)}
+.prd-staged strong{font:600 12px var(--font-sans);color:var(--brand)}
 .prd-error{padding:9px 14px;background:rgba(252,165,165,.12);border-top:1px solid rgba(252,165,165,.3);font:400 11.5px/1.5 var(--font-sans);color:#fca5a5}
 .prd-error-retriable{color:var(--brand);margin-left:4px}
 

@@ -152,6 +152,28 @@ export function useBeginChapter() {
     })
     if (offError) offs.push(offError)
 
+    const offStaged = window.muses?.events.onRunStaged?.((e) => {
+      setState((s) =>
+        s.runId === e.runId
+          ? {
+              ...s,
+              status: 'staged',
+              phase: e.phase,
+              chapter: e.chapter,
+              reviseGate: null,
+            }
+          : s,
+      )
+      pushTail(`staged · ${e.phase}`)
+    })
+    if (offStaged) offs.push(offStaged)
+
+    const offPurged = window.muses?.events.onRunPurged?.((e) => {
+      setState((s) => (s.runId === e.runId ? { ...INITIAL } : s))
+      pushTail(`purged · chapter ${e.chapter}`)
+    })
+    if (offPurged) offs.push(offPurged)
+
     const offCompleted = window.muses?.events.onRunCompleted((c) => {
       setState((s) =>
         s.runId === c.runId
@@ -291,8 +313,13 @@ export function useBeginChapter() {
     tag?: ChapterTagLite,
     metadata?: ChatMessageMetadata,
   ) => {
-    setState({ ...INITIAL })
     startTimeRef.current = Date.now()
+    setState({
+      ...INITIAL,
+      status: 'running',
+      phase: 'awaiting_plan',
+      chapter,
+    })
     try {
       const result = await window.muses?.pipeline.beginChapterFullRun({
         chapter,
@@ -302,7 +329,13 @@ export function useBeginChapter() {
           : {}),
       })
       if (!result) throw new Error('preload unavailable')
-      setState((s) => ({ ...s, runId: result.runId, status: 'running' }))
+      setState((s) => ({
+        ...s,
+        runId: result.runId,
+        status: 'running',
+        chapter,
+        phase: s.phase === 'idle' ? 'awaiting_plan' : s.phase,
+      }))
     } catch (e) {
       setState((s) => ({
         ...s,

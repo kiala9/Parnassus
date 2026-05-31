@@ -8,6 +8,7 @@ interface EventHandlers {
   phase?: ((p: { runId: string; phase: string; chapter: number | null }) => void) | undefined
   completed?: ((p: any) => void) | undefined
   ended?: ((p: { runId: string; kind: string; terminated: string }) => void) | undefined
+  purged?: ((p: { runId: string; chapter: number; purgedRefs: number }) => void) | undefined
 }
 
 function installMocks(statusSequence: PipelineStatus[]): { handlers: EventHandlers; statusMock: ReturnType<typeof vi.fn> } {
@@ -21,6 +22,7 @@ function installMocks(statusSequence: PipelineStatus[]): { handlers: EventHandle
       onPipelinePhase: (cb: any) => { handlers.phase = cb; return () => { handlers.phase = undefined } },
       onRunCompleted: (cb: any) => { handlers.completed = cb; return () => { handlers.completed = undefined } },
       onRunEnded: (cb: any) => { handlers.ended = cb; return () => { handlers.ended = undefined } },
+      onRunPurged: (cb: any) => { handlers.purged = cb; return () => { handlers.purged = undefined } },
     },
   } as any
   return { handlers, statusMock }
@@ -51,6 +53,23 @@ describe('usePipelineStatus', () => {
     // Simulate run error → main broadcasts event:run-ended
     act(() => {
       handlers.ended?.({ runId: 'r1', kind: 'chapter', terminated: 'errored' })
+    })
+
+    await waitFor(() => expect(result.current.phase).toBe('idle'))
+    expect(statusMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes when event:run-purged fires after staged cleanup', async () => {
+    const { handlers, statusMock } = installMocks([
+      { bookId: 'bk1', phase: 'planning', chapter: 10, chapterTag: null, hasPipeline: true, kind: 'chapter' },
+      { bookId: 'bk1', phase: 'idle', chapter: null, chapterTag: null, hasPipeline: true },
+    ])
+    const { result } = renderHook(() => usePipelineStatus())
+    await waitFor(() => expect(result.current.phase).toBe('planning'))
+    expect(handlers.purged).toBeDefined()
+
+    act(() => {
+      handlers.purged?.({ runId: 'r1', chapter: 10, purgedRefs: 1 })
     })
 
     await waitFor(() => expect(result.current.phase).toBe('idle'))

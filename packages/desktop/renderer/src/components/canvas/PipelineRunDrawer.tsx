@@ -194,6 +194,15 @@ function ChapterRunView({
   const progress = currentIdx < 0 ? 0 : (currentIdx + 1) / PHASES_ORDER.length
   const cardData = useChapterCardData(state.chapterPath)
   const outputs = usePipelineOutputs(state.chapterPath)
+  const isActive =
+    state.status === 'running' ||
+    state.status === 'awaiting-revise-decision' ||
+    state.status === 'aborting'
+  const isTerminal =
+    state.status === 'completed' ||
+    state.status === 'errored' ||
+    state.status === 'aborted' ||
+    state.status === 'staged'
 
   return (
     <aside className="pipeline-run-drawer" role="status" aria-live="polite">
@@ -202,7 +211,7 @@ function ChapterRunView({
           <span className="prd-duration">{(state.durationMs / 1000).toFixed(1)}s</span>
         </div>
         <div className="prd-header-actions">
-          {(state.status === 'running' || state.status === 'awaiting-revise-decision' || state.status === 'aborting') && (
+          {isActive && (
             <button
               className="prd-abort"
               onClick={onAbort}
@@ -216,9 +225,7 @@ function ChapterRunView({
               </span>
             </button>
           )}
-          {(state.status === 'completed' ||
-            state.status === 'errored' ||
-            state.status === 'aborted') && (
+          {isTerminal && (
             <button
               className="prd-dismiss"
               onClick={onDismiss}
@@ -238,6 +245,13 @@ function ChapterRunView({
         revisionCount={cardData?.revisionCount ?? null}
         progress={progress}
       />
+
+      {state.status === 'staged' && (
+        <div className="prd-staged">
+          <strong>已暂存</strong>
+          <span>运行现场已保留，可从 Transcript 清除暂存记录。</span>
+        </div>
+      )}
 
       {state.error && (
         <ErrorBlock
@@ -261,6 +275,7 @@ function ChapterRunView({
         phaseLabels={PHASE_LABELS}
         costByPhase={state.costByPhase}
         onPhaseSelect={scrollTranscriptStage}
+        active={isActive}
         jumpablePhases={CONTENT_PHASES}
       />
 
