@@ -78,6 +78,22 @@ export class PipelineAbortError extends Error {
 
 export type { ComposerSource, SourceKind } from "@muses/writing-contracts";
 
+/** Execution order of the productive stages, for retry re-entry gating. */
+export const STAGE_ORDER: readonly PipelinePhase[] = [
+  "planning",
+  "composing",
+  "writing",
+  "extracting",
+  "reconciling",
+  "auditing",
+  "revising",
+];
+
+export function stageOrdinal(stage: PipelinePhase): number {
+  const i = STAGE_ORDER.indexOf(stage);
+  return i === -1 ? Number.MAX_SAFE_INTEGER : i;
+}
+
 export interface ComposerContextEvent {
   runId: string;
   sources: ComposerSource[];
@@ -941,6 +957,35 @@ export class Pipeline {
     this.pendingProposal = undefined;
     this.pendingBookBible = undefined;
     this.sm.forceTo("idle", { chapter: this.chapter() });
+  }
+
+  /**
+   * P6-3c Ship 3 — restore cached stage state from durable checkpoints so a
+   * downstream stage can be retried without re-running upstream stages.
+   * Forces the state machine to `targetPhase` (bypassing the transition
+   * table, like resetAfterAbort). Caller is responsible for passing only the
+   * fields the target stage needs.
+   *
+   * Pre: phase === idle (call resetAfterAbort() first).
+   */
+  rehydrateForRetry(input: {
+    chapter: number;
+    targetPhase: PipelinePhase;
+    tag?: ChapterTag;
+    chapterText?: string;
+    extractorCandidates?: unknown;
+    reconcilerProposal?: StatePatchProposal;
+    auditReport?: AuditReport;
+  }): void {
+    this.sm.setChapter(input.chapter);
+    this.currentChapterTag = input.tag;
+    this.latestChapterText = input.chapterText;
+    this.latestExtractorCandidates = input.extractorCandidates;
+    this.pendingProposal = input.reconcilerProposal;
+    this.pendingAudit = input.auditReport;
+    this.pendingPlanMemo = undefined;
+    this.userEditedThisChapter = false;
+    this.sm.forceTo(input.targetPhase, { chapter: input.chapter });
   }
 
   /**

@@ -516,6 +516,43 @@ describe("Pipeline.auditOnly (Subproject B)", () => {
   });
 });
 
+describe("Pipeline.rehydrateForRetry", () => {
+  it("restores cached state and forces phase to awaiting_audit", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-retry-rehydrate" });
+    pipe.resetAfterAbort();
+
+    pipe.rehydrateForRetry({
+      chapter: 12,
+      targetPhase: "awaiting_audit",
+      chapterText: "正文草稿",
+      extractorCandidates: { candidates: [] },
+      reconcilerProposal: makeProposal(12),
+    });
+
+    expect(pipe.phase()).toBe("awaiting_audit");
+    expect(pipe.chapter()).toBe(12);
+  });
+
+  it("after rehydrateForRetry to awaiting_audit, audit() then approve() works", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(12)));
+    const pipe = new Pipeline({ ...h, bookId: "book-retry-audit" });
+    pipe.resetAfterAbort();
+
+    pipe.rehydrateForRetry({
+      chapter: 12,
+      targetPhase: "awaiting_audit",
+      chapterText: "正文草稿",
+      extractorCandidates: { candidates: [] },
+      reconcilerProposal: makeProposal(12),
+    });
+
+    await pipe.audit({ chapter: 12 });
+    expect(() => pipe.approve("system")).not.toThrow();
+  });
+});
+
 describe("Pipeline.reject archive integration", () => {
   it("archives the proposal and emits archivePath on lifecycle event", async () => {
     const h = buildHarness();
