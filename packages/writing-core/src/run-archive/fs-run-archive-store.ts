@@ -1,0 +1,122 @@
+/**
+ * FsRunArchiveStore — production impl. Layout:
+ *   <rootDir>/.swarm/runs/<runId>/events.jsonl   (append-only, one event/line)
+ *   <rootDir>/.swarm/runs/<runId>/meta.json      (rewritten on begin + finalize)
+ *
+ * Resilience (spec §5.3): write methods NEVER throw. A failure is logged and
+ * the run is left with recordingComplete=false (the recorder tracks that). Read
+ * methods DO throw (a missing/corrupt run is a real error for the caller).
+ */
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import {
+  RunArchiveEventSchema,
+  RunMetaSchema,
+  type RunArchiveEvent,
+  type RunIndexEntry,
+  type RunMeta,
+} from "@muses/writing-contracts";
+import type { RunArchiveStore } from "./run-archive-store.js";
+
+export interface FsRunArchiveStoreOptions {
+  readonly rootDir: string;
+}
+
+function assertSafeRunId(id: string): void {
+  if (
+    id.length === 0 ||
+    id.includes("/") ||
+    id.includes("\\") ||
+    id.includes("..") ||
+    id.includes(":")
+  ) {
+    throw new Error(`FsRunArchiveStore: unsafe runId "${id}"`);
+  }
+}
+
+export class FsRunArchiveStore implements RunArchiveStore {
+  private readonly runsDir: string;
+
+  constructor(options: FsRunArchiveStoreOptions) {
+    this.runsDir = path.join(path.resolve(options.rootDir), ".swarm", "runs");
+  }
+
+  private dirOf(runId: string): string {
+    assertSafeRunId(runId);
+    return path.join(this.runsDir, runId);
+  }
+
+  beginRun(meta: RunMeta): void {
+    try {
+      const dir = this.dirOf(meta.runId);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf-8");
+    } catch (e) {
+      console.warn(`FsRunArchiveStore.beginRun failed for ${meta.runId}:`, e);
+    }
+  }
+
+  appendEvent(runId: string, event: RunArchiveEvent): void {
+    try {
+      const dir = this.dirOf(runId);
+      if (!existsSync(dir)) return; // run not begun / disk gone — drop silently
+      appendFileSync(path.join(dir, "events.jsonl"), JSON.stringify(event) + "\n", "utf-8");
+    } catch (e) {
+      console.warn(`FsRunArchiveStore.appendEvent failed for ${runId}:`, e);
+    }
+  }
+
+  finalizeRun(meta: RunMeta): void {
+    try {
+      const dir = this.dirOf(meta.runId);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf-8");
+    } catch (e) {
+      console.warn(`FsRunArchiveStore.finalizeRun failed for ${meta.runId}:`, e);
+    }
+  }
+
+  list(): readonly RunIndexEntry[] {
+    if (!existsSync(this.runsDir)) return [];
+    const entries: RunIndexEntry[] = [];
+    for (const d of readdirSync(this.runsDir, { withFileTypes: true })) {
+      if (!d.isDirectory()) continue;
+      const metaPath = path.join(this.runsDir, d.name, "meta.json");
+      if (!existsSync(metaPath)) continue;
+      try {
+        const meta = RunMetaSchema.parse(JSON.parse(readFileSync(metaPath, "utf-8")));
+        entries.push({
+          runId: meta.runId,
+          chapter: meta.chapter,
+          startedAt: meta.startedAt,
+          status: meta.status,
+        });
+      } catch {
+        // allow-silent-fallback: corrupt meta.json — skip from index
+      }
+    }
+    return entries.sort((a, b) => b.startedAt - a.startedAt);
+  }
+
+  readEvents(runId: string): readonly RunArchiveEvent[] {
+    const file = path.join(this.dirOf(runId), "events.jsonl");
+    if (!existsSync(file)) throw new Error(`FsRunArchiveStore: no events for ${runId}`);
+    return readFileSync(file, "utf-8")
+      .split("\n")
+      .filter((l) => l.trim().length > 0)
+      .map((l) => RunArchiveEventSchema.parse(JSON.parse(l)));
+  }
+
+  readMeta(runId: string): RunMeta {
+    const file = path.join(this.dirOf(runId), "meta.json");
+    if (!existsSync(file)) throw new Error(`FsRunArchiveStore: no meta for ${runId}`);
+    return RunMetaSchema.parse(JSON.parse(readFileSync(file, "utf-8")));
+  }
+}
