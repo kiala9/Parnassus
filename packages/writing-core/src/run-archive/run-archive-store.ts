@@ -45,7 +45,7 @@ export interface RunArchiveStore {
   purgeRun(runId: string): RunPurgeResult;
   /** Persist a stage product as a recovery checkpoint. Best-effort; never throws. */
   writeCheckpoint(runId: string, input: RunCheckpointInput): void;
-  /** Checkpoint metadata for a run, in write order. */
+  /** Checkpoint metadata for a run, ordered by write-completion time (endedAt). */
   readCheckpoints(runId: string): readonly RunStageCheckpoint[];
   /** The structured product json for a checkpoint (by productRef). */
   readCheckpointProduct(runId: string, productRef: string): unknown;
@@ -129,7 +129,9 @@ export class InMemoryRunArchiveStore implements RunArchiveStore {
     this.products.set(`${runId}::${input.checkpoint.productRef}`, input.productJson);
   }
   readCheckpoints(runId: string): readonly RunStageCheckpoint[] {
-    return this.checkpoints.get(runId) ?? [];
+    return [...(this.checkpoints.get(runId) ?? [])].sort(
+      (a, b) => (a.endedAt ?? a.startedAt) - (b.endedAt ?? b.startedAt) || a.attempt - b.attempt,
+    );
   }
   readCheckpointProduct(runId: string, productRef: string): unknown {
     return this.products.get(`${runId}::${productRef}`);

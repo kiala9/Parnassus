@@ -81,6 +81,9 @@ export class FsRunArchiveStore implements RunArchiveStore {
     if (safe.includes("/") || safe.includes("\\") || safe.includes("..")) {
       throw new Error(`FsRunArchiveStore: unsafe productRef "${productRef}"`);
     }
+    if (!safe.endsWith(".json")) {
+      throw new Error(`FsRunArchiveStore: checkpoint productRef must end with .json ("${productRef}")`);
+    }
     return path.join(this.checkpointsDirOf(runId), safe);
   }
 
@@ -165,7 +168,7 @@ export class FsRunArchiveStore implements RunArchiveStore {
     const dir = this.checkpointsDirOf(runId);
     if (!existsSync(dir)) return [];
     const out: RunStageCheckpoint[] = [];
-    for (const name of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) {
+    for (const name of readdirSync(dir).filter((n) => n.endsWith(".json"))) {
       try {
         const envelope = JSON.parse(readFileSync(path.join(dir, name), "utf-8"));
         out.push(RunStageCheckpointSchema.parse(envelope.checkpoint));
@@ -173,11 +176,18 @@ export class FsRunArchiveStore implements RunArchiveStore {
         // allow-silent-fallback: skip corrupt checkpoint files
       }
     }
-    return out;
+    return out.sort(
+      (a, b) => (a.endedAt ?? a.startedAt) - (b.endedAt ?? b.startedAt) || a.attempt - b.attempt,
+    );
   }
 
   readCheckpointProduct(runId: string, productRef: string): unknown {
-    const jsonPath = this.jsonPathOf(runId, productRef);
+    let jsonPath: string;
+    try {
+      jsonPath = this.jsonPathOf(runId, productRef);
+    } catch {
+      return undefined;
+    }
     if (!existsSync(jsonPath)) return undefined;
     try {
       return JSON.parse(readFileSync(jsonPath, "utf-8")).product;

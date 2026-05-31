@@ -95,4 +95,28 @@ describe("InMemoryRunArchiveStore", () => {
     s.beginRun(meta({ runId: "r2", status: "running" }));
     expect(s.readCheckpoints("r2")).toEqual([]);
   });
+
+  it("readCheckpoints returns checkpoints sorted by endedAt", () => {
+    const s = new InMemoryRunArchiveStore();
+    s.beginRun(meta({ runId: "r1", status: "running" }));
+    const cp = (stage: string, endedAt: number) => ({
+      checkpoint: {
+        runId: "r1",
+        chapter: 12,
+        stage,
+        agent: stage,
+        attempt: 1,
+        status: "completed" as const,
+        productKind: "chapter-draft" as const,
+        productRef: `checkpoints/${stage}-attempt-1.json`,
+        startedAt: 0,
+        endedAt,
+      },
+      productJson: {},
+    });
+    s.writeCheckpoint("r1", cp("b", 200));
+    s.writeCheckpoint("r1", cp("a", 100));
+
+    expect(s.readCheckpoints("r1").map((c) => c.stage)).toEqual(["a", "b"]);
+  });
 });

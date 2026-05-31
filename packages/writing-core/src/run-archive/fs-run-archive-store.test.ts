@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   existsSync,
   mkdirSync,
@@ -129,6 +129,63 @@ describe("FsRunArchiveStore", () => {
       chapterTitle: "T",
       chapterText: "正文",
     });
+  });
+
+  it("readCheckpoints returns checkpoints in write-completion order, not filename order", () => {
+    const s = new FsRunArchiveStore({ rootDir: root });
+    s.beginRun(meta({ runId: "r-ord", status: "running" }));
+    const cp = (stage: string, productKind: string, endedAt: number) => ({
+      checkpoint: {
+        runId: "r-ord",
+        chapter: 12,
+        stage,
+        agent: stage,
+        attempt: 1,
+        status: "completed" as const,
+        productKind: productKind as never,
+        productRef: `checkpoints/${stage}-attempt-1.json`,
+        startedAt: 0,
+        endedAt,
+      },
+      productJson: { k: stage },
+    });
+    s.writeCheckpoint("r-ord", cp("writing", "chapter-draft", 100));
+    s.writeCheckpoint("r-ord", cp("auditing", "audit-report", 200));
+
+    expect(s.readCheckpoints("r-ord").map((c) => c.stage)).toEqual(["writing", "auditing"]);
+  });
+
+  it("writeCheckpoint rejects a non-.json productRef without corrupting the envelope", () => {
+    const s = new FsRunArchiveStore({ rootDir: root });
+    s.beginRun(meta({ runId: "r-bad", status: "running" }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      s.writeCheckpoint("r-bad", {
+        checkpoint: {
+          runId: "r-bad",
+          chapter: 12,
+          stage: "writing",
+          agent: "writer",
+          attempt: 1,
+          status: "completed",
+          productKind: "chapter-draft",
+          productRef: "checkpoints/writing-attempt-1.txt",
+          startedAt: 0,
+          endedAt: 1,
+        },
+        productJson: { chapterText: "x" },
+        productText: "x",
+      });
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(s.readCheckpoints("r-bad")).toEqual([]);
+    expect(s.readCheckpointProduct("r-bad", "checkpoints/writing-attempt-1.txt")).toBeUndefined();
+    expect(
+      existsSync(path.join(root, ".swarm", "runs", "r-bad", "checkpoints", "writing-attempt-1.txt")),
+    ).toBe(false);
   });
 
   it("purge counts checkpoint json + sidecars in purgedRefs", () => {
