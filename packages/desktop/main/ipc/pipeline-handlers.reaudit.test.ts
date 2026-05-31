@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Pipeline } from '@muses/writing-core'
+import { EventBus, InMemoryRunArchiveStore, type Pipeline } from '@muses/writing-core'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
   BookBibleDraft,
@@ -531,6 +531,232 @@ describe('runFullChapter abort check density (Bug 3, B4)', () => {
     const fnBody = source.slice(fnStart, fnEnd)
     const matches = fnBody.match(/emitAbortIfRequested\s*\(/g) ?? []
     expect(matches.length).toBeGreaterThanOrEqual(8)
+  })
+})
+
+type FullChapterPipeline = {
+  bus: EventBus
+  runArchiveStore: InMemoryRunArchiveStore
+  snapshotStore: { get: ReturnType<typeof vi.fn> }
+  resetAfterAbort: ReturnType<typeof vi.fn>
+}
+
+function nonBlankRuntimeState() {
+  return {
+    worldClock: { currentChapter: 11 },
+    bookBible: {
+      storyFrame: 'story',
+      volumeMap: 'volume',
+      roles: 'roles',
+      bookRules: 'rules',
+      rawPendingHooks: '',
+    },
+    characters: [],
+    hooks: [],
+    summaries: [],
+    particleLedger: {},
+    subplotBoard: {},
+    emotionalArcs: {},
+    provenance: {},
+  }
+}
+
+const fullChapterAuditReport = {
+  reportId: 'audit-1',
+  generatedAt: '2026-01-01T00:00:00Z',
+  chapter: 12,
+  passed: true,
+  issues: [],
+  summary: 'ok',
+  generatedBy: {
+    agent: { name: 'auditor', version: '1' },
+    promptRef: { agent: 'auditor', version: '1', language: 'zh', domain: 'webnovel' },
+    model: 'm',
+    provider: 'p',
+  },
+}
+
+function makeFullChapterPipeline(options: {
+  store: InMemoryRunArchiveStore
+  write?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+  audit?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+}): FullChapterPipeline {
+  const bus = new EventBus()
+  let phase = 'idle'
+  const transitionTo = (next: string): void => {
+    const from = phase
+    phase = next
+    bus.emit({
+      type: 'pipeline.transition',
+      eventId: `pt-${from}-${next}-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      bookId: 'bk1',
+      chapter: 12,
+      from,
+      to: next,
+      trigger: 'auto',
+    } as never)
+  }
+
+  const pipeline = {
+    bus,
+    runArchiveStore: options.store,
+    snapshotStore: { get: vi.fn(() => null) },
+    phase: vi.fn(() => phase),
+    runtimeState: vi.fn(() => nonBlankRuntimeState()),
+    setStreamSink: vi.fn(),
+    setRouteOverrideForRun: vi.fn(),
+    resetAfterAbort: vi.fn(() => { phase = 'idle' }),
+    beginChapter: vi.fn(() => { transitionTo('awaiting_plan') }),
+    plan: vi.fn(async () => {
+      transitionTo('planning')
+      transitionTo('awaiting_plan_review')
+      return { body: 'memo' }
+    }),
+    approvePlanMemo: vi.fn(() => { transitionTo('awaiting_compose') }),
+    compose: vi.fn(async () => {
+      transitionTo('composing')
+      transitionTo('awaiting_write')
+      return { sources: [], assembledContext: 'ctx' }
+    }),
+    write: vi.fn(async (input: unknown, signal?: AbortSignal) => {
+      transitionTo('writing')
+      if (options.write) return options.write(input, signal)
+      transitionTo('awaiting_review')
+      return { chapterTitle: 'T', chapterText: '正文' }
+    }),
+    extract: vi.fn(async () => {
+      transitionTo('extracting')
+      transitionTo('awaiting_reconcile')
+      return { candidates: [] }
+    }),
+    reconcile: vi.fn(async () => {
+      transitionTo('reconciling')
+      transitionTo('awaiting_audit')
+    }),
+    audit: vi.fn(async (input: unknown, signal?: AbortSignal) => {
+      transitionTo('auditing')
+      if (options.audit) return options.audit(input, signal)
+      transitionTo('awaiting_decisions')
+      return fullChapterAuditReport
+    }),
+    approve: vi.fn(() => { transitionTo('applying'); transitionTo('completed') }),
+    consolidate: vi.fn(),
+    approveConsolidation: vi.fn(),
+  }
+
+  return pipeline as unknown as FullChapterPipeline
+}
+
+async function waitForRunEnded(): Promise<void> {
+  for (let i = 0; i < 50; i += 1) {
+    if (findBroadcastPayload('event:run-ended')) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('timed out waiting for event:run-ended')
+}
+
+async function registerFullChapterBook(
+  bookId: string,
+  root: string,
+  pipeline: FullChapterPipeline,
+): Promise<void> {
+  registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+  const win = {
+    isDestroyed: () => false,
+    webContents: {
+      send: (channel: string, payload: unknown) => fakeBroadcast(null, channel, payload),
+    },
+  }
+  vi.mocked(electronState.browserWindow.getFocusedWindow).mockReturnValue(null)
+  vi.mocked(electronState.browserWindow.getAllWindows).mockReturnValue([win])
+  const { bookManager } = await import('../book/book-manager')
+  vi.mocked(bookManager.getCurrent).mockReturnValue({
+    summary: makeBookSummary(bookId, root),
+    pipeline,
+  } as never)
+  vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)
+  vi.mocked(bookManager.markRunInFlight).mockReset()
+
+  const { providerStore } = await import('../providers/provider-store')
+  vi.mocked(providerStore.getActive).mockReturnValue({ id: 'provider-1' } as never)
+}
+
+describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
+  let tmpRoot: string
+  let bookId: string
+
+  beforeEach(async () => {
+    handlers.clear()
+    electronState.ipcMain.handle.mockReset()
+    fakeIpcMain.handle.mockClear()
+    fakeBroadcast.mockReset()
+    tmpRoot = mkdtempSync(join(tmpdir(), 'muses-p6-3c-chapter-'))
+    bookId = 'bk1'
+
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReset()
+    vi.mocked(bookManager.isRunInFlight).mockReset()
+    vi.mocked(bookManager.markRunInFlight).mockReset()
+
+    const { providerStore } = await import('../providers/provider-store')
+    vi.mocked(providerStore.getActive).mockReset()
+  })
+
+  afterEach(() => {
+    rmSync(tmpRoot, { recursive: true, force: true })
+  })
+
+  it('stages a chapter run cancelled during writing and does not reset the pipeline', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async (_input, signal?: AbortSignal) => {
+        const abortHandler = handlers.get('pipeline:abort')
+        expect(abortHandler).toBeDefined()
+        await abortHandler!(null, undefined)
+        if (signal?.aborted) throw mockAbortError()
+        throw new Error('expected abort signal')
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')
+    expect(begin).toBeDefined()
+    const { runId } = await begin!(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+
+    expect(store.readMeta(runId).status).toBe('staged')
+    expect(store.readMeta(runId).staged?.reason).toBe('user-cancelled')
+    expect(pipeline.resetAfterAbort).not.toHaveBeenCalled()
+    expect(findBroadcastPayload('event:run-staged')?.runId).toBe(runId)
+    expect(findBroadcastPayload('event:run-ended')?.terminated).toBe('staged')
+  })
+
+  it('stages a chapter run after a non-abort stage error', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => {
+        throw new Error('auditor JSON failed')
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')
+    expect(begin).toBeDefined()
+    const { runId } = await begin!(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+
+    expect(store.readMeta(runId).status).toBe('staged')
+    expect(store.readMeta(runId).staged).toMatchObject({
+      reason: 'stage-error',
+      phase: 'auditing',
+      message: 'auditor JSON failed',
+      recoverable: true,
+      availableActions: ['purge'],
+    })
+    expect(pipeline.resetAfterAbort).not.toHaveBeenCalled()
   })
 })
 

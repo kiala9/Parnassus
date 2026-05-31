@@ -16,6 +16,7 @@ import type {
   ChapterTag,
   LlmCallEvent,
   PipelinePhase,
+  RunStagedInfo,
   RuntimeState,
 } from '@muses/writing-contracts'
 import type {
@@ -53,13 +54,18 @@ import type {
   RendererEvents,
 } from '../../shared/ipc-contract'
 import { RunRecorder } from './run-recorder.js'
-import { handleRunsList, handleRunsRead } from './runs-handlers.js'
+import {
+  handlePurgeStagedRun,
+  handleRunsList,
+  handleRunsRead,
+} from './runs-handlers.js'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
 type GateDecision = ReviseGateAction | 'abort'
 type GateResolver = (decision: GateDecision) => void
 type RendererEventName = keyof RendererEvents
+type RunEndedTermination = RendererEvents['event:run-ended']['terminated']
 type CurrentBook = NonNullable<ReturnType<typeof bookManager.getCurrent>>
 type IpcMainLike = Pick<typeof ipcMain, 'handle'>
 
@@ -184,6 +190,26 @@ export function registerPipelineHandlers(
       if (!current) throw new Error('no active book')
       const internals = current.pipeline as unknown as PipelineInternals
       return handleRunsRead(internals.runArchiveStore, input)
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:purge-staged-run',
+    async (
+      _event,
+      input: IpcRequest['pipeline:purge-staged-run'],
+    ): Promise<IpcResponse['pipeline:purge-staged-run']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      const internals = current.pipeline as unknown as PipelineInternals
+      const meta = internals.runArchiveStore.readMeta(input.runId)
+      const result = handlePurgeStagedRun(internals.runArchiveStore, input)
+      broadcastForHandler(null, 'event:run-purged', {
+        runId: input.runId,
+        chapter: meta.chapter,
+        purgedRefs: result.purgedRefs,
+      })
+      return result
     },
   )
 
@@ -846,6 +872,7 @@ export async function runFullChapter(
   let terminalTotals: RunTotals | null = null
   let errorReported = false
   let errorWasAbort = false
+  let stagedInfo: RunStagedInfo | null = null
 
   const current = bookManager.getCurrent()
   if (!current) {
@@ -929,10 +956,13 @@ export async function runFullChapter(
 
   const reportPipelineError = (error: unknown): void => {
     errorReported = true
+    const phase = safePhase(pipeline)
+    const message = messageFromUnknown(error)
+    stagedInfo = makeStageErrorInfo(phase, message)
     broadcast(win, 'event:run-error', {
       runId,
-      phase: safePhase(pipeline),
-      message: messageFromUnknown(error),
+      phase,
+      message,
       retriable: isRetriableError(error),
     })
   }
@@ -1146,30 +1176,52 @@ export async function runFullChapter(
   } catch (error) {
     if (isPipelineAbortError(error)) {
       errorWasAbort = true
+      stagedInfo = makeCancelledStagedInfo(safePhase(pipeline))
     } else if (!(error instanceof ReportedPipelineError) && !errorReported) {
       errorReported = true
+      const phase = safePhase(pipeline)
+      const message = messageFromUnknown(error)
+      stagedInfo = makeStageErrorInfo(phase, message)
       broadcast(win, 'event:run-error', {
         runId,
-        phase: safePhase(pipeline),
-        message: messageFromUnknown(error),
+        phase,
+        message,
         retriable: isRetriableError(error),
       })
     }
   } finally {
     pipeline.setRouteOverrideForRun(undefined)
-    const terminated: 'completed' | 'aborted' | 'errored' =
-      (errorWasAbort || abortedRunIds.has(runId)) ? 'aborted'
-      : errorReported ? 'errored'
-      : 'completed'
+    const shouldStage = terminalTotals === null
+    if (shouldStage && (errorWasAbort || abortedRunIds.has(runId))) {
+      stagedInfo ??= makeCancelledStagedInfo(safePhase(pipeline))
+    } else if (shouldStage) {
+      stagedInfo ??= makeStageErrorInfo(
+        safePhase(pipeline),
+        errorReported ? 'pipeline run failed' : 'pipeline run stopped before completion',
+      )
+    }
+    const terminated: 'completed' | 'staged' = shouldStage ? 'staged' : 'completed'
     const totals = terminalTotals ?? makeRunTotals(startedAt, totalTokens, totalCostUsd)
     flushPendingStageExits()
     pipeline.setStreamSink(null)
     try {
-      activeRecorder?.finalize(terminated, totals)
+      if (terminated === 'completed') {
+        activeRecorder?.finalize('completed', totals)
+      } else {
+        const info = stagedInfo ?? makeStageErrorInfo(
+          safePhase(pipeline),
+          'pipeline run stopped before completion',
+        )
+        activeRecorder?.stage(info, totals)
+        broadcast(win, 'event:run-staged', {
+          runId,
+          chapter: input.chapter,
+          ...info,
+        })
+      }
     } finally {
       activeRecorder = null
     }
-    resetPipelineForRetry(pipeline, runId, terminated)
     // P3-2-1.5 BC1: clear active state BEFORE broadcasting event:run-ended.
     // Without this, renderer's pipeline:status refresh reads stale activeRun
     // and the chip sticks on the last phase. Mirrors fix in runWithActiveRun.
@@ -1405,7 +1457,7 @@ function emitRunEnded(
   runId: string,
   kind: ActiveRunKind,
   win: BrowserWindow | null,
-  terminated: 'completed' | 'aborted' | 'errored',
+  terminated: RunEndedTermination,
   broadcaster: typeof broadcast = broadcast,
 ): void {
   broadcaster(win, 'event:run-ended', { runId, kind, terminated })
@@ -1452,6 +1504,33 @@ function agentForPhase(phase: PipelinePhase): string {
 
 function safePhase(pipeline: Pipeline): PipelinePhase {
   return pipeline.phase()
+}
+
+function makeCancelledStagedInfo(phase: PipelinePhase): RunStagedInfo {
+  return {
+    reason: 'user-cancelled',
+    phase,
+    message: 'cancelled by user',
+    recoverable: true,
+    availableActions: ['purge'],
+  }
+}
+
+function makeStageErrorInfo(phase: PipelinePhase, message: string): RunStagedInfo {
+  return {
+    reason: isContractViolationMessage(message) ? 'contract-violation' : 'stage-error',
+    phase,
+    message,
+    recoverable: true,
+    availableActions: ['purge'],
+  }
+}
+
+function isContractViolationMessage(message: string): boolean {
+  const lower = message.toLowerCase()
+  return lower.includes('softmin')
+    || lower.includes('contract')
+    || lower.includes('schema validation')
 }
 
 function isRetriableError(error: unknown): boolean {
