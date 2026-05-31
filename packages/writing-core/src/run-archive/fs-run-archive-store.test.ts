@@ -48,10 +48,12 @@ describe("FsRunArchiveStore", () => {
 
   it("lists runs newest-first", () => {
     const s = new FsRunArchiveStore({ rootDir: root });
+    // finalize must carry the run's true startedAt (the real RunRecorder does);
+    // otherwise both metas collapse to the default and the sort key ties.
     s.beginRun(meta({ runId: "rA", startedAt: 1000 }));
-    s.finalizeRun(meta({ runId: "rA", status: "completed" }));
+    s.finalizeRun(meta({ runId: "rA", startedAt: 1000, status: "completed" }));
     s.beginRun(meta({ runId: "rB", startedAt: 2000 }));
-    s.finalizeRun(meta({ runId: "rB", status: "completed" }));
+    s.finalizeRun(meta({ runId: "rB", startedAt: 2000, status: "completed" }));
     expect(s.list().map((e) => e.runId)).toEqual(["rB", "rA"]);
   });
 
