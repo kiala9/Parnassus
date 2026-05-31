@@ -13,6 +13,12 @@ import type {
   RunMeta,
 } from "@muses/writing-contracts";
 
+export type {
+  RunArchiveEvent,
+  RunIndexEntry,
+  RunMeta,
+} from "@muses/writing-contracts";
+
 export interface RunArchiveStore {
   /** Create the run dir + write meta.json (status: running). */
   beginRun(meta: RunMeta): void;

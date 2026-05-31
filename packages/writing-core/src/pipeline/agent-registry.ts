@@ -15,6 +15,14 @@ import type {
 import type { EventBus } from "../events/event-bus.js";
 import type { AgentRuntime } from "../llm/agent-runtime.js";
 
+/** P6-3a: a single streamed delta from an agent's LLM call. */
+export interface AgentDelta {
+  readonly agent: string;
+  readonly stage: string;
+  readonly kind: "text" | "thinking";
+  readonly delta: string;
+}
+
 export interface AgentContext {
   /**
    * Primary dispatch path. BaseAgent.invoke calls `ctx.runtime.execute(...)`.
@@ -26,6 +34,12 @@ export interface AgentContext {
   readonly chapter: number;
   readonly stage: PipelinePhase;
   readonly route: ResolvedRoute;
+  /**
+   * P6-3a: optional streaming sink. When present, stream-capable agents
+   * forward token deltas here. Absent means agents use the buffered execute()
+   * path.
+   */
+  readonly onAgentDelta?: (d: AgentDelta) => void;
 }
 
 export interface AgentHandler<TInput = unknown, TOutput = unknown> {

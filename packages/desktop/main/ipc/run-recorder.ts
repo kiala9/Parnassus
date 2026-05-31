@@ -9,19 +9,17 @@
  *
  * Resilience: recording is best-effort, and record() never throws.
  */
-import type { AuditReport, RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
-import type { RunArchiveStore } from '@muses/writing-core'
+import type { AuditReport } from '@muses/writing-contracts'
+import type {
+  AgentDelta,
+  RunArchiveEvent,
+  RunArchiveStore,
+  RunMeta,
+} from '@muses/writing-core'
 import type { RendererEvents } from '../../shared/ipc-contract.js'
 
 type RendererEventName = keyof RendererEvents
 type Broadcast = <T extends RendererEventName>(channel: T, payload: RendererEvents[T]) => void
-
-export interface AgentDelta {
-  readonly agent: string
-  readonly stage: string
-  readonly kind: 'text' | 'thinking'
-  readonly delta: string
-}
 
 export interface RunRecorderOptions {
   readonly runId: string

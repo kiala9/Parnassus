@@ -33,7 +33,7 @@ import type { EventBus } from "../events/event-bus.js";
 import type { Router } from "../routing/router.js";
 import type { SnapshotStore } from "../snapshot/snapshot-store.js";
 import { applyDelta, detectCrossVersionDrift } from "../diff/apply-delta.js";
-import { AgentRegistry, type AgentContext } from "./agent-registry.js";
+import { AgentRegistry, type AgentContext, type AgentDelta } from "./agent-registry.js";
 import type { AgentRuntime } from "../llm/agent-runtime.js";
 import { PipelineStateMachine } from "./state-machine.js";
 import { genId, nowIso } from "../util/id.js";
@@ -132,6 +132,7 @@ export class Pipeline {
   private readonly archiveStore: ArchiveStore;
   private state: RuntimeState;
   private routeOverride: PipelineRouteOverride | undefined = undefined;
+  private streamSink: ((d: AgentDelta) => void) | null = null;
 
   // Cross-stage cache for the current chapter cycle.
   // These use explicit `T | undefined` (not `?:`) so we can null them out
@@ -204,6 +205,15 @@ export class Pipeline {
 
   setRouter(router: Router): void {
     this.router = router;
+  }
+
+  /**
+   * P6-3a: hot-swap the streaming sink (mirrors setRouter). Main process
+   * sets this per-run so agent deltas reach the RunRecorder; clears (null)
+   * at run end.
+   */
+  setStreamSink(sink: ((d: AgentDelta) => void) | null): void {
+    this.streamSink = sink;
   }
 
   /**
@@ -1576,6 +1586,7 @@ export class Pipeline {
       stage,
       route,
       ...(signal ? { signal } : {}),
+      ...(this.streamSink ? { onAgentDelta: this.streamSink } : {}),
     };
     try {
       return await handler.invoke(input, ctx);

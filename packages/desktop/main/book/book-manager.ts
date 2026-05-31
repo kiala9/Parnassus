@@ -8,9 +8,11 @@ import {
   EventBus,
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
+  FsRunArchiveStore,
   Pipeline,
   Router,
   type AgentHandler,
+  type RunArchiveStore,
 } from '@muses/writing-core'
 import { isBlankBook } from '@muses/writing-contracts'
 import * as writingAgents from '@muses/writing-agents'
@@ -115,6 +117,7 @@ class DefaultBookManager implements BookManager {
         metadata: BookMetadata
         pipeline: Pipeline
         snapshotStore: FileSystemSnapshotStore
+        runArchiveStore: RunArchiveStore
         decisionsLog: DecisionsLog
         busBridge: () => void
         lastOpenedAt: string
@@ -177,6 +180,7 @@ class DefaultBookManager implements BookManager {
     const bus = new EventBus()
     const snapshotStore = new FileSystemSnapshotStore({ rootDir })
     const archiveStore = new FileSystemArchiveStore({ rootDir })
+    const runArchiveStore = new FsRunArchiveStore({ rootDir })
     const router = new Router(
       {
         schemaVersion: 2,
@@ -215,6 +219,7 @@ class DefaultBookManager implements BookManager {
           }
         : {}),
     })
+    ;(pipeline as Pipeline & { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     // P2-8 hotfix 3: Pipeline.applyBookBibleDraft only mutates in-memory
     // state. Snapshots are committed at chapter completion, so set-final
@@ -262,6 +267,7 @@ class DefaultBookManager implements BookManager {
       metadata,
       pipeline,
       snapshotStore,
+      runArchiveStore,
       decisionsLog,
       busBridge,
       lastOpenedAt,

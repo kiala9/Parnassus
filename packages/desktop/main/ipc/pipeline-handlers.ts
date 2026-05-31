@@ -5,6 +5,7 @@ import type {
   EventBus,
   Pipeline,
   PipelineRouteOverride,
+  RunArchiveStore,
   SnapshotStore,
 } from '@muses/writing-core'
 import { PipelineAbortError } from '@muses/writing-core'
@@ -51,6 +52,8 @@ import type {
   PipelineStatus,
   RendererEvents,
 } from '../../shared/ipc-contract'
+import { RunRecorder } from './run-recorder.js'
+import { handleRunsList, handleRunsRead } from './runs-handlers.js'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
@@ -67,6 +70,7 @@ interface PipelineHandlerDependencies {
 
 interface PipelineInternals {
   readonly bus: EventBus
+  readonly runArchiveStore: RunArchiveStore
   readonly snapshotStore: SnapshotStore
 }
 
@@ -88,6 +92,12 @@ interface TokenTotals {
   completion: number
 }
 
+interface RunTotals {
+  tokens: TokenTotals
+  cost: number
+  durationMs: number
+}
+
 class ReportedPipelineError extends Error {
   constructor() {
     super('pipeline error already reported')
@@ -107,6 +117,7 @@ export class HarnessViolationError extends Error {
 const pendingReviseGates = new Map<string, GateResolver>()
 const abortedRunIds = new Set<string>()
 let activeRun: ActiveRunInfo | null = null
+let activeRecorder: RunRecorder | null = null
 
 export function wirePipelineHandlers(): void {
   registerPipelineHandlers(ipcMain)
@@ -156,6 +167,26 @@ export function registerPipelineHandlers(
     }
   })
 
+  handlerIpcMain.handle('runs:list', async (): Promise<IpcResponse['runs:list']> => {
+    const current = bookManager.getCurrent()
+    if (!current) return []
+    const internals = current.pipeline as unknown as PipelineInternals
+    return handleRunsList(internals.runArchiveStore)
+  })
+
+  handlerIpcMain.handle(
+    'runs:read',
+    async (
+      _event,
+      input: IpcRequest['runs:read'],
+    ): Promise<IpcResponse['runs:read']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      const internals = current.pipeline as unknown as PipelineInternals
+      return handleRunsRead(internals.runArchiveStore, input)
+    },
+  )
+
   handlerIpcMain.handle(
     'pipeline:begin-chapter-full-run',
     async (
@@ -184,6 +215,17 @@ export function registerPipelineHandlers(
       const focusedWindow = BrowserWindow.getFocusedWindow()
         ?? BrowserWindow.getAllWindows()[0]
         ?? null
+      const internals = current.pipeline as unknown as PipelineInternals
+      const recorder = new RunRecorder({
+        runId,
+        chapter: input.chapter,
+        bookId: current.summary.bookId,
+        store: internals.runArchiveStore,
+        broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
+      })
+      recorder.begin()
+      current.pipeline.setStreamSink((delta) => recorder.record(delta))
+      activeRecorder = recorder
       void runFullChapter(
         runId,
         input,
@@ -801,6 +843,7 @@ export async function runFullChapter(
   const startedAt = Date.now()
   const totalTokens: TokenTotals = { prompt: 0, completion: 0 }
   let totalCostUsd = 0
+  let terminalTotals: RunTotals | null = null
   let errorReported = false
   let errorWasAbort = false
 
@@ -824,8 +867,14 @@ export async function runFullChapter(
     if (event.chapter !== undefined && event.chapter !== input.chapter) return
     addTokens(totalTokens, event)
     totalCostUsd += event.cost ?? 0
+    activeRecorder?.stageExited(event.stage, {
+      model: event.route.model,
+      ...(event.tokens ? { tokens: event.tokens } : {}),
+      ...(event.cost !== undefined ? { cost: event.cost } : {}),
+    })
   })
   const unsubscribePhase = internals.bus.on('pipeline.transition', (event) => {
+    activeRecorder?.stageEntered(event.to, agentForPhase(event.to))
     broadcast(win, 'event:pipeline-phase', {
       runId,
       phase: event.to,
@@ -962,6 +1011,7 @@ export async function runFullChapter(
       callPipeline,
       signal,
     )
+    activeRecorder?.auditReport(auditReport)
 
     const gateDecision = await waitForReviseGate(
       runId,
@@ -1005,7 +1055,7 @@ export async function runFullChapter(
         callPipeline,
         signal,
       )
-      await auditChapter(
+      const revisedAuditReport = await auditChapter(
         pipeline,
         input,
         writerOutput.chapterTitle,
@@ -1014,6 +1064,7 @@ export async function runFullChapter(
         callPipeline,
         signal,
       )
+      activeRecorder?.auditReport(revisedAuditReport)
     }
 
     callPipelineSync(() => pipeline.approve('system'))
@@ -1047,13 +1098,15 @@ export async function runFullChapter(
       chapter: input.chapter,
       path: chapterPath,
     })
+    const completedTotals = makeRunTotals(startedAt, totalTokens, totalCostUsd)
+    terminalTotals = completedTotals
     broadcast(win, 'event:run-completed', {
       runId,
       chapter: input.chapter,
       chapterPath,
-      durationMs: Date.now() - startedAt,
-      totalTokens,
-      totalCostUsd,
+      durationMs: completedTotals.durationMs,
+      totalTokens: completedTotals.tokens,
+      totalCostUsd: completedTotals.cost,
     })
   } catch (error) {
     if (isPipelineAbortError(error)) {
@@ -1073,6 +1126,13 @@ export async function runFullChapter(
       (errorWasAbort || abortedRunIds.has(runId)) ? 'aborted'
       : errorReported ? 'errored'
       : 'completed'
+    const totals = terminalTotals ?? makeRunTotals(startedAt, totalTokens, totalCostUsd)
+    pipeline.setStreamSink(null)
+    try {
+      activeRecorder?.finalize(terminated, totals)
+    } finally {
+      activeRecorder = null
+    }
     resetPipelineForRetry(pipeline, runId, terminated)
     // P3-2-1.5 BC1: clear active state BEFORE broadcasting event:run-ended.
     // Without this, renderer's pipeline:status refresh reads stale activeRun
@@ -1319,6 +1379,37 @@ function addTokens(totalTokens: TokenTotals, event: LlmCallEvent): void {
   if (!event.tokens) return
   totalTokens.prompt += event.tokens.prompt
   totalTokens.completion += event.tokens.completion
+}
+
+function makeRunTotals(
+  startedAt: number,
+  tokens: TokenTotals,
+  cost: number,
+): RunTotals {
+  return {
+    tokens: { ...tokens },
+    cost,
+    durationMs: Date.now() - startedAt,
+  }
+}
+
+function agentForPhase(phase: PipelinePhase): string {
+  switch (phase) {
+    case 'planning':
+      return 'planner'
+    case 'writing':
+      return 'writer'
+    case 'revising':
+      return 'reviser'
+    case 'auditing':
+      return 'auditor'
+    case 'extracting':
+      return 'extractor'
+    case 'reconciling':
+      return 'reconciler'
+    default:
+      return phase
+  }
 }
 
 function safePhase(pipeline: Pipeline): PipelinePhase {
