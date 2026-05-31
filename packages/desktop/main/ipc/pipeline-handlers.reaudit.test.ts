@@ -898,6 +898,42 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect((auditInputs[1] as { chapterTag?: string }).chapterTag).toBe('opening')
   })
+
+  it('cleans up active run if retry start broadcast throws', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let auditCalls = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({
+        chapterTitle: 'T',
+        chapterText: '正文草稿足够长'.repeat(50),
+      }),
+      audit: async () => {
+        auditCalls += 1
+        if (auditCalls === 1) throw new Error('auditor JSON failed')
+        return fullChapterAuditReport
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+    expect(store.readMeta(runId).status).toBe('staged')
+
+    const { bookManager } = await import('../book/book-manager')
+    let inFlight = false
+    vi.mocked(bookManager.isRunInFlight).mockImplementation(() => inFlight)
+    vi.mocked(bookManager.markRunInFlight).mockImplementation((next) => { inFlight = next })
+    fakeBroadcast.mockImplementation((_win, channel) => {
+      if (channel === 'event:stage-retry-started') throw new Error('broadcast failed')
+    })
+
+    const retry = handlers.get('pipeline:retry-staged-stage')!
+    await expect(retry(null, { runId })).rejects.toThrow(/broadcast failed/)
+
+    expect(bookManager.isRunInFlight()).toBe(false)
+  })
 })
 
 type BookBibleCyclePipeline = Pick<

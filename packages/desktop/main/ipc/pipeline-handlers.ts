@@ -17,6 +17,7 @@ import type {
   CheckpointProductKind,
   LlmCallEvent,
   PipelinePhase,
+  RunMeta,
   RunStagedInfo,
   RuntimeState,
 } from '@muses/writing-contracts'
@@ -255,58 +256,15 @@ export function registerPipelineHandlers(
         stageProductKind(fromStage),
       )
       const nextAttempt = (checkpoint?.attempt ?? 0) + 1
-      const controller = new AbortController()
-      activeRun = {
+      launchRecoveryRun({
         runId: input.runId,
-        bookId: current.summary.bookId,
-        kind: 'chapter',
-        startedAt: Date.now(),
-        controller,
-        chapter: meta.chapter,
-        tag: meta.tag ?? null,
-      }
-      abortedRunIds.delete(input.runId)
-      bookManager.markRunInFlight(true)
-
-      const focusedWindow = BrowserWindow.getFocusedWindow()
-        ?? BrowserWindow.getAllWindows()[0]
-        ?? null
-      const recorder = new RunRecorder({
-        runId: input.runId,
-        chapter: meta.chapter,
-        bookId: meta.bookId,
-        store: internals.runArchiveStore,
-        broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
-        startedAt: meta.startedAt,
-        ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
-      })
-      recorder.reopenForRetry({
-        stage: fromStage,
-        previousAttempt: nextAttempt - 1,
-        nextAttempt,
-      })
-      current.pipeline.setStreamSink((delta) => recorder.record(delta))
-      activeRecorder = recorder
-      broadcast(focusedWindow, 'event:stage-retry-started', {
-        runId: input.runId,
-        chapter: meta.chapter,
-        stage: fromStage,
-        previousAttempt: nextAttempt - 1,
-        nextAttempt,
-      })
-      const runInput: BeginFullRunInput = {
-        chapter: meta.chapter,
-        ...(meta.tag !== undefined ? { tag: meta.tag as NonNullable<BeginFullRunInput['tag']> } : {}),
-      }
-      void runFullChapter(
-        input.runId,
-        runInput,
-        focusedWindow,
-        controller.signal,
+        meta,
+        current,
         resume,
-      ).finally(() => {
-        bookManager.markRunInFlight(false)
-        if (activeRun?.runId === input.runId) activeRun = null
+        fromStage,
+        previousAttempt: nextAttempt - 1,
+        nextAttempt,
+        preRunEvent: { kind: 'retry' },
       })
 
       return { runId: input.runId, stage: fromStage, nextAttempt }
@@ -960,6 +918,85 @@ function activeRunKindToPhase(
   }
 }
 
+function launchRecoveryRun(args: {
+  readonly runId: string
+  readonly meta: RunMeta
+  readonly current: CurrentBook
+  readonly resume: ResumePlan
+  readonly fromStage: PipelinePhase
+  readonly previousAttempt: number
+  readonly nextAttempt: number
+  readonly preRunEvent: { readonly kind: 'retry' }
+}): void {
+  const { runId, meta } = args
+  const controller = new AbortController()
+  activeRun = {
+    runId,
+    bookId: args.current.summary.bookId,
+    kind: 'chapter',
+    startedAt: Date.now(),
+    controller,
+    chapter: meta.chapter,
+    tag: meta.tag ?? null,
+  }
+  abortedRunIds.delete(runId)
+  bookManager.markRunInFlight(true)
+
+  const focusedWindow = BrowserWindow.getFocusedWindow()
+    ?? BrowserWindow.getAllWindows()[0]
+    ?? null
+  try {
+    const internals = args.current.pipeline as unknown as PipelineInternals
+    const recorder = new RunRecorder({
+      runId,
+      chapter: meta.chapter,
+      bookId: meta.bookId,
+      store: internals.runArchiveStore,
+      broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
+      startedAt: meta.startedAt,
+      ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
+    })
+    recorder.reopenForRetry({
+      stage: args.fromStage,
+      previousAttempt: args.previousAttempt,
+      nextAttempt: args.nextAttempt,
+    })
+    args.current.pipeline.setStreamSink((delta) => recorder.record(delta))
+    activeRecorder = recorder
+    broadcast(focusedWindow, 'event:stage-retry-started', {
+      runId,
+      chapter: meta.chapter,
+      stage: args.fromStage,
+      previousAttempt: args.previousAttempt,
+      nextAttempt: args.nextAttempt,
+    })
+  } catch (error) {
+    bookManager.markRunInFlight(false)
+    if (activeRun?.runId === runId) activeRun = null
+    if (activeRecorder) activeRecorder = null
+    try {
+      args.current.pipeline.setStreamSink(null)
+    } catch {
+      // Best-effort cleanup; preserve the original setup failure.
+    }
+    throw error
+  }
+
+  const runInput: BeginFullRunInput = {
+    chapter: meta.chapter,
+    ...(meta.tag !== undefined ? { tag: meta.tag as NonNullable<BeginFullRunInput['tag']> } : {}),
+  }
+  void runFullChapter(
+    runId,
+    runInput,
+    focusedWindow,
+    controller.signal,
+    args.resume,
+  ).finally(() => {
+    bookManager.markRunInFlight(false)
+    if (activeRun?.runId === runId) activeRun = null
+  })
+}
 
 export async function runFullChapter(
   runId: string,
