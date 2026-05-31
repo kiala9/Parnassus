@@ -32,7 +32,7 @@ import {
   type Hook,
   type RuntimeState,
 } from "@muses/writing-contracts";
-import { genId, nowIso } from "@muses/writing-core";
+import { computeAnchor, genId, nowIso } from "@muses/writing-core";
 import type { AgentContext, AgentHandler } from "@muses/writing-core";
 import { extractJsonObject } from "./base.js";
 import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
@@ -82,6 +82,21 @@ export type AuditProfile =
   | "structural"
   | "full"
   | "quick";
+
+/**
+ * P6-3a: stamp a line anchor onto every issue by locating its `evidence`
+ * quote in the chapter prose. Pure; called once after merge so live + replay
+ * + 3b all share one anchor.
+ */
+export function stampAnchors(
+  issues: readonly AuditIssue[],
+  chapterText: string,
+): AuditIssue[] {
+  return issues.map((issue) => ({
+    ...issue,
+    anchor: computeAnchor(issue.evidence, chapterText),
+  }));
+}
 
 // ---------------------------------------------------------------------------
 // Module runner table
@@ -231,6 +246,7 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
 
     return this.mergeReports(partials, {
       chapterNumber: input.chapterNumber,
+      chapterText: input.chapterText,
       effectiveProfile: planned.effectiveProfile,
       autoUpgradedFrom: planned.autoUpgradedFrom,
       modulesRun: planned.modules,
@@ -305,6 +321,7 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
     partials: ReadonlyArray<ModulePartial>,
     meta: {
       readonly chapterNumber: number;
+      readonly chapterText: string;
       readonly effectiveProfile: AuditProfile;
       readonly autoUpgradedFrom: AuditProfile | undefined;
       readonly modulesRun: ReadonlyArray<AuditModule>;
@@ -315,7 +332,8 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
     for (const p of partials) {
       for (const i of p.issues) allIssues.push(i);
     }
-    const blocking = allIssues.some((i) => i.severity === "block");
+    const issues = stampAnchors(allIssues, meta.chapterText);
+    const blocking = issues.some((i) => i.severity === "block");
     const passed = !blocking;
 
     const scored = partials.filter((p) => p.overallScore !== undefined);
@@ -344,7 +362,7 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
       generatedAt: nowIso(),
       chapter: meta.chapterNumber,
       passed,
-      issues: allIssues,
+      issues,
       summary,
       generatedBy: {
         agent: { name: this.name, version: "0.1.0" },
