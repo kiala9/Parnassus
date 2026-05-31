@@ -539,6 +539,7 @@ type FullChapterPipeline = {
   runArchiveStore: InMemoryRunArchiveStore
   snapshotStore: { get: ReturnType<typeof vi.fn> }
   resetAfterAbort: ReturnType<typeof vi.fn>
+  setResumeContinuation: ReturnType<typeof vi.fn>
   phase: ReturnType<typeof vi.fn>
 }
 
@@ -583,6 +584,7 @@ function makeFullChapterPipeline(options: {
   extract?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   reconcile?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   audit?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+  setResumeContinuation?: (partial: string | null) => void
 }): FullChapterPipeline {
   const bus = new EventBus()
   let phase = 'idle'
@@ -609,6 +611,9 @@ function makeFullChapterPipeline(options: {
     runtimeState: vi.fn(() => nonBlankRuntimeState()),
     setStreamSink: vi.fn(),
     setRouteOverrideForRun: vi.fn(),
+    setResumeContinuation: vi.fn((partial: string | null) => {
+      options.setResumeContinuation?.(partial)
+    }),
     resetAfterAbort: vi.fn(() => { phase = 'idle' }),
     rehydrateForRetry: vi.fn((input: { targetPhase: string }) => { transitionTo(input.targetPhase) }),
     beginChapter: vi.fn(() => { transitionTo('awaiting_plan') }),
@@ -861,6 +866,54 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(reconcileSpy).toHaveBeenCalledTimes(1)
     const retryEvents = store.readEvents(runId).filter((e) => e.type === 'stage-retry-started')
     expect(retryEvents).toHaveLength(1)
+  })
+
+  it('resume from writing re-runs writer with continuation context and completes', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let writeCalls = 0
+    const continuationSeen: Array<string | null> = []
+    const pipeline = makeFullChapterPipeline({
+      store,
+      setResumeContinuation: (partial) => continuationSeen.push(partial),
+      write: async () => {
+        writeCalls += 1
+        if (writeCalls === 1) {
+          throw new Error('WriterAgent: runtime result rejected (stopReason=length)')
+        }
+        return {
+          chapterTitle: 'T',
+          chapterText: '完整的正文'.repeat(60),
+        }
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+
+    expect(store.readMeta(runId).status).toBe('staged')
+    expect(store.readMeta(runId).staged?.phase).toBe('writing')
+    expect(store.readMeta(runId).staged?.availableActions).toContain('resume')
+
+    fakeBroadcast.mockClear()
+    const resume = handlers.get('pipeline:resume-staged-run')!
+    const result = await resume(null, { runId }) as { degraded: boolean }
+    expect(result.degraded).toBe(true)
+
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(store.readMeta(runId).status).toBe('completed')
+    expect(writeCalls).toBe(2)
+    expect(continuationSeen.some((partial) => typeof partial === 'string')).toBe(true)
+    expect(
+      store.readEvents(runId).some((event) =>
+        event.type === 'stage-resume-started' && event.degraded === true,
+      ),
+    ).toBe(true)
   })
 
   it('retry preserves the original chapter tag for audit input', async () => {

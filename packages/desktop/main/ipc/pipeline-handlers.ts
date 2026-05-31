@@ -20,6 +20,7 @@ import type {
   RunMeta,
   RunStagedInfo,
   RuntimeState,
+  StagedAction,
 } from '@muses/writing-contracts'
 import type {
   ArchitectInput,
@@ -63,6 +64,7 @@ import {
 } from './runs-handlers.js'
 import {
   buildResumeFromCheckpoints,
+  extractStagePartial,
   latestCheckpoint,
   stageProductKind,
   type ResumePlan,
@@ -132,6 +134,11 @@ const pendingReviseGates = new Map<string, GateResolver>()
 const abortedRunIds = new Set<string>()
 let activeRun: ActiveRunInfo | null = null
 let activeRecorder: RunRecorder | null = null
+const RESUMABLE_STAGES: readonly PipelinePhase[] = ['writing', 'revising']
+
+type PipelineWithResumeContinuation = Pipeline & {
+  setResumeContinuation(partial: string | null): void
+}
 
 export function wirePipelineHandlers(): void {
   registerPipelineHandlers(ipcMain)
@@ -268,6 +275,67 @@ export function registerPipelineHandlers(
       })
 
       return { runId: input.runId, stage: fromStage, nextAttempt }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:resume-staged-run',
+    async (
+      _event,
+      input: IpcRequest['pipeline:resume-staged-run'],
+    ): Promise<IpcResponse['pipeline:resume-staged-run']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      if (!providerStore.getActive()) throw new Error('no active provider')
+      if (bookManager.isRunInFlight()) throw new Error('run in flight')
+
+      const internals = current.pipeline as unknown as PipelineInternals
+      const meta = internals.runArchiveStore.readMeta(input.runId)
+      if (meta.status !== 'staged') {
+        throw new Error('pipeline:resume-staged-run: only staged runs can resume')
+      }
+      const fromStage = meta.staged?.phase as PipelinePhase | undefined
+      if (
+        !fromStage
+        || !RESUMABLE_STAGES.includes(fromStage)
+        || !meta.staged?.availableActions.includes('resume')
+      ) {
+        throw new Error('pipeline:resume-staged-run: staged run is not resumable')
+      }
+
+      const baseResume = buildResumeFromCheckpoints(
+        internals.runArchiveStore,
+        input.runId,
+        fromStage,
+      )
+      const partialOutput = extractStagePartial(
+        internals.runArchiveStore,
+        input.runId,
+        fromStage,
+      )
+      const resume: ResumePlan = {
+        ...baseResume,
+        continuation: { stage: fromStage, partialOutput },
+      }
+      const checkpoint = latestCheckpoint(
+        internals.runArchiveStore.readCheckpoints(input.runId),
+        stageProductKind(fromStage),
+      )
+      const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+      const degraded = true
+
+      launchRecoveryRun({
+        runId: input.runId,
+        meta,
+        current,
+        resume,
+        fromStage,
+        previousAttempt: nextAttempt - 1,
+        nextAttempt,
+        preRunEvent: { kind: 'resume', degraded },
+      })
+
+      return { runId: input.runId, stage: fromStage, attempt: nextAttempt, degraded }
     },
   )
 
@@ -926,7 +994,9 @@ function launchRecoveryRun(args: {
   readonly fromStage: PipelinePhase
   readonly previousAttempt: number
   readonly nextAttempt: number
-  readonly preRunEvent: { readonly kind: 'retry' }
+  readonly preRunEvent:
+    | { readonly kind: 'retry' }
+    | { readonly kind: 'resume'; readonly degraded: boolean }
 }): void {
   const { runId, meta } = args
   const controller = new AbortController()
@@ -956,20 +1026,47 @@ function launchRecoveryRun(args: {
       startedAt: meta.startedAt,
       ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
     })
-    recorder.reopenForRetry({
-      stage: args.fromStage,
-      previousAttempt: args.previousAttempt,
-      nextAttempt: args.nextAttempt,
-    })
     args.current.pipeline.setStreamSink((delta) => recorder.record(delta))
     activeRecorder = recorder
-    broadcast(focusedWindow, 'event:stage-retry-started', {
-      runId,
-      chapter: meta.chapter,
-      stage: args.fromStage,
-      previousAttempt: args.previousAttempt,
-      nextAttempt: args.nextAttempt,
-    })
+    if (args.preRunEvent.kind === 'retry') {
+      recorder.reopenForRetry({
+        stage: args.fromStage,
+        previousAttempt: args.previousAttempt,
+        nextAttempt: args.nextAttempt,
+      })
+      broadcast(focusedWindow, 'event:stage-retry-started', {
+        runId,
+        chapter: meta.chapter,
+        stage: args.fromStage,
+        previousAttempt: args.previousAttempt,
+        nextAttempt: args.nextAttempt,
+      })
+    } else {
+      internals.runArchiveStore.finalizeRun({
+        runId,
+        chapter: meta.chapter,
+        bookId: meta.bookId,
+        ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
+        startedAt: meta.startedAt,
+        status: 'running',
+        recordingComplete: meta.recordingComplete,
+      })
+      internals.runArchiveStore.appendEvent(runId, {
+        type: 'stage-resume-started',
+        t: 0,
+        runId,
+        stage: args.fromStage,
+        attempt: args.nextAttempt,
+        degraded: args.preRunEvent.degraded,
+      })
+      broadcast(focusedWindow, 'event:stage-resume-started', {
+        runId,
+        chapter: meta.chapter,
+        stage: args.fromStage,
+        attempt: args.nextAttempt,
+        degraded: args.preRunEvent.degraded,
+      })
+    }
   } catch (error) {
     bookManager.markRunInFlight(false)
     if (activeRun?.runId === runId) activeRun = null
@@ -1186,6 +1283,11 @@ export async function runFullChapter(
           ...resume.rehydrate,
           ...(input.tag !== undefined ? { tag: input.tag as ChapterTag } : {}),
         })
+        if (resume.continuation) {
+          ;(pipeline as PipelineWithResumeContinuation).setResumeContinuation(
+            resume.continuation.partialOutput,
+          )
+        }
       })
     } else {
       callPipelineSync(() =>
@@ -1756,25 +1858,31 @@ function safePhase(pipeline: Pipeline): PipelinePhase {
 }
 
 function makeCancelledStagedInfo(phase: PipelinePhase): RunStagedInfo {
-  const retriable = STAGE_ORDER.includes(phase)
   return {
     reason: 'user-cancelled',
     phase,
     message: 'cancelled by user',
     recoverable: true,
-    availableActions: retriable ? ['retry', 'purge'] : ['purge'],
+    availableActions: stagedActionsFor(phase),
   }
 }
 
 function makeStageErrorInfo(phase: PipelinePhase, message: string): RunStagedInfo {
-  const retriable = STAGE_ORDER.includes(phase)
   return {
     reason: isContractViolationMessage(message) ? 'contract-violation' : 'stage-error',
     phase,
     message,
     recoverable: true,
-    availableActions: retriable ? ['retry', 'purge'] : ['purge'],
+    availableActions: stagedActionsFor(phase),
   }
+}
+
+function stagedActionsFor(phase: PipelinePhase): StagedAction[] {
+  const actions: StagedAction[] = []
+  if (RESUMABLE_STAGES.includes(phase)) actions.push('resume')
+  if (STAGE_ORDER.includes(phase)) actions.push('retry')
+  actions.push('purge')
+  return actions
 }
 
 function isContractViolationMessage(message: string): boolean {
