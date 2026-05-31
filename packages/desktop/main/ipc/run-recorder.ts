@@ -30,6 +30,8 @@ export interface RunRecorderOptions {
   readonly broadcast: Broadcast
   /** epoch ms; injectable for tests. Default Date.now. */
   readonly now?: () => number
+  /** Existing run start time when reopening a staged run for retry. */
+  readonly startedAt?: number
   /** schedule a flush; default setTimeout(fn, 33). Injectable for tests. */
   readonly scheduleFlush?: (fn: () => void) => NodeJS.Timeout
   readonly clearFlush?: (h: NodeJS.Timeout) => void
@@ -61,7 +63,7 @@ export class RunRecorder {
       ...options,
     }
     this.store = options.store
-    this.startedAt = this.o.now()
+    this.startedAt = options.startedAt ?? this.o.now()
   }
 
   private rel(): number {
@@ -262,5 +264,28 @@ export class RunRecorder {
       ok: false,
       error: 'staged',
     })
+  }
+
+  reopenForRetry(input: { stage: string; previousAttempt: number; nextAttempt: number }): void {
+    this.append({
+      type: 'stage-retry-started',
+      t: this.rel(),
+      runId: this.o.runId,
+      stage: input.stage,
+      previousAttempt: input.previousAttempt,
+      nextAttempt: input.nextAttempt,
+    })
+    try {
+      this.store.finalizeRun({
+        runId: this.o.runId,
+        chapter: this.o.chapter,
+        bookId: this.o.bookId,
+        startedAt: this.startedAt,
+        status: 'running',
+        recordingComplete: this.recordingComplete,
+      })
+    } catch {
+      this.recordingComplete = false
+    }
   }
 }

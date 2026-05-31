@@ -104,6 +104,24 @@ describe('RunRecorder', () => {
     })
   })
 
+  it('reopenForRetry re-opens a staged run to running and emits stage-retry-started', () => {
+    const { store, rec } = setup()
+    rec.begin()
+    rec.stage(
+      { reason: 'stage-error', phase: 'auditing', recoverable: true, availableActions: ['purge', 'retry'] },
+      { tokens: { prompt: 1, completion: 1 }, cost: 0, durationMs: 100 },
+    )
+    expect(store.readMeta('r1').status).toBe('staged')
+
+    rec.reopenForRetry({ stage: 'auditing', previousAttempt: 1, nextAttempt: 2 })
+
+    expect(store.readMeta('r1').status).toBe('running')
+    const events = store.readEvents('r1')
+    const retryEvents = events.filter((e) => e.type === 'stage-retry-started')
+    expect(retryEvents).toHaveLength(1)
+    expect(retryEvents[0]).toMatchObject({ stage: 'auditing', previousAttempt: 1, nextAttempt: 2 })
+  })
+
   it('auditReport writes archive event and broadcasts live audit report', () => {
     const { store, broadcasts, rec } = setup()
     rec.begin()
