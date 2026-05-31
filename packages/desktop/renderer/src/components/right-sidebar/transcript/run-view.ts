@@ -67,7 +67,7 @@ export function reduceRunEvents(events: readonly RunArchiveEvent[], meta: RunMet
     runId: meta.runId,
     chapter: meta.chapter,
     status: meta.status,
-    ...(meta.staged ? { staged: meta.staged } : {}),
+    ...(meta.status !== 'purged' && meta.staged ? { staged: meta.staged } : {}),
     recordingComplete: meta.recordingComplete,
     stages: [],
     totals: { issues: { block: 0, warn: 0, info: 0 } },
@@ -95,6 +95,7 @@ export function reduceRunEvents(events: readonly RunArchiveEvent[], meta: RunMet
   }
 
   let curIdx = -1
+  let tombstoned = meta.status === 'purged'
   for (const ev of events) {
     switch (ev.type) {
       case 'stage-entered': {
@@ -167,6 +168,7 @@ export function reduceRunEvents(events: readonly RunArchiveEvent[], meta: RunMet
         break
       }
       case 'run-staged': {
+        if (tombstoned) break
         view.status = 'staged'
         view.staged = {
           reason: ev.reason,
@@ -177,8 +179,19 @@ export function reduceRunEvents(events: readonly RunArchiveEvent[], meta: RunMet
         }
         break
       }
+      case 'run-purged': {
+        tombstoned = true
+        view.status = 'purged'
+        delete view.staged
+        break
+      }
       case 'run-ended': {
+        if (tombstoned) break
         view.status = ev.terminated
+        if (ev.terminated === 'purged') {
+          tombstoned = true
+          delete view.staged
+        }
         view.totals.tokens = ev.totals.tokens
         view.totals.cost = ev.totals.cost
         break

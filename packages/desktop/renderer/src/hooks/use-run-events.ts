@@ -75,7 +75,18 @@ export function useRunEvents(
         availableActions: p.availableActions,
       }])
     })
-    return () => { offStream?.(); offPhase?.(); offDone?.(); offAudit?.(); offStaged?.() }
+    const offPurged = window.muses?.events.onRunPurged?.((p) => {
+      if (p.runId !== runId) return
+      setStatus('purged')
+      setEvents((prev) => [...prev, {
+        type: 'run-purged',
+        t: seqRef.current++,
+        runId: p.runId,
+        chapter: p.chapter,
+        purgedRefs: p.purgedRefs,
+      }])
+    })
+    return () => { offStream?.(); offPhase?.(); offDone?.(); offAudit?.(); offStaged?.(); offPurged?.() }
   }, [runId, opts.live])
 
   return useMemo(() => {

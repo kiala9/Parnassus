@@ -18,6 +18,7 @@ let stagedCb: ((p: {
   recoverable: boolean
   availableActions: ['purge']
 }) => void) | null = null
+let purgedCb: ((p: { runId: string; chapter: number; purgedRefs: number }) => void) | null = null
 
 const auditReport: AuditReport = {
   reportId: 'a1',
@@ -43,7 +44,7 @@ const auditReport: AuditReport = {
 }
 
 beforeEach(() => {
-  streamCb = null; doneCb = null; auditCb = null; stagedCb = null
+  streamCb = null; doneCb = null; auditCb = null; stagedCb = null; purgedCb = null
   ;(window as unknown as { muses: unknown }).muses = {
     runs: {
       read: vi.fn().mockResolvedValue({
@@ -59,6 +60,7 @@ beforeEach(() => {
       onPipelineStreamDone: (cb: typeof doneCb) => { doneCb = cb; return () => {} },
       onPipelineAuditReport: (cb: typeof auditCb) => { auditCb = cb; return () => {} },
       onRunStaged: (cb: typeof stagedCb) => { stagedCb = cb; return () => {} },
+      onRunPurged: (cb: typeof purgedCb) => { purgedCb = cb; return () => {} },
       onPipelinePhase: () => () => {},
     },
   } as never
@@ -113,6 +115,28 @@ describe('useRunEvents', () => {
     })
     await waitFor(() => expect(result.current?.status).toBe('staged'))
     expect(result.current?.staged?.message).toBe('auditor JSON failed')
+  })
+
+  it('live mode tombstones staged details when the run is purged', async () => {
+    const { result } = renderHook(() => useRunEvents('rL', { live: true }))
+    act(() => {
+      stagedCb?.({
+        runId: 'rL',
+        chapter: 9,
+        reason: 'stage-error',
+        phase: 'auditing',
+        recoverable: true,
+        availableActions: ['purge'],
+      })
+    })
+    await waitFor(() => expect(result.current?.status).toBe('staged'))
+
+    act(() => {
+      purgedCb?.({ runId: 'rL', chapter: 9, purgedRefs: 1 })
+    })
+
+    await waitFor(() => expect(result.current?.status).toBe('purged'))
+    expect(result.current?.staged).toBeUndefined()
   })
 
   it('live mode folds audit reports before the run ends', async () => {

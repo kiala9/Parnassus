@@ -54,6 +54,36 @@ describe('reduceRunEvents — skeleton', () => {
     expect(v.status).toBe('staged')
     expect(v.staged?.message).toBe('schema validation failed')
   })
+
+  it('keeps purged archive events tombstoned when replaying older staged events', () => {
+    const v = reduceRunEvents([
+      {
+        type: 'run-staged',
+        t: 9,
+        runId: 'r1',
+        reason: 'user-cancelled',
+        phase: 'writing',
+        recoverable: true,
+        availableActions: ['purge'],
+      },
+      {
+        type: 'run-ended',
+        t: 10,
+        terminated: 'staged',
+        totals: { tokens: { prompt: 1, completion: 2 }, cost: 0.03, durationMs: 900 },
+      },
+      {
+        type: 'run-purged',
+        t: 11,
+        runId: 'r1',
+        chapter: 12,
+        purgedRefs: 1,
+      },
+    ], { ...meta, status: 'purged' })
+
+    expect(v.status).toBe('purged')
+    expect(v.staged).toBeUndefined()
+  })
 })
 
 describe('reduceRunEvents — stages + text', () => {
