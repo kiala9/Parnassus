@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { IconTrash } from '../../icons.js'
+import { IconRetry, IconTrash } from '../../icons.js'
 import { RsTabs, type RsTab } from '../RsTabs.js'
 import { useRunEvents } from '../../../hooks/use-run-events.js'
 import { useRunTabsContext } from '../../../hooks/use-run-tabs.js'
@@ -64,6 +64,7 @@ function ActiveRun({
 }) {
   const view = useRunEvents(runId, { live })
   const [purging, setPurging] = useState(false)
+  const [retrying, setRetrying] = useState(false)
 
   if (!view) {
     return <div className="rs-empty">加载中...</div>
@@ -88,10 +89,29 @@ function ActiveRun({
     if (didPurge) onPurged()
   }
 
+  const retry = async (): Promise<void> => {
+    setRetrying(true)
+    try {
+      const retryStagedStage = window.muses?.pipeline.retryStagedStage
+      if (!retryStagedStage) return
+      await retryStagedStage(runId)
+    } finally {
+      setRetrying(false)
+    }
+  }
+
   return (
     <>
       {!view.recordingComplete && <div className="tx-banner tx-banner-warn">此运行录像不完整</div>}
-      {view.status === 'staged' && <StagedRunBanner view={view} purging={purging} onPurge={purge} />}
+      {view.status === 'staged' && (
+        <StagedRunBanner
+          view={view}
+          purging={purging}
+          retrying={retrying}
+          onPurge={purge}
+          onRetry={retry}
+        />
+      )}
       {view.status === 'aborted' && <div className="tx-banner tx-banner-warn">已中止</div>}
       {view.status === 'errored' && <div className="tx-banner tx-banner-err">运行出错</div>}
       <RunTheatre view={view} live={live} />
@@ -102,20 +122,38 @@ function ActiveRun({
 function StagedRunBanner({
   view,
   purging,
+  retrying,
   onPurge,
+  onRetry,
 }: {
   view: RunView
   purging: boolean
+  retrying: boolean
   onPurge: () => Promise<void>
+  onRetry: () => Promise<void>
 }) {
   const staged = view.staged
   const message = staged?.message ? ` · ${staged.message}` : ''
   const phase = staged?.phase ? ` · ${staged.phase}` : ''
+  const canRetry = staged?.availableActions.includes('retry') ?? false
   const canPurge = staged?.availableActions.includes('purge') ?? true
 
   return (
     <div className="tx-banner tx-banner-staged">
       <span className="tx-banner-main">已暂存{phase}{message}</span>
+      {canRetry && (
+        <button
+          type="button"
+          className="tx-banner-action"
+          aria-label="重试当前阶段"
+          title="重试当前阶段"
+          disabled={retrying}
+          onClick={() => { void onRetry() }}
+        >
+          <IconRetry size={12} />
+          <span>{retrying ? '重试中' : '重试'}</span>
+        </button>
+      )}
       {canPurge && (
         <button
           type="button"

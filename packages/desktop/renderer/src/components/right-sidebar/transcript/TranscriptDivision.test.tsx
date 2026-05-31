@@ -20,9 +20,11 @@ function AutoOpenRun({ entry }: { entry: RunIndexEntry }) {
 
 beforeEach(() => {
   const purgeStagedRun = vi.fn().mockResolvedValue({ purgedRefs: 1 })
+  const retryStagedStage = vi.fn().mockResolvedValue({ runId: 'rS', stage: 'auditing', nextAttempt: 2 })
   ;(window as unknown as { muses: unknown }).muses = {
     pipeline: {
       purgeStagedRun,
+      retryStagedStage,
     },
     runs: {
       read: vi.fn().mockResolvedValue({
@@ -112,5 +114,39 @@ describe('TranscriptDivision', () => {
     }))
     await waitFor(() => expect(screen.getByText(/尚无运行/)).toBeInTheDocument())
     window.removeEventListener('parnassus:run-purged', localPurged)
+  })
+
+  it('shows a retry button for retriable staged runs and calls retryStagedStage', async () => {
+    vi.mocked(window.muses.runs.read).mockResolvedValueOnce({
+      meta: {
+        runId: 'rS',
+        chapter: 12,
+        bookId: 'b',
+        startedAt: 2,
+        status: 'staged',
+        recordingComplete: true,
+        staged: {
+          reason: 'stage-error',
+          phase: 'auditing',
+          message: 'auditor JSON failed',
+          recoverable: true,
+          availableActions: ['retry', 'purge'],
+        },
+      },
+      events: [],
+    })
+
+    render(
+      <RunTabsProvider>
+        <AutoOpenRun entry={stagedRun} />
+        <TranscriptDivision />
+      </RunTabsProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByText(/已暂存/)).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '重试当前阶段' }))
+
+    await waitFor(() => expect(window.muses.pipeline.retryStagedStage).toHaveBeenCalledWith('rS'))
+    expect(window.muses.pipeline.purgeStagedRun).not.toHaveBeenCalled()
   })
 })

@@ -169,6 +169,23 @@ export function useBeginChapter() {
     })
     if (offStaged) offs.push(offStaged)
 
+    const offRetryStarted = window.muses?.events.onStageRetryStarted?.((e) => {
+      setState((s) =>
+        s.runId === e.runId
+          ? {
+              ...s,
+              status: 'running',
+              phase: e.stage,
+              chapter: e.chapter,
+              reviseGate: null,
+              error: null,
+            }
+          : s,
+      )
+      pushTail(`retry · ${e.stage}`)
+    })
+    if (offRetryStarted) offs.push(offRetryStarted)
+
     const handlePurged = (e: RendererEvents['event:run-purged']) => {
       setState((s) => (s.runId === e.runId ? { ...INITIAL } : s))
       pushTail(`purged · chapter ${e.chapter}`)
