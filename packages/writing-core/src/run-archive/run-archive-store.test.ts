@@ -1,0 +1,41 @@
+import { describe, it, expect } from "vitest";
+import {
+  NoopRunArchiveStore,
+  InMemoryRunArchiveStore,
+} from "./run-archive-store.js";
+import type { RunMeta } from "@muses/writing-contracts";
+
+const meta = (over: Partial<RunMeta> = {}): RunMeta => ({
+  runId: "r1",
+  chapter: 12,
+  bookId: "b1",
+  startedAt: 1000,
+  status: "running",
+  recordingComplete: true,
+  ...over,
+});
+
+describe("NoopRunArchiveStore", () => {
+  it("swallows writes, lists nothing, no crash", () => {
+    const s = new NoopRunArchiveStore();
+    s.beginRun(meta());
+    s.appendEvent("r1", { type: "stage-entered", t: 1, stage: "planning", agent: "planner" });
+    s.finalizeRun(meta({ status: "completed" }));
+    expect(s.list()).toEqual([]);
+  });
+});
+
+describe("InMemoryRunArchiveStore", () => {
+  it("round-trips events + meta and lists by startedAt desc", () => {
+    const s = new InMemoryRunArchiveStore();
+    s.beginRun(meta({ runId: "rA", startedAt: 1000 }));
+    s.beginRun(meta({ runId: "rB", startedAt: 2000 }));
+    s.appendEvent("rA", { type: "delta", t: 5, stage: "writing", agent: "writer", kind: "text", text: "夜" });
+    s.finalizeRun(meta({ runId: "rA", status: "completed" }));
+
+    const list = s.list();
+    expect(list.map((e) => e.runId)).toEqual(["rB", "rA"]); // newest first
+    expect(s.readEvents("rA")).toHaveLength(1);
+    expect(s.readMeta("rA").status).toBe("completed");
+  });
+});

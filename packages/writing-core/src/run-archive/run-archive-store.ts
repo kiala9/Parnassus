@@ -1,0 +1,82 @@
+/**
+ * RunArchiveStore — durable record of pipeline runs (P6-3a). Mirrors the
+ * ArchiveStore pattern: interface here, Fs impl alongside, Noop default.
+ *
+ * Failure policy DIFFERS from ArchiveStore: recording must NEVER break the
+ * pipeline (spec §5.3). The Fs impl swallows write errors (warns + marks
+ * recordingComplete=false). The store methods themselves do not throw on
+ * write failure.
+ */
+import type {
+  RunArchiveEvent,
+  RunIndexEntry,
+  RunMeta,
+} from "@muses/writing-contracts";
+
+export interface RunArchiveStore {
+  /** Create the run dir + write meta.json (status: running). */
+  beginRun(meta: RunMeta): void;
+  /** Append one event line to the run's events.jsonl. */
+  appendEvent(runId: string, event: RunArchiveEvent): void;
+  /** Rewrite meta.json with terminal status + totals. */
+  finalizeRun(meta: RunMeta): void;
+  /** Newest-first list of recorded runs. */
+  list(): readonly RunIndexEntry[];
+  /** Full event stream for a run (for replay). */
+  readEvents(runId: string): readonly RunArchiveEvent[];
+  /** Meta for a run. */
+  readMeta(runId: string): RunMeta;
+}
+
+/** Default when no book is active (scratch). Swallows everything. */
+export class NoopRunArchiveStore implements RunArchiveStore {
+  beginRun(_meta: RunMeta): void {}
+  appendEvent(_runId: string, _event: RunArchiveEvent): void {}
+  finalizeRun(_meta: RunMeta): void {}
+  list(): readonly RunIndexEntry[] {
+    return [];
+  }
+  readEvents(_runId: string): readonly RunArchiveEvent[] {
+    return [];
+  }
+  readMeta(_runId: string): RunMeta {
+    throw new Error("NoopRunArchiveStore: nothing to read");
+  }
+}
+
+/** Test fixture. */
+export class InMemoryRunArchiveStore implements RunArchiveStore {
+  private readonly metas = new Map<string, RunMeta>();
+  private readonly events = new Map<string, RunArchiveEvent[]>();
+
+  beginRun(meta: RunMeta): void {
+    this.metas.set(meta.runId, meta);
+    if (!this.events.has(meta.runId)) this.events.set(meta.runId, []);
+  }
+  appendEvent(runId: string, event: RunArchiveEvent): void {
+    const arr = this.events.get(runId) ?? [];
+    arr.push(event);
+    this.events.set(runId, arr);
+  }
+  finalizeRun(meta: RunMeta): void {
+    this.metas.set(meta.runId, meta);
+  }
+  list(): readonly RunIndexEntry[] {
+    return [...this.metas.values()]
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .map((m) => ({
+        runId: m.runId,
+        chapter: m.chapter,
+        startedAt: m.startedAt,
+        status: m.status,
+      }));
+  }
+  readEvents(runId: string): readonly RunArchiveEvent[] {
+    return this.events.get(runId) ?? [];
+  }
+  readMeta(runId: string): RunMeta {
+    const m = this.metas.get(runId);
+    if (!m) throw new Error(`InMemoryRunArchiveStore: no run ${runId}`);
+    return m;
+  }
+}

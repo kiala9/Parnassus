@@ -44,6 +44,8 @@ export * from "./pipeline/state-machine.js";
 export * from "./pipeline/agent-registry.js";
 export * from "./pipeline/pipeline.js";
 export * from "./util/id.js";
+export * from "./run-archive/anchor-matcher.js";
+export * from "./run-archive/run-archive-store.js";
 export * from "./util/hash.js";
 export * from "./style/style-analyzer.js";
 export * from "./style/style-comparator.js";
