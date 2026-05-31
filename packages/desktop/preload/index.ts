@@ -166,6 +166,12 @@ const api = {
       return () => ipcRenderer.removeListener('event:routing-updated', handler)
     },
   },
+  runs: {
+    list: (): Promise<IpcResponse['runs:list']> =>
+      ipcRenderer.invoke('runs:list'),
+    read: (runId: string): Promise<IpcResponse['runs:read']> =>
+      ipcRenderer.invoke('runs:read', { runId } satisfies IpcRequest['runs:read']),
+  },
   prompts: {
     list: (): Promise<IpcResponse['prompts:list']> =>
       ipcRenderer.invoke('prompts:list'),
@@ -448,6 +454,12 @@ const api = {
     onEditorStreamDone: (
       cb: (p: RendererEvents['event:editor-stream-done']) => void,
     ): (() => void) => subscribe('event:editor-stream-done', cb),
+    onPipelineStream: (
+      cb: (p: RendererEvents['event:pipeline-stream']) => void,
+    ): (() => void) => subscribe('event:pipeline-stream', cb),
+    onPipelineStreamDone: (
+      cb: (p: RendererEvents['event:pipeline-stream-done']) => void,
+    ): (() => void) => subscribe('event:pipeline-stream-done', cb),
     onOauthProgress: (
       cb: (p: RendererEvents['event:oauth-progress']) => void,
     ): (() => void) => subscribe('event:oauth-progress', cb),

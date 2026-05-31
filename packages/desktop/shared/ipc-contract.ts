@@ -7,7 +7,13 @@
  * unchanged.
  */
 
-import type { MusesEvent, RouterConfig } from '@muses/writing-contracts'
+import type {
+  MusesEvent,
+  RouterConfig,
+  RunArchiveEvent,
+  RunIndexEntry,
+  RunMeta,
+} from '@muses/writing-contracts'
 import type {
   ChatMessage,
   ChatMessageMetadata,
@@ -543,6 +549,10 @@ export interface IpcRequest {
   // === NEW in P6-1 — Routing ===
   'routing:get':              void
   'routing:set':              RouterConfig
+
+  // P6-3a: run archive reads
+  'runs:list':                void
+  'runs:read':                { runId: string }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -668,6 +678,10 @@ export interface IpcResponse {
   // === NEW in P6-1 — Routing ===
   'routing:get':              RouterConfig
   'routing:set':              { ok: true }
+
+  // P6-3a: run archive reads
+  'runs:list':                RunIndexEntry[]
+  'runs:read':                { meta: RunMeta; events: RunArchiveEvent[] }
 }
 
 export type IpcChannel = keyof IpcRequest
@@ -789,6 +803,21 @@ export interface RendererEvents {
     streamId: string
     ok: boolean
     error?: string   // 'aborted' on user stop; LLM error message on failure
+  }
+
+  // ── Pipeline streaming (P6-3a) ───────────────────────────────
+  'event:pipeline-stream': {
+    runId: string
+    stage: string
+    agent: string
+    kind: 'text' | 'thinking'
+    delta: string
+    seq: number
+  }
+  'event:pipeline-stream-done': {
+    runId: string
+    ok: boolean
+    error?: string
   }
 
   // P5-5 — OAuth progress strip in ProviderForm

@@ -1,0 +1,27 @@
+import { describe, it, expectTypeOf } from 'vitest'
+import type { RendererEvents, IpcRequest, IpcResponse } from './ipc-contract.js'
+import type { RunIndexEntry, RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
+
+describe('P6-3a IPC contract', () => {
+  it('declares pipeline stream events + runs channels', () => {
+    expectTypeOf<RendererEvents['event:pipeline-stream']>().toMatchTypeOf<{
+      runId: string
+      stage: string
+      agent: string
+      kind: 'text' | 'thinking'
+      delta: string
+      seq: number
+    }>()
+    expectTypeOf<RendererEvents['event:pipeline-stream-done']>().toMatchTypeOf<{
+      runId: string
+      ok: boolean
+      error?: string
+    }>()
+    expectTypeOf<IpcResponse['runs:list']>().toMatchTypeOf<RunIndexEntry[]>()
+    expectTypeOf<IpcRequest['runs:read']>().toMatchTypeOf<{ runId: string }>()
+    expectTypeOf<IpcResponse['runs:read']>().toMatchTypeOf<{
+      meta: RunMeta
+      events: RunArchiveEvent[]
+    }>()
+  })
+})

@@ -93,6 +93,10 @@ declare global {
         set: (cfg: RouterConfig) => Promise<{ ok: true }>
         onUpdated: (cb: (cfg: RouterConfig) => void) => () => void
       }
+      runs: {
+        list: () => Promise<IpcResponse['runs:list']>
+        read: (runId: string) => Promise<IpcResponse['runs:read']>
+      }
       prompts: {
         list: () => Promise<IpcResponse['prompts:list']>
         get: (id: string) => Promise<IpcResponse['prompts:get']>
@@ -272,6 +276,12 @@ declare global {
         ) => () => void
         onEditorStreamDone: (
           cb: (p: RendererEvents['event:editor-stream-done']) => void,
+        ) => () => void
+        onPipelineStream: (
+          cb: (p: RendererEvents['event:pipeline-stream']) => void,
+        ) => () => void
+        onPipelineStreamDone: (
+          cb: (p: RendererEvents['event:pipeline-stream-done']) => void,
         ) => () => void
         onOauthProgress: (
           cb: (p: RendererEvents['event:oauth-progress']) => void,
