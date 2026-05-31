@@ -14,7 +14,7 @@ export interface StageView {
   thinkingTokens: number
   audit?: AuditReport
   inlineIssues: AnchoredIssue[]
-  meta: { model?: string; tokens?: { prompt: number; completion: number }; cost?: number; durationMs?: number }
+  meta: { model?: string | undefined; tokens?: { prompt: number; completion: number } | undefined; cost?: number | undefined; durationMs?: number | undefined }
   running: boolean
 }
 
@@ -97,6 +97,44 @@ export function reduceRunEvents(events: readonly RunArchiveEvent[], meta: RunMet
             durationMs: undefined,
           }
         }
+        break
+      }
+      case 'audit-report': {
+        // attach report to the current/last auditing stage
+        const auditStage = [...view.stages].reverse().find((s) => s.stage === 'auditing')
+        if (auditStage) auditStage.audit = ev.report
+        // bind issues to the most recent preceding writer/reviser stage (D12).
+        // Resolve text lines NOW so out-of-range checks work even before the
+        // final textBuf flush (the audited stage's text is already complete).
+        const audited = [...view.stages].reverse().find(
+          (s) => s.stage === 'writing' || s.stage === 'revising',
+        )
+        const auditedLineCount = audited
+          ? (textBuf.get(view.stages.indexOf(audited)) ?? '').replace(/\n$/, '').split('\n').length
+          : 0
+        for (const issue of ev.report.issues) {
+          // tally severity
+          view.totals.issues[issue.severity] += 1
+          const line = issue.anchor?.line
+          const placeable =
+            audited != null &&
+            issue.anchor != null &&
+            issue.anchor.matchQuality !== 'none' &&
+            line != null &&
+            line >= 1 &&
+            line <= auditedLineCount
+          if (placeable) {
+            audited!.inlineIssues.push({ issue, line })
+          } else {
+            view.unplacedIssues.push({ issue, ...(line != null ? { line } : {}) })
+          }
+        }
+        break
+      }
+      case 'run-ended': {
+        view.status = ev.terminated
+        view.totals.tokens = ev.totals.tokens
+        view.totals.cost = ev.totals.cost
         break
       }
       default:

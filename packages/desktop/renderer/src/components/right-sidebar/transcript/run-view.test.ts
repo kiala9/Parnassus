@@ -59,3 +59,59 @@ describe('reduceRunEvents — stages + text', () => {
     expect(v.stages[0]!.textLines).toEqual(['纲要一'])
   })
 })
+
+import type { AuditReport } from '@muses/writing-contracts'
+
+function report(issues: AuditReport['issues']): AuditReport {
+  return {
+    reportId: 'a1', generatedAt: '2026-01-01T00:00:00Z', chapter: 12,
+    passed: false, issues, summary: 's',
+    generatedBy: { agent: { name: 'auditor', version: '1' },
+      promptRef: { agent: 'auditor', version: '1', language: 'zh', domain: 'webnovel' },
+      model: 'm', provider: 'p' },
+  }
+}
+
+describe('reduceRunEvents — audit + totals', () => {
+  it('binds an exact-anchored issue to the audited (preceding writer) stage at its line', () => {
+    const v = reduceRunEvents([
+      { type: 'stage-entered', t: 0, stage: 'writing', agent: 'writer' },
+      { type: 'delta', t: 1, stage: 'writing', agent: 'writer', kind: 'text', text: 'L1\nL2\nL3' },
+      { type: 'stage-exited', t: 2, stage: 'writing' },
+      { type: 'stage-entered', t: 3, stage: 'auditing', agent: 'auditor' },
+      { type: 'audit-report', t: 4, report: report([
+        { id: 'i1', severity: 'block', dimension: 'X', description: 'd', anchor: { line: 2, matchQuality: 'exact' } },
+      ]) },
+    ], meta)
+    const writer = v.stages.find((s) => s.stage === 'writing')!
+    expect(writer.inlineIssues).toHaveLength(1)
+    expect(writer.inlineIssues[0]!.line).toBe(2)
+    expect(v.totals.issues.block).toBe(1)
+    expect(v.unplacedIssues).toHaveLength(0)
+  })
+
+  it('routes none / out-of-range anchors to unplacedIssues', () => {
+    const v = reduceRunEvents([
+      { type: 'stage-entered', t: 0, stage: 'writing', agent: 'writer' },
+      { type: 'delta', t: 1, stage: 'writing', agent: 'writer', kind: 'text', text: 'only-one-line' },
+      { type: 'stage-entered', t: 2, stage: 'auditing', agent: 'auditor' },
+      { type: 'audit-report', t: 3, report: report([
+        { id: 'n1', severity: 'warn', dimension: 'X', description: 'd', anchor: { matchQuality: 'none' } },
+        { id: 'n2', severity: 'info', dimension: 'Y', description: 'e', anchor: { line: 99, matchQuality: 'exact' } },
+      ]) },
+    ], meta)
+    expect(v.unplacedIssues).toHaveLength(2)
+    expect(v.totals.issues.warn).toBe(1)
+    expect(v.totals.issues.info).toBe(1)
+  })
+
+  it('run-ended sets status + totals', () => {
+    const v = reduceRunEvents([
+      { type: 'run-ended', t: 9, terminated: 'completed',
+        totals: { tokens: { prompt: 3, completion: 4 }, cost: 0.05, durationMs: 900 } },
+    ], { ...meta, status: 'running' })
+    expect(v.status).toBe('completed')
+    expect(v.totals.tokens).toEqual({ prompt: 3, completion: 4 })
+    expect(v.totals.cost).toBe(0.05)
+  })
+})
