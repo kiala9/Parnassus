@@ -1,0 +1,117 @@
+import { describe, expect, it } from "vitest";
+import { InMemoryRunArchiveStore } from "@muses/writing-core";
+import { latestCheckpoint, buildResumeFromCheckpoints } from "./retry-staged.js";
+
+function seedRun(store: InMemoryRunArchiveStore, runId: string): void {
+  store.beginRun({
+    runId,
+    chapter: 12,
+    bookId: "b1",
+    startedAt: 1000,
+    status: "staged",
+    staged: {
+      reason: "stage-error",
+      phase: "auditing",
+      recoverable: true,
+      availableActions: ["purge", "retry"],
+    },
+    recordingComplete: true,
+  });
+  const write = (productKind: string, stage: string, attempt: number, product: unknown) =>
+    store.writeCheckpoint(runId, {
+      checkpoint: {
+        runId,
+        chapter: 12,
+        stage,
+        agent: stage,
+        attempt,
+        status: "completed",
+        productKind: productKind as never,
+        productRef: `checkpoints/${stage}-attempt-${attempt}.json`,
+        startedAt: 0,
+      },
+      productJson: product,
+    });
+  write("plan", "planning", 1, { body: "memo text" });
+  write("composer-context", "composing", 1, { sources: [], assembledContext: "ctx" });
+  write("chapter-draft", "writing", 1, { chapterTitle: "T", chapterText: "正文草稿" });
+  write("extractor-output", "extracting", 1, { candidates: [] });
+  write("reconciler-proposal", "reconciling", 1, { proposalId: "p1", jsonDelta: {} });
+}
+
+describe("latestCheckpoint", () => {
+  it("returns the highest-attempt checkpoint for a productKind regardless of read order", () => {
+    const store = new InMemoryRunArchiveStore();
+    seedRun(store, "r1");
+    store.writeCheckpoint("r1", {
+      checkpoint: {
+        runId: "r1",
+        chapter: 12,
+        stage: "writing",
+        agent: "writer",
+        attempt: 2,
+        status: "completed",
+        productKind: "chapter-draft",
+        productRef: "checkpoints/writing-attempt-2.json",
+        startedAt: 0,
+      },
+      productJson: { chapterTitle: "T2", chapterText: "二稿" },
+    });
+    store.writeCheckpoint("r1", {
+      checkpoint: {
+        runId: "r1",
+        chapter: 12,
+        stage: "auditing",
+        agent: "auditor",
+        attempt: 1,
+        status: "failed",
+        productKind: "audit-report",
+        productRef: "checkpoints/auditing-attempt-1.json",
+        startedAt: 0,
+      },
+      productJson: { reportId: "a1" },
+    });
+
+    const cps = store.readCheckpoints("r1");
+    expect(latestCheckpoint(cps, "chapter-draft")?.attempt).toBe(2);
+    expect(latestCheckpoint(cps, "audit-report")?.productKind).toBe("audit-report");
+    expect(latestCheckpoint(cps, "revision-draft")).toBeUndefined();
+  });
+});
+
+describe("buildResumeFromCheckpoints", () => {
+  it("reconstructs auditing-retry rehydration + inputs", () => {
+    const store = new InMemoryRunArchiveStore();
+    seedRun(store, "r1");
+
+    const resume = buildResumeFromCheckpoints(store, "r1", "auditing");
+
+    expect(resume.fromStage).toBe("auditing");
+    expect(resume.targetPhase).toBe("awaiting_audit");
+    expect(resume.rehydrate.chapterText).toBe("正文草稿");
+    expect(resume.rehydrate.reconcilerProposal).toMatchObject({ proposalId: "p1" });
+    expect(resume.products.memo).toBe("memo text");
+    expect(resume.products.chapterTitle).toBe("T");
+    expect(resume.products.chapterText).toBe("正文草稿");
+  });
+
+  it("throws when a required upstream checkpoint is missing", () => {
+    const store = new InMemoryRunArchiveStore();
+    store.beginRun({
+      runId: "r2",
+      chapter: 12,
+      bookId: "b1",
+      startedAt: 1000,
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "auditing",
+        recoverable: true,
+        availableActions: ["purge"],
+      },
+      recordingComplete: true,
+    });
+
+    expect(() => buildResumeFromCheckpoints(store, "r2", "auditing")).toThrow(/checkpoint/i);
+  });
+});
