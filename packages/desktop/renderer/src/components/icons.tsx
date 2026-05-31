@@ -224,6 +224,12 @@ export const IconRetry = (p: IconProps) => (
   </Ic>
 )
 
+export const IconPlay = (p: IconProps) => (
+  <Ic {...p}>
+    <polygon points="5.5,3 12,8 5.5,13" strokeWidth="1.35" />
+  </Ic>
+)
+
 export const IconEdit = (p: IconProps) => (
   <Ic {...p}>
     <path d="M11 2.5l2.5 2.5L5 13.5l-3 .5.5-3z" strokeWidth="1.3" />

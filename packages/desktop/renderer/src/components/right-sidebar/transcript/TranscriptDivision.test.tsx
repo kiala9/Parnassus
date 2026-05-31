@@ -21,10 +21,17 @@ function AutoOpenRun({ entry }: { entry: RunIndexEntry }) {
 beforeEach(() => {
   const purgeStagedRun = vi.fn().mockResolvedValue({ purgedRefs: 1 })
   const retryStagedStage = vi.fn().mockResolvedValue({ runId: 'rS', stage: 'auditing', nextAttempt: 2 })
+  const resumeStagedRun = vi.fn().mockResolvedValue({
+    runId: 'rS',
+    stage: 'writing',
+    attempt: 2,
+    degraded: true,
+  })
   ;(window as unknown as { muses: unknown }).muses = {
     pipeline: {
       purgeStagedRun,
       retryStagedStage,
+      resumeStagedRun,
     },
     runs: {
       read: vi.fn().mockResolvedValue({
@@ -148,5 +155,39 @@ describe('TranscriptDivision', () => {
 
     await waitFor(() => expect(window.muses.pipeline.retryStagedStage).toHaveBeenCalledWith('rS'))
     expect(window.muses.pipeline.purgeStagedRun).not.toHaveBeenCalled()
+  })
+
+  it('shows a resume button for resumable staged runs and calls resumeStagedRun', async () => {
+    vi.mocked(window.muses.runs.read).mockResolvedValueOnce({
+      meta: {
+        runId: 'rS',
+        chapter: 12,
+        bookId: 'b',
+        startedAt: 2,
+        status: 'staged',
+        recordingComplete: true,
+        staged: {
+          reason: 'stage-error',
+          phase: 'writing',
+          message: 'writer stopped at length',
+          recoverable: true,
+          availableActions: ['resume', 'retry', 'purge'],
+        },
+      },
+      events: [],
+    })
+
+    render(
+      <RunTabsProvider>
+        <AutoOpenRun entry={stagedRun} />
+        <TranscriptDivision />
+      </RunTabsProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByText(/已暂存/)).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '继续生成' }))
+
+    await waitFor(() => expect(window.muses.pipeline.resumeStagedRun).toHaveBeenCalledWith('rS'))
+    expect(window.muses.pipeline.retryStagedStage).not.toHaveBeenCalled()
   })
 })
