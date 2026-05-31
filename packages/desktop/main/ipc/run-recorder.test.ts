@@ -112,6 +112,34 @@ describe('RunRecorder', () => {
     expect(broadcasts.some((b) => b.channel === 'event:pipeline-audit-report')).toBe(true)
   })
 
+  it("checkpoint writes a checkpoint-written event and persists the product", () => {
+    const { store, rec, tick } = setup();
+    rec.begin();
+    rec.stageEntered("writing", "writer");
+    tick(500);
+
+    rec.checkpoint({
+      checkpoint: {
+        runId: "r1",
+        chapter: 12,
+        stage: "writing",
+        agent: "writer",
+        attempt: 1,
+        status: "completed",
+        productKind: "chapter-draft",
+        productRef: "checkpoints/writing-attempt-1.json",
+        startedAt: 0,
+        endedAt: 500,
+      },
+      productJson: { chapterTitle: "T", chapterText: "正文" },
+      productText: "正文",
+    });
+
+    const events = store.readEvents("r1");
+    expect(events.some((e) => e.type === "checkpoint-written")).toBe(true);
+    expect(store.readCheckpoints("r1").map((c) => c.productKind)).toEqual(["chapter-draft"]);
+  });
+
   it('store write failure does NOT throw out of record()', () => {
     const { rec } = setup()
     rec.begin()

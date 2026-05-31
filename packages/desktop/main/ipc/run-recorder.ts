@@ -14,6 +14,7 @@ import type {
   AgentDelta,
   RunArchiveEvent,
   RunArchiveStore,
+  RunCheckpointInput,
   RunMeta,
 } from '@muses/writing-core'
 import type { RendererEvents } from '../../shared/ipc-contract.js'
@@ -132,6 +133,24 @@ export class RunRecorder {
     this.safeBroadcast('event:pipeline-audit-report', {
       runId: this.o.runId,
       report,
+    })
+  }
+
+  checkpoint(input: RunCheckpointInput): void {
+    try {
+      this.store.writeCheckpoint(this.o.runId, input)
+    } catch {
+      this.recordingComplete = false
+    }
+    this.append({
+      type: 'checkpoint-written',
+      t: this.rel(),
+      runId: this.o.runId,
+      stage: input.checkpoint.stage,
+      attempt: input.checkpoint.attempt,
+      productKind: input.checkpoint.productKind,
+      productRef: input.checkpoint.productRef,
+      status: input.checkpoint.status,
     })
   }
 
