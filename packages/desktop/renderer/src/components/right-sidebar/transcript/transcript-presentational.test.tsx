@@ -27,11 +27,22 @@ describe('transcript presentational', () => {
     const rows = container.querySelectorAll('.tx-line')
     expect(rows).toHaveLength(2)
     expect(rows[0]!.getAttribute('data-line')).toBe('1')
+    expect(rows[0]!.querySelector('.tx-line-no')).toHaveTextContent('1')
     expect(container.querySelector('.rs-chat-bubble')).toBeNull()
   })
 
   it('ProseLines marks a flagged line', () => {
     const { container } = render(<ProseLines lines={['a', 'b']} flaggedLines={[2]} />)
     expect(container.querySelectorAll('.tx-line')[1]!.className).toContain('tx-line-flag')
+  })
+
+  it('ProseLines renders markdown line markers as formatted content', () => {
+    const { container } = render(<ProseLines lines={['## 当前任务', '---', '- HO06', '**重点**推进']} />)
+    expect(screen.getByText('当前任务')).toBeInTheDocument()
+    expect(screen.queryByText('## 当前任务')).not.toBeInTheDocument()
+    expect(container.querySelector('.tx-line-h2')).toBeInTheDocument()
+    expect(container.querySelector('.tx-line-hr')).toBeInTheDocument()
+    expect(screen.getByText('HO06')).toBeInTheDocument()
+    expect(screen.getByText('重点').tagName).toBe('STRONG')
   })
 })

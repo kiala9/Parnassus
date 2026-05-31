@@ -4,26 +4,24 @@ function scrollToAnchor(anchorId: string): void {
   document.getElementById(anchorId)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
 }
 
-export function RunStageRail({ view }: { view: RunView }) {
+export function RunStageNav({ view }: { view: RunView }) {
   const { totals } = view
   return (
-    <aside className="tx-rail" aria-label="运行阶段">
-      <div className="tx-rail-head">阶段 · 点击跳转</div>
-      <div className="tx-rail-nodes">
+    <div className="tx-stage-nav" aria-label="运行阶段">
+      <div className="tx-stage-nav-row">
         {view.stages.map((stage) => (
           <button
             key={stage.anchorId}
             type="button"
-            className={`tx-rail-node${stage.running ? ' tx-rail-running' : ' tx-rail-done'}`}
+            className={`tx-stage-nav-btn${stage.running ? ' tx-stage-nav-running' : ' tx-stage-nav-done'}`}
             onClick={() => scrollToAnchor(stage.anchorId)}
           >
-            <span className="tx-rail-dot" />
-            <span className="tx-rail-name">{stage.agent}</span>
-            <span className="tx-rail-state">{stage.running ? 'running' : 'done'}</span>
+            <span className="tx-stage-nav-dot" />
+            <span className="tx-stage-nav-name">{stage.agent} {stage.stage}</span>
           </button>
         ))}
       </div>
-      <div className="tx-rail-meta">
+      <div className="tx-run-summary">
         {totals.model && (
           <div className="tx-meta-row">
             <span>model</span>
@@ -49,6 +47,6 @@ export function RunStageRail({ view }: { view: RunView }) {
           </b>
         </div>
       </div>
-    </aside>
+    </div>
   )
 }

@@ -13,6 +13,7 @@ export interface ProgressSectionProps {
    * entirely → no cost column at all (back-compat for other callers).
    */
   costByPhase?: Partial<Record<string, number>>
+  onPhaseSelect?: (phase: string) => void
 }
 
 function formatPhaseCost(value: number | undefined): string {
@@ -25,6 +26,7 @@ export function ProgressSection({
   currentPhaseIndex,
   phaseLabels,
   costByPhase,
+  onPhaseSelect,
 }: ProgressSectionProps) {
   const [collapsed, setCollapsed] = useState(false)
   const ratio = `${Math.max(0, currentPhaseIndex + 1)}/${phases.length}`
@@ -54,8 +56,9 @@ export function ProgressSection({
               : isCurrent
                 ? 'prs-phase prs-phase-current'
                 : 'prs-phase prs-phase-pending'
-            return (
-              <li key={p} className={cls}>
+            const label = phaseLabels[p] ?? p
+            const row = (
+              <>
                 <span className="prs-phase-icon">
                   {isPast ? (
                     <IconCheck size={11} />
@@ -65,11 +68,25 @@ export function ProgressSection({
                     <span className="prs-phase-pending-dot" />
                   )}
                 </span>
-                <span className="prs-phase-label">{phaseLabels[p] ?? p}</span>
+                <span className="prs-phase-label">{label}</span>
                 {isCurrent && <span className="prs-phase-pill">进行中</span>}
                 {showCost && (
                   <span className="prs-phase-cost">{formatPhaseCost(costByPhase![p])}</span>
                 )}
+              </>
+            )
+            return (
+              <li key={p} className={cls}>
+                {onPhaseSelect ? (
+                  <button
+                    type="button"
+                    className="prs-phase-jump"
+                    aria-label={`跳转到 ${label}`}
+                    onClick={() => onPhaseSelect(p)}
+                  >
+                    {row}
+                  </button>
+                ) : row}
               </li>
             )
           })}

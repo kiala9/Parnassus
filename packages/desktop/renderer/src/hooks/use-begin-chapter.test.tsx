@@ -13,10 +13,14 @@ import { useBeginChapter } from './use-begin-chapter'
 
 type MockEmitter = {
   emit: (e: unknown) => void
+  emitPhase: (e: { runId: string; phase: string; chapter: number | null }) => void
+  emitRunError: (e: { runId: string; phase: string; message: string; retriable: boolean }) => void
 }
 
 function setupMuses(): MockEmitter {
   let museCb: ((e: unknown) => void) | null = null
+  let phaseCb: ((e: { runId: string; phase: string; chapter: number | null }) => void) | null = null
+  let runErrorCb: ((e: { runId: string; phase: string; message: string; retriable: boolean }) => void) | null = null
   ;(window as unknown as { muses: unknown }).muses = {
     events: {
       onMusesEvent: (fn: (e: unknown) => void) => {
@@ -26,11 +30,17 @@ function setupMuses(): MockEmitter {
       // Other event subscriptions used by the hook need at least an
       // empty unsubscribe-returning shim so the hook's useEffect cleanup
       // path doesn't crash on `off?.()` calls.
-      onPipelinePhase: () => () => {},
+      onPipelinePhase: (fn: typeof phaseCb) => {
+        phaseCb = fn
+        return () => { phaseCb = null }
+      },
       onComposerContext: () => () => {},
       onGateAutoApproved: () => () => {},
       onReviseGatePending: () => () => {},
-      onRunError: () => () => {},
+      onRunError: (fn: typeof runErrorCb) => {
+        runErrorCb = fn
+        return () => { runErrorCb = null }
+      },
       onRunCompleted: () => () => {},
       onRunEnded: () => () => {},
       onChapterSaved: () => () => {},
@@ -43,6 +53,8 @@ function setupMuses(): MockEmitter {
   }
   return {
     emit: (e: unknown) => { museCb?.(e) },
+    emitPhase: (e) => { phaseCb?.(e) },
+    emitRunError: (e) => { runErrorCb?.(e) },
   }
 }
 
@@ -178,5 +190,26 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       tag: 'buildup',
       modelOverride: 'opencode-go::deepseek-v4-flash',
     })
+  })
+
+  it('run-error pins phase to the failing phase so progress does not reset to 0/17', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(9)
+    })
+
+    act(() => {
+      emitter.emitPhase({ runId: 'run-1', phase: 'failed', chapter: 9 })
+      emitter.emitRunError({
+        runId: 'run-1',
+        phase: 'reconciling',
+        message: 'schema validation failed',
+        retriable: true,
+      })
+    })
+
+    expect(result.current.state.status).toBe('errored')
+    expect(result.current.state.phase).toBe('reconciling')
   })
 })

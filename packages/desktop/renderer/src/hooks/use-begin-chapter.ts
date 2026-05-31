@@ -138,6 +138,7 @@ export function useBeginChapter() {
           ? {
               ...s,
               status: e.message === 'aborted' ? 'aborted' : 'errored',
+              phase: e.phase,
               error: {
                 phase: e.phase,
                 message: e.message,

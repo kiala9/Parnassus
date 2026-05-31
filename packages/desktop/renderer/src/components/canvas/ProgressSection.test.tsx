@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { ProgressSection } from './ProgressSection'
 
@@ -108,5 +108,19 @@ describe('ProgressSection', () => {
       />,
     )
     expect(screen.getByText('$0.0000')).toBeInTheDocument()
+  })
+
+  it('can render phase rows as jump buttons', () => {
+    const onPhaseSelect = vi.fn()
+    render(
+      <ProgressSection
+        phases={PHASES}
+        currentPhaseIndex={1}
+        phaseLabels={LABELS}
+        onPhaseSelect={onPhaseSelect}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /跳转到 第二/ }))
+    expect(onPhaseSelect).toHaveBeenCalledWith('p2')
   })
 })

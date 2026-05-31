@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import { PipelineRunDrawer } from './PipelineRunDrawer'
 
@@ -177,5 +177,24 @@ describe('PipelineRunDrawer', () => {
       />,
     )
     expect(container.querySelector('.prd-phases')).not.toBeInTheDocument()
+  })
+
+  it('progress phase click scrolls to matching transcript stage anchor when present', () => {
+    const scrollSpy = vi.fn()
+    Element.prototype.scrollIntoView = scrollSpy
+    const anchor = document.createElement('div')
+    anchor.id = 'stage-composing-3'
+    document.body.appendChild(anchor)
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({ phase: 'composing' }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    screen.getByRole('button', { name: /跳转到 组装上下文/ }).click()
+    expect(scrollSpy).toHaveBeenCalled()
   })
 })

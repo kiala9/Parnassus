@@ -56,15 +56,16 @@ describe('RunTheatre', () => {
     expect(screen.getByText(/思考/)).toBeInTheDocument()
   })
 
-  it('rail node click scrolls to the stage anchor', () => {
+  it('stage nav click scrolls to the stage anchor without rendering a right rail', () => {
     const scrollSpy = vi.fn()
     Element.prototype.scrollIntoView = scrollSpy
     render(<RunTheatre view={view} live />)
-    fireEvent.click(screen.getByRole('button', { name: /writer/ }))
+    expect(document.querySelector('.tx-rail')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /writer writing/ }))
     expect(scrollSpy).toHaveBeenCalled()
   })
 
-  it('shows run metadata in the rail', () => {
+  it('shows run metadata in a compact summary', () => {
     render(<RunTheatre view={view} live />)
     expect(screen.getByText('m')).toBeInTheDocument()
     expect(screen.getByText(/\$0\.01/)).toBeInTheDocument()

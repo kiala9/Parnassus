@@ -79,6 +79,13 @@ function ErrorBlock({ phase, message, retriable }: ErrorBlockProps) {
   )
 }
 
+function scrollTranscriptStage(phase: string): void {
+  const prefix = `stage-${phase}-`
+  const target = Array.from(document.querySelectorAll<HTMLElement>('[id^="stage-"]'))
+    .find((el) => el.id.startsWith(prefix))
+  target?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+}
+
 export interface PipelineRunDrawerProps {
   chapterState: RunState | null
   bookbibleState: BookBibleRunState | null
@@ -251,6 +258,7 @@ function ChapterRunView({
         currentPhaseIndex={currentIdx}
         phaseLabels={PHASE_LABELS}
         costByPhase={state.costByPhase}
+        onPhaseSelect={scrollTranscriptStage}
       />
 
       <OutputsSection outputs={outputs} />
