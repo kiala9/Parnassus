@@ -489,6 +489,7 @@ export interface IpcRequest {
   }
   'pipeline:abort': void
   'pipeline:purge-staged-run': { runId: string }
+  'pipeline:retry-staged-stage': { runId: string }
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { bookId: string }
@@ -634,6 +635,7 @@ export interface IpcResponse {
   'pipeline:resolve-revise-gate': void
   'pipeline:abort': void
   'pipeline:purge-staged-run': { purgedRefs: number }
+  'pipeline:retry-staged-stage': { runId: string; stage: string; nextAttempt: number }
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
@@ -751,6 +753,13 @@ export interface RendererEvents {
     runId: string
     chapter: number
     purgedRefs: number
+  }
+  'event:stage-retry-started': {
+    runId: string
+    chapter: number
+    stage: string
+    previousAttempt: number
+    nextAttempt: number
   }
   'event:chapter-saved': {
     chapter: number

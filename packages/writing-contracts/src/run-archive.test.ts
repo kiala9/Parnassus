@@ -137,4 +137,17 @@ describe("RunArchiveEvent", () => {
       }).type,
     ).toBe("checkpoint-written");
   });
+
+  it("parses a stage-retry-started event", () => {
+    expect(
+      RunArchiveEventSchema.parse({
+        type: "stage-retry-started",
+        t: 50,
+        runId: "r1",
+        stage: "auditing",
+        previousAttempt: 1,
+        nextAttempt: 2,
+      }).type,
+    ).toBe("stage-retry-started");
+  });
 });

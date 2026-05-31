@@ -52,6 +52,12 @@ const api = {
       ipcRenderer.invoke('pipeline:purge-staged-run', {
         runId,
       } satisfies IpcRequest['pipeline:purge-staged-run']),
+    retryStagedStage: (
+      runId: string,
+    ): Promise<IpcResponse['pipeline:retry-staged-stage']> =>
+      ipcRenderer.invoke('pipeline:retry-staged-stage', {
+        runId,
+      } satisfies IpcRequest['pipeline:retry-staged-stage']),
     bootstrapArchitectCycle: (
       bookId: string,
     ): Promise<IpcResponse['pipeline:bootstrap-architect-cycle']> =>
@@ -427,6 +433,9 @@ const api = {
     onRunPurged: (
       cb: (p: RendererEvents['event:run-purged']) => void,
     ): (() => void) => subscribe('event:run-purged', cb),
+    onStageRetryStarted: (
+      cb: (p: RendererEvents['event:stage-retry-started']) => void,
+    ): (() => void) => subscribe('event:stage-retry-started', cb),
     onChapterSaved: (
       cb: (p: RendererEvents['event:chapter-saved']) => void,
     ): (() => void) => subscribe('event:chapter-saved', cb),

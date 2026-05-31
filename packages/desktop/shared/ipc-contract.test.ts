@@ -25,6 +25,12 @@ describe('P6-3a IPC contract', () => {
     }>()
     expectTypeOf<IpcRequest['pipeline:purge-staged-run']>().toEqualTypeOf<{ runId: string }>()
     expectTypeOf<IpcResponse['pipeline:purge-staged-run']>().toEqualTypeOf<{ purgedRefs: number }>()
+    expectTypeOf<IpcRequest['pipeline:retry-staged-stage']>().toEqualTypeOf<{ runId: string }>()
+    expectTypeOf<IpcResponse['pipeline:retry-staged-stage']>().toEqualTypeOf<{
+      runId: string
+      stage: string
+      nextAttempt: number
+    }>()
     expectTypeOf<RendererEvents['event:run-staged']>().toMatchTypeOf<{
       runId: string
       chapter: number
@@ -36,6 +42,13 @@ describe('P6-3a IPC contract', () => {
       runId: string
       chapter: number
       purgedRefs: number
+    }>()
+    expectTypeOf<RendererEvents['event:stage-retry-started']>().toMatchTypeOf<{
+      runId: string
+      chapter: number
+      stage: string
+      previousAttempt: number
+      nextAttempt: number
     }>()
   })
 })

@@ -148,6 +148,14 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     status: CheckpointStatusSchema,
   }),
   z.object({
+    type: z.literal("stage-retry-started"),
+    t: z.number().int().nonnegative(),
+    runId: z.string(),
+    stage: z.string(),
+    previousAttempt: z.number().int().nonnegative(),
+    nextAttempt: z.number().int().positive(),
+  }),
+  z.object({
     type: z.literal("run-ended"),
     t: z.number().int().nonnegative(),
     terminated: z.enum(["completed", "aborted", "errored", "staged", "purged"]),
