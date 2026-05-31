@@ -862,6 +862,42 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const retryEvents = store.readEvents(runId).filter((e) => e.type === 'stage-retry-started')
     expect(retryEvents).toHaveLength(1)
   })
+
+  it('retry preserves the original chapter tag for audit input', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let auditCalls = 0
+    const auditInputs: unknown[] = []
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({
+        chapterTitle: 'T',
+        chapterText: '正文草稿足够长'.repeat(50),
+      }),
+      audit: async (input) => {
+        auditInputs.push(input)
+        auditCalls += 1
+        if (auditCalls === 1) throw new Error('auditor JSON failed')
+        return fullChapterAuditReport
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12, tag: 'opening' }) as { runId: string }
+    await waitForRunEnded()
+    expect(store.readMeta(runId).status).toBe('staged')
+    expect((auditInputs[0] as { chapterTag?: string }).chapterTag).toBe('opening')
+
+    fakeBroadcast.mockClear()
+    const retry = handlers.get('pipeline:retry-staged-stage')!
+    await retry(null, { runId })
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect((auditInputs[1] as { chapterTag?: string }).chapterTag).toBe('opening')
+  })
 })
 
 type BookBibleCyclePipeline = Pick<

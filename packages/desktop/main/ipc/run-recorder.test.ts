@@ -50,6 +50,23 @@ describe('RunRecorder', () => {
     expect(store.readMeta('r1').status).toBe('running')
   })
 
+  it('begin writes the optional chapter tag into run metadata', () => {
+    const store = new InMemoryRunArchiveStore()
+    const rec = new RunRecorder({
+      runId: 'r-tagged',
+      chapter: 12,
+      bookId: 'b1',
+      tag: 'climax',
+      store,
+      broadcast: vi.fn(),
+      now: () => 1000,
+    })
+
+    rec.begin()
+
+    expect((store.readMeta('r-tagged') as { tag?: string }).tag).toBe('climax')
+  })
+
   it('record merges same-kind deltas and broadcasts event:pipeline-stream with seq', () => {
     const { broadcasts, rec } = setup()
     rec.begin()

@@ -263,7 +263,7 @@ export function registerPipelineHandlers(
         startedAt: Date.now(),
         controller,
         chapter: meta.chapter,
-        tag: null,
+        tag: meta.tag ?? null,
       }
       abortedRunIds.delete(input.runId)
       bookManager.markRunInFlight(true)
@@ -278,6 +278,7 @@ export function registerPipelineHandlers(
         store: internals.runArchiveStore,
         broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
         startedAt: meta.startedAt,
+        ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
       })
       recorder.reopenForRetry({
         stage: fromStage,
@@ -293,9 +294,13 @@ export function registerPipelineHandlers(
         previousAttempt: nextAttempt - 1,
         nextAttempt,
       })
+      const runInput: BeginFullRunInput = {
+        chapter: meta.chapter,
+        ...(meta.tag !== undefined ? { tag: meta.tag as NonNullable<BeginFullRunInput['tag']> } : {}),
+      }
       void runFullChapter(
         input.runId,
-        { chapter: meta.chapter },
+        runInput,
         focusedWindow,
         controller.signal,
         resume,
@@ -343,6 +348,7 @@ export function registerPipelineHandlers(
         bookId: current.summary.bookId,
         store: internals.runArchiveStore,
         broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
+        ...(input.tag !== undefined ? { tag: input.tag } : {}),
       })
       recorder.begin()
       current.pipeline.setStreamSink((delta) => recorder.record(delta))

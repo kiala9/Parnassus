@@ -30,6 +30,35 @@ describe("RunArchiveEvent", () => {
     expect(meta.status).toBe("running");
   });
 
+  it("keeps an optional chapter tag in RunMeta", () => {
+    const meta = RunMetaSchema.parse({
+      runId: "r-tagged",
+      chapter: 12,
+      bookId: "b1",
+      tag: "opening",
+      startedAt: 1000,
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "writing",
+        recoverable: true,
+        availableActions: ["retry", "purge"],
+      },
+      recordingComplete: true,
+    });
+    expect((meta as { tag?: string }).tag).toBe("opening");
+
+    const untagged = RunMetaSchema.parse({
+      runId: "r-untagged",
+      chapter: 12,
+      bookId: "b1",
+      startedAt: 1000,
+      status: "running",
+      recordingComplete: true,
+    });
+    expect((untagged as { tag?: string }).tag).toBeUndefined();
+  });
+
   it("parses staged and purged run metadata", () => {
     const staged = RunMetaSchema.parse({
       runId: "r-stage",

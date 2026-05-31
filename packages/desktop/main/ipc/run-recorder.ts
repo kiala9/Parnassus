@@ -28,6 +28,7 @@ export interface RunRecorderOptions {
   readonly bookId: string
   readonly store: RunArchiveStore
   readonly broadcast: Broadcast
+  readonly tag?: string
   /** epoch ms; injectable for tests. Default Date.now. */
   readonly now?: () => number
   /** Existing run start time when reopening a staged run for retry. */
@@ -91,6 +92,7 @@ export class RunRecorder {
       runId: this.o.runId,
       chapter: this.o.chapter,
       bookId: this.o.bookId,
+      ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
       startedAt: this.startedAt,
       status: 'running',
       recordingComplete: true,
@@ -215,6 +217,7 @@ export class RunRecorder {
         runId: this.o.runId,
         chapter: this.o.chapter,
         bookId: this.o.bookId,
+        ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
         startedAt: this.startedAt,
         endedAt,
         status: terminated,
@@ -249,6 +252,7 @@ export class RunRecorder {
         runId: this.o.runId,
         chapter: this.o.chapter,
         bookId: this.o.bookId,
+        ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
         startedAt: this.startedAt,
         endedAt,
         status: 'staged',
@@ -280,6 +284,7 @@ export class RunRecorder {
         runId: this.o.runId,
         chapter: this.o.chapter,
         bookId: this.o.bookId,
+        ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
         startedAt: this.startedAt,
         status: 'running',
         recordingComplete: this.recordingComplete,
