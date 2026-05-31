@@ -13,6 +13,36 @@ import { AuditReportSchema } from "./audit.js";
 export const StreamChannelSchema = z.enum(["text", "thinking"]);
 export type StreamChannel = z.infer<typeof StreamChannelSchema>;
 
+export const RunSessionStatusSchema = z.enum([
+  "running",
+  "completed",
+  "aborted",
+  "errored",
+  "staged",
+  "purged",
+]);
+export type RunSessionStatus = z.infer<typeof RunSessionStatusSchema>;
+
+export const StagedReasonSchema = z.enum([
+  "user-cancelled",
+  "stage-error",
+  "contract-violation",
+  "manual-pause",
+]);
+export type StagedReason = z.infer<typeof StagedReasonSchema>;
+
+export const StagedActionSchema = z.enum(["resume", "retry", "release", "purge"]);
+export type StagedAction = z.infer<typeof StagedActionSchema>;
+
+export const RunStagedInfoSchema = z.object({
+  reason: StagedReasonSchema,
+  phase: z.string(),
+  message: z.string().optional(),
+  recoverable: z.boolean(),
+  availableActions: z.array(StagedActionSchema),
+});
+export type RunStagedInfo = z.infer<typeof RunStagedInfoSchema>;
+
 const TokensSchema = z.object({
   prompt: z.number().int().nonnegative(),
   completion: z.number().int().nonnegative(),
@@ -54,9 +84,26 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     report: AuditReportSchema,
   }),
   z.object({
+    type: z.literal("run-staged"),
+    t: z.number().int().nonnegative(),
+    runId: z.string(),
+    reason: StagedReasonSchema,
+    phase: z.string(),
+    message: z.string().optional(),
+    recoverable: z.boolean(),
+    availableActions: z.array(StagedActionSchema),
+  }),
+  z.object({
+    type: z.literal("run-purged"),
+    t: z.number().int().nonnegative(),
+    runId: z.string(),
+    chapter: z.number().int().nonnegative(),
+    purgedRefs: z.number().int().nonnegative(),
+  }),
+  z.object({
     type: z.literal("run-ended"),
     t: z.number().int().nonnegative(),
-    terminated: z.enum(["completed", "aborted", "errored"]),
+    terminated: z.enum(["completed", "aborted", "errored", "staged", "purged"]),
     totals: z.object({
       tokens: TokensSchema,
       cost: z.number(),
@@ -72,7 +119,8 @@ export const RunMetaSchema = z.object({
   bookId: z.string(),
   startedAt: z.number().int().nonnegative(), // epoch ms
   endedAt: z.number().int().nonnegative().optional(),
-  status: z.enum(["running", "completed", "aborted", "errored"]),
+  status: RunSessionStatusSchema,
+  staged: RunStagedInfoSchema.optional(),
   totals: z
     .object({
       tokens: TokensSchema,

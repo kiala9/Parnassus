@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FsRunArchiveStore } from "./fs-run-archive-store.js";
@@ -62,5 +69,30 @@ describe("FsRunArchiveStore", () => {
     expect(() =>
       s.appendEvent("ghost", { type: "stage-entered", t: 1, stage: "planning", agent: "planner" }),
     ).not.toThrow();
+  });
+
+  it("purgeRun tombstones a staged run, hides it from list, and removes checkpoints", () => {
+    const s = new FsRunArchiveStore({ rootDir: root });
+    s.beginRun(meta({
+      runId: "r-stage",
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "auditing",
+        recoverable: true,
+        availableActions: ["purge"],
+      },
+    }));
+    const checkpointsDir = path.join(root, ".swarm", "runs", "r-stage", "checkpoints");
+    mkdirSync(checkpointsDir, { recursive: true });
+    writeFileSync(path.join(checkpointsDir, "auditing-attempt-1.json"), "{}", "utf-8");
+
+    const result = s.purgeRun("r-stage");
+
+    expect(result.purgedRefs).toBe(1);
+    expect(s.readMeta("r-stage").status).toBe("purged");
+    expect(s.list().map((entry) => entry.runId)).not.toContain("r-stage");
+    expect(existsSync(path.join(checkpointsDir, "auditing-attempt-1.json"))).toBe(false);
+    expect(s.readEvents("r-stage").some((event) => event.type === "run-purged")).toBe(true);
   });
 });

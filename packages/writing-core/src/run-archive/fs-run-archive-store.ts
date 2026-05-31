@@ -13,6 +13,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -23,7 +24,7 @@ import {
   type RunIndexEntry,
   type RunMeta,
 } from "@muses/writing-contracts";
-import type { RunArchiveStore } from "./run-archive-store.js";
+import type { RunArchiveStore, RunPurgeResult } from "./run-archive-store.js";
 
 export interface FsRunArchiveStoreOptions {
   readonly rootDir: string;
@@ -39,6 +40,17 @@ function assertSafeRunId(id: string): void {
   ) {
     throw new Error(`FsRunArchiveStore: unsafe runId "${id}"`);
   }
+}
+
+function countFiles(dir: string): number {
+  if (!existsSync(dir)) return 0;
+  let count = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) count += countFiles(full);
+    else count += 1;
+  }
+  return count;
 }
 
 export class FsRunArchiveStore implements RunArchiveStore {
@@ -89,6 +101,31 @@ export class FsRunArchiveStore implements RunArchiveStore {
     }
   }
 
+  purgeRun(runId: string): RunPurgeResult {
+    const meta = this.readMeta(runId);
+    const dir = this.dirOf(runId);
+    const checkpointsDir = path.join(dir, "checkpoints");
+    const purgedRefs = countFiles(checkpointsDir);
+    if (existsSync(checkpointsDir)) {
+      rmSync(checkpointsDir, { recursive: true, force: true });
+    }
+    const endedAt = meta.endedAt ?? Date.now();
+    this.appendEvent(runId, {
+      type: "run-purged",
+      t: Math.max(0, endedAt - meta.startedAt),
+      runId,
+      chapter: meta.chapter,
+      purgedRefs,
+    });
+    const { staged: _staged, ...rest } = meta;
+    this.finalizeRun({
+      ...rest,
+      endedAt,
+      status: "purged",
+    });
+    return { purgedRefs };
+  }
+
   list(): readonly RunIndexEntry[] {
     if (!existsSync(this.runsDir)) return [];
     const entries: RunIndexEntry[] = [];
@@ -98,6 +135,7 @@ export class FsRunArchiveStore implements RunArchiveStore {
       if (!existsSync(metaPath)) continue;
       try {
         const meta = RunMetaSchema.parse(JSON.parse(readFileSync(metaPath, "utf-8")));
+        if (meta.status === "purged") continue;
         entries.push({
           runId: meta.runId,
           chapter: meta.chapter,

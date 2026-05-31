@@ -19,6 +19,10 @@ export type {
   RunMeta,
 } from "@muses/writing-contracts";
 
+export interface RunPurgeResult {
+  readonly purgedRefs: number;
+}
+
 export interface RunArchiveStore {
   /** Create the run dir + write meta.json (status: running). */
   beginRun(meta: RunMeta): void;
@@ -26,6 +30,8 @@ export interface RunArchiveStore {
   appendEvent(runId: string, event: RunArchiveEvent): void;
   /** Rewrite meta.json with terminal status + totals. */
   finalizeRun(meta: RunMeta): void;
+  /** Tombstone a staged run and remove recovery-only artifacts. */
+  purgeRun(runId: string): RunPurgeResult;
   /** Newest-first list of recorded runs. */
   list(): readonly RunIndexEntry[];
   /** Full event stream for a run (for replay). */
@@ -39,6 +45,9 @@ export class NoopRunArchiveStore implements RunArchiveStore {
   beginRun(_meta: RunMeta): void {}
   appendEvent(_runId: string, _event: RunArchiveEvent): void {}
   finalizeRun(_meta: RunMeta): void {}
+  purgeRun(_runId: string): RunPurgeResult {
+    return { purgedRefs: 0 };
+  }
   list(): readonly RunIndexEntry[] {
     return [];
   }
@@ -67,8 +76,28 @@ export class InMemoryRunArchiveStore implements RunArchiveStore {
   finalizeRun(meta: RunMeta): void {
     this.metas.set(meta.runId, meta);
   }
+  purgeRun(runId: string): RunPurgeResult {
+    const meta = this.readMeta(runId);
+    const endedAt = meta.endedAt ?? Date.now();
+    const purgedRefs = 0;
+    this.appendEvent(runId, {
+      type: "run-purged",
+      t: Math.max(0, endedAt - meta.startedAt),
+      runId,
+      chapter: meta.chapter,
+      purgedRefs,
+    });
+    const { staged: _staged, ...rest } = meta;
+    this.metas.set(runId, {
+      ...rest,
+      endedAt,
+      status: "purged",
+    });
+    return { purgedRefs };
+  }
   list(): readonly RunIndexEntry[] {
     return [...this.metas.values()]
+      .filter((m) => m.status !== "purged")
       .sort((a, b) => b.startedAt - a.startedAt)
       .map((m) => ({
         runId: m.runId,

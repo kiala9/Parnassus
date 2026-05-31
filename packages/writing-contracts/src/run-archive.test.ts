@@ -29,4 +29,64 @@ describe("RunArchiveEvent", () => {
     });
     expect(meta.status).toBe("running");
   });
+
+  it("parses staged and purged run metadata", () => {
+    const staged = RunMetaSchema.parse({
+      runId: "r-stage",
+      chapter: 12,
+      bookId: "b1",
+      startedAt: 1000,
+      endedAt: 2000,
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "auditing",
+        message: "auditor JSON failed",
+        recoverable: true,
+        availableActions: ["purge"],
+      },
+      recordingComplete: true,
+    });
+    expect(staged.status).toBe("staged");
+    expect(staged.staged?.availableActions).toEqual(["purge"]);
+
+    const purged = RunMetaSchema.parse({
+      runId: "r-purged",
+      chapter: 12,
+      bookId: "b1",
+      startedAt: 1000,
+      endedAt: 2100,
+      status: "purged",
+      recordingComplete: true,
+    });
+    expect(purged.status).toBe("purged");
+  });
+
+  it("parses recovery archive events", () => {
+    expect(RunArchiveEventSchema.parse({
+      type: "run-staged",
+      t: 25,
+      runId: "r1",
+      reason: "contract-violation",
+      phase: "writing",
+      message: "WriterAgent: chapterText below softMin",
+      recoverable: true,
+      availableActions: ["purge"],
+    }).type).toBe("run-staged");
+
+    expect(RunArchiveEventSchema.parse({
+      type: "run-purged",
+      t: 30,
+      runId: "r1",
+      chapter: 12,
+      purgedRefs: 0,
+    }).type).toBe("run-purged");
+
+    expect(RunArchiveEventSchema.parse({
+      type: "run-ended",
+      t: 31,
+      terminated: "staged",
+      totals: { tokens: { prompt: 1, completion: 2 }, cost: 0.01, durationMs: 31 },
+    }).terminated).toBe("staged");
+  });
 });

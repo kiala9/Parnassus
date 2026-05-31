@@ -38,4 +38,25 @@ describe("InMemoryRunArchiveStore", () => {
     expect(s.readEvents("rA")).toHaveLength(1);
     expect(s.readMeta("rA").status).toBe("completed");
   });
+
+  it("purgeRun tombstones staged runs and hides them from list", () => {
+    const s = new InMemoryRunArchiveStore();
+    s.beginRun(meta({ runId: "r1", status: "staged" }));
+    s.appendEvent("r1", {
+      type: "run-staged",
+      t: 1,
+      runId: "r1",
+      reason: "stage-error",
+      phase: "auditing",
+      recoverable: true,
+      availableActions: ["purge"],
+    });
+
+    const result = s.purgeRun("r1");
+
+    expect(result).toEqual({ purgedRefs: 0 });
+    expect(s.readMeta("r1").status).toBe("purged");
+    expect(s.list().map((entry) => entry.runId)).toEqual([]);
+    expect(s.readEvents("r1").some((event) => event.type === "run-purged")).toBe(true);
+  });
 });
