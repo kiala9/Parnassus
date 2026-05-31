@@ -8,7 +8,7 @@ import type {
   RunArchiveStore,
   SnapshotStore,
 } from '@muses/writing-core'
-import { PipelineAbortError } from '@muses/writing-core'
+import { PipelineAbortError, STAGE_ORDER, stageOrdinal } from '@muses/writing-core'
 import type {
   AuditModule,
   AuditReport,
@@ -60,6 +60,12 @@ import {
   handleRunsList,
   handleRunsRead,
 } from './runs-handlers.js'
+import {
+  buildResumeFromCheckpoints,
+  latestCheckpoint,
+  stageProductKind,
+  type ResumePlan,
+} from './retry-staged.js'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
@@ -211,6 +217,94 @@ export function registerPipelineHandlers(
         purgedRefs: result.purgedRefs,
       })
       return result
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:retry-staged-stage',
+    async (
+      _event,
+      input: IpcRequest['pipeline:retry-staged-stage'],
+    ): Promise<IpcResponse['pipeline:retry-staged-stage']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      if (!providerStore.getActive()) throw new Error('no active provider')
+      if (bookManager.isRunInFlight()) throw new Error('run in flight')
+
+      const internals = current.pipeline as unknown as PipelineInternals
+      const meta = internals.runArchiveStore.readMeta(input.runId)
+      if (meta.status !== 'staged') {
+        throw new Error('pipeline:retry-staged-stage: only staged runs can retry')
+      }
+      const fromStage = meta.staged?.phase as PipelinePhase | undefined
+      if (
+        !fromStage
+        || !STAGE_ORDER.includes(fromStage)
+        || !meta.staged?.availableActions.includes('retry')
+      ) {
+        throw new Error('pipeline:retry-staged-stage: staged run is not retriable')
+      }
+
+      const resume = buildResumeFromCheckpoints(
+        internals.runArchiveStore,
+        input.runId,
+        fromStage,
+      )
+      const checkpoint = latestCheckpoint(
+        internals.runArchiveStore.readCheckpoints(input.runId),
+        stageProductKind(fromStage),
+      )
+      const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+      const controller = new AbortController()
+      activeRun = {
+        runId: input.runId,
+        bookId: current.summary.bookId,
+        kind: 'chapter',
+        startedAt: Date.now(),
+        controller,
+        chapter: meta.chapter,
+        tag: null,
+      }
+      abortedRunIds.delete(input.runId)
+      bookManager.markRunInFlight(true)
+
+      const focusedWindow = BrowserWindow.getFocusedWindow()
+        ?? BrowserWindow.getAllWindows()[0]
+        ?? null
+      const recorder = new RunRecorder({
+        runId: input.runId,
+        chapter: meta.chapter,
+        bookId: meta.bookId,
+        store: internals.runArchiveStore,
+        broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
+        startedAt: meta.startedAt,
+      })
+      recorder.reopenForRetry({
+        stage: fromStage,
+        previousAttempt: nextAttempt - 1,
+        nextAttempt,
+      })
+      current.pipeline.setStreamSink((delta) => recorder.record(delta))
+      activeRecorder = recorder
+      broadcast(focusedWindow, 'event:stage-retry-started', {
+        runId: input.runId,
+        chapter: meta.chapter,
+        stage: fromStage,
+        previousAttempt: nextAttempt - 1,
+        nextAttempt,
+      })
+      void runFullChapter(
+        input.runId,
+        { chapter: meta.chapter },
+        focusedWindow,
+        controller.signal,
+        resume,
+      ).finally(() => {
+        bookManager.markRunInFlight(false)
+        if (activeRun?.runId === input.runId) activeRun = null
+      })
+
+      return { runId: input.runId, stage: fromStage, nextAttempt }
     },
   )
 
@@ -866,6 +960,7 @@ export async function runFullChapter(
   input: BeginFullRunInput,
   win: BrowserWindow | null,
   signal?: AbortSignal,
+  resume?: ResumePlan,
 ): Promise<void> {
   const startedAt = Date.now()
   const totalTokens: TokenTotals = { prompt: 0, completion: 0 }
@@ -890,6 +985,21 @@ export async function runFullChapter(
   const internals = pipeline as unknown as PipelineInternals
   const routeOverride = resolveFullRunRouteOverride(input.modelOverride)
   if (routeOverride) pipeline.setRouteOverrideForRun(routeOverride)
+  const fromOrdinal = resume ? stageOrdinal(resume.fromStage) : 0
+  const shouldRun = (stage: PipelinePhase): boolean =>
+    !resume || stageOrdinal(stage) >= fromOrdinal
+  const resumeCheckpoints = resume
+    ? internals.runArchiveStore.readCheckpoints(runId)
+    : []
+  const nextAttemptByProductKind = new Map<CheckpointProductKind, number>()
+  const nextAttemptFor = (productKind: CheckpointProductKind): number => {
+    if (!resume) return 1
+    const cached = nextAttemptByProductKind.get(productKind)
+    const attempt = cached
+      ?? ((latestCheckpoint(resumeCheckpoints, productKind)?.attempt ?? 0) + 1)
+    nextAttemptByProductKind.set(productKind, attempt + 1)
+    return attempt
+  }
 
   const stageExitMeta = new Map<PipelinePhase, {
     model?: string
@@ -998,16 +1108,17 @@ export async function runFullChapter(
     productJson: unknown,
     productText?: string,
   ): void => {
+    const attempt = nextAttemptFor(productKind)
     activeRecorder?.checkpoint({
       checkpoint: {
         runId,
         chapter: input.chapter,
         stage,
         agent,
-        attempt: 1,
+        attempt,
         status: 'completed',
         productKind,
-        productRef: `checkpoints/${stage}-attempt-1.json`,
+        productRef: `checkpoints/${stage}-attempt-${attempt}.json`,
         startedAt: 0,
         endedAt: Math.max(0, Date.now() - startedAt),
       },
@@ -1025,9 +1136,19 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    callPipelineSync(() =>
-      pipeline.beginChapter(input.chapter, input.tag as ChapterTag | undefined),
-    )
+    if (resume) {
+      callPipelineSync(() => {
+        pipeline.resetAfterAbort()
+        pipeline.rehydrateForRetry({
+          ...resume.rehydrate,
+          ...(input.tag !== undefined ? { tag: input.tag as ChapterTag } : {}),
+        })
+      })
+    } else {
+      callPipelineSync(() =>
+        pipeline.beginChapter(input.chapter, input.tag as ChapterTag | undefined),
+      )
+    }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
@@ -1037,29 +1158,39 @@ export async function runFullChapter(
         ? previousChapterExcerpt(internals.snapshotStore, input.chapter)
         : {}),
     }
-    const plannerOutput = await callPipeline(
-      () => pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>,
-    )
-    recordCheckpoint('planning', 'planner', 'plan', plannerOutput, plannerOutput.body)
+    const plannerOutput: PlannerOutput = shouldRun('planning')
+      ? await callPipeline(
+          () => pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>,
+        )
+      : ({ body: resume?.products.memo ?? '' } as PlannerOutput)
+    if (shouldRun('planning')) {
+      recordCheckpoint('planning', 'planner', 'plan', plannerOutput, plannerOutput.body)
+    }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    callPipelineSync(() => pipeline.approvePlanMemo('system'))
-    broadcast(win, 'event:gate-auto-approved', {
-      runId,
-      gate: 'plan',
-      chapter: input.chapter,
-    })
+    if (shouldRun('planning')) {
+      callPipelineSync(() => pipeline.approvePlanMemo('system'))
+      broadcast(win, 'event:gate-auto-approved', {
+        runId,
+        gate: 'plan',
+        chapter: input.chapter,
+      })
+    }
 
     const composerInput: ComposerInput & { runId: string } = {
       runId,
       plan: plannerOutput,
       runtimeState: pipeline.runtimeState(),
     }
-    const composerOutput = await callPipeline(
-      () => pipeline.compose(composerInput, signal) as Promise<ComposerOutput>,
-    )
-    recordCheckpoint('composing', 'composer', 'composer-context', composerOutput)
+    const composerOutput: ComposerOutput = shouldRun('composing')
+      ? await callPipeline(
+          () => pipeline.compose(composerInput, signal) as Promise<ComposerOutput>,
+        )
+      : (resume?.products.composerOutput as ComposerOutput)
+    if (shouldRun('composing')) {
+      recordCheckpoint('composing', 'composer', 'composer-context', composerOutput)
+    }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
@@ -1068,54 +1199,73 @@ export async function runFullChapter(
       memo: plannerOutput.body,
       targetWords: summary.chapterWordCount,
     }
-    const writerOutput = await callPipeline(
-      () => pipeline.write(writerInput, signal) as Promise<WriterOutput>,
-    )
-    recordCheckpoint('writing', 'writer', 'chapter-draft', writerOutput, writerOutput.chapterText)
+    const writerOutput: WriterOutput = shouldRun('writing')
+      ? await callPipeline(
+          () => pipeline.write(writerInput, signal) as Promise<WriterOutput>,
+        )
+      : ({
+          chapterTitle: resume?.products.chapterTitle ?? '',
+          chapterText: resume?.products.chapterText ?? '',
+        } as WriterOutput)
+    if (shouldRun('writing')) {
+      recordCheckpoint('writing', 'writer', 'chapter-draft', writerOutput, writerOutput.chapterText)
+    }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    const extractorOutput = await extractChapter(
-      pipeline,
-      input.chapter,
-      writerOutput.chapterTitle,
-      writerOutput.chapterText,
-      callPipeline,
-      signal,
-    )
-    recordCheckpoint('extracting', 'extractor', 'extractor-output', extractorOutput)
+    const extractorOutput: ExtractorOutput = shouldRun('extracting')
+      ? await extractChapter(
+          pipeline,
+          input.chapter,
+          writerOutput.chapterTitle,
+          writerOutput.chapterText,
+          callPipeline,
+          signal,
+        )
+      : (resume?.products.extractorCandidates as ExtractorOutput)
+    if (shouldRun('extracting')) {
+      recordCheckpoint('extracting', 'extractor', 'extractor-output', extractorOutput)
+    }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    const reconcileResult = await reconcileChapter(
-      pipeline,
-      input.chapter,
-      extractorOutput,
-      callPipeline,
-      signal,
-    )
-    recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', reconcileResult)
+    if (shouldRun('reconciling')) {
+      const reconcileResult = await reconcileChapter(
+        pipeline,
+        input.chapter,
+        extractorOutput,
+        callPipeline,
+        signal,
+      )
+      recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', reconcileResult)
+    }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    const auditReport = await auditChapter(
-      pipeline,
-      input,
-      writerOutput.chapterTitle,
-      writerOutput.chapterText,
-      plannerOutput.body,
-      callPipeline,
-      signal,
-    )
-    activeRecorder?.auditReport(auditReport)
-    recordCheckpoint('auditing', 'auditor', 'audit-report', auditReport)
+    const auditReport: AuditReport = shouldRun('auditing')
+      ? await auditChapter(
+          pipeline,
+          input,
+          writerOutput.chapterTitle,
+          writerOutput.chapterText,
+          plannerOutput.body,
+          callPipeline,
+          signal,
+        )
+      : (resume?.rehydrate.auditReport as AuditReport)
+    if (shouldRun('auditing')) {
+      activeRecorder?.auditReport(auditReport)
+      recordCheckpoint('auditing', 'auditor', 'audit-report', auditReport)
+    }
 
-    const gateDecision = await waitForReviseGate(
-      runId,
-      win,
-      input.chapter,
-      buildAuditGateSummary(auditReport),
-    )
+    const gateDecision = resume?.fromStage === 'revising'
+      ? 'run'
+      : await waitForReviseGate(
+          runId,
+          win,
+          input.chapter,
+          buildAuditGateSummary(auditReport),
+        )
     if (gateDecision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
       return
     }
@@ -1563,22 +1713,24 @@ function safePhase(pipeline: Pipeline): PipelinePhase {
 }
 
 function makeCancelledStagedInfo(phase: PipelinePhase): RunStagedInfo {
+  const retriable = STAGE_ORDER.includes(phase)
   return {
     reason: 'user-cancelled',
     phase,
     message: 'cancelled by user',
     recoverable: true,
-    availableActions: ['purge'],
+    availableActions: retriable ? ['retry', 'purge'] : ['purge'],
   }
 }
 
 function makeStageErrorInfo(phase: PipelinePhase, message: string): RunStagedInfo {
+  const retriable = STAGE_ORDER.includes(phase)
   return {
     reason: isContractViolationMessage(message) ? 'contract-violation' : 'stage-error',
     phase,
     message,
     recoverable: true,
-    availableActions: ['purge'],
+    availableActions: retriable ? ['retry', 'purge'] : ['purge'],
   }
 }
 

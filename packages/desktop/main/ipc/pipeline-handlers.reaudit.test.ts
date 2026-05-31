@@ -580,6 +580,8 @@ const fullChapterAuditReport = {
 function makeFullChapterPipeline(options: {
   store: InMemoryRunArchiveStore
   write?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+  extract?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+  reconcile?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   audit?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
 }): FullChapterPipeline {
   const bus = new EventBus()
@@ -608,6 +610,7 @@ function makeFullChapterPipeline(options: {
     setStreamSink: vi.fn(),
     setRouteOverrideForRun: vi.fn(),
     resetAfterAbort: vi.fn(() => { phase = 'idle' }),
+    rehydrateForRetry: vi.fn((input: { targetPhase: string }) => { transitionTo(input.targetPhase) }),
     beginChapter: vi.fn(() => { transitionTo('awaiting_plan') }),
     plan: vi.fn(async () => {
       transitionTo('planning')
@@ -622,24 +625,35 @@ function makeFullChapterPipeline(options: {
     }),
     write: vi.fn(async (input: unknown, signal?: AbortSignal) => {
       transitionTo('writing')
-      if (options.write) return options.write(input, signal)
+      const result = options.write
+        ? await options.write(input, signal)
+        : { chapterTitle: 'T', chapterText: '正文' }
       transitionTo('awaiting_review')
-      return { chapterTitle: 'T', chapterText: '正文' }
+      return result
     }),
-    extract: vi.fn(async () => {
+    extract: vi.fn(async (input: unknown, signal?: AbortSignal) => {
       transitionTo('extracting')
+      const result = options.extract
+        ? await options.extract(input, signal)
+        : { candidates: [] }
       transitionTo('awaiting_reconcile')
-      return { candidates: [] }
+      return result
     }),
-    reconcile: vi.fn(async () => {
+    reconcile: vi.fn(async (input: unknown, signal?: AbortSignal) => {
       transitionTo('reconciling')
+      const result = options.reconcile
+        ? await options.reconcile(input, signal)
+        : { proposalId: 'p1', jsonDelta: { chapter: 12, summaryAppends: [], notes: [] } }
       transitionTo('awaiting_audit')
+      return result
     }),
     audit: vi.fn(async (input: unknown, signal?: AbortSignal) => {
       transitionTo('auditing')
-      if (options.audit) return options.audit(input, signal)
+      const result = options.audit
+        ? await options.audit(input, signal)
+        : fullChapterAuditReport
       transitionTo('awaiting_decisions')
-      return fullChapterAuditReport
+      return result
     }),
     approve: vi.fn(() => { transitionTo('applying'); transitionTo('completed') }),
     consolidate: vi.fn(),
@@ -794,10 +808,59 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       phase: 'auditing',
       message: 'auditor JSON failed',
       recoverable: true,
-      availableActions: ['purge'],
+      availableActions: ['retry', 'purge'],
     })
     expect(pipeline.resetAfterAbort).toHaveBeenCalled()
     expect(pipeline.phase()).toBe('idle')
+  })
+
+  it('retry from auditing re-runs audit + downstream without re-running writer/extractor/reconciler', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let auditCalls = 0
+    const writeSpy = vi.fn(async () => ({
+      chapterTitle: 'T',
+      chapterText: '正文草稿足够长'.repeat(50),
+    }))
+    const extractSpy = vi.fn(async () => ({ candidates: [] }))
+    const reconcileSpy = vi.fn(async () => ({
+      proposalId: 'p1',
+      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
+    }))
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: writeSpy,
+      extract: extractSpy,
+      reconcile: reconcileSpy,
+      audit: async () => {
+        auditCalls += 1
+        if (auditCalls === 1) throw new Error('auditor JSON failed')
+        return fullChapterAuditReport
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+    expect(store.readMeta(runId).status).toBe('staged')
+    expect(store.readMeta(runId).staged?.phase).toBe('auditing')
+    expect(store.readMeta(runId).staged?.availableActions).toContain('retry')
+
+    fakeBroadcast.mockClear()
+    const retry = handlers.get('pipeline:retry-staged-stage')!
+    await retry(null, { runId })
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(store.readMeta(runId).status).toBe('completed')
+    expect(auditCalls).toBe(2)
+    expect(writeSpy).toHaveBeenCalledTimes(1)
+    expect(extractSpy).toHaveBeenCalledTimes(1)
+    expect(reconcileSpy).toHaveBeenCalledTimes(1)
+    const retryEvents = store.readEvents(runId).filter((e) => e.type === 'stage-retry-started')
+    expect(retryEvents).toHaveLength(1)
   })
 })
 
