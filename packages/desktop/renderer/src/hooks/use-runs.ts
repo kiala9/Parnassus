@@ -1,0 +1,38 @@
+// use-runs.ts
+import { useCallback, useEffect, useState } from 'react'
+import type { RunIndexEntry } from '@muses/writing-contracts'
+
+export interface UseRunsResult {
+  runs: RunIndexEntry[]
+  loading: boolean
+  refresh: () => Promise<void>
+}
+
+function sortByStartedDesc(list: RunIndexEntry[]): RunIndexEntry[] {
+  return [...list].sort((a, b) => b.startedAt - a.startedAt)
+}
+
+export function useRuns(): UseRunsResult {
+  const [runs, setRuns] = useState<RunIndexEntry[]>([])
+  const [loading, setLoading] = useState(true)
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    try {
+      const list = (await window.muses?.runs.list()) ?? []
+      setRuns(sortByStartedDesc(list))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+    const off = window.muses?.events.onRunEnded(() => {
+      void refresh()
+    })
+    return () => { off?.() }
+  }, [refresh])
+
+  return { runs, loading, refresh }
+}
