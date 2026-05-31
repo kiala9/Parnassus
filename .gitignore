@@ -54,6 +54,8 @@ docs/superpowers/**/*.html
 CLAUDE.md
 # Local agy (Antigravity) project-level contract — design rules + 反例 cheatsheet for the worker, not for public repo
 GEMINI.md
+# Local Codex CLI/App project contract — same role as CLAUDE.md/GEMINI.md, personal not for team
+AGENTS.md
 
 # Test fixtures (entire directory — local-only LLM provider configs / api keys).
 # See docs/dev/test-fixtures.md for the convention.
