@@ -1,0 +1,71 @@
+import { describe, it, expect, vi } from 'vitest'
+import { RunRecorder } from './run-recorder.js'
+import { InMemoryRunArchiveStore } from '@muses/writing-core'
+import type { RunArchiveEvent } from '@muses/writing-contracts'
+
+function setup() {
+  const store = new InMemoryRunArchiveStore()
+  const broadcasts: Array<{ channel: string; payload: unknown }> = []
+  let clock = 1000
+  const rec = new RunRecorder({
+    runId: 'r1',
+    chapter: 12,
+    bookId: 'b1',
+    store,
+    broadcast: (channel, payload) => broadcasts.push({ channel, payload }),
+    now: () => clock,
+    // synchronous flush: invoke immediately instead of setTimeout
+    scheduleFlush: (fn) => {
+      fn()
+      return 0 as unknown as NodeJS.Timeout
+    },
+    clearFlush: () => {},
+  })
+  return { store, broadcasts, rec, tick: (ms: number) => { clock += ms } }
+}
+
+describe('RunRecorder', () => {
+  it('begin writes meta + run-started, with relative t starting at 0', () => {
+    const { store, rec } = setup()
+    rec.begin()
+    const ev = store.readEvents('r1')
+    expect(ev[0]).toMatchObject({ type: 'run-started', t: 0, runId: 'r1', chapter: 12 })
+    expect(store.readMeta('r1').status).toBe('running')
+  })
+
+  it('record merges same-kind deltas and broadcasts event:pipeline-stream with seq', () => {
+    const { broadcasts, rec } = setup()
+    rec.begin()
+    rec.stageEntered('writing', 'writer')
+    rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: '夜色' })
+    rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: '压下来' })
+    const streams = broadcasts.filter((b) => b.channel === 'event:pipeline-stream')
+    expect(streams.length).toBeGreaterThan(0)
+    expect((streams[0]!.payload as { seq: number }).seq).toBe(0)
+    expect((streams[1]!.payload as { seq: number }).seq).toBe(1)
+  })
+
+  it('finalize force-flushes, writes run-ended + meta totals + done broadcast', () => {
+    const { store, broadcasts, rec, tick } = setup()
+    rec.begin()
+    rec.stageEntered('writing', 'writer')
+    rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: '夜' })
+    tick(500)
+    rec.finalize('completed', { tokens: { prompt: 1, completion: 2 }, cost: 0.01, durationMs: 500 })
+    const ev = store.readEvents('r1')
+    expect(ev.some((e: RunArchiveEvent) => e.type === 'run-ended')).toBe(true)
+    expect(store.readMeta('r1').status).toBe('completed')
+    expect(store.readMeta('r1').recordingComplete).toBe(true)
+    expect(broadcasts.some((b) => b.channel === 'event:pipeline-stream-done')).toBe(true)
+  })
+
+  it('store write failure does NOT throw out of record()', () => {
+    const { rec } = setup()
+    rec.begin()
+    // monkey-patch append to throw - recorder must swallow
+    ;(rec as unknown as { store: { appendEvent: () => void } }).store.appendEvent = () => {
+      throw new Error('disk full')
+    }
+    expect(() => rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: 'x' })).not.toThrow()
+  })
+})

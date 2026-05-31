@@ -1,0 +1,210 @@
+/**
+ * RunRecorder - one per pipeline run (P6-3a). Bridges agent deltas to both
+ * the live UI (throttled event:pipeline-stream) and disk (events.jsonl via
+ * RunArchiveStore). Same merged segment goes to both sinks, so live and
+ * replay are byte-identical.
+ *
+ * Throttle: deltas of the same (stage,kind) accumulate; a scheduled flush
+ * (~33ms ~= 30fps) emits the merged segment. finalize() force-flushes.
+ *
+ * Resilience: recording is best-effort, and record() never throws.
+ */
+import type { AuditReport, RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
+import type { RunArchiveStore } from '@muses/writing-core'
+import type { RendererEvents } from '../../shared/ipc-contract.js'
+
+type RendererEventName = keyof RendererEvents
+type Broadcast = <T extends RendererEventName>(channel: T, payload: RendererEvents[T]) => void
+
+export interface AgentDelta {
+  readonly agent: string
+  readonly stage: string
+  readonly kind: 'text' | 'thinking'
+  readonly delta: string
+}
+
+export interface RunRecorderOptions {
+  readonly runId: string
+  readonly chapter: number
+  readonly bookId: string
+  readonly store: RunArchiveStore
+  readonly broadcast: Broadcast
+  /** epoch ms; injectable for tests. Default Date.now. */
+  readonly now?: () => number
+  /** schedule a flush; default setTimeout(fn, 33). Injectable for tests. */
+  readonly scheduleFlush?: (fn: () => void) => NodeJS.Timeout
+  readonly clearFlush?: (h: NodeJS.Timeout) => void
+}
+
+interface PendingSeg {
+  stage: string
+  agent: string
+  kind: 'text' | 'thinking'
+  text: string
+}
+
+export class RunRecorder {
+  private readonly o: Required<Pick<RunRecorderOptions, 'now' | 'scheduleFlush' | 'clearFlush'>> &
+    RunRecorderOptions
+  private readonly startedAt: number
+  private seq = 0
+  private pending: PendingSeg | null = null
+  private flushHandle: NodeJS.Timeout | null = null
+  private flushScheduled = false
+  private recordingComplete = true
+  private store: RunArchiveStore
+
+  constructor(options: RunRecorderOptions) {
+    this.o = {
+      now: options.now ?? (() => Date.now()),
+      scheduleFlush: options.scheduleFlush ?? ((fn) => setTimeout(fn, 33)),
+      clearFlush: options.clearFlush ?? ((h) => clearTimeout(h)),
+      ...options,
+    }
+    this.store = options.store
+    this.startedAt = this.o.now()
+  }
+
+  private rel(): number {
+    return Math.max(0, this.o.now() - this.startedAt)
+  }
+
+  private append(event: RunArchiveEvent): void {
+    try {
+      this.store.appendEvent(this.o.runId, event)
+    } catch {
+      this.recordingComplete = false
+    }
+  }
+
+  private safeBroadcast<T extends RendererEventName>(channel: T, payload: RendererEvents[T]): void {
+    try {
+      this.o.broadcast(channel, payload)
+    } catch {
+      this.recordingComplete = false
+    }
+  }
+
+  begin(): void {
+    const meta: RunMeta = {
+      runId: this.o.runId,
+      chapter: this.o.chapter,
+      bookId: this.o.bookId,
+      startedAt: this.startedAt,
+      status: 'running',
+      recordingComplete: true,
+    }
+    try {
+      this.store.beginRun(meta)
+    } catch {
+      this.recordingComplete = false
+    }
+    this.append({
+      type: 'run-started',
+      t: 0,
+      runId: this.o.runId,
+      chapter: this.o.chapter,
+      bookId: this.o.bookId,
+    })
+  }
+
+  stageEntered(stage: string, agent: string): void {
+    this.flush()
+    this.append({ type: 'stage-entered', t: this.rel(), stage, agent })
+  }
+
+  stageExited(
+    stage: string,
+    meta: { model?: string; tokens?: { prompt: number; completion: number }; cost?: number },
+  ): void {
+    this.flush()
+    this.append({
+      type: 'stage-exited',
+      t: this.rel(),
+      stage,
+      ...(meta.model ? { model: meta.model } : {}),
+      ...(meta.tokens ? { tokens: meta.tokens } : {}),
+      ...(meta.cost !== undefined ? { cost: meta.cost } : {}),
+    })
+  }
+
+  auditReport(report: AuditReport): void {
+    this.flush()
+    this.append({ type: 'audit-report', t: this.rel(), report })
+  }
+
+  record(d: AgentDelta): void {
+    try {
+      if (this.pending && (this.pending.stage !== d.stage || this.pending.kind !== d.kind)) {
+        this.flush()
+      }
+      if (!this.pending) {
+        this.pending = { stage: d.stage, agent: d.agent, kind: d.kind, text: '' }
+      }
+      this.pending.text += d.delta
+      if (!this.flushScheduled) {
+        this.flushScheduled = true
+        const handle = this.o.scheduleFlush(() => this.flush())
+        if (this.flushScheduled) {
+          this.flushHandle = handle
+        }
+      }
+    } catch {
+      this.recordingComplete = false
+    }
+  }
+
+  private flush(): void {
+    if (this.flushHandle !== null) {
+      this.o.clearFlush(this.flushHandle)
+      this.flushHandle = null
+    }
+    this.flushScheduled = false
+
+    const seg = this.pending
+    if (!seg || seg.text.length === 0) {
+      this.pending = null
+      return
+    }
+    this.pending = null
+    const t = this.rel()
+    this.append({ type: 'delta', t, stage: seg.stage, agent: seg.agent, kind: seg.kind, text: seg.text })
+    const seq = this.seq++
+    this.safeBroadcast('event:pipeline-stream', {
+      runId: this.o.runId,
+      stage: seg.stage,
+      agent: seg.agent,
+      kind: seg.kind,
+      delta: seg.text,
+      seq,
+    })
+  }
+
+  finalize(
+    terminated: 'completed' | 'aborted' | 'errored',
+    totals: { tokens: { prompt: number; completion: number }; cost: number; durationMs: number },
+  ): void {
+    this.flush()
+    this.append({ type: 'run-ended', t: this.rel(), terminated, totals })
+    const endedAt = this.o.now()
+    try {
+      this.store.finalizeRun({
+        runId: this.o.runId,
+        chapter: this.o.chapter,
+        bookId: this.o.bookId,
+        startedAt: this.startedAt,
+        endedAt,
+        status: terminated,
+        totals,
+        recordingComplete: this.recordingComplete,
+      })
+    } catch {
+      this.recordingComplete = false
+    }
+    this.safeBroadcast('event:pipeline-stream-done', {
+      runId: this.o.runId,
+      ok: terminated === 'completed',
+      ...(terminated !== 'completed' ? { error: terminated } : {}),
+    })
+  }
+}
