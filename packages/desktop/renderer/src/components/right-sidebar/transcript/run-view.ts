@@ -1,4 +1,10 @@
-import type { AuditReport, AuditIssue, RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
+import type {
+  AuditReport,
+  AuditIssue,
+  RunArchiveEvent,
+  RunMeta,
+  RunStagedInfo,
+} from '@muses/writing-contracts'
 
 /**
  * The PipelinePhase values that actually run an agent and produce streamed
@@ -44,6 +50,7 @@ export interface RunView {
   runId: string
   chapter: number
   status: RunMeta['status']
+  staged?: RunStagedInfo
   recordingComplete: boolean
   stages: StageView[]
   totals: {
@@ -60,6 +67,7 @@ export function reduceRunEvents(events: readonly RunArchiveEvent[], meta: RunMet
     runId: meta.runId,
     chapter: meta.chapter,
     status: meta.status,
+    ...(meta.staged ? { staged: meta.staged } : {}),
     recordingComplete: meta.recordingComplete,
     stages: [],
     totals: { issues: { block: 0, warn: 0, info: 0 } },
@@ -155,6 +163,17 @@ export function reduceRunEvents(events: readonly RunArchiveEvent[], meta: RunMet
           } else {
             view.unplacedIssues.push({ issue, ...(line != null ? { line } : {}) })
           }
+        }
+        break
+      }
+      case 'run-staged': {
+        view.status = 'staged'
+        view.staged = {
+          reason: ev.reason,
+          phase: ev.phase,
+          ...(ev.message !== undefined ? { message: ev.message } : {}),
+          recoverable: ev.recoverable,
+          availableActions: ev.availableActions,
         }
         break
       }

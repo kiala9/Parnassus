@@ -2054,6 +2054,41 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color:var(--brand-hover);
   background:var(--brand-soft-hover);
 }
+.tx-banner-staged{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  color:var(--brand-hover);
+  background:var(--brand-soft);
+}
+.tx-banner-main{
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.tx-banner-action{
+  flex:0 0 auto;
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  height:24px;
+  padding:0 8px;
+  border:1px solid var(--brand-border);
+  border-radius:6px;
+  color:var(--brand-hover);
+  background:var(--surface);
+  font:600 11px var(--font-sans);
+  cursor:pointer;
+}
+.tx-banner-action:hover:not(:disabled){
+  background:var(--surface-hover);
+}
+.tx-banner-action:disabled{
+  cursor:default;
+  opacity:.65;
+}
 .rs-history-stack{
   display:flex;
   flex-direction:column;

@@ -31,4 +31,12 @@ describe('SessionHistoryDivision runs section', () => {
     fireEvent.click(screen.getByText(/第 0012 章/))
     expect(onSelectRun).toHaveBeenCalledWith(expect.objectContaining({ runId: 'rA' }))
   })
+
+  it('renders staged runs with the localized status label', async () => {
+    vi.mocked(window.muses.runs.list).mockResolvedValueOnce([
+      { runId: 'rS', chapter: 12, startedAt: 2000, status: 'staged' },
+    ])
+    render(<SessionHistoryDivision activeSessionId={null} />)
+    await waitFor(() => expect(screen.getByText(/暂存/)).toBeInTheDocument())
+  })
 })

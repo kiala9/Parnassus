@@ -46,6 +46,16 @@ export const IconX = (p: IconProps) => (
   </Ic>
 )
 
+export const IconTrash = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M3 4.5h10" strokeWidth="1.35" />
+    <path d="M6.5 4.5V3a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v1.5" strokeWidth="1.35" />
+    <path d="M4.5 4.5l.5 8.5a1.2 1.2 0 0 0 1.2 1h3.6a1.2 1.2 0 0 0 1.2-1l.5-8.5" strokeWidth="1.35" />
+    <line x1="7" y1="7" x2="7" y2="11.5" strokeWidth="1.25" />
+    <line x1="9" y1="7" x2="9" y2="11.5" strokeWidth="1.25" />
+  </Ic>
+)
+
 export const IconMinus = (p: IconProps) => (
   <Ic {...p}>
     <line x1="3.5" y1="8" x2="12.5" y2="8" strokeWidth="1.4" />

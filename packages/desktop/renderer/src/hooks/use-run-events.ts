@@ -50,13 +50,32 @@ export function useRunEvents(
     })
     const offDone = window.muses?.events.onPipelineStreamDone((p) => {
       if (p.runId !== runId) return
-      setStatus(p.ok ? 'completed' : (p.error === 'aborted' ? 'aborted' : 'errored'))
+      setStatus(
+        p.ok ? 'completed'
+        : p.error === 'aborted' ? 'aborted'
+        : p.error === 'staged' ? 'staged'
+        : 'errored',
+      )
     })
     const offAudit = window.muses?.events.onPipelineAuditReport?.((p) => {
       if (p.runId !== runId) return
       setEvents((prev) => [...prev, { type: 'audit-report', t: seqRef.current++, report: p.report }])
     })
-    return () => { offStream?.(); offPhase?.(); offDone?.(); offAudit?.() }
+    const offStaged = window.muses?.events.onRunStaged?.((p) => {
+      if (p.runId !== runId) return
+      setStatus('staged')
+      setEvents((prev) => [...prev, {
+        type: 'run-staged',
+        t: seqRef.current++,
+        runId: p.runId,
+        reason: p.reason,
+        phase: p.phase,
+        ...(p.message !== undefined ? { message: p.message } : {}),
+        recoverable: p.recoverable,
+        availableActions: p.availableActions,
+      }])
+    })
+    return () => { offStream?.(); offPhase?.(); offDone?.(); offAudit?.(); offStaged?.() }
   }, [runId, opts.live])
 
   return useMemo(() => {

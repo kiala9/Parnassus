@@ -10,13 +10,16 @@ const runs: RunIndexEntry[] = [
   { runId: 'rB', chapter: 12, startedAt: 2000, status: 'completed' },
 ]
 let endedCb: ((p: { runId: string; kind: string; terminated: string }) => void) | null = null
+let purgedCb: ((p: { runId: string; chapter: number; purgedRefs: number }) => void) | null = null
 
 beforeEach(() => {
   endedCb = null
+  purgedCb = null
   ;(window as unknown as { muses: unknown }).muses = {
     runs: { list: vi.fn().mockResolvedValue(runs) },
     events: {
       onRunEnded: (cb: typeof endedCb) => { endedCb = cb; return () => {} },
+      onRunPurged: (cb: typeof purgedCb) => { purgedCb = cb; return () => {} },
     },
   } as never
 })
@@ -32,6 +35,15 @@ describe('useRuns', () => {
     const { result } = renderHook(() => useRuns())
     await waitFor(() => expect(result.current.loading).toBe(false))
     await act(async () => { endedCb?.({ runId: 'rC', kind: 'chapter', terminated: 'completed' }) })
+    await waitFor(() => expect(
+      (window.muses!.runs.list as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+    ).toBeGreaterThanOrEqual(2))
+  })
+
+  it('refreshes when onRunPurged fires', async () => {
+    const { result } = renderHook(() => useRuns())
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    await act(async () => { purgedCb?.({ runId: 'rB', chapter: 12, purgedRefs: 1 }) })
     await waitFor(() => expect(
       (window.muses!.runs.list as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
     ).toBeGreaterThanOrEqual(2))

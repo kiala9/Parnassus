@@ -2,12 +2,13 @@
 import '@testing-library/jest-dom/vitest'
 import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { RunIndexEntry } from '@muses/writing-contracts'
 import { RunTabsProvider, useRunTabsContext } from '../../../hooks/use-run-tabs.js'
 import { TranscriptDivision } from './TranscriptDivision.js'
 
 const historyRun: RunIndexEntry = { runId: 'rH', chapter: 9, startedAt: 1, status: 'completed' }
+const stagedRun: RunIndexEntry = { runId: 'rS', chapter: 12, startedAt: 2, status: 'staged' }
 
 function AutoOpenRun({ entry }: { entry: RunIndexEntry }) {
   const { openRun } = useRunTabsContext()
@@ -18,7 +19,11 @@ function AutoOpenRun({ entry }: { entry: RunIndexEntry }) {
 }
 
 beforeEach(() => {
+  const purgeStagedRun = vi.fn().mockResolvedValue({ purgedRefs: 1 })
   ;(window as unknown as { muses: unknown }).muses = {
+    pipeline: {
+      purgeStagedRun,
+    },
     runs: {
       read: vi.fn().mockResolvedValue({
         meta: {
@@ -66,5 +71,40 @@ describe('TranscriptDivision', () => {
     expect(screen.getByText(/第 0009 章/)).toBeInTheDocument()
     expect(screen.getByText(/此运行录像不完整/)).toBeInTheDocument()
     expect(screen.queryByTitle('新建')).not.toBeInTheDocument()
+  })
+
+  it('renders staged run controls and purges the staged tab', async () => {
+    vi.mocked(window.muses.runs.read).mockResolvedValueOnce({
+      meta: {
+        runId: 'rS',
+        chapter: 12,
+        bookId: 'b',
+        startedAt: 2,
+        status: 'staged',
+        recordingComplete: true,
+        staged: {
+          reason: 'stage-error',
+          phase: 'auditing',
+          message: 'auditor JSON failed',
+          recoverable: true,
+          availableActions: ['purge'],
+        },
+      },
+      events: [],
+    })
+
+    render(
+      <RunTabsProvider>
+        <AutoOpenRun entry={stagedRun} />
+        <TranscriptDivision />
+      </RunTabsProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByText(/已暂存/)).toBeInTheDocument())
+    expect(screen.getByText(/auditing/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '清除暂存运行' }))
+
+    await waitFor(() => expect(window.muses.pipeline.purgeStagedRun).toHaveBeenCalledWith('rS'))
+    await waitFor(() => expect(screen.getByText(/尚无运行/)).toBeInTheDocument())
   })
 })

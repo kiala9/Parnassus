@@ -15,12 +15,14 @@ type MockEmitter = {
   emit: (e: unknown) => void
   emitPhase: (e: { runId: string; phase: string; chapter: number | null }) => void
   emitRunError: (e: { runId: string; phase: string; message: string; retriable: boolean }) => void
+  emitRunEnded: (e: { runId: string; kind: string; terminated: string }) => void
 }
 
 function setupMuses(): MockEmitter {
   let museCb: ((e: unknown) => void) | null = null
   let phaseCb: ((e: { runId: string; phase: string; chapter: number | null }) => void) | null = null
   let runErrorCb: ((e: { runId: string; phase: string; message: string; retriable: boolean }) => void) | null = null
+  let runEndedCb: ((e: { runId: string; kind: string; terminated: string }) => void) | null = null
   ;(window as unknown as { muses: unknown }).muses = {
     events: {
       onMusesEvent: (fn: (e: unknown) => void) => {
@@ -42,7 +44,10 @@ function setupMuses(): MockEmitter {
         return () => { runErrorCb = null }
       },
       onRunCompleted: () => () => {},
-      onRunEnded: () => () => {},
+      onRunEnded: (fn: typeof runEndedCb) => {
+        runEndedCb = fn
+        return () => { runEndedCb = null }
+      },
       onChapterSaved: () => () => {},
     },
     pipeline: {
@@ -55,6 +60,7 @@ function setupMuses(): MockEmitter {
     emit: (e: unknown) => { museCb?.(e) },
     emitPhase: (e) => { phaseCb?.(e) },
     emitRunError: (e) => { runErrorCb?.(e) },
+    emitRunEnded: (e) => { runEndedCb?.(e) },
   }
 }
 
@@ -211,5 +217,25 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
 
     expect(result.current.state.status).toBe('errored')
     expect(result.current.state.phase).toBe('reconciling')
+  })
+
+  it('event:run-ended(staged) overrides a prior run-error terminal state', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(9)
+    })
+
+    act(() => {
+      emitter.emitRunError({
+        runId: 'run-1',
+        phase: 'auditing',
+        message: 'auditor JSON failed',
+        retriable: true,
+      })
+      emitter.emitRunEnded({ runId: 'run-1', kind: 'chapter', terminated: 'staged' })
+    })
+
+    expect(result.current.state.status).toBe('staged')
   })
 })

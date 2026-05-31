@@ -1,7 +1,10 @@
+import { useState } from 'react'
+import { IconTrash } from '../../icons.js'
 import { RsTabs, type RsTab } from '../RsTabs.js'
 import { useRunEvents } from '../../../hooks/use-run-events.js'
 import { useRunTabsContext } from '../../../hooks/use-run-tabs.js'
 import { RunTheatre } from './RunTheatre.js'
+import type { RunView } from './run-view.js'
 
 function pad4(value: number): string {
   return String(value).padStart(4, '0')
@@ -40,24 +43,86 @@ export function TranscriptDivision() {
         allowEmpty
         showAdd={false}
       />
-      <ActiveRun runId={activeRunId} live={active.status === 'running'} />
+      <ActiveRun
+        runId={activeRunId}
+        live={active.status === 'running'}
+        onPurged={() => closeRun(activeRunId)}
+      />
     </>
   )
 }
 
-function ActiveRun({ runId, live }: { runId: string; live: boolean }) {
+function ActiveRun({
+  runId,
+  live,
+  onPurged,
+}: {
+  runId: string
+  live: boolean
+  onPurged: () => void
+}) {
   const view = useRunEvents(runId, { live })
+  const [purging, setPurging] = useState(false)
 
   if (!view) {
     return <div className="rs-empty">加载中...</div>
   }
 
+  const purge = async (): Promise<void> => {
+    setPurging(true)
+    let didPurge = false
+    try {
+      const purgeStagedRun = window.muses?.pipeline.purgeStagedRun
+      if (!purgeStagedRun) return
+      await purgeStagedRun(runId)
+      didPurge = true
+    } finally {
+      setPurging(false)
+    }
+    if (didPurge) onPurged()
+  }
+
   return (
     <>
       {!view.recordingComplete && <div className="tx-banner tx-banner-warn">此运行录像不完整</div>}
+      {view.status === 'staged' && <StagedRunBanner view={view} purging={purging} onPurge={purge} />}
       {view.status === 'aborted' && <div className="tx-banner tx-banner-warn">已中止</div>}
       {view.status === 'errored' && <div className="tx-banner tx-banner-err">运行出错</div>}
       <RunTheatre view={view} live={live} />
     </>
+  )
+}
+
+function StagedRunBanner({
+  view,
+  purging,
+  onPurge,
+}: {
+  view: RunView
+  purging: boolean
+  onPurge: () => Promise<void>
+}) {
+  const staged = view.staged
+  const message = staged?.message ? ` · ${staged.message}` : ''
+  const phase = staged?.phase ? ` · ${staged.phase}` : ''
+  const canPurge = staged?.availableActions.includes('purge') ?? true
+
+  return (
+    <div className="tx-banner tx-banner-staged">
+      <span className="tx-banner-main">已暂存{phase}{message}</span>
+      {canPurge && (
+        <button
+          type="button"
+          className="tx-banner-action"
+          aria-label="清除暂存运行"
+          title="清除暂存运行"
+          disabled={purging}
+          onClick={() => { void onPurge() }}
+        >
+          <IconTrash size={12} />
+          <span>{purging ? '清除中' : '清除'}</span>
+        </button>
+      )}
+    </div>
   )
 }

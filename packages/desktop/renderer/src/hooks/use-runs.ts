@@ -28,10 +28,13 @@ export function useRuns(): UseRunsResult {
 
   useEffect(() => {
     void refresh()
-    const off = window.muses?.events.onRunEnded(() => {
+    const offEnded = window.muses?.events.onRunEnded(() => {
       void refresh()
     })
-    return () => { off?.() }
+    const offPurged = window.muses?.events.onRunPurged?.(() => {
+      void refresh()
+    })
+    return () => { offEnded?.(); offPurged?.() }
   }, [refresh])
 
   return { runs, loading, refresh }

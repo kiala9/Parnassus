@@ -12,6 +12,7 @@ function toRunTabStatus(status: RunStatus): RunIndexEntry['status'] | null {
     case 'completed':
     case 'aborted':
     case 'errored':
+    case 'staged':
       return status
     case 'idle':
       return null

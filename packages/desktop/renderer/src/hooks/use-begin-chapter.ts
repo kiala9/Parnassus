@@ -14,6 +14,7 @@ export type RunStatus =
   | 'completed'
   | 'errored'
   | 'aborted'
+  | 'staged'
 
 export interface RunState {
   runId: string | null
@@ -181,6 +182,13 @@ export function useBeginChapter() {
       setState((s) => {
         if (s.runId !== e.runId) return s
         if (e.kind !== 'chapter') return s  // bookbible cycles have their own hook
+        if (e.terminated === 'staged') {
+          return {
+            ...s,
+            status: 'staged',
+            reviseGate: null,
+          }
+        }
         // If we already received event:run-completed, status is already 'completed'.
         // If we already received event:run-error, status is already 'errored'/'aborted'.
         // event:run-ended is the universal post-cycle event, so ONLY transition if

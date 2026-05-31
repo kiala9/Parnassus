@@ -31,6 +31,28 @@ describe('reduceRunEvents — skeleton', () => {
       },
     })
     expect(v.status).toBe('staged')
+    expect(v.staged).toMatchObject({
+      reason: 'stage-error',
+      phase: 'auditing',
+      availableActions: ['purge'],
+    })
+  })
+
+  it('folds run-staged archive events into the view', () => {
+    const v = reduceRunEvents([
+      {
+        type: 'run-staged',
+        t: 9,
+        runId: 'r1',
+        reason: 'contract-violation',
+        phase: 'auditing',
+        message: 'schema validation failed',
+        recoverable: true,
+        availableActions: ['purge'],
+      },
+    ], { ...meta, status: 'running' })
+    expect(v.status).toBe('staged')
+    expect(v.staged?.message).toBe('schema validation failed')
   })
 })
 

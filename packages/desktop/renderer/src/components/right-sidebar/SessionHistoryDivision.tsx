@@ -22,6 +22,17 @@ function hhmm(epochMs: number): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
+function runStatusLabel(status: RunIndexEntry['status']): string {
+  switch (status) {
+    case 'running': return '运行中'
+    case 'completed': return '完成'
+    case 'aborted': return '中止'
+    case 'errored': return '出错'
+    case 'staged': return '暂存'
+    case 'purged': return '已清除'
+  }
+}
+
 function jumpToMessage(msgId: string): void {
   // `data-msg-id` is the stable ChatMessage.id (not positional). Survives
   // optimistic ghost insertions + version-group swaps that would otherwise
@@ -60,7 +71,7 @@ export function SessionHistoryDivision({ activeSessionId, onSelectRun }: Session
               >
                 <span className="rs-history-dot" />
                 <span className="rs-history-snippet">
-                  第 {pad4(run.chapter)} 章 · {hhmm(run.startedAt)} · {run.status}
+                  第 {pad4(run.chapter)} 章 · {hhmm(run.startedAt)} · {runStatusLabel(run.status)}
                 </span>
               </button>
             </li>

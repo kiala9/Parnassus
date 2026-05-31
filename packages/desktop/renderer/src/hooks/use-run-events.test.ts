@@ -9,6 +9,15 @@ const histMeta: RunMeta = { runId: 'rH', chapter: 9, bookId: 'b1', startedAt: 10
 let streamCb: ((p: { runId: string; stage: string; agent: string; kind: 'text' | 'thinking'; delta: string; seq: number }) => void) | null = null
 let doneCb: ((p: { runId: string; ok: boolean; error?: string }) => void) | null = null
 let auditCb: ((p: { runId: string; report: AuditReport }) => void) | null = null
+let stagedCb: ((p: {
+  runId: string
+  chapter: number
+  reason: 'stage-error'
+  phase: string
+  message?: string
+  recoverable: boolean
+  availableActions: ['purge']
+}) => void) | null = null
 
 const auditReport: AuditReport = {
   reportId: 'a1',
@@ -34,7 +43,7 @@ const auditReport: AuditReport = {
 }
 
 beforeEach(() => {
-  streamCb = null; doneCb = null; auditCb = null
+  streamCb = null; doneCb = null; auditCb = null; stagedCb = null
   ;(window as unknown as { muses: unknown }).muses = {
     runs: {
       read: vi.fn().mockResolvedValue({
@@ -49,6 +58,7 @@ beforeEach(() => {
       onPipelineStream: (cb: typeof streamCb) => { streamCb = cb; return () => {} },
       onPipelineStreamDone: (cb: typeof doneCb) => { doneCb = cb; return () => {} },
       onPipelineAuditReport: (cb: typeof auditCb) => { auditCb = cb; return () => {} },
+      onRunStaged: (cb: typeof stagedCb) => { stagedCb = cb; return () => {} },
       onPipelinePhase: () => () => {},
     },
   } as never
@@ -78,6 +88,31 @@ describe('useRunEvents', () => {
       doneCb?.({ runId: 'rL', ok: false, error: 'aborted' })
     })
     await waitFor(() => expect(result.current?.status).toBe('aborted'))
+  })
+
+  it('live done maps staged runs to staged status', async () => {
+    const { result } = renderHook(() => useRunEvents('rL', { live: true }))
+    act(() => {
+      doneCb?.({ runId: 'rL', ok: false, error: 'staged' })
+    })
+    await waitFor(() => expect(result.current?.status).toBe('staged'))
+  })
+
+  it('live mode folds run-staged details into the view', async () => {
+    const { result } = renderHook(() => useRunEvents('rL', { live: true }))
+    act(() => {
+      stagedCb?.({
+        runId: 'rL',
+        chapter: 9,
+        reason: 'stage-error',
+        phase: 'auditing',
+        message: 'auditor JSON failed',
+        recoverable: true,
+        availableActions: ['purge'],
+      })
+    })
+    await waitFor(() => expect(result.current?.status).toBe('staged'))
+    expect(result.current?.staged?.message).toBe('auditor JSON failed')
   })
 
   it('live mode folds audit reports before the run ends', async () => {
