@@ -26,10 +26,12 @@ import { ReasoningMenu } from '../composer-menus/ReasoningMenu'
 import { SkillsMenu } from '../composer-menus/SkillsMenu'
 import { SlashMenu } from '../composer-menus/SlashMenu'
 import { useProviders } from '../../hooks/use-providers'
+import { useRoutingConfig } from '../../hooks/use-routing-config'
 import {
   flattenEnabledModels,
   getDefaultModelOption,
   getModelOptionByKey,
+  modelKey,
   reasoningEffortsForModel,
   reasoningLabel,
 } from '../../utils/model-selection'
@@ -113,6 +115,7 @@ export function Composer({
   const [attached, setAttached] = useState<ComposerAttachment[]>(initialAttachments)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const { profiles } = useProviders()
+  const { config: routingConfig, save: saveRouting } = useRoutingConfig()
 
   useEffect(() => {
     const handleAddAttach = (e: Event) => {
@@ -155,7 +158,11 @@ export function Composer({
     slashCat === 'all' ? matched : matched.filter((c) => c.cat === slashCat)
   const showSlash = slashOpen && slashLiteral && matched.length > 0
   const modelOptions = useMemo(() => flattenEnabledModels(profiles), [profiles])
-  const defaultModel = useMemo(() => getDefaultModelOption(profiles), [profiles])
+  const defaultModel = useMemo(() => {
+    const d = routingConfig?.defaults
+    const fromRouting = d ? getModelOptionByKey(profiles, modelKey(d.provider, d.model)) : null
+    return fromRouting ?? getDefaultModelOption(profiles)
+  }, [profiles, routingConfig])
   const selectedModel = useMemo(
     () => getModelOptionByKey(profiles, selectedModelKey) ?? defaultModel,
     [defaultModel, profiles, selectedModelKey],
@@ -420,6 +427,19 @@ export function Composer({
               onSelect={(key) => {
                 setSelectedModelKey(key)
                 setOpenMenu(null)
+                // Unify (B): the composer model IS the routing default — write it through so
+                // the routing overlay center + agent inheritance follow this selection.
+                const opt = getModelOptionByKey(profiles, key)
+                if (opt && routingConfig) {
+                  void saveRouting({
+                    ...routingConfig,
+                    defaults: {
+                      ...routingConfig.defaults,
+                      provider: opt.provider.id,
+                      model: opt.model.slug,
+                    },
+                  })
+                }
               }}
             />
           )}
