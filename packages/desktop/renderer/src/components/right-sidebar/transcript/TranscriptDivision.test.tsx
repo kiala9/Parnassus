@@ -1,0 +1,70 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { useEffect } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import type { RunIndexEntry } from '@muses/writing-contracts'
+import { RunTabsProvider, useRunTabsContext } from '../../../hooks/use-run-tabs.js'
+import { TranscriptDivision } from './TranscriptDivision.js'
+
+const historyRun: RunIndexEntry = { runId: 'rH', chapter: 9, startedAt: 1, status: 'completed' }
+
+function AutoOpenRun({ entry }: { entry: RunIndexEntry }) {
+  const { openRun } = useRunTabsContext()
+  useEffect(() => {
+    openRun(entry)
+  }, [entry, openRun])
+  return null
+}
+
+beforeEach(() => {
+  ;(window as unknown as { muses: unknown }).muses = {
+    runs: {
+      read: vi.fn().mockResolvedValue({
+        meta: {
+          runId: 'rH',
+          chapter: 9,
+          bookId: 'b',
+          startedAt: 1,
+          status: 'completed',
+          recordingComplete: false,
+        },
+        events: [
+          { type: 'stage-entered', t: 0, stage: 'writing', agent: 'writer' },
+          { type: 'delta', t: 1, stage: 'writing', agent: 'writer', kind: 'text', text: '历史正文' },
+        ],
+      }),
+    },
+    events: {
+      onPipelineStream: () => () => {},
+      onPipelineStreamDone: () => () => {},
+      onPipelinePhase: () => () => {},
+    },
+  } as never
+})
+
+afterEach(cleanup)
+
+describe('TranscriptDivision', () => {
+  it('shows empty state when no run tab is open', () => {
+    render(
+      <RunTabsProvider>
+        <TranscriptDivision />
+      </RunTabsProvider>,
+    )
+    expect(screen.getByText(/尚无运行/)).toBeInTheDocument()
+  })
+
+  it('renders an opened history run with incomplete-recording banner', async () => {
+    render(
+      <RunTabsProvider>
+        <AutoOpenRun entry={historyRun} />
+        <TranscriptDivision />
+      </RunTabsProvider>,
+    )
+    await waitFor(() => expect(screen.getByText('历史正文')).toBeInTheDocument())
+    expect(screen.getByText(/第 0009 章/)).toBeInTheDocument()
+    expect(screen.getByText(/此运行录像不完整/)).toBeInTheDocument()
+    expect(screen.queryByTitle('新建')).not.toBeInTheDocument()
+  })
+})

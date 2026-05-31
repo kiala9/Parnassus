@@ -20,9 +20,10 @@ export interface RsTabsProps {
    * an always-present session is expected.
    */
   allowEmpty?: boolean
+  showAdd?: boolean
 }
 
-export function RsTabs({ tabs, activeId, onSelect, onClose, onAdd, allowEmpty = false }: RsTabsProps) {
+export function RsTabs({ tabs, activeId, onSelect, onClose, onAdd, allowEmpty = false, showAdd = true }: RsTabsProps) {
   const showCloseOnSingle = allowEmpty || tabs.length > 1
   return (
     <div className="rs-tab-strip">
@@ -56,9 +57,11 @@ export function RsTabs({ tabs, activeId, onSelect, onClose, onAdd, allowEmpty = 
           </button>
         ))}
       </div>
-      <button className="rs-tab-add" onClick={onAdd} title="新建">
-        <IconPlus size={11} />
-      </button>
+      {showAdd && (
+        <button className="rs-tab-add" onClick={onAdd} title="新建">
+          <IconPlus size={11} />
+        </button>
+      )}
     </div>
   )
 }
