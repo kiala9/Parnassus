@@ -3,14 +3,38 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import { useRunEvents } from './use-run-events.js'
-import type { RunMeta } from '@muses/writing-contracts'
+import type { AuditReport, RunMeta } from '@muses/writing-contracts'
 
 const histMeta: RunMeta = { runId: 'rH', chapter: 9, bookId: 'b1', startedAt: 100, status: 'completed', recordingComplete: true }
 let streamCb: ((p: { runId: string; stage: string; agent: string; kind: 'text' | 'thinking'; delta: string; seq: number }) => void) | null = null
 let doneCb: ((p: { runId: string; ok: boolean; error?: string }) => void) | null = null
+let auditCb: ((p: { runId: string; report: AuditReport }) => void) | null = null
+
+const auditReport: AuditReport = {
+  reportId: 'a1',
+  generatedAt: '2026-01-01T00:00:00Z',
+  chapter: 9,
+  passed: false,
+  issues: [
+    {
+      id: 'i1',
+      severity: 'block',
+      dimension: 'HOOK',
+      description: 'hook 账兑现不足',
+      anchor: { line: 1, matchQuality: 'exact' },
+    },
+  ],
+  summary: 's',
+  generatedBy: {
+    agent: { name: 'auditor', version: '1' },
+    promptRef: { agent: 'auditor', version: '1', language: 'zh', domain: 'webnovel' },
+    model: 'm',
+    provider: 'p',
+  },
+}
 
 beforeEach(() => {
-  streamCb = null; doneCb = null
+  streamCb = null; doneCb = null; auditCb = null
   ;(window as unknown as { muses: unknown }).muses = {
     runs: {
       read: vi.fn().mockResolvedValue({
@@ -24,6 +48,7 @@ beforeEach(() => {
     events: {
       onPipelineStream: (cb: typeof streamCb) => { streamCb = cb; return () => {} },
       onPipelineStreamDone: (cb: typeof doneCb) => { doneCb = cb; return () => {} },
+      onPipelineAuditReport: (cb: typeof auditCb) => { auditCb = cb; return () => {} },
       onPipelinePhase: () => () => {},
     },
   } as never
@@ -53,5 +78,15 @@ describe('useRunEvents', () => {
       doneCb?.({ runId: 'rL', ok: false, error: 'aborted' })
     })
     await waitFor(() => expect(result.current?.status).toBe('aborted'))
+  })
+
+  it('live mode folds audit reports before the run ends', async () => {
+    const { result } = renderHook(() => useRunEvents('rL', { live: true }))
+    act(() => {
+      streamCb?.({ runId: 'rL', stage: 'writing', agent: 'writer', kind: 'text', delta: '正文第一行', seq: 0 })
+      auditCb?.({ runId: 'rL', report: auditReport })
+    })
+    await waitFor(() => expect(result.current?.stages[0]?.inlineIssues).toHaveLength(1))
+    expect(result.current?.totals.issues.block).toBe(1)
   })
 })

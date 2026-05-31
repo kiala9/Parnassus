@@ -8,6 +8,7 @@
  */
 
 import type {
+  AuditReport,
   MusesEvent,
   RouterConfig,
   RunArchiveEvent,
@@ -818,6 +819,10 @@ export interface RendererEvents {
     runId: string
     ok: boolean
     error?: string
+  }
+  'event:pipeline-audit-report': {
+    runId: string
+    report: AuditReport
   }
 
   // P5-5 — OAuth progress strip in ProviderForm

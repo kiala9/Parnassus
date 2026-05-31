@@ -1,7 +1,24 @@
 import { describe, it, expect, vi } from 'vitest'
 import { RunRecorder } from './run-recorder.js'
 import { InMemoryRunArchiveStore } from '@muses/writing-core'
-import type { RunArchiveEvent } from '@muses/writing-contracts'
+import type { AuditReport, RunArchiveEvent } from '@muses/writing-contracts'
+
+const auditReport: AuditReport = {
+  reportId: 'a1',
+  generatedAt: '2026-01-01T00:00:00Z',
+  chapter: 12,
+  passed: false,
+  issues: [
+    { id: 'i1', severity: 'block', dimension: 'HOOK', description: 'hook debt' },
+  ],
+  summary: 's',
+  generatedBy: {
+    agent: { name: 'auditor', version: '1' },
+    promptRef: { agent: 'auditor', version: '1', language: 'zh', domain: 'webnovel' },
+    model: 'm',
+    provider: 'p',
+  },
+}
 
 function setup() {
   const store = new InMemoryRunArchiveStore()
@@ -57,6 +74,14 @@ describe('RunRecorder', () => {
     expect(store.readMeta('r1').status).toBe('completed')
     expect(store.readMeta('r1').recordingComplete).toBe(true)
     expect(broadcasts.some((b) => b.channel === 'event:pipeline-stream-done')).toBe(true)
+  })
+
+  it('auditReport writes archive event and broadcasts live audit report', () => {
+    const { store, broadcasts, rec } = setup()
+    rec.begin()
+    rec.auditReport(auditReport)
+    expect(store.readEvents('r1').some((e) => e.type === 'audit-report')).toBe(true)
+    expect(broadcasts.some((b) => b.channel === 'event:pipeline-audit-report')).toBe(true)
   })
 
   it('store write failure does NOT throw out of record()', () => {

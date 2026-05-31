@@ -460,6 +460,9 @@ const api = {
     onPipelineStreamDone: (
       cb: (p: RendererEvents['event:pipeline-stream-done']) => void,
     ): (() => void) => subscribe('event:pipeline-stream-done', cb),
+    onPipelineAuditReport: (
+      cb: (p: RendererEvents['event:pipeline-audit-report']) => void,
+    ): (() => void) => subscribe('event:pipeline-audit-report', cb),
     onOauthProgress: (
       cb: (p: RendererEvents['event:oauth-progress']) => void,
     ): (() => void) => subscribe('event:oauth-progress', cb),

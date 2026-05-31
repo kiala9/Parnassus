@@ -129,6 +129,10 @@ export class RunRecorder {
   auditReport(report: AuditReport): void {
     this.flush()
     this.append({ type: 'audit-report', t: this.rel(), report })
+    this.safeBroadcast('event:pipeline-audit-report', {
+      runId: this.o.runId,
+      report,
+    })
   }
 
   record(d: AgentDelta): void {

@@ -52,7 +52,11 @@ export function useRunEvents(
       if (p.runId !== runId) return
       setStatus(p.ok ? 'completed' : (p.error === 'aborted' ? 'aborted' : 'errored'))
     })
-    return () => { offStream?.(); offPhase?.(); offDone?.() }
+    const offAudit = window.muses?.events.onPipelineAuditReport?.((p) => {
+      if (p.runId !== runId) return
+      setEvents((prev) => [...prev, { type: 'audit-report', t: seqRef.current++, report: p.report }])
+    })
+    return () => { offStream?.(); offPhase?.(); offDone?.(); offAudit?.() }
   }, [runId, opts.live])
 
   return useMemo(() => {

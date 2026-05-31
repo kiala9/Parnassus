@@ -283,6 +283,9 @@ declare global {
         onPipelineStreamDone: (
           cb: (p: RendererEvents['event:pipeline-stream-done']) => void,
         ) => () => void
+        onPipelineAuditReport: (
+          cb: (p: RendererEvents['event:pipeline-audit-report']) => void,
+        ) => () => void
         onOauthProgress: (
           cb: (p: RendererEvents['event:oauth-progress']) => void,
         ) => () => void
