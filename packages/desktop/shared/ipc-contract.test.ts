@@ -31,6 +31,13 @@ describe('P6-3a IPC contract', () => {
       stage: string
       nextAttempt: number
     }>()
+    expectTypeOf<IpcRequest['pipeline:resume-staged-run']>().toEqualTypeOf<{ runId: string }>()
+    expectTypeOf<IpcResponse['pipeline:resume-staged-run']>().toEqualTypeOf<{
+      runId: string
+      stage: string
+      attempt: number
+      degraded: boolean
+    }>()
     expectTypeOf<RendererEvents['event:run-staged']>().toMatchTypeOf<{
       runId: string
       chapter: number
@@ -49,6 +56,13 @@ describe('P6-3a IPC contract', () => {
       stage: string
       previousAttempt: number
       nextAttempt: number
+    }>()
+    expectTypeOf<RendererEvents['event:stage-resume-started']>().toMatchTypeOf<{
+      runId: string
+      chapter: number
+      stage: string
+      attempt: number
+      degraded: boolean
     }>()
   })
 })

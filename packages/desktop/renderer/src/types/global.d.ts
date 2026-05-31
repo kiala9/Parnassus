@@ -49,6 +49,9 @@ declare global {
         retryStagedStage: (
           runId: string,
         ) => Promise<IpcResponse['pipeline:retry-staged-stage']>
+        resumeStagedRun: (
+          runId: string,
+        ) => Promise<IpcResponse['pipeline:resume-staged-run']>
         bootstrapArchitectCycle: (
           bookId: string,
         ) => Promise<IpcResponse['pipeline:bootstrap-architect-cycle']>
@@ -252,6 +255,9 @@ declare global {
         ) => () => void
         onStageRetryStarted: (
           cb: (p: RendererEvents['event:stage-retry-started']) => void,
+        ) => () => void
+        onStageResumeStarted: (
+          cb: (p: RendererEvents['event:stage-resume-started']) => void,
         ) => () => void
         onChapterSaved: (
           cb: (p: RendererEvents['event:chapter-saved']) => void,

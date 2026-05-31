@@ -156,6 +156,15 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     nextAttempt: z.number().int().positive(),
   }),
   z.object({
+    type: z.literal("stage-resume-started"),
+    t: z.number().int().nonnegative(),
+    runId: z.string(),
+    stage: z.string(),
+    attempt: z.number().int().positive(),
+    /** True when no provider session continuity was available. */
+    degraded: z.boolean(),
+  }),
+  z.object({
     type: z.literal("run-ended"),
     t: z.number().int().nonnegative(),
     terminated: z.enum(["completed", "aborted", "errored", "staged", "purged"]),

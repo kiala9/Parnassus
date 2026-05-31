@@ -179,4 +179,17 @@ describe("RunArchiveEvent", () => {
       }).type,
     ).toBe("stage-retry-started");
   });
+
+  it("parses a stage-resume-started event", () => {
+    expect(
+      RunArchiveEventSchema.parse({
+        type: "stage-resume-started",
+        t: 60,
+        runId: "r1",
+        stage: "writing",
+        attempt: 2,
+        degraded: true,
+      }).type,
+    ).toBe("stage-resume-started");
+  });
 });
