@@ -12,11 +12,13 @@ import { AddToDialoguePopup } from './components/overlays/AddToDialoguePopup'
 import { BookPickerModal } from './components/book/BookPickerModal'
 import { AdoptToBookModal } from './components/book/AdoptToBookModal'
 import { EditorTabsProvider } from './hooks/use-editor-tabs'
+import { RunTabsProvider } from './hooks/use-run-tabs'
 import { RightSidebarProvider } from './hooks/use-right-sidebar'
 import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
 import { useBook } from './hooks/use-book'
-import { useBeginChapter } from './hooks/use-begin-chapter'
+import { useBeginChapter, type RunState } from './hooks/use-begin-chapter'
+import { useLiveRunAutoOpen } from './hooks/use-live-run-auto-open'
 import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
@@ -220,6 +222,8 @@ function AppContent() {
   return (
     <RightSidebarProvider>
     <EditorTabsProvider scope={scope}>
+    <RunTabsProvider>
+    <LiveRunAutoOpenBridge state={runState} />
     <div className="app-shell" style={shellStyle}>
       <AppTitleBar
         tabs={tabs}
@@ -342,7 +346,13 @@ function AppContent() {
         <RoutingOverlayPanel onClose={() => setRoutingOpen(false)} />
       )}
     </div>
+    </RunTabsProvider>
     </EditorTabsProvider>
     </RightSidebarProvider>
   )
+}
+
+function LiveRunAutoOpenBridge({ state }: { state: Pick<RunState, 'runId' | 'chapter' | 'status'> }) {
+  useLiveRunAutoOpen(state)
+  return null
 }

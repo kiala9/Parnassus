@@ -1,4 +1,7 @@
 import {
+  type RunIndexEntry,
+} from '@muses/writing-contracts'
+import {
   IconDiff,
   IconEdit,
   IconFolder,
@@ -8,6 +11,7 @@ import {
 } from '../icons'
 import { useBook } from '../../hooks/use-book'
 import { useEditorTabsContext } from '../../hooks/use-editor-tabs'
+import { useRunTabsContext } from '../../hooks/use-run-tabs'
 import { useRightSidebar } from '../../hooks/use-right-sidebar'
 import { DiffDivision } from './DiffDivision'
 import { EditorDivision } from './EditorDivision'
@@ -35,6 +39,7 @@ export function RightSidebar({ activeSessionId }: RightSidebarProps) {
   const { current } = useBook()
   const bookId = current?.bookId ?? null
   const { openFile } = useEditorTabsContext()
+  const { openRun } = useRunTabsContext()
 
   const handleSelectFile = (file: SelectedFile): void => {
     let relPath: string
@@ -61,6 +66,11 @@ export function RightSidebar({ activeSessionId }: RightSidebarProps) {
     setActive('editor')
   }
 
+  const handleSelectRun = (entry: RunIndexEntry): void => {
+    openRun(entry)
+    setActive('transcript')
+  }
+
   return (
     <aside className="right-sidebar tabs-mode" aria-label="Right sidebar">
       <RsIconStrip
@@ -69,11 +79,13 @@ export function RightSidebar({ activeSessionId }: RightSidebarProps) {
         onChange={(id) => setActive(id as typeof active)}
       />
       <div className="rs-pane-content">
-        {active === 'transcript' && <TranscriptDivision activeSessionId={activeSessionId} />}
+        {active === 'transcript' && <TranscriptDivision />}
         {active === 'files' && <FilesDivision onSelectFile={handleSelectFile} />}
         {active === 'editor' && <EditorDivision bookId={bookId} />}
         {active === 'diff' && <DiffDivision />}
-        {active === 'history' && <SessionHistoryDivision activeSessionId={activeSessionId} />}
+        {active === 'history' && (
+          <SessionHistoryDivision activeSessionId={activeSessionId} onSelectRun={handleSelectRun} />
+        )}
         {active === 'logs' && <LogsDivision />}
       </div>
     </aside>
