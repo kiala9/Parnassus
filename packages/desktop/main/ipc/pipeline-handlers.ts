@@ -1433,6 +1433,8 @@ function agentForPhase(phase: PipelinePhase): string {
   switch (phase) {
     case 'planning':
       return 'planner'
+    case 'composing':
+      return 'composer'
     case 'writing':
       return 'writer'
     case 'revising':
