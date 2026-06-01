@@ -24,7 +24,16 @@ describe('pipeline host full chapter run revise branch', () => {
     await cleanupPipelineHarness()
   })
 
-  it('runs revise once, re-derives audit state, and saves revised text', async () => {
+  // Bug 3 fix: the auto full-run revise is now audit-DRIVEN — it feeds the
+  // audit's block+warn issues to the reviser (mode 'auto'). The shared test
+  // harness audit is clean (no issues), so clicking "运行 Revise" has nothing
+  // actionable to fix and must NOT no-op-churn the chapter (the old code
+  // called the reviser in 'instruct' mode with a generic instruction and
+  // silently replaced the draft). It should accept the original instead.
+  // The revise-WITH-issues loop (revise + re-audit + re-gate, Bug 4) is
+  // covered at the handler level in pipeline-handlers.reaudit.test.ts
+  // (`Bug3:` / `Bug4:`), where the audit issues can be controlled directly.
+  it('run on a clean audit accepts the original draft without no-op revising', async () => {
     const { rootDir } = await createCurrentPipelineBook({
       initialState: makeRuntimeStateWithSummaries([]),
     })
@@ -37,6 +46,7 @@ describe('pipeline host full chapter run revise branch', () => {
     await resolveReviseGate({ runId, action: 'run' })
     await waitForRunCompleted(runId)
 
+    // No second gate: with no actionable issues the loop accepts immediately.
     expect(eventPayloads('event:revise-gate-pending')).toHaveLength(1)
     expect(phaseEvents()).toEqual([
       'awaiting_plan',
@@ -54,23 +64,14 @@ describe('pipeline host full chapter run revise branch', () => {
       'awaiting_audit',
       'auditing',
       'awaiting_decisions',
-      'awaiting_revise',
-      'revising',
-      'awaiting_review',
-      'awaiting_extract',
-      'extracting',
-      'awaiting_reconcile',
-      'reconciling',
-      'awaiting_audit',
-      'auditing',
-      'awaiting_decisions',
       'applying',
       'completed',
     ])
 
+    // No revise happened → original text is saved (not churned).
     const savedText = await readChapterText(rootDir, 1)
-    expect(savedText).toBe(REVISED_WRITER_TEXT)
-    expect(savedText).not.toBe(ORIGINAL_WRITER_TEXT)
+    expect(savedText).toBe(ORIGINAL_WRITER_TEXT)
+    expect(savedText).not.toBe(REVISED_WRITER_TEXT)
 
     const approvedGates = eventPayloads('event:gate-auto-approved')
       .filter((payload) => payload.runId === runId)

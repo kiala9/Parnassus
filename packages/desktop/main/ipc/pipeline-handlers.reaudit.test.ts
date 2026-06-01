@@ -585,12 +585,26 @@ const fullChapterAuditReport = {
   },
 }
 
+function auditWithIssues(passed: boolean) {
+  return {
+    ...fullChapterAuditReport,
+    passed,
+    issues: [
+      { id: 'b1', severity: 'block', dimension: '性格锁', description: 'x', module: 'continuity', anchor: { matchQuality: 'none' } },
+      { id: 'w1', severity: 'warn', dimension: '节奏', description: 'y', module: 'structural', anchor: { matchQuality: 'none' } },
+      { id: 'i1', severity: 'info', dimension: 'AI味', description: 'z', module: 'prose-surface', anchor: { matchQuality: 'none' } },
+      { id: 'i2', severity: 'info', dimension: '段落', description: 'z2', module: 'prose-surface', anchor: { matchQuality: 'none' } },
+    ],
+  }
+}
+
 function makeFullChapterPipeline(options: {
   store: InMemoryRunArchiveStore
   write?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   extract?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   reconcile?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   audit?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+  revise?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   setResumeContinuation?: (partial: string | null) => void
 }): FullChapterPipeline {
   const bus = new EventBus()
@@ -667,6 +681,21 @@ function makeFullChapterPipeline(options: {
       transitionTo('awaiting_decisions')
       return result
     }),
+    revise: vi.fn(async (input: unknown, signal?: AbortSignal) => {
+      transitionTo('awaiting_revise')
+      transitionTo('revising')
+      const result = options.revise
+        ? await options.revise(input, signal)
+        : {
+            mode: 'auto',
+            fixedIssueIds: [],
+            revisedText: '改写后的完整正文'.repeat(50),
+            notes: [],
+            rawResponse: 'raw',
+          }
+      transitionTo('awaiting_review')
+      return result
+    }),
     approve: vi.fn(() => { transitionTo('applying'); transitionTo('completed') }),
     consolidate: vi.fn(),
     approveConsolidation: vi.fn(),
@@ -689,6 +718,17 @@ async function waitForReviseGatePending(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
   throw new Error('timed out waiting for event:revise-gate-pending')
+}
+
+async function waitForNthReviseGatePending(n: number): Promise<void> {
+  for (let i = 0; i < 100; i += 1) {
+    const count = fakeBroadcast.mock.calls.filter(
+      ([, channel]) => channel === 'event:revise-gate-pending',
+    ).length
+    if (count >= n) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`timed out waiting for revise-gate-pending #${n}`)
 }
 
 async function registerFullChapterBook(
@@ -787,6 +827,82 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const events = store.readEvents(runId).filter((e) => e.type === "checkpoint-written");
     expect(events).toHaveLength(6);
   });
+
+  it('Bug3: run gate revises with block+warn issues via auto mode, then re-audits', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let auditCalls = 0
+    let reviseInputSeen: any = null
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: '正文草稿足够长'.repeat(50) }),
+      audit: async () => {
+        auditCalls += 1
+        // audit#1 fails with block+warn+info; audit#2 (post-revise) passes
+        return auditCalls === 1 ? auditWithIssues(false) : fullChapterAuditReport
+      },
+      revise: async (input) => {
+        reviseInputSeen = input
+        return { mode: 'auto', fixedIssueIds: ['b1', 'w1'], revisedText: '改写后的正文'.repeat(60), notes: [], rawResponse: 'raw' }
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+
+    // first gate (after audit#1) → run
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'run' })
+
+    // second gate (after audit#2, which passes) → skip to accept
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(store.readMeta(runId).status).toBe('completed')
+    // Bug 3: reviser fed audit-driven mode + ONLY block+warn issues (no info)
+    expect(reviseInputSeen.mode).toBe('auto')
+    expect(reviseInputSeen.issues.map((i: any) => i.id)).toEqual(['b1', 'w1'])
+    expect(reviseInputSeen.issues.every((i: any) => i.severity !== 'info')).toBe(true)
+    expect(auditCalls).toBe(2)
+  })
+
+  it('Bug4: post-revise audit still failing re-shows the gate instead of auto-approving', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let reviseCalls = 0
+    const approveOrder: string[] = []
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: '正文草稿足够长'.repeat(50) }),
+      audit: async () => auditWithIssues(false), // ALWAYS fails (block remains)
+      revise: async () => {
+        reviseCalls += 1
+        return { mode: 'auto', fixedIssueIds: [], revisedText: '仍有问题的稿'.repeat(50), notes: [], rawResponse: 'raw' }
+      },
+    })
+    // record when approve fires relative to gates
+    ;(pipeline as any).approve = vi.fn(() => { approveOrder.push('approve') })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+
+    // gate#1 → run (revise once)
+    await waitForNthReviseGatePending(1)
+    await resolveReviseGate(null, { runId, action: 'run' })
+    // gate#2 MUST appear because re-audit still failed (Bug 4 fix)
+    await waitForNthReviseGatePending(2)
+    // approve must NOT have fired yet
+    expect(approveOrder).toHaveLength(0)
+    // accept the failing draft explicitly
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(reviseCalls).toBe(1)
+    expect(approveOrder).toEqual(['approve']) // approved only after explicit skip
+  })
 
   it('stages a chapter run cancelled during writing and resets the pipeline to idle', async () => {
     const store = new InMemoryRunArchiveStore()

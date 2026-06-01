@@ -15,6 +15,7 @@ import {
   stageOrdinal,
 } from '@muses/writing-core'
 import type {
+  AuditIssue,
   AuditModule,
   AuditReport,
   ChapterSummary,
@@ -1524,7 +1525,13 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    const auditReport: AuditReport = shouldRun('auditing')
+    // ── audit + user-driven revise loop (Bug 3+4 fix) ─────────────────
+    // Each audit is followed by a decision gate. Choosing "run" revises
+    // with THIS audit's block+warn issues via an audit-driven mode (not
+    // the old hardcoded `instruct` no-op), then re-extracts / re-reconciles
+    // / re-audits and loops back to the gate — so a still-failing revised
+    // draft can never be silently approved.
+    let currentAudit: AuditReport = shouldRun('auditing')
       ? await auditChapter(
           pipeline,
           input,
@@ -1536,38 +1543,49 @@ export async function runFullChapter(
         )
       : (resume?.rehydrate.auditReport as AuditReport)
     if (shouldRun('auditing')) {
-      activeRecorder?.auditReport(auditReport)
-      recordCheckpoint('auditing', 'auditor', 'audit-report', auditReport)
-    }
-
-    const gateDecision = resume?.fromStage === 'revising'
-      ? 'run'
-      : await waitForReviseGate(
-          runId,
-          win,
-          input.chapter,
-          buildAuditGateSummary(auditReport),
-        )
-    if (gateDecision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
-      return
+      activeRecorder?.auditReport(currentAudit)
+      recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
     }
 
     let effectiveChapterText = writerOutput.chapterText
+    let forcedRunFromResume = resume?.fromStage === 'revising'
 
-    if (gateDecision === 'run') {
+    for (;;) {
+      const gateDecision: GateDecision = forcedRunFromResume
+        ? 'run'
+        : await waitForReviseGate(
+            runId,
+            win,
+            input.chapter,
+            buildAuditGateSummary(currentAudit),
+          )
+      forcedRunFromResume = false
+
+      if (gateDecision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
+        return
+      }
+      if (gateDecision !== 'run') {
+        break // 'skip' → accept the current draft
+      }
+
+      const reviseIssues = selectReviseIssues(currentAudit.issues)
+      if (reviseIssues.length === 0) {
+        break // nothing actionable (audit clean) → accept
+      }
+
       const reviseInput: ReviserInput = {
-        mode: 'instruct',
-        instruction: 'address audit issues',
-        chapterText: writerOutput.chapterText,
+        mode: 'auto',
+        issues: reviseIssues,
+        chapterText: effectiveChapterText,
         chapterNumber: input.chapter,
         chapterTitle: writerOutput.chapterTitle,
+        chapterMemo: plannerOutput.body,
       }
       const reviserOutput = await callPipeline(
         () => pipeline.revise(reviseInput, signal) as Promise<ReviserOutput>,
       )
       effectiveChapterText = reviserOutput.revisedText
       recordCheckpoint('revising', 'reviser', 'revision-draft', reviserOutput, reviserOutput.revisedText)
-
       if (emitAbortIfRequested(runId, win, pipeline)) return
 
       const revisedExtractorOutput = await extractChapter(
@@ -1579,6 +1597,8 @@ export async function runFullChapter(
         signal,
       )
       recordCheckpoint('extracting', 'extractor', 'extractor-output', revisedExtractorOutput)
+      if (emitAbortIfRequested(runId, win, pipeline)) return
+
       const revisedReconcileResult = await reconcileChapter(
         pipeline,
         input.chapter,
@@ -1587,7 +1607,9 @@ export async function runFullChapter(
         signal,
       )
       recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', revisedReconcileResult)
-      const revisedAuditReport = await auditChapter(
+      if (emitAbortIfRequested(runId, win, pipeline)) return
+
+      currentAudit = await auditChapter(
         pipeline,
         input,
         writerOutput.chapterTitle,
@@ -1596,8 +1618,9 @@ export async function runFullChapter(
         callPipeline,
         signal,
       )
-      activeRecorder?.auditReport(revisedAuditReport)
-      recordCheckpoint('auditing', 'auditor', 'audit-report', revisedAuditReport)
+      activeRecorder?.auditReport(currentAudit)
+      recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
+      // loop back → show the gate again with the fresh audit
     }
 
     callPipelineSync(() => pipeline.approve('system'))
@@ -1828,6 +1851,9 @@ async function waitForReviseGate(
       runId,
       chapter,
       auditReport,
+      // NOTE: vestigial renderer hint — the handler now builds the revise
+      // input itself (audit-driven 'auto' mode); the renderer no longer
+      // picks a mode. Kept at a contract-valid value; not consumed.
       suggestedReviseMode: 'instruct',
     })
   })
@@ -1925,6 +1951,23 @@ function needsBookBible(state: RuntimeState): boolean {
   if (!bookBible) return true
   const storyFrame = bookBible.storyFrame ?? bookBible.story_frame
   return typeof storyFrame !== 'string' || storyFrame.trim().length === 0
+}
+
+/**
+ * Bug 3 fix: pick the audit issues the reviser should act on. Feed
+ * block + warn (real problems); skip info-level nits (AI-tell density,
+ * transition-word frequency, paragraph breathing…) so the reviser stays
+ * focused and doesn't churn the whole chapter. If the audit produced
+ * ONLY info issues, fall back to the full set so a user who explicitly
+ * clicked "运行 Revise" still gets work done (reviser rejects empty issues).
+ */
+function selectReviseIssues(
+  issues: ReadonlyArray<AuditIssue>,
+): ReadonlyArray<AuditIssue> {
+  const actionable = issues.filter(
+    (i) => i.severity === 'block' || i.severity === 'warn',
+  )
+  return actionable.length > 0 ? actionable : issues
 }
 
 function buildAuditGateSummary(report: AuditReport): AuditGateSummary {
