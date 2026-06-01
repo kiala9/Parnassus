@@ -391,6 +391,16 @@ const api = {
         relPath,
         ...(extract ? { extract } : {}),
       } satisfies IpcRequest['fs:read-file']),
+    writeFile: (
+      bookId: string,
+      relPath: string,
+      content: string,
+    ): Promise<IpcResponse['fs:write-file']> =>
+      ipcRenderer.invoke('fs:write-file', {
+        bookId,
+        relPath,
+        content,
+      } satisfies IpcRequest['fs:write-file']),
   },
   settings: {
     getTheme: (): Promise<Theme> => ipcRenderer.invoke('settings:get-theme'),
