@@ -25,7 +25,7 @@ interface PageMeta {
 
 const PAGES: PageMeta[] = [
   { id: 'providers', label: 'Providers', hint: '模型来源、API key、采样参数', Icon: IconSettings },
-  { id: 'routing',   label: 'Routing',   hint: '配置智能体模型的条件路由', Icon: IconSettings },
+  { id: 'routing',   label: 'Routing',   hint: '为各智能体（缪斯）配置模型与节拍', Icon: IconSettings },
   { id: 'prompts',   label: '提示词',     hint: '内置预设 + 自定义指令',         Icon: IconSparkle },
   { id: 'skills',    label: 'Skills',    hint: '可激活的写作技能包',           Icon: IconSparkle },
   { id: 'logs',      label: '日志',       hint: '请求记录与错误追踪',           Icon: IconTerminal },
