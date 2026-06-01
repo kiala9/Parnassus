@@ -1520,7 +1520,11 @@ export async function runFullChapter(
     // so the loop can snapshot a round before revising and let the user revert
     // to it. currentProposal is hoisted out of the if-block for that reason.
     let currentExtractorCandidates: unknown = extractorOutput
-    let currentProposal: unknown
+    // On a resume that skips reconciling (e.g. retry-from-auditing),
+    // rehydrateForRetry already restored the proposal into the pipeline —
+    // seed our mirror from it so the pre-revise snapshot (and therefore the
+    // "回退上一版" affordance) is still available. (Codex review P2.)
+    let currentProposal: unknown = resume?.rehydrate.reconcilerProposal
     if (shouldRun('reconciling')) {
       currentProposal = await reconcileChapter(
         pipeline,

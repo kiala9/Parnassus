@@ -1002,6 +1002,50 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(gates[1]!.prev?.blockCount).toBe(1)
   })
 
+  it('v2: retry-from-auditing still offers revert (proposal seeded from resume)', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let auditCalls = 0
+    let loadCalled = false
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: '草稿足够长'.repeat(50) }),
+      audit: async () => {
+        auditCalls += 1
+        if (auditCalls === 1) throw new Error('auditor JSON failed') // stage at auditing
+        return auditWithIssues(false) // resumed audit has block+warn → revise has work
+      },
+      revise: async () => ({ mode: 'auto', fixedIssueIds: [], revisedText: '改后稿'.repeat(50), notes: [], rawResponse: 'raw' }),
+    })
+    ;(pipeline as any).loadRevisionSnapshot = vi.fn(() => { loadCalled = true })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+    expect(store.readMeta(runId).staged?.phase).toBe('auditing')
+
+    fakeBroadcast.mockClear()
+    const retry = handlers.get('pipeline:retry-staged-stage')!
+    await retry(null, { runId })
+
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await waitForNthReviseGatePending(1)
+    await resolveReviseGate(null, { runId, action: 'run' })   // revise the resumed round
+    await waitForNthReviseGatePending(2)
+    // The previous (resumed) round is snapshot-able even though reconciling was
+    // skipped on resume → gate#2 carries a trend AND revert is wired.
+    const gate2 = fakeBroadcast.mock.calls
+      .filter(([, channel]) => channel === 'event:revise-gate-pending')
+      .map(([, , payload]) => (payload as RendererEvents['event:revise-gate-pending']).auditReport)[1]
+    expect(gate2?.prev).toBeDefined()
+    await resolveReviseGate(null, { runId, action: 'revert' })
+    await waitForNthReviseGatePending(3)
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(loadCalled).toBe(true) // revert restored the resumed round (proposal was seeded)
+  })
+
   it('stages a chapter run cancelled during writing and resets the pipeline to idle', async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
