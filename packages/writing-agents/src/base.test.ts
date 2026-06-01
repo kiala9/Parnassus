@@ -118,6 +118,7 @@ function buildCtx(runtime: MockAgentRuntime): AgentContext {
 describe("BaseAgent", () => {
   it("tryRepairJson fixes trailing commas without an LLM call", () => {
     expect(tryRepairJson('{"a":1,}')).toBe('{"a":1}');
+    expect(tryRepairJson('{"note":"x ,}","ok":true}')).toBeNull();
     expect(tryRepairJson('{"a":[1,2,]}')).toBe('{"a":[1,2]}');
     expect(tryRepairJson("not json")).toBeNull();
   });
@@ -210,5 +211,16 @@ describe("BaseAgent", () => {
     expect(out).toEqual({ a: 1 });
     expect(sequenced.calls).toHaveLength(1);
     expect(agent.parseCalls).toBe(2);
+  });
+
+  it("repairs trailing-comma JSON for free on the final self-repair attempt", async () => {
+    const sequenced = makeSequencedRuntime(["BAD", "BAD", '{"a":1,}']);
+    const agent = new JsonRepairTestAgent();
+
+    const out = await agent.invoke({ memo: "json" }, buildCtx(sequenced.runtime));
+
+    expect(out).toEqual({ a: 1 });
+    expect(sequenced.calls).toHaveLength(3);
+    expect(agent.parseCalls).toBe(4);
   });
 });

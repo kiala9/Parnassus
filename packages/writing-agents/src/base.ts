@@ -145,7 +145,6 @@ export abstract class BaseAgent<TIn, TOut>
       try {
         return this.parseResponse(raw, input, ctx);
       } catch (parseError) {
-        if (attempt >= this.maxSelfRepairs) throw parseError;
         const message = parseError instanceof Error
           ? parseError.message
           : String(parseError);
@@ -160,6 +159,7 @@ export abstract class BaseAgent<TIn, TOut>
             }
           }
         }
+        if (attempt >= this.maxSelfRepairs) throw parseError;
         const corrective = this.buildCorrectiveMessage(parseError, raw, input);
         const repairReq = {
           ...req,
@@ -215,11 +215,48 @@ export abstract class BaseAgent<TIn, TOut>
  * and returns the repaired raw string when it parses successfully.
  */
 export function tryRepairJson(raw: string): string | null {
-  const repaired = raw.replace(/,\s*([}\]])/g, "$1");
-  if (repaired === raw) return null;
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  let changed = false;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const c = raw[i];
+    if (inString) {
+      out += c;
+      if (escaped) {
+        escaped = false;
+      } else if (c === "\\") {
+        escaped = true;
+      } else if (c === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (c === '"') {
+      inString = true;
+      out += c;
+      continue;
+    }
+
+    if (c === ",") {
+      let j = i + 1;
+      while (j < raw.length && /\s/.test(raw[j] as string)) j += 1;
+      const next = raw[j];
+      if (next === "}" || next === "]") {
+        changed = true;
+        continue;
+      }
+    }
+
+    out += c;
+  }
+
+  if (!changed) return null;
   try {
-    JSON.parse(repaired.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
-    return repaired;
+    extractJsonObject(out);
+    return out;
   } catch {
     return null;
   }
