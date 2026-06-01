@@ -39,7 +39,7 @@ describe('SkillsMenu', () => {
         { name: 'b', label: 'b', short: 'B', description: 'B skill', triggers: [], tools: [], enabled: false, filePath: 'builtin/b.md', builtin: true, lastUpdated: '2026-05-26T00:00:00Z' },
       ],
     })
-    render(
+    const { container } = render(
       <SkillsContext.Provider value={ctx}>
         <SkillsMenu />
       </SkillsContext.Provider>,
@@ -48,6 +48,7 @@ describe('SkillsMenu', () => {
     expect(screen.getByText('b')).toBeInTheDocument()
     expect(screen.getByText('打开')).toBeInTheDocument()
     expect(screen.getByText('关闭')).toBeInTheDocument()
+    expect(container.querySelector('button button')).toBeNull()
   })
 
   it('clicking pill calls setEnabled with toggle value', () => {

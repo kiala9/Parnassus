@@ -43,12 +43,9 @@ export interface CmItemProps {
 }
 
 export function CmItem({ icon, label, sub, selected = false, status, onClick }: CmItemProps) {
-  return (
-    <button
-      type="button"
-      className={`cm-item${selected ? ' cm-item-selected' : ''}`}
-      onClick={onClick}
-    >
+  const className = `cm-item${selected ? ' cm-item-selected' : ''}${onClick ? '' : ' cm-item-passive'}`
+  const content = (
+    <>
       {icon && <span className="cm-item-icon">{icon}</span>}
       <div className="cm-item-body">
         <span className="cm-item-label">{label}</span>
@@ -60,6 +57,16 @@ export function CmItem({ icon, label, sub, selected = false, status, onClick }: 
           <IconCheck size={11} />
         </span>
       )}
+    </>
+  )
+
+  if (!onClick) {
+    return <div className={className}>{content}</div>
+  }
+
+  return (
+    <button type="button" className={className} onClick={onClick}>
+      {content}
     </button>
   )
 }

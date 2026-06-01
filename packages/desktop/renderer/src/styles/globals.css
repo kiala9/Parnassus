@@ -626,6 +626,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   transition:background var(--t-fast);
 }
 .cm-item:hover{background:var(--surface-hover)}
+.cm-item-passive{cursor:default}
+.cm-item-passive:hover{background:transparent}
 .cm-item-selected{background:var(--brand-soft)}
 .cm-item-selected:hover{background:var(--brand-soft-hover)}
 .cm-item-icon{
