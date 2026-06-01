@@ -75,7 +75,12 @@ export function buildLlmCallOptions(
   // Anthropic (anthropic-messages) accepts maxTokens and drops temperature
   // internally when thinking is on — so only gate on the Codex transport.
   const isCodexResponses = modelHandle.api === 'openai-codex-responses'
-  const reasoning = resolveEffectiveReasoning(
+  // pi-ai's low-level complete()/stream() (which we call) read the effort from
+  // `options.reasoningEffort`. The `reasoning` key is only honoured by the
+  // *Simple variants; passing it to the low-level API silently dropped the
+  // effort (buildBaseOptions strips it), so deepseek-format models received
+  // thinking:{type:"disabled"} and never thought. Send reasoningEffort.
+  const reasoningEffort = resolveEffectiveReasoning(
     req.reasoningEffort,
     req.route.reasoningEffort,
     (modelHandle as { model?: Model<string> }).model,
@@ -86,7 +91,7 @@ export function buildLlmCallOptions(
     ...(!isCodexResponses && req.route.maxTokens !== undefined
       ? { maxTokens: req.route.maxTokens }
       : {}),
-    ...(reasoning !== undefined ? { reasoning } : {}),
+    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
   }
 }

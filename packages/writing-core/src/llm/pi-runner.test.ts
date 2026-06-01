@@ -136,7 +136,7 @@ describe('buildLlmCallOptions', () => {
     )
     expect(opts.temperature).toBeUndefined()
     expect(opts.maxTokens).toBeUndefined()
-    expect(opts.reasoning).toBe('high')
+    expect(opts.reasoningEffort).toBe('high')
   })
 
   it('Anthropic handle keeps maxTokens (and temperature)', () => {
@@ -148,7 +148,7 @@ describe('buildLlmCallOptions', () => {
     )
     expect(opts.temperature).toBe(0.7)
     expect(opts.maxTokens).toBe(4096)
-    expect(opts.reasoning).toBe('high')
+    expect(opts.reasoningEffort).toBe('high')
   })
 
   it('routed deepseek-format model with no explicit effort emits auto-on reasoning', () => {
@@ -167,7 +167,7 @@ describe('buildLlmCallOptions', () => {
       }),
       'tok',
     )
-    expect(opts.reasoning).toBe('high') // auto-on lowest; was previously undefined → thinking:disabled
+    expect(opts.reasoningEffort).toBe('high') // auto-on lowest; was previously undefined → thinking:disabled
   })
 
   it("route 'none' suppresses reasoning even for a reasoning model", () => {
@@ -186,7 +186,7 @@ describe('buildLlmCallOptions', () => {
       }),
       'tok',
     )
-    expect(opts.reasoning).toBeUndefined()
+    expect(opts.reasoningEffort).toBeUndefined()
   })
 })
 
