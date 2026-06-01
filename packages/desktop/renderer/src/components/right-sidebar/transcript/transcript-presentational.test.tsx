@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { afterEach, describe, it, expect } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
 import { AuditCard } from './AuditCard.js'
 import { StageMark } from './StageMark.js'
 import { ProseLines } from './ProseLines.js'
@@ -9,6 +9,8 @@ import { RunProseFlow } from './RunProseFlow.js'
 import type { AuditIssue } from '@muses/writing-contracts'
 
 const issue: AuditIssue = { id: 'i', severity: 'block', dimension: 'OOC', description: '断剑来历冲突' }
+
+afterEach(cleanup)
 
 describe('transcript presentational', () => {
   it('AuditCard shows a hazard pill + comment', () => {
@@ -120,5 +122,63 @@ describe('transcript presentational', () => {
     const unplaced = container.querySelector('.tx-unplaced')!
     const prose = container.querySelector('.tx-prose')!
     expect(unplaced.compareDocumentPosition(prose) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  // Bug 5: format adaptation
+  it('ProseLines renders reviser section sentinels as markers, not raw === text', () => {
+    const { container } = render(
+      <ProseLines
+        lines={[
+          '=== MODE_CONFIRMED ===',
+          'auto',
+          '=== FIXED_ISSUES ===',
+          '- issue-b1: 修了',
+          '=== REVISED_CONTENT ===',
+          '正文',
+          '=== REVISION_END ===',
+          '=== NOTES ===',
+          '- 备注',
+        ]}
+      />,
+    )
+    expect(screen.getByText('MODE CONFIRMED')).toBeInTheDocument()
+    expect(screen.getByText('FIXED ISSUES')).toBeInTheDocument()
+    expect(screen.getByText('REVISED CONTENT')).toBeInTheDocument()
+    expect(screen.getByText('NOTES')).toBeInTheDocument()
+    expect(screen.queryByText('=== FIXED_ISSUES ===')).not.toBeInTheDocument()
+    // non-chapter sentinels get the muted "section" variant
+    expect(container.querySelector('.tx-line-sentinel-section')).toBeInTheDocument()
+  })
+
+  it('ProseLines groups the plan frontmatter into a meta panel with rendered threadRefs', () => {
+    const { container } = render(
+      <ProseLines
+        lines={[
+          '---',
+          'chapter: 11',
+          'chapterTag: buildup',
+          'threadRefs:',
+          '  - H03',
+          '  - S004',
+          '---',
+          '## 当前任务',
+        ]}
+      />,
+    )
+    // all 7 frontmatter lines (delimiters + body) are grouped into the panel
+    expect(container.querySelectorAll('.tx-line-plan-meta')).toHaveLength(7)
+    // indented threadRefs render as bullets, not raw "  - H03"
+    expect(screen.getByText('H03')).toBeInTheDocument()
+    expect(screen.queryByText('- H03')).not.toBeInTheDocument()
+    // content after the frontmatter is NOT swallowed into the meta panel
+    expect(screen.getByText('当前任务').closest('.tx-line')).not.toHaveClass('tx-line-plan-meta')
+  })
+
+  it('StageMark gives the reviser its own tone, distinct from the writer', () => {
+    const { container } = render(
+      <StageMark stage="revising" agent="reviser" anchorId="stage-revising-0" />,
+    )
+    expect(container.querySelector('.tx-tone-reviser')).toBeInTheDocument()
+    expect(container.querySelector('.tx-tone-writer')).toBeNull()
   })
 })

@@ -1763,8 +1763,19 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .tx-tone-planner{background:var(--text-3)}
 .tx-tone-writer{background:var(--brand)}
+.tx-tone-reviser{background:#a855f7}
 .tx-tone-auditor{background:var(--brand-hover)}
 .tx-tone-other{background:var(--text-4)}
+/* Bug 5: generic (non-chapter) section sentinels — reviser MODE_CONFIRMED /
+   FIXED_ISSUES / REVISED_CONTENT / NOTES. Muted vs the writer's chapter ones. */
+.tx-line-sentinel-section .tx-md-sentinel{opacity:.65;font-size:9.5px;letter-spacing:.04em}
+/* Bug 5: plan frontmatter meta panel (the leading --- … --- block) */
+.tx-line-plan-meta{background:var(--surface-hover)}
+.tx-line-plan-meta.tx-line-hr .tx-md-hr{display:none}
+.tx-line-plan-meta.tx-line-hr{padding-block:2px}
+.tx-line-plan-meta .tx-line-no{opacity:.4}
+/* Bug 5: inline hook-lane value (when a hook lane carries a same-line value) */
+.tx-md-hook-value{margin-left:4px;color:var(--text-2)}
 .tx-think-chip{
   align-self:flex-start;
   display:inline-flex;

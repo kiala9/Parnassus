@@ -1,7 +1,7 @@
 const TONE_CLASS: Record<string, string> = {
   planner: 'tx-tone-planner',
   writer: 'tx-tone-writer',
-  reviser: 'tx-tone-writer',
+  reviser: 'tx-tone-reviser',
   auditor: 'tx-tone-auditor',
 }
 

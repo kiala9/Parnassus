@@ -20,14 +20,23 @@ function renderMarkdownLine(raw: string): {
   sentinelRole?: SentinelRole
 } {
   const trimmed = raw.trim()
-  const sentinel = trimmed.match(/^===\s*(CHAPTER_(TITLE|CONTENT|END))\s*===$/i)
+  // Bug 5: recognize ANY `=== UPPER_SNAKE ===` sentinel, not just the writer's
+  // CHAPTER_* blocks. The reviser streams MODE_CONFIRMED / FIXED_ISSUES /
+  // REVISED_CONTENT / REVISION_END / NOTES the same way — without this they
+  // rendered as raw "=== FIXED_ISSUES ===" text lines.
+  const sentinel = trimmed.match(/^===\s*([A-Z][A-Z0-9_]*)\s*===$/i)
   if (sentinel) {
-    const role = sentinel[2]!.toLowerCase() as SentinelRole
-    const label = sentinel[1]!.replace(/_/g, ' ').toUpperCase()
+    const tag = sentinel[1]!.toUpperCase()
+    const label = tag.replace(/_/g, ' ')
+    const role: SentinelRole | undefined =
+      tag === 'CHAPTER_TITLE' ? 'title'
+      : tag === 'CHAPTER_CONTENT' ? 'content'
+      : (tag === 'CHAPTER_END' || tag === 'REVISION_END') ? 'end'
+      : undefined
     return {
       kind: 'sentinel',
-      sentinelRole: role,
-      extraClass: `tx-line-sentinel-${role}`,
+      ...(role ? { sentinelRole: role } : {}),
+      extraClass: role ? `tx-line-sentinel-${role}` : 'tx-line-sentinel-section',
       node: <span className="tx-md-sentinel">{label}</span>,
     }
   }
@@ -48,13 +57,15 @@ function renderMarkdownLine(raw: string): {
   if (/^[-*_]{3,}$/.test(trimmed)) {
     return { kind: 'hr', node: <span className="tx-md-hr" aria-label="分隔线" /> }
   }
-  if (/^[-*]\s+/.test(raw)) {
+  if (/^\s*[-*]\s+/.test(raw)) {
+    // Bug 5: allow leading indentation so nested bullets (e.g. the plan
+    // frontmatter's `threadRefs:\n  - H03`) render as bullets, not raw text.
     return {
       kind: 'list',
       node: (
         <>
           <span className="tx-md-bullet" aria-hidden="true">•</span>
-          <span>{renderInline(raw.replace(/^[-*]\s+/, ''))}</span>
+          <span>{renderInline(raw.replace(/^\s*[-*]\s+/, ''))}</span>
         </>
       ),
     }
@@ -70,6 +81,9 @@ function renderMarkdownLine(raw: string): {
           <>
             <span className="tx-md-hook-label">{field[1]}</span>
             <span className="tx-md-hook-colon">:</span>
+            {field[2] ? (
+              <span className="tx-md-hook-value">{renderInline(field[2])}</span>
+            ) : null}
           </>
         ),
       }
@@ -97,11 +111,21 @@ function renderMarkdownLine(raw: string): {
 export function ProseLines({ lines, flaggedLines = [], cursorOnLast = false, lineAfter }: ProseLinesProps) {
   const flagged = new Set(flaggedLines)
   let nextLineIsChapterTitle = false
+  // Bug 5: a leading `--- … ---` block is the plan's YAML-ish frontmatter
+  // (chapter / goal / chapterTag / threadRefs). Group it into a tinted meta
+  // panel instead of rendering bare `---` rules + loose key:value lines.
+  let frontmatterEnd = -1
+  if (lines[0]?.trim() === '---') {
+    for (let i = 1; i < lines.length; i += 1) {
+      if (lines[i]!.trim() === '---') { frontmatterEnd = i; break }
+    }
+  }
   return (
     <div className="tx-prose">
       {lines.map((text, i) => {
         const ln = i + 1
         const isLast = i === lines.length - 1
+        const inFrontmatter = frontmatterEnd > 0 && i <= frontmatterEnd
         const rendered = renderMarkdownLine(text)
         const isChapterTitleLine =
           nextLineIsChapterTitle && rendered.kind !== 'sentinel' && rendered.kind !== 'blank'
@@ -112,7 +136,7 @@ export function ProseLines({ lines, flaggedLines = [], cursorOnLast = false, lin
         }
         const cls = `tx-line tx-line-${rendered.kind}${flagged.has(ln) ? ' tx-line-flag' : ''}${
           cursorOnLast && isLast ? ' tx-line-cursor' : ''
-        }${isChapterTitleLine ? ' tx-line-chapter-title' : ''}${rendered.extraClass ? ` ${rendered.extraClass}` : ''}`
+        }${isChapterTitleLine ? ' tx-line-chapter-title' : ''}${inFrontmatter ? ' tx-line-plan-meta' : ''}${rendered.extraClass ? ` ${rendered.extraClass}` : ''}`
         return (
           <div key={i} className="tx-line-group">
             <div className={cls} data-line={ln}>
