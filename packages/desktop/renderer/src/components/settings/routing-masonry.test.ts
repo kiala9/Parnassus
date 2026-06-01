@@ -54,4 +54,14 @@ describe("routing-masonry", () => {
     expect(isPlaceholderAgent("consolidator")).toBe(true);
     expect(isPlaceholderAgent("writer")).toBe(false);
   });
+
+  it("modelMeta adds a reasoning badge when reasoningEffort is set", () => {
+    const segs = modelMeta({ ...mk(), reasoningEffort: "high" });
+    expect(segs.some((s) => s.text === "推理 High")).toBe(true);
+  });
+
+  it("modelMeta omits the reasoning badge when reasoningEffort is undefined (auto)", () => {
+    const segs = modelMeta(mk());
+    expect(segs.some((s) => s.text.startsWith("推理"))).toBe(false);
+  });
 });

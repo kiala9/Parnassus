@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 import { CHAPTER_TAG_LABELS } from "@muses/writing-contracts";
 import type { AgentName, ModelRoute } from "@muses/writing-contracts";
+import { reasoningLabel } from "../../utils/model-selection";
 
 export interface AgentCard {
   agent: AgentName;
@@ -72,6 +73,12 @@ export function modelMeta(m: ModelRoute): MetaSeg[] {
     segs.push({ text, primary: false });
   }
   segs.push({ text: `温度 ${(m.temperature ?? 1).toFixed(1)}`, primary: false });
+  if (m.reasoningEffort && m.reasoningEffort !== "default") {
+    segs.push({
+      text: `推理 ${reasoningLabel(m.reasoningEffort as Parameters<typeof reasoningLabel>[0])}`,
+      primary: false,
+    });
+  }
   if (m.contextWindow) {
     const cw = m.contextWindow;
     segs.push({ text: cw >= 1000 ? `${Math.round(cw / 1000)}K` : `${cw}`, primary: false });
