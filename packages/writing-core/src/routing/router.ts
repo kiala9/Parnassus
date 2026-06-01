@@ -66,6 +66,9 @@ export class Router {
     const maxTokens = chosen.maxTokens ?? this.config.defaults.maxTokens;
     if (maxTokens !== undefined) resolved.maxTokens = maxTokens;
     if (chosen.retries) resolved.retries = chosen.retries;
+    if (chosen.reasoningEffort !== undefined) {
+      resolved.reasoningEffort = chosen.reasoningEffort;
+    }
     return resolved;
   }
 

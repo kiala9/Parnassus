@@ -325,3 +325,37 @@ describe("Router.resolve emit", () => {
     expect(() => router.resolve({ agent: "writer" })).not.toThrow();
   });
 });
+
+describe("Router reasoningEffort", () => {
+  it("carries the chosen model's reasoningEffort onto the resolved route", () => {
+    const router = new Router(
+      makeConfig({
+        agents: {
+          writer: {
+            models: [
+              {
+                id: "w1",
+                provider: "opencode-go",
+                model: "deepseek-v4-pro",
+                primary: true,
+                tags: [],
+                temperature: 0.7,
+                reasoningEffort: "high",
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const resolved = router.resolve({ agent: "writer" });
+    expect(resolved.matched).toBe(true);
+    expect(resolved.reasoningEffort).toBe("high");
+  });
+
+  it("leaves reasoningEffort undefined on the fallback route", () => {
+    const router = new Router(makeConfig());
+    const resolved = router.resolve({ agent: "writer" });
+    expect(resolved.matched).toBe(false);
+    expect(resolved.reasoningEffort).toBeUndefined();
+  });
+});
