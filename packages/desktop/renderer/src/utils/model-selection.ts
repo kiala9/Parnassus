@@ -19,13 +19,6 @@ const REASONING_LABELS: Record<ReasoningEffort, string> = {
 }
 
 const EMPTY_REASONING_EFFORTS: ReasoningEffort[] = []
-const DEEPSEEK_V4_REASONING_EFFORTS: ReasoningEffort[] = [
-  'default',
-  'low',
-  'medium',
-  'high',
-  'max',
-]
 
 export function modelKey(providerId: string, modelSlug: string): ModelOverrideKey {
   return `${providerId}::${modelSlug}`
@@ -61,7 +54,10 @@ export function getModelOptionByKey(
 export function reasoningEffortsForModel(
   option: ComposerModelOption | null | undefined,
 ): ReasoningEffort[] {
-  return option?.model.profile?.reasoningEfforts ?? inferReasoningEfforts(option)
+  // Authoritative: the main process enriches each model's reasoningEfforts from
+  // pi-ai's registry in provider:list, so this is always the real supported set.
+  // No renderer-side heuristic — pi-ai is the single source of truth.
+  return option?.model.profile?.reasoningEfforts ?? EMPTY_REASONING_EFFORTS
 }
 
 export function reasoningLabel(effort: ReasoningEffort): string {
@@ -84,15 +80,4 @@ function formatContextTokens(tokens: number): string {
     return Number.isInteger(thousands) ? `${thousands}K` : `${thousands.toFixed(1)}K`
   }
   return String(tokens)
-}
-
-function inferReasoningEfforts(
-  option: ComposerModelOption | null | undefined,
-): ReasoningEffort[] {
-  if (!option) return EMPTY_REASONING_EFFORTS
-  const identity = `${option.provider.id} ${option.provider.presetId ?? ''} ${option.provider.label} ${option.model.slug} ${option.model.name}`.toLowerCase()
-  if (/\b(deepseek|dsv)[-_ ]?v?4\b/.test(identity)) {
-    return DEEPSEEK_V4_REASONING_EFFORTS
-  }
-  return EMPTY_REASONING_EFFORTS
 }

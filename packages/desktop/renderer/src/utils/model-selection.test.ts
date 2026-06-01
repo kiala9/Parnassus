@@ -112,19 +112,11 @@ describe('model-selection helpers', () => {
     expect(reasoningLabel('max')).toBe('Max')
   })
 
-  it('infers OpenCode DeepSeek V4 reasoning tiers when persisted profile data is missing', () => {
-    const [, plain] = flattenEnabledModels([
-      {
-        id: 'custom-first',
-        label: 'Custom First',
-        kind: 'custom',
-        baseURL: 'https://example.test/v1',
-        apiKeySource: 'manual',
-        apiKey: '***',
-        models: [{ slug: 'plain', name: 'Plain', enabled: true, capabilities: [] }],
-        temperature: 0.7,
-        isEnabled: true,
-      },
+  it('returns [] for a model with no profile.reasoningEfforts (enrichment is main-side)', () => {
+    // The renderer no longer guesses reasoning tiers from the slug; the main
+    // process enriches reasoningEfforts from pi-ai in provider:list. A model
+    // option that arrives without that field simply has no effort menu.
+    const [plain] = flattenEnabledModels([
       {
         id: 'opencode-go',
         label: 'OpenCode Go',
@@ -135,18 +127,13 @@ describe('model-selection helpers', () => {
         apiKeyEnv: 'OPENCODE_API_KEY',
         apiKey: '***',
         models: [
-          {
-            slug: 'deepseek-v4-pro',
-            name: 'DeepSeek V4 Pro',
-            enabled: true,
-            capabilities: ['推理'],
-          },
+          { slug: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', enabled: true, capabilities: ['推理'] },
         ],
         temperature: 0.7,
         isEnabled: true,
       },
     ])
 
-    expect(reasoningEffortsForModel(plain)).toEqual(['default', 'low', 'medium', 'high', 'max'])
+    expect(reasoningEffortsForModel(plain)).toEqual([])
   })
 })

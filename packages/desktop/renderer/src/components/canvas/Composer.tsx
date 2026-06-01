@@ -173,10 +173,12 @@ export function Composer({
   )
   const activeModelKey = selectedModel?.key
   const activeModelLabel = selectedModel?.model.name ?? '选择模型'
+  // No explicit pick + a reasoning-capable model = "自动": the backend auto-enables
+  // thinking at the model's lowest meaningful level. Non-reasoning models stay 无推理.
   const activeReasoningLabel = selectedReasoning
     ? reasoningLabel(selectedReasoning)
     : reasoningEfforts.length > 0
-      ? '默认'
+      ? '自动'
       : '无推理'
 
   useEffect(() => {
