@@ -139,6 +139,34 @@ const PHASE_LABELS: Record<string, string> = {
   idle: '空闲',
 }
 
+const REVISE_PHASES = ['awaiting_revise', 'revising'] as const
+
+// Bug 2: the revise stage is conditional (only when the user runs a revise)
+// and can repeat (the audit→gate→revise loop). Rather than hard-coding it into
+// the static linear order — which would show a misleading 修订中 row on every
+// run, or a false checkmark on a completed run that never revised — we inject
+// it only when the run actually touches revise: either it's the live phase, or
+// revise cost has been attributed. Inserted right after 审核结果
+// (awaiting_decisions). 'revising' is already in CONTENT_PHASES, so the row
+// stays jumpable to its transcript stage.
+function buildPhaseOrder(state: {
+  phase: string
+  costByPhase?: Partial<Record<string, number>>
+}): readonly string[] {
+  const reviseTouched =
+    state.phase === 'awaiting_revise'
+    || state.phase === 'revising'
+    || state.costByPhase?.awaiting_revise != null
+    || state.costByPhase?.revising != null
+  if (!reviseTouched) return PHASES_ORDER
+  const at = PHASES_ORDER.indexOf('awaiting_decisions')
+  return [
+    ...PHASES_ORDER.slice(0, at + 1),
+    ...REVISE_PHASES,
+    ...PHASES_ORDER.slice(at + 1),
+  ]
+}
+
 export function PipelineRunDrawer({
   chapterState,
   bookbibleState,
@@ -190,8 +218,9 @@ function ChapterRunView({
     return
   }, [state.status, onDismiss])
 
-  const currentIdx = PHASES_ORDER.findIndex((p) => p === state.phase)
-  const progress = currentIdx < 0 ? 0 : (currentIdx + 1) / PHASES_ORDER.length
+  const phases = buildPhaseOrder(state)
+  const currentIdx = phases.findIndex((p) => p === state.phase)
+  const progress = currentIdx < 0 ? 0 : (currentIdx + 1) / phases.length
   const cardData = useChapterCardData(state.chapterPath)
   const outputs = usePipelineOutputs(state.chapterPath)
   const isActive =
@@ -270,7 +299,7 @@ function ChapterRunView({
       )}
 
       <ProgressSection
-        phases={PHASES_ORDER}
+        phases={phases}
         currentPhaseIndex={currentIdx}
         phaseLabels={PHASE_LABELS}
         costByPhase={state.costByPhase}

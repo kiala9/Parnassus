@@ -230,4 +230,51 @@ describe('PipelineRunDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭' }))
     expect(onDismiss).toHaveBeenCalled()
   })
+
+  // Bug 2: the progress bar must track the reviser. 'revising' lives in
+  // PHASE_LABELS + the phase enum but was missing from the rendered phase
+  // order, so a live revise showed nothing as current.
+  it('shows the reviser phase in the progress bar while revising', () => {
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({ phase: 'revising' }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(screen.getByText('修订中')).toBeInTheDocument()
+  })
+
+  it('does NOT show the reviser row for a run that never revised', () => {
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({ phase: 'composing', costByPhase: {} }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    // No false "修订中" row polluting the linear bar for non-revise runs.
+    expect(screen.queryByText('修订中')).not.toBeInTheDocument()
+  })
+
+  it('shows the reviser row on a completed run that revised (cost attributed)', () => {
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'completed',
+          phase: 'completed',
+          costByPhase: { revising: 0.004 },
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(screen.getByText('修订中')).toBeInTheDocument()
+  })
 })
