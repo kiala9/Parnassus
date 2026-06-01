@@ -8,6 +8,7 @@ import { wireBookHandlers } from './ipc/book-handlers'
 import { wireSessionHandlers, makeBroadcast } from './ipc/session-handlers'
 import { wireUiStateHandlers } from './ipc/ui-state-handlers'
 import { wirePipelineHandlers } from './ipc/pipeline-handlers'
+import { wireOrchestratorHandlers } from './ipc/orchestrator-handlers'
 import { wireSettingsHandlers } from './ipc/settings-handlers'
 import { wireFsHandlers } from './ipc/fs-handlers'
 import { wireProviderHandlers } from './ipc/provider-handlers'
@@ -226,6 +227,7 @@ void app.whenReady().then(async () => {
   const pipelineHost = PipelineHost.get()
   wireEventBridge()
   wirePipelineHandlers()
+  wireOrchestratorHandlers()
   wireSettingsHandlers()
   wireFsHandlers()
   wireProviderHandlers()

@@ -195,6 +195,16 @@ export interface ProviderTestResult {
   error?: string
 }
 
+export interface OrchestratorDispatchInput {
+  readonly agent: 'planner' | 'auditor'
+  readonly input: unknown
+  readonly chapter?: number
+}
+
+export type OrchestratorDispatchResult =
+  | { readonly ok: true; readonly result: unknown }
+  | { readonly ok: false; readonly error: string }
+
 // ── P4-3 prompts ────────────────────────────────────────────────────────────
 
 export interface PromptMeta {
@@ -509,6 +519,7 @@ export interface IpcRequest {
   'pipeline:retry-staged-stage': { runId: string }
   'pipeline:resume-staged-run': { runId: string }
   'pipeline:release-staged-stage': { runId: string }
+  'orchestrator:dispatch-agent': OrchestratorDispatchInput
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { bookId: string }
@@ -657,6 +668,7 @@ export interface IpcResponse {
   'pipeline:retry-staged-stage': { runId: string; stage: string; nextAttempt: number }
   'pipeline:resume-staged-run': { runId: string; stage: string; attempt: number; degraded: boolean }
   'pipeline:release-staged-stage': { runId: string; stage: string; productRef: string }
+  'orchestrator:dispatch-agent': OrchestratorDispatchResult
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
