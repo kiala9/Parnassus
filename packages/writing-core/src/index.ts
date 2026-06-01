@@ -47,6 +47,7 @@ export {
 export * from "./pipeline/state-machine.js";
 export * from "./pipeline/agent-registry.js";
 export * from "./pipeline/pipeline.js";
+export * from "./pipeline/agent-dispatcher.js";
 export { ContractViolationError } from "./pipeline/contract-violation.js";
 export * from "./util/id.js";
 export * from "./run-archive/anchor-matcher.js";
