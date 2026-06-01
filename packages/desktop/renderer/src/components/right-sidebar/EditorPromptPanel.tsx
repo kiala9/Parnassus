@@ -79,6 +79,8 @@ export interface EditorPromptPanelProps {
     instruction: string
     attach: string[]
     modelOverride?: string
+    /** Display name of the effective model (override or default) for the bar. */
+    modelLabel?: string
   }) => void
   sending?: boolean
   chapterLocked?: boolean
@@ -167,11 +169,18 @@ export function EditorPromptPanel({
     const activeAttaches = Object.entries(attachToggles)
       .filter(([_, active]) => active)
       .map(([key]) => key)
+    // Resolve the effective model name (the override, or the default the panel
+    // shows as selected) so the responding bar can display which model is running.
+    const effectiveModel = modelOverride
+      ? modelOptions.find((o) => o.key === modelOverride)
+      : defaultModel
+    const modelLabel = effectiveModel?.model.name
     onSend({
       promptId: activePreset ? activePreset.id : 'custom',
       instruction: text.trim(),
       attach: activeAttaches,
       ...(modelOverride ? { modelOverride } : {}),
+      ...(modelLabel ? { modelLabel } : {}),
     })
     onClose()
   }

@@ -117,6 +117,8 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   
   const [localContent, setLocalContent] = useState('')
   const [externalConflict, setExternalConflict] = useState(false)
+  // Effective model name for the in-flight rewrite, shown in the responding bar.
+  const [rewriteModel, setRewriteModel] = useState<string | undefined>(undefined)
   // Merge base + latest-buffer mirror for content reconciliation (see the
   // reconcile effect below). Refs so the effect runs only on disk/file change,
   // not on every keystroke, while still reading the current buffer.
@@ -292,6 +294,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
     instruction: string
     attach: string[]
     modelOverride?: string
+    modelLabel?: string
   }) => {
     const activePreset = presets.find((p) => p.id === params.promptId)
     const isRewrite = editorPromptDispatch(activePreset) === 'rewrite'
@@ -301,6 +304,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
         const sel = editorApiRef.current.getSelection()
         const chapterNum = parseChapterNumber(activeTab.relPath)
         if (sel && chapterNum !== null) {
+          setRewriteModel(params.modelLabel)
           const startParams = {
             bookId,
             chapter: chapterNum,
@@ -508,6 +512,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
           rect={regionRect}
           phase={rewrite.state as RewritePhase}
           error={rewrite.error}
+          model={rewriteModel}
           onStop={rewrite.stop}
           onAccept={rewrite.accept}
           onReject={rewrite.reject}

@@ -8,6 +8,8 @@ interface EditorRewriteOverlayProps {
   rect: SelectionRect | null
   phase: RewritePhase
   error?: string | null
+  /** Display name of the model running this rewrite (shown while streaming). */
+  model?: string | undefined
   onStop: () => void
   onAccept: () => void
   onRetry: () => void
@@ -27,6 +29,7 @@ export function EditorRewriteOverlay({
   rect,
   phase,
   error,
+  model,
   onStop,
   onAccept,
   onRetry,
@@ -46,6 +49,11 @@ export function EditorRewriteOverlay({
         <span className="ed-rw-status">
           <span className="ed-rw-dot" aria-hidden="true">●</span>
           <span>生成中</span>
+          {model && (
+            <span className="ed-rw-model" data-testid="ed-rw-model" title={model}>
+              {model}
+            </span>
+          )}
         </span>
         <span className="ed-tb-sep" />
         <button

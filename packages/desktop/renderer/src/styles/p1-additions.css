@@ -833,14 +833,24 @@
   gap: 6px;
   padding: 0 4px 0 6px;
   font: 500 11.5px var(--font-sans);
-  color: var(--brand);
+  color: var(--text-2);
   white-space: nowrap;
 }
 
 .ed-rw-dot {
   font-size: 9px;
   line-height: 1;
+  color: var(--brand);
   animation: pulse 1s ease-in-out infinite;
+}
+
+.ed-rw-model {
+  font-weight: 400;
+  color: var(--text-4);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ed-rewrite-btn-stop {

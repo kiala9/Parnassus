@@ -113,6 +113,9 @@ describe('EditorPromptPanel', () => {
       expect.objectContaining({
         promptId: 'custom',
         attach: expect.arrayContaining(['storySoFar', 'characters', 'hooks', 'bible']),
+        // The effective model name is surfaced so the responding bar can show it;
+        // with no override that is the default model.
+        modelLabel: 'GPT-5',
       }),
     )
   })
