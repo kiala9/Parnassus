@@ -346,6 +346,97 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:release-staged-stage',
+    async (
+      _event,
+      input: IpcRequest['pipeline:release-staged-stage'],
+    ): Promise<IpcResponse['pipeline:release-staged-stage']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      if (!providerStore.getActive()) throw new Error('no active provider')
+      if (bookManager.isRunInFlight()) throw new Error('run in flight')
+
+      const internals = current.pipeline as unknown as PipelineInternals
+      const meta = internals.runArchiveStore.readMeta(input.runId)
+      if (meta.status !== 'staged') {
+        throw new Error('pipeline:release-staged-stage: only staged runs can release')
+      }
+      if (!meta.staged?.availableActions.includes('release')) {
+        throw new Error('pipeline:release-staged-stage: staged run is not releasable')
+      }
+
+      const draftCp = latestCheckpoint(
+        internals.runArchiveStore.readCheckpoints(input.runId),
+        'chapter-draft',
+      )
+      if (!draftCp) {
+        throw new Error('pipeline:release-staged-stage: no draft checkpoint to release')
+      }
+      const product = internals.runArchiveStore.readCheckpointProduct(
+        input.runId,
+        draftCp.productRef,
+      )
+      if (!isReleasableDraft(product)) {
+        throw new Error('pipeline:release-staged-stage: draft is not releasable')
+      }
+
+      const releasedCheckpoint = { ...draftCp, status: 'released' as const }
+      Object.assign(draftCp as { status: 'released' }, { status: 'released' })
+      internals.runArchiveStore.writeCheckpoint(input.runId, {
+        checkpoint: releasedCheckpoint,
+        productJson: product,
+        productText: product.chapterText,
+      })
+
+      const reason = meta.staged.message ?? 'released below softMin'
+      internals.runArchiveStore.appendEvent(input.runId, {
+        type: 'stage-released',
+        t: 0,
+        runId: input.runId,
+        stage: 'writing',
+        attempt: draftCp.attempt,
+        reason,
+        productRef: draftCp.productRef,
+      })
+
+      const resume = buildResumeFromCheckpoints(
+        internals.runArchiveStore,
+        input.runId,
+        'extracting',
+      )
+      const nextAttempt = (
+        latestCheckpoint(
+          internals.runArchiveStore.readCheckpoints(input.runId),
+          'extractor-output',
+        )?.attempt ?? 0
+      ) + 1
+      const focusedWindow = BrowserWindow.getFocusedWindow()
+        ?? BrowserWindow.getAllWindows()[0]
+        ?? null
+      broadcast(focusedWindow, 'event:stage-released', {
+        runId: input.runId,
+        chapter: meta.chapter,
+        stage: 'writing',
+        attempt: draftCp.attempt,
+        reason,
+        productRef: draftCp.productRef,
+      })
+      launchRecoveryRun({
+        runId: input.runId,
+        meta,
+        current,
+        resume,
+        fromStage: 'extracting',
+        previousAttempt: nextAttempt - 1,
+        nextAttempt,
+        preRunEvent: { kind: 'retry' },
+      })
+
+      return { runId: input.runId, stage: 'writing', productRef: draftCp.productRef }
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:begin-chapter-full-run',
     async (
       _event,

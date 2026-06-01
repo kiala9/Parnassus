@@ -853,6 +853,47 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
   })
 
+  it("release accepts the short draft and continues to completion", async () => {
+    const store = new InMemoryRunArchiveStore()
+    const shortText = "短".repeat(600)
+    const extractSpy = vi.fn(async () => ({ candidates: [] }))
+    const pipeline = makeFullChapterPipeline({
+      store,
+      extract: extractSpy,
+      write: async () => {
+        throw new ContractViolationError("WriterAgent: chapterText below softMin (600 < 2550)", {
+          releasable: true,
+          product: { chapterTitle: "标题", chapterText: shortText },
+        })
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 7 }) as { runId: string }
+    await waitForRunEnded()
+    expect(store.readMeta(runId).staged?.availableActions).toContain("release")
+
+    fakeBroadcast.mockClear()
+    const release = handlers.get("pipeline:release-staged-stage")!
+    const res = await release(null, { runId }) as {
+      runId: string
+      stage: string
+      productRef: string
+    }
+    expect(res.stage).toBe("writing")
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
+    await resolveReviseGate(null, { runId, action: "skip" })
+    await waitForRunEnded()
+
+    expect(store.readMeta(runId).status).toBe("completed")
+    expect(extractSpy).toHaveBeenCalledTimes(1)
+    expect(store.readEvents(runId).some((e) => e.type === "stage-released")).toBe(true)
+    const cp = store.readCheckpoints(runId).find((c) => c.productKind === "chapter-draft")
+    expect(cp?.status).toBe("released")
+  })
+
   it('retry from auditing re-runs audit + downstream without re-running writer/extractor/reconciler', async () => {
     const store = new InMemoryRunArchiveStore()
     let auditCalls = 0
