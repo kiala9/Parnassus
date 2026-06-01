@@ -136,6 +136,36 @@ export type PipelineRouteOverride = Pick<
   "provider" | "model" | "temperature"
 >;
 
+/**
+ * Merge a run-level route override (the Composer's current model, piped in via
+ * setRouteOverrideForRun) with a per-agent router decision.
+ *
+ * Option-2 semantics (decided 2026-06-01): a per-agent route ALWAYS wins. The
+ * override only fills in for agents that matched no route — it sets the run's
+ * default/fallback model, it does NOT clobber routing policy. This fixes the
+ * bug where the Composer's (default) model hard-overrode every agent and the
+ * per-agent routing config was effectively dead. To force a single model
+ * everywhere, clear the per-agent routes instead.
+ *
+ * Returns the router's own result untouched when there's no override or the
+ * route matched a per-agent rule.
+ */
+export function applyRouteOverride(
+  route: ResolvedRoute,
+  override: PipelineRouteOverride | undefined,
+): ResolvedRoute {
+  if (!override || route.matched) return route;
+  const resolved: ResolvedRoute = {
+    matched: true,
+    provider: override.provider,
+    model: override.model,
+    temperature: override.temperature,
+  };
+  if (route.matchedIndex !== undefined) resolved.matchedIndex = route.matchedIndex;
+  if (route.retries !== undefined) resolved.retries = route.retries;
+  return resolved;
+}
+
 export class Pipeline {
   private readonly bus: EventBus;
   public router: Router;
@@ -1685,23 +1715,7 @@ export class Pipeline {
   private resolveRoute(
     queryArgs: Parameters<Router["resolve"]>[0],
   ): ResolvedRoute {
-    const route = this.router.resolve(queryArgs);
-    const override = this.routeOverride;
-    if (!override) return route;
-
-    const resolved: ResolvedRoute = {
-      matched: true,
-      provider: override.provider,
-      model: override.model,
-      temperature: override.temperature,
-    };
-    if (route.matchedIndex !== undefined) {
-      resolved.matchedIndex = route.matchedIndex;
-    }
-    if (route.retries !== undefined) {
-      resolved.retries = route.retries;
-    }
-    return resolved;
+    return applyRouteOverride(this.router.resolve(queryArgs), this.routeOverride);
   }
 }
 
