@@ -1,0 +1,94 @@
+import { describe, it, expect } from 'vitest'
+import type { ProviderProfile } from '../../shared/ipc-contract'
+import {
+  reasoningLookupKey,
+  effortsForModel,
+  lowestEffort,
+  resolveDefaultReasoningLevel,
+} from './reasoning-efforts'
+
+function profile(over: Partial<ProviderProfile>): ProviderProfile {
+  return {
+    id: 'p',
+    label: 'P',
+    kind: 'preset',
+    baseURL: 'https://x/v1',
+    apiKeySource: 'manual',
+    apiKey: 'k',
+    models: [],
+    temperature: 0.7,
+    isEnabled: true,
+    ...over,
+  }
+}
+
+describe('reasoningLookupKey', () => {
+  it('preset → presetId', () => {
+    expect(reasoningLookupKey(profile({ kind: 'preset', presetId: 'openai' }))).toBe('openai')
+  })
+  it('OAuth profile → preset oauthProviderKey (anthropic)', () => {
+    const p = profile({ kind: 'preset', presetId: 'anthropic', useOauth: true, oauthTokenRef: 't1' })
+    expect(reasoningLookupKey(p)).toBe('anthropic')
+  })
+  it('custom → undefined (pi-ai has no entry)', () => {
+    expect(reasoningLookupKey(profile({ kind: 'custom' }))).toBeUndefined()
+  })
+})
+
+describe('effortsForModel (pi-ai authoritative)', () => {
+  it('opencode-go deepseek-v4-flash → [high, xhigh] (low/medium collapse out)', () => {
+    const p = profile({ presetId: 'opencode-go', baseURL: 'https://opencode.ai/zen/go/v1' })
+    expect(effortsForModel(p, 'deepseek-v4-flash')).toEqual(['high', 'xhigh'])
+  })
+  it('openai gpt-5 → [minimal, low, medium, high]', () => {
+    const p = profile({ presetId: 'openai' })
+    expect(effortsForModel(p, 'gpt-5')).toEqual(['minimal', 'low', 'medium', 'high'])
+  })
+  it('falls back to the model hand-declared list when pi-ai has no entry', () => {
+    // deepseek-reasoner is absent from pi-ai's registry under this key.
+    const p = profile({
+      presetId: 'deepseek',
+      models: [
+        { slug: 'deepseek-reasoner', name: 'R', enabled: true, profile: { reasoningEfforts: ['low', 'medium', 'high'] } },
+      ],
+    })
+    expect(effortsForModel(p, 'deepseek-reasoner')).toEqual(['low', 'medium', 'high'])
+  })
+  it('custom provider with no pi-ai entry and no hand-list → []', () => {
+    const p = profile({ kind: 'custom', models: [{ slug: 'mystery', name: 'M', enabled: true }] })
+    expect(effortsForModel(p, 'mystery')).toEqual([])
+  })
+})
+
+describe('lowestEffort', () => {
+  it('dsv4 → high (lowest meaningful)', () => {
+    const p = profile({ presetId: 'opencode-go' })
+    expect(lowestEffort(p, 'deepseek-v4-flash')).toBe('high')
+  })
+  it('gpt-5 → minimal', () => {
+    expect(lowestEffort(profile({ presetId: 'openai' }), 'gpt-5')).toBe('minimal')
+  })
+  it('non-reasoning model → undefined', () => {
+    const p = profile({ kind: 'custom', models: [{ slug: 'plain', name: 'P', enabled: true }] })
+    expect(lowestEffort(p, 'plain')).toBeUndefined()
+  })
+})
+
+describe('resolveDefaultReasoningLevel (默认 = auto-on lowest)', () => {
+  it('explicit none stays none (off)', () => {
+    expect(resolveDefaultReasoningLevel('none', profile({ presetId: 'opencode-go' }), 'deepseek-v4-flash')).toBe('none')
+  })
+  it('explicit level passes through', () => {
+    expect(resolveDefaultReasoningLevel('high', profile({ presetId: 'openai' }), 'gpt-5')).toBe('high')
+  })
+  it('undefined on a reasoning model → lowest supported (auto-on)', () => {
+    expect(resolveDefaultReasoningLevel(undefined, profile({ presetId: 'opencode-go' }), 'deepseek-v4-flash')).toBe('high')
+  })
+  it("'default' on a reasoning model → lowest supported", () => {
+    expect(resolveDefaultReasoningLevel('default', profile({ presetId: 'openai' }), 'gpt-5')).toBe('minimal')
+  })
+  it('undefined on a non-reasoning model → default (no param)', () => {
+    const p = profile({ kind: 'custom', models: [{ slug: 'plain', name: 'P', enabled: true }] })
+    expect(resolveDefaultReasoningLevel(undefined, p, 'plain')).toBe('default')
+  })
+})

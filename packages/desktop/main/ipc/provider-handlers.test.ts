@@ -96,6 +96,21 @@ describe('provider IPC handlers', () => {
     if (result.length > 0) expect(result[0].apiKey).toBe('***')
   })
 
+  it('provider:list enriches reasoningEfforts from pi-ai for an imported bare model', async () => {
+    const handlers = await wireFreshHandlers()
+    // A model imported via "fetch models" carries no profile — #1 used to leave
+    // it with no effort menu. Enrichment fills it from pi-ai's registry.
+    await handlers.get('provider:add')!({}, {
+      id: 'oa', label: 'OpenAI', kind: 'preset', presetId: 'openai', baseURL: 'u',
+      apiKeySource: 'manual', apiKey: 'k',
+      models: [{ slug: 'gpt-5', name: 'gpt-5', enabled: true }],
+      temperature: 0.7, isEnabled: true,
+    })
+    const result = await handlers.get('provider:list')!({})
+    const gpt5 = result.find((p: any) => p.id === 'oa').models[0]
+    expect(gpt5.profile.reasoningEfforts).toEqual(['minimal', 'low', 'medium', 'high'])
+  })
+
   it('provider:list-presets returns full PRESET_CATALOG', async () => {
     const handlers = await wireFreshHandlers()
     const handler = handlers.get('provider:list-presets')!

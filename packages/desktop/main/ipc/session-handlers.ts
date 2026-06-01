@@ -9,6 +9,7 @@ import type {
 } from '@muses/writing-core'
 import { genId } from '@muses/writing-core'
 import type { ReasoningEffort } from '../../shared/session'
+import { resolveDefaultReasoningLevel } from '../providers/reasoning-efforts'
 
 /** Map our Composer-side ReasoningEffort vocabulary to pi-ai's ThinkingLevel.
  * - 'default' / 'none': skip — upstream falls back to server-side default
@@ -49,6 +50,14 @@ interface ProviderLike {
   id: string
   defaultModel: string
   temperature: number
+  // Optional reasoning-capability fields. Absent in minimal test mocks; the
+  // real providerStore returns full ProviderProfiles that carry them, so
+  // resolveDefaultReasoningLevel can derive pi-ai-supported levels at runtime.
+  kind?: 'preset' | 'custom'
+  presetId?: string
+  useOauth?: boolean
+  oauthTokenRef?: string
+  models?: ReadonlyArray<{ slug: string; profile?: { reasoningEfforts?: ReasoningEffort[] } }>
 }
 interface ProviderStoreLike {
   getActive(): ProviderLike | null
@@ -322,9 +331,16 @@ export class SessionHandlers {
     const effectiveProvider = override?.provider ?? provider
     const effectiveModel = override?.modelSlug ?? provider.defaultModel
     // P5-7: forward reasoning effort to pi-ai via AgentRuntimeRequest.
-    // Mapping happens in mapReasoningEffort (above); 'default'/'none' skip the
-    // option entirely (server default applies); 'max' clamps up to 'xhigh'.
-    const reasoningEffort = mapReasoningEffort(input.metadata?.reasoningLevel)
+    // resolveDefaultReasoningLevel applies the "默认 = auto-on" rule (no explicit
+    // pick → lowest meaningful supported level for reasoning models); explicit
+    // 'none' stays off; mapReasoningEffort then translates to pi-ai's vocab.
+    const reasoningEffort = mapReasoningEffort(
+      resolveDefaultReasoningLevel(
+        input.metadata?.reasoningLevel,
+        effectiveProvider,
+        effectiveModel,
+      ),
+    )
     const locBase = this.locBaseFor(session)
     const result = await runStreamingChatTurn({
       sessionId: input.sessionId,
@@ -412,7 +428,13 @@ export class SessionHandlers {
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
     ]
-    const reasoningEffort = mapReasoningEffort(lastUser.metadata?.reasoningLevel)
+    const reasoningEffort = mapReasoningEffort(
+      resolveDefaultReasoningLevel(
+        lastUser.metadata?.reasoningLevel,
+        retryProvider,
+        retryModel,
+      ),
+    )
     const result = await runStreamingChatTurn({
       sessionId: input.sessionId,
       scope: locBase.scope,
@@ -470,7 +492,13 @@ export class SessionHandlers {
     const override = resolveModelOverride(input.metadata?.modelOverride, this.deps.providerStore)
     const effectiveProvider = override?.provider ?? activeProvider
     const effectiveModel = override?.modelSlug ?? activeProvider.defaultModel
-    const reasoningEffort = mapReasoningEffort(input.metadata?.reasoningLevel)
+    const reasoningEffort = mapReasoningEffort(
+      resolveDefaultReasoningLevel(
+        input.metadata?.reasoningLevel,
+        effectiveProvider,
+        effectiveModel,
+      ),
+    )
 
     const locBase = this.locBaseFor(session)
     this.deps.store.updateMessageContent({

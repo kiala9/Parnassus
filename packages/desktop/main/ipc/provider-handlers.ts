@@ -9,6 +9,7 @@ import { providerStore } from '../providers/provider-store'
 import { PRESET_CATALOG } from '../providers/preset-catalog'
 import { createClientFromProfile } from '../providers/openai-like-provider-factory'
 import { fetchUpstreamModels } from '../providers/model-fetcher'
+import { withReasoningEfforts } from '../providers/reasoning-efforts'
 import { getModels } from '@earendil-works/pi-ai'
 
 function broadcastProviderChanged(): void {
@@ -108,7 +109,9 @@ function lastTestFromResult(
 
 export function wireProviderHandlers(): void {
   ipcMain.handle('provider:list', async (): Promise<IpcResponse['provider:list']> => {
-    return providerStore.list()
+    // Enrich each model's reasoningEfforts from pi-ai's authoritative registry
+    // (display-time; self-heals stored + imported models without a migration).
+    return providerStore.list().map(withReasoningEfforts)
   })
 
   ipcMain.handle('provider:list-presets', async (): Promise<IpcResponse['provider:list-presets']> => {
