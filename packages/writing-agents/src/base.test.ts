@@ -7,7 +7,7 @@ import {
   type AgentRuntimeResult,
 } from "@muses/writing-core";
 import type { AgentName, ResolvedRoute } from "@muses/writing-contracts";
-import { BaseAgent } from "./base.js";
+import { BaseAgent, tryRepairJson } from "./base.js";
 
 class MinimalAgent extends BaseAgent<{ readonly memo: string }, string> {
   override readonly name: AgentName = "planner";
@@ -35,6 +35,29 @@ class RepairTestAgent extends BaseAgent<{ readonly memo: string }, string> {
       throw new Error("bad");
     }
     return raw;
+  }
+}
+
+class JsonRepairTestAgent extends BaseAgent<{ readonly memo: string }, { readonly a: number }> {
+  override readonly name: AgentName = "planner";
+  parseCalls = 0;
+
+  protected override buildUserMessage(input: { readonly memo: string }): string {
+    return input.memo;
+  }
+
+  protected override parseResponse(raw: string): { readonly a: number } {
+    this.parseCalls += 1;
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed !== "object"
+      || parsed === null
+      || !("a" in parsed)
+      || typeof parsed.a !== "number"
+    ) {
+      throw new Error("bad json shape");
+    }
+    return { a: parsed.a };
   }
 }
 
@@ -93,6 +116,12 @@ function buildCtx(runtime: MockAgentRuntime): AgentContext {
 }
 
 describe("BaseAgent", () => {
+  it("tryRepairJson fixes trailing commas without an LLM call", () => {
+    expect(tryRepairJson('{"a":1,}')).toBe('{"a":1}');
+    expect(tryRepairJson('{"a":[1,2,]}')).toBe('{"a":[1,2]}');
+    expect(tryRepairJson("not json")).toBeNull();
+  });
+
   it("appends continuation messages when ctx.continuationFrom is set", async () => {
     let captured: AgentRuntimeRequest["messages"] = [];
     const runtime = new MockAgentRuntime().onAgent("planner", (req) => {
@@ -170,5 +199,16 @@ describe("BaseAgent", () => {
     expect(out).toBe("OK");
     expect(sequenced.calls).toHaveLength(1);
     expect(agent.parseCalls).toBe(1);
+  });
+
+  it("repairs trailing-comma JSON before making a corrective LLM call", async () => {
+    const sequenced = makeSequencedRuntime(['{"a":1,}']);
+    const agent = new JsonRepairTestAgent();
+
+    const out = await agent.invoke({ memo: "json" }, buildCtx(sequenced.runtime));
+
+    expect(out).toEqual({ a: 1 });
+    expect(sequenced.calls).toHaveLength(1);
+    expect(agent.parseCalls).toBe(2);
   });
 });

@@ -146,6 +146,20 @@ export abstract class BaseAgent<TIn, TOut>
         return this.parseResponse(raw, input, ctx);
       } catch (parseError) {
         if (attempt >= this.maxSelfRepairs) throw parseError;
+        const message = parseError instanceof Error
+          ? parseError.message
+          : String(parseError);
+        if (parseError instanceof SyntaxError || /json/i.test(message)) {
+          const repairedJson = tryRepairJson(raw);
+          if (repairedJson !== null) {
+            try {
+              return this.parseResponse(repairedJson, input, ctx);
+            } catch {
+              // Fall through to a corrective LLM reply if the cheap repair
+              // fixed syntax but still did not satisfy the agent contract.
+            }
+          }
+        }
         const corrective = this.buildCorrectiveMessage(parseError, raw, input);
         const repairReq = {
           ...req,
@@ -195,6 +209,21 @@ export abstract class BaseAgent<TIn, TOut>
 // ---------------------------------------------------------------------------
 // Shared parsing helpers used by multiple agents.
 // ---------------------------------------------------------------------------
+
+/**
+ * Cheap, conservative JSON repair. Only removes trailing commas before } or ]
+ * and returns the repaired raw string when it parses successfully.
+ */
+export function tryRepairJson(raw: string): string | null {
+  const repaired = raw.replace(/,\s*([}\]])/g, "$1");
+  if (repaired === raw) return null;
+  try {
+    JSON.parse(repaired.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+    return repaired;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Extract a `=== TAG ===` block from an LLM response. Returns the content
