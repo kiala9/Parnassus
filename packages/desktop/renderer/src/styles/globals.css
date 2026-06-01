@@ -2993,15 +2993,21 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   margin:0;font:500 11px var(--font-sans);color:var(--text-3);
 }
 .rev-trend-worse{color:var(--brand-hover);font-weight:600}
+.rev-actions-left{
+  display:flex;gap:8px;
+  margin-right:auto; /* cluster the revert buttons left, away from accept/run */
+}
 .rev-revert{
   font:500 11.5px var(--font-sans);
   padding:5px 12px;border-radius:var(--r-sm);cursor:pointer;
   background:transparent;border:1px solid var(--border);color:var(--text-2);
-  margin-right:auto; /* push to the left, away from accept/run */
   transition:background var(--t-fast),border-color var(--t-fast);
 }
 .rev-revert:hover{background:var(--surface-hover);border-color:var(--border-default)}
 .rev-revert-strong{border-color:var(--brand);color:var(--text-1)}
+/* 回到最优稿: a green-tinted sibling of 回到上一稿 (jump to the best draft). */
+.rev-revert-best{border-color:#3aa66f;color:#3aa66f}
+.rev-revert-best:hover{background:rgba(58,166,111,.10);border-color:#3aa66f}
 
 /* ── Pipeline counters (P3-2-2) ─────────────────────────────── */
 .pcnt{

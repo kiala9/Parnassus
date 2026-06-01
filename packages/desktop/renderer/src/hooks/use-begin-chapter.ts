@@ -404,10 +404,10 @@ export function useBeginChapter() {
   }, [])
 
   const resolveRevise = useCallback(
-    async (action: 'skip' | 'run' | 'revert') => {
+    async (action: 'skip' | 'run' | 'revert' | 'revert-best') => {
       if (!state.runId) return
-      // 'revert' clears the gate too; the handler re-broadcasts a fresh
-      // revise-gate-pending for the restored (previous) round.
+      // 'revert'/'revert-best' clear the gate too; the handler re-broadcasts a
+      // fresh revise-gate-pending for the restored round.
       setState((s) => ({ ...s, status: 'running', reviseGate: null }))
       await window.muses?.pipeline.resolveReviseGate({
         runId: state.runId,

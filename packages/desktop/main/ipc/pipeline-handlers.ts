@@ -63,6 +63,7 @@ import type {
   RendererEvents,
 } from '../../shared/ipc-contract'
 import { RunRecorder } from './run-recorder.js'
+import { pickBestRoundIndex, reviseGateView } from './revise-history.js'
 import {
   handlePurgeStagedRun,
   handleRunsList,
@@ -1562,21 +1563,51 @@ export async function runFullChapter(
 
     let effectiveChapterText = writerOutput.chapterText
     let forcedRunFromResume = resume?.fromStage === 'revising'
-    // revise-loop v2: the round captured right before the latest revise, so
-    // the user can revert when a revise made the audit worse. One level deep
-    // (after reverting there is no older round to revert to).
-    let prevSnapshot:
-      | { chapterText: string; extractorCandidates: unknown; proposal: unknown; audit: AuditReport }
-      | undefined
+    // revise-loop: append-only history of every round produced this run.
+    // "回到上一稿" steps one round back (multi-level — survives a revert because
+    // a subsequent revise re-appends), and "回到最优稿" jumps to the highest-
+    // scoring round. currentIndex points at the live round.
+    type RoundSnapshot = {
+      chapterText: string
+      extractorCandidates: unknown
+      proposal: unknown
+      audit: AuditReport
+    }
+    const rounds: RoundSnapshot[] = []
+    let currentIndex = -1
+    const seedRound = (): void => {
+      // Only snapshot a full tuple. A resume-into-revising may not have
+      // re-derived the proposal → that round simply isn't revertable.
+      if (currentProposal === undefined) return
+      rounds.push({
+        chapterText: effectiveChapterText,
+        extractorCandidates: currentExtractorCandidates,
+        proposal: currentProposal,
+        audit: currentAudit,
+      })
+      currentIndex = rounds.length - 1
+    }
+    const restoreRound = (index: number): void => {
+      const snap = rounds[index]
+      if (!snap) return
+      callPipelineSync(() => pipeline.loadRevisionSnapshot(snap))
+      effectiveChapterText = snap.chapterText
+      currentExtractorCandidates = snap.extractorCandidates
+      currentProposal = snap.proposal
+      currentAudit = snap.audit
+      currentIndex = index
+    }
+    seedRound() // round 0
 
     for (;;) {
+      const view = reviseGateView(rounds, currentIndex)
       const gateDecision: GateDecision = forcedRunFromResume
         ? 'run'
         : await waitForReviseGate(
             runId,
             win,
             input.chapter,
-            buildAuditGateSummary(currentAudit, prevSnapshot?.audit),
+            buildAuditGateSummary(currentAudit, view.prev, view.best),
           )
       forcedRunFromResume = false
 
@@ -1584,18 +1615,16 @@ export async function runFullChapter(
         return
       }
       if (gateDecision === 'revert') {
-        // Restore the pre-revise round (draft + candidates + proposal + audit)
-        // into the pipeline so approve() would snapshot it, then re-show the
-        // gate with the restored (better) verdict.
-        if (prevSnapshot) {
-          const snap = prevSnapshot
-          callPipelineSync(() => pipeline.loadRevisionSnapshot(snap))
-          effectiveChapterText = snap.chapterText
-          currentExtractorCandidates = snap.extractorCandidates
-          currentProposal = snap.proposal
-          currentAudit = snap.audit
-          prevSnapshot = undefined
-        }
+        // 回到上一稿: step to the chronologically previous round. Append-only —
+        // nothing is dropped, so reverting then revising re-appends a round and
+        // the affordance comes back (the bug this fixes).
+        if (currentIndex > 0) restoreRound(currentIndex - 1)
+        continue
+      }
+      if (gateDecision === 'revert-best') {
+        // 回到最优稿: jump straight to the highest-scoring round so far.
+        const best = pickBestRoundIndex(rounds)
+        if (best >= 0 && best !== currentIndex) restoreRound(best)
         continue
       }
       if (gateDecision !== 'run') {
@@ -1606,19 +1635,6 @@ export async function runFullChapter(
       if (reviseIssues.length === 0) {
         break // nothing actionable (audit clean) → accept
       }
-
-      // Snapshot the current round before revising so the user can revert to
-      // it. Skip the capture if we lack a full tuple (a resume-into-revising
-      // may not have re-derived the round-0 proposal) — then no revert is
-      // offered for that round.
-      prevSnapshot = currentProposal !== undefined
-        ? {
-            chapterText: effectiveChapterText,
-            extractorCandidates: currentExtractorCandidates,
-            proposal: currentProposal,
-            audit: currentAudit,
-          }
-        : undefined
 
       const reviseInput: ReviserInput = {
         mode: 'auto',
@@ -1667,7 +1683,8 @@ export async function runFullChapter(
       )
       activeRecorder?.auditReport(currentAudit)
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
-      // loop back → show the gate again with the fresh audit (+ trend vs prev)
+      seedRound() // append the freshly revised round → currentIndex = end
+      // loop back → show the gate again with the fresh audit (+ trend / best)
     }
 
     callPipelineSync(() => pipeline.approve('system'))
@@ -2024,6 +2041,7 @@ function countSeverity(report: AuditReport, severity: AuditIssue['severity']): n
 function buildAuditGateSummary(
   report: AuditReport,
   prevReport?: AuditReport,
+  bestReport?: AuditReport,
 ): AuditGateSummary {
   const modules: readonly AuditModule[] = [
     'prose-surface',
@@ -2060,6 +2078,14 @@ function buildAuditGateSummary(
           prev: {
             overallScore: prevReport.overallScore ?? 0,
             blockCount: countSeverity(prevReport, 'block'),
+          },
+        }
+      : {}),
+    ...(bestReport !== undefined
+      ? {
+          best: {
+            overallScore: bestReport.overallScore ?? 0,
+            blockCount: countSeverity(bestReport, 'block'),
           },
         }
       : {}),

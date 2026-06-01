@@ -257,9 +257,13 @@ export interface AuditGateSummary {
   overallScore: number
   severityCounts: { block: number; warn: number; info: number }
   // Present from the 2nd gate onward: the PREVIOUS round's verdict, so the
-  // gate can show a trend (79→81 · 硬伤 4→3) and offer "回退上一版" when a
+  // gate can show a trend (79→81 · 硬伤 4→3) and offer "回到上一稿" when a
   // revise made the audit worse.
   prev?: { overallScore: number; blockCount: number }
+  // Present when an earlier round scored better than the current one: the
+  // best round's verdict so the gate can offer "回到最优稿" (jump straight to
+  // the highest-scoring draft, parallel to the one-step "回到上一稿").
+  best?: { overallScore: number; blockCount: number }
 }
 
 // P3-1 BookBible workshop wire types. These intentionally duplicate the
@@ -498,7 +502,7 @@ export interface IpcRequest {
   }
   'pipeline:resolve-revise-gate': {
     runId: string
-    action: 'skip' | 'run' | 'revert'
+    action: 'skip' | 'run' | 'revert' | 'revert-best'
   }
   'pipeline:abort': void
   'pipeline:purge-staged-run': { runId: string }

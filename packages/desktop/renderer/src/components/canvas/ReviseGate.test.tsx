@@ -92,24 +92,43 @@ describe('ReviseGate', () => {
     expect(screen.getByText(/✗ 未通过 · 1 硬伤/)).toBeInTheDocument()
   })
 
-  it('does NOT offer 回退上一版 when there is no previous round', () => {
+  it('does NOT offer 回到上一稿 when there is no previous round', () => {
     render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
-    expect(screen.queryByText('回退上一版')).not.toBeInTheDocument()
+    expect(screen.queryByText('回到上一稿')).not.toBeInTheDocument()
   })
 
-  it('offers 回退上一版 + a degraded-trend note when a previous round was better', () => {
+  it('offers 回到上一稿 + a degraded-trend note when a previous round was better', () => {
     const withPrev = { ...SAMPLE_REPORT, prev: { overallScore: 90, blockCount: 0 } }
     render(<ReviseGate auditReport={withPrev as any} onResolve={() => {}} />)
-    expect(screen.getByText('回退上一版')).toBeInTheDocument()
+    expect(screen.getByText('回到上一稿')).toBeInTheDocument()
     // block 0 → 1 (and 90 → 78) ⇒ flagged as "改稿后审稿变差"
     expect(screen.getByText(/改稿后审稿变差/)).toBeInTheDocument()
   })
 
-  it('calls onResolve with "revert" when 回退上一版 is clicked', () => {
+  it('calls onResolve with "revert" when 回到上一稿 is clicked', () => {
     const onResolve = vi.fn()
     const withPrev = { ...SAMPLE_REPORT, prev: { overallScore: 90, blockCount: 0 } }
     render(<ReviseGate auditReport={withPrev as any} onResolve={onResolve} />)
-    fireEvent.click(screen.getByText('回退上一版'))
+    fireEvent.click(screen.getByText('回到上一稿'))
     expect(onResolve).toHaveBeenCalledWith('revert')
+  })
+
+  it('does NOT offer 回到最优稿 when there is no better earlier round', () => {
+    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    expect(screen.queryByText(/回到最优稿/)).not.toBeInTheDocument()
+  })
+
+  it('offers 回到最优稿 (with the best score) and resolves "revert-best" when clicked', () => {
+    const onResolve = vi.fn()
+    const withBest = {
+      ...SAMPLE_REPORT,
+      prev: { overallScore: 70, blockCount: 2 },
+      best: { overallScore: 90, blockCount: 0 },
+    }
+    render(<ReviseGate auditReport={withBest as any} onResolve={onResolve} />)
+    const btn = screen.getByText(/回到最优稿/)
+    expect(btn).toHaveTextContent('90分')
+    fireEvent.click(btn)
+    expect(onResolve).toHaveBeenCalledWith('revert-best')
   })
 })

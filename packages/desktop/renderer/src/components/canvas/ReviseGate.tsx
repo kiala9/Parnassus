@@ -5,7 +5,7 @@ export type AuditReport = RendererEvents['event:revise-gate-pending']['auditRepo
 
 export interface ReviseGateProps {
   auditReport: AuditReport
-  onResolve: (action: 'skip' | 'run' | 'revert') => void
+  onResolve: (action: 'skip' | 'run' | 'revert' | 'revert-best') => void
   onOpenComments?: () => void
 }
 
@@ -34,6 +34,9 @@ export function ReviseGate({ auditReport, onResolve, onOpenComments }: ReviseGat
   const blockCount = auditReport.severityCounts?.block ?? 0
   const prev = auditReport.prev
   const canRevert = prev !== undefined
+  // "回到最优稿": present only when an earlier round outscored the current one.
+  const best = auditReport.best
+  const canRevertBest = best !== undefined
   const worse =
     prev !== undefined &&
     (blockCount > prev.blockCount || auditReport.overallScore < prev.overallScore)
@@ -96,14 +99,27 @@ export function ReviseGate({ auditReport, onResolve, onOpenComments }: ReviseGat
         </ul>
       )}
       <div className="rev-actions">
-        {canRevert && (
-          <button
-            type="button"
-            className={`rev-revert${worse ? ' rev-revert-strong' : ''}`}
-            onClick={() => onResolve('revert')}
-          >
-            回退上一版
-          </button>
+        {(canRevert || canRevertBest) && (
+          <div className="rev-actions-left">
+            {canRevert && (
+              <button
+                type="button"
+                className={`rev-revert${worse ? ' rev-revert-strong' : ''}`}
+                onClick={() => onResolve('revert')}
+              >
+                回到上一稿
+              </button>
+            )}
+            {canRevertBest && (
+              <button
+                type="button"
+                className="rev-revert rev-revert-best"
+                onClick={() => onResolve('revert-best')}
+              >
+                回到最优稿 · {best!.overallScore}分
+              </button>
+            )}
+          </div>
         )}
         <button
           type="button"
