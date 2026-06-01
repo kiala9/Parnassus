@@ -952,7 +952,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect((auditInputs[1] as { chapterTag?: string }).chapterTag).toBe('opening')
   })
 
-  it('cleans up active run if retry start broadcast throws', async () => {
+  it('continues retry if retry start broadcast throws', async () => {
     const store = new InMemoryRunArchiveStore()
     let auditCalls = 0
     const pipeline = makeFullChapterPipeline({
@@ -974,6 +974,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
     expect(store.readMeta(runId).status).toBe('staged')
 
+    fakeBroadcast.mockClear()
     const { bookManager } = await import('../book/book-manager')
     let inFlight = false
     vi.mocked(bookManager.isRunInFlight).mockImplementation(() => inFlight)
@@ -983,9 +984,67 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const retry = handlers.get('pipeline:retry-staged-stage')!
-    await expect(retry(null, { runId })).rejects.toThrow(/broadcast failed/)
+    await retry(null, { runId })
+    expect(bookManager.isRunInFlight()).toBe(true)
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
 
+    expect(store.readMeta(runId).status).toBe('completed')
+    expect(auditCalls).toBe(2)
+    expect(
+      store.readEvents(runId).some((event) => event.type === 'stage-retry-started'),
+    ).toBe(true)
+    expect(bookManager.isRunInFlight()).toBe(false)
+  })
+
+  it('continues resume if resume start broadcast throws', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let writeCalls = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => {
+        writeCalls += 1
+        if (writeCalls === 1) {
+          throw new Error('WriterAgent: runtime result rejected (stopReason=length)')
+        }
+        return {
+          chapterTitle: 'T',
+          chapterText: '完整的正文'.repeat(60),
+        }
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
     expect(store.readMeta(runId).status).toBe('staged')
+
+    fakeBroadcast.mockClear()
+    const { bookManager } = await import('../book/book-manager')
+    let inFlight = false
+    vi.mocked(bookManager.isRunInFlight).mockImplementation(() => inFlight)
+    vi.mocked(bookManager.markRunInFlight).mockImplementation((next) => { inFlight = next })
+    fakeBroadcast.mockImplementation((_win, channel) => {
+      if (channel === 'event:stage-resume-started') throw new Error('broadcast failed')
+    })
+
+    const resume = handlers.get('pipeline:resume-staged-run')!
+    const result = await resume(null, { runId }) as { degraded: boolean }
+    expect(result.degraded).toBe(true)
+    expect(bookManager.isRunInFlight()).toBe(true)
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(store.readMeta(runId).status).toBe('completed')
+    expect(writeCalls).toBe(2)
+    expect(
+      store.readEvents(runId).some((event) => event.type === 'stage-resume-started'),
+    ).toBe(true)
     expect(bookManager.isRunInFlight()).toBe(false)
   })
 

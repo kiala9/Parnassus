@@ -1013,6 +1013,16 @@ function launchRecoveryRun(args: {
   bookManager.markRunInFlight(true)
 
   let focusedWindow: BrowserWindow | null = null
+  const safeBroadcastRecovery = <T extends keyof RendererEvents>(
+    channel: T,
+    payload: RendererEvents[T],
+  ): void => {
+    try {
+      broadcast(focusedWindow, channel, payload)
+    } catch {
+      // UI recovery notifications are best-effort; archive boundaries must stand.
+    }
+  }
   try {
     focusedWindow = BrowserWindow.getFocusedWindow()
       ?? BrowserWindow.getAllWindows()[0]
@@ -1035,7 +1045,7 @@ function launchRecoveryRun(args: {
         previousAttempt: args.previousAttempt,
         nextAttempt: args.nextAttempt,
       })
-      broadcast(focusedWindow, 'event:stage-retry-started', {
+      safeBroadcastRecovery('event:stage-retry-started', {
         runId,
         chapter: meta.chapter,
         stage: args.fromStage,
@@ -1060,7 +1070,7 @@ function launchRecoveryRun(args: {
         attempt: args.nextAttempt,
         degraded: args.preRunEvent.degraded,
       })
-      broadcast(focusedWindow, 'event:stage-resume-started', {
+      safeBroadcastRecovery('event:stage-resume-started', {
         runId,
         chapter: meta.chapter,
         stage: args.fromStage,
