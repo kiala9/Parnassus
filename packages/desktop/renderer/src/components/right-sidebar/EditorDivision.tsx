@@ -13,7 +13,8 @@ import { EditorRewriteOverlay, type RewritePhase } from './EditorRewriteOverlay'
 import { IconSave } from '../icons'
 import { useEditorTabsContext } from '../../hooks/use-editor-tabs'
 import { useFileContent } from '../../hooks/use-files'
-import { useFileWrite, selfWrittenFingerprints } from '../../hooks/use-file-write'
+import { useFileWrite } from '../../hooks/use-file-write'
+import { reconcileEditorContent } from './reconcile-editor-content'
 import { useChapterLock, parseChapterNumber } from '../../hooks/use-chapter-lock'
 import { useEditorRewrite } from '../../hooks/use-editor-rewrite'
 import type { IpcRequest, Prompt } from '../../../../shared/ipc-contract'
@@ -116,6 +117,13 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   
   const [localContent, setLocalContent] = useState('')
   const [externalConflict, setExternalConflict] = useState(false)
+  // Merge base + latest-buffer mirror for content reconciliation (see the
+  // reconcile effect below). Refs so the effect runs only on disk/file change,
+  // not on every keystroke, while still reading the current buffer.
+  const baseRef = useRef<string | null>(null)
+  const loadedPathRef = useRef<string | null>(null)
+  const localContentRef = useRef(localContent)
+  localContentRef.current = localContent
   
   const presets = useEditorPresets()
 
@@ -151,34 +159,37 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
     }
   }, [markFrom, markTo])
 
-  // Sync with filesystem content
+  // Reconcile the editor buffer with disk on every content/file change. This
+  // single effect replaces the old split (a sync effect that early-returned on a
+  // global fingerprint + a separate conflict listener reading a stale `content`
+  // closure) — that pair left the editor empty on remount and flagged our own
+  // autosave as an external edit. useFileContent already re-reads `content` on
+  // the watcher event, so reacting to `content` covers both echo and external
+  // changes without a second subscription.
   useEffect(() => {
-    if (relPathForFs) {
-      const fingerprint = selfWrittenFingerprints.get(relPathForFs)
-      if (fingerprint === content) {
-        return
-      }
+    // Fresh mount or file switch: drop the stale base so the new file always
+    // loads (never suppressed by a prior file's / mount's write).
+    if (loadedPathRef.current !== relPathForFs) {
+      loadedPathRef.current = relPathForFs
+      baseRef.current = null
     }
-    setLocalContent(content || '')
-    setExternalConflict(false)
-  }, [content, relPathForFs])
-
-  // Monitor external filesystem changes to show conflict banner
-  useEffect(() => {
-    if (!bookId || !relPathForFs) return
-    const off = window.muses.events.onBookFilesChanged((payload) => {
-      if (payload.bookId !== bookId) return
-      const intersects = payload.paths.length === 0 || payload.paths.includes(relPathForFs)
-      if (!intersects) return
-      
-      const fingerprint = selfWrittenFingerprints.get(relPathForFs)
-      const isDirty = localContent !== content
-      if (isDirty && fingerprint !== content) {
-        setExternalConflict(true)
-      }
+    const result = reconcileEditorContent({
+      base: baseRef.current,
+      local: localContentRef.current,
+      incoming: content,
+      lastWritten: write.lastWrittenRef.current,
     })
-    return () => off?.()
-  }, [bookId, relPathForFs, localContent, content])
+    if (result.action === 'load') {
+      baseRef.current = result.nextBase
+      setLocalContent(content || '')
+      setExternalConflict(false)
+    } else if (result.action === 'keep') {
+      baseRef.current = result.nextBase
+      setExternalConflict(false)
+    } else {
+      setExternalConflict(true)
+    }
+  }, [content, relPathForFs, write.lastWrittenRef])
 
   const { locked } = useChapterLock({
     bookId,
@@ -368,6 +379,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
           <div style={{ display: 'flex', gap: '6px' }}>
             <button
               onClick={() => {
+                baseRef.current = content
                 setLocalContent(content || '')
                 setExternalConflict(false)
               }}
@@ -377,6 +389,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
             </button>
             <button
               onClick={async () => {
+                baseRef.current = localContent
                 await write.save(localContent)
                 setExternalConflict(false)
               }}
