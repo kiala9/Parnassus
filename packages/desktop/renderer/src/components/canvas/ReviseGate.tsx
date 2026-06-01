@@ -5,7 +5,7 @@ export type AuditReport = RendererEvents['event:revise-gate-pending']['auditRepo
 
 export interface ReviseGateProps {
   auditReport: AuditReport
-  onResolve: (action: 'skip' | 'run') => void
+  onResolve: (action: 'skip' | 'run' | 'revert') => void
   onOpenComments?: () => void
 }
 
@@ -29,11 +29,36 @@ export function ReviseGate({ auditReport, onResolve, onOpenComments }: ReviseGat
     onOpenComments()
   }
 
+  // revise-loop v2: pass/fail verdict + severity breakdown + trend vs the
+  // previous round. `prev` is present from the 2nd gate onward.
+  const blockCount = auditReport.severityCounts?.block ?? 0
+  const prev = auditReport.prev
+  const canRevert = prev !== undefined
+  const worse =
+    prev !== undefined &&
+    (blockCount > prev.blockCount || auditReport.overallScore < prev.overallScore)
+
   return (
     <section className="rev-gate" aria-label="Revise decision">
       <h4 className="rev-title">
-        Audit 完成 · 共 {auditReport.totalIssues} 个 issue
+        <span
+          className={`rev-verdict ${auditReport.passed ? 'rev-verdict-pass' : 'rev-verdict-fail'}`}
+        >
+          {auditReport.passed ? '✓ 通过 · 无硬伤' : `✗ 未通过 · ${blockCount} 硬伤`}
+        </span>
+        <span className="rev-score">
+          {auditReport.overallScore} 分 · 共 {auditReport.totalIssues} 个 issue
+        </span>
       </h4>
+
+      {prev !== undefined && (
+        <p className={`rev-trend${worse ? ' rev-trend-worse' : ''}`}>
+          {worse ? '本轮改稿后审稿变差：' : '本轮：'}
+          {prev.overallScore} → {auditReport.overallScore} 分 · 硬伤 {prev.blockCount} →{' '}
+          {blockCount}
+        </p>
+      )}
+
       {auditReport.totalIssues > 0 && (
         <a className="rev-comments-link" href="#stage-writing" onClick={openComments}>
           查看 Writer 输出评论
@@ -71,6 +96,15 @@ export function ReviseGate({ auditReport, onResolve, onOpenComments }: ReviseGat
         </ul>
       )}
       <div className="rev-actions">
+        {canRevert && (
+          <button
+            type="button"
+            className={`rev-revert${worse ? ' rev-revert-strong' : ''}`}
+            onClick={() => onResolve('revert')}
+          >
+            回退上一版
+          </button>
+        )}
         <button
           type="button"
           className="rev-accept"

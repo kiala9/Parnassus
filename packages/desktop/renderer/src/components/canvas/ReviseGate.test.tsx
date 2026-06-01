@@ -10,8 +10,21 @@ afterEach(() => {
 
 const SAMPLE_REPORT = {
   totalIssues: 3,
+  passed: false,
+  overallScore: 78,
+  severityCounts: { block: 1, warn: 1, info: 1 },
   moduleResults: [
     { module: 'pacing', passed: false, issueCount: 2, topIssues: ['节奏过快', '场景跳跃'] },
+    { module: 'voice', passed: true, issueCount: 0, topIssues: [] },
+  ],
+}
+
+const PASSING_REPORT = {
+  totalIssues: 2,
+  passed: true,
+  overallScore: 92,
+  severityCounts: { block: 0, warn: 1, info: 1 },
+  moduleResults: [
     { module: 'voice', passed: true, issueCount: 0, topIssues: [] },
   ],
 }
@@ -66,5 +79,37 @@ describe('ReviseGate', () => {
     expect(link).toHaveAttribute('href', '#stage-writing')
     fireEvent.click(link)
     expect(onOpenComments).toHaveBeenCalledTimes(1)
+  })
+
+  // revise-loop v2: verdict clarity + revert
+  it('shows a ✓ 通过 verdict when the audit passed (no 硬伤)', () => {
+    render(<ReviseGate auditReport={PASSING_REPORT as any} onResolve={() => {}} />)
+    expect(screen.getByText(/✓ 通过/)).toBeInTheDocument()
+  })
+
+  it('shows ✗ 未通过 + 硬伤数 when the audit failed', () => {
+    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    expect(screen.getByText(/✗ 未通过 · 1 硬伤/)).toBeInTheDocument()
+  })
+
+  it('does NOT offer 回退上一版 when there is no previous round', () => {
+    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    expect(screen.queryByText('回退上一版')).not.toBeInTheDocument()
+  })
+
+  it('offers 回退上一版 + a degraded-trend note when a previous round was better', () => {
+    const withPrev = { ...SAMPLE_REPORT, prev: { overallScore: 90, blockCount: 0 } }
+    render(<ReviseGate auditReport={withPrev as any} onResolve={() => {}} />)
+    expect(screen.getByText('回退上一版')).toBeInTheDocument()
+    // block 0 → 1 (and 90 → 78) ⇒ flagged as "改稿后审稿变差"
+    expect(screen.getByText(/改稿后审稿变差/)).toBeInTheDocument()
+  })
+
+  it('calls onResolve with "revert" when 回退上一版 is clicked', () => {
+    const onResolve = vi.fn()
+    const withPrev = { ...SAMPLE_REPORT, prev: { overallScore: 90, blockCount: 0 } }
+    render(<ReviseGate auditReport={withPrev as any} onResolve={onResolve} />)
+    fireEvent.click(screen.getByText('回退上一版'))
+    expect(onResolve).toHaveBeenCalledWith('revert')
   })
 })

@@ -575,6 +575,7 @@ const fullChapterAuditReport = {
   generatedAt: '2026-01-01T00:00:00Z',
   chapter: 12,
   passed: true,
+  overallScore: 90,
   issues: [],
   summary: 'ok',
   generatedBy: {
@@ -589,6 +590,7 @@ function auditWithIssues(passed: boolean) {
   return {
     ...fullChapterAuditReport,
     passed,
+    overallScore: passed ? 88 : 75,
     issues: [
       { id: 'b1', severity: 'block', dimension: '性格锁', description: 'x', module: 'continuity', anchor: { matchQuality: 'none' } },
       { id: 'w1', severity: 'warn', dimension: '节奏', description: 'y', module: 'structural', anchor: { matchQuality: 'none' } },
@@ -696,6 +698,7 @@ function makeFullChapterPipeline(options: {
       transitionTo('awaiting_review')
       return result
     }),
+    loadRevisionSnapshot: vi.fn((_snapshot: unknown) => { transitionTo('awaiting_decisions') }),
     approve: vi.fn(() => { transitionTo('applying'); transitionTo('completed') }),
     consolidate: vi.fn(),
     approveConsolidation: vi.fn(),
@@ -902,6 +905,101 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(reviseCalls).toBe(1)
     expect(approveOrder).toEqual(['approve']) // approved only after explicit skip
+  })
+
+  it('v2 revert: restores the previous round into the pipeline and approves it', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const writeText = '原始草稿足够长'.repeat(50)
+    let snapshotArg: any = null
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: writeText }),
+      audit: async () => auditWithIssues(false), // every audit fails (revise made it no better)
+      revise: async () => ({ mode: 'auto', fixedIssueIds: [], revisedText: '改坏的稿'.repeat(50), notes: [], rawResponse: 'raw' }),
+    })
+    ;(pipeline as any).loadRevisionSnapshot = vi.fn((snap: any) => { snapshotArg = snap })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+
+    await waitForNthReviseGatePending(1)
+    await resolveReviseGate(null, { runId, action: 'run' })    // revise round 1
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'revert' }) // revert to round 0
+    await waitForNthReviseGatePending(3)                       // gate re-appears for round 0
+    await resolveReviseGate(null, { runId, action: 'skip' })   // accept the reverted draft
+    await waitForRunEnded()
+
+    expect(store.readMeta(runId).status).toBe('completed')
+    expect((pipeline as any).loadRevisionSnapshot).toHaveBeenCalledTimes(1)
+    // reverted snapshot carries the ORIGINAL (round-0) draft + audit, not the revised one
+    expect(snapshotArg.chapterText).toBe(writeText)
+    expect(snapshotArg.audit.passed).toBe(false)
+  })
+
+  it('v2: each revise round writes a distinct (non-overwriting) audit checkpoint', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: '草稿足够长'.repeat(50) }),
+      audit: async () => auditWithIssues(false),
+      revise: async () => ({ mode: 'auto', fixedIssueIds: [], revisedText: '改后的稿'.repeat(50), notes: [], rawResponse: 'raw' }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await waitForNthReviseGatePending(1)
+    await resolveReviseGate(null, { runId, action: 'run' })  // 1 revise round
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    const auditAttempts = store
+      .readCheckpoints(runId)
+      .filter((c) => c.productKind === 'audit-report')
+      .map((c) => c.attempt)
+      .sort((a, b) => a - b)
+    // round-0 audit (attempt 1) is NOT clobbered by the post-revise audit (attempt 2)
+    expect(auditAttempts).toEqual([1, 2])
+  })
+
+  it('v2: revise gate summary surfaces passed + severity counts + prev-round trend', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let auditCalls = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: '草稿足够长'.repeat(50) }),
+      audit: async () => {
+        auditCalls += 1
+        return auditCalls === 1 ? auditWithIssues(false) : fullChapterAuditReport
+      },
+      revise: async () => ({ mode: 'auto', fixedIssueIds: [], revisedText: '改后的稿'.repeat(50), notes: [], rawResponse: 'raw' }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await waitForNthReviseGatePending(1)
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    const gates = fakeBroadcast.mock.calls
+      .filter(([, channel]) => channel === 'event:revise-gate-pending')
+      .map(([, , payload]) => (payload as RendererEvents['event:revise-gate-pending']).auditReport)
+    // gate#1 (round-0 audit, failing) — verdict + severity surfaced, no prev yet
+    expect(gates[0]!.passed).toBe(false)
+    expect(gates[0]!.severityCounts.block).toBe(1)
+    expect(gates[0]!.prev).toBeUndefined()
+    // gate#2 (post-revise audit, passing) — trend carries round-0's block count
+    expect(gates[1]!.passed).toBe(true)
+    expect(gates[1]!.prev?.blockCount).toBe(1)
   })
 
   it('stages a chapter run cancelled during writing and resets the pipeline to idle', async () => {

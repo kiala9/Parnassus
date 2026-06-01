@@ -1001,6 +1001,29 @@ export class Pipeline {
   }
 
   /**
+   * P6-3c revise-loop v2 — restore a previously-captured revision round so
+   * the orchestrator can "revert to the previous draft" when a revise made
+   * the audit worse. Swaps only the four approve()-relevant fields (draft +
+   * extractor candidates + reconciler proposal + audit) and re-enters
+   * `awaiting_decisions`, so a subsequent approve() snapshots the restored
+   * draft. Unlike `rehydrateForRetry` this preserves the chapter tag and the
+   * rest of the mid-flight context — it is a within-cycle rewind, not a
+   * cross-run rehydrate.
+   */
+  loadRevisionSnapshot(snapshot: {
+    chapterText: string;
+    extractorCandidates?: unknown;
+    proposal: unknown;
+    audit: AuditReport;
+  }): void {
+    this.latestChapterText = snapshot.chapterText;
+    this.latestExtractorCandidates = snapshot.extractorCandidates;
+    this.pendingProposal = snapshot.proposal as StatePatchProposal;
+    this.pendingAudit = snapshot.audit;
+    this.sm.forceTo("awaiting_decisions", { chapter: this.chapter() });
+  }
+
+  /**
    * Rewind to a previously-committed chapter. Drops every chapter above
    * `targetChapter` from the snapshot store (and disk if FS-backed),
    * restores the truth to the target chapter's snapshot, and force-resets

@@ -1257,10 +1257,14 @@ export async function runFullChapter(
     : []
   const nextAttemptByProductKind = new Map<CheckpointProductKind, number>()
   const nextAttemptFor = (productKind: CheckpointProductKind): number => {
-    if (!resume) return 1
+    // revise-loop v2: increment per productKind even within a single fresh
+    // run, so each audit→revise→re-audit round writes a DISTINCT checkpoint
+    // (audit-report attempt 1/2/3, revision-draft 1/2…) instead of clobbering
+    // attempt-1. This keeps every round's draft on disk — the foundation for
+    // "存最优稿 + 改坏可回退".
     const cached = nextAttemptByProductKind.get(productKind)
     const attempt = cached
-      ?? ((latestCheckpoint(resumeCheckpoints, productKind)?.attempt ?? 0) + 1)
+      ?? (resume ? (latestCheckpoint(resumeCheckpoints, productKind)?.attempt ?? 0) + 1 : 1)
     nextAttemptByProductKind.set(productKind, attempt + 1)
     return attempt
   }
@@ -1512,15 +1516,20 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
+    // revise-loop v2: track the round's (draft, candidates, proposal, audit)
+    // so the loop can snapshot a round before revising and let the user revert
+    // to it. currentProposal is hoisted out of the if-block for that reason.
+    let currentExtractorCandidates: unknown = extractorOutput
+    let currentProposal: unknown
     if (shouldRun('reconciling')) {
-      const reconcileResult = await reconcileChapter(
+      currentProposal = await reconcileChapter(
         pipeline,
         input.chapter,
         extractorOutput,
         callPipeline,
         signal,
       )
-      recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', reconcileResult)
+      recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', currentProposal)
     }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
@@ -1549,6 +1558,12 @@ export async function runFullChapter(
 
     let effectiveChapterText = writerOutput.chapterText
     let forcedRunFromResume = resume?.fromStage === 'revising'
+    // revise-loop v2: the round captured right before the latest revise, so
+    // the user can revert when a revise made the audit worse. One level deep
+    // (after reverting there is no older round to revert to).
+    let prevSnapshot:
+      | { chapterText: string; extractorCandidates: unknown; proposal: unknown; audit: AuditReport }
+      | undefined
 
     for (;;) {
       const gateDecision: GateDecision = forcedRunFromResume
@@ -1557,12 +1572,27 @@ export async function runFullChapter(
             runId,
             win,
             input.chapter,
-            buildAuditGateSummary(currentAudit),
+            buildAuditGateSummary(currentAudit, prevSnapshot?.audit),
           )
       forcedRunFromResume = false
 
       if (gateDecision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
         return
+      }
+      if (gateDecision === 'revert') {
+        // Restore the pre-revise round (draft + candidates + proposal + audit)
+        // into the pipeline so approve() would snapshot it, then re-show the
+        // gate with the restored (better) verdict.
+        if (prevSnapshot) {
+          const snap = prevSnapshot
+          callPipelineSync(() => pipeline.loadRevisionSnapshot(snap))
+          effectiveChapterText = snap.chapterText
+          currentExtractorCandidates = snap.extractorCandidates
+          currentProposal = snap.proposal
+          currentAudit = snap.audit
+          prevSnapshot = undefined
+        }
+        continue
       }
       if (gateDecision !== 'run') {
         break // 'skip' → accept the current draft
@@ -1572,6 +1602,19 @@ export async function runFullChapter(
       if (reviseIssues.length === 0) {
         break // nothing actionable (audit clean) → accept
       }
+
+      // Snapshot the current round before revising so the user can revert to
+      // it. Skip the capture if we lack a full tuple (a resume-into-revising
+      // may not have re-derived the round-0 proposal) — then no revert is
+      // offered for that round.
+      prevSnapshot = currentProposal !== undefined
+        ? {
+            chapterText: effectiveChapterText,
+            extractorCandidates: currentExtractorCandidates,
+            proposal: currentProposal,
+            audit: currentAudit,
+          }
+        : undefined
 
       const reviseInput: ReviserInput = {
         mode: 'auto',
@@ -1588,7 +1631,7 @@ export async function runFullChapter(
       recordCheckpoint('revising', 'reviser', 'revision-draft', reviserOutput, reviserOutput.revisedText)
       if (emitAbortIfRequested(runId, win, pipeline)) return
 
-      const revisedExtractorOutput = await extractChapter(
+      currentExtractorCandidates = await extractChapter(
         pipeline,
         input.chapter,
         writerOutput.chapterTitle,
@@ -1596,17 +1639,17 @@ export async function runFullChapter(
         callPipeline,
         signal,
       )
-      recordCheckpoint('extracting', 'extractor', 'extractor-output', revisedExtractorOutput)
+      recordCheckpoint('extracting', 'extractor', 'extractor-output', currentExtractorCandidates)
       if (emitAbortIfRequested(runId, win, pipeline)) return
 
-      const revisedReconcileResult = await reconcileChapter(
+      currentProposal = await reconcileChapter(
         pipeline,
         input.chapter,
-        revisedExtractorOutput,
+        currentExtractorCandidates as ExtractorOutput,
         callPipeline,
         signal,
       )
-      recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', revisedReconcileResult)
+      recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', currentProposal)
       if (emitAbortIfRequested(runId, win, pipeline)) return
 
       currentAudit = await auditChapter(
@@ -1620,7 +1663,7 @@ export async function runFullChapter(
       )
       activeRecorder?.auditReport(currentAudit)
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
-      // loop back → show the gate again with the fresh audit
+      // loop back → show the gate again with the fresh audit (+ trend vs prev)
     }
 
     callPipelineSync(() => pipeline.approve('system'))
@@ -1970,7 +2013,14 @@ function selectReviseIssues(
   return actionable.length > 0 ? actionable : issues
 }
 
-function buildAuditGateSummary(report: AuditReport): AuditGateSummary {
+function countSeverity(report: AuditReport, severity: AuditIssue['severity']): number {
+  return report.issues.filter((issue) => issue.severity === severity).length
+}
+
+function buildAuditGateSummary(
+  report: AuditReport,
+  prevReport?: AuditReport,
+): AuditGateSummary {
   const modules: readonly AuditModule[] = [
     'prose-surface',
     'memo-compliance',
@@ -1992,6 +2042,23 @@ function buildAuditGateSummary(report: AuditReport): AuditGateSummary {
       }
     }),
     totalIssues: report.issues.length,
+    // revise-loop v2: pass/fail verdict + severity breakdown + trend vs the
+    // previous round, so the gate shows ✓通过/✗未通过 and can offer 回退.
+    passed: report.passed,
+    overallScore: report.overallScore ?? 0,
+    severityCounts: {
+      block: countSeverity(report, 'block'),
+      warn: countSeverity(report, 'warn'),
+      info: countSeverity(report, 'info'),
+    },
+    ...(prevReport !== undefined
+      ? {
+          prev: {
+            overallScore: prevReport.overallScore ?? 0,
+            blockCount: countSeverity(prevReport, 'block'),
+          },
+        }
+      : {}),
   }
 }
 

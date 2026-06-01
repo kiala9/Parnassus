@@ -247,6 +247,16 @@ export interface AuditGateSummary {
     topIssues: string[]                      // up to 5 short bullet summaries
   }>
   totalIssues: number
+  // revise-loop v2: surface the pass/fail verdict + severity breakdown so the
+  // gate can show "✓ 通过 (无硬伤)" vs "✗ 未通过 (N 硬伤)" instead of just a
+  // raw issue count (which made a passing draft look problematic).
+  passed: boolean
+  overallScore: number
+  severityCounts: { block: number; warn: number; info: number }
+  // Present from the 2nd gate onward: the PREVIOUS round's verdict, so the
+  // gate can show a trend (79→81 · 硬伤 4→3) and offer "回退上一版" when a
+  // revise made the audit worse.
+  prev?: { overallScore: number; blockCount: number }
 }
 
 // P3-1 BookBible workshop wire types. These intentionally duplicate the
@@ -485,7 +495,7 @@ export interface IpcRequest {
   }
   'pipeline:resolve-revise-gate': {
     runId: string
-    action: 'skip' | 'run'
+    action: 'skip' | 'run' | 'revert'
   }
   'pipeline:abort': void
   'pipeline:purge-staged-run': { runId: string }

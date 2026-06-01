@@ -90,7 +90,7 @@ function scrollTranscriptStage(phase: string): void {
 export interface PipelineRunDrawerProps {
   chapterState: RunState | null
   bookbibleState: BookBibleRunState | null
-  onResolveRevise: (action: 'skip' | 'run') => void
+  onResolveRevise: (action: 'skip' | 'run' | 'revert') => void
   onAbort: () => void
   onDismiss: () => void
 }
@@ -205,7 +205,7 @@ function ChapterRunView({
   onDismiss,
 }: {
   state: RunState
-  onResolveRevise: (action: 'skip' | 'run') => void
+  onResolveRevise: (action: 'skip' | 'run' | 'revert') => void
   onAbort: () => void
   onDismiss: () => void
 }) {
