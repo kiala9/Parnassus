@@ -8,6 +8,7 @@
 
 import type { AgentName } from "@muses/writing-contracts";
 import type { AgentContext } from "@muses/writing-core";
+import { ContractViolationError } from "@muses/writing-core";
 import {
   BaseAgent,
   extractSection,
@@ -131,8 +132,9 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     const softMin = input.softMin ?? Math.floor(input.targetWords * 0.85);
     const wordCount = countChineseLikeWords(chapterText);
     if (wordCount < softMin) {
-      throw new Error(
+      throw new ContractViolationError(
         `WriterAgent: chapterText below softMin (${wordCount} < ${softMin})`,
+        { releasable: true, product: { chapterTitle, chapterText } },
       );
     }
     return { chapterTitle, chapterText, rawResponse: raw };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentContext } from "@muses/writing-core";
-import { EventBus } from "@muses/writing-core";
+import { ContractViolationError, EventBus } from "@muses/writing-core";
 import type { RouteSpec } from "@muses/writing-contracts";
 import type { ComposerOutput } from "./composer.js";
 import type { PlannerOutput } from "./planner.js";
@@ -166,20 +166,35 @@ describe("WriterAgent — output completeness gate", () => {
     );
   });
 
-  it("rejects CHAPTER_CONTENT below softMin even when CHAPTER_END is present", async () => {
+  it("throws ContractViolationError with the parsed short draft on softMin", async () => {
     const { ctx, provider } = buildHarness();
     provider.whenAgent(
       "你是一位专业的中文网文作家",
       cannedResponse({
+        title: "标题",
         chapterText: "太短。",
         includeEnd: true,
       }),
     );
 
     const agent = new WriterAgent();
-    await expect(agent.invoke(buildInput({ softMin: 20 }), ctx)).rejects.toThrow(
-      /WriterAgent.*below softMin/i,
-    );
+    let caught: unknown;
+    try {
+      await agent.invoke(buildInput({ softMin: 20 }), ctx);
+    } catch (e) {
+      caught = e;
+    }
+
+    expect(caught).toBeInstanceOf(ContractViolationError);
+    if (!(caught instanceof ContractViolationError)) {
+      throw new Error("expected ContractViolationError");
+    }
+    expect(caught.message).toMatch(/WriterAgent.*below softMin/i);
+    expect(caught.releasable).toBe(true);
+    expect(caught.product).toMatchObject({
+      chapterTitle: "标题",
+      chapterText: "太短。",
+    });
   });
 
   it("accepts CHAPTER_CONTENT with CHAPTER_END at or above softMin and strips the sentinel", async () => {
