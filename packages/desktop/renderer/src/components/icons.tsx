@@ -154,6 +154,18 @@ export const IconCheck = (p: IconProps) => (
   </Ic>
 )
 
+// Floppy-disk "save" glyph (lucide-style, 16 viewBox).
+export const IconSave = (p: IconProps) => (
+  <Ic {...p}>
+    <path
+      d="M12.67 14H3.33A1.33 1.33 0 0 1 2 12.67V3.33A1.33 1.33 0 0 1 3.33 2h7.34L14 5.33v7.34A1.33 1.33 0 0 1 12.67 14Z"
+      strokeWidth="1.3"
+    />
+    <path d="M11.33 14V8.67H4.67V14" strokeWidth="1.3" />
+    <path d="M4.67 2v3.33H10" strokeWidth="1.3" />
+  </Ic>
+)
+
 export const IconSidebarRight = (p: IconProps) => (
   <Ic {...p}>
     <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="2.25" strokeWidth="1.35" />

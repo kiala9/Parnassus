@@ -10,6 +10,7 @@ import {
 import { EditorPromptPanel } from './EditorPromptPanel'
 import { CodeEditor, type CodeEditorApi } from './CodeEditor'
 import { EditorRewriteOverlay, type RewritePhase } from './EditorRewriteOverlay'
+import { IconSave } from '../icons'
 import { useEditorTabsContext } from '../../hooks/use-editor-tabs'
 import { useFileContent } from '../../hooks/use-files'
 import { useFileWrite, selfWrittenFingerprints } from '../../hooks/use-file-write'
@@ -424,8 +425,9 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
                 onClick={() => { void write.save(localContent) }}
                 disabled={!isDirty || write.saving || locked}
                 title="保存 (Ctrl+S)"
+                aria-label="保存"
               >
-                保存
+                <IconSave size={13} />
               </button>
             </>
           )}
