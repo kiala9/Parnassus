@@ -203,6 +203,23 @@ export function useBeginChapter() {
     })
     if (offResumeStarted) offs.push(offResumeStarted)
 
+    const offStageReleased = window.muses?.events.onStageReleased?.((e) => {
+      setState((s) =>
+        s.runId === e.runId
+          ? {
+              ...s,
+              status: 'running',
+              phase: 'extracting',
+              chapter: e.chapter,
+              reviseGate: null,
+              error: null,
+            }
+          : s,
+      )
+      pushTail('release · extracting')
+    })
+    if (offStageReleased) offs.push(offStageReleased)
+
     const handlePurged = (e: RendererEvents['event:run-purged']) => {
       setState((s) => (s.runId === e.runId ? { ...INITIAL } : s))
       pushTail(`purged · chapter ${e.chapter}`)

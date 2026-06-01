@@ -27,11 +27,17 @@ beforeEach(() => {
     attempt: 2,
     degraded: true,
   })
+  const releaseStagedStage = vi.fn().mockResolvedValue({
+    runId: 'rS',
+    stage: 'writing',
+    productRef: 'checkpoints/writing-attempt-1.json',
+  })
   ;(window as unknown as { muses: unknown }).muses = {
     pipeline: {
       purgeStagedRun,
       retryStagedStage,
       resumeStagedRun,
+      releaseStagedStage,
     },
     runs: {
       read: vi.fn().mockResolvedValue({
@@ -188,6 +194,40 @@ describe('TranscriptDivision', () => {
     fireEvent.click(screen.getByRole('button', { name: '继续生成' }))
 
     await waitFor(() => expect(window.muses.pipeline.resumeStagedRun).toHaveBeenCalledWith('rS'))
+    expect(window.muses.pipeline.retryStagedStage).not.toHaveBeenCalled()
+  })
+
+  it('shows a release button for releasable staged runs and calls releaseStagedStage', async () => {
+    vi.mocked(window.muses.runs.read).mockResolvedValueOnce({
+      meta: {
+        runId: 'rS',
+        chapter: 12,
+        bookId: 'b',
+        startedAt: 2,
+        status: 'staged',
+        recordingComplete: true,
+        staged: {
+          reason: 'contract-violation',
+          phase: 'writing',
+          message: 'writer below softMin',
+          recoverable: true,
+          availableActions: ['release', 'retry', 'purge'],
+        },
+      },
+      events: [],
+    })
+
+    render(
+      <RunTabsProvider>
+        <AutoOpenRun entry={stagedRun} />
+        <TranscriptDivision />
+      </RunTabsProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByText(/已暂存/)).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '放行草稿' }))
+
+    await waitFor(() => expect(window.muses.pipeline.releaseStagedStage).toHaveBeenCalledWith('rS'))
     expect(window.muses.pipeline.retryStagedStage).not.toHaveBeenCalled()
   })
 })

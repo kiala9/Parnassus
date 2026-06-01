@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { IconPlay, IconRetry, IconTrash } from '../../icons.js'
+import { IconCheck, IconPlay, IconRetry, IconTrash } from '../../icons.js'
 import { RsTabs, type RsTab } from '../RsTabs.js'
 import { useRunEvents } from '../../../hooks/use-run-events.js'
 import { useRunTabsContext } from '../../../hooks/use-run-tabs.js'
@@ -66,6 +66,7 @@ function ActiveRun({
   const [purging, setPurging] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [resuming, setResuming] = useState(false)
+  const [releasing, setReleasing] = useState(false)
 
   if (!view) {
     return <div className="rs-empty">加载中...</div>
@@ -112,6 +113,17 @@ function ActiveRun({
     }
   }
 
+  const release = async (): Promise<void> => {
+    setReleasing(true)
+    try {
+      const releaseStagedStage = window.muses?.pipeline.releaseStagedStage
+      if (!releaseStagedStage) return
+      await releaseStagedStage(runId)
+    } finally {
+      setReleasing(false)
+    }
+  }
+
   return (
     <>
       {!view.recordingComplete && <div className="tx-banner tx-banner-warn">此运行录像不完整</div>}
@@ -121,9 +133,11 @@ function ActiveRun({
           purging={purging}
           retrying={retrying}
           resuming={resuming}
+          releasing={releasing}
           onPurge={purge}
           onRetry={retry}
           onResume={resume}
+          onRelease={release}
         />
       )}
       {view.status === 'aborted' && <div className="tx-banner tx-banner-warn">已中止</div>}
@@ -138,22 +152,27 @@ function StagedRunBanner({
   purging,
   retrying,
   resuming,
+  releasing,
   onPurge,
   onRetry,
   onResume,
+  onRelease,
 }: {
   view: RunView
   purging: boolean
   retrying: boolean
   resuming: boolean
+  releasing: boolean
   onPurge: () => Promise<void>
   onRetry: () => Promise<void>
   onResume: () => Promise<void>
+  onRelease: () => Promise<void>
 }) {
   const staged = view.staged
   const message = staged?.message ? ` · ${staged.message}` : ''
   const phase = staged?.phase ? ` · ${staged.phase}` : ''
   const canResume = staged?.availableActions.includes('resume') ?? false
+  const canRelease = staged?.availableActions.includes('release') ?? false
   const canRetry = staged?.availableActions.includes('retry') ?? false
   const canPurge = staged?.availableActions.includes('purge') ?? true
 
@@ -171,6 +190,19 @@ function StagedRunBanner({
         >
           <IconPlay size={12} />
           <span>{resuming ? '继续中' : '继续'}</span>
+        </button>
+      )}
+      {canRelease && (
+        <button
+          type="button"
+          className="tx-banner-action"
+          aria-label="放行草稿"
+          title="放行：接受当前草稿并继续后续阶段"
+          disabled={releasing}
+          onClick={() => { void onRelease() }}
+        >
+          <IconCheck size={12} />
+          <span>{releasing ? '放行中' : '放行'}</span>
         </button>
       )}
       {canRetry && (

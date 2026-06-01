@@ -24,6 +24,14 @@ type MockEmitter = {
     recoverable: boolean
     availableActions: ['purge']
   }) => void
+  emitStageReleased: (e: {
+    runId: string
+    chapter: number
+    stage: string
+    attempt: number
+    reason: string
+    productRef: string
+  }) => void
   emitRunPurged: (e: { runId: string; chapter: number; purgedRefs: number }) => void
 }
 
@@ -33,6 +41,14 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
   let phaseCb: ((e: { runId: string; phase: string; chapter: number | null }) => void) | null = null
   let runErrorCb: ((e: { runId: string; phase: string; message: string; retriable: boolean }) => void) | null = null
   let runEndedCb: ((e: { runId: string; kind: string; terminated: string }) => void) | null = null
+  let stageReleasedCb: ((e: {
+    runId: string
+    chapter: number
+    stage: string
+    attempt: number
+    reason: string
+    productRef: string
+  }) => void) | null = null
   let runStagedCb: ((e: {
     runId: string
     chapter: number
@@ -71,6 +87,10 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
         runStagedCb = fn
         return () => { runStagedCb = null }
       },
+      onStageReleased: (fn: typeof stageReleasedCb) => {
+        stageReleasedCb = fn
+        return () => { stageReleasedCb = null }
+      },
       ...(exposeRunPurgedEvent
         ? {
             onRunPurged: (fn: typeof runPurgedCb) => {
@@ -93,6 +113,7 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
     emitRunError: (e) => { runErrorCb?.(e) },
     emitRunEnded: (e) => { runEndedCb?.(e) },
     emitRunStaged: (e) => { runStagedCb?.(e) },
+    emitStageReleased: (e) => { stageReleasedCb?.(e) },
     emitRunPurged: (e) => { runPurgedCb?.(e) },
   }
 }
@@ -303,6 +324,37 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.status).toBe('idle')
     expect(result.current.state.runId).toBeNull()
     expect(result.current.state.chapter).toBeNull()
+  })
+
+  it('event:stage-released resumes the run from extracting', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(10)
+    })
+
+    act(() => {
+      emitter.emitRunStaged({
+        runId: 'run-1',
+        chapter: 10,
+        reason: 'contract-violation',
+        phase: 'writing',
+        recoverable: true,
+        availableActions: ['purge'],
+      })
+      emitter.emitStageReleased({
+        runId: 'run-1',
+        chapter: 10,
+        stage: 'writing',
+        attempt: 1,
+        reason: 'writer below softMin',
+        productRef: 'checkpoints/writing-attempt-1.json',
+      })
+    })
+
+    expect(result.current.state.status).toBe('running')
+    expect(result.current.state.phase).toBe('extracting')
+    expect(result.current.state.error).toBeNull()
   })
 
   it('does not resurrect a purged run if stale staged events arrive later', async () => {
