@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ChapterTagSchema,
   ModelRouteSchema,
+  ResolvedRouteSchema,
   RouterConfigSchema,
 } from "./routing.js";
 import {
@@ -85,6 +86,40 @@ describe("RouterConfig v2", () => {
       "transit",
       "filler",
     ]);
+  });
+});
+
+describe("reasoningEffort field", () => {
+  const baseRoute = {
+    id: "m1",
+    provider: "opencode-go",
+    model: "deepseek-v4-pro",
+    temperature: 0.7,
+  };
+
+  it("ModelRoute accepts and round-trips reasoningEffort", () => {
+    const parsed = ModelRouteSchema.parse({ ...baseRoute, reasoningEffort: "high" });
+    expect(parsed.reasoningEffort).toBe("high");
+  });
+
+  it("ModelRoute reasoningEffort is optional (undefined when omitted)", () => {
+    const parsed = ModelRouteSchema.parse(baseRoute);
+    expect(parsed.reasoningEffort).toBeUndefined();
+  });
+
+  it("ModelRoute rejects an invalid reasoningEffort", () => {
+    expect(() => ModelRouteSchema.parse({ ...baseRoute, reasoningEffort: "ultra" })).toThrow();
+  });
+
+  it("ResolvedRoute accepts reasoningEffort", () => {
+    const parsed = ResolvedRouteSchema.parse({
+      matched: true,
+      provider: "opencode-go",
+      model: "deepseek-v4-pro",
+      temperature: 0.7,
+      reasoningEffort: "max",
+    });
+    expect(parsed.reasoningEffort).toBe("max");
   });
 });
 

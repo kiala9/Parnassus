@@ -24,6 +24,23 @@ export const RetryPolicySchema = z.object({
   on: z.enum(["parse-error", "timeout", "rate-limit", "any"]),
 });
 
+/**
+ * Reasoning-effort vocabulary, mirroring desktop's shared/session ReasoningEffort.
+ * `default` (and an omitted value) mean auto-on lowest supported level; `none`
+ * is explicit off. Stored on a route and resolved to pi-ai's effort at dispatch.
+ */
+export const ReasoningEffortSchema = z.enum([
+  "default",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
+
 export const ModelRouteSchema = z.object({
   id: z.string(),
   provider: z.string(),
@@ -34,6 +51,7 @@ export const ModelRouteSchema = z.object({
   maxTokens: z.number().int().positive().optional(),
   contextWindow: z.number().int().positive().optional(),
   retries: RetryPolicySchema.optional(),
+  reasoningEffort: ReasoningEffortSchema.optional(),
 });
 
 export type ModelRoute = z.infer<typeof ModelRouteSchema>;
@@ -107,6 +125,7 @@ export const ResolvedRouteSchema = z.object({
   temperature: z.number(),
   maxTokens: z.number().int().positive().optional(),
   retries: RetryPolicySchema.optional(),
+  reasoningEffort: ReasoningEffortSchema.optional(),
 });
 
 export type ResolvedRoute = z.infer<typeof ResolvedRouteSchema>;
