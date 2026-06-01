@@ -19,6 +19,19 @@ const piAiMocks = vi.hoisted(() => ({
   complete: vi.fn(),
   getModel: vi.fn(),
   stream: vi.fn(),
+  // Mirror pi-ai's real getSupportedThinkingLevels: non-reasoning → ['off'];
+  // otherwise EXTENDED_THINKING_LEVELS minus any thinkingLevelMap===null, with
+  // xhigh only when explicitly mapped. resolveEffectiveReasoning calls this.
+  getSupportedThinkingLevels: vi.fn((model: any) => {
+    if (!model?.reasoning) return ['off']
+    const order = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']
+    return order.filter((level) => {
+      const mapped = model.thinkingLevelMap?.[level]
+      if (mapped === null) return false
+      if (level === 'xhigh') return mapped !== undefined
+      return true
+    })
+  }),
 }))
 
 vi.mock('@earendil-works/pi-ai', () => ({
@@ -26,6 +39,7 @@ vi.mock('@earendil-works/pi-ai', () => ({
   complete: piAiMocks.complete,
   getModel: piAiMocks.getModel,
   stream: piAiMocks.stream,
+  getSupportedThinkingLevels: piAiMocks.getSupportedThinkingLevels,
 }))
 
 function makeBus(): { bus: EventBus; events: MusesEvent[] } {
@@ -135,6 +149,44 @@ describe('buildLlmCallOptions', () => {
     expect(opts.temperature).toBe(0.7)
     expect(opts.maxTokens).toBe(4096)
     expect(opts.reasoning).toBe('high')
+  })
+
+  it('routed deepseek-format model with no explicit effort emits auto-on reasoning', () => {
+    const dsv4Model = {
+      id: 'deepseek-v4-pro',
+      api: 'openai-completions',
+      reasoning: true,
+      thinkingLevelMap: { minimal: null, low: null, medium: null, high: 'high', xhigh: 'max' },
+    }
+    const h = { api: 'openai-completions', model: dsv4Model } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({
+        reasoningEffort: undefined,
+        route: { matched: true, provider: 'opencode-go', model: 'deepseek-v4-pro', temperature: 0.7 },
+      }),
+      'tok',
+    )
+    expect(opts.reasoning).toBe('high') // auto-on lowest; was previously undefined → thinking:disabled
+  })
+
+  it("route 'none' suppresses reasoning even for a reasoning model", () => {
+    const dsv4Model = {
+      id: 'deepseek-v4-pro',
+      api: 'openai-completions',
+      reasoning: true,
+      thinkingLevelMap: { high: 'high', xhigh: 'max' },
+    }
+    const h = { api: 'openai-completions', model: dsv4Model } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({
+        reasoningEffort: undefined,
+        route: { matched: true, provider: 'opencode-go', model: 'deepseek-v4-pro', temperature: 0.7, reasoningEffort: 'none' },
+      }),
+      'tok',
+    )
+    expect(opts.reasoning).toBeUndefined()
   })
 })
 

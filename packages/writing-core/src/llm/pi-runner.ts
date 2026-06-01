@@ -4,6 +4,7 @@ import type {
   AssistantMessage,
   Context,
   Message,
+  Model,
   TextContent,
   ThinkingContent,
   Usage,
@@ -25,6 +26,7 @@ import type {
 } from './agent-runtime.js'
 import { getModelHandle } from './model-handle.js'
 import type { ModelHandle, OauthStore, ProviderStoreReadable } from './model-handle.js'
+import { resolveEffectiveReasoning } from './reasoning-resolve.js'
 
 type UsageWithOptionalCost = Partial<Omit<Usage, 'cost'>> & {
   readonly cost?: Partial<Usage['cost']>
@@ -73,15 +75,18 @@ export function buildLlmCallOptions(
   // Anthropic (anthropic-messages) accepts maxTokens and drops temperature
   // internally when thinking is on — so only gate on the Codex transport.
   const isCodexResponses = modelHandle.api === 'openai-codex-responses'
+  const reasoning = resolveEffectiveReasoning(
+    req.reasoningEffort,
+    req.route.reasoningEffort,
+    (modelHandle as { model?: Model<string> }).model,
+  )
   return {
     apiKey,
     ...(isCodexResponses ? {} : { temperature: req.route.temperature }),
     ...(!isCodexResponses && req.route.maxTokens !== undefined
       ? { maxTokens: req.route.maxTokens }
       : {}),
-    ...(req.reasoningEffort !== undefined
-      ? { reasoning: req.reasoningEffort }
-      : {}),
+    ...(reasoning !== undefined ? { reasoning } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
   }
 }
@@ -104,6 +109,11 @@ export async function executeWithInstrumentation(
     req.route.model,
     (id) => providerStore.getPreset(id),
     oauthStore,
+  )
+  const effectiveReasoning = resolveEffectiveReasoning(
+    req.reasoningEffort,
+    req.route.reasoningEffort,
+    (modelHandle.model as Model<string> | undefined),
   )
 
   const start = Date.now()
@@ -140,7 +150,7 @@ export async function executeWithInstrumentation(
         baseURL: modelHandle.model.baseUrl ?? '',
         api: modelHandle.model.api,
         reasoning: Boolean((modelHandle.model as { reasoning?: boolean }).reasoning),
-        ...(req.reasoningEffort !== undefined ? { reasoningEffort: req.reasoningEffort } : {}),
+        ...(effectiveReasoning !== undefined ? { reasoningEffort: effectiveReasoning } : {}),
         temperature: req.route.temperature,
         ...(req.route.maxTokens !== undefined ? { maxTokens: req.route.maxTokens } : {}),
       })
@@ -316,6 +326,11 @@ export async function executeStreamWithInstrumentation(
     (id) => providerStore.getPreset(id),
     oauthStore,
   )
+  const effectiveReasoning = resolveEffectiveReasoning(
+    req.reasoningEffort,
+    req.route.reasoningEffort,
+    (modelHandle.model as Model<string> | undefined),
+  )
 
   const start = Date.now()
   const promptHash = hashMessages(
@@ -353,8 +368,8 @@ export async function executeStreamWithInstrumentation(
         reasoning: Boolean(
           (modelHandle.model as { reasoning?: boolean }).reasoning,
         ),
-        ...(req.reasoningEffort !== undefined
-          ? { reasoningEffort: req.reasoningEffort }
+        ...(effectiveReasoning !== undefined
+          ? { reasoningEffort: effectiveReasoning }
           : {}),
         temperature: req.route.temperature,
         ...(req.route.maxTokens !== undefined

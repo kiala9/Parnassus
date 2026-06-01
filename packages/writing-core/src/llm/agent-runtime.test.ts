@@ -28,6 +28,18 @@ vi.mock('@earendil-works/pi-ai', () => ({
   getModel: (provider: string, modelId: string) => getModelMock(modelId),
   complete: (model: unknown, ctx: unknown, opts: unknown) => completeMock(model, ctx, opts),
   calculateCost: vi.fn(),
+  // resolveEffectiveReasoning (via buildLlmCallOptions) calls this; mirror
+  // pi-ai's real behaviour so the mock model (reasoning:false) yields ['off'].
+  getSupportedThinkingLevels: (model: { reasoning?: boolean; thinkingLevelMap?: Record<string, unknown> }) => {
+    if (!model?.reasoning) return ['off']
+    const order = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']
+    return order.filter((level) => {
+      const mapped = model.thinkingLevelMap?.[level]
+      if (mapped === null) return false
+      if (level === 'xhigh') return mapped !== undefined
+      return true
+    })
+  },
 }))
 
 describe('PiAiAgentRuntime', () => {
