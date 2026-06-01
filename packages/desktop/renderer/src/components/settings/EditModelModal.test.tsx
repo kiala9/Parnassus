@@ -64,6 +64,42 @@ describe("EditModelModal", () => {
     document.removeEventListener("keydown", outer);
   });
 
+  const reasoningOptions = (efforts: string[]) =>
+    [
+      {
+        key: "opencode-go::deepseek-v4-pro",
+        provider: { id: "opencode-go", label: "OpenCode Go" } as any,
+        model: { slug: "deepseek-v4-pro", name: "DeepSeek V4 Pro", enabled: true, profile: { reasoningEfforts: efforts } } as any,
+      },
+    ] as unknown as ComposerModelOption[];
+  const dsModel: ModelRoute = {
+    id: "m1", provider: "opencode-go", model: "deepseek-v4-pro", primary: true, tags: [], temperature: 0.7,
+  };
+
+  it("shows the 推理强度 selector with the model's supported levels", () => {
+    render(<EditModelModal meta={meta} model={dsModel} isNew={false} modelOptions={reasoningOptions(["high", "xhigh"])} onClose={() => {}} onSave={() => {}} onDelete={() => {}} />);
+    expect(screen.getByText("推理强度")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("推理强度")); // open the dropdown
+    expect(screen.getByText("High")).toBeInTheDocument();
+    expect(screen.getByText("XHigh")).toBeInTheDocument();
+  });
+
+  it("hides the selector and shows a note for a non-reasoning model", () => {
+    render(<EditModelModal meta={meta} model={dsModel} isNew={false} modelOptions={reasoningOptions([])} onClose={() => {}} onSave={() => {}} onDelete={() => {}} />);
+    expect(screen.getByText("该模型不支持推理")).toBeInTheDocument();
+    expect(screen.queryByLabelText("推理强度")).toBeNull();
+  });
+
+  it("saving writes the chosen reasoningEffort", () => {
+    const onSave = vi.fn();
+    render(<EditModelModal meta={meta} model={dsModel} isNew={false} modelOptions={reasoningOptions(["high", "xhigh"])} onClose={() => {}} onSave={onSave} onDelete={() => {}} />);
+    fireEvent.click(screen.getByLabelText("推理强度")); // open
+    fireEvent.click(screen.getByText("XHigh"));          // pick
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    const saved = onSave.mock.calls[0]![0] as ModelRoute;
+    expect(saved.reasoningEffort).toBe("xhigh");
+  });
+
   it("clamps non-positive contextWindow / maxTokens to undefined (schema requires positive)", () => {
     const onSave = vi.fn();
     render(<EditModelModal meta={meta} model={base} isNew={false} modelOptions={options} onClose={() => {}} onSave={onSave} onDelete={() => {}} />);

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { CHAPTER_TAG_LABELS } from "@muses/writing-contracts";
-import type { AgentName, ChapterTag, ModelRoute } from "@muses/writing-contracts";
+import type { AgentName, ChapterTag, ModelRoute, ReasoningEffort } from "@muses/writing-contracts";
 import type { ComposerModelOption } from "../../utils/model-selection";
-import { modelKey } from "../../utils/model-selection";
+import { modelKey, reasoningEffortsForModel, reasoningLabel } from "../../utils/model-selection";
 import { IconStar, IconX, IconChevronDown } from "../icons";
 import { ChipSelect, type ChipSelectOption } from "../composer-menus/ChipSelect";
 
@@ -50,7 +50,17 @@ export function EditModelModal({
   const onModelChange = (key: string) => {
     const i = key.indexOf("::");
     if (i === -1) return;
-    setDraft((d) => ({ ...d, provider: key.slice(0, i), model: key.slice(i + 2) }));
+    const provider = key.slice(0, i);
+    const model = key.slice(i + 2);
+    const opt = modelOptions.find((o) => o.key === key) ?? null;
+    const supported = reasoningEffortsForModel(opt) as string[];
+    setDraft((d) => {
+      const keep =
+        d.reasoningEffort === undefined ||
+        d.reasoningEffort === "none" ||
+        supported.includes(d.reasoningEffort);
+      return { ...d, provider, model, reasoningEffort: keep ? d.reasoningEffort : undefined };
+    });
   };
 
   const toggleTag = (tag: ChapterTag) =>
@@ -65,6 +75,20 @@ export function EditModelModal({
       : [{ value: currentKey, label: `${draft.provider}/${draft.model}（unavailable）` }]),
     ...modelOptions.map((o) => ({ value: o.key, label: o.model.name, sub: o.provider.label })),
   ];
+
+  const currentOption = modelOptions.find((o) => o.key === currentKey) ?? null;
+  const supportedEfforts = reasoningEffortsForModel(currentOption);
+  const reasoningChoices: ChipSelectOption<string>[] = [
+    { value: "default", label: "自动" },
+    { value: "none", label: "关闭" },
+    ...supportedEfforts.map((e) => ({ value: e, label: reasoningLabel(e) })),
+  ];
+  const reasoningValue: string = draft.reasoningEffort ?? "default";
+  const onReasoningChange = (v: string) =>
+    setDraft((d) => ({
+      ...d,
+      reasoningEffort: v === "default" ? undefined : (v as ReasoningEffort),
+    }));
 
   return (
     <div className="rt-modal-backdrop" onMouseDown={onClose}>
@@ -101,6 +125,21 @@ export function EditModelModal({
               ariaLabel="模型"
               variant="form"
             />
+          </div>
+
+          <div className="rt-modal-field">
+            <label className="rt-modal-label">推理强度</label>
+            {supportedEfforts.length === 0 ? (
+              <span className="rt-modal-hint">该模型不支持推理</span>
+            ) : (
+              <ChipSelect
+                value={reasoningValue}
+                options={reasoningChoices}
+                onChange={onReasoningChange}
+                ariaLabel="推理强度"
+                variant="form"
+              />
+            )}
           </div>
 
           <div className="rt-modal-field">

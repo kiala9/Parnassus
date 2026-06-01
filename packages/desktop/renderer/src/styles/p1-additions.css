@@ -2589,6 +2589,7 @@
 .rt-modal-title-row{display:flex;align-items:center;gap:9px}
 .rt-modal-title{margin:0;font:600 14px var(--font-sans);color:var(--text-1)}
 .rt-modal-sub{font:400 11.5px var(--font-sans);color:var(--text-4)}
+.rt-modal-hint{font:400 12px var(--font-sans);color:var(--text-4);padding:6px 2px}
 .rt-star-toggle{
   display:flex;align-items:center;justify-content:center;
   width:24px;height:24px;flex-shrink:0;
