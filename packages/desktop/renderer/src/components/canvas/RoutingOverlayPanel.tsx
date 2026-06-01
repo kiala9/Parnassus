@@ -113,8 +113,22 @@ export function RoutingOverlayPanel({ onClose }: Props) {
           </button>
         ) : (
           <>
-            <div className="rtp-head-title">模型路由</div>
-            <div className="rtp-head-sub">各智能体当前调用的模型</div>
+            <div className="rtp-head-titles">
+              <div className="rtp-head-title">模型路由</div>
+              <div className="rtp-head-sub">各智能体当前调用的模型</div>
+            </div>
+            {/* Permanent entry to the details timeline. The ring only carries
+                inherited agents, so once everything is custom-routed there are
+                no chips to drill through — this keeps the vertical view reachable. */}
+            <button
+              className="rtp-detail-toggle"
+              type="button"
+              onClick={() => setView("details")}
+              title="查看全部智能体路由"
+            >
+              <span>详细</span>
+              <IconChevronRight size={13} />
+            </button>
           </>
         )}
       </header>

@@ -3212,9 +3212,19 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   display:flex;flex-direction:column;
   animation:popover-in var(--t-fast) var(--ease-out);
 }
-.rtp-head{padding:10px 10px 8px;min-height:18px}
+.rtp-head{padding:10px 10px 8px;min-height:18px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rtp-head-titles{display:flex;flex-direction:column;min-width:0}
 .rtp-head-title{font:600 13px var(--font-sans);color:var(--text-1)}
 .rtp-head-sub{font:400 11px var(--font-sans);color:var(--text-4);margin-top:2px}
+.rtp-detail-toggle{
+  display:inline-flex;align-items:center;gap:4px;flex-shrink:0;
+  background:none;border:none;padding:2px;margin:0;cursor:pointer;
+  font:600 11.5px var(--font-sans);color:var(--text-4);
+  transition:color var(--t-fast);
+}
+.rtp-detail-toggle svg{color:var(--text-4);transition:color var(--t-fast),transform var(--t-fast)}
+.rtp-detail-toggle:hover{color:var(--brand)}
+.rtp-detail-toggle:hover svg{color:var(--brand);transform:translateX(2px)}
 .rtp-back{
   display:inline-flex;align-items:center;gap:5px;
   background:none;border:none;padding:0;margin:0;cursor:pointer;

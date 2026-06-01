@@ -137,4 +137,25 @@ describe("RoutingOverlayPanel", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("the 详细 entry reaches the details view even when every agent is custom-routed (empty ring)", async () => {
+    const allCustom = Object.fromEntries(
+      ROUTABLE_AGENTS.map((a) => [
+        a,
+        { models: [{ id: `${a}-1`, provider: "anthropic", model: "claude-sonnet-4", primary: true, tags: [], temperature: 0.7 }] },
+      ]),
+    ) as RouterConfig["agents"];
+    stubWindow(cfg(allCustom));
+    render(<RoutingOverlayPanel onClose={() => undefined} />);
+    await waitFor(() => screen.getByText("模型路由"));
+
+    // Every agent is custom → the ring has no inherited chips to drill in through.
+    expect(document.querySelectorAll(".rtp-chip").length).toBe(0);
+    expect(document.querySelector(".rtp-timeline")).toBeNull();
+
+    // The 详细 entry is still present and opens the details timeline.
+    fireEvent.click(screen.getByRole("button", { name: /详细/ }));
+    await waitFor(() => expect(document.querySelector(".rtp-timeline")).not.toBeNull());
+    expect(document.querySelector(".rtp-back")).not.toBeNull();
+  });
 });
