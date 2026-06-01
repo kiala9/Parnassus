@@ -586,6 +586,29 @@ describe("Pipeline.rehydrateForRetry", () => {
   });
 });
 
+describe("Pipeline.loadRevisionSnapshot", () => {
+  it("restores draft + proposal + audit and re-enters awaiting_decisions so approve() works", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-revision-snapshot" });
+    pipe.resetAfterAbort();
+    const c = pipe.chapter();
+
+    pipe.loadRevisionSnapshot({
+      chapterText: "上一版草稿",
+      extractorCandidates: { candidates: [] },
+      proposal: makeProposal(c),
+      audit: makeAuditReport(c),
+    });
+
+    // Within-cycle rewind: lands directly on the decision gate with the
+    // restored draft, no upstream agents re-run.
+    expect(pipe.phase()).toBe("awaiting_decisions");
+    expect(pipe.chapter()).toBe(c);
+    // The restored draft is approvable as-is.
+    expect(() => pipe.approve("system")).not.toThrow();
+  });
+});
+
 describe("Pipeline.reject archive integration", () => {
   it("archives the proposal and emits archivePath on lifecycle event", async () => {
     const h = buildHarness();
