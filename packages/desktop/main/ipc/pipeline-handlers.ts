@@ -476,6 +476,7 @@ export function registerPipelineHandlers(
         store: internals.runArchiveStore,
         broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
         ...(input.tag !== undefined ? { tag: input.tag } : {}),
+        ...(input.modelOverride !== undefined ? { modelOverride: input.modelOverride } : {}),
       })
       recorder.begin()
       current.pipeline.setStreamSink((delta) => recorder.record(delta))
@@ -1137,6 +1138,7 @@ function launchRecoveryRun(args: {
       broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
       startedAt: meta.startedAt,
       ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
+      ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride } : {}),
     })
     args.current.pipeline.setStreamSink((delta) => recorder.record(delta))
     activeRecorder = recorder
@@ -1159,6 +1161,7 @@ function launchRecoveryRun(args: {
         chapter: meta.chapter,
         bookId: meta.bookId,
         ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
+        ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride } : {}),
         startedAt: meta.startedAt,
         status: 'running',
         recordingComplete: meta.recordingComplete,
@@ -1200,6 +1203,7 @@ function launchRecoveryRun(args: {
   const runInput: BeginFullRunInput = {
     chapter: meta.chapter,
     ...(meta.tag !== undefined ? { tag: meta.tag as NonNullable<BeginFullRunInput['tag']> } : {}),
+    ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride as NonNullable<BeginFullRunInput['modelOverride']> } : {}),
   }
   void runFullChapter(
     runId,

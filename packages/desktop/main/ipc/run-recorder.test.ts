@@ -67,6 +67,33 @@ describe('RunRecorder', () => {
     expect((store.readMeta('r-tagged') as { tag?: string }).tag).toBe('climax')
   })
 
+  it('begin writes modelOverride and stage preserves it in run metadata', () => {
+    const store = new InMemoryRunArchiveStore()
+    const rec = new RunRecorder({
+      runId: 'r-model-override',
+      chapter: 12,
+      bookId: 'b1',
+      modelOverride: 'opencode-go::deepseek-v4-flash',
+      store,
+      broadcast: vi.fn(),
+      now: () => 1000,
+    })
+
+    rec.begin()
+    expect((store.readMeta('r-model-override') as { modelOverride?: string }).modelOverride)
+      .toBe('opencode-go::deepseek-v4-flash')
+
+    rec.stage({
+      reason: 'stage-error',
+      phase: 'writing',
+      recoverable: true,
+      availableActions: ['retry', 'purge'],
+    }, { tokens: { prompt: 1, completion: 2 }, cost: 0.01, durationMs: 500 })
+
+    expect((store.readMeta('r-model-override') as { modelOverride?: string }).modelOverride)
+      .toBe('opencode-go::deepseek-v4-flash')
+  })
+
   it('record merges same-kind deltas and broadcasts event:pipeline-stream with seq', () => {
     const { broadcasts, rec } = setup()
     rec.begin()

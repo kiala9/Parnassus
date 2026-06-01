@@ -49,6 +49,7 @@ vi.mock('../book/book-manager', () => ({
 vi.mock('../providers/provider-store', () => ({
   providerStore: {
     getActive: vi.fn(() => null),
+    listWithKeys: vi.fn(() => []),
   },
 }))
 
@@ -544,6 +545,7 @@ type FullChapterPipeline = {
   runArchiveStore: InMemoryRunArchiveStore
   snapshotStore: { get: ReturnType<typeof vi.fn> }
   resetAfterAbort: ReturnType<typeof vi.fn>
+  setRouteOverrideForRun: ReturnType<typeof vi.fn>
   setResumeContinuation: ReturnType<typeof vi.fn>
   phase: ReturnType<typeof vi.fn>
 }
@@ -713,6 +715,24 @@ async function registerFullChapterBook(
 
   const { providerStore } = await import('../providers/provider-store')
   vi.mocked(providerStore.getActive).mockReturnValue({ id: 'provider-1' } as never)
+  vi.mocked(providerStore.listWithKeys).mockReturnValue([
+    {
+      id: 'opencode-go',
+      name: 'OpenCode Go',
+      baseUrl: 'https://example.invalid',
+      apiKey: 'test-key',
+      defaultModel: 'deepseek-v4-flash',
+      temperature: 0.3,
+      isEnabled: true,
+      models: [
+        {
+          slug: 'deepseek-v4-flash',
+          label: 'DeepSeek v4 Flash',
+          enabled: true,
+        },
+      ],
+    },
+  ] as never)
 }
 
 describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
@@ -734,6 +754,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const { providerStore } = await import('../providers/provider-store')
     vi.mocked(providerStore.getActive).mockReset()
+    vi.mocked(providerStore.listWithKeys).mockReset()
   })
 
   afterEach(() => {
@@ -1075,6 +1096,50 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
 
     expect((auditInputs[1] as { chapterTag?: string }).chapterTag).toBe('opening')
+  })
+
+  it('retry re-applies the original model override route', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let writeCalls = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async (_input, signal?: AbortSignal) => {
+        writeCalls += 1
+        if (writeCalls === 1) {
+          const abortHandler = handlers.get('pipeline:abort')
+          expect(abortHandler).toBeDefined()
+          await abortHandler!(null, undefined)
+          if (signal?.aborted) throw mockAbortError()
+          throw new Error('expected abort signal')
+        }
+        return {
+          chapterTitle: 'T',
+          chapterText: '完整的正文'.repeat(60),
+        }
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, {
+      chapter: 12,
+      modelOverride: 'opencode-go::deepseek-v4-flash',
+    }) as { runId: string }
+    await waitForRunEnded()
+
+    expect((store.readMeta(runId) as { modelOverride?: string }).modelOverride)
+      .toBe('opencode-go::deepseek-v4-flash')
+
+    vi.mocked(pipeline.setRouteOverrideForRun).mockClear()
+    fakeBroadcast.mockClear()
+    const retry = handlers.get('pipeline:retry-staged-stage')!
+    await retry(null, { runId })
+
+    expect(pipeline.setRouteOverrideForRun).toHaveBeenCalledWith({
+      provider: 'opencode-go',
+      model: 'deepseek-v4-flash',
+      temperature: 0.3,
+    })
   })
 
   it('continues retry if retry start broadcast throws', async () => {

@@ -29,6 +29,7 @@ export interface RunRecorderOptions {
   readonly store: RunArchiveStore
   readonly broadcast: Broadcast
   readonly tag?: string
+  readonly modelOverride?: string
   /** epoch ms; injectable for tests. Default Date.now. */
   readonly now?: () => number
   /** Existing run start time when reopening a staged run for retry. */
@@ -93,6 +94,7 @@ export class RunRecorder {
       chapter: this.o.chapter,
       bookId: this.o.bookId,
       ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
+      ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
       startedAt: this.startedAt,
       status: 'running',
       recordingComplete: true,
@@ -218,6 +220,7 @@ export class RunRecorder {
         chapter: this.o.chapter,
         bookId: this.o.bookId,
         ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
+        ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
         startedAt: this.startedAt,
         endedAt,
         status: terminated,
@@ -253,6 +256,7 @@ export class RunRecorder {
         chapter: this.o.chapter,
         bookId: this.o.bookId,
         ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
+        ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
         startedAt: this.startedAt,
         endedAt,
         status: 'staged',
@@ -285,6 +289,7 @@ export class RunRecorder {
         chapter: this.o.chapter,
         bookId: this.o.bookId,
         ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
+        ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
         startedAt: this.startedAt,
         status: 'running',
         recordingComplete: this.recordingComplete,

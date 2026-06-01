@@ -59,6 +59,21 @@ describe("RunArchiveEvent", () => {
     expect((untagged as { tag?: string }).tag).toBeUndefined();
   });
 
+  it("keeps an optional model override in RunMeta", () => {
+    const meta = RunMetaSchema.parse({
+      runId: "r-model-override",
+      chapter: 12,
+      bookId: "b1",
+      tag: "opening",
+      modelOverride: "opencode-go::deepseek-v4-flash",
+      startedAt: 1000,
+      status: "running",
+      recordingComplete: true,
+    });
+
+    expect((meta as { modelOverride?: string }).modelOverride).toBe("opencode-go::deepseek-v4-flash");
+  });
+
   it("parses staged and purged run metadata", () => {
     const staged = RunMetaSchema.parse({
       runId: "r-stage",

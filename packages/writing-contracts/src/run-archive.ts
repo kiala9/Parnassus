@@ -191,6 +191,7 @@ export const RunMetaSchema = z.object({
   chapter: z.number().int().nonnegative(),
   bookId: z.string(),
   tag: z.string().optional(),
+  modelOverride: z.string().optional(),
   startedAt: z.number().int().nonnegative(), // epoch ms
   endedAt: z.number().int().nonnegative().optional(),
   status: RunSessionStatusSchema,
