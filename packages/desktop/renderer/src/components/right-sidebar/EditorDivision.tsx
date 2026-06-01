@@ -10,7 +10,7 @@ import {
 import { EditorPromptPanel } from './EditorPromptPanel'
 import { CodeEditor, type CodeEditorApi } from './CodeEditor'
 import { EditorRewriteOverlay, type RewritePhase } from './EditorRewriteOverlay'
-import { IconSave } from '../icons'
+import { IconSave, IconUndo, IconRedo } from '../icons'
 import { useEditorTabsContext } from '../../hooks/use-editor-tabs'
 import { useFileContent } from '../../hooks/use-files'
 import { useFileWrite } from '../../hooks/use-file-write'
@@ -119,6 +119,8 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   const [externalConflict, setExternalConflict] = useState(false)
   // Effective model name for the in-flight rewrite, shown in the responding bar.
   const [rewriteModel, setRewriteModel] = useState<string | undefined>(undefined)
+  // Undo/redo availability mirrored from the CodeMirror history, for the toolbar.
+  const [editorHistory, setEditorHistory] = useState({ canUndo: false, canRedo: false })
   // Merge base + latest-buffer mirror for content reconciliation (see the
   // reconcile effect below). Refs so the effect runs only on disk/file change,
   // not on every keystroke, while still reading the current buffer.
@@ -436,16 +438,38 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
           {isChapterFile && !loading && (
             <>
               <span style={{ flex: 1 }} />
-              <button
-                type="button"
-                className="rs-editor-save-btn"
-                onClick={() => { void write.save(localContent) }}
-                disabled={!isDirty || write.saving || locked}
-                title="保存 (Ctrl+S)"
-                aria-label="保存"
-              >
-                <IconSave size={13} />
-              </button>
+              <span className="rs-editor-toolbtns">
+                <button
+                  type="button"
+                  className="rs-editor-toolbtn"
+                  onClick={() => editorApiRef.current?.undo()}
+                  disabled={!editorHistory.canUndo || locked}
+                  title="撤销 (Ctrl+Z)"
+                  aria-label="撤销"
+                >
+                  <IconUndo size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="rs-editor-toolbtn"
+                  onClick={() => editorApiRef.current?.redo()}
+                  disabled={!editorHistory.canRedo || locked}
+                  title="重做 (Ctrl+Shift+Z)"
+                  aria-label="重做"
+                >
+                  <IconRedo size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="rs-editor-save-btn"
+                  onClick={() => { void write.save(localContent) }}
+                  disabled={!isDirty || write.saving || locked}
+                  title="保存 (Ctrl+S)"
+                  aria-label="保存"
+                >
+                  <IconSave size={13} />
+                </button>
+              </span>
             </>
           )}
         </div>
@@ -461,10 +485,12 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
                 write.scheduleAutosave(next)
               }}
               readOnly={locked || rewrite.state === 'streaming'}
+              docId={relPathForFs ?? undefined}
               onReady={(api) => {
                 editorApiRef.current = api
               }}
               onSelectionChange={(sel) => setEditorSelection(sel)}
+              onHistoryChange={setEditorHistory}
               onSave={() => write.save(localContent)}
               onGeometryChange={() => setGeomTick((t) => t + 1)}
             />

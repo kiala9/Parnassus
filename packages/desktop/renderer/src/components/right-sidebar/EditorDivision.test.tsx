@@ -199,6 +199,22 @@ describe('EditorDivision', () => {
     expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument()
   })
 
+  it('renders undo/redo buttons for chapter files, disabled with no history yet', async () => {
+    ;(window as unknown as { muses: MusesMock }).muses.uiState.read = vi.fn(async () => chapterFileState())
+    const { container } = render(
+      <RightSidebarProvider>
+        <EditorTabsProvider scope={{ kind: 'book', bookId: 'bk1' }}>
+          <EditorDivision bookId="bk1" />
+        </EditorTabsProvider>
+      </RightSidebarProvider>,
+    )
+    await waitFor(() => {
+      expect(container.querySelector('.cm-content')?.textContent).toContain('body paragraph')
+    })
+    expect(screen.getByRole('button', { name: '撤销' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '重做' })).toBeDisabled()
+  })
+
   it('Ctrl+S saves the chapter (calls fs.writeFile) without the editor being focused', async () => {
     ;(window as unknown as { muses: MusesMock }).muses.uiState.read = vi.fn(async () => chapterFileState())
     const { container } = render(

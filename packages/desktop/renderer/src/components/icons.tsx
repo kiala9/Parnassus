@@ -154,6 +154,21 @@ export const IconCheck = (p: IconProps) => (
   </Ic>
 )
 
+// Undo / redo — curved arrow with a hooked tail (lucide-style, 16 viewBox).
+export const IconUndo = (p: IconProps) => (
+  <Ic {...p}>
+    <polyline points="6,9.5 2.5,6 6,2.5" strokeWidth="1.3" />
+    <path d="M2.5 6H9.5a3.7 3.7 0 0 1 0 7.4H7" strokeWidth="1.3" />
+  </Ic>
+)
+
+export const IconRedo = (p: IconProps) => (
+  <Ic {...p}>
+    <polyline points="10,9.5 13.5,6 10,2.5" strokeWidth="1.3" />
+    <path d="M13.5 6H6.5a3.7 3.7 0 0 0 0 7.4H9" strokeWidth="1.3" />
+  </Ic>
+)
+
 // Floppy-disk "save" glyph (lucide-style, 16 viewBox).
 export const IconSave = (p: IconProps) => (
   <Ic {...p}>

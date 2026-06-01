@@ -14,7 +14,15 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  undo as cmUndo,
+  redo as cmRedo,
+  undoDepth,
+  redoDepth,
+} from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags as t } from '@lezer/highlight'
@@ -60,6 +68,8 @@ export interface CodeEditorApi {
   replaceRange(from: number, to: number, text: string): void
   wrapSelection(prefix: string, suffix: string): void
   focus(): void
+  undo(): void
+  redo(): void
   getValue(): string
   /** Viewport rect of a doc position (caret-style, width 0). null if not laid out. */
   coordsAtPos(pos: number): SelectionRect | null
@@ -79,6 +89,11 @@ interface CodeEditorProps {
   /** Fires on scroll / viewport / geometry change so floating overlays anchored
    * to doc positions can re-resolve their screen coordinates. */
   onGeometryChange?: () => void
+  /** Fires when undo/redo availability changes, so a toolbar can reflect it. */
+  onHistoryChange?: (state: { canUndo: boolean; canRedo: boolean }) => void
+  /** Identity of the loaded document (e.g. its relPath). When it changes the
+   *  undo history is cleared so undo never crosses file boundaries. */
+  docId?: string | undefined
 }
 
 /**
@@ -144,20 +159,38 @@ export function CodeEditor({
   onSelectionChange,
   onSave,
   onGeometryChange,
+  onHistoryChange,
+  docId,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const editableComp = useRef(new Compartment())
+  const historyComp = useRef(new Compartment())
+  const lastHistoryRef = useRef({ canUndo: false, canRedo: false })
 
   // Latest-callback refs so the once-created view always calls current props.
   const onChangeRef = useRef(onChange)
   const onSaveRef = useRef(onSave)
   const onSelectionChangeRef = useRef(onSelectionChange)
   const onGeometryChangeRef = useRef(onGeometryChange)
+  const onHistoryChangeRef = useRef(onHistoryChange)
   onChangeRef.current = onChange
   onSaveRef.current = onSave
   onSelectionChangeRef.current = onSelectionChange
   onGeometryChangeRef.current = onGeometryChange
+  onHistoryChangeRef.current = onHistoryChange
+
+  const reportHistory = (view: EditorView): void => {
+    const next = {
+      canUndo: undoDepth(view.state) > 0,
+      canRedo: redoDepth(view.state) > 0,
+    }
+    const prev = lastHistoryRef.current
+    if (next.canUndo !== prev.canUndo || next.canRedo !== prev.canRedo) {
+      lastHistoryRef.current = next
+      onHistoryChangeRef.current?.(next)
+    }
+  }
 
   const emitSelection = (view: EditorView): void => {
     const cb = onSelectionChangeRef.current
@@ -274,6 +307,18 @@ export function CodeEditor({
       focus() {
         viewRef.current?.focus()
       },
+      undo() {
+        const view = viewRef.current
+        if (!view) return
+        cmUndo(view)
+        view.focus()
+      },
+      redo() {
+        const view = viewRef.current
+        if (!view) return
+        cmRedo(view)
+        view.focus()
+      },
       getValue() {
         return viewRef.current?.state.doc.toString() ?? ''
       },
@@ -312,6 +357,9 @@ export function CodeEditor({
       if (update.geometryChanged || update.viewportChanged) {
         onGeometryChangeRef.current?.()
       }
+      if (update.docChanged) {
+        reportHistory(update.view)
+      }
     })
 
     // Scrolling alone may not flag geometryChanged; re-anchor overlays on scroll too.
@@ -327,7 +375,7 @@ export function CodeEditor({
       state: EditorState.create({
         doc: value,
         extensions: [
-          history(),
+          historyComp.current.of(history()),
           EditorView.lineWrapping,
           markdown({ base: markdownLanguage }),
           syntaxHighlighting(highlightStyle),
@@ -356,6 +404,7 @@ export function CodeEditor({
     })
     viewRef.current = view
     onReady?.(buildApi())
+    reportHistory(view)
 
     return () => {
       view.destroy()
@@ -363,6 +412,21 @@ export function CodeEditor({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Clear the undo history when the loaded document changes so undo/redo never
+  // crosses file boundaries (the view is reused across chapter switches).
+  const firstDocRef = useRef(true)
+  useEffect(() => {
+    if (firstDocRef.current) {
+      firstDocRef.current = false
+      return
+    }
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({ effects: historyComp.current.reconfigure(history()) })
+    lastHistoryRef.current = { canUndo: false, canRedo: false }
+    onHistoryChangeRef.current?.({ canUndo: false, canRedo: false })
+  }, [docId])
 
   // Controlled sync: push external value changes into the doc, but never clobber
   // local edits — only dispatch when the incoming value actually differs (this

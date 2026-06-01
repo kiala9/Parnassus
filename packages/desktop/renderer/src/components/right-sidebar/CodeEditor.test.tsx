@@ -6,6 +6,10 @@ import { EditorView } from '@codemirror/view'
 import { undo } from '@codemirror/commands'
 import { CodeEditor, type CodeEditorApi } from './CodeEditor'
 
+function viewOf(container: HTMLElement): EditorView {
+  return EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!
+}
+
 // CodeMirror measures layout through ResizeObserver, which jsdom does not provide.
 beforeAll(() => {
   if (!('ResizeObserver' in globalThis)) {
@@ -115,6 +119,34 @@ describe('CodeEditor (CodeMirror 6)', () => {
     undo(view)
     // Undo must NOT revert the doc back to the previously-loaded chapter text.
     expect(api!.getValue()).toBe('chapter B')
+  })
+
+  it('exposes undo/redo through the API and they revert/reapply a user edit', () => {
+    let api: CodeEditorApi | null = null
+    const { container } = render(
+      <CodeEditor value="A" onChange={vi.fn()} onReady={(a) => { api = a }} />,
+    )
+    expect(typeof api!.undo).toBe('function')
+    expect(typeof api!.redo).toBe('function')
+    viewOf(container).dispatch({ changes: { from: 1, insert: 'X' } }) // user edit -> "AX"
+    expect(api!.getValue()).toBe('AX')
+    api!.undo()
+    expect(api!.getValue()).toBe('A')
+    api!.redo()
+    expect(api!.getValue()).toBe('AX')
+  })
+
+  it('reports canUndo/canRedo via onHistoryChange and clears history when docId changes', () => {
+    let hist = { canUndo: false, canRedo: false }
+    const { container, rerender } = render(
+      <CodeEditor value="A" docId="a" onChange={vi.fn()} onHistoryChange={(h) => { hist = h }} />,
+    )
+    // A user edit makes undo available.
+    viewOf(container).dispatch({ changes: { from: 1, insert: 'X' } })
+    expect(hist.canUndo).toBe(true)
+    // Switching files (docId change) must reset the per-file undo timeline.
+    rerender(<CodeEditor value="B doc" docId="b" onChange={vi.fn()} onHistoryChange={(h) => { hist = h }} />)
+    expect(hist.canUndo).toBe(false)
   })
 
   it('still accepts programmatic replaceRange while readOnly (③ streaming writes)', () => {

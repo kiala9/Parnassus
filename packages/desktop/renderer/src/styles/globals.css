@@ -1349,6 +1349,22 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font:400 10.5px var(--font-sans);color:var(--text-4);
 }
 .rs-editor-meta-dot{opacity:.5}
+.rs-editor-toolbtns{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto}
+.rs-editor-toolbtn{
+  flex:0 0 auto;
+  display:inline-flex;align-items:center;justify-content:center;
+  color:var(--text-3);
+  background:transparent;
+  border:1px solid var(--border-default);
+  border-radius:5px;
+  padding:3px;
+  line-height:0;
+  cursor:pointer;
+  transition:background .12s ease, color .12s ease, opacity .12s ease;
+}
+.rs-editor-toolbtn:hover:not(:disabled){background:var(--surface-hover);color:var(--text-1)}
+.rs-editor-toolbtn:active:not(:disabled){background:var(--surface-hover-strong)}
+.rs-editor-toolbtn:disabled{color:var(--text-4);opacity:.45;cursor:default}
 .rs-editor-save-btn{
   flex:0 0 auto;
   display:inline-flex;align-items:center;justify-content:center;
