@@ -1,5 +1,6 @@
 import { createContext, useCallback, useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import type { LogLine } from '../../../shared/ipc-contract'
+import type { RouterDecisionEvent } from '@muses/writing-contracts'
 
 const MAX_LINES = 200
 
@@ -63,6 +64,28 @@ function compactLlmReason(line: Extract<LogLine, { kind: 'llm-call' }>): string 
   return [status, reason].filter(Boolean).join(' · ')
 }
 
+/**
+ * Materialize a router.decision event into a renderer log line so the routing
+ * "trace" pillar is visible in the UI (LogsDivision + the text-filtered
+ * SettingsLogsPage), not just in .swarm/decisions.jsonl on disk. Rendered as an
+ * info `text` row tagged `router`: "<agent> → <model>（专属·<beat> | 默认）".
+ */
+export function routerDecisionToLine(event: RouterDecisionEvent): LogLine {
+  const time = new Date(event.timestamp).toISOString().slice(11, 19)
+  const route = event.resolved.matched
+    ? event.query.chapterTag
+      ? `专属·${event.query.chapterTag}`
+      : '专属'
+    : '默认'
+  return {
+    kind: 'text',
+    level: 'info',
+    time,
+    src: 'router',
+    text: `${event.query.agent} → ${event.resolved.model}（${route}）`,
+  }
+}
+
 function optionalStringField<T extends object>(
   value: T,
   key: string,
@@ -111,6 +134,10 @@ export function LogsProvider({ children }: { children: ReactNode }) {
           src: event.source,
           text: `${event.source}: ${event.reason}`,
         })
+        return
+      }
+      if (event.type === 'router.decision') {
+        pushBoundedLine(setLines, routerDecisionToLine(event))
         return
       }
       if (event.type !== 'llm.call') return
