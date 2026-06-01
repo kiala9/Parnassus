@@ -2960,15 +2960,24 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color:var(--text-3);
 }
 .rev-actions{
-  display:flex;gap:8px;justify-content:flex-end;
+  display:flex;gap:8px;justify-content:flex-end;align-items:center;
   margin-top:4px;
 }
-.rev-accept,.rev-run{
-  font:500 11.5px var(--font-sans);
-  padding:5px 12px;
-  border-radius:var(--r-sm);
-  cursor:pointer;
-  transition:background var(--t-fast),color var(--t-fast),transform var(--t-fast);
+/* Compact icon button that expands to reveal its label on hover/focus. */
+.rev-btn{
+  display:inline-flex;align-items:center;justify-content:center;
+  padding:6px;border-radius:var(--r-sm);cursor:pointer;
+  font:500 11.5px var(--font-sans);line-height:1;
+  transition:background var(--t-fast),color var(--t-fast),border-color var(--t-fast),transform var(--t-fast);
+}
+.rev-btn svg{flex:none;display:block}
+.rev-btn-label{
+  max-width:0;opacity:0;overflow:hidden;white-space:nowrap;
+  transition:max-width .22s ease,opacity .16s ease,margin-left .2s ease;
+}
+.rev-btn:hover .rev-btn-label,
+.rev-btn:focus-visible .rev-btn-label{
+  max-width:12em;opacity:1;margin-left:6px;
 }
 .rev-accept{
   background:transparent;
@@ -2978,7 +2987,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .rev-accept:hover{background:var(--surface-hover);border-color:var(--border-default)}
 .rev-run{
   background:var(--brand);
-  border:none;
+  border:1px solid transparent;
   color:#fff;
   box-shadow:0 1px 3px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.18);
 }
@@ -2998,10 +3007,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   margin-right:auto; /* cluster the revert buttons left, away from accept/run */
 }
 .rev-revert{
-  font:500 11.5px var(--font-sans);
-  padding:5px 12px;border-radius:var(--r-sm);cursor:pointer;
   background:transparent;border:1px solid var(--border);color:var(--text-2);
-  transition:background var(--t-fast),border-color var(--t-fast);
 }
 .rev-revert:hover{background:var(--surface-hover);border-color:var(--border-default)}
 .rev-revert-strong{border-color:var(--brand);color:var(--text-1)}

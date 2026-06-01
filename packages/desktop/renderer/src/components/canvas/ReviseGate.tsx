@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react'
 import type { RendererEvents } from '../../../../shared/ipc-contract'
+import { IconUndo, IconStar, IconCheck, IconRevise } from '../icons'
 
 export type AuditReport = RendererEvents['event:revise-gate-pending']['auditReport']
 
@@ -98,42 +99,52 @@ export function ReviseGate({ auditReport, onResolve, onOpenComments }: ReviseGat
             })}
         </ul>
       )}
+      {/* Compact icon buttons that expand to their full label on hover/focus,
+          so four actions fit the narrow gate without crowding. */}
       <div className="rev-actions">
         {(canRevert || canRevertBest) && (
           <div className="rev-actions-left">
             {canRevert && (
               <button
                 type="button"
-                className={`rev-revert${worse ? ' rev-revert-strong' : ''}`}
+                className={`rev-btn rev-revert${worse ? ' rev-revert-strong' : ''}`}
                 onClick={() => onResolve('revert')}
+                aria-label="回到上一稿"
               >
-                回到上一稿
+                <IconUndo size={15} />
+                <span className="rev-btn-label">回到上一稿</span>
               </button>
             )}
             {canRevertBest && (
               <button
                 type="button"
-                className="rev-revert rev-revert-best"
+                className="rev-btn rev-revert rev-revert-best"
                 onClick={() => onResolve('revert-best')}
+                aria-label={`回到最优稿 · ${best!.overallScore}分`}
               >
-                回到最优稿 · {best!.overallScore}分
+                <IconStar size={15} filled />
+                <span className="rev-btn-label">回到最优稿 · {best!.overallScore}分</span>
               </button>
             )}
           </div>
         )}
         <button
           type="button"
-          className="rev-accept"
+          className="rev-btn rev-accept"
           onClick={() => onResolve('skip')}
+          aria-label="接受现稿"
         >
-          接受现稿
+          <IconCheck size={15} />
+          <span className="rev-btn-label">接受现稿</span>
         </button>
         <button
           type="button"
-          className="rev-run"
+          className="rev-btn rev-run"
           onClick={() => onResolve('run')}
+          aria-label="运行 Revise"
         >
-          运行 Revise
+          <IconRevise size={15} />
+          <span className="rev-btn-label">运行 Revise</span>
         </button>
       </div>
     </section>
