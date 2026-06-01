@@ -2,7 +2,7 @@ import {
   existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync,
 } from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import type { Prompt, PromptMeta } from '../../shared/ipc-contract'
 
 // ── frontmatter parser (intentionally tiny) ─────────────────────────────────
@@ -34,6 +34,15 @@ export function serializeWithFrontmatter(meta: Record<string, string | undefined
 const BUNDLED_DIR = 'bundled'
 const EDITOR_DIR = 'editor-presets'
 const CUSTOM_DIR = 'custom'
+// Records the builtin content hash that was last seeded for each file, so init()
+// can re-seed builtin presets the user has NOT modified when the packaged builtin
+// changes — without clobbering edits or re-creating deletes. Lives at the prompts
+// root (outside the bundled/editor/custom dirs so it is never loaded as a prompt).
+const SEED_MANIFEST = '.seed-manifest.json'
+
+function hashContent(content: string): string {
+  return createHash('sha1').update(content, 'utf-8').digest('hex')
+}
 
 export interface PromptStoreOptions {
   userDataDir: string                    // <userData>, will store at <userData>/prompts/...
@@ -48,8 +57,9 @@ export function createPromptStore(options: PromptStoreOptions) {
   }
 
   async function init(): Promise<void> {
-    // Seed: if <userData>/prompts/ doesn't exist, copy all builtin trees.
-    // If it exists, leave alone (do NOT re-seed deleted files; respect user agency).
+    // Seed: if <userData>/prompts/ doesn't exist, copy all builtin trees and
+    // record a baseline manifest. If it exists, re-seed builtin presets the user
+    // has not modified (do NOT re-seed deleted files; do NOT clobber edits).
     const promptsExists = existsSync(promptsRoot)
     if (!promptsExists) {
       mkdirSync(path.join(promptsRoot, BUNDLED_DIR), { recursive: true })
@@ -57,10 +67,82 @@ export function createPromptStore(options: PromptStoreOptions) {
       mkdirSync(path.join(promptsRoot, CUSTOM_DIR), { recursive: true })
       copyDir(path.join(options.builtinDir, BUNDLED_DIR), path.join(promptsRoot, BUNDLED_DIR))
       copyDir(path.join(options.builtinDir, EDITOR_DIR), path.join(promptsRoot, EDITOR_DIR))
+      writeManifest(buildBuiltinManifest())
     } else {
       // Ensure custom dir exists even on partial install
       mkdirSync(path.join(promptsRoot, CUSTOM_DIR), { recursive: true })
+      reseedUnmodified()
     }
+  }
+
+  // ── seed manifest + re-seed-if-untouched ──────────────────────────────────
+
+  function builtinFiles(): Array<{ relPath: string; abs: string }> {
+    const out: Array<{ relPath: string; abs: string }> = []
+    for (const dir of [BUNDLED_DIR, EDITOR_DIR]) {
+      const absDir = path.join(options.builtinDir, dir)
+      if (!existsSync(absDir)) continue
+      for (const name of readdirSync(absDir)) {
+        if (!name.endsWith('.md')) continue
+        out.push({ relPath: `${dir}/${name}`, abs: path.join(absDir, name) })
+      }
+    }
+    return out
+  }
+
+  function manifestPath(): string {
+    return path.join(promptsRoot, SEED_MANIFEST)
+  }
+
+  function readManifest(): Record<string, string> {
+    if (!existsSync(manifestPath())) return {}
+    try {
+      const parsed = JSON.parse(readFileSync(manifestPath(), 'utf-8'))
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {}
+    } catch {
+      return {}
+    }
+  }
+
+  function writeManifest(manifest: Record<string, string>): void {
+    writeFileSync(manifestPath(), `${JSON.stringify(manifest, null, 2)}\n`, 'utf-8')
+  }
+
+  function buildBuiltinManifest(): Record<string, string> {
+    const manifest: Record<string, string> = {}
+    for (const f of builtinFiles()) {
+      manifest[f.relPath] = hashContent(readFileSync(f.abs, 'utf-8'))
+    }
+    return manifest
+  }
+
+  function reseedUnmodified(): void {
+    const prev = readManifest()
+    const next: Record<string, string> = { ...prev }
+    for (const f of builtinFiles()) {
+      const builtinContent = readFileSync(f.abs, 'utf-8')
+      const builtinHash = hashContent(builtinContent)
+      const userAbs = path.join(promptsRoot, f.relPath)
+      if (!existsSync(userAbs)) {
+        // User deleted this builtin — respect the delete, never re-create.
+        delete next[f.relPath]
+        continue
+      }
+      const userHash = hashContent(readFileSync(userAbs, 'utf-8'))
+      const seededHash = prev[f.relPath]
+      if (seededHash !== undefined && userHash === seededHash && builtinHash !== seededHash) {
+        // Untouched since the last seed AND the builtin changed → propagate.
+        writeFileSync(userAbs, builtinContent, 'utf-8')
+        next[f.relPath] = builtinHash
+      } else if (seededHash === undefined) {
+        // Legacy install (no baseline): establish one without overwriting, so
+        // future builtin changes are detectable. A file that differs from the
+        // current builtin (user-edited OR stale) is treated as user-owned.
+        next[f.relPath] = builtinHash
+      }
+      // else: user-modified (userHash !== seededHash) → leave; keep old baseline.
+    }
+    writeManifest(next)
   }
 
   function copyDir(src: string, dest: string): void {

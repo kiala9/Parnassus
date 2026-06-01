@@ -76,6 +76,61 @@ describe('promptStore.init seeding (P4-3 T1)', () => {
     await store.init()
     expect(existsSync(path.join(userDataDir, 'prompts', 'bundled', 'kimi-prov.md'))).toBe(false)
   })
+
+  // ── re-seed-on-update (preset seed-once-never-update fix) ──────────────────
+  // Helper: a controlled builtin tree we can mutate to simulate a shipped update.
+  function makeFakeBuiltin(label: string, body: string): string {
+    const builtinDir = path.join(tmpRoot, `builtin-${label}`)
+    mkdirSync(path.join(builtinDir, 'bundled'), { recursive: true })
+    mkdirSync(path.join(builtinDir, 'editor-presets'), { recursive: true })
+    writeFileSync(
+      path.join(builtinDir, 'editor-presets', 'expand.md'),
+      `---\nlabel: Expand\nkind: editor-preset\n---\n${body}\n`,
+      'utf-8',
+    )
+    return builtinDir
+  }
+
+  it('re-seeds an untouched builtin preset when the builtin content changes', async () => {
+    const { createPromptStore } = await import('./prompt-store')
+    const builtinDir = makeFakeBuiltin('reseed', 'OLD body')
+    const store = createPromptStore({ userDataDir, builtinDir })
+    await store.init()
+
+    const userCopy = path.join(userDataDir, 'prompts', 'editor-presets', 'expand.md')
+    expect(readFileSync(userCopy, 'utf-8')).toContain('OLD body')
+
+    // user does NOT touch their copy; a new app version ships a new builtin body
+    writeFileSync(
+      path.join(builtinDir, 'editor-presets', 'expand.md'),
+      '---\nlabel: Expand\nkind: editor-preset\n---\nNEW body {选区}\n',
+      'utf-8',
+    )
+    await store.init()
+
+    expect(readFileSync(userCopy, 'utf-8')).toContain('NEW body {选区}')
+  })
+
+  it('preserves a user-modified preset even when the builtin changes', async () => {
+    const { createPromptStore } = await import('./prompt-store')
+    const builtinDir = makeFakeBuiltin('preserve', 'OLD body')
+    const store = createPromptStore({ userDataDir, builtinDir })
+    await store.init()
+
+    const userCopy = path.join(userDataDir, 'prompts', 'editor-presets', 'expand.md')
+    // user edits their copy
+    writeFileSync(userCopy, 'MY OWN edited body', 'utf-8')
+    // builtin also ships a new version
+    writeFileSync(
+      path.join(builtinDir, 'editor-presets', 'expand.md'),
+      '---\nlabel: Expand\nkind: editor-preset\n---\nNEW builtin body\n',
+      'utf-8',
+    )
+    await store.init()
+
+    // user's edit must win — never clobber a modified preset
+    expect(readFileSync(userCopy, 'utf-8')).toBe('MY OWN edited body')
+  })
 })
 
 describe('promptStore CRUD (P4-3 T1)', () => {
