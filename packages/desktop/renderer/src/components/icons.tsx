@@ -379,3 +379,33 @@ export function IconChevron({ size = 16 }: { size?: number }) {
     </svg>
   )
 }
+
+export const IconTarget = (p: IconProps) => (
+  <Ic {...p}>
+    <circle cx="8" cy="8" r="6" strokeWidth="1.35" />
+    <circle cx="8" cy="8" r="3" strokeWidth="1.35" />
+    <circle cx="8" cy="8" r="0.7" fill="currentColor" stroke="none" />
+  </Ic>
+)
+
+export const IconLock = (p: IconProps) => (
+  <Ic {...p}>
+    <rect x="3" y="7" width="10" height="6.5" rx="1.6" strokeWidth="1.35" />
+    <path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconClock = (p: IconProps) => (
+  <Ic {...p}>
+    <circle cx="8" cy="8" r="6" strokeWidth="1.35" />
+    <path d="M8 4.6V8l2.4 1.5" strokeWidth="1.35" />
+  </Ic>
+)
+
+export const IconAlertTriangle = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M7 2.8 1.9 12a1.3 1.3 0 0 0 1.1 2h10a1.3 1.3 0 0 0 1.1-2L9 2.8a1.2 1.2 0 0 0-2 0z" strokeWidth="1.35" />
+    <line x1="8" y1="6.3" x2="8" y2="9.4" strokeWidth="1.35" />
+    <circle cx="8" cy="11.4" r="0.2" fill="currentColor" stroke="currentColor" strokeWidth="0.7" />
+  </Ic>
+)

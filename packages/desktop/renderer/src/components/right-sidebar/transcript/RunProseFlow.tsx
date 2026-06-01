@@ -1,5 +1,7 @@
 import { IconActivity } from '../../icons.js'
 import { AuditCard } from './AuditCard.js'
+import { PlanCards, PlanSkeleton } from './PlanCards.js'
+import { parsePlanMemo } from './plan-memo.js'
 import { ProseLines } from './ProseLines.js'
 import { StageMark } from './StageMark.js'
 import type { AnchoredIssue, RunView, StageView } from './run-view.js'
@@ -49,16 +51,24 @@ function StageBlock({
         </button>
       )}
       <UnplacedIssues issues={unplacedIssues} />
-      <ProseLines
-        lines={stage.textLines}
-        flaggedLines={flagged}
-        cursorOnLast={live && stage.running && isLastStage}
-        lineAfter={(line) =>
-          byLine.get(line)?.map((anchored) => (
-            <AuditCard key={anchored.issue.id} issue={anchored.issue} />
-          ))
-        }
-      />
+      {(() => {
+        const isPlanner = stage.agent === 'planner'
+        if (isPlanner && stage.running) return <PlanSkeleton />
+        const plan = isPlanner ? parsePlanMemo(stage.textLines.join('\n')) : null
+        if (plan) return <PlanCards plan={plan} />
+        return (
+          <ProseLines
+            lines={stage.textLines}
+            flaggedLines={flagged}
+            cursorOnLast={live && stage.running && isLastStage}
+            lineAfter={(line) =>
+              byLine.get(line)?.map((anchored) => (
+                <AuditCard key={anchored.issue.id} issue={anchored.issue} />
+              ))
+            }
+          />
+        )
+      })()}
     </section>
   )
 }
