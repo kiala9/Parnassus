@@ -79,7 +79,16 @@ export function RightSidebar({ activeSessionId }: RightSidebarProps) {
         onChange={(id) => setActive(id as typeof active)}
       />
       <div className="rs-pane-content">
-        {active === 'transcript' && <TranscriptDivision />}
+        {/* Bug 1 (keep-alive): the transcript holds live-run state (streaming
+            text + thinking-token counter) in component-local state inside
+            useRunEvents. Conditionally unmounting it on every division switch
+            reset that state (counter → 0, streaming truncated) because the
+            live subscription re-subscribes from scratch with no backfill.
+            Keep it mounted and hide it with CSS instead so a running chapter
+            keeps accumulating while the user is on another division. */}
+        <div className={`rs-keepalive${active === 'transcript' ? '' : ' rs-hidden'}`}>
+          <TranscriptDivision />
+        </div>
         {active === 'files' && <FilesDivision onSelectFile={handleSelectFile} />}
         {active === 'editor' && <EditorDivision bookId={bookId} />}
         {active === 'diff' && <DiffDivision />}

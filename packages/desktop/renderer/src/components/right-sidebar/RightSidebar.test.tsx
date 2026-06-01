@@ -70,4 +70,26 @@ describe('RightSidebar History→Transcript run open', () => {
     expect(await screen.findByText('历史正文')).toBeInTheDocument()
     expect(screen.queryByText(/尚无运行/)).not.toBeInTheDocument()
   })
+
+  it('keeps the transcript mounted when switching to another division (Bug 1 keep-alive)', async () => {
+    render(
+      <RightSidebarProvider>
+        <EditorTabsProvider scope={{ kind: 'scratch' }}>
+          <RunTabsProvider>
+            <RightSidebar activeSessionId={null} />
+          </RunTabsProvider>
+        </EditorTabsProvider>
+      </RightSidebarProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Session History/i }))
+    fireEvent.click(await screen.findByText(/第 0012 章/))
+    expect(await screen.findByText('历史正文')).toBeInTheDocument()
+
+    // Switch away to another division. With conditional unmounting the
+    // transcript (and its accumulated run state) would be torn down; the
+    // keep-alive wrapper keeps it in the DOM (hidden) so it survives.
+    fireEvent.click(screen.getByRole('button', { name: /Session History/i }))
+    expect(screen.getByText('历史正文')).toBeInTheDocument()
+  })
 })
