@@ -46,12 +46,10 @@ function stripExtractSuffix(relPath: string): string {
 
 const EMPTY: SelectionState = { selRect: null, selText: '', selRects: [] }
 
-type PromptWithDispatch = Prompt & { dispatch?: 'rewrite' | 'compose' }
-
 function editorPromptDispatch(prompt: Prompt | undefined): 'rewrite' | 'compose' {
-  const withDispatch = prompt as PromptWithDispatch | undefined
-  if (withDispatch?.dispatch === 'compose' || withDispatch?.dispatch === 'rewrite') {
-    return withDispatch.dispatch
+  // Explicit dispatch frontmatter wins; otherwise infer from id/label/desc.
+  if (prompt?.dispatch === 'compose' || prompt?.dispatch === 'rewrite') {
+    return prompt.dispatch
   }
 
   const id = prompt?.id.toLowerCase() ?? ''

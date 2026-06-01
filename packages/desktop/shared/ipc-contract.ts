@@ -204,6 +204,9 @@ export interface PromptMeta {
   role?: 'system' | 'plan' | 'sideChat'
   desc?: string
   group?: string
+  /** Editor-preset routing: 'compose' → composer pipeline, 'rewrite' → in-place
+   *  rewrite. Optional; when absent the renderer infers from id/label/desc. */
+  dispatch?: 'rewrite' | 'compose'
   filePath: string                       // relative path under prompts root, e.g. 'bundled/system-default.md'
 }
 

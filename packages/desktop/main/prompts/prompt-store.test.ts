@@ -111,6 +111,31 @@ describe('promptStore.init seeding (P4-3 T1)', () => {
     expect(readFileSync(userCopy, 'utf-8')).toContain('NEW body {选区}')
   })
 
+  it('parses a dispatch frontmatter field into the prompt (rewrite/compose)', async () => {
+    const { createPromptStore } = await import('./prompt-store')
+    const builtinDir = path.join(tmpRoot, 'builtin-dispatch')
+    mkdirSync(path.join(builtinDir, 'bundled'), { recursive: true })
+    mkdirSync(path.join(builtinDir, 'editor-presets'), { recursive: true })
+    writeFileSync(
+      path.join(builtinDir, 'editor-presets', 'critique.md'),
+      '---\nlabel: 评点\nkind: editor-preset\ndispatch: compose\n---\nbody\n',
+      'utf-8',
+    )
+    writeFileSync(
+      path.join(builtinDir, 'editor-presets', 'expand.md'),
+      '---\nlabel: Expand\nkind: editor-preset\ndispatch: bogus\n---\nbody\n',
+      'utf-8',
+    )
+    const store = createPromptStore({ userDataDir, builtinDir })
+    await store.init()
+
+    const critique = await store.get('critique')
+    expect(critique?.dispatch).toBe('compose')
+    // invalid values are ignored (only rewrite/compose are accepted)
+    const expand = await store.get('expand')
+    expect(expand?.dispatch).toBeUndefined()
+  })
+
   it('preserves a user-modified preset even when the builtin changes', async () => {
     const { createPromptStore } = await import('./prompt-store')
     const builtinDir = makeFakeBuiltin('preserve', 'OLD body')

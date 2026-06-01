@@ -180,6 +180,7 @@ export function createPromptStore(options: PromptStoreOptions) {
       }
       if (meta.desc) p.desc = meta.desc
       if (meta.group) p.group = meta.group
+      if (meta.dispatch === 'rewrite' || meta.dispatch === 'compose') p.dispatch = meta.dispatch
       result.push(p)
     }
     return result
@@ -219,6 +220,7 @@ export function createPromptStore(options: PromptStoreOptions) {
     if (next.role) frontmatter.role = next.role
     if (next.desc) frontmatter.desc = next.desc
     if (next.group) frontmatter.group = next.group
+    if (next.dispatch) frontmatter.dispatch = next.dispatch
     writeFileSync(fileAbs(cur.filePath), serializeWithFrontmatter(frontmatter, body), 'utf-8')
     return next
   }
