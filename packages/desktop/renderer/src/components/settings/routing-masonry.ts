@@ -14,7 +14,10 @@ export interface AgentCard {
   isPlaceholder: boolean;
 }
 
-const PLACEHOLDER_AGENTS = new Set<AgentName>(["planner", "composer", "consolidator"]);
+// No placeholder agents anymore: planner + consolidator are real LLM agents
+// (promoted out of "待设计部确认"); composer was removed from ROUTABLE_AGENTS
+// entirely (deterministic, no LLM). The mechanism is kept for future use.
+const PLACEHOLDER_AGENTS = new Set<AgentName>();
 export function isPlaceholderAgent(agent: AgentName): boolean {
   return PLACEHOLDER_AGENTS.has(agent);
 }

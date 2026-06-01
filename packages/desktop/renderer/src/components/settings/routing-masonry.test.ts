@@ -48,10 +48,9 @@ describe("routing-masonry", () => {
     expect(noCtx.some((s) => /K$/.test(s.text))).toBe(false);
   });
 
-  it("isPlaceholderAgent flags only planner/composer/consolidator", () => {
-    expect(isPlaceholderAgent("planner")).toBe(true);
-    expect(isPlaceholderAgent("composer")).toBe(true);
-    expect(isPlaceholderAgent("consolidator")).toBe(true);
+  it("isPlaceholderAgent flags no agents (planner + consolidator promoted, composer removed)", () => {
+    expect(isPlaceholderAgent("planner")).toBe(false);
+    expect(isPlaceholderAgent("consolidator")).toBe(false);
     expect(isPlaceholderAgent("writer")).toBe(false);
   });
 

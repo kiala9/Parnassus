@@ -53,17 +53,20 @@ beforeEach(() => {
 });
 
 describe("SettingsRoutingPage (muse-card read path)", () => {
-  it("renders one card per routable agent (9), each muse name shown", async () => {
+  it("renders one card per routable agent (8), each muse name shown", async () => {
     render(<SettingsRoutingPage />);
     expect(await screen.findByText("厄拉托")).toBeInTheDocument();
-    for (const muse of ["卡利俄佩", "波吕许谟尼亚", "克利俄", "墨尔波墨涅", "忒耳普西科瑞", "欧忒耳佩", "塔利亚", "乌拉尼亚"]) {
+    for (const muse of ["卡利俄佩", "波吕许谟尼亚", "克利俄", "墨尔波墨涅", "忒耳普西科瑞", "欧忒耳佩", "乌拉尼亚"]) {
       expect(screen.getByText(muse)).toBeInTheDocument();
     }
+    // 塔利亚 (composer) is no longer a routable card.
+    expect(screen.queryByText("塔利亚")).toBeNull();
   });
 
-  it("placeholder agents carry the 待设计部确认 marker (3 of them)", async () => {
+  it("no agents carry the 待设计部确认 marker (planner + consolidator promoted)", async () => {
     render(<SettingsRoutingPage />);
-    expect(await screen.findAllByText("待设计部确认")).toHaveLength(3);
+    await screen.findByText("厄拉托");
+    expect(screen.queryAllByText("待设计部确认")).toHaveLength(0);
   });
 
   it("writer card shows primary model first and resolves its display name", async () => {

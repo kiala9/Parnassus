@@ -1,6 +1,11 @@
 import type { AgentName } from "./agent.js";
 import type { ChapterTag } from "./routing.js";
 
+// NOTE: `composer` is intentionally NOT here. The composer agent is a
+// deterministic context-assembly step (NO LLM CALL — see writing-agents/
+// composer.ts), so binding a model/reasoning to it would be a no-op. It stays
+// in AgentNameSchema (the pipeline still invokes it internally) but is not a
+// routable card. planner + consolidator ARE real LLM agents and remain routable.
 export const ROUTABLE_AGENTS = [
   "writer",
   "architect",
@@ -9,7 +14,6 @@ export const ROUTABLE_AGENTS = [
   "reconciler",
   "auditor",
   "planner",
-  "composer",
   "consolidator",
 ] as const satisfies readonly AgentName[];
 
@@ -62,12 +66,6 @@ export const AGENT_META: Record<(typeof ROUTABLE_AGENTS)[number], AgentMeta> = {
     role: "Planner",
     desc: "章节规划与节奏铺排",
     tone: "oklch(0.61 0.13 130)",
-  },
-  composer: {
-    muse: "塔利亚",
-    role: "Composer",
-    desc: "组织生成章节初稿片段",
-    tone: "oklch(0.62 0.15 90)",
   },
   consolidator: {
     muse: "乌拉尼亚",

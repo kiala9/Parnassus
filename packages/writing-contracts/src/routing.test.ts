@@ -124,7 +124,7 @@ describe("reasoningEffort field", () => {
 });
 
 describe("routing agent metadata", () => {
-  it("exports the nine top-level routable agents", () => {
+  it("exports the eight top-level routable agents (composer is deterministic, not routed)", () => {
     expect(ROUTABLE_AGENTS).toEqual([
       "writer",
       "architect",
@@ -133,7 +133,6 @@ describe("routing agent metadata", () => {
       "reconciler",
       "auditor",
       "planner",
-      "composer",
       "consolidator",
     ]);
   });
