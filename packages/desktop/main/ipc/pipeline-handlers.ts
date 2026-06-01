@@ -1012,10 +1012,11 @@ function launchRecoveryRun(args: {
   abortedRunIds.delete(runId)
   bookManager.markRunInFlight(true)
 
-  const focusedWindow = BrowserWindow.getFocusedWindow()
-    ?? BrowserWindow.getAllWindows()[0]
-    ?? null
+  let focusedWindow: BrowserWindow | null = null
   try {
+    focusedWindow = BrowserWindow.getFocusedWindow()
+      ?? BrowserWindow.getAllWindows()[0]
+      ?? null
     const internals = args.current.pipeline as unknown as PipelineInternals
     const recorder = new RunRecorder({
       runId,
@@ -1073,6 +1074,12 @@ function launchRecoveryRun(args: {
     if (activeRecorder) activeRecorder = null
     try {
       args.current.pipeline.setStreamSink(null)
+    } catch {
+      // Best-effort cleanup; preserve the original setup failure.
+    }
+    try {
+      const internals = args.current.pipeline as unknown as PipelineInternals
+      internals.runArchiveStore.finalizeRun(meta)
     } catch {
       // Best-effort cleanup; preserve the original setup failure.
     }

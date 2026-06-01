@@ -985,6 +985,44 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const retry = handlers.get('pipeline:retry-staged-stage')!
     await expect(retry(null, { runId })).rejects.toThrow(/broadcast failed/)
 
+    expect(store.readMeta(runId).status).toBe('staged')
+    expect(bookManager.isRunInFlight()).toBe(false)
+  })
+
+  it('cleans up active run if recovery window lookup throws', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let auditCalls = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({
+        chapterTitle: 'T',
+        chapterText: '正文草稿足够长'.repeat(50),
+      }),
+      audit: async () => {
+        auditCalls += 1
+        if (auditCalls === 1) throw new Error('auditor JSON failed')
+        return fullChapterAuditReport
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+    expect(store.readMeta(runId).status).toBe('staged')
+
+    const { bookManager } = await import('../book/book-manager')
+    let inFlight = false
+    vi.mocked(bookManager.isRunInFlight).mockImplementation(() => inFlight)
+    vi.mocked(bookManager.markRunInFlight).mockImplementation((next) => { inFlight = next })
+    vi.mocked(electronState.browserWindow.getFocusedWindow).mockImplementationOnce(() => {
+      throw new Error('window lookup failed')
+    })
+
+    const retry = handlers.get('pipeline:retry-staged-stage')!
+    await expect(retry(null, { runId })).rejects.toThrow(/window lookup failed/)
+
+    expect(store.readMeta(runId).status).toBe('staged')
     expect(bookManager.isRunInFlight()).toBe(false)
   })
 })
