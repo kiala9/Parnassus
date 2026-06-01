@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeAll, describe, it, expect, vi, beforeEach } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { EditorDivision } from './EditorDivision'
 import { EditorTabsProvider } from '../../hooks/use-editor-tabs'
 import { RightSidebarProvider } from '../../hooks/use-right-sidebar'
@@ -170,6 +170,52 @@ describe('EditorDivision', () => {
     await waitFor(() => {
       expect(container.querySelector('.cm-editor')).toBeTruthy()
       expect(container.querySelector('.cm-content')?.textContent).toContain('body paragraph')
+    })
+  })
+
+  function chapterFileState(): UiState {
+    return {
+      openTabs: [],
+      activeTabId: null,
+      editorTabs: {
+        openFiles: [{ id: 't2', relPath: '.swarm/chapters/0001/text.md' }],
+        activeFileId: 't2',
+      },
+    }
+  }
+
+  it('renders a Save button in the meta bar for chapter files', async () => {
+    ;(window as unknown as { muses: MusesMock }).muses.uiState.read = vi.fn(async () => chapterFileState())
+    const { container } = render(
+      <RightSidebarProvider>
+        <EditorTabsProvider scope={{ kind: 'book', bookId: 'bk1' }}>
+          <EditorDivision bookId="bk1" />
+        </EditorTabsProvider>
+      </RightSidebarProvider>,
+    )
+    await waitFor(() => {
+      expect(container.querySelector('.cm-content')?.textContent).toContain('body paragraph')
+    })
+    expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument()
+  })
+
+  it('Ctrl+S saves the chapter (calls fs.writeFile) without the editor being focused', async () => {
+    ;(window as unknown as { muses: MusesMock }).muses.uiState.read = vi.fn(async () => chapterFileState())
+    const { container } = render(
+      <RightSidebarProvider>
+        <EditorTabsProvider scope={{ kind: 'book', bookId: 'bk1' }}>
+          <EditorDivision bookId="bk1" />
+        </EditorTabsProvider>
+      </RightSidebarProvider>,
+    )
+    await waitFor(() => {
+      expect(container.querySelector('.cm-content')?.textContent).toContain('body paragraph')
+    })
+    const writeFile = (window as unknown as { muses: MusesMock }).muses.fs.writeFile!
+    writeFile.mockClear()
+    fireEvent.keyDown(document, { key: 's', ctrlKey: true })
+    await waitFor(() => {
+      expect(writeFile).toHaveBeenCalledWith('bk1', '.swarm/chapters/0001/text.md', expect.any(String))
     })
   })
 })

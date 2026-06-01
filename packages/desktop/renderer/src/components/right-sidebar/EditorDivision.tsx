@@ -254,6 +254,27 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
     }
   }, [rewrite.state, rewrite.stop, rewrite.reject, rewrite.accept])
 
+  // Division-scoped Ctrl/Cmd+S. CodeEditor binds Mod-s too, but only fires while
+  // the editor surface itself is focused; this catches the save anywhere in the
+  // editor pane (prompt panel, toolbar, etc.) and stops the browser save dialog.
+  // Skips when CodeEditor already handled it (defaultPrevented) to avoid a double
+  // write.
+  const saveChapterRef = useRef<() => void>(() => {})
+  saveChapterRef.current = () => {
+    if (!isChapterFile || locked) return
+    void write.save(localContent)
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.key === 's' || e.key === 'S') || !(e.metaKey || e.ctrlKey)) return
+      if (e.defaultPrevented) return
+      e.preventDefault()
+      saveChapterRef.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
   const handleSendPrompt = async (params: {
     promptId: string
     instruction: string
@@ -392,6 +413,20 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
             <>
               <span className="rs-editor-meta-dot">·</span>
               <span className="rs-editor-meta-error">{error.message}</span>
+            </>
+          )}
+          {isChapterFile && !loading && (
+            <>
+              <span style={{ flex: 1 }} />
+              <button
+                type="button"
+                className="rs-editor-save-btn"
+                onClick={() => { void write.save(localContent) }}
+                disabled={!isDirty || write.saving || locked}
+                title="保存 (Ctrl+S)"
+              >
+                保存
+              </button>
             </>
           )}
         </div>
