@@ -34,6 +34,7 @@ import type { Router } from "../routing/router.js";
 import type { SnapshotStore } from "../snapshot/snapshot-store.js";
 import { applyDelta, detectCrossVersionDrift } from "../diff/apply-delta.js";
 import { AgentRegistry, type AgentContext, type AgentDelta } from "./agent-registry.js";
+import { dispatchAgent, type AgentDispatchRequest } from "./agent-dispatcher.js";
 import type { AgentRuntime } from "../llm/agent-runtime.js";
 import { PipelineStateMachine } from "./state-machine.js";
 import { genId, nowIso } from "../util/id.js";
@@ -236,6 +237,24 @@ export class Pipeline {
 
   phase(): PipelinePhase {
     return this.sm.phase();
+  }
+
+  /**
+   * P7-1: run a single agent once, outside the chapter state machine.
+   * Used by the orchestrator IPC handler. Reuses this pipeline's registry,
+   * router, runtime, bus and bookId; never reads or transitions phase.
+   */
+  async dispatchStandalone(req: AgentDispatchRequest): Promise<unknown> {
+    return dispatchAgent(
+      {
+        registry: this.registry,
+        router: this.router,
+        runtime: this.runtime,
+        bus: this.bus,
+        bookId: this.bookId,
+      },
+      req,
+    );
   }
 
   chapter(): number {
