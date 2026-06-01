@@ -505,5 +505,86 @@ describe('providerStore', () => {
       const providerStore = await loadProviderStore()
       expect(() => providerStore.setRoutingConfig({} as any)).toThrow()
     })
+
+    // Regression: saveProfiles used `store.store = { schemaVersion, profiles }`,
+    // which replaces the ENTIRE persisted document and so silently deleted the
+    // sibling `routing-config` key. Any provider write (add / removeModel /
+    // setEnabled / writeLastTest) wiped the whole router config — on the next
+    // read getRoutingConfig() saw raw=undefined and handed back an empty
+    // default (agents:{}). User repro: bind a model to Reviser, delete that
+    // provider's models, reopen Router page → all routes gone.
+    it('keeps the routing config after a provider write (no store clobber)', async () => {
+      const providerStore = await loadProviderStore()
+      providerStore.setRoutingConfig({
+        schemaVersion: 2,
+        agents: {
+          reviser: {
+            models: [
+              {
+                id: 'reviser-primary',
+                provider: 'anthropic',
+                model: 'claude-opus-4',
+                primary: true,
+                tags: [],
+                temperature: 0.7,
+              },
+            ],
+          },
+        },
+        defaults: { provider: 'anthropic', model: 'claude-sonnet-4', temperature: 0.7 },
+        allowStyleClassMixing: false,
+      })
+
+      // The exact user flow: a provider gets edited (here: delete its model).
+      providerStore.add(makeProfile())
+      providerStore.removeModel('provider-1', 'test-model')
+
+      const cfg = providerStore.getRoutingConfig()
+      expect(cfg.agents.reviser?.models).toHaveLength(1)
+      expect(cfg.agents.reviser?.models?.[0]?.model).toBe('claude-opus-4')
+    })
+
+    it('keeps the routing config across the v0 → v1 profile migration', async () => {
+      ;(global as any).__setStoreRaw?.({
+        // v0-shaped profile triggers the migration path in loadProfiles()
+        profiles: [
+          {
+            id: 'p1',
+            label: 'P1',
+            baseURL: 'https://x/v1',
+            encryptedApiKey: 'E',
+            defaultModel: 'm',
+            temperature: 0.7,
+            isActive: true,
+          },
+        ],
+        'routing-config': {
+          schemaVersion: 2,
+          agents: {
+            writer: {
+              models: [
+                {
+                  id: 'w1',
+                  provider: 'anthropic',
+                  model: 'claude-opus-4',
+                  primary: true,
+                  tags: [],
+                  temperature: 0.8,
+                },
+              ],
+            },
+          },
+          defaults: { provider: 'anthropic', model: 'claude-sonnet-4', temperature: 0.7 },
+          allowStyleClassMixing: false,
+        },
+      })
+      const providerStore = await loadProviderStore()
+
+      // First read migrates profiles v0 → v1 (the path that did store.store = …).
+      providerStore.list()
+
+      const cfg = providerStore.getRoutingConfig()
+      expect(cfg.agents.writer?.models?.[0]?.model).toBe('claude-opus-4')
+    })
   })
 })

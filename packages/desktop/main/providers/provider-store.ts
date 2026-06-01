@@ -112,7 +112,7 @@ function loadProfiles(): StoredProfileV1[] {
   }
   // Persist upgraded shape so next read is fast-path
   const migrated = applyKnownPresetMigrations(upgraded)
-  store.store = { schemaVersion: SCHEMA_VERSION, profiles: migrated.profiles }
+  saveProfiles(migrated.profiles)
   return migrated.profiles
 }
 
@@ -139,8 +139,13 @@ function isValidV1Profile(p: unknown): boolean {
   )
 }
 
+// Write only the profile-owned keys. Must NOT use `store.store = {…}`: that
+// setter replaces the ENTIRE persisted document, which silently deletes the
+// sibling `routing-config` key (router config lives in the same electron-store
+// file under a different key). Setting each key individually preserves it.
 function saveProfiles(profiles: StoredProfileV1[]): void {
-  store.store = { schemaVersion: SCHEMA_VERSION, profiles }
+  store.set('schemaVersion', SCHEMA_VERSION)
+  store.set('profiles', profiles)
 }
 
 function applyKnownPresetMigrations(
