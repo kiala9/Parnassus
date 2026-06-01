@@ -114,7 +114,10 @@ export function useEditorRewrite({
     setState('idle')
     setError(null)
     streamIdRef.current = null
-  }, [])
+    // Collapse the leftover selection (the streamed/reverted span stays selected
+    // after a rewrite) so the selection toolbar doesn't linger when we go idle.
+    editorApi?.collapseSelection()
+  }, [editorApi])
 
   const accept = useCallback(() => {
     resetSession()

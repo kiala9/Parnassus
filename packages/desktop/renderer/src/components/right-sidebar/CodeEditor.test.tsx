@@ -149,6 +149,17 @@ describe('CodeEditor (CodeMirror 6)', () => {
     expect(hist.canUndo).toBe(false)
   })
 
+  it('collapseSelection clears the active selection (so the selection toolbar hides)', () => {
+    let api: CodeEditorApi | null = null
+    const { container } = render(
+      <CodeEditor value="make me bold" onChange={vi.fn()} onReady={(a) => { api = a }} />,
+    )
+    viewOf(container).dispatch({ selection: { anchor: 8, head: 12 } })
+    expect(api!.getSelection()).not.toBeNull()
+    api!.collapseSelection()
+    expect(api!.getSelection()).toBeNull()
+  })
+
   it('still accepts programmatic replaceRange while readOnly (③ streaming writes)', () => {
     let api: CodeEditorApi | null = null
     render(<CodeEditor value="locked text" onChange={vi.fn()} readOnly onReady={(a) => { api = a }} />)

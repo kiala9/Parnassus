@@ -70,6 +70,8 @@ export interface CodeEditorApi {
   focus(): void
   undo(): void
   redo(): void
+  /** Collapse any active selection to a cursor (so the selection toolbar hides). */
+  collapseSelection(): void
   getValue(): string
   /** Viewport rect of a doc position (caret-style, width 0). null if not laid out. */
   coordsAtPos(pos: number): SelectionRect | null
@@ -318,6 +320,12 @@ export function CodeEditor({
         if (!view) return
         cmRedo(view)
         view.focus()
+      },
+      collapseSelection() {
+        const view = viewRef.current
+        if (!view) return
+        const head = view.state.selection.main.head
+        view.dispatch({ selection: { anchor: head, head } })
       },
       getValue() {
         return viewRef.current?.state.doc.toString() ?? ''
