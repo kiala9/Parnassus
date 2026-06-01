@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { IconActivity } from '../../icons.js'
 import { AuditCard } from './AuditCard.js'
 import { PlanCards, PlanSkeleton } from './PlanCards.js'
@@ -41,6 +42,21 @@ function StageBlock({
   const flagged = stage.inlineIssues.map((ai) => ai.line).filter((line): line is number => line != null)
   const byLine = issuesByLine(stage.inlineIssues)
 
+  // Planner memo → structured cards. Parse is memoized on the joined text so a
+  // completed planner stage isn't re-parsed on every delta of later stages.
+  const isPlanner = stage.agent === 'planner'
+  const planText = isPlanner ? stage.textLines.join('\n') : ''
+  const plan = useMemo(
+    () => (isPlanner && planText ? parsePlanMemo(planText) : null),
+    [isPlanner, planText],
+  )
+  // Live runs never emit `stage-exited`, so `stage.running` stays true for the
+  // whole run — it alone can't tell us the planner finished. Show the skeleton
+  // only while the planner is the actively-streaming tail (mirrors how the
+  // blinking cursor gates on `running && isLastStage`); once a later stage
+  // starts (or in replayed history) the parsed memo renders as cards.
+  const plannerStreaming = isPlanner && stage.running && isLastStage
+
   return (
     <section className="tx-stage-block" aria-label={`${stage.agent} ${stage.stage}`}>
       <StageMark stage={stage.stage} agent={stage.agent} anchorId={stage.anchorId} />
@@ -51,24 +67,22 @@ function StageBlock({
         </button>
       )}
       <UnplacedIssues issues={unplacedIssues} />
-      {(() => {
-        const isPlanner = stage.agent === 'planner'
-        if (isPlanner && stage.running) return <PlanSkeleton />
-        const plan = isPlanner ? parsePlanMemo(stage.textLines.join('\n')) : null
-        if (plan) return <PlanCards plan={plan} />
-        return (
-          <ProseLines
-            lines={stage.textLines}
-            flaggedLines={flagged}
-            cursorOnLast={live && stage.running && isLastStage}
-            lineAfter={(line) =>
-              byLine.get(line)?.map((anchored) => (
-                <AuditCard key={anchored.issue.id} issue={anchored.issue} />
-              ))
-            }
-          />
-        )
-      })()}
+      {plannerStreaming ? (
+        <PlanSkeleton />
+      ) : plan ? (
+        <PlanCards plan={plan} />
+      ) : (
+        <ProseLines
+          lines={stage.textLines}
+          flaggedLines={flagged}
+          cursorOnLast={live && stage.running && isLastStage}
+          lineAfter={(line) =>
+            byLine.get(line)?.map((anchored) => (
+              <AuditCard key={anchored.issue.id} issue={anchored.issue} />
+            ))
+          }
+        />
+      )}
     </section>
   )
 }

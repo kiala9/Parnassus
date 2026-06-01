@@ -251,12 +251,42 @@ describe('transcript presentational', () => {
     expect(screen.getByText('林秋试探赵四')).toBeInTheDocument()
   })
 
-  it('RunProseFlow shows the skeleton while the planner stage is running', () => {
+  it('RunProseFlow shows the skeleton while the planner stage is the running tail', () => {
     const { container } = render(
       <RunProseFlow view={wrapView(plannerStage(true, MINI_MEMO.split('\n')))} live />,
     )
     expect(container.querySelector('.tx-plan-skeleton')).toBeTruthy()
     expect(screen.queryByText('Chapter Plan')).not.toBeInTheDocument()
+  })
+
+  // Regression: live runs never emit stage-exited, so the planner stage stays
+  // running:true for the whole run. Once a later stage exists the planner is no
+  // longer the tail and must render cards (not stay stuck on the skeleton).
+  it('RunProseFlow renders plan cards for a running planner that is no longer the tail', () => {
+    const writer: StageView = {
+      stage: 'writing',
+      agent: 'writer',
+      anchorId: 'stage-writing-1',
+      textLines: ['正文第一行'],
+      hasThinking: false,
+      thinkingTokens: 0,
+      inlineIssues: [],
+      meta: {},
+      running: true,
+    }
+    const view: RunView = {
+      runId: 'r',
+      chapter: 15,
+      status: 'running',
+      recordingComplete: true,
+      stages: [plannerStage(true, MINI_MEMO.split('\n')), writer],
+      totals: { issues: { block: 0, warn: 0, info: 0 } },
+      unplacedIssues: [],
+    }
+    const { container } = render(<RunProseFlow view={view} live />)
+    expect(container.querySelector('.tx-plan-skeleton')).toBeNull()
+    expect(screen.getByText('Chapter Plan')).toBeInTheDocument()
+    expect(screen.getByText('林秋试探赵四')).toBeInTheDocument()
   })
 
   it('RunProseFlow falls back to ProseLines when a planner memo is malformed', () => {
