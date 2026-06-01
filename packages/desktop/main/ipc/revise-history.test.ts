@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { AuditReport } from '@muses/writing-contracts'
-import { pickBestRoundIndex, reviseGateView } from './revise-history'
+import { pickBestRoundIndex, reviseGateView, rehydrateRounds } from './revise-history'
 
 // Minimal AuditReport factory — only the fields the history logic reads.
 function audit(overallScore: number, blocks = 0): AuditReport {
@@ -68,5 +68,67 @@ describe('reviseGateView', () => {
     const view = reviseGateView(hist, 1)
     expect(view.best).toBeUndefined()
     expect(view.prev?.overallScore).toBe(70)
+  })
+})
+
+// ── rehydrateRounds: rebuild the draft history from the persisted event stream
+// so revert survives a restart/resume (the reported bug). ────────────────────
+function cp(productKind: string, productRef: string) {
+  return { type: 'checkpoint-written', productKind, productRef } as any
+}
+
+describe('rehydrateRounds', () => {
+  // products keyed by ref; chapter-draft has chapterText, revision-draft has revisedText
+  const products: Record<string, unknown> = {
+    'writing-1.json': { chapterTitle: 'T', chapterText: 'draft-0' },
+    'extracting-1.json': { cand: 0 },
+    'reconciling-1.json': { proposalId: 'p0' },
+    'auditing-1.json': audit(85, 0),
+    'revising-1.json': { revisedText: 'draft-1' },
+    'extracting-2.json': { cand: 1 },
+    'reconciling-2.json': { proposalId: 'p1' },
+    'auditing-2.json': audit(70, 2),
+    'revising-2.json': { revisedText: 'draft-2' },
+    'extracting-3.json': { cand: 2 },
+    'reconciling-3.json': { proposalId: 'p2' },
+    'auditing-3.json': audit(78, 0),
+  }
+  const read = (ref: string) => products[ref]
+
+  it('rebuilds one round per audit, pairing the latest text/extractor/proposal', () => {
+    const events = [
+      cp('chapter-draft', 'writing-1.json'),
+      cp('extractor-output', 'extracting-1.json'),
+      cp('reconciler-proposal', 'reconciling-1.json'),
+      cp('audit-report', 'auditing-1.json'),
+      cp('revision-draft', 'revising-1.json'),
+      cp('extractor-output', 'extracting-2.json'),
+      cp('reconciler-proposal', 'reconciling-2.json'),
+      cp('audit-report', 'auditing-2.json'),
+      cp('revision-draft', 'revising-2.json'),
+      cp('extractor-output', 'extracting-3.json'),
+      cp('reconciler-proposal', 'reconciling-3.json'),
+      cp('audit-report', 'auditing-3.json'),
+    ]
+    const rs = rehydrateRounds(events, read)
+    expect(rs.map((r) => r.chapterText)).toEqual(['draft-0', 'draft-1', 'draft-2'])
+    expect(rs.map((r) => r.audit.overallScore)).toEqual([85, 70, 78])
+    expect(rs[2]!.proposal).toEqual({ proposalId: 'p2' })
+    // and the reconstructed history makes revert available + best reachable
+    const view = reviseGateView(rs, rs.length - 1)
+    expect(view.prev?.overallScore).toBe(70) // 回到上一稿
+    expect(view.best?.overallScore).toBe(85) // 回到最优稿 (draft-0)
+  })
+
+  it('skips an audit whose round lacks a proposal (incomplete) rather than crashing', () => {
+    const events = [
+      cp('chapter-draft', 'writing-1.json'),
+      cp('audit-report', 'auditing-1.json'), // no extractor/reconciler yet
+    ]
+    expect(rehydrateRounds(events, read)).toEqual([])
+  })
+
+  it('returns [] when there are no checkpoint events', () => {
+    expect(rehydrateRounds([{ type: 'run-started' } as any], read)).toEqual([])
   })
 })

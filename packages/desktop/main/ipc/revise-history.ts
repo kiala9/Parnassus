@@ -16,6 +16,22 @@ export interface RoundAuditLike {
   readonly audit: AuditReport
 }
 
+/** Structural view of the run-archive events rehydrateRounds reads (the
+ * 'checkpoint-written' entries carry productKind + productRef). */
+export interface CheckpointEventLike {
+  readonly type: string
+  readonly productKind?: string
+  readonly productRef?: string
+}
+
+/** A revise round's full restorable tuple (matches pipeline.loadRevisionSnapshot). */
+export interface RoundSnapshot {
+  chapterText: string
+  extractorCandidates: unknown
+  proposal: unknown
+  audit: AuditReport
+}
+
 function blockCount(report: AuditReport): number {
   return report.issues.filter((i: AuditIssue) => i.severity === 'block').length
 }
@@ -69,4 +85,64 @@ export function reviseGateView(
     ...(prev ? { prev } : {}),
     ...(best ? { best } : {}),
   }
+}
+
+function textOf(product: unknown): string | undefined {
+  if (!product || typeof product !== 'object') return undefined
+  const p = product as { chapterText?: unknown; revisedText?: unknown }
+  if (typeof p.chapterText === 'string') return p.chapterText
+  if (typeof p.revisedText === 'string') return p.revisedText
+  return undefined
+}
+
+/**
+ * Reconstruct the round history from the persisted run-archive event stream so
+ * "回到上一稿" / "回到最优稿" survive a restart/resume — the in-memory rounds[]
+ * is rebuilt empty on resume, which is why the affordance vanished.
+ *
+ * Each `audit-report` checkpoint closes a round, paired with the most recent
+ * draft / extractor / reconciler checkpoint seen so far. Replaying in event
+ * order is retry-proof: a re-run stage simply updates "latest" for its kind.
+ * Rounds missing a proposal or text (incomplete) are skipped.
+ */
+export function rehydrateRounds(
+  events: readonly CheckpointEventLike[],
+  readProduct: (productRef: string) => unknown,
+): RoundSnapshot[] {
+  let latestTextRef: string | undefined
+  let latestExtractorRef: string | undefined
+  let latestProposalRef: string | undefined
+  const rounds: RoundSnapshot[] = []
+
+  for (const ev of events) {
+    if (ev.type !== 'checkpoint-written' || !ev.productRef) continue
+    switch (ev.productKind) {
+      case 'chapter-draft':
+      case 'revision-draft':
+        latestTextRef = ev.productRef
+        break
+      case 'extractor-output':
+        latestExtractorRef = ev.productRef
+        break
+      case 'reconciler-proposal':
+        latestProposalRef = ev.productRef
+        break
+      case 'audit-report': {
+        const audit = readProduct(ev.productRef) as AuditReport | undefined
+        const chapterText = latestTextRef ? textOf(readProduct(latestTextRef)) : undefined
+        const proposal = latestProposalRef ? readProduct(latestProposalRef) : undefined
+        if (!audit || chapterText === undefined || proposal === undefined) break
+        rounds.push({
+          chapterText,
+          extractorCandidates: latestExtractorRef ? readProduct(latestExtractorRef) : undefined,
+          proposal,
+          audit,
+        })
+        break
+      }
+      default:
+        break
+    }
+  }
+  return rounds
 }

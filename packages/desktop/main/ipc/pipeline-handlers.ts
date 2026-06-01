@@ -63,7 +63,7 @@ import type {
   RendererEvents,
 } from '../../shared/ipc-contract'
 import { RunRecorder } from './run-recorder.js'
-import { pickBestRoundIndex, reviseGateView } from './revise-history.js'
+import { pickBestRoundIndex, reviseGateView, rehydrateRounds } from './revise-history.js'
 import {
   handlePurgeStagedRun,
   handleRunsList,
@@ -1597,7 +1597,20 @@ export async function runFullChapter(
       currentAudit = snap.audit
       currentIndex = index
     }
-    seedRound() // round 0
+    if (resume) {
+      // Rebuild the draft history from disk so 回到上一稿 / 回到最优稿 survive a
+      // restart/resume — the in-memory rounds[] would otherwise start empty,
+      // which is why the revert affordance vanished after a restart. Drop the
+      // last rehydrated round: the current draft is re-derived fresh by the
+      // resumed stages above and (re-)appended by seedRound below.
+      const priorEvents = internals.runArchiveStore.readEvents(runId)
+      const rehydrated = rehydrateRounds(priorEvents, (ref) =>
+        internals.runArchiveStore.readCheckpointProduct(runId, ref),
+      )
+      rounds.push(...rehydrated.slice(0, -1))
+      currentIndex = rounds.length - 1
+    }
+    seedRound() // current round (round 0 on a fresh run; resumed draft on resume)
 
     for (;;) {
       const view = reviseGateView(rounds, currentIndex)
