@@ -29,9 +29,11 @@ vi.mock('@earendil-works/pi-ai', async (importOriginal) => {
 import { supportedThinkingLevels } from './reasoning-capability.js'
 
 describe('supportedThinkingLevels', () => {
-  it('returns pi-ai authoritative levels for a deepseek-format model (low/medium collapse out)', () => {
+  it('applies the OC override for opencode-go deepseek-v4 (low/medium now offered)', () => {
     expect(supportedThinkingLevels('opencode-go', 'deepseek-v4-flash')).toEqual([
       'off',
+      'low',
+      'medium',
       'high',
       'xhigh',
     ])

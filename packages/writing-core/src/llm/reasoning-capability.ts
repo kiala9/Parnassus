@@ -11,6 +11,7 @@
 
 import { getModel as piGetModel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { Model } from "@earendil-works/pi-ai";
+import { applyReasoningOverride } from "./reasoning-overrides.js";
 
 export type PiThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
@@ -33,5 +34,6 @@ export function supportedThinkingLevels(
 ): PiThinkingLevel[] {
   const model = looseGetModel(providerLookupKey, modelSlug);
   if (!model) return [];
-  return getSupportedThinkingLevels(model) as PiThinkingLevel[];
+  const patched = applyReasoningOverride(providerLookupKey, modelSlug, model);
+  return getSupportedThinkingLevels(patched) as PiThinkingLevel[];
 }
