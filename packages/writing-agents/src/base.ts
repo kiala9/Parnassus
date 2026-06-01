@@ -76,6 +76,20 @@ export abstract class BaseAgent<TIn, TOut>
     return false;
   }
 
+  /** Max corrective LLM replies after a contract failure (0 disables). */
+  protected get maxSelfRepairs(): number {
+    return 2;
+  }
+
+  /** Build the corrective user instruction for a failed parse. Override per agent. */
+  protected buildCorrectiveMessage(error: unknown, _raw: string, _input: TIn): string {
+    const reason = error instanceof Error ? error.message : String(error);
+    return (
+      `你上一次的输出未通过本阶段的格式/内容校验：${reason}。`
+      + `请仅重新输出本阶段要求的完整结果（保持原有的分节标记 / JSON 结构），不要解释。`
+    );
+  }
+
   async invoke(input: TIn, ctx: AgentContext): Promise<TOut> {
     const prompt = this.loadOwnPrompt();
     const userMessage = this.buildUserMessage(input, ctx);
@@ -126,7 +140,26 @@ export abstract class BaseAgent<TIn, TOut>
       : await ctx.runtime.execute(req);
 
     this.assertRuntimeResultUsable(result);
-    return this.parseResponse(result.content, input, ctx);
+    let raw = result.content;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return this.parseResponse(raw, input, ctx);
+      } catch (parseError) {
+        if (attempt >= this.maxSelfRepairs) throw parseError;
+        const corrective = this.buildCorrectiveMessage(parseError, raw, input);
+        const repairReq = {
+          ...req,
+          messages: [
+            ...messages,
+            { role: "assistant" as const, content: raw },
+            { role: "user" as const, content: corrective },
+          ],
+        };
+        const repaired = await ctx.runtime.execute(repairReq);
+        this.assertRuntimeResultUsable(repaired);
+        raw = repaired.content;
+      }
+    }
   }
 
   private assertRuntimeResultUsable(result: AgentRuntimeResult): void {

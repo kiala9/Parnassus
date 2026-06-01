@@ -111,6 +111,22 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     return lines.join("\n");
   }
 
+  protected override buildCorrectiveMessage(
+    error: unknown,
+    _raw: string,
+    input: WriterInput,
+  ): string {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes("softMin")) {
+      return (
+        `你上一稿字数不足（${msg}）。请在保留已有情节、人物与连贯性的前提下，`
+        + `将本章扩写到约 ${input.targetWords} 字（不少于 0.85×目标字数），`
+        + `重新输出完整章节（保留 === CHAPTER_TITLE === / === CHAPTER_CONTENT === / 结束标记）。`
+      );
+    }
+    return super.buildCorrectiveMessage(error, _raw, input);
+  }
+
   protected override parseResponse(
     raw: string,
     input: WriterInput,

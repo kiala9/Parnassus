@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AgentContext } from "@muses/writing-core";
+import type { AgentContext, AgentRuntimeRequest } from "@muses/writing-core";
 import { ContractViolationError, EventBus } from "@muses/writing-core";
 import type { RouteSpec } from "@muses/writing-contracts";
 import type { ComposerOutput } from "./composer.js";
@@ -195,6 +195,42 @@ describe("WriterAgent — output completeness gate", () => {
       chapterTitle: "标题",
       chapterText: "太短。",
     });
+  });
+
+  it("asks corrective replies to expand softMin failures to the target word count", async () => {
+    const { ctx, provider } = buildHarness();
+    const calls: AgentRuntimeRequest[] = [];
+    const repairedText = "足够长的正文".repeat(20);
+    const responses = [
+      cannedResponse({
+        title: "标题",
+        chapterText: "太短。",
+        includeEnd: true,
+      }),
+      cannedResponse({
+        title: "标题",
+        chapterText: repairedText,
+        includeEnd: true,
+      }),
+    ];
+    provider.whenAgent("你是一位专业的中文网文作家", (req) => {
+      calls.push(req);
+      return responses[Math.min(calls.length - 1, responses.length - 1)] ?? responses[0];
+    });
+
+    const agent = new WriterAgent();
+    const out = await agent.invoke(
+      buildInput({ targetWords: 1000, softMin: 20 }),
+      ctx,
+    );
+
+    expect(out.chapterText).toBe(repairedText);
+    expect(calls).toHaveLength(2);
+    const corrective = calls[1]?.messages.at(-1)?.content;
+    expect(corrective).toContain("扩写");
+    expect(corrective).toContain("1000");
+    expect(corrective).toContain("=== CHAPTER_TITLE ===");
+    expect(corrective).toContain("=== CHAPTER_CONTENT ===");
   });
 
   it("accepts CHAPTER_CONTENT with CHAPTER_END at or above softMin and strips the sentinel", async () => {

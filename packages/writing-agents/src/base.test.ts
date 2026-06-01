@@ -21,12 +21,58 @@ class MinimalAgent extends BaseAgent<{ readonly memo: string }, string> {
   }
 }
 
+class RepairTestAgent extends BaseAgent<{ readonly memo: string }, string> {
+  override readonly name: AgentName = "planner";
+  parseCalls = 0;
+
+  protected override buildUserMessage(input: { readonly memo: string }): string {
+    return input.memo;
+  }
+
+  protected override parseResponse(raw: string): string {
+    this.parseCalls += 1;
+    if (raw.includes("BAD")) {
+      throw new Error("bad");
+    }
+    return raw;
+  }
+}
+
 function okResult(content: string): AgentRuntimeResult {
   return {
     content,
     sessionId: "base-test-session",
     tokens: { prompt: 1, completion: 1 },
   };
+}
+
+type RuntimeSequenceItem = string | AgentRuntimeResult | Error;
+
+function makeSequencedRuntime(sequence: readonly RuntimeSequenceItem[]): {
+  readonly runtime: MockAgentRuntime;
+  readonly calls: AgentRuntimeRequest[];
+} {
+  const calls: AgentRuntimeRequest[] = [];
+  let index = 0;
+  const runtime = new MockAgentRuntime().onAgent("planner", (req) => {
+    calls.push(req);
+    const item = sequence[Math.min(index, sequence.length - 1)];
+    index += 1;
+    if (item === undefined) {
+      throw new Error("makeSequencedRuntime requires at least one result");
+    }
+    if (item instanceof Error) {
+      throw item;
+    }
+    return typeof item === "string" ? okResult(item) : item;
+  });
+  return { runtime, calls };
+}
+
+function makeAbortError(): Error {
+  const error = new Error("aborted");
+  error.name = "AbortError";
+  return error;
 }
 
 function buildCtx(runtime: MockAgentRuntime): AgentContext {
@@ -66,5 +112,63 @@ describe("BaseAgent", () => {
     expect(captured.at(-1)?.content).toContain("继续");
     expect(captured.at(-1)?.content).toContain("完整】的最终结果");
     expect(captured.at(-1)?.content).toContain("可以重述已经写好的部分");
+  });
+
+  it("retries parseResponse via corrective reply up to 2 times then succeeds", async () => {
+    const sequenced = makeSequencedRuntime(["BAD", "BAD", "OK"]);
+    const agent = new RepairTestAgent();
+
+    const out = await agent.invoke({ memo: "repair" }, buildCtx(sequenced.runtime));
+
+    expect(out).toBe("OK");
+    expect(sequenced.calls).toHaveLength(3);
+    expect(sequenced.calls[1]?.messages.slice(-2).map((m) => m.role)).toEqual([
+      "assistant",
+      "user",
+    ]);
+    expect(sequenced.calls[1]?.messages.at(-2)?.content).toBe("BAD");
+    expect(sequenced.calls[1]?.messages.at(-1)?.content).toContain("未通过");
+  });
+
+  it("gives up after maxSelfRepairs and rethrows the parse error", async () => {
+    const sequenced = makeSequencedRuntime(["BAD", "BAD", "BAD"]);
+    const agent = new RepairTestAgent();
+
+    await expect(agent.invoke({ memo: "repair" }, buildCtx(sequenced.runtime)))
+      .rejects.toThrow("bad");
+    expect(sequenced.calls).toHaveLength(3);
+  });
+
+  it("does not retry assertRuntimeResultUsable failures (stopReason=length)", async () => {
+    const sequenced = makeSequencedRuntime([
+      { ...okResult("x"), stopReason: "length" } as AgentRuntimeResult,
+    ]);
+    const agent = new RepairTestAgent();
+
+    await expect(agent.invoke({ memo: "repair" }, buildCtx(sequenced.runtime)))
+      .rejects.toThrow(/stopReason=length/);
+    expect(sequenced.calls).toHaveLength(1);
+    expect(agent.parseCalls).toBe(0);
+  });
+
+  it("propagates runtime abort during corrective reply", async () => {
+    const sequenced = makeSequencedRuntime(["BAD", makeAbortError()]);
+    const agent = new RepairTestAgent();
+
+    await expect(agent.invoke({ memo: "repair" }, buildCtx(sequenced.runtime)))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(sequenced.calls).toHaveLength(2);
+    expect(agent.parseCalls).toBe(1);
+  });
+
+  it("parses first-time-valid output exactly once without corrective calls", async () => {
+    const sequenced = makeSequencedRuntime(["OK"]);
+    const agent = new RepairTestAgent();
+
+    const out = await agent.invoke({ memo: "repair" }, buildCtx(sequenced.runtime));
+
+    expect(out).toBe("OK");
+    expect(sequenced.calls).toHaveLength(1);
+    expect(agent.parseCalls).toBe(1);
   });
 });
