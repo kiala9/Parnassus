@@ -2,7 +2,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventBus, InMemoryRunArchiveStore, type Pipeline } from '@muses/writing-core'
+import {
+  ContractViolationError,
+  EventBus,
+  InMemoryRunArchiveStore,
+  type Pipeline,
+} from '@muses/writing-core'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
   BookBibleDraft,
@@ -817,6 +822,35 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
     expect(pipeline.resetAfterAbort).toHaveBeenCalled()
     expect(pipeline.phase()).toBe('idle')
+  })
+
+  it("a softMin-staged writing run offers release and captures the draft checkpoint", async () => {
+    const store = new InMemoryRunArchiveStore()
+    const shortText = "短".repeat(600)
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => {
+        throw new ContractViolationError("WriterAgent: chapterText below softMin (600 < 2550)", {
+          releasable: true,
+          product: { chapterTitle: "标题", chapterText: shortText },
+        })
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 7 }) as { runId: string }
+    await waitForRunEnded()
+
+    const meta = store.readMeta(runId)
+    expect(meta.status).toBe("staged")
+    expect(meta.staged?.reason).toBe("contract-violation")
+    expect(meta.staged?.availableActions).toContain("release")
+    const cp = store.readCheckpoints(runId).find((c) => c.productKind === "chapter-draft")
+    expect(cp?.status).toBe("failed")
+    expect(store.readCheckpointProduct(runId, cp!.productRef)).toMatchObject({
+      chapterText: shortText,
+    })
   })
 
   it('retry from auditing re-runs audit + downstream without re-running writer/extractor/reconciler', async () => {

@@ -8,7 +8,12 @@ import type {
   RunArchiveStore,
   SnapshotStore,
 } from '@muses/writing-core'
-import { PipelineAbortError, STAGE_ORDER, stageOrdinal } from '@muses/writing-core'
+import {
+  ContractViolationError,
+  PipelineAbortError,
+  STAGE_ORDER,
+  stageOrdinal,
+} from '@muses/writing-core'
 import type {
   AuditModule,
   AuditReport,
@@ -65,6 +70,7 @@ import {
 import {
   buildResumeFromCheckpoints,
   extractStagePartial,
+  isReleasableDraft,
   latestCheckpoint,
   stageProductKind,
   type ResumePlan,
@@ -1126,6 +1132,7 @@ export async function runFullChapter(
   let errorReported = false
   let errorWasAbort = false
   let stagedInfo: RunStagedInfo | null = null
+  let releasableProduct: { chapterTitle: string; chapterText: string } | null = null
 
   const current = bookManager.getCurrent()
   if (!current) {
@@ -1224,6 +1231,7 @@ export async function runFullChapter(
 
   const reportPipelineError = (error: unknown): void => {
     errorReported = true
+    releasableProduct = readReleasableProduct(error) ?? releasableProduct
     const phase = safePhase(pipeline)
     const message = messageFromUnknown(error)
     stagedInfo = makeStageErrorInfo(phase, message)
@@ -1233,6 +1241,19 @@ export async function runFullChapter(
       message,
       retriable: isRetriableError(error),
     })
+  }
+
+  const readReleasableProduct = (
+    error: unknown,
+  ): { chapterTitle: string; chapterText: string } | null => {
+    if (
+      error instanceof ContractViolationError
+      && error.releasable
+      && isReleasableDraft(error.product)
+    ) {
+      return error.product
+    }
+    return null
   }
 
   const callPipeline = async <T>(
@@ -1535,6 +1556,7 @@ export async function runFullChapter(
       stagedInfo = makeCancelledStagedInfo(safePhase(pipeline))
     } else if (!(error instanceof ReportedPipelineError) && !errorReported) {
       errorReported = true
+      releasableProduct = readReleasableProduct(error) ?? releasableProduct
       const phase = safePhase(pipeline)
       const message = messageFromUnknown(error)
       stagedInfo = makeStageErrorInfo(phase, message)
@@ -1560,6 +1582,36 @@ export async function runFullChapter(
     const totals = terminalTotals ?? makeRunTotals(startedAt, totalTokens, totalCostUsd)
     flushPendingStageExits()
     pipeline.setStreamSink(null)
+    if (terminated === 'staged' && releasableProduct) {
+      const attempt = (
+        latestCheckpoint(
+          internals.runArchiveStore.readCheckpoints(runId),
+          'chapter-draft',
+        )?.attempt ?? 0
+      ) + 1
+      activeRecorder?.checkpoint({
+        checkpoint: {
+          runId,
+          chapter: input.chapter,
+          stage: 'writing',
+          agent: 'writer',
+          attempt,
+          status: 'failed',
+          productKind: 'chapter-draft',
+          productRef: `checkpoints/writing-attempt-${attempt}.json`,
+          startedAt: 0,
+          endedAt: Math.max(0, Date.now() - startedAt),
+        },
+        productJson: releasableProduct,
+        productText: releasableProduct.chapterText,
+      })
+      if (stagedInfo && !stagedInfo.availableActions.includes('release')) {
+        stagedInfo = {
+          ...stagedInfo,
+          availableActions: [...stagedInfo.availableActions, 'release'],
+        }
+      }
+    }
     try {
       if (terminated === 'completed') {
         activeRecorder?.finalize('completed', totals)
