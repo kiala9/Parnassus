@@ -28,8 +28,7 @@ export function extractStagePartial(
 ): string {
   const events = store.readEvents(runId);
   let startIdx = 0;
-  for (let i = 0; i < events.length; i += 1) {
-    const event = events[i];
+  for (const [i, event] of events.entries()) {
     if (
       (event.type === "stage-retry-started" || event.type === "stage-resume-started")
       && event.stage === stage
@@ -39,8 +38,7 @@ export function extractStagePartial(
   }
 
   let out = "";
-  for (let i = startIdx; i < events.length; i += 1) {
-    const event = events[i];
+  for (const event of events.slice(startIdx)) {
     if (event.type === "delta" && event.stage === stage && event.kind === "text") {
       out += event.text;
     }
