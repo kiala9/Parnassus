@@ -40,6 +40,15 @@ vi.mock('@earendil-works/pi-ai', () => ({
         contextWindow: 200000, maxTokens: 8192, reasoning: true, input: ['text', 'image'],
       }
     }
+    if (provider === 'opencode-go' && slug === 'deepseek-v4-pro') {
+      return {
+        id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', api: 'openai-completions',
+        provider: 'opencode-go', baseUrl: 'https://opencode.ai/zen/go/v1',
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 200000, maxTokens: 8192, reasoning: true, input: ['text'],
+        thinkingLevelMap: { minimal: null, low: null, medium: null, high: 'high', xhigh: 'max' },
+      }
+    }
     return undefined
   }),
 }))
@@ -48,6 +57,7 @@ const presets: readonly PresetConfig[] = [
   { id: 'openai', oauthProviderKey: 'openai-codex' },
   { id: 'anthropic', oauthProviderKey: 'anthropic' },
   { id: 'deepseek' },
+  { id: 'opencode-go' },
 ]
 const presetLookup = (id: string) => presets.find(p => p.id === id)
 
@@ -254,5 +264,16 @@ describe('getModelHandle', () => {
     expect(result.apiKey).toBe('sk-ant-api-YYY')
     expect(result.oauth).toBeUndefined()
     expect(result.model).toMatchObject({ api: 'anthropic-messages', provider: 'anthropic' })
+  })
+
+  it('12. applies the reasoning override to an opencode-go deepseek-v4 handle', () => {
+    const profile: ProviderConfig = {
+      id: 'p-ocg', kind: 'preset', presetId: 'opencode-go',
+      baseURL: 'https://opencode.ai/zen/go/v1', apiKeySource: 'manual', apiKey: 'sk-x',
+    }
+    const handle = getModelHandle(profile, 'deepseek-v4-pro', presetLookup)
+    expect((handle.model as { thinkingLevelMap?: Record<string, unknown> }).thinkingLevelMap).toEqual({
+      minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'max',
+    })
   })
 })

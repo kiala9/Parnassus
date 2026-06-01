@@ -8,6 +8,7 @@
 
 import { getModel as piGetModel } from '@earendil-works/pi-ai';
 import type { Model } from '@earendil-works/pi-ai';
+import { applyReasoningOverride } from './reasoning-overrides.js';
 
 /**
  * Union of API transports we return from getModelHandle:
@@ -166,10 +167,14 @@ export function getModelHandle(
   // piGetModel returns undefined and we fall through to manual construction.
   // Using the looseGetModel widened cast (file-level): worst case pi-ai sees a
   // string that misses its registry, which is the no-op case we explicitly handle.
-  const piHit =
+  const piHitRaw =
     profile.kind === 'preset' && profile.presetId
       ? looseGetModel(profile.presetId, modelSlug)
       : undefined;
+  const piHit =
+    piHitRaw && profile.presetId
+      ? applyReasoningOverride(profile.presetId, modelSlug, piHitRaw)
+      : piHitRaw;
 
   // Native Anthropic Messages transport (NOT openai-completions). pi-ai
   // uses x-api-key for sk-ant-api... keys; sk-ant-oat... would be OAuth (handled above).
