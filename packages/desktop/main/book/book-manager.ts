@@ -181,10 +181,16 @@ class DefaultBookManager implements BookManager {
     const snapshotStore = new FileSystemSnapshotStore({ rootDir })
     const archiveStore = new FileSystemArchiveStore({ rootDir })
     const runArchiveStore = new FsRunArchiveStore({ rootDir })
+    // Seed the Router from the persisted routing config so per-agent muse-card
+    // selections (and the class-mixing toggle) take effect on the FIRST run
+    // after open — not only after an in-session routing edit (the
+    // onRoutingChanged listener in the constructor). `defaults` still tracks
+    // the live active-provider selection rather than the persisted defaults.
+    const routingConfig = providerStore.getRoutingConfig()
     const router = new Router(
       {
         schemaVersion: 2,
-        agents: {},
+        agents: routingConfig.agents,
         defaults: {
           provider: activeProfile.id,
           model: chosenModel.slug,
@@ -193,7 +199,7 @@ class DefaultBookManager implements BookManager {
             ? { maxTokens: activeProfile.maxTokens }
             : {}),
         },
-        allowStyleClassMixing: false,
+        allowStyleClassMixing: routingConfig.allowStyleClassMixing,
       },
       {
         bus,

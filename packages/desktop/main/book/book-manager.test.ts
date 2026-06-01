@@ -109,6 +109,12 @@ const testState = vi.hoisted(() => ({
     bus,
   })),
   routingListeners: new Set<(cfg: any) => void>(),
+  routingConfig: {
+    schemaVersion: 2,
+    agents: {},
+    defaults: { provider: 'provider-1', model: 'test-model', temperature: 0.7 },
+    allowStyleClassMixing: false,
+  } as any,
   hostBusEvents: [] as unknown[],
   hostBus: {
     emit: vi.fn((event: unknown) => {
@@ -281,11 +287,13 @@ vi.mock('../providers/provider-store', () => ({
   providerStore: {
     getActive: vi.fn((): MockProviderProfile | null => testState.activeProfile),
     getDefaultLLM: vi.fn((): MockDefaultLLM | null => testState.defaultLLM),
+    getRoutingConfig: vi.fn(() => testState.routingConfig),
     onRoutingChanged: vi.fn((cb: any) => {
       testState.routingListeners.add(cb)
       return () => testState.routingListeners.delete(cb)
     }),
     setRoutingConfig: vi.fn((cfg: any) => {
+      testState.routingConfig = cfg
       for (const cb of testState.routingListeners) {
         cb(cfg)
       }
@@ -405,6 +413,12 @@ describe('bookManager', () => {
     testState.buildAgentRuntime.mockClear()
     testState.hostBusEvents.length = 0
     testState.hostBus.emit.mockClear()
+    testState.routingConfig = {
+      schemaVersion: 2,
+      agents: {},
+      defaults: { provider: 'provider-1', model: 'test-model', temperature: 0.7 },
+      allowStyleClassMixing: false,
+    }
   })
 
   afterEach(async () => {
@@ -822,5 +836,35 @@ describe('bookManager', () => {
     const after = (bookManager.getCurrent()!.pipeline as any).router.config
     expect(after.agents.writer.models).toHaveLength(1)
     expect(after.agents.writer.models[0].model).toBe('claude-opus-4')
+  })
+
+  it('seeds the router from persisted routing config on open (per-agent muses + class-mixing)', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+
+    testState.routingConfig = {
+      schemaVersion: 2,
+      agents: {
+        writer: {
+          models: [
+            { id: 'w1', provider: 'anthropic', model: 'claude-opus-4', primary: true, tags: [] },
+          ],
+        },
+      },
+      defaults: { provider: 'provider-1', model: 'test-model', temperature: 0.7 },
+      allowStyleClassMixing: true,
+    }
+
+    await bookManager.open(rootDir)
+
+    const cfg = (bookManager.getCurrent()!.pipeline as any).router.config
+    // Per-agent muse-card config must apply on the FIRST run after open,
+    // not only after an in-session routing edit (the onRoutingChanged path).
+    expect(cfg.agents).toHaveProperty('writer')
+    expect(cfg.agents.writer.models[0].model).toBe('claude-opus-4')
+    expect(cfg.allowStyleClassMixing).toBe(true)
+    // defaults still derive from the active provider, not the persisted config.
+    expect(cfg.defaults).toMatchObject({ provider: 'provider-1', model: 'test-model' })
   })
 })
