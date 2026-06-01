@@ -894,6 +894,56 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(cp?.status).toBe("released")
   })
 
+  it('continues release if stage released broadcast throws', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const shortText = '短'.repeat(600)
+    const extractSpy = vi.fn(async () => ({ candidates: [] }))
+    const pipeline = makeFullChapterPipeline({
+      store,
+      extract: extractSpy,
+      write: async () => {
+        throw new ContractViolationError('WriterAgent: chapterText below softMin (600 < 2550)', {
+          releasable: true,
+          product: { chapterTitle: '标题', chapterText: shortText },
+        })
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 7 }) as { runId: string }
+    await waitForRunEnded()
+    expect(store.readMeta(runId).staged?.availableActions).toContain('release')
+
+    fakeBroadcast.mockClear()
+    const { bookManager } = await import('../book/book-manager')
+    let inFlight = false
+    vi.mocked(bookManager.isRunInFlight).mockImplementation(() => inFlight)
+    vi.mocked(bookManager.markRunInFlight).mockImplementation((next) => { inFlight = next })
+    fakeBroadcast.mockImplementation((_win, channel) => {
+      if (channel === 'event:stage-released') throw new Error('broadcast failed')
+    })
+
+    const release = handlers.get('pipeline:release-staged-stage')!
+    await release(null, { runId })
+    expect(bookManager.isRunInFlight()).toBe(true)
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(store.readMeta(runId).status).toBe('completed')
+    expect(extractSpy).toHaveBeenCalledTimes(1)
+    expect(
+      store.readEvents(runId).some((event) => event.type === 'stage-released'),
+    ).toBe(true)
+    const cp = store.readCheckpoints(runId).find((checkpoint) => (
+      checkpoint.productKind === 'chapter-draft'
+    ))
+    expect(cp?.status).toBe('released')
+    expect(bookManager.isRunInFlight()).toBe(false)
+  })
+
   it('retry from auditing re-runs audit + downstream without re-running writer/extractor/reconciler', async () => {
     const store = new InMemoryRunArchiveStore()
     let auditCalls = 0

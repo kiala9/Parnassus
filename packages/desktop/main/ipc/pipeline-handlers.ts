@@ -413,14 +413,18 @@ export function registerPipelineHandlers(
       const focusedWindow = BrowserWindow.getFocusedWindow()
         ?? BrowserWindow.getAllWindows()[0]
         ?? null
-      broadcast(focusedWindow, 'event:stage-released', {
-        runId: input.runId,
-        chapter: meta.chapter,
-        stage: 'writing',
-        attempt: draftCp.attempt,
-        reason,
-        productRef: draftCp.productRef,
-      })
+      try {
+        broadcast(focusedWindow, 'event:stage-released', {
+          runId: input.runId,
+          chapter: meta.chapter,
+          stage: 'writing',
+          attempt: draftCp.attempt,
+          reason,
+          productRef: draftCp.productRef,
+        })
+      } catch {
+        // UI release notifications are best-effort; archive boundaries must stand.
+      }
       launchRecoveryRun({
         runId: input.runId,
         meta,
