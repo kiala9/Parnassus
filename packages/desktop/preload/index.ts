@@ -117,6 +117,12 @@ const api = {
         draftIndex,
       } satisfies IpcRequest['pipeline:read-bookbible-draft']),
   },
+  orchestrator: {
+    dispatchAgent: (
+      input: IpcRequest['orchestrator:dispatch-agent'],
+    ): Promise<IpcResponse['orchestrator:dispatch-agent']> =>
+      ipcRenderer.invoke('orchestrator:dispatch-agent', input),
+  },
   provider: {
     list: (): Promise<ProviderProfile[]> => ipcRenderer.invoke('provider:list'),
     listPresets: (): Promise<PresetProvider[]> => ipcRenderer.invoke('provider:list-presets'),
