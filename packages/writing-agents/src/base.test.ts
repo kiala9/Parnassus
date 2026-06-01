@@ -7,7 +7,7 @@ import {
   type AgentRuntimeResult,
 } from "@muses/writing-core";
 import type { AgentName, ResolvedRoute } from "@muses/writing-contracts";
-import { BaseAgent, tryRepairJson } from "./base.js";
+import { BaseAgent, tryRepairJson, extractFrontmatterAndBody } from "./base.js";
 
 class MinimalAgent extends BaseAgent<{ readonly memo: string }, string> {
   override readonly name: AgentName = "planner";
@@ -121,6 +121,40 @@ describe("BaseAgent", () => {
     expect(tryRepairJson('{"note":"x ,}","ok":true}')).toBeNull();
     expect(tryRepairJson('{"a":[1,2,]}')).toBe('{"a":[1,2]}');
     expect(tryRepairJson("not json")).toBeNull();
+  });
+
+  it("extractFrontmatterAndBody parses raw (un-fenced) frontmatter", () => {
+    const raw = "---\nchapter: 15\ngoal: 推动冲突\n---\n\n## 正文\nbody";
+    const { frontmatter, body } = extractFrontmatterAndBody(raw);
+    expect(frontmatter["goal"]).toBe("推动冲突");
+    expect(frontmatter["chapter"]).toBe(15);
+    expect(body).toBe("## 正文\nbody");
+  });
+
+  it("extractFrontmatterAndBody strips a surrounding ``` code fence before parsing", () => {
+    // Observed in the wild: dsv4 wraps the whole memo in a markdown fence, so
+    // the first line is ``` and `---` no longer sits at offset 0. Without
+    // unwrapping, the frontmatter regex misses and `goal` comes back empty
+    // (-> "PlannerAgent: memo frontmatter missing required 'goal' field").
+    const raw = "```\n---\nchapter: 15\ngoal: 推动冲突\n---\n\n## 正文\nbody\n```";
+    const { frontmatter, body } = extractFrontmatterAndBody(raw);
+    expect(frontmatter["goal"]).toBe("推动冲突");
+    expect(frontmatter["chapter"]).toBe(15);
+    expect(body).toBe("## 正文\nbody");
+  });
+
+  it("extractFrontmatterAndBody strips a language-tagged fence (```yaml / ```markdown)", () => {
+    const raw = "```markdown\n---\ngoal: 写一段\n---\n正文\n```";
+    const { frontmatter, body } = extractFrontmatterAndBody(raw);
+    expect(frontmatter["goal"]).toBe("写一段");
+    expect(body).toBe("正文");
+  });
+
+  it("extractFrontmatterAndBody tolerates an unterminated opening fence", () => {
+    const raw = "```\n---\ngoal: 写一段\n---\n正文";
+    const { frontmatter, body } = extractFrontmatterAndBody(raw);
+    expect(frontmatter["goal"]).toBe("写一段");
+    expect(body).toBe("正文");
   });
 
   it("appends continuation messages when ctx.continuationFrom is set", async () => {

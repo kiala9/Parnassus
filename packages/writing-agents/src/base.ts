@@ -411,6 +411,27 @@ export function extractJsonObject(raw: string): unknown {
 }
 
 /**
+ * If the whole text is wrapped in a single markdown code fence, return its
+ * inner content; otherwise return the trimmed text unchanged.
+ *
+ * Some models (observed: dsv4) emit the chapter memo inside a ``` fence, so
+ * the first line is ``` and the `---` frontmatter no longer sits at offset 0.
+ * A memo never legitimately starts with a fence (it starts with `---`), so
+ * unwrapping only ever triggers on the erroneous-wrap case. Mirrors the fence
+ * tolerance extractJsonObject already has for JSON payloads.
+ */
+function unwrapOuterCodeFence(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("```")) return trimmed;
+  const firstNewline = trimmed.indexOf("\n");
+  if (firstNewline === -1) return trimmed;
+  // Drop the opening fence line (``` or ```lang) and a trailing closing fence
+  // if the model bothered to emit one (it is sometimes left unterminated).
+  const inner = trimmed.slice(firstNewline + 1).replace(/\r?\n?```\s*$/, "");
+  return inner.trim();
+}
+
+/**
  * Parse YAML frontmatter + markdown body. Lightweight (does not handle
  * complex YAML — just key:value at top level and `array: [a, b]` or
  * `- item` bullets). Matches what our planner prompt produces.
@@ -419,7 +440,7 @@ export function extractFrontmatterAndBody(raw: string): {
   frontmatter: Record<string, unknown>;
   body: string;
 } {
-  const trimmed = raw.trim();
+  const trimmed = unwrapOuterCodeFence(raw);
   const match = trimmed.match(/^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/);
   if (!match) {
     return { frontmatter: {}, body: trimmed };
