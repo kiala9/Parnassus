@@ -26,8 +26,21 @@ export function extractStagePartial(
   runId: string,
   stage: PipelinePhase,
 ): string {
+  const events = store.readEvents(runId);
+  let startIdx = 0;
+  for (let i = 0; i < events.length; i += 1) {
+    const event = events[i];
+    if (
+      (event.type === "stage-retry-started" || event.type === "stage-resume-started")
+      && event.stage === stage
+    ) {
+      startIdx = i + 1;
+    }
+  }
+
   let out = "";
-  for (const event of store.readEvents(runId)) {
+  for (let i = startIdx; i < events.length; i += 1) {
+    const event = events[i];
     if (event.type === "delta" && event.stage === stage && event.kind === "text") {
       out += event.text;
     }

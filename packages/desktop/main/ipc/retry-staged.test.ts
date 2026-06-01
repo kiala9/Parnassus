@@ -227,4 +227,56 @@ describe("extractStagePartial", () => {
 
     expect(extractStagePartial(store, "rp", "writing")).toBe("第一段。第二段。");
   });
+
+  it("only includes text deltas after the latest retry boundary", () => {
+    const store = new InMemoryRunArchiveStore();
+    store.beginRun({
+      runId: "rp-boundary",
+      chapter: 5,
+      bookId: "b",
+      startedAt: 0,
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "writing",
+        recoverable: true,
+        availableActions: ["resume", "retry", "purge"],
+      },
+      recordingComplete: true,
+    });
+    store.appendEvent("rp-boundary", {
+      type: "delta",
+      t: 1,
+      stage: "writing",
+      agent: "writer",
+      kind: "text",
+      text: "旧稿",
+    });
+    store.appendEvent("rp-boundary", {
+      type: "stage-retry-started",
+      t: 2,
+      runId: "rp-boundary",
+      stage: "writing",
+      previousAttempt: 1,
+      nextAttempt: 2,
+    });
+    store.appendEvent("rp-boundary", {
+      type: "delta",
+      t: 3,
+      stage: "writing",
+      agent: "writer",
+      kind: "text",
+      text: "新稿A",
+    });
+    store.appendEvent("rp-boundary", {
+      type: "delta",
+      t: 4,
+      stage: "writing",
+      agent: "writer",
+      kind: "text",
+      text: "新稿B",
+    });
+
+    expect(extractStagePartial(store, "rp-boundary", "writing")).toBe("新稿A新稿B");
+  });
 });
