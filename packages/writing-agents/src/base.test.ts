@@ -64,5 +64,7 @@ describe("BaseAgent", () => {
     expect(captured.slice(-2).map((m) => m.role)).toEqual(["assistant", "user"]);
     expect(captured.at(-2)?.content).toContain("前半段被截断的正文");
     expect(captured.at(-1)?.content).toContain("继续");
+    expect(captured.at(-1)?.content).toContain("完整】的最终结果");
+    expect(captured.at(-1)?.content).toContain("可以重述已经写好的部分");
   });
 });
