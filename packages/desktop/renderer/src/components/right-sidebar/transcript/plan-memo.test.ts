@@ -117,6 +117,26 @@ describe('parsePlanMemo', () => {
     expect(p.chapterEndChanges[2]!.dimension).toBe('物理/策略维度')
   })
 
+  it('parses chapter-end dimensions written as a plain prefix (no bold)', () => {
+    const memo = [
+      '---',
+      'chapter: 17',
+      'goal: 借送饭差事摸清七号门午后换岗空隙',
+      '---',
+      '',
+      '## 章尾必须发生的改变',
+      '- 信息：林秋确认七号门午后有一段短暂空窗，守门人会离位换签。',
+      '- 关系：胖虎从单纯躲避变成私下盯着林秋。',
+      '- 权力：没有腰牌的林秋第一次被外院管事记住脸。',
+    ].join('\n')
+    const p = parsePlanMemo(memo)!
+    expect(p.chapterEndChanges).toHaveLength(3)
+    expect(p.chapterEndChanges[0]!.dimension).toBe('信息')
+    expect(p.chapterEndChanges[0]!.text).toContain('短暂空窗')
+    expect(p.chapterEndChanges[0]!.text).not.toContain('信息：')
+    expect(p.chapterEndChanges[2]!.dimension).toBe('权力')
+  })
+
   it('parses the hook ledger with ids, transitions and the new flag', () => {
     const p = parsePlanMemo(REAL_MEMO)!
     expect(p.hookLedger.open).toHaveLength(1)

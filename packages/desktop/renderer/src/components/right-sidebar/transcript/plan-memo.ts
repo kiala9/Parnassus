@@ -239,8 +239,13 @@ function parseChapterEndChanges(lines: string[]): ChapterEndChange[] {
   for (const raw of lines) {
     if (!isItem(raw)) continue
     const t = stripMarker(raw)
-    const m = t.match(/^\*\*(.+?)\*\*\s*[:：]\s*(.+)$/)
-    if (m) out.push({ dimension: m[1]!.trim(), text: stripBold(m[2]!) })
+    // `**信息维度**：…` (bold) or a plain short dimension prefix `信息：…`.
+    // The fallback caps the label at 8 chars with no sentence punctuation so a
+    // free sentence that happens to contain an early colon isn't mis-split.
+    const m =
+      t.match(/^\*\*(.+?)\*\*\s*[:：]\s*(.+)$/) ??
+      t.match(/^([^：:，。、；！？\s]{1,8})\s*[:：]\s*(.+)$/)
+    if (m) out.push({ dimension: stripBold(m[1]!), text: stripBold(m[2]!) })
     else out.push({ text: stripBold(t) })
   }
   return out

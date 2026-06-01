@@ -3544,7 +3544,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .tx-plan-rows { display: flex; flex-direction: column; }
 .tx-plan-row {
   display: grid;
-  grid-template-columns: 92px 1fr;
+  grid-template-columns: auto 1fr;
   gap: 12px;
   padding: 9px 0;
   border-top: 1px solid var(--border);
@@ -3556,8 +3556,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font-weight: 600;
   font-size: 12px;
   letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 .tx-plan-row-val { color: var(--text-2); line-height: 1.55; }
+/* a label-less row (parser found no dimension/label) spans the full width
+   instead of being crammed into the first grid column */
+.tx-plan-row-val:only-child { grid-column: 1 / -1; }
 
 .tx-plan-choice { padding: 11px 0; border-top: 1px solid var(--border); }
 .tx-plan-choice:first-of-type { border-top: none; padding-top: 2px; }
