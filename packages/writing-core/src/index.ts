@@ -40,6 +40,10 @@ export {
   getModelHandle,
 } from "./llm/model-handle.js";
 export { MockAgentRuntime, type AgentResponder } from "./llm/pi-mock.js";
+export {
+  supportedThinkingLevels,
+  type PiThinkingLevel,
+} from "./llm/reasoning-capability.js";
 export * from "./pipeline/state-machine.js";
 export * from "./pipeline/agent-registry.js";
 export * from "./pipeline/pipeline.js";
