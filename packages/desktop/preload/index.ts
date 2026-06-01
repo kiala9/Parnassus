@@ -64,6 +64,12 @@ const api = {
       ipcRenderer.invoke('pipeline:resume-staged-run', {
         runId,
       } satisfies IpcRequest['pipeline:resume-staged-run']),
+    releaseStagedStage: (
+      runId: string,
+    ): Promise<IpcResponse['pipeline:release-staged-stage']> =>
+      ipcRenderer.invoke('pipeline:release-staged-stage', {
+        runId,
+      } satisfies IpcRequest['pipeline:release-staged-stage']),
     bootstrapArchitectCycle: (
       bookId: string,
     ): Promise<IpcResponse['pipeline:bootstrap-architect-cycle']> =>
@@ -445,6 +451,9 @@ const api = {
     onStageResumeStarted: (
       cb: (p: RendererEvents['event:stage-resume-started']) => void,
     ): (() => void) => subscribe('event:stage-resume-started', cb),
+    onStageReleased: (
+      cb: (p: RendererEvents['event:stage-released']) => void,
+    ): (() => void) => subscribe('event:stage-released', cb),
     onChapterSaved: (
       cb: (p: RendererEvents['event:chapter-saved']) => void,
     ): (() => void) => subscribe('event:chapter-saved', cb),

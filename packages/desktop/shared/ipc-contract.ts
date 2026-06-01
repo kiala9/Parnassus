@@ -491,6 +491,7 @@ export interface IpcRequest {
   'pipeline:purge-staged-run': { runId: string }
   'pipeline:retry-staged-stage': { runId: string }
   'pipeline:resume-staged-run': { runId: string }
+  'pipeline:release-staged-stage': { runId: string }
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { bookId: string }
@@ -638,6 +639,7 @@ export interface IpcResponse {
   'pipeline:purge-staged-run': { purgedRefs: number }
   'pipeline:retry-staged-stage': { runId: string; stage: string; nextAttempt: number }
   'pipeline:resume-staged-run': { runId: string; stage: string; attempt: number; degraded: boolean }
+  'pipeline:release-staged-stage': { runId: string; stage: string; productRef: string }
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
@@ -769,6 +771,14 @@ export interface RendererEvents {
     stage: string
     attempt: number
     degraded: boolean
+  }
+  'event:stage-released': {
+    runId: string
+    chapter: number
+    stage: string
+    attempt: number
+    reason: string
+    productRef: string
   }
   'event:chapter-saved': {
     chapter: number

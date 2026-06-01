@@ -192,4 +192,18 @@ describe("RunArchiveEvent", () => {
       }).type,
     ).toBe("stage-resume-started");
   });
+
+  it("parses a stage-released event", () => {
+    expect(
+      RunArchiveEventSchema.parse({
+        type: "stage-released",
+        t: 70,
+        runId: "r1",
+        stage: "writing",
+        attempt: 1,
+        reason: "writer below softMin",
+        productRef: "checkpoints/writing-attempt-1.json",
+      }).type,
+    ).toBe("stage-released");
+  });
 });

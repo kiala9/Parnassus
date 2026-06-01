@@ -52,6 +52,9 @@ declare global {
         resumeStagedRun: (
           runId: string,
         ) => Promise<IpcResponse['pipeline:resume-staged-run']>
+        releaseStagedStage: (
+          runId: string,
+        ) => Promise<IpcResponse['pipeline:release-staged-stage']>
         bootstrapArchitectCycle: (
           bookId: string,
         ) => Promise<IpcResponse['pipeline:bootstrap-architect-cycle']>
@@ -258,6 +261,9 @@ declare global {
         ) => () => void
         onStageResumeStarted: (
           cb: (p: RendererEvents['event:stage-resume-started']) => void,
+        ) => () => void
+        onStageReleased: (
+          cb: (p: RendererEvents['event:stage-released']) => void,
         ) => () => void
         onChapterSaved: (
           cb: (p: RendererEvents['event:chapter-saved']) => void,
