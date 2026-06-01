@@ -7,6 +7,18 @@ import type {
 } from "@muses/writing-contracts";
 import type { RunArchiveStore } from "@muses/writing-core";
 
+/** Minimum chapterText length (chars) for a writer draft to be releasable. */
+export const RELEASE_HARD_FLOOR = 500;
+
+/** A draft is releasable when it has non-empty content above the hard floor. */
+export function isReleasableDraft(
+  product: unknown,
+): product is { chapterTitle: string; chapterText: string } {
+  if (!product || typeof product !== "object") return false;
+  const text = (product as { chapterText?: unknown }).chapterText;
+  return typeof text === "string" && text.length >= RELEASE_HARD_FLOOR;
+}
+
 /** Highest-attempt checkpoint for a productKind (order-independent). */
 export function latestCheckpoint(
   checkpoints: readonly RunStageCheckpoint[],

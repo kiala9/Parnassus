@@ -4,6 +4,8 @@ import {
   latestCheckpoint,
   buildResumeFromCheckpoints,
   extractStagePartial,
+  isReleasableDraft,
+  RELEASE_HARD_FLOOR,
 } from "./retry-staged.js";
 
 function seedRun(store: InMemoryRunArchiveStore, runId: string): void {
@@ -80,6 +82,29 @@ describe("latestCheckpoint", () => {
     expect(latestCheckpoint(cps, "chapter-draft")?.attempt).toBe(2);
     expect(latestCheckpoint(cps, "audit-report")?.productKind).toBe("audit-report");
     expect(latestCheckpoint(cps, "revision-draft")).toBeUndefined();
+  });
+});
+
+describe("isReleasableDraft", () => {
+  it("accepts a non-empty draft above the hard floor", () => {
+    expect(
+      isReleasableDraft({
+        chapterTitle: "T",
+        chapterText: "字".repeat(RELEASE_HARD_FLOOR),
+      }),
+    ).toBe(true);
+  });
+
+  it("rejects empty / below-floor / missing text", () => {
+    expect(isReleasableDraft({ chapterTitle: "T", chapterText: "" })).toBe(false);
+    expect(
+      isReleasableDraft({
+        chapterTitle: "T",
+        chapterText: "字".repeat(RELEASE_HARD_FLOOR - 1),
+      }),
+    ).toBe(false);
+    expect(isReleasableDraft(undefined)).toBe(false);
+    expect(isReleasableDraft({ chapterTitle: "T" })).toBe(false);
   });
 });
 
