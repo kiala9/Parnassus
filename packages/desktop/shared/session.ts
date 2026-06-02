@@ -59,9 +59,26 @@ export interface EditorAttach {
  */
 export type SystemPromptKey = 'scratch-brainstorm' | 'book-revision'
 
+export type ToolCallSegmentState = 'pending' | 'running' | 'done' | 'declined'
+
+export interface ToolCallChecklistItem {
+  readonly label: string
+  readonly state: 'pending' | 'doing' | 'done'
+}
+
 export type ChatSegment =
   | { kind: 'text';     text: string }
   | { kind: 'thinking'; text: string }
+  | {
+      kind: 'toolCall'
+      toolCallId: string
+      agent: 'planner' | 'auditor'
+      summary: string
+      args: unknown
+      state: ToolCallSegmentState
+      items?: ToolCallChecklistItem[]
+      resultText?: string
+    }
 
 export interface ChatMessage {
   /** genId('msg') */

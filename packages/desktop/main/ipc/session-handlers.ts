@@ -166,8 +166,9 @@ async function runStreamingChatTurn(
   const segments: ChatSegment[] = []
   let lastKind: 'text' | 'thinking' | null = null
   const append = (kind: 'text' | 'thinking', delta: string): void => {
-    if (lastKind === kind) {
-      segments[segments.length - 1]!.text += delta
+    const last = segments[segments.length - 1]
+    if (lastKind === kind && last && (last.kind === 'text' || last.kind === 'thinking')) {
+      last.text += delta
     } else {
       segments.push({ kind, text: delta })
       lastKind = kind

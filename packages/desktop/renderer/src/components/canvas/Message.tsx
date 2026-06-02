@@ -266,6 +266,11 @@ export function Message({
                 />
               )
             }
+            if (seg.kind === 'toolCall') {
+              // P7-1 Ship 3 Phase B renders <ToolCallCard/> here; until then
+              // render nothing so the segment union stays exhaustive.
+              return null
+            }
             const isLastTextSegment =
               i === segments.length - 1 && seg.kind === 'text'
             const cursorActive = isPending && isLastTextSegment
