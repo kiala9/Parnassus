@@ -28,11 +28,17 @@ import type {
   AgentName,
   Character,
   ChapterSummary,
+  CompiledContext,
+  ContextItem,
   Hook,
   RuntimeState,
   StyleBaseline,
 } from "@muses/writing-contracts";
-import type { AgentContext, AgentHandler } from "@muses/writing-core";
+import {
+  compileContext,
+  type AgentContext,
+  type AgentHandler,
+} from "@muses/writing-core";
 import type { PlannerOutput } from "./planner.js";
 
 /**
@@ -72,6 +78,7 @@ export interface ComposerOutput {
     readonly recentSummaries: ReadonlyArray<ChapterSummary>;
     readonly relevantHooks: ReadonlyArray<Hook>;
     readonly relevantCharacters: ReadonlyArray<Character>;
+    readonly relevantFacts: ReadonlyArray<ContextItem>;
   };
   readonly ruleStack: {
     readonly hard: ReadonlyArray<string>;
@@ -91,6 +98,7 @@ export interface ComposerOutput {
    * "## 前文锚定" section.
    */
   readonly styleAnchors: ReadonlyArray<StyleAnchor>;
+  readonly compiled: CompiledContext;
 }
 
 /**
@@ -139,25 +147,42 @@ export class ComposerAgent
     input: ComposerInput,
     _ctx: AgentContext,
   ): Promise<ComposerOutput> {
-    const recentN = input.recentChapterCount ?? 5;
-    const recentSummaries = input.runtimeState.summaries
-      .slice()
-      .sort((a, b) => a.chapter - b.chapter)
-      .slice(-recentN);
+    const atChapter = input.plan.frontmatter.chapter;
+    const compiled = compileContext({
+      state: input.runtimeState,
+      plan: input.plan,
+      atChapter,
+      recentSummaryCount: input.recentChapterCount,
+    });
 
-    const threadRefs = new Set(input.plan.frontmatter.threadRefs);
-    const relevantHooks = input.runtimeState.hooks.filter(
-      (h) =>
-        threadRefs.has(h.id) ||
-        h.coreHook ||
-        h.status === "pressured" ||
-        h.status === "near_payoff",
+    // Map compiled layers back to the Writer-facing shapes (selection now
+    // comes from the three-layer compiler instead of threadRefs/substring).
+    const summaryChapters = new Set(
+      [...compiled.longTerm, ...compiled.recent]
+        .filter((i) => i.sourceKind === "summary")
+        .map((i) => Number(i.sourceId.split("/")[1])),
     );
-
-    // Character relevance: protagonist + anyone mentioned in plan.body
-    const planBody = input.plan.body;
+    const recentSummaries = input.runtimeState.summaries.filter((s) =>
+      summaryChapters.has(s.chapter),
+    );
+    const hookIds = new Set(
+      compiled.recent
+        .filter((i) => i.sourceKind === "hook")
+        .map((i) => i.sourceId.split("/")[1]),
+    );
+    const relevantHooks = input.runtimeState.hooks.filter((h) =>
+      hookIds.has(h.id),
+    );
+    const characterIds = new Set(
+      [...compiled.longTerm, ...compiled.query]
+        .filter((i) => i.sourceKind === "character")
+        .map((i) => i.sourceId.split("/")[1]),
+    );
     const relevantCharacters = input.runtimeState.characters.filter(
-      (c) => c.role === "protagonist" || planBody.includes(c.name),
+      (c) => c.role === "protagonist" || characterIds.has(c.id),
+    );
+    const relevantFacts = [...compiled.longTerm, ...compiled.query].filter(
+      (i) => i.sourceKind === "fact",
     );
 
     const styleSpec = renderStyleBaselineAsRules(input.styleBaseline);
@@ -169,6 +194,7 @@ export class ComposerAgent
         recentSummaries,
         relevantHooks,
         relevantCharacters,
+        relevantFacts,
       },
       ruleStack: {
         hard: [
@@ -186,6 +212,7 @@ export class ComposerAgent
         styleSpec,
       },
       styleAnchors,
+      compiled,
     };
   }
 }

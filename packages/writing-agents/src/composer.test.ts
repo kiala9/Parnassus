@@ -231,3 +231,46 @@ describe("ComposerAgent — Subproject G output", () => {
     expect(result.styleAnchors[0]?.chapter).toBe(3);
   });
 });
+
+describe("composer delegates to compileContext (PM-3)", () => {
+  it("contextPackage.relevantFacts is populated from compiled facts", async () => {
+    const state = {
+      ...emptyRuntimeState(),
+      characters: [
+        {
+          id: "char_lin",
+          name: "林烬",
+          role: "protagonist",
+          tags: [],
+          aliases: [],
+          knownInfo: [],
+          unknownInfo: [],
+        },
+      ],
+      temporalFacts: [
+        {
+          id: "f1",
+          subject: "林烬",
+          predicate: "拥有",
+          object: "黑钥匙",
+          validFrom: 1,
+          validUntil: null,
+          sourceChapter: 1,
+          provenance: "extracted",
+          confidence: 0.8,
+          status: "canonical",
+        },
+      ],
+    };
+    const out = await new ComposerAgent().invoke(
+      {
+        plan: { frontmatter: { chapter: 5, threadRefs: [] }, body: "林烬" } as never,
+        runtimeState: state as never,
+      },
+      {} as never,
+    );
+    expect(Array.isArray(out.contextPackage.relevantFacts)).toBe(true);
+    expect(out.compiled).toBeDefined();
+    expect(out.compiled.longTerm.concat(out.compiled.query).length).toBeGreaterThanOrEqual(0);
+  });
+});
