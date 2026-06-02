@@ -36,9 +36,9 @@ describe('reasoningLookupKey', () => {
 })
 
 describe('effortsForModel (pi-ai authoritative)', () => {
-  it('opencode-go deepseek-v4-flash → [high, xhigh] (low/medium collapse out)', () => {
+  it('opencode-go deepseek-v4-flash → [low, medium, high, xhigh] (OC override restores low/medium)', () => {
     const p = profile({ presetId: 'opencode-go', baseURL: 'https://opencode.ai/zen/go/v1' })
-    expect(effortsForModel(p, 'deepseek-v4-flash')).toEqual(['high', 'xhigh'])
+    expect(effortsForModel(p, 'deepseek-v4-flash')).toEqual(['low', 'medium', 'high', 'xhigh'])
   })
   it('openai gpt-5 → [minimal, low, medium, high]', () => {
     const p = profile({ presetId: 'openai' })
@@ -61,9 +61,9 @@ describe('effortsForModel (pi-ai authoritative)', () => {
 })
 
 describe('lowestEffort', () => {
-  it('dsv4 → high (lowest meaningful)', () => {
+  it('dsv4 → low (lowest meaningful, OC override restores low/medium)', () => {
     const p = profile({ presetId: 'opencode-go' })
-    expect(lowestEffort(p, 'deepseek-v4-flash')).toBe('high')
+    expect(lowestEffort(p, 'deepseek-v4-flash')).toBe('low')
   })
   it('gpt-5 → minimal', () => {
     expect(lowestEffort(profile({ presetId: 'openai' }), 'gpt-5')).toBe('minimal')
@@ -82,7 +82,7 @@ describe('resolveDefaultReasoningLevel (默认 = auto-on lowest)', () => {
     expect(resolveDefaultReasoningLevel('high', profile({ presetId: 'openai' }), 'gpt-5')).toBe('high')
   })
   it('undefined on a reasoning model → lowest supported (auto-on)', () => {
-    expect(resolveDefaultReasoningLevel(undefined, profile({ presetId: 'opencode-go' }), 'deepseek-v4-flash')).toBe('high')
+    expect(resolveDefaultReasoningLevel(undefined, profile({ presetId: 'opencode-go' }), 'deepseek-v4-flash')).toBe('low')
   })
   it("'default' on a reasoning model → lowest supported", () => {
     expect(resolveDefaultReasoningLevel('default', profile({ presetId: 'openai' }), 'gpt-5')).toBe('minimal')
