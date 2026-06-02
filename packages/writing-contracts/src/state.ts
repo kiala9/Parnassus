@@ -100,6 +100,31 @@ export const ChapterSummarySchema = z.object({
 });
 
 // ---------------------------------------------------------------------------
+// Temporal facts (PM-1) — append-only point-in-time S-P-O ledger with
+// validity ranges. Complements the structured entity views above: entities
+// hold "current state", temporalFacts hold "what was true when".
+// ---------------------------------------------------------------------------
+
+export const TemporalFactSchema = z.object({
+  id: z.string(),
+  subject: z.string(),
+  predicate: z.string(), // free-form in v1; controlled vocab deferred to PM-2
+  object: z.string(),
+  /** Chapter the fact became true. */
+  validFrom: ChapterNumberSchema,
+  /** Chapter the fact stopped holding; null = still valid (open interval). */
+  validUntil: ChapterNumberSchema.nullable().default(null),
+  /** Chapter whose prose asserted it. */
+  sourceChapter: ChapterNumberSchema,
+  /** authored = author canon; extracted = inferred by the Extractor. */
+  provenance: z.enum(["authored", "extracted"]).default("extracted"),
+  confidence: z.number().min(0).max(1).default(0.8),
+  evidenceQuote: z.string().optional(),
+});
+
+export type TemporalFact = z.infer<typeof TemporalFactSchema>;
+
+// ---------------------------------------------------------------------------
 // Full state
 // ---------------------------------------------------------------------------
 
@@ -180,6 +205,12 @@ export const RuntimeStateSchema = z.object({
    * provenance" and never trigger drift warnings on those.
    */
   provenance: z.record(z.string(), SliceProvenanceSchema).default({}),
+
+  /**
+   * PM-1: append-only temporal-fact ledger. Optional/default-[] so pre-PM-1
+   * truth.json snapshots load unchanged.
+   */
+  temporalFacts: z.array(TemporalFactSchema).default([]),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -202,6 +233,18 @@ export const CharacterOpsSchema = z.object({
   upsert: z.array(CharacterSchema).default([]),
   remove: z.array(z.string()).default([]),
 });
+
+export const TemporalFactOpsSchema = z.object({
+  upsert: z.array(TemporalFactSchema).default([]),
+  /** Fact ids to close at the delta's chapter (validUntil = delta.chapter). */
+  retract: z.array(z.string()).default([]),
+  /** Explicitly set validUntil for a fact. */
+  expire: z
+    .array(z.object({ id: z.string(), until: ChapterNumberSchema }))
+    .default([]),
+});
+
+export type TemporalFactOps = z.infer<typeof TemporalFactOpsSchema>;
 
 /**
  * One consolidation op: remove every summary whose `chapter` is in
@@ -229,6 +272,7 @@ export const RuntimeStateDeltaSchema = z.object({
    *  createBook; later edits (re-architect, manual fixups) can patch a
    *  single section. Only present fields update; absent fields stay. */
   bookBiblePatch: BookBibleSchema.partial().optional(),
+  temporalFactOps: TemporalFactOpsSchema.optional(),
   notes: z.array(z.string()).default([]),
 });
 
@@ -257,6 +301,7 @@ export function emptyRuntimeState(): RuntimeState {
     subplotBoard: {},
     emotionalArcs: {},
     provenance: {},
+    temporalFacts: [],
   };
 }
 
@@ -297,5 +342,8 @@ export function deltaSliceKeys(delta: RuntimeStateDelta): readonly string[] {
     if (bbp.bookRules !== undefined) keys.push("bookBible/bookRules");
     if (bbp.rawPendingHooks !== undefined) keys.push("bookBible/rawPendingHooks");
   }
+  for (const f of delta.temporalFactOps?.upsert ?? []) keys.push(`facts/${f.id}`);
+  for (const id of delta.temporalFactOps?.retract ?? []) keys.push(`facts/${id}`);
+  for (const e of delta.temporalFactOps?.expire ?? []) keys.push(`facts/${e.id}`);
   return keys;
 }
