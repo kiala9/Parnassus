@@ -1887,5 +1887,6 @@ function emptyState(): RuntimeState {
     emotionalArcs: {},
     provenance: {},
     temporalFacts: [],
+    factUsageStats: {},
   };
 }
