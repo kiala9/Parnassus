@@ -1914,5 +1914,6 @@ function emptyState(): RuntimeState {
     provenance: {},
     temporalFacts: [],
     factUsageStats: {},
+    decisions: [],
   };
 }
