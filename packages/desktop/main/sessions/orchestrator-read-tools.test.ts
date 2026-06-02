@@ -52,3 +52,15 @@ describe('executeReadTool readBible + readHooksNear', () => {
     expect(r.text).not.toContain('旧伤')
   })
 })
+
+it("PM-5a getRecentDecisions returns active decisions newest-first", () => {
+  const state = { ...emptyRuntimeState(), decisions: [
+    { id: "d1", text: "老决策", kind: "process" as const, status: "active" as const, decidedAtChapter: 2, sessionId: "s", createdAt: "2026-06-01T00:00:00Z" },
+    { id: "d2", text: "新决策", kind: "narrative" as const, status: "active" as const, decidedAtChapter: 7, sessionId: "s", createdAt: "2026-06-02T00:00:00Z" },
+    { id: "d3", text: "废弃", kind: "process" as const, status: "superseded" as const, decidedAtChapter: 9, sessionId: "s", createdAt: "2026-06-02T00:00:00Z" },
+  ] };
+  const out = executeReadTool("getRecentDecisions", {}, { state, currentChapter: 9 });
+  expect(out.text).toContain("新决策");
+  expect(out.text.indexOf("新决策")).toBeLessThan(out.text.indexOf("老决策"));
+  expect(out.text).not.toContain("废弃"); // default status filter = active
+});

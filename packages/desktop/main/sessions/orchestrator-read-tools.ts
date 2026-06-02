@@ -63,6 +63,20 @@ function readHooksNear(args: { atChapter?: number }, ctx: ReadToolContext): Read
   return { text: lines.join('\n') || '（当前无活跃伏笔）', usedFactIds: [] }
 }
 
+function getRecentDecisions(args: { limit?: number; kind?: string; status?: string }, ctx: ReadToolContext): ReadToolResult {
+  const status = args.status ?? 'active'
+  let decisions = (ctx.state.decisions ?? []).filter((d) => d.status === status)
+  if (args.kind) decisions = decisions.filter((d) => d.kind === args.kind)
+  const sorted = [...decisions].sort(
+    (a, b) => b.decidedAtChapter - a.decidedAtChapter || b.createdAt.localeCompare(a.createdAt),
+  )
+  const limited = sorted.slice(0, args.limit ?? 20)
+  const lines = limited.map(
+    (d) => `- [第${d.decidedAtChapter}章·${d.kind}] ${d.text}${d.rationale ? `（因：${d.rationale}）` : ''}`,
+  )
+  return { text: lines.join('\n') || '（暂无已记录决策）', usedFactIds: [] }
+}
+
 export function executeReadTool(name: string, rawArgs: unknown, ctx: ReadToolContext): ReadToolResult {
   const args = (rawArgs ?? {}) as Record<string, unknown>
   switch (name) {
@@ -70,6 +84,7 @@ export function executeReadTool(name: string, rawArgs: unknown, ctx: ReadToolCon
     case 'getFactsAbout': return getFactsAbout(args, ctx)
     case 'readBible': return readBible(ctx)
     case 'readHooksNear': return readHooksNear(args, ctx)
+    case 'getRecentDecisions': return getRecentDecisions(args, ctx)
     default: return { text: `（未知只读工具：${name}）`, usedFactIds: [] }
   }
 }
