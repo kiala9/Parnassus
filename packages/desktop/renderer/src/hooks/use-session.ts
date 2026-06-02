@@ -18,6 +18,12 @@ export interface UseSessionResult {
   clearMessages: () => Promise<void>
   clearError: () => void
   streamingSegmentsByMsgId: Record<string, ChatSegment[]>
+  /** P7-1 Ship 3: resolve a pending orchestrator tool-call consent gate. */
+  resolveToolCall: (
+    toolCallId: string,
+    decision: 'approve' | 'decline',
+    editedArgs?: unknown,
+  ) => Promise<void>
 }
 
 function activeMessages(session: Session): ChatMessage[] {
@@ -204,9 +210,60 @@ export function useSession(sessionId: string | null): UseSessionResult {
         return next
       })
     })
+    // P7-1 Ship 3: orchestrator tool-call segments interleave into the same
+    // streaming-segment buffer as text/thinking so the consent card renders
+    // inline, in arrival order. A proposal appends (or replaces, if re-proposed)
+    // a pending toolCall segment; state events transition it in place. The
+    // final states also persist on the message via finalizePendingAssistant,
+    // so after chat-streaming-done clears this buffer the done/declined card
+    // survives in the re-read session.
+    const offProposal = window.muses!.chat.onToolCallProposal((p) => {
+      setStreamingSegmentsByMsgId((prev) => {
+        const segs = prev[p.messageId] ?? []
+        const seg: ChatSegment = {
+          kind: 'toolCall',
+          toolCallId: p.toolCallId,
+          agent: p.agent,
+          summary: p.summary,
+          args: p.args,
+          state: 'pending',
+        }
+        const idx = segs.findIndex(
+          (s) => s.kind === 'toolCall' && s.toolCallId === p.toolCallId,
+        )
+        if (idx >= 0) {
+          const copy = segs.slice()
+          copy[idx] = seg
+          return { ...prev, [p.messageId]: copy }
+        }
+        return { ...prev, [p.messageId]: [...segs, seg] }
+      })
+    })
+    const offState = window.muses!.chat.onToolCallState((p) => {
+      setStreamingSegmentsByMsgId((prev) => {
+        const segs = prev[p.messageId]
+        if (!segs) return prev
+        const idx = segs.findIndex(
+          (s) => s.kind === 'toolCall' && s.toolCallId === p.toolCallId,
+        )
+        if (idx < 0) return prev
+        const existing = segs[idx]
+        if (!existing || existing.kind !== 'toolCall') return prev
+        const updated: ChatSegment = {
+          ...existing,
+          state: p.state,
+          ...(p.resultText !== undefined ? { resultText: p.resultText } : {}),
+        }
+        const copy = segs.slice()
+        copy[idx] = updated
+        return { ...prev, [p.messageId]: copy }
+      })
+    })
     return () => {
       offStreaming()
       offDone()
+      offProposal()
+      offState()
     }
   }, [])
 
@@ -403,6 +460,17 @@ export function useSession(sessionId: string | null): UseSessionResult {
 
   const clearError = useCallback(() => setError(null), [])
 
+  const resolveToolCall = useCallback(
+    async (toolCallId: string, decision: 'approve' | 'decline', editedArgs?: unknown) => {
+      await window.muses?.chat.resolveToolCall({
+        toolCallId,
+        decision,
+        ...(editedArgs !== undefined ? { editedArgs } : {}),
+      })
+    },
+    [],
+  )
+
   return {
     session: visibleSession,
     loading,
@@ -418,6 +486,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
     clearMessages,
     clearError,
     streamingSegmentsByMsgId,
+    resolveToolCall,
   }
 }
 

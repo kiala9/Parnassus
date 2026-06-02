@@ -201,6 +201,7 @@ export function CanvasView({
         onSetActiveVersion={(groupId, versionIndex) =>
           sessionState.setActiveVersion(groupId, versionIndex)
         }
+        onResolveToolCall={sessionState.resolveToolCall}
         actionsDisabled={sessionState.sending}
       />
       {sessionState.session?.scope === 'scratch' && (

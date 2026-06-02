@@ -10,6 +10,9 @@ export interface ThreadProps {
   onRewind?: ((messageId: string) => void | Promise<void>) | undefined
   onEdit?: ((messageId: string, newContent: string, metadata?: ChatMessageMetadata) => Promise<void>) | undefined
   onSetActiveVersion?: ((groupId: string, versionIndex: number) => void | Promise<void>) | undefined
+  onResolveToolCall?:
+    | ((toolCallId: string, decision: 'approve' | 'decline', editedArgs?: unknown) => void | Promise<void>)
+    | undefined
   actionsDisabled?: boolean
 }
 
@@ -37,6 +40,7 @@ export function Thread({
   onRewind,
   onEdit,
   onSetActiveVersion,
+  onResolveToolCall,
   actionsDisabled = false,
 }: ThreadProps) {
   const endRef = useRef<HTMLDivElement | null>(null)
@@ -60,6 +64,7 @@ export function Thread({
             onRewind={msg.role === 'user' && onRewind ? () => onRewind(msg.id) : undefined}
             onEdit={msg.role === 'user' && onEdit ? (newContent, metadata) => onEdit(msg.id, newContent, metadata) : undefined}
             onSetActiveVersion={onSetActiveVersion}
+            onResolveToolCall={onResolveToolCall}
           />
         ))}
         <div ref={endRef} aria-hidden />
