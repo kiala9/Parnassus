@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   CharacterSchema,
+  FactUsageStatsSchema,
   TemporalFactSchema,
   RuntimeStateSchema,
   RuntimeStateDeltaSchema,
@@ -65,6 +66,37 @@ describe("TemporalFact schema", () => {
       }),
     );
     expect(keys).toContain("facts/tf-9");
+  });
+});
+
+describe("PM-2 factUsageStats", () => {
+  it("FactUsageStats fills numeric defaults", () => {
+    const s = FactUsageStatsSchema.parse({});
+    expect(s.positive).toBe(0);
+    expect(s.negative).toBe(0);
+    expect(s.bySignal).toEqual({});
+    expect(s.byPurpose).toEqual({});
+  });
+
+  it("RuntimeState defaults factUsageStats to {}", () => {
+    const st = RuntimeStateSchema.parse({
+      worldClock: { currentChapter: 0 },
+      characters: [], hooks: [], summaries: [],
+    });
+    expect(st.factUsageStats).toEqual({});
+  });
+
+  it("emptyRuntimeState includes factUsageStats", () => {
+    expect(emptyRuntimeState().factUsageStats).toEqual({});
+  });
+
+  it("deltaSliceKeys lists usage stat keys", () => {
+    const keys = deltaSliceKeys({
+      chapter: 4,
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+      factUsageStatsOps: { upsert: { "f1": { positive: 1, negative: 0, bySignal: {}, byPurpose: {} } } },
+    });
+    expect(keys).toContain("usage/f1");
   });
 });
 

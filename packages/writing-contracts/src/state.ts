@@ -146,6 +146,27 @@ export const TemporalFactSchema = z.object({
 export type TemporalFact = z.infer<typeof TemporalFactSchema>;
 
 // ---------------------------------------------------------------------------
+// Fact usage stats (PM-2) — reinforcement projection. NOT canonical truth:
+// retrieval-policy/attention metadata. Loose record-typed (signal/purpose as
+// string keys) so writing-contracts stays decoupled from PM-2's enums; the
+// strong enums live in writing-core. Shares truth.json snapshot/rewind
+// lifecycle (written via applyDelta) but is a separate namespace from the
+// append-only fact ledger.
+// ---------------------------------------------------------------------------
+
+export const FactUsageStatsSchema = z.object({
+  positive: z.number().default(0),
+  negative: z.number().default(0),
+  bySignal: z.record(z.string(), z.number()).default({}),
+  byPurpose: z.record(z.string(), z.number()).default({}),
+  lastUsedChapter: ChapterNumberSchema.optional(),
+  lastConfirmedChapter: ChapterNumberSchema.optional(),
+  lastContradictedChapter: ChapterNumberSchema.optional(),
+});
+
+export type FactUsageStats = z.infer<typeof FactUsageStatsSchema>;
+
+// ---------------------------------------------------------------------------
 // Full state
 // ---------------------------------------------------------------------------
 
@@ -232,6 +253,12 @@ export const RuntimeStateSchema = z.object({
    * truth.json snapshots load unchanged.
    */
   temporalFacts: z.array(TemporalFactSchema).default([]),
+
+  /**
+   * PM-2: reinforcement projection, keyed by factId. Optional/default-{} so
+   * pre-PM-2 truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  factUsageStats: z.record(z.string(), FactUsageStatsSchema).default({}),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -268,6 +295,18 @@ export const TemporalFactOpsSchema = z.object({
 export type TemporalFactOps = z.infer<typeof TemporalFactOpsSchema>;
 
 /**
+ * PM-2 usage-stats op. Dumb upsert: each entry is the FULL recomputed
+ * FactUsageStats for a factId (the signal-weighting math lives in
+ * writing-core/reinforcement.ts; applyDelta just sets the value). Keyed by
+ * factId.
+ */
+export const FactUsageStatsOpsSchema = z.object({
+  upsert: z.record(z.string(), FactUsageStatsSchema).default({}),
+});
+
+export type FactUsageStatsOps = z.infer<typeof FactUsageStatsOpsSchema>;
+
+/**
  * One consolidation op: remove every summary whose `chapter` is in
  * `removeChapters`, then append `appendSummary` (which should normally
  * have `kind: "consolidated"` and `coversRange` set). The Consolidator
@@ -294,6 +333,7 @@ export const RuntimeStateDeltaSchema = z.object({
    *  single section. Only present fields update; absent fields stay. */
   bookBiblePatch: BookBibleSchema.partial().optional(),
   temporalFactOps: TemporalFactOpsSchema.optional(),
+  factUsageStatsOps: FactUsageStatsOpsSchema.optional(),
   notes: z.array(z.string()).default([]),
 });
 
@@ -323,6 +363,7 @@ export function emptyRuntimeState(): RuntimeState {
     emotionalArcs: {},
     provenance: {},
     temporalFacts: [],
+    factUsageStats: {},
   };
 }
 
@@ -366,5 +407,8 @@ export function deltaSliceKeys(delta: RuntimeStateDelta): readonly string[] {
   for (const f of delta.temporalFactOps?.upsert ?? []) keys.push(`facts/${f.id}`);
   for (const id of delta.temporalFactOps?.retract ?? []) keys.push(`facts/${id}`);
   for (const e of delta.temporalFactOps?.expire ?? []) keys.push(`facts/${e.id}`);
+  for (const factId of Object.keys(delta.factUsageStatsOps?.upsert ?? {})) {
+    keys.push(`usage/${factId}`);
+  }
   return keys;
 }
