@@ -420,6 +420,10 @@ export async function executeStreamWithInstrumentation(
           throwIfAborted(req.signal)
           break
         }
+        case 'toolcall_end': {
+          callbacks.onToolCall?.(event.toolCall)
+          break
+        }
         case 'done': {
           finalMessage = event.message
           break
@@ -561,6 +565,7 @@ export async function executeStreamWithInstrumentation(
           }
         : {}),
       ...(artifacts.cost !== undefined ? { cost: artifacts.cost } : {}),
+      ...(artifacts.toolCalls ? { toolCalls: artifacts.toolCalls } : {}),
     }
   } catch (err) {
     // Abort wins outright — never fall back, never swallow.

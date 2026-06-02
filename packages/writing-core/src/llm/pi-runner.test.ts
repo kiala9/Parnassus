@@ -910,3 +910,36 @@ describe('executeStreamWithInstrumentation', () => {
     expect(llmCall).toMatchObject({ status: 'degraded' })
   })
 })
+
+describe('tool-use (streaming)', () => {
+  it('surfaces tool calls via onToolCall and in result.toolCalls', async () => {
+    const { bus } = makeBus()
+    const toolCall = {
+      type: 'toolCall',
+      id: 'call-1',
+      name: 'plan',
+      arguments: { chapterRange: '5-8' },
+    } as const
+    const fakeStream = async function* () {
+      yield { type: 'toolcall_start', contentIndex: 0, partial: {} } as never
+      yield { type: 'toolcall_delta', contentIndex: 0, delta: '{"chapterRange"', partial: {} } as never
+      yield { type: 'toolcall_end', contentIndex: 0, toolCall, partial: {} } as never
+      yield { type: 'done', reason: 'toolUse', message: responseWithToolCall('plan', { chapterRange: '5-8' }) } as never
+    }
+    piAiMocks.stream.mockImplementation(() => fakeStream())
+    const seen: unknown[] = []
+
+    const result = await executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ tools: [{ name: 'plan', description: 'd', parameters: {} as never }] }),
+      { onToolCall: (c) => seen.push(c) },
+    )
+
+    expect(seen).toEqual([toolCall])
+    expect(result.toolCalls).toEqual([
+      { type: 'toolCall', id: 'call-1', name: 'plan', arguments: { chapterRange: '5-8' } },
+    ])
+  })
+})

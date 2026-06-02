@@ -34,6 +34,8 @@ declare module '../pipeline/agent-registry.js' {
 export interface AgentRuntimeStreamCallbacks {
   onTextDelta?: (delta: string) => void
   onThinkingDelta?: (delta: string) => void
+  /** Fires once per completed tool call as it arrives in the stream. */
+  onToolCall?: (call: ToolCall) => void
 }
 
 export interface AgentRuntime {
