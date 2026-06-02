@@ -21,3 +21,14 @@ describe('PM-4 project header', () => {
     expect(() => buildProjectHeader(st())).not.toThrow()
   })
 })
+
+it("PM-5a buildProjectHeader injects recent active decisions", () => {
+  const state = { ...emptyRuntimeState(), worldClock: { currentChapter: 7 }, decisions: [
+    { id: "d1", text: "反派改可悲", kind: "narrative" as const, status: "active" as const, decidedAtChapter: 6, sessionId: "s", createdAt: "2026-06-02T00:00:00Z" },
+  ] };
+  expect(buildProjectHeader(state)).toContain("反派改可悲");
+});
+
+it("PM-5a buildProjectHeader omits the line when no active decisions", () => {
+  expect(buildProjectHeader(emptyRuntimeState())).not.toContain("近期已定决策");
+});
