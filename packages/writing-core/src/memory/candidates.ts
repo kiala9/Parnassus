@@ -64,12 +64,16 @@ export function generateCandidates(
   query: NormalizedRetrievalQuery,
   state: RuntimeState,
 ): CandidateFact[] {
+  // predicateClasses is intentionally NOT a "term": a category-only query
+  // (e.g. context_compile asking for world_rule/character_core facts) is broad —
+  // it recalls the whole ledger and lets importance ranking float the
+  // structural facts up (GPT-Pro §9: "return live + high importance facts").
+  // It is a soft hint served by importance, not a hard recall filter in v1.
   const hasTerms =
     query.entityIds.length > 0 ||
     query.keywords.length > 0 ||
     query.predicate !== undefined ||
-    query.object !== undefined ||
-    query.predicateClasses.length > 0;
+    query.object !== undefined;
 
   const reasonsById = new Map<string, Set<CandidateReason>>();
   const add = (id: string, r: CandidateReason) => {
