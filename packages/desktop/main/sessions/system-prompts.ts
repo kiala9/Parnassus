@@ -19,6 +19,17 @@ export function lookupSystemPrompt(key: SystemPromptKey): string {
   return SYSTEM_PROMPTS[key]
 }
 
+export const ORCHESTRATOR_SUFFIX = `
+
+你可以调用两个工具来真正驱动写作流水线：
+- plan(chapterRange, brief)：当你和作者已就某几章该写什么达成共识时，调用它把细纲落成正式 outline。
+- audit(target)：当作者要你审/评某段文字或某章时调用。
+不要在没和作者聊清楚前贸然调用；先聊，觉得收敛了再提议调用。每次调用都会先征求作者同意。`
+
+export function appendOrchestratorSuffix(systemPrompt: string, toolsActive: boolean): string {
+  return toolsActive ? `${systemPrompt}${ORCHESTRATOR_SUFFIX}` : systemPrompt
+}
+
 /**
  * Pick the runtime `agent` name based on session scope. Reuses existing
  * AgentName values from writing-contracts (no new agent kind introduced in P2).
