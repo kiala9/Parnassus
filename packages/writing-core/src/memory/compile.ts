@@ -66,13 +66,35 @@ function buildLongTerm(inp: CompileContextInput): ContextItem[] {
   return out;
 }
 
+const ACTIVE_HOOK_STATUSES = new Set(["planted", "progressing", "pressured", "near_payoff"]);
+
+function buildRecent(inp: CompileContextInput): ContextItem[] {
+  const out: ContextItem[] = [];
+  const recentN = inp.recentSummaryCount ?? 5;
+  const chapterSummaries = inp.state.summaries
+    .filter((s) => s.kind === "chapter" && s.chapter < inp.atChapter)
+    .sort((a, b) => b.chapter - a.chapter)
+    .slice(0, recentN);
+  for (const s of chapterSummaries) {
+    out.push(item("recent", "summary", `summary/${s.chapter}`, `近期摘要：第 ${s.chapter} 章`, s.events, 700));
+  }
+  for (const h of inp.state.hooks) {
+    if (!ACTIVE_HOOK_STATUSES.has(h.status)) continue;
+    const since = inp.atChapter - h.lastAdvancedChapter;
+    const reason = `活跃伏笔：${h.status}，距上次推进 ${since} 章`;
+    out.push(item("recent", "hook", `hook/${h.id}`, reason, h.description, h.coreHook ? 760 : 720));
+  }
+  return out;
+}
+
 export function compileContext(inp: CompileContextInput): CompiledContext {
   const longTerm = buildLongTerm(inp);
+  const recent = buildRecent(inp);
   const ruleStack: CompiledRuleStack = {
     hard: [], soft: [], diagnostic: [], styleSpec: [], activeOverrides: inp.activeOverrides ?? [],
   };
   return {
-    longTerm, recent: [], query: [], ruleStack,
-    trace: { budgetTokens: inp.budgetTokens ?? DEFAULT_BUDGET, usedTokens: 0, includedCount: longTerm.length, dropped: [] },
+    longTerm, recent, query: [], ruleStack,
+    trace: { budgetTokens: inp.budgetTokens ?? DEFAULT_BUDGET, usedTokens: 0, includedCount: longTerm.length + recent.length, dropped: [] },
   };
 }

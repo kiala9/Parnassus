@@ -40,3 +40,42 @@ describe("compileContext L1 long-term", () => {
     expect(f?.excerpt).toContain("灵脉");
   });
 });
+
+import type { ChapterSummary, Hook } from "@muses/writing-contracts";
+
+function summary(ch: number, over: Partial<ChapterSummary> = {}): ChapterSummary {
+  return { chapter: ch, title: `第${ch}章`, characters: [], events: `第${ch}章发生的事`, kind: "chapter", ...over };
+}
+function hook(over: Partial<Hook> = {}): Hook {
+  return {
+    id: "H1", description: "黑伞人身份", status: "near_payoff", type: "mystery",
+    startChapter: 1, lastAdvancedChapter: 5, expectedPayoff: "揭示", payoffTiming: "mid-arc",
+    promoted: false, coreHook: false, dependsOn: [], ...over,
+  };
+}
+
+describe("compileContext L2 recent", () => {
+  it("takes the most recent N chapter summaries below atChapter, newest-first", () => {
+    const state = stateWith({ summaries: [summary(3), summary(5), summary(7), summary(9)] });
+    const out = compileContext(input({ state, atChapter: 8, recentSummaryCount: 2 }));
+    const chs = out.recent.filter((i) => i.sourceKind === "summary").map((i) => i.sourceId);
+    expect(chs).toEqual(["summary/7", "summary/5"]); // 9 is >= atChapter 8, excluded; newest-first
+  });
+
+  it("includes active hooks only (planted/progressing/pressured/near_payoff), not resolved/deferred", () => {
+    const state = stateWith({ hooks: [hook({ id: "act", status: "near_payoff" }), hook({ id: "done", status: "resolved" })] });
+    const out = compileContext(input({ state, atChapter: 8 }));
+    const ids = out.recent.filter((i) => i.sourceKind === "hook").map((i) => i.sourceId);
+    expect(ids).toContain("hook/act");
+    expect(ids).not.toContain("hook/done");
+  });
+
+  it("hook reason carries status + chapters since last advanced; coreHook gets higher priority", () => {
+    const state = stateWith({ hooks: [hook({ id: "core", coreHook: true, lastAdvancedChapter: 5 }), hook({ id: "plain", coreHook: false, lastAdvancedChapter: 5 })] });
+    const out = compileContext(input({ state, atChapter: 8 }));
+    const core = out.recent.find((i) => i.sourceId === "hook/core")!;
+    const plain = out.recent.find((i) => i.sourceId === "hook/plain")!;
+    expect(core.reason).toContain("距上次推进 3 章");
+    expect(core.priority).toBeGreaterThan(plain.priority);
+  });
+});
