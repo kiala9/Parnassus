@@ -143,6 +143,10 @@ export function liftTemporalFactCandidates(
     sourceChapter: chapter,
     provenance: "extracted" as const,
     confidence: 0.8,
+    // PM-2 added a required `status`; matches the schema default (canonical).
+    // Whether the extractor write-path should instead stamp "candidate" is a
+    // deferred PM-2/PM-4 design call (it would change retrieval ranking).
+    status: "canonical" as const,
     ...(c.evidenceQuote !== undefined ? { evidenceQuote: c.evidenceQuote } : {}),
   }));
   return {
