@@ -30,3 +30,29 @@ describe("temporalGate", () => {
     expect(temporalGate(fact({ validFrom: 9 }), { atChapter: 5, temporalScope: "future_plans", purpose: "write_chapter" }).verdict).toBe("blocked_future");
   });
 });
+
+import { statusGate } from "./gates.js";
+
+describe("statusGate", () => {
+  it("canonical passes", () => {
+    expect(statusGate(fact({ status: "canonical" }), { atChapter: 5, temporalScope: "live_only", purpose: "write_chapter" }).multiplier).toBe(1);
+  });
+  it("candidate is penalized for writing", () => {
+    const g = statusGate(fact({ status: "candidate" }), { atChapter: 5, temporalScope: "live_only", purpose: "write_chapter" });
+    expect(g.multiplier).toBeLessThan(1);
+    expect(g.multiplier).toBeGreaterThan(0);
+  });
+  it("deprecated blocked for writing, allowed-with-penalty for debug", () => {
+    expect(statusGate(fact({ status: "deprecated" }), { atChapter: 5, temporalScope: "live_only", purpose: "write_chapter" }).multiplier).toBe(0);
+    expect(statusGate(fact({ status: "deprecated" }), { atChapter: 5, temporalScope: "all_for_debug", purpose: "debug_memory" }).multiplier).toBeGreaterThan(0);
+  });
+  it("contested passes for audit, heavily penalized otherwise", () => {
+    expect(statusGate(fact({ status: "contested" }), { atChapter: 5, temporalScope: "live_only", purpose: "audit_consistency" }).multiplier).toBeGreaterThan(0.5);
+    expect(statusGate(fact({ status: "contested" }), { atChapter: 5, temporalScope: "live_only", purpose: "write_chapter" }).multiplier).toBeLessThan(0.5);
+  });
+  it("missing status (raw-cast hydrate) treated as canonical", () => {
+    const raw = { ...fact() } as Record<string, unknown>;
+    delete raw.status;
+    expect(statusGate(raw as never, { atChapter: 5, temporalScope: "live_only", purpose: "write_chapter" }).multiplier).toBe(1);
+  });
+});

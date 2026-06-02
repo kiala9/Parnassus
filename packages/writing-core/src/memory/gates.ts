@@ -66,3 +66,36 @@ export function temporalGate(fact: TemporalFact, ctx: GateContext): TemporalGate
       return ctx.purpose === "debug_memory" ? pass() : block("blocked_future");
   }
 }
+
+export type StatusVerdict =
+  | "pass"
+  | "candidate_penalty"
+  | "contested_penalty"
+  | "blocked_deprecated";
+
+export interface StatusGateResult {
+  verdict: StatusVerdict;
+  multiplier: number;
+}
+
+export function statusGate(fact: TemporalFact, ctx: GateContext): StatusGateResult {
+  // `?? "canonical"` tolerates raw-cast hydrated facts with no status field.
+  const status = fact.status ?? "canonical";
+  const isAudit = ctx.purpose === "audit_consistency" || ctx.purpose === "audit_knowledge";
+  const isDebug = ctx.purpose === "debug_memory";
+  switch (status) {
+    case "canonical":
+      return { verdict: "pass", multiplier: 1 };
+    case "candidate":
+      return { verdict: "candidate_penalty", multiplier: isDebug ? 0.5 : 0.75 };
+    case "contested":
+      return isAudit
+        ? { verdict: "pass", multiplier: 0.8 }
+        : { verdict: "contested_penalty", multiplier: 0.3 };
+    case "deprecated":
+    case "superseded":
+      return ctx.temporalScope === "all_for_debug"
+        ? { verdict: "contested_penalty", multiplier: 0.2 }
+        : { verdict: "blocked_deprecated", multiplier: 0 };
+  }
+}
