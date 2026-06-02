@@ -16,6 +16,51 @@ export * from "./routing/model-classes.js";
 export * from "./diff/diff-generator.js";
 export * from "./diff/apply-delta.js";
 export { factsValidAt, factsAbout } from "./memory/temporal-facts.js";
+export {
+  type FactCategory,
+  type DerivedFactMeta,
+  classify,
+  deriveFactMeta,
+  recencyScore,
+} from "./memory/importance.js";
+export {
+  type RetrievalPurpose,
+  type TemporalScope,
+  type RetrievalQuery,
+  type NormalizedRetrievalQuery,
+  buildAliasMap,
+  normalizeQuery,
+} from "./memory/normalize.js";
+export {
+  type CandidateFact,
+  type CandidateReason,
+  type RetrievalIndex,
+  buildRetrievalIndex,
+  generateCandidates,
+} from "./memory/candidates.js";
+export {
+  type GateContext,
+  type TemporalGateResult,
+  type StatusGateResult,
+  temporalGate,
+  statusGate,
+} from "./memory/gates.js";
+export {
+  type RetrievalFactors,
+  type RerankWeights,
+  type RankedFact,
+  DEFAULT_WEIGHTS,
+  weightedGeomean,
+  matchScore,
+  retrieve,
+} from "./memory/retrieval.js";
+export {
+  type FactUsageSignal,
+  type FactUsageEvent,
+  usageScore,
+  recordFactUsage,
+  foldUsageEvents,
+} from "./memory/reinforcement.js";
 export * from "./snapshot/snapshot-store.js";
 export * from "./snapshot/fs-snapshot-store.js";
 export {
