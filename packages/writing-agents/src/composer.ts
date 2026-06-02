@@ -152,7 +152,9 @@ export class ComposerAgent
       state: input.runtimeState,
       plan: input.plan,
       atChapter,
-      recentSummaryCount: input.recentChapterCount,
+      ...(input.recentChapterCount !== undefined
+        ? { recentSummaryCount: input.recentChapterCount }
+        : {}),
     });
 
     // Map compiled layers back to the Writer-facing shapes (selection now
