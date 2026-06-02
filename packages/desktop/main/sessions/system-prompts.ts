@@ -1,4 +1,5 @@
 import type { Session, SystemPromptKey } from '../../shared/session'
+import type { RuntimeState } from '@muses/writing-contracts'
 
 /**
  * Hardcoded system-prompt text lookup. Sessions store only the key so we can
@@ -43,4 +44,19 @@ export function pickAgentName(session: Session): 'reviser' | 'planner' {
  */
 export function defaultPromptKeyFor(scope: Session['scope']): SystemPromptKey {
   return scope === 'book' ? 'book-revision' : 'scratch-brainstorm'
+}
+
+export function deriveBookTitle(state: RuntimeState): string {
+  const firstLine = state.bookBible.storyFrame.split('\n')[0]?.trim() ?? ''
+  if (firstLine.length === 0) return '本书'
+  const m = firstLine.match(/[《][^》]+[》]/)
+  return (m ? m[0] : firstLine).slice(0, 40)
+}
+
+export function buildProjectHeader(state: RuntimeState): string {
+  const ch = state.worldClock.currentChapter
+  const title = deriveBookTitle(state)
+  const latest = state.summaries.filter((s) => s.kind === 'chapter').sort((a, b) => b.chapter - a.chapter)[0]
+  const progress = latest ? `最近：第 ${latest.chapter} 章「${latest.title}」` : '尚未开写'
+  return `# 当前项目\n你正在协助创作《${title}》，当前进度第 ${ch} 章。${progress}`
 }
