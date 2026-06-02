@@ -26,6 +26,12 @@ export interface ExtractorOutput {
   readonly plotThreadActivity: ReadonlyArray<unknown>;
   readonly timeMarkers: ReadonlyArray<unknown>;
   readonly physicalState: ReadonlyArray<unknown>;
+  readonly temporalFacts: ReadonlyArray<{
+    subject: string;
+    predicate: string;
+    object: string;
+    evidenceQuote?: string;
+  }>;
   readonly rawResponse: string;
 }
 
@@ -65,6 +71,9 @@ export class ExtractorAgent extends BaseAgent<ExtractorInput, ExtractorOutput> {
       plotThreadActivity: asArray(parsed.plotThreadActivity),
       timeMarkers: asArray(parsed.timeMarkers),
       physicalState: asArray(parsed.physicalState),
+      temporalFacts: asTemporalFactCandidates(
+        (parsed as { temporalFacts?: unknown }).temporalFacts,
+      ),
       rawResponse: raw,
     };
   }
@@ -72,4 +81,25 @@ export class ExtractorAgent extends BaseAgent<ExtractorInput, ExtractorOutput> {
 
 function asArray(value: unknown): ReadonlyArray<unknown> {
   return Array.isArray(value) ? value : [];
+}
+
+function asTemporalFactCandidates(
+  value: unknown,
+): ReadonlyArray<{ subject: string; predicate: string; object: string; evidenceQuote?: string }> {
+  if (!Array.isArray(value)) return [];
+  const out: { subject: string; predicate: string; object: string; evidenceQuote?: string }[] = [];
+  for (const v of value) {
+    if (typeof v !== "object" || v === null) continue;
+    const o = v as Record<string, unknown>;
+    if (typeof o.subject !== "string" || typeof o.predicate !== "string" || typeof o.object !== "string") {
+      continue;
+    }
+    out.push({
+      subject: o.subject,
+      predicate: o.predicate,
+      object: o.object,
+      ...(typeof o.evidenceQuote === "string" ? { evidenceQuote: o.evidenceQuote } : {}),
+    });
+  }
+  return out;
 }
