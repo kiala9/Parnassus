@@ -1886,5 +1886,6 @@ function emptyState(): RuntimeState {
     subplotBoard: {},
     emotionalArcs: {},
     provenance: {},
+    temporalFacts: [],
   };
 }

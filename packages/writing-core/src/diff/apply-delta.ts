@@ -37,6 +37,7 @@ export function applyDelta(
     subplotBoard: { ...current.subplotBoard },
     emotionalArcs: { ...current.emotionalArcs },
     provenance: { ...current.provenance },
+    temporalFacts: [...current.temporalFacts],
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later
@@ -113,6 +114,26 @@ export function applyDelta(
     const drop = new Set(c.removeChapters);
     next.summaries = next.summaries.filter((s) => !drop.has(s.chapter));
     next.summaries.push(c.appendSummary);
+  }
+
+  if (delta.temporalFactOps) {
+    for (const f of delta.temporalFactOps.upsert) {
+      const idx = next.temporalFacts.findIndex((x) => x.id === f.id);
+      if (idx >= 0) next.temporalFacts[idx] = f;
+      else next.temporalFacts.push(f);
+    }
+    for (const id of delta.temporalFactOps.retract) {
+      const idx = next.temporalFacts.findIndex((x) => x.id === id);
+      if (idx >= 0) {
+        next.temporalFacts[idx] = { ...next.temporalFacts[idx]!, validUntil: delta.chapter };
+      }
+    }
+    for (const e of delta.temporalFactOps.expire) {
+      const idx = next.temporalFacts.findIndex((x) => x.id === e.id);
+      if (idx >= 0) {
+        next.temporalFacts[idx] = { ...next.temporalFacts[idx]!, validUntil: e.until };
+      }
+    }
   }
 
   // Stamp provenance for every slice this delta touched.
