@@ -125,3 +125,78 @@ export function compareRanked(a: RankedFact, b: RankedFact): number {
   if (b.fact.sourceChapter !== a.fact.sourceChapter) return b.fact.sourceChapter - a.fact.sourceChapter;
   return a.fact.id < b.fact.id ? -1 : a.fact.id > b.fact.id ? 1 : 0;
 }
+
+function matchedFieldsAndTerms(
+  fact: TemporalFact,
+  q: NormalizedRetrievalQuery,
+  state: RuntimeState,
+): { matchedFields: string[]; matchedTerms: string[] } {
+  const fields = new Set<string>();
+  const terms = new Set<string>();
+  const sid = entityId(state, fact.subject);
+  const oid = entityId(state, fact.object);
+  if (sid && q.entityIds.includes(sid)) { fields.add("subject"); terms.add(fact.subject); }
+  if (oid && q.entityIds.includes(oid)) { fields.add("object"); terms.add(fact.object); }
+  if (q.predicate !== undefined && fact.predicate === q.predicate) { fields.add("predicate"); terms.add(fact.predicate); }
+  for (const kw of q.keywords) {
+    if (fact.subject.includes(kw) || fact.predicate.includes(kw) || fact.object.includes(kw)) { fields.add("keywords"); terms.add(kw); }
+    else if (fact.evidenceQuote?.includes(kw)) { fields.add("evidenceQuote"); terms.add(kw); }
+  }
+  return { matchedFields: [...fields], matchedTerms: [...terms] };
+}
+
+function explain(fact: TemporalFact, factors: RetrievalFactors, gates: { temporal: TemporalVerdict; status?: StatusVerdict }): string {
+  const meta = deriveFactMeta(fact);
+  const parts = [
+    `${gates.temporal}@ch${fact.validFrom}`,
+    `category=${meta.category}`,
+    `match=${factors.match.toFixed(2)}`,
+    `recency=${factors.recency.toFixed(2)}`,
+    `conf=${factors.confidence.toFixed(2)}`,
+  ];
+  if (gates.status && gates.status !== "pass") parts.push(`status=${gates.status}`);
+  if (factors.usage !== 1) parts.push(`usage=${factors.usage.toFixed(2)}`);
+  return parts.join("; ");
+}
+
+export function retrieve(
+  query: RetrievalQuery,
+  state: RuntimeState,
+  weights: RerankWeights = DEFAULT_WEIGHTS,
+): RankedFact[] {
+  const q = normalizeQuery(query, state);
+  const ctx = { atChapter: q.atChapter, temporalScope: q.temporalScope, purpose: q.purpose };
+  const candidates = generateCandidates(q, state);
+  const ranked: RankedFact[] = [];
+
+  for (const { fact } of candidates) {
+    const tg = temporalGate(fact, ctx);
+    if (tg.multiplier === 0) continue;
+    const sg = statusGate(fact, ctx);
+    if (sg.multiplier === 0) continue;
+
+    const factors: RetrievalFactors = {
+      match: matchScore(fact, q, state),
+      importance: deriveFactMeta(fact).importancePrior,
+      recency: recencyScore(fact, q.atChapter),
+      confidence: fact.confidence,
+      usage: usageScore(state.factUsageStats[fact.id], q.purpose),
+    };
+    const gateMul = tg.multiplier * sg.multiplier;
+    const score = gateMul * weightedGeomean(factors, weights);
+    if (score < q.minScore) continue;
+
+    const gates = { temporal: tg.verdict, status: sg.verdict };
+    ranked.push({
+      fact,
+      score,
+      factors,
+      gates,
+      match: matchedFieldsAndTerms(fact, q, state),
+      explanation: explain(fact, factors, gates),
+    });
+  }
+
+  ranked.sort(compareRanked);
+  return ranked.slice(0, q.limit);
+}

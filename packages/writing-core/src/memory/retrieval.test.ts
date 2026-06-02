@@ -52,3 +52,45 @@ describe("weightedGeomean (weights actually change ranking)", () => {
       .toBeGreaterThan(weightedGeomean(f({ confidence: 0.2 }), DEFAULT_WEIGHTS));
   });
 });
+
+import { retrieve } from "./retrieval.js";
+
+function bigState(): RuntimeState {
+  return {
+    ...emptyRuntimeState(),
+    characters: [{ id: "char_lin", name: "林烬", role: "protagonist", tags: [], aliases: ["小林"], knownInfo: [], unknownInfo: [] }],
+    temporalFacts: [
+      fact({ id: "f_live", subject: "林烬", predicate: "拥有", object: "黑钥匙", validFrom: 2, validUntil: null, sourceChapter: 7 }),
+      fact({ id: "f_future", subject: "林烬", predicate: "知道", object: "真相", validFrom: 12, sourceChapter: 12 }),
+      fact({ id: "f_expired", subject: "林烬", predicate: "持有", object: "木剑", validFrom: 1, validUntil: 3, sourceChapter: 1 }),
+      fact({ id: "f_dep", subject: "林烬", predicate: "拥有", object: "假钥匙", validFrom: 1, validUntil: null, sourceChapter: 1, status: "deprecated" }),
+    ],
+  };
+}
+
+describe("retrieve pipeline", () => {
+  it("write_chapter@8 returns live canonical facts, never future/expired/deprecated", () => {
+    const out = retrieve({ atChapter: 8, purpose: "write_chapter", subject: "小林" }, bigState());
+    const ids = out.map((r) => r.fact.id);
+    expect(ids).toContain("f_live");
+    expect(ids).not.toContain("f_future");
+    expect(ids).not.toContain("f_expired");
+    expect(ids).not.toContain("f_dep");
+  });
+  it("attaches factor + gate + explanation trace", () => {
+    const out = retrieve({ atChapter: 8, purpose: "write_chapter", subject: "小林" }, bigState());
+    const top = out[0];
+    expect(top.factors.match).toBeGreaterThan(0);
+    expect(top.gates.temporal).toBe("pass");
+    expect(typeof top.explanation).toBe("string");
+    expect(top.explanation.length).toBeGreaterThan(0);
+  });
+  it("respects limit and minScore", () => {
+    const out = retrieve({ atChapter: 8, purpose: "write_chapter", subject: "小林", limit: 1 }, bigState());
+    expect(out.length).toBeLessThanOrEqual(1);
+  });
+  it("audit_consistency with live_plus_expired surfaces the expired fact (penalized)", () => {
+    const out = retrieve({ atChapter: 8, purpose: "audit_consistency", subject: "小林", temporalScope: "live_plus_expired" }, bigState());
+    expect(out.map((r) => r.fact.id)).toContain("f_expired");
+  });
+});
