@@ -3183,6 +3183,116 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
+/* ===== P7-1 Ship 3 — orchestrator consent card (ToolCallCard) =====
+ * Ported from the approved mock
+ * docs/superpowers/design/2026-06-02-p7-1-ship3-consent-card-mock.html.
+ * Generic class names (.btn / .spin / .agent / .k) are scoped under
+ * .toolcard so they can't collide globally. --tc-ok is the sage success
+ * accent the mock introduced (no project-wide success token exists). */
+.toolcard {
+  --tc-ok: #6cae8f;
+  border: 1px solid var(--border-default);
+  border-left: 2px solid var(--brand);
+  background: linear-gradient(180deg, rgba(225, 112, 104, 0.045), rgba(231, 229, 228, 0.012));
+  border-radius: var(--r-md);
+  padding: 13px 15px;
+  max-width: 92%;
+  animation: tc-rise 0.32s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+@keyframes tc-rise {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+.tc-head { display: flex; align-items: center; gap: 9px; }
+.tc-glyph { color: var(--brand); flex: none; display: grid; place-items: center; }
+.tc-glyph.ok { color: var(--tc-ok); }
+.tc-title { font-size: 13.5px; font-weight: 600; color: var(--text-1); letter-spacing: 0.01em; }
+.toolcard .agent { color: var(--brand); }
+.tc-tag {
+  margin-left: auto; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--text-4); border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px;
+  white-space: nowrap;
+}
+.tc-summary { color: var(--text-3); font-size: 13px; margin: 8px 0 0 26px; }
+.tc-summary b { color: var(--text-2); font-weight: 500; }
+.tc-args {
+  margin: 10px 0 0 26px; font-size: 12.5px; color: var(--text-2);
+  background: rgba(0, 0, 0, 0.18); border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm); padding: 8px 11px;
+}
+.toolcard .k { color: var(--text-4); }
+
+/* ToDo-list checklist (proposal preview + done summary) */
+.tc-todo { list-style: none; margin: 11px 0 0 26px; padding: 0; display: grid; gap: 6px; }
+.tc-todo li {
+  position: relative; padding-left: 25px; font-size: 13px; color: var(--text-4); transition: color 0.2s;
+}
+.tc-todo li::before {
+  content: ''; position: absolute; left: 2px; top: 3px; width: 13px; height: 13px;
+  border: 1.6px solid var(--border-default); border-radius: 4px; box-sizing: border-box;
+}
+.tc-todo li.done { color: var(--text-3); }
+.tc-todo li.done::before { border-color: var(--tc-ok); background: var(--tc-ok); }
+.tc-todo li.done::after {
+  content: ''; position: absolute; left: 6px; top: 5px; width: 4px; height: 7px;
+  border: solid #1c1917; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.tc-todo li.doing { color: var(--text-1); }
+.tc-todo li.doing::before {
+  border-radius: 50%; border-color: var(--brand); border-top-color: transparent;
+  animation: tc-spin 0.8s linear infinite;
+}
+.tc-todo li .tc-link { margin-left: 8px; font-size: 12px; opacity: 0; transition: opacity 0.15s; }
+.tc-todo li:hover .tc-link { opacity: 1; }
+.tc-link { color: var(--brand); cursor: pointer; }
+.tc-link:hover { text-decoration: underline; }
+
+/* Consent actions */
+.tc-actions { display: flex; gap: 8px; margin: 13px 0 0 26px; align-items: center; flex-wrap: wrap; }
+.toolcard .btn {
+  font-family: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+  border-radius: var(--r-sm); padding: 7px 13px; border: 1px solid transparent;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.toolcard .btn:disabled { opacity: 0.5; cursor: default; }
+.toolcard .btn-primary { background: var(--brand); color: #1c1917; font-weight: 600; }
+.toolcard .btn-primary:not(:disabled):hover { background: var(--brand-hover); }
+.toolcard .btn-ghost { background: transparent; border-color: var(--border-default); color: var(--text-2); }
+.toolcard .btn-ghost:not(:disabled):hover { background: var(--surface-hover); border-color: var(--text-4); }
+.toolcard .btn-quiet { background: transparent; color: var(--text-4); }
+.toolcard .btn-quiet:not(:disabled):hover { color: var(--text-2); }
+.tc-hint { margin-left: auto; font-size: 11px; color: var(--text-4); }
+
+/* Inline 改参数 edit form (not in the mock; B1 adds the editable consent path) */
+.tc-edit { margin: 10px 0 0 26px; display: grid; gap: 8px; }
+.tc-edit-row { display: grid; gap: 4px; font-size: 12px; }
+.tc-edit-input, .tc-edit-textarea {
+  font-family: inherit; font-size: 12.5px; color: var(--text-1);
+  background: rgba(0, 0, 0, 0.18); border: 1px solid var(--border-default);
+  border-radius: var(--r-sm); padding: 6px 9px; width: 100%;
+}
+.tc-edit-textarea { min-height: 52px; resize: vertical; line-height: 1.5; }
+.tc-edit-input:focus, .tc-edit-textarea:focus { outline: none; border-color: var(--brand); }
+
+/* Running state */
+.toolcard.running { border-left-color: var(--text-4); }
+.toolcard .spin {
+  width: 13px; height: 13px; border-radius: 50%;
+  border: 2px solid var(--border-default); border-top-color: var(--brand);
+  animation: tc-spin 0.8s linear infinite;
+}
+@keyframes tc-spin { to { transform: rotate(360deg); } }
+
+/* Done state */
+.toolcard.done {
+  border-left-color: var(--tc-ok);
+  background: linear-gradient(180deg, rgba(108, 174, 143, 0.05), transparent);
+}
+.tc-done-foot {
+  margin: 9px 0 0 26px; font-size: 12px; color: var(--text-4);
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+}
+
 .composer-send-btn {
   width: auto;
   min-width: 64px;
