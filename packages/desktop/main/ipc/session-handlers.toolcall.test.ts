@@ -8,6 +8,7 @@ import {
   MockAgentRuntime,
   type AgentRuntimeRequest,
 } from '@muses/writing-core'
+import { emptyRuntimeState } from '@muses/writing-contracts'
 
 type IpcHandler = (event: unknown, input: unknown) => unknown | Promise<unknown>
 
@@ -95,9 +96,23 @@ describe('session-handlers orchestrator tool-call gate', () => {
     const dispatchStandalone = vi.fn(async (req: unknown) => ({
       body: `OUTLINE ${(req as { agent: string }).agent}`,
     }))
+    const runtimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 8 },
+      bookBible: {
+        storyFrame: '灵脉纪元',
+        volumeMap: '',
+        roles: '',
+        bookRules: '',
+        rawPendingHooks: '',
+      },
+    }
     const currentBook = {
       summary: { path: join(tmp, 'book'), bookId: 'b1' },
-      pipeline: { dispatchStandalone },
+      pipeline: {
+        dispatchStandalone,
+        runtimeState: () => runtimeState,
+      },
     }
     bookManagerMock.getCurrent.mockReturnValue(currentBook)
 
@@ -148,7 +163,16 @@ describe('session-handlers orchestrator tool-call gate', () => {
       input: { chapterRange: '51-55', brief: 'x' },
     })
     expect(requests).toHaveLength(2)
-    expect(requests[0]!.tools?.map((t) => t.name).sort()).toEqual(['audit', 'plan'])
+    expect(requests[0]!.tools?.map((t) => t.name).sort()).toEqual([
+      'audit',
+      'getFactsAbout',
+      'getProjectContext',
+      'plan',
+      'readBible',
+      'readHooksNear',
+    ])
+    expect(requests[0]!.messages[0]!.content).toContain('# 当前项目')
+    expect(requests[0]!.messages[0]!.content).toContain('灵脉纪元')
     expect(requests[0]!.messages[0]!.content).toContain('plan(chapterRange, brief)')
     expect(requests[1]!.messages.at(-1)?.content).toContain('OUTLINE planner')
     expect((appended as { assistantMsg: { content: string } }).assistantMsg.content).toBe('细纲到位，要继续吗？')

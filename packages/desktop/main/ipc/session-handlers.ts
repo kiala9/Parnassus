@@ -7,8 +7,10 @@ import type {
   AgentRuntimeResult,
   AgentRuntimeStreamCallbacks,
   EventBus,
+  FactUsageEvent,
 } from '@muses/writing-core'
 import { genId } from '@muses/writing-core'
+import { emptyRuntimeState, type RuntimeState } from '@muses/writing-contracts'
 import { getModel as piGetModel } from '@earendil-works/pi-ai'
 import type { ReasoningEffort } from '../../shared/session'
 import { resolveDefaultReasoningLevel } from '../providers/reasoning-efforts'
@@ -38,12 +40,15 @@ import type {
   SessionScope,
 } from '../../shared/session'
 import type { SessionStore } from '../sessions/session-store'
-import { appendOrchestratorSuffix, lookupSystemPrompt } from '../sessions/system-prompts'
+import { appendOrchestratorSuffix, buildProjectHeader, lookupSystemPrompt } from '../sessions/system-prompts'
 import {
   ORCHESTRATOR_TOOLS,
+  READ_TOOLS,
+  isReadTool,
   modelSupportsTools,
   summarizeToolCall,
 } from '../sessions/orchestrator-tools'
+import { executeReadTool } from '../sessions/orchestrator-read-tools'
 import { PRESET_CATALOG } from '../providers/preset-catalog'
 import { isAbortError, runStreamingTurn } from './streaming-turn'
 import { runOrchestratorTurn, type ConsentDecision } from './orchestrator-chat-loop'
@@ -57,10 +62,12 @@ const looseGetModelForApi = piGetModel as unknown as LooseGetModelForApi
 
 const activeStreams = new Map<string, AbortController>()
 const pendingToolGates = new Map<string, (d: ConsentDecision) => void>()
+const readUsageBuffer = new Map<string, FactUsageEvent[]>()
 
 type DispatchableToolAgent = 'planner' | 'auditor'
 type StandaloneDispatchStage = 'planning' | 'auditing'
 interface StandalonePipelineLike {
+  runtimeState?(): RuntimeState
   dispatchStandalone(input: {
     agent: DispatchableToolAgent
     stage: StandaloneDispatchStage
@@ -161,6 +168,24 @@ interface RunStreamingChatTurnResult {
   assistantMsg: ChatMessage
 }
 
+export function bufferReadUsage(key: string, factIds: string[], atChapter: number): void {
+  const buf = readUsageBuffer.get(key) ?? []
+  for (const factId of factIds) {
+    buf.push({
+      factId,
+      signal: 'retrieved',
+      purpose: 'context_compile',
+      consumer: 'orchestrator',
+      atChapter,
+    })
+  }
+  readUsageBuffer.set(key, buf)
+}
+
+function runtimeStateFromBookManager(bookManager: BookManagerLike): RuntimeState {
+  return bookManager.getCurrent()?.pipeline?.runtimeState?.() ?? emptyRuntimeState()
+}
+
 async function runStreamingChatTurn(
   args: RunStreamingChatTurnArgs,
 ): Promise<RunStreamingChatTurnResult> {
@@ -231,7 +256,17 @@ async function runStreamingChatTurn(
             signal: abortController.signal,
             ...(args.reasoningEffort !== undefined ? { reasoningEffort: args.reasoningEffort } : {}),
           },
-          tools: ORCHESTRATOR_TOOLS,
+          tools: [...ORCHESTRATOR_TOOLS, ...READ_TOOLS],
+          isReadTool,
+          executeRead: async (name, toolArgs) => {
+            const state = runtimeStateFromBookManager(args.bookManager)
+            const r = executeReadTool(name, toolArgs, {
+              state,
+              currentChapter: state.worldClock.currentChapter,
+            })
+            bufferReadUsage(args.bookId, r.usedFactIds, state.worldClock.currentChapter)
+            return { text: r.text }
+          },
           dispatch: async (agent, input) => dispatchStandalone(args.bookManager, agent, input),
           requestConsent: async (proposal) => {
             const call = {
@@ -480,10 +515,11 @@ export class SessionHandlers {
       ),
     )
     const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
-    const systemMsg = appendOrchestratorSuffix(
+    const projState = runtimeStateFromBookManager(this.deps.bookManager)
+    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(session.systemPromptKey),
       toolsActive,
-    )
+    )}`
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
@@ -581,10 +617,11 @@ export class SessionHandlers {
       ),
     )
     const toolsActive = modelSupportsTools(resolveModelHandleApi(retryProvider, retryModel) ?? '')
-    const systemMsg = appendOrchestratorSuffix(
+    const projState = runtimeStateFromBookManager(this.deps.bookManager)
+    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(sessionForRegenerate.systemPromptKey),
       toolsActive,
-    )
+    )}`
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
@@ -673,10 +710,11 @@ export class SessionHandlers {
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
     const history = takeLastTurns(activeMessages(remaining), 20)
     const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
-    const systemMsg = appendOrchestratorSuffix(
+    const projState = runtimeStateFromBookManager(this.deps.bookManager)
+    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(remaining.systemPromptKey),
       toolsActive,
-    )
+    )}`
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
