@@ -84,3 +84,23 @@ export function deriveFactMeta(fact: TemporalFact): DerivedFactMeta {
     recencyTau: CATEGORY_TAU[category],
   };
 }
+
+/**
+ * Typed exponential recency decay in [0,1]. Distance anchor depends on
+ * category: long-lived facts (world_rule/character_core) never decay;
+ * stateful facts (item/relationship) decay from lastEvidenceChapter (a stale
+ * fact re-evidenced recently stays warm); scene/temporary decay from source.
+ */
+export function recencyScore(fact: TemporalFact, atChapter: number): number {
+  const { category, recencyTau } = deriveFactMeta(fact);
+  if (recencyTau === Infinity) return 1.0;
+  const anchorChapter =
+    category === "item_state" ||
+    category === "relationship_state" ||
+    category === "knowledge_state" ||
+    category === "belief_state"
+      ? fact.lastEvidenceChapter ?? fact.sourceChapter
+      : fact.sourceChapter;
+  const distance = Math.max(0, atChapter - anchorChapter);
+  return Math.exp(-distance / recencyTau);
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { classify, deriveFactMeta } from "./importance.js";
+import { classify, deriveFactMeta, recencyScore } from "./importance.js";
 import type { TemporalFact } from "@muses/writing-contracts";
 
 function fact(over: Partial<TemporalFact> = {}): TemporalFact {
@@ -21,6 +21,25 @@ describe("classify", () => {
   });
   it("falls back to default for unknown predicate", () => {
     expect(classify("咕噜咕噜")).toBe("default");
+  });
+});
+
+describe("recencyScore", () => {
+  it("world_rule does not decay over distance", () => {
+    const f = fact({ predicate: "规则", sourceChapter: 1 });
+    expect(recencyScore(f, 50)).toBeCloseTo(1.0, 5);
+  });
+  it("scene_detail decays fast", () => {
+    const f = fact({ predicate: "在场", sourceChapter: 1 });
+    expect(recencyScore(f, 10)).toBeLessThan(0.2);
+  });
+  it("uses lastEvidenceChapter when present (item_state)", () => {
+    const stale = fact({ predicate: "拥有", sourceChapter: 1 });
+    const reEvidenced = fact({ predicate: "拥有", sourceChapter: 1, lastEvidenceChapter: 18 });
+    expect(recencyScore(reEvidenced, 20)).toBeGreaterThan(recencyScore(stale, 20));
+  });
+  it("at the source chapter recency is 1", () => {
+    expect(recencyScore(fact({ predicate: "拥有", sourceChapter: 7 }), 7)).toBeCloseTo(1.0, 5);
   });
 });
 
