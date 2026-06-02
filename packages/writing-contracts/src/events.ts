@@ -98,6 +98,9 @@ export type SourceKind = z.infer<typeof SourceKindSchema>;
 export const ComposerSourceSchema = z.object({
   kind: SourceKindSchema,
   label: z.string(),
+  reason: z.string().optional(),
+  excerpt: z.string().optional(),
+  layer: z.enum(["long_term", "recent", "query"]).optional(),
 });
 
 export type ComposerSource = z.infer<typeof ComposerSourceSchema>;
