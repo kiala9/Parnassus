@@ -49,4 +49,27 @@ describe('runOrchestratorTurn', () => {
     expect(dispatch).not.toHaveBeenCalled()
     expect(result.finalText).toBe('好的，那我们接着聊。')
   })
+
+  it('auto-runs read tools without consent, keeps consent for write tools', async () => {
+    let consentCalls = 0
+    const reads: string[] = []
+    // a runtime that emits one read tool call then finishes
+    const runtime = { stream: async (req: { messages: unknown[] }) => {
+      const n = (req.messages.filter((m) => (m as { role: string }).role === 'user').length)
+      return n <= 1
+        ? { content: '', toolCalls: [{ id: 't1', name: 'getProjectContext', arguments: {} }] }
+        : { content: 'done', toolCalls: [] }
+    } } as never
+    const result = await runOrchestratorTurn({
+      runtime, baseRequest: { messages: [{ role: 'user', content: 'hi' }] } as never, tools: [],
+      dispatch: async () => ({ ok: true, result: {} }),
+      requestConsent: async () => { consentCalls++; return { decision: 'approve' } },
+      onSegment: () => {},
+      isReadTool: (n) => n === 'getProjectContext',
+      executeRead: async (n) => { reads.push(n); return { text: 'CTX' } },
+    })
+    expect(reads).toEqual(['getProjectContext'])
+    expect(consentCalls).toBe(0) // read tool never asked consent
+    expect(result.finalText).toBe('done')
+  })
 })

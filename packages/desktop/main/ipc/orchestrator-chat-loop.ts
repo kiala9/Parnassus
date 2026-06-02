@@ -22,6 +22,8 @@ export interface RunOrchestratorTurnArgs {
   readonly baseRequest: AgentRuntimeRequest
   readonly tools: Tool[]
   readonly dispatch: (agent: string, args: unknown) => Promise<{ ok: boolean; result?: unknown; error?: string }>
+  readonly isReadTool?: (name: string) => boolean
+  readonly executeRead?: (name: string, args: unknown) => Promise<{ text: string }>
   readonly requestConsent: (p: ToolProposal) => Promise<ConsentDecision>
   readonly onSegment: (u: OrchestratorSegmentUpdate & { name: string; args: unknown }) => void
   readonly onTextDelta?: (d: string) => void
@@ -61,6 +63,13 @@ export async function runOrchestratorTurn(
 
     for (const call of calls) {
       args.onSegment({ toolCallId: call.id, name: call.name, args: call.arguments, state: 'pending' })
+      if (args.isReadTool?.(call.name) && args.executeRead) {
+        args.onSegment({ toolCallId: call.id, name: call.name, args: call.arguments, state: 'running' })
+        const out = await args.executeRead(call.name, call.arguments)
+        args.onSegment({ toolCallId: call.id, name: call.name, args: call.arguments, state: 'done', resultText: out.text })
+        messages.push({ role: 'user', content: `[tool ${call.name} result]\n${out.text}` })
+        continue
+      }
       const decision = await args.requestConsent({ toolCallId: call.id, name: call.name, args: call.arguments })
       if (decision.decision === 'decline') {
         args.onSegment({ toolCallId: call.id, name: call.name, args: call.arguments, state: 'declined' })
