@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   CharacterSchema,
+  DecisionSchema,
   FactUsageStatsSchema,
   TemporalFactSchema,
   RuntimeStateSchema,
@@ -122,5 +123,25 @@ describe("PM-2 schema amendments", () => {
     });
     expect(f.status).toBe("contested");
     expect(f.lastEvidenceChapter).toBe(9);
+  });
+});
+
+describe("PM-5a Decision", () => {
+  it("defaults status to active and round-trips", () => {
+    const d = DecisionSchema.parse({
+      id: "d1", text: "反派改为可悲的悲剧人物", kind: "narrative",
+      decidedAtChapter: 5, sessionId: "s1", createdAt: "2026-06-02T00:00:00Z",
+    });
+    expect(d.status).toBe("active");
+    expect(d.projectedFactId).toBeUndefined();
+  });
+  it("RuntimeState defaults decisions to []", () => {
+    const s = RuntimeStateSchema.parse({
+      worldClock: { currentChapter: 0 }, characters: [], hooks: [], summaries: [],
+    });
+    expect(s.decisions).toEqual([]);
+  });
+  it("emptyRuntimeState includes empty decisions", () => {
+    expect(emptyRuntimeState().decisions).toEqual([]);
   });
 });

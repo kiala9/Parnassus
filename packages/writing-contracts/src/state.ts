@@ -167,6 +167,40 @@ export const FactUsageStatsSchema = z.object({
 export type FactUsageStats = z.infer<typeof FactUsageStatsSchema>;
 
 // ---------------------------------------------------------------------------
+// Decisions (PM-5a) — chat-layer decision memory. Captures decisions the user
+// settles in the orchestrator chat so they survive across sessions (the
+// orchestrator stops re-asking). Narrative decisions also project an authored
+// TemporalFact (see writing-core/memory/decisions.ts) so PM-2/3/4 generation
+// honours them; process decisions live only here. Persisted in RuntimeState ->
+// truth.json snapshot like every other bucket.
+// ---------------------------------------------------------------------------
+
+export const DecisionKindSchema = z.enum(["narrative", "process"]);
+export type DecisionKind = z.infer<typeof DecisionKindSchema>;
+
+export const DecisionStatusSchema = z.enum(["active", "superseded", "retracted"]);
+export type DecisionStatus = z.infer<typeof DecisionStatusSchema>;
+
+export const DecisionSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  kind: DecisionKindSchema,
+  rationale: z.string().optional(),
+  /** prior decision id this one replaces. */
+  supersedes: z.string().optional(),
+  status: DecisionStatusSchema.default("active"),
+  /** worldClock.currentChapter when decided. */
+  decidedAtChapter: ChapterNumberSchema,
+  /** provenance: which chat session settled it. */
+  sessionId: z.string(),
+  turnIndex: z.number().int().nonnegative().optional(),
+  /** narrative only: links to the authored TemporalFact this decision projected. */
+  projectedFactId: z.string().optional(),
+  createdAt: z.string(), // ISO 8601
+});
+export type Decision = z.infer<typeof DecisionSchema>;
+
+// ---------------------------------------------------------------------------
 // Full state
 // ---------------------------------------------------------------------------
 
@@ -259,6 +293,12 @@ export const RuntimeStateSchema = z.object({
    * pre-PM-2 truth.json (incl. raw-cast hydrate) loads unchanged.
    */
   factUsageStats: z.record(z.string(), FactUsageStatsSchema).default({}),
+
+  /**
+   * PM-5a: chat-layer decision memory. Optional/default-[] so pre-PM-5a
+   * truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  decisions: z.array(DecisionSchema).default([]),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -364,6 +404,7 @@ export function emptyRuntimeState(): RuntimeState {
     provenance: {},
     temporalFacts: [],
     factUsageStats: {},
+    decisions: [],
   };
 }
 
