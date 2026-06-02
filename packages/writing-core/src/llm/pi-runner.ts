@@ -7,6 +7,7 @@ import type {
   Model,
   TextContent,
   ThinkingContent,
+  ToolCall,
   Usage,
 } from '@earendil-works/pi-ai'
 import type {
@@ -34,6 +35,7 @@ type UsageWithOptionalCost = Partial<Omit<Usage, 'cost'>> & {
 
 interface CallArtifacts {
   readonly content: string
+  readonly toolCalls?: ToolCall[]
   readonly usage: UsageWithOptionalCost | undefined
   readonly promptTokens: number
   readonly completionTokens: number
@@ -297,6 +299,7 @@ export async function executeWithInstrumentation(
           }
         : {}),
       ...(artifacts.cost !== undefined ? { cost: artifacts.cost } : {}),
+      ...(artifacts.toolCalls ? { toolCalls: artifacts.toolCalls } : {}),
     }
   } catch (err) {
     const event = makeLlmCallEvent({
@@ -722,6 +725,7 @@ function toPiAiContext(
   return {
     ...(systemPrompt.length > 0 ? { systemPrompt } : {}),
     messages,
+    ...(req.tools && req.tools.length > 0 ? { tools: req.tools } : {}),
   }
 }
 
@@ -733,6 +737,10 @@ function collectArtifacts(
   const promptTokens = usage?.input ?? 0
   const completionTokens = usage?.output ?? 0
 
+  const toolCalls = response.content.filter(
+    (block): block is ToolCall => block.type === 'toolCall',
+  )
+
   return {
     content: response.content
       .filter((block): block is TextContent => block.type === 'text')
@@ -742,6 +750,7 @@ function collectArtifacts(
     promptTokens,
     completionTokens,
     cost: resolveCost(modelHandle, usage),
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
   }
 }
 

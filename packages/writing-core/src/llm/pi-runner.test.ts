@@ -118,6 +118,14 @@ function responseWithText(text: string, cost = 0.0042) {
   }
 }
 
+function responseWithToolCall(name: string, args: Record<string, unknown>) {
+  return {
+    ...responseWithText(''),
+    content: [{ type: 'toolCall', id: 'call-1', name, arguments: args }],
+    stopReason: 'toolUse',
+  }
+}
+
 beforeEach(() => {
   piAiMocks.calculateCost.mockReset()
   piAiMocks.complete.mockReset()
@@ -558,6 +566,50 @@ describe('executeWithInstrumentation', () => {
       status: 'degraded',
       stopReason: 'missing_finish_reason',
     })
+  })
+})
+
+describe('tool-use (non-streaming)', () => {
+  it('forwards req.tools into the pi-ai Context and returns toolCalls', async () => {
+    const { bus } = makeBus()
+    piAiMocks.complete.mockResolvedValue(
+      responseWithToolCall('plan', { chapterRange: '5-8' }),
+    )
+    const tools = [
+      { name: 'plan', description: 'make an outline', parameters: {} as never },
+    ]
+
+    const result = await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ tools }),
+    )
+
+    // tools forwarded to pi-ai
+    const ctxArg = piAiMocks.complete.mock.calls[0][1] as { tools?: unknown }
+    expect(ctxArg.tools).toEqual(tools)
+    // tool call extracted into the result
+    expect(result.toolCalls).toEqual([
+      { type: 'toolCall', id: 'call-1', name: 'plan', arguments: { chapterRange: '5-8' } },
+    ])
+  })
+
+  it('omits Context.tools and result.toolCalls when no tools are given', async () => {
+    const { bus } = makeBus()
+    piAiMocks.complete.mockResolvedValue(responseWithText('hello'))
+
+    const result = await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq(),
+    )
+
+    const ctxArg = piAiMocks.complete.mock.calls[0][1] as { tools?: unknown }
+    expect(ctxArg.tools).toBeUndefined()
+    expect(result.toolCalls).toBeUndefined()
+    expect(result.content).toBe('hello')
   })
 })
 

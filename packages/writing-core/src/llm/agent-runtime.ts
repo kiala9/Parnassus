@@ -10,6 +10,7 @@ import type {
   PipelinePhase,
   ResolvedRoute,
 } from '@muses/writing-contracts'
+import type { Tool, ToolCall } from '@earendil-works/pi-ai'
 import type { EventBus } from '../events/event-bus.js'
 import type { VerbosePromptRecord } from '../audit-trail/verbose-prompt-logger.js'
 import type { OauthStore, ProviderStoreReadable } from './model-handle.js'
@@ -57,6 +58,9 @@ export interface AgentRuntimeRequest {
   readonly route: ResolvedRoute
   /** When set, forwarded to pi-ai as `options.reasoning`. Omit for default. */
   readonly reasoningEffort?: AgentReasoningEffort
+  /** Optional tool definitions forwarded to pi-ai as Context.tools. Omit for
+   *  the text-only path (existing agents). */
+  readonly tools?: Tool[]
   readonly signal?: AbortSignal
   readonly sessionId?: string
   readonly parentSessionId?: string
@@ -69,6 +73,9 @@ export interface AgentMessage {
 
 export interface AgentRuntimeResult {
   readonly content: string
+  /** Tool calls the model emitted (pi-ai ToolCall blocks). Present only when
+   *  the model chose to call a tool; absent on plain text responses. */
+  readonly toolCalls?: ToolCall[]
   readonly sessionId: string
   readonly status?: LlmCallStatus
   readonly stopReason?: string
