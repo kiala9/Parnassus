@@ -1,0 +1,35 @@
+import { describe, it, expect } from 'vitest'
+import { executeReadTool } from './orchestrator-read-tools'
+import { emptyRuntimeState, type RuntimeState, type TemporalFact } from '@muses/writing-contracts'
+
+function fact(o: Partial<TemporalFact> = {}): TemporalFact {
+  return { id: 'f', subject: '林烬', predicate: '拥有', object: '黑钥匙', validFrom: 1, validUntil: null, sourceChapter: 1, provenance: 'extracted', confidence: 0.8, status: 'canonical', ...o }
+}
+function state(o: Partial<RuntimeState> = {}): RuntimeState {
+  return { ...emptyRuntimeState(), worldClock: { currentChapter: 8 },
+    characters: [{ id: 'char_lin', name: '林烬', role: 'protagonist', tags: [], aliases: ['小林'], knownInfo: [], unknownInfo: [] }],
+    ...o }
+}
+
+describe('executeReadTool getFactsAbout', () => {
+  it('returns ranked-fact text + usedFactIds, never future/expired (spoiler-safe)', () => {
+    const s = state({ temporalFacts: [
+      fact({ id: 'live', validFrom: 2, sourceChapter: 6 }),
+      fact({ id: 'future', validFrom: 12, sourceChapter: 12, object: '真相' }),
+    ] })
+    const r = executeReadTool('getFactsAbout', { subject: '小林' }, { state: s, currentChapter: 8 })
+    expect(r.usedFactIds).toContain('live')
+    expect(r.usedFactIds).not.toContain('future')
+    expect(r.text.length).toBeGreaterThan(0)
+  })
+})
+
+describe('executeReadTool getProjectContext', () => {
+  it('returns compiled three-layer text + usedFactIds from fact items', () => {
+    const s = state({ bookBible: { storyFrame: '少年逆袭', volumeMap: '', roles: '', bookRules: '灵脉不可逆流', rawPendingHooks: '' },
+      temporalFacts: [fact({ id: 'wr', predicate: '规则', object: '灵脉不可逆流', provenance: 'authored' })] })
+    const r = executeReadTool('getProjectContext', {}, { state: s, currentChapter: 8 })
+    expect(r.text).toContain('灵脉')
+    expect(Array.isArray(r.usedFactIds)).toBe(true)
+  })
+})

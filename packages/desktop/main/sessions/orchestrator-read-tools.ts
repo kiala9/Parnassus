@@ -1,0 +1,55 @@
+import {
+  retrieve, compileContext, type RankedFact,
+} from '@muses/writing-core'
+import type { RuntimeState, ContextItem } from '@muses/writing-contracts'
+
+export interface ReadToolContext {
+  readonly state: RuntimeState
+  readonly currentChapter: number
+}
+export interface ReadToolResult {
+  readonly text: string
+  readonly usedFactIds: string[]
+}
+
+function planStub(chapter: number) {
+  // Orchestrator chat has no PlannerOutput; compileContext only needs a minimal
+  // plan shape (chapter + threadRefs + body). Empty body -> L3 query degrades,
+  // L1/L2 still full. (spec §8.2)
+  return { frontmatter: { chapter, threadRefs: [] as string[] }, body: '' }
+}
+
+function renderFacts(ranked: RankedFact[]): string {
+  if (ranked.length === 0) return '（无相关事实）'
+  return ranked.map((r) => `- ${r.fact.subject}${r.fact.predicate}${r.fact.object}（${r.explanation}）`).join('\n')
+}
+
+function getProjectContext(args: { atChapter?: number }, ctx: ReadToolContext): ReadToolResult {
+  const atChapter = args.atChapter ?? ctx.currentChapter
+  const compiled = compileContext({ state: ctx.state, plan: planStub(atChapter) as never, atChapter })
+  const items: ContextItem[] = [...compiled.longTerm, ...compiled.recent, ...compiled.query]
+  const lines = items.map((i) => `[${i.layer}] ${i.excerpt}（${i.reason}）`)
+  const text = `# 项目上下文（第 ${atChapter} 章）\n${lines.join('\n') || '（暂无）'}`
+  const usedFactIds = items.filter((i) => i.sourceKind === 'fact').map((i) => i.sourceId)
+  return { text, usedFactIds }
+}
+
+function getFactsAbout(args: { subject?: string; keywords?: string[]; atChapter?: number }, ctx: ReadToolContext): ReadToolResult {
+  const atChapter = args.atChapter ?? ctx.currentChapter
+  const ranked = retrieve(
+    { atChapter, purpose: 'context_compile', temporalScope: 'live_only',
+      ...(args.subject ? { subject: args.subject } : {}),
+      ...(args.keywords ? { keywords: args.keywords } : {}) },
+    ctx.state,
+  )
+  return { text: renderFacts(ranked), usedFactIds: ranked.map((r) => r.fact.id) }
+}
+
+export function executeReadTool(name: string, rawArgs: unknown, ctx: ReadToolContext): ReadToolResult {
+  const args = (rawArgs ?? {}) as Record<string, unknown>
+  switch (name) {
+    case 'getProjectContext': return getProjectContext(args, ctx)
+    case 'getFactsAbout': return getFactsAbout(args, ctx)
+    default: return { text: `（未知只读工具：${name}）`, usedFactIds: [] }
+  }
+}
