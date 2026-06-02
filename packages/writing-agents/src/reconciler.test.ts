@@ -188,4 +188,13 @@ describe("liftTemporalFactCandidates", () => {
     const out = liftTemporalFactCandidates(delta, [], 5);
     expect(out.temporalFactOps?.upsert ?? []).toHaveLength(0);
   });
+
+  // MINOR (Codex review): a replayed/legacy ReconcilerInput (extractor.json
+  // checkpoint produced before PM-1, or an external caller) may carry
+  // `candidates.temporalFacts === undefined`. `candidates.length` must not throw.
+  it("tolerates undefined candidates (legacy/replayed extractor output)", () => {
+    const delta: RuntimeStateDelta = RuntimeStateDeltaSchema.parse({ chapter: 5 });
+    const out = liftTemporalFactCandidates(delta, undefined as never, 5);
+    expect(out).toBe(delta);
+  });
 });

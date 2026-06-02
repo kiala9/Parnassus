@@ -83,3 +83,35 @@ describe("applyDelta temporalFactOps", () => {
     expect(next.temporalFacts).toHaveLength(1);
   });
 });
+
+describe("applyDelta temporalFacts — robustness (review fixes)", () => {
+  // MAJOR (Codex review): FileSystemSnapshotStore.hydrate() raw-casts
+  // truth.json to RuntimeState without RuntimeStateSchema.parse, so a
+  // pre-PM-1 snapshot yields `temporalFacts: undefined`. applyDelta must not
+  // throw on `[...undefined]` when an existing book is upgraded.
+  it("tolerates legacy state missing temporalFacts (raw-cast hydration)", () => {
+    const legacy = { ...emptyRuntimeState() };
+    delete (legacy as { temporalFacts?: unknown }).temporalFacts;
+    const next = applyDelta(legacy, {
+      chapter: 5,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+    });
+    expect(next.temporalFacts).toEqual([]);
+  });
+
+  // Opus review NIT: lock in the deeper aliasing guarantee — retract writes a
+  // NEW object into the NEW array; the original fact object stays untouched.
+  it("retract does not mutate the original fact object", () => {
+    const start = { ...emptyRuntimeState(), temporalFacts: [fact()] };
+    applyDelta(start, {
+      chapter: 8,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      temporalFactOps: { upsert: [], retract: ["tf-1"], expire: [] },
+    });
+    expect(start.temporalFacts[0]?.validUntil).toBeNull();
+  });
+});

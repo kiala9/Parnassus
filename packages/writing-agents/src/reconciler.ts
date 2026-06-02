@@ -129,7 +129,9 @@ export function liftTemporalFactCandidates(
   candidates: ExtractorOutput["temporalFacts"],
   chapter: number,
 ): RuntimeStateDelta {
-  if (candidates.length === 0) return delta;
+  // `!candidates` tolerates a replayed/legacy ReconcilerInput whose extractor
+  // candidates predate PM-1 (no temporalFacts field) — never throw on `.length`.
+  if (!candidates || candidates.length === 0) return delta;
   const ops = delta.temporalFactOps ?? { upsert: [], retract: [], expire: [] };
   const lifted = candidates.map((c) => ({
     id: genId("tf"),

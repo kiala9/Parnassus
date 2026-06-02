@@ -37,7 +37,10 @@ export function applyDelta(
     subplotBoard: { ...current.subplotBoard },
     emotionalArcs: { ...current.emotionalArcs },
     provenance: { ...current.provenance },
-    temporalFacts: [...current.temporalFacts],
+    // `?? []` tolerates pre-PM-1 truth.json loaded via FileSystemSnapshotStore
+    // .hydrate()'s raw `JSON.parse() as RuntimeState` cast (no Zod default), so
+    // upgrading an existing book never throws "not iterable" on first approve.
+    temporalFacts: [...(current.temporalFacts ?? [])],
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later
