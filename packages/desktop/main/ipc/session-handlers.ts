@@ -4,10 +4,12 @@ import type {
   AgentReasoningEffort,
   AgentRuntime,
   AgentRuntimeRequest,
+  AgentRuntimeResult,
   AgentRuntimeStreamCallbacks,
   EventBus,
 } from '@muses/writing-core'
 import { genId } from '@muses/writing-core'
+import { getModel as piGetModel } from '@earendil-works/pi-ai'
 import type { ReasoningEffort } from '../../shared/session'
 import { resolveDefaultReasoningLevel } from '../providers/reasoning-efforts'
 
@@ -36,15 +38,39 @@ import type {
   SessionScope,
 } from '../../shared/session'
 import type { SessionStore } from '../sessions/session-store'
-import { lookupSystemPrompt } from '../sessions/system-prompts'
-import { runStreamingTurn } from './streaming-turn'
+import { appendOrchestratorSuffix, lookupSystemPrompt } from '../sessions/system-prompts'
+import {
+  ORCHESTRATOR_TOOLS,
+  modelSupportsTools,
+  summarizeToolCall,
+} from '../sessions/orchestrator-tools'
+import { PRESET_CATALOG } from '../providers/preset-catalog'
+import { isAbortError, runStreamingTurn } from './streaming-turn'
+import { runOrchestratorTurn, type ConsentDecision } from './orchestrator-chat-loop'
 import { foldEditorAttachments } from '../sessions/fold-attachments'
 
+type LooseGetModelForApi = (
+  provider: string,
+  modelId: string,
+) => { api?: string } | undefined
+const looseGetModelForApi = piGetModel as unknown as LooseGetModelForApi
+
 const activeStreams = new Map<string, AbortController>()
+const pendingToolGates = new Map<string, (d: ConsentDecision) => void>()
+
+type DispatchableToolAgent = 'planner' | 'auditor'
+type StandaloneDispatchStage = 'planning' | 'auditing'
+interface StandalonePipelineLike {
+  dispatchStandalone(input: {
+    agent: DispatchableToolAgent
+    stage: StandaloneDispatchStage
+    input: unknown
+  }): Promise<unknown>
+}
 
 // Type-only interfaces matching the shapes we need from existing stores.
 interface BookManagerLike {
-  getCurrent(): { summary: { path: string; bookId: string } } | null
+  getCurrent(): { summary: { path: string; bookId: string }; pipeline?: StandalonePipelineLike } | null
 }
 interface ProviderLike {
   id: string
@@ -126,6 +152,8 @@ interface RunStreamingChatTurnArgs {
   broadcast: SessionHandlersDeps['broadcast']
   store: SessionStore
   runtime: AgentRuntime
+  toolsActive: boolean
+  bookManager: BookManagerLike
 }
 
 interface RunStreamingChatTurnResult {
@@ -166,8 +194,9 @@ async function runStreamingChatTurn(
   const segments: ChatSegment[] = []
   let lastKind: 'text' | 'thinking' | null = null
   const append = (kind: 'text' | 'thinking', delta: string): void => {
-    if (lastKind === kind) {
-      segments[segments.length - 1]!.text += delta
+    const last = segments[segments.length - 1]
+    if (lastKind === kind && last && (last.kind === 'text' || last.kind === 'thinking')) {
+      last.text += delta
     } else {
       segments.push({ kind, text: delta })
       lastKind = kind
@@ -179,58 +208,173 @@ async function runStreamingChatTurn(
   activeStreams.set(sessionId, abortController)
   let finalSession: Session | null = null
   try {
-    // Raw streaming + abort/error normalization is shared with the editor
-    // rewrite loop via runStreamingTurn; this turn owns only the session
-    // persistence + broadcast around it.
-    const turn = await runStreamingTurn({
-      runtime,
-      request: {
-        agent: 'chat',
-        stage: 'chat',
-        bookId: args.bookId,
-        messages: args.history,
-        route: args.route,
-        signal: abortController.signal,
-        ...(args.reasoningEffort !== undefined ? { reasoningEffort: args.reasoningEffort } : {}),
-      },
-      onTextDelta: (delta) => append('text', delta),
-      onThinkingDelta: (delta) => append('thinking', delta),
-    })
-    if (turn.ok) {
-      const { result } = turn
-      store.finalizePendingAssistant({
-        id: sessionId,
-        scope: args.scope,
-        ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
-        assistantMsgId,
-        segments,
-        ...(result.tokens ? { tokens: result.tokens } : {}),
-        ...(result.cost !== undefined ? { cost: result.cost } : {}),
-        llmCallDetail: {
-          model: args.route.model,
-          latencyMs: turn.latencyMs,
+    if (args.toolsActive) {
+      const startedAt = Date.now()
+      const lastResult: { current: AgentRuntimeResult | null } = { current: null }
+      const trackingRuntime: AgentRuntime = {
+        execute: (request) => runtime.execute(request),
+        stream: async (request, callbacks) => {
+          const result = await runtime.stream(request, callbacks)
+          lastResult.current = result
+          return result
+        },
+      }
+      try {
+        await runOrchestratorTurn({
+          runtime: trackingRuntime,
+          baseRequest: {
+            agent: 'chat',
+            stage: 'chat',
+            bookId: args.bookId,
+            messages: args.history,
+            route: args.route,
+            signal: abortController.signal,
+            ...(args.reasoningEffort !== undefined ? { reasoningEffort: args.reasoningEffort } : {}),
+          },
+          tools: ORCHESTRATOR_TOOLS,
+          dispatch: async (agent, input) => dispatchStandalone(args.bookManager, agent, input),
+          requestConsent: async (proposal) => {
+            const call = {
+              type: 'toolCall',
+              id: proposal.toolCallId,
+              name: proposal.name,
+              arguments: proposal.args as Record<string, unknown>,
+            } as const
+            const summary = summarizeToolCall(call)
+            segments.push({
+              kind: 'toolCall',
+              toolCallId: proposal.toolCallId,
+              agent: summary.agent,
+              summary: summary.summary,
+              args: proposal.args,
+              state: 'pending',
+            })
+            lastKind = null
+            const decision = new Promise<ConsentDecision>((resolve) => {
+              pendingToolGates.set(proposal.toolCallId, resolve)
+            })
+            broadcast('event:tool-call-proposal', {
+              sessionId,
+              messageId: assistantMsgId,
+              toolCallId: proposal.toolCallId,
+              agent: summary.agent,
+              summary: summary.summary,
+              args: proposal.args,
+            })
+            return decision
+          },
+          onSegment: (update) => {
+            const segment = segments.find(
+              (candidate): candidate is Extract<ChatSegment, { kind: 'toolCall' }> =>
+                candidate.kind === 'toolCall' && candidate.toolCallId === update.toolCallId,
+            )
+            if (segment) {
+              segment.state = update.state
+              segment.args = update.args
+              if (update.resultText !== undefined) segment.resultText = update.resultText
+            }
+            broadcast('event:tool-call-state', {
+              sessionId,
+              messageId: assistantMsgId,
+              toolCallId: update.toolCallId,
+              state: update.state,
+              ...(update.resultText !== undefined ? { resultText: update.resultText } : {}),
+            })
+          },
+          onTextDelta: (delta) => append('text', delta),
+          onThinkingDelta: (delta) => append('thinking', delta),
+        })
+        const result = lastResult.current
+        store.finalizePendingAssistant({
+          id: sessionId,
+          scope: args.scope,
+          ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+          assistantMsgId,
+          segments,
+          ...(result?.tokens ? { tokens: result.tokens } : {}),
+          ...(result?.cost !== undefined ? { cost: result.cost } : {}),
+          llmCallDetail: {
+            model: args.route.model,
+            latencyMs: Date.now() - startedAt,
+            ...(result?.tokens ? { tokens: result.tokens } : {}),
+            ...(result?.cost !== undefined ? { cost: result.cost } : {}),
+          },
+          assistantMetadata: { respondedModel: args.respondedModelKey },
+          outcome: { kind: 'ok' },
+        })
+        broadcast('event:chat-streaming-done', { sessionId, messageId: assistantMsgId, ok: true })
+      } catch (err) {
+        store.finalizePendingAssistant({
+          id: sessionId,
+          scope: args.scope,
+          ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+          assistantMsgId,
+          segments,
+          outcome: isAbortError(err)
+            ? { kind: 'aborted' }
+            : { kind: 'error', message: err instanceof Error ? err.message : String(err) },
+        })
+        broadcast('event:chat-streaming-done', {
+          sessionId,
+          messageId: assistantMsgId,
+          ok: false,
+          error: isAbortError(err) ? 'aborted' : err instanceof Error ? err.message : String(err),
+        })
+      }
+    } else {
+      // Raw streaming + abort/error normalization is shared with the editor
+      // rewrite loop via runStreamingTurn; this turn owns only the session
+      // persistence + broadcast around it.
+      const turn = await runStreamingTurn({
+        runtime,
+        request: {
+          agent: 'chat',
+          stage: 'chat',
+          bookId: args.bookId,
+          messages: args.history,
+          route: args.route,
+          signal: abortController.signal,
+          ...(args.reasoningEffort !== undefined ? { reasoningEffort: args.reasoningEffort } : {}),
+        },
+        onTextDelta: (delta) => append('text', delta),
+        onThinkingDelta: (delta) => append('thinking', delta),
+      })
+      if (turn.ok) {
+        const { result } = turn
+        store.finalizePendingAssistant({
+          id: sessionId,
+          scope: args.scope,
+          ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+          assistantMsgId,
+          segments,
           ...(result.tokens ? { tokens: result.tokens } : {}),
           ...(result.cost !== undefined ? { cost: result.cost } : {}),
-        },
-        assistantMetadata: { respondedModel: args.respondedModelKey },
-        outcome: { kind: 'ok' },
-      })
-      broadcast('event:chat-streaming-done', { sessionId, messageId: assistantMsgId, ok: true })
-    } else {
-      store.finalizePendingAssistant({
-        id: sessionId,
-        scope: args.scope,
-        ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
-        assistantMsgId,
-        segments,
-        outcome: turn.aborted ? { kind: 'aborted' } : { kind: 'error', message: turn.error },
-      })
-      broadcast('event:chat-streaming-done', {
-        sessionId,
-        messageId: assistantMsgId,
-        ok: false,
-        error: turn.aborted ? 'aborted' : turn.error,
-      })
+          llmCallDetail: {
+            model: args.route.model,
+            latencyMs: turn.latencyMs,
+            ...(result.tokens ? { tokens: result.tokens } : {}),
+            ...(result.cost !== undefined ? { cost: result.cost } : {}),
+          },
+          assistantMetadata: { respondedModel: args.respondedModelKey },
+          outcome: { kind: 'ok' },
+        })
+        broadcast('event:chat-streaming-done', { sessionId, messageId: assistantMsgId, ok: true })
+      } else {
+        store.finalizePendingAssistant({
+          id: sessionId,
+          scope: args.scope,
+          ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+          assistantMsgId,
+          segments,
+          outcome: turn.aborted ? { kind: 'aborted' } : { kind: 'error', message: turn.error },
+        })
+        broadcast('event:chat-streaming-done', {
+          sessionId,
+          messageId: assistantMsgId,
+          ok: false,
+          error: turn.aborted ? 'aborted' : turn.error,
+        })
+      }
     }
   } finally {
     activeStreams.delete(sessionId)
@@ -306,7 +450,6 @@ export class SessionHandlers {
     if (!provider) throw new Error('No active provider configured')
 
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
-    const systemMsg = lookupSystemPrompt(session.systemPromptKey)
     // Build multi-turn message history: last 20 user/assistant pairs from
     // the active visible messages, then the new userText as the latest user msg.
     const history = takeLastTurns(activeMessages(session), 20)
@@ -317,11 +460,6 @@ export class SessionHandlers {
       input.text,
       input.metadata?.attachments,
     )
-    const messages: AgentMessage[] = [
-      { role: 'system', content: systemMsg },
-      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
-      { role: 'user', content: userContentForLlm },
-    ]
 
     // P5-6: per-message Model override. Parse 'providerId/modelSlug' composite
     // key and re-resolve provider + model. Falls back silently to session
@@ -341,6 +479,16 @@ export class SessionHandlers {
         effectiveModel,
       ),
     )
+    const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
+    const systemMsg = appendOrchestratorSuffix(
+      lookupSystemPrompt(session.systemPromptKey),
+      toolsActive,
+    )
+    const messages: AgentMessage[] = [
+      { role: 'system', content: systemMsg },
+      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+      { role: 'user', content: userContentForLlm },
+    ]
     const locBase = this.locBaseFor(session)
     const result = await runStreamingChatTurn({
       sessionId: input.sessionId,
@@ -362,6 +510,8 @@ export class SessionHandlers {
       broadcast: this.deps.broadcast,
       store: this.deps.store,
       runtime,
+      toolsActive,
+      bookManager: this.deps.bookManager,
     })
     if (!result.userMsg) throw new Error(`User message vanished mid-append: ${session.id}`)
     return { userMsg: result.userMsg, assistantMsg: result.assistantMsg }
@@ -422,12 +572,7 @@ export class SessionHandlers {
     const lastUser = findLastUser(activeMessages(sessionForRegenerate))
     if (!lastUser) throw new Error('No user message to regenerate from')
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
-    const systemMsg = lookupSystemPrompt(sessionForRegenerate.systemPromptKey)
     const history = takeLastTurns(activeMessages(sessionForRegenerate), 20)
-    const messages: AgentMessage[] = [
-      { role: 'system', content: systemMsg },
-      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
-    ]
     const reasoningEffort = mapReasoningEffort(
       resolveDefaultReasoningLevel(
         lastUser.metadata?.reasoningLevel,
@@ -435,6 +580,15 @@ export class SessionHandlers {
         retryModel,
       ),
     )
+    const toolsActive = modelSupportsTools(resolveModelHandleApi(retryProvider, retryModel) ?? '')
+    const systemMsg = appendOrchestratorSuffix(
+      lookupSystemPrompt(sessionForRegenerate.systemPromptKey),
+      toolsActive,
+    )
+    const messages: AgentMessage[] = [
+      { role: 'system', content: systemMsg },
+      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+    ]
     const result = await runStreamingChatTurn({
       sessionId: input.sessionId,
       scope: locBase.scope,
@@ -456,6 +610,8 @@ export class SessionHandlers {
       broadcast: this.deps.broadcast,
       store: this.deps.store,
       runtime,
+      toolsActive,
+      bookManager: this.deps.bookManager,
     })
     return { assistantMsg: result.assistantMsg }
   }
@@ -515,8 +671,12 @@ export class SessionHandlers {
     const remaining = this.readEither(session.id)
     if (!remaining) throw new Error(`Session vanished mid-edit: ${session.id}`)
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
-    const systemMsg = lookupSystemPrompt(remaining.systemPromptKey)
     const history = takeLastTurns(activeMessages(remaining), 20)
+    const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
+    const systemMsg = appendOrchestratorSuffix(
+      lookupSystemPrompt(remaining.systemPromptKey),
+      toolsActive,
+    )
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
@@ -541,6 +701,8 @@ export class SessionHandlers {
       broadcast: this.deps.broadcast,
       store: this.deps.store,
       runtime,
+      toolsActive,
+      bookManager: this.deps.bookManager,
     })
     const updated = this.readEither(session.id)
     if (!updated) throw new Error(`Session vanished mid-edit append: ${session.id}`)
@@ -734,6 +896,45 @@ function emitSessionUpdated(
   return session
 }
 
+function resolveModelHandleApi(profile: ProviderLike, modelSlug: string): string | null {
+  if (!profile.kind) return null
+  const preset =
+    profile.kind === 'preset' && profile.presetId
+      ? PRESET_CATALOG.find((candidate) => candidate.id === profile.presetId)
+      : undefined
+  if (profile.useOauth && profile.oauthTokenRef && preset?.oauthProviderKey) {
+    return looseGetModelForApi(preset.oauthProviderKey, modelSlug)?.api ?? null
+  }
+  if (profile.kind === 'preset' && profile.presetId) {
+    const piHit = looseGetModelForApi(profile.presetId, modelSlug)
+    if (piHit?.api === 'anthropic-messages') return 'anthropic-messages'
+  }
+  return 'openai-completions'
+}
+
+async function dispatchStandalone(
+  bookManager: BookManagerLike,
+  agent: string,
+  input: unknown,
+): Promise<{ ok: boolean; result?: unknown; error?: string }> {
+  if (agent !== 'planner' && agent !== 'auditor') {
+    return { ok: false, error: `agent not dispatchable: ${agent}` }
+  }
+  const pipeline = bookManager.getCurrent()?.pipeline
+  if (!pipeline) return { ok: false, error: 'no active book' }
+  try {
+    const result = await pipeline.dispatchStandalone({
+      agent,
+      stage: agent === 'planner' ? 'planning' : 'auditing',
+      input,
+    })
+    return { ok: true, result }
+  } catch (e) {
+    if (e instanceof Error && e.name === 'AbortError') return { ok: false, error: 'aborted' }
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
 function readSessionByScope(
   store: SessionStore,
   id: string,
@@ -769,6 +970,19 @@ function sessionToRef(session: Session): SessionRef {
  */
 export function wireSessionHandlers(deps: SessionHandlersDeps): void {
   const h = new SessionHandlers(deps)
+  ipcMain.handle(
+    'chat:resolve-tool-call',
+    async (_e, input: IpcRequest['chat:resolve-tool-call']): Promise<{ ok: true }> => {
+      const resolver = pendingToolGates.get(input.toolCallId)
+      if (resolver) {
+        pendingToolGates.delete(input.toolCallId)
+        resolver(input.decision === 'approve'
+          ? { decision: 'approve', editedArgs: input.editedArgs }
+          : { decision: 'decline' })
+      }
+      return { ok: true }
+    },
+  )
   ipcMain.handle('session:list-scratch', () => h.listScratch())
   ipcMain.handle('session:list-by-book', (_e, input: IpcRequest['session:list-by-book']) =>
     h.listByBook(input),

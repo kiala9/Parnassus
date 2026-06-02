@@ -123,6 +123,18 @@ const api = {
     ): Promise<IpcResponse['orchestrator:dispatch-agent']> =>
       ipcRenderer.invoke('orchestrator:dispatch-agent', input),
   },
+  chat: {
+    resolveToolCall: (
+      input: IpcRequest['chat:resolve-tool-call'],
+    ): Promise<IpcResponse['chat:resolve-tool-call']> =>
+      ipcRenderer.invoke('chat:resolve-tool-call', input),
+    onToolCallProposal: (
+      cb: (p: RendererEvents['event:tool-call-proposal']) => void,
+    ): (() => void) => subscribe('event:tool-call-proposal', cb),
+    onToolCallState: (
+      cb: (p: RendererEvents['event:tool-call-state']) => void,
+    ): (() => void) => subscribe('event:tool-call-state', cb),
+  },
   provider: {
     list: (): Promise<ProviderProfile[]> => ipcRenderer.invoke('provider:list'),
     listPresets: (): Promise<PresetProvider[]> => ipcRenderer.invoke('provider:list-presets'),

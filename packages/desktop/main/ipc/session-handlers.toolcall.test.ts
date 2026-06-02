@@ -1,0 +1,161 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { SessionStore } from '../sessions/session-store'
+import {
+  EventBus,
+  MockAgentRuntime,
+  type AgentRuntimeRequest,
+} from '@muses/writing-core'
+
+type IpcHandler = (event: unknown, input: unknown) => unknown | Promise<unknown>
+
+const ipcMainMock = vi.hoisted(() => ({
+  handlers: new Map<string, IpcHandler>(),
+  handle(channel: string, fn: IpcHandler): void {
+    this.handlers.set(channel, fn)
+  },
+  reset(): void {
+    this.handlers.clear()
+  },
+  async invoke(channel: string, input?: unknown): Promise<unknown> {
+    const fn = this.handlers.get(channel)
+    if (!fn) throw new Error('no handler: ' + channel)
+    return fn({}, input)
+  },
+}))
+
+const bookManagerMock = vi.hoisted(() => ({
+  getCurrent: vi.fn((): unknown => null),
+}))
+
+vi.mock('electron', () => ({
+  BrowserWindow: { getAllWindows: () => [] },
+  ipcMain: { handle: (channel: string, fn: IpcHandler) => ipcMainMock.handle(channel, fn) },
+}))
+
+vi.mock('../book/book-manager', () => ({ bookManager: bookManagerMock }))
+
+import { wireSessionHandlers } from './session-handlers'
+
+describe('session-handlers orchestrator tool-call gate', () => {
+  let tmp: string
+
+  beforeEach(() => {
+    ipcMainMock.reset()
+    bookManagerMock.getCurrent.mockReset()
+    tmp = mkdtempSync(join(tmpdir(), 'muses-toolcall-test-'))
+  })
+
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('surfaces a plan proposal, dispatches on approval, feeds result, and finalizes the resumed assistant text', async () => {
+    const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const bus = new EventBus()
+    const provider = {
+      id: 'provider-1',
+      defaultModel: 'gpt-mock',
+      temperature: 0.7,
+      kind: 'custom' as const,
+      baseURL: 'https://example.test/v1',
+      apiKeySource: 'manual' as const,
+      apiKey: 'sk-test',
+      models: [{ slug: 'gpt-mock', name: 'GPT Mock', enabled: true, capabilities: [] }],
+    }
+    const providerStore = {
+      getActive: () => provider,
+      list: () => [provider],
+    }
+    const requests: AgentRuntimeRequest[] = []
+    const runtime = new MockAgentRuntime().setDefault((req: AgentRuntimeRequest) => {
+      requests.push(req)
+      if (requests.length === 1) {
+        return {
+          content: '',
+          sessionId: 's',
+          toolCalls: [
+            {
+              type: 'toolCall',
+              id: 'c1',
+              name: 'plan',
+              arguments: { chapterRange: '51-55', brief: 'x' },
+            },
+          ],
+        }
+      }
+      const lastMessage = req.messages.at(-1)?.content ?? ''
+      return {
+        content: lastMessage.includes('OUTLINE planner') ? '细纲到位，要继续吗？' : 'missing tool result',
+        sessionId: 's',
+      }
+    })
+    const dispatchStandalone = vi.fn(async (req: unknown) => ({
+      body: `OUTLINE ${(req as { agent: string }).agent}`,
+    }))
+    const currentBook = {
+      summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      pipeline: { dispatchStandalone },
+    }
+    bookManagerMock.getCurrent.mockReturnValue(currentBook)
+
+    const proposalPayloads: unknown[] = []
+    const statePayloads: unknown[] = []
+    const broadcast = vi.fn((channel: string, payload: unknown) => {
+      if (channel === 'event:tool-call-proposal') {
+        proposalPayloads.push(payload)
+        queueMicrotask(() => {
+          void ipcMainMock.invoke('chat:resolve-tool-call', {
+            toolCallId: (payload as { toolCallId: string }).toolCallId,
+            decision: 'approve',
+          })
+        })
+      }
+      if (channel === 'event:tool-call-state') {
+        statePayloads.push(payload)
+      }
+    })
+
+    wireSessionHandlers({
+      store,
+      bookManager: { getCurrent: () => currentBook } as never,
+      providerStore: providerStore as never,
+      pipelineHost: { buildAgentRuntime: () => runtime },
+      bus,
+      broadcast: broadcast as never,
+    })
+
+    const created = await ipcMainMock.invoke('session:create-scratch', {})
+    const sessionId = (created as { id: string }).id
+    const appended = await ipcMainMock.invoke('session:append-message', {
+      sessionId,
+      text: 'plan 51-55',
+    })
+
+    expect(proposalPayloads).toHaveLength(1)
+    expect(proposalPayloads[0]).toMatchObject({
+      sessionId,
+      toolCallId: 'c1',
+      agent: 'planner',
+      summary: expect.stringContaining('51-55'),
+      args: { chapterRange: '51-55', brief: 'x' },
+    })
+    expect(dispatchStandalone).toHaveBeenCalledWith({
+      agent: 'planner',
+      stage: 'planning',
+      input: { chapterRange: '51-55', brief: 'x' },
+    })
+    expect(requests).toHaveLength(2)
+    expect(requests[0]!.tools?.map((t) => t.name).sort()).toEqual(['audit', 'plan'])
+    expect(requests[0]!.messages[0]!.content).toContain('plan(chapterRange, brief)')
+    expect(requests[1]!.messages.at(-1)?.content).toContain('OUTLINE planner')
+    expect((appended as { assistantMsg: { content: string } }).assistantMsg.content).toBe('细纲到位，要继续吗？')
+    expect(statePayloads.some((p) => (p as { state?: string }).state === 'done')).toBe(true)
+
+    const final = store.read({ id: sessionId, scope: 'scratch' })!
+    const assistant = final.messages.find((m) => m.role === 'assistant')!
+    expect(assistant.segments?.some((seg) => seg.kind === 'toolCall' && seg.state === 'done')).toBe(true)
+  })
+})

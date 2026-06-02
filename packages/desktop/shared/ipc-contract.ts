@@ -520,6 +520,7 @@ export interface IpcRequest {
   'pipeline:resume-staged-run': { runId: string }
   'pipeline:release-staged-stage': { runId: string }
   'orchestrator:dispatch-agent': OrchestratorDispatchInput
+  'chat:resolve-tool-call': { toolCallId: string; decision: 'approve' | 'decline'; editedArgs?: unknown }
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { bookId: string }
@@ -669,6 +670,7 @@ export interface IpcResponse {
   'pipeline:resume-staged-run': { runId: string; stage: string; attempt: number; degraded: boolean }
   'pipeline:release-staged-stage': { runId: string; stage: string; productRef: string }
   'orchestrator:dispatch-agent': OrchestratorDispatchResult
+  'chat:resolve-tool-call': { ok: true }
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
@@ -865,6 +867,21 @@ export interface RendererEvents {
     error?: string   // 'aborted' on user stop; LLM error message on failure
   }
   'event:chat-token-update':  { sessionId: string; messageId: string; tokens: { prompt: number; completion: number } }
+  'event:tool-call-proposal': {
+    sessionId: string
+    messageId: string
+    toolCallId: string
+    agent: 'planner' | 'auditor'
+    summary: string
+    args: unknown
+  }
+  'event:tool-call-state': {
+    sessionId: string
+    messageId: string
+    toolCallId: string
+    state: 'pending' | 'running' | 'done' | 'declined'
+    resultText?: string
+  }
   'event:editor-stream': {
     streamId: string
     delta: string
