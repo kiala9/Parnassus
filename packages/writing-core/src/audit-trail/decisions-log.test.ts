@@ -164,4 +164,21 @@ describe("DecisionsLog", () => {
     expect(parsed.type).toBe("router.decision");
     expect(parsed.resolved.model).toBe("claude-sonnet-4");
   });
+
+  it("records decision.lifecycle events", () => {
+    // Build a DecisionsLog over a temp dir + an EventBus, emit a decision.lifecycle,
+    // assert the jsonl line is appended. (Follow the existing test's harness for
+    // tmp rootDir + bus wiring.)
+    const log = new DecisionsLog({ rootDir: tmp });
+    log.attach(bus);
+    const ev = {
+      type: "decision.lifecycle" as const,
+      eventId: "e1", timestamp: "2026-06-02T00:00:00Z", bookId: "b1", chapter: 5,
+      decisionId: "d1", text: "x", kind: "process" as const,
+      action: "recorded" as const, actor: "orchestrator",
+    };
+    bus.emit(ev);
+    const lines = readFileSync(log.filePath(), "utf-8").trim().split("\n");
+    expect(lines.some((l) => l.includes('"decision.lifecycle"'))).toBe(true);
+  });
 });
