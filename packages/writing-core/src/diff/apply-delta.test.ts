@@ -115,3 +115,28 @@ describe("applyDelta temporalFacts — robustness (review fixes)", () => {
     expect(start.temporalFacts[0]?.validUntil).toBeNull();
   });
 });
+
+describe("PM-2 factUsageStats apply + hydrate guard", () => {
+  it("upserts usage stats", () => {
+    const before = emptyRuntimeState();
+    const after = applyDelta(before, {
+      chapter: 4,
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+      factUsageStatsOps: {
+        upsert: { "f1": { positive: 2, negative: 0, bySignal: { retrieved: 2 }, byPurpose: { write_chapter: 2 }, lastUsedChapter: 4 } },
+      },
+    });
+    expect(after.factUsageStats["f1"]?.positive).toBe(2);
+    expect(before.factUsageStats).toEqual({}); // immutability
+  });
+
+  it("does not throw on raw-cast hydrated state missing factUsageStats", () => {
+    const raw = { ...emptyRuntimeState() } as Record<string, unknown>;
+    delete raw.factUsageStats; // simulate pre-PM-2 truth.json JSON.parse cast
+    const after = applyDelta(raw as never, {
+      chapter: 1, summaryAppends: [], summaryConsolidations: [], notes: [],
+      factUsageStatsOps: { upsert: { "f1": { positive: 1, negative: 0, bySignal: {}, byPurpose: {} } } },
+    });
+    expect(after.factUsageStats["f1"]?.positive).toBe(1);
+  });
+});

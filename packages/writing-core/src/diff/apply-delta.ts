@@ -41,6 +41,11 @@ export function applyDelta(
     // .hydrate()'s raw `JSON.parse() as RuntimeState` cast (no Zod default), so
     // upgrading an existing book never throws "not iterable" on first approve.
     temporalFacts: [...(current.temporalFacts ?? [])],
+    // `?? {}` mirrors the temporalFacts guard: pre-PM-2 truth.json hydrated via
+    // FileSystemSnapshotStore.hydrate()'s raw `JSON.parse() as RuntimeState`
+    // has no factUsageStats, so spreading undefined would crash. (Same raw-cast
+    // landmine class flagged in the PM-1 review.)
+    factUsageStats: { ...(current.factUsageStats ?? {}) },
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later
@@ -136,6 +141,12 @@ export function applyDelta(
       if (idx >= 0) {
         next.temporalFacts[idx] = { ...next.temporalFacts[idx]!, validUntil: e.until };
       }
+    }
+  }
+
+  if (delta.factUsageStatsOps) {
+    for (const [factId, stats] of Object.entries(delta.factUsageStatsOps.upsert)) {
+      next.factUsageStats[factId] = stats;
     }
   }
 
