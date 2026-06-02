@@ -35,3 +35,69 @@ describe("usageScore", () => {
     expect(usageScore(s, "audit_consistency")).toBeGreaterThan(usageScore(s, "write_chapter"));
   });
 });
+
+import { recordFactUsage, foldUsageEvents, type FactUsageEvent } from "./reinforcement.js";
+import { applyDelta } from "../diff/apply-delta.js";
+import { emptyRuntimeState, type RuntimeState, type TemporalFact } from "@muses/writing-contracts";
+import { retrieve } from "./retrieval.js";
+
+function fact(over: Partial<TemporalFact> = {}): TemporalFact {
+  return {
+    id: "f", subject: "林烬", predicate: "拥有", object: "黑钥匙",
+    validFrom: 1, validUntil: null, sourceChapter: 1,
+    provenance: "extracted", confidence: 0.8, status: "canonical", ...over,
+  };
+}
+const evt = (over: Partial<FactUsageEvent> = {}): FactUsageEvent => ({
+  factId: "f1", signal: "used_in_writer_output", purpose: "write_chapter", atChapter: 4, ...over,
+});
+
+describe("recordFactUsage", () => {
+  it("produces a delta that increments positive + bySignal + byPurpose", () => {
+    const base = emptyRuntimeState();
+    const delta = recordFactUsage(base, evt());
+    const after = applyDelta(base, delta);
+    const s = after.factUsageStats["f1"];
+    expect(s?.bySignal["used_in_writer_output"]).toBe(1);
+    expect(s?.byPurpose["write_chapter"]).toBe(1);
+    expect(s?.positive).toBeGreaterThan(0);
+    expect(s?.lastUsedChapter).toBe(4);
+  });
+  it("accumulates onto prior stats (idempotent reducer, monotonic counts)", () => {
+    let st = emptyRuntimeState();
+    st = applyDelta(st, recordFactUsage(st, evt()));
+    st = applyDelta(st, recordFactUsage(st, evt()));
+    expect(st.factUsageStats["f1"]?.bySignal["used_in_writer_output"]).toBe(2);
+  });
+  it("a contradiction increments negative + lastContradictedChapter", () => {
+    const base = emptyRuntimeState();
+    const after = applyDelta(base, recordFactUsage(base, evt({ signal: "contradicted_by_user", atChapter: 6 })));
+    expect(after.factUsageStats["f1"]?.negative).toBeGreaterThan(0);
+    expect(after.factUsageStats["f1"]?.lastContradictedChapter).toBe(6);
+  });
+});
+
+describe("foldUsageEvents (approve-time batch) + reinforcement raises rank", () => {
+  it("folds a run buffer into one delta; reinforced fact outranks an equal peer", () => {
+    let st: RuntimeState = {
+      ...emptyRuntimeState(),
+      characters: [{ id: "char_lin", name: "林烬", role: "protagonist", tags: [], aliases: [], knownInfo: [], unknownInfo: [] }],
+      temporalFacts: [
+        fact({ id: "f1", object: "黑钥匙" }),
+        fact({ id: "f2", object: "黑钥匙" }),
+      ],
+    };
+    const before = retrieve({ atChapter: 5, purpose: "write_chapter", keywords: ["黑钥匙"] }, st);
+    expect(before.map((r) => r.fact.id)).toEqual(["f1", "f2"]); // deterministic tie-break by id
+
+    const buffer: FactUsageEvent[] = [
+      evt({ factId: "f2", signal: "confirmed_by_user", atChapter: 5 }),
+      evt({ factId: "f2", signal: "used_in_writer_output", atChapter: 5 }),
+    ];
+    st = applyDelta(st, foldUsageEvents(st, buffer));
+
+    const after = retrieve({ atChapter: 5, purpose: "write_chapter", keywords: ["黑钥匙"] }, st);
+    expect(after[0].fact.id).toBe("f2"); // reinforced fact now leads
+    expect(before[0].fact.id).toBe("f1"); // sanity: order really changed
+  });
+});
