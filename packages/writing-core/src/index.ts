@@ -58,6 +58,12 @@ export {
   type CompileContextInput,
   compileContext,
 } from "./memory/compile.js";
+export { buildDecisionDelta } from "./memory/decisions.js";
+export type {
+  RecordDecisionArgs,
+  BuildDecisionDeltaContext,
+  BuiltDecisionDelta,
+} from "./memory/decisions.js";
 export {
   type FactUsageSignal,
   type FactUsageEvent,
