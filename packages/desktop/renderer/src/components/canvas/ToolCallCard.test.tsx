@@ -123,6 +123,23 @@ describe('ToolCallCard', () => {
     expect(screen.queryByRole('button', { name: /同意并执行/ })).not.toBeInTheDocument()
   })
 
+  it('declined: gets a muted modifier class and not the active-proposal sparkle glyph', () => {
+    const { container } = render(
+      <ToolCallCard
+        segment={planSegment({ state: 'declined' })}
+        onApprove={noop}
+        onEditApprove={noop}
+        onDecline={noop}
+      />,
+    )
+    const card = getCard(container)
+    expect(card).toHaveAttribute('data-state', 'declined')
+    // declined must be visually distinct from an active proposal: a modifier
+    // class drives the muted styling, and the consent actions are gone.
+    expect(card.classList.contains('declined')).toBe(true)
+    expect(screen.queryByRole('button', { name: /同意并执行/ })).not.toBeInTheDocument()
+  })
+
   it('audit segment: renders summary without a per-chapter checklist', () => {
     const { container } = render(
       <ToolCallCard

@@ -31,6 +31,26 @@ function GlyphSparkle() {
   )
 }
 
+/** Muted skip glyph for a declined dispatch (the user said "不用"). */
+function GlyphSkip() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M5.6 5.6l12.8 12.8" />
+    </svg>
+  )
+}
+
 /** Check glyph for a completed dispatch (done state). */
 function GlyphCheck() {
   return (
@@ -126,14 +146,19 @@ export function ToolCallCard({
       </>
     )
 
+  const stateClass =
+    state === 'running' ? ' running' : state === 'done' ? ' done' : state === 'declined' ? ' declined' : ''
+
   return (
-    <div className={`toolcard${state === 'running' ? ' running' : state === 'done' ? ' done' : ''}`} data-state={state}>
+    <div className={`toolcard${stateClass}`} data-state={state}>
       <div className="tc-head">
         <span className={`tc-glyph${state === 'done' ? ' ok' : ''}`}>
           {state === 'running' ? (
             <span className="spin" />
           ) : state === 'done' ? (
             <GlyphCheck />
+          ) : state === 'declined' ? (
+            <GlyphSkip />
           ) : (
             <GlyphSparkle />
           )}

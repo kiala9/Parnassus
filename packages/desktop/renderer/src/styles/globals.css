@@ -3283,6 +3283,20 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 @keyframes tc-spin { to { transform: rotate(360deg); } }
 
+/* Declined state — muted so a skipped card never reads as an active proposal.
+ * A declined card is a transition from an existing pending card, not a fresh
+ * proposal, so drop the rise entrance animation; that also frees `opacity`
+ * (the animation's `to { opacity: 1 }` + fill-mode:both would otherwise win). */
+.toolcard.declined {
+  animation: none;
+  border-left-color: var(--border-default);
+  background: none;
+  opacity: 0.78;
+}
+.toolcard.declined .tc-glyph { color: var(--text-4); }
+.toolcard.declined .tc-title,
+.toolcard.declined .agent { color: var(--text-3); }
+
 /* Done state */
 .toolcard.done {
   border-left-color: var(--tc-ok);
