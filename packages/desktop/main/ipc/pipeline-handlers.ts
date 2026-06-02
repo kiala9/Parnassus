@@ -12,7 +12,10 @@ import {
   ContractViolationError,
   PipelineAbortError,
   STAGE_ORDER,
+  applyDelta,
+  foldUsageEvents,
   stageOrdinal,
+  type FactUsageEvent,
 } from '@muses/writing-core'
 import type {
   AuditIssue,
@@ -26,6 +29,7 @@ import type {
   RunMeta,
   RunStagedInfo,
   RuntimeState,
+  RuntimeStateDelta,
   StagedAction,
 } from '@muses/writing-contracts'
 import type {
@@ -77,6 +81,7 @@ import {
   stageProductKind,
   type ResumePlan,
 } from './retry-staged.js'
+import { flushReadUsageAtApprove } from './session-handlers'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
@@ -96,6 +101,7 @@ interface PipelineInternals {
   readonly bus: EventBus
   readonly runArchiveStore: RunArchiveStore
   readonly snapshotStore: SnapshotStore
+  state: RuntimeState
 }
 
 interface ActiveRunInfo {
@@ -120,6 +126,13 @@ interface RunTotals {
   tokens: TokenTotals
   cost: number
   durationMs: number
+}
+
+export function buildReinforcementDelta(
+  state: RuntimeState,
+  events: FactUsageEvent[],
+): RuntimeStateDelta {
+  return foldUsageEvents(state, events)
 }
 
 class ReportedPipelineError extends Error {
@@ -1700,7 +1713,24 @@ export async function runFullChapter(
       // loop back → show the gate again with the fresh audit (+ trend / best)
     }
 
-    callPipelineSync(() => pipeline.approve('system'))
+    const approvedState = callPipelineSync(() => pipeline.approve('system'))
+    const reinforce = flushReadUsageAtApprove(summary.bookId, approvedState, input.chapter)
+    if (reinforce) {
+      const reinforced = applyDelta(approvedState, reinforce)
+      callPipelineSync(() => {
+        const approvedSnapshot = internals.snapshotStore.get(input.chapter)
+        if (!approvedSnapshot) {
+          throw new Error(
+            `PM-4 reinforcement: approved snapshot missing for chapter ${input.chapter}`,
+          )
+        }
+        internals.snapshotStore.commit({
+          ...approvedSnapshot,
+          truth: reinforced,
+        })
+        internals.state = reinforced
+      })
+    }
     broadcast(win, 'event:gate-auto-approved', {
       runId,
       gate: 'chapter-proposal',

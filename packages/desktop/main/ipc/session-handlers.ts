@@ -9,8 +9,8 @@ import type {
   EventBus,
   FactUsageEvent,
 } from '@muses/writing-core'
-import { genId } from '@muses/writing-core'
-import { emptyRuntimeState, type RuntimeState } from '@muses/writing-contracts'
+import { foldUsageEvents, genId } from '@muses/writing-core'
+import { emptyRuntimeState, type RuntimeState, type RuntimeStateDelta } from '@muses/writing-contracts'
 import { getModel as piGetModel } from '@earendil-works/pi-ai'
 import type { ReasoningEffort } from '../../shared/session'
 import { resolveDefaultReasoningLevel } from '../providers/reasoning-efforts'
@@ -180,6 +180,22 @@ export function bufferReadUsage(key: string, factIds: string[], atChapter: numbe
     })
   }
   readUsageBuffer.set(key, buf)
+}
+
+export function flushReadUsageAtApprove(
+  key: string,
+  state: RuntimeState,
+  atChapter: number,
+): RuntimeStateDelta | null {
+  const buf = readUsageBuffer.get(key)
+  if (!buf || buf.length === 0) return null
+  const upgraded: FactUsageEvent[] = buf.map((event) => ({
+    ...event,
+    signal: 'used_in_writer_output',
+    atChapter,
+  }))
+  readUsageBuffer.delete(key)
+  return foldUsageEvents(state, upgraded)
 }
 
 function runtimeStateFromBookManager(bookManager: BookManagerLike): RuntimeState {
