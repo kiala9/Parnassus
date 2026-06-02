@@ -33,3 +33,22 @@ describe('executeReadTool getProjectContext', () => {
     expect(Array.isArray(r.usedFactIds)).toBe(true)
   })
 })
+
+describe('executeReadTool readBible + readHooksNear', () => {
+  it('readBible renders bible sections, no facts', () => {
+    const s = state({ bookBible: { storyFrame: '少年逆袭', volumeMap: '', roles: '主角林烬', bookRules: '灵脉不可逆流', rawPendingHooks: '' } })
+    const r = executeReadTool('readBible', {}, { state: s, currentChapter: 8 })
+    expect(r.text).toContain('少年逆袭')
+    expect(r.text).toContain('灵脉不可逆流')
+    expect(r.usedFactIds).toEqual([])
+  })
+  it('readHooksNear lists active hooks only', () => {
+    const s = state({ hooks: [
+      { id: 'act', description: '黑伞人身份', status: 'near_payoff', type: 'mystery', startChapter: 1, lastAdvancedChapter: 5, expectedPayoff: 'x', payoffTiming: 'mid-arc', promoted: false, coreHook: false, dependsOn: [] },
+      { id: 'done', description: '旧伤', status: 'resolved', type: 'mystery', startChapter: 1, lastAdvancedChapter: 2, expectedPayoff: 'y', payoffTiming: 'near-term', promoted: false, coreHook: false, dependsOn: [] },
+    ] })
+    const r = executeReadTool('readHooksNear', {}, { state: s, currentChapter: 8 })
+    expect(r.text).toContain('黑伞人身份')
+    expect(r.text).not.toContain('旧伤')
+  })
+})

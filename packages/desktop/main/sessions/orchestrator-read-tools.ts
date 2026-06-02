@@ -45,11 +45,31 @@ function getFactsAbout(args: { subject?: string; keywords?: string[]; atChapter?
   return { text: renderFacts(ranked), usedFactIds: ranked.map((r) => r.fact.id) }
 }
 
+const ACTIVE_HOOK = new Set(['planted', 'progressing', 'pressured', 'near_payoff'])
+
+function readBible(ctx: ReadToolContext): ReadToolResult {
+  const bb = ctx.state.bookBible
+  const parts: string[] = []
+  if (bb.storyFrame.trim()) parts.push(`## 故事框架\n${bb.storyFrame}`)
+  if (bb.bookRules.trim()) parts.push(`## 世界规则\n${bb.bookRules}`)
+  if (bb.roles.trim()) parts.push(`## 角色\n${bb.roles}`)
+  return { text: parts.join('\n\n') || '（设定圣经尚未建立）', usedFactIds: [] }
+}
+
+function readHooksNear(args: { atChapter?: number }, ctx: ReadToolContext): ReadToolResult {
+  const atChapter = args.atChapter ?? ctx.currentChapter
+  const active = ctx.state.hooks.filter((h) => ACTIVE_HOOK.has(h.status))
+  const lines = active.map((h) => `- ${h.id}（${h.status}，距上次推进 ${atChapter - h.lastAdvancedChapter} 章）：${h.description}`)
+  return { text: lines.join('\n') || '（当前无活跃伏笔）', usedFactIds: [] }
+}
+
 export function executeReadTool(name: string, rawArgs: unknown, ctx: ReadToolContext): ReadToolResult {
   const args = (rawArgs ?? {}) as Record<string, unknown>
   switch (name) {
     case 'getProjectContext': return getProjectContext(args, ctx)
     case 'getFactsAbout': return getFactsAbout(args, ctx)
+    case 'readBible': return readBible(ctx)
+    case 'readHooksNear': return readHooksNear(args, ctx)
     default: return { text: `（未知只读工具：${name}）`, usedFactIds: [] }
   }
 }
