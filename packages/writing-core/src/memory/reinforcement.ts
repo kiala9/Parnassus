@@ -59,10 +59,6 @@ export interface FactUsageEvent {
   runId?: string;
 }
 
-function emptyStats(): FactUsageStats {
-  return { positive: 0, negative: 0, bySignal: {}, byPurpose: {} };
-}
-
 /** Fold a single event onto a (copied) stats record. Pure. */
 function applyEvent(prev: FactUsageStats | undefined, e: FactUsageEvent): FactUsageStats {
   const s: FactUsageStats = {
@@ -122,6 +118,3 @@ export function foldUsageEvents(state: RuntimeState, events: readonly FactUsageE
     factUsageStatsOps: { upsert },
   };
 }
-
-// silence unused import in builds that tree-shake emptyStats out
-void emptyStats;
