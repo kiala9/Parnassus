@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { applyDelta } from "./apply-delta.js";
-import { emptyRuntimeState, type TemporalFact } from "@muses/writing-contracts";
+import {
+  emptyRuntimeState,
+  type RuntimeState,
+  type RuntimeStateDelta,
+  type TemporalFact,
+} from "@muses/writing-contracts";
 
 function fact(over: Partial<TemporalFact> = {}): TemporalFact {
   return {
@@ -138,5 +143,59 @@ describe("PM-2 factUsageStats apply + hydrate guard", () => {
       factUsageStatsOps: { upsert: { "f1": { positive: 1, negative: 0, bySignal: {}, byPurpose: {} } } },
     });
     expect(after.factUsageStats["f1"]?.positive).toBe(1);
+  });
+});
+
+const baseDecision = {
+  id: "d1", text: "反派改可悲", kind: "narrative" as const,
+  status: "active" as const, decidedAtChapter: 5, sessionId: "s1",
+  createdAt: "2026-06-02T00:00:00Z",
+};
+
+describe("PM-5a applyDelta decisionOps", () => {
+  it("upserts a decision", () => {
+    const next = applyDelta(emptyRuntimeState(), {
+      chapter: 5, summaryAppends: [], summaryConsolidations: [], notes: [],
+      decisionOps: { upsert: [baseDecision], setStatus: [] },
+    });
+    expect(next.decisions).toHaveLength(1);
+    expect(next.decisions[0]!.text).toBe("反派改可悲");
+  });
+
+  it("setStatus flips an existing decision", () => {
+    const start: RuntimeState = { ...emptyRuntimeState(), decisions: [baseDecision] };
+    const next = applyDelta(start, {
+      chapter: 6, summaryAppends: [], summaryConsolidations: [], notes: [],
+      decisionOps: { upsert: [], setStatus: [{ id: "d1", status: "superseded" }] },
+    });
+    expect(next.decisions[0]!.status).toBe("superseded");
+  });
+
+  it("narrative projection lands decision AND authored fact in one delta", () => {
+    const next = applyDelta(emptyRuntimeState(), {
+      chapter: 5, summaryAppends: [], summaryConsolidations: [], notes: [],
+      decisionOps: { upsert: [{ ...baseDecision, projectedFactId: "f1" }], setStatus: [] },
+      temporalFactOps: {
+        upsert: [{ id: "f1", subject: "反派", predicate: "性格", object: "悲剧",
+          validFrom: 5, validUntil: null, sourceChapter: 5,
+          provenance: "authored", confidence: 1, status: "canonical" }],
+        retract: [], expire: [],
+      },
+    });
+    expect(next.decisions).toHaveLength(1);
+    expect(next.temporalFacts).toHaveLength(1);
+    expect(next.temporalFacts[0]!.provenance).toBe("authored");
+  });
+
+  it("does not throw on raw-cast state missing decisions (pre-PM-5a truth.json)", () => {
+    // Mimic FileSystemSnapshotStore.hydrate()'s `JSON.parse() as RuntimeState`:
+    // an object with NO `decisions` key, cast to RuntimeState.
+    const legacy = { ...emptyRuntimeState() } as Record<string, unknown>;
+    delete legacy.decisions;
+    const next = applyDelta(legacy as unknown as RuntimeState, {
+      chapter: 1, summaryAppends: [], summaryConsolidations: [], notes: [],
+      decisionOps: { upsert: [baseDecision], setStatus: [] },
+    });
+    expect(next.decisions).toHaveLength(1);
   });
 });

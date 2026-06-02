@@ -46,6 +46,10 @@ export function applyDelta(
     // has no factUsageStats, so spreading undefined would crash. (Same raw-cast
     // landmine class flagged in the PM-1 review.)
     factUsageStats: { ...(current.factUsageStats ?? {}) },
+    // `?? []` tolerates pre-PM-5a truth.json hydrated via the raw `JSON.parse()
+    // as RuntimeState` cast (no Zod default) — same landmine class as
+    // temporalFacts/factUsageStats above.
+    decisions: [...(current.decisions ?? [])],
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later
@@ -147,6 +151,18 @@ export function applyDelta(
   if (delta.factUsageStatsOps) {
     for (const [factId, stats] of Object.entries(delta.factUsageStatsOps.upsert)) {
       next.factUsageStats[factId] = stats;
+    }
+  }
+
+  if (delta.decisionOps) {
+    for (const d of delta.decisionOps.upsert) {
+      const idx = next.decisions.findIndex((x) => x.id === d.id);
+      if (idx >= 0) next.decisions[idx] = d;
+      else next.decisions.push(d);
+    }
+    for (const s of delta.decisionOps.setStatus) {
+      const idx = next.decisions.findIndex((x) => x.id === s.id);
+      if (idx >= 0) next.decisions[idx] = { ...next.decisions[idx]!, status: s.status };
     }
   }
 
