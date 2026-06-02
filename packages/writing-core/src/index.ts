@@ -55,6 +55,10 @@ export {
   retrieve,
 } from "./memory/retrieval.js";
 export {
+  type CompileContextInput,
+  compileContext,
+} from "./memory/compile.js";
+export {
   type FactUsageSignal,
   type FactUsageEvent,
   usageScore,
