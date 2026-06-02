@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   CharacterSchema,
+  DecisionOpsSchema,
   DecisionSchema,
   FactUsageStatsSchema,
   TemporalFactSchema,
@@ -143,5 +144,25 @@ describe("PM-5a Decision", () => {
   });
   it("emptyRuntimeState includes empty decisions", () => {
     expect(emptyRuntimeState().decisions).toEqual([]);
+  });
+});
+
+describe("PM-5a DecisionOps", () => {
+  it("parses with defaults", () => {
+    const ops = DecisionOpsSchema.parse({});
+    expect(ops.upsert).toEqual([]);
+    expect(ops.setStatus).toEqual([]);
+  });
+  it("deltaSliceKeys includes decisions/<id>", () => {
+    const delta = RuntimeStateDeltaSchema.parse({
+      chapter: 3,
+      decisionOps: {
+        upsert: [{ id: "d1", text: "x", kind: "process", decidedAtChapter: 3, sessionId: "s", createdAt: "t" }],
+        setStatus: [{ id: "d0", status: "superseded" }],
+      },
+    });
+    const keys = deltaSliceKeys(delta);
+    expect(keys).toContain("decisions/d1");
+    expect(keys).toContain("decisions/d0");
   });
 });

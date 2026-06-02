@@ -346,6 +346,14 @@ export const FactUsageStatsOpsSchema = z.object({
 
 export type FactUsageStatsOps = z.infer<typeof FactUsageStatsOpsSchema>;
 
+export const DecisionOpsSchema = z.object({
+  upsert: z.array(DecisionSchema).default([]),
+  setStatus: z
+    .array(z.object({ id: z.string(), status: DecisionStatusSchema }))
+    .default([]),
+});
+export type DecisionOps = z.infer<typeof DecisionOpsSchema>;
+
 /**
  * One consolidation op: remove every summary whose `chapter` is in
  * `removeChapters`, then append `appendSummary` (which should normally
@@ -374,6 +382,7 @@ export const RuntimeStateDeltaSchema = z.object({
   bookBiblePatch: BookBibleSchema.partial().optional(),
   temporalFactOps: TemporalFactOpsSchema.optional(),
   factUsageStatsOps: FactUsageStatsOpsSchema.optional(),
+  decisionOps: DecisionOpsSchema.optional(),
   notes: z.array(z.string()).default([]),
 });
 
@@ -451,5 +460,7 @@ export function deltaSliceKeys(delta: RuntimeStateDelta): readonly string[] {
   for (const factId of Object.keys(delta.factUsageStatsOps?.upsert ?? {})) {
     keys.push(`usage/${factId}`);
   }
+  for (const d of delta.decisionOps?.upsert ?? []) keys.push(`decisions/${d.id}`);
+  for (const s of delta.decisionOps?.setStatus ?? []) keys.push(`decisions/${s.id}`);
   return keys;
 }
