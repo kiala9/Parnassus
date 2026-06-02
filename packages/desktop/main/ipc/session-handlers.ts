@@ -9,7 +9,7 @@ import type {
   EventBus,
   FactUsageEvent,
 } from '@muses/writing-core'
-import { foldUsageEvents, genId } from '@muses/writing-core'
+import { buildDecisionDelta, foldUsageEvents, genId, type RecordDecisionArgs } from '@muses/writing-core'
 import { emptyRuntimeState, type RuntimeState, type RuntimeStateDelta } from '@muses/writing-contracts'
 import { getModel as piGetModel } from '@earendil-works/pi-ai'
 import type { ReasoningEffort } from '../../shared/session'
@@ -68,6 +68,7 @@ type DispatchableToolAgent = 'planner' | 'auditor'
 type StandaloneDispatchStage = 'planning' | 'auditing'
 interface StandalonePipelineLike {
   runtimeState?(): RuntimeState
+  applyDecisionDelta?(delta: RuntimeStateDelta): RuntimeState
   dispatchStandalone(input: {
     agent: DispatchableToolAgent
     stage: StandaloneDispatchStage
@@ -283,7 +284,7 @@ async function runStreamingChatTurn(
             bufferReadUsage(args.bookId, r.usedFactIds, state.worldClock.currentChapter)
             return { text: r.text }
           },
-          dispatch: async (agent, input) => dispatchStandalone(args.bookManager, agent, input),
+          dispatch: async (agent, input) => dispatchStandalone(args.bookManager, agent, input, sessionId),
           requestConsent: async (proposal) => {
             const call = {
               type: 'toolCall',
@@ -970,7 +971,11 @@ async function dispatchStandalone(
   bookManager: BookManagerLike,
   agent: string,
   input: unknown,
+  sessionId: string,
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
+  if (agent === 'recordDecision') {
+    return executeDecision(bookManager, input, sessionId)
+  }
   if (agent !== 'planner' && agent !== 'auditor') {
     return { ok: false, error: `agent not dispatchable: ${agent}` }
   }
@@ -987,6 +992,35 @@ async function dispatchStandalone(
     if (e instanceof Error && e.name === 'AbortError') return { ok: false, error: 'aborted' }
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
+}
+
+function executeDecision(
+  bookManager: BookManagerLike,
+  rawArgs: unknown,
+  sessionId: string,
+): { ok: boolean; result?: unknown; error?: string } {
+  const pipeline = bookManager.getCurrent()?.pipeline
+  if (!pipeline?.applyDecisionDelta || !pipeline.runtimeState) {
+    return { ok: false, error: 'no active book' }
+  }
+  const state = pipeline.runtimeState()
+  const args = (rawArgs ?? {}) as RecordDecisionArgs
+  if (!args.text || (args.kind !== 'narrative' && args.kind !== 'process')) {
+    return { ok: false, error: 'recordDecision requires text + kind' }
+  }
+  const supersededDecision = args.supersedes
+    ? (state.decisions ?? []).find((d) => d.id === args.supersedes)
+    : undefined
+  const { decision, delta } = buildDecisionDelta(args, {
+    decisionId: genId('dec'),
+    factId: genId('fact'),
+    decidedAtChapter: state.worldClock.currentChapter,
+    sessionId,
+    createdAt: new Date().toISOString(),
+    ...(supersededDecision ? { supersededDecision } : {}),
+  })
+  pipeline.applyDecisionDelta(delta)
+  return { ok: true, result: `已记录决策：${decision.text}` }
 }
 
 function readSessionByScope(

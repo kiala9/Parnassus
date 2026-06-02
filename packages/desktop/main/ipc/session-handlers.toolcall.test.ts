@@ -8,7 +8,7 @@ import {
   MockAgentRuntime,
   type AgentRuntimeRequest,
 } from '@muses/writing-core'
-import { emptyRuntimeState } from '@muses/writing-contracts'
+import { emptyRuntimeState, type RuntimeStateDelta } from '@muses/writing-contracts'
 
 type IpcHandler = (event: unknown, input: unknown) => unknown | Promise<unknown>
 
@@ -167,9 +167,11 @@ describe('session-handlers orchestrator tool-call gate', () => {
       'audit',
       'getFactsAbout',
       'getProjectContext',
+      'getRecentDecisions',
       'plan',
       'readBible',
       'readHooksNear',
+      'recordDecision',
     ])
     expect(requests[0]!.messages[0]!.content).toContain('# 当前项目')
     expect(requests[0]!.messages[0]!.content).toContain('灵脉纪元')
@@ -181,5 +183,106 @@ describe('session-handlers orchestrator tool-call gate', () => {
     const final = store.read({ id: sessionId, scope: 'scratch' })!
     const assistant = final.messages.find((m) => m.role === 'assistant')!
     expect(assistant.segments?.some((seg) => seg.kind === 'toolCall' && seg.state === 'done')).toBe(true)
+  })
+
+  it("PM-5a routes recordDecision to pipeline.applyDecisionDelta", async () => {
+    const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const bus = new EventBus()
+    const provider = {
+      id: 'provider-1',
+      defaultModel: 'gpt-mock',
+      temperature: 0.7,
+      kind: 'custom' as const,
+      baseURL: 'https://example.test/v1',
+      apiKeySource: 'manual' as const,
+      apiKey: 'sk-test',
+      models: [{ slug: 'gpt-mock', name: 'GPT Mock', enabled: true, capabilities: [] }],
+    }
+    const providerStore = {
+      getActive: () => provider,
+      list: () => [provider],
+    }
+    const requests: AgentRuntimeRequest[] = []
+    const runtime = new MockAgentRuntime().setDefault((req: AgentRuntimeRequest) => {
+      requests.push(req)
+      if (requests.length === 1) {
+        return {
+          content: '',
+          sessionId: 's',
+          toolCalls: [
+            {
+              type: 'toolCall',
+              id: 'c-decision',
+              name: 'recordDecision',
+              arguments: { text: '先写3章再改', kind: 'process' },
+            },
+          ],
+        }
+      }
+      const lastMessage = req.messages.at(-1)?.content ?? ''
+      return {
+        content: lastMessage.includes('已记录决策：先写3章再改') ? '已记住。' : 'missing decision result',
+        sessionId: 's',
+      }
+    })
+    let captured: RuntimeStateDelta | undefined
+    const runtimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 9 },
+    }
+    const pipeline = {
+      runtimeState: () => runtimeState,
+      dispatchStandalone: async () => ({}),
+      applyDecisionDelta: (delta: RuntimeStateDelta) => {
+        captured = delta
+        return { ...runtimeState, decisions: delta.decisionOps?.upsert ?? [] }
+      },
+    }
+    const currentBook = {
+      summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      pipeline,
+    }
+    bookManagerMock.getCurrent.mockReturnValue(currentBook)
+
+    const proposalPayloads: unknown[] = []
+    const broadcast = vi.fn((channel: string, payload: unknown) => {
+      if (channel === 'event:tool-call-proposal') {
+        proposalPayloads.push(payload)
+        queueMicrotask(() => {
+          void ipcMainMock.invoke('chat:resolve-tool-call', {
+            toolCallId: (payload as { toolCallId: string }).toolCallId,
+            decision: 'approve',
+          })
+        })
+      }
+    })
+
+    wireSessionHandlers({
+      store,
+      bookManager: { getCurrent: () => currentBook } as never,
+      providerStore: providerStore as never,
+      pipelineHost: { buildAgentRuntime: () => runtime },
+      bus,
+      broadcast: broadcast as never,
+    })
+
+    const created = await ipcMainMock.invoke('session:create-scratch', {})
+    const sessionId = (created as { id: string }).id
+    const appended = await ipcMainMock.invoke('session:append-message', {
+      sessionId,
+      text: '这个决定记一下',
+    })
+
+    expect(proposalPayloads).toHaveLength(1)
+    expect(proposalPayloads[0]).toMatchObject({
+      sessionId,
+      toolCallId: 'c-decision',
+      agent: 'orchestrator',
+      summary: expect.stringContaining('先写3章再改'),
+      args: { text: '先写3章再改', kind: 'process' },
+    })
+    expect(captured?.decisionOps?.upsert[0]?.text).toBe('先写3章再改')
+    expect(captured?.decisionOps?.upsert[0]?.sessionId).toBe(sessionId)
+    expect((appended as { assistantMsg: { content: string } }).assistantMsg.content).toBe('已记住。')
   })
 })
