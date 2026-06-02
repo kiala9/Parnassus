@@ -68,3 +68,60 @@ export function matchScore(
   }
   return best;
 }
+
+export interface RetrievalFactors {
+  match: number;
+  importance: number;
+  recency: number;
+  confidence: number;
+  usage: number;
+}
+
+export interface RerankWeights {
+  match: number;
+  importance: number;
+  recency: number;
+  confidence: number;
+  usage: number;
+}
+
+export const DEFAULT_WEIGHTS: RerankWeights = {
+  match: 1.4,
+  importance: 1.0,
+  recency: 0.8,
+  confidence: 0.6,
+  usage: 1.0,
+};
+
+/**
+ * Weighted geometric mean in log space. eps avoids log(0). Because each factor
+ * is raised to its weight (exp(w * log f) == f ** w), weights change per-factor
+ * curvature and therefore relative ranking — unlike a scalar multiplier.
+ */
+export function weightedGeomean(f: RetrievalFactors, w: RerankWeights): number {
+  const eps = 1e-6;
+  return Math.exp(
+    w.match * Math.log(eps + f.match) +
+    w.importance * Math.log(eps + f.importance) +
+    w.recency * Math.log(eps + f.recency) +
+    w.confidence * Math.log(eps + f.confidence) +
+    w.usage * Math.log(eps + f.usage),
+  );
+}
+
+export interface RankedFact {
+  fact: TemporalFact;
+  score: number;
+  factors: RetrievalFactors;
+  gates: { temporal: TemporalVerdict; status?: StatusVerdict };
+  match: { matchedFields: string[]; matchedTerms: string[] };
+  explanation: string;
+}
+
+/** Stable order: score desc, importance desc, sourceChapter desc, id asc. */
+export function compareRanked(a: RankedFact, b: RankedFact): number {
+  if (b.score !== a.score) return b.score - a.score;
+  if (b.factors.importance !== a.factors.importance) return b.factors.importance - a.factors.importance;
+  if (b.fact.sourceChapter !== a.fact.sourceChapter) return b.fact.sourceChapter - a.fact.sourceChapter;
+  return a.fact.id < b.fact.id ? -1 : a.fact.id > b.fact.id ? 1 : 0;
+}

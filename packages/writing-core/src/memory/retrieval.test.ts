@@ -30,3 +30,25 @@ describe("matchScore", () => {
     expect(matchScore(fact(), q, st)).toBe(0);
   });
 });
+
+import { weightedGeomean, DEFAULT_WEIGHTS, type RetrievalFactors } from "./retrieval.js";
+
+const f = (over: Partial<RetrievalFactors>): RetrievalFactors => ({
+  match: 1, importance: 1, recency: 1, confidence: 1, usage: 1, ...over,
+});
+
+describe("weightedGeomean (weights actually change ranking)", () => {
+  it("raising recency weight lifts the recent-but-unimportant fact over the stale-but-important one", () => {
+    const A = f({ recency: 0.9, importance: 0.3 }); // recent, weak
+    const B = f({ recency: 0.2, importance: 0.9 }); // stale, strong
+    const low = { ...DEFAULT_WEIGHTS, recency: 0.3 };
+    const high = { ...DEFAULT_WEIGHTS, recency: 3.0 };
+    const rankAtLow = weightedGeomean(A, low) - weightedGeomean(B, low);
+    const rankAtHigh = weightedGeomean(A, high) - weightedGeomean(B, high);
+    expect(rankAtHigh).toBeGreaterThan(rankAtLow); // A gains on B as recency weight rises
+  });
+  it("is monotonic in each factor", () => {
+    expect(weightedGeomean(f({ confidence: 0.9 }), DEFAULT_WEIGHTS))
+      .toBeGreaterThan(weightedGeomean(f({ confidence: 0.2 }), DEFAULT_WEIGHTS));
+  });
+});
