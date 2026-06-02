@@ -15,6 +15,7 @@ export * from "./routing/migrate.js";
 export * from "./routing/model-classes.js";
 export * from "./diff/diff-generator.js";
 export * from "./diff/apply-delta.js";
+export { factsValidAt, factsAbout } from "./memory/temporal-facts.js";
 export * from "./snapshot/snapshot-store.js";
 export * from "./snapshot/fs-snapshot-store.js";
 export {
