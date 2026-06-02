@@ -49,6 +49,22 @@ export const ORCHESTRATOR_TOOLS: Tool[] = [
   },
 ]
 
+export const READ_TOOLS: Tool[] = [
+  { name: 'getProjectContext',
+    description: '拉取当前章的完整编译上下文（长期锚/近期承接/相关事实）。需要全面了解"这章该继承什么、有哪些已确立事实"时调用。只读、自动执行。',
+    parameters: { type: 'object', properties: { atChapter: { type: 'number', description: '默认=当前章' } } } as unknown as Tool['parameters'] },
+  { name: 'getFactsAbout',
+    description: '检索与某主体/关键词相关、在当前章成立的事实。想确认"某人/某物现在是什么状态"时调用。只读、自动执行。',
+    parameters: { type: 'object', properties: { subject: { type: 'string' }, keywords: { type: 'array', items: { type: 'string' } }, atChapter: { type: 'number' } } } as unknown as Tool['parameters'] },
+  { name: 'readBible', description: '读取设定圣经（故事框架/世界规则）。只读、自动执行。',
+    parameters: { type: 'object', properties: {} } as unknown as Tool['parameters'] },
+  { name: 'readHooksNear', description: '列出当前章活跃的伏笔。只读、自动执行。',
+    parameters: { type: 'object', properties: { atChapter: { type: 'number' } } } as unknown as Tool['parameters'] },
+]
+
+const READ_TOOL_NAMES: ReadonlySet<string> = new Set(READ_TOOLS.map((t) => t.name))
+export function isReadTool(name: string): boolean { return READ_TOOL_NAMES.has(name) }
+
 export interface ToolCallSummary {
   readonly agent: 'planner' | 'auditor'
   readonly summary: string
