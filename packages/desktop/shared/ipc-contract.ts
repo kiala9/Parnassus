@@ -196,7 +196,7 @@ export interface ProviderTestResult {
 }
 
 export interface OrchestratorDispatchInput {
-  readonly agent: 'planner' | 'auditor'
+  readonly agent: 'planner' | 'auditor' | 'orchestrator'
   readonly input: unknown
   readonly chapter?: number
 }
@@ -871,7 +871,7 @@ export interface RendererEvents {
     sessionId: string
     messageId: string
     toolCallId: string
-    agent: 'planner' | 'auditor'
+    agent: 'planner' | 'auditor' | 'orchestrator'
     summary: string
     args: unknown
   }

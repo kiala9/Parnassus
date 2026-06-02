@@ -47,6 +47,22 @@ export const ORCHESTRATOR_TOOLS: Tool[] = [
       required: ['target'],
     } as unknown as Tool['parameters'],
   },
+  {
+    name: 'recordDecision',
+    description:
+      '把你和作者刚在对话中拍板确定的决策写入项目记忆，让后续会话不必重复复述。叙事类决策（如"反派改为可悲的悲剧人物"/"主角的弟弟是叛徒"）请填 kind:"narrative" 并给出 fact 三元组（subject/predicate/object）以便写作流水线遵循；流程/方向类决策（如"先写3章再统一修订"/"目标起点男频"）填 kind:"process"。仅在确实达成明确决定时调用；每次调用都会先征求作者同意。',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '决策内容，一句话' },
+        kind: { type: 'string', enum: ['narrative', 'process'] },
+        rationale: { type: 'string', description: '为什么这么定（可选）' },
+        fact: { type: 'object', description: 'kind=narrative 时填 { subject, predicate, object }' },
+        supersedes: { type: 'string', description: '若取代某条旧决策，填其 id（可选）' },
+      },
+      required: ['text', 'kind'],
+    } as unknown as Tool['parameters'],
+  },
 ]
 
 export const READ_TOOLS: Tool[] = [
@@ -60,13 +76,16 @@ export const READ_TOOLS: Tool[] = [
     parameters: { type: 'object', properties: {} } as unknown as Tool['parameters'] },
   { name: 'readHooksNear', description: '列出当前章活跃的伏笔。只读、自动执行。',
     parameters: { type: 'object', properties: { atChapter: { type: 'number' } } } as unknown as Tool['parameters'] },
+  { name: 'getRecentDecisions',
+    description: '列出本项目近期已确定的决策（叙事/流程）。想确认"我们之前定过什么"时调用。只读、自动执行。',
+    parameters: { type: 'object', properties: { limit: { type: 'number' }, kind: { type: 'string', enum: ['narrative', 'process'] }, status: { type: 'string' } } } as unknown as Tool['parameters'] },
 ]
 
 const READ_TOOL_NAMES: ReadonlySet<string> = new Set(READ_TOOLS.map((t) => t.name))
 export function isReadTool(name: string): boolean { return READ_TOOL_NAMES.has(name) }
 
 export interface ToolCallSummary {
-  readonly agent: 'planner' | 'auditor'
+  readonly agent: 'planner' | 'auditor' | 'orchestrator'
   readonly summary: string
 }
 
@@ -74,6 +93,10 @@ export function summarizeToolCall(call: ToolCall): ToolCallSummary {
   if (call.name === 'plan') {
     const range = String((call.arguments as { chapterRange?: unknown }).chapterRange ?? '?')
     return { agent: 'planner', summary: `出第 ${range} 章细纲` }
+  }
+  if (call.name === 'recordDecision') {
+    const text = String((call.arguments as { text?: unknown }).text ?? '决策')
+    return { agent: 'orchestrator', summary: `记录决策：${text}` }
   }
   // audit
   const target = (call.arguments as { target?: { kind?: string; chapter?: number } }).target

@@ -72,7 +72,7 @@ export type ChatSegment =
   | {
       kind: 'toolCall'
       toolCallId: string
-      agent: 'planner' | 'auditor'
+      agent: 'planner' | 'auditor' | 'orchestrator'
       summary: string
       args: unknown
       state: ToolCallSegmentState
