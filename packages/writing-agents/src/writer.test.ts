@@ -47,6 +47,7 @@ function buildComposerOutput(): ComposerOutput {
       recentSummaries: [],
       relevantHooks: [],
       relevantCharacters: [],
+      relevantFacts: [],
     },
     ruleStack: {
       hard: [],
@@ -55,6 +56,24 @@ function buildComposerOutput(): ComposerOutput {
       styleSpec: [],
     },
     styleAnchors: [],
+    compiled: {
+      longTerm: [],
+      recent: [],
+      query: [],
+      ruleStack: {
+        hard: [],
+        soft: [],
+        diagnostic: [],
+        styleSpec: [],
+        activeOverrides: [],
+      },
+      trace: {
+        budgetTokens: 0,
+        usedTokens: 0,
+        includedCount: 0,
+        dropped: [],
+      },
+    },
   };
 }
 
@@ -249,5 +268,45 @@ describe("WriterAgent — output completeness gate", () => {
     expect(out.chapterTitle).toBe("测试章");
     expect(out.chapterText).toBe(chapterText);
     expect(out.chapterText).not.toContain("CHAPTER_END");
+  });
+});
+
+describe("writer renders established facts (PM-3)", () => {
+  it("includes a 已确立事实 section with the fact excerpts", () => {
+    const writer = new WriterAgent();
+    const msg = (writer as unknown as { buildUserMessage(i: unknown): string }).buildUserMessage({
+      targetWords: 3000,
+      memo: "本章备忘",
+      context: {
+        contextPackage: {
+          plan: { frontmatter: { chapter: 8, threadRefs: [] }, body: "" },
+          recentSummaries: [],
+          relevantHooks: [],
+          relevantCharacters: [],
+          relevantFacts: [
+            {
+              layer: "query",
+              sourceKind: "fact",
+              sourceId: "f1",
+              reason: "live@ch8",
+              excerpt: "林烬拥有黑钥匙",
+              priority: 500,
+              tokensEstimate: 6,
+            },
+          ],
+        },
+        ruleStack: { hard: [], soft: [], diagnostic: [], styleSpec: [] },
+        styleAnchors: [],
+        compiled: {
+          longTerm: [],
+          recent: [],
+          query: [],
+          ruleStack: { hard: [], soft: [], diagnostic: [], styleSpec: [], activeOverrides: [] },
+          trace: { budgetTokens: 0, usedTokens: 0, includedCount: 0, dropped: [] },
+        },
+      } as never,
+    });
+    expect(msg).toContain("已确立事实");
+    expect(msg).toContain("林烬拥有黑钥匙");
   });
 });

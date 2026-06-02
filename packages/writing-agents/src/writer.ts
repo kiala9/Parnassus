@@ -104,6 +104,15 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
       }
     }
 
+    const facts = input.context.contextPackage.relevantFacts;
+    if (facts && facts.length > 0) {
+      lines.push(`## 已确立事实（不可与之矛盾）`);
+      for (const f of facts) {
+        lines.push(`- ${f.excerpt}（${f.reason}）`);
+      }
+      lines.push(``);
+    }
+
     lines.push(
       ``,
       `按提示格式输出 === CHAPTER_TITLE ===、=== CHAPTER_CONTENT === 两个区块，并在正文完整输出后单独一行写出 === CHAPTER_END === 哨兵。**只输出这两个区块和最终哨兵，其他任何后置内容（状态卡、伏笔、摘要等）一概不要写**。`,
