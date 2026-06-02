@@ -153,6 +153,22 @@ export const AuditLifecycleEventSchema = z.object({
 export type AuditLifecycleEvent = z.infer<typeof AuditLifecycleEventSchema>;
 
 // ---------------------------------------------------------------------------
+// Decision lifecycle (PM-5a) — chat-layer decisions sunk into project memory.
+// ---------------------------------------------------------------------------
+
+export const DecisionLifecycleEventSchema = z.object({
+  type: z.literal("decision.lifecycle"),
+  ...BaseEventFields,
+  decisionId: z.string(),
+  text: z.string(),
+  kind: z.enum(["narrative", "process"]),
+  action: z.enum(["recorded", "superseded", "retracted"]),
+  actor: z.string(), // "orchestrator" | "user"
+});
+
+export type DecisionLifecycleEvent = z.infer<typeof DecisionLifecycleEventSchema>;
+
+// ---------------------------------------------------------------------------
 // Snapshot (per-chapter commit)
 // ---------------------------------------------------------------------------
 
@@ -214,6 +230,7 @@ export const MusesEventSchema = z.discriminatedUnion("type", [
   PipelineComposerContextEventSchema,
   ProposalLifecycleEventSchema,
   AuditLifecycleEventSchema,
+  DecisionLifecycleEventSchema,
   SnapshotEventSchema,
   StyleDriftEventSchema,
   RouterDecisionEventSchema,
