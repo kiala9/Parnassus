@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { MockAgentRuntime } from './pi-mock.js'
 import type { AgentRuntimeRequest } from './agent-runtime.js'
+import type { ToolCall } from '@earendil-works/pi-ai'
 
 function makeReq(agent: 'writer' | 'planner' | 'chat'): AgentRuntimeRequest {
   return {
@@ -26,6 +27,20 @@ describe('MockAgentRuntime', () => {
     m.setDefault(() => ({ content: 'default', sessionId: 'session-d' }))
     const result = await m.execute(makeReq('planner'))
     expect(result.content).toBe('default')
+  })
+
+  it('streaming fallback surfaces toolCalls from a non-stream responder', async () => {
+    const m = new MockAgentRuntime()
+    const toolCall: ToolCall = { type: 'toolCall', id: 'c1', name: 'plan', arguments: {} }
+    m.setDefault(() => ({ content: '', sessionId: 's', toolCalls: [toolCall] }))
+    const seen: ToolCall[] = []
+
+    const result = await m.stream(makeReq('chat'), {
+      onToolCall: (c) => seen.push(c),
+    })
+
+    expect(seen).toEqual([toolCall])
+    expect(result.toolCalls).toEqual([toolCall])
   })
 
   it('unregistered agent + no default → throws clear error', async () => {

@@ -79,6 +79,7 @@ export class MockAgentRuntime implements AgentRuntime {
     }
     const result = await responder(req)
     callbacks.onTextDelta?.(result.content)
+    result.toolCalls?.forEach((tc) => callbacks.onToolCall?.(tc))
     return result
   }
 }
