@@ -31,8 +31,10 @@ export interface AgentDispatchRequest {
 /**
  * Run a single agent once. Mirrors Pipeline.invokeAgent's route-resolve +
  * AgentContext assembly, but is decoupled from the chapter state machine:
- * it never reads or transitions pipeline phase. Abort errors propagate
- * unchanged so callers can map them as they see fit.
+ * it never reads or transitions pipeline phase. It also intentionally does
+ * NOT apply a per-chapter-run routeOverride — a standalone dispatch must not
+ * inherit a live run's model override. Abort errors propagate unchanged so
+ * callers can map them as they see fit.
  */
 export async function dispatchAgent(
   deps: AgentDispatchDeps,

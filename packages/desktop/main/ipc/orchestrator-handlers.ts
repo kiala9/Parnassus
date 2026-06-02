@@ -53,6 +53,8 @@ export function registerOrchestratorHandlers(
         })
         return { ok: true, result }
       } catch (e) {
+        // Forward-looking for the Ship 5 pause/cancel surface: no AbortSignal
+        // crosses IPC yet, so this branch is currently unreachable over IPC.
         if (e instanceof Error && e.name === 'AbortError') {
           return { ok: false, error: 'aborted' }
         }
