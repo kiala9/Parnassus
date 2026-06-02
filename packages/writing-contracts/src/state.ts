@@ -31,6 +31,10 @@ export const CharacterSchema = z.object({
   name: z.string(),
   role: CharacterRoleSchema,
   tags: z.array(z.string()).default([]),
+  /** PM-2: alternate surface forms for entity resolution at retrieval time
+   *  (e.g. ["她","小林","Lin Jin"]). Author/extractor-filled; empty degrades
+   *  to exact-name match. */
+  aliases: z.array(z.string()).default([]),
   contrastDetail: z.string().optional(),
   currentLocation: z.string().optional(),
   currentState: z.string().optional(),
@@ -105,6 +109,18 @@ export const ChapterSummarySchema = z.object({
 // hold "current state", temporalFacts hold "what was true when".
 // ---------------------------------------------------------------------------
 
+/** PM-2: fact lifecycle. Defaults to `canonical` so pre-PM-2 facts (and
+ *  raw-cast hydrated truth.json) read as canon. Promotion/contestation is
+ *  driven by future reconciler/user flows; PM-2 only honours the field. */
+export const FactStatusSchema = z.enum([
+  "candidate",
+  "canonical",
+  "contested",
+  "deprecated",
+  "superseded",
+]);
+export type FactStatus = z.infer<typeof FactStatusSchema>;
+
 export const TemporalFactSchema = z.object({
   id: z.string(),
   subject: z.string(),
@@ -119,6 +135,11 @@ export const TemporalFactSchema = z.object({
   /** authored = author canon; extracted = inferred by the Extractor. */
   provenance: z.enum(["authored", "extracted"]).default("extracted"),
   confidence: z.number().min(0).max(1).default(0.8),
+  /** PM-2: lifecycle status; see FactStatusSchema. */
+  status: FactStatusSchema.default("canonical"),
+  /** PM-2: most recent chapter whose prose re-evidenced this fact. Optional;
+   *  recency falls back to `sourceChapter` when absent. */
+  lastEvidenceChapter: ChapterNumberSchema.optional(),
   evidenceQuote: z.string().optional(),
 });
 

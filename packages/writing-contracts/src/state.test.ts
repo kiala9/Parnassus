@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  CharacterSchema,
   TemporalFactSchema,
   RuntimeStateSchema,
   RuntimeStateDeltaSchema,
@@ -64,5 +65,30 @@ describe("TemporalFact schema", () => {
       }),
     );
     expect(keys).toContain("facts/tf-9");
+  });
+});
+
+describe("PM-2 schema amendments", () => {
+  it("Character defaults aliases to []", () => {
+    const c = CharacterSchema.parse({ id: "c1", name: "林烬", role: "protagonist" });
+    expect(c.aliases).toEqual([]);
+  });
+
+  it("TemporalFact defaults status to canonical and lastEvidenceChapter to undefined", () => {
+    const f = TemporalFactSchema.parse({
+      id: "f1", subject: "林烬", predicate: "拥有", object: "黑钥匙",
+      validFrom: 3, sourceChapter: 3,
+    });
+    expect(f.status).toBe("canonical");
+    expect(f.lastEvidenceChapter).toBeUndefined();
+  });
+
+  it("TemporalFact accepts explicit status + lastEvidenceChapter", () => {
+    const f = TemporalFactSchema.parse({
+      id: "f2", subject: "林烬", predicate: "拥有", object: "黑钥匙",
+      validFrom: 3, sourceChapter: 3, status: "contested", lastEvidenceChapter: 9,
+    });
+    expect(f.status).toBe("contested");
+    expect(f.lastEvidenceChapter).toBe(9);
   });
 });
