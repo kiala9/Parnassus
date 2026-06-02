@@ -265,6 +265,61 @@ export class Pipeline {
     return this.state;
   }
 
+  /**
+   * PM-5a: apply an out-of-band decision delta (from the orchestrator chat's
+   * recordDecision tool) and persist it immediately. Unlike chapter approve,
+   * this fires mid-session on user consent — the decision must survive even if
+   * no chapter is approved this session (cross-session recall is the point).
+   * Updates in-memory truth, commits a snapshot at the current chapter for
+   * durability (preserving any existing chapter text/candidates/traces), and
+   * emits one decision.lifecycle event per recorded/status-changed decision.
+   */
+  applyDecisionDelta(delta: RuntimeStateDelta): RuntimeState {
+    const next = applyDelta(this.state, delta);
+    this.state = next;
+    const chapterNumber = this.chapter();
+    const existing = this.snapshotStore.get(chapterNumber);
+    this.snapshotStore.commit({
+      chapter: chapterNumber,
+      text: existing?.text ?? "",
+      truth: next,
+      candidates: existing?.candidates,
+      traces: existing?.traces ?? [],
+      committedAt: nowIso(),
+      promptVersions: {},
+    });
+    for (const d of delta.decisionOps?.upsert ?? []) {
+      this.bus.emit({
+        type: "decision.lifecycle",
+        eventId: genId("dec"),
+        timestamp: nowIso(),
+        bookId: this.bookId,
+        chapter: chapterNumber,
+        decisionId: d.id,
+        text: d.text,
+        kind: d.kind,
+        action: "recorded",
+        actor: "orchestrator",
+      });
+    }
+    for (const s of delta.decisionOps?.setStatus ?? []) {
+      const d = next.decisions.find((x) => x.id === s.id);
+      this.bus.emit({
+        type: "decision.lifecycle",
+        eventId: genId("dec"),
+        timestamp: nowIso(),
+        bookId: this.bookId,
+        chapter: chapterNumber,
+        decisionId: s.id,
+        text: d?.text ?? "",
+        kind: d?.kind ?? "process",
+        action: s.status === "superseded" ? "superseded" : "retracted",
+        actor: "orchestrator",
+      });
+    }
+    return next;
+  }
+
   get eventBus(): EventBus {
     return this.bus;
   }
