@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { coerceDeltaEnums } from './reconciler.js'
+import { coerceDeltaEnums, liftTemporalFactCandidates } from './reconciler.js'
+import { RuntimeStateDeltaSchema, type RuntimeStateDelta } from '@muses/writing-contracts'
 
 describe('coerceDeltaEnums', () => {
   it('no-op on already-valid delta', () => {
@@ -153,3 +154,38 @@ describe('coerceDeltaEnums', () => {
     expect((delta.characterOps.upsert[0] as Record<string, unknown>).role).toBeUndefined()
   })
 })
+
+describe("liftTemporalFactCandidates", () => {
+  it("lifts extractor candidates into delta.temporalFactOps.upsert with stamped fields", () => {
+    const delta: RuntimeStateDelta = RuntimeStateDeltaSchema.parse({ chapter: 5 });
+    const out = liftTemporalFactCandidates(delta, [
+      { subject: "林秋", predicate: "位于", object: "青阳殿", evidenceQuote: "林秋立于殿前" },
+    ], 5);
+    expect(out.temporalFactOps?.upsert).toHaveLength(1);
+    const f = out.temporalFactOps!.upsert[0]!;
+    expect(f.id).toMatch(/^tf/);
+    expect(f.validFrom).toBe(5);
+    expect(f.sourceChapter).toBe(5);
+    expect(f.validUntil).toBeNull();
+    expect(f.provenance).toBe("extracted");
+    expect(f.subject).toBe("林秋");
+  });
+
+  it("preserves LLM-emitted temporalFactOps (e.g. expire) and appends lifts", () => {
+    const delta: RuntimeStateDelta = RuntimeStateDeltaSchema.parse({
+      chapter: 8,
+      temporalFactOps: { expire: [{ id: "tf-old", until: 7 }] },
+    });
+    const out = liftTemporalFactCandidates(delta, [
+      { subject: "a", predicate: "b", object: "c" },
+    ], 8);
+    expect(out.temporalFactOps?.expire).toHaveLength(1);
+    expect(out.temporalFactOps?.upsert).toHaveLength(1);
+  });
+
+  it("no candidates → delta unchanged", () => {
+    const delta: RuntimeStateDelta = RuntimeStateDeltaSchema.parse({ chapter: 5 });
+    const out = liftTemporalFactCandidates(delta, [], 5);
+    expect(out.temporalFactOps?.upsert ?? []).toHaveLength(0);
+  });
+});

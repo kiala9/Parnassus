@@ -82,6 +82,11 @@ export class ReconcilerAgent extends BaseAgent<
       );
     }
     const delta: RuntimeStateDelta = deltaResult.data;
+    const enrichedDelta = liftTemporalFactCandidates(
+      delta,
+      input.candidates.temporalFacts,
+      input.chapterNumber,
+    );
     const baseRationale = typeof parsed.rationale === "string"
       ? parsed.rationale
       : "(no rationale supplied)";
@@ -89,7 +94,7 @@ export class ReconcilerAgent extends BaseAgent<
       ? `[reconciler coerced ${coerceWarnings.length} invalid enum value(s) before applying]\n${coerceWarnings.map((w) => `- ${w}`).join("\n")}\n\n${baseRationale}`
       : baseRationale;
 
-    const diffView = generateDiffView(input.currentTruth, delta);
+    const diffView = generateDiffView(input.currentTruth, enrichedDelta);
 
     return {
       proposalId: genId("prop"),
@@ -102,7 +107,7 @@ export class ReconcilerAgent extends BaseAgent<
         provider: ctx.route.provider,
       },
       chapter: input.chapterNumber,
-      jsonDelta: delta,
+      jsonDelta: enrichedDelta,
       diffView,
       rationale,
       // Empty by default; Pipeline.reconcile() rewrites this after computing
@@ -111,6 +116,37 @@ export class ReconcilerAgent extends BaseAgent<
       decision: "pending",
     };
   }
+}
+
+/**
+ * PM-1: lift the Extractor's raw S-P-O candidates into the reconciler delta
+ * as temporalFactOps.upsert, stamping id / validFrom / sourceChapter /
+ * provenance / confidence. LLM-emitted temporalFactOps (expire/retract for
+ * superseded facts) are preserved; lifts are appended. Returns a new delta.
+ */
+export function liftTemporalFactCandidates(
+  delta: RuntimeStateDelta,
+  candidates: ExtractorOutput["temporalFacts"],
+  chapter: number,
+): RuntimeStateDelta {
+  if (candidates.length === 0) return delta;
+  const ops = delta.temporalFactOps ?? { upsert: [], retract: [], expire: [] };
+  const lifted = candidates.map((c) => ({
+    id: genId("tf"),
+    subject: c.subject,
+    predicate: c.predicate,
+    object: c.object,
+    validFrom: chapter,
+    validUntil: null,
+    sourceChapter: chapter,
+    provenance: "extracted" as const,
+    confidence: 0.8,
+    ...(c.evidenceQuote !== undefined ? { evidenceQuote: c.evidenceQuote } : {}),
+  }));
+  return {
+    ...delta,
+    temporalFactOps: { ...ops, upsert: [...ops.upsert, ...lifted] },
+  };
 }
 
 // ─── Enum coercion (defense-in-depth) ─────────────────────────────────────
