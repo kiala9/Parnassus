@@ -79,3 +79,24 @@ describe("compileContext L2 recent", () => {
     expect(core.priority).toBeGreaterThan(plain.priority);
   });
 });
+
+describe("compileContext L3 query", () => {
+  it("retrieves plan-relevant facts into the query layer", () => {
+    const state = stateWith({
+      characters: [{ id: "char_lin", name: "林烬", role: "protagonist", tags: [], aliases: ["小林"], knownInfo: [], unknownInfo: [] }],
+      temporalFacts: [fact({ id: "q1", subject: "林烬", predicate: "拥有", object: "黑钥匙", provenance: "extracted", confidence: 0.8 })],
+    });
+    const out = compileContext(input({ state, plan: plan({ body: "林烬走进密室" }), atChapter: 8 }));
+    const ids = out.query.map((i) => i.sourceId);
+    expect(ids).toContain("q1");
+  });
+
+  it("dedups a fact already surfaced in L1 (keeps L1, drops from query)", () => {
+    const state = stateWith({
+      temporalFacts: [fact({ id: "dup", predicate: "规则", object: "灵脉不可逆流" })], // world_rule → L1
+    });
+    const out = compileContext(input({ state, plan: plan({ body: "灵脉" }), atChapter: 8 }));
+    expect(out.longTerm.some((i) => i.sourceId === "dup")).toBe(true);
+    expect(out.query.some((i) => i.sourceId === "dup")).toBe(false);
+  });
+});

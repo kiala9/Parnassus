@@ -9,6 +9,7 @@ import type {
   RuntimeState, TemporalFact,
 } from "@muses/writing-contracts";
 import { retrieve, type RankedFact, type RerankWeights } from "./retrieval.js";
+import { deriveFactMeta } from "./importance.js";
 
 interface PlanLike {
   frontmatter: { chapter: number; threadRefs: ReadonlyArray<string> };
@@ -61,6 +62,8 @@ function buildLongTerm(inp: CompileContextInput): ContextItem[] {
     inp.retrieveWeights,
   );
   for (const r of ranked) {
+    const category = deriveFactMeta(r.fact).category;
+    if (category !== "world_rule" && category !== "character_core") continue;
     out.push(item("long_term", "fact", r.fact.id, r.explanation, factExcerpt(r.fact), 800));
   }
   return out;
@@ -87,14 +90,48 @@ function buildRecent(inp: CompileContextInput): ContextItem[] {
   return out;
 }
 
+function planEntityIds(inp: CompileContextInput): string[] {
+  const body = inp.plan.body;
+  const ids: string[] = [];
+  for (const c of inp.state.characters) {
+    if (body.includes(c.name) || c.aliases.some((a) => a.length > 1 && body.includes(a))) ids.push(c.id);
+  }
+  return ids;
+}
+
+function buildQuery(inp: CompileContextInput, excludeFactIds: Set<string>): ContextItem[] {
+  const out: ContextItem[] = [];
+  const entityIds = planEntityIds(inp);
+  const keywords = [...inp.plan.frontmatter.threadRefs];
+  const ranked = retrieve(
+    { atChapter: inp.atChapter, purpose: "write_chapter", entityIds, keywords, temporalScope: "live_only", limit: inp.queryFactLimit ?? 15 },
+    inp.state,
+    inp.retrieveWeights,
+  );
+  for (const r of ranked) {
+    if (excludeFactIds.has(r.fact.id)) continue; // dedup vs L1
+    out.push(item("query", "fact", r.fact.id, r.explanation, factExcerpt(r.fact), 500));
+  }
+  // relevant characters: those resolved from the plan
+  for (const c of inp.state.characters) {
+    if (entityIds.includes(c.id)) {
+      const desc = c.currentState ? `${c.name}：${c.currentState}` : c.name;
+      out.push(item("query", "character", `character/${c.id}`, "查询相关角色", desc, 480));
+    }
+  }
+  return out;
+}
+
 export function compileContext(inp: CompileContextInput): CompiledContext {
   const longTerm = buildLongTerm(inp);
   const recent = buildRecent(inp);
+  const longTermFactIds = new Set(longTerm.filter((i) => i.sourceKind === "fact").map((i) => i.sourceId));
+  const query = buildQuery(inp, longTermFactIds);
   const ruleStack: CompiledRuleStack = {
     hard: [], soft: [], diagnostic: [], styleSpec: [], activeOverrides: inp.activeOverrides ?? [],
   };
   return {
-    longTerm, recent, query: [], ruleStack,
-    trace: { budgetTokens: inp.budgetTokens ?? DEFAULT_BUDGET, usedTokens: 0, includedCount: longTerm.length + recent.length, dropped: [] },
+    longTerm, recent, query, ruleStack,
+    trace: { budgetTokens: inp.budgetTokens ?? DEFAULT_BUDGET, usedTokens: 0, includedCount: longTerm.length + recent.length + query.length, dropped: [] },
   };
 }
