@@ -210,6 +210,7 @@ export async function executeWithInstrumentation(
       artifacts.promptTokens === 0
       && artifacts.completionTokens === 0
       && artifacts.content.trim().length === 0
+      && !(artifacts.toolCalls && artifacts.toolCalls.length > 0)
 
     if (isSilentFailure) {
       bus.emit({
@@ -476,6 +477,7 @@ export async function executeStreamWithInstrumentation(
         : collectThinking(finalMessage)
     const isSilentFailure =
       content.trim().length === 0 && observedThinking.trim().length === 0
+      && !(artifacts.toolCalls && artifacts.toolCalls.length > 0)
 
     if (isSilentFailure) {
       bus.emit({

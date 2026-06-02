@@ -943,3 +943,63 @@ describe('tool-use (streaming)', () => {
     ])
   })
 })
+
+describe('tool-use silent-failure guard', () => {
+  it('does not mark streaming tool-call-only responses as silent failure', async () => {
+    const { bus } = makeBus()
+    const toolCall = {
+      type: 'toolCall',
+      id: 'call-1',
+      name: 'plan',
+      arguments: { chapterRange: '5-8' },
+    } as const
+    const fakeStream = async function* () {
+      yield { type: 'toolcall_end', contentIndex: 0, toolCall, partial: {} } as never
+      yield { type: 'done', reason: 'toolUse', message: responseWithToolCall('plan', { chapterRange: '5-8' }) } as never
+    }
+    piAiMocks.stream.mockImplementation(() => fakeStream())
+
+    const result = await executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ tools: [{ name: 'plan', description: 'd', parameters: {} as never }] }),
+      {},
+    )
+
+    expect(result.status).not.toBe('degraded')
+    expect(result.stopReason).not.toBe('silent_failure')
+    expect(result.toolCalls).toEqual([
+      { type: 'toolCall', id: 'call-1', name: 'plan', arguments: { chapterRange: '5-8' } },
+    ])
+  })
+
+  it('does not mark non-streaming zero-token tool-call-only responses as silent failure', async () => {
+    const { bus } = makeBus()
+    piAiMocks.complete.mockResolvedValue({
+      ...responseWithToolCall('plan', {}),
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+      },
+      content: [{ type: 'toolCall', id: 'c1', name: 'plan', arguments: {} }],
+      stopReason: 'toolUse',
+    })
+
+    const result = await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ tools: [{ name: 'plan', description: 'd', parameters: {} as never }] }),
+    )
+
+    expect(result.status).not.toBe('degraded')
+    expect(result.stopReason).not.toBe('silent_failure')
+    expect(result.toolCalls).toEqual([
+      { type: 'toolCall', id: 'c1', name: 'plan', arguments: {} },
+    ])
+  })
+})
