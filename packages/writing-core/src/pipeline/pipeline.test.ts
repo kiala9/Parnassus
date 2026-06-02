@@ -40,7 +40,11 @@ import {
   type AgentContext,
   type AgentHandler,
 } from "./agent-registry.js";
-import { Pipeline, PipelineAbortError } from "./pipeline.js";
+import {
+  Pipeline,
+  PipelineAbortError,
+  buildComposerSourcesForTest,
+} from "./pipeline.js";
 
 function buildHarness() {
   const bus = new EventBus();
@@ -1919,6 +1923,41 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
       { kind: "style", label: "风格基线" },
       { kind: "style", label: "风格锚点 · 第 1 章" },
     ]);
+  });
+
+  it("composerContext event carries reason/excerpt/layer from compiled context (PM-3)", () => {
+    const compiled = {
+      longTerm: [
+        {
+          layer: "long_term",
+          sourceKind: "fact",
+          sourceId: "f1",
+          reason: "长期锚：世界规则核",
+          excerpt: "灵脉不可逆流",
+          priority: 800,
+          tokensEstimate: 6,
+        },
+      ],
+      recent: [],
+      query: [],
+      ruleStack: { hard: [], soft: [], diagnostic: [], styleSpec: [], activeOverrides: [] },
+      trace: { budgetTokens: 6000, usedTokens: 6, includedCount: 1, dropped: [] },
+    };
+    const sources = buildComposerSourcesForTest({
+      contextPackage: {
+        recentSummaries: [],
+        relevantHooks: [],
+        relevantCharacters: [],
+        relevantFacts: [],
+      },
+      ruleStack: { styleSpec: [] },
+      styleAnchors: [],
+      compiled,
+    });
+    const rich = sources.find((s) => s.excerpt === "灵脉不可逆流");
+    expect(rich).toBeDefined();
+    expect(rich?.layer).toBe("long_term");
+    expect(rich?.reason).toContain("世界规则");
   });
 });
 

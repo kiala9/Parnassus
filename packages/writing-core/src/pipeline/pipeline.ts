@@ -1791,13 +1791,17 @@ function extractComposerRunId(input: unknown): string {
 function buildComposerSources(output: unknown): ComposerSource[] {
   const sources: ComposerSource[] = [];
   const seen = new Set<string>();
-  const add = (kind: SourceKind, label: string): void => {
+  const add = (
+    kind: SourceKind,
+    label: string,
+    rich: Partial<Pick<ComposerSource, "reason" | "excerpt" | "layer">> = {},
+  ): void => {
     const trimmed = label.trim();
     if (trimmed.length === 0) return;
     const key = `${kind}:${trimmed}`;
     if (seen.has(key)) return;
     seen.add(key);
-    sources.push({ kind, label: trimmed });
+    sources.push({ kind, label: trimmed, ...rich });
   };
 
   if (!isRecord(output)) return sources;
@@ -1846,8 +1850,30 @@ function buildComposerSources(output: unknown): ComposerSource[] {
     );
   }
 
+  const compiled = output["compiled"];
+  if (isRecord(compiled)) {
+    const KIND: Record<string, SourceKind> = { summary: "chapter", style: "style", fact: "note", hook: "note", character: "note", bible: "note" };
+    for (const key of ["longTerm", "recent", "query"] as const) {
+      for (const it of recordsFrom(compiled[key])) {
+        const excerpt = stringFrom(it["excerpt"]);
+        const reason = stringFrom(it["reason"]);
+        const layer = stringFrom(it["layer"]);
+        const sourceKind = stringFrom(it["sourceKind"]) ?? "fact";
+        const label = stringFrom(it["sourceId"]) ?? excerpt ?? "";
+        if (!label) continue;
+        add(KIND[sourceKind] ?? "note", label, {
+          ...(reason ? { reason } : {}),
+          ...(excerpt ? { excerpt } : {}),
+          ...(layer ? { layer: layer as "long_term" | "recent" | "query" } : {}),
+        });
+      }
+    }
+  }
+
   return sources;
 }
+
+export { buildComposerSources as buildComposerSourcesForTest };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
