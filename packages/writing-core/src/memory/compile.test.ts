@@ -100,3 +100,27 @@ describe("compileContext L3 query", () => {
     expect(out.query.some((i) => i.sourceId === "dup")).toBe(false);
   });
 });
+
+describe("compileContext budget truncation", () => {
+  it("drops lowest-priority items past budget and records them in trace; L1 never dropped", () => {
+    const longBody = "字".repeat(400); // ~160 tokens each
+    const hooks = Array.from({ length: 20 }, (_, i) => hook({ id: `h${i}`, description: longBody, status: "progressing", lastAdvancedChapter: 1 }));
+    const state = stateWith({
+      bookBible: { storyFrame: "锚", volumeMap: "", roles: "", bookRules: "规则", rawPendingHooks: "" },
+      hooks,
+    });
+    const out = compileContext(input({ state, atChapter: 8, budgetTokens: 500 }));
+    expect(out.trace.dropped.length).toBeGreaterThan(0);
+    expect(out.trace.usedTokens).toBeLessThanOrEqual(out.trace.budgetTokens + 1);
+    // L1 bible anchors survive even under tight budget
+    const survivingIds = [...out.longTerm, ...out.recent, ...out.query].map((i) => i.sourceId);
+    expect(survivingIds).toContain("bible/storyFrame");
+    expect(survivingIds).toContain("bible/bookRules");
+  });
+
+  it("under a generous budget nothing is dropped", () => {
+    const state = stateWith({ hooks: [hook({ status: "progressing" })] });
+    const out = compileContext(input({ state, atChapter: 8, budgetTokens: 100000 }));
+    expect(out.trace.dropped).toEqual([]);
+  });
+});

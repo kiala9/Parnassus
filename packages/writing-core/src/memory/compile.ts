@@ -122,6 +122,43 @@ function buildQuery(inp: CompileContextInput, excludeFactIds: Set<string>): Cont
   return out;
 }
 
+interface TruncateResult {
+  longTerm: ContextItem[]; recent: ContextItem[]; query: ContextItem[];
+  usedTokens: number; dropped: CompiledContext["trace"]["dropped"];
+}
+
+function truncateToBudget(
+  longTerm: ContextItem[], recent: ContextItem[], query: ContextItem[], budget: number,
+): TruncateResult {
+  // L1 is never dropped - story anchors outrank token thrift.
+  let used = longTerm.reduce((s, i) => s + i.tokensEstimate, 0);
+  const keptRecent: ContextItem[] = [];
+  const keptQuery: ContextItem[] = [];
+  const dropped: CompiledContext["trace"]["dropped"] = [];
+  // recent then query, each by descending priority, then by score-implied order.
+  const ordered = [
+    ...recent.map((i) => ({ i, bucket: "recent" as const })),
+    ...query.map((i) => ({ i, bucket: "query" as const })),
+  ].sort((a, b) => b.i.priority - a.i.priority);
+  for (const { i, bucket } of ordered) {
+    if (used + i.tokensEstimate <= budget) {
+      used += i.tokensEstimate;
+      (bucket === "recent" ? keptRecent : keptQuery).push(i);
+    } else {
+      dropped.push({ sourceId: i.sourceId, layer: i.layer, tokensEstimate: i.tokensEstimate, reason: "budget" });
+    }
+  }
+  // Preserve original within-bucket order for kept items (stable presentation).
+  const recentKeptIds = new Set(keptRecent.map((i) => i.sourceId));
+  const queryKeptIds = new Set(keptQuery.map((i) => i.sourceId));
+  return {
+    longTerm,
+    recent: recent.filter((i) => recentKeptIds.has(i.sourceId)),
+    query: query.filter((i) => queryKeptIds.has(i.sourceId)),
+    usedTokens: used, dropped,
+  };
+}
+
 export function compileContext(inp: CompileContextInput): CompiledContext {
   const longTerm = buildLongTerm(inp);
   const recent = buildRecent(inp);
@@ -130,8 +167,14 @@ export function compileContext(inp: CompileContextInput): CompiledContext {
   const ruleStack: CompiledRuleStack = {
     hard: [], soft: [], diagnostic: [], styleSpec: [], activeOverrides: inp.activeOverrides ?? [],
   };
+  const budget = inp.budgetTokens ?? DEFAULT_BUDGET;
+  const t = truncateToBudget(longTerm, recent, query, budget);
   return {
-    longTerm, recent, query, ruleStack,
-    trace: { budgetTokens: inp.budgetTokens ?? DEFAULT_BUDGET, usedTokens: 0, includedCount: longTerm.length + recent.length + query.length, dropped: [] },
+    longTerm: t.longTerm, recent: t.recent, query: t.query, ruleStack,
+    trace: {
+      budgetTokens: budget, usedTokens: t.usedTokens,
+      includedCount: t.longTerm.length + t.recent.length + t.query.length,
+      dropped: t.dropped,
+    },
   };
 }
