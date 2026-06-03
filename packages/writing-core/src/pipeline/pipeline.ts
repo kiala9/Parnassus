@@ -1962,6 +1962,11 @@ function buildComposerSources(output: unknown): ComposerSource[] {
       const name = stringFrom(character["name"]);
       if (name !== undefined) add("note", `角色 · ${name}`);
     }
+
+    for (const role of recordsFrom(contextPackage["relevantRoles"])) {
+      const name = stringFrom(role["name"]);
+      if (name !== undefined) add("note", `角色设定 · ${name}`);
+    }
   }
 
   const ruleStack = output["ruleStack"];

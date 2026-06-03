@@ -1959,6 +1959,26 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
     expect(rich?.layer).toBe("long_term");
     expect(rich?.reason).toContain("世界规则");
   });
+
+  it("includes Bible role profiles (relevantRoles) as composer sources", () => {
+    const sources = buildComposerSourcesForTest({
+      contextPackage: {
+        recentSummaries: [],
+        relevantHooks: [],
+        relevantCharacters: [],
+        relevantRoles: [
+          { name: "叶一", content: "## 核心标签\n坚毅" },
+          { name: "赵伯", content: "## 人物小传\n村长" },
+        ],
+        relevantFacts: [],
+      },
+      ruleStack: { styleSpec: [] },
+      styleAnchors: [],
+    });
+    const labels = sources.map((s) => s.label);
+    expect(labels).toContain("角色设定 · 叶一");
+    expect(labels).toContain("角色设定 · 赵伯");
+  });
 });
 
 // ---------------------------------------------------------------------------
