@@ -180,6 +180,18 @@ export function applyDelta(
     }
   }
 
+  if (delta.secretOps) {
+    for (const s of delta.secretOps.upsert) {
+      const idx = next.secrets.findIndex((x) => x.id === s.id);
+      if (idx >= 0) next.secrets[idx] = s;
+      else next.secrets.push(s);
+    }
+    for (const st of delta.secretOps.setStatus) {
+      const idx = next.secrets.findIndex((x) => x.id === st.id);
+      if (idx >= 0) next.secrets[idx] = { ...next.secrets[idx]!, status: st.status };
+    }
+  }
+
   // Stamp provenance for every slice this delta touched.
   if (options.generatedBy) {
     for (const key of deltaSliceKeys(delta)) {

@@ -248,3 +248,29 @@ describe("PM-5b applyDelta tasteRuleOps", () => {
     expect(next.tasteRules).toHaveLength(1);
   });
 });
+
+describe("PM-6 applyDelta secretOps", () => {
+  it("PM-6: applyDelta upserts + setStatus on secrets", () => {
+    const s0 = { id: "secret_1", text: "凶手是管家", revealChapter: 20, status: "hidden" as const, clues: [], createdAt: "t" };
+    const st1 = applyDelta(emptyRuntimeState(), {
+      chapter: 1, summaryAppends: [], summaryConsolidations: [], notes: [],
+      secretOps: { upsert: [s0], setStatus: [] },
+    });
+    expect(st1.secrets).toHaveLength(1);
+    const st2 = applyDelta(st1, {
+      chapter: 2, summaryAppends: [], summaryConsolidations: [], notes: [],
+      secretOps: { upsert: [], setStatus: [{ id: "secret_1", status: "revealed" }] },
+    });
+    expect(st2.secrets[0]!.status).toBe("revealed");
+  });
+
+  it("PM-6: raw-cast pre-#6 truth (no secrets field) does not crash on apply", () => {
+    const raw = { ...emptyRuntimeState() } as Record<string, unknown>;
+    delete raw.secrets; // simulate pre-PM-6 snapshot hydrated via JSON.parse() as RuntimeState
+    const next = applyDelta(raw as never, {
+      chapter: 1, summaryAppends: [], summaryConsolidations: [], notes: [],
+      secretOps: { upsert: [{ id: "s", text: "x", revealChapter: 5, status: "hidden", clues: [], createdAt: "t" }], setStatus: [] },
+    });
+    expect(next.secrets).toHaveLength(1);
+  });
+});
