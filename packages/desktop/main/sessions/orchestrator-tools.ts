@@ -63,6 +63,23 @@ export const ORCHESTRATOR_TOOLS: Tool[] = [
       required: ['text', 'kind'],
     } as unknown as Tool['parameters'],
   },
+  {
+    name: 'recordTaste',
+    description:
+      '把作者声明的文笔口味/去AI味偏好写入项目记忆，供 writer 写作与 auditor 审稿遵循。叙事黑名单类填 bannedTokens；定性偏好填 text。仅在作者明确表达偏好时调用；每次调用先征求同意。',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        category: { type: 'string', enum: ['ai-tell', 'diction', 'rhythm', 'dialogue', 'structure', 'show-tell'] },
+        severity: { type: 'string', enum: ['hard', 'soft'] },
+        bannedTokens: { type: 'array', items: { type: 'string' } },
+        group: { type: 'string' },
+        supersedes: { type: 'string' },
+      },
+      required: ['text', 'category', 'severity'],
+    } as unknown as Tool['parameters'],
+  },
 ]
 
 export const READ_TOOLS: Tool[] = [
@@ -79,6 +96,9 @@ export const READ_TOOLS: Tool[] = [
   { name: 'getRecentDecisions',
     description: '列出本项目近期已确定的决策（叙事/流程）。想确认"我们之前定过什么"时调用。只读、自动执行。',
     parameters: { type: 'object', properties: { limit: { type: 'number' }, kind: { type: 'string', enum: ['narrative', 'process'] }, status: { type: 'string' } } } as unknown as Tool['parameters'] },
+  { name: 'getTasteRules',
+    description: '列出当前生效的文笔口味规则（去AI味）。只读、自动执行。',
+    parameters: { type: 'object', properties: { category: { type: 'string' }, status: { type: 'string' } } } as unknown as Tool['parameters'] },
 ]
 
 const READ_TOOL_NAMES: ReadonlySet<string> = new Set(READ_TOOLS.map((t) => t.name))
@@ -97,6 +117,10 @@ export function summarizeToolCall(call: ToolCall): ToolCallSummary {
   if (call.name === 'recordDecision') {
     const text = String((call.arguments as { text?: unknown }).text ?? '决策')
     return { agent: 'orchestrator', summary: `记录决策：${text}` }
+  }
+  if (call.name === 'recordTaste') {
+    const text = String((call.arguments as { text?: unknown }).text ?? '口味')
+    return { agent: 'orchestrator', summary: `记录口味：${text}` }
   }
   // audit
   const target = (call.arguments as { target?: { kind?: string; chapter?: number } }).target

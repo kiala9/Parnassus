@@ -3,7 +3,7 @@ import { ORCHESTRATOR_TOOLS, READ_TOOLS, isReadTool, modelSupportsTools, summari
 
 describe('orchestrator-tools', () => {
   it('exposes plan, audit, and recordDecision tools', () => {
-    expect(ORCHESTRATOR_TOOLS.map((t) => t.name).sort()).toEqual(['audit', 'plan', 'recordDecision'])
+    expect(ORCHESTRATOR_TOOLS.map((t) => t.name).sort()).toEqual(['audit', 'plan', 'recordDecision', 'recordTaste'])
   })
 
   it('modelSupportsTools gates by transport api (conservative default false)', () => {
@@ -27,17 +27,25 @@ describe('orchestrator-tools', () => {
     expect(s.agent).toBe('orchestrator')
     expect(s.summary).toContain('先写3章再改')
   })
+
+  it('summarizeToolCall maps recordTaste → orchestrator', () => {
+    const s = summarizeToolCall({ type: 'toolCall', id: 'c4', name: 'recordTaste', arguments: { text: '少用比喻' } })
+    expect(s.agent).toBe('orchestrator')
+    expect(s.summary).toContain('少用比喻')
+  })
 })
 
 describe('PM-4 read tools', () => {
   it('exposes read tools, all distinct from write tools', () => {
     const names = READ_TOOLS.map((t) => t.name)
-    expect(names).toEqual(['getProjectContext', 'getFactsAbout', 'readBible', 'readHooksNear', 'getRecentDecisions'])
+    expect(names).toEqual(['getProjectContext', 'getFactsAbout', 'readBible', 'readHooksNear', 'getRecentDecisions', 'getTasteRules'])
   })
   it('isReadTool classifies read vs write', () => {
     expect(isReadTool('getProjectContext')).toBe(true)
+    expect(isReadTool('getTasteRules')).toBe(true)
     expect(isReadTool('plan')).toBe(false)
     expect(isReadTool('audit')).toBe(false)
+    expect(isReadTool('recordTaste')).toBe(false)
   })
 })
 
@@ -46,4 +54,11 @@ it("PM-5a: recordDecision is consent-gated, getRecentDecisions is read", () => {
   expect(isReadTool("recordDecision")).toBe(false);
   expect(READ_TOOLS.some((t) => t.name === "getRecentDecisions")).toBe(true);
   expect(isReadTool("getRecentDecisions")).toBe(true);
+});
+
+it("PM-5b: recordTaste is consent-gated, getTasteRules is read", () => {
+  expect(ORCHESTRATOR_TOOLS.some((t) => t.name === "recordTaste")).toBe(true);
+  expect(isReadTool("recordTaste")).toBe(false);
+  expect(READ_TOOLS.some((t) => t.name === "getTasteRules")).toBe(true);
+  expect(isReadTool("getTasteRules")).toBe(true);
 });
