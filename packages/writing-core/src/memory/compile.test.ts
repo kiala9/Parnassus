@@ -41,6 +41,78 @@ describe("compileContext L1 long-term", () => {
   });
 });
 
+const BIBLE_ROLES = [
+  "---ROLE---", "tier: major", "name: 叶一", "---CONTENT---",
+  "## 当前现状", "十五岁，砍柴，铜牌第7天", "",
+  "---ROLE---", "tier: secondary", "name: 赵伯", "---CONTENT---",
+  "## 人物小传", "村长，知道旧矿路", "",
+].join("\n");
+
+function stateWithBible(over: Partial<RuntimeState["bookBible"]> = {}): RuntimeState {
+  return stateWith({
+    bookBible: {
+      storyFrame: "",
+      volumeMap: "",
+      roles: BIBLE_ROLES,
+      bookRules: "protagonist:\n  name: 叶一",
+      rawPendingHooks: "",
+      ...over,
+    },
+    characters: [],
+  });
+}
+
+describe("bible role injection", () => {
+  it("injects mentioned role profiles plus protagonist even when state.characters is empty", () => {
+    const out = compileContext(input({
+      state: stateWithBible(),
+      plan: plan({ body: "赵伯把叶一带到旧矿路。" }),
+    }));
+
+    const roleItems = out.longTerm.filter((item) => item.sourceId.startsWith("role/"));
+    expect(roleItems.map((item) => item.sourceId)).toEqual(["role/叶一", "role/赵伯"]);
+    expect(roleItems.every((item) => item.sourceKind === "character")).toBe(true);
+    expect(roleItems.find((item) => item.sourceId === "role/叶一")?.excerpt).toContain("铜牌第7天");
+    expect(roleItems.find((item) => item.sourceId === "role/赵伯")?.excerpt).toContain("旧矿路");
+  });
+
+  it("injects only the protagonist when the plan mentions no role names", () => {
+    const out = compileContext(input({
+      state: stateWithBible(),
+      plan: plan({ body: "山路上雾很重。" }),
+    }));
+
+    expect(out.longTerm.filter((item) => item.sourceId.startsWith("role/")).map((item) => item.sourceId))
+      .toEqual(["role/叶一"]);
+  });
+
+  it("does not inject role items when bookBible.roles is empty", () => {
+    const out = compileContext(input({
+      state: stateWithBible({ roles: "" }),
+      plan: plan({ body: "赵伯把叶一带到旧矿路。" }),
+    }));
+
+    expect(out.longTerm.some((item) => item.sourceId.startsWith("role/"))).toBe(false);
+  });
+
+  it("caps injected role profiles at six while keeping the protagonist", () => {
+    const manyRoles = [
+      "---ROLE---", "tier: major", "name: 叶一", "---CONTENT---", "主角设定",
+      ...Array.from({ length: 8 }, (_, index) => [
+        "---ROLE---", "tier: secondary", `name: 角色${index + 1}`, "---CONTENT---", `角色${index + 1}设定`,
+      ]).flat(),
+    ].join("\n");
+    const out = compileContext(input({
+      state: stateWithBible({ roles: manyRoles }),
+      plan: plan({ body: "角色1 角色2 角色3 角色4 角色5 角色6 角色7 角色8" }),
+    }));
+
+    const roleItems = out.longTerm.filter((item) => item.sourceId.startsWith("role/"));
+    expect(roleItems.length).toBeLessThanOrEqual(6);
+    expect(roleItems.map((item) => item.sourceId)).toContain("role/叶一");
+  });
+});
+
 import type { ChapterSummary, Hook } from "@muses/writing-contracts";
 
 function summary(ch: number, over: Partial<ChapterSummary> = {}): ChapterSummary {
