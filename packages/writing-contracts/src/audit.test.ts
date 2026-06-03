@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { AuditIssueSchema } from "./audit.js";
+import { AgentNameSchema } from "./agent.js";
+import { AuditIssueSchema, AuditModuleSchema } from "./audit.js";
 
 describe("AuditIssue.anchor", () => {
   it("parses an issue WITHOUT anchor (back-compat)", () => {
@@ -37,5 +38,15 @@ describe("AuditIssue.anchor", () => {
       anchor: { matchQuality: "none" },
     });
     expect(issue.anchor?.matchQuality).toBe("none");
+  });
+});
+
+describe("PM-6 fair-play audit contracts", () => {
+  it("accepts fair-play as an audit module", () => {
+    expect(AuditModuleSchema.parse("fair-play")).toBe("fair-play");
+  });
+
+  it("accepts auditor-fair-play as an agent name", () => {
+    expect(AgentNameSchema.parse("auditor-fair-play")).toBe("auditor-fair-play");
   });
 });
