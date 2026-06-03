@@ -64,3 +64,16 @@ it("PM-5a getRecentDecisions returns active decisions newest-first", () => {
   expect(out.text.indexOf("新决策")).toBeLessThan(out.text.indexOf("老决策"));
   expect(out.text).not.toContain("废弃"); // default status filter = active
 });
+
+it("PM-5b getTasteRules returns active rules text", () => {
+  const state = { ...emptyRuntimeState(), tasteRules: [
+    { id: "t1", text: "控AI腔", category: "ai-tell" as const, severity: "hard" as const,
+      bannedTokens: ["仿佛"], source: "seeded" as const, status: "active" as const, createdAt: "t" },
+    { id: "t2", text: "废弃口味", category: "diction" as const, severity: "soft" as const,
+      bannedTokens: [], source: "seeded" as const, status: "retracted" as const, createdAt: "t" },
+  ] };
+  const out = executeReadTool("getTasteRules", {}, { state, currentChapter: 9 });
+  expect(out.text).toContain("控AI腔");
+  expect(out.text).toContain("仿佛");
+  expect(out.text).not.toContain("废弃口味");
+});

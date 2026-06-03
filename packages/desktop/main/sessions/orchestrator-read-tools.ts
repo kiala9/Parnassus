@@ -77,6 +77,14 @@ function getRecentDecisions(args: { limit?: number; kind?: string; status?: stri
   return { text: lines.join('\n') || '（暂无已记录决策）', usedFactIds: [] }
 }
 
+function getTasteRules(args: { category?: string; status?: string }, ctx: ReadToolContext): ReadToolResult {
+  const status = args.status ?? 'active'
+  let rules = (ctx.state.tasteRules ?? []).filter((r) => r.status === status)
+  if (args.category) rules = rules.filter((r) => r.category === args.category)
+  const lines = rules.map((r) => `- [${r.severity}·${r.category}] ${r.text}${r.bannedTokens.length ? `（禁用：${r.bannedTokens.join('、')}）` : ''}`)
+  return { text: lines.join('\n') || '（暂无口味规则）', usedFactIds: [] }
+}
+
 export function executeReadTool(name: string, rawArgs: unknown, ctx: ReadToolContext): ReadToolResult {
   const args = (rawArgs ?? {}) as Record<string, unknown>
   switch (name) {
@@ -85,6 +93,7 @@ export function executeReadTool(name: string, rawArgs: unknown, ctx: ReadToolCon
     case 'readBible': return readBible(ctx)
     case 'readHooksNear': return readHooksNear(args, ctx)
     case 'getRecentDecisions': return getRecentDecisions(args, ctx)
+    case 'getTasteRules': return getTasteRules(args, ctx)
     default: return { text: `（未知只读工具：${name}）`, usedFactIds: [] }
   }
 }
