@@ -94,7 +94,7 @@ function planEntityIds(inp: CompileContextInput): string[] {
   const body = inp.plan.body;
   const ids: string[] = [];
   for (const c of inp.state.characters) {
-    if (body.includes(c.name) || c.aliases.some((a) => a.length > 1 && body.includes(a))) ids.push(c.id);
+    if (body.includes(c.name) || (c.aliases ?? []).some((a) => a.length > 1 && body.includes(a))) ids.push(c.id);
   }
   return ids;
 }

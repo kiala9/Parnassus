@@ -46,3 +46,35 @@ describe("generateCandidates", () => {
     expect(generateCandidates(q, st).length).toBe(3);
   });
 });
+
+describe("generateCandidates — legacy state robustness (raw-cast hydration)", () => {
+  // FileSystemSnapshotStore.hydrate() raw-casts truth.json to RuntimeState
+  // WITHOUT RuntimeStateSchema.parse, so a pre-PM-1 snapshot yields
+  // `temporalFacts: undefined`. generateCandidates must not throw — this is the
+  // same landmine class apply-delta already guards (see apply-delta.test.ts).
+  // Regression: orchestrator getProjectContext -> compileContext -> retrieve ->
+  // generateCandidates crashed with "Cannot read properties of undefined
+  // (reading 'map')" loading an old book.
+  function legacyState(): RuntimeState {
+    const s: RuntimeState = {
+      ...emptyRuntimeState(),
+      characters: [{ id: "char_lin", name: "林烬", role: "protagonist", tags: [], aliases: ["小林"], knownInfo: [], unknownInfo: [] }],
+    };
+    delete (s as { temporalFacts?: unknown }).temporalFacts;
+    return s;
+  }
+
+  it("tolerates missing temporalFacts on a broad (no-terms) query", () => {
+    const st = legacyState();
+    const q = normalizeQuery({ atChapter: 5, purpose: "context_compile" }, st);
+    expect(() => generateCandidates(q, st)).not.toThrow();
+    expect(generateCandidates(q, st)).toEqual([]);
+  });
+
+  it("tolerates missing temporalFacts on a term-bearing query", () => {
+    const st = legacyState();
+    const q = normalizeQuery({ atChapter: 5, purpose: "write_chapter", subject: "小林" }, st);
+    expect(() => generateCandidates(q, st)).not.toThrow();
+    expect(generateCandidates(q, st)).toEqual([]);
+  });
+});

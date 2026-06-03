@@ -56,7 +56,7 @@ export interface NormalizedRetrievalQuery {
 export function buildAliasMap(state: RuntimeState): Map<string, string> {
   const m = new Map<string, string>();
   for (const c of state.characters) {
-    const forms = [c.name, ...c.aliases];
+    const forms = [c.name, ...(c.aliases ?? [])];
     for (const form of forms) {
       if (form.length <= 1) continue;
       m.set(form, c.id);
@@ -69,7 +69,7 @@ export function buildAliasMap(state: RuntimeState): Map<string, string> {
  *  single-char keyword that happens to be a declared alias). */
 function exactEntity(state: RuntimeState, token: string): string | undefined {
   for (const c of state.characters) {
-    if (c.name === token || c.aliases.includes(token)) return c.id;
+    if (c.name === token || (c.aliases ?? []).includes(token)) return c.id;
   }
   return undefined;
 }

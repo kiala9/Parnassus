@@ -17,7 +17,7 @@ import { usageScore } from "./reinforcement.js";
 
 function entityId(state: RuntimeState, surface: string): string | undefined {
   for (const c of state.characters) {
-    if (c.name === surface || c.aliases.includes(surface)) return c.id;
+    if (c.name === surface || (c.aliases ?? []).includes(surface)) return c.id;
   }
   return undefined;
 }
@@ -180,7 +180,7 @@ export function retrieve(
       importance: deriveFactMeta(fact).importancePrior,
       recency: recencyScore(fact, q.atChapter),
       confidence: fact.confidence,
-      usage: usageScore(state.factUsageStats[fact.id], q.purpose),
+      usage: usageScore((state.factUsageStats ?? {})[fact.id], q.purpose),
     };
     const gateMul = tg.multiplier * sg.multiplier;
     const score = gateMul * weightedGeomean(factors, weights);

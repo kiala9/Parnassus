@@ -35,7 +35,7 @@ export function buildRetrievalIndex(state: RuntimeState): RetrievalIndex {
   const aliasToEntity = new Map<string, string>();
   for (const c of state.characters) {
     aliasToEntity.set(c.name, c.id);
-    for (const a of c.aliases) aliasToEntity.set(a, c.id);
+    for (const a of c.aliases ?? []) aliasToEntity.set(a, c.id);
   }
   const byEntity = new Map<string, string[]>();
   const byToken = new Map<string, string[]>();
@@ -44,7 +44,7 @@ export function buildRetrievalIndex(state: RuntimeState): RetrievalIndex {
     if (arr) arr.push(id);
     else m.set(key, [id]);
   };
-  for (const f of state.temporalFacts) {
+  for (const f of state.temporalFacts ?? []) {
     const sid = aliasToEntity.get(f.subject);
     const oid = aliasToEntity.get(f.object);
     if (sid) push(byEntity, sid, f.id);
@@ -55,7 +55,7 @@ export function buildRetrievalIndex(state: RuntimeState): RetrievalIndex {
 
 function entityOf(state: RuntimeState, surface: string): string | undefined {
   for (const c of state.characters) {
-    if (c.name === surface || c.aliases.includes(surface)) return c.id;
+    if (c.name === surface || (c.aliases ?? []).includes(surface)) return c.id;
   }
   return undefined;
 }
@@ -82,12 +82,17 @@ export function generateCandidates(
     reasonsById.set(id, s);
   };
 
+  // Raw-cast hydrate (FileSystemSnapshotStore) skips Zod defaults, so a pre-PM-1
+  // truth.json yields temporalFacts: undefined. Guard like apply-delta does
+  // (apply-delta.test.ts: "tolerates legacy state missing temporalFacts").
+  const facts = state.temporalFacts ?? [];
+
   if (!hasTerms) {
-    return state.temporalFacts.map((fact) => ({ fact, candidateReasons: ["broad"] }));
+    return facts.map((fact) => ({ fact, candidateReasons: ["broad"] }));
   }
 
   const entitySet = new Set(query.entityIds);
-  for (const f of state.temporalFacts) {
+  for (const f of facts) {
     if (entitySet.size > 0) {
       if (entityOf(state, f.subject) && entitySet.has(entityOf(state, f.subject)!)) add(f.id, "subject_entity");
       if (entityOf(state, f.object) && entitySet.has(entityOf(state, f.object)!)) add(f.id, "object_entity");
@@ -101,7 +106,7 @@ export function generateCandidates(
     }
   }
 
-  const byId = new Map(state.temporalFacts.map((f) => [f.id, f]));
+  const byId = new Map(facts.map((f) => [f.id, f]));
   return [...reasonsById.entries()].map(([id, reasons]) => ({
     fact: byId.get(id)!,
     candidateReasons: [...reasons],
