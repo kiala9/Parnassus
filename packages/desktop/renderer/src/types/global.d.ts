@@ -249,6 +249,9 @@ declare global {
         onGateAutoApproved: (
           cb: (p: RendererEvents['event:gate-auto-approved']) => void,
         ) => () => void
+        onStagedOutlineClaimed: (
+          cb: (p: RendererEvents['event:staged-outline-claimed']) => void,
+        ) => () => void
         onReviseGatePending: (
           cb: (p: RendererEvents['event:revise-gate-pending']) => void,
         ) => () => void

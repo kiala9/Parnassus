@@ -455,6 +455,9 @@ const api = {
     onGateAutoApproved: (
       cb: (p: RendererEvents['event:gate-auto-approved']) => void,
     ): (() => void) => subscribe('event:gate-auto-approved', cb),
+    onStagedOutlineClaimed: (
+      cb: (p: RendererEvents['event:staged-outline-claimed']) => void,
+    ): (() => void) => subscribe('event:staged-outline-claimed', cb),
     onReviseGatePending: (
       cb: (p: RendererEvents['event:revise-gate-pending']) => void,
     ): (() => void) => subscribe('event:revise-gate-pending', cb),

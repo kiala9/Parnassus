@@ -84,7 +84,7 @@ function deriveChapterNumbers(args: unknown): number[] {
   if (span) {
     const a = Number(span[1])
     const b = Number(span[2])
-    if (a <= b && b - a < 200) {
+    if (a >= 1 && a <= b && b - a + 1 <= 12) {
       return Array.from({ length: b - a + 1 }, (_, i) => a + i)
     }
     return []
@@ -276,8 +276,12 @@ export function ToolCallCard({
         </div>
       )}
 
-      {state === 'done' && (
-        <div className="tc-done-foot">细纲已存档 · 之后跑到这几章自动认领（直进 composer）</div>
+      {state === 'done' && agent === 'planner' && (
+        segment.resultText?.startsWith('ERROR') ? (
+          <div className="tc-done-foot">未能存档 · {segment.resultText.replace(/^ERROR:\s*/, '')}</div>
+        ) : (
+          <div className="tc-done-foot">细纲已存档 · 之后跑到这几章自动认领（直进 composer）</div>
+        )
       )}
     </div>
   )
