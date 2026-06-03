@@ -20,6 +20,21 @@ describe("parseRoles", () => {
     expect(parseRoles("")).toEqual([]);
     expect(parseRoles("no delimiters here")).toEqual([]);
   });
+
+  it("normalizes CRLF input so role content contains no carriage returns", () => {
+    const roles = parseRoles([
+      "---ROLE---",
+      "tier: major",
+      "name: 叶一",
+      "---CONTENT---",
+      "## 当前现状",
+      "铜牌第7天",
+    ].join("\r\n"));
+
+    expect(roles).toHaveLength(1);
+    expect(roles[0]!.content).not.toContain("\r");
+    expect(roles[0]!.content).toContain("铜牌第7天");
+  });
 });
 
 describe("protagonistName", () => {

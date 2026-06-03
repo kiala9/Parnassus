@@ -27,8 +27,11 @@ export function buildPlannerContext(state: RuntimeState, chapter: number): Plann
     || (!!proto && character.name === proto)
     || (!!protoRole && character.name === protoRole.name),
   );
+  const protoRoleState = protoRole
+    ? extractSection(protoRole.content, "当前现状") ?? protoRole.content
+    : undefined;
   const protoParts = [
-    protoRole ? extractSection(protoRole.content, "当前现状") : undefined,
+    protoRoleState,
     protoChar?.currentState,
     protoChar?.currentLocation ? `位置：${protoChar.currentLocation}` : undefined,
   ].filter((part): part is string => !!part);

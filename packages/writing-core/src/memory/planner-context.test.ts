@@ -92,4 +92,25 @@ describe("buildPlannerContext", () => {
   it("omits empty slots for empty Bible and state", () => {
     expect(buildPlannerContext(emptyRuntimeState(), 1)).toEqual({});
   });
+
+  it("falls back to the full protagonist role content when 当前现状 is absent", () => {
+    const roleWithoutCurrentState = [
+      "---ROLE---", "tier: major", "name: 叶一", "---CONTENT---",
+      "## 核心标签", "沉默，记仇", "## 人物小传", "他守着柴山旧屋，不肯离开。",
+    ].join("\n");
+    const state = stateWith({
+      bookBible: {
+        storyFrame: "",
+        volumeMap: "",
+        roles: roleWithoutCurrentState,
+        bookRules: "protagonist:\n  name: 叶一",
+        rawPendingHooks: "",
+      },
+    });
+
+    const slots = buildPlannerContext(state, 1);
+
+    expect(slots.protagonistState).toContain("## 核心标签");
+    expect(slots.protagonistState).toContain("他守着柴山旧屋");
+  });
 });

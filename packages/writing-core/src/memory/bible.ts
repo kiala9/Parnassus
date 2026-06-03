@@ -6,8 +6,9 @@ export interface ParsedRole {
 
 export function parseRoles(rolesText: string | null | undefined): ParsedRole[] {
   if (!rolesText?.trim()) return [];
+  const normalized = rolesText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 
-  const blocks = rolesText
+  const blocks = normalized
     .split(/^---ROLE---\s*$/m)
     .map((block) => block.trim())
     .filter(Boolean);
