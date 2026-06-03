@@ -612,6 +612,37 @@ describe("AuditorAgent.invoke — per-module user message respects data deps", (
     expect(proseUserMsg).toContain("不禁");
   });
 
+  it("prose-surface module call includes computed corpus taste rules when the ledger is empty", async () => {
+    const { ctx, provider } = buildHarness();
+    let proseUserMsg = "";
+    provider.when(
+      (req) =>
+        Boolean(
+          req.messages
+            .find((m) => m.role === "system")
+            ?.content.includes("你是中文网文 prose-surface 审稿子模块"),
+        ),
+      (req) => {
+        proseUserMsg =
+          req.messages.find((m) => m.role === "user")?.content ?? "";
+        return cannedResponse({ passed: true, score: 85, issues: [] });
+      },
+      "capture-prose-surface-default-taste",
+    );
+
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({
+        profile: "prose-only",
+        currentTruth: emptyRuntimeState(),
+      }),
+      ctx,
+    );
+
+    expect(proseUserMsg).toContain("禁用 AI 腔单字");
+    expect(proseUserMsg).toContain("涌");
+  });
+
   it("continuity module call DOES include memo + truth in user message", async () => {
     const { ctx, provider } = buildHarness();
     let continuityUserMsg = "";

@@ -34,6 +34,7 @@ import {
 } from "@muses/writing-contracts";
 import {
   computeAnchor,
+  effectiveTasteRules,
   genId,
   nowIso,
   renderTasteForAuditor,
@@ -495,7 +496,7 @@ function buildModuleUserMessage(
   }
 
   if (runner.module === "prose-surface") {
-    const taste = renderTasteForAuditor(input.currentTruth.tasteRules ?? []);
+    const taste = renderTasteForAuditor(effectiveTasteRules(input.currentTruth));
     if (taste) {
       lines.push(`## 用户口味规则（去AI味，违反请按 AI 味维度 flag）`);
       lines.push(taste);
