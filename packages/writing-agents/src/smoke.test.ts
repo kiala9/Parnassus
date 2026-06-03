@@ -203,10 +203,10 @@ const RECONCILER_CANNED = JSON.stringify({
     "H001 从 planted 推进到 near_payoff：本章红点真正落到名册可见位置；新角色 lin-qiu 首次入库；新候选'暗中盯着的眼睛'放进 notes 等下游分配 hook id。",
 });
 
-// Subproject F: AuditorAgent is now an orchestrator that fans out to 4
+// Subproject F: AuditorAgent is now an orchestrator that fans out to 5
 // module agents. Each module hits the scripted runtime with its own system
 // prompt; we register one canned response per module so the full-profile
-// audit runs cleanly through all four.
+// audit runs cleanly through all five.
 const AUDITOR_PROSE_SURFACE_CANNED = JSON.stringify({
   passed: true,
   overall_score: 90,
@@ -246,6 +246,12 @@ const AUDITOR_STRUCTURAL_CANNED = JSON.stringify({
   ],
   summary: "0 block / 0 warn / 1 info。",
 });
+const AUDITOR_FAIR_PLAY_CANNED = JSON.stringify({
+  passed: true,
+  overall_score: 92,
+  issues: [],
+  summary: "fair-play 通过。",
+});
 
 // ---------------------------------------------------------------------------
 // Test
@@ -282,14 +288,15 @@ function buildBook(): {
     .whenAgent("你是一位专业的中文网文作家", WRITER_CANNED)
     .whenAgent("你是事实抓取专家", EXTRACTOR_CANNED)
     .whenAgent("你是状态对账师", RECONCILER_CANNED)
-    // Subproject F: 4 auditor sub-modules, each matched by its prompt header.
+    // Subproject F: 5 auditor sub-modules, each matched by its prompt header.
     .whenAgent("你是中文网文 prose-surface 审稿子模块", AUDITOR_PROSE_SURFACE_CANNED)
     .whenAgent(
       "你是中文网文 memo-compliance 审稿子模块",
       AUDITOR_MEMO_COMPLIANCE_CANNED,
     )
     .whenAgent("你是中文网文 continuity 审稿子模块", AUDITOR_CONTINUITY_CANNED)
-    .whenAgent("你是中文网文 structural 审稿子模块", AUDITOR_STRUCTURAL_CANNED);
+    .whenAgent("你是中文网文 structural 审稿子模块", AUDITOR_STRUCTURAL_CANNED)
+    .whenAgent("fair-play 审稿子模块", AUDITOR_FAIR_PLAY_CANNED);
 
   const registry = new AgentRegistry();
   registry.register(new PlannerAgent());
@@ -475,10 +482,10 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
 
     // Verify the event surface
     // Subproject F: the auditor used to be one LLM call; the orchestrator
-    // now fans out to 4 sub-modules at the default "full" profile, so the
-    // total grew from 5 → 8 (planner + writer + extractor + reconciler +
-    // 4 auditor-* modules).
-    expect(bus.historyOf("llm.call").length).toBe(8);
+    // now fans out to 5 sub-modules at the default "full" profile, so the
+    // total grew from 5 → 9 (planner + writer + extractor + reconciler +
+    // 5 auditor-* modules).
+    expect(bus.historyOf("llm.call").length).toBe(9);
     expect(bus.historyOf("pipeline.transition").length).toBeGreaterThan(7);
     // Subproject E: 3 = plan-memo-approved + proposal-created + proposal-applied
     expect(bus.historyOf("proposal.lifecycle").length).toBe(3);
@@ -487,7 +494,7 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     const auditCalls = bus.historyOf("llm.call").filter(
       (e) => typeof e.agent === "string" && e.agent.startsWith("auditor"),
     );
-    expect(auditCalls).toHaveLength(4);
+    expect(auditCalls).toHaveLength(5);
     const moduleAgents = new Set(auditCalls.map((e) => e.agent));
     expect(moduleAgents).toEqual(
       new Set([
@@ -495,6 +502,7 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
         "auditor-memo-compliance",
         "auditor-continuity",
         "auditor-structural",
+        "auditor-fair-play",
       ]),
     );
   });
