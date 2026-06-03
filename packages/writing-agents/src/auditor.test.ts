@@ -566,6 +566,52 @@ describe("AuditorAgent.invoke — per-module user message respects data deps", (
     expect(proseUserMsg).toContain("CHAPTER-TEXT-CANARY");
   });
 
+  it("prose-surface module call includes active taste rules", async () => {
+    const { ctx, provider } = buildHarness();
+    let proseUserMsg = "";
+    provider.when(
+      (req) =>
+        Boolean(
+          req.messages
+            .find((m) => m.role === "system")
+            ?.content.includes("你是中文网文 prose-surface 审稿子模块"),
+        ),
+      (req) => {
+        proseUserMsg =
+          req.messages.find((m) => m.role === "user")?.content ?? "";
+        return cannedResponse({ passed: true, score: 85, issues: [] });
+      },
+      "capture-prose-surface-taste",
+    );
+
+    const truth: RuntimeState = {
+      ...emptyRuntimeState(),
+      tasteRules: [{
+        id: "t1",
+        text: "控AI腔",
+        category: "ai-tell",
+        severity: "hard",
+        bannedTokens: ["仿佛", "不禁"],
+        source: "seeded",
+        status: "active",
+        createdAt: "t",
+      }],
+    };
+
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({
+        profile: "prose-only",
+        currentTruth: truth,
+      }),
+      ctx,
+    );
+
+    expect(proseUserMsg).toContain("控AI腔");
+    expect(proseUserMsg).toContain("仿佛");
+    expect(proseUserMsg).toContain("不禁");
+  });
+
   it("continuity module call DOES include memo + truth in user message", async () => {
     const { ctx, provider } = buildHarness();
     let continuityUserMsg = "";

@@ -32,7 +32,12 @@ import {
   type Hook,
   type RuntimeState,
 } from "@muses/writing-contracts";
-import { computeAnchor, genId, nowIso } from "@muses/writing-core";
+import {
+  computeAnchor,
+  genId,
+  nowIso,
+  renderTasteForAuditor,
+} from "@muses/writing-core";
 import type { AgentContext, AgentHandler } from "@muses/writing-core";
 import { extractJsonObject } from "./base.js";
 import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
@@ -487,6 +492,15 @@ function buildModuleUserMessage(
       lines.push(`- styleBaseline: not yet frozen — skip 维度 5 (与 baseline 对齐)`);
     }
     lines.push("");
+  }
+
+  if (runner.module === "prose-surface") {
+    const taste = renderTasteForAuditor(input.currentTruth.tasteRules ?? []);
+    if (taste) {
+      lines.push(`## 用户口味规则（去AI味，违反请按 AI 味维度 flag）`);
+      lines.push(taste);
+      lines.push("");
+    }
   }
 
   lines.push(`## 待审章节正文`);
