@@ -201,6 +201,42 @@ export const DecisionSchema = z.object({
 export type Decision = z.infer<typeof DecisionSchema>;
 
 // ---------------------------------------------------------------------------
+// Taste ledger (PM-5b) — prose taste rules (去AI味). Always-active (no temporal
+// scope, no projection). Injected into writer styleSpec + auditor prose-surface.
+// Seeded from the user's 消色 corpus; extended via the recordTaste consent tool.
+// ---------------------------------------------------------------------------
+
+export const TasteCategorySchema = z.enum([
+  "ai-tell",
+  "diction",
+  "rhythm",
+  "dialogue",
+  "structure",
+  "show-tell",
+]);
+export type TasteCategory = z.infer<typeof TasteCategorySchema>;
+
+export const TasteSeveritySchema = z.enum(["hard", "soft"]);
+export type TasteSeverity = z.infer<typeof TasteSeveritySchema>;
+
+export const TasteSourceSchema = z.enum(["user_declared", "seeded"]);
+export const TasteStatusSchema = z.enum(["active", "retracted"]);
+export type TasteStatus = z.infer<typeof TasteStatusSchema>;
+
+export const TasteRuleSchema = z.object({
+  id: z.string(),
+  text: z.string(), // human rule -> writer styleSpec + auditor prompt
+  category: TasteCategorySchema,
+  severity: TasteSeveritySchema, // hard -> writer must/auditor flag; soft -> tendency/diagnostic
+  bannedTokens: z.array(z.string()).default([]),
+  group: z.string().optional(),
+  source: TasteSourceSchema.default("seeded"),
+  status: TasteStatusSchema.default("active"),
+  createdAt: z.string(), // ISO 8601
+});
+export type TasteRule = z.infer<typeof TasteRuleSchema>;
+
+// ---------------------------------------------------------------------------
 // Full state
 // ---------------------------------------------------------------------------
 
@@ -299,6 +335,12 @@ export const RuntimeStateSchema = z.object({
    * truth.json (incl. raw-cast hydrate) loads unchanged.
    */
   decisions: z.array(DecisionSchema).default([]),
+
+  /**
+   * PM-5b: prose taste rules (去AI味). Optional/default-[] so pre-PM-5b
+   * truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  tasteRules: z.array(TasteRuleSchema).default([]),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -414,6 +456,7 @@ export function emptyRuntimeState(): RuntimeState {
     temporalFacts: [],
     factUsageStats: {},
     decisions: [],
+    tasteRules: [],
   };
 }
 

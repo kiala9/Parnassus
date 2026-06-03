@@ -5,6 +5,7 @@ import {
   DecisionSchema,
   FactUsageStatsSchema,
   TemporalFactSchema,
+  TasteRuleSchema,
   RuntimeStateSchema,
   RuntimeStateDeltaSchema,
   emptyRuntimeState,
@@ -144,6 +145,28 @@ describe("PM-5a Decision", () => {
   });
   it("emptyRuntimeState includes empty decisions", () => {
     expect(emptyRuntimeState().decisions).toEqual([]);
+  });
+});
+
+describe("PM-5b TasteRule", () => {
+  it("defaults severity-less parse fields", () => {
+    const r = TasteRuleSchema.parse({
+      id: "t1", text: "少用比喻", category: "ai-tell", severity: "soft", createdAt: "2026-06-03T00:00:00Z",
+    });
+    expect(r.status).toBe("active");
+    expect(r.source).toBe("seeded");
+    expect(r.bannedTokens).toEqual([]);
+  });
+
+  it("RuntimeState defaults tasteRules to []", () => {
+    const s = RuntimeStateSchema.parse({
+      worldClock: { currentChapter: 0 }, characters: [], hooks: [], summaries: [],
+    });
+    expect(s.tasteRules).toEqual([]);
+  });
+
+  it("emptyRuntimeState includes empty tasteRules", () => {
+    expect(emptyRuntimeState().tasteRules).toEqual([]);
   });
 });
 
