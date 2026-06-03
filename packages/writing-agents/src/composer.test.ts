@@ -348,4 +348,45 @@ describe("composer delegates to compileContext (PM-3)", () => {
     expect(out.compiled).toBeDefined();
     expect(out.compiled.longTerm.concat(out.compiled.query).length).toBeGreaterThanOrEqual(0);
   });
+
+  it("populates relevantRoles from Bible roles in protagonist-first and earliest-mention order with a cap", async () => {
+    const roles = [
+      "---ROLE---", "tier: major", "name: 叶一", "---CONTENT---", "叶一完整人设",
+      "---ROLE---", "tier: secondary", "name: 阿青", "---CONTENT---", "阿青完整人设",
+      "---ROLE---", "tier: secondary", "name: 赵伯", "---CONTENT---", "赵伯完整人设",
+      "---ROLE---", "tier: secondary", "name: 钱婆", "---CONTENT---", "钱婆完整人设",
+      "---ROLE---", "tier: secondary", "name: 孙铁", "---CONTENT---", "孙铁完整人设",
+      "---ROLE---", "tier: secondary", "name: 周二", "---CONTENT---", "周二完整人设",
+      "---ROLE---", "tier: secondary", "name: 吴掌柜", "---CONTENT---", "吴掌柜完整人设",
+      "---ROLE---", "tier: secondary", "name: 郑叔", "---CONTENT---", "郑叔完整人设",
+    ].join("\n");
+    const state = {
+      ...emptyRuntimeState(),
+      bookBible: {
+        storyFrame: "",
+        volumeMap: "",
+        roles,
+        bookRules: "protagonist:\n  name: 叶一",
+        rawPendingHooks: "",
+      },
+      characters: [],
+    };
+
+    const out = await new ComposerAgent().invoke(
+      {
+        plan: {
+          frontmatter: { chapter: 1, threadRefs: [] },
+          body: "阿青先到，赵伯随后，钱婆、孙铁、周二、吴掌柜、郑叔都在场。",
+        } as never,
+        runtimeState: state as never,
+      },
+      {} as never,
+    );
+
+    expect(out.contextPackage.relevantCharacters).toEqual([]);
+    expect(out.contextPackage.relevantRoles.map((role) => role.name))
+      .toEqual(["叶一", "阿青", "赵伯", "钱婆", "孙铁", "周二"]);
+    expect(out.contextPackage.relevantRoles.map((role) => role.content))
+      .toEqual(["叶一完整人设", "阿青完整人设", "赵伯完整人设", "钱婆完整人设", "孙铁完整人设", "周二完整人设"]);
+  });
 });

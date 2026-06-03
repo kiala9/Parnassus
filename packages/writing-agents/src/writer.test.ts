@@ -47,6 +47,7 @@ function buildComposerOutput(): ComposerOutput {
       recentSummaries: [],
       relevantHooks: [],
       relevantCharacters: [],
+      relevantRoles: [],
       relevantFacts: [],
     },
     ruleStack: {
@@ -308,5 +309,37 @@ describe("writer renders established facts (PM-3)", () => {
     });
     expect(msg).toContain("已确立事实");
     expect(msg).toContain("林烬拥有黑钥匙");
+  });
+});
+
+describe("writer renders Bible role profiles", () => {
+  it("places full role profile content before selected context even without state characters", () => {
+    const writer = new WriterAgent();
+    const roleContent = [
+      "## 核心标签",
+      "沉默、记仇、守诺",
+      "## 当前现状",
+      "十五岁，砍柴，铜牌第7天，正在旧矿路边缘试探赵伯。",
+      "## 声音",
+      "句子短，不解释委屈。",
+    ].join("\n");
+    const msg = (writer as unknown as { buildUserMessage(i: unknown): string }).buildUserMessage({
+      targetWords: 3000,
+      memo: "本章备忘",
+      context: {
+        ...buildComposerOutput(),
+        contextPackage: {
+          ...buildComposerOutput().contextPackage,
+          relevantCharacters: [],
+          relevantRoles: [{ name: "叶一", content: roleContent }],
+        },
+      } as never,
+    });
+
+    expect(msg).toContain("## 设定圣经·角色（严格遵循其人设、声音、当前处境）");
+    expect(msg).toContain("### 叶一");
+    expect(msg).toContain(roleContent);
+    expect(msg.indexOf("## 设定圣经·角色")).toBeLessThan(msg.indexOf("## 已选上下文"));
+    expect(msg).not.toContain("叶一 (protagonist)");
   });
 });

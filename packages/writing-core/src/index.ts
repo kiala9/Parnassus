@@ -61,6 +61,7 @@ export {
 export {
   type ParsedRole,
   parseRoles,
+  selectRelevantRoles,
   protagonistName,
   extractSection,
 } from "./memory/bible.js";

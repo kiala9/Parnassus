@@ -10,7 +10,6 @@ import type {
 } from "@muses/writing-contracts";
 import { retrieve, type RankedFact, type RerankWeights } from "./retrieval.js";
 import { deriveFactMeta } from "./importance.js";
-import { parseRoles, protagonistName, type ParsedRole } from "./bible.js";
 
 interface PlanLike {
   frontmatter: { chapter: number; threadRefs: ReadonlyArray<string> };
@@ -30,7 +29,6 @@ export interface CompileContextInput {
 }
 
 const DEFAULT_BUDGET = 6000;
-const MAX_ROLE_PROFILES = 6;
 const TOKENS_PER_CHAR = 1 / 2.5; // crude zh estimate; central + tunable
 
 function estTokens(text: string): number {
@@ -75,27 +73,6 @@ function buildLongTerm(inp: CompileContextInput): ContextItem[] {
     out.push(item("long_term", "fact", r.fact.id, r.explanation, factExcerpt(r.fact), 800));
   }
   return out;
-}
-
-function buildBibleRoles(inp: CompileContextInput): ContextItem[] {
-  const bb = bookBibleFrom(inp.state);
-  const roles = parseRoles(bb.roles ?? "");
-  if (roles.length === 0) return [];
-
-  const body = inp.plan.body;
-  const proto = protagonistName(bb.bookRules ?? "");
-  const protoRole = roles.find((r) => r.name === proto) ?? roles.find((r) => r.tier === "major");
-  const named = roles.filter((r) => r.name.length > 1 && body.includes(r.name));
-  const ordered: ParsedRole[] = [];
-
-  if (protoRole) ordered.push(protoRole);
-  for (const role of named) {
-    if (!ordered.some((existing) => existing.name === role.name)) ordered.push(role);
-  }
-
-  return ordered.slice(0, MAX_ROLE_PROFILES).map((role) =>
-    item("long_term", "character", `role/${role.name}`, "设定圣经·角色", role.content, 850),
-  );
 }
 
 const ACTIVE_HOOK_STATUSES = new Set(["planted", "progressing", "pressured", "near_payoff"]);
@@ -189,7 +166,7 @@ function truncateToBudget(
 }
 
 export function compileContext(inp: CompileContextInput): CompiledContext {
-  const longTerm = [...buildLongTerm(inp), ...buildBibleRoles(inp)].sort((a, b) => b.priority - a.priority);
+  const longTerm = buildLongTerm(inp).sort((a, b) => b.priority - a.priority);
   const recent = buildRecent(inp);
   const longTermFactIds = new Set(longTerm.filter((i) => i.sourceKind === "fact").map((i) => i.sourceId));
   const query = buildQuery(inp, longTermFactIds);

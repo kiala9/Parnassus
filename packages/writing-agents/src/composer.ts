@@ -38,8 +38,11 @@ import {
   compileContext,
   effectiveSecrets,
   effectiveTasteRules,
+  parseRoles,
+  protagonistName,
   renderSecretsForWriter,
   renderTasteSpec,
+  selectRelevantRoles,
   type AgentContext,
   type AgentHandler,
 } from "@muses/writing-core";
@@ -82,6 +85,7 @@ export interface ComposerOutput {
     readonly recentSummaries: ReadonlyArray<ChapterSummary>;
     readonly relevantHooks: ReadonlyArray<Hook>;
     readonly relevantCharacters: ReadonlyArray<Character>;
+    readonly relevantRoles: ReadonlyArray<{ name: string; content: string }>;
     readonly relevantFacts: ReadonlyArray<ContextItem>;
   };
   readonly ruleStack: {
@@ -191,6 +195,15 @@ export class ComposerAgent
     const relevantFacts = [...compiled.longTerm, ...compiled.query].filter(
       (i) => i.sourceKind === "fact",
     );
+    const bookBible =
+      (state as { bookBible?: Partial<RuntimeState["bookBible"]> }).bookBible
+      ?? {};
+    const relevantRoles = selectRelevantRoles(
+      parseRoles(bookBible.roles ?? ""),
+      protagonistName(bookBible.bookRules ?? ""),
+      input.plan.body,
+      6,
+    ).map((role) => ({ name: role.name, content: role.content }));
 
     const styleSpec = [
       ...renderStyleBaselineAsRules(input.styleBaseline),
@@ -204,6 +217,7 @@ export class ComposerAgent
         recentSummaries,
         relevantHooks,
         relevantCharacters,
+        relevantRoles,
         relevantFacts,
       },
       ruleStack: {

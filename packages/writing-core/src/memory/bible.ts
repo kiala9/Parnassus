@@ -28,6 +28,40 @@ export function parseRoles(rolesText: string | null | undefined): ParsedRole[] {
   return roles;
 }
 
+export function selectRelevantRoles(
+  roles: ReadonlyArray<ParsedRole>,
+  protagonist: string | undefined,
+  planBody: string,
+  cap: number,
+): ParsedRole[] {
+  if (roles.length === 0 || cap <= 0) return [];
+
+  const validRoles = roles.filter((role) => role.name.length > 1);
+  const selected: ParsedRole[] = [];
+  const selectedNames = new Set<string>();
+  const add = (role: ParsedRole | undefined) => {
+    if (!role || selectedNames.has(role.name)) return;
+    selected.push(role);
+    selectedNames.add(role.name);
+  };
+
+  add(
+    validRoles.find((role) => protagonist !== undefined && role.name === protagonist)
+    ?? validRoles.find((role) => role.tier === "major"),
+  );
+
+  const mentioned = validRoles
+    .map((role, index) => ({ role, index, mention: planBody.indexOf(role.name) }))
+    .filter((entry) => entry.mention >= 0)
+    .sort((a, b) => a.mention - b.mention || a.index - b.index);
+
+  for (const entry of mentioned) {
+    add(entry.role);
+  }
+
+  return selected.slice(0, cap);
+}
+
 export function protagonistName(bookRules: string | null | undefined): string | undefined {
   if (!bookRules?.trim()) return undefined;
 
