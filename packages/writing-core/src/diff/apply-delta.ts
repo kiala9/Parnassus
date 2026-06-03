@@ -51,6 +51,7 @@ export function applyDelta(
     // temporalFacts/factUsageStats above.
     decisions: [...(current.decisions ?? [])],
     tasteRules: [...(current.tasteRules ?? [])],
+    secrets: [...(current.secrets ?? [])],
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later

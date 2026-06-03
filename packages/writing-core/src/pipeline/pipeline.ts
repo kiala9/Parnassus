@@ -2021,5 +2021,6 @@ function emptyState(): RuntimeState {
     factUsageStats: {},
     decisions: [],
     tasteRules: [],
+    secrets: [],
   };
 }
