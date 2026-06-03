@@ -10,12 +10,16 @@ import type {
   FactUsageEvent,
 } from '@muses/writing-core'
 import {
+  buildClueDelta,
   buildDecisionDelta,
+  buildSecretDelta,
   buildTasteDelta,
   foldUsageEvents,
   genId,
   seedDefaultTasteRules,
+  type RecordClueArgs,
   type RecordDecisionArgs,
+  type RecordSecretArgs,
   type RecordTasteArgs,
 } from '@muses/writing-core'
 import { emptyRuntimeState, type RuntimeState, type RuntimeStateDelta } from '@muses/writing-contracts'
@@ -78,6 +82,7 @@ interface StandalonePipelineLike {
   runtimeState?(): RuntimeState
   applyDecisionDelta?(delta: RuntimeStateDelta): RuntimeState
   applyTasteDelta?(delta: RuntimeStateDelta): RuntimeState
+  applySecretDelta?(delta: RuntimeStateDelta): RuntimeState
   dispatchStandalone(input: {
     agent: DispatchableToolAgent
     stage: StandaloneDispatchStage
@@ -988,6 +993,12 @@ async function dispatchStandalone(
   if (agent === 'recordTaste') {
     return executeTaste(bookManager, input, sessionId)
   }
+  if (agent === 'recordSecret') {
+    return executeSecret(bookManager, input, sessionId)
+  }
+  if (agent === 'recordClue') {
+    return executeClue(bookManager, input, sessionId)
+  }
   if (agent !== 'planner' && agent !== 'auditor') {
     return { ok: false, error: `agent not dispatchable: ${agent}` }
   }
@@ -1062,6 +1073,56 @@ function executeTaste(
   }
   pipeline.applyTasteDelta(delta)
   return { ok: true, result: `已记录口味规则：${rule.text}` }
+}
+
+function executeSecret(
+  bookManager: BookManagerLike,
+  rawArgs: unknown,
+  _sessionId: string,
+): { ok: boolean; result?: unknown; error?: string } {
+  const pipeline = bookManager.getCurrent()?.pipeline
+  if (!pipeline?.applySecretDelta || !pipeline.runtimeState) {
+    return { ok: false, error: 'no active book' }
+  }
+  const state = pipeline.runtimeState()
+  const args = (rawArgs ?? {}) as RecordSecretArgs
+  if (!args.text || typeof args.revealChapter !== 'number') {
+    return { ok: false, error: 'recordSecret requires text + revealChapter' }
+  }
+  const { secret, delta } = buildSecretDelta(args, {
+    secretId: genId('secret'),
+    createdAt: new Date().toISOString(),
+    decidedAtChapter: state.worldClock.currentChapter,
+  })
+  pipeline.applySecretDelta(delta)
+  return { ok: true, result: `已记录秘密（第${secret.revealChapter}章揭晓）：${secret.text}（id=${secret.id}）` }
+}
+
+function executeClue(
+  bookManager: BookManagerLike,
+  rawArgs: unknown,
+  _sessionId: string,
+): { ok: boolean; result?: unknown; error?: string } {
+  const pipeline = bookManager.getCurrent()?.pipeline
+  if (!pipeline?.applySecretDelta || !pipeline.runtimeState) {
+    return { ok: false, error: 'no active book' }
+  }
+  const state = pipeline.runtimeState()
+  const args = (rawArgs ?? {}) as RecordClueArgs
+  if (!args.secretId || !args.text || typeof args.plantedChapter !== 'number') {
+    return { ok: false, error: 'recordClue requires secretId + text + plantedChapter' }
+  }
+  const existingSecret = (state.secrets ?? []).find((s) => s.id === args.secretId)
+  if (!existingSecret) {
+    return { ok: false, error: `unknown secretId: ${args.secretId}` }
+  }
+  const { clue, delta } = buildClueDelta(args, {
+    clueId: genId('clue'),
+    decidedAtChapter: state.worldClock.currentChapter,
+    existingSecret,
+  })
+  pipeline.applySecretDelta(delta)
+  return { ok: true, result: `已为「${existingSecret.text}」埋伏笔（第${clue.plantedChapter}章${clue.misleading ? '·红鲱鱼' : ''}）：${clue.text}` }
 }
 
 function readSessionByScope(

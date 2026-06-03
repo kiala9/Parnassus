@@ -53,6 +53,81 @@ describe('session-handlers orchestrator tool-call gate', () => {
     rmSync(tmp, { recursive: true, force: true })
   })
 
+  async function runApprovedToolCall(input: {
+    name: string
+    args: unknown
+    currentBook?: unknown
+  }): Promise<{ assistantText: string; requests: AgentRuntimeRequest[] }> {
+    const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const bus = new EventBus()
+    const provider = {
+      id: 'provider-1',
+      defaultModel: 'gpt-mock',
+      temperature: 0.7,
+      kind: 'custom' as const,
+      baseURL: 'https://example.test/v1',
+      apiKeySource: 'manual' as const,
+      apiKey: 'sk-test',
+      models: [{ slug: 'gpt-mock', name: 'GPT Mock', enabled: true, capabilities: [] }],
+    }
+    const providerStore = {
+      getActive: () => provider,
+      list: () => [provider],
+    }
+    const requests: AgentRuntimeRequest[] = []
+    const runtime = new MockAgentRuntime().setDefault((req: AgentRuntimeRequest) => {
+      requests.push(req)
+      if (requests.length === 1) {
+        return {
+          content: '',
+          sessionId: 's',
+          toolCalls: [
+            {
+              type: 'toolCall',
+              id: `call-${input.name}`,
+              name: input.name,
+              arguments: input.args,
+            },
+          ],
+        }
+      }
+      return {
+        content: req.messages.at(-1)?.content ?? '',
+        sessionId: 's',
+      }
+    })
+    const broadcast = vi.fn((channel: string, payload: unknown) => {
+      if (channel === 'event:tool-call-proposal') {
+        queueMicrotask(() => {
+          void ipcMainMock.invoke('chat:resolve-tool-call', {
+            toolCallId: (payload as { toolCallId: string }).toolCallId,
+            decision: 'approve',
+          })
+        })
+      }
+    })
+
+    wireSessionHandlers({
+      store,
+      bookManager: { getCurrent: () => input.currentBook ?? null } as never,
+      providerStore: providerStore as never,
+      pipelineHost: { buildAgentRuntime: () => runtime },
+      bus,
+      broadcast: broadcast as never,
+    })
+
+    const created = await ipcMainMock.invoke('session:create-scratch', {})
+    const sessionId = (created as { id: string }).id
+    const appended = await ipcMainMock.invoke('session:append-message', {
+      sessionId,
+      text: `run ${input.name}`,
+    })
+    return {
+      assistantText: (appended as { assistantMsg: { content: string } }).assistantMsg.content,
+      requests,
+    }
+  }
+
   it('surfaces a plan proposal, dispatches on approval, feeds result, and finalizes the resumed assistant text', async () => {
     const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
     const bus = new EventBus()
@@ -387,5 +462,172 @@ describe('session-handlers orchestrator tool-call gate', () => {
     expect(captured?.tasteRuleOps?.upsert.some((r) => r.source === 'seeded')).toBe(true)
     expect(captured?.tasteRuleOps?.upsert.find((r) => r.text === '少用比喻')?.source).toBe('user_declared')
     expect((appended as { assistantMsg: { content: string } }).assistantMsg.content).toBe('已记住口味。')
+  })
+
+  it('PM-6 recordSecret reports no active book', async () => {
+    const { assistantText } = await runApprovedToolCall({
+      name: 'recordSecret',
+      args: { text: '凶手是管家老周', revealChapter: 12 },
+    })
+
+    expect(assistantText).toContain('ERROR: no active book')
+  })
+
+  it('PM-6 recordSecret rejects missing text or revealChapter', async () => {
+    const runtimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 7 },
+    }
+    const applySecretDelta = vi.fn()
+    const currentBook = {
+      summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      pipeline: {
+        runtimeState: () => runtimeState,
+        dispatchStandalone: async () => ({}),
+        applySecretDelta,
+      },
+    }
+
+    const { assistantText } = await runApprovedToolCall({
+      name: 'recordSecret',
+      args: { text: '凶手是管家老周' },
+      currentBook,
+    })
+
+    expect(assistantText).toContain('ERROR: recordSecret requires text + revealChapter')
+    expect(applySecretDelta).not.toHaveBeenCalled()
+  })
+
+  it('PM-6 recordSecret routes to pipeline.applySecretDelta and returns id', async () => {
+    const runtimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 7 },
+    }
+    let captured: RuntimeStateDelta | undefined
+    const currentBook = {
+      summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      pipeline: {
+        runtimeState: () => runtimeState,
+        dispatchStandalone: async () => ({}),
+        applySecretDelta: (delta: RuntimeStateDelta) => {
+          captured = delta
+          return { ...runtimeState, secrets: delta.secretOps?.upsert ?? [] }
+        },
+      },
+    }
+
+    const { assistantText } = await runApprovedToolCall({
+      name: 'recordSecret',
+      args: { text: '凶手是管家老周', revealChapter: 12, kind: 'culprit' },
+      currentBook,
+    })
+
+    expect(captured?.secretOps?.upsert[0]).toMatchObject({
+      text: '凶手是管家老周',
+      revealChapter: 12,
+      kind: 'culprit',
+      status: 'hidden',
+    })
+    expect(assistantText).toContain('id=secret-')
+  })
+
+  it('PM-6 recordClue rejects missing required fields', async () => {
+    const runtimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 7 },
+      secrets: [
+        {
+          id: 'secret-1',
+          text: '凶手是管家老周',
+          revealChapter: 12,
+          status: 'hidden' as const,
+          clues: [],
+          createdAt: '2026-06-03T00:00:00.000Z',
+        },
+      ],
+    }
+    const applySecretDelta = vi.fn()
+    const currentBook = {
+      summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      pipeline: {
+        runtimeState: () => runtimeState,
+        dispatchStandalone: async () => ({}),
+        applySecretDelta,
+      },
+    }
+
+    const { assistantText } = await runApprovedToolCall({
+      name: 'recordClue',
+      args: { secretId: 'secret-1', text: '鞋印方向不对' },
+      currentBook,
+    })
+
+    expect(assistantText).toContain('ERROR: recordClue requires secretId + text + plantedChapter')
+    expect(applySecretDelta).not.toHaveBeenCalled()
+  })
+
+  it('PM-6 recordClue rejects unknown secretId', async () => {
+    const runtimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 7 },
+    }
+    const applySecretDelta = vi.fn()
+    const currentBook = {
+      summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      pipeline: {
+        runtimeState: () => runtimeState,
+        dispatchStandalone: async () => ({}),
+        applySecretDelta,
+      },
+    }
+
+    const { assistantText } = await runApprovedToolCall({
+      name: 'recordClue',
+      args: { secretId: 'missing-secret', text: '鞋印方向不对', plantedChapter: 3 },
+      currentBook,
+    })
+
+    expect(assistantText).toContain('ERROR: unknown secretId: missing-secret')
+    expect(applySecretDelta).not.toHaveBeenCalled()
+  })
+
+  it('PM-6 recordClue routes to pipeline.applySecretDelta and returns clue text', async () => {
+    const existingSecret = {
+      id: 'secret-1',
+      text: '凶手是管家老周',
+      revealChapter: 12,
+      status: 'hidden' as const,
+      clues: [],
+      createdAt: '2026-06-03T00:00:00.000Z',
+    }
+    const runtimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 7 },
+      secrets: [existingSecret],
+    }
+    let captured: RuntimeStateDelta | undefined
+    const currentBook = {
+      summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      pipeline: {
+        runtimeState: () => runtimeState,
+        dispatchStandalone: async () => ({}),
+        applySecretDelta: (delta: RuntimeStateDelta) => {
+          captured = delta
+          return { ...runtimeState, secrets: delta.secretOps?.upsert ?? [] }
+        },
+      },
+    }
+
+    const { assistantText } = await runApprovedToolCall({
+      name: 'recordClue',
+      args: { secretId: 'secret-1', text: '鞋印方向不对', plantedChapter: 3 },
+      currentBook,
+    })
+
+    expect(captured?.secretOps?.upsert[0]?.clues[0]).toMatchObject({
+      text: '鞋印方向不对',
+      plantedChapter: 3,
+    })
+    expect(assistantText).toContain('鞋印方向不对')
   })
 })
