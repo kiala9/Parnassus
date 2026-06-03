@@ -1139,9 +1139,15 @@ export async function dispatchStandalone(
           previews.push(`第 ${chapter} 章：${plannerGoal(out)}`)
           progressItems[i] = { label: progressItems[i]!.label, state: 'done' }
         } catch (e) {
-          if (chatSignal?.aborted) break
+          // Reset from 'doing' back to 'pending' — a failed chapter must NOT be
+          // left as a stuck spinner. 'pending' is honest: it was not staged (the
+          // failure detail lives in `failed` / the result summary).
+          progressItems[i] = { label: progressItems[i]!.label, state: 'pending' }
+          if (chatSignal?.aborted) {
+            emitProgress()
+            break
+          }
           failed.push({ chapter, error: e instanceof Error ? e.message : String(e) })
-          // leave progressItems[i] at 'pending' — honest: this chapter was NOT staged
         } finally {
           clearTimeout(timer)
         }

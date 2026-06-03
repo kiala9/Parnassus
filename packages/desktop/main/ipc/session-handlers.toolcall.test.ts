@@ -412,6 +412,39 @@ describe('session-handlers orchestrator tool-call gate', () => {
     }
   })
 
+  it('per-chapter failure emits the failed chapter as pending, never stuck on doing', async () => {
+    const runtimeState = plannerRuntimeState()
+    const dispatchStandaloneMock = vi.fn((req: unknown) => {
+      const chapter = (req as { input: { chapterNumber: number } }).input.chapterNumber
+      if (chapter === 3) throw new Error('planner failed 3')
+      return Promise.resolve(plannerOutputFor(chapter))
+    })
+    const applyStagedOutlineDelta = vi.fn((delta: RuntimeStateDelta) => runtimeState)
+    const ticks: { label: string; state: string }[][] = []
+    const out = await dispatchStandalone(
+      bookManagerForPipeline({
+        dispatchStandalone: dispatchStandaloneMock,
+        applyStagedOutlineDelta,
+        runtimeState: () => runtimeState,
+      }) as never,
+      'planner',
+      { chapterRange: '2-3', brief: 'x' },
+      'sess',
+      undefined,
+      (items) => ticks.push(items.map((it) => ({ label: it.label, state: it.state }))),
+    )
+
+    expect(out.ok).toBe(true)
+    expect(out.result).toMatchObject({ staged: [2], failed: [{ chapter: 3 }] })
+    // The final emitted checklist must show ch2 done + ch3 back to pending —
+    // a failed chapter must NOT be left as a stuck 'doing' spinner.
+    const last = ticks.at(-1)!
+    expect(last).toEqual([
+      { label: '第 2 章 细纲', state: 'done' },
+      { label: '第 3 章 细纲', state: 'pending' },
+    ])
+  })
+
   it('planner all-fail returns an error while preserving failed details', async () => {
     const runtimeState = plannerRuntimeState()
     const dispatchStandaloneMock = vi.fn((req: unknown) => {
