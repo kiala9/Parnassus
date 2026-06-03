@@ -66,6 +66,7 @@ export type {
 } from "./memory/decisions.js";
 export {
   buildTasteDelta,
+  effectiveTasteRules,
   renderTasteSpec,
   renderTasteForAuditor,
   seedDefaultTasteRules,

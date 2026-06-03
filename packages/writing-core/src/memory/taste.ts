@@ -1,4 +1,4 @@
-import type { RuntimeStateDelta, TasteRule } from "@muses/writing-contracts";
+import type { RuntimeState, RuntimeStateDelta, TasteRule } from "@muses/writing-contracts";
 import { DEFAULT_TASTE_CORPUS } from "./default-taste-corpus.js";
 
 export interface RecordTasteArgs {
@@ -61,6 +61,14 @@ export function seedDefaultTasteRules(opts: SeedOptions): TasteRule[] {
     createdAt: opts.at(),
     ...(e.group ? { group: e.group } : {}),
   }));
+}
+
+/** Active taste rules to apply: persisted active rules, or the computed
+ *  corpus defaults when the ledger has never been seeded (empty). */
+export function effectiveTasteRules(state: Pick<RuntimeState, "tasteRules">): TasteRule[] {
+  const all = state.tasteRules ?? [];
+  const rules = all.length ? all : seedDefaultTasteRules({ at: () => "", id: (i) => `seed-${i}` });
+  return rules.filter((r) => r.status === "active");
 }
 
 const ACTIVE = (r: TasteRule): boolean => r.status === "active";

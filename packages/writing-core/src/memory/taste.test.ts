@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { buildTasteDelta, renderTasteSpec, renderTasteForAuditor, seedDefaultTasteRules } from "./taste.js";
+import {
+  buildTasteDelta,
+  effectiveTasteRules,
+  renderTasteSpec,
+  renderTasteForAuditor,
+  seedDefaultTasteRules,
+} from "./taste.js";
 
 const ctx = {
   tasteRuleId: "t1",
@@ -66,5 +72,45 @@ describe("seedDefaultTasteRules", () => {
     expect(rules.length).toBeGreaterThan(20);
     expect(rules.every((r) => r.source === "seeded" && r.status === "active")).toBe(true);
     expect(rules.some((r) => r.category === "ai-tell" && r.bannedTokens.length > 0)).toBe(true);
+  });
+});
+
+describe("effectiveTasteRules", () => {
+  it("returns computed corpus defaults when the ledger is empty", () => {
+    const rules = effectiveTasteRules({ tasteRules: [] });
+
+    expect(rules.length).toBeGreaterThan(20);
+    expect(rules.every((r) => r.source === "seeded")).toBe(true);
+  });
+
+  it("returns only active persisted rules when the ledger is non-empty", () => {
+    const rules = effectiveTasteRules({
+      tasteRules: [
+        {
+          id: "t-active",
+          text: "少用比喻",
+          category: "diction",
+          severity: "soft",
+          bannedTokens: [],
+          source: "user_declared",
+          status: "active",
+          createdAt: "2026-06-03T00:00:00Z",
+        },
+        {
+          id: "t-retracted",
+          text: "废弃规则",
+          category: "diction",
+          severity: "soft",
+          bannedTokens: [],
+          source: "user_declared",
+          status: "retracted",
+          createdAt: "2026-06-03T00:00:00Z",
+        },
+      ],
+    });
+
+    expect(rules).toHaveLength(1);
+    expect(rules[0]?.id).toBe("t-active");
+    expect(rules[0]?.source).toBe("user_declared");
   });
 });
