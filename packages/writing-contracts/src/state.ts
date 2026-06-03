@@ -237,6 +237,43 @@ export const TasteRuleSchema = z.object({
 export type TasteRule = z.infer<typeof TasteRuleSchema>;
 
 // ---------------------------------------------------------------------------
+// Knowledge state (PM-6) — secret & clue ledger for 本格/fair-play mystery.
+// The "reality" half complementing character.knownInfo (the "knowledge" half):
+// concealed truths + reveal schedule + fairly-planted clues. Injected into
+// writer ruleStack.hard (don't-leak directive) + auditor fair-play module.
+// Authored via recordSecret / recordClue consent tools. Persisted in
+// RuntimeState -> truth.json snapshot like every other bucket.
+// ---------------------------------------------------------------------------
+
+export const SecretKindSchema = z.enum(["culprit", "trick", "motive", "identity", "other"]);
+export type SecretKind = z.infer<typeof SecretKindSchema>;
+
+export const SecretStatusSchema = z.enum(["hidden", "revealed", "retracted"]);
+export type SecretStatus = z.infer<typeof SecretStatusSchema>;
+
+export const ClueSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  /** chapter the clue is/should be planted. */
+  plantedChapter: ChapterNumberSchema,
+  /** red herring — excluded from the fair-play "was it clued?" check. */
+  misleading: z.boolean().optional(),
+});
+export type Clue = z.infer<typeof ClueSchema>;
+
+export const SecretSchema = z.object({
+  id: z.string(),
+  text: z.string(), // the concealed truth, e.g. "凶手是管家老周"
+  kind: SecretKindSchema.optional(),
+  /** chapter the secret is revealed to the reader. */
+  revealChapter: ChapterNumberSchema,
+  status: SecretStatusSchema.default("hidden"),
+  clues: z.array(ClueSchema).default([]),
+  createdAt: z.string(), // ISO 8601
+});
+export type Secret = z.infer<typeof SecretSchema>;
+
+// ---------------------------------------------------------------------------
 // Full state
 // ---------------------------------------------------------------------------
 
@@ -341,6 +378,12 @@ export const RuntimeStateSchema = z.object({
    * truth.json (incl. raw-cast hydrate) loads unchanged.
    */
   tasteRules: z.array(TasteRuleSchema).default([]),
+
+  /**
+   * PM-6: knowledge_state — secret & clue ledger (本格 fair-play). Optional/
+   * default-[] so pre-PM-6 truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  secrets: z.array(SecretSchema).default([]),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -404,6 +447,14 @@ export const TasteRuleOpsSchema = z.object({
 });
 export type TasteRuleOps = z.infer<typeof TasteRuleOpsSchema>;
 
+export const SecretOpsSchema = z.object({
+  upsert: z.array(SecretSchema).default([]),
+  setStatus: z
+    .array(z.object({ id: z.string(), status: SecretStatusSchema }))
+    .default([]),
+});
+export type SecretOps = z.infer<typeof SecretOpsSchema>;
+
 /**
  * One consolidation op: remove every summary whose `chapter` is in
  * `removeChapters`, then append `appendSummary` (which should normally
@@ -434,6 +485,7 @@ export const RuntimeStateDeltaSchema = z.object({
   factUsageStatsOps: FactUsageStatsOpsSchema.optional(),
   decisionOps: DecisionOpsSchema.optional(),
   tasteRuleOps: TasteRuleOpsSchema.optional(),
+  secretOps: SecretOpsSchema.optional(),
   notes: z.array(z.string()).default([]),
 });
 
@@ -466,6 +518,7 @@ export function emptyRuntimeState(): RuntimeState {
     factUsageStats: {},
     decisions: [],
     tasteRules: [],
+    secrets: [],
   };
 }
 
@@ -516,5 +569,7 @@ export function deltaSliceKeys(delta: RuntimeStateDelta): readonly string[] {
   for (const s of delta.decisionOps?.setStatus ?? []) keys.push(`decisions/${s.id}`);
   for (const t of delta.tasteRuleOps?.upsert ?? []) keys.push(`taste/${t.id}`);
   for (const s of delta.tasteRuleOps?.setStatus ?? []) keys.push(`taste/${s.id}`);
+  for (const s of delta.secretOps?.upsert ?? []) keys.push(`secrets/${s.id}`);
+  for (const s of delta.secretOps?.setStatus ?? []) keys.push(`secrets/${s.id}`);
   return keys;
 }

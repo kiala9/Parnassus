@@ -7,6 +7,8 @@ import {
   TemporalFactSchema,
   TasteRuleOpsSchema,
   TasteRuleSchema,
+  SecretSchema,
+  SecretOpsSchema,
   RuntimeStateSchema,
   RuntimeStateDeltaSchema,
   emptyRuntimeState,
@@ -168,6 +170,32 @@ describe("PM-5b TasteRule", () => {
 
   it("emptyRuntimeState includes empty tasteRules", () => {
     expect(emptyRuntimeState().tasteRules).toEqual([]);
+  });
+});
+
+describe("PM-6 Secret", () => {
+  it("PM-6: SecretSchema defaults status=hidden + clues=[]", () => {
+    const s = SecretSchema.parse({ id: "secret_1", text: "凶手是管家", revealChapter: 20, createdAt: "t" });
+    expect(s.status).toBe("hidden");
+    expect(s.clues).toEqual([]);
+    expect(s.kind).toBeUndefined();
+  });
+
+  it("PM-6: RuntimeState.secrets defaults [] (pre-#6 snapshot loads)", () => {
+    const st = RuntimeStateSchema.parse({
+      worldClock: { currentChapter: 0 }, characters: [], hooks: [], summaries: [],
+    });
+    expect(st.secrets).toEqual([]);
+    expect(emptyRuntimeState().secrets).toEqual([]);
+  });
+
+  it("PM-6: deltaSliceKeys tracks secrets/<id> for upsert + setStatus", () => {
+    const keys = deltaSliceKeys({
+      chapter: 1, summaryAppends: [], summaryConsolidations: [], notes: [],
+      secretOps: { upsert: [{ id: "secret_1", text: "x", revealChapter: 5, status: "hidden", clues: [], createdAt: "t" }], setStatus: [{ id: "secret_2", status: "retracted" }] },
+    });
+    expect(keys).toContain("secrets/secret_1");
+    expect(keys).toContain("secrets/secret_2");
   });
 });
 
