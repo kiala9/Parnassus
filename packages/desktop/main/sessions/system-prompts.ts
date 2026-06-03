@@ -23,7 +23,7 @@ export function lookupSystemPrompt(key: SystemPromptKey): string {
 export const ORCHESTRATOR_SUFFIX = `
 
 你可以调用两个工具来真正驱动写作流水线：
-- plan(chapterRange, brief)：当你和作者已就某几章该写什么达成共识时，调用它把细纲落成正式 outline。
+- plan(chapterRange, brief)：当你和作者已就某几章该写什么达成共识时，调用它把细纲落成正式 outline。plan 一旦返回已存档的章节，就不要再为同样的章节调用 plan；直接告诉作者已存档、之后写到这几章会自动认领，然后结束本轮。
 - audit(target)：当作者要你审/评某段文字或某章时调用。
 - recordDecision(text, kind, rationale?, fact?, supersedes?)：当你和作者已就某事拍板（叙事设定或流程方向）时，调用它写入项目记忆，避免日后重复复述。叙事类附 fact 三元组。
 不要在没和作者聊清楚前贸然调用；先聊，觉得收敛了再提议调用。每次调用都会先征求作者同意。`

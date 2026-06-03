@@ -72,4 +72,118 @@ describe('runOrchestratorTurn', () => {
     expect(consentCalls).toBe(0) // read tool never asked consent
     expect(result.finalText).toBe('done')
   })
+
+  it('loop-guard: does NOT re-prompt/re-dispatch a plan range already staged this turn', async () => {
+    // model proposes the SAME range 2-6 on rounds 1,2,3 then gives up with text
+    let call = 0
+    const runtime = new MockAgentRuntime().setDefault((_req: AgentRuntimeRequest) => {
+      call += 1
+      if (call <= 3) {
+        return {
+          content: '', sessionId: 's',
+          toolCalls: [{ type: 'toolCall', id: `c${call}`, name: 'plan', arguments: { chapterRange: '2-6', brief: 'x' } }],
+        }
+      }
+      return { content: '细纲已存档。', sessionId: 's' }
+    })
+    const consents: unknown[] = []
+    const dispatch = vi.fn(async () => ({ ok: true, result: { staged: [2, 3, 4, 5, 6] } }))
+    const result = await runOrchestratorTurn({
+      runtime,
+      baseRequest: { agent: 'chat', stage: 'chat', bookId: 'b1', messages: [{ role: 'user', content: 'plan 2-6' }], route: { matched: false, provider: 'p', model: 'm', temperature: 0.7 } },
+      tools: [{ name: 'plan', description: 'd', parameters: {} as never }],
+      dispatch,
+      requestConsent: async (proposal) => { consents.push(proposal); return { decision: 'approve' } },
+      onSegment: () => {},
+    })
+    expect(consents.length).toBe(1)          // gate shown ONCE despite 3 proposals
+    expect(dispatch).toHaveBeenCalledTimes(1) // dispatched ONCE
+    expect(result.finalText).toBe('细纲已存档。')
+  })
+
+  it('loop-guard: a declined plan range is not re-proposed either', async () => {
+    let call = 0
+    const runtime = new MockAgentRuntime().setDefault(() => {
+      call += 1
+      if (call <= 3) {
+        return {
+          content: '', sessionId: 's',
+          toolCalls: [{ type: 'toolCall', id: `c${call}`, name: 'plan', arguments: { chapterRange: '2-6', brief: 'x' } }],
+        }
+      }
+      return { content: '好的，不出细纲了。', sessionId: 's' }
+    })
+    const consents: unknown[] = []
+    const dispatch = vi.fn(async () => ({ ok: true, result: {} }))
+    const result = await runOrchestratorTurn({
+      runtime,
+      baseRequest: { agent: 'chat', stage: 'chat', bookId: 'b1', messages: [{ role: 'user', content: 'plan 2-6' }], route: { matched: false, provider: 'p', model: 'm', temperature: 0.7 } },
+      tools: [{ name: 'plan', description: 'd', parameters: {} as never }],
+      dispatch,
+      requestConsent: async (proposal) => { consents.push(proposal); return { decision: 'decline' } },
+      onSegment: () => {},
+    })
+    expect(consents.length).toBe(1)          // asked once, declined, never re-asked
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(result.finalText).toBe('好的，不出细纲了。')
+  })
+
+  it('loop-guard: a PARTIALLY-staged plan range leaves the failed chapters re-tryable', async () => {
+    // Codex plan-review catch: on partial success (ok:true but only some chapters
+    // staged) we must mark ONLY the staged chapters resolved, so the model can
+    // re-propose the range to retry the chapters that failed.
+    let call = 0
+    const runtime = new MockAgentRuntime().setDefault(() => {
+      call += 1
+      if (call <= 2) {
+        return {
+          content: '', sessionId: 's',
+          toolCalls: [{ type: 'toolCall', id: `c${call}`, name: 'plan', arguments: { chapterRange: '2-6', brief: 'x' } }],
+        }
+      }
+      return { content: '重试完成。', sessionId: 's' }
+    })
+    const consents: unknown[] = []
+    const dispatch = vi.fn(async () => ({ ok: true, result: { staged: [2, 3] } })) // 4,5,6 failed
+    await runOrchestratorTurn({
+      runtime,
+      baseRequest: { agent: 'chat', stage: 'chat', bookId: 'b1', messages: [{ role: 'user', content: 'plan 2-6' }], route: { matched: false, provider: 'p', model: 'm', temperature: 0.7 } },
+      tools: [{ name: 'plan', description: 'd', parameters: {} as never }],
+      dispatch,
+      requestConsent: async (proposal) => { consents.push(proposal); return { decision: 'approve' } },
+      onSegment: () => {},
+    })
+    // 2nd proposal of 2-6 is NOT a duplicate (4,5,6 unstaged) → consent shown again
+    expect(consents.length).toBe(2)
+    expect(dispatch).toHaveBeenCalledTimes(2)
+  })
+
+  it('forwards dispatch per-chapter progress as running segment updates carrying items', async () => {
+    let call = 0
+    const runtime = new MockAgentRuntime().setDefault(() => {
+      call += 1
+      if (call === 1) {
+        return { content: '', sessionId: 's', toolCalls: [{ type: 'toolCall', id: 'c1', name: 'plan', arguments: { chapterRange: '2-3', brief: 'x' } }] }
+      }
+      return { content: 'done', sessionId: 's' }
+    })
+    const segUpdates: any[] = []
+    const result = await runOrchestratorTurn({
+      runtime,
+      baseRequest: { agent: 'chat', stage: 'chat', bookId: 'b1', messages: [{ role: 'user', content: 'plan 2-3' }], route: { matched: false, provider: 'p', model: 'm', temperature: 0.7 } },
+      tools: [{ name: 'plan', description: 'd', parameters: {} as never }],
+      dispatch: async (_agent, _args, onProgress) => {
+        onProgress?.([{ label: '第 2 章 细纲', state: 'doing' }, { label: '第 3 章 细纲', state: 'pending' }])
+        onProgress?.([{ label: '第 2 章 细纲', state: 'done' }, { label: '第 3 章 细纲', state: 'done' }])
+        return { ok: true, result: { staged: [2, 3] } }
+      },
+      requestConsent: async () => ({ decision: 'approve' }),
+      onSegment: (s) => segUpdates.push(s),
+    })
+    const withItems = segUpdates.filter((s) => s.items)
+    expect(withItems.length).toBe(2)
+    expect(withItems[0].state).toBe('running')
+    expect(withItems[1].items[1].state).toBe('done')
+    expect(result.finalText).toBe('done')
+  })
 })
