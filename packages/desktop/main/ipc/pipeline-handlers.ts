@@ -1510,15 +1510,7 @@ export async function runFullChapter(
         runId,
         chapter: input.chapter,
       })
-      callPipelineSync(() =>
-        pipeline.applyStagedOutlineDelta({
-          chapter: input.chapter,
-          stagedOutlineOps: {
-            upsert: [],
-            setStatus: [{ chapter: input.chapter, status: 'consumed' }],
-          },
-        }),
-      )
+      callPipelineSync(() => pipeline.markStagedOutlineConsumed(input.chapter))
     }
 
     const composerInput: ComposerInput & { runId: string } = {

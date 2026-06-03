@@ -15,6 +15,7 @@ import type {
   RouterConfig,
   RuntimeState,
   StatePatchProposal,
+  type StagedOutline,
 } from "@muses/writing-contracts";
 import { emptyRuntimeState, isBlankBook } from "@muses/writing-contracts";
 import { EventBus } from "../events/event-bus.js";
@@ -174,6 +175,27 @@ function makeAuditReport(chapter: number, passed = true): AuditReport {
       model: "mock-model",
       provider: "mock",
     },
+  };
+}
+
+function makeStagedOutline(chapter: number, status: StagedOutline["status"] = "staged"): StagedOutline {
+  return {
+    chapter,
+    memo: `outline ${chapter}`,
+    goal: `goal ${chapter}`,
+    isGoldenOpening: false,
+    threadRefs: [],
+    status,
+    stagedAtChapter: 1,
+    stagedAt: "2026-05-20T00:00:00Z",
+  };
+}
+
+function runtimeStateWithStagedOutline(chapter: number): RuntimeState {
+  return {
+    ...emptyRuntimeState(),
+    worldClock: { currentChapter: 1 },
+    stagedOutlines: [makeStagedOutline(chapter)],
   };
 }
 
@@ -483,6 +505,78 @@ describe("Pipeline.applyStagedOutlineDelta", () => {
 
     expect(pipe.runtimeState().stagedOutlines).toHaveLength(1);
     expect(h.snapshotStore.get(1)?.truth.stagedOutlines?.[0]?.chapter).toBe(4);
+  });
+});
+
+describe("Pipeline.markStagedOutlineConsumed", () => {
+  it("marks the claimed outline in memory without committing a phantom chapter snapshot", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-staged-claim",
+      initialState: runtimeStateWithStagedOutline(2),
+    });
+
+    pipe.skipPlanning(2, "buildup");
+    (pipe as Pipeline & { markStagedOutlineConsumed(chapter: number): void })
+      .markStagedOutlineConsumed(2);
+
+    expect(h.snapshotStore.get(2)).toBeUndefined();
+    expect(pipe.runtimeState().stagedOutlines[0]?.status).toBe("consumed");
+  });
+
+  it("persists consumed status through the chapter snapshot when approve commits", async () => {
+    const h = buildHarness();
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "第二章正文" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(2)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(2)));
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-staged-claim",
+      initialState: runtimeStateWithStagedOutline(2),
+    });
+
+    pipe.skipPlanning(2, "buildup");
+    (pipe as Pipeline & { markStagedOutlineConsumed(chapter: number): void })
+      .markStagedOutlineConsumed(2);
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+
+    const snapshot = h.snapshotStore.get(2);
+    expect(snapshot?.text).toBe("第二章正文");
+    expect(snapshot?.truth.stagedOutlines[0]?.status).toBe("consumed");
+  });
+
+  it("leaves the persisted outline staged if the run aborts before approve", () => {
+    const h = buildHarness();
+    const initialState = runtimeStateWithStagedOutline(2);
+    h.snapshotStore.commit({
+      chapter: 1,
+      text: "上一章正文",
+      truth: initialState,
+      traces: [],
+      committedAt: "2026-05-20T00:00:00Z",
+      promptVersions: {},
+    });
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-staged-claim",
+      initialState,
+    });
+
+    pipe.skipPlanning(2, "buildup");
+    (pipe as Pipeline & { markStagedOutlineConsumed(chapter: number): void })
+      .markStagedOutlineConsumed(2);
+
+    expect(pipe.runtimeState().stagedOutlines[0]?.status).toBe("consumed");
+    expect(h.snapshotStore.get(2)).toBeUndefined();
+    expect(h.snapshotStore.get(1)?.truth.stagedOutlines[0]?.status).toBe("staged");
   });
 });
 

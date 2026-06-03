@@ -554,6 +554,7 @@ type FullChapterPipeline = {
   skipPlanning: ReturnType<typeof vi.fn>
   plan: ReturnType<typeof vi.fn>
   approvePlanMemo: ReturnType<typeof vi.fn>
+  markStagedOutlineConsumed: ReturnType<typeof vi.fn>
   applyStagedOutlineDelta: ReturnType<typeof vi.fn>
   compose: ReturnType<typeof vi.fn>
   write: ReturnType<typeof vi.fn>
@@ -654,6 +655,7 @@ function makeFullChapterPipeline(options: {
     rehydrateForRetry: vi.fn((input: { targetPhase: string }) => { transitionTo(input.targetPhase) }),
     beginChapter: vi.fn(() => { transitionTo('awaiting_plan') }),
     skipPlanning: vi.fn(() => { transitionTo('awaiting_compose') }),
+    markStagedOutlineConsumed: vi.fn(),
     plan: vi.fn(async (input: unknown, signal?: AbortSignal) => {
       transitionTo('planning')
       const result = options.plan
@@ -1014,13 +1016,8 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       runId,
       chapter: 12,
     })
-    expect(applyStagedOutlineDelta).toHaveBeenCalledWith({
-      chapter: 12,
-      stagedOutlineOps: {
-        upsert: [],
-        setStatus: [{ chapter: 12, status: 'consumed' }],
-      },
-    })
+    expect(pipeline.markStagedOutlineConsumed).toHaveBeenCalledWith(12)
+    expect(applyStagedOutlineDelta).not.toHaveBeenCalled()
     const phases = fakeBroadcast.mock.calls
       .filter(([, channel]) => channel === 'event:pipeline-phase')
       .map(([, , payload]) => (payload as RendererEvents['event:pipeline-phase']).phase)

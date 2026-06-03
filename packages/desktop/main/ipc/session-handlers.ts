@@ -112,6 +112,11 @@ interface PlannerOutputLike {
   }
 }
 
+interface PlannerFailure {
+  readonly chapter: number
+  readonly error: string
+}
+
 // Type-only interfaces matching the shapes we need from existing stores.
 interface BookManagerLike {
   getCurrent(): { summary: { path: string; bookId: string }; pipeline?: StandalonePipelineLike } | null
@@ -320,7 +325,8 @@ async function runStreamingChatTurn(
             bufferReadUsage(args.bookId, r.usedFactIds, state.worldClock.currentChapter)
             return { text: r.text }
           },
-          dispatch: async (agent, input) => dispatchStandalone(args.bookManager, agent, input, sessionId),
+          dispatch: async (agent, input) =>
+            dispatchStandalone(args.bookManager, agent, input, sessionId, abortController.signal),
           requestConsent: async (proposal) => {
             const call = {
               type: 'toolCall',
@@ -1036,6 +1042,9 @@ function buildStagedOutlineDelta(
   }
   return {
     chapter,
+    summaryAppends: [],
+    summaryConsolidations: [],
+    notes: [],
     stagedOutlineOps: {
       upsert: [stagedOutline],
       setStatus: [],
@@ -1043,11 +1052,17 @@ function buildStagedOutlineDelta(
   }
 }
 
+function summarizePlannerFailures(failed: readonly PlannerFailure[]): string {
+  if (failed.length === 0) return 'aborted'
+  return failed.map((f) => `第 ${f.chapter} 章失败：${f.error}`).join('; ')
+}
+
 export async function dispatchStandalone(
   bookManager: BookManagerLike,
   agent: string,
   input: unknown,
   sessionId: string,
+  chatSignal?: AbortSignal,
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   if (agent === 'recordDecision') {
     return executeDecision(bookManager, input, sessionId)
@@ -1079,38 +1094,67 @@ export async function dispatchStandalone(
       }
       const brief = args.brief === undefined ? undefined : String(args.brief)
       const staged: number[] = []
-      const failed: { chapter: number; error: string }[] = []
+      const failed: PlannerFailure[] = []
       const previews: string[] = []
+      const stagedOutlines: StagedOutline[] = []
 
       for (const chapter of chapters) {
+        if (chatSignal?.aborted) break
         const state = pipeline.runtimeState()
         const plannerInput = buildPlannerInput(state, chapter, brief ? { brief } : {})
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), PLAN_PER_CHAPTER_TIMEOUT_MS)
+        const signal = chatSignal
+          ? AbortSignal.any([chatSignal, controller.signal])
+          : controller.signal
         try {
           const out = (await pipeline.dispatchStandalone({
             agent: 'planner',
             stage: 'planning',
             input: plannerInput,
             chapter,
-            signal: controller.signal,
+            signal,
           })) as PlannerOutputLike
-          pipeline.applyStagedOutlineDelta(buildStagedOutlineDelta(state, chapter, out, brief))
+          const delta = buildStagedOutlineDelta(state, chapter, out, brief)
+          stagedOutlines.push(...(delta.stagedOutlineOps?.upsert ?? []))
           staged.push(chapter)
           previews.push(`第 ${chapter} 章：${plannerGoal(out)}`)
         } catch (e) {
+          if (chatSignal?.aborted) break
           failed.push({ chapter, error: e instanceof Error ? e.message : String(e) })
         } finally {
           clearTimeout(timer)
         }
       }
 
-      return { ok: true, result: { staged, failed, preview: previews.join('\n') } }
+      if (stagedOutlines.length > 0) {
+        const state = pipeline.runtimeState()
+        pipeline.applyStagedOutlineDelta({
+          chapter: state.worldClock.currentChapter,
+          summaryAppends: [],
+          summaryConsolidations: [],
+          notes: [],
+          stagedOutlineOps: {
+            upsert: stagedOutlines,
+            setStatus: [],
+          },
+        })
+      }
+
+      const result = { staged, failed, preview: previews.join('\n') }
+      if (staged.length === 0) {
+        return {
+          ok: false,
+          error: summarizePlannerFailures(failed),
+          result: { staged, failed },
+        }
+      }
+      return { ok: true, result }
     }
 
     const result = await pipeline.dispatchStandalone({
       agent,
-      stage: agent === 'planner' ? 'planning' : 'auditing',
+      stage: 'auditing',
       input,
     })
     return { ok: true, result }

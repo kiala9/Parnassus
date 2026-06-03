@@ -276,10 +276,8 @@ describe('session-handlers orchestrator tool-call gate', () => {
     expect(calls.every((c) => c.agent === 'planner' && c.stage === 'planning')).toBe(true)
     expect(calls.every((c) => c.input.userContext === 'x')).toBe(true)
     expect(calls.every((c) => c.signal instanceof AbortSignal)).toBe(true)
-    expect(applyStagedOutlineDelta).toHaveBeenCalledTimes(5)
-    const upserts = applyStagedOutlineDelta.mock.calls.map(
-      ([delta]) => delta.stagedOutlineOps?.upsert[0],
-    )
+    expect(applyStagedOutlineDelta).toHaveBeenCalledTimes(1)
+    const upserts = applyStagedOutlineDelta.mock.calls[0]![0].stagedOutlineOps?.upsert ?? []
     expect(upserts.map((o) => o?.chapter)).toEqual([51, 52, 53, 54, 55])
     expect(upserts[0]).toMatchObject({
       chapter: 51,
@@ -412,6 +410,65 @@ describe('session-handlers orchestrator tool-call gate', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('planner all-fail returns an error while preserving failed details', async () => {
+    const runtimeState = plannerRuntimeState()
+    const dispatchStandaloneMock = vi.fn((req: unknown) => {
+      const chapter = (req as { input: { chapterNumber: number } }).input.chapterNumber
+      throw new Error(`planner failed ${chapter}`)
+    })
+    const applyStagedOutlineDelta = vi.fn((delta: RuntimeStateDelta) => runtimeState)
+
+    const out = await dispatchStandalone(
+      bookManagerForPipeline({
+        dispatchStandalone: dispatchStandaloneMock,
+        applyStagedOutlineDelta,
+        runtimeState: () => runtimeState,
+      }) as never,
+      'planner',
+      { chapterRange: '2-3', brief: 'x' },
+      'sess',
+    )
+
+    expect(out.ok).toBe(false)
+    expect(out.error).toContain('第 2 章')
+    expect(out.result).toMatchObject({
+      staged: [],
+      failed: [
+        { chapter: 2, error: 'planner failed 2' },
+        { chapter: 3, error: 'planner failed 3' },
+      ],
+    })
+    expect(applyStagedOutlineDelta).not.toHaveBeenCalled()
+  })
+
+  it('planner staging stops before the next chapter when the chat signal aborts', async () => {
+    const runtimeState = plannerRuntimeState()
+    const chatController = new AbortController()
+    const dispatchStandaloneMock = vi.fn(async (req: unknown) => {
+      const chapter = (req as { input: { chapterNumber: number } }).input.chapterNumber
+      chatController.abort()
+      return plannerOutputFor(chapter)
+    })
+    const applyStagedOutlineDelta = vi.fn((delta: RuntimeStateDelta) => runtimeState)
+
+    const out = await dispatchStandalone(
+      bookManagerForPipeline({
+        dispatchStandalone: dispatchStandaloneMock,
+        applyStagedOutlineDelta,
+        runtimeState: () => runtimeState,
+      }) as never,
+      'planner',
+      { chapterRange: '2-4', brief: 'x' },
+      'sess',
+      chatController.signal,
+    )
+
+    expect(out.ok).toBe(true)
+    expect(dispatchStandaloneMock).toHaveBeenCalledTimes(1)
+    expect(applyStagedOutlineDelta).toHaveBeenCalledTimes(1)
+    expect(applyStagedOutlineDelta.mock.calls[0]![0].stagedOutlineOps?.upsert.map((o) => o.chapter)).toEqual([2])
   })
 
   it("PM-5a routes recordDecision to pipeline.applyDecisionDelta", async () => {

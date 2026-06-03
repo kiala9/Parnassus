@@ -409,6 +409,22 @@ export class Pipeline {
     return next;
   }
 
+  /** Mark a staged outline consumed in-memory only (no snapshot commit). The
+   * consumed status persists when the chapter's snapshot commits at approve();
+   * an aborted run therefore leaves it "staged" and re-claimable. */
+  markStagedOutlineConsumed(chapter: number): void {
+    this.state = applyDelta(this.state, {
+      chapter,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      stagedOutlineOps: {
+        upsert: [],
+        setStatus: [{ chapter, status: "consumed" }],
+      },
+    });
+  }
+
   get eventBus(): EventBus {
     return this.bus;
   }
