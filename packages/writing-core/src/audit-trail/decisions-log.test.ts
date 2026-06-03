@@ -181,4 +181,25 @@ describe("DecisionsLog", () => {
     const lines = readFileSync(log.filePath(), "utf-8").trim().split("\n");
     expect(lines.some((l) => l.includes('"decision.lifecycle"'))).toBe(true);
   });
+
+  it("records taste.lifecycle events", () => {
+    const log = new DecisionsLog({ rootDir: tmp });
+    log.attach(bus);
+    const ev = {
+      type: "taste.lifecycle" as const,
+      eventId: "e1",
+      timestamp: "2026-06-03T00:00:00Z",
+      bookId: "b1",
+      chapter: 5,
+      tasteRuleId: "t1",
+      text: "少用比喻",
+      category: "ai-tell" as const,
+      action: "recorded" as const,
+      actor: "orchestrator",
+    };
+    bus.emit(ev);
+    expect(existsSync(log.filePath())).toBe(true);
+    const lines = readFileSync(log.filePath(), "utf-8").trim().split("\n");
+    expect(lines.some((l) => l.includes('"taste.lifecycle"'))).toBe(true);
+  });
 });
