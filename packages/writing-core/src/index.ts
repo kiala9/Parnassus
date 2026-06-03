@@ -64,6 +64,10 @@ export {
   protagonistName,
   extractSection,
 } from "./memory/bible.js";
+export {
+  type PlannerContextSlots,
+  buildPlannerContext,
+} from "./memory/planner-context.js";
 export { buildDecisionDelta } from "./memory/decisions.js";
 export type {
   RecordDecisionArgs,
