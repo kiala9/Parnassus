@@ -2091,6 +2091,7 @@ function buildAuditGateSummary(
     'memo-compliance',
     'continuity',
     'structural',
+    'fair-play',
   ]
   return {
     moduleResults: modules.map((module) => {

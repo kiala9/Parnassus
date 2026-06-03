@@ -1000,6 +1000,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     // gate#2 (post-revise audit, passing) — trend carries round-0's block count
     expect(gates[1]!.passed).toBe(true)
     expect(gates[1]!.prev?.blockCount).toBe(1)
+    expect(gates[1]!.moduleResults.map((result) => result.module)).toContain('fair-play')
   })
 
   it('v2: retry-from-auditing still offers revert (proposal seeded from resume)', async () => {

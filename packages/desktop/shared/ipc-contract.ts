@@ -254,7 +254,7 @@ export type SkillListItem = SkillMeta & Pick<Skill, 'filePath' | 'builtin' | 'la
 // Subset of AuditReport surfaced to the renderer for the revise-gate panel.
 export interface AuditGateSummary {
   moduleResults: Array<{
-    module: 'prose-surface' | 'memo-compliance' | 'continuity' | 'structural'
+    module: 'prose-surface' | 'memo-compliance' | 'continuity' | 'structural' | 'fair-play'
     passed: boolean
     issueCount: number
     topIssues: string[]                      // up to 5 short bullet summaries
