@@ -396,6 +396,14 @@ export const DecisionOpsSchema = z.object({
 });
 export type DecisionOps = z.infer<typeof DecisionOpsSchema>;
 
+export const TasteRuleOpsSchema = z.object({
+  upsert: z.array(TasteRuleSchema).default([]),
+  setStatus: z
+    .array(z.object({ id: z.string(), status: TasteStatusSchema }))
+    .default([]),
+});
+export type TasteRuleOps = z.infer<typeof TasteRuleOpsSchema>;
+
 /**
  * One consolidation op: remove every summary whose `chapter` is in
  * `removeChapters`, then append `appendSummary` (which should normally
@@ -425,6 +433,7 @@ export const RuntimeStateDeltaSchema = z.object({
   temporalFactOps: TemporalFactOpsSchema.optional(),
   factUsageStatsOps: FactUsageStatsOpsSchema.optional(),
   decisionOps: DecisionOpsSchema.optional(),
+  tasteRuleOps: TasteRuleOpsSchema.optional(),
   notes: z.array(z.string()).default([]),
 });
 
@@ -505,5 +514,7 @@ export function deltaSliceKeys(delta: RuntimeStateDelta): readonly string[] {
   }
   for (const d of delta.decisionOps?.upsert ?? []) keys.push(`decisions/${d.id}`);
   for (const s of delta.decisionOps?.setStatus ?? []) keys.push(`decisions/${s.id}`);
+  for (const t of delta.tasteRuleOps?.upsert ?? []) keys.push(`taste/${t.id}`);
+  for (const s of delta.tasteRuleOps?.setStatus ?? []) keys.push(`taste/${s.id}`);
   return keys;
 }

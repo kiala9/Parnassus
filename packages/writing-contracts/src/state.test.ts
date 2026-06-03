@@ -5,6 +5,7 @@ import {
   DecisionSchema,
   FactUsageStatsSchema,
   TemporalFactSchema,
+  TasteRuleOpsSchema,
   TasteRuleSchema,
   RuntimeStateSchema,
   RuntimeStateDeltaSchema,
@@ -187,5 +188,26 @@ describe("PM-5a DecisionOps", () => {
     const keys = deltaSliceKeys(delta);
     expect(keys).toContain("decisions/d1");
     expect(keys).toContain("decisions/d0");
+  });
+});
+
+describe("PM-5b TasteRuleOps", () => {
+  it("parses defaults", () => {
+    const ops = TasteRuleOpsSchema.parse({});
+    expect(ops.upsert).toEqual([]);
+    expect(ops.setStatus).toEqual([]);
+  });
+
+  it("deltaSliceKeys includes taste/<id>", () => {
+    const d = RuntimeStateDeltaSchema.parse({
+      chapter: 1,
+      tasteRuleOps: {
+        upsert: [{ id: "t1", text: "x", category: "ai-tell", severity: "soft", createdAt: "t" }],
+        setStatus: [{ id: "t0", status: "retracted" }],
+      },
+    });
+    const k = deltaSliceKeys(d);
+    expect(k).toContain("taste/t1");
+    expect(k).toContain("taste/t0");
   });
 });
