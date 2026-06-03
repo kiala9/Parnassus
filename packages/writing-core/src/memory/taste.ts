@@ -1,4 +1,5 @@
 import type { RuntimeStateDelta, TasteRule } from "@muses/writing-contracts";
+import { DEFAULT_TASTE_CORPUS } from "./default-taste-corpus.js";
 
 export interface RecordTasteArgs {
   text: string;
@@ -41,6 +42,25 @@ export function buildTasteDelta(
     },
   };
   return { rule, delta };
+}
+
+export interface SeedOptions {
+  at: () => string;
+  id: (i: number) => string;
+}
+
+export function seedDefaultTasteRules(opts: SeedOptions): TasteRule[] {
+  return DEFAULT_TASTE_CORPUS.map((e, i) => ({
+    id: opts.id(i),
+    text: e.text,
+    category: e.category,
+    severity: e.severity,
+    bannedTokens: [...(e.bannedTokens ?? [])],
+    source: "seeded",
+    status: "active",
+    createdAt: opts.at(),
+    ...(e.group ? { group: e.group } : {}),
+  }));
 }
 
 const ACTIVE = (r: TasteRule): boolean => r.status === "active";

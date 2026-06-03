@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildTasteDelta, renderTasteSpec, renderTasteForAuditor } from "./taste.js";
+import { buildTasteDelta, renderTasteSpec, renderTasteForAuditor, seedDefaultTasteRules } from "./taste.js";
 
 const ctx = {
   tasteRuleId: "t1",
@@ -54,5 +54,17 @@ describe("renderTasteForAuditor", () => {
     const out = renderTasteForAuditor(rules);
     expect(out).toContain("仿佛");
     expect(out).toContain("不禁");
+  });
+});
+
+describe("seedDefaultTasteRules", () => {
+  it("seeds corpus rules with seeded source + ids", () => {
+    const rules = seedDefaultTasteRules({
+      at: () => "2026-06-03T00:00:00Z",
+      id: (i) => `seed-${i}`,
+    });
+    expect(rules.length).toBeGreaterThan(20);
+    expect(rules.every((r) => r.source === "seeded" && r.status === "active")).toBe(true);
+    expect(rules.some((r) => r.category === "ai-tell" && r.bannedTokens.length > 0)).toBe(true);
   });
 });

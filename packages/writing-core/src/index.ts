@@ -68,6 +68,7 @@ export {
   buildTasteDelta,
   renderTasteSpec,
   renderTasteForAuditor,
+  seedDefaultTasteRules,
 } from "./memory/taste.js";
 export type {
   RecordTasteArgs,
