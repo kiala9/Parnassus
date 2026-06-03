@@ -65,6 +65,15 @@ export type {
   BuiltDecisionDelta,
 } from "./memory/decisions.js";
 export {
+  buildTasteDelta,
+  renderTasteSpec,
+  renderTasteForAuditor,
+} from "./memory/taste.js";
+export type {
+  RecordTasteArgs,
+  BuildTasteDeltaContext,
+} from "./memory/taste.js";
+export {
   type FactUsageSignal,
   type FactUsageEvent,
   usageScore,
