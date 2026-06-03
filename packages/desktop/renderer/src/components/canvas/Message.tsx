@@ -277,7 +277,12 @@ export function Message({
                 <ToolCallCard
                   key={i}
                   segment={seg}
-                  disabled={disabled}
+                  // A pending tool-call consent is the user's REQUIRED response, so it
+                  // must stay interactive even while the turn is `disabled` (= sending).
+                  // The turn is "sending" *because* it awaits this consent — gating the
+                  // consent buttons on `disabled` deadlocked the orchestrator (could not
+                  // approve -> turn never ends -> never un-disables). See Message.test.tsx.
+                  disabled={false}
                   onApprove={() => void onResolveToolCall?.(seg.toolCallId, 'approve')}
                   onEditApprove={(args) => void onResolveToolCall?.(seg.toolCallId, 'approve', args)}
                   onDecline={() => void onResolveToolCall?.(seg.toolCallId, 'decline')}

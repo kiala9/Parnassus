@@ -85,6 +85,33 @@ describe('Message.tsx - assistant segments', () => {
     expect(onResolveToolCall).toHaveBeenCalledWith('c1', 'approve')
   })
 
+  it('keeps pending tool-call consent INTERACTIVE while the turn is in-flight (disabled=true)', () => {
+    // Regression: the orchestrator turn stays `sending`/`disabled` for its whole
+    // life — INCLUDING while it awaits this consent. Gating the consent buttons on
+    // `disabled` deadlocked it: you could not approve because the turn was "sending",
+    // but it was "sending" because it was waiting for your approval.
+    const onResolveToolCall = vi.fn()
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [
+        {
+          kind: 'toolCall',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: '出第 2-6 章细纲',
+          args: { chapterRange: '2-6', brief: 'x' },
+          state: 'pending',
+        },
+      ],
+      pending: true,
+    } as ChatMessage
+    render(<Message msg={msg} disabled={true} onResolveToolCall={onResolveToolCall} />)
+    const approve = screen.getByRole('button', { name: /同意并执行/ })
+    expect(approve).not.toBeDisabled()
+    fireEvent.click(approve)
+    expect(onResolveToolCall).toHaveBeenCalledWith('c1', 'approve')
+  })
+
   it('toolCall edit path forwards edited args to onResolveToolCall', () => {
     const onResolveToolCall = vi.fn()
     const msg = {
