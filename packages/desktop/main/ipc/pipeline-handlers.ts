@@ -1433,6 +1433,11 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
+    const staged = !resume
+      ? pipeline.runtimeState().stagedOutlines?.find((outline) =>
+          outline.chapter === input.chapter && outline.status === 'staged')
+      : undefined
+
     if (resume) {
       callPipelineSync(() => {
         pipeline.resetAfterAbort()
@@ -1446,6 +1451,10 @@ export async function runFullChapter(
           )
         }
       })
+    } else if (staged) {
+      callPipelineSync(() =>
+        pipeline.skipPlanning(input.chapter, input.tag as ChapterTag | undefined),
+      )
     } else {
       callPipelineSync(() =>
         pipeline.beginChapter(input.chapter, input.tag as ChapterTag | undefined),
@@ -1454,30 +1463,62 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    const plannerState = pipeline.runtimeState()
-    const plannerInput: PlannerInput = buildPlannerInput(plannerState, input.chapter, {
-      ...(input.chapter > 1
-        ? previousChapterExcerpt(internals.snapshotStore, input.chapter)
-        : {}),
-    })
-    const plannerOutput: PlannerOutput = shouldRun('planning')
+    const runPlanning = shouldRun('planning') && !staged
+    const plannerOutput: PlannerOutput = runPlanning
       ? await callPipeline(
-          () => pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>,
+          () => {
+            const plannerInput: PlannerInput = buildPlannerInput(
+              pipeline.runtimeState(),
+              input.chapter,
+              {
+                ...(input.chapter > 1
+                  ? previousChapterExcerpt(internals.snapshotStore, input.chapter)
+                  : {}),
+              },
+            )
+            return pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>
+          },
         )
+      : staged
+        ? ({
+            body: staged.memo,
+            frontmatter: {
+              chapter: staged.chapter,
+              goal: staged.goal,
+              isGoldenOpening: staged.isGoldenOpening,
+              ...(staged.chapterTag ? { chapterTag: staged.chapterTag } : {}),
+              threadRefs: staged.threadRefs,
+            },
+            rawResponse: staged.memo,
+          } as PlannerOutput)
       : ({ body: resume?.products.memo ?? '' } as PlannerOutput)
-    if (shouldRun('planning')) {
+    if (runPlanning || staged) {
       recordCheckpoint('planning', 'planner', 'plan', plannerOutput, plannerOutput.body)
     }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    if (shouldRun('planning')) {
+    if (runPlanning) {
       callPipelineSync(() => pipeline.approvePlanMemo('system'))
       broadcast(win, 'event:gate-auto-approved', {
         runId,
         gate: 'plan',
         chapter: input.chapter,
       })
+    } else if (staged) {
+      broadcast(win, 'event:staged-outline-claimed', {
+        runId,
+        chapter: input.chapter,
+      })
+      callPipelineSync(() =>
+        pipeline.applyStagedOutlineDelta({
+          chapter: input.chapter,
+          stagedOutlineOps: {
+            upsert: [],
+            setStatus: [{ chapter: input.chapter, status: 'consumed' }],
+          },
+        }),
+      )
     }
 
     const composerInput: ComposerInput & { runId: string } = {

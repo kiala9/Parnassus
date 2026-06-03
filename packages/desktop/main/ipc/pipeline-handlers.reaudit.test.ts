@@ -8,6 +8,7 @@ import {
   InMemoryRunArchiveStore,
   type Pipeline,
 } from '@muses/writing-core'
+import type { RuntimeStateDelta } from '@muses/writing-contracts'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
   BookBibleDraft,
@@ -544,10 +545,18 @@ type FullChapterPipeline = {
   bus: EventBus
   runArchiveStore: InMemoryRunArchiveStore
   snapshotStore: { get: ReturnType<typeof vi.fn> }
+  runtimeState: ReturnType<typeof vi.fn>
   resetAfterAbort: ReturnType<typeof vi.fn>
   setRouteOverrideForRun: ReturnType<typeof vi.fn>
   setResumeContinuation: ReturnType<typeof vi.fn>
   phase: ReturnType<typeof vi.fn>
+  beginChapter: ReturnType<typeof vi.fn>
+  skipPlanning: ReturnType<typeof vi.fn>
+  plan: ReturnType<typeof vi.fn>
+  approvePlanMemo: ReturnType<typeof vi.fn>
+  applyStagedOutlineDelta: ReturnType<typeof vi.fn>
+  compose: ReturnType<typeof vi.fn>
+  write: ReturnType<typeof vi.fn>
 }
 
 function nonBlankRuntimeState() {
@@ -604,6 +613,8 @@ function makeFullChapterPipeline(options: {
   store: InMemoryRunArchiveStore
   runtimeState?: () => unknown
   plan?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+  applyStagedOutlineDelta?: (delta: RuntimeStateDelta) => unknown
+  compose?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   write?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   extract?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   reconcile?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
@@ -642,6 +653,7 @@ function makeFullChapterPipeline(options: {
     resetAfterAbort: vi.fn(() => { phase = 'idle' }),
     rehydrateForRetry: vi.fn((input: { targetPhase: string }) => { transitionTo(input.targetPhase) }),
     beginChapter: vi.fn(() => { transitionTo('awaiting_plan') }),
+    skipPlanning: vi.fn(() => { transitionTo('awaiting_compose') }),
     plan: vi.fn(async (input: unknown, signal?: AbortSignal) => {
       transitionTo('planning')
       const result = options.plan
@@ -651,10 +663,16 @@ function makeFullChapterPipeline(options: {
       return result
     }),
     approvePlanMemo: vi.fn(() => { transitionTo('awaiting_compose') }),
-    compose: vi.fn(async () => {
+    applyStagedOutlineDelta: vi.fn((delta: RuntimeStateDelta) =>
+      options.applyStagedOutlineDelta?.(delta) ?? options.runtimeState?.() ?? nonBlankRuntimeState(),
+    ),
+    compose: vi.fn(async (input: unknown, signal?: AbortSignal) => {
       transitionTo('composing')
+      const result = options.compose
+        ? await options.compose(input, signal)
+        : { sources: [], assembledContext: 'ctx' }
       transitionTo('awaiting_write')
-      return { sources: [], assembledContext: 'ctx' }
+      return result
     }),
     write: vi.fn(async (input: unknown, signal?: AbortSignal) => {
       transitionTo('writing')
@@ -927,6 +945,177 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(plannerInputSeen.recentSummaries).not.toContain('第4章：第4章事件')
     expect(plannerInputSeen.relevantThreads).toContain('H-active（progressing）：旧矿路有人盯梢')
     expect(plannerInputSeen.recyclableHooks).toContain('H-stale：铜牌背面的裂纹')
+  })
+
+  it('fresh run with a staged outline skips the planner via skipPlanning and uses the memo', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let composeInputSeen: any = null
+    let writerInputSeen: any = null
+    const applyStagedOutlineDelta = vi.fn()
+    const runtimeState = {
+      ...nonBlankRuntimeState(),
+      stagedOutlines: [{
+        chapter: 12,
+        memo: 'STAGED',
+        goal: 'staged goal',
+        isGoldenOpening: true,
+        chapterTag: 'opening',
+        threadRefs: ['h1'],
+        status: 'staged',
+        stagedAtChapter: 8,
+        stagedAt: '2026-06-03T00:00:00.000Z',
+      }],
+    }
+    const pipeline = makeFullChapterPipeline({
+      store,
+      runtimeState: () => runtimeState,
+      applyStagedOutlineDelta,
+      compose: async (input) => {
+        composeInputSeen = input
+        return { sources: [], assembledContext: 'ctx' }
+      },
+      write: async (input) => {
+        writerInputSeen = input
+        return { chapterTitle: 'T', chapterText: '正文' }
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12, tag: 'opening' }) as { runId: string }
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(pipeline.skipPlanning).toHaveBeenCalledWith(12, 'opening')
+    expect(pipeline.beginChapter).not.toHaveBeenCalled()
+    expect(pipeline.plan).not.toHaveBeenCalled()
+    expect(pipeline.approvePlanMemo).not.toHaveBeenCalled()
+    expect(pipeline.compose).toHaveBeenCalledTimes(1)
+    expect(composeInputSeen.plan).toMatchObject({
+      body: 'STAGED',
+      frontmatter: {
+        chapter: 12,
+        goal: 'staged goal',
+        isGoldenOpening: true,
+        chapterTag: 'opening',
+        threadRefs: ['h1'],
+      },
+      rawResponse: 'STAGED',
+    })
+    expect(writerInputSeen.memo).toBe('STAGED')
+    const planCheckpoint = store.readCheckpoints(runId).find((c) => c.productKind === 'plan')
+    expect(planCheckpoint).toBeDefined()
+    expect(store.readCheckpointProduct(runId, planCheckpoint!.productRef)).toMatchObject({
+      body: 'STAGED',
+    })
+    expect(findBroadcastPayload('event:staged-outline-claimed')).toMatchObject({
+      runId,
+      chapter: 12,
+    })
+    expect(applyStagedOutlineDelta).toHaveBeenCalledWith({
+      chapter: 12,
+      stagedOutlineOps: {
+        upsert: [],
+        setStatus: [{ chapter: 12, status: 'consumed' }],
+      },
+    })
+    const phases = fakeBroadcast.mock.calls
+      .filter(([, channel]) => channel === 'event:pipeline-phase')
+      .map(([, , payload]) => (payload as RendererEvents['event:pipeline-phase']).phase)
+    expect(phases).toContain('awaiting_compose')
+    expect(phases).toContain('composing')
+  })
+
+  it('fresh run without a staged outline runs the planner as before', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const applyStagedOutlineDelta = vi.fn()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      runtimeState: () => ({ ...nonBlankRuntimeState(), stagedOutlines: [] }),
+      applyStagedOutlineDelta,
+      plan: async () => ({ body: 'FRESH PLAN' }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(pipeline.plan).toHaveBeenCalledTimes(1)
+    expect(pipeline.beginChapter).toHaveBeenCalledWith(12, undefined)
+    expect(pipeline.skipPlanning).not.toHaveBeenCalled()
+    expect(pipeline.approvePlanMemo).toHaveBeenCalledWith('system')
+    expect(applyStagedOutlineDelta).not.toHaveBeenCalled()
+    expect(findBroadcastPayload('event:staged-outline-claimed')).toBeUndefined()
+  })
+
+  it('resume run ignores staged outlines and keeps the resume memo', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let state: unknown = { ...nonBlankRuntimeState(), stagedOutlines: [] }
+    let writeCalls = 0
+    const writerInputs: any[] = []
+    const applyStagedOutlineDelta = vi.fn()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      runtimeState: () => state,
+      applyStagedOutlineDelta,
+      plan: async () => ({ body: 'RESUME MEMO' }),
+      write: async (input) => {
+        writerInputs.push(input)
+        writeCalls += 1
+        if (writeCalls === 1) {
+          throw new Error('WriterAgent: runtime result rejected (stopReason=length)')
+        }
+        return { chapterTitle: 'T', chapterText: '完整正文'.repeat(80) }
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+    expect(store.readMeta(runId).status).toBe('staged')
+    expect(store.readMeta(runId).staged?.phase).toBe('writing')
+
+    state = {
+      ...nonBlankRuntimeState(),
+      stagedOutlines: [{
+        chapter: 12,
+        memo: 'STAGED SHOULD NOT WIN',
+        goal: 'staged goal',
+        isGoldenOpening: false,
+        threadRefs: [],
+        status: 'staged',
+        stagedAtChapter: 8,
+        stagedAt: '2026-06-03T00:00:00.000Z',
+      }],
+    }
+    vi.mocked(pipeline.plan).mockClear()
+    vi.mocked(pipeline.beginChapter).mockClear()
+    vi.mocked(pipeline.skipPlanning).mockClear()
+    vi.mocked(pipeline.approvePlanMemo).mockClear()
+    applyStagedOutlineDelta.mockClear()
+    fakeBroadcast.mockClear()
+
+    const resume = handlers.get('pipeline:resume-staged-run')!
+    await resume(null, { runId })
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(pipeline.plan).not.toHaveBeenCalled()
+    expect(pipeline.beginChapter).not.toHaveBeenCalled()
+    expect(pipeline.skipPlanning).not.toHaveBeenCalled()
+    expect(pipeline.approvePlanMemo).not.toHaveBeenCalled()
+    expect(writerInputs.at(-1)?.memo).toBe('RESUME MEMO')
+    expect(applyStagedOutlineDelta).not.toHaveBeenCalled()
+    expect(findBroadcastPayload('event:staged-outline-claimed')).toBeUndefined()
   })
 
   it('Bug3: run gate revises with block+warn issues via auto mode, then re-audits', async () => {

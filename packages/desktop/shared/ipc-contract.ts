@@ -784,6 +784,10 @@ export interface RendererEvents {
     runId: string
     chapter: number
   } & RunStagedInfo
+  'event:staged-outline-claimed': {
+    runId: string
+    chapter: number
+  }
   'event:run-purged': {
     runId: string
     chapter: number
