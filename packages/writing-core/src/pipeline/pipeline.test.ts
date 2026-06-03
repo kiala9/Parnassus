@@ -891,8 +891,8 @@ describe("Pipeline.rewind archive integration", () => {
         archiveStore,
       });
 
-      // Commit three chapters directly through the snapshot store — same
-      // pattern the omo-adapter smoke test uses to sidestep a full cycle.
+      // Commit three chapters directly through the snapshot store to
+      // sidestep a full pipeline cycle in this test.
       const truthAt = (n: number): RuntimeState => ({
         ...emptyRuntimeState(),
         worldClock: { currentChapter: n },

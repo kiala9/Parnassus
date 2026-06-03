@@ -3,11 +3,13 @@
 > **目的**：记录 brainstorming 阶段对子项目的设计讨论与已锁的决策。会话被
 > compact 后从这里恢复全貌。
 >
-> **完成的 P0-P3 工作**（已落地代码 + 测试）：见根目录 README / `O.I.md`
+> **完成的 P0-P3 工作**（已落地代码 + 测试）：见根目录 README
 > 与 `TaskList` 任务 #1-26。
 >
 > **本文档跟踪的是**：在与用户多轮 brainstorming 中暴露出来的、**尚未实施
 > 的设计议题**（A-L），以及为什么这么拆。
+>
+> **2026-06-03 更新**：`omo-adapter`（OpenCode/OmO 插件适配）已删除 —— Parnassus 为单一产品目标。下文凡涉 OmO / OpenCode / `.opencode` / SubagentClient 的内容，保留作**历史设计 rationale**（含 router 范式对比、Spike#26 发现等通用教训），不代表当前代码结构。决策见 `cadence/streaming/2026-06-03-drop-omo-adapter.md`。
 
 ---
 
