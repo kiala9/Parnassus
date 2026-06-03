@@ -1970,5 +1970,6 @@ function emptyState(): RuntimeState {
     temporalFacts: [],
     factUsageStats: {},
     decisions: [],
+    tasteRules: [],
   };
 }
