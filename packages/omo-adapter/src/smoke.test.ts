@@ -171,7 +171,7 @@ const RECONCILER_CANNED = JSON.stringify({
   rationale: "H001 推进到 near_payoff；新角色 lin-qiu 入库；残纸记入备注。",
 });
 
-// Subproject F: the auditor split into 4 modules. Per-module canned
+// Subproject F/PM-6: the auditor split into 5 modules. Per-module canned
 // responses below; the union of issues should preserve the original
 // "1 info + 1 warn" shape that the rest of the smoke test asserts on.
 const AUDITOR_PROSE_SURFACE_CANNED = JSON.stringify({
@@ -212,6 +212,12 @@ const AUDITOR_STRUCTURAL_CANNED = JSON.stringify({
     },
   ],
   summary: "1 info。",
+});
+const AUDITOR_FAIR_PLAY_CANNED = JSON.stringify({
+  passed: true,
+  overall_score: 92,
+  issues: [],
+  summary: "fair-play 通过。",
 });
 
 const ARCHITECT_CANNED = `=== SECTION: story_frame ===
@@ -429,7 +435,7 @@ function buildHarness(opts: {
     .whenAgent("你是一位专业的中文网文作家", WRITER_CANNED)
     .whenAgent("你是事实抓取专家", EXTRACTOR_CANNED)
     .whenAgent("你是状态对账师", RECONCILER_CANNED)
-    // Subproject F: 4 auditor sub-module mocks, one per module.
+    // Subproject F/PM-6: 5 auditor sub-module mocks, one per module.
     .whenAgent("你是中文网文 prose-surface 审稿子模块", AUDITOR_PROSE_SURFACE_CANNED)
     .whenAgent(
       "你是中文网文 memo-compliance 审稿子模块",
@@ -437,6 +443,7 @@ function buildHarness(opts: {
     )
     .whenAgent("你是中文网文 continuity 审稿子模块", AUDITOR_CONTINUITY_CANNED)
     .whenAgent("你是中文网文 structural 审稿子模块", AUDITOR_STRUCTURAL_CANNED)
+    .whenAgent("fair-play 审稿子模块", AUDITOR_FAIR_PLAY_CANNED)
     .whenAgent("你是一位严谨的中文网文改稿编辑", REVISER_CANNED)
     .whenAgent("你是这本小说的卷宗整理人", CONSOLIDATOR_CANNED)
     .whenAgent("你是这本书的总架构师", ARCHITECT_CANNED);
@@ -621,8 +628,8 @@ describe("Muses omo-adapter P1 smoke", () => {
       expect(session?.pipeline.phase()).toBe("completed");
       expect(session?.snapshotStore.list()).toHaveLength(1);
       const llmCalls = session!.eventBus.historyOf("llm.call");
-      // Subproject F: 5 → 8 agent calls (auditor split into 4 modules).
-      // The 4 module agents are dispatched in parallel via Promise.all, so
+      // Subproject F/PM-6: 5 → 9 agent calls (auditor split into 5 modules).
+      // The 5 module agents are dispatched in parallel via Promise.all, so
       // their relative order is non-deterministic; we assert by content,
       // not position.
       expect(llmCalls.slice(0, 4).map((e) => e.agent)).toEqual([
@@ -638,6 +645,7 @@ describe("Muses omo-adapter P1 smoke", () => {
           "auditor-memo-compliance",
           "auditor-continuity",
           "auditor-structural",
+          "auditor-fair-play",
         ]),
       );
       // Persistent SnapshotStore should have written .swarm/chapters/0001 to disk.
@@ -672,10 +680,10 @@ describe("Muses omo-adapter P1 smoke", () => {
       );
       expect(existsSync(promptsDir)).toBe(true);
       const promptFiles = readdirSync(promptsDir);
-      // Subproject F: 5 → 8 LLM calls in the canonical chain. The auditor
-      // now fans out to 4 module sub-agents, each writing its own verbose
-      // dump (planner / writer / extractor / reconciler + 4× auditor-*).
-      expect(promptFiles).toHaveLength(8);
+      // Subproject F/PM-6: 5 → 9 LLM calls in the canonical chain. The auditor
+      // now fans out to 5 module sub-agents, each writing its own verbose
+      // dump (planner / writer / extractor / reconciler + 5× auditor-*).
+      expect(promptFiles).toHaveLength(9);
       // Each file is valid JSON with a matching event + raw messages +
       // raw response. Spot-check the writer dump.
       const writerDump = promptFiles
@@ -712,12 +720,13 @@ describe("Muses omo-adapter P1 smoke", () => {
       expect(cost.perAgent.extractor?.callCount).toBe(1);
       expect(cost.perAgent.reconciler?.callCount).toBe(1);
       // Subproject F: the umbrella "auditor" no longer makes its own LLM call;
-      // each of the 4 module agents is accounted for separately.
+      // each of the 5 module agents is accounted for separately.
       expect(cost.perAgent["auditor-prose-surface"]?.callCount).toBe(1);
       expect(cost.perAgent["auditor-memo-compliance"]?.callCount).toBe(1);
       expect(cost.perAgent["auditor-continuity"]?.callCount).toBe(1);
       expect(cost.perAgent["auditor-structural"]?.callCount).toBe(1);
-      expect(cost.perChapter[1]?.callCount).toBe(8);
+      expect(cost.perAgent["auditor-fair-play"]?.callCount).toBe(1);
+      expect(cost.perChapter[1]?.callCount).toBe(9);
 
       const beginNextRes = await tools["muses_begin_chapter"]!.execute(
         { chapter: 2, chapterTag: "buildup" },
@@ -1828,7 +1837,7 @@ describe("Muses omo-adapter P1 smoke", () => {
         );
 
         // Only extractor LLM call missing — auditor ran (no planner/writer).
-        // Subproject F: auditor fans out to 4 module agents, but the umbrella
+        // Subproject F/PM-6: auditor fans out to 5 module agents, but the umbrella
         // "auditor" name no longer appears in llm.call.agent. We check for
         // ANY auditor-* agent instead.
         const calls = session.eventBus.historyOf("llm.call");
@@ -1921,7 +1930,7 @@ describe("Muses omo-adapter P1 smoke", () => {
       });
     });
 
-    it("default profile (no arg) runs all 4 modules", async () => {
+    it("default profile (no arg) runs all 5 modules", async () => {
       await withTempDir(async (dir) => {
         const bookId = "book-profile-default";
         writeMusesConfig(dir, { bookId, chapterWordCount: 1200 });
@@ -1946,13 +1955,14 @@ describe("Muses omo-adapter P1 smoke", () => {
         const newCalls = session.eventBus
           .historyOf("llm.call")
           .slice(beforeCount);
-        expect(newCalls).toHaveLength(4);
+        expect(newCalls).toHaveLength(5);
         expect(new Set(newCalls.map((c) => c.agent))).toEqual(
           new Set([
             "auditor-prose-surface",
             "auditor-memo-compliance",
             "auditor-continuity",
             "auditor-structural",
+            "auditor-fair-play",
           ]),
         );
       });
@@ -1990,11 +2000,11 @@ describe("Muses omo-adapter P1 smoke", () => {
         const out = output(auditRes);
         expect(out).toMatch(/upgraded profile from 'prose-only' to 'full'/i);
         expect(out).toContain("chapterTag was 'climax'");
-        // All 4 modules ran despite prose-only request.
+        // All 5 modules ran despite prose-only request.
         const newCalls = session.eventBus
           .historyOf("llm.call")
           .slice(beforeCount);
-        expect(newCalls).toHaveLength(4);
+        expect(newCalls).toHaveLength(5);
       });
     });
   });
