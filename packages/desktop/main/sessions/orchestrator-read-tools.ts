@@ -1,5 +1,5 @@
 import {
-  retrieve, compileContext, type RankedFact,
+  retrieve, compileContext, effectiveTasteRules, type RankedFact,
 } from '@muses/writing-core'
 import type { RuntimeState, ContextItem } from '@muses/writing-contracts'
 
@@ -79,7 +79,7 @@ function getRecentDecisions(args: { limit?: number; kind?: string; status?: stri
 
 function getTasteRules(args: { category?: string; status?: string }, ctx: ReadToolContext): ReadToolResult {
   const status = args.status ?? 'active'
-  let rules = (ctx.state.tasteRules ?? []).filter((r) => r.status === status)
+  let rules = effectiveTasteRules(ctx.state).filter((r) => r.status === status)
   if (args.category) rules = rules.filter((r) => r.category === args.category)
   const lines = rules.map((r) => `- [${r.severity}·${r.category}] ${r.text}${r.bannedTokens.length ? `（禁用：${r.bannedTokens.join('、')}）` : ''}`)
   return { text: lines.join('\n') || '（暂无口味规则）', usedFactIds: [] }

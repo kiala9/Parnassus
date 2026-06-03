@@ -77,3 +77,9 @@ it("PM-5b getTasteRules returns active rules text", () => {
   expect(out.text).toContain("仿佛");
   expect(out.text).not.toContain("废弃口味");
 });
+
+it("PM-5b getTasteRules returns computed corpus rules when the ledger is empty", () => {
+  const out = executeReadTool("getTasteRules", {}, { state: emptyRuntimeState(), currentChapter: 9 });
+  expect(out.text).toContain("禁用 AI 腔单字");
+  expect(out.text).toContain("涌");
+});
