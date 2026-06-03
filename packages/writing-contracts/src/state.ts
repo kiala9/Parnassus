@@ -274,6 +274,30 @@ export const SecretSchema = z.object({
 export type Secret = z.infer<typeof SecretSchema>;
 
 // ---------------------------------------------------------------------------
+// Staged outlines — planner memos authored out-of-band by the orchestrator
+// `plan` tool and consumed later by the normal chapter run.
+// ---------------------------------------------------------------------------
+
+export const StagedOutlineStatusSchema = z.enum(["staged", "consumed"]);
+export type StagedOutlineStatus = z.infer<typeof StagedOutlineStatusSchema>;
+
+export const StagedOutlineSchema = z.object({
+  chapter: ChapterNumberSchema,
+  memo: z.string(),
+  // Planner frontmatter flattened so writing-contracts stays decoupled from
+  // writing-agents' PlannerOutput type.
+  goal: z.string(),
+  isGoldenOpening: z.boolean().default(false),
+  chapterTag: z.string().optional(),
+  threadRefs: z.array(z.string()).default([]),
+  brief: z.string().optional(),
+  status: StagedOutlineStatusSchema.default("staged"),
+  stagedAtChapter: ChapterNumberSchema,
+  stagedAt: z.string(),
+});
+export type StagedOutline = z.infer<typeof StagedOutlineSchema>;
+
+// ---------------------------------------------------------------------------
 // Full state
 // ---------------------------------------------------------------------------
 
@@ -384,6 +408,12 @@ export const RuntimeStateSchema = z.object({
    * default-[] so pre-PM-6 truth.json (incl. raw-cast hydrate) loads unchanged.
    */
   secrets: z.array(SecretSchema).default([]),
+
+  /**
+   * Staged chapter outlines authored by the orchestrator `plan` tool. Optional/
+   * default-[] so pre-feature truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  stagedOutlines: z.array(StagedOutlineSchema).default([]),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -455,6 +485,14 @@ export const SecretOpsSchema = z.object({
 });
 export type SecretOps = z.infer<typeof SecretOpsSchema>;
 
+export const StagedOutlineOpsSchema = z.object({
+  upsert: z.array(StagedOutlineSchema).default([]),
+  setStatus: z
+    .array(z.object({ chapter: ChapterNumberSchema, status: StagedOutlineStatusSchema }))
+    .default([]),
+});
+export type StagedOutlineOps = z.infer<typeof StagedOutlineOpsSchema>;
+
 /**
  * One consolidation op: remove every summary whose `chapter` is in
  * `removeChapters`, then append `appendSummary` (which should normally
@@ -486,6 +524,7 @@ export const RuntimeStateDeltaSchema = z.object({
   decisionOps: DecisionOpsSchema.optional(),
   tasteRuleOps: TasteRuleOpsSchema.optional(),
   secretOps: SecretOpsSchema.optional(),
+  stagedOutlineOps: StagedOutlineOpsSchema.optional(),
   notes: z.array(z.string()).default([]),
 });
 
@@ -519,6 +558,7 @@ export function emptyRuntimeState(): RuntimeState {
     decisions: [],
     tasteRules: [],
     secrets: [],
+    stagedOutlines: [],
   };
 }
 

@@ -9,6 +9,7 @@ import {
   TasteRuleSchema,
   SecretSchema,
   SecretOpsSchema,
+  StagedOutlineSchema,
   RuntimeStateSchema,
   RuntimeStateDeltaSchema,
   emptyRuntimeState,
@@ -196,6 +197,47 @@ describe("PM-6 Secret", () => {
     });
     expect(keys).toContain("secrets/secret_1");
     expect(keys).toContain("secrets/secret_2");
+  });
+});
+
+describe("StagedOutline", () => {
+  it("StagedOutlineSchema parses a full staged outline", () => {
+    const outline = StagedOutlineSchema.parse({
+      chapter: 3,
+      memo: "body",
+      goal: "g",
+      isGoldenOpening: false,
+      threadRefs: [],
+      status: "staged",
+      stagedAtChapter: 1,
+      stagedAt: "2026-06-03T00:00:00Z",
+    });
+
+    expect(outline.chapter).toBe(3);
+    expect(outline.status).toBe("staged");
+  });
+
+  it("RuntimeStateDelta accepts stagedOutlineOps", () => {
+    const delta = RuntimeStateDeltaSchema.parse({
+      chapter: 1,
+      stagedOutlineOps: {
+        upsert: [],
+        setStatus: [{ chapter: 3, status: "consumed" }],
+      },
+    });
+
+    expect(delta.stagedOutlineOps?.setStatus[0]?.chapter).toBe(3);
+  });
+
+  it("RuntimeState defaults stagedOutlines to []", () => {
+    const state = RuntimeStateSchema.parse({
+      worldClock: { currentChapter: 0 },
+      characters: [],
+      hooks: [],
+      summaries: [],
+    });
+
+    expect(state.stagedOutlines).toEqual([]);
   });
 });
 
