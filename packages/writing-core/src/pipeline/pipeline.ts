@@ -320,6 +320,56 @@ export class Pipeline {
     return next;
   }
 
+  /**
+   * PM-5b: apply an out-of-band taste-rule delta (recordTaste / seeding) and
+   * persist it immediately — mirrors applyDecisionDelta.
+   */
+  applyTasteDelta(delta: RuntimeStateDelta): RuntimeState {
+    const next = applyDelta(this.state, delta);
+    this.state = next;
+    const chapterNumber = this.chapter();
+    const existing = this.snapshotStore.get(chapterNumber);
+    this.snapshotStore.commit({
+      chapter: chapterNumber,
+      text: existing?.text ?? "",
+      truth: next,
+      candidates: existing?.candidates,
+      traces: existing?.traces ?? [],
+      committedAt: nowIso(),
+      promptVersions: {},
+    });
+    for (const t of delta.tasteRuleOps?.upsert ?? []) {
+      this.bus.emit({
+        type: "taste.lifecycle",
+        eventId: genId("taste"),
+        timestamp: nowIso(),
+        bookId: this.bookId,
+        chapter: chapterNumber,
+        tasteRuleId: t.id,
+        text: t.text,
+        category: t.category,
+        action: t.source === "seeded" ? "seeded" : "recorded",
+        actor: "orchestrator",
+      });
+    }
+    for (const s of delta.tasteRuleOps?.setStatus ?? []) {
+      const t = next.tasteRules.find((x) => x.id === s.id);
+      this.bus.emit({
+        type: "taste.lifecycle",
+        eventId: genId("taste"),
+        timestamp: nowIso(),
+        bookId: this.bookId,
+        chapter: chapterNumber,
+        tasteRuleId: s.id,
+        text: t?.text ?? "",
+        category: t?.category ?? "ai-tell",
+        action: "retracted",
+        actor: "orchestrator",
+      });
+    }
+    return next;
+  }
+
   get eventBus(): EventBus {
     return this.bus;
   }
