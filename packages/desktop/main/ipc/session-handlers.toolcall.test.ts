@@ -8,7 +8,7 @@ import {
   MockAgentRuntime,
   type AgentRuntimeRequest,
 } from '@muses/writing-core'
-import { emptyRuntimeState, type RuntimeStateDelta } from '@muses/writing-contracts'
+import { emptyRuntimeState, type RuntimeState, type RuntimeStateDelta } from '@muses/writing-contracts'
 
 type IpcHandler = (event: unknown, input: unknown) => unknown | Promise<unknown>
 
@@ -38,7 +38,7 @@ vi.mock('electron', () => ({
 
 vi.mock('../book/book-manager', () => ({ bookManager: bookManagerMock }))
 
-import { wireSessionHandlers } from './session-handlers'
+import { dispatchStandalone, wireSessionHandlers } from './session-handlers'
 
 describe('session-handlers orchestrator tool-call gate', () => {
   let tmp: string
@@ -128,6 +128,41 @@ describe('session-handlers orchestrator tool-call gate', () => {
     }
   }
 
+  function plannerRuntimeState(): RuntimeState {
+    return {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 8 },
+      bookBible: {
+        storyFrame: '灵脉纪元',
+        volumeMap: '',
+        roles: '',
+        bookRules: '',
+        rawPendingHooks: '',
+      },
+    }
+  }
+
+  function plannerOutputFor(chapter: number) {
+    return {
+      body: `OUTLINE planner ${chapter}`,
+      frontmatter: {
+        chapter,
+        goal: `g${chapter}`,
+        isGoldenOpening: false,
+        threadRefs: [],
+      },
+    }
+  }
+
+  function bookManagerForPipeline(pipeline: unknown) {
+    return {
+      getCurrent: () => ({
+        summary: { path: join(tmp, 'book'), bookId: 'b1' },
+        pipeline,
+      }),
+    }
+  }
+
   it('surfaces a plan proposal, dispatches on approval, feeds result, and finalizes the resumed assistant text', async () => {
     const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
     const bus = new EventBus()
@@ -164,28 +199,24 @@ describe('session-handlers orchestrator tool-call gate', () => {
       }
       const lastMessage = req.messages.at(-1)?.content ?? ''
       return {
-        content: lastMessage.includes('OUTLINE planner') ? '细纲到位，要继续吗？' : 'missing tool result',
+        content:
+          lastMessage.includes('第 51 章：g51') && lastMessage.includes('第 55 章：g55')
+            ? '细纲到位，要继续吗？'
+            : 'missing tool result',
         sessionId: 's',
       }
     })
-    const dispatchStandalone = vi.fn(async (req: unknown) => ({
-      body: `OUTLINE ${(req as { agent: string }).agent}`,
-    }))
-    const runtimeState = {
-      ...emptyRuntimeState(),
-      worldClock: { currentChapter: 8 },
-      bookBible: {
-        storyFrame: '灵脉纪元',
-        volumeMap: '',
-        roles: '',
-        bookRules: '',
-        rawPendingHooks: '',
-      },
-    }
+    const dispatchStandaloneMock = vi.fn(async (req: unknown) => {
+      const chapter = (req as { input: { chapterNumber: number } }).input.chapterNumber
+      return plannerOutputFor(chapter)
+    })
+    const applyStagedOutlineDelta = vi.fn((delta: RuntimeStateDelta) => runtimeState)
+    const runtimeState = plannerRuntimeState()
     const currentBook = {
       summary: { path: join(tmp, 'book'), bookId: 'b1' },
       pipeline: {
-        dispatchStandalone,
+        dispatchStandalone: dispatchStandaloneMock,
+        applyStagedOutlineDelta,
         runtimeState: () => runtimeState,
       },
     }
@@ -232,10 +263,31 @@ describe('session-handlers orchestrator tool-call gate', () => {
       summary: expect.stringContaining('51-55'),
       args: { chapterRange: '51-55', brief: 'x' },
     })
-    expect(dispatchStandalone).toHaveBeenCalledWith({
-      agent: 'planner',
-      stage: 'planning',
-      input: { chapterRange: '51-55', brief: 'x' },
+    expect(dispatchStandaloneMock).toHaveBeenCalledTimes(5)
+    const calls = dispatchStandaloneMock.mock.calls.map(([req]) => req as {
+      agent: string
+      stage: string
+      chapter: number
+      signal: AbortSignal
+      input: { chapterNumber: number; userContext?: string }
+    })
+    expect(calls.map((c) => c.input.chapterNumber)).toEqual([51, 52, 53, 54, 55])
+    expect(calls.map((c) => c.chapter)).toEqual([51, 52, 53, 54, 55])
+    expect(calls.every((c) => c.agent === 'planner' && c.stage === 'planning')).toBe(true)
+    expect(calls.every((c) => c.input.userContext === 'x')).toBe(true)
+    expect(calls.every((c) => c.signal instanceof AbortSignal)).toBe(true)
+    expect(applyStagedOutlineDelta).toHaveBeenCalledTimes(5)
+    const upserts = applyStagedOutlineDelta.mock.calls.map(
+      ([delta]) => delta.stagedOutlineOps?.upsert[0],
+    )
+    expect(upserts.map((o) => o?.chapter)).toEqual([51, 52, 53, 54, 55])
+    expect(upserts[0]).toMatchObject({
+      chapter: 51,
+      memo: 'OUTLINE planner 51',
+      goal: 'g51',
+      brief: 'x',
+      status: 'staged',
+      stagedAtChapter: 8,
     })
     expect(requests).toHaveLength(2)
     expect(requests[0]!.tools?.map((t) => t.name).sort()).toEqual([
@@ -256,13 +308,110 @@ describe('session-handlers orchestrator tool-call gate', () => {
     expect(requests[0]!.messages[0]!.content).toContain('# 当前项目')
     expect(requests[0]!.messages[0]!.content).toContain('灵脉纪元')
     expect(requests[0]!.messages[0]!.content).toContain('plan(chapterRange, brief)')
-    expect(requests[1]!.messages.at(-1)?.content).toContain('OUTLINE planner')
+    expect(requests[1]!.messages.at(-1)?.content).toContain('第 51 章：g51')
     expect((appended as { assistantMsg: { content: string } }).assistantMsg.content).toBe('细纲到位，要继续吗？')
     expect(statePayloads.some((p) => (p as { state?: string }).state === 'done')).toBe(true)
 
     const final = store.read({ id: sessionId, scope: 'scratch' })!
     const assistant = final.messages.find((m) => m.role === 'assistant')!
     expect(assistant.segments?.some((seg) => seg.kind === 'toolCall' && seg.state === 'done')).toBe(true)
+  })
+
+  it('plan single chapter stages one outline', async () => {
+    const runtimeState = plannerRuntimeState()
+    const dispatchStandaloneMock = vi.fn(async (req: unknown) => {
+      const chapter = (req as { input: { chapterNumber: number } }).input.chapterNumber
+      return plannerOutputFor(chapter)
+    })
+    const applyStagedOutlineDelta = vi.fn((delta: RuntimeStateDelta) => runtimeState)
+    const out = await dispatchStandalone(
+      bookManagerForPipeline({
+        dispatchStandalone: dispatchStandaloneMock,
+        applyStagedOutlineDelta,
+        runtimeState: () => runtimeState,
+      }) as never,
+      'planner',
+      { chapterRange: '2', brief: 'single' },
+      'sess',
+    )
+
+    expect(out.ok).toBe(true)
+    expect(dispatchStandaloneMock).toHaveBeenCalledTimes(1)
+    expect((dispatchStandaloneMock.mock.calls[0]![0] as { input: { chapterNumber: number; userContext?: string } }).input).toMatchObject({
+      chapterNumber: 2,
+      userContext: 'single',
+    })
+    expect(applyStagedOutlineDelta).toHaveBeenCalledTimes(1)
+    expect(applyStagedOutlineDelta.mock.calls[0]![0].stagedOutlineOps?.upsert[0]).toMatchObject({
+      chapter: 2,
+      memo: 'OUTLINE planner 2',
+      goal: 'g2',
+      brief: 'single',
+      status: 'staged',
+    })
+  })
+
+  it('invalid plan range returns an error without dispatching', async () => {
+    const runtimeState = plannerRuntimeState()
+    const dispatchStandaloneMock = vi.fn(async () => plannerOutputFor(2))
+    const applyStagedOutlineDelta = vi.fn((delta: RuntimeStateDelta) => runtimeState)
+
+    const out = await dispatchStandalone(
+      bookManagerForPipeline({
+        dispatchStandalone: dispatchStandaloneMock,
+        applyStagedOutlineDelta,
+        runtimeState: () => runtimeState,
+      }) as never,
+      'planner',
+      { chapterRange: 'nope', brief: 'x' },
+      'sess',
+    )
+
+    expect(out.ok).toBe(false)
+    expect(out.error).toContain('bad chapterRange')
+    expect(dispatchStandaloneMock).not.toHaveBeenCalled()
+    expect(applyStagedOutlineDelta).not.toHaveBeenCalled()
+  })
+
+  it('planner timeout records a failed chapter and returns staged partial results', async () => {
+    vi.useFakeTimers()
+    try {
+      const runtimeState = plannerRuntimeState()
+      const dispatchStandaloneMock = vi.fn((req: unknown) => {
+        const chapter = (req as { input: { chapterNumber: number }; signal: AbortSignal }).input.chapterNumber
+        const signal = (req as { signal: AbortSignal }).signal
+        if (chapter === 2) return Promise.resolve(plannerOutputFor(chapter))
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error(`aborted chapter ${chapter}`)))
+        })
+      })
+      const applyStagedOutlineDelta = vi.fn((delta: RuntimeStateDelta) => runtimeState)
+
+      const pending = dispatchStandalone(
+        bookManagerForPipeline({
+          dispatchStandalone: dispatchStandaloneMock,
+          applyStagedOutlineDelta,
+          runtimeState: () => runtimeState,
+        }) as never,
+        'planner',
+        { chapterRange: '2-3', brief: 'x' },
+        'sess',
+      )
+
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(180_000)
+      const out = await pending
+
+      expect(out.ok).toBe(true)
+      expect(out.result).toMatchObject({
+        staged: [2],
+        failed: [{ chapter: 3, error: 'aborted chapter 3' }],
+      })
+      expect(dispatchStandaloneMock).toHaveBeenCalledTimes(2)
+      expect(applyStagedOutlineDelta).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("PM-5a routes recordDecision to pipeline.applyDecisionDelta", async () => {

@@ -10,19 +10,26 @@ import type {
   FactUsageEvent,
 } from '@muses/writing-core'
 import {
+  buildPlannerInput,
   buildClueDelta,
   buildDecisionDelta,
   buildSecretDelta,
   buildTasteDelta,
   foldUsageEvents,
   genId,
+  parseChapterRange,
   seedDefaultTasteRules,
   type RecordClueArgs,
   type RecordDecisionArgs,
   type RecordSecretArgs,
   type RecordTasteArgs,
 } from '@muses/writing-core'
-import { emptyRuntimeState, type RuntimeState, type RuntimeStateDelta } from '@muses/writing-contracts'
+import {
+  emptyRuntimeState,
+  type RuntimeState,
+  type RuntimeStateDelta,
+  type StagedOutline,
+} from '@muses/writing-contracts'
 import { getModel as piGetModel } from '@earendil-works/pi-ai'
 import type { ReasoningEffort } from '../../shared/session'
 import { resolveDefaultReasoningLevel } from '../providers/reasoning-efforts'
@@ -81,13 +88,28 @@ type StandaloneDispatchStage = 'planning' | 'auditing'
 interface StandalonePipelineLike {
   runtimeState?(): RuntimeState
   applyDecisionDelta?(delta: RuntimeStateDelta): RuntimeState
+  applyStagedOutlineDelta?(delta: RuntimeStateDelta): RuntimeState
   applyTasteDelta?(delta: RuntimeStateDelta): RuntimeState
   applySecretDelta?(delta: RuntimeStateDelta): RuntimeState
   dispatchStandalone(input: {
     agent: DispatchableToolAgent
     stage: StandaloneDispatchStage
+    chapter?: number
+    signal?: AbortSignal
     input: unknown
   }): Promise<unknown>
+}
+
+const PLAN_PER_CHAPTER_TIMEOUT_MS = 180_000
+
+interface PlannerOutputLike {
+  readonly body?: unknown
+  readonly frontmatter?: {
+    readonly goal?: unknown
+    readonly isGoldenOpening?: unknown
+    readonly chapterTag?: unknown
+    readonly threadRefs?: unknown
+  }
 }
 
 // Type-only interfaces matching the shapes we need from existing stores.
@@ -981,7 +1003,47 @@ function resolveModelHandleApi(profile: ProviderLike, modelSlug: string): string
   return 'openai-completions'
 }
 
-async function dispatchStandalone(
+function plannerGoal(out: PlannerOutputLike): string {
+  return typeof out.frontmatter?.goal === 'string' ? out.frontmatter.goal : ''
+}
+
+function buildStagedOutlineDelta(
+  state: RuntimeState,
+  chapter: number,
+  out: PlannerOutputLike,
+  brief: string | undefined,
+): RuntimeStateDelta {
+  const frontmatter = out.frontmatter ?? {}
+  const threadRefs = Array.isArray(frontmatter.threadRefs)
+    ? frontmatter.threadRefs.filter((ref): ref is string => typeof ref === 'string')
+    : []
+  const chapterTag =
+    typeof frontmatter.chapterTag === 'string' && frontmatter.chapterTag.length > 0
+      ? frontmatter.chapterTag
+      : undefined
+  const stagedOutline: StagedOutline = {
+    chapter,
+    memo: typeof out.body === 'string' ? out.body : out.body == null ? '' : String(out.body),
+    goal: plannerGoal(out),
+    isGoldenOpening:
+      typeof frontmatter.isGoldenOpening === 'boolean' ? frontmatter.isGoldenOpening : false,
+    threadRefs,
+    status: 'staged',
+    stagedAtChapter: state.worldClock.currentChapter,
+    stagedAt: new Date().toISOString(),
+    ...(chapterTag ? { chapterTag } : {}),
+    ...(brief ? { brief } : {}),
+  }
+  return {
+    chapter,
+    stagedOutlineOps: {
+      upsert: [stagedOutline],
+      setStatus: [],
+    },
+  }
+}
+
+export async function dispatchStandalone(
   bookManager: BookManagerLike,
   agent: string,
   input: unknown,
@@ -1005,6 +1067,47 @@ async function dispatchStandalone(
   const pipeline = bookManager.getCurrent()?.pipeline
   if (!pipeline) return { ok: false, error: 'no active book' }
   try {
+    if (agent === 'planner') {
+      if (!pipeline.runtimeState || !pipeline.applyStagedOutlineDelta) {
+        return { ok: false, error: 'no active book' }
+      }
+      const args = (input ?? {}) as { chapterRange?: string | number; brief?: unknown }
+      const rangeStr = args.chapterRange === undefined ? '' : String(args.chapterRange)
+      const chapters = parseChapterRange(rangeStr)
+      if (chapters.length === 0) {
+        return { ok: false, error: `bad chapterRange: ${JSON.stringify(args.chapterRange)}` }
+      }
+      const brief = args.brief === undefined ? undefined : String(args.brief)
+      const staged: number[] = []
+      const failed: { chapter: number; error: string }[] = []
+      const previews: string[] = []
+
+      for (const chapter of chapters) {
+        const state = pipeline.runtimeState()
+        const plannerInput = buildPlannerInput(state, chapter, brief ? { brief } : {})
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), PLAN_PER_CHAPTER_TIMEOUT_MS)
+        try {
+          const out = (await pipeline.dispatchStandalone({
+            agent: 'planner',
+            stage: 'planning',
+            input: plannerInput,
+            chapter,
+            signal: controller.signal,
+          })) as PlannerOutputLike
+          pipeline.applyStagedOutlineDelta(buildStagedOutlineDelta(state, chapter, out, brief))
+          staged.push(chapter)
+          previews.push(`第 ${chapter} 章：${plannerGoal(out)}`)
+        } catch (e) {
+          failed.push({ chapter, error: e instanceof Error ? e.message : String(e) })
+        } finally {
+          clearTimeout(timer)
+        }
+      }
+
+      return { ok: true, result: { staged, failed, preview: previews.join('\n') } }
+    }
+
     const result = await pipeline.dispatchStandalone({
       agent,
       stage: agent === 'planner' ? 'planning' : 'auditing',
