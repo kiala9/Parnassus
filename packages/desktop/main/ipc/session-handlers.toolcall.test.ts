@@ -168,10 +168,12 @@ describe('session-handlers orchestrator tool-call gate', () => {
       'getFactsAbout',
       'getProjectContext',
       'getRecentDecisions',
+      'getTasteRules',
       'plan',
       'readBible',
       'readHooksNear',
       'recordDecision',
+      'recordTaste',
     ])
     expect(requests[0]!.messages[0]!.content).toContain('# 当前项目')
     expect(requests[0]!.messages[0]!.content).toContain('灵脉纪元')
@@ -284,5 +286,106 @@ describe('session-handlers orchestrator tool-call gate', () => {
     expect(captured?.decisionOps?.upsert[0]?.text).toBe('先写3章再改')
     expect(captured?.decisionOps?.upsert[0]?.sessionId).toBe(sessionId)
     expect((appended as { assistantMsg: { content: string } }).assistantMsg.content).toBe('已记住。')
+  })
+
+  it("PM-5b routes recordTaste to pipeline.applyTasteDelta with lazy seed", async () => {
+    const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const bus = new EventBus()
+    const provider = {
+      id: 'provider-1',
+      defaultModel: 'gpt-mock',
+      temperature: 0.7,
+      kind: 'custom' as const,
+      baseURL: 'https://example.test/v1',
+      apiKeySource: 'manual' as const,
+      apiKey: 'sk-test',
+      models: [{ slug: 'gpt-mock', name: 'GPT Mock', enabled: true, capabilities: [] }],
+    }
+    const providerStore = {
+      getActive: () => provider,
+      list: () => [provider],
+    }
+    const requests: AgentRuntimeRequest[] = []
+    const runtime = new MockAgentRuntime().setDefault((req: AgentRuntimeRequest) => {
+      requests.push(req)
+      if (requests.length === 1) {
+        return {
+          content: '',
+          sessionId: 's',
+          toolCalls: [
+            {
+              type: 'toolCall',
+              id: 'c-taste',
+              name: 'recordTaste',
+              arguments: { text: '少用比喻', category: 'diction', severity: 'soft' },
+            },
+          ],
+        }
+      }
+      const lastMessage = req.messages.at(-1)?.content ?? ''
+      return {
+        content: lastMessage.includes('已记录口味规则：少用比喻') ? '已记住口味。' : 'missing taste result',
+        sessionId: 's',
+      }
+    })
+    let captured: RuntimeStateDelta | undefined
+    const runtimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 9 },
+    }
+    const pipeline = {
+      runtimeState: () => runtimeState,
+      dispatchStandalone: async () => ({}),
+      applyTasteDelta: (delta: RuntimeStateDelta) => {
+        captured = delta
+        return { ...runtimeState, tasteRules: delta.tasteRuleOps?.upsert ?? [] }
+      },
+    }
+    const currentBook = {
+      summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      pipeline,
+    }
+    bookManagerMock.getCurrent.mockReturnValue(currentBook)
+
+    const proposalPayloads: unknown[] = []
+    const broadcast = vi.fn((channel: string, payload: unknown) => {
+      if (channel === 'event:tool-call-proposal') {
+        proposalPayloads.push(payload)
+        queueMicrotask(() => {
+          void ipcMainMock.invoke('chat:resolve-tool-call', {
+            toolCallId: (payload as { toolCallId: string }).toolCallId,
+            decision: 'approve',
+          })
+        })
+      }
+    })
+
+    wireSessionHandlers({
+      store,
+      bookManager: { getCurrent: () => currentBook } as never,
+      providerStore: providerStore as never,
+      pipelineHost: { buildAgentRuntime: () => runtime },
+      bus,
+      broadcast: broadcast as never,
+    })
+
+    const created = await ipcMainMock.invoke('session:create-scratch', {})
+    const sessionId = (created as { id: string }).id
+    const appended = await ipcMainMock.invoke('session:append-message', {
+      sessionId,
+      text: '这个口味记一下',
+    })
+
+    expect(proposalPayloads).toHaveLength(1)
+    expect(proposalPayloads[0]).toMatchObject({
+      sessionId,
+      toolCallId: 'c-taste',
+      agent: 'orchestrator',
+      summary: expect.stringContaining('少用比喻'),
+      args: { text: '少用比喻', category: 'diction', severity: 'soft' },
+    })
+    expect(captured?.tasteRuleOps?.upsert.some((r) => r.source === 'seeded')).toBe(true)
+    expect(captured?.tasteRuleOps?.upsert.find((r) => r.text === '少用比喻')?.source).toBe('user_declared')
+    expect((appended as { assistantMsg: { content: string } }).assistantMsg.content).toBe('已记住口味。')
   })
 })

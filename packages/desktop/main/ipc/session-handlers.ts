@@ -9,7 +9,15 @@ import type {
   EventBus,
   FactUsageEvent,
 } from '@muses/writing-core'
-import { buildDecisionDelta, foldUsageEvents, genId, type RecordDecisionArgs } from '@muses/writing-core'
+import {
+  buildDecisionDelta,
+  buildTasteDelta,
+  foldUsageEvents,
+  genId,
+  seedDefaultTasteRules,
+  type RecordDecisionArgs,
+  type RecordTasteArgs,
+} from '@muses/writing-core'
 import { emptyRuntimeState, type RuntimeState, type RuntimeStateDelta } from '@muses/writing-contracts'
 import { getModel as piGetModel } from '@earendil-works/pi-ai'
 import type { ReasoningEffort } from '../../shared/session'
@@ -69,6 +77,7 @@ type StandaloneDispatchStage = 'planning' | 'auditing'
 interface StandalonePipelineLike {
   runtimeState?(): RuntimeState
   applyDecisionDelta?(delta: RuntimeStateDelta): RuntimeState
+  applyTasteDelta?(delta: RuntimeStateDelta): RuntimeState
   dispatchStandalone(input: {
     agent: DispatchableToolAgent
     stage: StandaloneDispatchStage
@@ -976,6 +985,9 @@ async function dispatchStandalone(
   if (agent === 'recordDecision') {
     return executeDecision(bookManager, input, sessionId)
   }
+  if (agent === 'recordTaste') {
+    return executeTaste(bookManager, input, sessionId)
+  }
   if (agent !== 'planner' && agent !== 'auditor') {
     return { ok: false, error: `agent not dispatchable: ${agent}` }
   }
@@ -1021,6 +1033,35 @@ function executeDecision(
   })
   pipeline.applyDecisionDelta(delta)
   return { ok: true, result: `已记录决策：${decision.text}` }
+}
+
+function executeTaste(
+  bookManager: BookManagerLike,
+  rawArgs: unknown,
+  _sessionId: string,
+): { ok: boolean; result?: unknown; error?: string } {
+  const pipeline = bookManager.getCurrent()?.pipeline
+  if (!pipeline?.applyTasteDelta || !pipeline.runtimeState) {
+    return { ok: false, error: 'no active book' }
+  }
+  const state = pipeline.runtimeState()
+  const args = (rawArgs ?? {}) as RecordTasteArgs
+  if (!args.text || !args.category || !args.severity) {
+    return { ok: false, error: 'recordTaste requires text + category + severity' }
+  }
+  const now = new Date().toISOString()
+  const { rule, delta } = buildTasteDelta(args, {
+    tasteRuleId: genId('taste'),
+    createdAt: now,
+    decidedAtChapter: state.worldClock.currentChapter,
+  })
+  const hasSeed = (state.tasteRules ?? []).some((r) => r.source === 'seeded')
+  if (!hasSeed) {
+    const seeded = seedDefaultTasteRules({ at: () => now, id: () => genId('taste') })
+    delta.tasteRuleOps!.upsert = [...seeded, ...delta.tasteRuleOps!.upsert]
+  }
+  pipeline.applyTasteDelta(delta)
+  return { ok: true, result: `已记录口味规则：${rule.text}` }
 }
 
 function readSessionByScope(
