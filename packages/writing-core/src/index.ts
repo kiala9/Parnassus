@@ -58,6 +58,12 @@ export {
   type CompileContextInput,
   compileContext,
 } from "./memory/compile.js";
+export {
+  type ParsedRole,
+  parseRoles,
+  protagonistName,
+  extractSection,
+} from "./memory/bible.js";
 export { buildDecisionDelta } from "./memory/decisions.js";
 export type {
   RecordDecisionArgs,
