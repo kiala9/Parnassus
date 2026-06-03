@@ -1,5 +1,5 @@
 import {
-  retrieve, compileContext, effectiveTasteRules, type RankedFact,
+  retrieve, compileContext, effectiveSecrets, effectiveTasteRules, type RankedFact,
 } from '@muses/writing-core'
 import type { RuntimeState, ContextItem } from '@muses/writing-contracts'
 
@@ -85,6 +85,18 @@ function getTasteRules(args: { category?: string; status?: string }, ctx: ReadTo
   return { text: lines.join('\n') || '（暂无口味规则）', usedFactIds: [] }
 }
 
+function getSecrets(args: { status?: string }, ctx: ReadToolContext): ReadToolResult {
+  let secrets = effectiveSecrets(ctx.state)
+  if (args.status) secrets = secrets.filter((s) => s.status === args.status)
+  const lines = secrets.map((s) => {
+    const clues = (s.clues ?? []).length
+      ? s.clues.map((c) => `「${c.text}」(第${c.plantedChapter}章${c.misleading ? '·误导' : ''})`).join('、')
+      : '（无伏笔）'
+    return `- [${s.status}·第${s.revealChapter}章揭] ${s.text}（id=${s.id}）｜伏笔：${clues}`
+  })
+  return { text: lines.join('\n') || '（暂无秘密账本）', usedFactIds: [] }
+}
+
 export function executeReadTool(name: string, rawArgs: unknown, ctx: ReadToolContext): ReadToolResult {
   const args = (rawArgs ?? {}) as Record<string, unknown>
   switch (name) {
@@ -94,6 +106,7 @@ export function executeReadTool(name: string, rawArgs: unknown, ctx: ReadToolCon
     case 'readHooksNear': return readHooksNear(args, ctx)
     case 'getRecentDecisions': return getRecentDecisions(args, ctx)
     case 'getTasteRules': return getTasteRules(args, ctx)
+    case 'getSecrets': return getSecrets(args, ctx)
     default: return { text: `（未知只读工具：${name}）`, usedFactIds: [] }
   }
 }

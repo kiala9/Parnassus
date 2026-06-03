@@ -83,3 +83,61 @@ it("PM-5b getTasteRules returns computed corpus rules when the ledger is empty",
   expect(out.text).toContain("禁用 AI 腔单字");
   expect(out.text).toContain("涌");
 });
+
+it('PM-6 getSecrets returns empty ledger message', () => {
+  const out = executeReadTool('getSecrets', {}, { state: emptyRuntimeState(), currentChapter: 9 })
+  expect(out.text).toBe('（暂无秘密账本）')
+  expect(out.usedFactIds).toEqual([])
+})
+
+it('PM-6 getSecrets renders id, reveal chapter, and clue text', () => {
+  const s = state({
+    secrets: [
+      {
+        id: 'secret-1',
+        text: '凶手是管家老周',
+        kind: 'culprit',
+        revealChapter: 12,
+        status: 'hidden',
+        clues: [
+          { id: 'clue-1', text: '鞋印方向不对', plantedChapter: 3 },
+        ],
+        createdAt: '2026-06-03T00:00:00.000Z',
+      },
+    ],
+  })
+
+  const out = executeReadTool('getSecrets', {}, { state: s, currentChapter: 9 })
+
+  expect(out.text).toContain('id=secret-1')
+  expect(out.text).toContain('第12章揭')
+  expect(out.text).toContain('鞋印方向不对')
+})
+
+it('PM-6 getSecrets filters by status', () => {
+  const s = state({
+    secrets: [
+      {
+        id: 'secret-hidden',
+        text: '未揭晓秘密',
+        revealChapter: 12,
+        status: 'hidden',
+        clues: [],
+        createdAt: '2026-06-03T00:00:00.000Z',
+      },
+      {
+        id: 'secret-revealed',
+        text: '已揭晓秘密',
+        revealChapter: 5,
+        status: 'revealed',
+        clues: [],
+        createdAt: '2026-06-03T00:00:00.000Z',
+      },
+    ],
+  })
+
+  const out = executeReadTool('getSecrets', { status: 'revealed' }, { state: s, currentChapter: 9 })
+
+  expect(out.text).toContain('已揭晓秘密')
+  expect(out.text).not.toContain('未揭晓秘密')
+})

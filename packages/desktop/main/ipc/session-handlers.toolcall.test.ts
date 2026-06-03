@@ -243,11 +243,14 @@ describe('session-handlers orchestrator tool-call gate', () => {
       'getFactsAbout',
       'getProjectContext',
       'getRecentDecisions',
+      'getSecrets',
       'getTasteRules',
       'plan',
       'readBible',
       'readHooksNear',
+      'recordClue',
       'recordDecision',
+      'recordSecret',
       'recordTaste',
     ])
     expect(requests[0]!.messages[0]!.content).toContain('# 当前项目')

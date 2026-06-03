@@ -3,7 +3,14 @@ import { ORCHESTRATOR_TOOLS, READ_TOOLS, isReadTool, modelSupportsTools, summari
 
 describe('orchestrator-tools', () => {
   it('exposes plan, audit, and recordDecision tools', () => {
-    expect(ORCHESTRATOR_TOOLS.map((t) => t.name).sort()).toEqual(['audit', 'plan', 'recordDecision', 'recordTaste'])
+    expect(ORCHESTRATOR_TOOLS.map((t) => t.name).sort()).toEqual([
+      'audit',
+      'plan',
+      'recordClue',
+      'recordDecision',
+      'recordSecret',
+      'recordTaste',
+    ])
   })
 
   it('modelSupportsTools gates by transport api (conservative default false)', () => {
@@ -38,14 +45,16 @@ describe('orchestrator-tools', () => {
 describe('PM-4 read tools', () => {
   it('exposes read tools, all distinct from write tools', () => {
     const names = READ_TOOLS.map((t) => t.name)
-    expect(names).toEqual(['getProjectContext', 'getFactsAbout', 'readBible', 'readHooksNear', 'getRecentDecisions', 'getTasteRules'])
+    expect(names).toEqual(['getProjectContext', 'getFactsAbout', 'readBible', 'readHooksNear', 'getRecentDecisions', 'getTasteRules', 'getSecrets'])
   })
   it('isReadTool classifies read vs write', () => {
     expect(isReadTool('getProjectContext')).toBe(true)
     expect(isReadTool('getTasteRules')).toBe(true)
+    expect(isReadTool('getSecrets')).toBe(true)
     expect(isReadTool('plan')).toBe(false)
     expect(isReadTool('audit')).toBe(false)
     expect(isReadTool('recordTaste')).toBe(false)
+    expect(isReadTool('recordSecret')).toBe(false)
   })
 })
 
@@ -62,3 +71,12 @@ it("PM-5b: recordTaste is consent-gated, getTasteRules is read", () => {
   expect(READ_TOOLS.some((t) => t.name === "getTasteRules")).toBe(true);
   expect(isReadTool("getTasteRules")).toBe(true);
 });
+
+it('PM-6: recordSecret and recordClue are consent-gated with required fields', () => {
+  const recordSecret = ORCHESTRATOR_TOOLS.find((t) => t.name === 'recordSecret')
+  const recordClue = ORCHESTRATOR_TOOLS.find((t) => t.name === 'recordClue')
+  expect(recordSecret).toBeDefined()
+  expect(recordClue).toBeDefined()
+  expect((recordSecret!.parameters as { required?: string[] }).required).toEqual(['text', 'revealChapter'])
+  expect((recordClue!.parameters as { required?: string[] }).required).toEqual(['secretId', 'text', 'plantedChapter'])
+})

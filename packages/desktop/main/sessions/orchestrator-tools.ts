@@ -80,6 +80,35 @@ export const ORCHESTRATOR_TOOLS: Tool[] = [
       required: ['text', 'category', 'severity'],
     } as unknown as Tool['parameters'],
   },
+  {
+    name: 'recordSecret',
+    description:
+      '把本格推理的"被隐藏真相/解答"写入项目记忆：凶手、诡计、动机、隐藏身份等，连同它在第几章对读者揭晓。供 writer 防早泄、auditor 验 fair-play。仅在作者明确确立某条解答时调用；每次调用先征求同意。返回的 id 用于后续 recordClue 挂伏笔。',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '被隐藏的真相，一句话' },
+        revealChapter: { type: 'number', description: '第几章对读者揭晓' },
+        kind: { type: 'string', enum: ['culprit', 'trick', 'motive', 'identity', 'other'] },
+      },
+      required: ['text', 'revealChapter'],
+    } as unknown as Tool['parameters'],
+  },
+  {
+    name: 'recordClue',
+    description:
+      '为某条已记录的真相（secretId）登记一条公平伏笔：在第几章埋设、是否为红鲱鱼（misleading）。fair-play 要求每个解答揭晓前已公平埋过伏笔；红鲱鱼不计公平。仅在作者明确安排伏笔时调用；每次调用先征求同意。',
+    parameters: {
+      type: 'object',
+      properties: {
+        secretId: { type: 'string', description: '所支撑真相的 id（来自 recordSecret / getSecrets）' },
+        text: { type: 'string', description: '伏笔内容' },
+        plantedChapter: { type: 'number', description: '第几章埋设' },
+        misleading: { type: 'boolean', description: 'true = 红鲱鱼，不计入公平埋伏（可选）' },
+      },
+      required: ['secretId', 'text', 'plantedChapter'],
+    } as unknown as Tool['parameters'],
+  },
 ]
 
 export const READ_TOOLS: Tool[] = [
@@ -99,6 +128,9 @@ export const READ_TOOLS: Tool[] = [
   { name: 'getTasteRules',
     description: '列出当前生效的文笔口味规则（去AI味）。只读、自动执行。',
     parameters: { type: 'object', properties: { category: { type: 'string' }, status: { type: 'string' } } } as unknown as Tool['parameters'] },
+  { name: 'getSecrets',
+    description: '列出当前本格秘密&伏笔账本（隐藏真相/揭示章/已埋伏笔，含 id 供 recordClue 引用）。只读、自动执行。',
+    parameters: { type: 'object', properties: { status: { type: 'string', enum: ['hidden', 'revealed'] } } } as unknown as Tool['parameters'] },
 ]
 
 const READ_TOOL_NAMES: ReadonlySet<string> = new Set(READ_TOOLS.map((t) => t.name))
