@@ -458,6 +458,34 @@ describe("Pipeline.skipPlanning (Subproject B)", () => {
   });
 });
 
+describe("Pipeline.applyStagedOutlineDelta", () => {
+  it("persists to the snapshot store", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-staged-outline" });
+    pipe.beginChapter(1);
+
+    pipe.applyStagedOutlineDelta({
+      chapter: 1,
+      stagedOutlineOps: {
+        upsert: [{
+          chapter: 4,
+          memo: "m",
+          goal: "g",
+          isGoldenOpening: false,
+          threadRefs: [],
+          status: "staged",
+          stagedAtChapter: 1,
+          stagedAt: "t",
+        }],
+        setStatus: [],
+      },
+    });
+
+    expect(pipe.runtimeState().stagedOutlines).toHaveLength(1);
+    expect(h.snapshotStore.get(1)?.truth.stagedOutlines?.[0]?.chapter).toBe(4);
+  });
+});
+
 describe("Pipeline.importChapter (Subproject B)", () => {
   it("transitions idle → awaiting_review with text populated", async () => {
     const h = buildHarness();

@@ -392,6 +392,23 @@ export class Pipeline {
     return next;
   }
 
+  applyStagedOutlineDelta(delta: RuntimeStateDelta): RuntimeState {
+    const next = applyDelta(this.state, delta);
+    this.state = next;
+    const chapterNumber = this.chapter();
+    const existing = this.snapshotStore.get(chapterNumber);
+    this.snapshotStore.commit({
+      chapter: chapterNumber,
+      text: existing?.text ?? "",
+      truth: next,
+      candidates: existing?.candidates,
+      traces: existing?.traces ?? [],
+      committedAt: nowIso(),
+      promptVersions: {},
+    });
+    return next;
+  }
+
   get eventBus(): EventBus {
     return this.bus;
   }
@@ -2049,5 +2066,6 @@ function emptyState(): RuntimeState {
     decisions: [],
     tasteRules: [],
     secrets: [],
+    stagedOutlines: [],
   };
 }

@@ -4,6 +4,7 @@ import {
   emptyRuntimeState,
   type RuntimeState,
   type RuntimeStateDelta,
+  type StagedOutline,
   type TemporalFact,
 } from "@muses/writing-contracts";
 
@@ -211,6 +212,20 @@ const baseRule = {
   createdAt: "t",
 };
 
+function stagedOutline(over: Partial<StagedOutline> = {}): StagedOutline {
+  return {
+    chapter: 3,
+    memo: "a",
+    goal: "g",
+    isGoldenOpening: false,
+    threadRefs: [],
+    status: "staged",
+    stagedAtChapter: 1,
+    stagedAt: "t",
+    ...over,
+  };
+}
+
 describe("PM-5b applyDelta tasteRuleOps", () => {
   it("upserts a taste rule", () => {
     const next = applyDelta(emptyRuntimeState(), {
@@ -246,6 +261,71 @@ describe("PM-5b applyDelta tasteRuleOps", () => {
       tasteRuleOps: { upsert: [baseRule], setStatus: [] },
     });
     expect(next.tasteRules).toHaveLength(1);
+  });
+});
+
+describe("applyDelta stagedOutlineOps", () => {
+  it("stagedOutlineOps.upsert adds then replaces by chapter", () => {
+    const s0 = emptyRuntimeState();
+    const s1 = applyDelta(s0, {
+      chapter: 1,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      stagedOutlineOps: { upsert: [stagedOutline()], setStatus: [] },
+    });
+    expect(s1.stagedOutlines).toHaveLength(1);
+
+    const s2 = applyDelta(s1, {
+      chapter: 1,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      stagedOutlineOps: {
+        upsert: [stagedOutline({ memo: "b", goal: "g2" })],
+        setStatus: [],
+      },
+    });
+
+    expect(s2.stagedOutlines).toHaveLength(1);
+    expect(s2.stagedOutlines[0]!.memo).toBe("b");
+  });
+
+  it("stagedOutlineOps.setStatus flips status by chapter", () => {
+    const s0: RuntimeState = {
+      ...emptyRuntimeState(),
+      stagedOutlines: [stagedOutline()],
+    };
+    const s1 = applyDelta(s0, {
+      chapter: 1,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      stagedOutlineOps: {
+        upsert: [],
+        setStatus: [{ chapter: 3, status: "consumed" }],
+      },
+    });
+
+    expect(s1.stagedOutlines[0]!.status).toBe("consumed");
+  });
+
+  it("hydrate guard: state without stagedOutlines does not throw", () => {
+    const raw = { ...emptyRuntimeState() } as Record<string, unknown>;
+    delete raw.stagedOutlines;
+
+    const s1 = applyDelta(raw as never, {
+      chapter: 1,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      stagedOutlineOps: {
+        upsert: [stagedOutline({ chapter: 2 })],
+        setStatus: [],
+      },
+    });
+
+    expect(s1.stagedOutlines).toHaveLength(1);
   });
 });
 

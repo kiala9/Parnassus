@@ -52,6 +52,7 @@ export function applyDelta(
     decisions: [...(current.decisions ?? [])],
     tasteRules: [...(current.tasteRules ?? [])],
     secrets: [...(current.secrets ?? [])],
+    stagedOutlines: [...(current.stagedOutlines ?? [])],
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later
@@ -189,6 +190,18 @@ export function applyDelta(
     for (const st of delta.secretOps.setStatus) {
       const idx = next.secrets.findIndex((x) => x.id === st.id);
       if (idx >= 0) next.secrets[idx] = { ...next.secrets[idx]!, status: st.status };
+    }
+  }
+
+  if (delta.stagedOutlineOps) {
+    for (const o of delta.stagedOutlineOps.upsert) {
+      const idx = next.stagedOutlines.findIndex((x) => x.chapter === o.chapter);
+      if (idx >= 0) next.stagedOutlines[idx] = o;
+      else next.stagedOutlines.push(o);
+    }
+    for (const s of delta.stagedOutlineOps.setStatus) {
+      const idx = next.stagedOutlines.findIndex((x) => x.chapter === s.chapter);
+      if (idx >= 0) next.stagedOutlines[idx] = { ...next.stagedOutlines[idx]!, status: s.status };
     }
   }
 
