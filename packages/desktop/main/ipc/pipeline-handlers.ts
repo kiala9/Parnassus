@@ -13,7 +13,7 @@ import {
   PipelineAbortError,
   STAGE_ORDER,
   applyDelta,
-  buildPlannerContext,
+  buildPlannerInput,
   foldUsageEvents,
   stageOrdinal,
   type FactUsageEvent,
@@ -1455,13 +1455,11 @@ export async function runFullChapter(
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
     const plannerState = pipeline.runtimeState()
-    const plannerInput: PlannerInput = {
-      chapterNumber: input.chapter,
-      ...buildPlannerContext(plannerState, input.chapter),
+    const plannerInput: PlannerInput = buildPlannerInput(plannerState, input.chapter, {
       ...(input.chapter > 1
         ? previousChapterExcerpt(internals.snapshotStore, input.chapter)
         : {}),
-    }
+    })
     const plannerOutput: PlannerOutput = shouldRun('planning')
       ? await callPipeline(
           () => pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>,
