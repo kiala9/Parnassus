@@ -179,6 +179,29 @@ describe("ComposerAgent — Subproject G output", () => {
     expect(result.ruleStack.styleSpec).toEqual([]);
   });
 
+  it("includes active taste rules in styleSpec", async () => {
+    const composer = new ComposerAgent();
+    const ctx = buildCtx();
+    const state: RuntimeState = {
+      ...emptyRuntimeState(),
+      tasteRules: [{
+        id: "t1",
+        text: "少用比喻",
+        category: "diction",
+        severity: "hard",
+        bannedTokens: [],
+        source: "seeded",
+        status: "active",
+        createdAt: "t",
+      }],
+    };
+    const result = (await composer.invoke(
+      buildInput({ runtimeState: state }),
+      ctx,
+    )) as ComposerOutput;
+    expect(result.ruleStack.styleSpec.join("\n")).toContain("少用比喻");
+  });
+
   it("propagates styleAnchors from input to output", async () => {
     const composer = new ComposerAgent();
     const ctx = buildCtx();

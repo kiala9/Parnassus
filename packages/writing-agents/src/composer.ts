@@ -36,6 +36,7 @@ import type {
 } from "@muses/writing-contracts";
 import {
   compileContext,
+  renderTasteSpec,
   type AgentContext,
   type AgentHandler,
 } from "@muses/writing-core";
@@ -148,8 +149,9 @@ export class ComposerAgent
     _ctx: AgentContext,
   ): Promise<ComposerOutput> {
     const atChapter = input.plan.frontmatter.chapter;
+    const state = input.runtimeState;
     const compiled = compileContext({
-      state: input.runtimeState,
+      state,
       plan: input.plan,
       atChapter,
       ...(input.recentChapterCount !== undefined
@@ -164,7 +166,7 @@ export class ComposerAgent
         .filter((i) => i.sourceKind === "summary")
         .map((i) => Number(i.sourceId.split("/")[1])),
     );
-    const recentSummaries = input.runtimeState.summaries.filter((s) =>
+    const recentSummaries = state.summaries.filter((s) =>
       summaryChapters.has(s.chapter),
     );
     const hookIds = new Set(
@@ -172,7 +174,7 @@ export class ComposerAgent
         .filter((i) => i.sourceKind === "hook")
         .map((i) => i.sourceId.split("/")[1]),
     );
-    const relevantHooks = input.runtimeState.hooks.filter((h) =>
+    const relevantHooks = state.hooks.filter((h) =>
       hookIds.has(h.id),
     );
     const characterIds = new Set(
@@ -180,14 +182,17 @@ export class ComposerAgent
         .filter((i) => i.sourceKind === "character")
         .map((i) => i.sourceId.split("/")[1]),
     );
-    const relevantCharacters = input.runtimeState.characters.filter(
+    const relevantCharacters = state.characters.filter(
       (c) => c.role === "protagonist" || characterIds.has(c.id),
     );
     const relevantFacts = [...compiled.longTerm, ...compiled.query].filter(
       (i) => i.sourceKind === "fact",
     );
 
-    const styleSpec = renderStyleBaselineAsRules(input.styleBaseline);
+    const styleSpec = [
+      ...renderStyleBaselineAsRules(input.styleBaseline),
+      ...renderTasteSpec(state.tasteRules ?? []),
+    ];
     const styleAnchors: ReadonlyArray<StyleAnchor> = input.styleAnchors ?? [];
 
     return {
