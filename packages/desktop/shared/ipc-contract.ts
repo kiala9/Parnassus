@@ -25,6 +25,7 @@ import type {
   SessionRef,
   SessionScope,
   ScopeRef,
+  ToolCallChecklistItem,
   UiState,
 } from './session'
 
@@ -885,6 +886,7 @@ export interface RendererEvents {
     toolCallId: string
     state: 'pending' | 'running' | 'done' | 'declined'
     resultText?: string
+    items?: ToolCallChecklistItem[]
   }
   'event:editor-stream': {
     streamId: string

@@ -57,6 +57,7 @@ import type {
   Session,
   SessionRef,
   SessionScope,
+  ToolCallChecklistItem,
 } from '../../shared/session'
 import type { SessionStore } from '../sessions/session-store'
 import { appendOrchestratorSuffix, buildProjectHeader, lookupSystemPrompt } from '../sessions/system-prompts'
@@ -325,8 +326,8 @@ async function runStreamingChatTurn(
             bufferReadUsage(args.bookId, r.usedFactIds, state.worldClock.currentChapter)
             return { text: r.text }
           },
-          dispatch: async (agent, input) =>
-            dispatchStandalone(args.bookManager, agent, input, sessionId, abortController.signal),
+          dispatch: async (agent, input, onProgress) =>
+            dispatchStandalone(args.bookManager, agent, input, sessionId, abortController.signal, onProgress),
           requestConsent: async (proposal) => {
             const call = {
               type: 'toolCall',
@@ -366,6 +367,7 @@ async function runStreamingChatTurn(
               segment.state = update.state
               segment.args = update.args
               if (update.resultText !== undefined) segment.resultText = update.resultText
+              if (update.items !== undefined) segment.items = update.items
             }
             broadcast('event:tool-call-state', {
               sessionId,
@@ -373,6 +375,7 @@ async function runStreamingChatTurn(
               toolCallId: update.toolCallId,
               state: update.state,
               ...(update.resultText !== undefined ? { resultText: update.resultText } : {}),
+              ...(update.items !== undefined ? { items: update.items } : {}),
             })
           },
           onTextDelta: (delta) => append('text', delta),
@@ -1063,6 +1066,7 @@ export async function dispatchStandalone(
   input: unknown,
   sessionId: string,
   chatSignal?: AbortSignal,
+  onProgress?: (items: ToolCallChecklistItem[]) => void,
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   if (agent === 'recordDecision') {
     return executeDecision(bookManager, input, sessionId)
@@ -1098,8 +1102,22 @@ export async function dispatchStandalone(
       const previews: string[] = []
       const stagedOutlines: StagedOutline[] = []
 
-      for (const chapter of chapters) {
+      // Per-chapter checklist streamed back to the consent card so it fills in
+      // chapter-by-chapter (pending -> doing -> done) instead of flipping every
+      // checkmark at once on completion. A failed chapter stays 'pending' (no
+      // false check). A fresh copy is emitted each tick (consumers may retain it).
+      const progressItems: ToolCallChecklistItem[] = chapters.map((c) => ({
+        label: `第 ${c} 章 细纲`,
+        state: 'pending' as const,
+      }))
+      const emitProgress = () => onProgress?.(progressItems.map((it) => ({ ...it })))
+      emitProgress()
+
+      for (let i = 0; i < chapters.length; i++) {
+        const chapter = chapters[i]!
         if (chatSignal?.aborted) break
+        progressItems[i] = { label: progressItems[i]!.label, state: 'doing' }
+        emitProgress()
         const state = pipeline.runtimeState()
         const plannerInput = buildPlannerInput(state, chapter, brief ? { brief } : {})
         const controller = new AbortController()
@@ -1119,12 +1137,15 @@ export async function dispatchStandalone(
           stagedOutlines.push(...(delta.stagedOutlineOps?.upsert ?? []))
           staged.push(chapter)
           previews.push(`第 ${chapter} 章：${plannerGoal(out)}`)
+          progressItems[i] = { label: progressItems[i]!.label, state: 'done' }
         } catch (e) {
           if (chatSignal?.aborted) break
           failed.push({ chapter, error: e instanceof Error ? e.message : String(e) })
+          // leave progressItems[i] at 'pending' — honest: this chapter was NOT staged
         } finally {
           clearTimeout(timer)
         }
+        emitProgress()
       }
 
       if (stagedOutlines.length > 0) {

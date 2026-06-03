@@ -606,6 +606,56 @@ describe('useSession', () => {
       })
     })
 
+    it('tool-call state event applies per-chapter progress items to the segment', async () => {
+      const { result, emit } = renderUseSessionWithIpcMock()
+      act(() => {
+        emit('event:tool-call-proposal', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: '出第 2-3 章细纲',
+          args: { chapterRange: '2-3', brief: 'x' },
+        })
+        emit('event:tool-call-state', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'c1',
+          state: 'running',
+          items: [
+            { label: '第 2 章 细纲', state: 'doing' },
+            { label: '第 3 章 细纲', state: 'pending' },
+          ],
+        })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']?.[0]).toMatchObject({
+        state: 'running',
+        items: [
+          { label: '第 2 章 细纲', state: 'doing' },
+          { label: '第 3 章 细纲', state: 'pending' },
+        ],
+      })
+      // a later tick advances chapter 2 → done
+      act(() => {
+        emit('event:tool-call-state', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'c1',
+          state: 'running',
+          items: [
+            { label: '第 2 章 细纲', state: 'done' },
+            { label: '第 3 章 细纲', state: 'doing' },
+          ],
+        })
+      })
+      const seg = result.current.streamingSegmentsByMsgId['m1']?.[0]
+      expect(seg).toMatchObject({ state: 'running' })
+      expect((seg as { items?: unknown }).items).toEqual([
+        { label: '第 2 章 细纲', state: 'done' },
+        { label: '第 3 章 细纲', state: 'doing' },
+      ])
+    })
+
     it('toolCall segment interleaves after streamed text in arrival order', async () => {
       const { result, emit } = renderUseSessionWithIpcMock()
       act(() => {
