@@ -36,6 +36,7 @@ import type {
 } from "@muses/writing-contracts";
 import {
   compileContext,
+  effectiveTasteRules,
   renderTasteSpec,
   type AgentContext,
   type AgentHandler,
@@ -191,7 +192,7 @@ export class ComposerAgent
 
     const styleSpec = [
       ...renderStyleBaselineAsRules(input.styleBaseline),
-      ...renderTasteSpec(state.tasteRules ?? []),
+      ...renderTasteSpec(effectiveTasteRules(state)),
     ];
     const styleAnchors: ReadonlyArray<StyleAnchor> = input.styleAnchors ?? [];
 

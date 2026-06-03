@@ -169,14 +169,16 @@ describe("ComposerAgent — Subproject G output", () => {
     expect(result.ruleStack.styleSpec[0]?.startsWith("[style]")).toBe(true);
   });
 
-  it("returns empty styleSpec when no baseline is passed (back-compat)", async () => {
+  it("includes computed corpus taste rules when the ledger is empty", async () => {
     const composer = new ComposerAgent();
     const ctx = buildCtx();
     const result = (await composer.invoke(
       buildInput(),
       ctx,
     )) as ComposerOutput;
-    expect(result.ruleStack.styleSpec).toEqual([]);
+    const joined = result.ruleStack.styleSpec.join("\n");
+    expect(joined).toContain("禁用 AI 腔单字");
+    expect(joined).toContain("涌");
   });
 
   it("includes active taste rules in styleSpec", async () => {
@@ -199,7 +201,9 @@ describe("ComposerAgent — Subproject G output", () => {
       buildInput({ runtimeState: state }),
       ctx,
     )) as ComposerOutput;
-    expect(result.ruleStack.styleSpec.join("\n")).toContain("少用比喻");
+    const joined = result.ruleStack.styleSpec.join("\n");
+    expect(joined).toContain("少用比喻");
+    expect(joined).not.toContain("禁用 AI 腔单字");
   });
 
   it("propagates styleAnchors from input to output", async () => {
