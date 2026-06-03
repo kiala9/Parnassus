@@ -69,6 +69,12 @@ export {
   type PlannerContextSlots,
   buildPlannerContext,
 } from "./memory/planner-context.js";
+export {
+  type BuildPlannerInputOpts,
+  type PlannerInputLike,
+  buildPlannerInput,
+  parseChapterRange,
+} from "./memory/planner-input.js";
 export { buildDecisionDelta } from "./memory/decisions.js";
 export type {
   RecordDecisionArgs,
