@@ -36,7 +36,9 @@ import type {
 } from "@muses/writing-contracts";
 import {
   compileContext,
+  effectiveSecrets,
   effectiveTasteRules,
+  renderSecretsForWriter,
   renderTasteSpec,
   type AgentContext,
   type AgentHandler,
@@ -209,6 +211,7 @@ export class ComposerAgent
           "不在背后修改 state — 任何 state mutation 必须走 proposal pattern",
           "Writer 写完正文立即停止，不追加 settler/observer/normalizer",
           "advance/resolve 的 hook 必须在正文里有 ≥60 字可定位兑现段",
+          ...renderSecretsForWriter(effectiveSecrets(state), state.worldClock.currentChapter),
         ],
         soft: [
           "段落 3-5 行手机阅读节奏",

@@ -243,6 +243,54 @@ describe("ComposerAgent — Subproject G output", () => {
     expect(result.ruleStack.diagnostic.length).toBeGreaterThan(0);
   });
 
+  it("injects 本格保密令 for hidden secrets before reveal chapter", async () => {
+    const composer = new ComposerAgent();
+    const ctx = buildCtx();
+    const state: RuntimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 5 },
+      secrets: [{
+        id: "secret_1",
+        text: "凶手是管家老周",
+        kind: "culprit",
+        revealChapter: 20,
+        status: "hidden",
+        clues: [],
+        createdAt: "t",
+      }],
+    };
+    const result = (await composer.invoke(
+      buildInput({ runtimeState: state }),
+      ctx,
+    )) as ComposerOutput;
+    const joined = result.ruleStack.hard.join("\n");
+    expect(joined).toContain("[本格·保密]");
+  });
+
+  it("does not inject 本格保密令 once current chapter reaches reveal", async () => {
+    const composer = new ComposerAgent();
+    const ctx = buildCtx();
+    const state: RuntimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 20 },
+      secrets: [{
+        id: "secret_1",
+        text: "凶手是管家老周",
+        kind: "culprit",
+        revealChapter: 20,
+        status: "hidden",
+        clues: [],
+        createdAt: "t",
+      }],
+    };
+    const result = (await composer.invoke(
+      buildInput({ runtimeState: state }),
+      ctx,
+    )) as ComposerOutput;
+    const joined = result.ruleStack.hard.join("\n");
+    expect(joined).not.toContain("[本格·保密]");
+  });
+
   it("can accept both styleBaseline and styleAnchors together", async () => {
     const composer = new ComposerAgent();
     const ctx = buildCtx();
