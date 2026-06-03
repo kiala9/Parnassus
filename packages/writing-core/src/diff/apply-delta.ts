@@ -50,6 +50,7 @@ export function applyDelta(
     // as RuntimeState` cast (no Zod default) — same landmine class as
     // temporalFacts/factUsageStats above.
     decisions: [...(current.decisions ?? [])],
+    tasteRules: [...(current.tasteRules ?? [])],
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later
@@ -163,6 +164,18 @@ export function applyDelta(
     for (const s of delta.decisionOps.setStatus) {
       const idx = next.decisions.findIndex((x) => x.id === s.id);
       if (idx >= 0) next.decisions[idx] = { ...next.decisions[idx]!, status: s.status };
+    }
+  }
+
+  if (delta.tasteRuleOps) {
+    for (const t of delta.tasteRuleOps.upsert) {
+      const idx = next.tasteRules.findIndex((x) => x.id === t.id);
+      if (idx >= 0) next.tasteRules[idx] = t;
+      else next.tasteRules.push(t);
+    }
+    for (const s of delta.tasteRuleOps.setStatus) {
+      const idx = next.tasteRules.findIndex((x) => x.id === s.id);
+      if (idx >= 0) next.tasteRules[idx] = { ...next.tasteRules[idx]!, status: s.status };
     }
   }
 

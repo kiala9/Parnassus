@@ -199,3 +199,52 @@ describe("PM-5a applyDelta decisionOps", () => {
     expect(next.decisions).toHaveLength(1);
   });
 });
+
+const baseRule = {
+  id: "t1",
+  text: "少用比喻",
+  category: "ai-tell" as const,
+  severity: "soft" as const,
+  bannedTokens: [],
+  source: "seeded" as const,
+  status: "active" as const,
+  createdAt: "t",
+};
+
+describe("PM-5b applyDelta tasteRuleOps", () => {
+  it("upserts a taste rule", () => {
+    const next = applyDelta(emptyRuntimeState(), {
+      chapter: 1,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      tasteRuleOps: { upsert: [baseRule], setStatus: [] },
+    });
+    expect(next.tasteRules).toHaveLength(1);
+  });
+
+  it("setStatus flips to retracted", () => {
+    const start = { ...emptyRuntimeState(), tasteRules: [baseRule] };
+    const next = applyDelta(start, {
+      chapter: 1,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      tasteRuleOps: { upsert: [], setStatus: [{ id: "t1", status: "retracted" }] },
+    });
+    expect(next.tasteRules[0]!.status).toBe("retracted");
+  });
+
+  it("does not throw on raw-cast state missing tasteRules", () => {
+    const legacy = { ...emptyRuntimeState() } as Record<string, unknown>;
+    delete legacy.tasteRules;
+    const next = applyDelta(legacy as unknown as RuntimeState, {
+      chapter: 1,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      tasteRuleOps: { upsert: [baseRule], setStatus: [] },
+    });
+    expect(next.tasteRules).toHaveLength(1);
+  });
+});
