@@ -12,3 +12,20 @@ describe("PM-5a decision.lifecycle event", () => {
     expect(ev.type).toBe("decision.lifecycle");
   });
 });
+
+describe("PM-5b taste.lifecycle event", () => {
+  it("parses in union", () => {
+    const ev = MusesEventSchema.parse({
+      type: "taste.lifecycle",
+      eventId: "e1",
+      timestamp: "2026-06-03T00:00:00Z",
+      bookId: "b1",
+      tasteRuleId: "t1",
+      text: "少用比喻",
+      category: "ai-tell",
+      action: "recorded",
+      actor: "orchestrator",
+    });
+    expect(ev.type).toBe("taste.lifecycle");
+  });
+});

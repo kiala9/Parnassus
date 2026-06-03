@@ -169,6 +169,22 @@ export const DecisionLifecycleEventSchema = z.object({
 export type DecisionLifecycleEvent = z.infer<typeof DecisionLifecycleEventSchema>;
 
 // ---------------------------------------------------------------------------
+// Taste lifecycle (PM-5b) — prose taste rules sunk into project memory.
+// ---------------------------------------------------------------------------
+
+export const TasteLifecycleEventSchema = z.object({
+  type: z.literal("taste.lifecycle"),
+  ...BaseEventFields,
+  tasteRuleId: z.string(),
+  text: z.string(),
+  category: z.enum(["ai-tell", "diction", "rhythm", "dialogue", "structure", "show-tell"]),
+  action: z.enum(["recorded", "retracted", "seeded"]),
+  actor: z.string(),
+});
+
+export type TasteLifecycleEvent = z.infer<typeof TasteLifecycleEventSchema>;
+
+// ---------------------------------------------------------------------------
 // Snapshot (per-chapter commit)
 // ---------------------------------------------------------------------------
 
@@ -231,6 +247,7 @@ export const MusesEventSchema = z.discriminatedUnion("type", [
   ProposalLifecycleEventSchema,
   AuditLifecycleEventSchema,
   DecisionLifecycleEventSchema,
+  TasteLifecycleEventSchema,
   SnapshotEventSchema,
   StyleDriftEventSchema,
   RouterDecisionEventSchema,
