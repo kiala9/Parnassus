@@ -38,6 +38,11 @@ function scanChaptersAndTruth(swarmDir: string): {
   const chapters: ChapterFileEntry[] = []
   const truthFiles: TruthFileEntry[] = []
   if (!existsSync(chaptersDir)) return { chapters, truthFiles }
+  let legacyRunTitles: Map<number, string> | undefined
+  const legacyRunTitle = (chapter: number): string | undefined => {
+    legacyRunTitles ??= readCompletedRunChapterTitles(swarmDir)
+    return legacyRunTitles.get(chapter)
+  }
   const entries: Array<{ chapter: number; dirName: string }> = []
   for (const dirent of readdirSync(chaptersDir, { withFileTypes: true })) {
     if (!dirent.isDirectory()) continue
@@ -51,7 +56,7 @@ function scanChaptersAndTruth(swarmDir: string): {
     const textAbs = join(chapterDirAbs, 'text.md')
     const hasText = existsSync(textAbs)
     const title = readMetaChapterTitle(join(chapterDirAbs, 'meta.json'))
-      ?? (hasText ? readChapterTitle(textAbs) : undefined)
+      ?? (hasText ? readChapterTitle(textAbs) ?? legacyRunTitle(chapter) : undefined)
     chapters.push({
       chapter,
       textPath: `.swarm/chapters/${dirName}/text.md`,
@@ -69,6 +74,84 @@ function scanChaptersAndTruth(swarmDir: string): {
     }
   }
   return { chapters, truthFiles }
+}
+
+function readCompletedRunChapterTitles(swarmDir: string): Map<number, string> {
+  const runsDir = join(swarmDir, 'runs')
+  const chosen = new Map<number, { startedAt: number; title: string }>()
+  if (!existsSync(runsDir)) return new Map()
+
+  for (const dirent of readdirSync(runsDir, { withFileTypes: true })) {
+    if (!dirent.isDirectory()) continue
+    const runDir = join(runsDir, dirent.name)
+    const meta = readCompletedRunMeta(join(runDir, 'meta.json'))
+    if (!meta) continue
+    const title = readWriterCheckpointTitle(join(runDir, 'checkpoints'))
+    if (!title) continue
+    const current = chosen.get(meta.chapter)
+    if (!current || meta.startedAt >= current.startedAt) {
+      chosen.set(meta.chapter, { startedAt: meta.startedAt, title })
+    }
+  }
+
+  return new Map(Array.from(chosen, ([chapter, value]) => [chapter, value.title]))
+}
+
+function readCompletedRunMeta(metaAbs: string): { chapter: number; startedAt: number } | undefined {
+  if (!existsSync(metaAbs)) return undefined
+  try {
+    const meta = asObject(JSON.parse(readFileSync(metaAbs, 'utf-8')))
+    if (!meta) return undefined
+    if (meta.status !== 'completed') return undefined
+    const chapter = typeof meta.chapter === 'number' ? meta.chapter : NaN
+    if (!Number.isFinite(chapter) || chapter <= 0) return undefined
+    const startedAt = typeof meta.startedAt === 'number' && Number.isFinite(meta.startedAt)
+      ? meta.startedAt
+      : 0
+    return { chapter, startedAt }
+  } catch {
+    return undefined
+  }
+}
+
+function readWriterCheckpointTitle(checkpointsDir: string): string | undefined {
+  if (!existsSync(checkpointsDir)) return undefined
+  const attempts: Array<{ attempt: number; abs: string }> = []
+  for (const dirent of readdirSync(checkpointsDir, { withFileTypes: true })) {
+    if (!dirent.isFile()) continue
+    const match = /^writing-attempt-(\d+)\.json$/.exec(dirent.name)
+    if (!match?.[1]) continue
+    attempts.push({ attempt: Number(match[1]), abs: join(checkpointsDir, dirent.name) })
+  }
+  attempts.sort((a, b) => a.attempt - b.attempt)
+
+  let title: string | undefined
+  for (const attempt of attempts) {
+    title = readWriterCheckpointTitleFile(attempt.abs) ?? title
+  }
+  return title
+}
+
+function readWriterCheckpointTitleFile(checkpointAbs: string): string | undefined {
+  try {
+    const parsed = asObject(JSON.parse(readFileSync(checkpointAbs, 'utf-8')))
+    if (!parsed) return undefined
+    const checkpoint = asObject(parsed.checkpoint)
+    if (typeof checkpoint?.status === 'string' && checkpoint.status !== 'completed') {
+      return undefined
+    }
+    const product = asObject(parsed.product) ?? asObject(parsed.productJson)
+    const title = typeof product?.chapterTitle === 'string' ? product.chapterTitle.trim() : ''
+    return title.length > 0 ? title : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
 }
 
 function readMetaChapterTitle(metaAbs: string): string | undefined {

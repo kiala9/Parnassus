@@ -103,6 +103,46 @@ describe('scanBook', () => {
     ])
   })
 
+  it('falls back to a completed writer run checkpoint title for legacy chapters', () => {
+    mkdirSync(join(root, '.swarm/chapters/0001'), { recursive: true })
+    writeFileSync(join(root, '.swarm/chapters/0001/text.md'), 'chapter one prose', 'utf-8')
+    writeFileSync(
+      join(root, '.swarm/chapters/0001/meta.json'),
+      JSON.stringify({ chapter: 1, committedAt: '2026-06-04T00:00:00.000Z', promptVersions: {} }),
+      'utf-8',
+    )
+
+    mkdirSync(join(root, '.swarm/runs/run-draft/checkpoints'), { recursive: true })
+    writeFileSync(
+      join(root, '.swarm/runs/run-draft/meta.json'),
+      JSON.stringify({ runId: 'run-draft', chapter: 1, status: 'running', startedAt: 1 }),
+      'utf-8',
+    )
+    writeFileSync(
+      join(root, '.swarm/runs/run-draft/checkpoints/writing-attempt-1.json'),
+      JSON.stringify({ checkpoint: { stage: 'writing', status: 'completed', attempt: 1 }, product: { chapterTitle: '弃稿标题' } }),
+      'utf-8',
+    )
+
+    mkdirSync(join(root, '.swarm/runs/run-final/checkpoints'), { recursive: true })
+    writeFileSync(
+      join(root, '.swarm/runs/run-final/meta.json'),
+      JSON.stringify({ runId: 'run-final', chapter: 1, status: 'completed', startedAt: 2 }),
+      'utf-8',
+    )
+    writeFileSync(
+      join(root, '.swarm/runs/run-final/checkpoints/writing-attempt-1.json'),
+      JSON.stringify({ checkpoint: { stage: 'writing', status: 'completed', attempt: 1 }, product: { chapterTitle: '月下旧牌' } }),
+      'utf-8',
+    )
+
+    const snap = scanBook(root, 'book-1')
+
+    expect(snap.chapters).toEqual([
+      { chapter: 1, textPath: '.swarm/chapters/0001/text.md', hasText: true, byteCount: 17, title: '月下旧牌' },
+    ])
+  })
+
   it('does not use truth summary title as a chapter title fallback', () => {
     mkdirSync(join(root, '.swarm/chapters/0001'), { recursive: true })
     writeFileSync(join(root, '.swarm/chapters/0001/text.md'), 'chapter one prose', 'utf-8')

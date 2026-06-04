@@ -374,9 +374,10 @@ export interface ChapterFileEntry {
   hasText: boolean                             // text.md present on disk
   byteCount: number                            // 0 when !hasText
   /**
-   * First h1 line ('# 标题') extracted from the first 1024 bytes of text.md.
-   * undefined when hasText is false, file has no h1 in the head chunk, or
-   * read errored. UI falls back to 'text.md' display when undefined.
+   * Chapter title for display. Read from chapter meta.json first, then the
+   * leading h1 in text.md, then legacy completed writer run checkpoints.
+   * undefined when no committed/writer title can be found. UI falls back to
+   * 'text.md' display when undefined.
    */
   title?: string
 }
