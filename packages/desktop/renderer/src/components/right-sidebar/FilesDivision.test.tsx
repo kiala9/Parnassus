@@ -57,6 +57,36 @@ describe('FilesDivision', () => {
     expect(screen.getByText(/^设定$/)).toBeInTheDocument()
   })
 
+  it('collapses and expands a file group without hiding other groups', async () => {
+    useBookMock.result.current = { bookId: 'book-1' }
+    useBookFilesMock.result.snapshot = {
+      bookId: 'book-1',
+      chapters: [
+        { chapter: 1, textPath: '.swarm/chapters/0001/text.md', hasText: true, byteCount: 1800 },
+      ],
+      truthFiles: [
+        { chapter: 1, filePath: '.swarm/chapters/0001/truth.json', byteCount: 2 },
+      ],
+      settings: [],
+      scannedAt: '2026-05-25T00:00:00.000Z',
+    }
+    render(<FilesDivision />)
+
+    const chapterToggle = screen.getByRole('button', { name: '收起章节' })
+    expect(chapterToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: /第 0001 章/ })).toBeInTheDocument()
+
+    await userEvent.click(chapterToggle)
+
+    expect(screen.getByRole('button', { name: '展开章节' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: /第 0001 章/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /truth\.json · 0001/ })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '展开章节' }))
+
+    expect(screen.getByRole('button', { name: /第 0001 章/ })).toBeInTheDocument()
+  })
+
   it('renders a chapter row with padded chapter number', () => {
     useBookMock.result.current = { bookId: 'book-1' }
     useBookFilesMock.result.snapshot = {

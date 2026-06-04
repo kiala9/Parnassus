@@ -1,4 +1,5 @@
-import { IconFileText, IconFolder, IconRetry } from '../icons'
+import { useId, useState, type ReactNode } from 'react'
+import { IconChevronDown, IconChevronRight, IconFileText, IconFolder, IconRetry } from '../icons'
 import type {
   ChapterFileEntry,
   SettingFileEntry,
@@ -98,14 +99,27 @@ export function FilesDivision({ onSelectFile = () => undefined }: FilesDivisionP
   )
 }
 
-function Group({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
+function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  const [expanded, setExpanded] = useState(true)
+  const bodyId = useId()
+  const toggleLabel = `${expanded ? '收起' : '展开'}${title}`
+
   return (
     <section className="rs-files-group">
-      <header className="rs-files-group-head">
+      <button
+        type="button"
+        className="rs-files-group-head"
+        onClick={() => setExpanded((value) => !value)}
+        aria-expanded={expanded}
+        aria-controls={bodyId}
+        aria-label={toggleLabel}
+        title={toggleLabel}
+      >
+        {expanded ? <IconChevronDown size={10} /> : <IconChevronRight size={10} />}
         <span className="rs-files-group-title">{title}</span>
         <span className="rs-files-group-count">{count}</span>
-      </header>
-      <ul className="rs-files-group-body">{children}</ul>
+      </button>
+      <ul id={bodyId} className="rs-files-group-body" hidden={!expanded}>{children}</ul>
     </section>
   )
 }

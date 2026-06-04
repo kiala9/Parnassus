@@ -1278,13 +1278,31 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 /* Group header row — label + count chip */
 .rs-files-group-head{
   display:flex;align-items:center;gap:8px;
+  width:100%;
   padding:6px 14px 4px;
+  background:transparent;border:0;
+  text-align:left;
   font:500 10px var(--font-sans);
   color:var(--text-4);
   text-transform:uppercase;letter-spacing:.04em;
   user-select:none;
+  cursor:pointer;
+  transition:background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
-.rs-files-group-title{flex:0 0 auto}
+.rs-files-group-head:hover{
+  background:var(--surface-hover-subtle);
+  color:var(--text-3);
+}
+.rs-files-group-head:focus-visible{
+  outline:none;
+  background:var(--surface-hover);
+  box-shadow:inset 2px 0 0 var(--brand);
+}
+.rs-files-group-head > svg{flex:0 0 auto;color:var(--text-4)}
+.rs-files-group-title{
+  flex:0 1 auto;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
 .rs-files-group-count{
   flex:0 0 auto;
   min-width:16px;padding:0 5px;height:14px;
@@ -1301,6 +1319,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   list-style:none;margin:0;padding:0;
   display:flex;flex-direction:column;gap:0;
 }
+.rs-files-group-body[hidden]{display:none}
 .rs-files-group-body > li{display:contents}
 
 /* Row — button with full button reset (we render <button>, not <li>) */
