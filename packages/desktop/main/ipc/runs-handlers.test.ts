@@ -80,6 +80,23 @@ describe('runs handlers', () => {
     expect(handleRunsList(seeded()).map((e) => e.runId)).toEqual(['r1'])
   })
 
+  it('runs:list filters out synthetic planning runs (planrun- prefix) but they stay readable', () => {
+    const store = seeded() // has normal run 'r1'
+    store.beginRun({
+      runId: 'planrun-2-abc', chapter: 2, bookId: 'b1', startedAt: 2000, status: 'running', recordingComplete: true,
+    })
+    store.appendEvent('planrun-2-abc', { type: 'run-started', t: 0, runId: 'planrun-2-abc', chapter: 2, bookId: 'b1' })
+    store.finalizeRun({
+      runId: 'planrun-2-abc', chapter: 2, bookId: 'b1', startedAt: 2000, status: 'completed', recordingComplete: true,
+    })
+    // history excludes the synthetic planning run (no chapter-write pollution)
+    expect(handleRunsList(store).map((e) => e.runId)).toEqual(['r1'])
+    // but the card can still open it by exact id via runs:read
+    const read = handleRunsRead(store, { runId: 'planrun-2-abc' })
+    expect(read.meta.status).toBe('completed')
+    expect(read.events.length).toBeGreaterThan(0)
+  })
+
   it('runs:read returns meta + events', () => {
     const out = handleRunsRead(seeded(), { runId: 'r1' })
     expect(out.meta.status).toBe('completed')

@@ -4,8 +4,13 @@
 import type { RunArchiveStore } from '@muses/writing-core'
 import type { IpcRequest, IpcResponse } from '../../shared/ipc-contract.js'
 
+/** Synthetic planner-preview runs use this runId prefix so they can be opened
+ *  on demand from the chat consent card (via runs:read) yet stay OUT of the
+ *  chapter-write run history. */
+export const PLANNING_RUN_PREFIX = 'planrun-'
+
 export function handleRunsList(store: RunArchiveStore): IpcResponse['runs:list'] {
-  return [...store.list()]
+  return [...store.list()].filter((e) => !e.runId.startsWith(PLANNING_RUN_PREFIX))
 }
 
 export function handleRunsRead(

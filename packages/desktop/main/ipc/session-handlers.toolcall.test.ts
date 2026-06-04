@@ -349,6 +349,58 @@ describe('session-handlers orchestrator tool-call gate', () => {
     })
   })
 
+  it('records a synthetic planning run per staged chapter and links it on the progress item', async () => {
+    const runtimeState = plannerRuntimeState()
+    const dispatchStandaloneMock = vi.fn(async (req: unknown) => {
+      const chapter = (req as { input: { chapterNumber: number } }).input.chapterNumber
+      // The full planner output carries rawResponse (frontmatter + sections);
+      // the synthetic run must record rawResponse, not the stripped body.
+      return {
+        ...plannerOutputFor(chapter),
+        rawResponse: `---\nchapter: ${chapter}\ngoal: g${chapter}\n---\n## 当前任务\n做点什么`,
+      }
+    })
+    const applyStagedOutlineDelta = vi.fn((d: RuntimeStateDelta) => runtimeState)
+    const recorded: Array<{ runId: string; type: string; text?: string }> = []
+    const runArchiveStore = {
+      beginRun: vi.fn((meta: { runId: string }) => recorded.push({ runId: meta.runId, type: 'begin' })),
+      appendEvent: vi.fn((runId: string, e: { type: string; text?: string }) =>
+        recorded.push({ runId, type: e.type, ...(e.text ? { text: e.text } : {}) })),
+      finalizeRun: vi.fn((rec: { runId: string }) => recorded.push({ runId: rec.runId, type: 'finalize' })),
+      writeCheckpoint: vi.fn(),
+    }
+    const ticks: Array<Array<{ label: string; state: string; chapter?: number; runId?: string }>> = []
+    const out = await dispatchStandalone(
+      bookManagerForPipeline({
+        dispatchStandalone: dispatchStandaloneMock,
+        applyStagedOutlineDelta,
+        runtimeState: () => runtimeState,
+        runArchiveStore,
+      }) as never,
+      'planner',
+      { chapterRange: '2', brief: 'x' },
+      'sess',
+      undefined,
+      (items) => ticks.push(items.map((it) => ({ ...it }))),
+    )
+
+    expect(out.ok).toBe(true)
+    const types = recorded.map((e) => e.type)
+    expect(types).toEqual(
+      expect.arrayContaining(['begin', 'run-started', 'stage-entered', 'delta', 'stage-exited', 'run-ended', 'finalize']),
+    )
+    // the delta carried the full rawResponse (frontmatter + section), not the stripped body
+    const delta = recorded.find((e) => e.type === 'delta')
+    expect(delta?.text).toContain('## 当前任务')
+    expect(delta?.text).toContain('goal: g2')
+    // synthetic runId is prefixed so handleRunsList can filter it out of history
+    const runId = recorded[0]!.runId
+    expect(runId.startsWith('planrun-')).toBe(true)
+    // the final progress tick links the run on the chapter item
+    const last = ticks.at(-1)!
+    expect(last[0]).toMatchObject({ label: '第 2 章 细纲', state: 'done', chapter: 2, runId })
+  })
+
   it('invalid plan range returns an error without dispatching', async () => {
     const runtimeState = plannerRuntimeState()
     const dispatchStandaloneMock = vi.fn(async () => plannerOutputFor(2))

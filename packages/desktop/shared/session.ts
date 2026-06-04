@@ -64,6 +64,11 @@ export type ToolCallSegmentState = 'pending' | 'running' | 'done' | 'declined'
 export interface ToolCallChecklistItem {
   readonly label: string
   readonly state: 'pending' | 'doing' | 'done'
+  /** Transcript link: the synthetic planning run recorded for this chapter
+   *  (planner only, set once the chapter's outline is staged). Clicking the
+   *  item opens this run in the right-sidebar transcript (PlanCards). */
+  readonly runId?: string
+  readonly chapter?: number
 }
 
 export type ChatSegment =

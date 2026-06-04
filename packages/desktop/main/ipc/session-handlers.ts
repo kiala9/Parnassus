@@ -8,6 +8,7 @@ import type {
   AgentRuntimeStreamCallbacks,
   EventBus,
   FactUsageEvent,
+  RunArchiveStore,
 } from '@muses/writing-core'
 import {
   buildPlannerInput,
@@ -72,6 +73,8 @@ import { executeReadTool } from '../sessions/orchestrator-read-tools'
 import { PRESET_CATALOG } from '../providers/preset-catalog'
 import { isAbortError, runStreamingTurn } from './streaming-turn'
 import { runOrchestratorTurn, type ConsentDecision } from './orchestrator-chat-loop'
+import { RunRecorder } from './run-recorder'
+import { PLANNING_RUN_PREFIX } from './runs-handlers'
 import { foldEditorAttachments } from '../sessions/fold-attachments'
 
 type LooseGetModelForApi = (
@@ -99,12 +102,18 @@ interface StandalonePipelineLike {
     signal?: AbortSignal
     input: unknown
   }): Promise<unknown>
+  /** Attached by book-manager (book-manager.ts:228); used to record synthetic
+   *  planner-preview runs the transcript can render. */
+  readonly runArchiveStore?: RunArchiveStore
 }
 
 const PLAN_PER_CHAPTER_TIMEOUT_MS = 180_000
 
 interface PlannerOutputLike {
   readonly body?: unknown
+  /** Full raw planner text incl. `---` YAML frontmatter (PlanCards-parseable);
+   *  distinct from `body`, which has the frontmatter stripped. */
+  readonly rawResponse?: unknown
   readonly frontmatter?: {
     readonly goal?: unknown
     readonly isGoldenOpening?: unknown
@@ -1060,6 +1069,45 @@ function summarizePlannerFailures(failed: readonly PlannerFailure[]): string {
   return failed.map((f) => `第 ${f.chapter} 章失败：${f.error}`).join('; ')
 }
 
+/**
+ * Record a synthetic "planning" run so the transcript can render this chapter's
+ * outline (PlanCards). Feeds the planner's `rawResponse` (full text WITH the
+ * `---` YAML frontmatter PlanCards needs) — NOT `body`/`memo` (frontmatter
+ * stripped). The runId is prefixed so handleRunsList keeps it out of the
+ * chapter-write history; the consent card opens it by exact id via runs:read.
+ * Best-effort: any failure (no store, empty raw, recorder throw) just yields no
+ * link and never breaks staging.
+ */
+function recordPlanningRun(
+  store: RunArchiveStore | undefined,
+  bookId: string,
+  chapter: number,
+  out: PlannerOutputLike,
+): string | undefined {
+  if (!store) return undefined
+  const raw = typeof out.rawResponse === 'string' ? out.rawResponse : ''
+  if (raw.length === 0) return undefined
+  const runId = `${PLANNING_RUN_PREFIX}${chapter}-${genId('p')}`
+  try {
+    const rec = new RunRecorder({
+      runId,
+      chapter,
+      bookId,
+      store,
+      broadcast: () => {}, // archive-only; opened on demand from the consent card
+      tag: '细纲',
+    })
+    rec.begin()
+    rec.stageEntered('planning', 'planner')
+    rec.record({ stage: 'planning', agent: 'planner', kind: 'text', delta: raw })
+    rec.stageExited('planning', {})
+    rec.finalize('completed', { tokens: { prompt: 0, completion: 0 }, cost: 0, durationMs: 0 })
+    return runId
+  } catch {
+    return undefined
+  }
+}
+
 export async function dispatchStandalone(
   bookManager: BookManagerLike,
   agent: string,
@@ -1097,6 +1145,9 @@ export async function dispatchStandalone(
         return { ok: false, error: `bad chapterRange: ${JSON.stringify(args.chapterRange)}` }
       }
       const brief = args.brief === undefined ? undefined : String(args.brief)
+      // Synthetic-run recording targets (CODEX-FIX #5: store is on the pipeline).
+      const runArchiveStore = pipeline.runArchiveStore
+      const bookId = bookManager.getCurrent()?.summary.bookId ?? 'unknown'
       const staged: number[] = []
       const failed: PlannerFailure[] = []
       const previews: string[] = []
@@ -1137,7 +1188,14 @@ export async function dispatchStandalone(
           stagedOutlines.push(...(delta.stagedOutlineOps?.upsert ?? []))
           staged.push(chapter)
           previews.push(`第 ${chapter} 章：${plannerGoal(out)}`)
-          progressItems[i] = { label: progressItems[i]!.label, state: 'done' }
+          // Record a transcript-viewable planning run + link it on the item.
+          const runId = recordPlanningRun(runArchiveStore, bookId, chapter, out)
+          progressItems[i] = {
+            label: progressItems[i]!.label,
+            state: 'done',
+            chapter,
+            ...(runId ? { runId } : {}),
+          }
         } catch (e) {
           // Reset from 'doing' back to 'pending' — a failed chapter must NOT be
           // left as a stuck spinner. 'pending' is honest: it was not staged (the
