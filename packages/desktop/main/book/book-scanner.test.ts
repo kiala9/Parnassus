@@ -71,6 +71,54 @@ describe('scanBook', () => {
     expect(snap.truthFiles).toHaveLength(1)
   })
 
+  it('uses meta.json title for chapters whose text.md has no h1 title', () => {
+    mkdirSync(join(root, '.swarm/chapters/0001'), { recursive: true })
+    writeFileSync(join(root, '.swarm/chapters/0001/text.md'), 'chapter one prose', 'utf-8')
+    writeFileSync(
+      join(root, '.swarm/chapters/0001/meta.json'),
+      JSON.stringify({ chapter: 1, title: '腰牌与晨雾', committedAt: '2026-06-04T00:00:00.000Z', promptVersions: {} }),
+      'utf-8',
+    )
+
+    const snap = scanBook(root, 'book-1')
+
+    expect(snap.chapters).toEqual([
+      { chapter: 1, textPath: '.swarm/chapters/0001/text.md', hasText: true, byteCount: 17, title: '腰牌与晨雾' },
+    ])
+  })
+
+  it('falls back to the leading text.md h1 when meta.json has no title', () => {
+    mkdirSync(join(root, '.swarm/chapters/0001'), { recursive: true })
+    writeFileSync(join(root, '.swarm/chapters/0001/text.md'), '# 旧标题\n\nchapter one prose', 'utf-8')
+    writeFileSync(
+      join(root, '.swarm/chapters/0001/meta.json'),
+      JSON.stringify({ chapter: 1, committedAt: '2026-06-04T00:00:00.000Z', promptVersions: {} }),
+      'utf-8',
+    )
+
+    const snap = scanBook(root, 'book-1')
+
+    expect(snap.chapters).toEqual([
+      { chapter: 1, textPath: '.swarm/chapters/0001/text.md', hasText: true, byteCount: 30, title: '旧标题' },
+    ])
+  })
+
+  it('does not use truth summary title as a chapter title fallback', () => {
+    mkdirSync(join(root, '.swarm/chapters/0001'), { recursive: true })
+    writeFileSync(join(root, '.swarm/chapters/0001/text.md'), 'chapter one prose', 'utf-8')
+    writeFileSync(
+      join(root, '.swarm/chapters/0001/truth.json'),
+      JSON.stringify({ summaries: [{ chapter: 1, title: '剧情摘要标题' }] }),
+      'utf-8',
+    )
+
+    const snap = scanBook(root, 'book-1')
+
+    expect(snap.chapters).toEqual([
+      { chapter: 1, textPath: '.swarm/chapters/0001/text.md', hasText: true, byteCount: 17 },
+    ])
+  })
+
   it('emits five virtual setting rows when bookbible-drafts has a finalIndex', () => {
     mkdirSync(join(root, '.swarm/bookbible-drafts'), { recursive: true })
     const draft = {

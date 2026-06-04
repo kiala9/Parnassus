@@ -56,7 +56,7 @@ describe("FileSystemSnapshotStore", () => {
 
   it("writes text.md / truth.json / extractor.json / llm-trace.jsonl / meta.json on commit", () => {
     const store = new FileSystemSnapshotStore({ rootDir: tmp });
-    store.commit(makeSnapshot(1));
+    store.commit(makeSnapshot(1, { title: "腰牌与晨雾" }));
     const dir = path.join(tmp, ".swarm", "chapters", "0001");
     expect(existsSync(path.join(dir, "text.md"))).toBe(true);
     expect(existsSync(path.join(dir, "truth.json"))).toBe(true);
@@ -70,6 +70,10 @@ describe("FileSystemSnapshotStore", () => {
       readFileSync(path.join(dir, "truth.json"), "utf-8"),
     ) as RuntimeState;
     expect(truth.worldClock.currentChapter).toBe(1);
+    const meta = JSON.parse(
+      readFileSync(path.join(dir, "meta.json"), "utf-8"),
+    ) as { title?: string };
+    expect(meta.title).toBe("腰牌与晨雾");
   });
 
   it("zero-pads chapter folders to 4 digits", () => {
@@ -82,13 +86,15 @@ describe("FileSystemSnapshotStore", () => {
 
   it("hydrates on construction from existing disk state", () => {
     const a = new FileSystemSnapshotStore({ rootDir: tmp });
-    a.commit(makeSnapshot(1));
+    a.commit(makeSnapshot(1, { title: "腰牌与晨雾" }));
     a.commit(makeSnapshot(2));
     // Build a fresh store with no in-memory cache; it must read disk.
     const b = new FileSystemSnapshotStore({ rootDir: tmp });
     expect(b.size()).toBe(2);
     expect(b.get(1)?.text).toBe("Chapter 1 body.");
+    expect(b.get(1)?.title).toBe("腰牌与晨雾");
     expect(b.get(2)?.truth.worldClock.currentChapter).toBe(2);
+    expect(b.get(2)?.title).toBeUndefined();
   });
 
   it("rewind drops chapter folders above target on disk", () => {

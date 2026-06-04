@@ -66,6 +66,7 @@ export interface ResumePlan {
   readonly rehydrate: {
     chapter: number;
     targetPhase: PipelinePhase;
+    chapterTitle?: string;
     chapterText?: string;
     extractorCandidates?: unknown;
     reconcilerProposal?: StatePatchProposal;
@@ -188,6 +189,9 @@ export function buildResumeFromCheckpoints(
     || fromStage === "auditing"
     || fromStage === "revising"
   ) {
+    if (writerProduct?.chapterTitle !== undefined) {
+      rehydrate.chapterTitle = writerProduct.chapterTitle;
+    }
     if (writerProduct?.chapterText !== undefined) {
       rehydrate.chapterText = writerProduct.chapterText;
     }

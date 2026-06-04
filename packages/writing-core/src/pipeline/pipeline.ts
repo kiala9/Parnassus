@@ -189,6 +189,7 @@ export class Pipeline {
   private pendingProposal: StatePatchProposal | undefined = undefined;
   private pendingAudit: AuditReport | undefined = undefined;
   private latestExtractorCandidates: unknown = undefined;
+  private latestChapterTitle: string | undefined = undefined;
   private latestChapterText: string | undefined = undefined;
   /**
    * Subproject E: the planner's output, cached between plan() and the
@@ -472,6 +473,7 @@ export class Pipeline {
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
     this.pendingPlanMemo = undefined;
+    this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
@@ -503,6 +505,7 @@ export class Pipeline {
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
     this.pendingPlanMemo = undefined;
+    this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
@@ -537,6 +540,7 @@ export class Pipeline {
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
     this.pendingPlanMemo = undefined;
+    this.latestChapterTitle = undefined;
     this.latestChapterText = input.text;
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
@@ -842,6 +846,13 @@ export class Pipeline {
     if (typeof result === "object" && result !== null && "chapterText" in result) {
       this.latestChapterText = String((result as { chapterText: unknown }).chapterText);
     }
+    const title = typeof result === "object" && result !== null && "chapterTitle" in result
+      ? (result as { chapterTitle: unknown }).chapterTitle
+      : undefined;
+    this.latestChapterTitle =
+      typeof title === "string" && title.trim().length > 0
+        ? title.trim()
+        : undefined;
     return result;
   }
 
@@ -1040,6 +1051,7 @@ export class Pipeline {
     const promptVersions: Record<string, string> = {};
     this.snapshotStore.commit({
       chapter: chapterNumber,
+      ...(this.latestChapterTitle ? { title: this.latestChapterTitle } : {}),
       text: this.latestChapterText ?? "",
       truth: newState,
       candidates: this.latestExtractorCandidates,
@@ -1156,6 +1168,7 @@ export class Pipeline {
   /** After completed/failed, call this to begin the next chapter. */
   reset(): void {
     this.resumeContinuation = undefined;
+    this.latestChapterTitle = undefined;
     this.sm.transitionTo("idle", "user-invoke");
   }
 
@@ -1176,6 +1189,7 @@ export class Pipeline {
     this.pendingProposal = undefined;
     this.pendingBookBible = undefined;
     this.resumeContinuation = undefined;
+    this.latestChapterTitle = undefined;
     this.sm.forceTo("idle", { chapter: this.chapter() });
   }
 
@@ -1192,6 +1206,7 @@ export class Pipeline {
     chapter: number;
     targetPhase: PipelinePhase;
     tag?: ChapterTag;
+    chapterTitle?: string;
     chapterText?: string;
     extractorCandidates?: unknown;
     reconcilerProposal?: StatePatchProposal;
@@ -1199,6 +1214,10 @@ export class Pipeline {
   }): void {
     this.sm.setChapter(input.chapter);
     this.currentChapterTag = input.tag;
+    this.latestChapterTitle =
+      input.chapterTitle !== undefined && input.chapterTitle.trim().length > 0
+        ? input.chapterTitle.trim()
+        : undefined;
     this.latestChapterText = input.chapterText;
     this.latestExtractorCandidates = input.extractorCandidates;
     this.pendingProposal = input.reconcilerProposal;
@@ -1831,6 +1850,7 @@ export class Pipeline {
     this.pendingConsolidation = undefined;
     this.pendingBookBible = undefined;
     this.pendingPlanMemo = undefined;
+    this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
     this.currentChapterTag = undefined;

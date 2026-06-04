@@ -117,6 +117,7 @@ describe("buildResumeFromCheckpoints", () => {
 
     expect(resume.fromStage).toBe("auditing");
     expect(resume.targetPhase).toBe("awaiting_audit");
+    expect(resume.rehydrate.chapterTitle).toBe("T");
     expect(resume.rehydrate.chapterText).toBe("正文草稿");
     expect(resume.rehydrate.reconcilerProposal).toMatchObject({ proposalId: "p1" });
     expect(resume.products.memo).toBe("memo text");

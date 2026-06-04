@@ -91,6 +91,9 @@ export class FileSystemSnapshotStore implements SnapshotStore {
       JSON.stringify(
         {
           chapter: snapshot.chapter,
+          ...(snapshot.title !== undefined && snapshot.title.trim().length > 0
+            ? { title: snapshot.title.trim() }
+            : {}),
           committedAt: snapshot.committedAt,
           promptVersions: snapshot.promptVersions,
         },
@@ -198,11 +201,16 @@ export class FileSystemSnapshotStore implements SnapshotStore {
           ? readFileSync(path.join(dir, "meta.json"), "utf-8")
           : '{"committedAt":"","promptVersions":{}}';
         const meta = JSON.parse(metaRaw) as {
+          title?: string;
           committedAt?: string;
           promptVersions?: Record<string, string>;
         };
+        const title = typeof meta.title === "string" && meta.title.trim().length > 0
+          ? meta.title.trim()
+          : undefined;
         this.snapshots.set(chapterNum, {
           chapter: chapterNum,
+          ...(title ? { title } : {}),
           text,
           truth,
           candidates,

@@ -24,6 +24,8 @@ import type {
 
 export interface ChapterSnapshot {
   readonly chapter: number;
+  /** Writer-produced chapter title. Distinct from RuntimeState summary titles. */
+  readonly title?: string;
   readonly text: string;
   readonly truth: RuntimeState;
   /** Extractor candidate pool (opaque at core layer; agents own its shape). */

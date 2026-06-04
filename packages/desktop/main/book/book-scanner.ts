@@ -50,7 +50,8 @@ function scanChaptersAndTruth(swarmDir: string): {
     const chapterDirAbs = join(chaptersDir, dirName)
     const textAbs = join(chapterDirAbs, 'text.md')
     const hasText = existsSync(textAbs)
-    const title = hasText ? readChapterTitle(textAbs) : undefined
+    const title = readMetaChapterTitle(join(chapterDirAbs, 'meta.json'))
+      ?? (hasText ? readChapterTitle(textAbs) : undefined)
     chapters.push({
       chapter,
       textPath: `.swarm/chapters/${dirName}/text.md`,
@@ -68,6 +69,17 @@ function scanChaptersAndTruth(swarmDir: string): {
     }
   }
   return { chapters, truthFiles }
+}
+
+function readMetaChapterTitle(metaAbs: string): string | undefined {
+  if (!existsSync(metaAbs)) return undefined
+  try {
+    const meta = JSON.parse(readFileSync(metaAbs, 'utf-8')) as { title?: unknown }
+    const title = typeof meta.title === 'string' ? meta.title.trim() : ''
+    return title.length > 0 ? title : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**

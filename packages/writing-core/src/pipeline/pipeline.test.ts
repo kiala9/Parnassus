@@ -268,7 +268,7 @@ describe("Pipeline", () => {
     h.registry.register(makeLlmHandler("planner", {}));
     h.registry.register(makeNoLlmHandler("composer", {}));
     h.registry.register(
-      makeLlmHandler("writer", { chapterText: "正文" }),
+      makeLlmHandler("writer", { chapterTitle: "测试章", chapterText: "正文" }),
     );
     h.registry.register(makeLlmHandler("extractor", {}));
     h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
@@ -285,7 +285,54 @@ describe("Pipeline", () => {
     const newState = pipe.approve();
     expect(newState.worldClock.currentChapter).toBe(1);
     expect(h.snapshotStore.list()).toHaveLength(1);
+    expect(h.snapshotStore.get(1)?.title).toBe("测试章");
     expect(pipe.phase()).toBe("completed");
+  });
+
+  it("approve preserves the writer title when the accepted text was revised", async () => {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(
+      makeLlmHandler("writer", {
+        chapterTitle: "测试章",
+        chapterText: "AI 草稿",
+      }),
+    );
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
+    h.registry.register(
+      makeNoLlmHandler("reviser", {
+        mode: "auto",
+        fixedIssueIds: ["i1"],
+        revisedText: "改稿后的正文",
+        notes: [],
+        rawResponse: "",
+      }),
+    );
+    const pipe = new Pipeline({ ...h, bookId: "book-revised-title" });
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    await pipe.revise({
+      mode: "auto",
+      issues: [{ id: "i1" }],
+      chapterText: "AI 草稿",
+    });
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+
+    const snapshot = h.snapshotStore.get(1);
+    expect(snapshot?.title).toBe("测试章");
+    expect(snapshot?.text).toBe("改稿后的正文");
   });
 
   it("beginChapter resets completed cycles before planning the next chapter", async () => {
