@@ -77,12 +77,12 @@ export function FilesDivision({ onSelectFile = () => undefined }: FilesDivisionP
           <ChapterRow key={c.chapter} entry={c} onSelectFile={onSelectFile} />
         ))}
       </Group>
-      <Group title="Truth Files" count={snapshot.truthFiles.length}>
+      <Group title="Truth Files" count={snapshot.truthFiles.length} defaultExpanded={false}>
         {snapshot.truthFiles.map((t) => (
           <TruthRow key={t.chapter} entry={t} onSelectFile={onSelectFile} />
         ))}
       </Group>
-      <Group title="设定" count={snapshot.settings.length}>
+      <Group title="设定" count={snapshot.settings.length} defaultExpanded={false}>
         {snapshot.settings.map((s) => {
           const key = s.kind === 'bookbible-section'
             ? `bookbible:${s.section}`
@@ -99,8 +99,18 @@ export function FilesDivision({ onSelectFile = () => undefined }: FilesDivisionP
   )
 }
 
-function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
-  const [expanded, setExpanded] = useState(true)
+function Group({
+  title,
+  count,
+  defaultExpanded = true,
+  children,
+}: {
+  title: string
+  count: number
+  defaultExpanded?: boolean
+  children: ReactNode
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded)
   const bodyId = useId()
   const toggleLabel = `${expanded ? '收起' : '展开'}${title}`
 

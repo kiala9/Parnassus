@@ -72,6 +72,9 @@ describe('FilesDivision', () => {
     }
     render(<FilesDivision />)
 
+    await userEvent.click(screen.getByRole('button', { name: '展开Truth Files' }))
+    expect(screen.getByRole('button', { name: /truth\.json · 0001/ })).toBeInTheDocument()
+
     const chapterToggle = screen.getByRole('button', { name: '收起章节' })
     expect(chapterToggle).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('button', { name: /第 0001 章/ })).toBeInTheDocument()
@@ -85,6 +88,37 @@ describe('FilesDivision', () => {
     await userEvent.click(screen.getByRole('button', { name: '展开章节' }))
 
     expect(screen.getByRole('button', { name: /第 0001 章/ })).toBeInTheDocument()
+  })
+
+  it('keeps chapters expanded and truth/settings collapsed by default', async () => {
+    useBookMock.result.current = { bookId: 'book-1' }
+    useBookFilesMock.result.snapshot = {
+      bookId: 'book-1',
+      chapters: [
+        { chapter: 1, textPath: '.swarm/chapters/0001/text.md', hasText: true, byteCount: 1800 },
+      ],
+      truthFiles: [
+        { chapter: 1, filePath: '.swarm/chapters/0001/truth.json', byteCount: 2 },
+      ],
+      settings: [
+        { kind: 'bookbible-section', section: 'storyFrame', draftIndex: 1, sourcePath: '.swarm/bookbible-drafts/draft-1.json', byteCount: 10 },
+      ],
+      scannedAt: '2026-05-25T00:00:00.000Z',
+    }
+    render(<FilesDivision />)
+
+    expect(screen.getByRole('button', { name: '收起章节' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: '展开Truth Files' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: '展开设定' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: /第 0001 章/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /truth\.json · 0001/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /storyFrame/ })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '展开Truth Files' }))
+    await userEvent.click(screen.getByRole('button', { name: '展开设定' }))
+
+    expect(screen.getByRole('button', { name: /truth\.json · 0001/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /storyFrame/ })).toBeInTheDocument()
   })
 
   it('renders a chapter row with padded chapter number', () => {
@@ -103,7 +137,7 @@ describe('FilesDivision', () => {
     expect(screen.getByText(/text\.md/)).toBeInTheDocument()
   })
 
-  it('renders virtual bookbible-section rows by section label', () => {
+  it('renders virtual bookbible-section rows by section label', async () => {
     useBookMock.result.current = { bookId: 'book-1' }
     useBookFilesMock.result.snapshot = {
       bookId: 'book-1',
@@ -116,6 +150,7 @@ describe('FilesDivision', () => {
       scannedAt: '2026-05-25T00:00:00.000Z',
     }
     render(<FilesDivision />)
+    await userEvent.click(screen.getByRole('button', { name: '展开设定' }))
     expect(screen.getByText(/storyFrame/)).toBeInTheDocument()
     expect(screen.getByText(/roles/)).toBeInTheDocument()
   })
