@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '../../../../shared/session'
 import { Message } from './Message'
 
@@ -60,6 +60,79 @@ describe('Message.tsx - assistant segments', () => {
     } as ChatMessage
     render(<Message msg={msg} />)
     expect(screen.getByText(/rate limited/)).toBeInTheDocument()
+  })
+
+  it('renders a ToolCallCard for toolCall segments and approve calls onResolveToolCall', () => {
+    const onResolveToolCall = vi.fn()
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [
+        { kind: 'text', text: '我来落细纲' },
+        {
+          kind: 'toolCall',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: '出第 51-55 章细纲',
+          args: { chapterRange: '51-55', brief: 'x' },
+          state: 'pending',
+        },
+      ],
+      pending: true,
+    } as ChatMessage
+    const { container } = render(<Message msg={msg} onResolveToolCall={onResolveToolCall} />)
+    expect(container.querySelector('.toolcard')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /同意并执行/ }))
+    expect(onResolveToolCall).toHaveBeenCalledWith('c1', 'approve')
+  })
+
+  it('keeps pending tool-call consent INTERACTIVE while the turn is in-flight (disabled=true)', () => {
+    // Regression: the orchestrator turn stays `sending`/`disabled` for its whole
+    // life — INCLUDING while it awaits this consent. Gating the consent buttons on
+    // `disabled` deadlocked it: you could not approve because the turn was "sending",
+    // but it was "sending" because it was waiting for your approval.
+    const onResolveToolCall = vi.fn()
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [
+        {
+          kind: 'toolCall',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: '出第 2-6 章细纲',
+          args: { chapterRange: '2-6', brief: 'x' },
+          state: 'pending',
+        },
+      ],
+      pending: true,
+    } as ChatMessage
+    render(<Message msg={msg} disabled={true} onResolveToolCall={onResolveToolCall} />)
+    const approve = screen.getByRole('button', { name: /同意并执行/ })
+    expect(approve).not.toBeDisabled()
+    fireEvent.click(approve)
+    expect(onResolveToolCall).toHaveBeenCalledWith('c1', 'approve')
+  })
+
+  it('toolCall edit path forwards edited args to onResolveToolCall', () => {
+    const onResolveToolCall = vi.fn()
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [
+        {
+          kind: 'toolCall',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: 's',
+          args: { chapterRange: '51-55', brief: 'x' },
+          state: 'pending',
+        },
+      ],
+      pending: true,
+    } as ChatMessage
+    render(<Message msg={msg} onResolveToolCall={onResolveToolCall} />)
+    fireEvent.click(screen.getByRole('button', { name: /改参数/ }))
+    fireEvent.change(screen.getByLabelText(/chapterRange/i), { target: { value: '60-61' } })
+    fireEvent.click(screen.getByRole('button', { name: /确认/ }))
+    expect(onResolveToolCall).toHaveBeenCalledWith('c1', 'approve', { chapterRange: '60-61', brief: 'x' })
   })
 
   it('renders text segments through ReactMarkdown (bold/headings/lists rendered, not raw)', () => {

@@ -32,6 +32,8 @@ const DEFAULT_TYPES: ReadonlySet<MusesEventType> = new Set<MusesEventType>([
   "snapshot",
   "style.drift",
   "router.decision",
+  "decision.lifecycle",
+  "taste.lifecycle",
 ]);
 
 export interface DecisionsLogOptions {

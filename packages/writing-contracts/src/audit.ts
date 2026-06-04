@@ -29,12 +29,14 @@ export const SeveritySchema = z.enum(["block", "warn", "info"]);
  *   - `memo-compliance`   → chapter text + memo
  *   - `continuity`        → chapter text + memo + truth files
  *   - `structural`        → chapter text + chapter position + style baseline
+ *   - `fair-play`         → chapter text + truth (secrets ledger)
  */
 export const AuditModuleSchema = z.enum([
   "prose-surface",
   "memo-compliance",
   "continuity",
   "structural",
+  "fair-play",
 ]);
 
 export type AuditModule = z.infer<typeof AuditModuleSchema>;

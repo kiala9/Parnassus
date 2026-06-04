@@ -12,7 +12,11 @@ import {
   ContractViolationError,
   PipelineAbortError,
   STAGE_ORDER,
+  applyDelta,
+  buildPlannerInput,
+  foldUsageEvents,
   stageOrdinal,
+  type FactUsageEvent,
 } from '@muses/writing-core'
 import type {
   AuditIssue,
@@ -26,6 +30,7 @@ import type {
   RunMeta,
   RunStagedInfo,
   RuntimeState,
+  RuntimeStateDelta,
   StagedAction,
 } from '@muses/writing-contracts'
 import type {
@@ -77,6 +82,7 @@ import {
   stageProductKind,
   type ResumePlan,
 } from './retry-staged.js'
+import { flushReadUsageAtApprove } from './session-handlers'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
@@ -96,6 +102,7 @@ interface PipelineInternals {
   readonly bus: EventBus
   readonly runArchiveStore: RunArchiveStore
   readonly snapshotStore: SnapshotStore
+  state: RuntimeState
 }
 
 interface ActiveRunInfo {
@@ -120,6 +127,13 @@ interface RunTotals {
   tokens: TokenTotals
   cost: number
   durationMs: number
+}
+
+export function buildReinforcementDelta(
+  state: RuntimeState,
+  events: FactUsageEvent[],
+): RuntimeStateDelta {
+  return foldUsageEvents(state, events)
 }
 
 class ReportedPipelineError extends Error {
@@ -1419,6 +1433,11 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
+    const staged = !resume
+      ? pipeline.runtimeState().stagedOutlines?.find((outline) =>
+          outline.chapter === input.chapter && outline.status === 'staged')
+      : undefined
+
     if (resume) {
       callPipelineSync(() => {
         pipeline.resetAfterAbort()
@@ -1432,6 +1451,10 @@ export async function runFullChapter(
           )
         }
       })
+    } else if (staged) {
+      callPipelineSync(() =>
+        pipeline.skipPlanning(input.chapter, input.tag as ChapterTag | undefined),
+      )
     } else {
       callPipelineSync(() =>
         pipeline.beginChapter(input.chapter, input.tag as ChapterTag | undefined),
@@ -1440,30 +1463,54 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    const plannerInput: PlannerInput = {
-      chapterNumber: input.chapter,
-      ...(input.chapter > 1
-        ? previousChapterExcerpt(internals.snapshotStore, input.chapter)
-        : {}),
-    }
-    const plannerOutput: PlannerOutput = shouldRun('planning')
+    const runPlanning = shouldRun('planning') && !staged
+    const plannerOutput: PlannerOutput = runPlanning
       ? await callPipeline(
-          () => pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>,
+          () => {
+            const plannerInput: PlannerInput = buildPlannerInput(
+              pipeline.runtimeState(),
+              input.chapter,
+              {
+                ...(input.chapter > 1
+                  ? previousChapterExcerpt(internals.snapshotStore, input.chapter)
+                  : {}),
+              },
+            )
+            return pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>
+          },
         )
+      : staged
+        ? ({
+            body: staged.memo,
+            frontmatter: {
+              chapter: staged.chapter,
+              goal: staged.goal,
+              isGoldenOpening: staged.isGoldenOpening,
+              ...(staged.chapterTag ? { chapterTag: staged.chapterTag } : {}),
+              threadRefs: staged.threadRefs,
+            },
+            rawResponse: staged.memo,
+          } as PlannerOutput)
       : ({ body: resume?.products.memo ?? '' } as PlannerOutput)
-    if (shouldRun('planning')) {
+    if (runPlanning || staged) {
       recordCheckpoint('planning', 'planner', 'plan', plannerOutput, plannerOutput.body)
     }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    if (shouldRun('planning')) {
+    if (runPlanning) {
       callPipelineSync(() => pipeline.approvePlanMemo('system'))
       broadcast(win, 'event:gate-auto-approved', {
         runId,
         gate: 'plan',
         chapter: input.chapter,
       })
+    } else if (staged) {
+      broadcast(win, 'event:staged-outline-claimed', {
+        runId,
+        chapter: input.chapter,
+      })
+      callPipelineSync(() => pipeline.markStagedOutlineConsumed(input.chapter))
     }
 
     const composerInput: ComposerInput & { runId: string } = {
@@ -1700,7 +1747,24 @@ export async function runFullChapter(
       // loop back → show the gate again with the fresh audit (+ trend / best)
     }
 
-    callPipelineSync(() => pipeline.approve('system'))
+    const approvedState = callPipelineSync(() => pipeline.approve('system'))
+    const reinforce = flushReadUsageAtApprove(summary.bookId, approvedState, input.chapter)
+    if (reinforce) {
+      const reinforced = applyDelta(approvedState, reinforce)
+      callPipelineSync(() => {
+        const approvedSnapshot = internals.snapshotStore.get(input.chapter)
+        if (!approvedSnapshot) {
+          throw new Error(
+            `PM-4 reinforcement: approved snapshot missing for chapter ${input.chapter}`,
+          )
+        }
+        internals.snapshotStore.commit({
+          ...approvedSnapshot,
+          truth: reinforced,
+        })
+        internals.state = reinforced
+      })
+    }
     broadcast(win, 'event:gate-auto-approved', {
       runId,
       gate: 'chapter-proposal',
@@ -2061,6 +2125,7 @@ function buildAuditGateSummary(
     'memo-compliance',
     'continuity',
     'structural',
+    'fair-play',
   ]
   return {
     moduleResults: modules.map((module) => {

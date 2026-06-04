@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
 import { ThinkingBlock } from './ThinkingBlock'
+import { ToolCallCard } from './ToolCallCard'
 import type { ChatMessage, ChatMessageMetadata, ChatSegment } from '../../../../shared/session'
 
 export interface MessageProps {
@@ -16,6 +17,10 @@ export interface MessageProps {
   onRewind?: (() => void | Promise<void>) | undefined
   onEdit?: ((newContent: string, metadata?: ChatMessageMetadata) => Promise<void>) | undefined
   onSetActiveVersion?: ((groupId: string, versionIndex: number) => void | Promise<void>) | undefined
+  /** P7-1 Ship 3: resolve an inline orchestrator tool-call consent gate. */
+  onResolveToolCall?:
+    | ((toolCallId: string, decision: 'approve' | 'decline', editedArgs?: unknown) => void | Promise<void>)
+    | undefined
 }
 
 const EMPTY_MESSAGE_GROUPS = new Map<string, ChatMessage[]>()
@@ -94,6 +99,7 @@ export function Message({
   onRewind,
   onEdit,
   onSetActiveVersion,
+  onResolveToolCall,
 }: MessageProps) {
   const { role, content, id: msgId, versionGroupId, versionIndex, metadata } = msg
   const [showSC, setShowSC] = useState(false)
@@ -263,6 +269,23 @@ export function Message({
                   text={seg.text}
                   defaultExpanded={isPending}
                   streaming={isPending}
+                />
+              )
+            }
+            if (seg.kind === 'toolCall') {
+              return (
+                <ToolCallCard
+                  key={i}
+                  segment={seg}
+                  // A pending tool-call consent is the user's REQUIRED response, so it
+                  // must stay interactive even while the turn is `disabled` (= sending).
+                  // The turn is "sending" *because* it awaits this consent — gating the
+                  // consent buttons on `disabled` deadlocked the orchestrator (could not
+                  // approve -> turn never ends -> never un-disables). See Message.test.tsx.
+                  disabled={false}
+                  onApprove={() => void onResolveToolCall?.(seg.toolCallId, 'approve')}
+                  onEditApprove={(args) => void onResolveToolCall?.(seg.toolCallId, 'approve', args)}
+                  onDecline={() => void onResolveToolCall?.(seg.toolCallId, 'decline')}
                 />
               )
             }

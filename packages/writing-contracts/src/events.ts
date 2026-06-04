@@ -98,6 +98,9 @@ export type SourceKind = z.infer<typeof SourceKindSchema>;
 export const ComposerSourceSchema = z.object({
   kind: SourceKindSchema,
   label: z.string(),
+  reason: z.string().optional(),
+  excerpt: z.string().optional(),
+  layer: z.enum(["long_term", "recent", "query"]).optional(),
 });
 
 export type ComposerSource = z.infer<typeof ComposerSourceSchema>;
@@ -148,6 +151,38 @@ export const AuditLifecycleEventSchema = z.object({
 });
 
 export type AuditLifecycleEvent = z.infer<typeof AuditLifecycleEventSchema>;
+
+// ---------------------------------------------------------------------------
+// Decision lifecycle (PM-5a) — chat-layer decisions sunk into project memory.
+// ---------------------------------------------------------------------------
+
+export const DecisionLifecycleEventSchema = z.object({
+  type: z.literal("decision.lifecycle"),
+  ...BaseEventFields,
+  decisionId: z.string(),
+  text: z.string(),
+  kind: z.enum(["narrative", "process"]),
+  action: z.enum(["recorded", "superseded", "retracted"]),
+  actor: z.string(), // "orchestrator" | "user"
+});
+
+export type DecisionLifecycleEvent = z.infer<typeof DecisionLifecycleEventSchema>;
+
+// ---------------------------------------------------------------------------
+// Taste lifecycle (PM-5b) — prose taste rules sunk into project memory.
+// ---------------------------------------------------------------------------
+
+export const TasteLifecycleEventSchema = z.object({
+  type: z.literal("taste.lifecycle"),
+  ...BaseEventFields,
+  tasteRuleId: z.string(),
+  text: z.string(),
+  category: z.enum(["ai-tell", "diction", "rhythm", "dialogue", "structure", "show-tell"]),
+  action: z.enum(["recorded", "retracted", "seeded"]),
+  actor: z.string(),
+});
+
+export type TasteLifecycleEvent = z.infer<typeof TasteLifecycleEventSchema>;
 
 // ---------------------------------------------------------------------------
 // Snapshot (per-chapter commit)
@@ -211,6 +246,8 @@ export const MusesEventSchema = z.discriminatedUnion("type", [
   PipelineComposerContextEventSchema,
   ProposalLifecycleEventSchema,
   AuditLifecycleEventSchema,
+  DecisionLifecycleEventSchema,
+  TasteLifecycleEventSchema,
   SnapshotEventSchema,
   StyleDriftEventSchema,
   RouterDecisionEventSchema,

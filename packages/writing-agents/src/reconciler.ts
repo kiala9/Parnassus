@@ -82,6 +82,11 @@ export class ReconcilerAgent extends BaseAgent<
       );
     }
     const delta: RuntimeStateDelta = deltaResult.data;
+    const enrichedDelta = liftTemporalFactCandidates(
+      delta,
+      input.candidates.temporalFacts,
+      input.chapterNumber,
+    );
     const baseRationale = typeof parsed.rationale === "string"
       ? parsed.rationale
       : "(no rationale supplied)";
@@ -89,7 +94,7 @@ export class ReconcilerAgent extends BaseAgent<
       ? `[reconciler coerced ${coerceWarnings.length} invalid enum value(s) before applying]\n${coerceWarnings.map((w) => `- ${w}`).join("\n")}\n\n${baseRationale}`
       : baseRationale;
 
-    const diffView = generateDiffView(input.currentTruth, delta);
+    const diffView = generateDiffView(input.currentTruth, enrichedDelta);
 
     return {
       proposalId: genId("prop"),
@@ -102,7 +107,7 @@ export class ReconcilerAgent extends BaseAgent<
         provider: ctx.route.provider,
       },
       chapter: input.chapterNumber,
-      jsonDelta: delta,
+      jsonDelta: enrichedDelta,
       diffView,
       rationale,
       // Empty by default; Pipeline.reconcile() rewrites this after computing
@@ -111,6 +116,43 @@ export class ReconcilerAgent extends BaseAgent<
       decision: "pending",
     };
   }
+}
+
+/**
+ * PM-1: lift the Extractor's raw S-P-O candidates into the reconciler delta
+ * as temporalFactOps.upsert, stamping id / validFrom / sourceChapter /
+ * provenance / confidence. LLM-emitted temporalFactOps (expire/retract for
+ * superseded facts) are preserved; lifts are appended. Returns a new delta.
+ */
+export function liftTemporalFactCandidates(
+  delta: RuntimeStateDelta,
+  candidates: ExtractorOutput["temporalFacts"],
+  chapter: number,
+): RuntimeStateDelta {
+  // `!candidates` tolerates a replayed/legacy ReconcilerInput whose extractor
+  // candidates predate PM-1 (no temporalFacts field) — never throw on `.length`.
+  if (!candidates || candidates.length === 0) return delta;
+  const ops = delta.temporalFactOps ?? { upsert: [], retract: [], expire: [] };
+  const lifted = candidates.map((c) => ({
+    id: genId("tf"),
+    subject: c.subject,
+    predicate: c.predicate,
+    object: c.object,
+    validFrom: chapter,
+    validUntil: null,
+    sourceChapter: chapter,
+    provenance: "extracted" as const,
+    confidence: 0.8,
+    // PM-2 added a required `status`; matches the schema default (canonical).
+    // Whether the extractor write-path should instead stamp "candidate" is a
+    // deferred PM-2/PM-4 design call (it would change retrieval ranking).
+    status: "canonical" as const,
+    ...(c.evidenceQuote !== undefined ? { evidenceQuote: c.evidenceQuote } : {}),
+  }));
+  return {
+    ...delta,
+    temporalFactOps: { ...ops, upsert: [...ops.upsert, ...lifted] },
+  };
 }
 
 // ─── Enum coercion (defense-in-depth) ─────────────────────────────────────

@@ -4,10 +4,34 @@ import type {
   AgentReasoningEffort,
   AgentRuntime,
   AgentRuntimeRequest,
+  AgentRuntimeResult,
   AgentRuntimeStreamCallbacks,
   EventBus,
+  FactUsageEvent,
+  RunArchiveStore,
 } from '@muses/writing-core'
-import { genId } from '@muses/writing-core'
+import {
+  buildPlannerInput,
+  buildClueDelta,
+  buildDecisionDelta,
+  buildSecretDelta,
+  buildTasteDelta,
+  foldUsageEvents,
+  genId,
+  parseChapterRange,
+  seedDefaultTasteRules,
+  type RecordClueArgs,
+  type RecordDecisionArgs,
+  type RecordSecretArgs,
+  type RecordTasteArgs,
+} from '@muses/writing-core'
+import {
+  emptyRuntimeState,
+  type RuntimeState,
+  type RuntimeStateDelta,
+  type StagedOutline,
+} from '@muses/writing-contracts'
+import { getModel as piGetModel } from '@earendil-works/pi-ai'
 import type { ReasoningEffort } from '../../shared/session'
 import { resolveDefaultReasoningLevel } from '../providers/reasoning-efforts'
 
@@ -34,17 +58,78 @@ import type {
   Session,
   SessionRef,
   SessionScope,
+  ToolCallChecklistItem,
 } from '../../shared/session'
 import type { SessionStore } from '../sessions/session-store'
-import { lookupSystemPrompt } from '../sessions/system-prompts'
-import { runStreamingTurn } from './streaming-turn'
+import { appendOrchestratorSuffix, buildProjectHeader, lookupSystemPrompt } from '../sessions/system-prompts'
+import {
+  ORCHESTRATOR_TOOLS,
+  READ_TOOLS,
+  isReadTool,
+  modelSupportsTools,
+  summarizeToolCall,
+} from '../sessions/orchestrator-tools'
+import { executeReadTool } from '../sessions/orchestrator-read-tools'
+import { PRESET_CATALOG } from '../providers/preset-catalog'
+import { isAbortError, runStreamingTurn } from './streaming-turn'
+import { runOrchestratorTurn, type ConsentDecision } from './orchestrator-chat-loop'
+import { RunRecorder } from './run-recorder'
+import { PLANNING_RUN_PREFIX } from './runs-handlers'
 import { foldEditorAttachments } from '../sessions/fold-attachments'
 
+type LooseGetModelForApi = (
+  provider: string,
+  modelId: string,
+) => { api?: string } | undefined
+const looseGetModelForApi = piGetModel as unknown as LooseGetModelForApi
+
 const activeStreams = new Map<string, AbortController>()
+const pendingToolGates = new Map<string, (d: ConsentDecision) => void>()
+const readUsageBuffer = new Map<string, FactUsageEvent[]>()
+
+type DispatchableToolAgent = 'planner' | 'auditor'
+type StandaloneDispatchStage = 'planning' | 'auditing'
+interface StandalonePipelineLike {
+  runtimeState?(): RuntimeState
+  applyDecisionDelta?(delta: RuntimeStateDelta): RuntimeState
+  applyStagedOutlineDelta?(delta: RuntimeStateDelta): RuntimeState
+  applyTasteDelta?(delta: RuntimeStateDelta): RuntimeState
+  applySecretDelta?(delta: RuntimeStateDelta): RuntimeState
+  dispatchStandalone(input: {
+    agent: DispatchableToolAgent
+    stage: StandaloneDispatchStage
+    chapter?: number
+    signal?: AbortSignal
+    input: unknown
+  }): Promise<unknown>
+  /** Attached by book-manager (book-manager.ts:228); used to record synthetic
+   *  planner-preview runs the transcript can render. */
+  readonly runArchiveStore?: RunArchiveStore
+}
+
+const PLAN_PER_CHAPTER_TIMEOUT_MS = 180_000
+
+interface PlannerOutputLike {
+  readonly body?: unknown
+  /** Full raw planner text incl. `---` YAML frontmatter (PlanCards-parseable);
+   *  distinct from `body`, which has the frontmatter stripped. */
+  readonly rawResponse?: unknown
+  readonly frontmatter?: {
+    readonly goal?: unknown
+    readonly isGoldenOpening?: unknown
+    readonly chapterTag?: unknown
+    readonly threadRefs?: unknown
+  }
+}
+
+interface PlannerFailure {
+  readonly chapter: number
+  readonly error: string
+}
 
 // Type-only interfaces matching the shapes we need from existing stores.
 interface BookManagerLike {
-  getCurrent(): { summary: { path: string; bookId: string } } | null
+  getCurrent(): { summary: { path: string; bookId: string }; pipeline?: StandalonePipelineLike } | null
 }
 interface ProviderLike {
   id: string
@@ -126,11 +211,47 @@ interface RunStreamingChatTurnArgs {
   broadcast: SessionHandlersDeps['broadcast']
   store: SessionStore
   runtime: AgentRuntime
+  toolsActive: boolean
+  bookManager: BookManagerLike
 }
 
 interface RunStreamingChatTurnResult {
   userMsg?: ChatMessage
   assistantMsg: ChatMessage
+}
+
+export function bufferReadUsage(key: string, factIds: string[], atChapter: number): void {
+  const buf = readUsageBuffer.get(key) ?? []
+  for (const factId of factIds) {
+    buf.push({
+      factId,
+      signal: 'retrieved',
+      purpose: 'context_compile',
+      consumer: 'orchestrator',
+      atChapter,
+    })
+  }
+  readUsageBuffer.set(key, buf)
+}
+
+export function flushReadUsageAtApprove(
+  key: string,
+  state: RuntimeState,
+  atChapter: number,
+): RuntimeStateDelta | null {
+  const buf = readUsageBuffer.get(key)
+  if (!buf || buf.length === 0) return null
+  const upgraded: FactUsageEvent[] = buf.map((event) => ({
+    ...event,
+    signal: 'used_in_writer_output',
+    atChapter,
+  }))
+  readUsageBuffer.delete(key)
+  return foldUsageEvents(state, upgraded)
+}
+
+function runtimeStateFromBookManager(bookManager: BookManagerLike): RuntimeState {
+  return bookManager.getCurrent()?.pipeline?.runtimeState?.() ?? emptyRuntimeState()
 }
 
 async function runStreamingChatTurn(
@@ -166,8 +287,9 @@ async function runStreamingChatTurn(
   const segments: ChatSegment[] = []
   let lastKind: 'text' | 'thinking' | null = null
   const append = (kind: 'text' | 'thinking', delta: string): void => {
-    if (lastKind === kind) {
-      segments[segments.length - 1]!.text += delta
+    const last = segments[segments.length - 1]
+    if (lastKind === kind && last && (last.kind === 'text' || last.kind === 'thinking')) {
+      last.text += delta
     } else {
       segments.push({ kind, text: delta })
       lastKind = kind
@@ -179,58 +301,186 @@ async function runStreamingChatTurn(
   activeStreams.set(sessionId, abortController)
   let finalSession: Session | null = null
   try {
-    // Raw streaming + abort/error normalization is shared with the editor
-    // rewrite loop via runStreamingTurn; this turn owns only the session
-    // persistence + broadcast around it.
-    const turn = await runStreamingTurn({
-      runtime,
-      request: {
-        agent: 'chat',
-        stage: 'chat',
-        bookId: args.bookId,
-        messages: args.history,
-        route: args.route,
-        signal: abortController.signal,
-        ...(args.reasoningEffort !== undefined ? { reasoningEffort: args.reasoningEffort } : {}),
-      },
-      onTextDelta: (delta) => append('text', delta),
-      onThinkingDelta: (delta) => append('thinking', delta),
-    })
-    if (turn.ok) {
-      const { result } = turn
-      store.finalizePendingAssistant({
-        id: sessionId,
-        scope: args.scope,
-        ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
-        assistantMsgId,
-        segments,
-        ...(result.tokens ? { tokens: result.tokens } : {}),
-        ...(result.cost !== undefined ? { cost: result.cost } : {}),
-        llmCallDetail: {
-          model: args.route.model,
-          latencyMs: turn.latencyMs,
+    if (args.toolsActive) {
+      const startedAt = Date.now()
+      const lastResult: { current: AgentRuntimeResult | null } = { current: null }
+      const trackingRuntime: AgentRuntime = {
+        execute: (request) => runtime.execute(request),
+        stream: async (request, callbacks) => {
+          const result = await runtime.stream(request, callbacks)
+          lastResult.current = result
+          return result
+        },
+      }
+      try {
+        await runOrchestratorTurn({
+          runtime: trackingRuntime,
+          baseRequest: {
+            agent: 'chat',
+            stage: 'chat',
+            bookId: args.bookId,
+            messages: args.history,
+            route: args.route,
+            signal: abortController.signal,
+            ...(args.reasoningEffort !== undefined ? { reasoningEffort: args.reasoningEffort } : {}),
+          },
+          tools: [...ORCHESTRATOR_TOOLS, ...READ_TOOLS],
+          isReadTool,
+          executeRead: async (name, toolArgs) => {
+            const state = runtimeStateFromBookManager(args.bookManager)
+            const r = executeReadTool(name, toolArgs, {
+              state,
+              currentChapter: state.worldClock.currentChapter,
+            })
+            bufferReadUsage(args.bookId, r.usedFactIds, state.worldClock.currentChapter)
+            return { text: r.text }
+          },
+          dispatch: async (agent, input, onProgress) =>
+            dispatchStandalone(args.bookManager, agent, input, sessionId, abortController.signal, onProgress),
+          requestConsent: async (proposal) => {
+            const call = {
+              type: 'toolCall',
+              id: proposal.toolCallId,
+              name: proposal.name,
+              arguments: proposal.args as Record<string, unknown>,
+            } as const
+            const summary = summarizeToolCall(call)
+            segments.push({
+              kind: 'toolCall',
+              toolCallId: proposal.toolCallId,
+              agent: summary.agent,
+              summary: summary.summary,
+              args: proposal.args,
+              state: 'pending',
+            })
+            lastKind = null
+            const decision = new Promise<ConsentDecision>((resolve) => {
+              pendingToolGates.set(proposal.toolCallId, resolve)
+            })
+            broadcast('event:tool-call-proposal', {
+              sessionId,
+              messageId: assistantMsgId,
+              toolCallId: proposal.toolCallId,
+              agent: summary.agent,
+              summary: summary.summary,
+              args: proposal.args,
+            })
+            return decision
+          },
+          onSegment: (update) => {
+            const segment = segments.find(
+              (candidate): candidate is Extract<ChatSegment, { kind: 'toolCall' }> =>
+                candidate.kind === 'toolCall' && candidate.toolCallId === update.toolCallId,
+            )
+            if (segment) {
+              segment.state = update.state
+              segment.args = update.args
+              if (update.resultText !== undefined) segment.resultText = update.resultText
+              if (update.items !== undefined) segment.items = update.items
+            }
+            broadcast('event:tool-call-state', {
+              sessionId,
+              messageId: assistantMsgId,
+              toolCallId: update.toolCallId,
+              state: update.state,
+              ...(update.resultText !== undefined ? { resultText: update.resultText } : {}),
+              ...(update.items !== undefined ? { items: update.items } : {}),
+            })
+          },
+          onTextDelta: (delta) => append('text', delta),
+          onThinkingDelta: (delta) => append('thinking', delta),
+        })
+        const result = lastResult.current
+        store.finalizePendingAssistant({
+          id: sessionId,
+          scope: args.scope,
+          ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+          assistantMsgId,
+          segments,
+          ...(result?.tokens ? { tokens: result.tokens } : {}),
+          ...(result?.cost !== undefined ? { cost: result.cost } : {}),
+          llmCallDetail: {
+            model: args.route.model,
+            latencyMs: Date.now() - startedAt,
+            ...(result?.tokens ? { tokens: result.tokens } : {}),
+            ...(result?.cost !== undefined ? { cost: result.cost } : {}),
+          },
+          assistantMetadata: { respondedModel: args.respondedModelKey },
+          outcome: { kind: 'ok' },
+        })
+        broadcast('event:chat-streaming-done', { sessionId, messageId: assistantMsgId, ok: true })
+      } catch (err) {
+        store.finalizePendingAssistant({
+          id: sessionId,
+          scope: args.scope,
+          ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+          assistantMsgId,
+          segments,
+          outcome: isAbortError(err)
+            ? { kind: 'aborted' }
+            : { kind: 'error', message: err instanceof Error ? err.message : String(err) },
+        })
+        broadcast('event:chat-streaming-done', {
+          sessionId,
+          messageId: assistantMsgId,
+          ok: false,
+          error: isAbortError(err) ? 'aborted' : err instanceof Error ? err.message : String(err),
+        })
+      }
+    } else {
+      // Raw streaming + abort/error normalization is shared with the editor
+      // rewrite loop via runStreamingTurn; this turn owns only the session
+      // persistence + broadcast around it.
+      const turn = await runStreamingTurn({
+        runtime,
+        request: {
+          agent: 'chat',
+          stage: 'chat',
+          bookId: args.bookId,
+          messages: args.history,
+          route: args.route,
+          signal: abortController.signal,
+          ...(args.reasoningEffort !== undefined ? { reasoningEffort: args.reasoningEffort } : {}),
+        },
+        onTextDelta: (delta) => append('text', delta),
+        onThinkingDelta: (delta) => append('thinking', delta),
+      })
+      if (turn.ok) {
+        const { result } = turn
+        store.finalizePendingAssistant({
+          id: sessionId,
+          scope: args.scope,
+          ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+          assistantMsgId,
+          segments,
           ...(result.tokens ? { tokens: result.tokens } : {}),
           ...(result.cost !== undefined ? { cost: result.cost } : {}),
-        },
-        assistantMetadata: { respondedModel: args.respondedModelKey },
-        outcome: { kind: 'ok' },
-      })
-      broadcast('event:chat-streaming-done', { sessionId, messageId: assistantMsgId, ok: true })
-    } else {
-      store.finalizePendingAssistant({
-        id: sessionId,
-        scope: args.scope,
-        ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
-        assistantMsgId,
-        segments,
-        outcome: turn.aborted ? { kind: 'aborted' } : { kind: 'error', message: turn.error },
-      })
-      broadcast('event:chat-streaming-done', {
-        sessionId,
-        messageId: assistantMsgId,
-        ok: false,
-        error: turn.aborted ? 'aborted' : turn.error,
-      })
+          llmCallDetail: {
+            model: args.route.model,
+            latencyMs: turn.latencyMs,
+            ...(result.tokens ? { tokens: result.tokens } : {}),
+            ...(result.cost !== undefined ? { cost: result.cost } : {}),
+          },
+          assistantMetadata: { respondedModel: args.respondedModelKey },
+          outcome: { kind: 'ok' },
+        })
+        broadcast('event:chat-streaming-done', { sessionId, messageId: assistantMsgId, ok: true })
+      } else {
+        store.finalizePendingAssistant({
+          id: sessionId,
+          scope: args.scope,
+          ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+          assistantMsgId,
+          segments,
+          outcome: turn.aborted ? { kind: 'aborted' } : { kind: 'error', message: turn.error },
+        })
+        broadcast('event:chat-streaming-done', {
+          sessionId,
+          messageId: assistantMsgId,
+          ok: false,
+          error: turn.aborted ? 'aborted' : turn.error,
+        })
+      }
     }
   } finally {
     activeStreams.delete(sessionId)
@@ -306,7 +556,6 @@ export class SessionHandlers {
     if (!provider) throw new Error('No active provider configured')
 
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
-    const systemMsg = lookupSystemPrompt(session.systemPromptKey)
     // Build multi-turn message history: last 20 user/assistant pairs from
     // the active visible messages, then the new userText as the latest user msg.
     const history = takeLastTurns(activeMessages(session), 20)
@@ -317,11 +566,6 @@ export class SessionHandlers {
       input.text,
       input.metadata?.attachments,
     )
-    const messages: AgentMessage[] = [
-      { role: 'system', content: systemMsg },
-      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
-      { role: 'user', content: userContentForLlm },
-    ]
 
     // P5-6: per-message Model override. Parse 'providerId/modelSlug' composite
     // key and re-resolve provider + model. Falls back silently to session
@@ -341,6 +585,17 @@ export class SessionHandlers {
         effectiveModel,
       ),
     )
+    const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
+    const projState = runtimeStateFromBookManager(this.deps.bookManager)
+    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
+      lookupSystemPrompt(session.systemPromptKey),
+      toolsActive,
+    )}`
+    const messages: AgentMessage[] = [
+      { role: 'system', content: systemMsg },
+      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+      { role: 'user', content: userContentForLlm },
+    ]
     const locBase = this.locBaseFor(session)
     const result = await runStreamingChatTurn({
       sessionId: input.sessionId,
@@ -362,6 +617,8 @@ export class SessionHandlers {
       broadcast: this.deps.broadcast,
       store: this.deps.store,
       runtime,
+      toolsActive,
+      bookManager: this.deps.bookManager,
     })
     if (!result.userMsg) throw new Error(`User message vanished mid-append: ${session.id}`)
     return { userMsg: result.userMsg, assistantMsg: result.assistantMsg }
@@ -422,12 +679,7 @@ export class SessionHandlers {
     const lastUser = findLastUser(activeMessages(sessionForRegenerate))
     if (!lastUser) throw new Error('No user message to regenerate from')
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
-    const systemMsg = lookupSystemPrompt(sessionForRegenerate.systemPromptKey)
     const history = takeLastTurns(activeMessages(sessionForRegenerate), 20)
-    const messages: AgentMessage[] = [
-      { role: 'system', content: systemMsg },
-      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
-    ]
     const reasoningEffort = mapReasoningEffort(
       resolveDefaultReasoningLevel(
         lastUser.metadata?.reasoningLevel,
@@ -435,6 +687,16 @@ export class SessionHandlers {
         retryModel,
       ),
     )
+    const toolsActive = modelSupportsTools(resolveModelHandleApi(retryProvider, retryModel) ?? '')
+    const projState = runtimeStateFromBookManager(this.deps.bookManager)
+    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
+      lookupSystemPrompt(sessionForRegenerate.systemPromptKey),
+      toolsActive,
+    )}`
+    const messages: AgentMessage[] = [
+      { role: 'system', content: systemMsg },
+      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+    ]
     const result = await runStreamingChatTurn({
       sessionId: input.sessionId,
       scope: locBase.scope,
@@ -456,6 +718,8 @@ export class SessionHandlers {
       broadcast: this.deps.broadcast,
       store: this.deps.store,
       runtime,
+      toolsActive,
+      bookManager: this.deps.bookManager,
     })
     return { assistantMsg: result.assistantMsg }
   }
@@ -515,8 +779,13 @@ export class SessionHandlers {
     const remaining = this.readEither(session.id)
     if (!remaining) throw new Error(`Session vanished mid-edit: ${session.id}`)
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
-    const systemMsg = lookupSystemPrompt(remaining.systemPromptKey)
     const history = takeLastTurns(activeMessages(remaining), 20)
+    const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
+    const projState = runtimeStateFromBookManager(this.deps.bookManager)
+    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
+      lookupSystemPrompt(remaining.systemPromptKey),
+      toolsActive,
+    )}`
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
@@ -541,6 +810,8 @@ export class SessionHandlers {
       broadcast: this.deps.broadcast,
       store: this.deps.store,
       runtime,
+      toolsActive,
+      bookManager: this.deps.bookManager,
     })
     const updated = this.readEither(session.id)
     if (!updated) throw new Error(`Session vanished mid-edit append: ${session.id}`)
@@ -734,6 +1005,358 @@ function emitSessionUpdated(
   return session
 }
 
+function resolveModelHandleApi(profile: ProviderLike, modelSlug: string): string | null {
+  if (!profile.kind) return null
+  const preset =
+    profile.kind === 'preset' && profile.presetId
+      ? PRESET_CATALOG.find((candidate) => candidate.id === profile.presetId)
+      : undefined
+  if (profile.useOauth && profile.oauthTokenRef && preset?.oauthProviderKey) {
+    return looseGetModelForApi(preset.oauthProviderKey, modelSlug)?.api ?? null
+  }
+  if (profile.kind === 'preset' && profile.presetId) {
+    const piHit = looseGetModelForApi(profile.presetId, modelSlug)
+    if (piHit?.api === 'anthropic-messages') return 'anthropic-messages'
+  }
+  return 'openai-completions'
+}
+
+function plannerGoal(out: PlannerOutputLike): string {
+  return typeof out.frontmatter?.goal === 'string' ? out.frontmatter.goal : ''
+}
+
+function buildStagedOutlineDelta(
+  state: RuntimeState,
+  chapter: number,
+  out: PlannerOutputLike,
+  brief: string | undefined,
+): RuntimeStateDelta {
+  const frontmatter = out.frontmatter ?? {}
+  const threadRefs = Array.isArray(frontmatter.threadRefs)
+    ? frontmatter.threadRefs.filter((ref): ref is string => typeof ref === 'string')
+    : []
+  const chapterTag =
+    typeof frontmatter.chapterTag === 'string' && frontmatter.chapterTag.length > 0
+      ? frontmatter.chapterTag
+      : undefined
+  const stagedOutline: StagedOutline = {
+    chapter,
+    memo: typeof out.body === 'string' ? out.body : out.body == null ? '' : String(out.body),
+    goal: plannerGoal(out),
+    isGoldenOpening:
+      typeof frontmatter.isGoldenOpening === 'boolean' ? frontmatter.isGoldenOpening : false,
+    threadRefs,
+    status: 'staged',
+    stagedAtChapter: state.worldClock.currentChapter,
+    stagedAt: new Date().toISOString(),
+    ...(chapterTag ? { chapterTag } : {}),
+    ...(brief ? { brief } : {}),
+  }
+  return {
+    chapter,
+    summaryAppends: [],
+    summaryConsolidations: [],
+    notes: [],
+    stagedOutlineOps: {
+      upsert: [stagedOutline],
+      setStatus: [],
+    },
+  }
+}
+
+function summarizePlannerFailures(failed: readonly PlannerFailure[]): string {
+  if (failed.length === 0) return 'aborted'
+  return failed.map((f) => `第 ${f.chapter} 章失败：${f.error}`).join('; ')
+}
+
+/**
+ * Record a synthetic "planning" run so the transcript can render this chapter's
+ * outline (PlanCards). Feeds the planner's `rawResponse` (full text WITH the
+ * `---` YAML frontmatter PlanCards needs) — NOT `body`/`memo` (frontmatter
+ * stripped). The runId is prefixed so handleRunsList keeps it out of the
+ * chapter-write history; the consent card opens it by exact id via runs:read.
+ * Best-effort: any failure (no store, empty raw, recorder throw) just yields no
+ * link and never breaks staging.
+ */
+function recordPlanningRun(
+  store: RunArchiveStore | undefined,
+  bookId: string,
+  chapter: number,
+  out: PlannerOutputLike,
+): string | undefined {
+  if (!store) return undefined
+  const raw = typeof out.rawResponse === 'string' ? out.rawResponse : ''
+  if (raw.length === 0) return undefined
+  const runId = `${PLANNING_RUN_PREFIX}${chapter}-${genId('p')}`
+  try {
+    const rec = new RunRecorder({
+      runId,
+      chapter,
+      bookId,
+      store,
+      broadcast: () => {}, // archive-only; opened on demand from the consent card
+      tag: '细纲',
+    })
+    rec.begin()
+    rec.stageEntered('planning', 'planner')
+    rec.record({ stage: 'planning', agent: 'planner', kind: 'text', delta: raw })
+    rec.stageExited('planning', {})
+    rec.finalize('completed', { tokens: { prompt: 0, completion: 0 }, cost: 0, durationMs: 0 })
+    return runId
+  } catch {
+    return undefined
+  }
+}
+
+export async function dispatchStandalone(
+  bookManager: BookManagerLike,
+  agent: string,
+  input: unknown,
+  sessionId: string,
+  chatSignal?: AbortSignal,
+  onProgress?: (items: ToolCallChecklistItem[]) => void,
+): Promise<{ ok: boolean; result?: unknown; error?: string }> {
+  if (agent === 'recordDecision') {
+    return executeDecision(bookManager, input, sessionId)
+  }
+  if (agent === 'recordTaste') {
+    return executeTaste(bookManager, input, sessionId)
+  }
+  if (agent === 'recordSecret') {
+    return executeSecret(bookManager, input, sessionId)
+  }
+  if (agent === 'recordClue') {
+    return executeClue(bookManager, input, sessionId)
+  }
+  if (agent !== 'planner' && agent !== 'auditor') {
+    return { ok: false, error: `agent not dispatchable: ${agent}` }
+  }
+  const pipeline = bookManager.getCurrent()?.pipeline
+  if (!pipeline) return { ok: false, error: 'no active book' }
+  try {
+    if (agent === 'planner') {
+      if (!pipeline.runtimeState || !pipeline.applyStagedOutlineDelta) {
+        return { ok: false, error: 'no active book' }
+      }
+      const args = (input ?? {}) as { chapterRange?: string | number; brief?: unknown }
+      const rangeStr = args.chapterRange === undefined ? '' : String(args.chapterRange)
+      const chapters = parseChapterRange(rangeStr)
+      if (chapters.length === 0) {
+        return { ok: false, error: `bad chapterRange: ${JSON.stringify(args.chapterRange)}` }
+      }
+      const brief = args.brief === undefined ? undefined : String(args.brief)
+      // Synthetic-run recording targets (CODEX-FIX #5: store is on the pipeline).
+      const runArchiveStore = pipeline.runArchiveStore
+      const bookId = bookManager.getCurrent()?.summary.bookId ?? 'unknown'
+      const staged: number[] = []
+      const failed: PlannerFailure[] = []
+      const previews: string[] = []
+      const stagedOutlines: StagedOutline[] = []
+
+      // Per-chapter checklist streamed back to the consent card so it fills in
+      // chapter-by-chapter (pending -> doing -> done) instead of flipping every
+      // checkmark at once on completion. A failed chapter stays 'pending' (no
+      // false check). A fresh copy is emitted each tick (consumers may retain it).
+      const progressItems: ToolCallChecklistItem[] = chapters.map((c) => ({
+        label: `第 ${c} 章 细纲`,
+        state: 'pending' as const,
+      }))
+      const emitProgress = () => onProgress?.(progressItems.map((it) => ({ ...it })))
+      emitProgress()
+
+      for (let i = 0; i < chapters.length; i++) {
+        const chapter = chapters[i]!
+        if (chatSignal?.aborted) break
+        progressItems[i] = { label: progressItems[i]!.label, state: 'doing' }
+        emitProgress()
+        const state = pipeline.runtimeState()
+        const plannerInput = buildPlannerInput(state, chapter, brief ? { brief } : {})
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), PLAN_PER_CHAPTER_TIMEOUT_MS)
+        const signal = chatSignal
+          ? AbortSignal.any([chatSignal, controller.signal])
+          : controller.signal
+        try {
+          const out = (await pipeline.dispatchStandalone({
+            agent: 'planner',
+            stage: 'planning',
+            input: plannerInput,
+            chapter,
+            signal,
+          })) as PlannerOutputLike
+          const delta = buildStagedOutlineDelta(state, chapter, out, brief)
+          stagedOutlines.push(...(delta.stagedOutlineOps?.upsert ?? []))
+          staged.push(chapter)
+          previews.push(`第 ${chapter} 章：${plannerGoal(out)}`)
+          // Record a transcript-viewable planning run + link it on the item.
+          const runId = recordPlanningRun(runArchiveStore, bookId, chapter, out)
+          progressItems[i] = {
+            label: progressItems[i]!.label,
+            state: 'done',
+            chapter,
+            ...(runId ? { runId } : {}),
+          }
+        } catch (e) {
+          // Reset from 'doing' back to 'pending' — a failed chapter must NOT be
+          // left as a stuck spinner. 'pending' is honest: it was not staged (the
+          // failure detail lives in `failed` / the result summary).
+          progressItems[i] = { label: progressItems[i]!.label, state: 'pending' }
+          if (chatSignal?.aborted) {
+            emitProgress()
+            break
+          }
+          failed.push({ chapter, error: e instanceof Error ? e.message : String(e) })
+        } finally {
+          clearTimeout(timer)
+        }
+        emitProgress()
+      }
+
+      if (stagedOutlines.length > 0) {
+        const state = pipeline.runtimeState()
+        pipeline.applyStagedOutlineDelta({
+          chapter: state.worldClock.currentChapter,
+          summaryAppends: [],
+          summaryConsolidations: [],
+          notes: [],
+          stagedOutlineOps: {
+            upsert: stagedOutlines,
+            setStatus: [],
+          },
+        })
+      }
+
+      const result = { staged, failed, preview: previews.join('\n') }
+      if (staged.length === 0) {
+        return {
+          ok: false,
+          error: summarizePlannerFailures(failed),
+          result: { staged, failed },
+        }
+      }
+      return { ok: true, result }
+    }
+
+    const result = await pipeline.dispatchStandalone({
+      agent,
+      stage: 'auditing',
+      input,
+    })
+    return { ok: true, result }
+  } catch (e) {
+    if (e instanceof Error && e.name === 'AbortError') return { ok: false, error: 'aborted' }
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+function executeDecision(
+  bookManager: BookManagerLike,
+  rawArgs: unknown,
+  sessionId: string,
+): { ok: boolean; result?: unknown; error?: string } {
+  const pipeline = bookManager.getCurrent()?.pipeline
+  if (!pipeline?.applyDecisionDelta || !pipeline.runtimeState) {
+    return { ok: false, error: 'no active book' }
+  }
+  const state = pipeline.runtimeState()
+  const args = (rawArgs ?? {}) as RecordDecisionArgs
+  if (!args.text || (args.kind !== 'narrative' && args.kind !== 'process')) {
+    return { ok: false, error: 'recordDecision requires text + kind' }
+  }
+  const supersededDecision = args.supersedes
+    ? (state.decisions ?? []).find((d) => d.id === args.supersedes)
+    : undefined
+  const { decision, delta } = buildDecisionDelta(args, {
+    decisionId: genId('dec'),
+    factId: genId('fact'),
+    decidedAtChapter: state.worldClock.currentChapter,
+    sessionId,
+    createdAt: new Date().toISOString(),
+    ...(supersededDecision ? { supersededDecision } : {}),
+  })
+  pipeline.applyDecisionDelta(delta)
+  return { ok: true, result: `已记录决策：${decision.text}` }
+}
+
+function executeTaste(
+  bookManager: BookManagerLike,
+  rawArgs: unknown,
+  _sessionId: string,
+): { ok: boolean; result?: unknown; error?: string } {
+  const pipeline = bookManager.getCurrent()?.pipeline
+  if (!pipeline?.applyTasteDelta || !pipeline.runtimeState) {
+    return { ok: false, error: 'no active book' }
+  }
+  const state = pipeline.runtimeState()
+  const args = (rawArgs ?? {}) as RecordTasteArgs
+  if (!args.text || !args.category || !args.severity) {
+    return { ok: false, error: 'recordTaste requires text + category + severity' }
+  }
+  const now = new Date().toISOString()
+  const { rule, delta } = buildTasteDelta(args, {
+    tasteRuleId: genId('taste'),
+    createdAt: now,
+    decidedAtChapter: state.worldClock.currentChapter,
+  })
+  const hasSeed = (state.tasteRules ?? []).some((r) => r.source === 'seeded')
+  if (!hasSeed) {
+    const seeded = seedDefaultTasteRules({ at: () => now, id: () => genId('taste') })
+    delta.tasteRuleOps!.upsert = [...seeded, ...delta.tasteRuleOps!.upsert]
+  }
+  pipeline.applyTasteDelta(delta)
+  return { ok: true, result: `已记录口味规则：${rule.text}` }
+}
+
+function executeSecret(
+  bookManager: BookManagerLike,
+  rawArgs: unknown,
+  _sessionId: string,
+): { ok: boolean; result?: unknown; error?: string } {
+  const pipeline = bookManager.getCurrent()?.pipeline
+  if (!pipeline?.applySecretDelta || !pipeline.runtimeState) {
+    return { ok: false, error: 'no active book' }
+  }
+  const state = pipeline.runtimeState()
+  const args = (rawArgs ?? {}) as RecordSecretArgs
+  if (!args.text || typeof args.revealChapter !== 'number') {
+    return { ok: false, error: 'recordSecret requires text + revealChapter' }
+  }
+  const { secret, delta } = buildSecretDelta(args, {
+    secretId: genId('secret'),
+    createdAt: new Date().toISOString(),
+    decidedAtChapter: state.worldClock.currentChapter,
+  })
+  pipeline.applySecretDelta(delta)
+  return { ok: true, result: `已记录秘密（第${secret.revealChapter}章揭晓）：${secret.text}（id=${secret.id}）` }
+}
+
+function executeClue(
+  bookManager: BookManagerLike,
+  rawArgs: unknown,
+  _sessionId: string,
+): { ok: boolean; result?: unknown; error?: string } {
+  const pipeline = bookManager.getCurrent()?.pipeline
+  if (!pipeline?.applySecretDelta || !pipeline.runtimeState) {
+    return { ok: false, error: 'no active book' }
+  }
+  const state = pipeline.runtimeState()
+  const args = (rawArgs ?? {}) as RecordClueArgs
+  if (!args.secretId || !args.text || typeof args.plantedChapter !== 'number') {
+    return { ok: false, error: 'recordClue requires secretId + text + plantedChapter' }
+  }
+  const existingSecret = (state.secrets ?? []).find((s) => s.id === args.secretId)
+  if (!existingSecret) {
+    return { ok: false, error: `unknown secretId: ${args.secretId}` }
+  }
+  const { clue, delta } = buildClueDelta(args, {
+    clueId: genId('clue'),
+    decidedAtChapter: state.worldClock.currentChapter,
+    existingSecret,
+  })
+  pipeline.applySecretDelta(delta)
+  return { ok: true, result: `已为「${existingSecret.text}」埋伏笔（第${clue.plantedChapter}章${clue.misleading ? '·红鲱鱼' : ''}）：${clue.text}` }
+}
+
 function readSessionByScope(
   store: SessionStore,
   id: string,
@@ -769,6 +1392,19 @@ function sessionToRef(session: Session): SessionRef {
  */
 export function wireSessionHandlers(deps: SessionHandlersDeps): void {
   const h = new SessionHandlers(deps)
+  ipcMain.handle(
+    'chat:resolve-tool-call',
+    async (_e, input: IpcRequest['chat:resolve-tool-call']): Promise<{ ok: true }> => {
+      const resolver = pendingToolGates.get(input.toolCallId)
+      if (resolver) {
+        pendingToolGates.delete(input.toolCallId)
+        resolver(input.decision === 'approve'
+          ? { decision: 'approve', editedArgs: input.editedArgs }
+          : { decision: 'decline' })
+      }
+      return { ok: true }
+    },
+  )
   ipcMain.handle('session:list-scratch', () => h.listScratch())
   ipcMain.handle('session:list-by-book', (_e, input: IpcRequest['session:list-by-book']) =>
     h.listByBook(input),

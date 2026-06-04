@@ -15,6 +15,7 @@ import type {
   RouterConfig,
   RuntimeState,
   StatePatchProposal,
+  type StagedOutline,
 } from "@muses/writing-contracts";
 import { emptyRuntimeState, isBlankBook } from "@muses/writing-contracts";
 import { EventBus } from "../events/event-bus.js";
@@ -40,7 +41,11 @@ import {
   type AgentContext,
   type AgentHandler,
 } from "./agent-registry.js";
-import { Pipeline, PipelineAbortError } from "./pipeline.js";
+import {
+  Pipeline,
+  PipelineAbortError,
+  buildComposerSourcesForTest,
+} from "./pipeline.js";
 
 function buildHarness() {
   const bus = new EventBus();
@@ -170,6 +175,27 @@ function makeAuditReport(chapter: number, passed = true): AuditReport {
       model: "mock-model",
       provider: "mock",
     },
+  };
+}
+
+function makeStagedOutline(chapter: number, status: StagedOutline["status"] = "staged"): StagedOutline {
+  return {
+    chapter,
+    memo: `outline ${chapter}`,
+    goal: `goal ${chapter}`,
+    isGoldenOpening: false,
+    threadRefs: [],
+    status,
+    stagedAtChapter: 1,
+    stagedAt: "2026-05-20T00:00:00Z",
+  };
+}
+
+function runtimeStateWithStagedOutline(chapter: number): RuntimeState {
+  return {
+    ...emptyRuntimeState(),
+    worldClock: { currentChapter: 1 },
+    stagedOutlines: [makeStagedOutline(chapter)],
   };
 }
 
@@ -451,6 +477,106 @@ describe("Pipeline.skipPlanning (Subproject B)", () => {
     pipe.skipPlanning(2, "buildup");
     expect(pipe.phase()).toBe("awaiting_compose");
     expect(pipe.chapter()).toBe(2);
+  });
+});
+
+describe("Pipeline.applyStagedOutlineDelta", () => {
+  it("persists to the snapshot store", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-staged-outline" });
+    pipe.beginChapter(1);
+
+    pipe.applyStagedOutlineDelta({
+      chapter: 1,
+      stagedOutlineOps: {
+        upsert: [{
+          chapter: 4,
+          memo: "m",
+          goal: "g",
+          isGoldenOpening: false,
+          threadRefs: [],
+          status: "staged",
+          stagedAtChapter: 1,
+          stagedAt: "t",
+        }],
+        setStatus: [],
+      },
+    });
+
+    expect(pipe.runtimeState().stagedOutlines).toHaveLength(1);
+    expect(h.snapshotStore.get(1)?.truth.stagedOutlines?.[0]?.chapter).toBe(4);
+  });
+});
+
+describe("Pipeline.markStagedOutlineConsumed", () => {
+  it("marks the claimed outline in memory without committing a phantom chapter snapshot", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-staged-claim",
+      initialState: runtimeStateWithStagedOutline(2),
+    });
+
+    pipe.skipPlanning(2, "buildup");
+    (pipe as Pipeline & { markStagedOutlineConsumed(chapter: number): void })
+      .markStagedOutlineConsumed(2);
+
+    expect(h.snapshotStore.get(2)).toBeUndefined();
+    expect(pipe.runtimeState().stagedOutlines[0]?.status).toBe("consumed");
+  });
+
+  it("persists consumed status through the chapter snapshot when approve commits", async () => {
+    const h = buildHarness();
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "第二章正文" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(2)));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(2)));
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-staged-claim",
+      initialState: runtimeStateWithStagedOutline(2),
+    });
+
+    pipe.skipPlanning(2, "buildup");
+    (pipe as Pipeline & { markStagedOutlineConsumed(chapter: number): void })
+      .markStagedOutlineConsumed(2);
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    pipe.approve();
+
+    const snapshot = h.snapshotStore.get(2);
+    expect(snapshot?.text).toBe("第二章正文");
+    expect(snapshot?.truth.stagedOutlines[0]?.status).toBe("consumed");
+  });
+
+  it("leaves the persisted outline staged if the run aborts before approve", () => {
+    const h = buildHarness();
+    const initialState = runtimeStateWithStagedOutline(2);
+    h.snapshotStore.commit({
+      chapter: 1,
+      text: "上一章正文",
+      truth: initialState,
+      traces: [],
+      committedAt: "2026-05-20T00:00:00Z",
+      promptVersions: {},
+    });
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-staged-claim",
+      initialState,
+    });
+
+    pipe.skipPlanning(2, "buildup");
+    (pipe as Pipeline & { markStagedOutlineConsumed(chapter: number): void })
+      .markStagedOutlineConsumed(2);
+
+    expect(pipe.runtimeState().stagedOutlines[0]?.status).toBe("consumed");
+    expect(h.snapshotStore.get(2)).toBeUndefined();
+    expect(h.snapshotStore.get(1)?.truth.stagedOutlines[0]?.status).toBe("staged");
   });
 });
 
@@ -1919,6 +2045,61 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
       { kind: "style", label: "风格基线" },
       { kind: "style", label: "风格锚点 · 第 1 章" },
     ]);
+  });
+
+  it("composerContext event carries reason/excerpt/layer from compiled context (PM-3)", () => {
+    const compiled = {
+      longTerm: [
+        {
+          layer: "long_term",
+          sourceKind: "fact",
+          sourceId: "f1",
+          reason: "长期锚：世界规则核",
+          excerpt: "灵脉不可逆流",
+          priority: 800,
+          tokensEstimate: 6,
+        },
+      ],
+      recent: [],
+      query: [],
+      ruleStack: { hard: [], soft: [], diagnostic: [], styleSpec: [], activeOverrides: [] },
+      trace: { budgetTokens: 6000, usedTokens: 6, includedCount: 1, dropped: [] },
+    };
+    const sources = buildComposerSourcesForTest({
+      contextPackage: {
+        recentSummaries: [],
+        relevantHooks: [],
+        relevantCharacters: [],
+        relevantFacts: [],
+      },
+      ruleStack: { styleSpec: [] },
+      styleAnchors: [],
+      compiled,
+    });
+    const rich = sources.find((s) => s.excerpt === "灵脉不可逆流");
+    expect(rich).toBeDefined();
+    expect(rich?.layer).toBe("long_term");
+    expect(rich?.reason).toContain("世界规则");
+  });
+
+  it("includes Bible role profiles (relevantRoles) as composer sources", () => {
+    const sources = buildComposerSourcesForTest({
+      contextPackage: {
+        recentSummaries: [],
+        relevantHooks: [],
+        relevantCharacters: [],
+        relevantRoles: [
+          { name: "叶一", content: "## 核心标签\n坚毅" },
+          { name: "赵伯", content: "## 人物小传\n村长" },
+        ],
+        relevantFacts: [],
+      },
+      ruleStack: { styleSpec: [] },
+      styleAnchors: [],
+    });
+    const labels = sources.map((s) => s.label);
+    expect(labels).toContain("角色设定 · 叶一");
+    expect(labels).toContain("角色设定 · 赵伯");
   });
 });
 

@@ -1,0 +1,143 @@
+import { describe, it, expect } from 'vitest'
+import { executeReadTool } from './orchestrator-read-tools'
+import { emptyRuntimeState, type RuntimeState, type TemporalFact } from '@muses/writing-contracts'
+
+function fact(o: Partial<TemporalFact> = {}): TemporalFact {
+  return { id: 'f', subject: '林烬', predicate: '拥有', object: '黑钥匙', validFrom: 1, validUntil: null, sourceChapter: 1, provenance: 'extracted', confidence: 0.8, status: 'canonical', ...o }
+}
+function state(o: Partial<RuntimeState> = {}): RuntimeState {
+  return { ...emptyRuntimeState(), worldClock: { currentChapter: 8 },
+    characters: [{ id: 'char_lin', name: '林烬', role: 'protagonist', tags: [], aliases: ['小林'], knownInfo: [], unknownInfo: [] }],
+    ...o }
+}
+
+describe('executeReadTool getFactsAbout', () => {
+  it('returns ranked-fact text + usedFactIds, never future/expired (spoiler-safe)', () => {
+    const s = state({ temporalFacts: [
+      fact({ id: 'live', validFrom: 2, sourceChapter: 6 }),
+      fact({ id: 'future', validFrom: 12, sourceChapter: 12, object: '真相' }),
+    ] })
+    const r = executeReadTool('getFactsAbout', { subject: '小林' }, { state: s, currentChapter: 8 })
+    expect(r.usedFactIds).toContain('live')
+    expect(r.usedFactIds).not.toContain('future')
+    expect(r.text.length).toBeGreaterThan(0)
+  })
+})
+
+describe('executeReadTool getProjectContext', () => {
+  it('returns compiled three-layer text + usedFactIds from fact items', () => {
+    const s = state({ bookBible: { storyFrame: '少年逆袭', volumeMap: '', roles: '', bookRules: '灵脉不可逆流', rawPendingHooks: '' },
+      temporalFacts: [fact({ id: 'wr', predicate: '规则', object: '灵脉不可逆流', provenance: 'authored' })] })
+    const r = executeReadTool('getProjectContext', {}, { state: s, currentChapter: 8 })
+    expect(r.text).toContain('灵脉')
+    expect(Array.isArray(r.usedFactIds)).toBe(true)
+  })
+})
+
+describe('executeReadTool readBible + readHooksNear', () => {
+  it('readBible renders bible sections, no facts', () => {
+    const s = state({ bookBible: { storyFrame: '少年逆袭', volumeMap: '', roles: '主角林烬', bookRules: '灵脉不可逆流', rawPendingHooks: '' } })
+    const r = executeReadTool('readBible', {}, { state: s, currentChapter: 8 })
+    expect(r.text).toContain('少年逆袭')
+    expect(r.text).toContain('灵脉不可逆流')
+    expect(r.usedFactIds).toEqual([])
+  })
+  it('readHooksNear lists active hooks only', () => {
+    const s = state({ hooks: [
+      { id: 'act', description: '黑伞人身份', status: 'near_payoff', type: 'mystery', startChapter: 1, lastAdvancedChapter: 5, expectedPayoff: 'x', payoffTiming: 'mid-arc', promoted: false, coreHook: false, dependsOn: [] },
+      { id: 'done', description: '旧伤', status: 'resolved', type: 'mystery', startChapter: 1, lastAdvancedChapter: 2, expectedPayoff: 'y', payoffTiming: 'near-term', promoted: false, coreHook: false, dependsOn: [] },
+    ] })
+    const r = executeReadTool('readHooksNear', {}, { state: s, currentChapter: 8 })
+    expect(r.text).toContain('黑伞人身份')
+    expect(r.text).not.toContain('旧伤')
+  })
+})
+
+it("PM-5a getRecentDecisions returns active decisions newest-first", () => {
+  const state = { ...emptyRuntimeState(), decisions: [
+    { id: "d1", text: "老决策", kind: "process" as const, status: "active" as const, decidedAtChapter: 2, sessionId: "s", createdAt: "2026-06-01T00:00:00Z" },
+    { id: "d2", text: "新决策", kind: "narrative" as const, status: "active" as const, decidedAtChapter: 7, sessionId: "s", createdAt: "2026-06-02T00:00:00Z" },
+    { id: "d3", text: "废弃", kind: "process" as const, status: "superseded" as const, decidedAtChapter: 9, sessionId: "s", createdAt: "2026-06-02T00:00:00Z" },
+  ] };
+  const out = executeReadTool("getRecentDecisions", {}, { state, currentChapter: 9 });
+  expect(out.text).toContain("新决策");
+  expect(out.text.indexOf("新决策")).toBeLessThan(out.text.indexOf("老决策"));
+  expect(out.text).not.toContain("废弃"); // default status filter = active
+});
+
+it("PM-5b getTasteRules returns active rules text", () => {
+  const state = { ...emptyRuntimeState(), tasteRules: [
+    { id: "t1", text: "控AI腔", category: "ai-tell" as const, severity: "hard" as const,
+      bannedTokens: ["仿佛"], source: "seeded" as const, status: "active" as const, createdAt: "t" },
+    { id: "t2", text: "废弃口味", category: "diction" as const, severity: "soft" as const,
+      bannedTokens: [], source: "seeded" as const, status: "retracted" as const, createdAt: "t" },
+  ] };
+  const out = executeReadTool("getTasteRules", {}, { state, currentChapter: 9 });
+  expect(out.text).toContain("控AI腔");
+  expect(out.text).toContain("仿佛");
+  expect(out.text).not.toContain("废弃口味");
+});
+
+it("PM-5b getTasteRules returns computed corpus rules when the ledger is empty", () => {
+  const out = executeReadTool("getTasteRules", {}, { state: emptyRuntimeState(), currentChapter: 9 });
+  expect(out.text).toContain("禁用 AI 腔单字");
+  expect(out.text).toContain("涌");
+});
+
+it('PM-6 getSecrets returns empty ledger message', () => {
+  const out = executeReadTool('getSecrets', {}, { state: emptyRuntimeState(), currentChapter: 9 })
+  expect(out.text).toBe('（暂无秘密账本）')
+  expect(out.usedFactIds).toEqual([])
+})
+
+it('PM-6 getSecrets renders id, reveal chapter, and clue text', () => {
+  const s = state({
+    secrets: [
+      {
+        id: 'secret-1',
+        text: '凶手是管家老周',
+        kind: 'culprit',
+        revealChapter: 12,
+        status: 'hidden',
+        clues: [
+          { id: 'clue-1', text: '鞋印方向不对', plantedChapter: 3 },
+        ],
+        createdAt: '2026-06-03T00:00:00.000Z',
+      },
+    ],
+  })
+
+  const out = executeReadTool('getSecrets', {}, { state: s, currentChapter: 9 })
+
+  expect(out.text).toContain('id=secret-1')
+  expect(out.text).toContain('第12章揭')
+  expect(out.text).toContain('鞋印方向不对')
+})
+
+it('PM-6 getSecrets filters by status', () => {
+  const s = state({
+    secrets: [
+      {
+        id: 'secret-hidden',
+        text: '未揭晓秘密',
+        revealChapter: 12,
+        status: 'hidden',
+        clues: [],
+        createdAt: '2026-06-03T00:00:00.000Z',
+      },
+      {
+        id: 'secret-revealed',
+        text: '已揭晓秘密',
+        revealChapter: 5,
+        status: 'revealed',
+        clues: [],
+        createdAt: '2026-06-03T00:00:00.000Z',
+      },
+    ],
+  })
+
+  const out = executeReadTool('getSecrets', { status: 'revealed' }, { state: s, currentChapter: 9 })
+
+  expect(out.text).toContain('已揭晓秘密')
+  expect(out.text).not.toContain('未揭晓秘密')
+})

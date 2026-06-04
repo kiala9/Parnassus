@@ -62,4 +62,28 @@ describe('useRunTabs', () => {
 
     expect(result.current.runTabs[0]?.status).toBe('running')
   })
+
+  it('parnassus:open-run window event opens a tab (chat card → transcript bridge)', () => {
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <RunTabsProvider>{children}</RunTabsProvider>
+    )
+    const { result } = renderHook(() => useRunTabsContext(), { wrapper })
+    act(() => {
+      window.dispatchEvent(new CustomEvent('parnassus:open-run', { detail: { runId: 'planrun-2-x', chapter: 2 } }))
+    })
+    expect(result.current.runTabs).toHaveLength(1)
+    expect(result.current.runTabs[0]).toMatchObject({ runId: 'planrun-2-x', chapter: 2, status: 'completed' })
+    expect(result.current.activeRunId).toBe('planrun-2-x')
+  })
+
+  it('parnassus:open-run is ignored without runId or chapter', () => {
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <RunTabsProvider>{children}</RunTabsProvider>
+    )
+    const { result } = renderHook(() => useRunTabsContext(), { wrapper })
+    act(() => {
+      window.dispatchEvent(new CustomEvent('parnassus:open-run', { detail: { runId: 'planrun-2-x' } }))
+    })
+    expect(result.current.runTabs).toHaveLength(0)
+  })
 })

@@ -28,11 +28,24 @@ import type {
   AgentName,
   Character,
   ChapterSummary,
+  CompiledContext,
+  ContextItem,
   Hook,
   RuntimeState,
   StyleBaseline,
 } from "@muses/writing-contracts";
-import type { AgentContext, AgentHandler } from "@muses/writing-core";
+import {
+  compileContext,
+  effectiveSecrets,
+  effectiveTasteRules,
+  parseRoles,
+  protagonistName,
+  renderSecretsForWriter,
+  renderTasteSpec,
+  selectRelevantRoles,
+  type AgentContext,
+  type AgentHandler,
+} from "@muses/writing-core";
 import type { PlannerOutput } from "./planner.js";
 
 /**
@@ -72,6 +85,8 @@ export interface ComposerOutput {
     readonly recentSummaries: ReadonlyArray<ChapterSummary>;
     readonly relevantHooks: ReadonlyArray<Hook>;
     readonly relevantCharacters: ReadonlyArray<Character>;
+    readonly relevantRoles: ReadonlyArray<{ name: string; content: string }>;
+    readonly relevantFacts: ReadonlyArray<ContextItem>;
   };
   readonly ruleStack: {
     readonly hard: ReadonlyArray<string>;
@@ -91,6 +106,7 @@ export interface ComposerOutput {
    * "## 前文锚定" section.
    */
   readonly styleAnchors: ReadonlyArray<StyleAnchor>;
+  readonly compiled: CompiledContext;
 }
 
 /**
@@ -139,28 +155,60 @@ export class ComposerAgent
     input: ComposerInput,
     _ctx: AgentContext,
   ): Promise<ComposerOutput> {
-    const recentN = input.recentChapterCount ?? 5;
-    const recentSummaries = input.runtimeState.summaries
-      .slice()
-      .sort((a, b) => a.chapter - b.chapter)
-      .slice(-recentN);
+    const atChapter = input.plan.frontmatter.chapter;
+    const state = input.runtimeState;
+    const compiled = compileContext({
+      state,
+      plan: input.plan,
+      atChapter,
+      ...(input.recentChapterCount !== undefined
+        ? { recentSummaryCount: input.recentChapterCount }
+        : {}),
+    });
 
-    const threadRefs = new Set(input.plan.frontmatter.threadRefs);
-    const relevantHooks = input.runtimeState.hooks.filter(
-      (h) =>
-        threadRefs.has(h.id) ||
-        h.coreHook ||
-        h.status === "pressured" ||
-        h.status === "near_payoff",
+    // Map compiled layers back to the Writer-facing shapes (selection now
+    // comes from the three-layer compiler instead of threadRefs/substring).
+    const summaryChapters = new Set(
+      [...compiled.longTerm, ...compiled.recent]
+        .filter((i) => i.sourceKind === "summary")
+        .map((i) => Number(i.sourceId.split("/")[1])),
     );
-
-    // Character relevance: protagonist + anyone mentioned in plan.body
-    const planBody = input.plan.body;
-    const relevantCharacters = input.runtimeState.characters.filter(
-      (c) => c.role === "protagonist" || planBody.includes(c.name),
+    const recentSummaries = state.summaries.filter((s) =>
+      summaryChapters.has(s.chapter),
     );
+    const hookIds = new Set(
+      compiled.recent
+        .filter((i) => i.sourceKind === "hook")
+        .map((i) => i.sourceId.split("/")[1]),
+    );
+    const relevantHooks = state.hooks.filter((h) =>
+      hookIds.has(h.id),
+    );
+    const characterIds = new Set(
+      [...compiled.longTerm, ...compiled.query]
+        .filter((i) => i.sourceKind === "character")
+        .map((i) => i.sourceId.split("/")[1]),
+    );
+    const relevantCharacters = state.characters.filter(
+      (c) => c.role === "protagonist" || characterIds.has(c.id),
+    );
+    const relevantFacts = [...compiled.longTerm, ...compiled.query].filter(
+      (i) => i.sourceKind === "fact",
+    );
+    const bookBible =
+      (state as { bookBible?: Partial<RuntimeState["bookBible"]> }).bookBible
+      ?? {};
+    const relevantRoles = selectRelevantRoles(
+      parseRoles(bookBible.roles ?? ""),
+      protagonistName(bookBible.bookRules ?? ""),
+      input.plan.body,
+      6,
+    ).map((role) => ({ name: role.name, content: role.content }));
 
-    const styleSpec = renderStyleBaselineAsRules(input.styleBaseline);
+    const styleSpec = [
+      ...renderStyleBaselineAsRules(input.styleBaseline),
+      ...renderTasteSpec(effectiveTasteRules(state)),
+    ];
     const styleAnchors: ReadonlyArray<StyleAnchor> = input.styleAnchors ?? [];
 
     return {
@@ -169,12 +217,15 @@ export class ComposerAgent
         recentSummaries,
         relevantHooks,
         relevantCharacters,
+        relevantRoles,
+        relevantFacts,
       },
       ruleStack: {
         hard: [
           "不在背后修改 state — 任何 state mutation 必须走 proposal pattern",
           "Writer 写完正文立即停止，不追加 settler/observer/normalizer",
           "advance/resolve 的 hook 必须在正文里有 ≥60 字可定位兑现段",
+          ...renderSecretsForWriter(effectiveSecrets(state), state.worldClock.currentChapter),
         ],
         soft: [
           "段落 3-5 行手机阅读节奏",
@@ -186,6 +237,7 @@ export class ComposerAgent
         styleSpec,
       },
       styleAnchors,
+      compiled,
     };
   }
 }

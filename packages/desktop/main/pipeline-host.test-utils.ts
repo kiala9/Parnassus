@@ -402,6 +402,7 @@ function registerAgentResponders(
     'auditor-memo-compliance',
     'auditor-continuity',
     'auditor-structural',
+    'auditor-fair-play',
   ] as const) {
     runtime.onAgent(agent, (req) => respond(bus, req, makeAuditorModuleRaw()))
   }

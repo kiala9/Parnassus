@@ -104,8 +104,8 @@ describe('pipeline host full chapter run', () => {
     expect(auditExited).toHaveLength(1)
     expect(auditExited[0]).toMatchObject({
       model: 'test-model',
-      tokens: { prompt: 200, completion: 300 },
-      cost: 0.004,
+      tokens: { prompt: 250, completion: 375 },
+      cost: 0.005,
     })
   })
 

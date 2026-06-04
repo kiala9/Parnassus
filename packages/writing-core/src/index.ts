@@ -15,6 +15,103 @@ export * from "./routing/migrate.js";
 export * from "./routing/model-classes.js";
 export * from "./diff/diff-generator.js";
 export * from "./diff/apply-delta.js";
+export { factsValidAt, factsAbout } from "./memory/temporal-facts.js";
+export {
+  type FactCategory,
+  type DerivedFactMeta,
+  classify,
+  deriveFactMeta,
+  recencyScore,
+} from "./memory/importance.js";
+export {
+  type RetrievalPurpose,
+  type TemporalScope,
+  type RetrievalQuery,
+  type NormalizedRetrievalQuery,
+  buildAliasMap,
+  normalizeQuery,
+} from "./memory/normalize.js";
+export {
+  type CandidateFact,
+  type CandidateReason,
+  type RetrievalIndex,
+  buildRetrievalIndex,
+  generateCandidates,
+} from "./memory/candidates.js";
+export {
+  type GateContext,
+  type TemporalGateResult,
+  type StatusGateResult,
+  temporalGate,
+  statusGate,
+} from "./memory/gates.js";
+export {
+  type RetrievalFactors,
+  type RerankWeights,
+  type RankedFact,
+  DEFAULT_WEIGHTS,
+  weightedGeomean,
+  matchScore,
+  retrieve,
+} from "./memory/retrieval.js";
+export {
+  type CompileContextInput,
+  compileContext,
+} from "./memory/compile.js";
+export {
+  type ParsedRole,
+  parseRoles,
+  selectRelevantRoles,
+  protagonistName,
+  extractSection,
+} from "./memory/bible.js";
+export {
+  type PlannerContextSlots,
+  buildPlannerContext,
+} from "./memory/planner-context.js";
+export {
+  type BuildPlannerInputOpts,
+  type PlannerInputLike,
+  buildPlannerInput,
+  parseChapterRange,
+} from "./memory/planner-input.js";
+export { buildDecisionDelta } from "./memory/decisions.js";
+export type {
+  RecordDecisionArgs,
+  BuildDecisionDeltaContext,
+  BuiltDecisionDelta,
+} from "./memory/decisions.js";
+export {
+  buildTasteDelta,
+  effectiveTasteRules,
+  renderTasteSpec,
+  renderTasteForAuditor,
+  seedDefaultTasteRules,
+} from "./memory/taste.js";
+export type {
+  RecordTasteArgs,
+  BuildTasteDeltaContext,
+} from "./memory/taste.js";
+export {
+  buildSecretDelta,
+  buildClueDelta,
+  effectiveSecrets,
+  renderSecretsForWriter,
+  renderSecretsForAuditor,
+} from "./memory/secrets.js";
+export type {
+  RecordSecretArgs,
+  RecordClueArgs,
+  BuildSecretDeltaContext,
+  BuildClueDeltaContext,
+} from "./memory/secrets.js";
+export {
+  type FactUsageSignal,
+  type FactUsageEvent,
+  usageScore,
+  recordFactUsage,
+  foldUsageEvents,
+} from "./memory/reinforcement.js";
 export * from "./snapshot/snapshot-store.js";
 export * from "./snapshot/fs-snapshot-store.js";
 export {

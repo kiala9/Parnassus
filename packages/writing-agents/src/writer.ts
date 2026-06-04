@@ -76,6 +76,14 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
       }
     }
 
+    const relevantRoles = input.context.contextPackage.relevantRoles ?? [];
+    if (relevantRoles.length > 0) {
+      lines.push(`## 设定圣经·角色（严格遵循其人设、声音、当前处境）`);
+      for (const role of relevantRoles) {
+        lines.push(`### ${role.name}`, role.content.slice(0, 700), ``);
+      }
+    }
+
     lines.push(`## 已选上下文`);
 
     const summaries = input.context.contextPackage.recentSummaries;
@@ -102,6 +110,15 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
       for (const c of characters) {
         lines.push(`- ${c.name} (${c.role}): ${c.currentState ?? "—"}`);
       }
+    }
+
+    const facts = input.context.contextPackage.relevantFacts;
+    if (facts && facts.length > 0) {
+      lines.push(`## 已确立事实（不可与之矛盾）`);
+      for (const f of facts) {
+        lines.push(`- ${f.excerpt}（${f.reason}）`);
+      }
+      lines.push(``);
     }
 
     lines.push(

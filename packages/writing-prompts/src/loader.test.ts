@@ -11,8 +11,8 @@ const baseRef = {
 describe("loadPrompt", () => {
   // Top-level agents that still ship a single prompt file at <agent>.md.
   // NOTE: `auditor` is no longer in this list — Subproject F split it into
-  // four module prompts (audit-prose-surface / audit-memo-compliance /
-  // audit-continuity / audit-structural), loaded via the explicit fileName
+  // five module prompts (audit-prose-surface / audit-memo-compliance /
+  // audit-continuity / audit-structural / audit-fair-play), loaded via the explicit fileName
   // override below.
   it.each([
     "architect",
@@ -58,7 +58,7 @@ describe("loadPrompt", () => {
   });
 
   // -------------------------------------------------------------------------
-  // Subproject F: 4 auditor sub-module prompts, loaded via fileName override
+  // Subproject F: 5 auditor sub-module prompts, loaded via fileName override
   // because their agent name (`auditor-<module>`) does not match the on-disk
   // file basename (`audit-<module>`).
   // -------------------------------------------------------------------------
@@ -67,6 +67,7 @@ describe("loadPrompt", () => {
     ["auditor-memo-compliance", "audit-memo-compliance"],
     ["auditor-continuity", "audit-continuity"],
     ["auditor-structural", "audit-structural"],
+    ["auditor-fair-play", "audit-fair-play"],
   ])(
     "loads auditor sub-module %s from %s.md with fileName override",
     (agent, fileName) => {

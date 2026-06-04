@@ -31,6 +31,10 @@ export const CharacterSchema = z.object({
   name: z.string(),
   role: CharacterRoleSchema,
   tags: z.array(z.string()).default([]),
+  /** PM-2: alternate surface forms for entity resolution at retrieval time
+   *  (e.g. ["她","小林","Lin Jin"]). Author/extractor-filled; empty degrades
+   *  to exact-name match. */
+  aliases: z.array(z.string()).default([]),
   contrastDetail: z.string().optional(),
   currentLocation: z.string().optional(),
   currentState: z.string().optional(),
@@ -98,6 +102,200 @@ export const ChapterSummarySchema = z.object({
     })
     .optional(),
 });
+
+// ---------------------------------------------------------------------------
+// Temporal facts (PM-1) — append-only point-in-time S-P-O ledger with
+// validity ranges. Complements the structured entity views above: entities
+// hold "current state", temporalFacts hold "what was true when".
+// ---------------------------------------------------------------------------
+
+/** PM-2: fact lifecycle. Defaults to `canonical` so pre-PM-2 facts (and
+ *  raw-cast hydrated truth.json) read as canon. Promotion/contestation is
+ *  driven by future reconciler/user flows; PM-2 only honours the field. */
+export const FactStatusSchema = z.enum([
+  "candidate",
+  "canonical",
+  "contested",
+  "deprecated",
+  "superseded",
+]);
+export type FactStatus = z.infer<typeof FactStatusSchema>;
+
+export const TemporalFactSchema = z.object({
+  id: z.string(),
+  subject: z.string(),
+  predicate: z.string(), // free-form in v1; controlled vocab deferred to PM-2
+  object: z.string(),
+  /** Chapter the fact became true. */
+  validFrom: ChapterNumberSchema,
+  /** Chapter the fact stopped holding; null = still valid (open interval). */
+  validUntil: ChapterNumberSchema.nullable().default(null),
+  /** Chapter whose prose asserted it. */
+  sourceChapter: ChapterNumberSchema,
+  /** authored = author canon; extracted = inferred by the Extractor. */
+  provenance: z.enum(["authored", "extracted"]).default("extracted"),
+  confidence: z.number().min(0).max(1).default(0.8),
+  /** PM-2: lifecycle status; see FactStatusSchema. */
+  status: FactStatusSchema.default("canonical"),
+  /** PM-2: most recent chapter whose prose re-evidenced this fact. Optional;
+   *  recency falls back to `sourceChapter` when absent. */
+  lastEvidenceChapter: ChapterNumberSchema.optional(),
+  evidenceQuote: z.string().optional(),
+});
+
+export type TemporalFact = z.infer<typeof TemporalFactSchema>;
+
+// ---------------------------------------------------------------------------
+// Fact usage stats (PM-2) — reinforcement projection. NOT canonical truth:
+// retrieval-policy/attention metadata. Loose record-typed (signal/purpose as
+// string keys) so writing-contracts stays decoupled from PM-2's enums; the
+// strong enums live in writing-core. Shares truth.json snapshot/rewind
+// lifecycle (written via applyDelta) but is a separate namespace from the
+// append-only fact ledger.
+// ---------------------------------------------------------------------------
+
+export const FactUsageStatsSchema = z.object({
+  positive: z.number().default(0),
+  negative: z.number().default(0),
+  bySignal: z.record(z.string(), z.number()).default({}),
+  byPurpose: z.record(z.string(), z.number()).default({}),
+  lastUsedChapter: ChapterNumberSchema.optional(),
+  lastConfirmedChapter: ChapterNumberSchema.optional(),
+  lastContradictedChapter: ChapterNumberSchema.optional(),
+});
+
+export type FactUsageStats = z.infer<typeof FactUsageStatsSchema>;
+
+// ---------------------------------------------------------------------------
+// Decisions (PM-5a) — chat-layer decision memory. Captures decisions the user
+// settles in the orchestrator chat so they survive across sessions (the
+// orchestrator stops re-asking). Narrative decisions also project an authored
+// TemporalFact (see writing-core/memory/decisions.ts) so PM-2/3/4 generation
+// honours them; process decisions live only here. Persisted in RuntimeState ->
+// truth.json snapshot like every other bucket.
+// ---------------------------------------------------------------------------
+
+export const DecisionKindSchema = z.enum(["narrative", "process"]);
+export type DecisionKind = z.infer<typeof DecisionKindSchema>;
+
+export const DecisionStatusSchema = z.enum(["active", "superseded", "retracted"]);
+export type DecisionStatus = z.infer<typeof DecisionStatusSchema>;
+
+export const DecisionSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  kind: DecisionKindSchema,
+  rationale: z.string().optional(),
+  /** prior decision id this one replaces. */
+  supersedes: z.string().optional(),
+  status: DecisionStatusSchema.default("active"),
+  /** worldClock.currentChapter when decided. */
+  decidedAtChapter: ChapterNumberSchema,
+  /** provenance: which chat session settled it. */
+  sessionId: z.string(),
+  turnIndex: z.number().int().nonnegative().optional(),
+  /** narrative only: links to the authored TemporalFact this decision projected. */
+  projectedFactId: z.string().optional(),
+  createdAt: z.string(), // ISO 8601
+});
+export type Decision = z.infer<typeof DecisionSchema>;
+
+// ---------------------------------------------------------------------------
+// Taste ledger (PM-5b) — prose taste rules (去AI味). Always-active (no temporal
+// scope, no projection). Injected into writer styleSpec + auditor prose-surface.
+// Seeded from the user's 消色 corpus; extended via the recordTaste consent tool.
+// ---------------------------------------------------------------------------
+
+export const TasteCategorySchema = z.enum([
+  "ai-tell",
+  "diction",
+  "rhythm",
+  "dialogue",
+  "structure",
+  "show-tell",
+]);
+export type TasteCategory = z.infer<typeof TasteCategorySchema>;
+
+export const TasteSeveritySchema = z.enum(["hard", "soft"]);
+export type TasteSeverity = z.infer<typeof TasteSeveritySchema>;
+
+export const TasteSourceSchema = z.enum(["user_declared", "seeded"]);
+export const TasteStatusSchema = z.enum(["active", "retracted"]);
+export type TasteStatus = z.infer<typeof TasteStatusSchema>;
+
+export const TasteRuleSchema = z.object({
+  id: z.string(),
+  text: z.string(), // human rule -> writer styleSpec + auditor prompt
+  category: TasteCategorySchema,
+  severity: TasteSeveritySchema, // hard -> writer must/auditor flag; soft -> tendency/diagnostic
+  bannedTokens: z.array(z.string()).default([]),
+  group: z.string().optional(),
+  source: TasteSourceSchema.default("seeded"),
+  status: TasteStatusSchema.default("active"),
+  createdAt: z.string(), // ISO 8601
+});
+export type TasteRule = z.infer<typeof TasteRuleSchema>;
+
+// ---------------------------------------------------------------------------
+// Knowledge state (PM-6) — secret & clue ledger for 本格/fair-play mystery.
+// The "reality" half complementing character.knownInfo (the "knowledge" half):
+// concealed truths + reveal schedule + fairly-planted clues. Injected into
+// writer ruleStack.hard (don't-leak directive) + auditor fair-play module.
+// Authored via recordSecret / recordClue consent tools. Persisted in
+// RuntimeState -> truth.json snapshot like every other bucket.
+// ---------------------------------------------------------------------------
+
+export const SecretKindSchema = z.enum(["culprit", "trick", "motive", "identity", "other"]);
+export type SecretKind = z.infer<typeof SecretKindSchema>;
+
+export const SecretStatusSchema = z.enum(["hidden", "revealed", "retracted"]);
+export type SecretStatus = z.infer<typeof SecretStatusSchema>;
+
+export const ClueSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  /** chapter the clue is/should be planted. */
+  plantedChapter: ChapterNumberSchema,
+  /** red herring — excluded from the fair-play "was it clued?" check. */
+  misleading: z.boolean().optional(),
+});
+export type Clue = z.infer<typeof ClueSchema>;
+
+export const SecretSchema = z.object({
+  id: z.string(),
+  text: z.string(), // the concealed truth, e.g. "凶手是管家老周"
+  kind: SecretKindSchema.optional(),
+  /** chapter the secret is revealed to the reader. */
+  revealChapter: ChapterNumberSchema,
+  status: SecretStatusSchema.default("hidden"),
+  clues: z.array(ClueSchema).default([]),
+  createdAt: z.string(), // ISO 8601
+});
+export type Secret = z.infer<typeof SecretSchema>;
+
+// ---------------------------------------------------------------------------
+// Staged outlines — planner memos authored out-of-band by the orchestrator
+// `plan` tool and consumed later by the normal chapter run.
+// ---------------------------------------------------------------------------
+
+export const StagedOutlineStatusSchema = z.enum(["staged", "consumed"]);
+export type StagedOutlineStatus = z.infer<typeof StagedOutlineStatusSchema>;
+
+export const StagedOutlineSchema = z.object({
+  chapter: ChapterNumberSchema,
+  memo: z.string(),
+  // Planner frontmatter flattened so writing-contracts stays decoupled from
+  // writing-agents' PlannerOutput type.
+  goal: z.string(),
+  isGoldenOpening: z.boolean().default(false),
+  chapterTag: z.string().optional(),
+  threadRefs: z.array(z.string()).default([]),
+  brief: z.string().optional(),
+  status: StagedOutlineStatusSchema.default("staged"),
+  stagedAtChapter: ChapterNumberSchema,
+  stagedAt: z.string(),
+});
+export type StagedOutline = z.infer<typeof StagedOutlineSchema>;
 
 // ---------------------------------------------------------------------------
 // Full state
@@ -180,6 +378,42 @@ export const RuntimeStateSchema = z.object({
    * provenance" and never trigger drift warnings on those.
    */
   provenance: z.record(z.string(), SliceProvenanceSchema).default({}),
+
+  /**
+   * PM-1: append-only temporal-fact ledger. Optional/default-[] so pre-PM-1
+   * truth.json snapshots load unchanged.
+   */
+  temporalFacts: z.array(TemporalFactSchema).default([]),
+
+  /**
+   * PM-2: reinforcement projection, keyed by factId. Optional/default-{} so
+   * pre-PM-2 truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  factUsageStats: z.record(z.string(), FactUsageStatsSchema).default({}),
+
+  /**
+   * PM-5a: chat-layer decision memory. Optional/default-[] so pre-PM-5a
+   * truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  decisions: z.array(DecisionSchema).default([]),
+
+  /**
+   * PM-5b: prose taste rules (去AI味). Optional/default-[] so pre-PM-5b
+   * truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  tasteRules: z.array(TasteRuleSchema).default([]),
+
+  /**
+   * PM-6: knowledge_state — secret & clue ledger (本格 fair-play). Optional/
+   * default-[] so pre-PM-6 truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  secrets: z.array(SecretSchema).default([]),
+
+  /**
+   * Staged chapter outlines authored by the orchestrator `plan` tool. Optional/
+   * default-[] so pre-feature truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  stagedOutlines: z.array(StagedOutlineSchema).default([]),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -202,6 +436,62 @@ export const CharacterOpsSchema = z.object({
   upsert: z.array(CharacterSchema).default([]),
   remove: z.array(z.string()).default([]),
 });
+
+export const TemporalFactOpsSchema = z.object({
+  upsert: z.array(TemporalFactSchema).default([]),
+  /** Fact ids to close at the delta's chapter (validUntil = delta.chapter). */
+  retract: z.array(z.string()).default([]),
+  /** Explicitly set validUntil for a fact. */
+  expire: z
+    .array(z.object({ id: z.string(), until: ChapterNumberSchema }))
+    .default([]),
+});
+
+export type TemporalFactOps = z.infer<typeof TemporalFactOpsSchema>;
+
+/**
+ * PM-2 usage-stats op. Dumb upsert: each entry is the FULL recomputed
+ * FactUsageStats for a factId (the signal-weighting math lives in
+ * writing-core/reinforcement.ts; applyDelta just sets the value). Keyed by
+ * factId.
+ */
+export const FactUsageStatsOpsSchema = z.object({
+  upsert: z.record(z.string(), FactUsageStatsSchema).default({}),
+});
+
+export type FactUsageStatsOps = z.infer<typeof FactUsageStatsOpsSchema>;
+
+export const DecisionOpsSchema = z.object({
+  upsert: z.array(DecisionSchema).default([]),
+  setStatus: z
+    .array(z.object({ id: z.string(), status: DecisionStatusSchema }))
+    .default([]),
+});
+export type DecisionOps = z.infer<typeof DecisionOpsSchema>;
+
+export const TasteRuleOpsSchema = z.object({
+  upsert: z.array(TasteRuleSchema).default([]),
+  setStatus: z
+    .array(z.object({ id: z.string(), status: TasteStatusSchema }))
+    .default([]),
+});
+export type TasteRuleOps = z.infer<typeof TasteRuleOpsSchema>;
+
+export const SecretOpsSchema = z.object({
+  upsert: z.array(SecretSchema).default([]),
+  setStatus: z
+    .array(z.object({ id: z.string(), status: SecretStatusSchema }))
+    .default([]),
+});
+export type SecretOps = z.infer<typeof SecretOpsSchema>;
+
+export const StagedOutlineOpsSchema = z.object({
+  upsert: z.array(StagedOutlineSchema).default([]),
+  setStatus: z
+    .array(z.object({ chapter: ChapterNumberSchema, status: StagedOutlineStatusSchema }))
+    .default([]),
+});
+export type StagedOutlineOps = z.infer<typeof StagedOutlineOpsSchema>;
 
 /**
  * One consolidation op: remove every summary whose `chapter` is in
@@ -229,6 +519,12 @@ export const RuntimeStateDeltaSchema = z.object({
    *  createBook; later edits (re-architect, manual fixups) can patch a
    *  single section. Only present fields update; absent fields stay. */
   bookBiblePatch: BookBibleSchema.partial().optional(),
+  temporalFactOps: TemporalFactOpsSchema.optional(),
+  factUsageStatsOps: FactUsageStatsOpsSchema.optional(),
+  decisionOps: DecisionOpsSchema.optional(),
+  tasteRuleOps: TasteRuleOpsSchema.optional(),
+  secretOps: SecretOpsSchema.optional(),
+  stagedOutlineOps: StagedOutlineOpsSchema.optional(),
   notes: z.array(z.string()).default([]),
 });
 
@@ -257,6 +553,12 @@ export function emptyRuntimeState(): RuntimeState {
     subplotBoard: {},
     emotionalArcs: {},
     provenance: {},
+    temporalFacts: [],
+    factUsageStats: {},
+    decisions: [],
+    tasteRules: [],
+    secrets: [],
+    stagedOutlines: [],
   };
 }
 
@@ -297,5 +599,17 @@ export function deltaSliceKeys(delta: RuntimeStateDelta): readonly string[] {
     if (bbp.bookRules !== undefined) keys.push("bookBible/bookRules");
     if (bbp.rawPendingHooks !== undefined) keys.push("bookBible/rawPendingHooks");
   }
+  for (const f of delta.temporalFactOps?.upsert ?? []) keys.push(`facts/${f.id}`);
+  for (const id of delta.temporalFactOps?.retract ?? []) keys.push(`facts/${id}`);
+  for (const e of delta.temporalFactOps?.expire ?? []) keys.push(`facts/${e.id}`);
+  for (const factId of Object.keys(delta.factUsageStatsOps?.upsert ?? {})) {
+    keys.push(`usage/${factId}`);
+  }
+  for (const d of delta.decisionOps?.upsert ?? []) keys.push(`decisions/${d.id}`);
+  for (const s of delta.decisionOps?.setStatus ?? []) keys.push(`decisions/${s.id}`);
+  for (const t of delta.tasteRuleOps?.upsert ?? []) keys.push(`taste/${t.id}`);
+  for (const s of delta.tasteRuleOps?.setStatus ?? []) keys.push(`taste/${s.id}`);
+  for (const s of delta.secretOps?.upsert ?? []) keys.push(`secrets/${s.id}`);
+  for (const s of delta.secretOps?.setStatus ?? []) keys.push(`secrets/${s.id}`);
   return keys;
 }

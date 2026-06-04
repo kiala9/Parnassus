@@ -181,6 +181,17 @@ declare global {
         togglePin: (id: string) => Promise<SessionRef>
         clearMessages: (sessionId: string) => Promise<SessionRef>
       }
+      chat: {
+        resolveToolCall: (
+          input: IpcRequest['chat:resolve-tool-call'],
+        ) => Promise<IpcResponse['chat:resolve-tool-call']>
+        onToolCallProposal: (
+          cb: (p: RendererEvents['event:tool-call-proposal']) => void,
+        ) => () => void
+        onToolCallState: (
+          cb: (p: RendererEvents['event:tool-call-state']) => void,
+        ) => () => void
+      }
       oauth: {
         start: (providerId: string) => Promise<IpcResponse['oauth:start']>
         status: () => Promise<IpcResponse['oauth:status']>
@@ -237,6 +248,9 @@ declare global {
         ) => () => void
         onGateAutoApproved: (
           cb: (p: RendererEvents['event:gate-auto-approved']) => void,
+        ) => () => void
+        onStagedOutlineClaimed: (
+          cb: (p: RendererEvents['event:staged-outline-claimed']) => void,
         ) => () => void
         onReviseGatePending: (
           cb: (p: RendererEvents['event:revise-gate-pending']) => void,

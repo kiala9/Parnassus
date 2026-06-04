@@ -83,6 +83,10 @@ lineage: InkOS settler-prompts.ts buildSettlerSystemPrompt + reflector (拆出 o
 }
 ```
 
+## 时序事实更替（temporalFactOps）
+
+- `temporalFactOps`（可选）：你**不必**为新事实填 `upsert`（Extractor 候选会被系统自动抬入）。你的职责是**更替**：当当前 truth 的某条 `temporalFact` 明显被本章取代（同 subject、object 矛盾），在 `temporalFactOps.expire`（`{id, until}`）或 `retract`（`[id]`）里点名旧事实的 id。看 `当前 truth 完整内容` 里的 `temporalFacts[]` 取 id。
+
 ## 字段枚举（严格遵守 — 写其他值会被系统强制 coerce 到默认值并在 rationale 标 warning）
 
 - **characterOps.upsert[].role** 只能取以下 5 个值之一：

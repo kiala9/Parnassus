@@ -1,11 +1,11 @@
 /**
- * AuditorAgent — orchestrator that fans out to 4 specialist sub-modules
+ * AuditorAgent — orchestrator that fans out to 5 specialist sub-modules
  * (Subproject F).
  *
  * The legacy implementation made a single LLM call covering 37
  * audit dimensions. That violated the same "one agent, one objective"
  * principle that motivated splitting Extractor/Reconciler. The orchestrator
- * now selects 1-4 modules based on the requested `profile`, dispatches
+ * now selects 1-5 modules based on the requested `profile`, dispatches
  * them in parallel, and merges their reports into one final AuditReport.
  *
  * Modules (by data dependency):
@@ -16,7 +16,7 @@
  *
  * The orchestrator itself does NO LLM call. The Auditor still registers
  * under `name: "auditor"` so existing AgentRegistry wiring + tests keep
- * working; the 4 module names exist as AgentNameSchema variants for
+ * working; the 5 module names exist as AgentNameSchema variants for
  * loadPrompt purposes only.
  *
  * Auditor never patches or applies — it only reports.
@@ -32,7 +32,15 @@ import {
   type Hook,
   type RuntimeState,
 } from "@muses/writing-contracts";
-import { computeAnchor, genId, nowIso } from "@muses/writing-core";
+import {
+  computeAnchor,
+  effectiveSecrets,
+  effectiveTasteRules,
+  genId,
+  nowIso,
+  renderSecretsForAuditor,
+  renderTasteForAuditor,
+} from "@muses/writing-core";
 import type { AgentContext, AgentHandler } from "@muses/writing-core";
 import { extractJsonObject } from "./base.js";
 import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
@@ -150,6 +158,15 @@ export const AUDIT_MODULE_RUNNERS: ReadonlyArray<AuditModuleRunner> = [
     needsTruth: false,
     needsStyleBaseline: true,
   },
+  {
+    module: "fair-play",
+    agentName: "auditor-fair-play",
+    promptFileName: "audit-fair-play",
+    promptVersion: "0.1.0",
+    needsMemo: false,
+    needsTruth: true,
+    needsStyleBaseline: false,
+  },
 ];
 
 const RUNNER_BY_MODULE: ReadonlyMap<AuditModule, AuditModuleRunner> = new Map(
@@ -184,6 +201,7 @@ export function profileToModules(
     "memo-compliance",
     "continuity",
     "structural",
+    "fair-play",
   ];
   if (
     (chapterTag === "opening" || chapterTag === "climax")
@@ -487,6 +505,27 @@ function buildModuleUserMessage(
       lines.push(`- styleBaseline: not yet frozen — skip 维度 5 (与 baseline 对齐)`);
     }
     lines.push("");
+  }
+
+  if (runner.module === "prose-surface") {
+    const taste = renderTasteForAuditor(effectiveTasteRules(input.currentTruth));
+    if (taste) {
+      lines.push(`## 用户口味规则（去AI味，违反请按 AI 味维度 flag）`);
+      lines.push(taste);
+      lines.push("");
+    }
+  }
+
+  if (runner.module === "fair-play") {
+    const ledger = renderSecretsForAuditor(
+      effectiveSecrets(input.currentTruth),
+      input.currentTruth.worldClock.currentChapter,
+    );
+    if (ledger) {
+      lines.push(`## 本格保密/伏笔账本（按 fair-play 维度审：防早泄 + 验公平埋伏）`);
+      lines.push(ledger);
+      lines.push("");
+    }
   }
 
   lines.push(`## 待审章节正文`);

@@ -73,6 +73,7 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
       },
       onComposerContext: () => () => {},
       onGateAutoApproved: () => () => {},
+      onStagedOutlineClaimed: () => () => {},
       onReviseGatePending: () => () => {},
       onRunError: (fn: typeof runErrorCb) => {
         runErrorCb = fn

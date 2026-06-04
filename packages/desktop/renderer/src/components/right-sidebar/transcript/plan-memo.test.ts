@@ -170,4 +170,17 @@ describe('parsePlanMemo', () => {
     expect(parsePlanMemo('---\nchapter: 4\ngoal:\n---\n\n## 当前任务\n写点东西')).toBeNull()
     expect(parsePlanMemo('---\nchapter: 4\ngoal: 测试\n---\n\n随便写点不是 section 的东西')).toBeNull()
   })
+
+  it('parses the minimal memo shape the orchestrator records (rawResponse → PlanCards, not ProseLines)', () => {
+    // Mirrors what dispatchStandalone feeds the synthetic planning run's delta:
+    // the planner rawResponse (frontmatter + at least one real section). Must be
+    // non-null so the transcript renders PlanCards rather than degrading to
+    // plain ProseLines. Guards the rawResponse-vs-body contract end to end.
+    const memo = '---\nchapter: 2\ngoal: 叶一后山采药遇异常妖兽\n---\n\n## 当前任务\n血染铜牌触发异能，反杀获异兽丹。'
+    const p = parsePlanMemo(memo)
+    expect(p).not.toBeNull()
+    expect(p!.frontmatter.chapter).toBe(2)
+    expect(p!.frontmatter.goal).toContain('采药')
+    expect(p!.currentTask).toContain('铜牌')
+  })
 })

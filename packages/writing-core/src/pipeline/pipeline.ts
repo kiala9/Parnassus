@@ -265,6 +265,166 @@ export class Pipeline {
     return this.state;
   }
 
+  /**
+   * PM-5a: apply an out-of-band decision delta (from the orchestrator chat's
+   * recordDecision tool) and persist it immediately. Unlike chapter approve,
+   * this fires mid-session on user consent — the decision must survive even if
+   * no chapter is approved this session (cross-session recall is the point).
+   * Updates in-memory truth, commits a snapshot at the current chapter for
+   * durability (preserving any existing chapter text/candidates/traces), and
+   * emits one decision.lifecycle event per recorded/status-changed decision.
+   */
+  applyDecisionDelta(delta: RuntimeStateDelta): RuntimeState {
+    const next = applyDelta(this.state, delta);
+    this.state = next;
+    const chapterNumber = this.chapter();
+    const existing = this.snapshotStore.get(chapterNumber);
+    this.snapshotStore.commit({
+      chapter: chapterNumber,
+      text: existing?.text ?? "",
+      truth: next,
+      candidates: existing?.candidates,
+      traces: existing?.traces ?? [],
+      committedAt: nowIso(),
+      promptVersions: {},
+    });
+    for (const d of delta.decisionOps?.upsert ?? []) {
+      this.bus.emit({
+        type: "decision.lifecycle",
+        eventId: genId("dec"),
+        timestamp: nowIso(),
+        bookId: this.bookId,
+        chapter: chapterNumber,
+        decisionId: d.id,
+        text: d.text,
+        kind: d.kind,
+        action: "recorded",
+        actor: "orchestrator",
+      });
+    }
+    for (const s of delta.decisionOps?.setStatus ?? []) {
+      const d = next.decisions.find((x) => x.id === s.id);
+      this.bus.emit({
+        type: "decision.lifecycle",
+        eventId: genId("dec"),
+        timestamp: nowIso(),
+        bookId: this.bookId,
+        chapter: chapterNumber,
+        decisionId: s.id,
+        text: d?.text ?? "",
+        kind: d?.kind ?? "process",
+        action: s.status === "superseded" ? "superseded" : "retracted",
+        actor: "orchestrator",
+      });
+    }
+    return next;
+  }
+
+  /**
+   * PM-5b: apply an out-of-band taste-rule delta (recordTaste / seeding) and
+   * persist it immediately — mirrors applyDecisionDelta.
+   */
+  applyTasteDelta(delta: RuntimeStateDelta): RuntimeState {
+    const next = applyDelta(this.state, delta);
+    this.state = next;
+    const chapterNumber = this.chapter();
+    const existing = this.snapshotStore.get(chapterNumber);
+    this.snapshotStore.commit({
+      chapter: chapterNumber,
+      text: existing?.text ?? "",
+      truth: next,
+      candidates: existing?.candidates,
+      traces: existing?.traces ?? [],
+      committedAt: nowIso(),
+      promptVersions: {},
+    });
+    for (const t of delta.tasteRuleOps?.upsert ?? []) {
+      this.bus.emit({
+        type: "taste.lifecycle",
+        eventId: genId("taste"),
+        timestamp: nowIso(),
+        bookId: this.bookId,
+        chapter: chapterNumber,
+        tasteRuleId: t.id,
+        text: t.text,
+        category: t.category,
+        action: t.source === "seeded" ? "seeded" : "recorded",
+        actor: "orchestrator",
+      });
+    }
+    for (const s of delta.tasteRuleOps?.setStatus ?? []) {
+      const t = next.tasteRules.find((x) => x.id === s.id);
+      this.bus.emit({
+        type: "taste.lifecycle",
+        eventId: genId("taste"),
+        timestamp: nowIso(),
+        bookId: this.bookId,
+        chapter: chapterNumber,
+        tasteRuleId: s.id,
+        text: t?.text ?? "",
+        category: t?.category ?? "ai-tell",
+        action: "retracted",
+        actor: "orchestrator",
+      });
+    }
+    return next;
+  }
+
+  /**
+   * PM-6: apply an out-of-band secret/clue delta (recordSecret / recordClue)
+   * and persist it immediately — mirrors applyTasteDelta but emits no
+   * lifecycle event (no UI consumer in v1).
+   */
+  applySecretDelta(delta: RuntimeStateDelta): RuntimeState {
+    const next = applyDelta(this.state, delta);
+    this.state = next;
+    const chapterNumber = this.chapter();
+    const existing = this.snapshotStore.get(chapterNumber);
+    this.snapshotStore.commit({
+      chapter: chapterNumber,
+      text: existing?.text ?? "",
+      truth: next,
+      candidates: existing?.candidates,
+      traces: existing?.traces ?? [],
+      committedAt: nowIso(),
+      promptVersions: {},
+    });
+    return next;
+  }
+
+  applyStagedOutlineDelta(delta: RuntimeStateDelta): RuntimeState {
+    const next = applyDelta(this.state, delta);
+    this.state = next;
+    const chapterNumber = this.chapter();
+    const existing = this.snapshotStore.get(chapterNumber);
+    this.snapshotStore.commit({
+      chapter: chapterNumber,
+      text: existing?.text ?? "",
+      truth: next,
+      candidates: existing?.candidates,
+      traces: existing?.traces ?? [],
+      committedAt: nowIso(),
+      promptVersions: {},
+    });
+    return next;
+  }
+
+  /** Mark a staged outline consumed in-memory only (no snapshot commit). The
+   * consumed status persists when the chapter's snapshot commits at approve();
+   * an aborted run therefore leaves it "staged" and re-claimable. */
+  markStagedOutlineConsumed(chapter: number): void {
+    this.state = applyDelta(this.state, {
+      chapter,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      stagedOutlineOps: {
+        upsert: [],
+        setStatus: [{ chapter, status: "consumed" }],
+      },
+    });
+  }
+
   get eventBus(): EventBus {
     return this.bus;
   }
@@ -1791,13 +1951,17 @@ function extractComposerRunId(input: unknown): string {
 function buildComposerSources(output: unknown): ComposerSource[] {
   const sources: ComposerSource[] = [];
   const seen = new Set<string>();
-  const add = (kind: SourceKind, label: string): void => {
+  const add = (
+    kind: SourceKind,
+    label: string,
+    rich: Partial<Pick<ComposerSource, "reason" | "excerpt" | "layer">> = {},
+  ): void => {
     const trimmed = label.trim();
     if (trimmed.length === 0) return;
     const key = `${kind}:${trimmed}`;
     if (seen.has(key)) return;
     seen.add(key);
-    sources.push({ kind, label: trimmed });
+    sources.push({ kind, label: trimmed, ...rich });
   };
 
   if (!isRecord(output)) return sources;
@@ -1831,6 +1995,11 @@ function buildComposerSources(output: unknown): ComposerSource[] {
       const name = stringFrom(character["name"]);
       if (name !== undefined) add("note", `角色 · ${name}`);
     }
+
+    for (const role of recordsFrom(contextPackage["relevantRoles"])) {
+      const name = stringFrom(role["name"]);
+      if (name !== undefined) add("note", `角色设定 · ${name}`);
+    }
   }
 
   const ruleStack = output["ruleStack"];
@@ -1846,8 +2015,30 @@ function buildComposerSources(output: unknown): ComposerSource[] {
     );
   }
 
+  const compiled = output["compiled"];
+  if (isRecord(compiled)) {
+    const KIND: Record<string, SourceKind> = { summary: "chapter", style: "style", fact: "note", hook: "note", character: "note", bible: "note" };
+    for (const key of ["longTerm", "recent", "query"] as const) {
+      for (const it of recordsFrom(compiled[key])) {
+        const excerpt = stringFrom(it["excerpt"]);
+        const reason = stringFrom(it["reason"]);
+        const layer = stringFrom(it["layer"]);
+        const sourceKind = stringFrom(it["sourceKind"]) ?? "fact";
+        const label = stringFrom(it["sourceId"]) ?? excerpt ?? "";
+        if (!label) continue;
+        add(KIND[sourceKind] ?? "note", label, {
+          ...(reason ? { reason } : {}),
+          ...(excerpt ? { excerpt } : {}),
+          ...(layer ? { layer: layer as "long_term" | "recent" | "query" } : {}),
+        });
+      }
+    }
+  }
+
   return sources;
 }
+
+export { buildComposerSources as buildComposerSourcesForTest };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1886,5 +2077,11 @@ function emptyState(): RuntimeState {
     subplotBoard: {},
     emotionalArcs: {},
     provenance: {},
+    temporalFacts: [],
+    factUsageStats: {},
+    decisions: [],
+    tasteRules: [],
+    secrets: [],
+    stagedOutlines: [],
   };
 }

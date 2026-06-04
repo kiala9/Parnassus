@@ -88,7 +88,10 @@ function wireAllModules(
   });
   for (const runner of AUDIT_MODULE_RUNNERS) {
     const response = perModule[runner.module] ?? fallback;
-    provider.whenAgent(`你是中文网文 ${runner.module} 审稿子模块`, response);
+    const marker = runner.module === "fair-play"
+      ? "fair-play 审稿子模块"
+      : `你是中文网文 ${runner.module} 审稿子模块`;
+    provider.whenAgent(marker, response);
   }
 }
 
@@ -139,13 +142,14 @@ describe("profileToModules", () => {
     expect(r.modules).toEqual(["prose-surface", "structural"]);
   });
 
-  it("full → all 4", () => {
+  it("full → all 5", () => {
     const r = profileToModules("full");
     expect(r.modules).toEqual([
       "prose-surface",
       "memo-compliance",
       "continuity",
       "structural",
+      "fair-play",
     ]);
   });
 
@@ -165,6 +169,7 @@ describe("profileToModules", () => {
         "memo-compliance",
         "continuity",
         "structural",
+        "fair-play",
       ]);
       expect(r.effectiveProfile).toBe("full");
       expect(r.autoUpgradedFrom).toBe(profile);
@@ -173,7 +178,7 @@ describe("profileToModules", () => {
 
   it("chapterTag=climax with profile=full does NOT trigger auto-upgrade noise", () => {
     const r = profileToModules("full", "climax");
-    expect(r.modules).toHaveLength(4);
+    expect(r.modules).toHaveLength(5);
     expect(r.effectiveProfile).toBe("full");
     // No upgrade — full was already requested
     expect(r.autoUpgradedFrom).toBeUndefined();
@@ -225,6 +230,13 @@ describe("AUDIT_MODULE_RUNNERS — data dependency flags", () => {
     expect(r?.needsStyleBaseline).toBe(true);
   });
 
+  it("fair-play needs truth only", () => {
+    const r = AUDIT_MODULE_RUNNERS.find((m) => m.module === "fair-play");
+    expect(r?.needsMemo).toBe(false);
+    expect(r?.needsTruth).toBe(true);
+    expect(r?.needsStyleBaseline).toBe(false);
+  });
+
   it("each runner has a unique on-disk file basename + agent name", () => {
     const fileNames = AUDIT_MODULE_RUNNERS.map((r) => r.promptFileName);
     expect(new Set(fileNames).size).toBe(fileNames.length);
@@ -238,14 +250,14 @@ describe("AUDIT_MODULE_RUNNERS — data dependency flags", () => {
 // ---------------------------------------------------------------------------
 
 describe("AuditorAgent.invoke — profile-driven dispatch", () => {
-  it("default profile is 'full' — fires all 4 module sub-calls", async () => {
+  it("default profile is 'full' — fires all 5 module sub-calls", async () => {
     const { ctx, provider, bus } = buildHarness();
     wireAllModules(provider);
     const agent = new AuditorAgent();
     const report = await agent.invoke(buildInput(), ctx);
     expect(report.passed).toBe(true);
     const calls = bus.historyOf("llm.call");
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(5);
     const agents = new Set(calls.map((e) => e.agent));
     expect(agents).toEqual(
       new Set([
@@ -253,6 +265,7 @@ describe("AuditorAgent.invoke — profile-driven dispatch", () => {
         "auditor-memo-compliance",
         "auditor-continuity",
         "auditor-structural",
+        "auditor-fair-play",
       ]),
     );
   });
@@ -292,7 +305,7 @@ describe("AuditorAgent.invoke — profile-driven dispatch", () => {
       ctx,
     );
     const calls = bus.historyOf("llm.call");
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(5);
     expect(report.summary).toContain("auto-upgraded");
     expect(report.summary).toContain("full");
   });
@@ -305,7 +318,7 @@ describe("AuditorAgent.invoke — profile-driven dispatch", () => {
       buildInput({ profile: "structural", chapterTag: "opening" }),
       ctx,
     );
-    expect(bus.historyOf("llm.call")).toHaveLength(4);
+    expect(bus.historyOf("llm.call")).toHaveLength(5);
   });
 
   it("chapterTag=buildup does NOT auto-upgrade", async () => {
@@ -445,6 +458,12 @@ describe("AuditorAgent.invoke — merge", () => {
       "memo-compliance": cannedResponse({ passed: true, score: 90 }),
       "continuity": cannedResponse({ passed: true, score: 70 }),
       "structural": cannedResponse({ passed: true, score: 80 }),
+      "fair-play": JSON.stringify({
+        passed: true,
+        issues: [],
+        summary: "ok",
+        // intentionally no overall_score
+      }),
     });
     const agent = new AuditorAgent();
     const report = await agent.invoke(buildInput(), ctx);
@@ -566,6 +585,83 @@ describe("AuditorAgent.invoke — per-module user message respects data deps", (
     expect(proseUserMsg).toContain("CHAPTER-TEXT-CANARY");
   });
 
+  it("prose-surface module call includes active taste rules", async () => {
+    const { ctx, provider } = buildHarness();
+    let proseUserMsg = "";
+    provider.when(
+      (req) =>
+        Boolean(
+          req.messages
+            .find((m) => m.role === "system")
+            ?.content.includes("你是中文网文 prose-surface 审稿子模块"),
+        ),
+      (req) => {
+        proseUserMsg =
+          req.messages.find((m) => m.role === "user")?.content ?? "";
+        return cannedResponse({ passed: true, score: 85, issues: [] });
+      },
+      "capture-prose-surface-taste",
+    );
+
+    const truth: RuntimeState = {
+      ...emptyRuntimeState(),
+      tasteRules: [{
+        id: "t1",
+        text: "控AI腔",
+        category: "ai-tell",
+        severity: "hard",
+        bannedTokens: ["仿佛", "不禁"],
+        source: "seeded",
+        status: "active",
+        createdAt: "t",
+      }],
+    };
+
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({
+        profile: "prose-only",
+        currentTruth: truth,
+      }),
+      ctx,
+    );
+
+    expect(proseUserMsg).toContain("控AI腔");
+    expect(proseUserMsg).toContain("仿佛");
+    expect(proseUserMsg).toContain("不禁");
+  });
+
+  it("prose-surface module call includes computed corpus taste rules when the ledger is empty", async () => {
+    const { ctx, provider } = buildHarness();
+    let proseUserMsg = "";
+    provider.when(
+      (req) =>
+        Boolean(
+          req.messages
+            .find((m) => m.role === "system")
+            ?.content.includes("你是中文网文 prose-surface 审稿子模块"),
+        ),
+      (req) => {
+        proseUserMsg =
+          req.messages.find((m) => m.role === "user")?.content ?? "";
+        return cannedResponse({ passed: true, score: 85, issues: [] });
+      },
+      "capture-prose-surface-default-taste",
+    );
+
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({
+        profile: "prose-only",
+        currentTruth: emptyRuntimeState(),
+      }),
+      ctx,
+    );
+
+    expect(proseUserMsg).toContain("禁用 AI 腔单字");
+    expect(proseUserMsg).toContain("涌");
+  });
+
   it("continuity module call DOES include memo + truth in user message", async () => {
     const { ctx, provider } = buildHarness();
     let continuityUserMsg = "";
@@ -611,6 +707,62 @@ describe("AuditorAgent.invoke — per-module user message respects data deps", (
     );
     expect(continuityUserMsg).toContain("MEMO-CANARY-MUST-APPEAR");
     expect(continuityUserMsg).toContain("林秋");
+  });
+
+  it("fair-play module call includes the secret/clue ledger", async () => {
+    const { ctx, provider } = buildHarness();
+    let fairPlayUserMsg = "";
+    provider.when(
+      (req) =>
+        Boolean(
+          req.messages
+            .find((m) => m.role === "system")
+            ?.content.includes("fair-play 审稿子模块"),
+        ),
+      (req) => {
+        fairPlayUserMsg =
+          req.messages.find((m) => m.role === "user")?.content ?? "";
+        return cannedResponse({ passed: true, score: 85, issues: [] });
+      },
+      "capture-fair-play",
+    );
+    wireAllModules(provider);
+
+    const truth: RuntimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 10 },
+      secrets: [
+        {
+          id: "secret_hidden",
+          text: "凶手是管家老周",
+          kind: "culprit",
+          revealChapter: 20,
+          status: "hidden",
+          clues: [{ id: "clue_1", text: "管家手背的烫疤", plantedChapter: 5 }],
+          createdAt: "t",
+        },
+        {
+          id: "secret_due",
+          text: "密室是通风管诡计",
+          kind: "trick",
+          revealChapter: 10,
+          status: "hidden",
+          clues: [],
+          createdAt: "t",
+        },
+      ],
+    };
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({
+        profile: "full",
+        currentTruth: truth,
+      }),
+      ctx,
+    );
+    expect(fairPlayUserMsg).toContain("本格保密/伏笔账本");
+    expect(fairPlayUserMsg).toContain("凶手是管家老周");
+    expect(fairPlayUserMsg).toContain("密室是通风管诡计");
   });
 
   it("structural module receives style baseline when frozen", async () => {

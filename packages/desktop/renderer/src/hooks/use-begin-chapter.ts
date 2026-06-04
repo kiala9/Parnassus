@@ -124,6 +124,11 @@ export function useBeginChapter() {
     })
     if (offGate) offs.push(offGate)
 
+    const offStagedClaimed = window.muses?.events.onStagedOutlineClaimed((c) => {
+      pushTail(`用了预存细纲 · 第 ${c.chapter} 章（跳过 planner）`)
+    })
+    if (offStagedClaimed) offs.push(offStagedClaimed)
+
     const offRevise = window.muses?.events.onReviseGatePending((r) => {
       setState((s) =>
         s.runId === r.runId

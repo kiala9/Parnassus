@@ -169,14 +169,41 @@ describe("ComposerAgent — Subproject G output", () => {
     expect(result.ruleStack.styleSpec[0]?.startsWith("[style]")).toBe(true);
   });
 
-  it("returns empty styleSpec when no baseline is passed (back-compat)", async () => {
+  it("includes computed corpus taste rules when the ledger is empty", async () => {
     const composer = new ComposerAgent();
     const ctx = buildCtx();
     const result = (await composer.invoke(
       buildInput(),
       ctx,
     )) as ComposerOutput;
-    expect(result.ruleStack.styleSpec).toEqual([]);
+    const joined = result.ruleStack.styleSpec.join("\n");
+    expect(joined).toContain("禁用 AI 腔单字");
+    expect(joined).toContain("涌");
+  });
+
+  it("includes active taste rules in styleSpec", async () => {
+    const composer = new ComposerAgent();
+    const ctx = buildCtx();
+    const state: RuntimeState = {
+      ...emptyRuntimeState(),
+      tasteRules: [{
+        id: "t1",
+        text: "少用比喻",
+        category: "diction",
+        severity: "hard",
+        bannedTokens: [],
+        source: "seeded",
+        status: "active",
+        createdAt: "t",
+      }],
+    };
+    const result = (await composer.invoke(
+      buildInput({ runtimeState: state }),
+      ctx,
+    )) as ComposerOutput;
+    const joined = result.ruleStack.styleSpec.join("\n");
+    expect(joined).toContain("少用比喻");
+    expect(joined).not.toContain("禁用 AI 腔单字");
   });
 
   it("propagates styleAnchors from input to output", async () => {
@@ -216,6 +243,54 @@ describe("ComposerAgent — Subproject G output", () => {
     expect(result.ruleStack.diagnostic.length).toBeGreaterThan(0);
   });
 
+  it("injects 本格保密令 for hidden secrets before reveal chapter", async () => {
+    const composer = new ComposerAgent();
+    const ctx = buildCtx();
+    const state: RuntimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 5 },
+      secrets: [{
+        id: "secret_1",
+        text: "凶手是管家老周",
+        kind: "culprit",
+        revealChapter: 20,
+        status: "hidden",
+        clues: [],
+        createdAt: "t",
+      }],
+    };
+    const result = (await composer.invoke(
+      buildInput({ runtimeState: state }),
+      ctx,
+    )) as ComposerOutput;
+    const joined = result.ruleStack.hard.join("\n");
+    expect(joined).toContain("[本格·保密]");
+  });
+
+  it("does not inject 本格保密令 once current chapter reaches reveal", async () => {
+    const composer = new ComposerAgent();
+    const ctx = buildCtx();
+    const state: RuntimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 20 },
+      secrets: [{
+        id: "secret_1",
+        text: "凶手是管家老周",
+        kind: "culprit",
+        revealChapter: 20,
+        status: "hidden",
+        clues: [],
+        createdAt: "t",
+      }],
+    };
+    const result = (await composer.invoke(
+      buildInput({ runtimeState: state }),
+      ctx,
+    )) as ComposerOutput;
+    const joined = result.ruleStack.hard.join("\n");
+    expect(joined).not.toContain("[本格·保密]");
+  });
+
   it("can accept both styleBaseline and styleAnchors together", async () => {
     const composer = new ComposerAgent();
     const ctx = buildCtx();
@@ -229,5 +304,89 @@ describe("ComposerAgent — Subproject G output", () => {
     expect(result.ruleStack.styleSpec.length).toBeGreaterThan(0);
     expect(result.styleAnchors).toHaveLength(1);
     expect(result.styleAnchors[0]?.chapter).toBe(3);
+  });
+});
+
+describe("composer delegates to compileContext (PM-3)", () => {
+  it("contextPackage.relevantFacts is populated from compiled facts", async () => {
+    const state = {
+      ...emptyRuntimeState(),
+      characters: [
+        {
+          id: "char_lin",
+          name: "林烬",
+          role: "protagonist",
+          tags: [],
+          aliases: [],
+          knownInfo: [],
+          unknownInfo: [],
+        },
+      ],
+      temporalFacts: [
+        {
+          id: "f1",
+          subject: "林烬",
+          predicate: "拥有",
+          object: "黑钥匙",
+          validFrom: 1,
+          validUntil: null,
+          sourceChapter: 1,
+          provenance: "extracted",
+          confidence: 0.8,
+          status: "canonical",
+        },
+      ],
+    };
+    const out = await new ComposerAgent().invoke(
+      {
+        plan: { frontmatter: { chapter: 5, threadRefs: [] }, body: "林烬" } as never,
+        runtimeState: state as never,
+      },
+      {} as never,
+    );
+    expect(Array.isArray(out.contextPackage.relevantFacts)).toBe(true);
+    expect(out.compiled).toBeDefined();
+    expect(out.compiled.longTerm.concat(out.compiled.query).length).toBeGreaterThanOrEqual(0);
+  });
+
+  it("populates relevantRoles from Bible roles in protagonist-first and earliest-mention order with a cap", async () => {
+    const roles = [
+      "---ROLE---", "tier: major", "name: 叶一", "---CONTENT---", "叶一完整人设",
+      "---ROLE---", "tier: secondary", "name: 阿青", "---CONTENT---", "阿青完整人设",
+      "---ROLE---", "tier: secondary", "name: 赵伯", "---CONTENT---", "赵伯完整人设",
+      "---ROLE---", "tier: secondary", "name: 钱婆", "---CONTENT---", "钱婆完整人设",
+      "---ROLE---", "tier: secondary", "name: 孙铁", "---CONTENT---", "孙铁完整人设",
+      "---ROLE---", "tier: secondary", "name: 周二", "---CONTENT---", "周二完整人设",
+      "---ROLE---", "tier: secondary", "name: 吴掌柜", "---CONTENT---", "吴掌柜完整人设",
+      "---ROLE---", "tier: secondary", "name: 郑叔", "---CONTENT---", "郑叔完整人设",
+    ].join("\n");
+    const state = {
+      ...emptyRuntimeState(),
+      bookBible: {
+        storyFrame: "",
+        volumeMap: "",
+        roles,
+        bookRules: "protagonist:\n  name: 叶一",
+        rawPendingHooks: "",
+      },
+      characters: [],
+    };
+
+    const out = await new ComposerAgent().invoke(
+      {
+        plan: {
+          frontmatter: { chapter: 1, threadRefs: [] },
+          body: "阿青先到，赵伯随后，钱婆、孙铁、周二、吴掌柜、郑叔都在场。",
+        } as never,
+        runtimeState: state as never,
+      },
+      {} as never,
+    );
+
+    expect(out.contextPackage.relevantCharacters).toEqual([]);
+    expect(out.contextPackage.relevantRoles.map((role) => role.name))
+      .toEqual(["叶一", "阿青", "赵伯", "钱婆", "孙铁", "周二"]);
+    expect(out.contextPackage.relevantRoles.map((role) => role.content))
+      .toEqual(["叶一完整人设", "阿青完整人设", "赵伯完整人设", "钱婆完整人设", "孙铁完整人设", "周二完整人设"]);
   });
 });

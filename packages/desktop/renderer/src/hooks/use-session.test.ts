@@ -139,6 +139,11 @@ describe('useSession', () => {
         onChatStreaming: vi.fn(() => () => {}),
         onChatStreamingDone: vi.fn(() => () => {}),
       },
+      chat: {
+        resolveToolCall: vi.fn(async () => ({ ok: true })),
+        onToolCallProposal: vi.fn(() => () => {}),
+        onToolCallState: vi.fn(() => () => {}),
+      },
     }
   })
 
@@ -548,6 +553,149 @@ describe('useSession', () => {
       expect(visible?.segments).toEqual([{ kind: 'text', text: 'Hi' }])
     })
 
+    it('tool-call proposal injects a pending toolCall segment for the streaming message', async () => {
+      const { result, emit } = renderUseSessionWithIpcMock()
+      act(() => {
+        emit('event:tool-call-proposal', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: '出第 51-55 章细纲',
+          args: { chapterRange: '51-55', brief: 'x' },
+        })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']).toEqual([
+        {
+          kind: 'toolCall',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: '出第 51-55 章细纲',
+          args: { chapterRange: '51-55', brief: 'x' },
+          state: 'pending',
+        },
+      ])
+    })
+
+    it('tool-call state event transitions the matching segment (running → done + resultText)', async () => {
+      const { result, emit } = renderUseSessionWithIpcMock()
+      act(() => {
+        emit('event:tool-call-proposal', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: 's',
+          args: {},
+        })
+        emit('event:tool-call-state', { sessionId: 's1', messageId: 'm1', toolCallId: 'c1', state: 'running' })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']?.[0]).toMatchObject({ state: 'running' })
+      act(() => {
+        emit('event:tool-call-state', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'c1',
+          state: 'done',
+          resultText: 'OUTLINE',
+        })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']?.[0]).toMatchObject({
+        state: 'done',
+        resultText: 'OUTLINE',
+      })
+    })
+
+    it('tool-call state event applies per-chapter progress items to the segment', async () => {
+      const { result, emit } = renderUseSessionWithIpcMock()
+      act(() => {
+        emit('event:tool-call-proposal', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: '出第 2-3 章细纲',
+          args: { chapterRange: '2-3', brief: 'x' },
+        })
+        emit('event:tool-call-state', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'c1',
+          state: 'running',
+          items: [
+            { label: '第 2 章 细纲', state: 'doing' },
+            { label: '第 3 章 细纲', state: 'pending' },
+          ],
+        })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']?.[0]).toMatchObject({
+        state: 'running',
+        items: [
+          { label: '第 2 章 细纲', state: 'doing' },
+          { label: '第 3 章 细纲', state: 'pending' },
+        ],
+      })
+      // a later tick advances chapter 2 → done
+      act(() => {
+        emit('event:tool-call-state', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'c1',
+          state: 'running',
+          items: [
+            { label: '第 2 章 细纲', state: 'done' },
+            { label: '第 3 章 细纲', state: 'doing' },
+          ],
+        })
+      })
+      const seg = result.current.streamingSegmentsByMsgId['m1']?.[0]
+      expect(seg).toMatchObject({ state: 'running' })
+      expect((seg as { items?: unknown }).items).toEqual([
+        { label: '第 2 章 细纲', state: 'done' },
+        { label: '第 3 章 细纲', state: 'doing' },
+      ])
+    })
+
+    it('toolCall segment interleaves after streamed text in arrival order', async () => {
+      const { result, emit } = renderUseSessionWithIpcMock()
+      act(() => {
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'text', delta: '好，我来' })
+        emit('event:tool-call-proposal', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: 's',
+          args: {},
+        })
+      })
+      const segs = result.current.streamingSegmentsByMsgId['m1']
+      expect(segs?.map((s) => s.kind)).toEqual(['text', 'toolCall'])
+    })
+
+    it('resolveToolCall forwards decision + editedArgs to the preload', async () => {
+      const { result } = renderUseSessionWithIpcMock()
+      await act(async () => {
+        await result.current.resolveToolCall('c1', 'approve', { chapterRange: '60-61', brief: 'y' })
+      })
+      expect((window as any).muses.chat.resolveToolCall).toHaveBeenCalledWith({
+        toolCallId: 'c1',
+        decision: 'approve',
+        editedArgs: { chapterRange: '60-61', brief: 'y' },
+      })
+    })
+
+    it('resolveToolCall omits editedArgs when not provided', async () => {
+      const { result } = renderUseSessionWithIpcMock()
+      await act(async () => {
+        await result.current.resolveToolCall('c1', 'decline')
+      })
+      expect((window as any).muses.chat.resolveToolCall).toHaveBeenCalledWith({
+        toolCallId: 'c1',
+        decision: 'decline',
+      })
+    })
+
     it('pending retry sibling is visible even when activeVersionByGroup still points at the old version', async () => {
       const { result, seedSession } = renderUseSessionWithIpcMock()
       // Simulate a retry mid-stream: old assistant at versionIndex 0 (active),
@@ -596,6 +744,11 @@ describe('useSession', () => {
         ...musesObj.events,
         onChatStreaming: vi.fn((cb: (...args: any[]) => void) => subscribe('event:chat-streaming', cb)),
         onChatStreamingDone: vi.fn((cb: (...args: any[]) => void) => subscribe('event:chat-streaming-done', cb)),
+      },
+      chat: {
+        ...musesObj.chat,
+        onToolCallProposal: vi.fn((cb: (...args: any[]) => void) => subscribe('event:tool-call-proposal', cb)),
+        onToolCallState: vi.fn((cb: (...args: any[]) => void) => subscribe('event:tool-call-state', cb)),
       },
     }
 

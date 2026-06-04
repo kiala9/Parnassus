@@ -63,6 +63,9 @@ lineage: InkOS observer-prompts.ts buildObserverSystemPrompt (renamed + scope ti
   ],
   "physicalState": [
     { "character": "林秋", "change": "左肩旧伤复发" }
+  ],
+  "temporalFacts": [
+    { "subject": "林秋", "predicate": "位于", "object": "藏经楼", "evidenceQuote": "林秋踏进藏经楼" }
   ]
 }
 ```
@@ -73,6 +76,10 @@ lineage: InkOS observer-prompts.ts buildObserverSystemPrompt (renamed + scope ti
 - `mentioned` 表示旧 hook 在正文出现但**没有真实状态变化**——不要把这个当成 `advanced`
 - 如果某类别本章没有事，输出空数组 `[]`，不要省略键
 - `hookId` 只在你能确定原 ID 时填；新候选不要编造 ID（下游 reconciler 会分配）
+- `temporalFacts`：数组。本章正文中**点明成立的事实**，逐条 `{subject, predicate, object, evidenceQuote}`。
+  - subject/predicate/object 为短中文/标识串；predicate 自由（如 `位于` / `持有` / `知晓` / `受伤`）。
+  - evidenceQuote 为支持该事实的原文短句。
+  - 只记**正文明确成立**的，不臆测；不确定就不写。
 
 ## 铁律
 

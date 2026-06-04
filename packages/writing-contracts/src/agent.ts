@@ -25,6 +25,7 @@ export const AgentNameSchema = z.enum([
   "auditor-memo-compliance",
   "auditor-continuity",
   "auditor-structural",
+  "auditor-fair-play",
   "reviser",
   "consolidator",
   "foundation-reviewer",

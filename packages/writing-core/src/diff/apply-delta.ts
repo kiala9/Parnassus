@@ -37,6 +37,22 @@ export function applyDelta(
     subplotBoard: { ...current.subplotBoard },
     emotionalArcs: { ...current.emotionalArcs },
     provenance: { ...current.provenance },
+    // `?? []` tolerates pre-PM-1 truth.json loaded via FileSystemSnapshotStore
+    // .hydrate()'s raw `JSON.parse() as RuntimeState` cast (no Zod default), so
+    // upgrading an existing book never throws "not iterable" on first approve.
+    temporalFacts: [...(current.temporalFacts ?? [])],
+    // `?? {}` mirrors the temporalFacts guard: pre-PM-2 truth.json hydrated via
+    // FileSystemSnapshotStore.hydrate()'s raw `JSON.parse() as RuntimeState`
+    // has no factUsageStats, so spreading undefined would crash. (Same raw-cast
+    // landmine class flagged in the PM-1 review.)
+    factUsageStats: { ...(current.factUsageStats ?? {}) },
+    // `?? []` tolerates pre-PM-5a truth.json hydrated via the raw `JSON.parse()
+    // as RuntimeState` cast (no Zod default) — same landmine class as
+    // temporalFacts/factUsageStats above.
+    decisions: [...(current.decisions ?? [])],
+    tasteRules: [...(current.tasteRules ?? [])],
+    secrets: [...(current.secrets ?? [])],
+    stagedOutlines: [...(current.stagedOutlines ?? [])],
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later
@@ -113,6 +129,80 @@ export function applyDelta(
     const drop = new Set(c.removeChapters);
     next.summaries = next.summaries.filter((s) => !drop.has(s.chapter));
     next.summaries.push(c.appendSummary);
+  }
+
+  if (delta.temporalFactOps) {
+    for (const f of delta.temporalFactOps.upsert) {
+      const idx = next.temporalFacts.findIndex((x) => x.id === f.id);
+      if (idx >= 0) next.temporalFacts[idx] = f;
+      else next.temporalFacts.push(f);
+    }
+    for (const id of delta.temporalFactOps.retract) {
+      const idx = next.temporalFacts.findIndex((x) => x.id === id);
+      if (idx >= 0) {
+        next.temporalFacts[idx] = { ...next.temporalFacts[idx]!, validUntil: delta.chapter };
+      }
+    }
+    for (const e of delta.temporalFactOps.expire) {
+      const idx = next.temporalFacts.findIndex((x) => x.id === e.id);
+      if (idx >= 0) {
+        next.temporalFacts[idx] = { ...next.temporalFacts[idx]!, validUntil: e.until };
+      }
+    }
+  }
+
+  if (delta.factUsageStatsOps) {
+    for (const [factId, stats] of Object.entries(delta.factUsageStatsOps.upsert)) {
+      next.factUsageStats[factId] = stats;
+    }
+  }
+
+  if (delta.decisionOps) {
+    for (const d of delta.decisionOps.upsert) {
+      const idx = next.decisions.findIndex((x) => x.id === d.id);
+      if (idx >= 0) next.decisions[idx] = d;
+      else next.decisions.push(d);
+    }
+    for (const s of delta.decisionOps.setStatus) {
+      const idx = next.decisions.findIndex((x) => x.id === s.id);
+      if (idx >= 0) next.decisions[idx] = { ...next.decisions[idx]!, status: s.status };
+    }
+  }
+
+  if (delta.tasteRuleOps) {
+    for (const t of delta.tasteRuleOps.upsert) {
+      const idx = next.tasteRules.findIndex((x) => x.id === t.id);
+      if (idx >= 0) next.tasteRules[idx] = t;
+      else next.tasteRules.push(t);
+    }
+    for (const s of delta.tasteRuleOps.setStatus) {
+      const idx = next.tasteRules.findIndex((x) => x.id === s.id);
+      if (idx >= 0) next.tasteRules[idx] = { ...next.tasteRules[idx]!, status: s.status };
+    }
+  }
+
+  if (delta.secretOps) {
+    for (const s of delta.secretOps.upsert) {
+      const idx = next.secrets.findIndex((x) => x.id === s.id);
+      if (idx >= 0) next.secrets[idx] = s;
+      else next.secrets.push(s);
+    }
+    for (const st of delta.secretOps.setStatus) {
+      const idx = next.secrets.findIndex((x) => x.id === st.id);
+      if (idx >= 0) next.secrets[idx] = { ...next.secrets[idx]!, status: st.status };
+    }
+  }
+
+  if (delta.stagedOutlineOps) {
+    for (const o of delta.stagedOutlineOps.upsert) {
+      const idx = next.stagedOutlines.findIndex((x) => x.chapter === o.chapter);
+      if (idx >= 0) next.stagedOutlines[idx] = o;
+      else next.stagedOutlines.push(o);
+    }
+    for (const s of delta.stagedOutlineOps.setStatus) {
+      const idx = next.stagedOutlines.findIndex((x) => x.chapter === s.chapter);
+      if (idx >= 0) next.stagedOutlines[idx] = { ...next.stagedOutlines[idx]!, status: s.status };
+    }
   }
 
   // Stamp provenance for every slice this delta touched.

@@ -32,7 +32,7 @@ function copySkillBuiltinPlugin() {
 }
 
 const rendererDevPort = Number.parseInt(
-  process.env['PARNASSUS_RENDERER_PORT'] ?? '5174',
+  process.env['PARNASSUS_RENDERER_PORT'] ?? '6173',
   10,
 )
 
@@ -66,7 +66,7 @@ export default defineConfig({
     plugins: [react()],
     server: {
       host: '127.0.0.1',
-      port: Number.isFinite(rendererDevPort) ? rendererDevPort : 5174,
+      port: Number.isFinite(rendererDevPort) ? rendererDevPort : 6173,
       strictPort: false,
     },
     build: {
