@@ -343,3 +343,27 @@ describe("writer renders Bible role profiles", () => {
     expect(msg).not.toContain("叶一 (protagonist)");
   });
 });
+
+describe("writer renders rule-stack hard/soft/diagnostic (P7-2 P0a)", () => {
+  it("renders the hard/soft/diagnostic constraints the Composer produced", () => {
+    const writer = new WriterAgent();
+    const msg = (writer as unknown as { buildUserMessage(i: unknown): string }).buildUserMessage({
+      targetWords: 3000,
+      memo: "本章备忘",
+      context: {
+        ...buildComposerOutput(),
+        ruleStack: {
+          hard: ["禁止揭露黑钥匙来源（保密令）"],
+          soft: ["段落 3-5 行手机阅读节奏"],
+          diagnostic: ["去 AI 味：转折标记词全章 ≤ 每 3000 字 1 次"],
+          styleSpec: [],
+        },
+      } as never,
+    });
+    expect(msg).toContain("## 硬约束（不可违反）");
+    expect(msg).toContain("禁止揭露黑钥匙来源（保密令）");
+    expect(msg).toContain("段落 3-5 行手机阅读节奏");
+    expect(msg).toContain("去 AI 味：转折标记词全章 ≤ 每 3000 字 1 次");
+    expect(msg.indexOf("## 硬约束（不可违反）")).toBeLessThan(msg.indexOf("## 已选上下文"));
+  });
+});
