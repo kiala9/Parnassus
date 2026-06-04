@@ -54,6 +54,7 @@ export {
   matchScore,
   retrieve,
 } from "./memory/retrieval.js";
+export * from "./narrative/attention.js";
 export {
   type CompileContextInput,
   compileContext,
