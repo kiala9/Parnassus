@@ -87,6 +87,19 @@ export function RunTabsProvider({ children }: { children: ReactNode }) {
     }
   }, [value.patchRun])
 
+  // Bridge: the chat consent card (a separate subtree) fires a decoupled window
+  // event to open a chapter's synthetic planning run in the transcript. We turn
+  // it into openRun; the history fetch + PlanCards render happen downstream.
+  useEffect(() => {
+    const onOpenRun = (e: Event): void => {
+      const d = (e as CustomEvent<{ runId?: string; chapter?: number }>).detail
+      if (!d?.runId || d.chapter == null) return
+      value.openRun({ runId: d.runId, chapter: d.chapter, startedAt: Date.now(), status: 'completed' })
+    }
+    window.addEventListener('parnassus:open-run', onOpenRun)
+    return () => window.removeEventListener('parnassus:open-run', onOpenRun)
+  }, [value.openRun])
+
   const stable = useMemo(() => value, [
     value.runTabs, value.activeRunId, value.openRun,
     value.closeRun, value.setActiveRun, value.patchRun,

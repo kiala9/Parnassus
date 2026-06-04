@@ -3242,10 +3242,17 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-radius: 50%; border-color: var(--brand); border-top-color: transparent;
   animation: tc-spin 0.8s linear infinite;
 }
-.tc-todo li .tc-link { margin-left: 8px; font-size: 12px; opacity: 0; transition: opacity 0.15s; }
-.tc-todo li:hover .tc-link { opacity: 1; }
-.tc-link { color: var(--brand); cursor: pointer; }
+/* 查看 link on a staged-chapter item → opens its outline in the transcript.
+ * Faintly visible by default (discoverable), brightens on row hover / focus. */
+.tc-todo li .tc-link { margin-left: 8px; font-size: 12px; opacity: 0.55; transition: opacity 0.15s; }
+.tc-todo li:hover .tc-link,
+.tc-todo li .tc-link:focus-visible { opacity: 1; }
+.tc-link {
+  color: var(--brand); cursor: pointer;
+  background: none; border: none; padding: 0; font: inherit; line-height: inherit;
+}
 .tc-link:hover { text-decoration: underline; }
+.tc-todo li.openable { cursor: pointer; }
 
 /* Consent actions */
 .tc-actions { display: flex; gap: 8px; margin: 13px 0 0 26px; align-items: center; flex-wrap: wrap; }

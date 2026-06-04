@@ -182,11 +182,35 @@ export function ToolCallCard({
 
       {items.length > 0 && (
         <ul className="tc-todo">
-          {items.map((item, i) => (
-            <li key={i} className={item.state === 'done' ? 'done' : item.state === 'doing' ? 'doing' : ''}>
-              {item.label}
-            </li>
-          ))}
+          {items.map((item, i) => {
+            // A staged chapter links to its synthetic planning run in the
+            // transcript; 查看 fires a decoupled window event a RunTabsProvider
+            // bridge turns into openRun (cf. parnassus:open-side-chat).
+            const openable = item.state === 'done' && !!item.runId
+            return (
+              <li
+                key={i}
+                className={`${item.state === 'done' ? 'done' : item.state === 'doing' ? 'doing' : ''}${openable ? ' openable' : ''}`}
+              >
+                {item.label}
+                {openable && (
+                  <button
+                    type="button"
+                    className="tc-link"
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent('parnassus:open-run', {
+                          detail: { runId: item.runId, chapter: item.chapter },
+                        }),
+                      )
+                    }
+                  >
+                    查看 ›
+                  </button>
+                )}
+              </li>
+            )
+          })}
         </ul>
       )}
 

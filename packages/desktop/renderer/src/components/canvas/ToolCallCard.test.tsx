@@ -123,6 +123,36 @@ describe('ToolCallCard', () => {
     expect(screen.queryByRole('button', { name: /同意并执行/ })).not.toBeInTheDocument()
   })
 
+  it('done: a chapter item with a runId exposes a 查看 link that fires parnassus:open-run', () => {
+    const onOpen = vi.fn()
+    window.addEventListener('parnassus:open-run', onOpen as EventListener)
+    try {
+      render(
+        <ToolCallCard
+          segment={planSegment({
+            state: 'done',
+            items: [
+              { label: '第 2 章 细纲', state: 'done', runId: 'planrun-2-abc', chapter: 2 },
+              { label: '第 3 章 细纲', state: 'done' }, // no runId → not openable
+            ],
+          })}
+          onApprove={noop}
+          onEditApprove={noop}
+          onDecline={noop}
+        />,
+      )
+      // only the run-linked item gets a 查看 affordance
+      const links = screen.getAllByRole('button', { name: /查看/ })
+      expect(links).toHaveLength(1)
+      fireEvent.click(links[0]!)
+      expect(onOpen).toHaveBeenCalledTimes(1)
+      const detail = (onOpen.mock.calls[0]![0] as CustomEvent).detail
+      expect(detail).toEqual({ runId: 'planrun-2-abc', chapter: 2 })
+    } finally {
+      window.removeEventListener('parnassus:open-run', onOpen as EventListener)
+    }
+  })
+
   it('declined: gets a muted modifier class and not the active-proposal sparkle glyph', () => {
     const { container } = render(
       <ToolCallCard
