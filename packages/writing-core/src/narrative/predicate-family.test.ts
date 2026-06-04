@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+import { classifyPredicateFamily } from "./predicate-family.js";
+
+describe("classifyPredicateFamily", () => {
+  it("classifies v0 exclusive possession predicates by substring", () => {
+    expect(classifyPredicateFamily("持有")).toBe("possession");
+    expect(classifyPredicateFamily("右手握着")).toBe("possession");
+    expect(classifyPredicateFamily("佩戴")).toBe("possession");
+  });
+
+  it("classifies v0 exclusive location predicates by substring", () => {
+    expect(classifyPredicateFamily("位于")).toBe("location");
+    expect(classifyPredicateFamily("身处")).toBe("location");
+    expect(classifyPredicateFamily("到达")).toBe("location");
+  });
+
+  it("classifies v0 exclusive alive-state predicates by substring", () => {
+    expect(classifyPredicateFamily("死亡")).toBe("alive_state");
+    expect(classifyPredicateFamily("仍然活着")).toBe("alive_state");
+    expect(classifyPredicateFamily("存活")).toBe("alive_state");
+  });
+
+  it("returns the first matching family and leaves unknown predicates undefined", () => {
+    expect(classifyPredicateFamily("在手中持有")).toBe("possession");
+    expect(classifyPredicateFamily("知道")).toBeUndefined();
+  });
+});

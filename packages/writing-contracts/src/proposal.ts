@@ -53,6 +53,37 @@ export const CrossVersionWarningSchema = z.object({
 
 export type CrossVersionWarning = z.infer<typeof CrossVersionWarningSchema>;
 
+export const StoryConflictWarningSchema = z.object({
+  id: z.string(),
+  kind: z.enum(["exclusive_state_overlap"]),
+  severity: z.enum(["block", "warn", "info"]),
+  subject: z.string(),
+  predicateFamily: z.string(),
+  oldFactIds: z.array(z.string()),
+  newFactIds: z.array(z.string()),
+  chapters: z
+    .array(z.number().int().nonnegative())
+    .refine(
+      (chapters) =>
+        chapters.every((chapter, index) =>
+          index === 0 || chapter > (chapters[index - 1] as number),
+        ),
+      { message: "chapters must be sorted and unique" },
+    ),
+  oldObject: z.string().optional(),
+  newObject: z.string().optional(),
+  evidence: z
+    .object({
+      old: z.string().optional(),
+      new: z.string().optional(),
+    })
+    .optional(),
+  explanation: z.string(),
+  suggestedAction: z.string(),
+});
+
+export type StoryConflictWarning = z.infer<typeof StoryConflictWarningSchema>;
+
 export const StatePatchProposalSchema = z.object({
   proposalId: z.string(),
   generatedAt: z.string(), // ISO 8601
@@ -64,6 +95,7 @@ export const StatePatchProposalSchema = z.object({
   /** Empty array (default) when no slices conflict. Populated by Pipeline
    *  at reconcile-time. UI should surface these to the user before approve. */
   crossVersionWarnings: z.array(CrossVersionWarningSchema).default([]),
+  storyConflictWarnings: z.array(StoryConflictWarningSchema).default([]).optional(),
   decision: ProposalDecisionSchema.default("pending"),
   decidedAt: z.string().optional(),
   decidedBy: z.string().optional(),

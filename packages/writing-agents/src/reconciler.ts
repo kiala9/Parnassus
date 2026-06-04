@@ -13,7 +13,12 @@ import {
   type StatePatchProposal,
   RuntimeStateDeltaSchema,
 } from "@muses/writing-contracts";
-import { generateDiffView, genId, nowIso } from "@muses/writing-core";
+import {
+  consistencyPreflight,
+  generateDiffView,
+  genId,
+  nowIso,
+} from "@muses/writing-core";
 import type { AgentContext } from "@muses/writing-core";
 import { BaseAgent, extractJsonObject } from "./base.js";
 import type { ExtractorOutput } from "./extractor.js";
@@ -82,10 +87,21 @@ export class ReconcilerAgent extends BaseAgent<
       );
     }
     const delta: RuntimeStateDelta = deltaResult.data;
-    const enrichedDelta = liftTemporalFactCandidates(
+    const existingUpsertCount = delta.temporalFactOps?.upsert.length ?? 0;
+    const liftedDelta = liftTemporalFactCandidates(
       delta,
       input.candidates.temporalFacts,
       input.chapterNumber,
+    );
+    const liftedNewFacts = (liftedDelta.temporalFactOps?.upsert ?? []).slice(existingUpsertCount);
+    const preflight = consistencyPreflight(
+      liftedNewFacts,
+      input.currentTruth,
+      input.chapterNumber,
+    );
+    const enrichedDelta = markConflictingLiftedFacts(
+      liftedDelta,
+      preflight.conflictingNewFactIds,
     );
     const baseRationale = typeof parsed.rationale === "string"
       ? parsed.rationale
@@ -113,6 +129,7 @@ export class ReconcilerAgent extends BaseAgent<
       // Empty by default; Pipeline.reconcile() rewrites this after computing
       // the cross-version drift against the current state.
       crossVersionWarnings: [],
+      storyConflictWarnings: preflight.warnings,
       decision: "pending",
     };
   }
@@ -128,30 +145,49 @@ export function liftTemporalFactCandidates(
   delta: RuntimeStateDelta,
   candidates: ExtractorOutput["temporalFacts"],
   chapter: number,
+  conflictingCandidateIds: ReadonlySet<string> = new Set(),
 ): RuntimeStateDelta {
   // `!candidates` tolerates a replayed/legacy ReconcilerInput whose extractor
   // candidates predate PM-1 (no temporalFacts field) — never throw on `.length`.
   if (!candidates || candidates.length === 0) return delta;
   const ops = delta.temporalFactOps ?? { upsert: [], retract: [], expire: [] };
-  const lifted = candidates.map((c) => ({
-    id: genId("tf"),
-    subject: c.subject,
-    predicate: c.predicate,
-    object: c.object,
-    validFrom: chapter,
-    validUntil: null,
-    sourceChapter: chapter,
-    provenance: "extracted" as const,
-    confidence: 0.8,
-    // PM-2 added a required `status`; matches the schema default (canonical).
-    // Whether the extractor write-path should instead stamp "candidate" is a
-    // deferred PM-2/PM-4 design call (it would change retrieval ranking).
-    status: "canonical" as const,
-    ...(c.evidenceQuote !== undefined ? { evidenceQuote: c.evidenceQuote } : {}),
-  }));
+  const lifted = candidates.map((c) => {
+    const id = genId("tf");
+    return {
+      id,
+      subject: c.subject,
+      predicate: c.predicate,
+      object: c.object,
+      validFrom: chapter,
+      validUntil: null,
+      sourceChapter: chapter,
+      provenance: "extracted" as const,
+      confidence: 0.8,
+      status: conflictingCandidateIds.has(id) ? "candidate" as const : "canonical" as const,
+      ...(c.evidenceQuote !== undefined ? { evidenceQuote: c.evidenceQuote } : {}),
+    };
+  });
   return {
     ...delta,
     temporalFactOps: { ...ops, upsert: [...ops.upsert, ...lifted] },
+  };
+}
+
+function markConflictingLiftedFacts(
+  delta: RuntimeStateDelta,
+  conflictingNewFactIds: ReadonlySet<string>,
+): RuntimeStateDelta {
+  if (conflictingNewFactIds.size === 0 || !delta.temporalFactOps) return delta;
+  return {
+    ...delta,
+    temporalFactOps: {
+      ...delta.temporalFactOps,
+      upsert: delta.temporalFactOps.upsert.map((fact) =>
+        conflictingNewFactIds.has(fact.id)
+          ? { ...fact, status: "candidate" as const }
+          : fact,
+      ),
+    },
   };
 }
 

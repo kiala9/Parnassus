@@ -1,6 +1,20 @@
 import { describe, it, expect } from 'vitest'
-import { coerceDeltaEnums, liftTemporalFactCandidates } from './reconciler.js'
-import { RuntimeStateDeltaSchema, type RuntimeStateDelta } from '@muses/writing-contracts'
+import {
+  EventBus,
+  MockAgentRuntime,
+  type AgentContext,
+  type AgentRuntimeResult,
+} from '@muses/writing-core'
+import {
+  emptyRuntimeState,
+  RuntimeStateDeltaSchema,
+  type ResolvedRoute,
+  type RuntimeState,
+  type RuntimeStateDelta,
+  type TemporalFact,
+} from '@muses/writing-contracts'
+import { coerceDeltaEnums, liftTemporalFactCandidates, ReconcilerAgent } from './reconciler.js'
+import type { ExtractorOutput } from './extractor.js'
 
 describe('coerceDeltaEnums', () => {
   it('no-op on already-valid delta', () => {
@@ -196,5 +210,157 @@ describe("liftTemporalFactCandidates", () => {
     const delta: RuntimeStateDelta = RuntimeStateDeltaSchema.parse({ chapter: 5 });
     const out = liftTemporalFactCandidates(delta, undefined as never, 5);
     expect(out).toBe(delta);
+  });
+});
+
+function okResult(content: string): AgentRuntimeResult {
+  return {
+    content,
+    sessionId: "reconciler-test-session",
+    tokens: { prompt: 1, completion: 1 },
+  };
+}
+
+function buildCtx(runtime: MockAgentRuntime): AgentContext {
+  const route: ResolvedRoute = {
+    provider: "mock",
+    model: "mock-model",
+    temperature: 0.5,
+    matched: true,
+  };
+  return {
+    runtime,
+    bus: new EventBus(),
+    bookId: "book-reconciler-test",
+    chapter: 3,
+    stage: "reconciling",
+    route,
+  };
+}
+
+function temporalFact(over: Partial<TemporalFact> = {}): TemporalFact {
+  return {
+    id: "tf-old",
+    subject: "林烬",
+    predicate: "持有",
+    object: "木剑",
+    validFrom: 1,
+    validUntil: null,
+    sourceChapter: 1,
+    provenance: "extracted",
+    confidence: 0.8,
+    status: "canonical",
+    ...over,
+  };
+}
+
+function truthWith(facts: TemporalFact[]): RuntimeState {
+  return {
+    ...emptyRuntimeState(),
+    characters: [
+      {
+        id: "char-lin",
+        name: "林烬",
+        role: "protagonist",
+        tags: [],
+        aliases: [],
+        knownInfo: [],
+        unknownInfo: [],
+      },
+    ],
+    temporalFacts: facts,
+  };
+}
+
+function candidatesForTemporalFact(object: string): ExtractorOutput {
+  return {
+    chapter: 3,
+    characterActions: [],
+    locationChanges: [],
+    resourceChanges: [],
+    relationshipChanges: [],
+    emotionChanges: [],
+    informationFlow: [],
+    plotThreadActivity: [],
+    timeMarkers: [],
+    physicalState: [],
+    temporalFacts: [
+      {
+        subject: "林烬",
+        predicate: "持有",
+        object,
+        evidenceQuote: `林烬持有${object}`,
+      },
+    ],
+    rawResponse: "{}",
+  };
+}
+
+describe("ReconcilerAgent consistency preflight", () => {
+  it("attaches exclusive-state warnings and lifts conflicting new facts as candidates", async () => {
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
+      okResult(JSON.stringify({
+        chapter: 3,
+        delta: { chapter: 3, notes: [] },
+        rationale: "test",
+      })),
+    );
+    const agent = new ReconcilerAgent();
+
+    const proposal = await agent.invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth: truthWith([temporalFact({ object: "木剑" })]),
+    }, buildCtx(runtime));
+
+    expect(proposal.storyConflictWarnings).toHaveLength(1);
+    expect(proposal.storyConflictWarnings[0]).toMatchObject({
+      kind: "exclusive_state_overlap",
+      severity: "warn",
+      subject: "林烬",
+      predicateFamily: "possession",
+      oldFactIds: ["tf-old"],
+      oldObject: "木剑",
+      newObject: "黑钥匙",
+    });
+    expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("candidate");
+  });
+
+  it("does not warn or downgrade when the old object is the same", async () => {
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
+      okResult(JSON.stringify({
+        chapter: 3,
+        delta: { chapter: 3, notes: [] },
+        rationale: "test",
+      })),
+    );
+
+    const proposal = await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth: truthWith([temporalFact({ object: "黑钥匙" })]),
+    }, buildCtx(runtime));
+
+    expect(proposal.storyConflictWarnings).toEqual([]);
+    expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("canonical");
+  });
+
+  it("does not warn or downgrade when the old fact is expired", async () => {
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
+      okResult(JSON.stringify({
+        chapter: 3,
+        delta: { chapter: 3, notes: [] },
+        rationale: "test",
+      })),
+    );
+
+    const proposal = await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth: truthWith([temporalFact({ object: "木剑", validUntil: 2 })]),
+    }, buildCtx(runtime));
+
+    expect(proposal.storyConflictWarnings).toEqual([]);
+    expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("canonical");
   });
 });
