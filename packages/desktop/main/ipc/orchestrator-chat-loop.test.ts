@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { MockAgentRuntime } from '@muses/writing-core'
 import type { AgentRuntimeRequest } from '@muses/writing-core'
 import { runOrchestratorTurn } from './orchestrator-chat-loop'
+import { StreamStallError } from './streaming-turn'
 
 describe('runOrchestratorTurn', () => {
   it('pauses on a tool call, dispatches on approve, feeds result, resumes to final text', async () => {
@@ -185,5 +186,26 @@ describe('runOrchestratorTurn', () => {
     expect(withItems[0].state).toBe('running')
     expect(withItems[1].items[1].state).toBe('done')
     expect(result.finalText).toBe('done')
+  })
+
+  it('stall guard: a hung orchestrator stream rejects with StreamStallError (no infinite weld)', async () => {
+    vi.useFakeTimers()
+    try {
+      const runtime = { stream: () => new Promise(() => {}) } as never // hangs, no output
+      const p = runOrchestratorTurn({
+        runtime,
+        baseRequest: { agent: 'chat', stage: 'chat', bookId: 'b1', messages: [{ role: 'user', content: 'hi' }], route: { matched: false, provider: 'p', model: 'm', temperature: 0.7 } },
+        tools: [],
+        dispatch: async () => ({ ok: true, result: {} }),
+        requestConsent: async () => ({ decision: 'approve' }),
+        onSegment: () => {},
+        idleMs: 4000,
+      })
+      const assertion = expect(p).rejects.toBeInstanceOf(StreamStallError)
+      await vi.advanceTimersByTimeAsync(4000)
+      await assertion
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

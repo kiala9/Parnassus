@@ -2,6 +2,7 @@ import { parseChapterRange } from '@muses/writing-core'
 import type { AgentRuntime, AgentRuntimeRequest, AgentMessage } from '@muses/writing-core'
 import type { Tool, ToolCall } from '@earendil-works/pi-ai'
 import type { ToolCallChecklistItem } from '../../shared/session'
+import { streamWithStallGuard, STREAM_STALL_TIMEOUT_MS } from './streaming-turn'
 
 export type ConsentDecision =
   | { decision: 'approve'; editedArgs?: unknown }
@@ -36,6 +37,8 @@ export interface RunOrchestratorTurnArgs {
   readonly onTextDelta?: (d: string) => void
   readonly onThinkingDelta?: (d: string) => void
   readonly maxRounds?: number
+  /** Idle/stall timeout (ms) for each stream round; defaults to STREAM_STALL_TIMEOUT_MS. */
+  readonly idleMs?: number
 }
 
 export interface OrchestratorTurnResult {
@@ -86,12 +89,14 @@ export async function runOrchestratorTurn(
   const resolvedSignatures = new Set<string>()
 
   for (; rounds < maxRounds; rounds++) {
-    const result = await args.runtime.stream(
+    const result = await streamWithStallGuard(
+      args.runtime,
       { ...args.baseRequest, messages, tools: args.tools },
       {
         ...(args.onTextDelta ? { onTextDelta: args.onTextDelta } : {}),
         ...(args.onThinkingDelta ? { onThinkingDelta: args.onThinkingDelta } : {}),
       },
+      args.idleMs ?? STREAM_STALL_TIMEOUT_MS,
     )
     finalText = result.content
     const calls = result.toolCalls ?? []
