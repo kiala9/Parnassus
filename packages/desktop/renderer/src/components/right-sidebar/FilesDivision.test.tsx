@@ -95,7 +95,7 @@ describe('FilesDivision', () => {
     useBookFilesMock.result.snapshot = {
       bookId: 'book-1',
       chapters: [
-        { chapter: 1, textPath: '.swarm/chapters/0001/text.md', hasText: true, byteCount: 1 },
+        { chapter: 1, textPath: '.swarm/chapters/0001/text.md', hasText: true, byteCount: 1, title: '腰牌与晨雾' },
       ],
       truthFiles: [],
       settings: [],
@@ -108,6 +108,7 @@ describe('FilesDivision', () => {
       kind: 'chapter',
       chapter: 1,
       relPath: '.swarm/chapters/0001/text.md',
+      title: '腰牌与晨雾',
     }))
   })
 

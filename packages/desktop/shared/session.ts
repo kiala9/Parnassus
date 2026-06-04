@@ -192,7 +192,7 @@ export interface UiState {
   activeTabId: string | null
   /** P3-2: persisted editor (right-sidebar Editor division) tabs per scope. */
   editorTabs?: {
-    openFiles: Array<{ id: string; relPath: string }>
+    openFiles: Array<{ id: string; relPath: string; title?: string }>
     activeFileId: string | null
   }
 }

@@ -47,7 +47,7 @@ export function RightSidebar({ activeSessionId }: RightSidebarProps) {
     switch (file.kind) {
       case 'chapter':
         relPath = file.relPath
-        title = `第 ${String(file.chapter).padStart(4, '0')} 章 · text.md`
+        title = `第 ${String(file.chapter).padStart(4, '0')} 章 · ${file.title?.trim() || 'text.md'}`
         break
       case 'truth':
         relPath = file.relPath

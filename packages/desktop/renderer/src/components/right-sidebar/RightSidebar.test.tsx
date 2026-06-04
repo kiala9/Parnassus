@@ -6,9 +6,15 @@ import { RunTabsProvider } from '../../hooks/use-run-tabs.js'
 import { EditorTabsProvider } from '../../hooks/use-editor-tabs.js'
 import { RightSidebarProvider } from '../../hooks/use-right-sidebar.js'
 import { RightSidebar } from './RightSidebar.js'
+import type { BookFileSnapshot } from '../../../../shared/ipc-contract.js'
+import type { UiState } from '../../../../shared/session.js'
+
+const useBookMock = vi.hoisted(() => ({
+  current: null as null | { bookId: string },
+}))
 
 vi.mock('../../hooks/use-book', () => ({
-  useBook: () => ({ current: null }),
+  useBook: () => ({ current: useBookMock.current }),
 }))
 
 vi.mock('../../hooks/use-session', () => ({
@@ -16,7 +22,33 @@ vi.mock('../../hooks/use-session', () => ({
 }))
 
 beforeEach(() => {
+  useBookMock.current = null
+  const emptyUiState: UiState = { openTabs: [], activeTabId: null }
+  const bookSnapshot: BookFileSnapshot = {
+    bookId: 'book-1',
+    chapters: [
+      {
+        chapter: 1,
+        textPath: '.swarm/chapters/0001/text.md',
+        hasText: true,
+        byteCount: 12,
+        title: '腰牌与晨雾',
+      },
+    ],
+    truthFiles: [],
+    settings: [],
+    scannedAt: '2026-06-04T00:00:00.000Z',
+  }
   ;(window as unknown as { muses: unknown }).muses = {
+    fs: {
+      scanBook: vi.fn().mockResolvedValue(bookSnapshot),
+      readFile: vi.fn().mockResolvedValue({
+        relPath: '.swarm/chapters/0001/text.md',
+        content: '正文',
+        truncated: false,
+      }),
+      writeFile: vi.fn().mockResolvedValue({ savedAt: '2026-06-04T00:00:00.000Z' }),
+    },
     runs: {
       list: vi.fn().mockResolvedValue([
         { runId: 'rA', chapter: 12, startedAt: 2000, status: 'completed' },
@@ -37,13 +69,20 @@ beforeEach(() => {
       }),
     },
     events: {
+      onBookFilesChanged: () => () => {},
+      onBookBibleFinalSet: () => () => {},
       onRunEnded: () => () => {},
+      onRunCompleted: () => () => {},
+      onChapterSaved: () => () => {},
       onPipelineStream: () => () => {},
       onPipelineStreamDone: () => () => {},
       onPipelinePhase: () => () => {},
     },
+    pipeline: {
+      status: vi.fn().mockResolvedValue({ hasPipeline: false, chapter: null }),
+    },
     uiState: {
-      read: vi.fn().mockResolvedValue(null),
+      read: vi.fn().mockResolvedValue(emptyUiState),
       write: vi.fn(),
     },
   } as never
@@ -91,5 +130,25 @@ describe('RightSidebar History→Transcript run open', () => {
     // keep-alive wrapper keeps it in the DOM (hidden) so it survives.
     fireEvent.click(screen.getByRole('button', { name: /Session History/i }))
     expect(screen.getByText('历史正文')).toBeInTheDocument()
+  })
+
+  it('opens chapter files in Editor with the scanned chapter title', async () => {
+    useBookMock.current = { bookId: 'book-1' }
+    render(
+      <RightSidebarProvider>
+        <EditorTabsProvider scope={{ kind: 'book', bookId: 'book-1' }}>
+          <RunTabsProvider>
+            <RightSidebar activeSessionId={null} />
+          </RunTabsProvider>
+        </EditorTabsProvider>
+      </RightSidebarProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Files/i }))
+    const chapter = await screen.findByRole('button', { name: /腰牌与晨雾/ })
+    fireEvent.click(chapter)
+
+    expect(await screen.findAllByText('第 0001 章 · 腰牌与晨雾')).toHaveLength(2)
+    expect(screen.queryByText('第 0001 章 · text.md')).not.toBeInTheDocument()
   })
 })

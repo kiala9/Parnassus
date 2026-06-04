@@ -47,12 +47,19 @@ export class UiStateStore {
         Array.isArray((et as { openFiles?: unknown }).openFiles)
       ) {
         const openFiles = (et as {
-          openFiles: Array<{ id?: unknown; relPath?: unknown }>
+          openFiles: Array<{ id?: unknown; relPath?: unknown; title?: unknown }>
         }).openFiles
           .filter(
             (f) => typeof f?.id === 'string' && typeof f?.relPath === 'string',
           )
-          .map((f) => ({ id: f.id as string, relPath: f.relPath as string }))
+          .map((f) => {
+            const title = typeof f.title === 'string' ? f.title.trim() : ''
+            return {
+              id: f.id as string,
+              relPath: f.relPath as string,
+              ...(title ? { title } : {}),
+            }
+          })
         const activeFileId =
           typeof (et as { activeFileId?: unknown }).activeFileId === 'string'
             ? ((et as { activeFileId: string }).activeFileId)

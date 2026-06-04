@@ -42,7 +42,7 @@ describe('UiStateStore', () => {
       activeTabId: 's1',
       editorTabs: {
         openFiles: [
-          { id: 'tab_abc', relPath: '.swarm/chapters/0001/text.md' },
+          { id: 'tab_abc', relPath: '.swarm/chapters/0001/text.md', title: '第 0001 章 · 腰牌与晨雾' },
           { id: 'tab_def', relPath: '.swarm/chapters/0001/truth.json' },
         ],
         activeFileId: 'tab_abc',

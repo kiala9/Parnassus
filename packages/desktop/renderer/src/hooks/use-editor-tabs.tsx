@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import type { ScopeRef } from '../../../shared/session'
+import type { ScopeRef, UiState } from '../../../shared/session'
 
 export interface EditorTab {
   id: string
@@ -67,7 +67,7 @@ export function useEditorTabs(scope: ScopeRef): UseEditorTabsReturn {
           const titles: EditorTab[] = next.openFiles.map((f) => ({
             id: f.id,
             relPath: f.relPath,
-            title: shortTitle(f.relPath),
+            title: normalizeTitle(f.title) ?? shortTitle(f.relPath),
           }))
           setTabs(titles)
           setActiveTabId(next.activeFileId ?? null)
@@ -98,8 +98,13 @@ export function useEditorTabs(scope: ScopeRef): UseEditorTabsReturn {
     writeTimer.current = setTimeout(() => {
       // Guard against scope changing during debounce
       if (key !== scopeKey(scope)) return
-      const editorTabs = {
-        openFiles: tabs.map((t) => ({ id: t.id, relPath: t.relPath })),
+      const editorTabs: NonNullable<UiState['editorTabs']> = {
+        openFiles: tabs.map((t) => {
+          const title = normalizeTitle(t.title)
+          return title
+            ? { id: t.id, relPath: t.relPath, title }
+            : { id: t.id, relPath: t.relPath }
+        }),
         activeFileId: activeTabId,
       }
       void (async () => {
@@ -119,11 +124,13 @@ export function useEditorTabs(scope: ScopeRef): UseEditorTabsReturn {
     ({ relPath, title }: { relPath: string; title: string }) => {
       setTabs((prev) => {
         const existing = prev.find((t) => t.relPath === relPath)
+        const nextTitle = normalizeTitle(title) ?? shortTitle(relPath)
         if (existing) {
           setActiveTabId(existing.id)
-          return prev
+          if (existing.title === nextTitle) return prev
+          return prev.map((t) => (t.id === existing.id ? { ...t, title: nextTitle } : t))
         }
-        const next: EditorTab = { id: genId(), relPath, title }
+        const next: EditorTab = { id: genId(), relPath, title: nextTitle }
         setActiveTabId(next.id)
         return [...prev, next]
       })
@@ -159,6 +166,11 @@ function shortTitle(relPath: string): string {
   const parts = relPath.split(/[/\\]/)
   if (parts.length <= 2) return relPath
   return parts.slice(-2).join('/')
+}
+
+function normalizeTitle(title: string | undefined): string | undefined {
+  const trimmed = title?.trim()
+  return trimmed ? trimmed : undefined
 }
 
 // ── Provider + context (P3-2 hotfix B1) ──────────────────────────────────

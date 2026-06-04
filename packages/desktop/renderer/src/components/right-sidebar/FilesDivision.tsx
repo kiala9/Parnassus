@@ -8,7 +8,7 @@ import { useBook } from '../../hooks/use-book'
 import { useBookFiles } from '../../hooks/use-files'
 
 export type SelectedFile =
-  | { kind: 'chapter'; chapter: number; relPath: string }
+  | { kind: 'chapter'; chapter: number; relPath: string; title?: string }
   | { kind: 'truth'; chapter: number; relPath: string }
   | { kind: 'setting-bookbible'; section: SettingFileEntry & { kind: 'bookbible-section' } }
   | { kind: 'setting-top-md'; filename: string; relPath: string }
@@ -117,14 +117,20 @@ function ChapterRow({
   entry: ChapterFileEntry
   onSelectFile: (file: SelectedFile) => void
 }) {
-  const label = entry.title
-    ? `第 ${pad4(entry.chapter)} 章 · ${entry.title}`
+  const title = entry.title?.trim()
+  const label = title
+    ? `第 ${pad4(entry.chapter)} 章 · ${title}`
     : `第 ${pad4(entry.chapter)} 章 · text.md`
   return (
     <li>
       <button
         className="rs-file-item"
-        onClick={() => onSelectFile({ kind: 'chapter', chapter: entry.chapter, relPath: entry.textPath })}
+        onClick={() => onSelectFile({
+          kind: 'chapter',
+          chapter: entry.chapter,
+          relPath: entry.textPath,
+          ...(title ? { title } : {}),
+        })}
       >
         <IconFileText size={11} />
         <span>{label}</span>

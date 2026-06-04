@@ -40,13 +40,14 @@ describe('useEditorTabs', () => {
     mockState = {
       openTabs: [],
       activeTabId: null,
-      editorTabs: { openFiles: [{ id: 't1', relPath: 'a.md' }], activeFileId: 't1' },
+      editorTabs: { openFiles: [{ id: 't1', relPath: 'a.md', title: '手写标题' }], activeFileId: 't1' },
     }
     const { result } = renderHook(() =>
       useEditorTabs({ kind: 'book', bookId: 'bk1' }),
     )
     await waitFor(() => expect(result.current.tabs).toHaveLength(1))
     expect(result.current.activeTabId).toBe('t1')
+    expect(result.current.tabs[0]?.title).toBe('手写标题')
   })
 
   it('openFile pushes new tab + sets active', async () => {
@@ -70,6 +71,21 @@ describe('useEditorTabs', () => {
     act(() => result.current.openFile({ relPath: 'a.md', title: 'a.md' }))
     expect(result.current.tabs).toHaveLength(1)
     expect(result.current.activeTabId).toBe(firstId)
+  })
+
+  it('openFile on existing relPath refreshes a stale title', async () => {
+    const { result } = renderHook(() =>
+      useEditorTabs({ kind: 'book', bookId: 'bk1' }),
+    )
+    await waitFor(() => expect(result.current.tabs).toHaveLength(0))
+    act(() => result.current.openFile({ relPath: '.swarm/chapters/0001/text.md', title: '第 0001 章 · text.md' }))
+    const firstId = result.current.tabs[0]!.id
+    act(() => result.current.openFile({ relPath: '.swarm/chapters/0001/text.md', title: '第 0001 章 · 腰牌与晨雾' }))
+    expect(result.current.tabs).toHaveLength(1)
+    expect(result.current.tabs[0]).toMatchObject({
+      id: firstId,
+      title: '第 0001 章 · 腰牌与晨雾',
+    })
   })
 
   it('closeTab removes; falls back to rightmost remaining when active', async () => {
@@ -101,6 +117,7 @@ describe('useEditorTabs', () => {
     // Coalesced to a single write
     expect(writeCalls).toHaveLength(1)
     expect(writeCalls[0]!.editorTabs?.openFiles).toHaveLength(3)
+    expect(writeCalls[0]!.editorTabs?.openFiles[0]).toMatchObject({ title: 'a.md' })
   })
 
   it('bookId change reloads from new scope', async () => {
