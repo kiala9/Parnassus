@@ -259,7 +259,22 @@ describe("computeRiskBrief", () => {
       warning({ id: "b", severity: "block" }),
     ]);
     expect(brief.riskLevel).toBe("high");
-    expect(brief.reasons).toHaveLength(2);
+    expect(brief.reasons).toEqual([
+      "林烬 的 possession 有冲突（第 1/3 章）（×2）",
+    ]);
+  });
+
+  it("deduplicates repeated reasons and appends the duplicate count", () => {
+    const brief = computeRiskBrief([
+      warning({ id: "a", subject: "林秋", predicateFamily: "location", chapters: [20, 21] }),
+      warning({ id: "b", subject: "林秋", predicateFamily: "location", chapters: [20, 21] }),
+      warning({ id: "c", subject: "林秋", predicateFamily: "location", chapters: [20, 21] }),
+      warning({ id: "d", subject: "林秋", predicateFamily: "location", chapters: [20, 21] }),
+    ]);
+    expect(brief.riskLevel).toBe("medium");
+    expect(brief.reasons).toEqual([
+      "林秋 的 location 有冲突（第 20/21 章）（×4）",
+    ]);
   });
 });
 

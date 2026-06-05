@@ -173,8 +173,20 @@ export class ReconcilerAgent extends BaseAgent<
 export function computeRiskBrief(
   warnings: ReadonlyArray<StoryConflictWarning>,
 ): RiskBrief {
-  const reasons = warnings.map(
-    (w) => `${w.subject} 的 ${w.predicateFamily} 有冲突（第 ${w.chapters.join("/")} 章）`,
+  const reasonCounts = new Map<string, { reason: string; count: number }>();
+  for (const w of warnings) {
+    const chapters = w.chapters.join("/");
+    const key = `${w.subject}\u0000${w.predicateFamily}\u0000${chapters}`;
+    const reason = `${w.subject} 的 ${w.predicateFamily} 有冲突（第 ${chapters} 章）`;
+    const existing = reasonCounts.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      reasonCounts.set(key, { reason, count: 1 });
+    }
+  }
+  const reasons = [...reasonCounts.values()].map(({ reason, count }) =>
+    count > 1 ? `${reason}（×${count}）` : reason,
   );
   const hasBlock = warnings.some((w) => w.severity === "block");
   const hasWarn = warnings.some((w) => w.severity === "warn");
