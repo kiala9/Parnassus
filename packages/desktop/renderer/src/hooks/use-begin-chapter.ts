@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { PipelinePhase } from '@muses/writing-contracts'
+import type { PipelinePhase, StoryConflictWarning } from '@muses/writing-contracts'
 import type {
   ChapterTagLite,
   RendererEvents,
@@ -43,6 +43,14 @@ export interface RunState {
   logTail: string[]
   sources: RendererEvents['event:composer-context']['sources']
   reviseGate: RendererEvents['event:revise-gate-pending'] | null
+  /**
+   * P7-2 Ship 3c: narrative-consistency conflicts the Reconciler flagged this
+   * run, surfaced as resolution cards at awaiting_decisions. Optional + defaults
+   * to [] — the truth-writeback IPC that would populate this end-to-end does not
+   * exist yet (see StoryConflictCards `onResolve` TODO), so today it stays empty
+   * and the cards section simply doesn't render.
+   */
+  storyConflictWarnings?: ReadonlyArray<StoryConflictWarning>
   error: { phase: string; message: string; retriable: boolean } | null
   chapterPath: string | null
 }
