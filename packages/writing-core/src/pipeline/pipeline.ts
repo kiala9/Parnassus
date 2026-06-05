@@ -34,6 +34,7 @@ import type {
 import {
   CONTINUITY_AUDIT_SCHEDULE_BOUNDS,
   continuityBlockingIssues,
+  isContinuitySettled,
   isBlankBook,
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
@@ -49,7 +50,9 @@ import type { StyleBaselineStore } from "../style/style-baseline-store.js";
 import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
 import { generateDiffView } from "../diff/diff-generator.js";
 import {
+  buildClosedContinuityCacheEntry,
   buildContinuityAuditorInput,
+  buildValidContinuityCacheEntry,
   ContinuityAuditError,
 } from "./continuity-gate.js";
 import {
@@ -241,6 +244,7 @@ export class Pipeline {
   // can only be retried or skipped-once; continuitySkipped records an explicit
   // skip so approve() may proceed. All reset between chapters / on rewind.
   private pendingContinuityAudit: ContinuityAuditReview | undefined = undefined;
+  private pendingContinuityPreflightWarnings: StoryConflictWarning[] = [];
   private pendingContinuityFailure:
     | { readonly failureClass: ContinuityAuditFailureClass; readonly reason?: string; readonly chapterRange: { from: number; to: number } }
     | undefined = undefined;
@@ -312,6 +316,7 @@ export class Pipeline {
         signal,
       )) as ContinuityAuditReview;
       this.pendingContinuityAudit = review;
+      this.pendingContinuityPreflightWarnings = [...preflightWarnings];
       this.pendingContinuityFailure = undefined;
       this.continuitySkipped = false;
       this.continuitySkipReason = undefined;
@@ -324,6 +329,7 @@ export class Pipeline {
       const failureClass = continuityFailureClass(e);
       const reason = errorMessage(e);
       this.pendingContinuityAudit = undefined;
+      this.pendingContinuityPreflightWarnings = [];
       this.pendingContinuityFailure = {
         failureClass,
         ...(reason !== undefined ? { reason } : {}),
@@ -385,6 +391,7 @@ export class Pipeline {
 
   retryContinuityGate(): void {
     this.pendingContinuityAudit = undefined;
+    this.pendingContinuityPreflightWarnings = [];
     this.pendingContinuityFailure = undefined;
     this.continuitySkipped = false;
     this.continuitySkipReason = undefined;
@@ -624,6 +631,7 @@ export class Pipeline {
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
     this.pendingPlanMemo = undefined;
+    this.clearPendingContinuityGate();
     this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
@@ -1174,6 +1182,16 @@ export class Pipeline {
         "Pipeline.approve: no pending proposal/audit; nothing to apply",
       );
     }
+    if (
+      (this.pendingContinuityAudit !== undefined
+        && !isContinuitySettled(this.pendingContinuityAudit))
+      || (this.pendingContinuityFailure !== undefined && !this.continuitySkipped)
+      || (this.isContinuityAuditDue()
+        && this.pendingContinuityAudit === undefined
+        && this.pendingContinuityFailure === undefined)
+    ) {
+      throw new Error("Pipeline.approve: continuity gate unresolved");
+    }
     this.sm.transitionTo("applying", "user-approve");
     const provenance: SliceProvenance = {
       agent: this.pendingProposal.generatedBy.agent,
@@ -1181,9 +1199,54 @@ export class Pipeline {
       model: this.pendingProposal.generatedBy.model,
       chapter: this.chapter(),
     };
-    const newState = applyDelta(this.state, this.pendingProposal.jsonDelta, {
+    let newState = applyDelta(this.state, this.pendingProposal.jsonDelta, {
       generatedBy: provenance,
     });
+    const chapterNumber = this.chapter();
+    if (this.pendingContinuityAudit !== undefined) {
+      newState = applyDelta(newState, {
+        chapter: chapterNumber,
+        summaryAppends: [],
+        summaryConsolidations: [],
+        continuityAuditReviewOps: {
+          upsert: [this.pendingContinuityAudit],
+          addAcceptance: [],
+        },
+        continuityAuditCacheOps: {
+          upsert: [
+            buildValidContinuityCacheEntry(
+              this.pendingContinuityAudit,
+              this.pendingContinuityPreflightWarnings,
+            ),
+          ],
+          setCuratorStatus: [],
+        },
+        notes: [],
+      });
+      newState = { ...newState, lastValidContinuityAuditChapter: chapterNumber };
+    } else if (this.pendingContinuityFailure !== undefined && this.continuitySkipped) {
+      newState = applyDelta(newState, {
+        chapter: chapterNumber,
+        summaryAppends: [],
+        summaryConsolidations: [],
+        continuityAuditCacheOps: {
+          upsert: [
+            buildClosedContinuityCacheEntry({
+              chapterRange: this.pendingContinuityFailure.chapterRange,
+              outcome: "skipped",
+              failureClass: this.pendingContinuityFailure.failureClass,
+              reason:
+                this.continuitySkipReason
+                ?? this.pendingContinuityFailure.reason
+                ?? "continuity gate skipped",
+            }),
+          ],
+          setCuratorStatus: [],
+        },
+        notes: [],
+      });
+      newState = { ...newState, lastValidContinuityAuditChapter: chapterNumber };
+    }
     this.state = newState;
 
     this.bus.emit({
@@ -1198,7 +1261,6 @@ export class Pipeline {
     });
 
     // Commit a snapshot for this chapter
-    const chapterNumber = this.chapter();
     const promptVersions: Record<string, string> = {};
     this.snapshotStore.commit({
       chapter: chapterNumber,
@@ -1275,6 +1337,7 @@ export class Pipeline {
       }
     }
 
+    this.clearPendingContinuityGate();
     this.sm.transitionTo("completed", "auto");
     return newState;
   }
@@ -1320,6 +1383,7 @@ export class Pipeline {
   reset(): void {
     this.resumeContinuation = undefined;
     this.latestChapterTitle = undefined;
+    this.clearPendingContinuityGate();
     this.sm.transitionTo("idle", "user-invoke");
   }
 
@@ -1333,12 +1397,17 @@ export class Pipeline {
       this.sm.phase() === "idle"
       && this.pendingProposal === undefined
       && this.pendingBookBible === undefined
+      && this.pendingContinuityAudit === undefined
+      && this.pendingContinuityPreflightWarnings.length === 0
+      && this.pendingContinuityFailure === undefined
+      && !this.continuitySkipped
     ) {
       return;
     }
 
     this.pendingProposal = undefined;
     this.pendingBookBible = undefined;
+    this.clearPendingContinuityGate();
     this.resumeContinuation = undefined;
     this.latestChapterTitle = undefined;
     this.sm.forceTo("idle", { chapter: this.chapter() });
@@ -1374,6 +1443,7 @@ export class Pipeline {
     this.pendingProposal = input.reconcilerProposal;
     this.pendingAudit = input.auditReport;
     this.pendingPlanMemo = undefined;
+    this.clearPendingContinuityGate();
     this.resumeContinuation = undefined;
     this.userEditedThisChapter = false;
     this.sm.forceTo(input.targetPhase, { chapter: input.chapter });
@@ -1399,6 +1469,7 @@ export class Pipeline {
     this.latestExtractorCandidates = snapshot.extractorCandidates;
     this.pendingProposal = snapshot.proposal as StatePatchProposal;
     this.pendingAudit = snapshot.audit;
+    this.clearPendingContinuityGate();
     this.sm.forceTo("awaiting_decisions", { chapter: this.chapter() });
   }
 
@@ -1995,12 +2066,18 @@ export class Pipeline {
       );
     }
 
-    this.state = truthAtTarget;
+    const clampedTruthAtTarget =
+      truthAtTarget.lastValidContinuityAuditChapter !== undefined
+      && truthAtTarget.lastValidContinuityAuditChapter > targetChapter
+        ? { ...truthAtTarget, lastValidContinuityAuditChapter: targetChapter }
+        : truthAtTarget;
+    this.state = clampedTruthAtTarget;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
     this.pendingConsolidation = undefined;
     this.pendingBookBible = undefined;
     this.pendingPlanMemo = undefined;
+    this.clearPendingContinuityGate();
     this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
@@ -2019,7 +2096,7 @@ export class Pipeline {
       targetChapter,
       ...(archivePath ? { archivePath } : {}),
     });
-    return truthAtTarget;
+    return clampedTruthAtTarget;
   }
 
   // -------------------------------------------------------------------------
@@ -2066,6 +2143,14 @@ export class Pipeline {
     queryArgs: Parameters<Router["resolve"]>[0],
   ): ResolvedRoute {
     return applyRouteOverride(this.router.resolve(queryArgs), this.routeOverride);
+  }
+
+  private clearPendingContinuityGate(): void {
+    this.pendingContinuityAudit = undefined;
+    this.pendingContinuityPreflightWarnings = [];
+    this.pendingContinuityFailure = undefined;
+    this.continuitySkipped = false;
+    this.continuitySkipReason = undefined;
   }
 
   private recentLongRangeContinuityFacts(

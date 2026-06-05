@@ -44,6 +44,7 @@ function buildPipeline(opts: {
   initialState: RuntimeState;
   intervalChapters?: number;
   registry?: AgentRegistry;
+  snapshotStore?: SnapshotStore;
 }): Pipeline {
   return new Pipeline({
     bus: new EventBus(),
@@ -51,7 +52,7 @@ function buildPipeline(opts: {
       defaults: { provider: "mock", model: "mock-model", temperature: 0.7 },
       routes: [],
     }),
-    snapshotStore: fakeSnapshotStore(),
+    snapshotStore: opts.snapshotStore ?? fakeSnapshotStore(),
     registry: opts.registry ?? new AgentRegistry(),
     runtime: new MockAgentRuntime(),
     bookId: "book-1",
@@ -202,6 +203,18 @@ function pendingFailure(pipeline: Pipeline): ContinuityPendingProbe["pendingCont
 
 function continuitySkipped(pipeline: Pipeline): boolean {
   return (pipeline as unknown as ContinuityPendingProbe).continuitySkipped;
+}
+
+function commitSnapshot(store: SnapshotStore, chapter: number, truth: RuntimeState): void {
+  store.commit({
+    chapter,
+    text: `chapter ${chapter}`,
+    truth,
+    candidates: undefined,
+    traces: [],
+    committedAt: "2026-06-06T00:00:00Z",
+    promptVersions: {},
+  });
 }
 
 describe("Pipeline continuity gate scheduling (Ship 3.2)", () => {
@@ -411,6 +424,127 @@ describe("Pipeline continuity acceptance actions (Ship 3.4)", () => {
     pipeline.retryContinuityGate();
 
     expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+    expect(pendingReview(pipeline)).toBeUndefined();
+    expect(pendingFailure(pipeline)).toBeUndefined();
+    expect(continuitySkipped(pipeline)).toBe(false);
+  });
+});
+
+describe("Pipeline continuity approve and rewind integration (Ship 3.5)", () => {
+  it("refuses to approve a due chapter when no continuity gate has run", () => {
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0) });
+    parkAtDecisions(pipeline, 10);
+
+    expect(() => pipeline.approve()).toThrow(/continuity gate unresolved/i);
+  });
+
+  it("persists a passing continuity review, valid cache entry, and marker on approve", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange),
+    );
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    const gate = await pipeline.runContinuityGate([]);
+    expect(gate).toEqual({ blocked: false });
+
+    const next = pipeline.approve();
+
+    expect(next.lastValidContinuityAuditChapter).toBe(10);
+    expect(next.continuityAuditReviews).toHaveLength(1);
+    expect(next.continuityAuditCache).toMatchObject([
+      {
+        reviewId: next.continuityAuditReviews[0]!.reviewId,
+        outcome: "valid",
+        chapterRange: { from: 1, to: 10 },
+      },
+    ]);
+    expect(pipeline.phase()).toBe("completed");
+    expect(pendingReview(pipeline)).toBeUndefined();
+  });
+
+  it("persists accepted block reviews with their cache entry and marker on approve", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-block")]),
+    );
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    await pipeline.runContinuityGate([]);
+    pipeline.acceptContinuityIssue("ci-block", "acceptable retcon", "author");
+
+    const next = pipeline.approve();
+
+    expect(next.lastValidContinuityAuditChapter).toBe(10);
+    expect(next.continuityAuditReviews[0]!.acceptances).toHaveLength(1);
+    expect(next.continuityAuditCache[0]).toMatchObject({
+      reviewId: next.continuityAuditReviews[0]!.reviewId,
+      outcome: "valid",
+      chapterRange: { from: 1, to: 10 },
+    });
+  });
+
+  it("refuses approve while a continuity review is unsettled", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-block")]),
+    );
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    await pipeline.runContinuityGate([]);
+
+    expect(() => pipeline.approve()).toThrow(/continuity gate unresolved/i);
+  });
+
+  it("persists a skipped cache entry and marker after a fail-closed run is skipped once", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(registry, () => {
+      throw new ContinuityAuditError("parse_error", "bad continuity JSON");
+    });
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    await pipeline.runContinuityGate([]);
+    pipeline.skipContinuityGateOnce("author accepts one-run risk", "author");
+
+    const next = pipeline.approve();
+
+    expect(next.lastValidContinuityAuditChapter).toBe(10);
+    expect(next.continuityAuditReviews).toHaveLength(0);
+    expect(next.continuityAuditCache).toMatchObject([
+      {
+        outcome: "skipped",
+        failureClass: "parse_error",
+        reason: "author accepts one-run risk",
+        chapterRange: { from: 1, to: 10 },
+      },
+    ]);
+    expect(pendingFailure(pipeline)).toBeUndefined();
+    expect(continuitySkipped(pipeline)).toBe(false);
+  });
+
+  it("rewind clamps the continuity marker and clears pending continuity state", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-block")]),
+    );
+    const snapshotStore = fakeSnapshotStore();
+    const targetTruth = stateAt(5, 20);
+    commitSnapshot(snapshotStore, 5, targetTruth);
+    const pipeline = buildPipeline({
+      initialState: stateAt(20, 20),
+      registry,
+      snapshotStore,
+    });
+    parkAtDecisions(pipeline, 20);
+    await pipeline.runContinuityGate([]);
+
+    const next = pipeline.rewind(5);
+
+    expect(next.lastValidContinuityAuditChapter).toBe(5);
     expect(pendingReview(pipeline)).toBeUndefined();
     expect(pendingFailure(pipeline)).toBeUndefined();
     expect(continuitySkipped(pipeline)).toBe(false);
