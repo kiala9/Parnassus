@@ -743,7 +743,15 @@ describe("Pipeline.rehydrateForRetry", () => {
   it("after rehydrateForRetry to awaiting_audit, audit() then approve() works", async () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(12)));
-    const pipe = new Pipeline({ ...h, bookId: "book-retry-audit" });
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-retry-audit",
+      initialState: {
+        ...emptyRuntimeState(),
+        worldClock: { currentChapter: 12 },
+        lastValidContinuityAuditChapter: 12,
+      },
+    });
     pipe.resetAfterAbort();
 
     pipe.rehydrateForRetry({
