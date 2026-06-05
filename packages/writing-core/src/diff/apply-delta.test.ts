@@ -6,6 +6,8 @@ import {
   type RuntimeStateDelta,
   type StagedOutline,
   type TemporalFact,
+  type ContinuityAuditReview,
+  type ContinuityAuditCacheEntry,
 } from "@muses/writing-contracts";
 
 function fact(over: Partial<TemporalFact> = {}): TemporalFact {
@@ -352,5 +354,95 @@ describe("PM-6 applyDelta secretOps", () => {
       secretOps: { upsert: [{ id: "s", text: "x", revealChapter: 5, status: "hidden", clues: [], createdAt: "t" }], setStatus: [] },
     });
     expect(next.secrets).toHaveLength(1);
+  });
+});
+
+const baseReview: ContinuityAuditReview = {
+  reviewId: "cr-1",
+  chapterRange: { from: 41, to: 50 },
+  status: "blocked",
+  issues: [
+    { id: "ci-1", severity: "block", kind: "missing_transition", title: "t", description: "d", evidence: [], suggestedAction: "s" },
+  ],
+  summary: "s",
+  modelTrace: { provider: "anthropic", model: "m", promptVersion: "0.1.0", generatedAt: "t" },
+  acceptances: [],
+};
+
+const baseCache: ContinuityAuditCacheEntry = {
+  cacheId: "cc-1", reviewId: "cr-1", chapterRange: { from: 41, to: 50 },
+  outcome: "valid", preflightSignals: [], curatorParseStatus: "unparsed",
+  proposalIds: [], createdAt: "t",
+};
+
+describe("p7-2-ad applyDelta continuity audit ops", () => {
+  it("upserts a review then replaces by reviewId", () => {
+    const s1 = applyDelta(emptyRuntimeState(), {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      continuityAuditReviewOps: { upsert: [baseReview], addAcceptance: [] },
+    });
+    expect(s1.continuityAuditReviews).toHaveLength(1);
+    const s2 = applyDelta(s1, {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      continuityAuditReviewOps: { upsert: [{ ...baseReview, summary: "v2" }], addAcceptance: [] },
+    });
+    expect(s2.continuityAuditReviews).toHaveLength(1);
+    expect(s2.continuityAuditReviews[0]!.summary).toBe("v2");
+  });
+
+  it("addAcceptance appends to the matching review", () => {
+    const start = { ...emptyRuntimeState(), continuityAuditReviews: [baseReview] };
+    const next = applyDelta(start, {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      continuityAuditReviewOps: {
+        upsert: [],
+        addAcceptance: [
+          { reviewId: "cr-1", acceptance: { issueId: "ci-1", decision: "accepted", acceptedAtChapter: 50, createdAt: "t" } },
+        ],
+      },
+    });
+    expect(next.continuityAuditReviews[0]!.acceptances).toHaveLength(1);
+    expect(next.continuityAuditReviews[0]!.acceptances[0]!.issueId).toBe("ci-1");
+  });
+
+  it("upserts a cache entry then flips curator status", () => {
+    const s1 = applyDelta(emptyRuntimeState(), {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      continuityAuditCacheOps: { upsert: [baseCache], setCuratorStatus: [] },
+    });
+    expect(s1.continuityAuditCache).toHaveLength(1);
+    const s2 = applyDelta(s1, {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      continuityAuditCacheOps: { upsert: [], setCuratorStatus: [{ cacheId: "cc-1", status: "parsed" }] },
+    });
+    expect(s2.continuityAuditCache[0]!.curatorParseStatus).toBe("parsed");
+  });
+
+  it("stamps provenance only for data it actually wrote (no phantom keys)", () => {
+    // Regression for the dual-review MAJOR: deltaSliceKeys produced
+    // continuityReviews/* keys while applyDelta had no handler, so provenance
+    // was stamped for a review never written. With the handler, the stamped key
+    // now corresponds to real data.
+    const next = applyDelta(
+      emptyRuntimeState(),
+      {
+        chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+        continuityAuditReviewOps: { upsert: [baseReview], addAcceptance: [] },
+      },
+      { generatedBy: { agent: "auditor-consistency", promptVersion: "1.0.0", model: "m", chapter: 50 } },
+    );
+    expect(next.provenance["continuityReviews/cr-1"]).toBeDefined();
+    expect(next.continuityAuditReviews.find((r) => r.reviewId === "cr-1")).toBeDefined();
+  });
+
+  it("does not throw on raw-cast state missing continuity buckets", () => {
+    const legacy = { ...emptyRuntimeState() } as Record<string, unknown>;
+    delete legacy.continuityAuditReviews;
+    delete legacy.continuityAuditCache;
+    const next = applyDelta(legacy as unknown as RuntimeState, {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      continuityAuditReviewOps: { upsert: [baseReview], addAcceptance: [] },
+    });
+    expect(next.continuityAuditReviews).toHaveLength(1);
   });
 });

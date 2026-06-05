@@ -211,6 +211,47 @@ export function applyDelta(
     }
   }
 
+  // p7-2-ad: continuity audit reviews. upsert-by-reviewId + append acceptances.
+  // Kept symmetric with deltaSliceKeys so provenance is never stamped for a
+  // review that wasn't actually written (the dual-review MAJOR).
+  if (delta.continuityAuditReviewOps) {
+    for (const r of delta.continuityAuditReviewOps.upsert) {
+      const idx = next.continuityAuditReviews.findIndex((x) => x.reviewId === r.reviewId);
+      if (idx >= 0) next.continuityAuditReviews[idx] = r;
+      else next.continuityAuditReviews.push(r);
+    }
+    for (const a of delta.continuityAuditReviewOps.addAcceptance) {
+      const idx = next.continuityAuditReviews.findIndex((x) => x.reviewId === a.reviewId);
+      if (idx >= 0) {
+        const review = next.continuityAuditReviews[idx]!;
+        next.continuityAuditReviews[idx] = {
+          ...review,
+          acceptances: [...review.acceptances, a.acceptance],
+        };
+      }
+    }
+  }
+
+  // p7-2-ad: continuity audit cache (durable audit trail). upsert-by-cacheId +
+  // curator status patch. Marker advancement (lastValidContinuityAuditChapter)
+  // is intentionally NOT done here — that policy lands with the gate in Ship 3.
+  if (delta.continuityAuditCacheOps) {
+    for (const c of delta.continuityAuditCacheOps.upsert) {
+      const idx = next.continuityAuditCache.findIndex((x) => x.cacheId === c.cacheId);
+      if (idx >= 0) next.continuityAuditCache[idx] = c;
+      else next.continuityAuditCache.push(c);
+    }
+    for (const s of delta.continuityAuditCacheOps.setCuratorStatus) {
+      const idx = next.continuityAuditCache.findIndex((x) => x.cacheId === s.cacheId);
+      if (idx >= 0) {
+        next.continuityAuditCache[idx] = {
+          ...next.continuityAuditCache[idx]!,
+          curatorParseStatus: s.status,
+        };
+      }
+    }
+  }
+
   // Stamp provenance for every slice this delta touched.
   if (options.generatedBy) {
     for (const key of deltaSliceKeys(delta)) {
