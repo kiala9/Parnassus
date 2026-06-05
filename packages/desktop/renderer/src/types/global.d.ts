@@ -116,6 +116,7 @@ declare global {
           note?: string
           reason?: string
         }) => Promise<void>
+        onUpdated: (cb: (cfg: { intervalChapters: number }) => void) => () => void
         onGateUpdated: (
           cb: (p: {
             runId: string

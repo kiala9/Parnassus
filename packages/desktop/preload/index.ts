@@ -221,6 +221,11 @@ const api = {
       reason?: string
     }): Promise<void> =>
       ipcRenderer.invoke('continuity:resolve-gate', payload),
+    onUpdated: (cb: (cfg: { intervalChapters: number }) => void) => {
+      const handler = (_e: unknown, cfg: { intervalChapters: number }) => cb(cfg)
+      ipcRenderer.on('event:continuity-config-updated', handler)
+      return () => ipcRenderer.removeListener('event:continuity-config-updated', handler)
+    },
     onGateUpdated: (
       cb: (p: {
         runId: string

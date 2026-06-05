@@ -963,4 +963,7 @@ export interface RendererEvents {
 
   // === NEW in P6-1 — Routing ===
   'event:routing-updated':    RouterConfig
+
+  // P7-2-ad: Continuity Audit Gate
+  'event:continuity-config-updated': { intervalChapters: number }
 }

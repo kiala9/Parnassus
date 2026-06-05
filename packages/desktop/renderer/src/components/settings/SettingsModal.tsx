@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { IconSettings, IconSparkle, IconTerminal, IconX } from '../icons'
 import { ProviderList } from './ProviderList'
 import { ProviderDetail } from './ProviderDetail'
 import { SettingsLogsPage } from './SettingsLogsPage'
 import { SettingsPromptsPage } from './SettingsPromptsPage'
 import { SettingsSkillsPage } from './SettingsSkillsPage'
 import { SettingsRoutingPage } from './SettingsRoutingPage'
+import { SettingsContinuityAuditPage } from './SettingsContinuityAuditPage'
+import { IconSettings, IconSparkle, IconTerminal, IconX, IconShield } from '../icons'
 
 
 export interface SettingsModalProps {
@@ -14,7 +15,7 @@ export interface SettingsModalProps {
   initialSelectedId?: string
 }
 
-type Page = 'providers' | 'routing' | 'prompts' | 'skills' | 'logs'
+type Page = 'providers' | 'routing' | 'prompts' | 'skills' | 'logs' | 'continuity-audit'
 
 interface PageMeta {
   id: Page
@@ -26,6 +27,7 @@ interface PageMeta {
 const PAGES: PageMeta[] = [
   { id: 'providers', label: 'Providers', hint: '模型来源、API key、采样参数', Icon: IconSettings },
   { id: 'routing',   label: 'Routing',   hint: '为各智能体（缪斯）配置模型与节拍', Icon: IconSettings },
+  { id: 'continuity-audit', label: '连续性审计', hint: '审计周期与手动运行', Icon: IconShield },
   { id: 'prompts',   label: '提示词',     hint: '内置预设 + 自定义指令',         Icon: IconSparkle },
   { id: 'skills',    label: 'Skills',    hint: '可激活的写作技能包',           Icon: IconSparkle },
   { id: 'logs',      label: '日志',       hint: '请求记录与错误追踪',           Icon: IconTerminal },
@@ -108,6 +110,7 @@ export function SettingsModal({ onClose, initialPage = 'providers', initialSelec
               />
             )}
             {page === 'routing' && <SettingsRoutingPage />}
+            {page === 'continuity-audit' && <SettingsContinuityAuditPage />}
             {page === 'logs' && <SettingsLogsPage />}
           </div>
         </section>
