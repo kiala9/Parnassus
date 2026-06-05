@@ -69,6 +69,24 @@ describe("projectPreflightSignal", () => {
 });
 
 describe("buildContinuityAuditorInput", () => {
+  it("tolerates a raw-cast pre-feature state missing continuity/fact arrays", () => {
+    // Mimic FileSystemSnapshotStore.hydrate()'s `JSON.parse() as RuntimeState`:
+    // an OLD truth.json has no continuityAuditReviews / temporalFacts. Must not
+    // throw (else an existing book's first due gate deadlocks before fail-closed).
+    const raw = { ...emptyRuntimeState() } as Record<string, unknown>;
+    delete raw.continuityAuditReviews;
+    delete raw.temporalFacts;
+    delete raw.summaries;
+    const input = buildContinuityAuditorInput(
+      raw as unknown as RuntimeState,
+      { from: 1, to: 10 },
+      { preflightWarnings: [], recalledFacts: [] },
+    );
+    expect(input.priorUnresolvedIssues).toEqual([]);
+    expect(input.summaries).toEqual([]);
+    expect(input.truthExcerpt).toBe("(无)");
+  });
+
   it("assembles a bounded packet from state + injected recall + preflight", () => {
     const state = stateWith({
       bookBible: { storyFrame: "", volumeMap: "", roles: "", bookRules: "本书无金手指", rawPendingHooks: "" },

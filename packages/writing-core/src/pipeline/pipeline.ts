@@ -296,14 +296,24 @@ export class Pipeline {
     preflightWarnings: StoryConflictWarning[],
     signal?: AbortSignal,
   ): Promise<{ blocked: boolean }> {
-    if (this.sm.phase() !== "awaiting_decisions") {
+    const phase = this.sm.phase();
+    // awaiting_decisions = first run; awaiting_continuity_acceptance = a retry
+    // after a fail-closed/blocked gate (retryContinuityGate self-loops there).
+    if (phase !== "awaiting_decisions" && phase !== "awaiting_continuity_acceptance") {
       throw new Error(
-        `Pipeline.runContinuityGate: only allowed at awaiting_decisions, current phase is ${this.sm.phase()}`,
+        `Pipeline.runContinuityGate: only allowed at awaiting_decisions or awaiting_continuity_acceptance, current phase is ${phase}`,
       );
     }
 
     const chapterRange = this.continuityAuditWindow();
-    const input = buildContinuityAuditorInput(this.state, chapterRange, {
+    // Audit the CANDIDATE truth (current state + the pending chapter proposal),
+    // not last-committed state — otherwise chapter N's own proposed continuity
+    // changes are invisible to the gate even though approve() will then mark the
+    // window audited through N.
+    const auditState = this.pendingProposal
+      ? applyDelta(this.state, this.pendingProposal.jsonDelta)
+      : this.state;
+    const input = buildContinuityAuditorInput(auditState, chapterRange, {
       preflightWarnings,
       recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
     });

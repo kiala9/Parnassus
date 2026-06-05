@@ -336,6 +336,64 @@ describe("Pipeline.runContinuityGate (Ship 3.3)", () => {
   });
 });
 
+describe("Pipeline continuity gate dual-review regressions (Ship 3)", () => {
+  it("audits the CANDIDATE truth — the pending proposal's summary is in the packet", async () => {
+    const registry = new AgentRegistry();
+    const inputs = registerContinuityAuditor(registry, (input) =>
+      makeContinuityReview(input.chapterRange),
+    );
+    // state.summaries has NO chapter-10 summary; it lives only in the pending
+    // proposal. Without candidate-truth assembly the gate would never see it.
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    const proposal = makeProposal(10);
+    pipeline.rehydrateForRetry({
+      chapter: 10,
+      targetPhase: "awaiting_decisions",
+      chapterText: "正文",
+      reconcilerProposal: {
+        ...proposal,
+        jsonDelta: {
+          ...proposal.jsonDelta,
+          summaryAppends: [
+            { chapter: 10, title: "十", characters: [], events: "主角第一次进京", kind: "chapter" },
+          ],
+        },
+      },
+      auditReport: makeAuditReport(10),
+    });
+
+    await pipeline.runContinuityGate([]);
+
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]!.summaries).toContainEqual({ chapter: 10, text: "主角第一次进京" });
+  });
+
+  it("re-runs after retry from the parked continuity phase (P1-3 regression)", async () => {
+    const registry = new AgentRegistry();
+    let calls = 0;
+    registerContinuityAuditor(registry, (input) => {
+      calls += 1;
+      if (calls === 1) throw new ContinuityAuditError("provider_failure", "first try fails");
+      return makeContinuityReview(input.chapterRange); // second try passes
+    });
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+
+    const first = await pipeline.runContinuityGate([]);
+    expect(first).toEqual({ blocked: true });
+    expect(pendingFailure(pipeline)?.failureClass).toBe("provider_failure");
+
+    pipeline.retryContinuityGate();
+    expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+
+    // The rerun must NOT throw on the parked phase and should clear the failure.
+    const second = await pipeline.runContinuityGate([]);
+    expect(second).toEqual({ blocked: false });
+    expect(pendingFailure(pipeline)).toBeUndefined();
+    expect(pendingReview(pipeline)).toBeDefined();
+  });
+});
+
 describe("Pipeline continuity acceptance actions (Ship 3.4)", () => {
   it("accepts a block issue and settles the pending review", async () => {
     const registry = new AgentRegistry();

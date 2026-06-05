@@ -52,24 +52,31 @@ export function projectPreflightSignal(
   };
 }
 
-/** Render a compact bounded truth slice for the auditor (characters/hooks/facts). */
+/**
+ * Render a compact bounded truth slice for the auditor (characters/hooks/facts).
+ * `?? []` tolerates pre-p7-2-ad truth.json hydrated via the raw
+ * `JSON.parse() as RuntimeState` cast (no Zod default) — same landmine class the
+ * apply-delta carry-forward guards against; without it an existing book's first
+ * due gate would throw before runContinuityGate's fail-closed try, deadlocking.
+ */
 export function renderTruthExcerpt(state: RuntimeState, range: { from: number; to: number }): string {
   const lines: string[] = [];
-  if (state.characters.length > 0) {
+  const characters = state.characters ?? [];
+  if (characters.length > 0) {
     lines.push(
-      `角色：${state.characters
+      `角色：${characters
         .map((c) => (c.tags && c.tags.length > 0 ? `${c.name}[${c.tags.join("/")}]` : c.name))
         .join("、")}`,
     );
   }
-  const activeHooks = state.hooks.filter(
+  const activeHooks = (state.hooks ?? []).filter(
     (h: Hook) => h.status !== "resolved" && h.status !== "deferred",
   );
   if (activeHooks.length > 0) {
     lines.push(`活跃伏笔：${activeHooks.map((h) => `${h.id}=${h.status}`).join(", ")}`);
   }
   // Recent canonical facts that overlap or precede the window (long-range memory).
-  const facts = state.temporalFacts
+  const facts = (state.temporalFacts ?? [])
     .filter((f) => f.sourceChapter <= range.to)
     .slice(-24)
     .map((f) => `第${f.sourceChapter}章 ${f.subject} ${f.predicate} ${f.object}`);
@@ -93,11 +100,11 @@ export function buildContinuityAuditorInput(
     readonly recalledFacts: ReadonlyArray<{ readonly chapter: number; readonly text: string }>;
   },
 ): ContinuityAuditorInput {
-  const summaries = state.summaries
+  const summaries = (state.summaries ?? [])
     .filter((s) => s.chapter >= chapterRange.from && s.chapter <= chapterRange.to)
     .map((s) => ({ chapter: s.chapter, text: s.events }));
 
-  const priorUnresolvedIssues: ContinuityAuditIssue[] = state.continuityAuditReviews
+  const priorUnresolvedIssues: ContinuityAuditIssue[] = (state.continuityAuditReviews ?? [])
     .filter((r) => !isContinuitySettled(r))
     .flatMap((r) => continuityBlockingIssues(r) as ContinuityAuditIssue[]);
 
@@ -106,7 +113,7 @@ export function buildContinuityAuditorInput(
     summaries,
     truthExcerpt: renderTruthExcerpt(state, chapterRange),
     recalledFacts: [...opts.recalledFacts],
-    bookRules: state.bookBible.bookRules ?? "",
+    bookRules: state.bookBible?.bookRules ?? "",
     priorUnresolvedIssues,
     preflightSignals: opts.preflightWarnings.map(projectPreflightSignal),
   };
