@@ -19,6 +19,7 @@ import type {
   ComposerSource,
   ContinuityAuditFailureClass,
   ContinuityAuditReview,
+  StoryConflictWarning,
   CrossVersionWarning,
   Hook,
   PipelinePhase,
@@ -32,6 +33,7 @@ import type {
 } from "@muses/writing-contracts";
 import {
   CONTINUITY_AUDIT_SCHEDULE_BOUNDS,
+  continuityBlockingIssues,
   isBlankBook,
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
@@ -46,6 +48,10 @@ import { genId, nowIso } from "../util/id.js";
 import type { StyleBaselineStore } from "../style/style-baseline-store.js";
 import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
 import { generateDiffView } from "../diff/diff-generator.js";
+import {
+  buildContinuityAuditorInput,
+  ContinuityAuditError,
+} from "./continuity-gate.js";
 import {
   type ArchiveIndexEntry,
   type ArchiveStore,
@@ -279,6 +285,52 @@ export class Pipeline {
   continuityAuditWindow(): { from: number; to: number } {
     const lastValid = this.state.lastValidContinuityAuditChapter ?? 0;
     return { from: Math.max(1, lastValid + 1), to: this.chapter() };
+  }
+
+  async runContinuityGate(
+    preflightWarnings: StoryConflictWarning[],
+    signal?: AbortSignal,
+  ): Promise<{ blocked: boolean }> {
+    if (this.sm.phase() !== "awaiting_decisions") {
+      throw new Error(
+        `Pipeline.runContinuityGate: only allowed at awaiting_decisions, current phase is ${this.sm.phase()}`,
+      );
+    }
+
+    const chapterRange = this.continuityAuditWindow();
+    const input = buildContinuityAuditorInput(this.state, chapterRange, {
+      preflightWarnings,
+      recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
+    });
+
+    try {
+      const review = (await this.invokeAgent(
+        "auditor-consistency",
+        "auditing",
+        input,
+        signal,
+      )) as ContinuityAuditReview;
+      this.pendingContinuityAudit = review;
+      this.pendingContinuityFailure = undefined;
+      this.continuitySkipped = false;
+      if (continuityBlockingIssues(review).length > 0) {
+        this.sm.transitionTo("awaiting_continuity_acceptance", "auto");
+        return { blocked: true };
+      }
+      return { blocked: false };
+    } catch (e) {
+      const failureClass = continuityFailureClass(e);
+      const reason = errorMessage(e);
+      this.pendingContinuityAudit = undefined;
+      this.pendingContinuityFailure = {
+        failureClass,
+        ...(reason !== undefined ? { reason } : {}),
+        chapterRange,
+      };
+      this.continuitySkipped = false;
+      this.sm.transitionTo("awaiting_continuity_acceptance", "auto");
+      return { blocked: true };
+    }
   }
 
   /**
@@ -1957,6 +2009,31 @@ export class Pipeline {
   ): ResolvedRoute {
     return applyRouteOverride(this.router.resolve(queryArgs), this.routeOverride);
   }
+
+  private recentLongRangeContinuityFacts(
+    windowFrom: number,
+  ): Array<{ readonly chapter: number; readonly text: string }> {
+    return [...(this.state.temporalFacts ?? [])]
+      .filter((fact) => fact.sourceChapter < windowFrom)
+      .sort((a, b) => a.sourceChapter - b.sourceChapter)
+      .slice(-12)
+      .map((fact) => ({
+        chapter: fact.sourceChapter,
+        text: `第${fact.sourceChapter}章 ${fact.subject} ${fact.predicate} ${fact.object}`,
+      }));
+  }
+}
+
+function continuityFailureClass(e: unknown): ContinuityAuditFailureClass {
+  if (e instanceof ContinuityAuditError) return e.failureClass;
+  if (e instanceof PipelineAbortError || isAbortError(e)) return "aborted";
+  return "provider_failure";
+}
+
+function errorMessage(e: unknown): string | undefined {
+  if (typeof e !== "object" || e === null) return undefined;
+  const message = (e as { message?: unknown }).message;
+  return typeof message === "string" && message.length > 0 ? message : undefined;
 }
 
 /**

@@ -2,9 +2,20 @@ import { describe, it, expect } from "vitest";
 import { Pipeline } from "./pipeline.js";
 import { EventBus } from "../events/event-bus.js";
 import type { ChapterSnapshot, SnapshotStore } from "../snapshot/snapshot-store.js";
-import { emptyRuntimeState, type RuntimeState } from "@muses/writing-contracts";
+import {
+  emptyRuntimeState,
+  type AgentName,
+  type AuditReport,
+  type ContinuityAuditFailureClass,
+  type ContinuityAuditIssue,
+  type ContinuityAuditReview,
+  type ContinuityAuditorInput,
+  type RuntimeState,
+  type StatePatchProposal,
+} from "@muses/writing-contracts";
 import { Router } from "../routing/router.js";
-import { AgentRegistry } from "./agent-registry.js";
+import { ContinuityAuditError } from "./continuity-gate.js";
+import { AgentRegistry, type AgentContext, type AgentHandler } from "./agent-registry.js";
 import { MockAgentRuntime } from "../llm/pi-mock.js";
 
 function fakeSnapshotStore(): SnapshotStore & { committed: ChapterSnapshot[] } {
@@ -12,9 +23,16 @@ function fakeSnapshotStore(): SnapshotStore & { committed: ChapterSnapshot[] } {
   return {
     committed,
     commit(s) { committed.push(s); },
-    get() { return undefined; },
+    get(chapter) { return committed.find((s) => s.chapter === chapter); },
     list() { return committed; },
-    rewind() { return undefined; },
+    rewind(targetChapter) {
+      const target = committed.find((s) => s.chapter === targetChapter);
+      if (!target) return undefined;
+      for (let i = committed.length - 1; i >= 0; i -= 1) {
+        if (committed[i]!.chapter > targetChapter) committed.splice(i, 1);
+      }
+      return target.truth;
+    },
     clear() { committed.length = 0; },
     size() { return committed.length; },
     dirOf() { return undefined; },
@@ -51,6 +69,130 @@ function stateAt(currentChapter: number, lastValid?: number): RuntimeState {
   };
 }
 
+function makeProposal(chapter: number): StatePatchProposal {
+  return {
+    proposalId: `p-${chapter}`,
+    generatedAt: "2026-06-06T00:00:00Z",
+    generatedBy: {
+      agent: "reconciler",
+      agentVersion: "0.0.1",
+      promptVersion: "0.0.1",
+      model: "mock-model",
+      provider: "mock",
+    },
+    chapter,
+    jsonDelta: {
+      chapter,
+      worldClockPatch: { currentChapter: chapter },
+      summaryAppends: [],
+      notes: [],
+    },
+    diffView: { line: "", table: "", yamlPatch: "" },
+    rationale: "test",
+    decision: "pending",
+  };
+}
+
+function makeAuditReport(chapter: number): AuditReport {
+  return {
+    reportId: `audit-${chapter}`,
+    generatedAt: "2026-06-06T00:00:00Z",
+    chapter,
+    passed: true,
+    issues: [],
+    summary: "ordinary audit passed",
+    generatedBy: {
+      agent: { name: "auditor", version: "0.0.1" },
+      promptRef: {
+        agent: "auditor",
+        version: "0.0.1",
+        language: "zh",
+        domain: "webnovel",
+      },
+      model: "mock-model",
+      provider: "mock",
+    },
+  };
+}
+
+function parkAtDecisions(pipeline: Pipeline, chapter: number): void {
+  pipeline.rehydrateForRetry({
+    chapter,
+    targetPhase: "awaiting_decisions",
+    chapterText: "正文",
+    reconcilerProposal: makeProposal(chapter),
+    auditReport: makeAuditReport(chapter),
+  });
+}
+
+function makeIssue(
+  id: string,
+  severity: ContinuityAuditIssue["severity"] = "block",
+): ContinuityAuditIssue {
+  return {
+    id,
+    severity,
+    kind: "missing_transition",
+    title: "Missing transition",
+    description: "A state change lacks an on-page bridge.",
+    evidence: [{ chapter: 10, source: "summary", quote: "jump" }],
+    suggestedAction: "Accept or rewrite the transition.",
+  };
+}
+
+function makeContinuityReview(
+  chapterRange: { from: number; to: number },
+  issues: ContinuityAuditIssue[] = [],
+): ContinuityAuditReview {
+  const hasBlocking = issues.some((i) => i.severity === "block" || i.severity === "warn");
+  return {
+    reviewId: `cr-${chapterRange.from}-${chapterRange.to}-${issues.length}`,
+    chapterRange,
+    status: hasBlocking ? "blocked" : "passed",
+    issues,
+    summary: hasBlocking ? "continuity issues found" : "continuity passed",
+    modelTrace: {
+      provider: "mock",
+      model: "mock-model",
+      promptVersion: "0.0.1",
+      generatedAt: "2026-06-06T00:00:00Z",
+    },
+    acceptances: [],
+  };
+}
+
+function registerContinuityAuditor(
+  registry: AgentRegistry,
+  handler: (
+    input: ContinuityAuditorInput,
+    ctx: AgentContext,
+  ) => ContinuityAuditReview | Promise<ContinuityAuditReview>,
+): ContinuityAuditorInput[] {
+  const inputs: ContinuityAuditorInput[] = [];
+  const agent: AgentHandler<unknown, ContinuityAuditReview> = {
+    name: "auditor-consistency" satisfies AgentName,
+    invoke: async (input: unknown, ctx: AgentContext): Promise<ContinuityAuditReview> => {
+      const packet = input as ContinuityAuditorInput;
+      inputs.push(packet);
+      return handler(packet, ctx);
+    },
+  };
+  registry.register(agent);
+  return inputs;
+}
+
+type ContinuityPendingProbe = {
+  readonly pendingContinuityFailure?: {
+    readonly failureClass: ContinuityAuditFailureClass;
+    readonly reason?: string;
+    readonly chapterRange: { readonly from: number; readonly to: number };
+  };
+};
+
+function pendingFailure(pipeline: Pipeline): ContinuityPendingProbe["pendingContinuityFailure"] {
+  return (pipeline as unknown as ContinuityPendingProbe).pendingContinuityFailure;
+}
+
 describe("Pipeline continuity gate scheduling (Ship 3.2)", () => {
   it("is due at exactly the configured interval", () => {
     expect(buildPipeline({ initialState: stateAt(10, 0), intervalChapters: 10 }).isContinuityAuditDue()).toBe(true);
@@ -79,5 +221,93 @@ describe("Pipeline continuity gate scheduling (Ship 3.2)", () => {
   it("window floors at chapter 1 when there is no prior marker", () => {
     expect(buildPipeline({ initialState: stateAt(10, 0), intervalChapters: 10 }).continuityAuditWindow())
       .toEqual({ from: 1, to: 10 });
+  });
+});
+
+describe("Pipeline.runContinuityGate (Ship 3.3)", () => {
+  it("returns unblocked and stays at decisions when the auditor has no block or warn issues", async () => {
+    const registry = new AgentRegistry();
+    const inputs = registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange),
+    );
+    const pipeline = buildPipeline({
+      initialState: {
+        ...stateAt(20, 10),
+        temporalFacts: Array.from({ length: 14 }, (_, i) => ({
+          id: `tf-${i + 1}`,
+          subject: `角色${i + 1}`,
+          predicate: "位置",
+          object: `地点${i + 1}`,
+          validFrom: i + 1,
+          validUntil: null,
+          sourceChapter: i + 1,
+          provenance: "extracted",
+          confidence: 0.9,
+          status: "canonical",
+        })),
+      },
+      registry,
+    });
+    parkAtDecisions(pipeline, 20);
+
+    const result = await pipeline.runContinuityGate([]);
+
+    expect(result).toEqual({ blocked: false });
+    expect(pipeline.phase()).toBe("awaiting_decisions");
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]!.chapterRange).toEqual({ from: 11, to: 20 });
+    expect(inputs[0]!.recalledFacts).toHaveLength(10);
+    expect(inputs[0]!.recalledFacts[0]!.chapter).toBe(1);
+    expect(inputs[0]!.recalledFacts.at(-1)!.chapter).toBe(10);
+  });
+
+  it("parks at continuity acceptance when the auditor returns a blocking issue", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-1")]),
+    );
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+
+    const result = await pipeline.runContinuityGate([]);
+
+    expect(result).toEqual({ blocked: true });
+    expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+  });
+
+  it("fails closed and records the parser failure class when the auditor throws ContinuityAuditError", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(registry, () => {
+      throw new ContinuityAuditError("parse_error", "bad continuity JSON");
+    });
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+
+    const result = await pipeline.runContinuityGate([]);
+
+    expect(result).toEqual({ blocked: true });
+    expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+    expect(pendingFailure(pipeline)).toEqual({
+      failureClass: "parse_error",
+      reason: "bad continuity JSON",
+      chapterRange: { from: 1, to: 10 },
+    });
+  });
+
+  it("classifies aborts as aborted failures", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(registry, () => {
+      throw new DOMException("The operation was aborted.", "AbortError");
+    });
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+
+    const result = await pipeline.runContinuityGate([]);
+
+    expect(result).toEqual({ blocked: true });
+    expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+    expect(pendingFailure(pipeline)?.failureClass).toBe("aborted");
   });
 });
