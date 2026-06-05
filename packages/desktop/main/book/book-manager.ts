@@ -21,7 +21,6 @@ import {
   ArchitectAgent,
   AuditorAgent,
   ComposerAgent,
-  ContinuityAuditorAgent,
   ConsolidatorAgent,
   ExtractorAgent,
   PlannerAgent,
@@ -78,7 +77,7 @@ const agentConstructors: readonly AgentConstructor[] = [
   ExtractorAgent,
   ReconcilerAgent,
   AuditorAgent,
-  ContinuityAuditorAgent,
+  ...continuityAuditorAgentConstructors(),
   ReviserAgent,
   ConsolidatorAgent,
   ...foundationReviewerAgentConstructors(),
@@ -89,6 +88,13 @@ function foundationReviewerAgentConstructors(): readonly AgentConstructor[] {
   return 'FoundationReviewerAgent' in writingAgents
     ? [writingAgents.FoundationReviewerAgent]
     : []
+}
+
+function continuityAuditorAgentConstructors(): readonly AgentConstructor[] {
+  const agents = writingAgents as typeof writingAgents & {
+    readonly ContinuityAuditorAgent?: AgentConstructor
+  }
+  return agents.ContinuityAuditorAgent ? [agents.ContinuityAuditorAgent] : []
 }
 
 function revisionRelevanceReviewerAgentConstructors(): readonly AgentConstructor[] {
