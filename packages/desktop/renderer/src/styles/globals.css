@@ -3982,4 +3982,199 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   .tx-plan-skel { animation: none; }
 }
 
+/* ── Continuity Audit Gate (P7-2 Ship 4) ─────────────────────── */
+.cag-gate {
+  background: var(--color-panel-muted);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cag-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 8px;
+}
+.cag-title {
+  margin: 0;
+  font: 600 13px var(--font-sans);
+  color: var(--text-1);
+}
+.cag-status-badge {
+  font: 700 11px var(--font-sans);
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+}
+.cag-status-failed {
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--brand);
+}
+.cag-status-pass {
+  background: rgba(58, 166, 111, 0.1);
+  color: #3aa66f;
+}
+.cag-status-blocked {
+  background: rgba(253, 186, 116, 0.1);
+  color: #fdba74;
+}
+.cag-cache-note {
+  font: 500 10.5px var(--font-sans);
+  color: var(--text-3);
+  margin-left: auto;
+}
+.cag-failure-box {
+  background: rgba(239, 68, 68, 0.05);
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.cag-failure-box strong {
+  color: var(--text-1);
+  display: block;
+  margin-bottom: 4px;
+}
+.cag-skip-reason-input {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cag-skip-reason-input label {
+  font: 600 11px var(--font-sans);
+  color: var(--text-2);
+}
+.cag-skip-reason-input input {
+  background: var(--color-input-bg, rgba(0, 0, 0, 0.1));
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 6px 8px;
+  color: var(--text-1);
+  font-size: 11.5px;
+  outline: none;
+  transition: border-color var(--t-fast);
+}
+.cag-skip-reason-input input:focus {
+  border-color: var(--brand);
+}
+.cag-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cag-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cag-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+}
+.cag-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 600 11.5px var(--font-sans);
+}
+.cag-group-title.block {
+  color: var(--brand);
+}
+.cag-group-title.warn {
+  color: #fdba74;
+}
+.cag-group-title.info {
+  color: #7aa6d0;
+}
+.cag-issue-card {
+  position: relative;
+  background: var(--color-panel-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: opacity var(--t-fast), border-color var(--t-fast);
+}
+.cag-issue-card.accepted {
+  opacity: 0.6;
+  border-color: var(--border-subtle);
+}
+.cag-issue-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.cag-issue-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cag-issue-kind {
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font: 600 10px var(--font-sans);
+}
+.cag-issue-title {
+  font: 600 12px var(--font-sans);
+  color: var(--text-1);
+}
+.cag-issue-desc {
+  margin: 0;
+  font: 400 11.5px var(--font-sans);
+  color: var(--text-2);
+  line-height: 1.4;
+}
+.cag-issue-evidence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-subtle);
+}
+.cag-issue-evidence {
+  font: 400 11px var(--font-sans);
+  color: var(--text-3);
+}
+.cag-evidence-quote {
+  font-style: italic;
+  color: var(--text-2);
+}
+.cag-issue-note-input {
+  margin-top: 4px;
+}
+.cag-issue-note-input input {
+  width: 100%;
+  background: var(--color-input-bg, rgba(0, 0, 0, 0.1));
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 4px 8px;
+  color: var(--text-1);
+  font-size: 11px;
+  outline: none;
+  transition: border-color var(--t-fast);
+}
+.cag-issue-note-input input:focus {
+  border-color: var(--brand);
+}
+.cag-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  align-items: center;
+  margin-top: 6px;
+}
+
 

@@ -43,6 +43,12 @@ export interface RunState {
   logTail: string[]
   sources: RendererEvents['event:composer-context']['sources']
   reviseGate: RendererEvents['event:revise-gate-pending'] | null
+  continuityGate: {
+    runId: string
+    chapter: number
+    phase: string
+    pending: unknown
+  } | null
   /**
    * P7-2: narrative-consistency conflicts the Reconciler flagged this run.
    * Detection is wired end-to-end; one-click truth writeback remains deferred.
@@ -69,6 +75,7 @@ const INITIAL: RunState = {
   logTail: [],
   sources: [],
   reviseGate: null,
+  continuityGate: null,
   storyConflictWarnings: [],
   riskBrief: LOW_RISK_BRIEF,
   error: null,
@@ -166,6 +173,19 @@ export function useBeginChapter() {
     })
     if (offRevise) offs.push(offRevise)
 
+    const offContinuity = window.muses?.continuityAudit.onGateUpdated((g) => {
+      setState((s) =>
+        s.runId === g.runId
+          ? {
+              ...s,
+              continuityGate: g,
+            }
+          : s,
+      )
+      pushTail(`continuity gate updated · phase: ${g.phase}`)
+    })
+    if (offContinuity) offs.push(offContinuity)
+
     const offError = window.muses?.events.onRunError((e) => {
       setState((s) =>
         s.runId === e.runId
@@ -194,6 +214,7 @@ export function useBeginChapter() {
               phase: e.phase,
               chapter: e.chapter,
               reviseGate: null,
+              continuityGate: null,
             }
           : s,
       )
@@ -210,6 +231,7 @@ export function useBeginChapter() {
               phase: e.stage,
               chapter: e.chapter,
               reviseGate: null,
+              continuityGate: null,
               error: null,
             }
           : s,
@@ -227,6 +249,7 @@ export function useBeginChapter() {
               phase: e.stage,
               chapter: e.chapter,
               reviseGate: null,
+              continuityGate: null,
               error: null,
             }
           : s,
@@ -244,6 +267,7 @@ export function useBeginChapter() {
               phase: 'extracting',
               chapter: e.chapter,
               reviseGate: null,
+              continuityGate: null,
               error: null,
             }
           : s,
@@ -315,6 +339,7 @@ export function useBeginChapter() {
           status: newStatus,
           // Clear reviseGate if was awaiting (abort while at gate must drop it)
           reviseGate: null,
+          continuityGate: null,
           // Don't blank phase — leave whatever last phase was so log tail still readable.
           // The drawer's own auto-dismiss handles the 4s timeout for 'completed'.
         }

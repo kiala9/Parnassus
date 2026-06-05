@@ -9,6 +9,7 @@ import { CONTENT_PHASES } from '../right-sidebar/transcript/run-view'
 import { OutputsSection } from './OutputsSection'
 import { SourcesSection } from './SourcesSection'
 import { ReviseGate } from './ReviseGate'
+import { ContinuityAuditGate } from './ContinuityAuditGate'
 import { StoryConflictCards } from './StoryConflictCards'
 import { PipelineCounters } from './PipelineCounters'
 import { useChapterCardData } from '../../hooks/use-chapter-card-data'
@@ -296,6 +297,15 @@ function ChapterRunView({
           auditReport={state.reviseGate.auditReport}
           onResolve={onResolveRevise}
           onOpenComments={() => scrollTranscriptStage('writing')}
+        />
+      )}
+
+      {state.phase === 'awaiting_continuity_acceptance' && state.continuityGate && (
+        <ContinuityAuditGate
+          runId={state.runId || ''}
+          chapter={state.chapter || 1}
+          phase={state.phase}
+          pending={state.continuityGate.pending}
         />
       )}
 
