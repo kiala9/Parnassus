@@ -109,7 +109,11 @@ function latestLiveSameFamilyFact(
   (state.temporalFacts ?? []).forEach((oldFact, index) => {
     if (oldFact.id === newFact.id) return;
     if (oldFact.subject !== newFact.subject) return;
-    if (oldFact.sourceChapter > newFact.sourceChapter) return;
+    // Only EARLIER chapters are "prior state". A fact at the SAME sourceChapter is
+    // a re-run/redo leftover (a first run has no same-chapter ledger fact yet), and
+    // including it masks re-detection (latest == the new fact's own value → no
+    // change). Strictly `<` keeps re-runs reproducible.
+    if (oldFact.sourceChapter >= newFact.sourceChapter) return;
     if (!isLiveAt(oldFact, atChapter)) return;
     if (!isLiveStatus(oldFact)) return;
     if (classifyPredicateFamily(oldFact.predicate) !== family) return;

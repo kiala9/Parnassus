@@ -487,4 +487,28 @@ describe("consistencyPreflight", () => {
     expect(JSON.stringify(state)).toBe(before);
     expect(state.factUsageStats).toEqual({});
   });
+
+  it("ignores a same-chapter stale fact (re-run leftover) when finding the prior state", () => {
+    // Repro for the "conflict only fires once" bug: an earlier CH-21 run (finished
+    // -> committed snapshot, OR in-memory) left 林秋·位于·废柴窑 in the ledger at
+    // sourceChapter 21. On a CH-21 re-run, the freshly-extracted 废柴窑 must be
+    // compared against the PRIOR chapter's location (七号门外 @ ch20), not the
+    // same-chapter leftover — else old==new masks the missing_transition.
+    const ch20 = fact({ id: "tf-loc-20", predicate: "位于", object: "七号门外", validFrom: 20, sourceChapter: 20 });
+    const ch21Stale = fact({ id: "tf-loc-21-stale", predicate: "位于", object: "废柴窑", validFrom: 21, sourceChapter: 21 });
+    const newFact = fact({ id: "tf-loc-21-new", predicate: "位于", object: "废柴窑", validFrom: 21, sourceChapter: 21 });
+
+    const out = consistencyPreflight([newFact], stateWith([ch20, ch21Stale]), 21);
+
+    expect(out.conflictingNewFactIds.has("tf-loc-21-new")).toBe(true);
+    expect(out.warnings).toHaveLength(1);
+    expect(out.warnings[0]).toMatchObject({
+      kind: "missing_transition",
+      predicateFamily: "location",
+      oldFactIds: ["tf-loc-20"],
+      newFactIds: ["tf-loc-21-new"],
+      oldObject: "七号门外",
+      newObject: "废柴窑",
+    });
+  });
 });
