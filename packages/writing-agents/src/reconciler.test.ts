@@ -307,7 +307,7 @@ function temporalFact(over: Partial<TemporalFact> = {}): TemporalFact {
   return {
     id: "tf-old",
     subject: "林烬",
-    predicate: "持有",
+    predicate: "位于",
     object: "木剑",
     validFrom: 1,
     validUntil: null,
@@ -352,9 +352,9 @@ function candidatesForTemporalFact(object: string): ExtractorOutput {
     temporalFacts: [
       {
         subject: "林烬",
-        predicate: "持有",
+        predicate: "位于",
         object,
-        evidenceQuote: `林烬持有${object}`,
+        evidenceQuote: `林烬位于${object}`,
       },
     ],
     rawResponse: "{}",
@@ -383,7 +383,7 @@ describe("ReconcilerAgent consistency preflight", () => {
       kind: "missing_transition",
       severity: "warn",
       subject: "林烬",
-      predicateFamily: "possession",
+      predicateFamily: "location",
       oldFactIds: ["tf-old"],
       oldObject: "木剑",
       newObject: "黑钥匙",
@@ -409,7 +409,7 @@ describe("ReconcilerAgent consistency preflight", () => {
         temporalFact({ id: "tf-old", object: "木剑", validFrom: 1 }),
         temporalFact({
           id: "tf-transition",
-          predicate: "夺走",
+          predicate: "离开",
           object: "木剑",
           validFrom: 2,
           sourceChapter: 2,

@@ -38,13 +38,19 @@ function stateWith(facts: TemporalFact[]): RuntimeState {
 
 describe("consistencyPreflight", () => {
   it("warns missing_transition when a new exclusive-state fact changes without a bridge", () => {
-    const oldFact = fact({ id: "tf-old", object: "木剑", sourceChapter: 1 });
+    const oldFact = fact({
+      id: "tf-old",
+      predicate: "位于",
+      object: "客栈",
+      sourceChapter: 1,
+    });
     const newFact = fact({
       id: "tf-new",
-      object: "黑钥匙",
+      predicate: "位于",
+      object: "矿洞",
       validFrom: 3,
       sourceChapter: 3,
-      evidenceQuote: "林烬把黑钥匙攥在掌心。",
+      evidenceQuote: "林烬独自站在矿洞深处。",
     });
 
     const out = consistencyPreflight([newFact], stateWith([oldFact]), 3);
@@ -55,13 +61,13 @@ describe("consistencyPreflight", () => {
       kind: "missing_transition",
       severity: "warn",
       subject: "林烬",
-      predicateFamily: "possession",
+      predicateFamily: "location",
       oldFactIds: ["tf-old"],
       newFactIds: ["tf-new"],
       chapters: [1, 3],
-      oldObject: "木剑",
-      newObject: "黑钥匙",
-      evidence: { new: "林烬把黑钥匙攥在掌心。" },
+      oldObject: "客栈",
+      newObject: "矿洞",
+      evidence: { new: "林烬独自站在矿洞深处。" },
     });
     expect(out.warnings[0]?.explanation).toContain("缺少过渡桥段");
     expect(out.warnings[0]?.suggestedAction).toBe(
@@ -129,18 +135,25 @@ describe("consistencyPreflight", () => {
     });
   });
 
-  it("does not warn when a possession transition bridges the object change", () => {
-    const oldFact = fact({ id: "tf-old", object: "黑钥匙", validFrom: 10, sourceChapter: 10 });
+  it("does not warn when a movement transition bridges a location change", () => {
+    const oldFact = fact({
+      id: "tf-old",
+      predicate: "位于",
+      object: "客栈",
+      validFrom: 10,
+      sourceChapter: 10,
+    });
     const transitionFact = fact({
       id: "tf-transition",
-      predicate: "夺走",
-      object: "黑钥匙",
+      predicate: "离开",
+      object: "客栈",
       validFrom: 12,
       sourceChapter: 12,
     });
     const newFact = fact({
       id: "tf-new",
-      object: "铁匣",
+      predicate: "位于",
+      object: "矿洞",
       validFrom: 13,
       sourceChapter: 13,
     });
@@ -152,24 +165,31 @@ describe("consistencyPreflight", () => {
   });
 
   it("warns when same-subject transition facts are outside the old-to-new window", () => {
-    const oldFact = fact({ id: "tf-old", object: "黑钥匙", validFrom: 10, sourceChapter: 10 });
+    const oldFact = fact({
+      id: "tf-old",
+      predicate: "位于",
+      object: "客栈",
+      validFrom: 10,
+      sourceChapter: 10,
+    });
     const staleTransition = fact({
       id: "tf-transition-stale",
-      predicate: "夺走",
-      object: "黑钥匙",
+      predicate: "离开",
+      object: "客栈",
       validFrom: 9,
       sourceChapter: 9,
     });
     const futureTransition = fact({
       id: "tf-transition-future",
-      predicate: "夺走",
-      object: "黑钥匙",
+      predicate: "离开",
+      object: "客栈",
       validFrom: 14,
       sourceChapter: 14,
     });
     const newFact = fact({
       id: "tf-new",
-      object: "铁匣",
+      predicate: "位于",
+      object: "矿洞",
       validFrom: 13,
       sourceChapter: 13,
     });
@@ -190,26 +210,33 @@ describe("consistencyPreflight", () => {
   });
 
   it("warns when the only in-window transition fact is deprecated or superseded", () => {
-    const oldFact = fact({ id: "tf-old", object: "黑钥匙", validFrom: 10, sourceChapter: 10 });
+    const oldFact = fact({
+      id: "tf-old",
+      predicate: "位于",
+      object: "客栈",
+      validFrom: 10,
+      sourceChapter: 10,
+    });
     const deprecatedTransition = fact({
       id: "tf-transition-deprecated",
-      predicate: "夺走",
-      object: "黑钥匙",
+      predicate: "离开",
+      object: "客栈",
       validFrom: 12,
       sourceChapter: 12,
       status: "deprecated",
     });
     const supersededTransition = fact({
       id: "tf-transition-superseded",
-      predicate: "交出",
-      object: "黑钥匙",
+      predicate: "离开",
+      object: "客栈",
       validFrom: 12,
       sourceChapter: 12,
       status: "superseded",
     });
     const newFact = fact({
       id: "tf-new",
-      object: "铁匣",
+      predicate: "位于",
+      object: "矿洞",
       validFrom: 13,
       sourceChapter: 13,
     });
@@ -224,30 +251,205 @@ describe("consistencyPreflight", () => {
     expect(out.warnings).toHaveLength(1);
   });
 
-  it("warns missing_transition when a possession change lacks a bridge", () => {
-    const oldFact = fact({ id: "tf-old", object: "黑钥匙", validFrom: 10, sourceChapter: 10 });
+  it("does not warn when possession changes without a bridge because possession is additive", () => {
+    const oldFact = fact({ id: "tf-old", object: "铜钥匙", validFrom: 10, sourceChapter: 10 });
     const newFact = fact({
       id: "tf-new",
-      object: "铁匣",
+      object: "虎符",
       validFrom: 13,
       sourceChapter: 13,
     });
 
     const out = consistencyPreflight([newFact], stateWith([oldFact]), 13);
 
+    expect(out.warnings).toEqual([]);
+    expect(out.conflictingNewFactIds.size).toBe(0);
+  });
+
+  it("compares only the latest live same-family fact for exclusive families", () => {
+    const oldFacts = [
+      fact({ id: "tf-loc-5", predicate: "位于", object: "山门", validFrom: 5, sourceChapter: 5 }),
+      fact({ id: "tf-loc-6", predicate: "位于", object: "客栈", validFrom: 6, sourceChapter: 6 }),
+      fact({ id: "tf-loc-7", predicate: "位于", object: "渡口", validFrom: 7, sourceChapter: 7 }),
+    ];
+    const newFact = fact({
+      id: "tf-new",
+      predicate: "位于",
+      object: "矿洞",
+      validFrom: 9,
+      sourceChapter: 9,
+    });
+
+    const out = consistencyPreflight([newFact], stateWith(oldFacts), 9);
+
     expect(out.conflictingNewFactIds.has("tf-new")).toBe(true);
     expect(out.warnings).toHaveLength(1);
     expect(out.warnings[0]).toMatchObject({
-      kind: "missing_transition",
-      predicateFamily: "possession",
-      oldObject: "黑钥匙",
-      newObject: "铁匣",
+      oldFactIds: ["tf-loc-7"],
+      newFactIds: ["tf-new"],
+      chapters: [7, 9],
+      oldObject: "渡口",
+      newObject: "矿洞",
+    });
+  });
+
+  it("does not let a cross-family relationship transition bridge a location change", () => {
+    const oldFact = fact({
+      id: "tf-old",
+      predicate: "位于",
+      object: "客栈",
+      validFrom: 5,
+      sourceChapter: 5,
+    });
+    const relationshipTransition = fact({
+      id: "tf-transition",
+      predicate: "背叛",
+      object: "沈",
+      validFrom: 6,
+      sourceChapter: 6,
+    });
+    const newFact = fact({
+      id: "tf-new",
+      predicate: "位于",
+      object: "矿洞",
+      validFrom: 7,
+      sourceChapter: 7,
+    });
+
+    const out = consistencyPreflight([newFact], stateWith([oldFact, relationshipTransition]), 7);
+
+    expect(out.conflictingNewFactIds.has("tf-new")).toBe(true);
+    expect(out.warnings).toHaveLength(1);
+    expect(out.warnings[0]).toMatchObject({
+      predicateFamily: "location",
+      oldFactIds: ["tf-old"],
+      newFactIds: ["tf-new"],
+    });
+  });
+
+  it("compares alive_state by predicate-derived state instead of object", () => {
+    const oldFact = fact({
+      id: "tf-old",
+      predicate: "活着",
+      object: "状态",
+      validFrom: 4,
+      sourceChapter: 4,
+    });
+    const newFact = fact({
+      id: "tf-new",
+      predicate: "死亡",
+      object: "状态",
+      validFrom: 8,
+      sourceChapter: 8,
+    });
+
+    const out = consistencyPreflight([newFact], stateWith([oldFact]), 8);
+
+    expect(out.conflictingNewFactIds.has("tf-new")).toBe(true);
+    expect(out.warnings).toHaveLength(1);
+    expect(out.warnings[0]).toMatchObject({
+      predicateFamily: "alive_state",
+      oldFactIds: ["tf-old"],
+      newFactIds: ["tf-new"],
+      oldObject: "状态",
+      newObject: "状态",
+    });
+  });
+
+  it("keeps relationship stance changes scoped to the same target", () => {
+    const oldTowardShen = fact({
+      id: "tf-old-shen",
+      predicate: "忠于",
+      object: "沈",
+      validFrom: 5,
+      sourceChapter: 5,
+    });
+    const oldTowardZhou = fact({
+      id: "tf-old-zhou",
+      predicate: "忠于",
+      object: "周",
+      validFrom: 6,
+      sourceChapter: 6,
+    });
+    const zhouTransition = fact({
+      id: "tf-transition-zhou",
+      predicate: "背叛",
+      object: "周",
+      validFrom: 7,
+      sourceChapter: 7,
+    });
+    const newTowardShen = fact({
+      id: "tf-new-shen",
+      predicate: "敌视",
+      object: "沈",
+      validFrom: 8,
+      sourceChapter: 8,
+    });
+
+    const out = consistencyPreflight(
+      [newTowardShen],
+      stateWith([oldTowardShen, oldTowardZhou, zhouTransition]),
+      8,
+    );
+
+    expect(out.conflictingNewFactIds.has("tf-new-shen")).toBe(true);
+    expect(out.warnings).toHaveLength(1);
+    expect(out.warnings[0]).toMatchObject({
+      predicateFamily: "relationship_stance",
+      oldFactIds: ["tf-old-shen"],
+      newFactIds: ["tf-new-shen"],
+      oldObject: "沈",
+      newObject: "沈",
+    });
+  });
+
+  it("emits only one latest-location warning for the ch21 stale-location plus additive-possession repro", () => {
+    const oldFacts = [
+      fact({ id: "tf-loc-20-a", predicate: "位于", object: "客栈", validFrom: 20, sourceChapter: 20 }),
+      fact({ id: "tf-loc-20-b", predicate: "位于", object: "渡口", validFrom: 20, sourceChapter: 20 }),
+      fact({ id: "tf-loc-20-c", predicate: "位于", object: "山门", validFrom: 20, sourceChapter: 20 }),
+      fact({ id: "tf-loc-20-d", predicate: "位于", object: "地牢", validFrom: 20, sourceChapter: 20 }),
+      fact({ id: "tf-pos-20-a", object: "铜钥匙", validFrom: 20, sourceChapter: 20 }),
+      fact({ id: "tf-pos-20-b", object: "木剑", validFrom: 20, sourceChapter: 20 }),
+      fact({ id: "tf-pos-20-c", object: "旧地图", validFrom: 20, sourceChapter: 20 }),
+    ];
+    const newLocation = fact({
+      id: "tf-loc-21",
+      predicate: "位于",
+      object: "矿洞",
+      validFrom: 21,
+      sourceChapter: 21,
+    });
+    const newPossession = fact({
+      id: "tf-pos-21",
+      object: "虎符",
+      validFrom: 21,
+      sourceChapter: 21,
+    });
+
+    const out = consistencyPreflight([newLocation, newPossession], stateWith(oldFacts), 21);
+
+    expect(out.conflictingNewFactIds.has("tf-loc-21")).toBe(true);
+    expect(out.conflictingNewFactIds.has("tf-pos-21")).toBe(false);
+    expect(out.warnings).toHaveLength(1);
+    expect(out.warnings[0]).toMatchObject({
+      predicateFamily: "location",
+      oldFactIds: ["tf-loc-20-d"],
+      newFactIds: ["tf-loc-21"],
+      oldObject: "地牢",
+      newObject: "矿洞",
     });
   });
 
   it("does not warn when the old object is the same", () => {
-    const oldFact = fact({ id: "tf-old", object: "黑钥匙" });
-    const newFact = fact({ id: "tf-new", object: "黑钥匙", validFrom: 3, sourceChapter: 3 });
+    const oldFact = fact({ id: "tf-old", predicate: "位于", object: "客栈" });
+    const newFact = fact({
+      id: "tf-new",
+      predicate: "位于",
+      object: "客栈",
+      validFrom: 3,
+      sourceChapter: 3,
+    });
 
     const out = consistencyPreflight([newFact], stateWith([oldFact]), 3);
 
@@ -256,8 +458,14 @@ describe("consistencyPreflight", () => {
   });
 
   it("does not warn when the old fact is expired before the chapter", () => {
-    const oldFact = fact({ id: "tf-old", object: "木剑", validUntil: 2 });
-    const newFact = fact({ id: "tf-new", object: "黑钥匙", validFrom: 3, sourceChapter: 3 });
+    const oldFact = fact({ id: "tf-old", predicate: "位于", object: "客栈", validUntil: 2 });
+    const newFact = fact({
+      id: "tf-new",
+      predicate: "位于",
+      object: "矿洞",
+      validFrom: 3,
+      sourceChapter: 3,
+    });
 
     const out = consistencyPreflight([newFact], stateWith([oldFact]), 3);
 
@@ -266,11 +474,15 @@ describe("consistencyPreflight", () => {
   });
 
   it("does not mutate state or write usage sidecar fields", () => {
-    const oldFact = fact({ id: "tf-old", object: "木剑" });
+    const oldFact = fact({ id: "tf-old", predicate: "位于", object: "客栈" });
     const state = stateWith([oldFact]);
     const before = JSON.stringify(state);
 
-    consistencyPreflight([fact({ id: "tf-new", object: "黑钥匙", sourceChapter: 3 })], state, 3);
+    consistencyPreflight(
+      [fact({ id: "tf-new", predicate: "位于", object: "矿洞", sourceChapter: 3 })],
+      state,
+      3,
+    );
 
     expect(JSON.stringify(state)).toBe(before);
     expect(state.factUsageStats).toEqual({});

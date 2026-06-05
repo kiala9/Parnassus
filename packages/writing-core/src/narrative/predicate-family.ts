@@ -42,49 +42,69 @@ const FAMILY_KEYWORDS: ReadonlyArray<{
 // 以下多义移动词既可表"到达某地"(location 状态) 也可表"移动事件"(transition)，暂未归入任一边：
 // "进入", "来到", "前往", "抵达"
 
-const EXACT_TRANSITION_PREDICATES = ["死"] as const;
-
-const TRANSITION_PREDICATE_KEYWORDS = [
-  "背叛",
-  "得知",
-  "知道",
-  "发现",
-  "揭露",
-  "告知",
-  "夺走",
-  "抢走",
-  "夺去",
-  "失去",
-  "丢失",
-  "交出",
-  "告别",
-  "离开",
-  "重伤",
-  "受伤",
-  "和解",
-  "结盟",
-  "反目",
-  "决裂",
-  "觉醒",
-  "学会",
-  "继承",
-  "离去",
-  "走了",
-  "赶往",
-  "奔向",
-  "转移",
-  "撤离",
-  "夺取",
-  "缴获",
-  "没收",
-  "赠",
-  "赠予",
-  "转交",
-  "遗失",
-  "掉了",
-  "遗落",
-  "典当",
-] as const;
+const TRANSITION_PREDICATE_GROUPS: ReadonlyArray<{
+  readonly family: PredicateFamily | undefined;
+  readonly exact?: readonly string[];
+  readonly keywords?: readonly string[];
+}> = [
+  {
+    family: "alive_state",
+    exact: ["死"],
+  },
+  {
+    family: "relationship_stance",
+    keywords: ["背叛", "和解", "结盟", "反目", "决裂"],
+  },
+  {
+    family: "location",
+    keywords: [
+      "告别",
+      "离开",
+      "离去",
+      "走了",
+      "赶往",
+      "奔向",
+      "转移",
+      "撤离",
+    ],
+  },
+  {
+    family: "possession",
+    keywords: [
+      "夺走",
+      "抢走",
+      "夺去",
+      "失去",
+      "丢失",
+      "交出",
+      "夺取",
+      "缴获",
+      "没收",
+      "赠",
+      "赠予",
+      "转交",
+      "遗失",
+      "掉了",
+      "遗落",
+      "典当",
+    ],
+  },
+  {
+    family: undefined,
+    keywords: [
+      "得知",
+      "知道",
+      "发现",
+      "揭露",
+      "告知",
+      "重伤",
+      "受伤",
+      "觉醒",
+      "学会",
+      "继承",
+    ],
+  },
+];
 
 export function classifyPredicateFamily(predicate: string): PredicateFamily | undefined {
   if (isTransitionPredicate(predicate)) return undefined;
@@ -97,6 +117,20 @@ export function classifyPredicateFamily(predicate: string): PredicateFamily | un
 }
 
 export function isTransitionPredicate(predicate: string): boolean {
-  return EXACT_TRANSITION_PREDICATES.some((keyword) => predicate === keyword)
-    || TRANSITION_PREDICATE_KEYWORDS.some((keyword) => predicate.includes(keyword));
+  return TRANSITION_PREDICATE_GROUPS.some(({ exact = [], keywords = [] }) =>
+    exact.some((keyword) => predicate === keyword)
+    || keywords.some((keyword) => predicate.includes(keyword))
+  );
+}
+
+export function transitionFamilyOf(predicate: string): PredicateFamily | undefined {
+  for (const { family, exact = [], keywords = [] } of TRANSITION_PREDICATE_GROUPS) {
+    if (
+      exact.some((keyword) => predicate === keyword)
+      || keywords.some((keyword) => predicate.includes(keyword))
+    ) {
+      return family;
+    }
+  }
+  return undefined;
 }
