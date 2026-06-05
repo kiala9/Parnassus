@@ -32,8 +32,17 @@ function hasTransitionBetween(
   oldFact: TemporalFact,
   newFact: TemporalFact,
   state: RuntimeState,
+  // Also consider transitions narrated + extracted in the CURRENT chapter (this
+  // run's batch), not just the committed ledger. An on-page move ("林秋跨进内院")
+  // is extracted at the SAME sourceChapter as the new state fact, so it lives in
+  // newFacts (not yet applied to state.temporalFacts) and must be able to bridge
+  // its own state change. The window (sourceChapter <= newFact.sourceChapter)
+  // already admits a same-chapter bridge; state facts in the batch never match
+  // (transitionFamilyOf is undefined for 位于-style predicates).
+  newFacts: ReadonlyArray<TemporalFact>,
 ): boolean {
-  return (state.temporalFacts ?? []).some((fact) =>
+  const pool = [...(state.temporalFacts ?? []), ...newFacts];
+  return pool.some((fact) =>
     fact.subject === subject
     && isLiveStatus(fact)
     && transitionFamilyOf(fact.predicate) === family
@@ -149,7 +158,7 @@ export function consistencyPreflight(
     const oldFact = latestLiveSameFamilyFact(newFact, newFamily, state, atChapter);
     if (oldFact === undefined) continue;
     if (!isExclusiveStateChange(newFamily, oldFact, newFact)) continue;
-    if (hasTransitionBetween(newFamily, newFact.subject, oldFact, newFact, state)) continue;
+    if (hasTransitionBetween(newFamily, newFact.subject, oldFact, newFact, state, newFacts)) continue;
 
     conflictingNewFactIds.add(newFact.id);
     warnedStateKeys.add(key);

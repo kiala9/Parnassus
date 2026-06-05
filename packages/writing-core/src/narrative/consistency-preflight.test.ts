@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyRuntimeState, type RuntimeState, type TemporalFact } from "@muses/writing-contracts";
 import { consistencyPreflight } from "./consistency-preflight.js";
+import { classifyPredicateFamily, transitionFamilyOf } from "./predicate-family.js";
 
 function fact(over: Partial<TemporalFact> = {}): TemporalFact {
   return {
@@ -510,5 +511,42 @@ describe("consistencyPreflight", () => {
       oldObject: "七号门外",
       newObject: "废柴窑",
     });
+  });
+
+  it("credits a same-chapter transition from the current batch as a bridge (defect A)", () => {
+    // The move is narrated AND extracted THIS chapter, so the transition fact shares
+    // the new state fact's sourceChapter and lives in newFacts (not yet in the ledger).
+    // It must still bridge. Uses an already-recognized transition verb (赶往) to isolate
+    // defect A (batch invisibility) from the vocabulary gap (defect B).
+    const ch10 = fact({ id: "tf-loc-10", predicate: "位于", object: "客栈", validFrom: 10, sourceChapter: 10 });
+    const newState = fact({ id: "tf-loc-13", predicate: "位于", object: "矿洞", validFrom: 13, sourceChapter: 13 });
+    const sameChapterMove = fact({ id: "tf-move-13", predicate: "赶往", object: "矿洞", validFrom: 13, sourceChapter: 13 });
+
+    const out = consistencyPreflight([newState, sameChapterMove], stateWith([ch10]), 13);
+
+    expect(out.warnings).toEqual([]);
+    expect(out.conflictingNewFactIds.size).toBe(0);
+  });
+
+  it("recognizes entry/arrival verbs as location transitions, not state (defect B)", () => {
+    for (const verb of ["跨进", "跨入", "走进", "迈入", "步入", "进去", "进入", "来到", "前往", "抵达"]) {
+      expect(transitionFamilyOf(verb)).toBe("location");
+      // an entry verb must never also become a competing 位于-style location STATE
+      expect(classifyPredicateFamily(verb)).toBeUndefined();
+    }
+  });
+
+  it("does not warn for an on-page move narrated this chapter (CH-21 内院 repro: A+B together)", () => {
+    // The user's exact false positive: 林秋 at 七号门外 (ch20), text "林秋跟着跨进去" moves
+    // into 内院 (ch21). The move is on-page; its bridge (跨进) is a same-chapter transition
+    // in the batch. Needs A (credit the batch) AND B (跨进 recognized as a location move).
+    const ch20 = fact({ id: "tf-loc-20", predicate: "位于", object: "七号门外", validFrom: 20, sourceChapter: 20 });
+    const newState = fact({ id: "tf-loc-21", predicate: "位于", object: "内院", validFrom: 21, sourceChapter: 21 });
+    const move = fact({ id: "tf-move-21", predicate: "跨进", object: "内院", validFrom: 21, sourceChapter: 21 });
+
+    const out = consistencyPreflight([newState, move], stateWith([ch20]), 21);
+
+    expect(out.warnings).toEqual([]);
+    expect(out.conflictingNewFactIds.size).toBe(0);
   });
 });

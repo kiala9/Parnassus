@@ -38,9 +38,10 @@ const FAMILY_KEYWORDS: ReadonlyArray<{
   },
 ];
 
-// TODO[P7-2-#1]: family-aware transition 重构后再定性
-// 以下多义移动词既可表"到达某地"(location 状态) 也可表"移动事件"(transition)，暂未归入任一边：
-// "进入", "来到", "前往", "抵达"
+// P7-2-#1 resolved: the multi-meaning movement verbs 进入/来到/前往/抵达 now live in
+// the location TRANSITION group below (bridge recognition), NOT the state keyword
+// list. classifyPredicateFamily returns undefined for any isTransitionPredicate(),
+// so they read as moves that bridge a location change, never as a competing 位于 state.
 
 const TRANSITION_PREDICATE_GROUPS: ReadonlyArray<{
   readonly family: PredicateFamily | undefined;
@@ -58,6 +59,7 @@ const TRANSITION_PREDICATE_GROUPS: ReadonlyArray<{
   {
     family: "location",
     keywords: [
+      // departures
       "告别",
       "离开",
       "离去",
@@ -66,6 +68,23 @@ const TRANSITION_PREDICATE_GROUPS: ReadonlyArray<{
       "奔向",
       "转移",
       "撤离",
+      // arrivals / entries (P7-2-#1 resolved): an on-page move INTO a place is a
+      // location transition that bridges a state change. Transition-only —
+      // classifyPredicateFamily returns undefined for any isTransitionPredicate(),
+      // so these never double as a 位于-style state. Multi-char + specific to avoid
+      // the .includes() substring trap (cf. the 在/存在/现在 note above).
+      "跨进",
+      "跨入",
+      "走进",
+      "迈入",
+      "步入",
+      "踏入",
+      "闯入",
+      "进去",
+      "进入",
+      "来到",
+      "前往",
+      "抵达",
     ],
   },
   {
