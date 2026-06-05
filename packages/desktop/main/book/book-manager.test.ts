@@ -299,6 +299,7 @@ vi.mock('../providers/provider-store', () => ({
         cb(cfg)
       }
     }),
+    getContinuityConfig: vi.fn(() => ({ intervalChapters: 10 })),
   },
 }))
 

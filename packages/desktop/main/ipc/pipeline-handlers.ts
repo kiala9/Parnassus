@@ -1884,7 +1884,7 @@ export async function runFullChapter(
     }
 
     // Due-check trigger for Continuity Audit Gate
-    if (pipeline.isContinuityAuditDue()) {
+    if (typeof (pipeline as any).isContinuityAuditDue === 'function' && (pipeline as any).isContinuityAuditDue()) {
       const storyConflicts = proposalStoryConflicts(currentProposal)
       const preflightWarnings = [...storyConflicts.storyConflictWarnings]
       let gateResult = await callPipeline(() => pipeline.runContinuityGate(preflightWarnings, signal))
