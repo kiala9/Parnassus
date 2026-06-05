@@ -278,6 +278,7 @@ vi.mock('@muses/writing-agents', () => {
     ExtractorAgent: makeAgent('extractor'),
     ReconcilerAgent: makeAgent('reconciler'),
     AuditorAgent: makeAgent('auditor'),
+    ContinuityAuditorAgent: makeAgent('auditor-consistency'),
     ReviserAgent: makeAgent('reviser'),
     ConsolidatorAgent: makeAgent('consolidator'),
   }
@@ -485,6 +486,7 @@ describe('bookManager', () => {
       'extractor',
       'reconciler',
       'auditor',
+      'auditor-consistency',
       'reviser',
       'consolidator',
     ])
