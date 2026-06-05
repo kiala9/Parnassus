@@ -8,9 +8,11 @@
 
 import {
   type AgentName,
+  type RiskBrief,
   type RuntimeState,
   type RuntimeStateDelta,
   type StatePatchProposal,
+  type StoryConflictWarning,
   RuntimeStateDeltaSchema,
 } from "@muses/writing-contracts";
 import {
@@ -130,9 +132,33 @@ export class ReconcilerAgent extends BaseAgent<
       // the cross-version drift against the current state.
       crossVersionWarnings: [],
       storyConflictWarnings: preflight.warnings,
+      // P7-2 Ship 3a: one-glance risk rollup derived from the same warnings.
+      riskBrief: computeRiskBrief(preflight.warnings),
       decision: "pending",
     };
   }
+}
+
+/**
+ * P7-2 Ship 3a: roll a list of StoryConflictWarnings up into a single
+ * RiskBrief verdict. `block` dominates → high; otherwise any `warn` → medium;
+ * otherwise (none, or only `info`) → low. `reasons` lists every conflict so
+ * the review UI can show the "why" without re-walking the raw warnings.
+ */
+export function computeRiskBrief(
+  warnings: ReadonlyArray<StoryConflictWarning>,
+): RiskBrief {
+  const reasons = warnings.map(
+    (w) => `${w.subject} 的 ${w.predicateFamily} 有冲突（第 ${w.chapters.join("/")} 章）`,
+  );
+  const hasBlock = warnings.some((w) => w.severity === "block");
+  const hasWarn = warnings.some((w) => w.severity === "warn");
+  const riskLevel: RiskBrief["riskLevel"] = hasBlock
+    ? "high"
+    : hasWarn
+      ? "medium"
+      : "low";
+  return { riskLevel, reasons };
 }
 
 /**

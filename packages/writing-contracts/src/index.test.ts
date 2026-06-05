@@ -12,6 +12,7 @@ import {
   RuntimeStateDeltaSchema,
   StatePatchProposalSchema,
   StoryConflictWarningSchema,
+  RiskBriefSchema,
   AuditReportSchema,
   LlmCallEventSchema,
   DegradationEventSchema,
@@ -140,6 +141,58 @@ describe("StatePatchProposal", () => {
       suggestedAction: "x",
     });
     expect(parsed.success).toBe(false);
+  });
+});
+
+describe("RiskBrief", () => {
+  it("parses a minimal risk brief", () => {
+    const parsed = RiskBriefSchema.parse({ riskLevel: "high", reasons: ["a", "b"] });
+    expect(parsed.riskLevel).toBe("high");
+    expect(parsed.reasons).toEqual(["a", "b"]);
+  });
+
+  it("rejects an unknown risk level", () => {
+    const parsed = RiskBriefSchema.safeParse({ riskLevel: "critical", reasons: [] });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("defaults to a low/empty brief on a proposal that omits it", () => {
+    const parsed = StatePatchProposalSchema.parse({
+      proposalId: "p-rb",
+      generatedAt: "2026-05-20T00:00:00Z",
+      generatedBy: {
+        agent: "reconciler",
+        agentVersion: "0.0.1",
+        promptVersion: "0.0.1",
+        model: "mock-model",
+        provider: "mock",
+      },
+      chapter: 1,
+      jsonDelta: { chapter: 1, summaryAppends: [], notes: [] },
+      diffView: { line: "", table: "", yamlPatch: "" },
+      rationale: "test",
+    });
+    expect(parsed.riskBrief).toEqual({ riskLevel: "low", reasons: [] });
+  });
+
+  it("accepts an explicit risk brief sibling", () => {
+    const parsed = StatePatchProposalSchema.parse({
+      proposalId: "p-rb2",
+      generatedAt: "2026-05-20T00:00:00Z",
+      generatedBy: {
+        agent: "reconciler",
+        agentVersion: "0.0.1",
+        promptVersion: "0.0.1",
+        model: "mock-model",
+        provider: "mock",
+      },
+      chapter: 1,
+      jsonDelta: { chapter: 1, summaryAppends: [], notes: [] },
+      diffView: { line: "", table: "", yamlPatch: "" },
+      rationale: "test",
+      riskBrief: { riskLevel: "medium", reasons: ["1 个争议"] },
+    });
+    expect(parsed.riskBrief).toEqual({ riskLevel: "medium", reasons: ["1 个争议"] });
   });
 });
 

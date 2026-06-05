@@ -11,9 +11,15 @@ import {
   type ResolvedRoute,
   type RuntimeState,
   type RuntimeStateDelta,
+  type StoryConflictWarning,
   type TemporalFact,
 } from '@muses/writing-contracts'
-import { coerceDeltaEnums, liftTemporalFactCandidates, ReconcilerAgent } from './reconciler.js'
+import {
+  coerceDeltaEnums,
+  computeRiskBrief,
+  liftTemporalFactCandidates,
+  ReconcilerAgent,
+} from './reconciler.js'
 import type { ExtractorOutput } from './extractor.js'
 
 describe('coerceDeltaEnums', () => {
@@ -213,6 +219,50 @@ describe("liftTemporalFactCandidates", () => {
   });
 });
 
+function warning(over: Partial<StoryConflictWarning> = {}): StoryConflictWarning {
+  return {
+    id: "scw-1",
+    kind: "exclusive_state_overlap",
+    severity: "warn",
+    subject: "林烬",
+    predicateFamily: "possession",
+    oldFactIds: ["tf-old"],
+    newFactIds: ["tf-new"],
+    chapters: [1, 3],
+    explanation: "x",
+    suggestedAction: "y",
+    ...over,
+  };
+}
+
+describe("computeRiskBrief", () => {
+  it("is low with no conflicts", () => {
+    expect(computeRiskBrief([])).toEqual({ riskLevel: "low", reasons: [] });
+  });
+
+  it("is low when only info conflicts are present", () => {
+    const brief = computeRiskBrief([warning({ severity: "info" })]);
+    expect(brief.riskLevel).toBe("low");
+    expect(brief.reasons).toHaveLength(1);
+  });
+
+  it("is medium when a warn conflict is present", () => {
+    const brief = computeRiskBrief([warning({ severity: "warn" })]);
+    expect(brief.riskLevel).toBe("medium");
+    expect(brief.reasons[0]).toContain("林烬");
+    expect(brief.reasons[0]).toContain("possession");
+  });
+
+  it("is high when any block conflict is present, even mixed with warn", () => {
+    const brief = computeRiskBrief([
+      warning({ id: "a", severity: "warn" }),
+      warning({ id: "b", severity: "block" }),
+    ]);
+    expect(brief.riskLevel).toBe("high");
+    expect(brief.reasons).toHaveLength(2);
+  });
+});
+
 function okResult(content: string): AgentRuntimeResult {
   return {
     content,
@@ -324,6 +374,8 @@ describe("ReconcilerAgent consistency preflight", () => {
       newObject: "黑钥匙",
     });
     expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("candidate");
+    expect(proposal.riskBrief).toMatchObject({ riskLevel: "medium" });
+    expect(proposal.riskBrief?.reasons).toHaveLength(1);
   });
 
   it("does not warn or downgrade when the old object is the same", async () => {
@@ -343,6 +395,7 @@ describe("ReconcilerAgent consistency preflight", () => {
 
     expect(proposal.storyConflictWarnings).toEqual([]);
     expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("canonical");
+    expect(proposal.riskBrief).toEqual({ riskLevel: "low", reasons: [] });
   });
 
   it("does not warn or downgrade when the old fact is expired", async () => {
