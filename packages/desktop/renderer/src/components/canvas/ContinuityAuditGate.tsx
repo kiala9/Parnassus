@@ -3,7 +3,7 @@ import {
   IconCheck,
   IconX,
   IconAlertTriangle,
-  IconRefresh,
+  IconRetry,
   IconShield
 } from '../icons'
 
@@ -117,7 +117,7 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
             className="rev-btn rev-run"
             onClick={() => void resolve('retry')}
           >
-            <IconRefresh size={14} />
+            <IconRetry size={14} />
             <span className="rev-btn-label">重试审计</span>
           </button>
         </div>
@@ -147,7 +147,11 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
 
   const handleAcceptIssue = (issueId: string) => {
     const note = noteInputs[issueId]?.trim()
-    void resolve('accept-issue', { issueId, note: note || undefined })
+    const options: { issueId: string; note?: string } = { issueId }
+    if (note) {
+      options.note = note
+    }
+    void resolve('accept-issue', options)
   }
 
   const handleNoteChange = (issueId: string, value: string) => {

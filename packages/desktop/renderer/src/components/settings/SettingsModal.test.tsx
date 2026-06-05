@@ -36,12 +36,13 @@ describe('SettingsModal shell', () => {
   it('renders nav with Providers, Routing, Prompts, Skills and Logs items (P4-4)', () => {
     const { container } = render(<SettingsModal onClose={() => {}} />)
     const navItems = container.querySelectorAll('.settings-nav-label')
-    expect(navItems).toHaveLength(5)
+    expect(navItems).toHaveLength(6)
     expect(navItems[0]?.textContent).toBe('Providers')
     expect(navItems[1]?.textContent).toBe('Routing')
-    expect(navItems[2]?.textContent).toBe('提示词')
-    expect(navItems[3]?.textContent).toBe('Skills')
-    expect(navItems[4]?.textContent).toBe('日志')
+    expect(navItems[2]?.textContent).toBe('连续性审计')
+    expect(navItems[3]?.textContent).toBe('提示词')
+    expect(navItems[4]?.textContent).toBe('Skills')
+    expect(navItems[5]?.textContent).toBe('日志')
 
     expect(screen.queryByText('提示词')).toBeInTheDocument()
     expect(screen.queryByText('Skills')).toBeInTheDocument()

@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { validateContinuityInterval } from '@muses/writing-contracts'
 import { useContinuityAuditConfig } from '../../hooks/use-continuity-audit-config'
-import { IconRefresh } from '../icons'
+import { IconRetry } from '../icons'
 
 export function SettingsContinuityAuditPage() {
   const { config, save } = useContinuityAuditConfig()
@@ -139,7 +139,7 @@ export function SettingsContinuityAuditPage() {
               boxShadow: '0 1px 3px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.18)'
             }}
           >
-            <IconRefresh size={12} className={isRunning ? 'spin' : ''} />
+            <IconRetry size={12} className={isRunning ? 'spin' : ''} />
             {isRunning ? '正在运行审计...' : '现在运行审计'}
           </button>
         </div>

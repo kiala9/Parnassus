@@ -1,0 +1,237 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { ContinuityAuditGate } from './ContinuityAuditGate'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+const PENDING_REVIEW_NO_ACCEPTANCES = {
+  issues: [
+    {
+      id: 'iss-1',
+      severity: 'block',
+      kind: 'consistency',
+      title: 'Character alive contradiction',
+      description: 'Character was dead in chapter 3 but alive in chapter 5.',
+      evidence: [{ chapter: 3, quote: 'died', source: 'chapter' }],
+      suggestedAction: 'Fix it'
+    },
+    {
+      id: 'iss-2',
+      severity: 'warn',
+      kind: 'theme',
+      title: 'Theme divergence',
+      description: 'Theme deviates slightly.',
+      evidence: [],
+      suggestedAction: 'Align'
+    },
+    {
+      id: 'iss-3',
+      severity: 'info',
+      kind: 'suggestion',
+      title: 'Better transitions',
+      description: 'Add more transition sentences.',
+      evidence: [],
+      suggestedAction: 'Smooth out'
+    }
+  ],
+  acceptances: [],
+  chapterRange: { from: 3, to: 5 }
+}
+
+const PENDING_REVIEW_WITH_ACCEPTANCES = {
+  issues: [
+    {
+      id: 'iss-1',
+      severity: 'block',
+      kind: 'consistency',
+      title: 'Character alive contradiction',
+      description: 'Character was dead in chapter 3 but alive in chapter 5.',
+      evidence: [{ chapter: 3, quote: 'died', source: 'chapter' }],
+      suggestedAction: 'Fix it'
+    },
+    {
+      id: 'iss-2',
+      severity: 'warn',
+      kind: 'theme',
+      title: 'Theme divergence',
+      description: 'Theme deviates slightly.',
+      evidence: [],
+      suggestedAction: 'Align'
+    }
+  ],
+  acceptances: [
+    {
+      issueId: 'iss-1',
+      decision: 'accepted',
+      acceptedAtChapter: 5,
+      createdAt: '2026-06-06T00:00:00.000Z'
+    },
+    {
+      issueId: 'iss-2',
+      decision: 'accepted',
+      acceptedAtChapter: 5,
+      createdAt: '2026-06-06T00:00:00.000Z'
+    }
+  ],
+  chapterRange: { from: 3, to: 5 }
+}
+
+const FAILURE_PENDING = {
+  failureClass: 'timeout',
+  reason: 'Request timed out after 30s',
+  chapterRange: { from: 3, to: 5 }
+}
+
+describe('ContinuityAuditGate', () => {
+  let mockResolveGate: any
+
+  beforeEach(() => {
+    mockResolveGate = vi.fn().mockResolvedValue(undefined)
+    ;(window as any).muses = {
+      continuityAudit: {
+        resolveGate: mockResolveGate
+      }
+    }
+  })
+
+  it('renders block, warn and info issues correctly', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_continuity_acceptance"
+        pending={PENDING_REVIEW_NO_ACCEPTANCES}
+      />
+    )
+
+    expect(screen.getByText('Character alive contradiction')).toBeInTheDocument()
+    expect(screen.getByText('Theme divergence')).toBeInTheDocument()
+    expect(screen.getByText('Better transitions')).toBeInTheDocument()
+    expect(screen.getByText('上次审计：第 2 章')).toBeInTheDocument()
+    expect(screen.getByText('✗ 未通过 · 剩 2 风险未确认')).toBeInTheDocument()
+  })
+
+  it('disables the Continue button if block or warn issues are not accepted', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_continuity_acceptance"
+        pending={PENDING_REVIEW_NO_ACCEPTANCES}
+      />
+    )
+
+    const continueBtn = screen.getByRole('button', { name: '继续' })
+    expect(continueBtn).toBeDisabled()
+  })
+
+  it('enables the Continue button if all block and warn issues are accepted', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_continuity_acceptance"
+        pending={PENDING_REVIEW_WITH_ACCEPTANCES}
+      />
+    )
+
+    const continueBtn = screen.getByRole('button', { name: '继续' })
+    expect(continueBtn).toBeEnabled()
+  })
+
+  it('calls resolveGate with accept-issue and optional note when accept clicked', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_continuity_acceptance"
+        pending={PENDING_REVIEW_NO_ACCEPTANCES}
+      />
+    )
+
+    // Note inputs
+    const noteInput = screen.getByPlaceholderText('添加批注/裁决说明 (可选)...')
+    fireEvent.change(noteInput, { target: { value: 'Accept this risk for now' } })
+
+    const acceptButtons = screen.getAllByRole('button', { name: '继续（记录此风险）' })
+    fireEvent.click(acceptButtons[0]!) // Accept the block issue
+
+    expect(mockResolveGate).toHaveBeenCalledWith({
+      runId: 'run-123',
+      action: 'accept-issue',
+      issueId: 'iss-1',
+      note: 'Accept this risk for now'
+    })
+  })
+
+  it('calls resolveGate with accept-all-warn when bulk accept warns clicked', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_continuity_acceptance"
+        pending={PENDING_REVIEW_NO_ACCEPTANCES}
+      />
+    )
+
+    const bulkAcceptBtn = screen.getByRole('button', { name: '全部接受' })
+    fireEvent.click(bulkAcceptBtn)
+
+    expect(mockResolveGate).toHaveBeenCalledWith({
+      runId: 'run-123',
+      action: 'accept-all-warn'
+    })
+  })
+
+  it('renders failure state and handles retry / skip actions', async () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_continuity_acceptance"
+        pending={FAILURE_PENDING}
+      />
+    )
+
+    expect(screen.getByText('✗ 运行异常')).toBeInTheDocument()
+    expect(screen.getByText(/连续性审计运行失败/)).toBeInTheDocument()
+    expect(screen.getByText('Request timed out after 30s')).toBeInTheDocument()
+
+    // Retry
+    const retryBtn = screen.getByRole('button', { name: '重试审计' })
+    fireEvent.click(retryBtn)
+    expect(mockResolveGate).toHaveBeenCalledWith({
+      runId: 'run-123',
+      action: 'retry'
+    })
+
+    // Skip once - first click opens input
+    const skipBtn = screen.getByRole('button', { name: '接受风险·本次跳过' })
+    fireEvent.click(skipBtn)
+
+    // Skip input is displayed
+    const skipInput = screen.getByLabelText('跳过原因 (必填):') as HTMLInputElement
+    expect(skipInput).toBeInTheDocument()
+
+    // Confirm button is disabled because reason is empty
+    const confirmSkipBtn = screen.getByRole('button', { name: '确认跳过本次审计' })
+    expect(confirmSkipBtn).toBeDisabled()
+
+    // Fill reason
+    fireEvent.change(skipInput, { target: { value: 'API is down' } })
+    expect(confirmSkipBtn).toBeEnabled()
+
+    // Click confirm
+    fireEvent.click(confirmSkipBtn)
+    expect(mockResolveGate).toHaveBeenCalledWith({
+      runId: 'run-123',
+      action: 'skip-once',
+      reason: 'API is down'
+    })
+  })
+})

@@ -173,7 +173,7 @@ export function useBeginChapter() {
     })
     if (offRevise) offs.push(offRevise)
 
-    const offContinuity = window.muses?.continuityAudit.onGateUpdated((g) => {
+    const offContinuity = window.muses?.continuityAudit?.onGateUpdated((g) => {
       setState((s) =>
         s.runId === g.runId
           ? {
