@@ -24,6 +24,8 @@ import type {
   Hook,
   PipelinePhase,
   PipelineComposerContextEvent,
+  PredicateKeywordProposal,
+  PredicateKeywordProposalStatus,
   ResolvedRoute,
   RuntimeState,
   RuntimeStateDelta,
@@ -55,6 +57,7 @@ import {
   buildValidContinuityCacheEntry,
   ContinuityAuditError,
 } from "./continuity-gate.js";
+import { Curator } from "../curator/curator.js";
 import {
   type ArchiveIndexEntry,
   type ArchiveStore,
@@ -581,6 +584,84 @@ export class Pipeline {
       promptVersions: {},
     });
     return next;
+  }
+
+  /**
+   * p7-2-ad Ship 5: apply Curator keyword-proposal deltas immediately. Mirrors
+   * applyDecisionDelta/applyTasteDelta persistence, but emits no lifecycle
+   * event because the contracts package has no keyword-proposal event yet.
+   */
+  applyKeywordProposalDelta(delta: RuntimeStateDelta): RuntimeState {
+    const next = applyDelta(this.state, delta);
+    this.state = next;
+    const chapterNumber = this.chapter();
+    const existing = this.snapshotStore.get(chapterNumber);
+    this.snapshotStore.commit({
+      chapter: chapterNumber,
+      text: existing?.text ?? "",
+      truth: next,
+      candidates: existing?.candidates,
+      traces: existing?.traces ?? [],
+      committedAt: nowIso(),
+      promptVersions: {},
+    });
+    return next;
+  }
+
+  runCurator(): PredicateKeywordProposal[] {
+    const unparsedCache = (this.state.continuityAuditCache ?? []).filter((entry) =>
+      (entry.curatorParseStatus ?? "unparsed") === "unparsed",
+    );
+    if (unparsedCache.length === 0) return [];
+
+    const reviewIds = new Set(
+      unparsedCache
+        .map((entry) => entry.reviewId)
+        .filter((reviewId): reviewId is string => reviewId !== undefined),
+    );
+    const reviews = (this.state.continuityAuditReviews ?? []).filter((review) =>
+      reviewIds.has(review.reviewId),
+    );
+    const proposals = Curator.generateProposals(Curator.parse(reviews, unparsedCache));
+    this.applyKeywordProposalDelta({
+      chapter: this.chapter(),
+      summaryAppends: [],
+      summaryConsolidations: [],
+      predicateKeywordProposalOps: {
+        upsert: proposals,
+        setStatus: [],
+      },
+      continuityAuditCacheOps: {
+        upsert: [],
+        setCuratorStatus: unparsedCache.map((entry) => ({
+          cacheId: entry.cacheId,
+          status: "parsed" as const,
+        })),
+      },
+      notes: [],
+    });
+    return proposals;
+  }
+
+  setKeywordProposalStatus(
+    id: string,
+    status: PredicateKeywordProposalStatus,
+    decidedBy = "user",
+  ): RuntimeState {
+    void decidedBy;
+    if (!(this.state.predicateKeywordProposals ?? []).some((proposal) => proposal.id === id)) {
+      throw new Error(`Pipeline.setKeywordProposalStatus: no keyword proposal ${id}`);
+    }
+    return this.applyKeywordProposalDelta({
+      chapter: this.chapter(),
+      summaryAppends: [],
+      summaryConsolidations: [],
+      predicateKeywordProposalOps: {
+        upsert: [],
+        setStatus: [{ id, status }],
+      },
+      notes: [],
+    });
   }
 
   /** Mark a staged outline consumed in-memory only (no snapshot commit). The
