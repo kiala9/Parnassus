@@ -60,13 +60,13 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     // mirrors the styleSpec line below: base-stream.test.ts passes
     // `ruleStack: {}` via `as never`, so fields can be undefined at runtime.
     const { hard, soft, diagnostic } = input.context.ruleStack;
-    if (hard && hard.length > 0) {
+    if (Array.isArray(hard) && hard.length > 0) {
       lines.push(`## 硬约束（不可违反）`, ...hard.map((rule) => `- ${rule}`), ``);
     }
-    if (soft && soft.length > 0) {
+    if (Array.isArray(soft) && soft.length > 0) {
       lines.push(`## 软性约束（尽量遵循）`, ...soft.map((rule) => `- ${rule}`), ``);
     }
-    if (diagnostic && diagnostic.length > 0) {
+    if (Array.isArray(diagnostic) && diagnostic.length > 0) {
       lines.push(`## 自检要点`, ...diagnostic.map((rule) => `- ${rule}`), ``);
     }
 

@@ -366,4 +366,23 @@ describe("writer renders rule-stack hard/soft/diagnostic (P7-2 P0a)", () => {
     expect(msg).toContain("去 AI 味：转折标记词全章 ≤ 每 3000 字 1 次");
     expect(msg.indexOf("## 硬约束（不可违反）")).toBeLessThan(msg.indexOf("## 已选上下文"));
   });
+
+  it("ignores malformed non-array hard/soft/diagnostic rule-stack fields", () => {
+    const writer = new WriterAgent();
+    expect(() => {
+      (writer as unknown as { buildUserMessage(i: unknown): string }).buildUserMessage({
+        targetWords: 3000,
+        memo: "本章备忘",
+        context: {
+          ...buildComposerOutput(),
+          ruleStack: {
+            hard: "禁止揭露黑钥匙来源（保密令）",
+            soft: { length: 1 },
+            diagnostic: true,
+            styleSpec: [],
+          },
+        } as never,
+      });
+    }).not.toThrow();
+  });
 });
