@@ -12,6 +12,7 @@ import {
   type ContinuityAuditorInput,
   type RuntimeState,
   type StatePatchProposal,
+  isContinuitySettled,
 } from "@muses/writing-contracts";
 import { Router } from "../routing/router.js";
 import { ContinuityAuditError } from "./continuity-gate.js";
@@ -182,15 +183,25 @@ function registerContinuityAuditor(
 }
 
 type ContinuityPendingProbe = {
+  readonly pendingContinuityAudit?: ContinuityAuditReview;
   readonly pendingContinuityFailure?: {
     readonly failureClass: ContinuityAuditFailureClass;
     readonly reason?: string;
     readonly chapterRange: { readonly from: number; readonly to: number };
   };
+  readonly continuitySkipped: boolean;
 };
+
+function pendingReview(pipeline: Pipeline): ContinuityAuditReview | undefined {
+  return (pipeline as unknown as ContinuityPendingProbe).pendingContinuityAudit;
+}
 
 function pendingFailure(pipeline: Pipeline): ContinuityPendingProbe["pendingContinuityFailure"] {
   return (pipeline as unknown as ContinuityPendingProbe).pendingContinuityFailure;
+}
+
+function continuitySkipped(pipeline: Pipeline): boolean {
+  return (pipeline as unknown as ContinuityPendingProbe).continuitySkipped;
 }
 
 describe("Pipeline continuity gate scheduling (Ship 3.2)", () => {
@@ -309,5 +320,99 @@ describe("Pipeline.runContinuityGate (Ship 3.3)", () => {
     expect(result).toEqual({ blocked: true });
     expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
     expect(pendingFailure(pipeline)?.failureClass).toBe("aborted");
+  });
+});
+
+describe("Pipeline continuity acceptance actions (Ship 3.4)", () => {
+  it("accepts a block issue and settles the pending review", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-block")]),
+    );
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    await pipeline.runContinuityGate([]);
+
+    pipeline.acceptContinuityIssue("ci-block", "author accepts risk", "author");
+
+    const review = pendingReview(pipeline);
+    expect(review).toBeDefined();
+    expect(isContinuitySettled(review!)).toBe(true);
+    expect(review!.acceptances).toMatchObject([
+      {
+        issueId: "ci-block",
+        decision: "accepted",
+        userNote: "author accepts risk",
+        acceptedAtChapter: 10,
+      },
+    ]);
+  });
+
+  it("accepts every warn issue in bulk without accepting info issues", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange, [
+        makeIssue("ci-warn-1", "warn"),
+        makeIssue("ci-warn-2", "warn"),
+        makeIssue("ci-info", "info"),
+      ]),
+    );
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    await pipeline.runContinuityGate([]);
+
+    pipeline.acceptAllWarnContinuity("author");
+
+    const review = pendingReview(pipeline);
+    expect(review).toBeDefined();
+    expect(isContinuitySettled(review!)).toBe(true);
+    expect(review!.acceptances.map((a) => a.issueId)).toEqual(["ci-warn-1", "ci-warn-2"]);
+  });
+
+  it("rejects skip-once when there is no pending continuity failure", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-block")]),
+    );
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    await pipeline.runContinuityGate([]);
+
+    expect(() => pipeline.skipContinuityGateOnce("skip blocked review", "author"))
+      .toThrow(/pending continuity failure/i);
+  });
+
+  it("allows skip-once after a fail-closed continuity failure", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(registry, () => {
+      throw new ContinuityAuditError("parse_error", "bad continuity JSON");
+    });
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    await pipeline.runContinuityGate([]);
+
+    pipeline.skipContinuityGateOnce("continue this chapter", "author");
+
+    expect(continuitySkipped(pipeline)).toBe(true);
+  });
+
+  it("clears pending continuity state and self-loops when retry is requested", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(registry, () => {
+      throw new ContinuityAuditError("parse_error", "bad continuity JSON");
+    });
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    await pipeline.runContinuityGate([]);
+
+    pipeline.retryContinuityGate();
+
+    expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+    expect(pendingReview(pipeline)).toBeUndefined();
+    expect(pendingFailure(pipeline)).toBeUndefined();
+    expect(continuitySkipped(pipeline)).toBe(false);
   });
 });

@@ -245,6 +245,7 @@ export class Pipeline {
     | { readonly failureClass: ContinuityAuditFailureClass; readonly reason?: string; readonly chapterRange: { from: number; to: number } }
     | undefined = undefined;
   private continuitySkipped = false;
+  private continuitySkipReason: string | undefined = undefined;
   private readonly continuityAuditIntervalChapters: number;
 
   constructor(options: PipelineOptions) {
@@ -313,6 +314,7 @@ export class Pipeline {
       this.pendingContinuityAudit = review;
       this.pendingContinuityFailure = undefined;
       this.continuitySkipped = false;
+      this.continuitySkipReason = undefined;
       if (continuityBlockingIssues(review).length > 0) {
         this.sm.transitionTo("awaiting_continuity_acceptance", "auto");
         return { blocked: true };
@@ -328,9 +330,65 @@ export class Pipeline {
         chapterRange,
       };
       this.continuitySkipped = false;
+      this.continuitySkipReason = undefined;
       this.sm.transitionTo("awaiting_continuity_acceptance", "auto");
       return { blocked: true };
     }
+  }
+
+  acceptContinuityIssue(issueId: string, note?: string, decidedBy = "user"): void {
+    void decidedBy;
+    if (!this.pendingContinuityAudit) {
+      throw new Error("Pipeline.acceptContinuityIssue: no pending continuity audit");
+    }
+    const issue = continuityBlockingIssues(this.pendingContinuityAudit).find(
+      (i) => i.id === issueId,
+    );
+    if (!issue) {
+      throw new Error(`Pipeline.acceptContinuityIssue: no blocking continuity issue ${issueId}`);
+    }
+    this.pendingContinuityAudit = {
+      ...this.pendingContinuityAudit,
+      acceptances: [
+        ...this.pendingContinuityAudit.acceptances,
+        {
+          issueId,
+          decision: "accepted",
+          ...(note !== undefined ? { userNote: note } : {}),
+          acceptedAtChapter: this.chapter(),
+          createdAt: nowIso(),
+        },
+      ],
+    };
+  }
+
+  acceptAllWarnContinuity(decidedBy = "user"): void {
+    if (!this.pendingContinuityAudit) {
+      throw new Error("Pipeline.acceptAllWarnContinuity: no pending continuity audit");
+    }
+    const warnIssues = continuityBlockingIssues(this.pendingContinuityAudit).filter(
+      (i) => i.severity === "warn",
+    );
+    for (const issue of warnIssues) {
+      this.acceptContinuityIssue(issue.id, undefined, decidedBy);
+    }
+  }
+
+  skipContinuityGateOnce(reason: string, decidedBy = "user"): void {
+    void decidedBy;
+    if (!this.pendingContinuityFailure) {
+      throw new Error("Pipeline.skipContinuityGateOnce: no pending continuity failure");
+    }
+    this.continuitySkipped = true;
+    this.continuitySkipReason = reason;
+  }
+
+  retryContinuityGate(): void {
+    this.pendingContinuityAudit = undefined;
+    this.pendingContinuityFailure = undefined;
+    this.continuitySkipped = false;
+    this.continuitySkipReason = undefined;
+    this.sm.transitionTo("awaiting_continuity_acceptance", "user-invoke");
   }
 
   /**
