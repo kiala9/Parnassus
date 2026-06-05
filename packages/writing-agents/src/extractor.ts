@@ -26,14 +26,17 @@ export interface ExtractorOutput {
   readonly plotThreadActivity: ReadonlyArray<unknown>;
   readonly timeMarkers: ReadonlyArray<unknown>;
   readonly physicalState: ReadonlyArray<unknown>;
-  readonly temporalFacts: ReadonlyArray<{
-    subject: string;
-    predicate: string;
-    object: string;
-    evidenceQuote?: string;
-  }>;
+  readonly temporalFacts: ReadonlyArray<TemporalFactCandidate>;
   readonly rawResponse: string;
 }
+
+type TemporalFactCandidate = {
+  subject: string;
+  predicate: string;
+  object: string;
+  evidenceQuote?: string;
+  [key: string]: unknown;
+};
 
 export class ExtractorAgent extends BaseAgent<ExtractorInput, ExtractorOutput> {
   override readonly name: AgentName = "extractor";
@@ -85,21 +88,62 @@ function asArray(value: unknown): ReadonlyArray<unknown> {
 
 function asTemporalFactCandidates(
   value: unknown,
-): ReadonlyArray<{ subject: string; predicate: string; object: string; evidenceQuote?: string }> {
+): ReadonlyArray<TemporalFactCandidate> {
   if (!Array.isArray(value)) return [];
-  const out: { subject: string; predicate: string; object: string; evidenceQuote?: string }[] = [];
+  const out: TemporalFactCandidate[] = [];
   for (const v of value) {
     if (typeof v !== "object" || v === null) continue;
     const o = v as Record<string, unknown>;
     if (typeof o.subject !== "string" || typeof o.predicate !== "string" || typeof o.object !== "string") {
       continue;
     }
-    out.push({
-      subject: o.subject,
+    const base: Record<string, unknown> & {
+      predicate: string;
+      object: string;
+      evidenceQuote?: string;
+    } = {
       predicate: o.predicate,
       object: o.object,
       ...(typeof o.evidenceQuote === "string" ? { evidenceQuote: o.evidenceQuote } : {}),
-    });
+    };
+    for (const [key, extra] of Object.entries(o)) {
+      if (key === "subject" || key === "predicate" || key === "object" || key === "evidenceQuote") {
+        continue;
+      }
+      base[key] = extra;
+    }
+    for (const subject of splitCompoundSubject(o.subject)) {
+      out.push({ subject, ...base });
+    }
   }
   return out;
+}
+
+function splitCompoundSubject(subject: string): string[] {
+  const explicitParts = subject
+    .split(/\s*[、，,&]\s*/u)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (explicitParts.length > 1) return explicitParts;
+
+  for (const separator of ["和", "与"]) {
+    const parts = subject
+      .split(separator)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (parts.length > 1 && parts.every(looksLikeSubjectToken)) {
+      return parts;
+    }
+  }
+
+  return [subject];
+}
+
+function looksLikeSubjectToken(token: string): boolean {
+  const length = Array.from(token).length;
+  return (
+    length <= 12 &&
+    !/[、，,&]/u.test(token) &&
+    (/[A-Za-z0-9]/u.test(token) || length >= 2)
+  );
 }
