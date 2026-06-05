@@ -221,6 +221,25 @@ export type ContinuityPreflightSignal = z.infer<
   typeof ContinuityPreflightSignalSchema
 >;
 
+/**
+ * Bounded long-range packet handed to the LLM continuity auditor (spec §9).
+ * Assembled in writing-core (the gate) and consumed in writing-agents (the
+ * auditor) — so it lives here, the shared contract layer, not in either side.
+ * Not persisted / not validated at a boundary, hence a plain interface.
+ */
+export interface ContinuityAuditorInput {
+  readonly chapterRange: { readonly from: number; readonly to: number };
+  readonly summaries: ReadonlyArray<{ readonly chapter: number; readonly text: string }>;
+  /** Pre-rendered bounded truth slice (current + recent). */
+  readonly truthExcerpt: string;
+  /** Attention-recalled long-range facts relevant to active characters/hooks. */
+  readonly recalledFacts: ReadonlyArray<{ readonly chapter: number; readonly text: string }>;
+  readonly bookRules: string;
+  readonly priorUnresolvedIssues: ReadonlyArray<ContinuityAuditIssue>;
+  /** Deterministic preflight signals — AUXILIARY evidence only, not authority. */
+  readonly preflightSignals: ReadonlyArray<ContinuityPreflightSignal>;
+}
+
 export const ContinuityAuditCacheEntrySchema = z
   .object({
     cacheId: z.string(),

@@ -1,0 +1,140 @@
+/**
+ * Continuity gate helpers (p7-2-ad Ship 3) — pure assembly + cache builders.
+ *
+ * The Pipeline gate (pipeline.ts) uses these to build the bounded auditor packet
+ * (spec §9) and to record durable cache entries (spec §11). Kept pure so they
+ * are unit-testable without a pipeline/runtime.
+ */
+
+import {
+  continuityBlockingIssues,
+  isContinuitySettled,
+  type ContinuityAuditCacheEntry,
+  type ContinuityAuditFailureClass,
+  type ContinuityAuditIssue,
+  type ContinuityAuditReview,
+  type ContinuityAuditorInput,
+  type ContinuityModelTrace,
+  type ContinuityPreflightSignal,
+  type Hook,
+  type RuntimeState,
+  type StoryConflictWarning,
+} from "@muses/writing-contracts";
+import { genId, nowIso } from "../util/id.js";
+
+/** Minimal, decoupled projection of a deterministic preflight signal (§11). */
+export function projectPreflightSignal(
+  w: StoryConflictWarning,
+): ContinuityPreflightSignal {
+  return {
+    id: w.id,
+    kind: w.kind,
+    severity: w.severity,
+    subject: w.subject,
+    predicateFamily: w.predicateFamily,
+    chapters: [...w.chapters],
+    ...(w.explanation ? { explanation: w.explanation } : {}),
+  };
+}
+
+/** Render a compact bounded truth slice for the auditor (characters/hooks/facts). */
+export function renderTruthExcerpt(state: RuntimeState, range: { from: number; to: number }): string {
+  const lines: string[] = [];
+  if (state.characters.length > 0) {
+    lines.push(
+      `角色：${state.characters
+        .map((c) => (c.tags && c.tags.length > 0 ? `${c.name}[${c.tags.join("/")}]` : c.name))
+        .join("、")}`,
+    );
+  }
+  const activeHooks = state.hooks.filter(
+    (h: Hook) => h.status !== "resolved" && h.status !== "deferred",
+  );
+  if (activeHooks.length > 0) {
+    lines.push(`活跃伏笔：${activeHooks.map((h) => `${h.id}=${h.status}`).join(", ")}`);
+  }
+  // Recent canonical facts that overlap or precede the window (long-range memory).
+  const facts = state.temporalFacts
+    .filter((f) => f.sourceChapter <= range.to)
+    .slice(-24)
+    .map((f) => `第${f.sourceChapter}章 ${f.subject} ${f.predicate} ${f.object}`);
+  if (facts.length > 0) {
+    lines.push(`近期事实：`);
+    for (const f of facts) lines.push(`- ${f}`);
+  }
+  return lines.length > 0 ? lines.join("\n") : "(无)";
+}
+
+/**
+ * Assemble the bounded auditor packet. `recalledFacts` are computed by the
+ * caller (attention recall) and injected so this stays pure + decoupled from
+ * the retrieval layer.
+ */
+export function buildContinuityAuditorInput(
+  state: RuntimeState,
+  chapterRange: { from: number; to: number },
+  opts: {
+    readonly preflightWarnings: ReadonlyArray<StoryConflictWarning>;
+    readonly recalledFacts: ReadonlyArray<{ readonly chapter: number; readonly text: string }>;
+  },
+): ContinuityAuditorInput {
+  const summaries = state.summaries
+    .filter((s) => s.chapter >= chapterRange.from && s.chapter <= chapterRange.to)
+    .map((s) => ({ chapter: s.chapter, text: s.events }));
+
+  const priorUnresolvedIssues: ContinuityAuditIssue[] = state.continuityAuditReviews
+    .filter((r) => !isContinuitySettled(r))
+    .flatMap((r) => continuityBlockingIssues(r) as ContinuityAuditIssue[]);
+
+  return {
+    chapterRange,
+    summaries,
+    truthExcerpt: renderTruthExcerpt(state, chapterRange),
+    recalledFacts: [...opts.recalledFacts],
+    bookRules: state.bookBible.bookRules ?? "",
+    priorUnresolvedIssues,
+    preflightSignals: opts.preflightWarnings.map(projectPreflightSignal),
+  };
+}
+
+/** Cache entry for a valid review (spec §11) — preserves preflight signals. */
+export function buildValidContinuityCacheEntry(
+  review: ContinuityAuditReview,
+  preflightWarnings: ReadonlyArray<StoryConflictWarning>,
+  cacheId?: string,
+): ContinuityAuditCacheEntry {
+  return {
+    cacheId: cacheId ?? genId("cac"),
+    reviewId: review.reviewId,
+    chapterRange: review.chapterRange,
+    outcome: "valid",
+    modelTrace: review.modelTrace,
+    preflightSignals: preflightWarnings.map(projectPreflightSignal),
+    curatorParseStatus: "unparsed",
+    proposalIds: [],
+    createdAt: nowIso(),
+  };
+}
+
+/** Cache entry for a fail-closed or skip-once run (spec §8). */
+export function buildClosedContinuityCacheEntry(args: {
+  readonly cacheId?: string;
+  readonly chapterRange: { from: number; to: number };
+  readonly outcome: "failed" | "skipped";
+  readonly failureClass: ContinuityAuditFailureClass;
+  readonly reason?: string;
+  readonly modelTrace?: ContinuityModelTrace;
+}): ContinuityAuditCacheEntry {
+  return {
+    cacheId: args.cacheId ?? genId("cac"),
+    chapterRange: args.chapterRange,
+    outcome: args.outcome,
+    failureClass: args.failureClass,
+    ...(args.reason !== undefined ? { reason: args.reason } : {}),
+    ...(args.modelTrace !== undefined ? { modelTrace: args.modelTrace } : {}),
+    preflightSignals: [],
+    curatorParseStatus: "unparsed",
+    proposalIds: [],
+    createdAt: nowIso(),
+  };
+}

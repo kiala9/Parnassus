@@ -18,7 +18,7 @@ import {
   type ContinuityAuditFailureClass,
   type ContinuityAuditIssue,
   type ContinuityAuditReview,
-  type ContinuityPreflightSignal,
+  type ContinuityAuditorInput,
 } from "@muses/writing-contracts";
 import { genId, nowIso, type AgentContext } from "@muses/writing-core";
 import { BaseAgent, extractJsonObject } from "./base.js";
@@ -26,22 +26,7 @@ import { BaseAgent, extractJsonObject } from "./base.js";
 /** Stamped into every review's modelTrace; matches auditor-consistency.md. */
 export const CONTINUITY_AUDITOR_PROMPT_VERSION = "0.1.0";
 
-/**
- * Bounded long-range packet (spec §9). Ship 3 assembles this from RuntimeState
- * + attention recall + deterministic preflight; Ship 2 only renders + parses.
- */
-export interface ContinuityAuditorInput {
-  readonly chapterRange: { readonly from: number; readonly to: number };
-  readonly summaries: ReadonlyArray<{ readonly chapter: number; readonly text: string }>;
-  /** Pre-rendered bounded truth slice (current + recent). */
-  readonly truthExcerpt: string;
-  /** Attention-recalled long-range facts relevant to active characters/hooks. */
-  readonly recalledFacts: ReadonlyArray<{ readonly chapter: number; readonly text: string }>;
-  readonly bookRules: string;
-  readonly priorUnresolvedIssues: ReadonlyArray<ContinuityAuditIssue>;
-  /** Deterministic preflight signals — AUXILIARY evidence only, not authority. */
-  readonly preflightSignals: ReadonlyArray<ContinuityPreflightSignal>;
-}
+export type { ContinuityAuditorInput };
 
 /** Thrown by parseResponse so the Ship 3 gate can record a fail-closed entry. */
 export class ContinuityAuditError extends Error {
