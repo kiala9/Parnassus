@@ -105,6 +105,26 @@ declare global {
         set: (cfg: RouterConfig) => Promise<{ ok: true }>
         onUpdated: (cb: (cfg: RouterConfig) => void) => () => void
       }
+      continuityAudit: {
+        get: () => Promise<{ intervalChapters: number }>
+        set: (cfg: { intervalChapters: number }) => Promise<{ ok: true }>
+        runNow: () => Promise<unknown>
+        resolveGate: (payload: {
+          runId: string
+          action: 'accept-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve'
+          issueId?: string
+          note?: string
+          reason?: string
+        }) => Promise<void>
+        onGateUpdated: (
+          cb: (p: {
+            runId: string
+            chapter: number
+            phase: string
+            pending: unknown
+          }) => void,
+        ) => () => void
+      }
       runs: {
         list: () => Promise<IpcResponse['runs:list']>
         read: (runId: string) => Promise<IpcResponse['runs:read']>

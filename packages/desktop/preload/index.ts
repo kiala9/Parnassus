@@ -208,6 +208,35 @@ const api = {
       return () => ipcRenderer.removeListener('event:routing-updated', handler)
     },
   },
+  continuityAudit: {
+    get: (): Promise<{ intervalChapters: number }> => ipcRenderer.invoke('continuity:get-config'),
+    set: (cfg: { intervalChapters: number }): Promise<{ ok: true }> =>
+      ipcRenderer.invoke('continuity:set-config', cfg),
+    runNow: (): Promise<unknown> => ipcRenderer.invoke('continuity:run-now'),
+    resolveGate: (payload: {
+      runId: string
+      action: 'accept-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve'
+      issueId?: string
+      note?: string
+      reason?: string
+    }): Promise<void> =>
+      ipcRenderer.invoke('continuity:resolve-gate', payload),
+    onGateUpdated: (
+      cb: (p: {
+        runId: string
+        chapter: number
+        phase: string
+        pending: unknown
+      }) => void,
+    ): (() => void) => {
+      const handler = (
+        _e: unknown,
+        p: { runId: string; chapter: number; phase: string; pending: unknown },
+      ) => cb(p)
+      ipcRenderer.on('event:continuity-audit-gate', handler)
+      return () => ipcRenderer.removeListener('event:continuity-audit-gate', handler)
+    },
+  },
   runs: {
     list: (): Promise<IpcResponse['runs:list']> =>
       ipcRenderer.invoke('runs:list'),

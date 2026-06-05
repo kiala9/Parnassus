@@ -592,6 +592,18 @@ export interface IpcRequest {
   // P6-3a: run archive reads
   'runs:list':                void
   'runs:read':                { runId: string }
+
+  // P7-2-ad: Continuity Audit Gate
+  'continuity:get-config':    void
+  'continuity:set-config':    { intervalChapters: number }
+  'continuity:run-now':       void
+  'continuity:resolve-gate':  {
+    runId: string
+    action: 'accept-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve'
+    issueId?: string
+    note?: string
+    reason?: string
+  }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -727,6 +739,12 @@ export interface IpcResponse {
   // P6-3a: run archive reads
   'runs:list':                RunIndexEntry[]
   'runs:read':                { meta: RunMeta; events: RunArchiveEvent[] }
+
+  // P7-2-ad: Continuity Audit Gate
+  'continuity:get-config':    { intervalChapters: number }
+  'continuity:set-config':    { ok: true }
+  'continuity:run-now':       unknown
+  'continuity:resolve-gate':  void
 }
 
 export type IpcChannel = keyof IpcRequest
@@ -743,6 +761,14 @@ export interface RendererEvents {
   'event:log': LogLine
   'window:maximized-change': boolean
   'event:skills-changed': void
+
+  // P7-2-ad: Continuity Audit Gate
+  'event:continuity-audit-gate': {
+    runId: string
+    chapter: number
+    phase: string
+    pending: unknown
+  }
 
   // P1
   'event:pipeline-phase': {
