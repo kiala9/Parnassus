@@ -529,7 +529,7 @@ describe("consistencyPreflight", () => {
   });
 
   it("recognizes entry/arrival verbs as location transitions, not state (defect B)", () => {
-    for (const verb of ["跨进", "跨入", "走进", "迈入", "步入", "进去", "进入", "来到", "前往", "抵达"]) {
+    for (const verb of ["跨进", "跨入", "走进", "迈入", "步入", "踏入", "闯入", "进去", "进入", "来到", "前往", "抵达"]) {
       expect(transitionFamilyOf(verb)).toBe("location");
       // an entry verb must never also become a competing 位于-style location STATE
       expect(classifyPredicateFamily(verb)).toBeUndefined();
