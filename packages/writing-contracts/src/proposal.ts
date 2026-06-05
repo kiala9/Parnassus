@@ -53,6 +53,53 @@ export const CrossVersionWarningSchema = z.object({
 
 export type CrossVersionWarning = z.infer<typeof CrossVersionWarningSchema>;
 
+export const StoryConflictWarningSchema = z.object({
+  id: z.string(),
+  kind: z.enum(["exclusive_state_overlap", "missing_transition"]),
+  severity: z.enum(["block", "warn", "info"]),
+  subject: z.string(),
+  predicateFamily: z.string(),
+  oldFactIds: z.array(z.string()),
+  newFactIds: z.array(z.string()),
+  chapters: z
+    .array(z.number().int().nonnegative())
+    .refine(
+      (chapters) =>
+        chapters.every((chapter, index) =>
+          index === 0 || chapter > (chapters[index - 1] as number),
+        ),
+      { message: "chapters must be sorted and unique" },
+    ),
+  oldObject: z.string().optional(),
+  newObject: z.string().optional(),
+  evidence: z
+    .object({
+      old: z.string().optional(),
+      new: z.string().optional(),
+    })
+    .optional(),
+  explanation: z.string(),
+  suggestedAction: z.string(),
+});
+
+export type StoryConflictWarning = z.infer<typeof StoryConflictWarningSchema>;
+
+/**
+ * P7-2 Ship 3a: a one-glance risk rollup the reconciler derives from
+ * `storyConflictWarnings`. The review UI uses `riskLevel` to colour the
+ * proposal header and `reasons` to spell out why. Decoupled from the raw
+ * warnings so consumers can show a verdict without re-deriving severity.
+ *   - high   : at least one `block` conflict
+ *   - medium : at least one `warn` conflict (no blocks)
+ *   - low    : no conflicts (or only `info`)
+ */
+export const RiskBriefSchema = z.object({
+  riskLevel: z.enum(["low", "medium", "high"]),
+  reasons: z.array(z.string()),
+});
+
+export type RiskBrief = z.infer<typeof RiskBriefSchema>;
+
 export const StatePatchProposalSchema = z.object({
   proposalId: z.string(),
   generatedAt: z.string(), // ISO 8601
@@ -64,6 +111,11 @@ export const StatePatchProposalSchema = z.object({
   /** Empty array (default) when no slices conflict. Populated by Pipeline
    *  at reconcile-time. UI should surface these to the user before approve. */
   crossVersionWarnings: z.array(CrossVersionWarningSchema).default([]),
+  storyConflictWarnings: z.array(StoryConflictWarningSchema).default([]).optional(),
+  /** P7-2 Ship 3a: one-glance risk rollup derived from storyConflictWarnings.
+   *  Defaulted so pre-Ship-3a proposal literals/builders stay valid; the
+   *  Reconciler overwrites it at parse-time. */
+  riskBrief: RiskBriefSchema.default({ riskLevel: "low", reasons: [] }).optional(),
   decision: ProposalDecisionSchema.default("pending"),
   decidedAt: z.string().optional(),
   decidedBy: z.string().optional(),

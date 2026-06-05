@@ -54,6 +54,9 @@ export {
   matchScore,
   retrieve,
 } from "./memory/retrieval.js";
+export * from "./narrative/attention.js";
+export * from "./narrative/predicate-family.js";
+export * from "./narrative/consistency-preflight.js";
 export {
   type CompileContextInput,
   compileContext,

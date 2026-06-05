@@ -52,6 +52,24 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
       ``,
     ];
 
+    // P7-2 P0a: render the rule stack the Composer already produces.
+    // hard/soft/diagnostic were silently dropped — only styleSpec was
+    // rendered — so secret-protection / hook-payoff / no-state-mutation
+    // constraints never reached the Writer prompt. hard first (most
+    // prominent), before styleSpec + the loose context. The `xs &&` guard
+    // mirrors the styleSpec line below: base-stream.test.ts passes
+    // `ruleStack: {}` via `as never`, so fields can be undefined at runtime.
+    const { hard, soft, diagnostic } = input.context.ruleStack;
+    if (Array.isArray(hard) && hard.length > 0) {
+      lines.push(`## 硬约束（不可违反）`, ...hard.map((rule) => `- ${rule}`), ``);
+    }
+    if (Array.isArray(soft) && soft.length > 0) {
+      lines.push(`## 软性约束（尽量遵循）`, ...soft.map((rule) => `- ${rule}`), ``);
+    }
+    if (Array.isArray(diagnostic) && diagnostic.length > 0) {
+      lines.push(`## 自检要点`, ...diagnostic.map((rule) => `- ${rule}`), ``);
+    }
+
     // Subproject G-2: style-spec rules rendered by the Composer from
     // the frozen baseline. Placed BEFORE the loose context so the model
     // anchors voice before reading character/hook material.

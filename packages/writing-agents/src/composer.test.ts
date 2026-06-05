@@ -307,6 +307,128 @@ describe("ComposerAgent — Subproject G output", () => {
   });
 });
 
+describe("ComposerAgent — P7-2 Ship 3a open-conflict diagnostics", () => {
+  function conflictFact(
+    over: Partial<RuntimeState["temporalFacts"][number]> = {},
+  ): RuntimeState["temporalFacts"][number] {
+    return {
+      id: "tf-x",
+      subject: "林烬",
+      predicate: "持有",
+      object: "木剑",
+      validFrom: 1,
+      validUntil: null,
+      sourceChapter: 1,
+      provenance: "extracted",
+      confidence: 0.8,
+      status: "candidate",
+      ...over,
+    };
+  }
+
+  function stateWith(
+    facts: RuntimeState["temporalFacts"],
+    currentChapter = 4,
+  ): RuntimeState {
+    return {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter },
+      characters: [
+        {
+          id: "char-lin",
+          name: "林烬",
+          role: "protagonist",
+          tags: [],
+          aliases: [],
+          knownInfo: [],
+          unknownInfo: [],
+        },
+      ],
+      temporalFacts: facts,
+    };
+  }
+
+  it("surfaces a candidate-status conflicting fact as a Chinese diagnostic line", async () => {
+    const composer = new ComposerAgent();
+    const state = stateWith([
+      conflictFact({ id: "tf-a", object: "木剑", status: "candidate" }),
+      conflictFact({ id: "tf-b", object: "黑钥匙", status: "candidate" }),
+    ]);
+    const result = (await composer.invoke(
+      { plan: buildPlan(), runtimeState: state },
+      buildCtx(),
+    )) as ComposerOutput;
+    const conflictLines = result.ruleStack.diagnostic.filter((line) =>
+      line.startsWith("注意："),
+    );
+    expect(conflictLines).toHaveLength(1);
+    expect(conflictLines[0]).toContain("林烬");
+    expect(conflictLines[0]).toContain("possession");
+    expect(conflictLines[0]).toContain("本章有争议");
+  });
+
+  it("also surfaces contested-status facts", async () => {
+    const composer = new ComposerAgent();
+    const state = stateWith([
+      conflictFact({ id: "tf-a", object: "木剑", status: "contested" }),
+    ]);
+    const result = (await composer.invoke(
+      { plan: buildPlan(), runtimeState: state },
+      buildCtx(),
+    )) as ComposerOutput;
+    expect(
+      result.ruleStack.diagnostic.some((l) => l.startsWith("注意：")),
+    ).toBe(true);
+  });
+
+  it("does not surface canonical (settled) facts", async () => {
+    const composer = new ComposerAgent();
+    const state = stateWith([
+      conflictFact({ id: "tf-a", object: "木剑", status: "canonical" }),
+      conflictFact({ id: "tf-b", object: "黑钥匙", status: "canonical" }),
+    ]);
+    const result = (await composer.invoke(
+      { plan: buildPlan(), runtimeState: state },
+      buildCtx(),
+    )) as ComposerOutput;
+    expect(
+      result.ruleStack.diagnostic.some((l) => l.startsWith("注意：")),
+    ).toBe(false);
+    // the always-on diagnostic entry is still present
+    expect(result.ruleStack.diagnostic.length).toBeGreaterThan(0);
+  });
+
+  it("does not surface expired candidate facts", async () => {
+    const composer = new ComposerAgent();
+    const state = stateWith([
+      conflictFact({ id: "tf-a", object: "木剑", status: "candidate", validUntil: 2 }),
+    ]);
+    const result = (await composer.invoke(
+      { plan: buildPlan(), runtimeState: state },
+      buildCtx(),
+    )) as ComposerOutput;
+    expect(
+      result.ruleStack.diagnostic.some((l) => l.startsWith("注意：")),
+    ).toBe(false);
+  });
+
+  it("emits one line per (subject, predicateFamily) group, de-duplicated", async () => {
+    const composer = new ComposerAgent();
+    const state = stateWith([
+      conflictFact({ id: "tf-a", subject: "林烬", predicate: "持有", object: "木剑", status: "candidate" }),
+      conflictFact({ id: "tf-b", subject: "林烬", predicate: "拥有", object: "黑钥匙", status: "candidate" }),
+      conflictFact({ id: "tf-c", subject: "苏清", predicate: "位于", object: "青阳殿", status: "candidate" }),
+    ]);
+    const result = (await composer.invoke(
+      { plan: buildPlan(), runtimeState: state },
+      buildCtx(),
+    )) as ComposerOutput;
+    const conflictLines = result.ruleStack.diagnostic.filter((l) => l.startsWith("注意："));
+    // 林烬/possession (持有+拥有 collapse) + 苏清/location = 2 lines
+    expect(conflictLines).toHaveLength(2);
+  });
+});
+
 describe("composer delegates to compileContext (PM-3)", () => {
   it("contextPackage.relevantFacts is populated from compiled facts", async () => {
     const state = {

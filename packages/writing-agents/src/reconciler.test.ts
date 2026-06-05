@@ -1,6 +1,26 @@
 import { describe, it, expect } from 'vitest'
-import { coerceDeltaEnums, liftTemporalFactCandidates } from './reconciler.js'
-import { RuntimeStateDeltaSchema, type RuntimeStateDelta } from '@muses/writing-contracts'
+import {
+  EventBus,
+  MockAgentRuntime,
+  type AgentContext,
+  type AgentRuntimeResult,
+} from '@muses/writing-core'
+import {
+  emptyRuntimeState,
+  RuntimeStateDeltaSchema,
+  type ResolvedRoute,
+  type RuntimeState,
+  type RuntimeStateDelta,
+  type StoryConflictWarning,
+  type TemporalFact,
+} from '@muses/writing-contracts'
+import {
+  coerceDeltaEnums,
+  computeRiskBrief,
+  liftTemporalFactCandidates,
+  ReconcilerAgent,
+} from './reconciler.js'
+import type { ExtractorOutput } from './extractor.js'
 
 describe('coerceDeltaEnums', () => {
   it('no-op on already-valid delta', () => {
@@ -196,5 +216,367 @@ describe("liftTemporalFactCandidates", () => {
     const delta: RuntimeStateDelta = RuntimeStateDeltaSchema.parse({ chapter: 5 });
     const out = liftTemporalFactCandidates(delta, undefined as never, 5);
     expect(out).toBe(delta);
+  });
+});
+
+function warning(over: Partial<StoryConflictWarning> = {}): StoryConflictWarning {
+  return {
+    id: "scw-1",
+    kind: "exclusive_state_overlap",
+    severity: "warn",
+    subject: "林烬",
+    predicateFamily: "possession",
+    oldFactIds: ["tf-old"],
+    newFactIds: ["tf-new"],
+    chapters: [1, 3],
+    explanation: "x",
+    suggestedAction: "y",
+    ...over,
+  };
+}
+
+describe("computeRiskBrief", () => {
+  it("is low with no conflicts", () => {
+    expect(computeRiskBrief([])).toEqual({ riskLevel: "low", reasons: [] });
+  });
+
+  it("is low when only info conflicts are present", () => {
+    const brief = computeRiskBrief([warning({ severity: "info" })]);
+    expect(brief.riskLevel).toBe("low");
+    expect(brief.reasons).toHaveLength(1);
+  });
+
+  it("is medium when a warn conflict is present", () => {
+    const brief = computeRiskBrief([warning({ severity: "warn" })]);
+    expect(brief.riskLevel).toBe("medium");
+    expect(brief.reasons[0]).toContain("林烬");
+    expect(brief.reasons[0]).toContain("possession");
+  });
+
+  it("is high when any block conflict is present, even mixed with warn", () => {
+    const brief = computeRiskBrief([
+      warning({ id: "a", severity: "warn" }),
+      warning({ id: "b", severity: "block" }),
+    ]);
+    expect(brief.riskLevel).toBe("high");
+    expect(brief.reasons).toEqual([
+      "林烬 的 possession 有冲突（第 1/3 章）（×2）",
+    ]);
+  });
+
+  it("deduplicates repeated reasons and appends the duplicate count", () => {
+    const brief = computeRiskBrief([
+      warning({ id: "a", subject: "林秋", predicateFamily: "location", chapters: [20, 21] }),
+      warning({ id: "b", subject: "林秋", predicateFamily: "location", chapters: [20, 21] }),
+      warning({ id: "c", subject: "林秋", predicateFamily: "location", chapters: [20, 21] }),
+      warning({ id: "d", subject: "林秋", predicateFamily: "location", chapters: [20, 21] }),
+    ]);
+    expect(brief.riskLevel).toBe("medium");
+    expect(brief.reasons).toEqual([
+      "林秋 的 location 有冲突（第 20/21 章）（×4）",
+    ]);
+  });
+});
+
+function okResult(content: string): AgentRuntimeResult {
+  return {
+    content,
+    sessionId: "reconciler-test-session",
+    tokens: { prompt: 1, completion: 1 },
+  };
+}
+
+function buildCtx(runtime: MockAgentRuntime): AgentContext {
+  const route: ResolvedRoute = {
+    provider: "mock",
+    model: "mock-model",
+    temperature: 0.5,
+    matched: true,
+  };
+  return {
+    runtime,
+    bus: new EventBus(),
+    bookId: "book-reconciler-test",
+    chapter: 3,
+    stage: "reconciling",
+    route,
+  };
+}
+
+function temporalFact(over: Partial<TemporalFact> = {}): TemporalFact {
+  return {
+    id: "tf-old",
+    subject: "林烬",
+    predicate: "位于",
+    object: "木剑",
+    validFrom: 1,
+    validUntil: null,
+    sourceChapter: 1,
+    provenance: "extracted",
+    confidence: 0.8,
+    status: "canonical",
+    ...over,
+  };
+}
+
+function truthWith(facts: TemporalFact[]): RuntimeState {
+  return {
+    ...emptyRuntimeState(),
+    characters: [
+      {
+        id: "char-lin",
+        name: "林烬",
+        role: "protagonist",
+        tags: [],
+        aliases: [],
+        knownInfo: [],
+        unknownInfo: [],
+      },
+    ],
+    temporalFacts: facts,
+  };
+}
+
+function candidatesForTemporalFact(object: string): ExtractorOutput {
+  return {
+    chapter: 3,
+    characterActions: [],
+    locationChanges: [],
+    resourceChanges: [],
+    relationshipChanges: [],
+    emotionChanges: [],
+    informationFlow: [],
+    plotThreadActivity: [],
+    timeMarkers: [],
+    physicalState: [],
+    temporalFacts: [
+      {
+        subject: "林烬",
+        predicate: "位于",
+        object,
+        evidenceQuote: `林烬位于${object}`,
+      },
+    ],
+    rawResponse: "{}",
+  };
+}
+
+describe("ReconcilerAgent consistency preflight", () => {
+  it("attaches missing-transition warnings and lifts conflicting new facts as candidates", async () => {
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
+      okResult(JSON.stringify({
+        chapter: 3,
+        delta: { chapter: 3, notes: [] },
+        rationale: "test",
+      })),
+    );
+    const agent = new ReconcilerAgent();
+
+    const proposal = await agent.invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth: truthWith([temporalFact({ object: "木剑" })]),
+    }, buildCtx(runtime));
+
+    expect(proposal.storyConflictWarnings).toHaveLength(1);
+    expect(proposal.storyConflictWarnings[0]).toMatchObject({
+      kind: "missing_transition",
+      severity: "warn",
+      subject: "林烬",
+      predicateFamily: "location",
+      oldFactIds: ["tf-old"],
+      oldObject: "木剑",
+      newObject: "黑钥匙",
+    });
+    expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("candidate");
+    expect(proposal.riskBrief).toMatchObject({ riskLevel: "medium" });
+    expect(proposal.riskBrief?.reasons).toHaveLength(1);
+  });
+
+  it("keeps transitioned exclusive-state changes canonical", async () => {
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
+      okResult(JSON.stringify({
+        chapter: 3,
+        delta: { chapter: 3, notes: [] },
+        rationale: "test",
+      })),
+    );
+
+    const proposal = await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth: truthWith([
+        temporalFact({ id: "tf-old", object: "木剑", validFrom: 1 }),
+        temporalFact({
+          id: "tf-transition",
+          predicate: "离开",
+          object: "木剑",
+          validFrom: 2,
+          sourceChapter: 2,
+        }),
+      ]),
+    }, buildCtx(runtime));
+
+    expect(proposal.storyConflictWarnings).toEqual([]);
+    expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("canonical");
+    expect(proposal.riskBrief).toEqual({ riskLevel: "low", reasons: [] });
+  });
+
+  it("does not warn or downgrade when the old object is the same", async () => {
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
+      okResult(JSON.stringify({
+        chapter: 3,
+        delta: { chapter: 3, notes: [] },
+        rationale: "test",
+      })),
+    );
+
+    const proposal = await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth: truthWith([temporalFact({ object: "黑钥匙" })]),
+    }, buildCtx(runtime));
+
+    expect(proposal.storyConflictWarnings).toEqual([]);
+    expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("canonical");
+    expect(proposal.riskBrief).toEqual({ riskLevel: "low", reasons: [] });
+  });
+
+  it("does not warn or downgrade when the old fact is expired", async () => {
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
+      okResult(JSON.stringify({
+        chapter: 3,
+        delta: { chapter: 3, notes: [] },
+        rationale: "test",
+      })),
+    );
+
+    const proposal = await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth: truthWith([temporalFact({ object: "木剑", validUntil: 2 })]),
+    }, buildCtx(runtime));
+
+    expect(proposal.storyConflictWarnings).toEqual([]);
+    expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("canonical");
+  });
+});
+
+describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
+  // Capture the user message the reconciler hands the runtime so we can assert
+  // on the prompt shape without exposing the protected buildUserMessage.
+  function captureUserMessage(): { runtime: MockAgentRuntime; get: () => string } {
+    let captured = "";
+    const runtime = new MockAgentRuntime().onAgent("reconciler", (req) => {
+      captured = req.messages
+        .filter((m) => m.role === "user")
+        .map((m) => m.content)
+        .join("\n");
+      return okResult(JSON.stringify({ chapter: 3, delta: { chapter: 3, notes: [] }, rationale: "ok" }));
+    });
+    return { runtime, get: () => captured };
+  }
+
+  function bigLedger(count: number): TemporalFact[] {
+    const facts: TemporalFact[] = [];
+    for (let i = 0; i < count; i++) {
+      facts.push(temporalFact({
+        id: `tf-bulk-${i}`,
+        subject: `配角${i}`,
+        predicate: "持有",
+        object: `物品${i}`,
+      }));
+    }
+    return facts;
+  }
+
+  it("small book (<50 facts): keeps the full-JSON truth dump byte-for-byte", async () => {
+    const cap = captureUserMessage();
+    const currentTruth = truthWith([temporalFact({ object: "木剑" })]);
+    await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth,
+    }, buildCtx(cap.runtime));
+
+    const prompt = cap.get();
+    expect(prompt).toContain("## 当前 truth 完整内容");
+    // The exact JSON.stringify(currentTruth, null, 2) block must be present.
+    expect(prompt).toContain(JSON.stringify(currentTruth, null, 2));
+  });
+
+  it("large book (>=50 facts): drops the full-JSON dump for a bounded packet", async () => {
+    const cap = captureUserMessage();
+    const facts = bigLedger(80);
+    const currentTruth = truthWith(facts);
+    await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth,
+    }, buildCtx(cap.runtime));
+
+    const prompt = cap.get();
+    // No full-JSON dump header, and the giant array is NOT serialized whole.
+    expect(prompt).not.toContain("## 当前 truth 完整内容");
+    expect(prompt).not.toContain(JSON.stringify(currentTruth, null, 2));
+    // A bounded "相关事实" packet header is present instead.
+    expect(prompt).toContain("## 相关事实");
+    // The packet must be far smaller than dumping all 80 facts as JSON.
+    const fullDumpLen = JSON.stringify(currentTruth, null, 2).length;
+    expect(prompt.length).toBeLessThan(fullDumpLen);
+  });
+
+  it("large book: the packet recalls facts for the chapter's involved subjects", async () => {
+    const cap = captureUserMessage();
+    // 60 noise facts about 配角N + one live fact about 林烬 (the candidate subject)
+    const facts = [
+      ...bigLedger(60),
+      temporalFact({ id: "tf-lin", subject: "林烬", predicate: "持有", object: "木剑" }),
+    ];
+    const currentTruth = truthWith(facts);
+    await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"), // subject 林烬
+      currentTruth,
+    }, buildCtx(cap.runtime));
+
+    const prompt = cap.get();
+    // 林烬's live木剑 fact (same subject as the candidate) must surface.
+    expect(prompt).toContain("林烬");
+    expect(prompt).toContain("木剑");
+  });
+
+  it("tolerates legacy currentTruth objects without temporalFacts", async () => {
+    const cap = captureUserMessage();
+    const currentTruth = truthWith([]) as unknown as Omit<RuntimeState, "temporalFacts">;
+    delete (currentTruth as Partial<RuntimeState>).temporalFacts;
+
+    await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth: currentTruth as RuntimeState,
+    }, buildCtx(cap.runtime));
+
+    expect(cap.get()).toContain("## 当前 truth 完整内容");
+  });
+
+  it("large book: packet is capped (does not echo every one of 200 facts)", async () => {
+    const cap = captureUserMessage();
+    // 200 facts all about 林烬 so they're all relevant; cap must bound them.
+    const facts: TemporalFact[] = [];
+    for (let i = 0; i < 200; i++) {
+      facts.push(temporalFact({ id: `tf-lin-${i}`, subject: "林烬", predicate: "持有", object: `道具${i}` }));
+    }
+    const currentTruth = truthWith(facts);
+    await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth,
+    }, buildCtx(cap.runtime));
+
+    const prompt = cap.get();
+    // Count how many of the 道具N objects made it in; must be ≤ the ~40 cap.
+    const echoed = facts.filter((f) => prompt.includes(f.object)).length;
+    expect(echoed).toBeLessThanOrEqual(40);
   });
 });

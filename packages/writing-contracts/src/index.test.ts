@@ -11,6 +11,8 @@ import {
   RuntimeStateSchema,
   RuntimeStateDeltaSchema,
   StatePatchProposalSchema,
+  StoryConflictWarningSchema,
+  RiskBriefSchema,
   AuditReportSchema,
   LlmCallEventSchema,
   DegradationEventSchema,
@@ -81,6 +83,132 @@ describe("StatePatchProposal", () => {
       rationale: "test",
     });
     expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.storyConflictWarnings).toEqual([]);
+    }
+  });
+
+  it("accepts story conflict warnings as a sibling to cross-version warnings", () => {
+    const parsed = StatePatchProposalSchema.parse({
+      proposalId: "p-1",
+      generatedAt: "2026-05-20T00:00:00Z",
+      generatedBy: {
+        agent: "reconciler",
+        agentVersion: "0.0.1",
+        promptVersion: "0.0.1",
+        model: "mock-model",
+        provider: "mock",
+      },
+      chapter: 3,
+      jsonDelta: { chapter: 3, summaryAppends: [], notes: [] },
+      diffView: { line: "", table: "", yamlPatch: "" },
+      rationale: "test",
+      crossVersionWarnings: [],
+      storyConflictWarnings: [
+        {
+          id: "scw-1",
+          kind: "exclusive_state_overlap",
+          severity: "warn",
+          subject: "林烬",
+          predicateFamily: "possession",
+          oldFactIds: ["tf-old"],
+          newFactIds: ["tf-new"],
+          chapters: [1, 3],
+          oldObject: "木剑",
+          newObject: "黑钥匙",
+          evidence: { old: "旧证据", new: "新证据" },
+          explanation: "同一 possession 状态冲突",
+          suggestedAction: "人工裁决",
+        },
+      ],
+    });
+
+    expect(parsed.storyConflictWarnings).toHaveLength(1);
+    expect(parsed.crossVersionWarnings).toEqual([]);
+  });
+
+  it("accepts missing_transition story conflict warnings", () => {
+    const parsed = StoryConflictWarningSchema.safeParse({
+      id: "scw-1",
+      kind: "missing_transition",
+      severity: "warn",
+      subject: "林烬",
+      predicateFamily: "possession",
+      oldFactIds: ["tf-old"],
+      newFactIds: ["tf-new"],
+      chapters: [1, 3],
+      explanation: "x",
+      suggestedAction: "x",
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects unknown story conflict kinds", () => {
+    const parsed = StoryConflictWarningSchema.safeParse({
+      id: "scw-1",
+      kind: "unknown_kind",
+      severity: "warn",
+      subject: "林烬",
+      predicateFamily: "possession",
+      oldFactIds: ["tf-old"],
+      newFactIds: ["tf-new"],
+      chapters: [1, 3],
+      explanation: "x",
+      suggestedAction: "x",
+    });
+    expect(parsed.success).toBe(false);
+  });
+});
+
+describe("RiskBrief", () => {
+  it("parses a minimal risk brief", () => {
+    const parsed = RiskBriefSchema.parse({ riskLevel: "high", reasons: ["a", "b"] });
+    expect(parsed.riskLevel).toBe("high");
+    expect(parsed.reasons).toEqual(["a", "b"]);
+  });
+
+  it("rejects an unknown risk level", () => {
+    const parsed = RiskBriefSchema.safeParse({ riskLevel: "critical", reasons: [] });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("defaults to a low/empty brief on a proposal that omits it", () => {
+    const parsed = StatePatchProposalSchema.parse({
+      proposalId: "p-rb",
+      generatedAt: "2026-05-20T00:00:00Z",
+      generatedBy: {
+        agent: "reconciler",
+        agentVersion: "0.0.1",
+        promptVersion: "0.0.1",
+        model: "mock-model",
+        provider: "mock",
+      },
+      chapter: 1,
+      jsonDelta: { chapter: 1, summaryAppends: [], notes: [] },
+      diffView: { line: "", table: "", yamlPatch: "" },
+      rationale: "test",
+    });
+    expect(parsed.riskBrief).toEqual({ riskLevel: "low", reasons: [] });
+  });
+
+  it("accepts an explicit risk brief sibling", () => {
+    const parsed = StatePatchProposalSchema.parse({
+      proposalId: "p-rb2",
+      generatedAt: "2026-05-20T00:00:00Z",
+      generatedBy: {
+        agent: "reconciler",
+        agentVersion: "0.0.1",
+        promptVersion: "0.0.1",
+        model: "mock-model",
+        provider: "mock",
+      },
+      chapter: 1,
+      jsonDelta: { chapter: 1, summaryAppends: [], notes: [] },
+      diffView: { line: "", table: "", yamlPatch: "" },
+      rationale: "test",
+      riskBrief: { riskLevel: "medium", reasons: ["1 个争议"] },
+    });
+    expect(parsed.riskBrief).toEqual({ riskLevel: "medium", reasons: ["1 个争议"] });
   });
 });
 

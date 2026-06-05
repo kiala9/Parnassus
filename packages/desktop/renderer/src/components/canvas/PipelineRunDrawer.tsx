@@ -9,6 +9,7 @@ import { CONTENT_PHASES } from '../right-sidebar/transcript/run-view'
 import { OutputsSection } from './OutputsSection'
 import { SourcesSection } from './SourcesSection'
 import { ReviseGate } from './ReviseGate'
+import { StoryConflictCards } from './StoryConflictCards'
 import { PipelineCounters } from './PipelineCounters'
 import { useChapterCardData } from '../../hooks/use-chapter-card-data'
 import { usePipelineOutputs } from '../../hooks/use-pipeline-outputs'
@@ -295,6 +296,13 @@ function ChapterRunView({
           auditReport={state.reviseGate.auditReport}
           onResolve={onResolveRevise}
           onOpenComments={() => scrollTranscriptStage('writing')}
+        />
+      )}
+
+      {state.storyConflictWarnings && state.storyConflictWarnings.length > 0 && (
+        <StoryConflictCards
+          warnings={state.storyConflictWarnings}
+          onResolve={() => {}}
         />
       )}
 

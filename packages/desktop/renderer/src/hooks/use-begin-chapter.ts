@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { PipelinePhase } from '@muses/writing-contracts'
+import type { PipelinePhase, RiskBrief, StoryConflictWarning } from '@muses/writing-contracts'
 import type {
   ChapterTagLite,
   RendererEvents,
@@ -43,9 +43,17 @@ export interface RunState {
   logTail: string[]
   sources: RendererEvents['event:composer-context']['sources']
   reviseGate: RendererEvents['event:revise-gate-pending'] | null
+  /**
+   * P7-2: narrative-consistency conflicts the Reconciler flagged this run.
+   * Detection is wired end-to-end; one-click truth writeback remains deferred.
+   */
+  storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
+  riskBrief: RiskBrief
   error: { phase: string; message: string; retriable: boolean } | null
   chapterPath: string | null
 }
+
+const LOW_RISK_BRIEF: RiskBrief = { riskLevel: 'low', reasons: [] }
 
 const INITIAL: RunState = {
   runId: null,
@@ -61,6 +69,8 @@ const INITIAL: RunState = {
   logTail: [],
   sources: [],
   reviseGate: null,
+  storyConflictWarnings: [],
+  riskBrief: LOW_RISK_BRIEF,
   error: null,
   chapterPath: null,
 }
@@ -118,7 +128,18 @@ export function useBeginChapter() {
 
     const offGate = window.muses?.events.onGateAutoApproved((g) => {
       setState((s) =>
-        s.runId === g.runId ? { ...s, logTail: s.logTail.slice(-TAIL_MAX + 1) } : s,
+        s.runId === g.runId
+          ? {
+              ...s,
+              logTail: s.logTail.slice(-TAIL_MAX + 1),
+              ...(g.storyConflictWarnings !== undefined
+                ? {
+                    storyConflictWarnings: g.storyConflictWarnings,
+                    riskBrief: g.riskBrief ?? s.riskBrief,
+                  }
+                : {}),
+            }
+          : s,
       )
       pushTail(`auto-approve · ${g.gate}`)
     })
@@ -132,7 +153,13 @@ export function useBeginChapter() {
     const offRevise = window.muses?.events.onReviseGatePending((r) => {
       setState((s) =>
         s.runId === r.runId
-          ? { ...s, status: 'awaiting-revise-decision', reviseGate: r }
+          ? {
+              ...s,
+              status: 'awaiting-revise-decision',
+              reviseGate: r,
+              storyConflictWarnings: r.storyConflictWarnings,
+              riskBrief: r.riskBrief,
+            }
           : s,
       )
       pushTail(`revise gate · ${r.auditReport.totalIssues} issues`)
