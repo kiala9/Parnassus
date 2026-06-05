@@ -53,6 +53,12 @@ export function applyDelta(
     tasteRules: [...(current.tasteRules ?? [])],
     secrets: [...(current.secrets ?? [])],
     stagedOutlines: [...(current.stagedOutlines ?? [])],
+    // p7-2-ad: carry continuity audit buckets forward. `?? []` tolerates
+    // pre-p7-2-ad raw-cast hydrate (no Zod default). The apply logic for the
+    // new continuityAudit* ops lands in Ship 3; Ship 1 only preserves values.
+    continuityAuditReviews: [...(current.continuityAuditReviews ?? [])],
+    continuityAuditCache: [...(current.continuityAuditCache ?? [])],
+    lastValidContinuityAuditChapter: current.lastValidContinuityAuditChapter,
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later

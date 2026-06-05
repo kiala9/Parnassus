@@ -2103,5 +2103,8 @@ function emptyState(): RuntimeState {
     tasteRules: [],
     secrets: [],
     stagedOutlines: [],
+    continuityAuditReviews: [],
+    continuityAuditCache: [],
+    // lastValidContinuityAuditChapter intentionally omitted (optional/undefined).
   };
 }
