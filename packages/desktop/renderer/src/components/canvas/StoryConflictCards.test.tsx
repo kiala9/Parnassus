@@ -12,7 +12,7 @@ afterEach(() => {
 function warning(over: Partial<StoryConflictWarning> = {}): StoryConflictWarning {
   return {
     id: 'scw-1',
-    kind: 'exclusive_state_overlap',
+    kind: 'missing_transition',
     severity: 'warn',
     subject: '林烬',
     predicateFamily: 'possession',
@@ -22,7 +22,7 @@ function warning(over: Partial<StoryConflictWarning> = {}): StoryConflictWarning
     oldObject: '木剑',
     newObject: '黑钥匙',
     evidence: { old: '林烬握着木剑', new: '林烬掏出黑钥匙' },
-    explanation: '同一 possession 状态冲突：旧=木剑(第1章) vs 新=黑钥匙(第3章)。',
+    explanation: '同一 possession 状态缺过渡：旧=木剑(第1章) vs 新=黑钥匙(第3章)。',
     suggestedAction: '人工裁决',
     ...over,
   }
@@ -43,12 +43,27 @@ describe('StoryConflictCards', () => {
         onResolve={() => {}}
       />,
     )
-    expect(screen.getAllByRole('group', { name: /设定冲突/ })).toHaveLength(2)
+    expect(screen.getAllByRole('group', { name: /缺过渡桥段/ })).toHaveLength(2)
   })
 
-  it('maps exclusive_state_overlap to the 设定冲突 kind label', () => {
+  it('maps missing_transition to the 缺过渡桥段 kind label', () => {
     render(<StoryConflictCards warnings={[warning()]} onResolve={() => {}} />)
-    expect(screen.getByText('设定冲突')).toBeInTheDocument()
+    expect(screen.getByText('缺过渡桥段')).toBeInTheDocument()
+  })
+
+  it('renders distinct labels for missing transitions and exclusive overlaps', () => {
+    render(
+      <StoryConflictCards
+        warnings={[
+          warning({ id: 'missing', kind: 'missing_transition' }),
+          warning({ id: 'exclusive', kind: 'exclusive_state_overlap' }),
+        ]}
+        onResolve={() => {}}
+      />,
+    )
+
+    expect(screen.getByRole('group', { name: /缺过渡桥段：林烬/ })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: /设定冲突：林烬/ })).toBeInTheDocument()
   })
 
   it('shows the subject and predicateFamily', () => {
@@ -117,7 +132,7 @@ describe('StoryConflictCards', () => {
     })
     render(<StoryConflictCards warnings={[bare]} onResolve={() => {}} />)
     // header + buttons survive
-    expect(screen.getByText('设定冲突')).toBeInTheDocument()
+    expect(screen.getByText('缺过渡桥段')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '接受新事实' })).toBeInTheDocument()
   })
 })

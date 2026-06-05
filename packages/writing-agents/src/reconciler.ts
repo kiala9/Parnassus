@@ -71,7 +71,8 @@ export class ReconcilerAgent extends BaseAgent<
     // balloons the prompt, so we swap it for a bounded attention packet —
     // facts recalled per chapter-involved subject (capped) + a compact
     // characters/hooks/secrets listing — instead of the whole state tree.
-    if (input.currentTruth.temporalFacts.length < LARGE_LEDGER_FACT_THRESHOLD) {
+    const temporalFacts = input.currentTruth.temporalFacts ?? [];
+    if (temporalFacts.length < LARGE_LEDGER_FACT_THRESHOLD) {
       lines.push(
         `## 当前 truth 完整内容`,
         "```json",
@@ -195,6 +196,8 @@ export function computeRiskBrief(
  */
 function buildAttentionPacket(input: ReconcilerInput): string[] {
   const state = input.currentTruth;
+  const temporalFacts = state.temporalFacts ?? [];
+  const attentionState: RuntimeState = { ...state, temporalFacts };
   const atChapter = input.chapterNumber;
 
   // Subjects this chapter actually touches, from the extractor candidates.
@@ -219,7 +222,7 @@ function buildAttentionPacket(input: ReconcilerInput): string[] {
         atChapter,
         limit: PACKET_FACT_CAP,
       },
-      state,
+      attentionState,
     );
     for (const token of recalled) {
       if (packetFacts.length >= PACKET_FACT_CAP) break;
@@ -239,7 +242,7 @@ function buildAttentionPacket(input: ReconcilerInput): string[] {
 
   const lines: string[] = [
     `## 相关事实（大型 ledger：仅注入与本章候选相关的事实，非完整 JSON）`,
-    `- ledger 共 ${state.temporalFacts.length} 条事实；下列为按注意力召回的至多 ${PACKET_FACT_CAP} 条`,
+    `- ledger 共 ${temporalFacts.length} 条事实；下列为按注意力召回的至多 ${PACKET_FACT_CAP} 条`,
   ];
   if (packetFacts.length === 0) {
     lines.push(`- （本章候选未命中任何在场事实）`);

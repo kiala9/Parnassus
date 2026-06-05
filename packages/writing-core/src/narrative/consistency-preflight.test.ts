@@ -151,6 +151,79 @@ describe("consistencyPreflight", () => {
     expect(out.conflictingNewFactIds.size).toBe(0);
   });
 
+  it("warns when same-subject transition facts are outside the old-to-new window", () => {
+    const oldFact = fact({ id: "tf-old", object: "黑钥匙", validFrom: 10, sourceChapter: 10 });
+    const staleTransition = fact({
+      id: "tf-transition-stale",
+      predicate: "夺走",
+      object: "黑钥匙",
+      validFrom: 9,
+      sourceChapter: 9,
+    });
+    const futureTransition = fact({
+      id: "tf-transition-future",
+      predicate: "夺走",
+      object: "黑钥匙",
+      validFrom: 14,
+      sourceChapter: 14,
+    });
+    const newFact = fact({
+      id: "tf-new",
+      object: "铁匣",
+      validFrom: 13,
+      sourceChapter: 13,
+    });
+
+    const out = consistencyPreflight(
+      [newFact],
+      stateWith([oldFact, staleTransition, futureTransition]),
+      13,
+    );
+
+    expect(out.conflictingNewFactIds.has("tf-new")).toBe(true);
+    expect(out.warnings).toHaveLength(1);
+    expect(out.warnings[0]).toMatchObject({
+      kind: "missing_transition",
+      oldFactIds: ["tf-old"],
+      newFactIds: ["tf-new"],
+    });
+  });
+
+  it("warns when the only in-window transition fact is deprecated or superseded", () => {
+    const oldFact = fact({ id: "tf-old", object: "黑钥匙", validFrom: 10, sourceChapter: 10 });
+    const deprecatedTransition = fact({
+      id: "tf-transition-deprecated",
+      predicate: "夺走",
+      object: "黑钥匙",
+      validFrom: 12,
+      sourceChapter: 12,
+      status: "deprecated",
+    });
+    const supersededTransition = fact({
+      id: "tf-transition-superseded",
+      predicate: "交出",
+      object: "黑钥匙",
+      validFrom: 12,
+      sourceChapter: 12,
+      status: "superseded",
+    });
+    const newFact = fact({
+      id: "tf-new",
+      object: "铁匣",
+      validFrom: 13,
+      sourceChapter: 13,
+    });
+
+    const out = consistencyPreflight(
+      [newFact],
+      stateWith([oldFact, deprecatedTransition, supersededTransition]),
+      13,
+    );
+
+    expect(out.conflictingNewFactIds.has("tf-new")).toBe(true);
+    expect(out.warnings).toHaveLength(1);
+  });
+
   it("warns missing_transition when a possession change lacks a bridge", () => {
     const oldFact = fact({ id: "tf-old", object: "黑钥匙", validFrom: 10, sourceChapter: 10 });
     const newFact = fact({

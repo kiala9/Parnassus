@@ -41,6 +41,7 @@ export interface StoryConflictCardsProps {
 
 const KIND_LABELS: Record<StoryConflictWarning['kind'], string> = {
   exclusive_state_overlap: '设定冲突',
+  missing_transition: '缺过渡桥段',
 }
 
 function kindLabel(kind: StoryConflictWarning['kind']): string {

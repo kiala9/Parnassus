@@ -5,10 +5,12 @@ const FAMILY_KEYWORDS: ReadonlyArray<{
   readonly keywords: readonly string[];
 }> = [
   { family: "possession", keywords: ["拥有", "持有", "握有", "握着", "拿着", "佩戴"] },
-  { family: "location", keywords: ["在", "位于", "身处", "到达", "停留"] },
-  { family: "alive_state", keywords: ["死", "死亡", "丧生", "活着", "存活"] },
+  { family: "location", keywords: ["位于", "身处", "到达", "停留"] },
+  { family: "alive_state", keywords: ["死亡", "丧生", "活着", "存活"] },
   { family: "relationship_stance", keywords: ["忠于", "敌视"] },
 ];
+
+const EXACT_TRANSITION_PREDICATES = ["死"] as const;
 
 const TRANSITION_PREDICATE_KEYWORDS = [
   "背叛",
@@ -25,8 +27,6 @@ const TRANSITION_PREDICATE_KEYWORDS = [
   "交出",
   "告别",
   "离开",
-  "死",
-  "死亡",
   "重伤",
   "受伤",
   "和解",
@@ -39,6 +39,7 @@ const TRANSITION_PREDICATE_KEYWORDS = [
 ] as const;
 
 export function classifyPredicateFamily(predicate: string): PredicateFamily | undefined {
+  if (isTransitionPredicate(predicate)) return undefined;
   for (const { family, keywords } of FAMILY_KEYWORDS) {
     if (keywords.some((keyword) => predicate.includes(keyword))) {
       return family;
@@ -48,5 +49,6 @@ export function classifyPredicateFamily(predicate: string): PredicateFamily | un
 }
 
 export function isTransitionPredicate(predicate: string): boolean {
-  return TRANSITION_PREDICATE_KEYWORDS.some((keyword) => predicate.includes(keyword));
+  return EXACT_TRANSITION_PREDICATES.some((keyword) => predicate === keyword)
+    || TRANSITION_PREDICATE_KEYWORDS.some((keyword) => predicate.includes(keyword));
 }

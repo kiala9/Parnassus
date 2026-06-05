@@ -32,8 +32,10 @@ function hasTransitionBetween(
   return state.temporalFacts.some((fact) =>
     fact.subject === subject
     && isTransitionPredicate(fact.predicate)
+    && fact.status !== "deprecated"
+    && fact.status !== "superseded"
     && fact.validFrom > oldFact.validFrom
-    && fact.validFrom <= newFact.validFrom
+    && fact.validFrom <= newFact.sourceChapter
   );
 }
 

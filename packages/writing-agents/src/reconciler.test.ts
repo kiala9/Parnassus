@@ -531,6 +531,20 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
     expect(prompt).toContain("木剑");
   });
 
+  it("tolerates legacy currentTruth objects without temporalFacts", async () => {
+    const cap = captureUserMessage();
+    const currentTruth = truthWith([]) as unknown as Omit<RuntimeState, "temporalFacts">;
+    delete (currentTruth as Partial<RuntimeState>).temporalFacts;
+
+    await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth: currentTruth as RuntimeState,
+    }, buildCtx(cap.runtime));
+
+    expect(cap.get()).toContain("## 当前 truth 完整内容");
+  });
+
   it("large book: packet is capped (does not echo every one of 200 facts)", async () => {
     const cap = captureUserMessage();
     // 200 facts all about 林烬 so they're all relevant; cap must bound them.
