@@ -23,6 +23,7 @@ export * from "./writer.js";
 export * from "./extractor.js";
 export * from "./reconciler.js";
 export * from "./auditor.js";
+export * from "./continuity-auditor.js";
 export * from "./reviser.js";
 export * from "./consolidator.js";
 export * from "./foundation-reviewer.js";
