@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import type { TemporalFact } from '@muses/writing-contracts'
 import {
   ORIGINAL_WRITER_TEXT,
   beginFullRun,
@@ -80,6 +81,63 @@ describe('pipeline host full chapter run', () => {
     expect(completed.totalTokens.prompt).toBeGreaterThan(0)
     expect(completed.totalTokens.completion).toBeGreaterThan(0)
     expect(completed.totalCostUsd).toBeGreaterThan(0)
+  })
+
+  it('emits empty story conflict fields after a warning run so the renderer can clear stale cards', async () => {
+    const oldLocationFact: TemporalFact = {
+      id: 'tf-old-location',
+      subject: '林秋',
+      predicate: '位于',
+      object: '七号门外',
+      validFrom: 1,
+      validUntil: null,
+      sourceChapter: 1,
+      provenance: 'extracted',
+      confidence: 0.8,
+      status: 'canonical',
+    }
+    const initialState = makeRuntimeStateWithSummaries([1])
+    initialState.temporalFacts = [oldLocationFact]
+    const { runtime } = await createCurrentPipelineBook({ initialState })
+    let extractorCalls = 0
+    runtime.onAgent('extractor', (req) => {
+      extractorCalls += 1
+      const chapter = req.chapter ?? extractorCalls
+      const temporalFacts = extractorCalls === 1
+        ? [{ subject: '林秋', predicate: '位于', object: '七号门内' }]
+        : []
+      return {
+        content: JSON.stringify({ chapter, temporalFacts }),
+        sessionId: `extractor-${extractorCalls}`,
+        tokens: { prompt: 1, completion: 1 },
+        cost: 0.001,
+      }
+    })
+
+    const first = await beginFullRun({ chapter: 2, tag: 'buildup' })
+    await waitForEvent(
+      'event:revise-gate-pending',
+      (payload) => payload.runId === first.runId,
+    )
+    await resolveReviseGate({ runId: first.runId, action: 'skip' })
+    await waitForRunCompleted(first.runId)
+    const warningApproval = eventPayloads('event:gate-auto-approved')
+      .find((payload) => payload.runId === first.runId && payload.gate === 'chapter-proposal')
+    expect(warningApproval?.storyConflictWarnings?.length).toBeGreaterThan(0)
+
+    const second = await beginFullRun({ chapter: 3, tag: 'buildup' })
+    await waitForEvent(
+      'event:revise-gate-pending',
+      (payload) => payload.runId === second.runId,
+    )
+    await resolveReviseGate({ runId: second.runId, action: 'skip' })
+    await waitForRunCompleted(second.runId)
+    const cleanApproval = eventPayloads('event:gate-auto-approved')
+      .find((payload) => payload.runId === second.runId && payload.gate === 'chapter-proposal')
+    expect(cleanApproval).toMatchObject({
+      storyConflictWarnings: [],
+      riskBrief: { riskLevel: 'low', reasons: [] },
+    })
   })
 
   it('archives one stage-exited event per pipeline stage with accumulated llm metadata', async () => {

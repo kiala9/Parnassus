@@ -754,13 +754,21 @@ export interface RendererEvents {
     runId: string
     sources: Array<{ kind: 'chapter' | 'note' | 'archive' | 'style'; label: string }>
   }
-  'event:gate-auto-approved': {
-    runId: string
-    gate: 'plan' | 'consolidation' | 'chapter-proposal' | 'book-bible'
-    chapter: number
-    storyConflictWarnings?: ReadonlyArray<StoryConflictWarning>
-    riskBrief?: RiskBrief
-  }
+  'event:gate-auto-approved':
+    | {
+        runId: string
+        gate: 'chapter-proposal'
+        chapter: number
+        storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
+        riskBrief: RiskBrief
+      }
+    | {
+        runId: string
+        gate: 'plan' | 'consolidation' | 'book-bible'
+        chapter: number
+        storyConflictWarnings?: ReadonlyArray<StoryConflictWarning>
+        riskBrief?: RiskBrief
+      }
   'event:revise-gate-pending': {
     runId: string
     chapter: number

@@ -1799,12 +1799,8 @@ export async function runFullChapter(
       runId,
       gate: 'chapter-proposal',
       chapter: input.chapter,
-      ...(storyConflicts.storyConflictWarnings.length > 0
-        ? {
-            storyConflictWarnings: storyConflicts.storyConflictWarnings,
-            riskBrief: storyConflicts.riskBrief,
-          }
-        : {}),
+      storyConflictWarnings: storyConflicts.storyConflictWarnings,
+      riskBrief: storyConflicts.riskBrief,
     })
 
     const consolidateResult = await maybeConsolidate(
