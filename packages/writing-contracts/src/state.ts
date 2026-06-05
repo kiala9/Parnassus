@@ -15,6 +15,8 @@ import {
   ContinuityAcceptanceSchema,
   ContinuityAuditCacheEntrySchema,
   ContinuityAuditReviewSchema,
+  PredicateKeywordProposalSchema,
+  PredicateKeywordProposalStatusSchema,
 } from "./continuity-audit.js";
 
 // ---------------------------------------------------------------------------
@@ -433,6 +435,12 @@ export const RuntimeStateSchema = z.object({
   continuityAuditCache: z.array(ContinuityAuditCacheEntrySchema).default([]),
 
   /**
+   * p7-2-ad Ship 5: reviewable keyword-table proposals emitted by the Curator.
+   * Optional/default-[] so older truth.json snapshots load unchanged.
+   */
+  predicateKeywordProposals: z.array(PredicateKeywordProposalSchema).default([]),
+
+  /**
    * p7-2-ad: chapter through which a valid continuity audit last passed. Drives
    * the schedule due-check; clamped on rewind. Absent until the first audit.
    */
@@ -543,6 +551,16 @@ export const ContinuityAuditCacheOpsSchema = z.object({
 });
 export type ContinuityAuditCacheOps = z.infer<typeof ContinuityAuditCacheOpsSchema>;
 
+export const PredicateKeywordProposalOpsSchema = z.object({
+  upsert: z.array(PredicateKeywordProposalSchema).default([]),
+  setStatus: z
+    .array(z.object({ id: z.string(), status: PredicateKeywordProposalStatusSchema }))
+    .default([]),
+});
+export type PredicateKeywordProposalOps = z.infer<
+  typeof PredicateKeywordProposalOpsSchema
+>;
+
 /**
  * One consolidation op: remove every summary whose `chapter` is in
  * `removeChapters`, then append `appendSummary` (which should normally
@@ -577,6 +595,7 @@ export const RuntimeStateDeltaSchema = z.object({
   stagedOutlineOps: StagedOutlineOpsSchema.optional(),
   continuityAuditReviewOps: ContinuityAuditReviewOpsSchema.optional(),
   continuityAuditCacheOps: ContinuityAuditCacheOpsSchema.optional(),
+  predicateKeywordProposalOps: PredicateKeywordProposalOpsSchema.optional(),
   notes: z.array(z.string()).default([]),
 });
 
@@ -613,6 +632,7 @@ export function emptyRuntimeState(): RuntimeState {
     stagedOutlines: [],
     continuityAuditReviews: [],
     continuityAuditCache: [],
+    predicateKeywordProposals: [],
     // lastValidContinuityAuditChapter intentionally omitted (optional/undefined).
   };
 }
@@ -674,5 +694,9 @@ export function deltaSliceKeys(delta: RuntimeStateDelta): readonly string[] {
     keys.push(`continuityCache/${c.cacheId}`);
   for (const s of delta.continuityAuditCacheOps?.setCuratorStatus ?? [])
     keys.push(`continuityCache/${s.cacheId}`);
+  for (const p of delta.predicateKeywordProposalOps?.upsert ?? [])
+    keys.push(`proposals/${p.id}`);
+  for (const s of delta.predicateKeywordProposalOps?.setStatus ?? [])
+    keys.push(`proposals/${s.id}`);
   return keys;
 }

@@ -8,6 +8,7 @@ import {
   type TemporalFact,
   type ContinuityAuditReview,
   type ContinuityAuditCacheEntry,
+  type PredicateKeywordProposal,
 } from "@muses/writing-contracts";
 
 function fact(over: Partial<TemporalFact> = {}): TemporalFact {
@@ -375,6 +376,19 @@ const baseCache: ContinuityAuditCacheEntry = {
   proposalIds: [], createdAt: "t",
 };
 
+const baseProposal: PredicateKeywordProposal = {
+  id: "pkp-1",
+  family: "transition",
+  keyword: "转赴",
+  matchMode: "includes",
+  polarity: "transition",
+  scope: "book",
+  confidence: 0.5,
+  examples: [{ reviewId: "cr-1", issueId: "ci-1", chapter: 50 }],
+  status: "proposed",
+  createdAt: "t",
+};
+
 describe("p7-2-ad applyDelta continuity audit ops", () => {
   it("upserts a review then replaces by reviewId", () => {
     const s1 = applyDelta(emptyRuntimeState(), {
@@ -444,5 +458,49 @@ describe("p7-2-ad applyDelta continuity audit ops", () => {
       continuityAuditReviewOps: { upsert: [baseReview], addAcceptance: [] },
     });
     expect(next.continuityAuditReviews).toHaveLength(1);
+  });
+});
+
+describe("p7-2-ad applyDelta predicate keyword proposal ops", () => {
+  it("upserts a proposal then replaces by id", () => {
+    const s1 = applyDelta(emptyRuntimeState(), {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      predicateKeywordProposalOps: { upsert: [baseProposal], setStatus: [] },
+    });
+    expect(s1.predicateKeywordProposals).toHaveLength(1);
+
+    const s2 = applyDelta(s1, {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      predicateKeywordProposalOps: {
+        upsert: [{ ...baseProposal, confidence: 0.8 }],
+        setStatus: [],
+      },
+    });
+    expect(s2.predicateKeywordProposals).toHaveLength(1);
+    expect(s2.predicateKeywordProposals[0]!.confidence).toBe(0.8);
+  });
+
+  it("sets proposal status by id", () => {
+    const start = { ...emptyRuntimeState(), predicateKeywordProposals: [baseProposal] };
+    const next = applyDelta(start, {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      predicateKeywordProposalOps: {
+        upsert: [],
+        setStatus: [{ id: "pkp-1", status: "approved" }],
+      },
+    });
+
+    expect(next.predicateKeywordProposals[0]!.status).toBe("approved");
+  });
+
+  it("does not throw on raw-cast state missing predicateKeywordProposals", () => {
+    const legacy = { ...emptyRuntimeState() } as Record<string, unknown>;
+    delete legacy.predicateKeywordProposals;
+    const next = applyDelta(legacy as unknown as RuntimeState, {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      predicateKeywordProposalOps: { upsert: [baseProposal], setStatus: [] },
+    });
+
+    expect(next.predicateKeywordProposals).toHaveLength(1);
   });
 });

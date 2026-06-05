@@ -58,6 +58,7 @@ export function applyDelta(
     // new continuityAudit* ops lands in Ship 3; Ship 1 only preserves values.
     continuityAuditReviews: [...(current.continuityAuditReviews ?? [])],
     continuityAuditCache: [...(current.continuityAuditCache ?? [])],
+    predicateKeywordProposals: [...(current.predicateKeywordProposals ?? [])],
     lastValidContinuityAuditChapter: current.lastValidContinuityAuditChapter,
   };
 
@@ -247,6 +248,23 @@ export function applyDelta(
         next.continuityAuditCache[idx] = {
           ...next.continuityAuditCache[idx]!,
           curatorParseStatus: s.status,
+        };
+      }
+    }
+  }
+
+  if (delta.predicateKeywordProposalOps) {
+    for (const p of delta.predicateKeywordProposalOps.upsert) {
+      const idx = next.predicateKeywordProposals.findIndex((x) => x.id === p.id);
+      if (idx >= 0) next.predicateKeywordProposals[idx] = p;
+      else next.predicateKeywordProposals.push(p);
+    }
+    for (const s of delta.predicateKeywordProposalOps.setStatus) {
+      const idx = next.predicateKeywordProposals.findIndex((x) => x.id === s.id);
+      if (idx >= 0) {
+        next.predicateKeywordProposals[idx] = {
+          ...next.predicateKeywordProposals[idx]!,
+          status: s.status,
         };
       }
     }

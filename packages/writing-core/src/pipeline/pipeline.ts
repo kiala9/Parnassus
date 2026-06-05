@@ -2383,6 +2383,7 @@ function emptyState(): RuntimeState {
     stagedOutlines: [],
     continuityAuditReviews: [],
     continuityAuditCache: [],
+    predicateKeywordProposals: [],
     // lastValidContinuityAuditChapter intentionally omitted (optional/undefined).
   };
 }

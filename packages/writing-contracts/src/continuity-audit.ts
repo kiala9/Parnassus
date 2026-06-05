@@ -221,6 +221,85 @@ export type ContinuityPreflightSignal = z.infer<
   typeof ContinuityPreflightSignalSchema
 >;
 
+// ---------------------------------------------------------------------------
+// Keyword proposals — reviewable Curator output, never direct code mutation
+// (spec §13).
+// ---------------------------------------------------------------------------
+
+export const PredicateKeywordProposalFamilySchema = z.enum([
+  "location",
+  "possession",
+  "alive_state",
+  "relationship_stance",
+  "knowledge_state",
+  "transition",
+  "ignore",
+]);
+export type PredicateKeywordProposalFamily = z.infer<
+  typeof PredicateKeywordProposalFamilySchema
+>;
+
+export const PredicateKeywordProposalMatchModeSchema = z.enum([
+  "includes",
+  "exact",
+  "prefix",
+  "regex",
+]);
+export type PredicateKeywordProposalMatchMode = z.infer<
+  typeof PredicateKeywordProposalMatchModeSchema
+>;
+
+export const PredicateKeywordProposalPolaritySchema = z.enum([
+  "state",
+  "transition",
+  "exclude",
+]);
+export type PredicateKeywordProposalPolarity = z.infer<
+  typeof PredicateKeywordProposalPolaritySchema
+>;
+
+export const PredicateKeywordProposalScopeSchema = z.enum(["global", "genre", "book"]);
+export type PredicateKeywordProposalScope = z.infer<
+  typeof PredicateKeywordProposalScopeSchema
+>;
+
+export const PredicateKeywordProposalStatusSchema = z.enum([
+  "proposed",
+  "approved",
+  "rejected",
+  "deprecated",
+]);
+export type PredicateKeywordProposalStatus = z.infer<
+  typeof PredicateKeywordProposalStatusSchema
+>;
+
+export const PredicateKeywordProposalExampleSchema = z.object({
+  reviewId: z.string(),
+  issueId: z.string(),
+  chapter: z.number().int().nonnegative(),
+  quote: z.string().optional(),
+});
+export type PredicateKeywordProposalExample = z.infer<
+  typeof PredicateKeywordProposalExampleSchema
+>;
+
+export const PredicateKeywordProposalSchema = z.object({
+  id: z.string(),
+  family: PredicateKeywordProposalFamilySchema,
+  keyword: z.string(),
+  matchMode: PredicateKeywordProposalMatchModeSchema,
+  polarity: PredicateKeywordProposalPolaritySchema,
+  scope: PredicateKeywordProposalScopeSchema,
+  confidence: z.number().min(0).max(1),
+  examples: z.array(PredicateKeywordProposalExampleSchema),
+  status: PredicateKeywordProposalStatusSchema.default("proposed"),
+  curatorNote: z.string().optional(),
+  createdAt: z.string(),
+});
+export type PredicateKeywordProposal = z.infer<
+  typeof PredicateKeywordProposalSchema
+>;
+
 /**
  * Bounded long-range packet handed to the LLM continuity auditor (spec §9).
  * Assembled in writing-core (the gate) and consumed in writing-agents (the

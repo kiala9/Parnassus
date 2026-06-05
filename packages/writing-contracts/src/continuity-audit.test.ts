@@ -9,6 +9,7 @@ import {
   isContinuitySettled,
   ContinuityAuditCacheEntrySchema,
   ContinuityAuditFailureClassSchema,
+  PredicateKeywordProposalSchema,
 } from "./continuity-audit.js";
 import { AgentNameSchema } from "./agent.js";
 import { ROUTABLE_AGENTS, AGENT_META } from "./routing-agents.js";
@@ -279,6 +280,60 @@ describe("continuity audit cache entry", () => {
   });
 });
 
+describe("predicate keyword proposals (Ship 5.1)", () => {
+  it("round-trips a proposed keyword with defaults", () => {
+    const proposal = PredicateKeywordProposalSchema.parse({
+      id: "pkp-1",
+      family: "knowledge_state",
+      keyword: "察觉",
+      matchMode: "includes",
+      polarity: "state",
+      scope: "book",
+      confidence: 0.75,
+      examples: [
+        {
+          reviewId: "cr-1",
+          issueId: "ci-1",
+          chapter: 12,
+          quote: "她终于察觉了真相",
+        },
+      ],
+      createdAt: "2026-06-06T00:00:00.000Z",
+    });
+
+    expect(proposal.status).toBe("proposed");
+    expect(proposal.examples[0]!.quote).toBe("她终于察觉了真相");
+  });
+
+  it("uses the proposal family superset from spec section 13", () => {
+    expect(PredicateKeywordProposalSchema.shape.family.options).toEqual([
+      "location",
+      "possession",
+      "alive_state",
+      "relationship_stance",
+      "knowledge_state",
+      "transition",
+      "ignore",
+    ]);
+  });
+
+  it("rejects confidence outside 0..1", () => {
+    const result = PredicateKeywordProposalSchema.safeParse({
+      id: "pkp-2",
+      family: "transition",
+      keyword: "前往",
+      matchMode: "includes",
+      polarity: "transition",
+      scope: "book",
+      confidence: 1.2,
+      examples: [],
+      createdAt: "2026-06-06T00:00:00.000Z",
+    });
+
+    expect(result.success).toBe(false);
+  });
+});
+
 describe("auditor-consistency routable slot (Ship 1, additive)", () => {
   it("AgentNameSchema accepts the two new names", () => {
     expect(AgentNameSchema.parse("auditor-consistency")).toBe("auditor-consistency");
@@ -346,6 +401,7 @@ describe("continuity audit RuntimeState buckets (Ship 1)", () => {
     const s = emptyRuntimeState();
     expect(s.continuityAuditReviews).toEqual([]);
     expect(s.continuityAuditCache).toEqual([]);
+    expect(s.predicateKeywordProposals).toEqual([]);
     expect(s.lastValidContinuityAuditChapter).toBeUndefined();
   });
 
@@ -353,9 +409,11 @@ describe("continuity audit RuntimeState buckets (Ship 1)", () => {
     const old = emptyRuntimeState() as Record<string, unknown>;
     delete old.continuityAuditReviews;
     delete old.continuityAuditCache;
+    delete old.predicateKeywordProposals;
     const parsed = RuntimeStateSchema.parse(old);
     expect(parsed.continuityAuditReviews).toEqual([]);
     expect(parsed.continuityAuditCache).toEqual([]);
+    expect(parsed.predicateKeywordProposals).toEqual([]);
   });
 
   it("delta carries continuity review + cache ops", () => {
@@ -392,5 +450,30 @@ describe("continuity audit RuntimeState buckets (Ship 1)", () => {
     });
     expect(deltaSliceKeys(delta)).toContain("continuityReviews/cr-1");
     expect(deltaSliceKeys(delta)).toContain("continuityCache/cc-1");
+  });
+
+  it("delta carries predicate keyword proposal upserts and statuses", () => {
+    const delta = RuntimeStateDeltaSchema.parse({
+      chapter: 50,
+      predicateKeywordProposalOps: {
+        upsert: [
+          {
+            id: "pkp-1",
+            family: "transition",
+            keyword: "转赴",
+            matchMode: "includes",
+            polarity: "transition",
+            scope: "book",
+            confidence: 0.5,
+            examples: [{ reviewId: "cr-1", issueId: "ci-1", chapter: 50 }],
+            createdAt: "2026-06-06T00:00:00.000Z",
+          },
+        ],
+        setStatus: [{ id: "pkp-2", status: "approved" }],
+      },
+    });
+
+    expect(deltaSliceKeys(delta)).toContain("proposals/pkp-1");
+    expect(deltaSliceKeys(delta)).toContain("proposals/pkp-2");
   });
 });
