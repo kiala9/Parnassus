@@ -7,6 +7,8 @@ import {
   ContinuityAuditReviewSchema,
   continuityBlockingIssues,
   isContinuitySettled,
+  ContinuityAuditCacheEntrySchema,
+  ContinuityAuditFailureClassSchema,
 } from "./continuity-audit.js";
 
 describe("continuity audit schedule config", () => {
@@ -120,5 +122,44 @@ describe("continuity audit issue + review", () => {
       ],
     };
     expect(isContinuitySettled(ContinuityAuditReviewSchema.parse(settled))).toBe(true);
+  });
+});
+
+describe("continuity audit cache entry", () => {
+  it("round-trips a valid-review cache entry with defaults", () => {
+    const e = ContinuityAuditCacheEntrySchema.parse({
+      cacheId: "cc-1",
+      reviewId: "cr-1",
+      chapterRange: { from: 41, to: 50 },
+      outcome: "valid",
+      createdAt: "2026-06-06T00:00:00.000Z",
+    });
+    expect(e.curatorParseStatus).toBe("unparsed");
+    expect(e.proposalIds).toEqual([]);
+    expect(e.preflightSignalCount).toBe(0);
+  });
+
+  it("round-trips a fail-closed entry with a failure class + reason", () => {
+    const e = ContinuityAuditCacheEntrySchema.parse({
+      cacheId: "cc-2",
+      chapterRange: { from: 51, to: 60 },
+      outcome: "failed",
+      failureClass: "invalid_json",
+      reason: "auditor returned non-JSON",
+      createdAt: "2026-06-06T00:00:00.000Z",
+    });
+    expect(e.outcome).toBe("failed");
+    expect(e.failureClass).toBe("invalid_json");
+  });
+
+  it("enumerates every fail-closed class from spec §8", () => {
+    expect(ContinuityAuditFailureClassSchema.options).toEqual([
+      "provider_failure",
+      "timeout",
+      "aborted",
+      "invalid_json",
+      "empty_review",
+      "parse_error",
+    ]);
   });
 });

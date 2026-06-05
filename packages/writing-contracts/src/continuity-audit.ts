@@ -158,3 +158,47 @@ export function isContinuitySettled(review: ContinuityAuditReview): boolean {
   const accepted = new Set(review.acceptances.map((a) => a.issueId));
   return continuityBlockingIssues(review).every((i) => accepted.has(i.id));
 }
+
+// ---------------------------------------------------------------------------
+// Cache entry — durable audit trail of every gate run (spec §11). Lightweight:
+// it links to a review (when valid) or records a failure/skip. Full reviews
+// live in continuityAuditReviews; this bucket is the queryable history.
+// ---------------------------------------------------------------------------
+
+export const ContinuityAuditFailureClassSchema = z.enum([
+  "provider_failure",
+  "timeout",
+  "aborted",
+  "invalid_json",
+  "empty_review",
+  "parse_error",
+]);
+export type ContinuityAuditFailureClass = z.infer<
+  typeof ContinuityAuditFailureClassSchema
+>;
+
+export const ContinuityAuditCacheEntrySchema = z.object({
+  cacheId: z.string(),
+  /** Present iff outcome === "valid". */
+  reviewId: z.string().optional(),
+  chapterRange: z.object({
+    from: z.number().int().nonnegative(),
+    to: z.number().int().nonnegative(),
+  }),
+  outcome: z.enum(["valid", "failed", "skipped"]),
+  /** Present for outcome "failed" (spec §8 fail classes). */
+  failureClass: ContinuityAuditFailureClassSchema.optional(),
+  /** Free-text reason — required in practice for skip-once. */
+  reason: z.string().optional(),
+  modelTrace: ContinuityModelTraceSchema.optional(),
+  /** How many deterministic-preflight signals covered the same range. */
+  preflightSignalCount: z.number().int().nonnegative().default(0),
+  /** Curator progress over this entry (Ship 5). */
+  curatorParseStatus: z.enum(["unparsed", "parsed", "skipped"]).default("unparsed"),
+  /** Keyword-proposal ids generated from this entry (Ship 5). */
+  proposalIds: z.array(z.string()).default([]),
+  createdAt: z.string(), // ISO 8601
+});
+export type ContinuityAuditCacheEntry = z.infer<
+  typeof ContinuityAuditCacheEntrySchema
+>;
