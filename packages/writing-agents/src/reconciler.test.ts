@@ -417,3 +417,108 @@ describe("ReconcilerAgent consistency preflight", () => {
     expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("canonical");
   });
 });
+
+describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
+  // Capture the user message the reconciler hands the runtime so we can assert
+  // on the prompt shape without exposing the protected buildUserMessage.
+  function captureUserMessage(): { runtime: MockAgentRuntime; get: () => string } {
+    let captured = "";
+    const runtime = new MockAgentRuntime().onAgent("reconciler", (req) => {
+      captured = req.messages
+        .filter((m) => m.role === "user")
+        .map((m) => m.content)
+        .join("\n");
+      return okResult(JSON.stringify({ chapter: 3, delta: { chapter: 3, notes: [] }, rationale: "ok" }));
+    });
+    return { runtime, get: () => captured };
+  }
+
+  function bigLedger(count: number): TemporalFact[] {
+    const facts: TemporalFact[] = [];
+    for (let i = 0; i < count; i++) {
+      facts.push(temporalFact({
+        id: `tf-bulk-${i}`,
+        subject: `配角${i}`,
+        predicate: "持有",
+        object: `物品${i}`,
+      }));
+    }
+    return facts;
+  }
+
+  it("small book (<50 facts): keeps the full-JSON truth dump byte-for-byte", async () => {
+    const cap = captureUserMessage();
+    const currentTruth = truthWith([temporalFact({ object: "木剑" })]);
+    await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth,
+    }, buildCtx(cap.runtime));
+
+    const prompt = cap.get();
+    expect(prompt).toContain("## 当前 truth 完整内容");
+    // The exact JSON.stringify(currentTruth, null, 2) block must be present.
+    expect(prompt).toContain(JSON.stringify(currentTruth, null, 2));
+  });
+
+  it("large book (>=50 facts): drops the full-JSON dump for a bounded packet", async () => {
+    const cap = captureUserMessage();
+    const facts = bigLedger(80);
+    const currentTruth = truthWith(facts);
+    await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth,
+    }, buildCtx(cap.runtime));
+
+    const prompt = cap.get();
+    // No full-JSON dump header, and the giant array is NOT serialized whole.
+    expect(prompt).not.toContain("## 当前 truth 完整内容");
+    expect(prompt).not.toContain(JSON.stringify(currentTruth, null, 2));
+    // A bounded "相关事实" packet header is present instead.
+    expect(prompt).toContain("## 相关事实");
+    // The packet must be far smaller than dumping all 80 facts as JSON.
+    const fullDumpLen = JSON.stringify(currentTruth, null, 2).length;
+    expect(prompt.length).toBeLessThan(fullDumpLen);
+  });
+
+  it("large book: the packet recalls facts for the chapter's involved subjects", async () => {
+    const cap = captureUserMessage();
+    // 60 noise facts about 配角N + one live fact about 林烬 (the candidate subject)
+    const facts = [
+      ...bigLedger(60),
+      temporalFact({ id: "tf-lin", subject: "林烬", predicate: "持有", object: "木剑" }),
+    ];
+    const currentTruth = truthWith(facts);
+    await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"), // subject 林烬
+      currentTruth,
+    }, buildCtx(cap.runtime));
+
+    const prompt = cap.get();
+    // 林烬's live木剑 fact (same subject as the candidate) must surface.
+    expect(prompt).toContain("林烬");
+    expect(prompt).toContain("木剑");
+  });
+
+  it("large book: packet is capped (does not echo every one of 200 facts)", async () => {
+    const cap = captureUserMessage();
+    // 200 facts all about 林烬 so they're all relevant; cap must bound them.
+    const facts: TemporalFact[] = [];
+    for (let i = 0; i < 200; i++) {
+      facts.push(temporalFact({ id: `tf-lin-${i}`, subject: "林烬", predicate: "持有", object: `道具${i}` }));
+    }
+    const currentTruth = truthWith(facts);
+    await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth,
+    }, buildCtx(cap.runtime));
+
+    const prompt = cap.get();
+    // Count how many of the 道具N objects made it in; must be ≤ the ~40 cap.
+    const echoed = facts.filter((f) => prompt.includes(f.object)).length;
+    expect(echoed).toBeLessThanOrEqual(40);
+  });
+});

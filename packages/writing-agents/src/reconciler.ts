@@ -16,6 +16,7 @@ import {
   RuntimeStateDeltaSchema,
 } from "@muses/writing-contracts";
 import {
+  attendNarrative,
   consistencyPreflight,
   generateDiffView,
   genId,
@@ -31,6 +32,15 @@ export interface ReconcilerInput {
   readonly currentTruth: RuntimeState;
 }
 
+/**
+ * P7-2 Ship 3b: at/below this many temporalFacts the reconciler prompt keeps
+ * dumping the full currentTruth JSON (small-book behaviour, byte-identical to
+ * pre-3b). At or above it, the dump is replaced by a bounded attention packet.
+ */
+const LARGE_LEDGER_FACT_THRESHOLD = 50;
+/** Max facts the large-ledger attention packet may echo into the prompt. */
+const PACKET_FACT_CAP = 40;
+
 export class ReconcilerAgent extends BaseAgent<
   ReconcilerInput,
   StatePatchProposal
@@ -38,7 +48,7 @@ export class ReconcilerAgent extends BaseAgent<
   override readonly name: AgentName = "reconciler";
 
   protected override buildUserMessage(input: ReconcilerInput): string {
-    return [
+    const lines = [
       `请对账第 ${input.chapterNumber} 章的事实候选与当前 truth files，产出一份 StatePatchProposal。`,
       ``,
       `严格按 prompt 指定的 JSON 格式输出。**你不读章节正文，只读下面的候选池 + 当前 truth。**`,
@@ -54,11 +64,25 @@ export class ReconcilerAgent extends BaseAgent<
       `- 活跃伏笔：${input.currentTruth.hooks.filter((h) => h.status !== "resolved" && h.status !== "deferred").length}`,
       `- 已有摘要数：${input.currentTruth.summaries.length}`,
       ``,
-      `## 当前 truth 完整内容`,
-      "```json",
-      JSON.stringify(input.currentTruth, null, 2),
-      "```",
-    ].join("\n");
+    ];
+
+    // P7-2 Ship 3b: for SMALL ledgers the full-JSON dump stays byte-for-byte
+    // (existing reconciler behaviour/tests unchanged). For LARGE ledgers it
+    // balloons the prompt, so we swap it for a bounded attention packet —
+    // facts recalled per chapter-involved subject (capped) + a compact
+    // characters/hooks/secrets listing — instead of the whole state tree.
+    if (input.currentTruth.temporalFacts.length < LARGE_LEDGER_FACT_THRESHOLD) {
+      lines.push(
+        `## 当前 truth 完整内容`,
+        "```json",
+        JSON.stringify(input.currentTruth, null, 2),
+        "```",
+      );
+    } else {
+      lines.push(...buildAttentionPacket(input));
+    }
+
+    return lines.join("\n");
   }
 
   protected override parseResponse(
@@ -159,6 +183,104 @@ export function computeRiskBrief(
       ? "medium"
       : "low";
   return { riskLevel, reasons };
+}
+
+/**
+ * P7-2 Ship 3b: build the bounded large-ledger packet that replaces the full
+ * currentTruth JSON dump. Recalls live facts per chapter-involved subject via
+ * the PM-2 attention sidecar (spoiler-safe `live_only`), caps the total at
+ * PACKET_FACT_CAP, and appends compact characters / hooks / secrets listings so
+ * the reconciler still sees the entity scaffolding without the whole state tree.
+ * Returns the lines to splice into the user message.
+ */
+function buildAttentionPacket(input: ReconcilerInput): string[] {
+  const state = input.currentTruth;
+  const atChapter = input.chapterNumber;
+
+  // Subjects this chapter actually touches, from the extractor candidates.
+  const subjects = [
+    ...new Set(
+      (input.candidates.temporalFacts ?? [])
+        .map((c) => c.subject)
+        .filter((s): s is string => typeof s === "string" && s.length > 0),
+    ),
+  ];
+
+  // Recall live facts per subject, dedup by id, cap the total.
+  const seen = new Set<string>();
+  const packetFacts: { subject: string; predicate: string; object: string; validFrom: number; validUntil: number | null; status: string }[] = [];
+  for (const subject of subjects) {
+    if (packetFacts.length >= PACKET_FACT_CAP) break;
+    const recalled = attendNarrative(
+      {
+        subject,
+        purpose: "context_compile",
+        temporalScope: "live_only",
+        atChapter,
+        limit: PACKET_FACT_CAP,
+      },
+      state,
+    );
+    for (const token of recalled) {
+      if (packetFacts.length >= PACKET_FACT_CAP) break;
+      const f = token.fact;
+      if (seen.has(f.id)) continue;
+      seen.add(f.id);
+      packetFacts.push({
+        subject: f.subject,
+        predicate: f.predicate,
+        object: f.object,
+        validFrom: f.validFrom,
+        validUntil: f.validUntil,
+        status: f.status,
+      });
+    }
+  }
+
+  const lines: string[] = [
+    `## 相关事实（大型 ledger：仅注入与本章候选相关的事实，非完整 JSON）`,
+    `- ledger 共 ${state.temporalFacts.length} 条事实；下列为按注意力召回的至多 ${PACKET_FACT_CAP} 条`,
+  ];
+  if (packetFacts.length === 0) {
+    lines.push(`- （本章候选未命中任何在场事实）`);
+  } else {
+    for (const f of packetFacts) {
+      const validity = f.validUntil === null
+        ? `第${f.validFrom}章起`
+        : `第${f.validFrom}-${f.validUntil}章`;
+      lines.push(`- ${f.subject}·${f.predicate}·${f.object}（${validity}，${f.status}）`);
+    }
+  }
+
+  // Compact entity scaffolding (names + key state), far smaller than full JSON.
+  lines.push(``, `## 角色（精简）`);
+  for (const c of state.characters) {
+    const loc = c.currentLocation ? `@${c.currentLocation}` : "";
+    const st = c.currentState ? `：${c.currentState}` : "";
+    lines.push(`- ${c.name}（${c.role}）${loc}${st}`);
+  }
+
+  const activeHooks = state.hooks.filter(
+    (h) => h.status !== "resolved" && h.status !== "deferred",
+  );
+  lines.push(``, `## 活跃伏笔（精简）`);
+  if (activeHooks.length === 0) {
+    lines.push(`- （无）`);
+  } else {
+    for (const h of activeHooks) {
+      lines.push(`- [${h.status}] ${h.description}`);
+    }
+  }
+
+  const liveSecrets = state.secrets.filter((s) => s.status === "hidden");
+  if (liveSecrets.length > 0) {
+    lines.push(``, `## 未揭示秘密（精简，勿泄漏给读者）`);
+    for (const s of liveSecrets) {
+      lines.push(`- ${s.text}（第${s.revealChapter}章揭示）`);
+    }
+  }
+
+  return lines;
 }
 
 /**
