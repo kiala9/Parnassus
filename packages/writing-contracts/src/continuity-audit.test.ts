@@ -51,6 +51,16 @@ describe("continuity audit schedule config", () => {
     });
   });
 
+  it("reports clamped for a fractional input above the maximum (e.g. 20.9)", () => {
+    // Regression: the original input — not the floored value — decides `clamped`,
+    // so 20.9 (which the user typed above 20) is flagged, not silently accepted.
+    expect(validateContinuityInterval(20.9)).toEqual({
+      value: 20,
+      clamped: true,
+      billingWarning: false,
+    });
+  });
+
   it("passes a normal interval through untouched", () => {
     expect(validateContinuityInterval(10)).toEqual({
       value: 10,
@@ -146,7 +156,7 @@ describe("continuity audit cache entry", () => {
     });
     expect(e.curatorParseStatus).toBe("unparsed");
     expect(e.proposalIds).toEqual([]);
-    expect(e.preflightSignalCount).toBe(0);
+    expect(e.preflightSignals).toEqual([]);
   });
 
   it("round-trips a fail-closed entry with a failure class + reason", () => {
@@ -160,6 +170,70 @@ describe("continuity audit cache entry", () => {
     });
     expect(e.outcome).toBe("failed");
     expect(e.failureClass).toBe("invalid_json");
+  });
+
+  it("preserves deterministic preflight signals (spec §11), not just a count", () => {
+    const e = ContinuityAuditCacheEntrySchema.parse({
+      cacheId: "cc-3",
+      reviewId: "cr-3",
+      chapterRange: { from: 41, to: 50 },
+      outcome: "valid",
+      preflightSignals: [
+        {
+          id: "sc-1",
+          kind: "missing_transition",
+          severity: "warn",
+          subject: "主角",
+          predicateFamily: "location",
+          chapters: [49, 50],
+          explanation: "边关→皇城无转场",
+        },
+      ],
+      createdAt: "2026-06-06T00:00:00.000Z",
+    });
+    expect(e.preflightSignals).toHaveLength(1);
+    expect(e.preflightSignals[0]!.predicateFamily).toBe("location");
+  });
+
+  it("rejects a valid entry with no reviewId", () => {
+    const r = ContinuityAuditCacheEntrySchema.safeParse({
+      cacheId: "cc-4",
+      chapterRange: { from: 41, to: 50 },
+      outcome: "valid",
+      createdAt: "2026-06-06T00:00:00.000Z",
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it("rejects a failed entry with no failureClass", () => {
+    const r = ContinuityAuditCacheEntrySchema.safeParse({
+      cacheId: "cc-5",
+      chapterRange: { from: 51, to: 60 },
+      outcome: "failed",
+      reason: "provider 500",
+      createdAt: "2026-06-06T00:00:00.000Z",
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it("requires reason + failureClass for a skip-once entry (spec §8)", () => {
+    const missing = ContinuityAuditCacheEntrySchema.safeParse({
+      cacheId: "cc-6",
+      chapterRange: { from: 51, to: 60 },
+      outcome: "skipped",
+      createdAt: "2026-06-06T00:00:00.000Z",
+    });
+    expect(missing.success).toBe(false);
+
+    const ok = ContinuityAuditCacheEntrySchema.safeParse({
+      cacheId: "cc-7",
+      chapterRange: { from: 51, to: 60 },
+      outcome: "skipped",
+      failureClass: "timeout",
+      reason: "用户接受风险，本次跳过",
+      createdAt: "2026-06-06T00:00:00.000Z",
+    });
+    expect(ok.success).toBe(true);
   });
 
   it("enumerates every fail-closed class from spec §8", () => {

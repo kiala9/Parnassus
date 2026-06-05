@@ -51,6 +51,12 @@ export interface ScheduleValidationResult {
  * Normalize a user-entered interval. Clamps to [1, max] and reports whether a
  * billing warning should fire. Keeps the three concerns (recommended range,
  * billing warning, hard maximum) from collapsing into one knob.
+ *
+ * This is the UI-input normalizer. The persistence schema
+ * (`ContinuityAuditScheduleConfigSchema`) instead REJECTS out-of-range values,
+ * so the UI must run this helper before handing a value to `.parse`. `clamped`
+ * is derived from the ORIGINAL input (not the floored value) so a fractional
+ * over-max like 20.9 is still flagged rather than silently floored to 20.
  */
 export function validateContinuityInterval(input: number): ScheduleValidationResult {
   const { billingWarningBelowChapters, maxIntervalChapters } =
@@ -59,7 +65,7 @@ export function validateContinuityInterval(input: number): ScheduleValidationRes
   const value = Math.min(floored, maxIntervalChapters);
   return {
     value,
-    clamped: floored > maxIntervalChapters,
+    clamped: input > maxIntervalChapters,
     billingWarning: value < billingWarningBelowChapters,
   };
 }
@@ -177,28 +183,91 @@ export type ContinuityAuditFailureClass = z.infer<
   typeof ContinuityAuditFailureClassSchema
 >;
 
-export const ContinuityAuditCacheEntrySchema = z.object({
-  cacheId: z.string(),
-  /** Present iff outcome === "valid". */
-  reviewId: z.string().optional(),
-  chapterRange: z.object({
-    from: z.number().int().nonnegative(),
-    to: z.number().int().nonnegative(),
-  }),
-  outcome: z.enum(["valid", "failed", "skipped"]),
-  /** Present for outcome "failed" (spec §8 fail classes). */
-  failureClass: ContinuityAuditFailureClassSchema.optional(),
-  /** Free-text reason — required in practice for skip-once. */
-  reason: z.string().optional(),
-  modelTrace: ContinuityModelTraceSchema.optional(),
-  /** How many deterministic-preflight signals covered the same range. */
-  preflightSignalCount: z.number().int().nonnegative().default(0),
-  /** Curator progress over this entry (Ship 5). */
-  curatorParseStatus: z.enum(["unparsed", "parsed", "skipped"]).default("unparsed"),
-  /** Keyword-proposal ids generated from this entry (Ship 5). */
-  proposalIds: z.array(z.string()).default([]),
-  createdAt: z.string(), // ISO 8601
+/**
+ * Minimal, decoupled projection of a deterministic preflight signal
+ * (StoryConflictWarning) preserved in the cache (spec §11). Kept local — NOT
+ * imported from proposal.ts — to avoid a state.ts → continuity-audit.ts →
+ * proposal.ts → state.ts module cycle, and to keep only the fields the Curator
+ * (Ship 5) needs to learn keyword/predicate-family gaps. `kind` stays a string
+ * for forward-compat as the preflight signal vocabulary evolves.
+ */
+export const ContinuityPreflightSignalSchema = z.object({
+  id: z.string(),
+  kind: z.string(),
+  severity: ContinuityAuditSeveritySchema,
+  subject: z.string(),
+  predicateFamily: z.string(),
+  chapters: z.array(z.number().int().nonnegative()).default([]),
+  explanation: z.string().optional(),
 });
+export type ContinuityPreflightSignal = z.infer<
+  typeof ContinuityPreflightSignalSchema
+>;
+
+export const ContinuityAuditCacheEntrySchema = z
+  .object({
+    cacheId: z.string(),
+    /** Required when outcome === "valid" (enforced below). */
+    reviewId: z.string().optional(),
+    chapterRange: z.object({
+      from: z.number().int().nonnegative(),
+      to: z.number().int().nonnegative(),
+    }),
+    outcome: z.enum(["valid", "failed", "skipped"]),
+    /** Required for outcome "failed" and "skipped" (spec §8 fail classes). */
+    failureClass: ContinuityAuditFailureClassSchema.optional(),
+    /** Required for skip-once (spec §8). */
+    reason: z.string().optional(),
+    modelTrace: ContinuityModelTraceSchema.optional(),
+    /**
+     * Deterministic-preflight signals covering this range, preserved verbatim
+     * so the Curator can inspect false-positives/gaps later without rerunning
+     * the audit (spec §11). Count is `.length`.
+     */
+    preflightSignals: z.array(ContinuityPreflightSignalSchema).default([]),
+    /** Curator progress over this entry (Ship 5). */
+    curatorParseStatus: z
+      .enum(["unparsed", "parsed", "skipped"])
+      .default("unparsed"),
+    /** Keyword-proposal ids generated from this entry (Ship 5). */
+    proposalIds: z.array(z.string()).default([]),
+    createdAt: z.string(), // ISO 8601
+  })
+  .superRefine((entry, ctx) => {
+    // The cache is the durable audit trail; enforce per-outcome integrity so a
+    // failed/skipped run can never be recorded without its provenance (spec §8),
+    // and a "valid" entry always points at its review.
+    if (entry.outcome === "valid" && entry.reviewId === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["reviewId"],
+        message: 'cache entry with outcome "valid" requires reviewId',
+      });
+    }
+    if (entry.outcome === "failed" && entry.failureClass === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["failureClass"],
+        message: 'cache entry with outcome "failed" requires failureClass',
+      });
+    }
+    if (entry.outcome === "skipped") {
+      if (entry.failureClass === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["failureClass"],
+          message: 'skip-once entry requires the failureClass it skipped',
+        });
+      }
+      if (entry.reason === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["reason"],
+          message: "skip-once entry requires a reason",
+        });
+      }
+    }
+  });
 export type ContinuityAuditCacheEntry = z.infer<
   typeof ContinuityAuditCacheEntrySchema
 >;
