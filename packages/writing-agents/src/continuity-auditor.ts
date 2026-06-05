@@ -15,28 +15,25 @@ import {
   ContinuityAuditIssueSchema,
   ContinuityAuditReviewSchema,
   type AgentName,
-  type ContinuityAuditFailureClass,
   type ContinuityAuditIssue,
   type ContinuityAuditReview,
   type ContinuityAuditorInput,
 } from "@muses/writing-contracts";
-import { genId, nowIso, type AgentContext } from "@muses/writing-core";
+import {
+  ContinuityAuditError,
+  genId,
+  nowIso,
+  type AgentContext,
+} from "@muses/writing-core";
 import { BaseAgent, extractJsonObject } from "./base.js";
 
 /** Stamped into every review's modelTrace; matches auditor-consistency.md. */
 export const CONTINUITY_AUDITOR_PROMPT_VERSION = "0.1.0";
 
+// ContinuityAuditError lives in writing-core (the gate catches it); re-export
+// so existing importers of this module keep working.
+export { ContinuityAuditError };
 export type { ContinuityAuditorInput };
-
-/** Thrown by parseResponse so the Ship 3 gate can record a fail-closed entry. */
-export class ContinuityAuditError extends Error {
-  readonly failureClass: ContinuityAuditFailureClass;
-  constructor(failureClass: ContinuityAuditFailureClass, message: string) {
-    super(message);
-    this.name = "ContinuityAuditError";
-    this.failureClass = failureClass;
-  }
-}
 
 export class ContinuityAuditorAgent
   extends BaseAgent<ContinuityAuditorInput, ContinuityAuditReview>

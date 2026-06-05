@@ -17,6 +17,8 @@ import type {
   AuditReport,
   ChapterTag,
   ComposerSource,
+  ContinuityAuditFailureClass,
+  ContinuityAuditReview,
   CrossVersionWarning,
   Hook,
   PipelinePhase,
@@ -28,7 +30,10 @@ import type {
   StatePatchProposal,
   SourceKind,
 } from "@muses/writing-contracts";
-import { isBlankBook } from "@muses/writing-contracts";
+import {
+  CONTINUITY_AUDIT_SCHEDULE_BOUNDS,
+  isBlankBook,
+} from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
 import type { Router } from "../routing/router.js";
 import type { SnapshotStore } from "../snapshot/snapshot-store.js";
@@ -130,6 +135,13 @@ export interface PipelineOptions {
    * `archivePath` field.
    */
   readonly archiveStore?: ArchiveStore;
+  /**
+   * p7-2-ad: scheduled continuity-gate cadence. Defaults to
+   * CONTINUITY_AUDIT_SCHEDULE_BOUNDS.defaultIntervalChapters (10). The global
+   * config (Ship 4) plumbs the user's value in here; honors Ship-1 decision #6
+   * (config is global, the per-book marker lives in RuntimeState).
+   */
+  readonly continuityAuditIntervalChapters?: number;
 }
 
 export type PipelineRouteOverride = Pick<
@@ -218,6 +230,17 @@ export class Pipeline {
   // collide with either chapter or consolidation flows.
   private pendingBookBible: StatePatchProposal | undefined = undefined;
 
+  // p7-2-ad continuity gate. pendingContinuityAudit holds a VALID review while
+  // the gate is parked; pendingContinuityFailure holds a fail-closed run that
+  // can only be retried or skipped-once; continuitySkipped records an explicit
+  // skip so approve() may proceed. All reset between chapters / on rewind.
+  private pendingContinuityAudit: ContinuityAuditReview | undefined = undefined;
+  private pendingContinuityFailure:
+    | { readonly failureClass: ContinuityAuditFailureClass; readonly reason?: string; readonly chapterRange: { from: number; to: number } }
+    | undefined = undefined;
+  private continuitySkipped = false;
+  private readonly continuityAuditIntervalChapters: number;
+
   constructor(options: PipelineOptions) {
     this.bus = options.bus;
     this.router = options.router;
@@ -227,6 +250,9 @@ export class Pipeline {
     this.bookId = options.bookId;
     this.styleBaselineStore = options.styleBaselineStore;
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
+    this.continuityAuditIntervalChapters =
+      options.continuityAuditIntervalChapters
+      ?? CONTINUITY_AUDIT_SCHEDULE_BOUNDS.defaultIntervalChapters;
     this.state = options.initialState ?? emptyState();
     this.sm = new PipelineStateMachine({
       bus: this.bus,
@@ -238,6 +264,21 @@ export class Pipeline {
 
   phase(): PipelinePhase {
     return this.sm.phase();
+  }
+
+  /**
+   * p7-2-ad: is a scheduled continuity audit due? True once the current chapter
+   * is at least `interval` chapters past the last valid continuity audit.
+   */
+  isContinuityAuditDue(): boolean {
+    const lastValid = this.state.lastValidContinuityAuditChapter ?? 0;
+    return this.chapter() - lastValid >= this.continuityAuditIntervalChapters;
+  }
+
+  /** p7-2-ad: the chapter window a due continuity audit must cover. */
+  continuityAuditWindow(): { from: number; to: number } {
+    const lastValid = this.state.lastValidContinuityAuditChapter ?? 0;
+    return { from: Math.max(1, lastValid + 1), to: this.chapter() };
   }
 
   /**

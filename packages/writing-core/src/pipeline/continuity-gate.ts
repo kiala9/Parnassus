@@ -22,6 +22,21 @@ import {
 } from "@muses/writing-contracts";
 import { genId, nowIso } from "../util/id.js";
 
+/**
+ * Thrown by the continuity auditor's parser so the gate can record a
+ * fail-closed cache entry with the right failureClass (spec §8). Lives in core
+ * (not agents) so the gate — which catches it — can read `.failureClass`
+ * without core depending on agents. The agent re-exports it.
+ */
+export class ContinuityAuditError extends Error {
+  readonly failureClass: ContinuityAuditFailureClass;
+  constructor(failureClass: ContinuityAuditFailureClass, message: string) {
+    super(message);
+    this.name = "ContinuityAuditError";
+    this.failureClass = failureClass;
+  }
+}
+
 /** Minimal, decoupled projection of a deterministic preflight signal (§11). */
 export function projectPreflightSignal(
   w: StoryConflictWarning,
