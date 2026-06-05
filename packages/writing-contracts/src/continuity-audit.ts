@@ -63,3 +63,98 @@ export function validateContinuityInterval(input: number): ScheduleValidationRes
     billingWarning: value < billingWarningBelowChapters,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Issues — what the LLM continuity auditor reports (spec §9).
+// ---------------------------------------------------------------------------
+
+export const ContinuityAuditSeveritySchema = z.enum(["block", "warn", "info"]);
+export type ContinuityAuditSeverity = z.infer<typeof ContinuityAuditSeveritySchema>;
+
+export const ContinuityAuditIssueKindSchema = z.enum([
+  "missing_transition",
+  "direct_contradiction",
+  "knowledge_boundary",
+  "world_rule_violation",
+  "hook_debt",
+  "retcon_candidate",
+  "timeline_drift",
+  "predicate_signal_gap",
+]);
+export type ContinuityAuditIssueKind = z.infer<typeof ContinuityAuditIssueKindSchema>;
+
+export const ContinuityAuditEvidenceSchema = z.object({
+  chapter: z.number().int().nonnegative(),
+  quote: z.string().optional(),
+  source: z.enum(["chapter", "summary", "truth", "book_rules", "preflight"]),
+});
+export type ContinuityAuditEvidence = z.infer<typeof ContinuityAuditEvidenceSchema>;
+
+export const ContinuityAuditIssueSchema = z.object({
+  id: z.string(),
+  severity: ContinuityAuditSeveritySchema,
+  kind: ContinuityAuditIssueKindSchema,
+  title: z.string(),
+  description: z.string(),
+  evidence: z.array(ContinuityAuditEvidenceSchema).default([]),
+  suggestedAction: z.string(),
+  relatedFactIds: z.array(z.string()).optional(),
+  relatedHookIds: z.array(z.string()).optional(),
+});
+export type ContinuityAuditIssue = z.infer<typeof ContinuityAuditIssueSchema>;
+
+// ---------------------------------------------------------------------------
+// User acceptance — recorded when the author chooses to continue with risk.
+// Accept does NOT prove the issue false (spec §10); it is an authorial call.
+// ---------------------------------------------------------------------------
+
+export const ContinuityAcceptanceSchema = z.object({
+  issueId: z.string(),
+  decision: z.enum(["accepted", "resolved"]),
+  userNote: z.string().optional(),
+  /** worldClock.currentChapter when the decision was made. */
+  acceptedAtChapter: z.number().int().nonnegative(),
+  createdAt: z.string(), // ISO 8601
+});
+export type ContinuityAcceptance = z.infer<typeof ContinuityAcceptanceSchema>;
+
+// ---------------------------------------------------------------------------
+// Review — one valid auditor result over a bounded chapter range (spec §9).
+// status is passed|blocked ONLY. A failed *attempt* is not a review; it is a
+// ContinuityAuditCacheEntry with outcome "failed" (see below).
+// ---------------------------------------------------------------------------
+
+export const ContinuityModelTraceSchema = z.object({
+  provider: z.string(),
+  model: z.string(),
+  promptVersion: z.string(),
+  generatedAt: z.string(), // ISO 8601
+});
+export type ContinuityModelTrace = z.infer<typeof ContinuityModelTraceSchema>;
+
+export const ContinuityAuditReviewSchema = z.object({
+  reviewId: z.string(),
+  chapterRange: z.object({
+    from: z.number().int().nonnegative(),
+    to: z.number().int().nonnegative(),
+  }),
+  status: z.enum(["passed", "blocked"]),
+  issues: z.array(ContinuityAuditIssueSchema).default([]),
+  summary: z.string(),
+  modelTrace: ContinuityModelTraceSchema,
+  acceptances: z.array(ContinuityAcceptanceSchema).default([]),
+});
+export type ContinuityAuditReview = z.infer<typeof ContinuityAuditReviewSchema>;
+
+/** Issues that block progression until settled: block + warn (info never blocks). */
+export function continuityBlockingIssues(
+  review: ContinuityAuditReview,
+): ReadonlyArray<ContinuityAuditIssue> {
+  return review.issues.filter((i) => i.severity === "block" || i.severity === "warn");
+}
+
+/** True iff every block+warn issue has a recorded acceptance/resolution. */
+export function isContinuitySettled(review: ContinuityAuditReview): boolean {
+  const accepted = new Set(review.acceptances.map((a) => a.issueId));
+  return continuityBlockingIssues(review).every((i) => accepted.has(i.id));
+}

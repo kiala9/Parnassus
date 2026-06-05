@@ -3,6 +3,10 @@ import {
   CONTINUITY_AUDIT_SCHEDULE_BOUNDS,
   ContinuityAuditScheduleConfigSchema,
   validateContinuityInterval,
+  ContinuityAuditIssueSchema,
+  ContinuityAuditReviewSchema,
+  continuityBlockingIssues,
+  isContinuitySettled,
 } from "./continuity-audit.js";
 
 describe("continuity audit schedule config", () => {
@@ -45,5 +49,76 @@ describe("continuity audit schedule config", () => {
 
   it("floors a non-positive interval to 1 (cannot be zero)", () => {
     expect(validateContinuityInterval(0).value).toBe(1);
+  });
+});
+
+const sampleIssue = {
+  id: "ci-1",
+  severity: "block" as const,
+  kind: "missing_transition" as const,
+  title: "无过渡的地点跳变",
+  description: "第 51 章主角突然在皇城，第 50 章还在边关，无任何转场。",
+  evidence: [{ chapter: 51, quote: "他站在皇城门前", source: "chapter" as const }],
+  suggestedAction: "补一段从边关到皇城的转场或交代时间跨度。",
+};
+
+const sampleReview = {
+  reviewId: "cr-1",
+  chapterRange: { from: 41, to: 50 },
+  status: "blocked" as const,
+  issues: [sampleIssue],
+  summary: "1 处地点连续性断裂。",
+  modelTrace: {
+    provider: "anthropic",
+    model: "claude-opus-4-8",
+    promptVersion: "0.1.0",
+    generatedAt: "2026-06-06T00:00:00.000Z",
+  },
+};
+
+describe("continuity audit issue + review", () => {
+  it("round-trips a review", () => {
+    const parsed = ContinuityAuditReviewSchema.parse(sampleReview);
+    expect(parsed.issues[0]!.kind).toBe("missing_transition");
+    expect(parsed.acceptances).toEqual([]); // defaulted
+  });
+
+  it("rejects an unknown issue kind", () => {
+    const bad = { ...sampleIssue, kind: "vibes" };
+    expect(ContinuityAuditIssueSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it("rejects a review status other than passed|blocked", () => {
+    const bad = { ...sampleReview, status: "failed_closed" };
+    expect(ContinuityAuditReviewSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it("continuityBlockingIssues returns block + warn (not info)", () => {
+    const review = ContinuityAuditReviewSchema.parse({
+      ...sampleReview,
+      issues: [
+        sampleIssue,
+        { ...sampleIssue, id: "ci-2", severity: "warn" },
+        { ...sampleIssue, id: "ci-3", severity: "info" },
+      ],
+    });
+    expect(continuityBlockingIssues(review).map((i) => i.id)).toEqual(["ci-1", "ci-2"]);
+  });
+
+  it("isContinuitySettled requires every block+warn issue accepted", () => {
+    const review = ContinuityAuditReviewSchema.parse(sampleReview);
+    expect(isContinuitySettled(review)).toBe(false);
+    const settled = {
+      ...review,
+      acceptances: [
+        {
+          issueId: "ci-1",
+          decision: "accepted" as const,
+          acceptedAtChapter: 50,
+          createdAt: "2026-06-06T00:00:00.000Z",
+        },
+      ],
+    };
+    expect(isContinuitySettled(ContinuityAuditReviewSchema.parse(settled))).toBe(true);
   });
 });
