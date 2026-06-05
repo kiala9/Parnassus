@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyPredicateFamily } from "./predicate-family.js";
+import { classifyPredicateFamily, isTransitionPredicate } from "./predicate-family.js";
 
 describe("classifyPredicateFamily", () => {
   it("classifies v0 exclusive possession predicates by substring", () => {
@@ -23,5 +23,21 @@ describe("classifyPredicateFamily", () => {
   it("returns the first matching family and leaves unknown predicates undefined", () => {
     expect(classifyPredicateFamily("在手中持有")).toBe("possession");
     expect(classifyPredicateFamily("知道")).toBeUndefined();
+  });
+});
+
+describe("isTransitionPredicate", () => {
+  it("matches transition event predicates by substring", () => {
+    expect(isTransitionPredicate("主动背叛")).toBe(true);
+    expect(isTransitionPredicate("被夺走")).toBe(true);
+    expect(isTransitionPredicate("当众揭露")).toBe(true);
+    expect(isTransitionPredicate("重伤倒地")).toBe(true);
+  });
+
+  it("keeps transition events separate from exclusive state families", () => {
+    expect(classifyPredicateFamily("背叛")).toBeUndefined();
+    expect(classifyPredicateFamily("夺走")).toBeUndefined();
+    expect(isTransitionPredicate("持有")).toBe(false);
+    expect(isTransitionPredicate("位于")).toBe(false);
   });
 });

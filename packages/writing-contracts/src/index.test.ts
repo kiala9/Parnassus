@@ -127,10 +127,26 @@ describe("StatePatchProposal", () => {
     expect(parsed.crossVersionWarnings).toEqual([]);
   });
 
-  it("rejects unknown story conflict kinds", () => {
+  it("accepts missing_transition story conflict warnings", () => {
     const parsed = StoryConflictWarningSchema.safeParse({
       id: "scw-1",
       kind: "missing_transition",
+      severity: "warn",
+      subject: "林烬",
+      predicateFamily: "possession",
+      oldFactIds: ["tf-old"],
+      newFactIds: ["tf-new"],
+      chapters: [1, 3],
+      explanation: "x",
+      suggestedAction: "x",
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects unknown story conflict kinds", () => {
+    const parsed = StoryConflictWarningSchema.safeParse({
+      id: "scw-1",
+      kind: "unknown_kind",
       severity: "warn",
       subject: "林烬",
       predicateFamily: "possession",

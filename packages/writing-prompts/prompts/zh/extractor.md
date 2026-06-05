@@ -78,6 +78,7 @@ lineage: InkOS observer-prompts.ts buildObserverSystemPrompt (renamed + scope ti
 - `hookId` 只在你能确定原 ID 时填；新候选不要编造 ID（下游 reconciler 会分配）
 - `temporalFacts`：数组。本章正文中**点明成立的事实**，逐条 `{subject, predicate, object, evidenceQuote}`。
   - subject/predicate/object 为短中文/标识串；predicate 自由（如 `位于` / `持有` / `知晓` / `受伤`）。
+  - 也要提取过渡/事件事实：predicate 直接写事件动词（如 `背叛` / `揭露` / `夺走` / `离开`），例如 `{ "subject": "沈砚", "predicate": "背叛", "object": "林烬", "evidenceQuote": "..." }`。
   - evidenceQuote 为支持该事实的原文短句。
   - 只记**正文明确成立**的，不臆测；不确定就不写。
 

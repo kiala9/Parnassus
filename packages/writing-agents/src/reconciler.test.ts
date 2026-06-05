@@ -347,7 +347,7 @@ function candidatesForTemporalFact(object: string): ExtractorOutput {
 }
 
 describe("ReconcilerAgent consistency preflight", () => {
-  it("attaches exclusive-state warnings and lifts conflicting new facts as candidates", async () => {
+  it("attaches missing-transition warnings and lifts conflicting new facts as candidates", async () => {
     const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
       okResult(JSON.stringify({
         chapter: 3,
@@ -365,7 +365,7 @@ describe("ReconcilerAgent consistency preflight", () => {
 
     expect(proposal.storyConflictWarnings).toHaveLength(1);
     expect(proposal.storyConflictWarnings[0]).toMatchObject({
-      kind: "exclusive_state_overlap",
+      kind: "missing_transition",
       severity: "warn",
       subject: "林烬",
       predicateFamily: "possession",
@@ -376,6 +376,35 @@ describe("ReconcilerAgent consistency preflight", () => {
     expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("candidate");
     expect(proposal.riskBrief).toMatchObject({ riskLevel: "medium" });
     expect(proposal.riskBrief?.reasons).toHaveLength(1);
+  });
+
+  it("keeps transitioned exclusive-state changes canonical", async () => {
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
+      okResult(JSON.stringify({
+        chapter: 3,
+        delta: { chapter: 3, notes: [] },
+        rationale: "test",
+      })),
+    );
+
+    const proposal = await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth: truthWith([
+        temporalFact({ id: "tf-old", object: "木剑", validFrom: 1 }),
+        temporalFact({
+          id: "tf-transition",
+          predicate: "夺走",
+          object: "木剑",
+          validFrom: 2,
+          sourceChapter: 2,
+        }),
+      ]),
+    }, buildCtx(runtime));
+
+    expect(proposal.storyConflictWarnings).toEqual([]);
+    expect(proposal.jsonDelta.temporalFactOps?.upsert[0]?.status).toBe("canonical");
+    expect(proposal.riskBrief).toEqual({ riskLevel: "low", reasons: [] });
   });
 
   it("does not warn or downgrade when the old object is the same", async () => {

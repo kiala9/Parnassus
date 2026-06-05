@@ -4,7 +4,7 @@ import type {
   TemporalFact,
 } from "@muses/writing-contracts";
 import { attendNarrative } from "./attention.js";
-import { classifyPredicateFamily } from "./predicate-family.js";
+import { classifyPredicateFamily, isTransitionPredicate, type PredicateFamily } from "./predicate-family.js";
 
 export interface ConsistencyPreflightResult {
   warnings: StoryConflictWarning[];
@@ -21,6 +21,35 @@ function sortedUniqueChapters(...chapters: number[]): number[] {
 
 function warningId(oldFact: TemporalFact, newFact: TemporalFact): string {
   return `scw-${oldFact.id}-${newFact.id}`;
+}
+
+function hasTransitionBetween(
+  subject: string,
+  oldFact: TemporalFact,
+  newFact: TemporalFact,
+  state: RuntimeState,
+): boolean {
+  return state.temporalFacts.some((fact) =>
+    fact.subject === subject
+    && isTransitionPredicate(fact.predicate)
+    && fact.validFrom > oldFact.validFrom
+    && fact.validFrom <= newFact.validFrom
+  );
+}
+
+function isExclusiveStateChange(
+  family: PredicateFamily,
+  oldFact: TemporalFact,
+  newFact: TemporalFact,
+): boolean {
+  if (family === "relationship_stance") {
+    return oldFact.object !== newFact.object || oldFact.predicate !== newFact.predicate;
+  }
+  return oldFact.object !== newFact.object;
+}
+
+function describeFact(fact: TemporalFact): string {
+  return `${fact.predicate}${fact.object}`;
 }
 
 export function consistencyPreflight(
@@ -51,15 +80,19 @@ export function consistencyPreflight(
       if (oldFact.id === newFact.id) continue;
       if (oldFact.subject !== newFact.subject) continue;
       if (!isLiveAt(oldFact, atChapter)) continue;
-      if (oldFact.object === newFact.object) continue;
 
       const oldFamily = classifyPredicateFamily(oldFact.predicate);
       if (oldFamily !== newFamily) continue;
+      if (!isExclusiveStateChange(newFamily, oldFact, newFact)) continue;
+      if (hasTransitionBetween(newFact.subject, oldFact, newFact, state)) continue;
 
       conflictingNewFactIds.add(newFact.id);
       warnings.push({
         id: warningId(oldFact, newFact),
-        kind: "exclusive_state_overlap",
+        // Keep `exclusive_state_overlap` in the contract for future hard
+        // mutual-exclusion cases; ordinary bridgeable state changes are P7-2
+        // `missing_transition` warnings when no transition event is present.
+        kind: "missing_transition",
         severity: "warn",
         subject: newFact.subject,
         predicateFamily: newFamily,
@@ -77,10 +110,9 @@ export function consistencyPreflight(
             }
           : {}),
         explanation:
-          `${newFact.subject} 同一 ${newFamily} 状态冲突: `
-          + `旧=${oldFact.object}(第${oldFact.sourceChapter}章) `
-          + `vs 新=${newFact.object}(第${newFact.sourceChapter}章).`,
-        suggestedAction: "人工裁决：接受新事实(旧 expire)/标旧 superseded/标新 candidate/改本章",
+          `${newFact.subject} 从 ${describeFact(oldFact)}(第${oldFact.sourceChapter}章) `
+          + `变为 ${describeFact(newFact)}(第${newFact.sourceChapter}章)，缺少过渡桥段。`,
+        suggestedAction: "补一段桥段交代该变化，或人工裁决(接受新事实/标旧 superseded/标新 candidate)",
       });
     }
   }

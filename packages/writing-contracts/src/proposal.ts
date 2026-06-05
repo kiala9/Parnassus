@@ -55,7 +55,7 @@ export type CrossVersionWarning = z.infer<typeof CrossVersionWarningSchema>;
 
 export const StoryConflictWarningSchema = z.object({
   id: z.string(),
-  kind: z.enum(["exclusive_state_overlap"]),
+  kind: z.enum(["exclusive_state_overlap", "missing_transition"]),
   severity: z.enum(["block", "warn", "info"]),
   subject: z.string(),
   predicateFamily: z.string(),

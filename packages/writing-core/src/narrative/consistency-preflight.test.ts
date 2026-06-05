@@ -37,7 +37,7 @@ function stateWith(facts: TemporalFact[]): RuntimeState {
 }
 
 describe("consistencyPreflight", () => {
-  it("warns when a new exclusive-state fact overlaps a live old fact with a different object", () => {
+  it("warns missing_transition when a new exclusive-state fact changes without a bridge", () => {
     const oldFact = fact({ id: "tf-old", object: "木剑", sourceChapter: 1 });
     const newFact = fact({
       id: "tf-new",
@@ -52,7 +52,7 @@ describe("consistencyPreflight", () => {
     expect(out.conflictingNewFactIds.has("tf-new")).toBe(true);
     expect(out.warnings).toHaveLength(1);
     expect(out.warnings[0]).toMatchObject({
-      kind: "exclusive_state_overlap",
+      kind: "missing_transition",
       severity: "warn",
       subject: "林烬",
       predicateFamily: "possession",
@@ -63,7 +63,113 @@ describe("consistencyPreflight", () => {
       newObject: "黑钥匙",
       evidence: { new: "林烬把黑钥匙攥在掌心。" },
     });
-    expect(out.warnings[0]?.explanation).toContain("状态冲突");
+    expect(out.warnings[0]?.explanation).toContain("缺少过渡桥段");
+    expect(out.warnings[0]?.suggestedAction).toBe(
+      "补一段桥段交代该变化，或人工裁决(接受新事实/标旧 superseded/标新 candidate)",
+    );
+  });
+
+  it("does not warn or mark the new fact candidate when a relationship transition bridges the change", () => {
+    const oldFact = fact({
+      id: "tf-old",
+      predicate: "忠于",
+      object: "沈",
+      validFrom: 5,
+      sourceChapter: 5,
+    });
+    const transitionFact = fact({
+      id: "tf-transition",
+      predicate: "背叛",
+      object: "沈",
+      validFrom: 60,
+      sourceChapter: 60,
+    });
+    const newFact = fact({
+      id: "tf-new",
+      predicate: "敌视",
+      object: "沈",
+      validFrom: 98,
+      sourceChapter: 98,
+    });
+
+    const out = consistencyPreflight([newFact], stateWith([oldFact, transitionFact]), 98);
+
+    expect(out.warnings).toEqual([]);
+    expect(out.conflictingNewFactIds.has("tf-new")).toBe(false);
+  });
+
+  it("warns missing_transition and marks the new fact candidate when a relationship change lacks a bridge", () => {
+    const oldFact = fact({
+      id: "tf-old",
+      predicate: "忠于",
+      object: "沈",
+      validFrom: 5,
+      sourceChapter: 5,
+    });
+    const newFact = fact({
+      id: "tf-new",
+      predicate: "敌视",
+      object: "沈",
+      validFrom: 98,
+      sourceChapter: 98,
+    });
+
+    const out = consistencyPreflight([newFact], stateWith([oldFact]), 98);
+
+    expect(out.conflictingNewFactIds.has("tf-new")).toBe(true);
+    expect(out.warnings).toHaveLength(1);
+    expect(out.warnings[0]).toMatchObject({
+      kind: "missing_transition",
+      subject: "林烬",
+      oldObject: "沈",
+      newObject: "沈",
+      oldFactIds: ["tf-old"],
+      newFactIds: ["tf-new"],
+      chapters: [5, 98],
+    });
+  });
+
+  it("does not warn when a possession transition bridges the object change", () => {
+    const oldFact = fact({ id: "tf-old", object: "黑钥匙", validFrom: 10, sourceChapter: 10 });
+    const transitionFact = fact({
+      id: "tf-transition",
+      predicate: "夺走",
+      object: "黑钥匙",
+      validFrom: 12,
+      sourceChapter: 12,
+    });
+    const newFact = fact({
+      id: "tf-new",
+      object: "铁匣",
+      validFrom: 13,
+      sourceChapter: 13,
+    });
+
+    const out = consistencyPreflight([newFact], stateWith([oldFact, transitionFact]), 13);
+
+    expect(out.warnings).toEqual([]);
+    expect(out.conflictingNewFactIds.size).toBe(0);
+  });
+
+  it("warns missing_transition when a possession change lacks a bridge", () => {
+    const oldFact = fact({ id: "tf-old", object: "黑钥匙", validFrom: 10, sourceChapter: 10 });
+    const newFact = fact({
+      id: "tf-new",
+      object: "铁匣",
+      validFrom: 13,
+      sourceChapter: 13,
+    });
+
+    const out = consistencyPreflight([newFact], stateWith([oldFact]), 13);
+
+    expect(out.conflictingNewFactIds.has("tf-new")).toBe(true);
+    expect(out.warnings).toHaveLength(1);
+    expect(out.warnings[0]).toMatchObject({
+      kind: "missing_transition",
+      predicateFamily: "possession",
+      oldObject: "黑钥匙",
+      newObject: "铁匣",
+    });
   });
 
   it("does not warn when the old object is the same", () => {
