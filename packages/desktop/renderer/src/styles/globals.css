@@ -3126,7 +3126,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .scw-actions{
   display:flex;gap:6px;justify-content:flex-end;align-items:center;
-  flex-wrap:wrap;margin-top:1px;
+  /* nowrap (mirrors .rev-actions): .scw-btn-label expands inline on hover, so
+     wrapping here makes the trailing button jump to a 2nd row mid-hover. */
+  flex-wrap:nowrap;margin-top:1px;
 }
 /* Compact icon button that expands to reveal its label on hover/focus —
    mirrors .rev-btn so the two gates feel like one family. */
