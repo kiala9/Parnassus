@@ -45,6 +45,13 @@ export const PipelinePhaseSchema = z.enum([
   // After audit, user reviews StatePatchProposal + AuditReport together.
   "awaiting_decisions",
 
+  // p7-2-ad: blocking continuity gate. Entered when a scheduled continuity
+  // audit is due and produced unsettled block/warn issues. The cycle cannot
+  // proceed to `applying` until every block+warn issue is accepted/resolved
+  // (or the run is rejected). Fail-closed: a due-but-failed audit also parks
+  // here. See spec §7.
+  "awaiting_continuity_acceptance",
+
   // Apply selected proposals + (optionally) dispatch Reviser for chosen
   // issues. Reviser is itself awaiting-then-invoking.
   "awaiting_revise",
@@ -115,6 +122,15 @@ export const ALLOWED_TRANSITIONS: ReadonlyArray<PhaseTransition> = [
   // Decisions: user can approve / reject / edit. Approval moves to apply.
   { from: "awaiting_decisions", to: "applying", trigger: "user-approve" },
   { from: "awaiting_decisions", to: "awaiting_revise", trigger: "user-invoke" },
+
+  // p7-2-ad continuity gate edges. When a scheduled continuity audit is due
+  // and blocks, the cycle parks at awaiting_continuity_acceptance instead of
+  // applying. Settled → apply. Bulk-accept / retry stay on the gate. Reject
+  // → failed.
+  { from: "awaiting_decisions", to: "awaiting_continuity_acceptance", trigger: "auto" },
+  { from: "awaiting_continuity_acceptance", to: "applying", trigger: "user-approve" },
+  { from: "awaiting_continuity_acceptance", to: "awaiting_continuity_acceptance", trigger: "user-invoke" },
+  { from: "awaiting_continuity_acceptance", to: "failed", trigger: "user-reject" },
   { from: "awaiting_revise", to: "revising", trigger: "user-invoke" },
   { from: "revising", to: "awaiting_review", trigger: "auto" },
 

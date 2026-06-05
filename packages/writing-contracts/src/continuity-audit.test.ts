@@ -12,6 +12,7 @@ import {
 } from "./continuity-audit.js";
 import { AgentNameSchema } from "./agent.js";
 import { ROUTABLE_AGENTS, AGENT_META } from "./routing-agents.js";
+import { PipelinePhaseSchema, isAllowedTransition } from "./pipeline.js";
 import * as contracts from "./index.js";
 
 describe("continuity audit schedule config", () => {
@@ -190,5 +191,41 @@ describe("auditor-consistency routable slot (Ship 1, additive)", () => {
   it("re-exports continuity-audit from the package barrel", () => {
     expect(contracts.ContinuityAuditReviewSchema).toBeDefined();
     expect(contracts.CONTINUITY_AUDIT_SCHEDULE_BOUNDS.defaultIntervalChapters).toBe(10);
+  });
+});
+
+describe("awaiting_continuity_acceptance phase (Ship 1)", () => {
+  it("is a valid phase", () => {
+    expect(PipelinePhaseSchema.parse("awaiting_continuity_acceptance")).toBe(
+      "awaiting_continuity_acceptance",
+    );
+  });
+
+  it("can be entered automatically from awaiting_decisions", () => {
+    expect(
+      isAllowedTransition("awaiting_decisions", "awaiting_continuity_acceptance", "auto"),
+    ).toBe(true);
+  });
+
+  it("lets the user approve through to applying once settled", () => {
+    expect(
+      isAllowedTransition("awaiting_continuity_acceptance", "applying", "user-approve"),
+    ).toBe(true);
+  });
+
+  it("loops on itself for bulk-accept / retry", () => {
+    expect(
+      isAllowedTransition(
+        "awaiting_continuity_acceptance",
+        "awaiting_continuity_acceptance",
+        "user-invoke",
+      ),
+    ).toBe(true);
+  });
+
+  it("can be rejected to failed", () => {
+    expect(
+      isAllowedTransition("awaiting_continuity_acceptance", "failed", "user-reject"),
+    ).toBe(true);
   });
 });
