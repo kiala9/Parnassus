@@ -127,6 +127,37 @@ describe("continuity audit issue + review", () => {
     expect(continuityBlockingIssues(review).map((i) => i.id)).toEqual(["ci-1", "ci-2"]);
   });
 
+  it("rejects status:passed when a block/warn issue is present (refine)", () => {
+    const contradictory = { ...sampleReview, status: "passed" as const };
+    expect(ContinuityAuditReviewSchema.safeParse(contradictory).success).toBe(false);
+  });
+
+  it("accepts status:blocked with a warn-only issue list", () => {
+    const r = ContinuityAuditReviewSchema.safeParse({
+      ...sampleReview,
+      status: "blocked",
+      issues: [{ ...sampleIssue, severity: "warn" }],
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("accepts status:passed with only info issues (or none)", () => {
+    expect(
+      ContinuityAuditReviewSchema.safeParse({
+        ...sampleReview,
+        status: "passed",
+        issues: [{ ...sampleIssue, severity: "info" }],
+      }).success,
+    ).toBe(true);
+    expect(
+      ContinuityAuditReviewSchema.safeParse({
+        ...sampleReview,
+        status: "passed",
+        issues: [],
+      }).success,
+    ).toBe(true);
+  });
+
   it("isContinuitySettled requires every block+warn issue accepted", () => {
     const review = ContinuityAuditReviewSchema.parse(sampleReview);
     expect(isContinuitySettled(review)).toBe(false);

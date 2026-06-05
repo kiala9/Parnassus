@@ -138,18 +138,35 @@ export const ContinuityModelTraceSchema = z.object({
 });
 export type ContinuityModelTrace = z.infer<typeof ContinuityModelTraceSchema>;
 
-export const ContinuityAuditReviewSchema = z.object({
-  reviewId: z.string(),
-  chapterRange: z.object({
-    from: z.number().int().nonnegative(),
-    to: z.number().int().nonnegative(),
-  }),
-  status: z.enum(["passed", "blocked"]),
-  issues: z.array(ContinuityAuditIssueSchema).default([]),
-  summary: z.string(),
-  modelTrace: ContinuityModelTraceSchema,
-  acceptances: z.array(ContinuityAcceptanceSchema).default([]),
-});
+export const ContinuityAuditReviewSchema = z
+  .object({
+    reviewId: z.string(),
+    chapterRange: z.object({
+      from: z.number().int().nonnegative(),
+      to: z.number().int().nonnegative(),
+    }),
+    status: z.enum(["passed", "blocked"]),
+    issues: z.array(ContinuityAuditIssueSchema).default([]),
+    summary: z.string(),
+    modelTrace: ContinuityModelTraceSchema,
+    acceptances: z.array(ContinuityAcceptanceSchema).default([]),
+  })
+  .superRefine((review, ctx) => {
+    // status must agree with the issue set: any blocking issue (block|warn)
+    // means the review blocks progression, so "passed" is contradictory. The
+    // continuity auditor derives status from issues, but this guards every
+    // other producer (gate, fixtures) against an inconsistent label.
+    const hasBlocking = review.issues.some(
+      (i) => i.severity === "block" || i.severity === "warn",
+    );
+    if (hasBlocking && review.status !== "blocked") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["status"],
+        message: 'status must be "blocked" when any block/warn issue is present',
+      });
+    }
+  });
 export type ContinuityAuditReview = z.infer<typeof ContinuityAuditReviewSchema>;
 
 /** Issues that block progression until settled: block + warn (info never blocks). */
