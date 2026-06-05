@@ -31,7 +31,9 @@ import type {
   RunStagedInfo,
   RuntimeState,
   RuntimeStateDelta,
+  RiskBrief,
   StagedAction,
+  StoryConflictWarning,
 } from '@muses/writing-contracts'
 import type {
   ArchitectInput,
@@ -93,6 +95,8 @@ type RunEndedTermination = RendererEvents['event:run-ended']['terminated']
 type CurrentBook = NonNullable<ReturnType<typeof bookManager.getCurrent>>
 type IpcMainLike = Pick<typeof ipcMain, 'handle'>
 
+const EMPTY_RISK_BRIEF: RiskBrief = { riskLevel: 'low', reasons: [] }
+
 interface PipelineHandlerDependencies {
   readonly requireActiveBook?: (bookId: string) => CurrentBook
   readonly broadcast?: typeof broadcast
@@ -127,6 +131,30 @@ interface RunTotals {
   tokens: TokenTotals
   cost: number
   durationMs: number
+}
+
+function proposalStoryConflicts(proposal: unknown): {
+  storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
+  riskBrief: RiskBrief
+} {
+  if (typeof proposal !== 'object' || proposal === null) {
+    return { storyConflictWarnings: [], riskBrief: EMPTY_RISK_BRIEF }
+  }
+  const record = proposal as {
+    storyConflictWarnings?: unknown
+    riskBrief?: unknown
+  }
+  const storyConflictWarnings = Array.isArray(record.storyConflictWarnings)
+    ? record.storyConflictWarnings as ReadonlyArray<StoryConflictWarning>
+    : []
+  const riskBrief = (
+    typeof record.riskBrief === 'object' &&
+    record.riskBrief !== null &&
+    Array.isArray((record.riskBrief as { reasons?: unknown }).reasons)
+  )
+    ? record.riskBrief as RiskBrief
+    : EMPTY_RISK_BRIEF
+  return { storyConflictWarnings, riskBrief }
 }
 
 export function buildReinforcementDelta(
@@ -1668,6 +1696,7 @@ export async function runFullChapter(
             win,
             input.chapter,
             buildAuditGateSummary(currentAudit, view.prev, view.best),
+            currentProposal,
           )
       forcedRunFromResume = false
 
@@ -1765,10 +1794,17 @@ export async function runFullChapter(
         internals.state = reinforced
       })
     }
+    const storyConflicts = proposalStoryConflicts(currentProposal)
     broadcast(win, 'event:gate-auto-approved', {
       runId,
       gate: 'chapter-proposal',
       chapter: input.chapter,
+      ...(storyConflicts.storyConflictWarnings.length > 0
+        ? {
+            storyConflictWarnings: storyConflicts.storyConflictWarnings,
+            riskBrief: storyConflicts.riskBrief,
+          }
+        : {}),
     })
 
     const consolidateResult = await maybeConsolidate(
@@ -1985,13 +2021,17 @@ async function waitForReviseGate(
   win: BrowserWindow | null,
   chapter: number,
   auditReport: AuditGateSummary,
+  currentProposal: unknown,
 ): Promise<GateDecision> {
   return new Promise<GateDecision>((resolve) => {
     pendingReviseGates.set(runId, resolve)
+    const storyConflicts = proposalStoryConflicts(currentProposal)
     broadcast(win, 'event:revise-gate-pending', {
       runId,
       chapter,
       auditReport,
+      storyConflictWarnings: storyConflicts.storyConflictWarnings,
+      riskBrief: storyConflicts.riskBrief,
       // NOTE: vestigial renderer hint — the handler now builds the revise
       // input itself (audit-driven 'auto' mode); the renderer no longer
       // picks a mode. Kept at a contract-valid value; not consumed.

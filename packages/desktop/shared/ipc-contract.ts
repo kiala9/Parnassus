@@ -10,11 +10,13 @@
 import type {
   AuditReport,
   MusesEvent,
+  RiskBrief,
   RouterConfig,
   RunArchiveEvent,
   RunIndexEntry,
   RunMeta,
   RunStagedInfo,
+  StoryConflictWarning,
 } from '@muses/writing-contracts'
 import type {
   ChatMessage,
@@ -756,12 +758,16 @@ export interface RendererEvents {
     runId: string
     gate: 'plan' | 'consolidation' | 'chapter-proposal' | 'book-bible'
     chapter: number
+    storyConflictWarnings?: ReadonlyArray<StoryConflictWarning>
+    riskBrief?: RiskBrief
   }
   'event:revise-gate-pending': {
     runId: string
     chapter: number
     auditReport: AuditGateSummary
     suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
+    storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
+    riskBrief: RiskBrief
   }
   'event:run-error': {
     runId: string

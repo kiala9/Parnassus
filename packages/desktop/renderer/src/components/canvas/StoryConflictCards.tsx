@@ -18,10 +18,8 @@ import {
  * the contested subject + predicate family, the old↔new collision (chapters +
  * objects + evidence quotes), and five resolution actions.
  *
- * v0 wiring: clicks call `onResolve(warningId, action)`. The actual
- * truth-writeback IPC does not exist yet — the parent passes a TODO-marked
- * handler (see `STORY_CONFLICT_ACTIONS`). The card only needs to render and the
- * buttons to be present + clickable.
+ * v0 wiring: detection is visible, but one-click resolution is intentionally
+ * disabled. NOTE[P7-2-DEFER]: full TemporalFactOps writeback IPC is deferred.
  */
 export type StoryConflictAction =
   | 'accept-new' // 接受新事实：旧事实 expire，新事实转 canonical
@@ -34,7 +32,7 @@ export interface StoryConflictCardsProps {
   warnings: ReadonlyArray<StoryConflictWarning>
   /**
    * TODO[P7-2-WRITEBACK]: resolve a conflict. No truth-writeback IPC exists yet
-   * — the parent stubs this until the reconcile-decision channel lands.
+   * — controls remain disabled until the reconcile-decision channel lands.
    */
   onResolve: (warningId: string, action: StoryConflictAction) => void
 }
@@ -103,13 +101,7 @@ function ConflictSide({
   )
 }
 
-function ConflictCard({
-  warning,
-  onResolve,
-}: {
-  warning: StoryConflictWarning
-  onResolve: StoryConflictCardsProps['onResolve']
-}) {
+function ConflictCard({ warning }: { warning: StoryConflictWarning }) {
   const { oldChapter, newChapter } = chapterPair(warning.chapters)
   return (
     <section
@@ -149,9 +141,9 @@ function ConflictCard({
             key={action}
             type="button"
             className={`scw-btn${primary ? ' scw-btn-primary' : ''}`}
-            onClick={() => onResolve(warning.id, action)}
-            aria-label={label}
-            title={label}
+            disabled
+            aria-label={`${label}（尚未接线）`}
+            title={`${label}（尚未接线）`}
           >
             <Icon size={14} />
             <span className="scw-btn-label">{label}</span>
@@ -162,7 +154,7 @@ function ConflictCard({
   )
 }
 
-export function StoryConflictCards({ warnings, onResolve }: StoryConflictCardsProps) {
+export function StoryConflictCards({ warnings }: StoryConflictCardsProps) {
   if (warnings.length === 0) return null
 
   return (
@@ -172,7 +164,7 @@ export function StoryConflictCards({ warnings, onResolve }: StoryConflictCardsPr
         <span className="scw-list-count">{warnings.length}</span>
       </h4>
       {warnings.map((w) => (
-        <ConflictCard key={w.id} warning={w} onResolve={onResolve} />
+        <ConflictCard key={w.id} warning={w} />
       ))}
     </section>
   )

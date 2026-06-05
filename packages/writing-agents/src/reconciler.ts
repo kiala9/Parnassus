@@ -210,6 +210,8 @@ function buildAttentionPacket(input: ReconcilerInput): string[] {
   ];
 
   // Recall live facts per subject, dedup by id, cap the total.
+  // NOTE[P7-2-DEFER]: the 40-fact cap preserves current attention ordering;
+  // smarter ordering is deferred.
   const seen = new Set<string>();
   const packetFacts: { subject: string; predicate: string; object: string; validFrom: number; validUntil: number | null; status: string }[] = [];
   for (const subject of subjects) {

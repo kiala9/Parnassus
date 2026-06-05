@@ -9,7 +9,7 @@ import { CONTENT_PHASES } from '../right-sidebar/transcript/run-view'
 import { OutputsSection } from './OutputsSection'
 import { SourcesSection } from './SourcesSection'
 import { ReviseGate } from './ReviseGate'
-import { StoryConflictCards, type StoryConflictAction } from './StoryConflictCards'
+import { StoryConflictCards } from './StoryConflictCards'
 import { PipelineCounters } from './PipelineCounters'
 import { useChapterCardData } from '../../hooks/use-chapter-card-data'
 import { usePipelineOutputs } from '../../hooks/use-pipeline-outputs'
@@ -302,13 +302,7 @@ function ChapterRunView({
       {state.storyConflictWarnings && state.storyConflictWarnings.length > 0 && (
         <StoryConflictCards
           warnings={state.storyConflictWarnings}
-          onResolve={(warningId: string, action: StoryConflictAction) => {
-            // TODO[P7-2-WRITEBACK]: route to the reconcile-decision IPC once it
-            // lands (apply new fact / mark superseded|candidate / reopen writer
-            // / ignore). No channel exists yet, so log the intent for now — the
-            // card still renders and the buttons are clickable per Ship 3c.
-            console.warn('[P7-2] story-conflict resolution not yet wired:', warningId, action)
-          }}
+          onResolve={() => {}}
         />
       )}
 

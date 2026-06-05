@@ -69,6 +69,8 @@ export function consistencyPreflight(
     const recalled = attendNarrative(
       {
         subject: newFact.subject,
+        // NOTE[P7-2-DEFER]: v0 recall remains subject-only; broader
+        // non-character/object-targeted recall is deferred.
         purpose: "audit_consistency",
         temporalScope: "live_plus_expired",
         atChapter,

@@ -92,35 +92,32 @@ describe('StoryConflictCards', () => {
     expect(screen.getByText(/林烬掏出黑钥匙/)).toBeInTheDocument()
   })
 
-  it('renders all five action buttons', () => {
+  it('renders all five action buttons as deferred v0 controls', () => {
     render(<StoryConflictCards warnings={[warning()]} onResolve={() => {}} />)
-    expect(screen.getByRole('button', { name: '接受新事实' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '标旧 superseded' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '标新 candidate' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '改本章' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '忽略' })).toBeInTheDocument()
+    const buttons = [
+      screen.getByRole('button', { name: /接受新事实/ }),
+      screen.getByRole('button', { name: /标旧 superseded/ }),
+      screen.getByRole('button', { name: /标新 candidate/ }),
+      screen.getByRole('button', { name: /改本章/ }),
+      screen.getByRole('button', { name: /忽略/ }),
+    ]
+    for (const button of buttons) {
+      expect(button).toBeDisabled()
+      expect(button).toHaveAttribute('title', expect.stringContaining('尚未接线'))
+    }
   })
 
-  it('calls onResolve with the warning id + action for each button', () => {
+  it('does not call onResolve while v0 resolution writeback is deferred', () => {
     const onResolve = vi.fn()
     render(<StoryConflictCards warnings={[warning({ id: 'scw-42' })]} onResolve={onResolve} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '接受新事实' }))
-    expect(onResolve).toHaveBeenLastCalledWith('scw-42', 'accept-new')
+    fireEvent.click(screen.getByRole('button', { name: /接受新事实/ }))
+    fireEvent.click(screen.getByRole('button', { name: /标旧 superseded/ }))
+    fireEvent.click(screen.getByRole('button', { name: /标新 candidate/ }))
+    fireEvent.click(screen.getByRole('button', { name: /改本章/ }))
+    fireEvent.click(screen.getByRole('button', { name: /忽略/ }))
 
-    fireEvent.click(screen.getByRole('button', { name: '标旧 superseded' }))
-    expect(onResolve).toHaveBeenLastCalledWith('scw-42', 'supersede-old')
-
-    fireEvent.click(screen.getByRole('button', { name: '标新 candidate' }))
-    expect(onResolve).toHaveBeenLastCalledWith('scw-42', 'mark-candidate')
-
-    fireEvent.click(screen.getByRole('button', { name: '改本章' }))
-    expect(onResolve).toHaveBeenLastCalledWith('scw-42', 'rewrite-chapter')
-
-    fireEvent.click(screen.getByRole('button', { name: '忽略' }))
-    expect(onResolve).toHaveBeenLastCalledWith('scw-42', 'ignore')
-
-    expect(onResolve).toHaveBeenCalledTimes(5)
+    expect(onResolve).not.toHaveBeenCalled()
   })
 
   it('still renders cleanly when evidence/objects are absent', () => {
@@ -133,6 +130,6 @@ describe('StoryConflictCards', () => {
     render(<StoryConflictCards warnings={[bare]} onResolve={() => {}} />)
     // header + buttons survive
     expect(screen.getByText('缺过渡桥段')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '接受新事实' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /接受新事实/ })).toBeInTheDocument()
   })
 })

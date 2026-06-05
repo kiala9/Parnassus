@@ -14,6 +14,21 @@ import { useBeginChapter } from './use-begin-chapter'
 type MockEmitter = {
   emit: (e: unknown) => void
   emitPhase: (e: { runId: string; phase: string; chapter: number | null }) => void
+  emitGateAutoApproved: (e: {
+    runId: string
+    gate: 'plan' | 'consolidation' | 'chapter-proposal' | 'book-bible'
+    chapter: number
+    storyConflictWarnings?: unknown[]
+    riskBrief?: unknown
+  }) => void
+  emitReviseGate: (e: {
+    runId: string
+    chapter: number
+    auditReport: { totalIssues: number; moduleResults: unknown[] }
+    suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
+    storyConflictWarnings?: unknown[]
+    riskBrief?: unknown
+  }) => void
   emitRunError: (e: { runId: string; phase: string; message: string; retriable: boolean }) => void
   emitRunEnded: (e: { runId: string; kind: string; terminated: string }) => void
   emitRunStaged: (e: {
@@ -39,6 +54,21 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
   const exposeRunPurgedEvent = options.exposeRunPurgedEvent ?? true
   let museCb: ((e: unknown) => void) | null = null
   let phaseCb: ((e: { runId: string; phase: string; chapter: number | null }) => void) | null = null
+  let gateAutoApprovedCb: ((e: {
+    runId: string
+    gate: 'plan' | 'consolidation' | 'chapter-proposal' | 'book-bible'
+    chapter: number
+    storyConflictWarnings?: unknown[]
+    riskBrief?: unknown
+  }) => void) | null = null
+  let reviseGateCb: ((e: {
+    runId: string
+    chapter: number
+    auditReport: { totalIssues: number; moduleResults: unknown[] }
+    suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
+    storyConflictWarnings?: unknown[]
+    riskBrief?: unknown
+  }) => void) | null = null
   let runErrorCb: ((e: { runId: string; phase: string; message: string; retriable: boolean }) => void) | null = null
   let runEndedCb: ((e: { runId: string; kind: string; terminated: string }) => void) | null = null
   let stageReleasedCb: ((e: {
@@ -72,9 +102,15 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
         return () => { phaseCb = null }
       },
       onComposerContext: () => () => {},
-      onGateAutoApproved: () => () => {},
+      onGateAutoApproved: (fn: typeof gateAutoApprovedCb) => {
+        gateAutoApprovedCb = fn
+        return () => { gateAutoApprovedCb = null }
+      },
       onStagedOutlineClaimed: () => () => {},
-      onReviseGatePending: () => () => {},
+      onReviseGatePending: (fn: typeof reviseGateCb) => {
+        reviseGateCb = fn
+        return () => { reviseGateCb = null }
+      },
       onRunError: (fn: typeof runErrorCb) => {
         runErrorCb = fn
         return () => { runErrorCb = null }
@@ -111,6 +147,8 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
   return {
     emit: (e: unknown) => { museCb?.(e) },
     emitPhase: (e) => { phaseCb?.(e) },
+    emitGateAutoApproved: (e) => { gateAutoApprovedCb?.(e) },
+    emitReviseGate: (e) => { reviseGateCb?.(e) },
     emitRunError: (e) => { runErrorCb?.(e) },
     emitRunEnded: (e) => { runEndedCb?.(e) },
     emitRunStaged: (e) => { runStagedCb?.(e) },
@@ -137,6 +175,21 @@ const baseEvent = {
   status: 'success' as const,
 }
 
+const storyConflictWarning = {
+  id: 'scw-1',
+  kind: 'missing_transition',
+  severity: 'warn',
+  subject: '林烬',
+  predicateFamily: 'possession',
+  oldFactIds: ['tf-old'],
+  newFactIds: ['tf-new'],
+  chapters: [1, 3],
+  oldObject: '木剑',
+  newObject: '黑钥匙',
+  explanation: '缺少过渡桥段',
+  suggestedAction: '补桥段',
+}
+
 describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
   let emitter: MockEmitter
 
@@ -154,6 +207,12 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
   it('INITIAL has costByPhase as an empty object', () => {
     const { result } = renderHook(() => useBeginChapter())
     expect(result.current.state.costByPhase).toEqual({})
+  })
+
+  it('INITIAL has empty storyConflictWarnings and low riskBrief', () => {
+    const { result } = renderHook(() => useBeginChapter())
+    expect(result.current.state.storyConflictWarnings).toEqual([])
+    expect(result.current.state.riskBrief).toEqual({ riskLevel: 'low', reasons: [] })
   })
 
   it('accumulates cost by event.stage across two phases (race-free)', () => {
@@ -265,6 +324,56 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       status: 'running',
       chapter: 10,
       phase: 'awaiting_plan',
+    })
+  })
+
+  it('sets story conflict warnings from revise gate payloads', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(10)
+    })
+
+    act(() => {
+      emitter.emitReviseGate({
+        runId: 'run-1',
+        chapter: 10,
+        auditReport: { totalIssues: 1, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'medium', reasons: ['林烬 possession 冲突'] },
+      })
+    })
+
+    expect(result.current.state.status).toBe('awaiting-revise-decision')
+    expect(result.current.state.storyConflictWarnings).toEqual([storyConflictWarning])
+    expect(result.current.state.riskBrief).toEqual({
+      riskLevel: 'medium',
+      reasons: ['林烬 possession 冲突'],
+    })
+  })
+
+  it('sets story conflict warnings from clean-audit auto-approve payloads', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(10)
+    })
+
+    act(() => {
+      emitter.emitGateAutoApproved({
+        runId: 'run-1',
+        gate: 'chapter-proposal',
+        chapter: 10,
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'medium', reasons: ['林烬 possession 冲突'] },
+      })
+    })
+
+    expect(result.current.state.storyConflictWarnings).toEqual([storyConflictWarning])
+    expect(result.current.state.riskBrief).toEqual({
+      riskLevel: 'medium',
+      reasons: ['林烬 possession 冲突'],
     })
   })
 
