@@ -11,6 +11,11 @@
  */
 
 import { z } from "zod";
+import {
+  ContinuityAcceptanceSchema,
+  ContinuityAuditCacheEntrySchema,
+  ContinuityAuditReviewSchema,
+} from "./continuity-audit.js";
 
 // ---------------------------------------------------------------------------
 // Building blocks
@@ -414,6 +419,24 @@ export const RuntimeStateSchema = z.object({
    * default-[] so pre-feature truth.json (incl. raw-cast hydrate) loads unchanged.
    */
   stagedOutlines: z.array(StagedOutlineSchema).default([]),
+
+  /**
+   * p7-2-ad: valid continuity audit reviews (carry user acceptances). Optional/
+   * default-[] so pre-p7-2-ad truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  continuityAuditReviews: z.array(ContinuityAuditReviewSchema).default([]),
+
+  /**
+   * p7-2-ad: continuity audit trail — valid/failed/skipped gate runs + curator
+   * parse status. Optional/default-[] for backward compat.
+   */
+  continuityAuditCache: z.array(ContinuityAuditCacheEntrySchema).default([]),
+
+  /**
+   * p7-2-ad: chapter through which a valid continuity audit last passed. Drives
+   * the schedule due-check; clamped on rewind. Absent until the first audit.
+   */
+  lastValidContinuityAuditChapter: z.number().int().nonnegative().optional(),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -493,6 +516,33 @@ export const StagedOutlineOpsSchema = z.object({
 });
 export type StagedOutlineOps = z.infer<typeof StagedOutlineOpsSchema>;
 
+export const ContinuityAuditReviewOpsSchema = z.object({
+  upsert: z.array(ContinuityAuditReviewSchema).default([]),
+  /** Append a user acceptance to an existing review. */
+  addAcceptance: z
+    .array(
+      z.object({
+        reviewId: z.string(),
+        acceptance: ContinuityAcceptanceSchema,
+      }),
+    )
+    .default([]),
+});
+export type ContinuityAuditReviewOps = z.infer<typeof ContinuityAuditReviewOpsSchema>;
+
+export const ContinuityAuditCacheOpsSchema = z.object({
+  upsert: z.array(ContinuityAuditCacheEntrySchema).default([]),
+  setCuratorStatus: z
+    .array(
+      z.object({
+        cacheId: z.string(),
+        status: z.enum(["unparsed", "parsed", "skipped"]),
+      }),
+    )
+    .default([]),
+});
+export type ContinuityAuditCacheOps = z.infer<typeof ContinuityAuditCacheOpsSchema>;
+
 /**
  * One consolidation op: remove every summary whose `chapter` is in
  * `removeChapters`, then append `appendSummary` (which should normally
@@ -525,6 +575,8 @@ export const RuntimeStateDeltaSchema = z.object({
   tasteRuleOps: TasteRuleOpsSchema.optional(),
   secretOps: SecretOpsSchema.optional(),
   stagedOutlineOps: StagedOutlineOpsSchema.optional(),
+  continuityAuditReviewOps: ContinuityAuditReviewOpsSchema.optional(),
+  continuityAuditCacheOps: ContinuityAuditCacheOpsSchema.optional(),
   notes: z.array(z.string()).default([]),
 });
 
@@ -559,6 +611,9 @@ export function emptyRuntimeState(): RuntimeState {
     tasteRules: [],
     secrets: [],
     stagedOutlines: [],
+    continuityAuditReviews: [],
+    continuityAuditCache: [],
+    // lastValidContinuityAuditChapter intentionally omitted (optional/undefined).
   };
 }
 
@@ -611,5 +666,13 @@ export function deltaSliceKeys(delta: RuntimeStateDelta): readonly string[] {
   for (const s of delta.tasteRuleOps?.setStatus ?? []) keys.push(`taste/${s.id}`);
   for (const s of delta.secretOps?.upsert ?? []) keys.push(`secrets/${s.id}`);
   for (const s of delta.secretOps?.setStatus ?? []) keys.push(`secrets/${s.id}`);
+  for (const r of delta.continuityAuditReviewOps?.upsert ?? [])
+    keys.push(`continuityReviews/${r.reviewId}`);
+  for (const a of delta.continuityAuditReviewOps?.addAcceptance ?? [])
+    keys.push(`continuityReviews/${a.reviewId}`);
+  for (const c of delta.continuityAuditCacheOps?.upsert ?? [])
+    keys.push(`continuityCache/${c.cacheId}`);
+  for (const s of delta.continuityAuditCacheOps?.setCuratorStatus ?? [])
+    keys.push(`continuityCache/${s.cacheId}`);
   return keys;
 }

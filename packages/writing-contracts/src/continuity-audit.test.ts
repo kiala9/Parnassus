@@ -13,6 +13,12 @@ import {
 import { AgentNameSchema } from "./agent.js";
 import { ROUTABLE_AGENTS, AGENT_META } from "./routing-agents.js";
 import { PipelinePhaseSchema, isAllowedTransition } from "./pipeline.js";
+import {
+  RuntimeStateSchema,
+  RuntimeStateDeltaSchema,
+  emptyRuntimeState,
+  deltaSliceKeys,
+} from "./state.js";
 import * as contracts from "./index.js";
 
 describe("continuity audit schedule config", () => {
@@ -227,5 +233,59 @@ describe("awaiting_continuity_acceptance phase (Ship 1)", () => {
     expect(
       isAllowedTransition("awaiting_continuity_acceptance", "failed", "user-reject"),
     ).toBe(true);
+  });
+});
+
+describe("continuity audit RuntimeState buckets (Ship 1)", () => {
+  it("emptyRuntimeState seeds empty continuity buckets", () => {
+    const s = emptyRuntimeState();
+    expect(s.continuityAuditReviews).toEqual([]);
+    expect(s.continuityAuditCache).toEqual([]);
+    expect(s.lastValidContinuityAuditChapter).toBeUndefined();
+  });
+
+  it("loads a pre-feature snapshot (no continuity fields) with defaults", () => {
+    const old = emptyRuntimeState() as Record<string, unknown>;
+    delete old.continuityAuditReviews;
+    delete old.continuityAuditCache;
+    const parsed = RuntimeStateSchema.parse(old);
+    expect(parsed.continuityAuditReviews).toEqual([]);
+    expect(parsed.continuityAuditCache).toEqual([]);
+  });
+
+  it("delta carries continuity review + cache ops", () => {
+    const delta = RuntimeStateDeltaSchema.parse({
+      chapter: 50,
+      continuityAuditReviewOps: {
+        upsert: [
+          {
+            reviewId: "cr-1",
+            chapterRange: { from: 41, to: 50 },
+            status: "passed",
+            issues: [],
+            summary: "ok",
+            modelTrace: {
+              provider: "anthropic",
+              model: "claude-opus-4-8",
+              promptVersion: "0.1.0",
+              generatedAt: "2026-06-06T00:00:00.000Z",
+            },
+          },
+        ],
+      },
+      continuityAuditCacheOps: {
+        upsert: [
+          {
+            cacheId: "cc-1",
+            reviewId: "cr-1",
+            chapterRange: { from: 41, to: 50 },
+            outcome: "valid",
+            createdAt: "2026-06-06T00:00:00.000Z",
+          },
+        ],
+      },
+    });
+    expect(deltaSliceKeys(delta)).toContain("continuityReviews/cr-1");
+    expect(deltaSliceKeys(delta)).toContain("continuityCache/cc-1");
   });
 });
