@@ -94,7 +94,17 @@ function continuityAuditorAgentConstructors(): readonly AgentConstructor[] {
   const agents = writingAgents as typeof writingAgents & {
     readonly ContinuityAuditorAgent?: AgentConstructor
   }
-  return agents.ContinuityAuditorAgent ? [agents.ContinuityAuditorAgent] : []
+  if (agents.ContinuityAuditorAgent) return [agents.ContinuityAuditorAgent]
+  // p7-2-ad: a fail-closed continuity gate with no auditor handler blocks every
+  // due chapter as a provider_failure. That is loud (never a silent pass), but a
+  // stale @muses/writing-agents dist is the usual cause — warn so it is
+  // diagnosable from logs rather than inferred from per-chapter parking.
+  console.warn(
+    '[book-manager] ContinuityAuditorAgent missing from @muses/writing-agents ' +
+      '(stale dist?). The continuity audit gate (auditor-consistency) is NOT ' +
+      'registered; due chapters will fail closed. Rebuild writing-agents.',
+  )
+  return []
 }
 
 function revisionRelevanceReviewerAgentConstructors(): readonly AgentConstructor[] {

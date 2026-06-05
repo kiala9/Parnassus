@@ -363,6 +363,11 @@ export class Pipeline {
     if (!issue) {
       throw new Error(`Pipeline.acceptContinuityIssue: no blocking continuity issue ${issueId}`);
     }
+    // Idempotent: re-accepting an already-accepted issue must not append a
+    // duplicate acceptance record into the persisted review.
+    if (this.pendingContinuityAudit.acceptances.some((a) => a.issueId === issueId)) {
+      return;
+    }
     this.pendingContinuityAudit = {
       ...this.pendingContinuityAudit,
       acceptances: [
@@ -679,6 +684,7 @@ export class Pipeline {
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
     this.userEditedThisChapter = false;
+    this.clearPendingContinuityGate();
     this.sm.transitionTo("awaiting_compose", "user-invoke");
   }
 
@@ -713,6 +719,7 @@ export class Pipeline {
     this.latestChapterText = input.text;
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
+    this.clearPendingContinuityGate();
     // Imported chapters are also user-authored — treat them the same as a
     // direct editDraft() for style-baseline purposes.
     this.userEditedThisChapter = true;

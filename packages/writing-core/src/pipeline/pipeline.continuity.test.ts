@@ -368,6 +368,22 @@ describe("Pipeline continuity gate dual-review regressions (Ship 3)", () => {
     expect(inputs[0]!.summaries).toContainEqual({ chapter: 10, text: "主角第一次进京" });
   });
 
+  it("accepting the same issue twice is idempotent (no duplicate acceptance)", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-1")]),
+    );
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    await pipeline.runContinuityGate([]);
+
+    pipeline.acceptContinuityIssue("ci-1", "once");
+    pipeline.acceptContinuityIssue("ci-1", "again");
+
+    expect(pendingReview(pipeline)!.acceptances).toHaveLength(1);
+  });
+
   it("re-runs after retry from the parked continuity phase (P1-3 regression)", async () => {
     const registry = new AgentRegistry();
     let calls = 0;
