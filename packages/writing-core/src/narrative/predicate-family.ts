@@ -4,11 +4,43 @@ const FAMILY_KEYWORDS: ReadonlyArray<{
   readonly family: PredicateFamily;
   readonly keywords: readonly string[];
 }> = [
-  { family: "possession", keywords: ["拥有", "持有", "握有", "握着", "拿着", "佩戴"] },
-  { family: "location", keywords: ["位于", "身处", "到达", "停留"] },
-  { family: "alive_state", keywords: ["死亡", "丧生", "活着", "存活"] },
-  { family: "relationship_stance", keywords: ["忠于", "敌视"] },
+  {
+    family: "possession",
+    keywords: [
+      "拥有", "持有", "握有", "握着", "拿着", "佩戴",
+      "握", "攥", "揣", "抱着", "背着", "挎着",
+      "提着", "戴着", "穿着", "收着", "藏着", "带着",
+    ],
+  },
+  {
+    family: "location",
+    keywords: [
+      "位于", "身处", "到达", "停留",
+      "身在", "站在", "坐在", "躺在", "蹲在",
+      "躲在", "藏在", "困在", "留在", "守在",
+      // NOTE: 裸"在"未加入——.includes() 子串匹配会导致"存在/现在/正在"误判为 location。
+      // 待 TODO[P7-2-#1] 前缀/分词匹配重构后再启用。
+      // NOTE: "处于"亦移除——泛义状态系动词（处于昏迷/劣势/巅峰），几乎不接地点，易误判。
+    ],
+  },
+  {
+    family: "alive_state",
+    keywords: [
+      "死亡", "丧生", "活着", "存活",
+      "身亡", "丧命", "毙命", "咽气", "苟活", "复活", "还活着",
+      // NOTE: "重伤濒死"含子串"重伤"（transition 关键词），会被 isTransitionPredicate 优先拦截。
+      // 待 TODO[P7-2-#1] family-aware transition 重构后重新归族。
+    ],
+  },
+  {
+    family: "relationship_stance",
+    keywords: ["忠于", "敌视"],
+  },
 ];
+
+// TODO[P7-2-#1]: family-aware transition 重构后再定性
+// 以下多义移动词既可表"到达某地"(location 状态) 也可表"移动事件"(transition)，暂未归入任一边：
+// "进入", "来到", "前往", "抵达"
 
 const EXACT_TRANSITION_PREDICATES = ["死"] as const;
 
@@ -36,6 +68,22 @@ const TRANSITION_PREDICATE_KEYWORDS = [
   "觉醒",
   "学会",
   "继承",
+  "离去",
+  "走了",
+  "赶往",
+  "奔向",
+  "转移",
+  "撤离",
+  "夺取",
+  "缴获",
+  "没收",
+  "赠",
+  "赠予",
+  "转交",
+  "遗失",
+  "掉了",
+  "遗落",
+  "典当",
 ] as const;
 
 export function classifyPredicateFamily(predicate: string): PredicateFamily | undefined {
