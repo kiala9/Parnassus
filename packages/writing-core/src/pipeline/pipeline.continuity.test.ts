@@ -313,10 +313,16 @@ describe("Pipeline.runContinuityGate (Ship 3.3)", () => {
 
     expect(result).toEqual({ blocked: true });
     expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
-    expect(pendingFailure(pipeline)).toEqual({
+    expect(pendingFailure(pipeline)).toMatchObject({
       failureClass: "parse_error",
       reason: "bad continuity JSON",
       chapterRange: { from: 1, to: 10 },
+      modelTrace: {
+        provider: "mock",
+        model: "mock-model",
+        promptVersion: "0.0.1",
+        generatedAt: expect.any(String),
+      },
     });
   });
 
@@ -407,6 +413,43 @@ describe("Pipeline continuity gate dual-review regressions (Ship 3)", () => {
     expect(second).toEqual({ blocked: false });
     expect(pendingFailure(pipeline)).toBeUndefined();
     expect(pendingReview(pipeline)).toBeDefined();
+  });
+
+  it("commits a failed audit-trail entry when a failed attempt retries then passes", async () => {
+    const registry = new AgentRegistry();
+    let calls = 0;
+    registerContinuityAuditor(registry, (input) => {
+      calls += 1;
+      if (calls === 1) throw new ContinuityAuditError("provider_failure", "first try fails");
+      return makeContinuityReview(input.chapterRange);
+    });
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+
+    await pipeline.runContinuityGate([]);
+    pipeline.retryContinuityGate();
+    await pipeline.runContinuityGate([]);
+
+    const next = pipeline.approve();
+
+    expect(next.continuityAuditCache).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          outcome: "failed",
+          failureClass: "provider_failure",
+          reason: "first try fails",
+          chapterRange: { from: 1, to: 10 },
+          modelTrace: expect.objectContaining({
+            provider: "mock",
+            model: "mock-model",
+          }),
+        }),
+        expect.objectContaining({
+          outcome: "valid",
+          chapterRange: { from: 1, to: 10 },
+        }),
+      ]),
+    );
   });
 });
 
@@ -587,14 +630,29 @@ describe("Pipeline continuity approve and rewind integration (Ship 3.5)", () => 
 
     expect(next.lastValidContinuityAuditChapter).toBe(10);
     expect(next.continuityAuditReviews).toHaveLength(0);
-    expect(next.continuityAuditCache).toMatchObject([
-      {
-        outcome: "skipped",
-        failureClass: "parse_error",
-        reason: "author accepts one-run risk",
-        chapterRange: { from: 1, to: 10 },
-      },
-    ]);
+    expect(next.continuityAuditCache).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          outcome: "failed",
+          failureClass: "parse_error",
+          chapterRange: { from: 1, to: 10 },
+          modelTrace: expect.objectContaining({
+            provider: "mock",
+            model: "mock-model",
+          }),
+        }),
+        expect.objectContaining({
+          outcome: "skipped",
+          failureClass: "parse_error",
+          reason: "author accepts one-run risk",
+          chapterRange: { from: 1, to: 10 },
+          modelTrace: expect.objectContaining({
+            provider: "mock",
+            model: "mock-model",
+          }),
+        }),
+      ]),
+    );
     expect(pendingFailure(pipeline)).toBeUndefined();
     expect(continuitySkipped(pipeline)).toBe(false);
   });

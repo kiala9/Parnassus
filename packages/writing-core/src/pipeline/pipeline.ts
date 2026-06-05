@@ -15,9 +15,11 @@
 import type {
   AgentName,
   AuditReport,
+  ContinuityAuditCacheEntry,
   ChapterTag,
   ComposerSource,
   ContinuityAuditFailureClass,
+  ContinuityModelTrace,
   ContinuityAuditReview,
   StoryConflictWarning,
   CrossVersionWarning,
@@ -249,8 +251,14 @@ export class Pipeline {
   private pendingContinuityAudit: ContinuityAuditReview | undefined = undefined;
   private pendingContinuityPreflightWarnings: StoryConflictWarning[] = [];
   private pendingContinuityFailure:
-    | { readonly failureClass: ContinuityAuditFailureClass; readonly reason?: string; readonly chapterRange: { from: number; to: number } }
+    | {
+        readonly failureClass: ContinuityAuditFailureClass;
+        readonly reason?: string;
+        readonly chapterRange: { from: number; to: number };
+        readonly modelTrace: ContinuityModelTrace;
+      }
     | undefined = undefined;
+  private pendingContinuityFailureCacheEntries: ContinuityAuditCacheEntry[] = [];
   private continuitySkipped = false;
   private continuitySkipReason: string | undefined = undefined;
   private readonly continuityAuditIntervalChapters: number;
@@ -320,6 +328,7 @@ export class Pipeline {
       preflightWarnings,
       recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
     });
+    const attemptedModelTrace = this.continuityAttemptModelTrace();
 
     try {
       const review = (await this.invokeAgent(
@@ -343,10 +352,20 @@ export class Pipeline {
       const reason = errorMessage(e);
       this.pendingContinuityAudit = undefined;
       this.pendingContinuityPreflightWarnings = [];
+      this.pendingContinuityFailureCacheEntries.push(
+        buildClosedContinuityCacheEntry({
+          chapterRange,
+          outcome: "failed",
+          failureClass,
+          ...(reason !== undefined ? { reason } : {}),
+          modelTrace: attemptedModelTrace,
+        }),
+      );
       this.pendingContinuityFailure = {
         failureClass,
         ...(reason !== undefined ? { reason } : {}),
         chapterRange,
+        modelTrace: attemptedModelTrace,
       };
       this.continuitySkipped = false;
       this.continuitySkipReason = undefined;
@@ -1301,6 +1320,18 @@ export class Pipeline {
       generatedBy: provenance,
     });
     const chapterNumber = this.chapter();
+    if (this.pendingContinuityFailureCacheEntries.length > 0) {
+      newState = applyDelta(newState, {
+        chapter: chapterNumber,
+        summaryAppends: [],
+        summaryConsolidations: [],
+        continuityAuditCacheOps: {
+          upsert: [...this.pendingContinuityFailureCacheEntries],
+          setCuratorStatus: [],
+        },
+        notes: [],
+      });
+    }
     if (this.pendingContinuityAudit !== undefined) {
       newState = applyDelta(newState, {
         chapter: chapterNumber,
@@ -1337,6 +1368,7 @@ export class Pipeline {
                 this.continuitySkipReason
                 ?? this.pendingContinuityFailure.reason
                 ?? "continuity gate skipped",
+              modelTrace: this.pendingContinuityFailure.modelTrace,
             }),
           ],
           setCuratorStatus: [],
@@ -2243,10 +2275,26 @@ export class Pipeline {
     return applyRouteOverride(this.router.resolve(queryArgs), this.routeOverride);
   }
 
+  private continuityAttemptModelTrace(): ContinuityModelTrace {
+    const queryArgs: Parameters<Router["resolve"]>[0] = { agent: "auditor-consistency" };
+    if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
+    if (this.currentChapterTag !== undefined) {
+      queryArgs.chapterTag = this.currentChapterTag;
+    }
+    const route = this.resolveRoute(queryArgs);
+    return {
+      provider: route.provider,
+      model: route.model,
+      promptVersion: "0.0.1",
+      generatedAt: nowIso(),
+    };
+  }
+
   private clearPendingContinuityGate(): void {
     this.pendingContinuityAudit = undefined;
     this.pendingContinuityPreflightWarnings = [];
     this.pendingContinuityFailure = undefined;
+    this.pendingContinuityFailureCacheEntries = [];
     this.continuitySkipped = false;
     this.continuitySkipReason = undefined;
   }
