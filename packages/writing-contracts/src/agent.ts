@@ -17,6 +17,11 @@ export const AgentNameSchema = z.enum([
   "extractor",
   "reconciler",
   "auditor",
+  // p7-2-ad: the two user-visible auditor route slots. `auditor-main` is the
+  // ordinary audit bundle (the umbrella `auditor` is migrated onto it in
+  // Ship 4); `auditor-consistency` is the new blocking continuity gate model.
+  "auditor-main",
+  "auditor-consistency",
   // Auditor sub-modules (Subproject F). Each owns its own prompt file
   // (prompts/<lang>/audit-<module>.md) and gets loaded as if it were a
   // standalone agent. The umbrella `auditor` name is retained as the

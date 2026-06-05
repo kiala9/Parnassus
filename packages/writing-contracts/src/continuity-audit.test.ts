@@ -10,6 +10,9 @@ import {
   ContinuityAuditCacheEntrySchema,
   ContinuityAuditFailureClassSchema,
 } from "./continuity-audit.js";
+import { AgentNameSchema } from "./agent.js";
+import { ROUTABLE_AGENTS, AGENT_META } from "./routing-agents.js";
+import * as contracts from "./index.js";
 
 describe("continuity audit schedule config", () => {
   it("keeps the four thresholds separate", () => {
@@ -161,5 +164,31 @@ describe("continuity audit cache entry", () => {
       "empty_review",
       "parse_error",
     ]);
+  });
+});
+
+describe("auditor-consistency routable slot (Ship 1, additive)", () => {
+  it("AgentNameSchema accepts the two new names", () => {
+    expect(AgentNameSchema.parse("auditor-consistency")).toBe("auditor-consistency");
+    expect(AgentNameSchema.parse("auditor-main")).toBe("auditor-main");
+  });
+
+  it("still accepts the legacy umbrella auditor name (untouched in Ship 1)", () => {
+    expect(AgentNameSchema.parse("auditor")).toBe("auditor");
+  });
+
+  it("ROUTABLE_AGENTS gains auditor-consistency and keeps auditor", () => {
+    expect(ROUTABLE_AGENTS).toContain("auditor-consistency");
+    expect(ROUTABLE_AGENTS).toContain("auditor");
+  });
+
+  it("AGENT_META has metadata for auditor-consistency", () => {
+    expect(AGENT_META["auditor-consistency"]).toBeDefined();
+    expect(AGENT_META["auditor-consistency"].role).toMatch(/[Cc]ontinuity|连续/);
+  });
+
+  it("re-exports continuity-audit from the package barrel", () => {
+    expect(contracts.ContinuityAuditReviewSchema).toBeDefined();
+    expect(contracts.CONTINUITY_AUDIT_SCHEDULE_BOUNDS.defaultIntervalChapters).toBe(10);
   });
 });

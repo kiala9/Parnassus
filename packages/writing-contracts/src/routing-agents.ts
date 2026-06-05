@@ -13,6 +13,7 @@ export const ROUTABLE_AGENTS = [
   "extractor",
   "reconciler",
   "auditor",
+  "auditor-consistency",
   "planner",
   "consolidator",
 ] as const satisfies readonly AgentName[];
@@ -60,6 +61,12 @@ export const AGENT_META: Record<(typeof ROUTABLE_AGENTS)[number], AgentMeta> = {
     role: "Auditor",
     desc: "审校最终版本质量与节奏",
     tone: "oklch(0.60 0.13 200)",
+  },
+  "auditor-consistency": {
+    muse: "摩涅莫绪涅", // Mnemosyne — memory / continuity
+    role: "Continuity",
+    desc: "周期性长程连续性安全门（阻塞）",
+    tone: "oklch(0.58 0.13 285)",
   },
   planner: {
     muse: "欧忒耳佩",

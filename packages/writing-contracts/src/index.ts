@@ -9,6 +9,7 @@
 export const MUSES_CONTRACTS_VERSION = "0.0.1";
 
 export * from "./state.js";
+export * from "./continuity-audit.js";
 export * from "./context.js";
 export * from "./proposal.js";
 export * from "./audit.js";
