@@ -227,6 +227,7 @@ class DefaultBookManager implements BookManager {
     const registry = buildRegistry()
     const runtime = PipelineHost.get().buildAgentRuntime(bus)
 
+    const continuityConfig = providerStore.getContinuityConfig()
     const latestSnapshot = snapshotStore.list().at(-1)
     const pipeline = new Pipeline({
       bus,
@@ -236,6 +237,7 @@ class DefaultBookManager implements BookManager {
       bookId: metadata.bookId,
       archiveStore,
       runtime,
+      continuityAuditIntervalChapters: continuityConfig.intervalChapters,
       ...(latestSnapshot
         ? {
             initialState: latestSnapshot.truth,

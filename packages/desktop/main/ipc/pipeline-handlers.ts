@@ -181,6 +181,31 @@ export class HarnessViolationError extends Error {
 }
 
 const pendingReviseGates = new Map<string, GateResolver>()
+const pendingContinuityGates = new Map<string, (action: 'approve' | 'retry' | 'abort') => void>()
+
+interface PipelineWithContinuity {
+  readonly pendingContinuityAudit: unknown
+  readonly pendingContinuityPreflightWarnings: StoryConflictWarning[]
+  readonly pendingContinuityFailure: {
+    readonly failureClass: string
+    readonly reason?: string
+    readonly chapterRange: { from: number; to: number }
+    readonly modelTrace: unknown
+  } | undefined
+  readonly continuitySkipped: boolean
+  readonly continuitySkipReason: string | undefined
+  continuityAuditIntervalChapters: number
+  isContinuityAuditDue(): boolean
+  continuityAuditWindow(): { from: number; to: number }
+  runContinuityGate(
+    preflightWarnings: StoryConflictWarning[],
+    signal?: AbortSignal,
+  ): Promise<{ blocked: boolean }>
+  acceptContinuityIssue(issueId: string, note?: string): void
+  acceptAllWarnContinuity(): void
+  skipContinuityGateOnce(reason: string): void
+  retryContinuityGate(): void
+}
 const abortedRunIds = new Set<string>()
 let activeRun: ActiveRunInfo | null = null
 let activeRecorder: RunRecorder | null = null
@@ -561,6 +586,88 @@ export function registerPipelineHandlers(
       pendingReviseGates.delete(activeRun.runId)
       resolver('abort')
     }
+    const continuityResolver = pendingContinuityGates.get(activeRun.runId)
+    if (continuityResolver) {
+      pendingContinuityGates.delete(activeRun.runId)
+      continuityResolver('abort')
+    }
+  })
+
+  handlerIpcMain.handle(
+    'continuity:resolve-gate',
+    async (
+      _event,
+      input: IpcRequest['continuity:resolve-gate'],
+    ): Promise<void> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      const pipeline = current.pipeline
+
+      if (input.action === 'accept-issue') {
+        if (!input.issueId) throw new Error('issueId required')
+        pipeline.acceptContinuityIssue(input.issueId, input.note)
+        broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+      } else if (input.action === 'accept-all-warn') {
+        pipeline.acceptAllWarnContinuity()
+        broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+      } else if (input.action === 'skip-once') {
+        if (!input.reason) throw new Error('reason required')
+        pipeline.skipContinuityGateOnce(input.reason)
+        broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+      } else if (input.action === 'retry') {
+        pipeline.retryContinuityGate()
+        const resolver = pendingContinuityGates.get(input.runId)
+        if (resolver) {
+          pendingContinuityGates.delete(input.runId)
+          resolver('retry')
+        }
+      } else if (input.action === 'approve') {
+        pipeline.approve('user')
+        const resolver = pendingContinuityGates.get(input.runId)
+        if (resolver) {
+          pendingContinuityGates.delete(input.runId)
+          resolver('approve')
+        }
+        broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+      }
+    },
+  )
+
+  handlerIpcMain.handle('continuity:get-config', async () => {
+    return providerStore.getContinuityConfig()
+  })
+
+  handlerIpcMain.handle('continuity:set-config', async (_evt, payload: unknown) => {
+    if (typeof payload !== 'object' || payload === null || !('intervalChapters' in payload)) {
+      throw new Error('invalid payload')
+    }
+    const p = payload as { intervalChapters: number }
+    const intervalChapters = Math.max(1, Math.min(20, Math.floor(p.intervalChapters)))
+    providerStore.setContinuityConfig({ intervalChapters })
+
+    const current = bookManager.getCurrent()
+    if (current) {
+      (current.pipeline as unknown as { continuityAuditIntervalChapters: number }).continuityAuditIntervalChapters = intervalChapters
+    }
+
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('event:continuity-config-updated', { intervalChapters })
+    }
+    return { ok: true }
+  })
+
+  handlerIpcMain.handle('continuity:run-now', async () => {
+    const current = bookManager.getCurrent()
+    if (!current) throw new Error('no active book')
+    const pipeline = current.pipeline
+    const signal = activeRun?.controller.signal
+    const preflightWarnings: StoryConflictWarning[] = []
+    const result = await pipeline.runContinuityGate(preflightWarnings, signal)
+    if (activeRun) {
+      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null
+      broadcastContinuityGateState(activeRun.runId, win, pipeline, activeRun.chapter ?? pipeline.chapter())
+    }
+    return result
   })
 
   handlerIpcMain.handle(
@@ -1776,7 +1883,39 @@ export async function runFullChapter(
       // loop back → show the gate again with the fresh audit (+ trend / best)
     }
 
-    const approvedState = callPipelineSync(() => pipeline.approve('system'))
+    // Due-check trigger for Continuity Audit Gate
+    if (pipeline.isContinuityAuditDue()) {
+      const storyConflicts = proposalStoryConflicts(currentProposal)
+      const preflightWarnings = [...storyConflicts.storyConflictWarnings]
+      let gateResult = await callPipeline(() => pipeline.runContinuityGate(preflightWarnings, signal))
+      if (gateResult.blocked) {
+        broadcastContinuityGateState(runId, win, pipeline, input.chapter)
+        for (;;) {
+          const decision = await waitForContinuityGate(runId, win, pipeline, input.chapter)
+          if (decision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
+            return
+          }
+          if (decision === 'approve') {
+            break
+          }
+          if (decision === 'retry') {
+            gateResult = await callPipeline(() => pipeline.runContinuityGate(preflightWarnings, signal))
+            if (gateResult.blocked) {
+              broadcastContinuityGateState(runId, win, pipeline, input.chapter)
+            } else {
+              break
+            }
+          }
+        }
+      }
+    }
+
+    let approvedState: RuntimeState
+    if (pipeline.phase() === 'applying' || pipeline.phase() === 'completed') {
+      approvedState = pipeline.runtimeState()
+    } else {
+      approvedState = callPipelineSync(() => pipeline.approve('system'))
+    }
     const reinforce = flushReadUsageAtApprove(summary.bookId, approvedState, input.chapter)
     if (reinforce) {
       const reinforced = applyDelta(approvedState, reinforce)
@@ -2033,6 +2172,34 @@ async function waitForReviseGate(
       // picks a mode. Kept at a contract-valid value; not consumed.
       suggestedReviseMode: 'instruct',
     })
+  })
+}
+
+function broadcastContinuityGateState(
+  runId: string,
+  win: BrowserWindow | null,
+  pipeline: Pipeline,
+  chapter: number,
+): void {
+  const p = pipeline as unknown as PipelineWithContinuity
+  const pending = p.pendingContinuityAudit ?? p.pendingContinuityFailure
+  broadcast(win, 'event:continuity-audit-gate', {
+    runId,
+    chapter,
+    phase: pipeline.phase(),
+    pending,
+  })
+}
+
+async function waitForContinuityGate(
+  runId: string,
+  win: BrowserWindow | null,
+  pipeline: Pipeline,
+  chapter: number,
+): Promise<'approve' | 'retry' | 'abort'> {
+  return new Promise<'approve' | 'retry' | 'abort'>((resolve) => {
+    pendingContinuityGates.set(runId, resolve)
+    broadcastContinuityGateState(runId, win, pipeline, chapter)
   })
 }
 

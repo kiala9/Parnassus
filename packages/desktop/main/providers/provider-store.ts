@@ -253,6 +253,7 @@ function sortProfiles(profiles: StoredProfileV1[]): StoredProfileV1[] {
 
 const emitter = new EventEmitter()
 const ROUTING_KEY = 'routing-config'
+const CONTINUITY_KEY = 'continuity-config'
 
 function makeDefaultRoutingConfig(
   firstPreset: { providerKey: string; modelId: string } | undefined,
@@ -417,6 +418,19 @@ export const providerStore = {
     const parsed = RouterConfigSchema.parse(config)
     store.set(ROUTING_KEY, parsed)
     emitter.emit('routing-changed', parsed)
+  },
+
+  getContinuityConfig(): { intervalChapters: number } {
+    const raw = store.get(CONTINUITY_KEY)
+    if (raw === undefined || typeof raw !== 'object' || raw === null || !('intervalChapters' in raw)) {
+      return { intervalChapters: 10 }
+    }
+    return raw as { intervalChapters: number }
+  },
+
+  setContinuityConfig(config: { intervalChapters: number }): void {
+    const intervalChapters = Math.max(1, Math.min(20, Math.floor(config.intervalChapters)))
+    store.set(CONTINUITY_KEY, { intervalChapters })
   },
 
   onRoutingChanged(cb: (cfg: RouterConfig) => void): () => void {
