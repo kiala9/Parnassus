@@ -52,6 +52,9 @@ declare global {
         resumeStagedRun: (
           runId: string,
         ) => Promise<IpcResponse['pipeline:resume-staged-run']>
+        takeoverStagedRun: (
+          chapter: number,
+        ) => Promise<IpcResponse['pipeline:takeover-staged-run']>
         releaseStagedStage: (
           runId: string,
         ) => Promise<IpcResponse['pipeline:release-staged-stage']>

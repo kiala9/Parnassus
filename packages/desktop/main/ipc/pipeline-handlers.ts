@@ -211,6 +211,24 @@ let activeRun: ActiveRunInfo | null = null
 let activeRecorder: RunRecorder | null = null
 const RESUMABLE_STAGES: readonly PipelinePhase[] = ['writing', 'revising']
 
+/**
+ * A staged run is takeover-capable when:
+ * - status === 'staged'
+ * - staged.recoverable is true (it is not in a terminal failure state)
+ * - chapter matches the requested chapter
+ *
+ * Unlike resume, takeover does NOT require availableActions to include 'resume'.
+ * Gate-phase runs (awaiting_decisions / awaiting_continuity_acceptance) are
+ * included even though they do not have 'resume' in availableActions.
+ */
+function isTakeoverCapable(meta: RunMeta, chapter: number): boolean {
+  if (meta.status !== 'staged') return false
+  if (!meta.staged) return false
+  if (!meta.staged.recoverable) return false
+  if (meta.chapter !== chapter) return false
+  return true
+}
+
 type PipelineWithResumeContinuation = Pipeline & {
   setResumeContinuation(partial: string | null): void
 }
@@ -411,6 +429,93 @@ export function registerPipelineHandlers(
       })
 
       return { runId: input.runId, stage: fromStage, attempt: nextAttempt, degraded }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:takeover-staged-run',
+    async (
+      _event,
+      input: IpcRequest['pipeline:takeover-staged-run'],
+    ): Promise<IpcResponse['pipeline:takeover-staged-run']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      if (!providerStore.getActive()) throw new Error('no active provider')
+      if (bookManager.isRunInFlight()) throw new Error('run in flight')
+
+      const internals = current.pipeline as unknown as PipelineInternals
+
+      // Find the latest takeover-capable staged run for this chapter.
+      // Unlike resume, we do NOT require availableActions.includes('resume').
+      const allEntries = internals.runArchiveStore.list()
+      const candidates = allEntries
+        .filter((e) => !e.runId.startsWith('planrun-'))
+        .map((e) => {
+          try {
+            return internals.runArchiveStore.readMeta(e.runId)
+          } catch {
+            return null
+          }
+        })
+        .filter((m): m is RunMeta => m !== null && isTakeoverCapable(m, input.chapter))
+        .sort((a, b) => a.startedAt - b.startedAt)
+
+      const meta = candidates[candidates.length - 1]
+      if (!meta) {
+        throw new Error(
+          `pipeline:takeover-staged-run: no takeover-capable staged run for chapter ${input.chapter}`,
+        )
+      }
+
+      const fromStage = meta.staged?.phase as PipelinePhase | undefined
+      if (!fromStage) {
+        throw new Error('pipeline:takeover-staged-run: staged run has no phase')
+      }
+
+      const baseResume = buildResumeFromCheckpoints(
+        internals.runArchiveStore,
+        meta.runId,
+        fromStage,
+      )
+      const partialOutput = extractStagePartial(
+        internals.runArchiveStore,
+        meta.runId,
+        fromStage,
+      )
+      const resume: ResumePlan = {
+        ...baseResume,
+        continuation: { stage: fromStage, partialOutput },
+      }
+      const checkpoint = latestCheckpoint(
+        internals.runArchiveStore.readCheckpoints(meta.runId),
+        stageProductKind(fromStage),
+      )
+      const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+
+      // Gate-phase restoration: if the staged run was parked at a gate phase,
+      // surface the gate content for the renderer to restore.
+      const isGatePhase = (fromStage as string) === 'awaiting_continuity_acceptance'
+        || (fromStage as string) === 'awaiting_decisions'
+      const gateSurface = isGatePhase ? partialOutput : undefined
+
+      launchRecoveryRun({
+        runId: meta.runId,
+        meta,
+        current,
+        resume,
+        fromStage,
+        previousAttempt: nextAttempt - 1,
+        nextAttempt,
+        preRunEvent: { kind: 'resume', degraded: true },
+      })
+
+      return {
+        runId: meta.runId,
+        phase: fromStage,
+        ...(gateSurface !== undefined ? { gateSurface } : {}),
+        attempt: nextAttempt,
+        degraded: true,
+      }
     },
   )
 

@@ -529,6 +529,7 @@ export interface IpcRequest {
   'pipeline:purge-staged-run': { runId: string }
   'pipeline:retry-staged-stage': { runId: string }
   'pipeline:resume-staged-run': { runId: string }
+  'pipeline:takeover-staged-run': { chapter: number }
   'pipeline:release-staged-stage': { runId: string }
   'orchestrator:dispatch-agent': OrchestratorDispatchInput
   'chat:resolve-tool-call': { toolCallId: string; decision: 'approve' | 'decline'; editedArgs?: unknown }
@@ -696,6 +697,13 @@ export interface IpcResponse {
   'pipeline:purge-staged-run': { purgedRefs: number }
   'pipeline:retry-staged-stage': { runId: string; stage: string; nextAttempt: number }
   'pipeline:resume-staged-run': { runId: string; stage: string; attempt: number; degraded: boolean }
+  'pipeline:takeover-staged-run': {
+    runId: string
+    phase: string
+    gateSurface?: unknown
+    attempt: number
+    degraded: boolean
+  }
   'pipeline:release-staged-stage': { runId: string; stage: string; productRef: string }
   'orchestrator:dispatch-agent': OrchestratorDispatchResult
   'chat:resolve-tool-call': { ok: true }

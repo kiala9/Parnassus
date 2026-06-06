@@ -64,6 +64,12 @@ const api = {
       ipcRenderer.invoke('pipeline:resume-staged-run', {
         runId,
       } satisfies IpcRequest['pipeline:resume-staged-run']),
+    takeoverStagedRun: (
+      chapter: number,
+    ): Promise<IpcResponse['pipeline:takeover-staged-run']> =>
+      ipcRenderer.invoke('pipeline:takeover-staged-run', {
+        chapter,
+      } satisfies IpcRequest['pipeline:takeover-staged-run']),
     releaseStagedStage: (
       runId: string,
     ): Promise<IpcResponse['pipeline:release-staged-stage']> =>
