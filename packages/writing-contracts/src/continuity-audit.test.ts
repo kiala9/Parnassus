@@ -112,64 +112,25 @@ describe("continuity audit issue + review", () => {
     expect(ContinuityAuditIssueSchema.safeParse(bad).success).toBe(false);
   });
 
-  it("accepts a structured predicate hint on predicate_signal_gap issues", () => {
-    const parsed = ContinuityAuditIssueSchema.parse({
-      ...sampleIssue,
-      kind: "predicate_signal_gap",
-      predicateHint: {
-        keyword: "察觉",
-        family: "knowledge_state",
-        polarity: "state",
-      },
-    });
-
-    expect(parsed.predicateHint).toEqual({
-      keyword: "察觉",
-      family: "knowledge_state",
-      polarity: "state",
-    });
-  });
-
-  it("rejects predicate hints outside the proposal family/polarity vocab", () => {
+  it("rejects predicate_signal_gap as an issue kind", () => {
     const result = ContinuityAuditIssueSchema.safeParse({
-      ...sampleIssue,
+      id: "i1",
+      severity: "warn",
       kind: "predicate_signal_gap",
-      predicateHint: {
-        keyword: "察觉",
-        family: "vibes",
-        polarity: "state",
-      },
+      title: "test",
+      description: "test",
+      suggestedAction: "test",
+      predicateHint: { keyword: "x", family: "location", polarity: "state" },
     });
-
     expect(result.success).toBe(false);
   });
 
-  it("rejects a predicate_signal_gap issue with no predicateHint (fail-closed, not silent signal loss)", () => {
+  it("accepts a timeline_drift kind issue (remaining kinds still work)", () => {
     const result = ContinuityAuditIssueSchema.safeParse({
       ...sampleIssue,
-      kind: "predicate_signal_gap",
-      // predicateHint omitted — the curator's rule-evolution signal would be
-      // silently lost without this guard, so the schema must reject it.
+      kind: "timeline_drift",
     });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error.issues.some((i) => i.path.includes("predicateHint"))).toBe(true);
-    }
-  });
-
-  it("rejects a predicateHint attached to a non-predicate_signal_gap issue", () => {
-    const result = ContinuityAuditIssueSchema.safeParse({
-      ...sampleIssue,
-      kind: "missing_transition",
-      predicateHint: {
-        keyword: "察觉",
-        family: "knowledge_state",
-        polarity: "state",
-      },
-    });
-
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
   });
 
   it("rejects a review status other than passed|blocked", () => {

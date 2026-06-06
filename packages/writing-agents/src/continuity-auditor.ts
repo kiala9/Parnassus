@@ -51,10 +51,7 @@ export class ContinuityAuditorAgent
       `请对第 ${input.chapterRange.from}–${input.chapterRange.to} 章区间做长程连续性审查（连续性审计门 / continuity audit gate）。`,
     );
     lines.push(
-      `只输出 JSON：{ "status": "passed"|"blocked", "issues": [...], "summary": "..." }。issue.kind 必须取自既定 8 类；不要 Markdown、不要解释。`,
-    );
-    lines.push(
-      `当 issue.kind 为 "predicate_signal_gap" 时，必须填写 predicateHint: { "keyword": "漏掉的谓词关键词", "family": "location|possession|alive_state|relationship_stance|knowledge_state|transition|ignore", "polarity": "state|transition|exclude" }。`,
+      `只输出 JSON：{ "status": "passed"|"blocked", "issues": [...], "summary": "..." }。issue.kind 必须取自既定 7 类；不要 Markdown、不要解释。`,
     );
     lines.push("");
 
