@@ -10,6 +10,7 @@ import { useProviders } from '../../hooks/use-providers'
 import { AdoptToBookBanner } from './AdoptToBookBanner'
 import { ArchitectWorkshop } from './ArchitectWorkshop'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
+import type { StagedChapterRun } from './BeginChapterButton'
 import { Composer } from './Composer'
 import { Thread } from './Thread'
 import { NoBookEmptyState } from '../empty-state/NoBookEmptyState'
@@ -37,6 +38,8 @@ export interface CanvasViewProps {
   onOpenSettings: () => void
   noActiveSessionProps: NoActiveSessionStateProps
   onAdopt: (session: Session) => void
+  stagedRuns?: ReadonlyArray<StagedChapterRun>
+  onTakeoverStagedRun?: (chapter: number) => void
 }
 
 export function CanvasView({
@@ -54,6 +57,8 @@ export function CanvasView({
   onOpenSettings,
   noActiveSessionProps,
   onAdopt,
+  stagedRuns,
+  onTakeoverStagedRun,
 }: CanvasViewProps) {
   const { current } = useBook()
   const hasBookBible = current?.hasBookBible ?? true
@@ -109,6 +114,10 @@ export function CanvasView({
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
+          {...(stagedRuns !== undefined ? { stagedRuns } : {})}
+          {...(onTakeoverStagedRun !== undefined
+            ? { onResumeStagedRun: onTakeoverStagedRun }
+            : {})}
         />
         <NoBookEmptyState
           onOpenExisting={onOpenBookPicker}
@@ -136,6 +145,10 @@ export function CanvasView({
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
+          {...(stagedRuns !== undefined ? { stagedRuns } : {})}
+          {...(onTakeoverStagedRun !== undefined
+            ? { onResumeStagedRun: onTakeoverStagedRun }
+            : {})}
         />
         {/* P2-8 hotfix: key on bookId forces remount when switching books, so
             no stale activeIndex/activeDraft/edit-state leaks across books.
@@ -169,6 +182,10 @@ export function CanvasView({
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
+          {...(stagedRuns !== undefined ? { stagedRuns } : {})}
+          {...(onTakeoverStagedRun !== undefined
+            ? { onResumeStagedRun: onTakeoverStagedRun }
+            : {})}
         />
         <NoActiveSessionState {...noActiveSessionProps} />
       </main>
@@ -188,6 +205,10 @@ export function CanvasView({
         runInFlight={runInFlight}
         hasBookBible={hasBookBible}
         onReopenWorkshop={() => setWorkshopReopened(true)}
+        {...(stagedRuns !== undefined ? { stagedRuns } : {})}
+        {...(onTakeoverStagedRun !== undefined
+          ? { onResumeStagedRun: onTakeoverStagedRun }
+          : {})}
       />
       <Thread
         messages={sessionState.session?.messages ?? []}

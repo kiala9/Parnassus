@@ -2,7 +2,10 @@ import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
 import { IconExternalLink, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
 import { PipelinePhaseChip } from '../status/PipelinePhaseChip'
-import { BeginChapterButton } from './BeginChapterButton'
+import {
+  BeginChapterButton,
+  type StagedChapterRun,
+} from './BeginChapterButton'
 import { RoutingButton } from './RoutingButton'
 
 export interface CanvasUtilityBarProps {
@@ -22,8 +25,8 @@ export interface CanvasUtilityBarProps {
    * bookBible once chapter > 0). Pass undefined to hide.
    */
   onReopenWorkshop?: () => void
-  stagedRuns?: ReadonlyArray<{ runId: string; chapter: number; recoverable: boolean }>
-  onResumeStagedRun?: (runId: string) => void
+  stagedRuns?: ReadonlyArray<StagedChapterRun>
+  onResumeStagedRun?: (chapter: number) => void
 }
 
 export function CanvasUtilityBar({

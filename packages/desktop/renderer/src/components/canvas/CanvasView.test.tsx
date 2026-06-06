@@ -146,4 +146,37 @@ describe('CanvasView begin chapter model forwarding', () => {
       modelOverride: 'opencode-go::deepseek-v4-flash',
     })
   })
+
+  it('passes staged runs to the begin button and resumes by chapter', () => {
+    const onTakeoverStagedRun = vi.fn()
+    render(
+      <CanvasView
+        activeSessionId="session-1"
+        onToggleRightSidebar={vi.fn()}
+        isRightSidebarVisible
+        onTogglePipeline={vi.fn()}
+        isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
+        onBeginChapter={vi.fn()}
+        runInFlight={false}
+        stagedRuns={[{ runId: 'staged-8', chapter: 8, recoverable: true }]}
+        onTakeoverStagedRun={onTakeoverStagedRun}
+        onOpenBookPicker={vi.fn()}
+        onOpenNewBookWizard={vi.fn()}
+        onOpenSettings={vi.fn()}
+        noActiveSessionProps={{
+          scope: { kind: 'book', bookId: 'book-1' },
+          refs: [],
+          onOpenSession: vi.fn(),
+          onNewSession: vi.fn(),
+        }}
+        onAdopt={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /继续第 8 章/ }))
+
+    expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
+  })
 })

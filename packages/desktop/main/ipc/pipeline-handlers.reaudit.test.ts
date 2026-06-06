@@ -8,7 +8,11 @@ import {
   InMemoryRunArchiveStore,
   type Pipeline,
 } from '@muses/writing-core'
-import type { RuntimeStateDelta } from '@muses/writing-contracts'
+import type {
+  RunMeta,
+  RuntimeStateDelta,
+  StagedAction,
+} from '@muses/writing-contracts'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
   BookBibleDraft,
@@ -733,6 +737,31 @@ function makeFullChapterPipeline(options: {
   return pipeline as unknown as FullChapterPipeline
 }
 
+function stagedRunMeta(options: {
+  runId: string
+  chapter?: number
+  startedAt: number
+  phase: string
+  recoverable?: boolean
+  availableActions?: StagedAction[]
+}): RunMeta {
+  const chapter = options.chapter ?? 12
+  return {
+    runId: options.runId,
+    chapter,
+    bookId: 'bk1',
+    startedAt: options.startedAt,
+    status: 'staged',
+    staged: {
+      reason: 'stage-error',
+      phase: options.phase,
+      recoverable: options.recoverable ?? true,
+      availableActions: options.availableActions ?? ['purge'],
+    },
+    recordingComplete: true,
+  }
+}
+
 async function waitForRunEnded(): Promise<void> {
   for (let i = 0; i < 50; i += 1) {
     if (findBroadcastPayload('event:run-ended')) return
@@ -1387,6 +1416,42 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
     expect(pipeline.resetAfterAbort).toHaveBeenCalled()
     expect(pipeline.phase()).toBe('idle')
+  })
+
+  it('takeover skips a newer worker staged run when its checkpoints cannot rehydrate', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId: 'gate-old',
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+    }))
+    store.beginRun(stagedRunMeta({
+      runId: 'worker-new',
+      startedAt: 2000,
+      phase: 'writing',
+      availableActions: ['resume', 'purge'],
+    }))
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      gateSurface?: { phase?: string }
+      degraded: boolean
+    }
+
+    expect(result).toMatchObject({
+      runId: 'gate-old',
+      phase: 'awaiting_decisions',
+      degraded: false,
+    })
+    expect(result.gateSurface?.phase).toBe('awaiting_decisions')
+    expect(store.readMeta('worker-new').status).toBe('staged')
+    expect(pipeline.write).not.toHaveBeenCalled()
   })
 
   it("a softMin-staged writing run offers release and captures the draft checkpoint", async () => {

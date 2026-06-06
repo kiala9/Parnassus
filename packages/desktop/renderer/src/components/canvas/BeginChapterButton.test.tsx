@@ -70,7 +70,7 @@ describe('BeginChapterButton', () => {
     expect(btn.textContent).not.toContain('继续')
   })
 
-  it('calls onResume with runId when resume button is clicked', () => {
+  it('calls onResume with chapter when resume button is clicked', () => {
     const onResume = vi.fn()
     render(
       <BeginChapterButton
@@ -80,7 +80,7 @@ describe('BeginChapterButton', () => {
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: /继续/ }))
-    expect(onResume).toHaveBeenCalledWith('run-42')
+    expect(onResume).toHaveBeenCalledWith(5)
   })
 
   it('calls onBegin when no staged run and begin button is clicked', () => {
@@ -103,6 +103,6 @@ describe('BeginChapterButton', () => {
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: /继续/ }))
-    expect(onResume).toHaveBeenCalledWith('latest')
+    expect(onResume).toHaveBeenCalledWith(5)
   })
 })

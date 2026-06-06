@@ -20,6 +20,7 @@ import { useBook } from './hooks/use-book'
 import { useBeginChapter, type RunState } from './hooks/use-begin-chapter'
 import { useLiveRunAutoOpen } from './hooks/use-live-run-auto-open'
 import { useBookBibleRun } from './hooks/use-bookbible-run'
+import { useRuns } from './hooks/use-runs'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
 import { LogsProvider } from './contexts/LogsContext'
@@ -84,6 +85,18 @@ function AppContent() {
 
   const { state: runState, begin, resolveRevise, abort, reset } = useBeginChapter()
   const bookbibleState = useBookBibleRun()
+  const { runs, refresh: refreshRuns } = useRuns()
+  const stagedRuns = useMemo(
+    () =>
+      runs
+        .filter((run) => run.status === 'staged')
+        .map((run) => ({
+          runId: run.runId,
+          chapter: run.chapter,
+          recoverable: true,
+        })),
+    [runs],
+  )
   const chapterRunInFlight =
     runState.status === 'running' || runState.status === 'awaiting-revise-decision'
   const bookbibleRunInFlight = bookbibleState?.status === 'running'
@@ -214,6 +227,14 @@ function AppContent() {
     onNewSession: () => void newTab(),
   }
 
+  const handleTakeoverStagedRun = async (chapter: number) => {
+    const result = await window.muses.pipeline.takeoverStagedRun(chapter)
+    if (result.phase !== 'awaiting_decisions' && result.phase !== 'awaiting_continuity_acceptance') {
+      setDrawerVisible(true)
+    }
+    await refreshRuns()
+  }
+
   const shellStyle = {
     '--sidebar-col': expanded ? 'var(--w-sidebar)' : '0px',
     '--right-col': rightOpen ? 'var(--w-right-sidebar)' : '0px',
@@ -291,6 +312,8 @@ function AppContent() {
           metadata?: ChatMessageMetadata,
         ) => void begin(chapter, tag, metadata)}
         runInFlight={runInFlight}
+        stagedRuns={stagedRuns}
+        onTakeoverStagedRun={(chapter) => void handleTakeoverStagedRun(chapter)}
         onOpenBookPicker={() => setBookPickerTab('recent')}
         onOpenNewBookWizard={() => setBookPickerTab('new')}
         onOpenSettings={() => openSettings()}

@@ -210,6 +210,10 @@ const abortedRunIds = new Set<string>()
 let activeRun: ActiveRunInfo | null = null
 let activeRecorder: RunRecorder | null = null
 const RESUMABLE_STAGES: readonly PipelinePhase[] = ['writing', 'revising']
+const TAKEOVER_GATE_PHASES = [
+  'awaiting_decisions',
+  'awaiting_continuity_acceptance',
+] as const
 
 /**
  * A staged run is takeover-capable when:
@@ -227,6 +231,95 @@ function isTakeoverCapable(meta: RunMeta, chapter: number): boolean {
   if (!meta.staged.recoverable) return false
   if (meta.chapter !== chapter) return false
   return true
+}
+
+function isTakeoverGatePhase(phase: string): boolean {
+  return (TAKEOVER_GATE_PHASES as readonly string[]).includes(phase)
+}
+
+function isPipelinePhase(phase: string): phase is PipelinePhase {
+  return STAGE_ORDER.includes(phase as PipelinePhase)
+}
+
+interface GateTakeoverCandidate {
+  readonly kind: 'gate'
+  readonly meta: RunMeta
+  readonly fromStage: string
+  readonly attempt: number
+}
+
+interface WorkerTakeoverCandidate {
+  readonly kind: 'resume' | 'retry'
+  readonly meta: RunMeta
+  readonly fromStage: PipelinePhase
+  readonly resume: ResumePlan
+  readonly previousAttempt: number
+  readonly nextAttempt: number
+  readonly degraded: boolean
+}
+
+type TakeoverCandidate = GateTakeoverCandidate | WorkerTakeoverCandidate
+
+function buildTakeoverCandidate(
+  store: RunArchiveStore,
+  meta: RunMeta,
+): TakeoverCandidate | null {
+  const fromStage = meta.staged?.phase
+  if (!fromStage) return null
+
+  if (isTakeoverGatePhase(fromStage)) {
+    const checkpoints = store.readCheckpoints(meta.runId)
+    const lastCheckpoint = checkpoints[checkpoints.length - 1]
+    return {
+      kind: 'gate',
+      meta,
+      fromStage,
+      attempt: lastCheckpoint?.attempt ?? 0,
+    }
+  }
+
+  if (!isPipelinePhase(fromStage)) return null
+
+  const availableActions = meta.staged?.availableActions ?? []
+  const canResume =
+    RESUMABLE_STAGES.includes(fromStage) &&
+    availableActions.includes('resume')
+  const canRetry = availableActions.includes('retry')
+
+  if (!canResume && !canRetry) return null
+
+  const baseResume = buildResumeFromCheckpoints(store, meta.runId, fromStage)
+  const checkpoint = latestCheckpoint(
+    store.readCheckpoints(meta.runId),
+    stageProductKind(fromStage),
+  )
+  const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+
+  if (canResume) {
+    const partialOutput = extractStagePartial(store, meta.runId, fromStage)
+    return {
+      kind: 'resume',
+      meta,
+      fromStage,
+      resume: {
+        ...baseResume,
+        continuation: { stage: fromStage, partialOutput },
+      },
+      previousAttempt: nextAttempt - 1,
+      nextAttempt,
+      degraded: true,
+    }
+  }
+
+  return {
+    kind: 'retry',
+    meta,
+    fromStage,
+    resume: baseResume,
+    previousAttempt: nextAttempt - 1,
+    nextAttempt,
+    degraded: false,
+  }
 }
 
 type PipelineWithResumeContinuation = Pipeline & {
@@ -445,8 +538,9 @@ export function registerPipelineHandlers(
 
       const internals = current.pipeline as unknown as PipelineInternals
 
-      // Find the latest takeover-capable staged run for this chapter.
-      // Unlike resume, we do NOT require availableActions.includes('resume').
+      // Find the latest takeover-capable staged run for this chapter. A raw
+      // staged meta is not enough: worker phases also need a valid retry/resume
+      // action and the prerequisite checkpoints required to rehydrate the run.
       const allEntries = internals.runArchiveStore.list()
       const candidates = allEntries
         .filter((e) => !e.runId.startsWith('planrun-'))
@@ -458,82 +552,58 @@ export function registerPipelineHandlers(
           }
         })
         .filter((m): m is RunMeta => m !== null && isTakeoverCapable(m, input.chapter))
-        .sort((a, b) => a.startedAt - b.startedAt)
+        .sort((a, b) => b.startedAt - a.startedAt)
 
-      const meta = candidates[candidates.length - 1]
-      if (!meta) {
+      let candidate: TakeoverCandidate | null = null
+      for (const meta of candidates) {
+        try {
+          candidate = buildTakeoverCandidate(internals.runArchiveStore, meta)
+        } catch {
+          candidate = null
+        }
+        if (candidate) break
+      }
+
+      if (!candidate) {
         throw new Error(
           `pipeline:takeover-staged-run: no takeover-capable staged run for chapter ${input.chapter}`,
         )
       }
 
-      const fromStage = meta.staged?.phase as PipelinePhase | undefined
-      if (!fromStage) {
-        throw new Error('pipeline:takeover-staged-run: staged run has no phase')
-      }
-
-      const GATE_PHASES: readonly string[] = [
-        'awaiting_decisions',
-        'awaiting_continuity_acceptance',
-      ]
-      const isGatePhase = GATE_PHASES.includes(fromStage as string)
-
       let result: IpcResponse['pipeline:takeover-staged-run']
 
-      if (isGatePhase) {
+      if (candidate.kind === 'gate') {
         // Gate-phase takeover: restore gate surface from staged metadata.
         // No resume plan needed — the pipeline just needs to re-enter the gate;
         // the worker-only helpers (buildResumeFromCheckpoints / extractStagePartial
         // / stageProductKind / latestCheckpoint) do not handle gate phases and
         // would throw here.
-        const checkpoints = internals.runArchiveStore.readCheckpoints(meta.runId)
-        const lastCheckpoint = checkpoints[checkpoints.length - 1]
-
         result = {
-          runId: meta.runId,
-          phase: fromStage,
-          gateSurface: meta.staged ?? null,
-          attempt: lastCheckpoint?.attempt ?? 0,
+          runId: candidate.meta.runId,
+          phase: candidate.fromStage,
+          gateSurface: candidate.meta.staged ?? null,
+          attempt: candidate.attempt,
           degraded: false,
         }
       } else {
-        // Worker-phase takeover: use the existing resume infrastructure.
-        const baseResume = buildResumeFromCheckpoints(
-          internals.runArchiveStore,
-          meta.runId,
-          fromStage,
-        )
-        const partialOutput = extractStagePartial(
-          internals.runArchiveStore,
-          meta.runId,
-          fromStage,
-        )
-        const resume: ResumePlan = {
-          ...baseResume,
-          continuation: { stage: fromStage, partialOutput },
-        }
-        const checkpoint = latestCheckpoint(
-          internals.runArchiveStore.readCheckpoints(meta.runId),
-          stageProductKind(fromStage),
-        )
-        const nextAttempt = (checkpoint?.attempt ?? 0) + 1
-
         launchRecoveryRun({
-          runId: meta.runId,
-          meta,
+          runId: candidate.meta.runId,
+          meta: candidate.meta,
           current,
-          resume,
-          fromStage,
-          previousAttempt: nextAttempt - 1,
-          nextAttempt,
-          preRunEvent: { kind: 'resume', degraded: true },
+          resume: candidate.resume,
+          fromStage: candidate.fromStage,
+          previousAttempt: candidate.previousAttempt,
+          nextAttempt: candidate.nextAttempt,
+          preRunEvent: candidate.kind === 'resume'
+            ? { kind: 'resume', degraded: candidate.degraded }
+            : { kind: 'retry' },
         })
 
         result = {
-          runId: meta.runId,
-          phase: fromStage,
-          attempt: nextAttempt,
-          degraded: true,
+          runId: candidate.meta.runId,
+          phase: candidate.fromStage,
+          attempt: candidate.nextAttempt,
+          degraded: candidate.degraded,
         }
       }
 

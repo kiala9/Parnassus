@@ -27,13 +27,19 @@ const TAG_OPTIONS: ReadonlyArray<ChipSelectOption<ChapterTagLite>> = TAGS.map(
   (t) => ({ value: t, label: TAG_LABEL[t] }),
 )
 
+export interface StagedChapterRun {
+  runId: string
+  chapter: number
+  recoverable: boolean
+}
+
 export interface BeginChapterButtonProps {
   onBegin: (chapter: number, tag: ChapterTagLite) => void
   disabled?: boolean
   disabledTooltip?: string
-  stagedRuns?: ReadonlyArray<{ runId: string; chapter: number; recoverable: boolean }>
+  stagedRuns?: ReadonlyArray<StagedChapterRun>
   pipelineRunning?: boolean
-  onResume?: (runId: string) => void
+  onResume?: (chapter: number) => void
 }
 
 export function BeginChapterButton({
@@ -106,7 +112,7 @@ export function BeginChapterButton({
         className="begin-chapter-btn"
         onClick={() => {
           if (isResume && latestStaged && onResume) {
-            onResume(latestStaged.runId)
+            onResume(latestStaged.chapter)
           } else {
             onBegin(chapter, tag)
           }
