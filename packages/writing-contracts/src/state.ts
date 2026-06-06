@@ -20,6 +20,7 @@ import {
   CpfSuppressionMaskSchema,
   PredicateKeywordProposalSchema,
   PredicateKeywordProposalStatusSchema,
+  RuleWritebackPatchSchema,
 } from "./continuity-audit.js";
 
 // ---------------------------------------------------------------------------
@@ -480,6 +481,13 @@ export const RuntimeStateSchema = z.object({
    * snapshots load unchanged.
    */
   cpfSuppressionMasks: z.array(CpfSuppressionMaskSchema).default([]),
+
+  /**
+   * p7-3: reviewable book-level rule writeback patches triggered by CPF
+   * suppression mask establishment (spec §6). Optional/default-[] so pre-p7-3
+   * truth.json snapshots load unchanged.
+   */
+  ruleWritebackPatches: z.array(RuleWritebackPatchSchema).default([]),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -673,6 +681,7 @@ export function emptyRuntimeState(): RuntimeState {
     consecutiveContinuityPasses: 0,
     continuityIntervalSuggestions: [],
     cpfSuppressionMasks: [],
+    ruleWritebackPatches: [],
   };
 }
 

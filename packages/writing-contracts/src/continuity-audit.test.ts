@@ -15,6 +15,7 @@ import {
   CandidateTokenSchema,
   CandidateToken,
   candidateTokensMatch,
+  RuleWritebackPatchSchema,
 } from "./continuity-audit.js";
 import { AgentNameSchema } from "./agent.js";
 import { ROUTABLE_AGENTS, AGENT_META } from "./routing-agents.js";
@@ -435,6 +436,50 @@ describe("CpfSuppressionMask", () => {
   it("rejects invalid status", () => {
     expect(
       CpfSuppressionMaskSchema.safeParse({ ...validMask, status: "deleted" }).success,
+    ).toBe(false);
+  });
+});
+
+describe("RuleWritebackPatch", () => {
+  const validPatch = {
+    id: "rwp-1",
+    targetStore: "book-rules",
+    scope: "book" as const,
+    entityId: "entity-1",
+    ruleFamily: "location",
+    baseVersion: 0,
+    expectedEntityHash: "",
+    operations: [{ op: "add", path: "/keywords/-", value: "察觉" }],
+    sourceMaskIds: ["mask-1"],
+    rationale: "CA found missing keyword",
+    createdAt: "2026-06-06T00:00:00.000Z",
+  };
+
+  it("parses a new-entity patch (baseVersion=0, empty hash)", () => {
+    const patch = RuleWritebackPatchSchema.parse(validPatch);
+    expect(patch.baseVersion).toBe(0);
+    expect(patch.expectedEntityHash).toBe("");
+    expect(patch.status).toBe("pending");
+  });
+
+  it("accepts explicit supersedes", () => {
+    const patch = RuleWritebackPatchSchema.parse({
+      ...validPatch,
+      supersedesPatchIds: ["rwp-0"],
+      status: "applied",
+    });
+    expect(patch.supersedesPatchIds).toEqual(["rwp-0"]);
+  });
+
+  it("rejects scope other than book", () => {
+    expect(
+      RuleWritebackPatchSchema.safeParse({ ...validPatch, scope: "global" }).success,
+    ).toBe(false);
+  });
+
+  it("rejects unknown status", () => {
+    expect(
+      RuleWritebackPatchSchema.safeParse({ ...validPatch, status: "deleted" }).success,
     ).toBe(false);
   });
 });

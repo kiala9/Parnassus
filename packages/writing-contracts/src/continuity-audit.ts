@@ -378,6 +378,33 @@ export const CpfSuppressionMaskSchema = z.object({
 });
 export type CpfSuppressionMask = z.infer<typeof CpfSuppressionMaskSchema>;
 
+// ---------------------------------------------------------------------------
+// Rule writeback patch — reviewable book-level data-driven rule mutation
+// triggered by CPF suppression mask establishment (P7-3 spec §6).
+// ---------------------------------------------------------------------------
+
+export const RuleWritebackPatchStatusSchema = z.enum([
+  "pending", "applied", "rejected", "stale", "superseded",
+]);
+export type RuleWritebackPatchStatus = z.infer<typeof RuleWritebackPatchStatusSchema>;
+
+export const RuleWritebackPatchSchema = z.object({
+  id: z.string(),
+  targetStore: z.string(),
+  scope: z.literal("book"),
+  entityId: z.string(),
+  ruleFamily: z.string(),
+  baseVersion: z.number().int().nonnegative(),
+  expectedEntityHash: z.string(),
+  operations: z.array(z.unknown()),
+  sourceMaskIds: z.array(z.string()),
+  rationale: z.string(),
+  supersedesPatchIds: z.array(z.string()).optional(),
+  status: RuleWritebackPatchStatusSchema.default("pending"),
+  createdAt: z.string(),
+});
+export type RuleWritebackPatch = z.infer<typeof RuleWritebackPatchSchema>;
+
 /**
  * Bounded long-range packet handed to the LLM continuity auditor (spec §9).
  * Assembled in writing-core (the gate) and consumed in writing-agents (the
