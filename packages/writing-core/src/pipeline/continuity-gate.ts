@@ -115,7 +115,6 @@ export function buildContinuityAuditorInput(
     recalledFacts: [...opts.recalledFacts],
     bookRules: state.bookBible?.bookRules ?? "",
     priorUnresolvedIssues,
-    preflightSignals: opts.preflightWarnings.map(projectPreflightSignal),
   };
 }
 

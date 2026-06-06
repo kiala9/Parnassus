@@ -87,7 +87,7 @@ describe("buildContinuityAuditorInput", () => {
     expect(input.truthExcerpt).toBe("(无)");
   });
 
-  it("assembles a bounded packet from state + injected recall + preflight", () => {
+  it("assembles a bounded packet from state + injected recall", () => {
     const state = stateWith({
       bookBible: { storyFrame: "", volumeMap: "", roles: "", bookRules: "本书无金手指", rawPendingHooks: "" },
       summaries: [
@@ -112,9 +112,20 @@ describe("buildContinuityAuditorInput", () => {
     expect(input.recalledFacts).toEqual([{ chapter: 12, text: "主角立过誓" }]);
     // prior unresolved issues pulled from the unsettled review
     expect(input.priorUnresolvedIssues.map((i) => i.id)).toEqual(["old-1"]);
-    // preflight projected + labeled auxiliary downstream
-    expect(input.preflightSignals).toHaveLength(1);
-    expect(input.preflightSignals[0]!.predicateFamily).toBe("location");
+  });
+});
+
+describe("buildContinuityAuditorInput — preflightSignals removal", () => {
+  it("output has no preflightSignals field even when preflightWarnings is non-empty", () => {
+    const input = buildContinuityAuditorInput(
+      stateWith({}),
+      { from: 41, to: 50 },
+      {
+        preflightWarnings: [warning],
+        recalledFacts: [],
+      },
+    );
+    expect("preflightSignals" in input).toBe(false);
   });
 });
 

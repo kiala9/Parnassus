@@ -344,8 +344,6 @@ export interface ContinuityAuditorInput {
   readonly recalledFacts: ReadonlyArray<{ readonly chapter: number; readonly text: string }>;
   readonly bookRules: string;
   readonly priorUnresolvedIssues: ReadonlyArray<ContinuityAuditIssue>;
-  /** Deterministic preflight signals — AUXILIARY evidence only, not authority. */
-  readonly preflightSignals: ReadonlyArray<ContinuityPreflightSignal>;
 }
 
 export const ContinuityAuditCacheEntrySchema = z

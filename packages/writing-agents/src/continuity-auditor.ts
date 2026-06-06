@@ -81,16 +81,6 @@ export class ContinuityAuditorAgent
       lines.push("");
     }
 
-    lines.push(`## 确定性预检信号（仅作参考的辅助证据，无判定权）`);
-    if (input.preflightSignals.length === 0) {
-      lines.push("(无)");
-    } else {
-      for (const s of input.preflightSignals) {
-        lines.push(
-          `- [${s.severity}/${s.kind}] 主体「${s.subject}」谓词族 ${s.predicateFamily}，章节 ${s.chapters.join("/")}${s.explanation ? `：${s.explanation}` : ""}`,
-        );
-      }
-    }
     return lines.join("\n");
   }
 

@@ -48,7 +48,6 @@ function buildInput(over: Partial<ContinuityAuditorInput> = {}): ContinuityAudit
     recalledFacts: [{ chapter: 12, text: "主角曾立誓不入皇城。" }],
     bookRules: "本书无金手指；时间线单向。",
     priorUnresolvedIssues: [],
-    preflightSignals: [],
     ...over,
   };
 }
@@ -72,26 +71,18 @@ const blockIssue = {
 };
 
 describe("ContinuityAuditorAgent", () => {
-  it("renders the chapter range and labels preflight signals as auxiliary", async () => {
+  it("renders the chapter range in the user message and has no preflight section", async () => {
     const { ctx, provider } = buildHarness();
     let seenUser = "";
     provider.whenAgent(MARKER, (req) => {
       seenUser = req.messages.find((m) => m.role === "user")?.content ?? "";
       return canned({ summary: "无连续性问题。" });
     });
-    await new ContinuityAuditorAgent().invoke(
-      buildInput({
-        preflightSignals: [
-          { id: "s1", kind: "missing_transition", severity: "warn", subject: "主角", predicateFamily: "location", chapters: [49, 50] },
-        ],
-      }),
-      ctx,
-    );
+    await new ContinuityAuditorAgent().invoke(buildInput(), ctx);
     expect(seenUser).toContain("41");
     expect(seenUser).toContain("50");
-    // preflight section must be framed as auxiliary, not authority
-    expect(seenUser).toMatch(/参考|辅助|预检/);
-    expect(seenUser).toContain("location");
+    // preflight section must NOT appear in the prompt (P7-3 spec §3-4)
+    expect(seenUser).not.toMatch(/预检信号/);
   });
 
   it("returns a passed review (empty issues + summary) with stamped metadata", async () => {
