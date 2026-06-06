@@ -645,6 +645,7 @@ function makeFullChapterPipeline(options: {
     runArchiveStore: options.store,
     snapshotStore: { get: vi.fn(() => null) },
     phase: vi.fn(() => phase),
+    isContinuityAuditDue: vi.fn(() => false),
     runtimeState: vi.fn(() => options.runtimeState?.() ?? nonBlankRuntimeState()),
     setStreamSink: vi.fn(),
     setRouteOverrideForRun: vi.fn(),
