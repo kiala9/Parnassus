@@ -518,6 +518,82 @@ export class Pipeline {
     }
   }
 
+  async runContinuitySidecar(
+    token: CandidateToken,
+    preflightWarnings: StoryConflictWarning[],
+    signal?: AbortSignal,
+  ): Promise<{ attached: boolean }> {
+    // 1. Record CA attempt as running
+    this._caAttempt = { candidateToken: token, status: "running" };
+
+    const chapterRange = this.continuityAuditWindow();
+    const auditState = this.pendingProposal
+      ? applyDelta(this.state, this.pendingProposal.jsonDelta)
+      : this.state;
+    const input = buildContinuityAuditorInput(auditState, chapterRange, {
+      preflightWarnings,
+      recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
+    });
+
+    try {
+      const review = (await this.invokeAgent(
+        "auditor-consistency",
+        "auditing",
+        input,
+        signal,
+      )) as ContinuityAuditReview;
+
+      // 2. Check if token is still current before attaching
+      if (
+        this._currentCandidateToken
+        && !candidateTokensMatch(token, this._currentCandidateToken)
+      ) {
+        this._caAttempt = { candidateToken: token, status: "stale" };
+        return { attached: false };
+      }
+
+      // 3. Attach review to the attempt
+      this._caAttempt = {
+        candidateToken: token,
+        status: "attached",
+        review,
+      };
+
+      // 4. Store preflight warnings for cache entry (but don't project into CA)
+      this.pendingContinuityPreflightWarnings = [...preflightWarnings];
+
+      return { attached: true };
+    } catch (e) {
+      // Fail-closed: record failure but still bound to token
+      const failureClass = continuityFailureClass(e);
+      const reason = errorMessage(e);
+      this.pendingContinuityFailureCacheEntries.push(
+        buildClosedContinuityCacheEntry({
+          chapterRange,
+          outcome: "failed",
+          failureClass,
+          ...(reason !== undefined ? { reason } : {}),
+          modelTrace: this.continuityAttemptModelTrace(),
+        }),
+      );
+      this._caAttempt = { candidateToken: token, status: "stale" };
+      return { attached: false };
+    }
+  }
+
+  /** Read-only accessor for the attached CA review (if any). */
+  attachedCaReview():
+    | { candidateToken: CandidateToken; review: ContinuityAuditReview }
+    | undefined {
+    if (this._caAttempt?.status === "attached" && this._caAttempt.review) {
+      return {
+        candidateToken: this._caAttempt.candidateToken,
+        review: this._caAttempt.review,
+      };
+    }
+    return undefined;
+  }
+
   acceptContinuityIssue(issueId: string, note?: string, decidedBy = "user"): void {
     void decidedBy;
     if (!this.pendingContinuityAudit) {

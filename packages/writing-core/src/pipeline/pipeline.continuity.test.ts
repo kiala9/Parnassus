@@ -961,4 +961,75 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
     expect(pipeline.pendingAuditDecision()).toBeUndefined();
     expect(pipeline.currentCandidateToken()?.candidateHash).toBe("new");
   });
+
+  describe("CA sidecar launch", () => {
+    it("attaches review to matching candidate token", async () => {
+      const registry = new AgentRegistry();
+      registerContinuityAuditor(
+        registry,
+        (_input) =>
+          makeContinuityReview({ from: 1, to: 10 }),
+      );
+      const pipeline = buildPipeline({
+        initialState: stateAt(10),
+        registry,
+      });
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+
+      const result = await pipeline.runContinuitySidecar(token, []);
+      expect(result.attached).toBe(true);
+      expect(pipeline.attachedCaReview()?.candidateToken).toEqual(token);
+      expect(pipeline.caAttempt()?.status).toBe("attached");
+    });
+
+    it("rejects stale candidate token", async () => {
+      const registry = new AgentRegistry();
+      let resolveAgent: ((v: ContinuityAuditReview) => void) | undefined;
+      const agent: import("./agent-registry.js").AgentHandler<unknown, ContinuityAuditReview> = {
+        name: "auditor-consistency",
+        invoke: () =>
+          new Promise<ContinuityAuditReview>((resolve) => {
+            resolveAgent = resolve;
+          }),
+      };
+      registry.register(agent);
+      const pipeline = buildPipeline({
+        initialState: stateAt(10),
+        registry,
+      });
+
+      const staleToken = { ...baseToken, candidateHash: "old" };
+      const currentToken = { ...baseToken, candidateHash: "new" };
+      pipeline.setCurrentCandidateToken(staleToken);
+
+      const promise = pipeline.runContinuitySidecar(staleToken, []);
+
+      // Candidate changes while CA is running
+      pipeline.setCurrentCandidateToken(currentToken);
+
+      // Now resolve the agent
+      resolveAgent!(makeContinuityReview({ from: 1, to: 10 }));
+
+      const result = await promise;
+      expect(result.attached).toBe(false);
+      expect(pipeline.caAttempt()?.status).toBe("stale");
+    });
+
+    it("does not change pipeline phase", async () => {
+      const registry = new AgentRegistry();
+      registerContinuityAuditor(
+        registry,
+        (input) =>
+          makeContinuityReview(input.chapterRange, [makeIssue("ci-1")]),
+      );
+      const pipeline = buildPipeline({ initialState: stateAt(10), registry });
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+
+      const phaseBefore = pipeline.phase();
+      await pipeline.runContinuitySidecar(token, []);
+      expect(pipeline.phase()).toBe(phaseBefore);
+    });
+  });
 });
