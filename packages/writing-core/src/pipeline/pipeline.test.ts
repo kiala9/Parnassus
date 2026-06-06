@@ -335,6 +335,116 @@ describe("Pipeline", () => {
     expect(snapshot?.text).toBe("改稿后的正文");
   });
 
+  it("revise enriches audit-driven input with issue selection, repair plan, and verification level", async () => {
+    const h = buildHarness();
+    let reviserInput: unknown;
+    const auditReport: AuditReport = {
+      ...makeAuditReport(1, false),
+      issues: [
+        {
+          id: "continuity-block",
+          severity: "block",
+          module: "continuity",
+          dimension: "continuity",
+          majorCategory: "continuity",
+          description: "角色已经离开现场，但本章仍让他在现场行动。",
+        },
+        {
+          id: "surface-warn",
+          severity: "warn",
+          module: "prose-surface",
+          dimension: "diction",
+          majorCategory: "prose_surface",
+          description: "连续两段句式重复。",
+        },
+        {
+          id: "memo-info",
+          severity: "info",
+          module: "memo-compliance",
+          dimension: "memo",
+          majorCategory: "memo_compliance",
+          description: "轻微提示，不应默认进入改稿约束。",
+        },
+        {
+          id: "user-added",
+          severity: "warn",
+          dimension: "reader note",
+          description: "用户补充：这里要保留伏笔。",
+          repairLevel: "continuity_patch",
+          userAdded: true,
+        },
+      ],
+    };
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "AI 草稿" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", auditReport));
+    h.registry.register({
+      name: "reviser",
+      invoke: async (input: unknown) => {
+        reviserInput = input;
+        return {
+          mode: "auto",
+          fixedIssueIds: ["continuity-block", "surface-warn", "user-added"],
+          revisedText: "改稿后的正文",
+          notes: [],
+          rawResponse: "",
+        };
+      },
+    });
+    const pipe = new Pipeline({ ...h, bookId: "book-revise-p7-3" });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+
+    await pipe.revise({
+      mode: "auto",
+      chapterText: "AI 草稿",
+    });
+
+    const enriched = reviserInput as {
+      selectedIssues?: ReadonlyArray<{ id: string; repairLevel?: string }>;
+      repairLevels?: Readonly<Record<string, string>>;
+      repairPlan?: ReadonlyArray<{ issueId: string; repairLevel: string }>;
+      revisionConstraints?: ReadonlyArray<{ id: string }>;
+      verificationLevel?: string;
+    };
+    expect(enriched.selectedIssues?.map((issue) => issue.id)).toEqual([
+      "continuity-block",
+      "surface-warn",
+      "user-added",
+    ]);
+    expect(enriched.revisionConstraints?.map((issue) => issue.id)).toEqual([
+      "continuity-block",
+      "surface-warn",
+      "user-added",
+    ]);
+    expect(enriched.repairLevels).toEqual({
+      "continuity-block": "replan_required",
+      "surface-warn": "textual_patch",
+      "user-added": "continuity_patch",
+    });
+    expect(enriched.repairPlan).toEqual([
+      { issueId: "continuity-block", repairLevel: "replan_required" },
+      { issueId: "surface-warn", repairLevel: "textual_patch" },
+      { issueId: "user-added", repairLevel: "continuity_patch" },
+    ]);
+    expect(enriched.selectedIssues?.map((issue) => issue.repairLevel)).toEqual([
+      "replan_required",
+      "textual_patch",
+      "continuity_patch",
+    ]);
+    expect(enriched.verificationLevel).toBe("full_audit");
+  });
+
   it("beginChapter resets completed cycles before planning the next chapter", async () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("planner", {}));

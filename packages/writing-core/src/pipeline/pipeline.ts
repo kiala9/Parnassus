@@ -14,6 +14,7 @@
 
 import type {
   AgentName,
+  AuditIssue,
   AuditReport,
   CandidateToken,
   ContinuityAuditCacheEntry,
@@ -38,6 +39,7 @@ import type {
   SliceProvenance,
   StatePatchProposal,
   SourceKind,
+  RepairLevel,
 } from "@muses/writing-contracts";
 import {
   candidateTokensMatch,
@@ -65,6 +67,12 @@ import {
   buildValidContinuityCacheEntry,
   ContinuityAuditError,
 } from "./continuity-gate.js";
+import { defaultIssueSelection } from "./issue-picker.js";
+import { classifyRepairLevel } from "./inconsistency-router.js";
+import {
+  determineVerificationLevel,
+  type VerificationLevel,
+} from "./revise-verification.js";
 import { Curator } from "../curator/curator.js";
 import { applyCpfMasks, expireMasks } from "../narrative/cpf-mask-filter.js";
 import { generateWritebackPatch, registerPatch } from "../narrative/rule-writeback.js";
@@ -1691,6 +1699,7 @@ export class Pipeline {
     const phase = this.sm.phase();
     const mode = extractMode(input);
     const isInstruct = mode === "instruct";
+    let agentInput = input;
 
     if (!isInstruct) {
       // Audit-driven modes keep the original pre-audit guard.
@@ -1704,6 +1713,7 @@ export class Pipeline {
           `Pipeline.revise: audit-driven modes only allowed at awaiting_decisions, current phase is ${phase}`,
         );
       }
+      agentInput = enrichAuditDrivenReviseInput(input, this.pendingAudit, mode);
     } else {
       // Instruct mode: allow awaiting_review (no audit yet) OR
       // awaiting_decisions (audit ran, user wants a freeform tweak now).
@@ -1716,7 +1726,7 @@ export class Pipeline {
 
     this.sm.transitionTo("awaiting_revise", "user-invoke");
     this.sm.transitionTo("revising", "user-invoke");
-    const result = await this.invokeAgent("reviser", "revising", input, signal);
+    const result = await this.invokeAgent("reviser", "revising", agentInput, signal);
     // Capture revised text so snapshot at approve-time reflects the revision.
     if (
       typeof result === "object"
@@ -3181,6 +3191,89 @@ function extractMode(input: unknown): string | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const m = (input as { mode?: unknown }).mode;
   return typeof m === "string" ? m : undefined;
+}
+
+type ClassifiedAuditIssue = AuditIssue & { repairLevel: RepairLevel };
+
+interface ReviseRepairPlanEntry {
+  readonly issueId: string;
+  readonly repairLevel: RepairLevel;
+}
+
+interface EnrichedAuditDrivenReviseInput extends Record<string, unknown> {
+  readonly auditReport: AuditReport;
+  readonly selectedIssues: readonly ClassifiedAuditIssue[];
+  readonly revisionConstraints: readonly ClassifiedAuditIssue[];
+  readonly repairLevels: Readonly<Record<string, RepairLevel>>;
+  readonly repairPlan: readonly ReviseRepairPlanEntry[];
+  readonly verificationLevel: VerificationLevel;
+}
+
+function enrichAuditDrivenReviseInput(
+  input: unknown,
+  auditReport: AuditReport,
+  mode: string | undefined,
+): EnrichedAuditDrivenReviseInput {
+  const base = isRecord(input) ? input : { rawInput: input };
+  const selectedFromInput =
+    auditIssuesFromUnknown(base.selectedIssues)
+    ?? auditIssuesFromUnknown(base.issues);
+  const selectedIssues = (
+    selectedFromInput ?? defaultIssueSelection(auditReport.issues)
+  ).map((issue): ClassifiedAuditIssue => ({
+    ...issue,
+    repairLevel: classifyRepairLevel(issue),
+  }));
+  const repairPlan = selectedIssues.map(
+    (issue): ReviseRepairPlanEntry => ({
+      issueId: issue.id,
+      repairLevel: issue.repairLevel,
+    }),
+  );
+  const repairLevels = Object.fromEntries(
+    repairPlan.map((entry) => [entry.issueId, entry.repairLevel]),
+  ) as Record<string, RepairLevel>;
+  const verificationLevel = determineVerificationLevel({
+    selectedIssues,
+    hasBroaderRewrite: base.hasBroaderRewrite === true || isBroaderRewriteMode(mode),
+    hasRepeatedVerifyFailure: base.hasRepeatedVerifyFailure === true,
+    largeDiffThreshold: base.largeDiffThreshold === true,
+    largeDeletionAcknowledged: base.largeDeletionAcknowledged === true,
+  });
+
+  return {
+    ...base,
+    auditReport,
+    selectedIssues,
+    revisionConstraints: selectedIssues,
+    repairLevels,
+    repairPlan,
+    verificationLevel,
+  };
+}
+
+function auditIssuesFromUnknown(value: unknown): AuditIssue[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  if (!value.every(isAuditIssueLike)) return undefined;
+  return value;
+}
+
+function isAuditIssueLike(value: unknown): value is AuditIssue {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === "string"
+    && isAuditSeverity(value.severity)
+    && typeof value.dimension === "string"
+    && typeof value.description === "string"
+  );
+}
+
+function isAuditSeverity(value: unknown): value is AuditIssue["severity"] {
+  return value === "block" || value === "warn" || value === "info";
+}
+
+function isBroaderRewriteMode(mode: string | undefined): boolean {
+  return mode === "rewrite" || mode === "rework";
 }
 
 /**
