@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { applyCpfMasks } from "./cpf-mask-filter.js";
+import { applyCpfMasks, expireMasks } from "./cpf-mask-filter.js";
 import type { CpfSuppressionMask, StoryConflictWarning } from "@muses/writing-contracts";
 
 function makeWarning(overrides: Partial<StoryConflictWarning>): StoryConflictWarning {
@@ -81,5 +81,62 @@ describe("applyCpfMasks", () => {
     const mask = makeMask({});
     const result = applyCpfMasks([warning], [mask]);
     expect(result.displayed).toHaveLength(1);
+  });
+});
+
+describe("expireMasks", () => {
+  it("expires mask after 3 chapters without repeat", () => {
+    const mask = makeMask({ chapterAtCreation: 5, status: "active" });
+    const updated = expireMasks([mask], { currentChapter: 8, matchedMaskIds: new Set() });
+    expect(updated[0]!.status).toBe("expired");
+  });
+
+  it("keeps mask alive when repeat found within 3 chapters", () => {
+    const mask = makeMask({ chapterAtCreation: 5, status: "active" });
+    const updated = expireMasks([mask], { currentChapter: 7, matchedMaskIds: new Set(["mask-1"]) });
+    expect(updated[0]!.status).toBe("active");
+  });
+
+  it("expires mask at exactly 3 chapters if no repeat", () => {
+    const mask = makeMask({ chapterAtCreation: 5, status: "active" });
+    const updated = expireMasks([mask], { currentChapter: 8, matchedMaskIds: new Set() });
+    expect(updated[0]!.status).toBe("expired");
+  });
+
+  it("does not expire mask at 2 chapters without repeat", () => {
+    const mask = makeMask({ chapterAtCreation: 5, status: "active" });
+    const updated = expireMasks([mask], { currentChapter: 7, matchedMaskIds: new Set() });
+    expect(updated[0]!.status).toBe("active");
+  });
+
+  it("expires on CPF pass with no repeat (even within 3 chapters)", () => {
+    const mask = makeMask({ chapterAtCreation: 5, status: "active" });
+    const updated = expireMasks([mask], {
+      currentChapter: 6,
+      matchedMaskIds: new Set(), // no repeat found in this CPF pass
+      cpfPassCompleted: true, // the CPF pass just finished
+    });
+    expect(updated[0]!.status).toBe("expired");
+  });
+
+  it("keeps mask alive on CPF pass with repeat", () => {
+    const mask = makeMask({ chapterAtCreation: 5, status: "active" });
+    const updated = expireMasks([mask], {
+      currentChapter: 6,
+      matchedMaskIds: new Set(["mask-1"]),
+      cpfPassCompleted: true,
+    });
+    expect(updated[0]!.status).toBe("active");
+  });
+
+  it("does not touch already-expired or superseded masks", () => {
+    const expired = makeMask({ status: "expired", maskId: "m1" });
+    const superseded = makeMask({ status: "superseded", maskId: "m2" });
+    const updated = expireMasks([expired, superseded], {
+      currentChapter: 99,
+      matchedMaskIds: new Set(),
+    });
+    expect(updated[0]!.status).toBe("expired");
+    expect(updated[1]!.status).toBe("superseded");
   });
 });

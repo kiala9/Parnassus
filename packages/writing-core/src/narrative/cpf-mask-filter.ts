@@ -25,6 +25,34 @@ export function applyCpfMasks(
   return { displayed, maskedRepeats };
 }
 
+export function expireMasks(
+  masks: ReadonlyArray<CpfSuppressionMask>,
+  ctx: {
+    currentChapter: number;
+    matchedMaskIds: Set<string>;
+    cpfPassCompleted?: boolean;
+  },
+): CpfSuppressionMask[] {
+  return masks.map((mask) => {
+    if (mask.status !== "active") return mask;
+
+    const chapterAge = ctx.currentChapter - mask.chapterAtCreation;
+    const wasMatched = ctx.matchedMaskIds.has(mask.maskId);
+
+    // Expire after 3 chapter advances without repeat
+    if (chapterAge >= 3 && !wasMatched) {
+      return { ...mask, status: "expired" as const };
+    }
+
+    // Expire after a CPF pass completed with no matching repeat
+    if (ctx.cpfPassCompleted && !wasMatched) {
+      return { ...mask, status: "expired" as const };
+    }
+
+    return mask;
+  });
+}
+
 function matchesMask(warning: StoryConflictWarning, mask: CpfSuppressionMask): boolean {
   const fp = mask.issueFingerprint;
   if (warning.kind !== fp.kind) return false;
