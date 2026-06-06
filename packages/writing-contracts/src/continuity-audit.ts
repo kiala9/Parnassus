@@ -353,6 +353,31 @@ export type PredicateKeywordProposal = z.infer<
   typeof PredicateKeywordProposalSchema
 >;
 
+// ---------------------------------------------------------------------------
+// CPF suppression mask — short-lived marker preventing ConflictPreflight from
+// re-flagging CA-settled issues (P7-3 spec §5).
+// ---------------------------------------------------------------------------
+
+export const CpfSuppressionMaskSchema = z.object({
+  maskId: z.string(),
+  issueFingerprint: z.object({
+    kind: z.string(),
+    subject: z.string(),
+    predicateFamily: z.string(),
+    scope: z.object({
+      fromChapter: z.number().int().nonnegative(),
+      toChapter: z.number().int().nonnegative(),
+    }),
+  }),
+  sourceReviewId: z.string(),
+  sourceIssueId: z.string(),
+  settledAt: z.string(),
+  chapterAtCreation: z.number().int().nonnegative(),
+  writebackRejected: z.boolean().default(false),
+  status: z.enum(["active", "expired", "superseded"]).default("active"),
+});
+export type CpfSuppressionMask = z.infer<typeof CpfSuppressionMaskSchema>;
+
 /**
  * Bounded long-range packet handed to the LLM continuity auditor (spec §9).
  * Assembled in writing-core (the gate) and consumed in writing-agents (the

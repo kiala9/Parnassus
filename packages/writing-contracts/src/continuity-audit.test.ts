@@ -10,6 +10,7 @@ import {
   ContinuityAuditCacheEntrySchema,
   ContinuityAuditFailureClassSchema,
   ContinuityIntervalSuggestionSchema,
+  CpfSuppressionMaskSchema,
   PredicateKeywordProposalSchema,
   CandidateTokenSchema,
   CandidateToken,
@@ -399,6 +400,42 @@ describe("continuity interval suggestions", () => {
 
     expect(suggestion.status).toBe("pending");
     expect(suggestion.suggestedIntervalChapters).toBe(20);
+  });
+});
+
+describe("CpfSuppressionMask", () => {
+  const validMask = {
+    maskId: "mask-1",
+    issueFingerprint: {
+      kind: "missing_transition",
+      subject: "张三",
+      predicateFamily: "location",
+      scope: { fromChapter: 5, toChapter: 8 },
+    },
+    sourceReviewId: "cr-1",
+    sourceIssueId: "ci-1",
+    settledAt: "2026-06-06T00:00:00.000Z",
+    chapterAtCreation: 8,
+  };
+
+  it("parses a valid mask with defaults", () => {
+    const mask = CpfSuppressionMaskSchema.parse(validMask);
+    expect(mask.writebackRejected).toBe(false);
+    expect(mask.status).toBe("active");
+  });
+
+  it("accepts explicit status", () => {
+    const mask = CpfSuppressionMaskSchema.parse({
+      ...validMask,
+      status: "expired",
+    });
+    expect(mask.status).toBe("expired");
+  });
+
+  it("rejects invalid status", () => {
+    expect(
+      CpfSuppressionMaskSchema.safeParse({ ...validMask, status: "deleted" }).success,
+    ).toBe(false);
   });
 });
 

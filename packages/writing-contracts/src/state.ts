@@ -17,6 +17,7 @@ import {
   ContinuityAuditCacheEntrySchema,
   ContinuityAuditReviewSchema,
   ContinuityIntervalSuggestionSchema,
+  CpfSuppressionMaskSchema,
   PredicateKeywordProposalSchema,
   PredicateKeywordProposalStatusSchema,
 } from "./continuity-audit.js";
@@ -472,6 +473,13 @@ export const RuntimeStateSchema = z.object({
   continuityIntervalSuggestions: z
     .array(ContinuityIntervalSuggestionSchema)
     .default([]),
+
+  /**
+   * p7-3: short-lived suppression masks preventing ConflictPreflight from
+   * re-flagging CA-settled issues. Optional/default-[] so pre-p7-3 truth.json
+   * snapshots load unchanged.
+   */
+  cpfSuppressionMasks: z.array(CpfSuppressionMaskSchema).default([]),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -664,6 +672,7 @@ export function emptyRuntimeState(): RuntimeState {
     // lastValidContinuityAuditChapter intentionally omitted (optional/undefined).
     consecutiveContinuityPasses: 0,
     continuityIntervalSuggestions: [],
+    cpfSuppressionMasks: [],
   };
 }
 
