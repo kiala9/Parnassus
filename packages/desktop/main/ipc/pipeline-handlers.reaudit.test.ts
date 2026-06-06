@@ -9,9 +9,11 @@ import {
   type Pipeline,
 } from '@muses/writing-core'
 import type {
+  CandidateToken,
   RunMeta,
   RuntimeStateDelta,
   StagedAction,
+  StoryConflictWarning,
 } from '@muses/writing-contracts'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
@@ -554,6 +556,11 @@ type FullChapterPipeline = {
   setRouteOverrideForRun: ReturnType<typeof vi.fn>
   setResumeContinuation: ReturnType<typeof vi.fn>
   phase: ReturnType<typeof vi.fn>
+  isContinuityAuditDue: ReturnType<typeof vi.fn>
+  setCurrentCandidateToken: ReturnType<typeof vi.fn>
+  preselectAuditDecision: ReturnType<typeof vi.fn>
+  runContinuityGate: ReturnType<typeof vi.fn>
+  runContinuitySidecar: ReturnType<typeof vi.fn>
   beginChapter: ReturnType<typeof vi.fn>
   skipPlanning: ReturnType<typeof vi.fn>
   plan: ReturnType<typeof vi.fn>
@@ -625,6 +632,16 @@ function makeFullChapterPipeline(options: {
   reconcile?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   audit?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   revise?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+  isContinuityAuditDue?: () => boolean
+  runContinuityGate?: (
+    preflightWarnings: StoryConflictWarning[],
+    signal?: AbortSignal,
+  ) => Promise<{ blocked: boolean }>
+  runContinuitySidecar?: (
+    token: CandidateToken,
+    preflightWarnings: StoryConflictWarning[],
+    signal?: AbortSignal,
+  ) => Promise<{ attached: boolean }>
   setResumeContinuation?: (partial: string | null) => void
 }): FullChapterPipeline {
   const bus = new EventBus()
@@ -649,8 +666,19 @@ function makeFullChapterPipeline(options: {
     runArchiveStore: options.store,
     snapshotStore: { get: vi.fn(() => null) },
     phase: vi.fn(() => phase),
-    isContinuityAuditDue: vi.fn(() => false),
+    isContinuityAuditDue: vi.fn(() => options.isContinuityAuditDue?.() ?? false),
     runtimeState: vi.fn(() => options.runtimeState?.() ?? nonBlankRuntimeState()),
+    setCurrentCandidateToken: vi.fn(),
+    preselectAuditDecision: vi.fn(),
+    runContinuityGate: vi.fn(async (
+      preflightWarnings: StoryConflictWarning[],
+      signal?: AbortSignal,
+    ) => options.runContinuityGate?.(preflightWarnings, signal) ?? { blocked: false }),
+    runContinuitySidecar: vi.fn(async (
+      token: CandidateToken,
+      preflightWarnings: StoryConflictWarning[],
+      signal?: AbortSignal,
+    ) => options.runContinuitySidecar?.(token, preflightWarnings, signal) ?? { attached: true }),
     setStreamSink: vi.fn(),
     setRouteOverrideForRun: vi.fn(),
     setResumeContinuation: vi.fn((partial: string | null) => {
@@ -885,6 +913,36 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const events = store.readEvents(runId).filter((e) => e.type === "checkpoint-written");
     expect(events).toHaveLength(6);
   });
+
+  it("uses the continuity sidecar instead of the blocking gate when CA is due", async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
+    await resolveReviseGate(null, { runId, action: "skip" })
+    await waitForRunEnded()
+
+    expect(pipeline.setCurrentCandidateToken).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId,
+        chapterIndex: 12,
+        proposalId: "p1",
+      }),
+    )
+    expect(pipeline.preselectAuditDecision).toHaveBeenCalledWith(
+      "approve",
+      expect.objectContaining({ runId, chapterIndex: 12, proposalId: "p1" }),
+    )
+    expect(pipeline.runContinuitySidecar).toHaveBeenCalledOnce()
+    expect(pipeline.runContinuityGate).not.toHaveBeenCalled()
+  })
 
   it('passes Bible and running-state slots through to PlannerInput', async () => {
     const store = new InMemoryRunArchiveStore()

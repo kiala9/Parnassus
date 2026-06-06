@@ -15,6 +15,7 @@ import {
   applyDelta,
   buildPlannerInput,
   foldUsageEvents,
+  hashString,
   stageOrdinal,
   type FactUsageEvent,
 } from '@muses/writing-core'
@@ -22,6 +23,7 @@ import type {
   AuditIssue,
   AuditModule,
   AuditReport,
+  CandidateToken,
   ChapterSummary,
   ChapterTag,
   CheckpointProductKind,
@@ -157,6 +159,38 @@ function proposalStoryConflicts(proposal: unknown): {
   return { storyConflictWarnings, riskBrief }
 }
 
+function proposalIdForCandidate(proposal: unknown): string {
+  if (typeof proposal !== 'object' || proposal === null) return 'unknown-proposal'
+  const proposalId = (proposal as { proposalId?: unknown }).proposalId
+  return typeof proposalId === 'string' && proposalId.length > 0
+    ? proposalId
+    : 'unknown-proposal'
+}
+
+function candidateHashFor(proposal: unknown, chapterText: string): string {
+  try {
+    return hashString(JSON.stringify({ proposal, chapterText }) ?? chapterText)
+  } catch {
+    return hashString(chapterText)
+  }
+}
+
+function buildChapterCandidateToken(args: {
+  runId: string
+  roundIndex: number
+  chapterIndex: number
+  proposal: unknown
+  chapterText: string
+}): CandidateToken {
+  return {
+    runId: args.runId,
+    roundIndex: Math.max(0, args.roundIndex),
+    chapterIndex: args.chapterIndex,
+    proposalId: proposalIdForCandidate(args.proposal),
+    candidateHash: candidateHashFor(args.proposal, args.chapterText),
+  }
+}
+
 export function buildReinforcementDelta(
   state: RuntimeState,
   events: FactUsageEvent[],
@@ -201,6 +235,13 @@ interface PipelineWithContinuity {
     preflightWarnings: StoryConflictWarning[],
     signal?: AbortSignal,
   ): Promise<{ blocked: boolean }>
+  setCurrentCandidateToken(token: CandidateToken): void
+  preselectAuditDecision(action: string, token: CandidateToken): void
+  runContinuitySidecar(
+    token: CandidateToken,
+    preflightWarnings: StoryConflictWarning[],
+    signal?: AbortSignal,
+  ): Promise<{ attached: boolean }>
   acceptContinuityIssue(issueId: string, note?: string): void
   acceptAllWarnContinuity(): void
   skipContinuityGateOnce(reason: string): void
@@ -2127,28 +2168,25 @@ export async function runFullChapter(
 
     // Due-check trigger for Continuity Audit Gate
     if (pipeline.isContinuityAuditDue()) {
+      const continuityPipeline = pipeline as unknown as PipelineWithContinuity
       const storyConflicts = proposalStoryConflicts(currentProposal)
       const preflightWarnings = [...storyConflicts.storyConflictWarnings]
-      let gateResult = await callPipeline(() => pipeline.runContinuityGate(preflightWarnings, signal))
-      if (gateResult.blocked) {
-        broadcastContinuityGateState(runId, win, pipeline, input.chapter)
-        for (;;) {
-          const decision = await waitForContinuityGate(runId, win, pipeline, input.chapter)
-          if (decision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
-            return
-          }
-          if (decision === 'approve') {
-            break
-          }
-          if (decision === 'retry') {
-            gateResult = await callPipeline(() => pipeline.runContinuityGate(preflightWarnings, signal))
-            if (gateResult.blocked) {
-              broadcastContinuityGateState(runId, win, pipeline, input.chapter)
-            } else {
-              break
-            }
-          }
-        }
+      const candidateToken = buildChapterCandidateToken({
+        runId,
+        roundIndex: currentIndex,
+        chapterIndex: input.chapter,
+        proposal: currentProposal,
+        chapterText: effectiveChapterText,
+      })
+      callPipelineSync(() => {
+        continuityPipeline.setCurrentCandidateToken(candidateToken)
+        continuityPipeline.preselectAuditDecision('approve', candidateToken)
+      })
+      const sidecarResult = await callPipeline(() =>
+        continuityPipeline.runContinuitySidecar(candidateToken, preflightWarnings, signal),
+      )
+      if (!sidecarResult.attached) {
+        throw new Error('Continuity sidecar did not attach to the current candidate')
       }
     }
 
