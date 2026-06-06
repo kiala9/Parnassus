@@ -4,6 +4,14 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
 import { SettingsContinuityAuditPage } from './SettingsContinuityAuditPage'
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -269,7 +277,7 @@ describe('SettingsContinuityAuditPage', () => {
       cpfSuppressionMasks: [
         {
           maskId: 'mask-closed',
-          status: 'revoked',
+          status: 'expired',
           fingerprint: 'fp-closed',
           issueId: 'issue-closed',
           reason: 'accepted continuity issue',
@@ -306,6 +314,37 @@ describe('SettingsContinuityAuditPage', () => {
 
     expect(mockApplyRulePatch).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: '拒绝' })).toBeEnabled()
+  })
+
+  it('disables applying a rule writeback patch without source masks', async () => {
+    mockGetState.mockResolvedValue({
+      consecutiveContinuityPasses: 0,
+      continuityIntervalSuggestions: [],
+      cpfSuppressionMasks: [],
+      ruleWritebackPatches: [
+        {
+          id: 'patch-empty',
+          targetStore: 'book-rules',
+          scope: 'book',
+          entityId: '张三',
+          ruleFamily: 'location',
+          baseVersion: 1,
+          expectedEntityHash: 'hash-empty',
+          operations: [],
+          sourceMaskIds: [],
+          rationale: 'Invalid patch without source mask',
+          status: 'pending',
+          createdAt: '2026-06-06T00:00:00.000Z',
+        },
+      ],
+    })
+    render(<SettingsContinuityAuditPage />)
+    await waitFor(() => {
+      expect(screen.getByText(/待审规则回写/)).toBeInTheDocument()
+    })
+
+    expect(screen.getByRole('button', { name: '批准' })).toBeDisabled()
+    expect(mockApplyRulePatch).not.toHaveBeenCalled()
   })
 
   it('rejects a pending rule writeback patch', async () => {
@@ -386,5 +425,48 @@ describe('SettingsContinuityAuditPage', () => {
       expect(screen.getByText('CA 侧车确认')).toBeInTheDocument()
     })
     expect(mockGetState).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores stale runtime refreshes that resolve out of order', async () => {
+    let gateUpdated: (() => void) | null = null
+    mockOnGateUpdated.mockImplementation((cb: () => void) => {
+      gateUpdated = cb
+      return gateUnsubscribeMock
+    })
+    const first = deferred<any>()
+    const second = deferred<any>()
+    mockGetState
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+
+    render(<SettingsContinuityAuditPage />)
+    await waitFor(() => {
+      expect(screen.queryByText('正在加载配置...')).not.toBeInTheDocument()
+    })
+
+    await act(async () => {
+      gateUpdated?.()
+    })
+    await act(async () => {
+      second.resolve({
+        consecutiveContinuityPasses: 0,
+        continuityIntervalSuggestions: [],
+        caSidecar: { requiresSecondConfirmation: true },
+      })
+      await second.promise
+    })
+    await waitFor(() => {
+      expect(screen.getByText('CA 侧车确认')).toBeInTheDocument()
+    })
+
+    await act(async () => {
+      first.resolve({
+        consecutiveContinuityPasses: 0,
+        continuityIntervalSuggestions: [],
+      })
+      await first.promise
+    })
+
+    expect(screen.getByText('CA 侧车确认')).toBeInTheDocument()
   })
 })

@@ -557,6 +557,73 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.chapter).toBe(10)
   })
 
+  it('hydrates revise gate metadata from staged takeover', async () => {
+    const pipeline = window.muses.pipeline as unknown as {
+      takeoverStagedRun: ReturnType<typeof vi.fn>
+    }
+    pipeline.takeoverStagedRun.mockResolvedValueOnce({
+      runId: 'gate-run-1',
+      phase: 'awaiting_decisions',
+      attempt: 1,
+      degraded: false,
+      gateSurface: {
+        runId: 'gate-run-1',
+        chapter: 12,
+        auditReport: { totalIssues: 1, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'high', reasons: ['conflict'] },
+        continuityAuditDue: true,
+      },
+    })
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.takeover(12)
+    })
+
+    expect(result.current.state.status).toBe('awaiting-revise-decision')
+    expect(result.current.state.reviseGate?.auditReport.totalIssues).toBe(1)
+    expect(result.current.state.storyConflictWarnings).toEqual([storyConflictWarning])
+    expect(result.current.state.riskBrief).toEqual({ riskLevel: 'high', reasons: ['conflict'] })
+    expect(result.current.state.continuityAuditDue).toBe(true)
+  })
+
+  it('hydrates continuity gate from staged takeover', async () => {
+    const pipeline = window.muses.pipeline as unknown as {
+      takeoverStagedRun: ReturnType<typeof vi.fn>
+    }
+    const pending = {
+      kind: 'sidecar-settled',
+      candidateToken: 'candidate-1',
+    }
+    pipeline.takeoverStagedRun.mockResolvedValueOnce({
+      runId: 'continuity-gate-run',
+      phase: 'awaiting_continuity_acceptance',
+      attempt: 1,
+      degraded: false,
+      gateSurface: {
+        runId: 'continuity-gate-run',
+        chapter: 12,
+        phase: 'awaiting_continuity_acceptance',
+        pending,
+      },
+    })
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.takeover(12)
+    })
+
+    expect(result.current.state.status).toBe('running')
+    expect(result.current.state.continuityGate).toEqual({
+      runId: 'continuity-gate-run',
+      chapter: 12,
+      phase: 'awaiting_continuity_acceptance',
+      pending,
+    })
+  })
+
   it('surfaces staged takeover failure in run state', async () => {
     const pipeline = window.muses.pipeline as unknown as {
       takeoverStagedRun: ReturnType<typeof vi.fn>

@@ -1198,6 +1198,95 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       expect(pipeline.pendingAuditDecision()?.status).toBe("pending");
     });
 
+    it("ignores sidecar failures after the candidate token becomes stale", async () => {
+      const registry = new AgentRegistry();
+      let rejectAgent: ((reason: unknown) => void) | undefined;
+      const agent: AgentHandler<unknown, ContinuityAuditReview> = {
+        name: "auditor-consistency",
+        invoke: () =>
+          new Promise<ContinuityAuditReview>((_resolve, reject) => {
+            rejectAgent = reject;
+          }),
+      };
+      registry.register(agent);
+      const pipeline = buildPipeline({
+        initialState: stateAt(10),
+        registry,
+      });
+      parkAtDecisions(pipeline, 10);
+
+      const staleToken = { ...baseToken, candidateHash: "old" };
+      const currentToken = { ...baseToken, candidateHash: "new" };
+      pipeline.setCurrentCandidateToken(staleToken);
+
+      const promise = pipeline.runContinuitySidecar(staleToken, []);
+
+      pipeline.setCurrentCandidateToken(currentToken);
+      rejectAgent!(new ContinuityAuditError("transport", "timed out"));
+
+      const result = await promise;
+      expect(result.attached).toBe(false);
+      expect(pipeline.phase()).toBe("awaiting_decisions");
+      expect(pendingFailure(pipeline)).toBeUndefined();
+      expect(pipeline.caAttempt()?.status).toBe("stale");
+    });
+
+    it("does not attach sidecar results when there is no current candidate token", async () => {
+      const registry = new AgentRegistry();
+      let resolveAgent: ((v: ContinuityAuditReview) => void) | undefined;
+      const agent: AgentHandler<unknown, ContinuityAuditReview> = {
+        name: "auditor-consistency",
+        invoke: () =>
+          new Promise<ContinuityAuditReview>((resolve) => {
+            resolveAgent = resolve;
+          }),
+      };
+      registry.register(agent);
+      const pipeline = buildPipeline({
+        initialState: stateAt(10),
+        registry,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+
+      const promise = pipeline.runContinuitySidecar(token, []);
+
+      pipeline.reject("try again");
+      resolveAgent!(makeContinuityReview({ from: 1, to: 10 }));
+
+      const result = await promise;
+      expect(result.attached).toBe(false);
+      expect(pipeline.caAttempt()).toBeUndefined();
+      expect(pendingReview(pipeline)).toBeUndefined();
+    });
+
+    it("retryContinuityGate clears stale sidecar release-gate state", async () => {
+      const registry = new AgentRegistry();
+      registerContinuityAuditor(
+        registry,
+        (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-sidecar", "warn")]),
+      );
+      const pipeline = buildPipeline({
+        initialState: stateAt(10),
+        registry,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      await pipeline.runContinuitySidecar(token, []);
+      expect(pipeline.requiresSecondConfirmation()).toBe(false);
+      expect(pipeline.caAttempt()?.status).toBe("attached");
+
+      pipeline.retryContinuityGate();
+
+      expect(pipeline.caAttempt()).toBeUndefined();
+      expect(pipeline.pendingAuditDecision()?.status).toBe("pending");
+      expect(pipeline.currentCandidateToken()).toEqual(token);
+    });
+
     it("reject clears all sidecar release-gate state", () => {
       const pipeline = buildPipeline({ initialState: stateAt(10) });
       parkAtDecisions(pipeline, 10);

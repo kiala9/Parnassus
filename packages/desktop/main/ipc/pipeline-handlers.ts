@@ -644,7 +644,7 @@ export function registerPipelineHandlers(
         result = {
           runId: candidate.meta.runId,
           phase: candidate.fromStage,
-          gateSurface: candidate.meta.staged ?? null,
+          gateSurface: buildTakeoverGateSurface(internals.runArchiveStore, candidate.meta),
           attempt: candidate.attempt,
           degraded: false,
         }
@@ -2423,11 +2423,12 @@ export async function runFullChapter(
           safePhase(pipeline),
           'pipeline run stopped before completion',
         )
-        activeRecorder?.stage(info, totals)
+        const infoWithGateSurface = attachContinuityGateSurface(info, pipeline, runId, input.chapter)
+        activeRecorder?.stage(infoWithGateSurface, totals)
         broadcast(win, 'event:run-staged', {
           runId,
           chapter: input.chapter,
-          ...info,
+          ...infoWithGateSurface,
         })
       }
     } finally {
@@ -2562,6 +2563,63 @@ function broadcastContinuityGateState(
   })
 }
 
+function buildTakeoverGateSurface(store: RunArchiveStore, meta: RunMeta): unknown {
+  if (meta.staged?.gateSurface !== undefined) {
+    return meta.staged.gateSurface
+  }
+  if (meta.staged?.phase === 'awaiting_decisions') {
+    return buildArchivedReviseGateSurface(store, meta) ?? meta.staged
+  }
+  return meta.staged ?? null
+}
+
+function buildArchivedReviseGateSurface(
+  store: RunArchiveStore,
+  meta: RunMeta,
+): RendererEvents['event:revise-gate-pending'] | undefined {
+  const rounds = rehydrateRounds(store.readEvents(meta.runId), (ref) =>
+    store.readCheckpointProduct(meta.runId, ref),
+  )
+  const currentIndex = rounds.length - 1
+  const currentRound = currentIndex >= 0 ? rounds[currentIndex] : undefined
+  if (!currentRound) return undefined
+
+  const view = reviseGateView(rounds, currentIndex)
+  const storyConflicts = proposalStoryConflicts(currentRound.proposal)
+  return {
+    runId: meta.runId,
+    chapter: meta.chapter,
+    auditReport: buildAuditGateSummary(currentRound.audit, view.prev, view.best),
+    storyConflictWarnings: storyConflicts.storyConflictWarnings,
+    riskBrief: storyConflicts.riskBrief,
+    continuityAuditDue: false,
+    suggestedReviseMode: 'instruct',
+  }
+}
+
+function attachContinuityGateSurface(
+  info: RunStagedInfo,
+  pipeline: Pipeline,
+  runId: string,
+  chapter: number,
+): RunStagedInfo {
+  if (info.gateSurface !== undefined || info.phase !== 'awaiting_continuity_acceptance') {
+    return info
+  }
+  const p = pipeline as unknown as PipelineWithContinuity
+  const pending = p.pendingContinuityAudit ?? p.pendingContinuityFailure
+  if (pending === undefined) return info
+  return {
+    ...info,
+    gateSurface: {
+      runId,
+      chapter,
+      phase: info.phase,
+      pending,
+    },
+  }
+}
+
 function continuityGateIsPending(pipeline: Pipeline): boolean {
   const p = pipeline as unknown as PipelineWithContinuity
   return p.pendingContinuityAudit !== undefined
@@ -2605,6 +2663,9 @@ function applyRuleWritebackPatch(pipeline: Pipeline, patchId: string): void {
   const state = pipeline.runtimeState()
   const patch = findRuleWritebackPatch(state, patchId)
   const sourceMasks = sourceMasksForPatch(state, patch)
+  if (sourceMasks.length === 0) {
+    throw new Error(`continuity:rule-patch: patch ${patch.id} has no source masks`)
+  }
   const inactiveMask = sourceMasks.find((mask) => mask.status !== 'active')
   if (inactiveMask) {
     throw new Error(`continuity:rule-patch: source mask ${inactiveMask.maskId} is ${inactiveMask.status}`)

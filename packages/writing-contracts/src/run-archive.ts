@@ -40,6 +40,7 @@ export const RunStagedInfoSchema = z.object({
   message: z.string().optional(),
   recoverable: z.boolean(),
   availableActions: z.array(StagedActionSchema),
+  gateSurface: z.unknown().optional(),
 });
 export type RunStagedInfo = z.infer<typeof RunStagedInfoSchema>;
 
@@ -129,6 +130,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     message: z.string().optional(),
     recoverable: z.boolean(),
     availableActions: z.array(StagedActionSchema),
+    gateSurface: z.unknown().optional(),
   }),
   z.object({
     type: z.literal("run-purged"),

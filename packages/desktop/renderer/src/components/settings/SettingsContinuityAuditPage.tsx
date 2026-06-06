@@ -15,10 +15,19 @@ export function SettingsContinuityAuditPage() {
   const [isRunning, setIsRunning] = useState<boolean>(false)
   const [resolvingSuggestionId, setResolvingSuggestionId] = useState<string | null>(null)
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null)
+  const refreshRequestIdRef = React.useRef(0)
+  const mountedRef = React.useRef(true)
 
   const refreshRuntimeState = React.useCallback(async () => {
+    const requestId = ++refreshRequestIdRef.current
     const next = await window.muses?.continuityAudit?.getState?.()
-    if (next) setRuntimeState(next)
+    if (next && mountedRef.current && requestId === refreshRequestIdRef.current) {
+      setRuntimeState(next)
+    }
+  }, [])
+
+  React.useEffect(() => () => {
+    mountedRef.current = false
   }, [])
 
   React.useEffect(() => {
@@ -268,7 +277,7 @@ export function SettingsContinuityAuditPage() {
           {pendingRulePatches.map((patch) => (
             <div key={patch.id} className="cag-interval-suggestion">
               {(() => {
-                const canApply = patch.sourceMaskIds.every(
+                const canApply = patch.sourceMaskIds.length > 0 && patch.sourceMaskIds.every(
                   (maskId) => maskStatusById.get(maskId) === 'active',
                 )
                 return (

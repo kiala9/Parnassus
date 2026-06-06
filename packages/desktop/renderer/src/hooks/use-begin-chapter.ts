@@ -560,6 +560,9 @@ function hydrateTakeoverResult(
     : continuityGate ? 'running'
     : isGatePhase ? 'staged'
     : 'running'
+  const storyConflictWarnings = reviseGate?.storyConflictWarnings ?? []
+  const riskBrief = reviseGate?.riskBrief ?? LOW_RISK_BRIEF
+  const continuityAuditDue = reviseGate?.continuityAuditDue ?? false
 
   setState((s) => ({
     ...s,
@@ -569,6 +572,9 @@ function hydrateTakeoverResult(
     chapter,
     reviseGate,
     continuityGate,
+    storyConflictWarnings,
+    riskBrief,
+    continuityAuditDue,
     error: null,
   }))
 }

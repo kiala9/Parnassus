@@ -638,10 +638,12 @@ export class Pipeline {
       )) as ContinuityAuditReview;
 
       // 2. Check if token is still current before attaching
-      if (
-        this._currentCandidateToken
-        && !candidateTokensMatch(token, this._currentCandidateToken)
-      ) {
+      if (!this._currentCandidateToken) {
+        this._caAttempt = undefined;
+        this.pendingCpfMaskStatusUpdates = [];
+        return { attached: false };
+      }
+      if (!candidateTokensMatch(token, this._currentCandidateToken)) {
         this._caAttempt = { candidateToken: token, status: "stale" };
         this.pendingCpfMaskStatusUpdates = [];
         return { attached: false };
@@ -667,6 +669,16 @@ export class Pipeline {
 
       return { attached: true };
     } catch (e) {
+      if (!this._currentCandidateToken) {
+        this._caAttempt = undefined;
+        this.pendingCpfMaskStatusUpdates = [];
+        return { attached: false };
+      }
+      if (!candidateTokensMatch(token, this._currentCandidateToken)) {
+        this._caAttempt = { candidateToken: token, status: "stale" };
+        this.pendingCpfMaskStatusUpdates = [];
+        return { attached: false };
+      }
       // Fail-closed: record failure but still bound to token
       const failureClass = continuityFailureClass(e);
       const reason = errorMessage(e);
@@ -804,6 +816,7 @@ export class Pipeline {
     this.pendingContinuityFailure = undefined;
     this.continuitySkipped = false;
     this.continuitySkipReason = undefined;
+    this.clearSidecarAttemptState();
     this.sm.transitionTo("awaiting_continuity_acceptance", "user-invoke");
   }
 
@@ -2892,6 +2905,13 @@ export class Pipeline {
     this._pendingAuditDecision = undefined;
     this._caAttempt = undefined;
     this._currentCandidateToken = undefined;
+    this._nextChapterCaDue = false;
+    this._caWarnBlockOverridden = false;
+    this._caUnavailableOverridden = false;
+  }
+
+  private clearSidecarAttemptState(): void {
+    this._caAttempt = undefined;
     this._nextChapterCaDue = false;
     this._caWarnBlockOverridden = false;
     this._caUnavailableOverridden = false;

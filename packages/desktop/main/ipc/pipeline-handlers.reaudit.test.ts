@@ -10,6 +10,7 @@ import {
 } from '@muses/writing-core'
 import type {
   CandidateToken,
+  CheckpointProductKind,
   CpfSuppressionMask,
   RunMeta,
   RuntimeStateDelta,
@@ -334,6 +335,26 @@ describe('continuity sidecar/writeback IPC', () => {
         },
       }),
     )
+  })
+
+  it('rejects applying a rule writeback patch without source masks', async () => {
+    const pipeline = makeContinuityIpcPipeline({
+      masks: [],
+      patches: [makeRulePatch({ sourceMaskIds: [] })],
+    })
+    registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline,
+    } as never)
+
+    const apply = handlers.get('continuity:apply-rule-patch')!
+
+    await expect(apply(null, { patchId: 'rwp-1' })).rejects.toThrow(
+      'continuity:rule-patch: patch rwp-1 has no source masks',
+    )
+    expect(pipeline.applyDecisionDelta).not.toHaveBeenCalled()
   })
 
   it('rejects a pending rule writeback patch and marks linked masks writebackRejected', async () => {
@@ -1053,6 +1074,7 @@ function stagedRunMeta(options: {
   phase: string
   recoverable?: boolean
   availableActions?: StagedAction[]
+  gateSurface?: unknown
 }): RunMeta {
   const chapter = options.chapter ?? 12
   return {
@@ -1066,6 +1088,7 @@ function stagedRunMeta(options: {
       phase: options.phase,
       recoverable: options.recoverable ?? true,
       availableActions: options.availableActions ?? ['purge'],
+      ...(options.gateSurface !== undefined ? { gateSurface: options.gateSurface } : {}),
     },
     recordingComplete: true,
   }
@@ -1912,6 +1935,118 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(result.gateSurface?.phase).toBe('awaiting_decisions')
     expect(store.readMeta('worker-new').status).toBe('staged')
     expect(pipeline.write).not.toHaveBeenCalled()
+  })
+
+  it('takeover rebuilds archived revise gate surface from checkpoints', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId: 'gate-archived',
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+    }))
+    const writeCheckpoint = (
+      stage: string,
+      agent: string,
+      productKind: CheckpointProductKind,
+      productRef: string,
+      productJson: unknown,
+      attempt = 1,
+    ) => {
+      store.writeCheckpoint('gate-archived', {
+        checkpoint: {
+          runId: 'gate-archived',
+          chapter: 12,
+          stage,
+          agent,
+          attempt,
+          status: 'completed',
+          productKind,
+          productRef,
+          startedAt: attempt,
+          endedAt: attempt,
+        },
+        productJson,
+      })
+      store.appendEvent('gate-archived', {
+        type: 'checkpoint-written',
+        t: attempt,
+        runId: 'gate-archived',
+        stage,
+        attempt,
+        productKind,
+        productRef,
+        status: 'completed',
+      })
+    }
+    writeCheckpoint('writing', 'writer', 'chapter-draft', 'checkpoints/writing-attempt-1.json', {
+      chapterTitle: 'T',
+      chapterText: '正文'.repeat(50),
+    })
+    writeCheckpoint('extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
+    writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
+      proposalId: 'p1',
+      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
+    })
+    writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', auditWithIssues(false))
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      gateSurface?: RendererEvents['event:revise-gate-pending']
+    }
+
+    expect(result).toMatchObject({
+      runId: 'gate-archived',
+      phase: 'awaiting_decisions',
+    })
+    expect(result.gateSurface?.auditReport.totalIssues).toBe(4)
+    expect(result.gateSurface?.suggestedReviseMode).toBe('instruct')
+  })
+
+  it('takeover returns persisted continuity gate surface', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+    const pending = {
+      kind: 'sidecar-settled',
+      candidateToken: 'candidate-1',
+    }
+
+    store.beginRun(stagedRunMeta({
+      runId: 'continuity-gate',
+      startedAt: 1000,
+      phase: 'awaiting_continuity_acceptance',
+      availableActions: ['purge'],
+      gateSurface: {
+        runId: 'continuity-gate',
+        chapter: 12,
+        phase: 'awaiting_continuity_acceptance',
+        pending,
+      },
+    }))
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      gateSurface?: RendererEvents['event:continuity-audit-gate']
+    }
+
+    expect(result).toMatchObject({
+      runId: 'continuity-gate',
+      phase: 'awaiting_continuity_acceptance',
+      gateSurface: {
+        runId: 'continuity-gate',
+        chapter: 12,
+        phase: 'awaiting_continuity_acceptance',
+        pending,
+      },
+    })
   })
 
   it("a softMin-staged writing run offers release and captures the draft checkpoint", async () => {

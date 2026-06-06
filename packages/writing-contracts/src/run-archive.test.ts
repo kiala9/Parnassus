@@ -107,7 +107,7 @@ describe("RunArchiveEvent", () => {
   });
 
   it("parses recovery archive events", () => {
-    expect(RunArchiveEventSchema.parse({
+    const staged = RunArchiveEventSchema.parse({
       type: "run-staged",
       t: 25,
       runId: "r1",
@@ -116,7 +116,10 @@ describe("RunArchiveEvent", () => {
       message: "WriterAgent: chapterText below softMin",
       recoverable: true,
       availableActions: ["purge"],
-    }).type).toBe("run-staged");
+      gateSurface: { pending: { kind: "continuity" } },
+    });
+    expect(staged.type).toBe("run-staged");
+    expect(staged.gateSurface).toEqual({ pending: { kind: "continuity" } });
 
     expect(RunArchiveEventSchema.parse({
       type: "run-purged",
