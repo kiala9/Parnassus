@@ -15,6 +15,7 @@
 import type {
   AgentName,
   AuditReport,
+  CandidateToken,
   ContinuityAuditCacheEntry,
   ChapterTag,
   ComposerSource,
@@ -36,6 +37,7 @@ import type {
   SourceKind,
 } from "@muses/writing-contracts";
 import {
+  candidateTokensMatch,
   CONTINUITY_AUDIT_SCHEDULE_BOUNDS,
   continuityBlockingIssues,
   isContinuitySettled,
@@ -264,6 +266,22 @@ export class Pipeline {
   private continuitySkipReason: string | undefined = undefined;
   private continuityAuditIntervalChapters: number;
 
+  // P7-3 sidecar + release gate state.
+  private _pendingAuditDecision: {
+    action: string;
+    candidateToken: CandidateToken;
+    status: "pending" | "released";
+  } | undefined = undefined;
+
+  private _caAttempt: {
+    candidateToken: CandidateToken;
+    status: "running" | "attached" | "stale";
+    review?: ContinuityAuditReview;
+  } | undefined = undefined;
+
+  private _currentCandidateToken: CandidateToken | undefined = undefined;
+  private _nextChapterCaDue = false;
+
   constructor(options: PipelineOptions) {
     this.bus = options.bus;
     this.router = options.router;
@@ -296,6 +314,46 @@ export class Pipeline {
   isContinuityAuditDue(): boolean {
     const lastValid = this.state.lastValidContinuityAuditChapter ?? 0;
     return this.chapter() - lastValid >= this.effectiveContinuityAuditInterval();
+  }
+
+  // ---------------------------------------------------------------------------
+  // P7-3: sidecar + release gate state methods
+  // ---------------------------------------------------------------------------
+
+  preselectAuditDecision(action: string, token: CandidateToken): void {
+    this._pendingAuditDecision = { action, candidateToken: token, status: "pending" };
+  }
+
+  pendingAuditDecision() {
+    return this._pendingAuditDecision;
+  }
+
+  setCurrentCandidateToken(token: CandidateToken): void {
+    this._currentCandidateToken = token;
+    this.invalidateStaleCandidates(token);
+  }
+
+  currentCandidateToken(): CandidateToken | undefined {
+    return this._currentCandidateToken;
+  }
+
+  invalidateStaleCandidates(currentToken: CandidateToken): void {
+    if (this._pendingAuditDecision
+      && !candidateTokensMatch(this._pendingAuditDecision.candidateToken, currentToken)) {
+      this._pendingAuditDecision = undefined;
+    }
+    if (this._caAttempt
+      && !candidateTokensMatch(this._caAttempt.candidateToken, currentToken)) {
+      this._caAttempt = { ...this._caAttempt, status: "stale" };
+    }
+  }
+
+  caAttempt() {
+    return this._caAttempt;
+  }
+
+  isNextChapterCaDue(): boolean {
+    return this._nextChapterCaDue;
   }
 
   setContinuityInterval(intervalChapters: number): void {

@@ -6,6 +6,7 @@ import {
   emptyRuntimeState,
   type AgentName,
   type AuditReport,
+  type CandidateToken,
   type ContinuityAuditFailureClass,
   type ContinuityAuditIssue,
   type ContinuityAuditReview,
@@ -916,5 +917,48 @@ describe("Pipeline continuity approve and rewind integration (Ship 3.5)", () => 
     expect(pendingReview(pipeline)).toBeUndefined();
     expect(pendingFailure(pipeline)).toBeUndefined();
     expect(continuitySkipped(pipeline)).toBe(false);
+  });
+});
+
+describe("P7-3 pending audit decision + CA sidecar tracking", () => {
+  const baseToken: CandidateToken = {
+    runId: "r1",
+    roundIndex: 0,
+    chapterIndex: 10,
+    proposalId: "p1",
+    candidateHash: "abc",
+  };
+
+  it("preselects ordinary audit decision with candidate token", () => {
+    const pipeline = buildPipeline({ initialState: stateAt(10) });
+    pipeline.preselectAuditDecision("approve", baseToken);
+    expect(pipeline.pendingAuditDecision()).toEqual({
+      action: "approve",
+      candidateToken: baseToken,
+      status: "pending",
+    });
+  });
+
+  it("invalidates pending decision when candidate changes", () => {
+    const pipeline = buildPipeline({ initialState: stateAt(10) });
+    pipeline.preselectAuditDecision("approve", baseToken);
+    const newToken = { ...baseToken, candidateHash: "xyz" };
+    pipeline.invalidateStaleCandidates(newToken);
+    expect(pipeline.pendingAuditDecision()).toBeUndefined();
+  });
+
+  it("keeps pending decision when candidate matches", () => {
+    const pipeline = buildPipeline({ initialState: stateAt(10) });
+    pipeline.preselectAuditDecision("approve", baseToken);
+    pipeline.invalidateStaleCandidates({ ...baseToken });
+    expect(pipeline.pendingAuditDecision()).toBeDefined();
+  });
+
+  it("setCurrentCandidateToken invalidates stale state", () => {
+    const pipeline = buildPipeline({ initialState: stateAt(10) });
+    pipeline.preselectAuditDecision("approve", baseToken);
+    pipeline.setCurrentCandidateToken({ ...baseToken, candidateHash: "new" });
+    expect(pipeline.pendingAuditDecision()).toBeUndefined();
+    expect(pipeline.currentCandidateToken()?.candidateHash).toBe("new");
   });
 });
