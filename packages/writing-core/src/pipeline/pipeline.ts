@@ -847,14 +847,12 @@ export class Pipeline {
           proposalIds: [] as string[],
         }];
       }
+      // Task 1.1: predicate_signal_gap removed from issue kind enum; Task 3.4
+      // will introduce a new curator source. Until then no issues feed the
+      // curator, so issueKeys is always empty and every cache entry marks parsed.
       const accepted = new Set(review.acceptances.map((a) => a.issueId));
-      const issueKeys = review.issues
-        .filter((issue) =>
-          issue.kind === "predicate_signal_gap"
-          && issue.predicateHint !== undefined
-          && !accepted.has(issue.id),
-        )
-        .map((issue) => curatorIssueKey(review.reviewId, issue.id));
+      void accepted;
+      const issueKeys: string[] = [];
       if (issueKeys.length === 0) {
         return [{
           cacheId: entry.cacheId,

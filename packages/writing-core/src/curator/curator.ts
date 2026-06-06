@@ -10,16 +10,8 @@ import {
 
 const MIN_PATTERN_FREQUENCY = 2;
 const CONFIDENCE_TARGET_FREQUENCY = 3;
-const PROPOSAL_FAMILIES = [
-  "location",
-  "possession",
-  "alive_state",
-  "relationship_stance",
-  "knowledge_state",
-  "transition",
-  "ignore",
-] as const satisfies readonly PredicateKeywordProposalFamily[];
 
+/** @deprecated Task 3.4 will introduce a replacement source once the new Predicate Curator is implemented. */
 export type CuratorPatternSource = "predicate_signal_gap_issue";
 
 export interface CuratorPattern {
@@ -120,46 +112,13 @@ export const Curator = {
   },
 } as const;
 
+// Task 3.4 will redesign the curator source. predicate_signal_gap was removed
+// from the CA issue kind enum (Task 1.1), so this function no longer has any
+// valid issues to extract observations from.
 function observationsFromReviews(
-  reviews: readonly ContinuityAuditReview[],
+  _reviews: readonly ContinuityAuditReview[],
 ): Observation[] {
-  const observations: Observation[] = [];
-  for (const review of reviews) {
-    const acceptedIssueIds = new Set(review.acceptances.map((a) => a.issueId));
-    for (const issue of review.issues) {
-      if (issue.kind !== "predicate_signal_gap") continue;
-      if (acceptedIssueIds.has(issue.id)) continue;
-
-      const hint = issue.predicateHint;
-      if (!hint) continue;
-      const family = parseFamily(hint.family);
-      if (!family || !hint.keyword) continue;
-
-      const evidence = issue.evidence[0];
-      const example: PredicateKeywordProposalExample = {
-        reviewId: review.reviewId,
-        issueId: issue.id,
-        chapter: evidence?.chapter ?? review.chapterRange.to,
-        ...(evidence?.quote !== undefined ? { quote: evidence.quote } : {}),
-      };
-      observations.push({
-        source: "predicate_signal_gap_issue",
-        family,
-        keyword: hint.keyword,
-        polarity: hint.polarity,
-        scope: "book",
-        example,
-        createdAt: review.modelTrace.generatedAt,
-      });
-    }
-  }
-  return observations;
-}
-
-function parseFamily(value: string | undefined): PredicateKeywordProposalFamily | undefined {
-  if (value === undefined) return undefined;
-  const trimmed = value.trim();
-  return PROPOSAL_FAMILIES.find((family) => family === trimmed);
+  return [];
 }
 
 function proposalId(pattern: CuratorPattern): string {
@@ -177,5 +136,5 @@ function slug(value: string): string {
 
 function noteFor(pattern: CuratorPattern): string {
   void pattern.source;
-  return `Detected ${pattern.frequency} recurring predicate_signal_gap issues.`;
+  return `Detected ${pattern.frequency} recurring issues.`;
 }

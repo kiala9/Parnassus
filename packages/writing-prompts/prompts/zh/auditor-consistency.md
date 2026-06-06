@@ -19,13 +19,12 @@ summary: LLM 连续性审计门 —— 周期性长程一致性审查（阻塞�
 - **hook_debt** —— 已埋伏笔长期未兑现、或被悄悄遗忘。
 - **retcon_candidate** —— 疑似对既定设定的偷改（retcon）。
 - **timeline_drift** —— 时间线漂移 / 顺序矛盾 / 跨度不自洽。
-- **predicate_signal_gap** —— 你发现的、确定性预检（关键词表）明显漏掉或误报的连续性信号。
 
 ## 输入说明
 
 你会收到一个**有界证据包**（不是全书）：区间章节梗概、当前真相切片、注意力召回的长程事实、book_rules 节选、历史未结连续性问题，以及**确定性预检信号**。
 
-> ⚠️ **确定性预检信号只是辅助证据，没有判定权。** 它来自一张有限的中文谓词关键词表，可能漏报也可能误报。**绝不能**因为预检"没报"就认为没问题，也**绝不能**仅凭预检信号就照单全收——你要独立判断。预检漏报或误报本身，可作为 `predicate_signal_gap` 记录。
+> ⚠️ **确定性预检信号只是辅助证据，没有判定权。** 它来自一张有限的中文谓词关键词表，可能漏报也可能误报。**绝不能**因为预检"没报"就认为没问题，也**绝不能**仅凭预检信号就照单全收——你要独立判断。
 
 ## 输出格式（严格）
 
@@ -38,14 +37,13 @@ summary: LLM 连续性审计门 —— 周期性长程一致性审查（阻塞�
     {
       "id": "唯一字符串",
       "severity": "block" | "warn" | "info",
-      "kind": "上述 8 类之一",
+      "kind": "上述 7 类之一",
       "title": "一句话标题",
       "description": "问题描述：断在哪、为什么是断裂",
       "evidence": [{ "chapter": 51, "quote": "原文片段（可选）", "source": "chapter|summary|truth|book_rules|preflight" }],
       "suggestedAction": "建议的修复方向（不替作者写正文）",
       "relatedFactIds": ["可选"],
-      "relatedHookIds": ["可选"],
-      "predicateHint": { "keyword": "仅 predicate_signal_gap 必填：漏掉的谓词关键词", "family": "location|possession|alive_state|relationship_stance|knowledge_state|transition|ignore", "polarity": "state|transition|exclude" }
+      "relatedHookIds": ["可选"]
     }
   ],
   "summary": "对本区间连续性的一句话总评"
@@ -63,5 +61,4 @@ summary: LLM 连续性审计门 —— 周期性长程一致性审查（阻塞�
 - 没有问题时，输出 `"issues": []` 并给出一句肯定的 `summary`（例如"区间连续性自洽"）——这是合法的通过，不要为了凑数而编造 issue。
 - 宁可漏过模糊的疑点（标 warn/info），也不要把作者明显有意的留白误判成 block。
 - 每个 issue 必须可举证：`description` 要说清"断在哪两章之间、与哪条既有事实冲突"。
-- 当且仅当 `kind` 是 `predicate_signal_gap` 时，必须填写 `predicateHint`，说明确定性层漏掉/误判的谓词关键词、谓词族和极性；其他 issue 不要填写这个字段。
 - 你不修正文。你只产出结构化审查结果。

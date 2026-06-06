@@ -83,28 +83,24 @@ function cacheEntry(
   };
 }
 
-function gapIssue(
+// Task 1.1: predicate_signal_gap removed from CA issue kind enum.
+// Use missing_transition (a valid kind) for review fixtures. Since no issue
+// kind feeds the curator until Task 3.4, all cache entries will be marked
+// "parsed" with no proposalIds when runCurator() runs.
+function missingTransitionIssue(
   id: string,
   chapter: number,
   keyword: string,
-  includeLegacyFields = false,
 ): ContinuityAuditIssue {
   return {
     id,
     severity: "warn",
-    kind: "predicate_signal_gap",
-    title: "Predicate signal gap",
-    description: includeLegacyFields
-      ? `family=location; keyword=${keyword}`
-      : "确定性层漏掉了一个地点谓词。",
+    kind: "missing_transition",
+    title: "Missing transition",
+    description: `地点在无转场的情况下突变，关键词 ${keyword}。`,
     evidence: [{ chapter, source: "chapter", quote: `第 ${chapter} 章使用了${keyword}` }],
-    suggestedAction: "Consider a keyword proposal.",
-    predicateHint: {
-      keyword,
-      family: "location",
-      polarity: "state",
-    },
-  } as unknown as ContinuityAuditIssue;
+    suggestedAction: "Add a bridging sentence.",
+  } as ContinuityAuditIssue;
 }
 
 function review(
@@ -112,9 +108,8 @@ function review(
   issueId: string,
   chapter: number,
   keyword = "转赴",
-  includeLegacyFields = false,
 ): ContinuityAuditReview {
-  const issue = gapIssue(issueId, chapter, keyword, includeLegacyFields);
+  const issue = missingTransitionIssue(issueId, chapter, keyword);
   return {
     reviewId,
     chapterRange: { from: chapter, to: chapter },
@@ -144,8 +139,15 @@ const proposal: PredicateKeywordProposal = {
   createdAt: "2026-06-06T00:00:03.000Z",
 };
 
+// ---------------------------------------------------------------------------
+// Task 1.1 note: predicate_signal_gap removed → curator produces no proposals
+// until Task 3.4 introduces a replacement source. Tests below are updated to
+// reflect that runCurator() always yields [] proposals and marks all unparsed
+// cache entries as parsed with empty proposalIds.
+// ---------------------------------------------------------------------------
+
 describe("Pipeline Curator integration (Ship 5.3)", () => {
-  it("runCurator stores proposals from repeated predicate hints and marks cache parsed", () => {
+  it("runCurator produces no proposals and marks all unparsed cache entries parsed", () => {
     const snapshotStore = fakeSnapshotStore();
     const pipeline = buildPipeline(
       {
@@ -167,26 +169,18 @@ describe("Pipeline Curator integration (Ship 5.3)", () => {
     const proposals = pipeline.runCurator();
     const state = pipeline.runtimeState();
 
-    expect(proposals).toHaveLength(1);
-    expect(proposals[0]).toMatchObject({
-      family: "location",
-      keyword: "转赴",
-      scope: "book",
-      status: "proposed",
-    });
-    expect(state.predicateKeywordProposals).toHaveLength(1);
-    expect(state.continuityAuditCache.map((entry) => entry.curatorParseStatus)).toEqual([
+    // No issue kind feeds the curator yet (Task 3.4 pending)
+    expect(proposals).toEqual([]);
+    expect(state.predicateKeywordProposals).toEqual([]);
+    // Both entries should be marked parsed with no linked proposals
+    expect(state.continuityAuditCache.map((e) => e.curatorParseStatus)).toEqual([
       "parsed",
       "parsed",
     ]);
-    expect(state.continuityAuditCache.map((entry) => entry.proposalIds)).toEqual([
-      [proposals[0]!.id],
-      [proposals[0]!.id],
-    ]);
-    expect(snapshotStore.committed.at(-1)?.truth.predicateKeywordProposals).toHaveLength(1);
+    expect(state.continuityAuditCache.map((e) => e.proposalIds)).toEqual([[], []]);
   });
 
-  it("leaves a single below-threshold observation unparsed for a future cycle", () => {
+  it("marks a single unparsed entry parsed immediately (no threshold hold anymore)", () => {
     const pipeline = buildPipeline({
       ...emptyRuntimeState(),
       worldClock: { currentChapter: 3 },
@@ -198,33 +192,8 @@ describe("Pipeline Curator integration (Ship 5.3)", () => {
     const state = pipeline.runtimeState();
 
     expect(proposals).toEqual([]);
-    expect(state.continuityAuditCache[0]!.curatorParseStatus).toBe("unparsed");
-    expect(state.continuityAuditCache[0]!.proposalIds).toEqual([]);
-  });
-
-  it("uses parsed history when a later unparsed observation reaches frequency", () => {
-    const pipeline = buildPipeline({
-      ...emptyRuntimeState(),
-      worldClock: { currentChapter: 4 },
-      continuityAuditReviews: [
-        review("cr-1", "ci-1", 3),
-        review("cr-2", "ci-2", 4),
-      ],
-      continuityAuditCache: [
-        cacheEntry("cc-1", "cr-1", 3, "parsed", ["pkp-location-8f6c-8d74"]),
-        cacheEntry("cc-2", "cr-2", 4),
-      ],
-    });
-
-    const proposals = pipeline.runCurator();
-    const state = pipeline.runtimeState();
-
-    expect(proposals).toHaveLength(1);
     expect(state.continuityAuditCache[0]!.curatorParseStatus).toBe("parsed");
-    expect(state.continuityAuditCache[1]).toMatchObject({
-      curatorParseStatus: "parsed",
-      proposalIds: [proposals[0]!.id],
-    });
+    expect(state.continuityAuditCache[0]!.proposalIds).toEqual([]);
   });
 
   it("does not reset terminal proposal decisions when curator reruns", () => {
@@ -238,8 +207,8 @@ describe("Pipeline Curator integration (Ship 5.3)", () => {
       worldClock: { currentChapter: 4 },
       predicateKeywordProposals: [existing],
       continuityAuditReviews: [
-        review("cr-1", "ci-1", 3, "林烬", true),
-        review("cr-2", "ci-2", 4, "林烬", true),
+        review("cr-1", "ci-1", 3, "林烬"),
+        review("cr-2", "ci-2", 4, "林烬"),
       ],
       continuityAuditCache: [
         cacheEntry("cc-1", "cr-1", 3),
@@ -295,7 +264,7 @@ describe("Pipeline Curator integration (Ship 5.3)", () => {
     );
   });
 
-  it("keeps generated proposals proposed and book-scoped; user acceptance is not auto approval", () => {
+  it("runCurator with no unparsed entries is a no-op", () => {
     const pipeline = buildPipeline({
       ...emptyRuntimeState(),
       worldClock: { currentChapter: 4 },
@@ -305,13 +274,13 @@ describe("Pipeline Curator integration (Ship 5.3)", () => {
         review("cr-2", "ci-2", 4),
       ],
       continuityAuditCache: [
-        cacheEntry("cc-1", "cr-1", 3),
-        cacheEntry("cc-2", "cr-2", 4),
+        cacheEntry("cc-1", "cr-1", 3, "parsed", []),
+        cacheEntry("cc-2", "cr-2", 4, "parsed", []),
       ],
     });
 
     const proposals = pipeline.runCurator();
 
-    expect(proposals[0]).toMatchObject({ scope: "book", status: "proposed" });
+    expect(proposals).toEqual([]);
   });
 });

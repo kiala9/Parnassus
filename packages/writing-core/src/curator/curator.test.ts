@@ -13,33 +13,17 @@ const trace = {
   generatedAt: "2026-06-06T00:00:00.000Z",
 };
 
-function gapIssue(id: string, chapter: number, keyword: string): ContinuityAuditIssue {
+// missing_transition is a valid issue kind (predicate_signal_gap was removed in Task 1.1)
+function missingTransitionIssue(id: string, chapter: number): ContinuityAuditIssue {
   return {
     id,
     severity: "warn",
-    kind: "predicate_signal_gap",
-    title: "Predicate signal gap",
-    description: "确定性层漏掉了一个知识状态谓词。",
-    evidence: [{ chapter, source: "chapter", quote: `她察觉了第${chapter}章的真相` }],
-    suggestedAction: "Consider a keyword proposal.",
-    predicateHint: {
-      keyword,
-      family: "knowledge_state",
-      polarity: "state",
-    },
-  } as unknown as ContinuityAuditIssue;
-}
-
-function proseOnlyGapIssue(id: string, chapter: number, keyword: string): ContinuityAuditIssue {
-  return {
-    id,
-    severity: "warn",
-    kind: "predicate_signal_gap",
-    title: "Predicate signal gap",
-    description: `family=knowledge_state; keyword=${keyword}`,
-    evidence: [{ chapter, source: "chapter", quote: `她察觉了第${chapter}章的真相` }],
-    suggestedAction: "Consider a keyword proposal.",
-  };
+    kind: "missing_transition",
+    title: "Missing transition",
+    description: "地点在无任何转场的情况下突变。",
+    evidence: [{ chapter, source: "chapter", quote: `第${chapter}章地点切换` }],
+    suggestedAction: "Add a bridging sentence.",
+  } as ContinuityAuditIssue;
 }
 
 function review(
@@ -95,32 +79,27 @@ function cacheEntry(
   };
 }
 
+// ---------------------------------------------------------------------------
+// Task 1.1 note: predicate_signal_gap was removed from the CA issue kind enum.
+// The curator's observationsFromReviews() now returns [] unconditionally until
+// Task 3.4 introduces a new source. All parse() calls therefore produce no
+// patterns, and generateProposals() produces no proposals.
+// ---------------------------------------------------------------------------
+
 describe("Curator (Ship 5.2)", () => {
-  it("generates a proposed keyword from repeated predicate_signal_gap issues", () => {
+  it("produces no proposals because no issue kind feeds the curator yet (Task 3.4 pending)", () => {
     const patterns = Curator.parse(
       [
-        review("cr-1", gapIssue("ci-1", 11, "察觉")),
-        review("cr-2", gapIssue("ci-2", 12, "察觉")),
+        review("cr-1", missingTransitionIssue("ci-1", 11)),
+        review("cr-2", missingTransitionIssue("ci-2", 12)),
       ],
       [],
     );
 
     const proposals = Curator.generateProposals(patterns);
 
-    expect(proposals).toHaveLength(1);
-    expect(proposals[0]).toMatchObject({
-      family: "knowledge_state",
-      keyword: "察觉",
-      matchMode: "includes",
-      polarity: "state",
-      scope: "book",
-      confidence: 2 / 3,
-      status: "proposed",
-    });
-    expect(proposals[0]!.examples).toEqual([
-      { reviewId: "cr-1", issueId: "ci-1", chapter: 11, quote: "她察觉了第11章的真相" },
-      { reviewId: "cr-2", issueId: "ci-2", chapter: 12, quote: "她察觉了第12章的真相" },
-    ]);
+    expect(patterns).toEqual([]);
+    expect(proposals).toEqual([]);
   });
 
   it("does not turn deterministic preflight subjects into keyword proposals", () => {
@@ -134,59 +113,17 @@ describe("Curator (Ship 5.2)", () => {
     expect(proposals).toEqual([]);
   });
 
-  it("does not scrape family or keyword out of prose descriptions", () => {
-    const patterns = Curator.parse(
-      [
-        review("cr-1", proseOnlyGapIssue("ci-1", 11, "察觉")),
-        review("cr-2", proseOnlyGapIssue("ci-2", 12, "察觉")),
-      ],
-      [],
-    );
-
-    expect(Curator.generateProposals(patterns)).toEqual([]);
+  it("generateProposals over an empty pattern list returns empty", () => {
+    expect(Curator.generateProposals([])).toEqual([]);
   });
 
-  it("scores confidence per group with saturation instead of cross-group share", () => {
-    const transitionIssue = (
-      id: string,
-      chapter: number,
-    ): ContinuityAuditIssue => ({
-      ...gapIssue(id, chapter, "转赴"),
-      predicateHint: {
-        keyword: "转赴",
-        family: "transition",
-        polarity: "transition",
-      },
-    } as unknown as ContinuityAuditIssue);
-
-    const proposals = Curator.generateProposals(
-      Curator.parse(
-        [
-          review("cr-k-1", gapIssue("ci-k-1", 11, "察觉")),
-          review("cr-k-2", gapIssue("ci-k-2", 12, "察觉")),
-          review("cr-t-1", transitionIssue("ci-t-1", 13)),
-          review("cr-t-2", transitionIssue("ci-t-2", 14)),
-          review("cr-t-3", transitionIssue("ci-t-3", 15)),
-        ],
-        [],
-      ),
-    );
-
-    expect(proposals).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ keyword: "察觉", confidence: 2 / 3 }),
-        expect.objectContaining({ keyword: "转赴", confidence: 1 }),
-      ]),
-    );
-  });
-
-  it("skips accepted predicate_signal_gap issues so retcons do not become generic rules", () => {
-    const accepted = gapIssue("ci-accepted", 15, "转生");
+  it("accepted issues still produce no proposals", () => {
+    const accepted = missingTransitionIssue("ci-accepted", 15);
 
     const patterns = Curator.parse(
       [
         review("cr-accepted-1", accepted, "ci-accepted"),
-        review("cr-accepted-2", gapIssue("ci-accepted-2", 16, "转生"), "ci-accepted-2"),
+        review("cr-accepted-2", missingTransitionIssue("ci-accepted-2", 16), "ci-accepted-2"),
       ],
       [],
     );
