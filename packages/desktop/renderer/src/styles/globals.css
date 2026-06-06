@@ -3141,6 +3141,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .scw-btn svg{flex:none;display:block}
 .scw-btn:hover{background:var(--surface-hover);border-color:var(--border-default)}
+.scw-btn:disabled{
+  cursor:not-allowed;opacity:.45;color:var(--text-4);
+  background:transparent;border-color:var(--border);transform:none;box-shadow:none;
+}
+.scw-btn:disabled:hover{
+  background:transparent;border-color:var(--border);transform:none;
+}
 .scw-btn-label{
   max-width:0;opacity:0;overflow:hidden;white-space:nowrap;
   transition:max-width .22s ease,opacity .16s ease,margin-left .2s ease;
@@ -3154,6 +3161,10 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   box-shadow:0 1px 3px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.18);
 }
 .scw-btn-primary:hover{background:var(--brand-hover);border-color:transparent;transform:translateY(-1px)}
+.scw-btn-primary:disabled,
+.scw-btn-primary:disabled:hover{
+  background:var(--surface-hover-subtle);border-color:var(--border);color:var(--text-4);
+}
 
 /* ── Pipeline counters (P3-2-2) ─────────────────────────────── */
 .pcnt{
