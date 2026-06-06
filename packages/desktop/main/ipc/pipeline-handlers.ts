@@ -689,8 +689,17 @@ export function registerPipelineHandlers(
 
   handlerIpcMain.handle('continuity:run-now', async () => {
     const current = bookManager.getCurrent()
-    if (!current) throw new Error('no active book')
+    if (!current) throw new Error('请先打开一本书再运行连续性审计')
     const pipeline = current.pipeline
+    // runContinuityGate only runs while a chapter is parked at a decision point.
+    // When idle there is no draft to audit — surface a friendly, actionable
+    // message instead of leaking the raw "only allowed at ..." precondition.
+    const phase = pipeline.phase()
+    if (phase !== 'awaiting_decisions' && phase !== 'awaiting_continuity_acceptance') {
+      throw new Error(
+        '当前没有待审的章节草稿：手动审计需要有一章正处于“等待决策”阶段（写作 + 校对完成后）。请先推进一章到决策点，再运行连续性审计。',
+      )
+    }
     const signal = activeRun?.controller.signal
     const preflightWarnings: StoryConflictWarning[] = []
     const result = await pipeline.runContinuityGate(preflightWarnings, signal)
