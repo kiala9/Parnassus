@@ -1781,13 +1781,23 @@ export class Pipeline {
         notes: [],
       });
       newState = { ...newState, lastValidContinuityAuditChapter: chapterNumber };
-      const passUpdate = this.withContinuityPassOutcome(
-        newState,
-        continuityBlockingIssues(this.pendingContinuityAudit).length === 0,
-        chapterNumber,
-      );
-      newState = passUpdate.state;
-      intervalSuggestionEvent = passUpdate.event;
+      // P7-3 sidecar: when sidecar data is present, derive pass outcome from it.
+      // A "clean" pass requires the sidecar review to be passed with no overrides.
+      // If CA was unavailable (overridden), skip the counter update entirely.
+      // If the sidecar has no data, fall back to the old continuity-gate pass logic.
+      if (!this._caUnavailableOverridden) {
+        const caPassedClean = this._caAttempt?.status === "attached"
+          && this._caAttempt.review?.status === "passed"
+          && !this._caWarnBlockOverridden
+          && !this._caUnavailableOverridden;
+        const passed = this._caAttempt !== undefined
+          ? !!caPassedClean
+          : continuityBlockingIssues(this.pendingContinuityAudit).length === 0;
+        const passUpdate = this.withContinuityPassOutcome(newState, passed, chapterNumber);
+        newState = passUpdate.state;
+        intervalSuggestionEvent = passUpdate.event;
+      }
+      // else: CA unavailable override — leave consecutiveContinuityPasses unchanged
     } else if (this.pendingContinuityFailure !== undefined && this.continuitySkipped) {
       newState = applyDelta(newState, {
         chapter: chapterNumber,
@@ -1813,7 +1823,9 @@ export class Pipeline {
       newState = {
         ...newState,
         lastValidContinuityAuditChapter: chapterNumber,
-        consecutiveContinuityPasses: 0,
+        // P7-3: CA unavailable override leaves the counter unchanged; only
+        // a genuine skip (no sidecar override) resets the pass counter.
+        ...(!this._caUnavailableOverridden ? { consecutiveContinuityPasses: 0 } : {}),
       };
     }
     this.state = newState;
@@ -1909,6 +1921,13 @@ export class Pipeline {
         }
       }
     }
+
+    // P7-3: reset sidecar state after chapter commit
+    this._pendingAuditDecision = undefined;
+    this._caAttempt = undefined;
+    this._caWarnBlockOverridden = false;
+    this._caUnavailableOverridden = false;
+    this._nextChapterCaDue = false;
 
     this.clearPendingContinuityGate();
     this.sm.transitionTo("completed", "auto");

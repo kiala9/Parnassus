@@ -1109,4 +1109,151 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       expect(pipeline.phase()).toBe(phaseBefore);
     });
   });
+
+  describe("consecutive pass counter at approve", () => {
+    it("committed CA pass increments counter", async () => {
+      // Both old gate (pass) and sidecar (pass, no overrides) → counter +1
+      const registry = new AgentRegistry();
+      registerContinuityAuditor(
+        registry,
+        (input) => makeContinuityReview(input.chapterRange), // no issues = passed
+      );
+      const pipeline = buildPipeline({
+        initialState: stateAt(10, 0),
+        registry,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      await pipeline.runContinuityGate([]);
+      await pipeline.runContinuitySidecar(token, []);
+
+      const before = pipeline.consecutiveCaPasses();
+      const next = pipeline.approve();
+      expect(next.consecutiveContinuityPasses).toBe(before + 1);
+    });
+
+    it("CA warn/block override resets counter to 0", async () => {
+      // Old gate: blocked review + issue accepted (settled) → pendingContinuityAudit settled
+      // Sidecar: warn review + confirmPendingAfterCaSettle → _caWarnBlockOverridden = true
+      const registry = new AgentRegistry();
+      registerContinuityAuditor(
+        registry,
+        (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-warn", "warn")]),
+      );
+      const pipeline = buildPipeline({
+        initialState: {
+          ...stateAt(10, 0),
+          consecutiveContinuityPasses: 3,
+        } as unknown as RuntimeState,
+        registry,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      // Old gate runs, blocks at continuity acceptance due to warn issue
+      await pipeline.runContinuityGate([]);
+      // Accept the issue to settle the old gate
+      pipeline.acceptContinuityIssue("ci-warn", "acceptable", "author");
+
+      // Sidecar runs concurrently, returns a warn review
+      const warnReview: ContinuityAuditReview = {
+        reviewId: "car-warn",
+        chapterRange: { from: 1, to: 10 },
+        status: "blocked",
+        issues: [{
+          id: "ci-warn",
+          severity: "warn",
+          kind: "missing_transition",
+          title: "test",
+          description: "test",
+          suggestedAction: "test",
+        }],
+        summary: "warn",
+        modelTrace: {
+          provider: "mock",
+          model: "mock",
+          promptVersion: "0.1.0",
+          generatedAt: "2026-06-06T00:00:00Z",
+        },
+        acceptances: [],
+      };
+      const settledReview: ContinuityAuditReview = {
+        ...warnReview,
+        acceptances: [{
+          issueId: "ci-warn",
+          decision: "accepted",
+          acceptedAtChapter: 10,
+          createdAt: "2026-06-06T00:00:00Z",
+        }],
+      };
+      pipeline.attachCaResult({ review: settledReview, token });
+      // Sidecar warn-settle requires second confirmation → sets _caWarnBlockOverridden
+      pipeline.confirmPendingAfterCaSettle(token);
+
+      const next = pipeline.approve();
+      expect(next.consecutiveContinuityPasses).toBe(0);
+    });
+
+    it("CA unavailable override leaves counter unchanged", async () => {
+      // CA fails (unavailable), user skips old gate and overrides sidecar unavailable
+      // → counter must NOT change
+      const registry = new AgentRegistry();
+      registerContinuityAuditor(registry, () => {
+        throw new ContinuityAuditError("provider_failure", "CA unavailable");
+      });
+      const pipeline = buildPipeline({
+        initialState: {
+          ...stateAt(10, 0),
+          consecutiveContinuityPasses: 2,
+        } as unknown as RuntimeState,
+        registry,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      // Old gate throws → pendingContinuityFailure set
+      await pipeline.runContinuityGate([]);
+
+      // Sidecar: user overrides CA unavailable
+      pipeline.overrideCaUnavailable(token);
+
+      // Old gate must be skipped to allow approve()
+      pipeline.skipContinuityGateOnce("CA unavailable, continue", "author");
+
+      const counterBefore = pipeline.consecutiveCaPasses();
+      const next = pipeline.approve();
+      expect(next.consecutiveContinuityPasses).toBe(counterBefore);
+    });
+
+    it("sidecar state is cleared after approve", async () => {
+      const registry = new AgentRegistry();
+      registerContinuityAuditor(
+        registry,
+        (input) => makeContinuityReview(input.chapterRange),
+      );
+      const pipeline = buildPipeline({
+        initialState: stateAt(10, 0),
+        registry,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      await pipeline.runContinuityGate([]);
+      await pipeline.runContinuitySidecar(token, []);
+      pipeline.approve();
+
+      expect(pipeline.pendingAuditDecision()).toBeUndefined();
+      expect(pipeline.caAttempt()).toBeUndefined();
+      expect(pipeline.isNextChapterCaDue()).toBe(false);
+    });
+  });
 });
