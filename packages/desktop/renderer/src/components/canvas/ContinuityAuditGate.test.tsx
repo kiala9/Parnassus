@@ -87,6 +87,11 @@ const FAILURE_PENDING = {
   chapterRange: { from: 3, to: 5 }
 }
 
+const expectNoStatusGlyphs = (element: Element) => {
+  expect(element).not.toHaveTextContent(/[✓✗]/)
+  expect(element.querySelector('svg')).toBeInTheDocument()
+}
+
 describe('ContinuityAuditGate', () => {
   let mockResolveGate: any
 
@@ -113,7 +118,9 @@ describe('ContinuityAuditGate', () => {
     expect(screen.getByText('Theme divergence')).toBeInTheDocument()
     expect(screen.getByText('Better transitions')).toBeInTheDocument()
     expect(screen.getByText('上次审计：第 2 章')).toBeInTheDocument()
-    expect(screen.getByText('✗ 未通过 · 剩 2 风险未确认')).toBeInTheDocument()
+    const blockedStatus = screen.getByText(/未通过 · 剩 2 风险未确认/).closest('.cag-status-badge')
+    expect(blockedStatus).toBeInTheDocument()
+    expectNoStatusGlyphs(blockedStatus!)
   })
 
   it('disables the Continue button if block or warn issues are not accepted', () => {
@@ -142,6 +149,9 @@ describe('ContinuityAuditGate', () => {
 
     const continueBtn = screen.getByRole('button', { name: '继续' })
     expect(continueBtn).toBeEnabled()
+    const passStatus = screen.getByText(/通过 · 风险已确认/).closest('.cag-status-badge')
+    expect(passStatus).toBeInTheDocument()
+    expectNoStatusGlyphs(passStatus!)
   })
 
   it('calls resolveGate with accept-issue and optional note when accept clicked', () => {
@@ -198,7 +208,9 @@ describe('ContinuityAuditGate', () => {
       />
     )
 
-    expect(screen.getByText('✗ 运行异常')).toBeInTheDocument()
+    const failedStatus = screen.getByText(/运行异常/).closest('.cag-status-badge')
+    expect(failedStatus).toBeInTheDocument()
+    expectNoStatusGlyphs(failedStatus!)
     expect(screen.getByText(/连续性审计运行失败/)).toBeInTheDocument()
     expect(screen.getByText('Request timed out after 30s')).toBeInTheDocument()
 

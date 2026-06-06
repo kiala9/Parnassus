@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { validateContinuityInterval } from '@muses/writing-contracts'
 import { useContinuityAuditConfig } from '../../hooks/use-continuity-audit-config'
-import { IconRetry } from '../icons'
+import { IconAlertTriangle, IconRetry } from '../icons'
 
 export function SettingsContinuityAuditPage() {
   const { config, save } = useContinuityAuditConfig()
@@ -107,7 +107,19 @@ export function SettingsContinuityAuditPage() {
             gap: '4px',
             marginTop: '8px'
           }}>
-            <span className="cag-warning-title" style={{ font: '600 12px var(--font-sans)', color: '#fdba74' }}>⚠️ 高频审计成本提示</span>
+            <span
+              className="cag-warning-title"
+              style={{
+                font: '600 12px var(--font-sans)',
+                color: '#fdba74',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}
+            >
+              <IconAlertTriangle size={12} aria-hidden="true" />
+              高频审计成本提示
+            </span>
             <p className="cag-warning-desc" style={{ margin: 0, font: '400 11.5px var(--font-sans)', color: 'var(--text-3)', lineHeight: 1.4 }}>
               当前配置的周期低于 5 章。频繁进行长文本上下文的跨章节连续性审计将大幅增加 Token 消耗与 API 费用。
             </p>

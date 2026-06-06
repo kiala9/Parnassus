@@ -71,7 +71,10 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
       <section className="cag-gate" aria-label="Continuity Audit Gate Failure">
         <div className="cag-header">
           <h4 className="cag-title">连续性审计门</h4>
-          <span className="cag-status-badge cag-status-failed">✗ 运行异常</span>
+          <span className="cag-status-badge cag-status-failed" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            <IconX size={12} aria-hidden="true" />
+            运行异常
+          </span>
           <span className="cag-cache-note">上次审计：{lastAudited}</span>
         </div>
 
@@ -162,8 +165,21 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
     <section className="cag-gate" aria-label="Continuity Audit Gate">
       <div className="cag-header">
         <h4 className="cag-title">连续性审计门</h4>
-        <span className={`cag-status-badge ${settled ? 'cag-status-pass' : 'cag-status-blocked'}`}>
-          {settled ? '✓ 通过 · 风险已确认' : `✗ 未通过 · 剩 ${totalBlocking - acceptedBlockingCount} 风险未确认`}
+        <span
+          className={`cag-status-badge ${settled ? 'cag-status-pass' : 'cag-status-blocked'}`}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+        >
+          {settled ? (
+            <>
+              <IconCheck size={12} aria-hidden="true" />
+              通过 · 风险已确认
+            </>
+          ) : (
+            <>
+              <IconX size={12} aria-hidden="true" />
+              未通过 · 剩 {totalBlocking - acceptedBlockingCount} 风险未确认
+            </>
+          )}
         </span>
         <span className="cag-cache-note">上次审计：{lastAudited}</span>
       </div>

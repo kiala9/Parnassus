@@ -54,14 +54,20 @@ describe('SettingsContinuityAuditPage', () => {
     await waitFor(() => {
       expect(screen.queryByText('正在加载配置...')).not.toBeInTheDocument()
     })
-    expect(screen.getByText(/高频审计成本提示/)).toBeInTheDocument()
+    const warning = screen.getByText(/高频审计成本提示/).closest('.cag-warning')
+    expect(warning).toBeInTheDocument()
+    expect(warning).not.toHaveTextContent(/⚠/)
+    expect(warning!.querySelector('svg')).toBeInTheDocument()
 
     const input = screen.getByLabelText('触发间隔（章节）') as HTMLInputElement
     fireEvent.change(input, { target: { value: '6' } })
     expect(screen.queryByText(/高频审计成本提示/)).not.toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '4' } })
-    expect(screen.getByText(/高频审计成本提示/)).toBeInTheDocument()
+    const updatedWarning = screen.getByText(/高频审计成本提示/).closest('.cag-warning')
+    expect(updatedWarning).toBeInTheDocument()
+    expect(updatedWarning).not.toHaveTextContent(/⚠/)
+    expect(updatedWarning!.querySelector('svg')).toBeInTheDocument()
   })
 
   it('clamps value to 20 on blur when input is above 20', async () => {
