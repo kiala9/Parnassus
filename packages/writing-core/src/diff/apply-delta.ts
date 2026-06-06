@@ -248,6 +248,7 @@ export function applyDelta(
         next.continuityAuditCache[idx] = {
           ...next.continuityAuditCache[idx]!,
           curatorParseStatus: s.status,
+          ...(s.proposalIds !== undefined ? { proposalIds: s.proposalIds } : {}),
         };
       }
     }
@@ -256,8 +257,14 @@ export function applyDelta(
   if (delta.predicateKeywordProposalOps) {
     for (const p of delta.predicateKeywordProposalOps.upsert) {
       const idx = next.predicateKeywordProposals.findIndex((x) => x.id === p.id);
-      if (idx >= 0) next.predicateKeywordProposals[idx] = p;
-      else next.predicateKeywordProposals.push(p);
+      if (idx >= 0) {
+        const existing = next.predicateKeywordProposals[idx]!;
+        if (existing.status === "proposed") {
+          next.predicateKeywordProposals[idx] = p;
+        }
+      } else {
+        next.predicateKeywordProposals.push(p);
+      }
     }
     for (const s of delta.predicateKeywordProposalOps.setStatus) {
       const idx = next.predicateKeywordProposals.findIndex((x) => x.id === s.id);

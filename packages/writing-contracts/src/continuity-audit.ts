@@ -89,12 +89,35 @@ export const ContinuityAuditIssueKindSchema = z.enum([
 ]);
 export type ContinuityAuditIssueKind = z.infer<typeof ContinuityAuditIssueKindSchema>;
 
+const PREDICATE_KEYWORD_PROPOSAL_FAMILIES = [
+  "location",
+  "possession",
+  "alive_state",
+  "relationship_stance",
+  "knowledge_state",
+  "transition",
+  "ignore",
+] as const;
+
+const PREDICATE_KEYWORD_PROPOSAL_POLARITIES = [
+  "state",
+  "transition",
+  "exclude",
+] as const;
+
 export const ContinuityAuditEvidenceSchema = z.object({
   chapter: z.number().int().nonnegative(),
   quote: z.string().optional(),
   source: z.enum(["chapter", "summary", "truth", "book_rules", "preflight"]),
 });
 export type ContinuityAuditEvidence = z.infer<typeof ContinuityAuditEvidenceSchema>;
+
+export const ContinuityPredicateHintSchema = z.object({
+  keyword: z.string().min(1),
+  family: z.enum(PREDICATE_KEYWORD_PROPOSAL_FAMILIES),
+  polarity: z.enum(PREDICATE_KEYWORD_PROPOSAL_POLARITIES),
+});
+export type ContinuityPredicateHint = z.infer<typeof ContinuityPredicateHintSchema>;
 
 export const ContinuityAuditIssueSchema = z.object({
   id: z.string(),
@@ -106,6 +129,7 @@ export const ContinuityAuditIssueSchema = z.object({
   suggestedAction: z.string(),
   relatedFactIds: z.array(z.string()).optional(),
   relatedHookIds: z.array(z.string()).optional(),
+  predicateHint: ContinuityPredicateHintSchema.optional(),
 });
 export type ContinuityAuditIssue = z.infer<typeof ContinuityAuditIssueSchema>;
 
@@ -226,15 +250,9 @@ export type ContinuityPreflightSignal = z.infer<
 // (spec §13).
 // ---------------------------------------------------------------------------
 
-export const PredicateKeywordProposalFamilySchema = z.enum([
-  "location",
-  "possession",
-  "alive_state",
-  "relationship_stance",
-  "knowledge_state",
-  "transition",
-  "ignore",
-]);
+export const PredicateKeywordProposalFamilySchema = z.enum(
+  PREDICATE_KEYWORD_PROPOSAL_FAMILIES,
+);
 export type PredicateKeywordProposalFamily = z.infer<
   typeof PredicateKeywordProposalFamilySchema
 >;
@@ -249,11 +267,9 @@ export type PredicateKeywordProposalMatchMode = z.infer<
   typeof PredicateKeywordProposalMatchModeSchema
 >;
 
-export const PredicateKeywordProposalPolaritySchema = z.enum([
-  "state",
-  "transition",
-  "exclude",
-]);
+export const PredicateKeywordProposalPolaritySchema = z.enum(
+  PREDICATE_KEYWORD_PROPOSAL_POLARITIES,
+);
 export type PredicateKeywordProposalPolarity = z.infer<
   typeof PredicateKeywordProposalPolaritySchema
 >;

@@ -53,6 +53,9 @@ export class ContinuityAuditorAgent
     lines.push(
       `只输出 JSON：{ "status": "passed"|"blocked", "issues": [...], "summary": "..." }。issue.kind 必须取自既定 8 类；不要 Markdown、不要解释。`,
     );
+    lines.push(
+      `当 issue.kind 为 "predicate_signal_gap" 时，必须填写 predicateHint: { "keyword": "漏掉的谓词关键词", "family": "location|possession|alive_state|relationship_stance|knowledge_state|transition|ignore", "polarity": "state|transition|exclude" }。`,
+    );
     lines.push("");
 
     lines.push(`## 区间章节梗概`);

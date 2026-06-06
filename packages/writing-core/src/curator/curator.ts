@@ -1,6 +1,5 @@
 import {
   type ContinuityAuditCacheEntry,
-  type ContinuityAuditIssue,
   type ContinuityAuditReview,
   type PredicateKeywordProposal,
   type PredicateKeywordProposalExample,
@@ -10,6 +9,7 @@ import {
 } from "@muses/writing-contracts";
 
 const MIN_PATTERN_FREQUENCY = 2;
+const CONFIDENCE_TARGET_FREQUENCY = 3;
 const PROPOSAL_FAMILIES = [
   "location",
   "possession",
@@ -20,9 +20,7 @@ const PROPOSAL_FAMILIES = [
   "ignore",
 ] as const satisfies readonly PredicateKeywordProposalFamily[];
 
-export type CuratorPatternSource =
-  | "predicate_signal_gap_issue"
-  | "preflight_signal";
+export type CuratorPatternSource = "predicate_signal_gap_issue";
 
 export interface CuratorPattern {
   readonly source: CuratorPatternSource;
@@ -31,7 +29,6 @@ export interface CuratorPattern {
   readonly polarity: PredicateKeywordProposalPolarity;
   readonly scope: PredicateKeywordProposalScope;
   readonly frequency: number;
-  readonly total: number;
   readonly examples: readonly PredicateKeywordProposalExample[];
   readonly createdAt: string;
 }
@@ -61,10 +58,8 @@ export const Curator = {
     reviews: readonly ContinuityAuditReview[],
     cache: readonly ContinuityAuditCacheEntry[],
   ): CuratorPattern[] {
-    const observations = [
-      ...observationsFromReviews(reviews),
-      ...observationsFromCache(cache),
-    ];
+    void cache;
+    const observations = observationsFromReviews(reviews);
     const groups = new Map<string, MutableGroup>();
 
     for (const observation of observations) {
@@ -96,8 +91,6 @@ export const Curator = {
     const recurring = [...groups.values()].filter(
       (group) => group.examples.length >= MIN_PATTERN_FREQUENCY,
     );
-    const total = recurring.reduce((sum, group) => sum + group.examples.length, 0);
-
     return recurring.map((group) => ({
       source: group.source,
       family: group.family,
@@ -105,7 +98,6 @@ export const Curator = {
       polarity: group.polarity,
       scope: group.scope,
       frequency: group.examples.length,
-      total,
       examples: group.examples,
       createdAt: group.createdAt,
     }));
@@ -119,7 +111,7 @@ export const Curator = {
       matchMode: "includes",
       polarity: pattern.polarity,
       scope: pattern.scope,
-      confidence: pattern.total > 0 ? pattern.frequency / pattern.total : 0,
+      confidence: Math.min(1, pattern.frequency / CONFIDENCE_TARGET_FREQUENCY),
       examples: [...pattern.examples],
       status: "proposed",
       curatorNote: noteFor(pattern),
@@ -138,9 +130,10 @@ function observationsFromReviews(
       if (issue.kind !== "predicate_signal_gap") continue;
       if (acceptedIssueIds.has(issue.id)) continue;
 
-      const fields = fieldsFromIssue(issue);
-      const family = parseFamily(fields.family);
-      if (!family || !fields.keyword) continue;
+      const hint = issue.predicateHint;
+      if (!hint) continue;
+      const family = parseFamily(hint.family);
+      if (!family || !hint.keyword) continue;
 
       const evidence = issue.evidence[0];
       const example: PredicateKeywordProposalExample = {
@@ -152,8 +145,8 @@ function observationsFromReviews(
       observations.push({
         source: "predicate_signal_gap_issue",
         family,
-        keyword: fields.keyword,
-        polarity: polarityFor(family),
+        keyword: hint.keyword,
+        polarity: hint.polarity,
         scope: "book",
         example,
         createdAt: review.modelTrace.generatedAt,
@@ -163,73 +156,10 @@ function observationsFromReviews(
   return observations;
 }
 
-function observationsFromCache(
-  cache: readonly ContinuityAuditCacheEntry[],
-): Observation[] {
-  const observations: Observation[] = [];
-  for (const entry of cache) {
-    for (const signal of entry.preflightSignals) {
-      const family = parseFamily(signal.predicateFamily);
-      if (!family) continue;
-      const chapter = signal.chapters[0] ?? entry.chapterRange.to;
-      observations.push({
-        source: "preflight_signal",
-        family,
-        keyword: signal.subject,
-        polarity: polarityFor(family),
-        scope: "book",
-        example: {
-          reviewId: entry.reviewId ?? entry.cacheId,
-          issueId: signal.id,
-          chapter,
-        },
-        createdAt: entry.createdAt,
-      });
-    }
-  }
-  return observations;
-}
-
-function fieldsFromIssue(
-  issue: ContinuityAuditIssue,
-): { readonly family?: string; readonly keyword?: string } {
-  const text = [
-    issue.title,
-    issue.description,
-    ...issue.evidence.flatMap((e) => (e.quote !== undefined ? [e.quote] : [])),
-  ].join("\n");
-  const family = extractField(text, ["family", "predicateFamily", "类别", "家族"]);
-  const keyword = extractField(text, ["keyword", "predicate", "关键词", "谓词"]);
-  return {
-    ...(family !== undefined ? { family } : {}),
-    ...(keyword !== undefined ? { keyword } : {}),
-  };
-}
-
-function extractField(text: string, names: readonly string[]): string | undefined {
-  for (const name of names) {
-    const escaped = escapeRegExp(name);
-    const match = new RegExp(
-      `${escaped}\\s*[:=：]\\s*([^\\s;；,，。\\n]+)`,
-      "i",
-    ).exec(text);
-    if (match?.[1]) return match[1].trim();
-  }
-  return undefined;
-}
-
 function parseFamily(value: string | undefined): PredicateKeywordProposalFamily | undefined {
   if (value === undefined) return undefined;
   const trimmed = value.trim();
   return PROPOSAL_FAMILIES.find((family) => family === trimmed);
-}
-
-function polarityFor(
-  family: PredicateKeywordProposalFamily,
-): PredicateKeywordProposalPolarity {
-  if (family === "transition") return "transition";
-  if (family === "ignore") return "exclude";
-  return "state";
 }
 
 function proposalId(pattern: CuratorPattern): string {
@@ -246,13 +176,6 @@ function slug(value: string): string {
 }
 
 function noteFor(pattern: CuratorPattern): string {
-  const source =
-    pattern.source === "predicate_signal_gap_issue"
-      ? "predicate_signal_gap issues"
-      : "preflight signals";
-  return `Detected ${pattern.frequency} recurring ${source}.`;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  void pattern.source;
+  return `Detected ${pattern.frequency} recurring predicate_signal_gap issues.`;
 }

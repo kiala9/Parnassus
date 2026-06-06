@@ -628,20 +628,79 @@ export class Pipeline {
   }
 
   runCurator(): PredicateKeywordProposal[] {
-    const unparsedCache = (this.state.continuityAuditCache ?? []).filter((entry) =>
+    const cache = this.state.continuityAuditCache ?? [];
+    const unparsedCache = cache.filter((entry) =>
       (entry.curatorParseStatus ?? "unparsed") === "unparsed",
     );
     if (unparsedCache.length === 0) return [];
 
     const reviewIds = new Set(
-      unparsedCache
+      cache
         .map((entry) => entry.reviewId)
         .filter((reviewId): reviewId is string => reviewId !== undefined),
     );
     const reviews = (this.state.continuityAuditReviews ?? []).filter((review) =>
       reviewIds.has(review.reviewId),
     );
-    const proposals = Curator.generateProposals(Curator.parse(reviews, unparsedCache));
+    const allGenerated = Curator.generateProposals(Curator.parse(reviews, cache));
+    const existingById = new Map(
+      (this.state.predicateKeywordProposals ?? []).map((proposal) => [
+        proposal.id,
+        proposal,
+      ]),
+    );
+    const proposals = allGenerated.filter((proposal) => {
+      const existing = existingById.get(proposal.id);
+      return existing === undefined || existing.status === "proposed";
+    });
+    const generatedIssueProposalIds = new Map<string, Set<string>>();
+    for (const proposal of allGenerated) {
+      for (const example of proposal.examples) {
+        const key = curatorIssueKey(example.reviewId, example.issueId);
+        const ids = generatedIssueProposalIds.get(key) ?? new Set<string>();
+        ids.add(proposal.id);
+        generatedIssueProposalIds.set(key, ids);
+      }
+    }
+    const reviewById = new Map(reviews.map((review) => [review.reviewId, review]));
+    const cacheStatusUpdates = unparsedCache.flatMap((entry) => {
+      const review = entry.reviewId ? reviewById.get(entry.reviewId) : undefined;
+      if (!review) {
+        return [{
+          cacheId: entry.cacheId,
+          status: "parsed" as const,
+          proposalIds: [] as string[],
+        }];
+      }
+      const accepted = new Set(review.acceptances.map((a) => a.issueId));
+      const issueKeys = review.issues
+        .filter((issue) =>
+          issue.kind === "predicate_signal_gap"
+          && issue.predicateHint !== undefined
+          && !accepted.has(issue.id),
+        )
+        .map((issue) => curatorIssueKey(review.reviewId, issue.id));
+      if (issueKeys.length === 0) {
+        return [{
+          cacheId: entry.cacheId,
+          status: "parsed" as const,
+          proposalIds: [] as string[],
+        }];
+      }
+      if (!issueKeys.every((key) => generatedIssueProposalIds.has(key))) {
+        return [];
+      }
+      const proposalIds = [
+        ...new Set(issueKeys.flatMap((key) => [...(generatedIssueProposalIds.get(key) ?? [])])),
+      ];
+      return [{
+        cacheId: entry.cacheId,
+        status: "parsed" as const,
+        proposalIds,
+      }];
+    });
+    if (proposals.length === 0 && cacheStatusUpdates.length === 0) return [];
+
     this.applyKeywordProposalDelta({
       chapter: this.chapter(),
       summaryAppends: [],
@@ -652,10 +711,7 @@ export class Pipeline {
       },
       continuityAuditCacheOps: {
         upsert: [],
-        setCuratorStatus: unparsedCache.map((entry) => ({
-          cacheId: entry.cacheId,
-          status: "parsed" as const,
-        })),
+        setCuratorStatus: cacheStatusUpdates,
       },
       notes: [],
     });
@@ -2317,6 +2373,10 @@ function continuityFailureClass(e: unknown): ContinuityAuditFailureClass {
   if (e instanceof ContinuityAuditError) return e.failureClass;
   if (e instanceof PipelineAbortError || isAbortError(e)) return "aborted";
   return "provider_failure";
+}
+
+function curatorIssueKey(reviewId: string, issueId: string): string {
+  return `${reviewId}\u0000${issueId}`;
 }
 
 function errorMessage(e: unknown): string | undefined {

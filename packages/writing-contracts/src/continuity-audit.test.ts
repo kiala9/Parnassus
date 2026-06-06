@@ -111,6 +111,38 @@ describe("continuity audit issue + review", () => {
     expect(ContinuityAuditIssueSchema.safeParse(bad).success).toBe(false);
   });
 
+  it("accepts a structured predicate hint on predicate_signal_gap issues", () => {
+    const parsed = ContinuityAuditIssueSchema.parse({
+      ...sampleIssue,
+      kind: "predicate_signal_gap",
+      predicateHint: {
+        keyword: "察觉",
+        family: "knowledge_state",
+        polarity: "state",
+      },
+    });
+
+    expect(parsed.predicateHint).toEqual({
+      keyword: "察觉",
+      family: "knowledge_state",
+      polarity: "state",
+    });
+  });
+
+  it("rejects predicate hints outside the proposal family/polarity vocab", () => {
+    const result = ContinuityAuditIssueSchema.safeParse({
+      ...sampleIssue,
+      kind: "predicate_signal_gap",
+      predicateHint: {
+        keyword: "察觉",
+        family: "vibes",
+        polarity: "state",
+      },
+    });
+
+    expect(result.success).toBe(false);
+  });
+
   it("rejects a review status other than passed|blocked", () => {
     const bad = { ...sampleReview, status: "failed_closed" };
     expect(ContinuityAuditReviewSchema.safeParse(bad).success).toBe(false);
@@ -444,6 +476,13 @@ describe("continuity audit RuntimeState buckets (Ship 1)", () => {
             chapterRange: { from: 41, to: 50 },
             outcome: "valid",
             createdAt: "2026-06-06T00:00:00.000Z",
+          },
+        ],
+        setCuratorStatus: [
+          {
+            cacheId: "cc-1",
+            status: "parsed",
+            proposalIds: ["pkp-1"],
           },
         ],
       },

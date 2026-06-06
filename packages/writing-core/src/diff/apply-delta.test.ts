@@ -432,6 +432,24 @@ describe("p7-2-ad applyDelta continuity audit ops", () => {
     expect(s2.continuityAuditCache[0]!.curatorParseStatus).toBe("parsed");
   });
 
+  it("records proposal ids when curator marks a cache entry parsed", () => {
+    const start = { ...emptyRuntimeState(), continuityAuditCache: [baseCache] };
+    const next = applyDelta(start, {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      continuityAuditCacheOps: {
+        upsert: [],
+        setCuratorStatus: [
+          { cacheId: "cc-1", status: "parsed", proposalIds: ["pkp-1"] },
+        ],
+      },
+    });
+
+    expect(next.continuityAuditCache[0]).toMatchObject({
+      curatorParseStatus: "parsed",
+      proposalIds: ["pkp-1"],
+    });
+  });
+
   it("stamps provenance only for data it actually wrote (no phantom keys)", () => {
     // Regression for the dual-review MAJOR: deltaSliceKeys produced
     // continuityReviews/* keys while applyDelta had no handler, so provenance
@@ -491,6 +509,34 @@ describe("p7-2-ad applyDelta predicate keyword proposal ops", () => {
     });
 
     expect(next.predicateKeywordProposals[0]!.status).toBe("approved");
+  });
+
+  it("does not reset terminal proposal decisions when rerun upserts proposed", () => {
+    const start = {
+      ...emptyRuntimeState(),
+      predicateKeywordProposals: [
+        {
+          ...baseProposal,
+          status: "rejected" as const,
+          curatorNote: "human rejected",
+        },
+      ],
+    };
+
+    const next = applyDelta(start, {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      predicateKeywordProposalOps: {
+        upsert: [{ ...baseProposal, status: "proposed", confidence: 1 }],
+        setStatus: [],
+      },
+    });
+
+    expect(next.predicateKeywordProposals).toHaveLength(1);
+    expect(next.predicateKeywordProposals[0]).toMatchObject({
+      status: "rejected",
+      confidence: 0.5,
+      curatorNote: "human rejected",
+    });
   });
 
   it("does not throw on raw-cast state missing predicateKeywordProposals", () => {

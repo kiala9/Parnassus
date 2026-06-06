@@ -545,6 +545,7 @@ export const ContinuityAuditCacheOpsSchema = z.object({
       z.object({
         cacheId: z.string(),
         status: z.enum(["unparsed", "parsed", "skipped"]),
+        proposalIds: z.array(z.string()).optional(),
       }),
     )
     .default([]),

@@ -44,7 +44,8 @@ summary: LLM 连续性审计门 —— 周期性长程一致性审查（阻塞�
       "evidence": [{ "chapter": 51, "quote": "原文片段（可选）", "source": "chapter|summary|truth|book_rules|preflight" }],
       "suggestedAction": "建议的修复方向（不替作者写正文）",
       "relatedFactIds": ["可选"],
-      "relatedHookIds": ["可选"]
+      "relatedHookIds": ["可选"],
+      "predicateHint": { "keyword": "仅 predicate_signal_gap 必填：漏掉的谓词关键词", "family": "location|possession|alive_state|relationship_stance|knowledge_state|transition|ignore", "polarity": "state|transition|exclude" }
     }
   ],
   "summary": "对本区间连续性的一句话总评"
@@ -62,4 +63,5 @@ summary: LLM 连续性审计门 —— 周期性长程一致性审查（阻塞�
 - 没有问题时，输出 `"issues": []` 并给出一句肯定的 `summary`（例如"区间连续性自洽"）——这是合法的通过，不要为了凑数而编造 issue。
 - 宁可漏过模糊的疑点（标 warn/info），也不要把作者明显有意的留白误判成 block。
 - 每个 issue 必须可举证：`description` 要说清"断在哪两章之间、与哪条既有事实冲突"。
+- 当且仅当 `kind` 是 `predicate_signal_gap` 时，必须填写 `predicateHint`，说明确定性层漏掉/误判的谓词关键词、谓词族和极性；其他 issue 不要填写这个字段。
 - 你不修正文。你只产出结构化审查结果。
