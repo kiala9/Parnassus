@@ -46,8 +46,18 @@ describe("applyPatch", () => {
       pipelineRunning: false,
       currentVersion: 0,
       currentEntityHash: "",
+      currentMasks: [{ maskId: "mask-1", status: "active" }],
     });
     expect(result.patch.status).toBe("applied");
+  });
+
+  it("throws when source masks are omitted for a patch that depends on masks", () => {
+    const patch = makePatch({ sourceMaskIds: ["mask-1"] });
+    expect(() => applyPatch(patch, {
+      pipelineRunning: false,
+      currentVersion: 0,
+      currentEntityHash: "",
+    })).toThrow("source masks");
   });
 
   it("throws when pipeline is running", () => {
@@ -122,6 +132,39 @@ describe("registerPatch", () => {
     const result = registerPatch(newPatch, [oldPatch]);
     expect(result.find((p) => p.id === "rwp-old")?.status).toBe("superseded");
     expect(result.find((p) => p.id === "rwp-new")?.status).toBe("pending");
+    expect(result.find((p) => p.id === "rwp-new")?.supersedesPatchIds).toEqual(["rwp-old"]);
+  });
+
+  it("does not supersede same entity/family patches for disjoint chapter ranges", () => {
+    const oldPatch = generateWritebackPatch(
+      makeMask({
+        maskId: "mask-old",
+        issueFingerprint: {
+          kind: "missing_transition",
+          subject: "张三",
+          predicateFamily: "location",
+          scope: { fromChapter: 5, toChapter: 8 },
+        },
+      }),
+      { entityVersion: 0, entityHash: "" },
+    );
+    const newPatch = generateWritebackPatch(
+      makeMask({
+        maskId: "mask-new",
+        issueFingerprint: {
+          kind: "missing_transition",
+          subject: "张三",
+          predicateFamily: "location",
+          scope: { fromChapter: 50, toChapter: 53 },
+        },
+      }),
+      { entityVersion: 0, entityHash: "" },
+    );
+
+    const result = registerPatch(newPatch, [oldPatch]);
+
+    expect(result.find((p) => p.id === oldPatch.id)?.status).toBe("pending");
+    expect(result.find((p) => p.id === newPatch.id)?.supersedesPatchIds).toBeUndefined();
   });
 
   it("does not supersede patches for different entity", () => {

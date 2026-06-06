@@ -9,6 +9,8 @@ import {
   type ContinuityAuditReview,
   type ContinuityAuditCacheEntry,
   type PredicateKeywordProposal,
+  type CpfSuppressionMask,
+  type RuleWritebackPatch,
 } from "@muses/writing-contracts";
 
 function fact(over: Partial<TemporalFact> = {}): TemporalFact {
@@ -389,6 +391,37 @@ const baseProposal: PredicateKeywordProposal = {
   createdAt: "t",
 };
 
+const baseMask: CpfSuppressionMask = {
+  maskId: "mask-1",
+  issueFingerprint: {
+    kind: "direct_contradiction",
+    subject: "张三",
+    predicateFamily: "location",
+    scope: { fromChapter: 5, toChapter: 8 },
+  },
+  sourceReviewId: "cr-1",
+  sourceIssueId: "ci-1",
+  settledAt: "t",
+  chapterAtCreation: 8,
+  writebackRejected: false,
+  status: "active",
+};
+
+const basePatch: RuleWritebackPatch = {
+  id: "rwp-1",
+  targetStore: "book-rules",
+  scope: "book",
+  entityId: "张三",
+  ruleFamily: "location",
+  baseVersion: 0,
+  expectedEntityHash: "",
+  operations: [],
+  sourceMaskIds: ["mask-1"],
+  rationale: "test",
+  status: "pending",
+  createdAt: "t",
+};
+
 describe("p7-2-ad applyDelta continuity audit ops", () => {
   it("preserves continuity interval tuning fields across unrelated deltas", () => {
     const start = {
@@ -580,5 +613,68 @@ describe("p7-2-ad applyDelta predicate keyword proposal ops", () => {
     });
 
     expect(next.predicateKeywordProposals).toHaveLength(1);
+  });
+});
+
+describe("p7-3 applyDelta CPF mask and writeback patch ops", () => {
+  it("upserts CPF masks and updates status by maskId", () => {
+    const s1 = applyDelta(emptyRuntimeState(), {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      cpfSuppressionMaskOps: { upsert: [baseMask], setStatus: [] },
+    });
+    expect(s1.cpfSuppressionMasks).toHaveLength(1);
+
+    const s2 = applyDelta(s1, {
+      chapter: 51, summaryAppends: [], summaryConsolidations: [], notes: [],
+      cpfSuppressionMaskOps: {
+        upsert: [{ ...baseMask, writebackRejected: true }],
+        setStatus: [{ maskId: "mask-1", status: "expired" }],
+      },
+    });
+
+    expect(s2.cpfSuppressionMasks).toHaveLength(1);
+    expect(s2.cpfSuppressionMasks[0]).toMatchObject({
+      maskId: "mask-1",
+      writebackRejected: true,
+      status: "expired",
+    });
+  });
+
+  it("upserts rule writeback patches and updates status by id", () => {
+    const s1 = applyDelta(emptyRuntimeState(), {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      ruleWritebackPatchOps: { upsert: [basePatch], setStatus: [] },
+    });
+    expect(s1.ruleWritebackPatches).toHaveLength(1);
+
+    const s2 = applyDelta(s1, {
+      chapter: 51, summaryAppends: [], summaryConsolidations: [], notes: [],
+      ruleWritebackPatchOps: {
+        upsert: [{ ...basePatch, rationale: "updated" }],
+        setStatus: [{ id: "rwp-1", status: "superseded" }],
+      },
+    });
+
+    expect(s2.ruleWritebackPatches).toHaveLength(1);
+    expect(s2.ruleWritebackPatches[0]).toMatchObject({
+      id: "rwp-1",
+      rationale: "updated",
+      status: "superseded",
+    });
+  });
+
+  it("does not throw on raw-cast state missing P7-3 mask and patch buckets", () => {
+    const legacy = { ...emptyRuntimeState() } as Record<string, unknown>;
+    delete legacy.cpfSuppressionMasks;
+    delete legacy.ruleWritebackPatches;
+
+    const next = applyDelta(legacy as unknown as RuntimeState, {
+      chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],
+      cpfSuppressionMaskOps: { upsert: [baseMask], setStatus: [] },
+      ruleWritebackPatchOps: { upsert: [basePatch], setStatus: [] },
+    });
+
+    expect(next.cpfSuppressionMasks).toHaveLength(1);
+    expect(next.ruleWritebackPatches).toHaveLength(1);
   });
 });

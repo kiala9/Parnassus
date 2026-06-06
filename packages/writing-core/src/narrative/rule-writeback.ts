@@ -32,6 +32,9 @@ export function applyPatch(
       `Cannot apply patch: entity hash mismatch (expected "${patch.expectedEntityHash}", got "${ctx.currentEntityHash}")`,
     );
   }
+  if (patch.sourceMaskIds.length > 0 && !ctx.currentMasks) {
+    throw new Error("Cannot apply patch: source masks must be provided");
+  }
   if (ctx.currentMasks) {
     const activeSources = patch.sourceMaskIds.every((id) =>
       ctx.currentMasks!.some((m) => m.maskId === id && m.status === "active"),
@@ -68,21 +71,25 @@ export function registerPatch(
   patch: RuleWritebackPatch,
   existing: ReadonlyArray<RuleWritebackPatch>,
 ): RuleWritebackPatch[] {
-  return [
-    ...existing.map((p) => {
-      if (
-        p.status === "pending"
-        && p.scope === patch.scope
-        && p.entityId === patch.entityId
-        && p.ruleFamily === patch.ruleFamily
-        && p.targetStore === patch.targetStore
-      ) {
-        return { ...p, status: "superseded" as const };
+  const supersededIds: string[] = [];
+  const updated = existing.map((p) => {
+    if (shouldSupersedePatch(p, patch)) {
+      supersededIds.push(p.id);
+      return { ...p, status: "superseded" as const };
+    }
+    return p;
+  });
+  const nextPatch =
+    supersededIds.length > 0
+      ? {
+        ...patch,
+        supersedesPatchIds: [
+          ...(patch.supersedesPatchIds ?? []),
+          ...supersededIds,
+        ],
       }
-      return p;
-    }),
-    patch,
-  ];
+      : patch;
+  return [...updated, nextPatch];
 }
 
 export function generateWritebackPatch(
@@ -112,4 +119,49 @@ export function generateWritebackPatch(
     status: "pending",
     createdAt: nowIso(),
   };
+}
+
+function shouldSupersedePatch(
+  existing: RuleWritebackPatch,
+  next: RuleWritebackPatch,
+): boolean {
+  return existing.status === "pending"
+    && existing.scope === next.scope
+    && existing.entityId === next.entityId
+    && existing.ruleFamily === next.ruleFamily
+    && existing.targetStore === next.targetStore
+    && patchChapterScopesOverlap(existing, next);
+}
+
+function patchChapterScopesOverlap(
+  left: RuleWritebackPatch,
+  right: RuleWritebackPatch,
+): boolean {
+  const leftScope = chapterScopeFromPatch(left);
+  const rightScope = chapterScopeFromPatch(right);
+  if (!leftScope || !rightScope) {
+    return true;
+  }
+  return leftScope.fromChapter <= rightScope.toChapter
+    && rightScope.fromChapter <= leftScope.toChapter;
+}
+
+function chapterScopeFromPatch(
+  patch: RuleWritebackPatch,
+): { fromChapter: number; toChapter: number } | undefined {
+  for (const op of patch.operations) {
+    if (!isRecord(op)) continue;
+    const scope = op["scope"];
+    if (!isRecord(scope)) continue;
+    const fromChapter = scope["fromChapter"];
+    const toChapter = scope["toChapter"];
+    if (typeof fromChapter === "number" && typeof toChapter === "number") {
+      return { fromChapter, toChapter };
+    }
+  }
+  return undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

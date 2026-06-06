@@ -55,7 +55,7 @@ export function expireMasks(
 
 function matchesMask(warning: StoryConflictWarning, mask: CpfSuppressionMask): boolean {
   const fp = mask.issueFingerprint;
-  if (warning.kind !== fp.kind) return false;
+  if (warning.kind !== cpfWarningKindForFingerprint(fp.kind)) return false;
   if (warning.subject !== fp.subject) return false;
   if (warning.predicateFamily !== fp.predicateFamily) return false;
   // Chapter range overlap: at least one warning chapter falls within [fromChapter, toChapter]
@@ -64,4 +64,11 @@ function matchesMask(warning: StoryConflictWarning, mask: CpfSuppressionMask): b
     (ch) => ch >= fromChapter && ch <= toChapter,
   );
   return hasOverlap;
+}
+
+function cpfWarningKindForFingerprint(kind: string): StoryConflictWarning["kind"] {
+  if (kind === "missing_transition" || kind === "hook_debt") {
+    return "missing_transition";
+  }
+  return "exclusive_state_overlap";
 }

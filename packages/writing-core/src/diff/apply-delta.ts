@@ -285,6 +285,40 @@ export function applyDelta(
     }
   }
 
+  if (delta.cpfSuppressionMaskOps) {
+    for (const m of delta.cpfSuppressionMaskOps.upsert) {
+      const idx = next.cpfSuppressionMasks.findIndex((x) => x.maskId === m.maskId);
+      if (idx >= 0) next.cpfSuppressionMasks[idx] = m;
+      else next.cpfSuppressionMasks.push(m);
+    }
+    for (const s of delta.cpfSuppressionMaskOps.setStatus) {
+      const idx = next.cpfSuppressionMasks.findIndex((x) => x.maskId === s.maskId);
+      if (idx >= 0) {
+        next.cpfSuppressionMasks[idx] = {
+          ...next.cpfSuppressionMasks[idx]!,
+          status: s.status,
+        };
+      }
+    }
+  }
+
+  if (delta.ruleWritebackPatchOps) {
+    for (const p of delta.ruleWritebackPatchOps.upsert) {
+      const idx = next.ruleWritebackPatches.findIndex((x) => x.id === p.id);
+      if (idx >= 0) next.ruleWritebackPatches[idx] = p;
+      else next.ruleWritebackPatches.push(p);
+    }
+    for (const s of delta.ruleWritebackPatchOps.setStatus) {
+      const idx = next.ruleWritebackPatches.findIndex((x) => x.id === s.id);
+      if (idx >= 0) {
+        next.ruleWritebackPatches[idx] = {
+          ...next.ruleWritebackPatches[idx]!,
+          status: s.status,
+        };
+      }
+    }
+  }
+
   // Stamp provenance for every slice this delta touched.
   if (options.generatedBy) {
     for (const key of deltaSliceKeys(delta)) {

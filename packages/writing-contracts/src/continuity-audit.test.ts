@@ -645,4 +645,51 @@ describe("continuity audit RuntimeState buckets (Ship 1)", () => {
     expect(deltaSliceKeys(delta)).toContain("proposals/pkp-1");
     expect(deltaSliceKeys(delta)).toContain("proposals/pkp-2");
   });
+
+  it("delta carries CPF mask and rule writeback patch ops", () => {
+    const delta = RuntimeStateDeltaSchema.parse({
+      chapter: 50,
+      cpfSuppressionMaskOps: {
+        upsert: [
+          {
+            maskId: "mask-1",
+            issueFingerprint: {
+              kind: "direct_contradiction",
+              subject: "张三",
+              predicateFamily: "location",
+              scope: { fromChapter: 5, toChapter: 8 },
+            },
+            sourceReviewId: "cr-1",
+            sourceIssueId: "ci-1",
+            settledAt: "2026-06-06T00:00:00.000Z",
+            chapterAtCreation: 8,
+          },
+        ],
+        setStatus: [{ maskId: "mask-2", status: "expired" }],
+      },
+      ruleWritebackPatchOps: {
+        upsert: [
+          {
+            id: "rwp-1",
+            targetStore: "book-rules",
+            scope: "book",
+            entityId: "张三",
+            ruleFamily: "location",
+            baseVersion: 0,
+            expectedEntityHash: "",
+            operations: [],
+            sourceMaskIds: ["mask-1"],
+            rationale: "test",
+            createdAt: "2026-06-06T00:00:00.000Z",
+          },
+        ],
+        setStatus: [{ id: "rwp-2", status: "superseded" }],
+      },
+    });
+
+    expect(deltaSliceKeys(delta)).toContain("cpfMasks/mask-1");
+    expect(deltaSliceKeys(delta)).toContain("cpfMasks/mask-2");
+    expect(deltaSliceKeys(delta)).toContain("ruleWritebackPatches/rwp-1");
+    expect(deltaSliceKeys(delta)).toContain("ruleWritebackPatches/rwp-2");
+  });
 });

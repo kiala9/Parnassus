@@ -21,6 +21,7 @@ import {
   PredicateKeywordProposalSchema,
   PredicateKeywordProposalStatusSchema,
   RuleWritebackPatchSchema,
+  RuleWritebackPatchStatusSchema,
 } from "./continuity-audit.js";
 
 // ---------------------------------------------------------------------------
@@ -612,6 +613,23 @@ export type PredicateKeywordProposalOps = z.infer<
   typeof PredicateKeywordProposalOpsSchema
 >;
 
+export const CpfSuppressionMaskStatusSchema = z.enum(["active", "expired", "superseded"]);
+export const CpfSuppressionMaskOpsSchema = z.object({
+  upsert: z.array(CpfSuppressionMaskSchema).default([]),
+  setStatus: z
+    .array(z.object({ maskId: z.string(), status: CpfSuppressionMaskStatusSchema }))
+    .default([]),
+});
+export type CpfSuppressionMaskOps = z.infer<typeof CpfSuppressionMaskOpsSchema>;
+
+export const RuleWritebackPatchOpsSchema = z.object({
+  upsert: z.array(RuleWritebackPatchSchema).default([]),
+  setStatus: z
+    .array(z.object({ id: z.string(), status: RuleWritebackPatchStatusSchema }))
+    .default([]),
+});
+export type RuleWritebackPatchOps = z.infer<typeof RuleWritebackPatchOpsSchema>;
+
 /**
  * One consolidation op: remove every summary whose `chapter` is in
  * `removeChapters`, then append `appendSummary` (which should normally
@@ -647,6 +665,8 @@ export const RuntimeStateDeltaSchema = z.object({
   continuityAuditReviewOps: ContinuityAuditReviewOpsSchema.optional(),
   continuityAuditCacheOps: ContinuityAuditCacheOpsSchema.optional(),
   predicateKeywordProposalOps: PredicateKeywordProposalOpsSchema.optional(),
+  cpfSuppressionMaskOps: CpfSuppressionMaskOpsSchema.optional(),
+  ruleWritebackPatchOps: RuleWritebackPatchOpsSchema.optional(),
   notes: z.array(z.string()).default([]),
 });
 
@@ -754,5 +774,13 @@ export function deltaSliceKeys(delta: RuntimeStateDelta): readonly string[] {
     keys.push(`proposals/${p.id}`);
   for (const s of delta.predicateKeywordProposalOps?.setStatus ?? [])
     keys.push(`proposals/${s.id}`);
+  for (const m of delta.cpfSuppressionMaskOps?.upsert ?? [])
+    keys.push(`cpfMasks/${m.maskId}`);
+  for (const s of delta.cpfSuppressionMaskOps?.setStatus ?? [])
+    keys.push(`cpfMasks/${s.maskId}`);
+  for (const p of delta.ruleWritebackPatchOps?.upsert ?? [])
+    keys.push(`ruleWritebackPatches/${p.id}`);
+  for (const s of delta.ruleWritebackPatchOps?.setStatus ?? [])
+    keys.push(`ruleWritebackPatches/${s.id}`);
   return keys;
 }

@@ -47,6 +47,23 @@ describe("applyCpfMasks", () => {
     expect(result.maskedRepeats[0]!.maskId).toBe("mask-1");
   });
 
+  it("maps CA direct_contradiction fingerprints to CPF exclusive_state_overlap warnings", () => {
+    const warning = makeWarning({ kind: "exclusive_state_overlap" });
+    const mask = makeMask({
+      issueFingerprint: {
+        kind: "direct_contradiction",
+        subject: "张三",
+        predicateFamily: "location",
+        scope: { fromChapter: 5, toChapter: 8 },
+      },
+    });
+
+    const result = applyCpfMasks([warning], [mask]);
+
+    expect(result.displayed).toHaveLength(0);
+    expect(result.maskedRepeats).toHaveLength(1);
+  });
+
   it("passes through signals that do not match any mask", () => {
     const warning = makeWarning({ subject: "李四", predicateFamily: "alive_state" });
     const mask = makeMask({});
