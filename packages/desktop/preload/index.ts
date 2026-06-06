@@ -15,7 +15,7 @@ import type {
   Theme,
 } from '../shared/ipc-contract'
 import type { ChatMessageMetadata, Session, SessionRef, UiState } from '../shared/session'
-import type { MusesEvent, RouterConfig } from '@muses/writing-contracts'
+import type { CandidateToken, MusesEvent, RouterConfig } from '@muses/writing-contracts'
 
 function subscribe<K extends keyof RendererEvents>(
   channel: K,
@@ -233,6 +233,15 @@ const api = {
       reason?: string
     }): Promise<void> =>
       ipcRenderer.invoke('continuity:resolve-gate', payload),
+    resolveSidecar: (payload: {
+      action: 'confirm' | 'override-unavailable'
+      token?: CandidateToken
+    }): Promise<void> =>
+      ipcRenderer.invoke('continuity:resolve-sidecar', payload),
+    applyRulePatch: (patchId: string): Promise<void> =>
+      ipcRenderer.invoke('continuity:apply-rule-patch', { patchId }),
+    rejectRulePatch: (patchId: string): Promise<void> =>
+      ipcRenderer.invoke('continuity:reject-rule-patch', { patchId }),
     onUpdated: (cb: (cfg: { intervalChapters: number }) => void) => {
       const handler = (_e: unknown, cfg: { intervalChapters: number }) => cb(cfg)
       ipcRenderer.on('event:continuity-config-updated', handler)

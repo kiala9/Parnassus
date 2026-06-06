@@ -20,7 +20,32 @@ import type {
   SessionRef,
   UiState,
 } from '../../../shared/session'
-import type { MusesEvent, RouterConfig } from '@muses/writing-contracts'
+import type {
+  CandidateToken,
+  ContinuityAuditReview,
+  MusesEvent,
+  RouterConfig,
+  RuleWritebackPatch,
+} from '@muses/writing-contracts'
+
+export type ContinuityCaSidecarOverview = {
+  status?: 'idle' | 'running' | 'attached' | 'stale'
+  reviewStatus?: ContinuityAuditReview['status']
+  requiresSecondConfirmation?: boolean
+  pendingAuditDecisionStatus?: 'pending' | 'released'
+  nextChapterCaDue?: boolean
+}
+
+export type ContinuitySidecarResolvePayload = {
+  action: 'confirm' | 'override-unavailable'
+  token?: CandidateToken
+}
+
+/** Renderer view of continuity:get-state once P7-3 sidecar + writeback are wired. */
+export type ContinuityAuditStateView = IpcResponse['continuity:get-state'] & {
+  caSidecar?: ContinuityCaSidecarOverview
+  ruleWritebackPatches?: RuleWritebackPatch[]
+}
 
 export {}
 
@@ -111,7 +136,7 @@ declare global {
       continuityAudit: {
         get: () => Promise<{ intervalChapters: number }>
         set: (cfg: { intervalChapters: number }) => Promise<{ ok: true }>
-        getState: () => Promise<IpcResponse['continuity:get-state']>
+        getState: () => Promise<ContinuityAuditStateView>
         resolveIntervalSuggestion: (
           payload: IpcRequest['continuity:resolve-interval-suggestion'],
         ) => Promise<IpcResponse['continuity:resolve-interval-suggestion']>
@@ -123,6 +148,9 @@ declare global {
           note?: string
           reason?: string
         }) => Promise<void>
+        resolveSidecar: (payload: ContinuitySidecarResolvePayload) => Promise<void>
+        applyRulePatch: (patchId: string) => Promise<void>
+        rejectRulePatch: (patchId: string) => Promise<void>
         onUpdated: (cb: (cfg: { intervalChapters: number }) => void) => () => void
         onGateUpdated: (
           cb: (p: {

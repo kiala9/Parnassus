@@ -15,6 +15,9 @@ describe('SettingsContinuityAuditPage', () => {
   let mockGetState: any
   let mockResolveIntervalSuggestion: any
   let mockRunNow: any
+  let mockResolveSidecar: any
+  let mockApplyRulePatch: any
+  let mockRejectRulePatch: any
   let mockOnUpdated: any
   let unsubscribeMock: any
 
@@ -42,6 +45,9 @@ describe('SettingsContinuityAuditPage', () => {
       ],
     })
     mockRunNow = vi.fn().mockResolvedValue(undefined)
+    mockResolveSidecar = vi.fn().mockResolvedValue(undefined)
+    mockApplyRulePatch = vi.fn().mockResolvedValue(undefined)
+    mockRejectRulePatch = vi.fn().mockResolvedValue(undefined)
     unsubscribeMock = vi.fn()
     mockOnUpdated = vi.fn().mockReturnValue(unsubscribeMock)
 
@@ -52,6 +58,9 @@ describe('SettingsContinuityAuditPage', () => {
         getState: mockGetState,
         resolveIntervalSuggestion: mockResolveIntervalSuggestion,
         runNow: mockRunNow,
+        resolveSidecar: mockResolveSidecar,
+        applyRulePatch: mockApplyRulePatch,
+        rejectRulePatch: mockRejectRulePatch,
         onUpdated: mockOnUpdated,
       }
     }
@@ -181,6 +190,91 @@ describe('SettingsContinuityAuditPage', () => {
       })
     })
     expect(screen.queryByText(/本书连续 3 次通过连续性审计/)).not.toBeInTheDocument()
+  })
+
+  it('shows sidecar confirmation when requiresSecondConfirmation is true', async () => {
+    mockGetState.mockResolvedValue({
+      consecutiveContinuityPasses: 0,
+      continuityIntervalSuggestions: [],
+      caSidecar: { requiresSecondConfirmation: true },
+    })
+    render(<SettingsContinuityAuditPage />)
+    await waitFor(() => {
+      expect(screen.getByText('CA 侧车确认')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '确认继续' }))
+
+    await waitFor(() => {
+      expect(mockResolveSidecar).toHaveBeenCalledWith({ action: 'confirm' })
+    })
+  })
+
+  it('lists pending rule writeback patches and applies one', async () => {
+    mockGetState.mockResolvedValue({
+      consecutiveContinuityPasses: 0,
+      continuityIntervalSuggestions: [],
+      ruleWritebackPatches: [
+        {
+          id: 'patch-1',
+          targetStore: 'book-rules',
+          scope: 'book',
+          entityId: '张三',
+          ruleFamily: 'location',
+          baseVersion: 1,
+          expectedEntityHash: 'hash-1',
+          operations: [],
+          sourceMaskIds: ['mask-1'],
+          rationale: 'Suppress repeat CPF warning for 张三 location',
+          status: 'pending',
+          createdAt: '2026-06-06T00:00:00.000Z',
+        },
+      ],
+    })
+    render(<SettingsContinuityAuditPage />)
+    await waitFor(() => {
+      expect(screen.getByText(/待审规则回写/)).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '批准' }))
+
+    await waitFor(() => {
+      expect(mockApplyRulePatch).toHaveBeenCalledWith('patch-1')
+    })
+    expect(screen.getByText('规则回写已批准')).toBeInTheDocument()
+  })
+
+  it('rejects a pending rule writeback patch', async () => {
+    mockGetState.mockResolvedValue({
+      consecutiveContinuityPasses: 0,
+      continuityIntervalSuggestions: [],
+      ruleWritebackPatches: [
+        {
+          id: 'patch-2',
+          targetStore: 'book-rules',
+          scope: 'book',
+          entityId: '李四',
+          ruleFamily: 'alive_state',
+          baseVersion: 1,
+          expectedEntityHash: 'hash-2',
+          operations: [],
+          sourceMaskIds: ['mask-2'],
+          rationale: 'Reject candidate patch',
+          status: 'pending',
+          createdAt: '2026-06-06T00:00:00.000Z',
+        },
+      ],
+    })
+    render(<SettingsContinuityAuditPage />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '拒绝' })).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '拒绝' }))
+
+    await waitFor(() => {
+      expect(mockRejectRulePatch).toHaveBeenCalledWith('patch-2')
+    })
   })
 
   it('calls runNow when manual run button is clicked', async () => {

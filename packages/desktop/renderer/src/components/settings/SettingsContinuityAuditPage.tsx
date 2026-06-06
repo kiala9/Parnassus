@@ -1,13 +1,15 @@
 import React, { useState } from 'react'
 import { validateContinuityInterval } from '@muses/writing-contracts'
 import type { ContinuityIntervalSuggestion } from '@muses/writing-contracts'
-import type { ContinuityAuditRuntimeOverview } from '../../../../shared/ipc-contract'
+import type { ContinuityAuditStateView } from '../../types/global'
 import { useContinuityAuditConfig } from '../../hooks/use-continuity-audit-config'
 import { IconAlertTriangle, IconRetry, IconTrending } from '../icons'
 
 export function SettingsContinuityAuditPage() {
   const { config, save } = useContinuityAuditConfig()
-  const [runtimeState, setRuntimeState] = useState<ContinuityAuditRuntimeOverview | null>(null)
+  const [runtimeState, setRuntimeState] = useState<ContinuityAuditStateView | null>(null)
+  const [resolvingPatchId, setResolvingPatchId] = useState<string | null>(null)
+  const [resolvingSidecar, setResolvingSidecar] = useState<boolean>(false)
   const [inputValue, setInputValue] = useState<string>('')
   const [costWarning, setCostWarning] = useState<boolean>(false)
   const [isRunning, setIsRunning] = useState<boolean>(false)
@@ -85,6 +87,46 @@ export function SettingsContinuityAuditPage() {
     }
   }
 
+  const handleResolveSidecar = async (action: 'confirm' | 'override-unavailable') => {
+    setResolvingSidecar(true)
+    setMessage(null)
+    try {
+      await window.muses.continuityAudit.resolveSidecar({ action })
+      await refreshRuntimeState()
+      setMessage({
+        text: action === 'confirm' ? '已确认 CA 侧车决策' : '已记录 CA 不可用覆盖',
+        type: 'success',
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setMessage({ text: `侧车处理失败: ${msg}`, type: 'error' })
+    } finally {
+      setResolvingSidecar(false)
+    }
+  }
+
+  const handleRulePatchAction = async (patchId: string, action: 'apply' | 'reject') => {
+    setResolvingPatchId(patchId)
+    setMessage(null)
+    try {
+      if (action === 'apply') {
+        await window.muses.continuityAudit.applyRulePatch(patchId)
+      } else {
+        await window.muses.continuityAudit.rejectRulePatch(patchId)
+      }
+      await refreshRuntimeState()
+      setMessage({
+        text: action === 'apply' ? '规则回写已批准' : '规则回写已拒绝',
+        type: 'success',
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setMessage({ text: `规则回写处理失败: ${msg}`, type: 'error' })
+    } finally {
+      setResolvingPatchId(null)
+    }
+  }
+
   const handleRunNow = async () => {
     setIsRunning(true)
     setMessage(null)
@@ -105,6 +147,9 @@ export function SettingsContinuityAuditPage() {
 
   const pendingIntervalSuggestion = runtimeState?.continuityIntervalSuggestions.find(
     (suggestion) => suggestion.status === 'pending',
+  )
+  const pendingRulePatches = (runtimeState?.ruleWritebackPatches ?? []).filter(
+    (patch) => patch.status === 'pending',
   )
 
   return (
@@ -185,6 +230,64 @@ export function SettingsContinuityAuditPage() {
           </div>
         )}
       </div>
+
+      {runtimeState?.caSidecar?.requiresSecondConfirmation && (
+        <div className="cag-section border-top">
+          <h3 className="cag-section-title">CA 侧车确认</h3>
+          <p className="cag-section-desc">
+            连续性审计已 settle，但仍需确认预先选择的普通审计决策后才能继续。
+          </p>
+          <div className="cag-interval-suggestion-actions">
+            <button
+              type="button"
+              className="settings-btn-primary"
+              disabled={resolvingSidecar}
+              onClick={() => void handleResolveSidecar('confirm')}
+            >
+              确认继续
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pendingRulePatches.length > 0 && (
+        <div className="cag-section border-top">
+          <h3 className="cag-section-title">待审规则回写</h3>
+          <p className="cag-section-desc">
+            以下书本级规则补丁由 CPF 抑制掩码触发，需手动批准或拒绝后方可写入。
+          </p>
+          {pendingRulePatches.map((patch) => (
+            <div key={patch.id} className="cag-interval-suggestion">
+              <div className="cag-interval-suggestion-main">
+                <div className="cag-interval-suggestion-text">
+                  <span className="cag-interval-suggestion-title">
+                    {patch.entityId} · {patch.ruleFamily}
+                  </span>
+                  <span className="cag-interval-suggestion-desc">{patch.rationale}</span>
+                </div>
+              </div>
+              <div className="cag-interval-suggestion-actions">
+                <button
+                  type="button"
+                  className="settings-btn-primary"
+                  disabled={resolvingPatchId === patch.id}
+                  onClick={() => void handleRulePatchAction(patch.id, 'apply')}
+                >
+                  批准
+                </button>
+                <button
+                  type="button"
+                  className="settings-btn-ghost"
+                  disabled={resolvingPatchId === patch.id}
+                  onClick={() => void handleRulePatchAction(patch.id, 'reject')}
+                >
+                  拒绝
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="cag-section border-top">
         <h3 className="cag-section-title">手动运行审计</h3>

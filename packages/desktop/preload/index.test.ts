@@ -65,4 +65,38 @@ describe('preload continuity audit bridge surface', () => {
       action: 'accept',
     })
   })
+
+  it('exposes P7-3 sidecar and rule-writeback bridge helpers', () => {
+    expect(typeof exposed.muses.continuityAudit.resolveSidecar).toBe('function')
+    expect(typeof exposed.muses.continuityAudit.applyRulePatch).toBe('function')
+    expect(typeof exposed.muses.continuityAudit.rejectRulePatch).toBe('function')
+  })
+
+  it('invokes continuity sidecar and rule-writeback channels with typed payloads', async () => {
+    const token = {
+      runId: 'run-1',
+      roundIndex: 0,
+      chapterIndex: 3,
+      proposalId: 'prop-1',
+      candidateHash: 'hash-1',
+    }
+
+    invoke.mockClear()
+    await exposed.muses.continuityAudit.resolveSidecar({
+      action: 'confirm',
+      token,
+    })
+    expect(invoke).toHaveBeenCalledWith('continuity:resolve-sidecar', {
+      action: 'confirm',
+      token,
+    })
+
+    invoke.mockClear()
+    await exposed.muses.continuityAudit.applyRulePatch('patch-1')
+    expect(invoke).toHaveBeenCalledWith('continuity:apply-rule-patch', { patchId: 'patch-1' })
+
+    invoke.mockClear()
+    await exposed.muses.continuityAudit.rejectRulePatch('patch-2')
+    expect(invoke).toHaveBeenCalledWith('continuity:reject-rule-patch', { patchId: 'patch-2' })
+  })
 })
