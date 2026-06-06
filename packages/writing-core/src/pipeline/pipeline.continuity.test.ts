@@ -963,6 +963,18 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
   });
 
   describe("release gate", () => {
+    it("drops stale CA attach when no current candidate token exists", () => {
+      const pipeline = buildPipeline({ initialState: stateAt(10) });
+      const token = { ...baseToken };
+
+      expect(() => pipeline.attachCaResult({
+        review: makeContinuityReview({ from: 1, to: 10 }),
+        token,
+      })).not.toThrow();
+
+      expect(pipeline.caAttempt()).toBeUndefined();
+    });
+
     it("CA pass auto-releases matching pending audit decision", () => {
       const pipeline = buildPipeline({ initialState: stateAt(10) });
       const token = { ...baseToken };
@@ -1037,6 +1049,17 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       expect(pipeline.isNextChapterCaDue()).toBe(true); // forced
       expect(pipeline.pendingAuditDecision()?.status).toBe("released"); // can progress
     });
+
+    it("drops unavailable override when no current candidate token exists", () => {
+      const pipeline = buildPipeline({ initialState: stateAt(10) });
+      const token = { ...baseToken };
+      pipeline.preselectAuditDecision("approve", token);
+
+      expect(() => pipeline.overrideCaUnavailable(token)).not.toThrow();
+
+      expect(pipeline.pendingAuditDecision()?.status).toBe("pending");
+      expect(pipeline.isNextChapterCaDue()).toBe(false);
+    });
   });
 
   describe("CA sidecar launch", () => {
@@ -1058,6 +1081,60 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       expect(result.attached).toBe(true);
       expect(pipeline.attachedCaReview()?.candidateToken).toEqual(token);
       expect(pipeline.caAttempt()?.status).toBe("attached");
+    });
+
+    it("auto-releases matching pending decision when sidecar runner returns a pass", async () => {
+      const registry = new AgentRegistry();
+      registerContinuityAuditor(
+        registry,
+        (input) => makeContinuityReview(input.chapterRange),
+      );
+      const pipeline = buildPipeline({
+        initialState: stateAt(10),
+        registry,
+      });
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      await pipeline.runContinuitySidecar(token, []);
+
+      expect(pipeline.pendingAuditDecision()?.status).toBe("released");
+    });
+
+    it("reject clears all sidecar release-gate state", () => {
+      const pipeline = buildPipeline({ initialState: stateAt(10) });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+      pipeline.overrideCaUnavailable(token);
+
+      pipeline.reject("try again");
+
+      expect(pipeline.currentCandidateToken()).toBeUndefined();
+      expect(pipeline.pendingAuditDecision()).toBeUndefined();
+      expect(pipeline.caAttempt()).toBeUndefined();
+      expect(pipeline.isNextChapterCaDue()).toBe(false);
+    });
+
+    it("resetAfterAbort clears all sidecar release-gate state", () => {
+      const pipeline = buildPipeline({ initialState: stateAt(10) });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+      pipeline.attachCaResult({
+        review: makeContinuityReview({ from: 1, to: 10 }, [makeIssue("ci-1", "warn")]),
+        token,
+      });
+
+      pipeline.resetAfterAbort();
+
+      expect(pipeline.currentCandidateToken()).toBeUndefined();
+      expect(pipeline.pendingAuditDecision()).toBeUndefined();
+      expect(pipeline.caAttempt()).toBeUndefined();
+      expect(pipeline.isNextChapterCaDue()).toBe(false);
     });
 
     it("rejects stale candidate token", async () => {
@@ -1230,6 +1307,8 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       const counterBefore = pipeline.consecutiveCaPasses();
       const next = pipeline.approve();
       expect(next.consecutiveContinuityPasses).toBe(counterBefore);
+      expect(next.lastValidContinuityAuditChapter).toBe(0);
+      expect(next.forceContinuityAuditNextChapter).toBe(true);
     });
 
     it("sidecar-only path persists review and updates counter", () => {
@@ -1264,6 +1343,51 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       expect(next.lastValidContinuityAuditChapter).toBe(10);
       // Counter must increment (clean pass, no overrides)
       expect(next.consecutiveContinuityPasses).toBe(before + 1);
+    });
+
+    it("sidecar-only path rejects unsettled blocked CA reviews", () => {
+      const pipeline = buildPipeline({ initialState: stateAt(10, 0) });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      pipeline.attachCaResult({
+        review: makeContinuityReview({ from: 1, to: 10 }, [makeIssue("ci-block")]),
+        token,
+      });
+
+      expect(() => pipeline.approve()).toThrow("continuity gate unresolved");
+    });
+
+    it("sidecar-only path requires second confirmation before committing settled blocked CA reviews", () => {
+      const pipeline = buildPipeline({
+        initialState: {
+          ...stateAt(10, 0),
+          consecutiveContinuityPasses: 2,
+        } as RuntimeState,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      const settledReview = {
+        ...makeContinuityReview({ from: 1, to: 10 }, [makeIssue("ci-block")]),
+        acceptances: [{
+          issueId: "ci-block",
+          decision: "accepted" as const,
+          acceptedAtChapter: 10,
+          createdAt: "2026-06-06T00:00:00Z",
+        }],
+      };
+      pipeline.attachCaResult({ review: settledReview, token });
+
+      expect(() => pipeline.approve()).toThrow("continuity gate unresolved");
+
+      pipeline.confirmPendingAfterCaSettle(token);
+      const next = pipeline.approve();
+      expect(next.consecutiveContinuityPasses).toBe(0);
     });
 
     it("sidecar state is cleared after approve", async () => {

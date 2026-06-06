@@ -395,6 +395,7 @@ describe("p7-2-ad applyDelta continuity audit ops", () => {
       ...emptyRuntimeState(),
       consecutiveContinuityPasses: 3,
       continuityIntervalOverride: 15,
+      forceContinuityAuditNextChapter: true,
       continuityIntervalSuggestions: [
         {
           id: "cis-1",
@@ -417,6 +418,7 @@ describe("p7-2-ad applyDelta continuity audit ops", () => {
 
     expect(next.consecutiveContinuityPasses).toBe(3);
     expect(next.continuityIntervalOverride).toBe(15);
+    expect(next.forceContinuityAuditNextChapter).toBe(true);
     expect(next.continuityIntervalSuggestions).toHaveLength(1);
   });
 

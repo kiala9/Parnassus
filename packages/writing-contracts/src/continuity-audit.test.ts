@@ -556,6 +556,7 @@ describe("continuity audit RuntimeState buckets (Ship 1)", () => {
     expect(s.consecutiveContinuityPasses).toBe(0);
     expect(s.continuityIntervalOverride).toBeUndefined();
     expect(s.continuityIntervalSuggestions).toEqual([]);
+    expect(s.forceContinuityAuditNextChapter).toBe(false);
   });
 
   it("loads a pre-feature snapshot (no continuity fields) with defaults", () => {
@@ -566,6 +567,7 @@ describe("continuity audit RuntimeState buckets (Ship 1)", () => {
     delete old.consecutiveContinuityPasses;
     delete old.continuityIntervalOverride;
     delete old.continuityIntervalSuggestions;
+    delete old.forceContinuityAuditNextChapter;
     const parsed = RuntimeStateSchema.parse(old);
     expect(parsed.continuityAuditReviews).toEqual([]);
     expect(parsed.continuityAuditCache).toEqual([]);
@@ -573,6 +575,7 @@ describe("continuity audit RuntimeState buckets (Ship 1)", () => {
     expect(parsed.consecutiveContinuityPasses).toBe(0);
     expect(parsed.continuityIntervalOverride).toBeUndefined();
     expect(parsed.continuityIntervalSuggestions).toEqual([]);
+    expect(parsed.forceContinuityAuditNextChapter).toBe(false);
   });
 
   it("delta carries continuity review + cache ops", () => {

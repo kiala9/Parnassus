@@ -476,6 +476,13 @@ export const RuntimeStateSchema = z.object({
     .default([]),
 
   /**
+   * p7-3: force the next chapter to run continuity audit after a CA
+   * unavailable override. This is durable because in-memory sidecar state is
+   * cleared after approve and lost across restarts.
+   */
+  forceContinuityAuditNextChapter: z.boolean().default(false),
+
+  /**
    * p7-3: short-lived suppression masks preventing ConflictPreflight from
    * re-flagging CA-settled issues. Optional/default-[] so pre-p7-3 truth.json
    * snapshots load unchanged.
@@ -680,6 +687,7 @@ export function emptyRuntimeState(): RuntimeState {
     // lastValidContinuityAuditChapter intentionally omitted (optional/undefined).
     consecutiveContinuityPasses: 0,
     continuityIntervalSuggestions: [],
+    forceContinuityAuditNextChapter: false,
     cpfSuppressionMasks: [],
     ruleWritebackPatches: [],
   };

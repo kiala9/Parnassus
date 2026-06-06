@@ -314,6 +314,9 @@ export class Pipeline {
    * is at least `interval` chapters past the last valid continuity audit.
    */
   isContinuityAuditDue(): boolean {
+    if (this._nextChapterCaDue || this.state.forceContinuityAuditNextChapter) {
+      return true;
+    }
     const lastValid = this.state.lastValidContinuityAuditChapter ?? 0;
     return this.chapter() - lastValid >= this.effectiveContinuityAuditInterval();
   }
@@ -362,7 +365,10 @@ export class Pipeline {
     review: ContinuityAuditReview;
     token: CandidateToken;
   }): void {
-    if (!candidateTokensMatch(result.token, this._currentCandidateToken!)) {
+    if (
+      !this._currentCandidateToken
+      || !candidateTokensMatch(result.token, this._currentCandidateToken)
+    ) {
       return; // stale
     }
     this._caAttempt = {
@@ -371,14 +377,7 @@ export class Pipeline {
       review: result.review,
     };
 
-    // Auto-release on pass
-    if (
-      result.review.status === "passed"
-      && this._pendingAuditDecision
-      && candidateTokensMatch(this._pendingAuditDecision.candidateToken, result.token)
-    ) {
-      this._pendingAuditDecision = { ...this._pendingAuditDecision, status: "released" };
-    }
+    this.releasePendingDecisionOnCaPass(result.review, result.token);
   }
 
   requiresSecondConfirmation(): boolean {
@@ -402,7 +401,12 @@ export class Pipeline {
   }
 
   overrideCaUnavailable(token: CandidateToken): void {
-    if (!candidateTokensMatch(token, this._currentCandidateToken!)) return;
+    if (
+      !this._currentCandidateToken
+      || !candidateTokensMatch(token, this._currentCandidateToken)
+    ) {
+      return;
+    }
     // Release pending decision
     if (
       this._pendingAuditDecision
@@ -622,6 +626,7 @@ export class Pipeline {
         status: "attached",
         review,
       };
+      this.releasePendingDecisionOnCaPass(review, token);
 
       // 4. Store preflight warnings for cache entry (but don't project into CA)
       this.pendingContinuityPreflightWarnings = [...preflightWarnings];
@@ -1737,6 +1742,7 @@ export class Pipeline {
         // CA was overridden as unavailable (no old gate ran in either case).
         && this._caAttempt?.status !== "attached"
         && !this._caUnavailableOverridden)
+      || this.sidecarReleaseGateUnresolved()
     ) {
       throw new Error("Pipeline.approve: continuity gate unresolved");
     }
@@ -1784,7 +1790,11 @@ export class Pipeline {
         },
         notes: [],
       });
-      newState = { ...newState, lastValidContinuityAuditChapter: chapterNumber };
+      newState = {
+        ...newState,
+        lastValidContinuityAuditChapter: chapterNumber,
+        forceContinuityAuditNextChapter: false,
+      };
       // P7-3 sidecar: when sidecar data is present, derive pass outcome from it.
       // A "clean" pass requires the sidecar review to be passed with no overrides.
       // If CA was unavailable (overridden), skip the counter update entirely.
@@ -1826,7 +1836,10 @@ export class Pipeline {
       });
       newState = {
         ...newState,
-        lastValidContinuityAuditChapter: chapterNumber,
+        ...(!this._caUnavailableOverridden
+          ? { lastValidContinuityAuditChapter: chapterNumber }
+          : {}),
+        forceContinuityAuditNextChapter: this._caUnavailableOverridden ? true : false,
         // P7-3: CA unavailable override leaves the counter unchanged; only
         // a genuine skip (no sidecar override) resets the pass counter.
         ...(!this._caUnavailableOverridden ? { consecutiveContinuityPasses: 0 } : {}),
@@ -1857,7 +1870,11 @@ export class Pipeline {
         },
         notes: [],
       });
-      newState = { ...newState, lastValidContinuityAuditChapter: chapterNumber };
+      newState = {
+        ...newState,
+        lastValidContinuityAuditChapter: chapterNumber,
+        forceContinuityAuditNextChapter: false,
+      };
 
       // Counter logic: same as the pendingContinuityAudit branch
       if (!this._caUnavailableOverridden) {
@@ -1874,9 +1891,9 @@ export class Pipeline {
       }
     } else if (this._caUnavailableOverridden) {
       // P7-3: CA was unavailable and user overrode. No review to persist,
-      // but still mark lastValidContinuityAuditChapter so the next chapter
-      // advances. Counter is left unchanged (already handled by the flag).
-      newState = { ...newState, lastValidContinuityAuditChapter: chapterNumber };
+      // and no pass marker to advance. Counter is left unchanged and the
+      // durable force-due flag makes the next chapter run CA again.
+      newState = { ...newState, forceContinuityAuditNextChapter: true };
     }
     this.state = newState;
 
@@ -1972,13 +1989,6 @@ export class Pipeline {
       }
     }
 
-    // P7-3: reset sidecar state after chapter commit
-    this._pendingAuditDecision = undefined;
-    this._caAttempt = undefined;
-    this._caWarnBlockOverridden = false;
-    this._caUnavailableOverridden = false;
-    this._nextChapterCaDue = false;
-
     this.clearPendingContinuityGate();
     this.sm.transitionTo("completed", "auto");
     return newState;
@@ -2019,6 +2029,7 @@ export class Pipeline {
     });
     this.sm.transitionTo("failed", "user-reject");
     this.pendingProposal = undefined;
+    this.clearPendingContinuityGate();
   }
 
   /** After completed/failed, call this to begin the next chapter. */
@@ -2809,6 +2820,50 @@ export class Pipeline {
     this.pendingContinuityFailureCacheEntries = [];
     this.continuitySkipped = false;
     this.continuitySkipReason = undefined;
+    this.clearSidecarState();
+  }
+
+  private clearSidecarState(): void {
+    this._pendingAuditDecision = undefined;
+    this._caAttempt = undefined;
+    this._currentCandidateToken = undefined;
+    this._nextChapterCaDue = false;
+    this._caWarnBlockOverridden = false;
+    this._caUnavailableOverridden = false;
+  }
+
+  private releasePendingDecisionOnCaPass(
+    review: ContinuityAuditReview,
+    token: CandidateToken,
+  ): void {
+    if (
+      review.status === "passed"
+      && this._pendingAuditDecision
+      && candidateTokensMatch(this._pendingAuditDecision.candidateToken, token)
+    ) {
+      this._pendingAuditDecision = { ...this._pendingAuditDecision, status: "released" };
+    }
+  }
+
+  private sidecarReleaseGateUnresolved(): boolean {
+    if (this._caAttempt?.status !== "attached" || !this._caAttempt.review) {
+      return false;
+    }
+    const review = this._caAttempt.review;
+    if (review.status !== "blocked") {
+      return false;
+    }
+    if (!isContinuitySettled(review)) {
+      return true;
+    }
+    if (!this._pendingAuditDecision) {
+      return true;
+    }
+    return this._pendingAuditDecision.status !== "released"
+      || !candidateTokensMatch(
+        this._pendingAuditDecision.candidateToken,
+        this._caAttempt.candidateToken,
+      );
   }
 
   private recentLongRangeContinuityFacts(
@@ -3034,6 +3089,7 @@ function emptyState(): RuntimeState {
     // lastValidContinuityAuditChapter intentionally omitted (optional/undefined).
     consecutiveContinuityPasses: 0,
     continuityIntervalSuggestions: [],
+    forceContinuityAuditNextChapter: false,
     cpfSuppressionMasks: [],
     ruleWritebackPatches: [],
   };
