@@ -125,4 +125,34 @@ describe("targetedVerification", () => {
     });
     expect(result.spanGuardFired).toBe(false);
   });
+
+  it("only detects recurrence within the nearby window", () => {
+    const result = targetedVerification({
+      originalIssue: makeIssue({ majorCategory: "prose_surface", id: "orig" }),
+      originalSpanHash: "abc",
+      originalParagraphIndex: 5,
+      newIssues: [
+        { ...makeIssue({ majorCategory: "prose_surface", id: "far" }), paragraphIndex: 20 },
+      ],
+      nearbyRecurrenceWindow: 2,
+      replacementRatio: 0.3,
+    });
+    expect(result.nearbyRecurrence).toBe(false);
+    expect(result.passed).toBe(true);
+  });
+
+  it("detects recurrence within window", () => {
+    const result = targetedVerification({
+      originalIssue: makeIssue({ majorCategory: "prose_surface", id: "orig" }),
+      originalSpanHash: "abc",
+      originalParagraphIndex: 5,
+      newIssues: [
+        { ...makeIssue({ majorCategory: "prose_surface", id: "near" }), paragraphIndex: 6 },
+      ],
+      nearbyRecurrenceWindow: 2,
+      replacementRatio: 0.3,
+    });
+    expect(result.nearbyRecurrence).toBe(true);
+    expect(result.passed).toBe(false);
+  });
 });

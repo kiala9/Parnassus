@@ -32,7 +32,8 @@ export function determineVerificationLevel(ctx: {
 export interface TargetedVerificationContext {
   originalIssue: AuditIssue;
   originalSpanHash: string;
-  newIssues: ReadonlyArray<AuditIssue>;
+  originalParagraphIndex?: number;
+  newIssues: ReadonlyArray<AuditIssue & { paragraphIndex?: number }>;
   nearbyRecurrenceWindow: number;
   replacementRatio: number;
 }
@@ -53,17 +54,30 @@ export function targetedVerification(
   const spanGuardFired = replacementRatio > SPAN_PRESERVATION_THRESHOLD;
 
   // Nearby recurrence: same majorCategory issue in the vicinity
-  const nearbyRecurrence = newIssues.some(
-    (ni) =>
-      ni.id !== originalIssue.id
-      && ni.majorCategory !== undefined
-      && ni.majorCategory === originalIssue.majorCategory,
-  );
+  const nearbyRecurrence = newIssues.some((ni) => {
+    if (ni.id === originalIssue.id) return false;
+    if (ni.majorCategory === undefined || ni.majorCategory !== originalIssue.majorCategory) return false;
+    // If we have paragraph indices, check locality
+    if (ctx.originalParagraphIndex !== undefined && ni.paragraphIndex !== undefined) {
+      return Math.abs(ni.paragraphIndex - ctx.originalParagraphIndex) <= ctx.nearbyRecurrenceWindow;
+    }
+    // Fallback: if no paragraph info, treat as nearby (conservative)
+    return true;
+  });
 
   // Also check: did the original fingerprint recur?
-  const originalRecurred = newIssues.some((ni) => ni.id === originalIssue.id);
+  const fingerprintRecurred = newIssues.some((ni) => {
+    if (ni.id === originalIssue.id) return true;
+    // Fingerprint match: same type + category + span hash
+    return (
+      ni.majorCategory === originalIssue.majorCategory
+      && ni.dimension === originalIssue.dimension
+      && ctx.originalSpanHash !== ""
+      && (ni as { spanHash?: string }).spanHash === ctx.originalSpanHash
+    );
+  });
 
-  const passed = !nearbyRecurrence && !originalRecurred && !spanGuardFired;
+  const passed = !nearbyRecurrence && !fingerprintRecurred && !spanGuardFired;
 
   return {
     passed,

@@ -70,6 +70,37 @@ describe("applyPatch", () => {
       applyPatch(patch, { pipelineRunning: false, currentVersion: 0, currentEntityHash: "xyz" }),
     ).toThrow("entity hash mismatch");
   });
+
+  it("rejects patch with status superseded", () => {
+    const patch = makePatch({ status: "superseded" });
+    expect(() => applyPatch(patch, { pipelineRunning: false, currentVersion: 0, currentEntityHash: "" })).toThrow("status");
+  });
+
+  it("rejects patch with status stale", () => {
+    const patch = makePatch({ status: "stale" });
+    expect(() => applyPatch(patch, { pipelineRunning: false, currentVersion: 0, currentEntityHash: "" })).toThrow("status");
+  });
+
+  it("rejects patch when source mask is expired", () => {
+    const patch = makePatch();
+    expect(() => applyPatch(patch, {
+      pipelineRunning: false,
+      currentVersion: 0,
+      currentEntityHash: "",
+      currentMasks: [{ maskId: "mask-1", status: "expired" }],
+    })).toThrow("source mask");
+  });
+
+  it("passes when all source masks are active", () => {
+    const patch = makePatch();
+    const result = applyPatch(patch, {
+      pipelineRunning: false,
+      currentVersion: 0,
+      currentEntityHash: "",
+      currentMasks: [{ maskId: "mask-1", status: "active" }],
+    });
+    expect(result.patch.status).toBe("applied");
+  });
 });
 
 describe("rejectPatch", () => {

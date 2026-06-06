@@ -64,4 +64,13 @@ describe("classifyRepairLevel", () => {
     const level = classifyRepairLevel(issue);
     expect(["textual_patch", "continuity_patch", "replan_required"]).toContain(level);
   });
+
+  it("classifies replan_required for block-severity structural issue", () => {
+    const level = classifyRepairLevel(makeIssue({
+      severity: "block",
+      dimension: "structural",
+      description: "章节结构冲突",
+    }));
+    expect(level).toBe("replan_required");
+  });
 });

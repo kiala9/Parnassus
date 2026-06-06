@@ -5,6 +5,7 @@ export interface ApplyContext {
   pipelineRunning: boolean;
   currentVersion: number;
   currentEntityHash: string;
+  currentMasks?: ReadonlyArray<{ maskId: string; status: string }>;
 }
 
 export interface ApplyResult {
@@ -15,6 +16,9 @@ export function applyPatch(
   patch: RuleWritebackPatch,
   ctx: ApplyContext,
 ): ApplyResult {
+  if (patch.status !== "pending") {
+    throw new Error(`Cannot apply patch: status is "${patch.status}", must be "pending"`);
+  }
   if (ctx.pipelineRunning) {
     throw new Error("Cannot apply patch: pipeline running");
   }
@@ -27,6 +31,14 @@ export function applyPatch(
     throw new Error(
       `Cannot apply patch: entity hash mismatch (expected "${patch.expectedEntityHash}", got "${ctx.currentEntityHash}")`,
     );
+  }
+  if (ctx.currentMasks) {
+    const activeSources = patch.sourceMaskIds.every((id) =>
+      ctx.currentMasks!.some((m) => m.maskId === id && m.status === "active"),
+    );
+    if (!activeSources) {
+      throw new Error("Cannot apply patch: source mask is no longer active");
+    }
   }
   return {
     patch: { ...patch, status: "applied" },
