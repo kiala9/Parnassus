@@ -93,6 +93,30 @@ export type ContinuityIntervalSuggestion = z.infer<
 >;
 
 // ---------------------------------------------------------------------------
+// Candidate token — binds CA attempts and pending audit decisions to a
+// specific candidate proposal (P7-3 spec §2).
+// ---------------------------------------------------------------------------
+
+export const CandidateTokenSchema = z.object({
+  runId: z.string(),
+  roundIndex: z.number().int().nonnegative(),
+  chapterIndex: z.number().int().nonnegative(),
+  proposalId: z.string(),
+  candidateHash: z.string(),
+});
+export type CandidateToken = z.infer<typeof CandidateTokenSchema>;
+
+export function candidateTokensMatch(a: CandidateToken, b: CandidateToken): boolean {
+  return (
+    a.runId === b.runId
+    && a.roundIndex === b.roundIndex
+    && a.chapterIndex === b.chapterIndex
+    && a.proposalId === b.proposalId
+    && a.candidateHash === b.candidateHash
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Issues — what the LLM continuity auditor reports (spec §9).
 // ---------------------------------------------------------------------------
 

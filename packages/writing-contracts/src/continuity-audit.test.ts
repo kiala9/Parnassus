@@ -11,6 +11,9 @@ import {
   ContinuityAuditFailureClassSchema,
   ContinuityIntervalSuggestionSchema,
   PredicateKeywordProposalSchema,
+  CandidateTokenSchema,
+  CandidateToken,
+  candidateTokensMatch,
 } from "./continuity-audit.js";
 import { AgentNameSchema } from "./agent.js";
 import { ROUTABLE_AGENTS, AGENT_META } from "./routing-agents.js";
@@ -353,6 +356,32 @@ describe("predicate keyword proposals (Ship 5.1)", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe("CandidateToken", () => {
+  const token: CandidateToken = {
+    runId: "r1", roundIndex: 0, chapterIndex: 5, proposalId: "p1", candidateHash: "abc",
+  };
+
+  it("parses a valid token", () => {
+    expect(CandidateTokenSchema.parse(token)).toEqual(token);
+  });
+
+  it("matches identical tokens", () => {
+    expect(candidateTokensMatch(token, { ...token })).toBe(true);
+  });
+
+  it("rejects mismatched candidateHash", () => {
+    expect(candidateTokensMatch(token, { ...token, candidateHash: "xyz" })).toBe(false);
+  });
+
+  it("rejects mismatched chapterIndex", () => {
+    expect(candidateTokensMatch(token, { ...token, chapterIndex: 99 })).toBe(false);
+  });
+
+  it("rejects negative roundIndex", () => {
+    expect(CandidateTokenSchema.safeParse({ ...token, roundIndex: -1 }).success).toBe(false);
   });
 });
 
