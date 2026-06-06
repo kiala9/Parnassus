@@ -164,11 +164,11 @@ describe('ContinuityAuditGate', () => {
       />
     )
 
-    // Note inputs
-    const noteInput = screen.getByPlaceholderText('添加批注/裁决说明 (可选)...')
+    // Note inputs (block + warn issues each have one; target the first = block)
+    const noteInput = screen.getAllByPlaceholderText('添加批注/裁决说明 (可选)...')[0]!
     fireEvent.change(noteInput, { target: { value: 'Accept this risk for now' } })
 
-    const acceptButtons = screen.getAllByRole('button', { name: '继续（记录此风险）' })
+    const acceptButtons = screen.getAllByRole('button', { name: '接受风险' })
     fireEvent.click(acceptButtons[0]!) // Accept the block issue
 
     expect(mockResolveGate).toHaveBeenCalledWith({

@@ -4160,11 +4160,15 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font-style: italic;
   color: var(--text-2);
 }
-.cag-issue-note-input {
+.cag-issue-decide {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-top: 4px;
 }
-.cag-issue-note-input input {
-  width: 100%;
+.cag-issue-note {
+  flex: 1;
+  min-width: 0;
   background: var(--color-input-bg, rgba(0, 0, 0, 0.1));
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
@@ -4174,8 +4178,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   outline: none;
   transition: border-color var(--t-fast);
 }
-.cag-issue-note-input input:focus {
+.cag-issue-note:focus {
   border-color: var(--brand);
+}
+.cag-issue-accept {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .cag-actions {
   display: flex;

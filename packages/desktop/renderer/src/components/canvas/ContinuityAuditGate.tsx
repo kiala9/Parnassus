@@ -161,6 +161,53 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
     setNoteInputs((prev) => ({ ...prev, [issueId]: value }))
   }
 
+  // Block + warn issues share one card. The accept control lives on the same
+  // row as the note input (bottom), not crammed into the title header — the
+  // header row overflows in the narrow run drawer and the long button became
+  // hard to hit.
+  const renderAcceptableIssue = (issue: ContinuityIssue) => {
+    const accepted = acceptedIds.has(issue.id)
+    return (
+      <div key={issue.id} className={`cag-issue-card ${accepted ? 'accepted' : ''}`}>
+        <div className="cag-issue-header">
+          <div className="cag-issue-meta">
+            <span className="cag-issue-kind">{issue.kind}</span>
+            <span className="cag-issue-title">{issue.title}</span>
+          </div>
+        </div>
+        <p className="cag-issue-desc">{issue.description}</p>
+        {issue.evidence && issue.evidence.length > 0 && (
+          <div className="cag-issue-evidence-list">
+            {issue.evidence.map((ev, idx) => (
+              <div key={idx} className="cag-issue-evidence">
+                <strong>{ev.source === 'chapter' ? `第 ${ev.chapter} 章` : ev.source}</strong>: {ev.quote ? <span className="cag-evidence-quote">“{ev.quote}”</span> : '提及'}
+              </div>
+            ))}
+          </div>
+        )}
+        {!accepted && (
+          <div className="cag-issue-decide">
+            <input
+              className="cag-issue-note"
+              type="text"
+              placeholder="添加批注/裁决说明 (可选)..."
+              value={noteInputs[issue.id] ?? ''}
+              onChange={(e) => handleNoteChange(issue.id, e.target.value)}
+            />
+            <button
+              type="button"
+              className="rev-btn rev-accept cag-issue-accept"
+              onClick={() => handleAcceptIssue(issue.id)}
+            >
+              <IconCheck size={12} />
+              <span className="rev-btn-label">接受风险</span>
+            </button>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   return (
     <section className="cag-gate" aria-label="Continuity Audit Gate">
       <div className="cag-header">
@@ -193,48 +240,7 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
               </span>
               <span className="cag-cache-note">{blocks.filter((i) => acceptedIds.has(i.id)).length} / {blocks.length} 接受</span>
             </div>
-            {blocks.map((issue) => {
-              const accepted = acceptedIds.has(issue.id)
-              return (
-                <div key={issue.id} className={`cag-issue-card ${accepted ? 'accepted' : ''}`}>
-                  <div className="cag-issue-header">
-                    <div className="cag-issue-meta">
-                      <span className="cag-issue-kind">{issue.kind}</span>
-                      <span className="cag-issue-title">{issue.title}</span>
-                    </div>
-                    {!accepted && (
-                      <button
-                        type="button"
-                        className="rev-btn rev-accept"
-                        onClick={() => handleAcceptIssue(issue.id)}                      >
-                        <IconCheck size={12} />
-                        <span className="rev-btn-label">继续（记录此风险）</span>
-                      </button>
-                    )}
-                  </div>
-                  <p className="cag-issue-desc">{issue.description}</p>
-                  {issue.evidence && issue.evidence.length > 0 && (
-                    <div className="cag-issue-evidence-list">
-                      {issue.evidence.map((ev, idx) => (
-                        <div key={idx} className="cag-issue-evidence">
-                          <strong>{ev.source === 'chapter' ? `第 ${ev.chapter} 章` : ev.source}</strong>: {ev.quote ? <span className="cag-evidence-quote">“{ev.quote}”</span> : '提及'}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {!accepted && (
-                    <div className="cag-issue-note-input">
-                      <input
-                        type="text"
-                        placeholder="添加批注/裁决说明 (可选)..."
-                        value={noteInputs[issue.id] ?? ''}
-                        onChange={(e) => handleNoteChange(issue.id, e.target.value)}
-                      />
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+            {blocks.map(renderAcceptableIssue)}
           </div>
         )}
 
@@ -255,38 +261,7 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
                 </button>
               )}
             </div>
-            {warns.map((issue) => {
-              const accepted = acceptedIds.has(issue.id)
-              return (
-                <div key={issue.id} className={`cag-issue-card ${accepted ? 'accepted' : ''}`}>
-                  <div className="cag-issue-header">
-                    <div className="cag-issue-meta">
-                      <span className="cag-issue-kind">{issue.kind}</span>
-                      <span className="cag-issue-title">{issue.title}</span>
-                    </div>
-                    {!accepted && (
-                      <button
-                        type="button"
-                        className="rev-btn rev-accept"
-                        onClick={() => handleAcceptIssue(issue.id)}                      >
-                        <IconCheck size={12} />
-                        <span className="rev-btn-label">继续（记录此风险）</span>
-                      </button>
-                    )}
-                  </div>
-                  <p className="cag-issue-desc">{issue.description}</p>
-                  {issue.evidence && issue.evidence.length > 0 && (
-                    <div className="cag-issue-evidence-list">
-                      {issue.evidence.map((ev, idx) => (
-                        <div key={idx} className="cag-issue-evidence">
-                          <strong>{ev.source === 'chapter' ? `第 ${ev.chapter} 章` : ev.source}</strong>: {ev.quote ? <span className="cag-evidence-quote">“{ev.quote}”</span> : '提及'}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+            {warns.map(renderAcceptableIssue)}
           </div>
         )}
 
