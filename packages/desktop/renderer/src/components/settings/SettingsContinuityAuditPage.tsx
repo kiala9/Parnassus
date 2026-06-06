@@ -1,18 +1,13 @@
 import React, { useState } from 'react'
 import { validateContinuityInterval } from '@muses/writing-contracts'
 import type { ContinuityIntervalSuggestion } from '@muses/writing-contracts'
+import type { ContinuityAuditRuntimeOverview } from '../../../../shared/ipc-contract'
 import { useContinuityAuditConfig } from '../../hooks/use-continuity-audit-config'
 import { IconAlertTriangle, IconRetry, IconTrending } from '../icons'
 
-interface ContinuityRuntimeOverview {
-  consecutiveContinuityPasses: number
-  continuityIntervalOverride?: number
-  continuityIntervalSuggestions: ContinuityIntervalSuggestion[]
-}
-
 export function SettingsContinuityAuditPage() {
   const { config, save } = useContinuityAuditConfig()
-  const [runtimeState, setRuntimeState] = useState<ContinuityRuntimeOverview | null>(null)
+  const [runtimeState, setRuntimeState] = useState<ContinuityAuditRuntimeOverview | null>(null)
   const [inputValue, setInputValue] = useState<string>('')
   const [costWarning, setCostWarning] = useState<boolean>(false)
   const [isRunning, setIsRunning] = useState<boolean>(false)
