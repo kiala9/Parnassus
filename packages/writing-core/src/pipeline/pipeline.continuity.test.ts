@@ -962,6 +962,83 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
     expect(pipeline.currentCandidateToken()?.candidateHash).toBe("new");
   });
 
+  describe("release gate", () => {
+    it("CA pass auto-releases matching pending audit decision", () => {
+      const pipeline = buildPipeline({ initialState: stateAt(10) });
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+      pipeline.attachCaResult({
+        review: {
+          reviewId: "car-1",
+          chapterRange: { from: 1, to: 10 },
+          status: "passed",
+          issues: [],
+          summary: "ok",
+          modelTrace: { provider: "mock", model: "mock", promptVersion: "0.1.0", generatedAt: "2026-06-06T00:00:00Z" },
+          acceptances: [],
+        },
+        token,
+      });
+      expect(pipeline.pendingAuditDecision()?.status).toBe("released");
+    });
+
+    it("CA warn settlement requires second confirmation", () => {
+      const pipeline = buildPipeline({ initialState: stateAt(10) });
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      const warnReview = {
+        reviewId: "car-1",
+        chapterRange: { from: 1, to: 10 },
+        status: "blocked" as const,
+        issues: [{
+          id: "ci-1", severity: "warn" as const,
+          kind: "missing_transition" as const,
+          title: "test", description: "test", suggestedAction: "test",
+        }],
+        summary: "warn",
+        modelTrace: { provider: "mock", model: "mock", promptVersion: "0.1.0", generatedAt: "2026-06-06T00:00:00Z" },
+        acceptances: [],
+      };
+      pipeline.attachCaResult({ review: warnReview, token });
+      expect(pipeline.pendingAuditDecision()?.status).toBe("pending"); // not auto-released
+      expect(pipeline.requiresSecondConfirmation()).toBe(false); // not settled yet
+
+      // Settle the warn issue
+      const settledReview = {
+        ...warnReview,
+        acceptances: [{
+          issueId: "ci-1",
+          decision: "accepted" as const,
+          acceptedAtChapter: 10,
+          createdAt: "2026-06-06T00:00:00Z",
+        }],
+      };
+      pipeline.attachCaResult({ review: settledReview, token });
+      expect(pipeline.requiresSecondConfirmation()).toBe(true);
+
+      // Second confirmation
+      pipeline.confirmPendingAfterCaSettle(token);
+      expect(pipeline.pendingAuditDecision()?.status).toBe("released");
+    });
+
+    it("CA unavailable override does not write pass or reset counter", () => {
+      const pipeline = buildPipeline({ initialState: stateAt(10) });
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      const prevCounter = pipeline.consecutiveCaPasses();
+      pipeline.overrideCaUnavailable(token);
+
+      expect(pipeline.consecutiveCaPasses()).toBe(prevCounter); // unchanged
+      expect(pipeline.isNextChapterCaDue()).toBe(true); // forced
+      expect(pipeline.pendingAuditDecision()?.status).toBe("released"); // can progress
+    });
+  });
+
   describe("CA sidecar launch", () => {
     it("attaches review to matching candidate token", async () => {
       const registry = new AgentRegistry();

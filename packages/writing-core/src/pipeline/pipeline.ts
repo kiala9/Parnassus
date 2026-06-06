@@ -281,6 +281,8 @@ export class Pipeline {
 
   private _currentCandidateToken: CandidateToken | undefined = undefined;
   private _nextChapterCaDue = false;
+  private _caWarnBlockOverridden = false;
+  private _caUnavailableOverridden = false;
 
   constructor(options: PipelineOptions) {
     this.bus = options.bus;
@@ -354,6 +356,68 @@ export class Pipeline {
 
   isNextChapterCaDue(): boolean {
     return this._nextChapterCaDue;
+  }
+
+  attachCaResult(result: {
+    review: ContinuityAuditReview;
+    token: CandidateToken;
+  }): void {
+    if (!candidateTokensMatch(result.token, this._currentCandidateToken!)) {
+      return; // stale
+    }
+    this._caAttempt = {
+      candidateToken: result.token,
+      status: "attached",
+      review: result.review,
+    };
+
+    // Auto-release on pass
+    if (
+      result.review.status === "passed"
+      && this._pendingAuditDecision
+      && candidateTokensMatch(this._pendingAuditDecision.candidateToken, result.token)
+    ) {
+      this._pendingAuditDecision = { ...this._pendingAuditDecision, status: "released" };
+    }
+  }
+
+  requiresSecondConfirmation(): boolean {
+    if (!this._caAttempt?.review || !this._pendingAuditDecision) return false;
+    const review = this._caAttempt.review;
+    if (review.status !== "blocked") return false;
+    return isContinuitySettled(review)
+      && this._pendingAuditDecision.status === "pending";
+  }
+
+  confirmPendingAfterCaSettle(token: CandidateToken): void {
+    if (
+      !this._pendingAuditDecision
+      || !candidateTokensMatch(this._pendingAuditDecision.candidateToken, token)
+    ) {
+      throw new Error("Pipeline.confirmPendingAfterCaSettle: no matching pending decision");
+    }
+    this._pendingAuditDecision = { ...this._pendingAuditDecision, status: "released" };
+    // warn/block accept resets consecutive pass counter (tracked at approve time)
+    this._caWarnBlockOverridden = true;
+  }
+
+  overrideCaUnavailable(token: CandidateToken): void {
+    if (!candidateTokensMatch(token, this._currentCandidateToken!)) return;
+    // Release pending decision
+    if (
+      this._pendingAuditDecision
+      && candidateTokensMatch(this._pendingAuditDecision.candidateToken, token)
+    ) {
+      this._pendingAuditDecision = { ...this._pendingAuditDecision, status: "released" };
+    }
+    // Do NOT write pass, do NOT increment/reset counter
+    // Force next chapter CA due
+    this._nextChapterCaDue = true;
+    this._caUnavailableOverridden = true;
+  }
+
+  consecutiveCaPasses(): number {
+    return this.state.consecutiveContinuityPasses ?? 0;
   }
 
   setContinuityInterval(intervalChapters: number): void {
