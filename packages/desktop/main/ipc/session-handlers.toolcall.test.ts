@@ -55,7 +55,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
 
   async function runApprovedToolCall(input: {
     name: string
-    args: unknown
+    args: Record<string, unknown>
     currentBook?: unknown
   }): Promise<{ assistantText: string; requests: AgentRuntimeRequest[] }> {
     const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
