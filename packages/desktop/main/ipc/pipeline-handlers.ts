@@ -2079,28 +2079,6 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    // ── audit + user-driven revise loop (Bug 3+4 fix) ─────────────────
-    // Each audit is followed by a decision gate. Choosing "run" revises
-    // with THIS audit's block+warn issues via an audit-driven mode (not
-    // the old hardcoded `instruct` no-op), then re-extracts / re-reconciles
-    // / re-audits and loops back to the gate — so a still-failing revised
-    // draft can never be silently approved.
-    let currentAudit: AuditReport = shouldRun('auditing')
-      ? await auditChapter(
-          pipeline,
-          input,
-          writerOutput.chapterTitle,
-          writerOutput.chapterText,
-          plannerOutput.body,
-          callPipeline,
-          signal,
-        )
-      : (resume?.rehydrate.auditReport as AuditReport)
-    if (shouldRun('auditing')) {
-      activeRecorder?.auditReport(currentAudit)
-      recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
-    }
-
     let effectiveChapterText = writerOutput.chapterText
     let forcedRunFromResume = resume?.fromStage === 'revising'
     // revise-loop: append-only history of every round produced this run.
@@ -2113,8 +2091,108 @@ export async function runFullChapter(
       proposal: unknown
       audit: AuditReport
     }
+    type ContinuitySidecarJob = {
+      token: CandidateToken
+      preflightWarnings: StoryConflictWarning[]
+      promise: Promise<{ attached: boolean }>
+    }
     const rounds: RoundSnapshot[] = []
     let currentIndex = -1
+    if (resume) {
+      // Rebuild the draft history from disk so 回到上一稿 / 回到最优稿 survive a
+      // restart/resume — the in-memory rounds[] would otherwise start empty,
+      // which is why the revert affordance vanished after a restart. Drop the
+      // last rehydrated round: the current draft is re-derived fresh by the
+      // resumed stages below and (re-)appended by seedRound after audit.
+      const priorEvents = internals.runArchiveStore.readEvents(runId)
+      const rehydrated = rehydrateRounds(priorEvents, (ref) =>
+        internals.runArchiveStore.readCheckpointProduct(runId, ref),
+      )
+      rounds.push(...rehydrated.slice(0, -1))
+      currentIndex = rounds.length - 1
+    }
+    const startContinuitySidecar = (roundIndex: number): ContinuitySidecarJob | undefined => {
+      if (!pipeline.isContinuityAuditDue() || currentProposal === undefined) {
+        return undefined
+      }
+      const continuityPipeline = pipeline as unknown as PipelineWithContinuity
+      const storyConflicts = proposalStoryConflicts(currentProposal)
+      const preflightWarnings = [...storyConflicts.storyConflictWarnings]
+      const token = buildChapterCandidateToken({
+        runId,
+        roundIndex,
+        chapterIndex: input.chapter,
+        proposal: currentProposal,
+        chapterText: effectiveChapterText,
+      })
+      callPipelineSync(() => {
+        continuityPipeline.setCurrentCandidateToken(token)
+        continuityPipeline.preselectAuditDecision('approve', token)
+      })
+      return {
+        token,
+        preflightWarnings,
+        promise: callPipeline(() =>
+          continuityPipeline.runContinuitySidecar(token, preflightWarnings, signal),
+        ),
+      }
+    }
+    const settleContinuitySidecar = async (
+      job: ContinuitySidecarJob,
+    ): Promise<boolean> => {
+      const continuityPipeline = pipeline as unknown as PipelineWithContinuity
+      let sidecarPromise = job.promise
+      for (;;) {
+        const sidecarResult = await sidecarPromise
+        const gatePending = continuityGateIsPending(pipeline)
+        if (!sidecarResult.attached && !gatePending) {
+          throw new Error('Continuity sidecar did not attach to the current candidate')
+        }
+        if (!gatePending) return true
+
+        const decision = await waitForContinuityGate(runId, win, pipeline, input.chapter)
+        if (decision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
+          return false
+        }
+        if (decision === 'retry') {
+          sidecarPromise = callPipeline(() =>
+            continuityPipeline.runContinuitySidecar(
+              job.token,
+              job.preflightWarnings,
+              signal,
+            ),
+          )
+          continue
+        }
+        return true
+      }
+    }
+
+    // ── audit + user-driven revise loop (Bug 3+4 fix) ─────────────────
+    // Each audit is followed by a decision gate. Choosing "run" revises
+    // with THIS audit's block+warn issues via an audit-driven mode (not
+    // the old hardcoded `instruct` no-op), then re-extracts / re-reconciles
+    // / re-audits and loops back to the gate — so a still-failing revised
+    // draft can never be silently approved.
+    let continuitySidecar = !forcedRunFromResume
+      ? startContinuitySidecar(rounds.length)
+      : undefined
+    let currentAudit: AuditReport = shouldRun('auditing')
+      ? await auditChapter(
+          pipeline,
+          input,
+          writerOutput.chapterTitle,
+          effectiveChapterText,
+          plannerOutput.body,
+          callPipeline,
+          signal,
+        )
+      : (resume?.rehydrate.auditReport as AuditReport)
+    if (shouldRun('auditing')) {
+      activeRecorder?.auditReport(currentAudit)
+      recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
+    }
+
     const seedRound = (): void => {
       // Only snapshot a full tuple. A resume-into-revising may not have
       // re-derived the proposal → that round simply isn't revertable.
@@ -2137,22 +2215,13 @@ export async function runFullChapter(
       currentAudit = snap.audit
       currentIndex = index
     }
-    if (resume) {
-      // Rebuild the draft history from disk so 回到上一稿 / 回到最优稿 survive a
-      // restart/resume — the in-memory rounds[] would otherwise start empty,
-      // which is why the revert affordance vanished after a restart. Drop the
-      // last rehydrated round: the current draft is re-derived fresh by the
-      // resumed stages above and (re-)appended by seedRound below.
-      const priorEvents = internals.runArchiveStore.readEvents(runId)
-      const rehydrated = rehydrateRounds(priorEvents, (ref) =>
-        internals.runArchiveStore.readCheckpointProduct(runId, ref),
-      )
-      rounds.push(...rehydrated.slice(0, -1))
-      currentIndex = rounds.length - 1
-    }
     seedRound() // current round (round 0 on a fresh run; resumed draft on resume)
 
     for (;;) {
+      if (!forcedRunFromResume && !continuitySidecar) {
+        continuitySidecar = startContinuitySidecar(currentIndex)
+      }
+      const sidecarForGate = continuitySidecar
       const view = reviseGateView(rounds, currentIndex)
       const gateDecision: GateDecision = forcedRunFromResume
         ? 'run'
@@ -2174,16 +2243,27 @@ export async function runFullChapter(
         // nothing is dropped, so reverting then revising re-appends a round and
         // the affordance comes back (the bug this fixes).
         if (currentIndex > 0) restoreRound(currentIndex - 1)
+        continuitySidecar = undefined
         continue
       }
       if (gateDecision === 'revert-best') {
         // 回到最优稿: jump straight to the highest-scoring round so far.
         const best = pickBestRoundIndex(rounds)
         if (best >= 0 && best !== currentIndex) restoreRound(best)
+        continuitySidecar = undefined
         continue
       }
       if (gateDecision !== 'run') {
+        if (sidecarForGate) {
+          const settled = await settleContinuitySidecar(sidecarForGate)
+          if (!settled) return
+        }
         break // 'skip' → accept the current draft
+      }
+
+      if (sidecarForGate) {
+        restoreRound(currentIndex)
+        continuitySidecar = undefined
       }
 
       const reviseIssues = selectReviseIssues(currentAudit.issues)
@@ -2227,6 +2307,7 @@ export async function runFullChapter(
       recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', currentProposal)
       if (emitAbortIfRequested(runId, win, pipeline)) return
 
+      continuitySidecar = startContinuitySidecar(rounds.length)
       currentAudit = await auditChapter(
         pipeline,
         input,
@@ -2240,43 +2321,6 @@ export async function runFullChapter(
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
       seedRound() // append the freshly revised round → currentIndex = end
       // loop back → show the gate again with the fresh audit (+ trend / best)
-    }
-
-    // Due-check trigger for Continuity Audit Gate
-    if (pipeline.isContinuityAuditDue()) {
-      const continuityPipeline = pipeline as unknown as PipelineWithContinuity
-      const storyConflicts = proposalStoryConflicts(currentProposal)
-      const preflightWarnings = [...storyConflicts.storyConflictWarnings]
-      const candidateToken = buildChapterCandidateToken({
-        runId,
-        roundIndex: currentIndex,
-        chapterIndex: input.chapter,
-        proposal: currentProposal,
-        chapterText: effectiveChapterText,
-      })
-      callPipelineSync(() => {
-        continuityPipeline.setCurrentCandidateToken(candidateToken)
-        continuityPipeline.preselectAuditDecision('approve', candidateToken)
-      })
-      for (;;) {
-        const sidecarResult = await callPipeline(() =>
-          continuityPipeline.runContinuitySidecar(candidateToken, preflightWarnings, signal),
-        )
-        const gatePending = continuityGateIsPending(pipeline)
-        if (!sidecarResult.attached && !gatePending) {
-          throw new Error('Continuity sidecar did not attach to the current candidate')
-        }
-        if (!gatePending) break
-
-        const decision = await waitForContinuityGate(runId, win, pipeline, input.chapter)
-        if (decision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
-          return
-        }
-        if (decision === 'retry') {
-          continue
-        }
-        break
-      }
     }
 
     let approvedState: RuntimeState
