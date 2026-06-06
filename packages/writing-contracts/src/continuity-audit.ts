@@ -141,18 +141,42 @@ export const ContinuityPredicateHintSchema = z.object({
 });
 export type ContinuityPredicateHint = z.infer<typeof ContinuityPredicateHintSchema>;
 
-export const ContinuityAuditIssueSchema = z.object({
-  id: z.string(),
-  severity: ContinuityAuditSeveritySchema,
-  kind: ContinuityAuditIssueKindSchema,
-  title: z.string(),
-  description: z.string(),
-  evidence: z.array(ContinuityAuditEvidenceSchema).default([]),
-  suggestedAction: z.string(),
-  relatedFactIds: z.array(z.string()).optional(),
-  relatedHookIds: z.array(z.string()).optional(),
-  predicateHint: ContinuityPredicateHintSchema.optional(),
-});
+export const ContinuityAuditIssueSchema = z
+  .object({
+    id: z.string(),
+    severity: ContinuityAuditSeveritySchema,
+    kind: ContinuityAuditIssueKindSchema,
+    title: z.string(),
+    description: z.string(),
+    evidence: z.array(ContinuityAuditEvidenceSchema).default([]),
+    suggestedAction: z.string(),
+    relatedFactIds: z.array(z.string()).optional(),
+    relatedHookIds: z.array(z.string()).optional(),
+    predicateHint: ContinuityPredicateHintSchema.optional(),
+  })
+  .superRefine((issue, ctx) => {
+    // F1 (predicateHint approach): a predicate_signal_gap issue is the ONLY
+    // signal the deterministic curator uses to evolve predicate keywords. The
+    // prompt instructs the LLM to fill predicateHint for this kind; enforce it
+    // here so an omission fails closed (parse_error) instead of silently
+    // dropping the rule-evolution signal. Other kinds must NOT carry a hint.
+    if (issue.kind === "predicate_signal_gap" && !issue.predicateHint) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["predicateHint"],
+        message:
+          "predicateHint is required when kind is 'predicate_signal_gap' (curator rule-evolution depends on it)",
+      });
+    }
+    if (issue.kind !== "predicate_signal_gap" && issue.predicateHint) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["predicateHint"],
+        message:
+          "predicateHint is only valid when kind is 'predicate_signal_gap'",
+      });
+    }
+  });
 export type ContinuityAuditIssue = z.infer<typeof ContinuityAuditIssueSchema>;
 
 // ---------------------------------------------------------------------------

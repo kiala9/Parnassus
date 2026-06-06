@@ -144,6 +144,34 @@ describe("continuity audit issue + review", () => {
     expect(result.success).toBe(false);
   });
 
+  it("rejects a predicate_signal_gap issue with no predicateHint (fail-closed, not silent signal loss)", () => {
+    const result = ContinuityAuditIssueSchema.safeParse({
+      ...sampleIssue,
+      kind: "predicate_signal_gap",
+      // predicateHint omitted — the curator's rule-evolution signal would be
+      // silently lost without this guard, so the schema must reject it.
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.some((i) => i.path.includes("predicateHint"))).toBe(true);
+    }
+  });
+
+  it("rejects a predicateHint attached to a non-predicate_signal_gap issue", () => {
+    const result = ContinuityAuditIssueSchema.safeParse({
+      ...sampleIssue,
+      kind: "missing_transition",
+      predicateHint: {
+        keyword: "察觉",
+        family: "knowledge_state",
+        polarity: "state",
+      },
+    });
+
+    expect(result.success).toBe(false);
+  });
+
   it("rejects a review status other than passed|blocked", () => {
     const bad = { ...sampleReview, status: "failed_closed" };
     expect(ContinuityAuditReviewSchema.safeParse(bad).success).toBe(false);
