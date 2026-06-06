@@ -613,6 +613,14 @@ export function registerPipelineHandlers(
       } else if (input.action === 'skip-once') {
         if (!input.reason) throw new Error('reason required')
         pipeline.skipContinuityGateOnce(input.reason)
+        if (pipeline.phase() !== 'applying' && pipeline.phase() !== 'completed') {
+          pipeline.approve('user')
+        }
+        const resolver = pendingContinuityGates.get(input.runId)
+        if (resolver) {
+          pendingContinuityGates.delete(input.runId)
+          resolver('approve')
+        }
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
       } else if (input.action === 'retry') {
         pipeline.retryContinuityGate()
@@ -647,7 +655,7 @@ export function registerPipelineHandlers(
 
     const current = bookManager.getCurrent()
     if (current) {
-      (current.pipeline as unknown as { continuityAuditIntervalChapters: number }).continuityAuditIntervalChapters = intervalChapters
+      current.pipeline.setContinuityInterval(intervalChapters)
     }
 
     for (const win of BrowserWindow.getAllWindows()) {
@@ -1884,7 +1892,7 @@ export async function runFullChapter(
     }
 
     // Due-check trigger for Continuity Audit Gate
-    if (typeof (pipeline as any).isContinuityAuditDue === 'function' && (pipeline as any).isContinuityAuditDue()) {
+    if (pipeline.isContinuityAuditDue()) {
       const storyConflicts = proposalStoryConflicts(currentProposal)
       const preflightWarnings = [...storyConflicts.storyConflictWarnings]
       let gateResult = await callPipeline(() => pipeline.runContinuityGate(preflightWarnings, signal))

@@ -25,6 +25,7 @@ import {
   AuditorAgent,
   ComposerAgent,
   ConsolidatorAgent,
+  ContinuityAuditorAgent,
   ExtractorAgent,
   PlannerAgent,
   ReconcilerAgent,
@@ -67,6 +68,7 @@ interface PipelineBookOptions {
   initialChapter?: number
   bookId?: string
   chapterWordCount?: number
+  continuityAuditIntervalChapters?: number
 }
 
 const testState = vi.hoisted(() => ({
@@ -215,6 +217,8 @@ export async function createCurrentPipelineBook(
     bookId,
     archiveStore,
     runtime,
+    continuityAuditIntervalChapters:
+      options.continuityAuditIntervalChapters ?? 9999,
     ...(options.initialState !== undefined
       ? { initialState: options.initialState }
       : {}),
@@ -256,6 +260,12 @@ export async function resolveReviseGate(
   input: IpcRequest['pipeline:resolve-revise-gate'],
 ): Promise<void> {
   await invokeIpc('pipeline:resolve-revise-gate', input)
+}
+
+export async function resolveContinuityGate(
+  input: IpcRequest['continuity:resolve-gate'],
+): Promise<void> {
+  await invokeIpc('continuity:resolve-gate', input)
 }
 
 export async function invokeIpc<TChannel extends keyof IpcRequest>(
@@ -360,6 +370,7 @@ function buildRegistry(): AgentRegistry {
     ExtractorAgent,
     ReconcilerAgent,
     AuditorAgent,
+    ContinuityAuditorAgent,
     ReviserAgent,
     ConsolidatorAgent,
   ]
@@ -395,6 +406,9 @@ function registerAgentResponders(
   )
   runtime.onAgent('consolidator', (req) =>
     respond(bus, req, makeConsolidatorRaw(req)),
+  )
+  runtime.onAgent('auditor-consistency', (req) =>
+    respond(bus, req, makeContinuityAuditorRaw()),
   )
 
   for (const agent of [
@@ -572,6 +586,13 @@ function makeAuditorModuleRaw(): string {
     overall_score: 100,
     issues: [],
     summary: 'ok',
+  })
+}
+
+function makeContinuityAuditorRaw(): string {
+  return JSON.stringify({
+    issues: [],
+    summary: 'continuity passed',
   })
 }
 
