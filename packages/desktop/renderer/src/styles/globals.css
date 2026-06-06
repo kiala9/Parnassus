@@ -4360,4 +4360,77 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border: 1px solid rgba(229, 116, 113, 0.3);
 }
 
+/* --- Notification center (idle pipeline button surface) --- */
+.notification-center-popover {
+  position: fixed;
+  top: calc(var(--h-title-bar) + 46px);
+  right: calc(var(--right-col, 0px) + 16px);
+  width: 320px;
+  max-height: calc(100vh - var(--h-title-bar) - 46px - 120px);
+  background: var(--color-panel);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  animation: popover-in var(--t-fast) var(--ease-out);
+}
+.ncp-head {
+  padding: 10px 10px 8px;
+  min-height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ncp-head-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ncp-head-title {
+  font: 600 13px var(--font-sans);
+  color: var(--text-1);
+}
+.ncp-head-sub {
+  font: 400 11px var(--font-sans);
+  color: var(--text-4);
+  margin-top: 2px;
+}
+.ncp-close {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--text-3);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ncp-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+.ncp-body {
+  padding: 4px 6px 8px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ncp-empty {
+  margin: 0;
+  padding: 16px 8px;
+  text-align: center;
+  font: 400 12px var(--font-sans);
+  color: var(--text-4);
+}
+.ncp-item {
+  margin: 0;
+}
 

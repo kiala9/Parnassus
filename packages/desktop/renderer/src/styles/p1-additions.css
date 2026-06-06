@@ -13,6 +13,7 @@
 .pipeline-phase-chip{display:inline-flex;align-items:center;gap:5px;font:400 11px var(--font-mono);color:var(--text-3)}
 .pipeline-phase-chip-running{color:var(--brand)}
 .pipeline-phase-chip-dot{width:6px;height:6px;border-radius:50%;background:var(--brand);box-shadow:0 0 0 3px var(--brand-soft);animation:pulse 1.6s ease infinite}
+.pipeline-phase-chip-badge{width:6px;height:6px;border-radius:50%;background:var(--brand-hover);box-shadow:0 0 0 3px rgba(249,115,22,.18);flex-shrink:0}
 
 /* ── Begin chapter button group ────────────────────────────────────── */
 .begin-chapter-group{display:inline-flex;align-items:center;gap:4px;background:var(--surface-hover-subtle);border:1px solid var(--border);border-radius:var(--r-sm);padding:1px;height:27px;flex-shrink:0;white-space:nowrap}

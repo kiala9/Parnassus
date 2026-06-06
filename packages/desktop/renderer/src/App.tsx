@@ -5,6 +5,7 @@ import { SidebarContent } from './components/sidebar/SidebarContent'
 import { SidebarPeekPortal } from './components/sidebar/SidebarPeekPortal'
 import { CanvasView } from './components/canvas/CanvasView'
 import { PipelineRunDrawer } from './components/canvas/PipelineRunDrawer'
+import { NotificationCenterPanel } from './components/canvas/NotificationCenterPanel'
 import { RoutingOverlayPanel } from './components/canvas/RoutingOverlayPanel'
 import { RightSidebar } from './components/right-sidebar/RightSidebar'
 import { GlobalSearchModal } from './components/overlays/GlobalSearchModal'
@@ -79,6 +80,7 @@ function AppContent() {
   >(null)
   const [adoptingSession, setAdoptingSession] = useState<Session | null>(null)
   const [drawerVisible, setDrawerVisible] = useState(false)
+  const [notificationCenterOpen, setNotificationCenterOpen] = useState(false)
   const [routingOpen, setRoutingOpen] = useState(false)
 
   const peekTimer = useRef<number | null>(null)
@@ -109,20 +111,36 @@ function AppContent() {
   const bookbibleRunInFlight = bookbibleState?.status === 'running'
   const runInFlight =
     chapterRunInFlight || bookbibleRunInFlight
+  const showPipelineNotifications =
+    !runInFlight && runState.status === 'idle'
 
   // Show drawer when a run starts; auto-hide handled inside drawer for completed.
   useEffect(() => {
     if (chapterRunInFlight || bookbibleRunInFlight) {
       setDrawerVisible(true)
+      setNotificationCenterOpen(false)
     }
   }, [chapterRunInFlight, bookbibleRunInFlight])
 
-  // Routing overlay and pipeline drawer are mutually exclusive top-bar layers.
-  // Closing routing when the drawer opens covers both manual toggle and the
-  // auto-open on run above.
+  // Routing overlay, pipeline drawer, and notification center are mutually
+  // exclusive top-bar layers.
   useEffect(() => {
     if (drawerVisible) setRoutingOpen(false)
   }, [drawerVisible])
+
+  useEffect(() => {
+    if (notificationCenterOpen) setRoutingOpen(false)
+  }, [notificationCenterOpen])
+
+  const handleTogglePipeline = () => {
+    if (!showPipelineNotifications) {
+      setNotificationCenterOpen(false)
+      setDrawerVisible((visible) => !visible)
+      return
+    }
+    setDrawerVisible(false)
+    setNotificationCenterOpen((open) => !open)
+  }
 
   const expanded = sidebarState === 'expanded'
   const showPeek = !expanded && hoverPeek
@@ -301,13 +319,16 @@ function AppContent() {
         activeSessionId={activeTabId}
         onToggleRightSidebar={() => setRightOpen((o) => !o)}
         isRightSidebarVisible={rightOpen}
-        onTogglePipeline={() => setDrawerVisible((v) => !v)}
-        isPipelineOpen={drawerVisible}
+        onTogglePipeline={handleTogglePipeline}
+        isPipelineOpen={drawerVisible || notificationCenterOpen}
         isRoutingOpen={routingOpen}
         onToggleRouting={() =>
           setRoutingOpen((v) => {
             const next = !v
-            if (next) setDrawerVisible(false)
+            if (next) {
+              setDrawerVisible(false)
+              setNotificationCenterOpen(false)
+            }
             return next
           })
         }
@@ -369,6 +390,9 @@ function AppContent() {
             reset()
           }}
         />
+      )}
+      {notificationCenterOpen && showPipelineNotifications && (
+        <NotificationCenterPanel onClose={() => setNotificationCenterOpen(false)} />
       )}
       {routingOpen && (
         <RoutingOverlayPanel onClose={() => setRoutingOpen(false)} />
