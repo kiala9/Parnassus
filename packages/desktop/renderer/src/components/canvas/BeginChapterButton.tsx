@@ -31,12 +31,18 @@ export interface BeginChapterButtonProps {
   onBegin: (chapter: number, tag: ChapterTagLite) => void
   disabled?: boolean
   disabledTooltip?: string
+  stagedRuns?: ReadonlyArray<{ runId: string; chapter: number; recoverable: boolean }>
+  pipelineRunning?: boolean
+  onResume?: (runId: string) => void
 }
 
 export function BeginChapterButton({
   onBegin,
   disabled = false,
   disabledTooltip,
+  stagedRuns,
+  pipelineRunning = false,
+  onResume,
 }: BeginChapterButtonProps) {
   const { current } = useBook()
   const { hasActive } = useProviders()
@@ -57,14 +63,24 @@ export function BeginChapterButton({
     setChapter(defaultChapter)
   }, [defaultChapter])
 
+  const stagedForChapter = stagedRuns?.filter(
+    (r) => r.chapter === chapter && r.recoverable,
+  )
+  const latestStaged = stagedForChapter?.[stagedForChapter.length - 1]
+  const isResume = !!latestStaged && !pipelineRunning
+
   const cannot = disabled || !current || !hasActive
   const tooltip = !current
     ? '先打开或创建书籍'
     : !hasActive
       ? '先配置 Provider'
-      : disabled
-        ? disabledTooltip ?? '运行中…'
-        : `开始第 ${chapter} 章 (${TAG_LABEL[tag]})`
+      : pipelineRunning
+        ? `第 ${chapter} 章进行中……`
+        : disabled
+          ? disabledTooltip ?? '运行中…'
+          : isResume
+            ? `继续第 ${chapter} 章 (${TAG_LABEL[tag]})`
+            : `开始第 ${chapter} 章 (${TAG_LABEL[tag]})`
 
   return (
     <div className="begin-chapter-group" title={tooltip}>
@@ -88,11 +104,23 @@ export function BeginChapterButton({
       />
       <button
         className="begin-chapter-btn"
-        onClick={() => onBegin(chapter, tag)}
-        disabled={cannot}
+        onClick={() => {
+          if (isResume && latestStaged && onResume) {
+            onResume(latestStaged.runId)
+          } else {
+            onBegin(chapter, tag)
+          }
+        }}
+        disabled={cannot || pipelineRunning}
       >
         <IconArrowUp size={12} />
-        <span>开始第 {chapter} 章</span>
+        <span>
+          {pipelineRunning
+            ? `第 ${chapter} 章进行中……`
+            : isResume
+              ? `继续第 ${chapter} 章`
+              : `开始第 ${chapter} 章`}
+        </span>
       </button>
     </div>
   )

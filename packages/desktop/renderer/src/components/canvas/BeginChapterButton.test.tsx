@@ -1,0 +1,108 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BeginChapterButton } from './BeginChapterButton'
+
+afterEach(cleanup)
+
+vi.mock('../../hooks/use-book', () => ({
+  useBook: () => ({ current: { currentChapter: 4 } }),
+}))
+vi.mock('../../hooks/use-providers', () => ({
+  useProviders: () => ({ hasActive: true }),
+}))
+
+describe('BeginChapterButton', () => {
+  it('shows 开始 when no staged runs', () => {
+    render(<BeginChapterButton onBegin={vi.fn()} stagedRuns={[]} />)
+    expect(screen.getByText(/开始第/)).toBeInTheDocument()
+  })
+
+  it('shows 继续 when idle + same-chapter staged run exists', () => {
+    render(
+      <BeginChapterButton
+        onBegin={vi.fn()}
+        stagedRuns={[{ runId: 'r1', chapter: 5, recoverable: true }]}
+      />,
+    )
+    expect(screen.getByText(/继续第 5 章/)).toBeInTheDocument()
+  })
+
+  it('shows 开始 when staged run is for a different chapter', () => {
+    render(
+      <BeginChapterButton
+        onBegin={vi.fn()}
+        stagedRuns={[{ runId: 'r1', chapter: 99, recoverable: true }]}
+      />,
+    )
+    // default chapter is currentChapter+1 = 5; staged is for 99
+    expect(screen.getByText(/开始第/)).toBeInTheDocument()
+  })
+
+  it('shows 开始 when staged run is not recoverable', () => {
+    render(
+      <BeginChapterButton
+        onBegin={vi.fn()}
+        stagedRuns={[{ runId: 'r1', chapter: 5, recoverable: false }]}
+      />,
+    )
+    expect(screen.getByText(/开始第/)).toBeInTheDocument()
+  })
+
+  it('disabled with 进行中 text when pipelineRunning', () => {
+    render(<BeginChapterButton onBegin={vi.fn()} pipelineRunning />)
+    const btn = screen.getByRole('button', { name: /进行中/ })
+    expect(btn).toBeDisabled()
+    expect(btn.textContent).toContain('进行中')
+  })
+
+  it('pipelineRunning overrides staged run — shows 进行中 not 继续', () => {
+    render(
+      <BeginChapterButton
+        onBegin={vi.fn()}
+        stagedRuns={[{ runId: 'r1', chapter: 5, recoverable: true }]}
+        pipelineRunning
+      />,
+    )
+    const btn = screen.getByRole('button', { name: /进行中/ })
+    expect(btn.textContent).toContain('进行中')
+    expect(btn.textContent).not.toContain('继续')
+  })
+
+  it('calls onResume with runId when resume button is clicked', () => {
+    const onResume = vi.fn()
+    render(
+      <BeginChapterButton
+        onBegin={vi.fn()}
+        onResume={onResume}
+        stagedRuns={[{ runId: 'run-42', chapter: 5, recoverable: true }]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /继续/ }))
+    expect(onResume).toHaveBeenCalledWith('run-42')
+  })
+
+  it('calls onBegin when no staged run and begin button is clicked', () => {
+    const onBegin = vi.fn()
+    render(<BeginChapterButton onBegin={onBegin} stagedRuns={[]} />)
+    fireEvent.click(screen.getByRole('button', { name: /开始/ }))
+    expect(onBegin).toHaveBeenCalled()
+  })
+
+  it('uses latest staged run when multiple exist for the same chapter', () => {
+    const onResume = vi.fn()
+    render(
+      <BeginChapterButton
+        onBegin={vi.fn()}
+        onResume={onResume}
+        stagedRuns={[
+          { runId: 'first', chapter: 5, recoverable: true },
+          { runId: 'latest', chapter: 5, recoverable: true },
+        ]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /继续/ }))
+    expect(onResume).toHaveBeenCalledWith('latest')
+  })
+})
