@@ -40,14 +40,27 @@ describe('BeginChapterButton', () => {
     expect(screen.getByText(/开始第/)).toBeInTheDocument()
   })
 
-  it('shows 开始 when staged run is not recoverable', () => {
+  it('shows 继续 when same-chapter staged run is not recoverable', () => {
     render(
       <BeginChapterButton
         onBegin={vi.fn()}
         stagedRuns={[{ runId: 'r1', chapter: 5, recoverable: false }]}
       />,
     )
-    expect(screen.getByText(/开始第/)).toBeInTheDocument()
+    expect(screen.getByText(/继续第 5 章/)).toBeInTheDocument()
+  })
+
+  it('calls onResume for a same-chapter staged run even when recoverable is false', () => {
+    const onResume = vi.fn()
+    render(
+      <BeginChapterButton
+        onBegin={vi.fn()}
+        onResume={onResume}
+        stagedRuns={[{ runId: 'r1', chapter: 5, recoverable: false }]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /继续/ }))
+    expect(onResume).toHaveBeenCalledWith(5)
   })
 
   it('disabled with 进行中 text when pipelineRunning', () => {

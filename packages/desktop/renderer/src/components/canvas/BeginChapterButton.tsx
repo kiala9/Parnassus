@@ -69,10 +69,8 @@ export function BeginChapterButton({
     setChapter(defaultChapter)
   }, [defaultChapter])
 
-  const stagedForChapter = stagedRuns?.filter(
-    (r) => r.chapter === chapter && r.recoverable,
-  )
-  const latestStaged = stagedForChapter?.[stagedForChapter.length - 1]
+  const stagedForChapter = stagedRuns?.filter((r) => r.chapter === chapter)
+  const latestStaged = stagedForChapter?.[0]
   const isResume = !!latestStaged && !pipelineRunning
 
   const cannot = disabled || !current || !hasActive
