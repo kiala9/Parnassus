@@ -115,7 +115,7 @@ declare global {
         runNow: () => Promise<unknown>
         resolveGate: (payload: {
           runId: string
-          action: 'accept-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve'
+          action: 'accept-issue' | 'revoke-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve'
           issueId?: string
           note?: string
           reason?: string

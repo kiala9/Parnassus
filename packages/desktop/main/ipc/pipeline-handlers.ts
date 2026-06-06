@@ -607,6 +607,10 @@ export function registerPipelineHandlers(
         if (!input.issueId) throw new Error('issueId required')
         pipeline.acceptContinuityIssue(input.issueId, input.note)
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+      } else if (input.action === 'revoke-issue') {
+        if (!input.issueId) throw new Error('issueId required')
+        pipeline.revokeContinuityAcceptance(input.issueId)
+        broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
       } else if (input.action === 'accept-all-warn') {
         pipeline.acceptAllWarnContinuity()
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())

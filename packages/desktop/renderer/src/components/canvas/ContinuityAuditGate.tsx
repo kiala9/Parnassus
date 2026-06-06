@@ -4,7 +4,8 @@ import {
   IconX,
   IconAlertTriangle,
   IconRetry,
-  IconShield
+  IconShield,
+  IconHistory
 } from '../icons'
 
 export interface ContinuityAuditGateProps {
@@ -44,7 +45,7 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
   const isFailure = pending && typeof pending === 'object' && 'failureClass' in pending
 
   const resolve = async (
-    action: 'accept-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve',
+    action: 'accept-issue' | 'revoke-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve',
     options?: { issueId?: string; note?: string; reason?: string },
   ) => {
     try {
@@ -201,6 +202,19 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
             >
               <IconCheck size={12} />
               <span className="rev-btn-label">接受风险</span>
+            </button>
+          </div>
+        )}
+        {accepted && (
+          <div className="cag-issue-decide">
+            <span className="cag-issue-accepted-label">已接受 · 记录在案</span>
+            <button
+              type="button"
+              className="rev-btn rev-revert cag-issue-accept"
+              onClick={() => resolve('revoke-issue', { issueId: issue.id })}
+            >
+              <IconHistory size={12} />
+              <span className="rev-btn-label">撤销</span>
             </button>
           </div>
         )}

@@ -491,6 +491,29 @@ export class Pipeline {
     };
   }
 
+  /**
+   * Undo a prior acceptContinuityIssue before the gate is approved — the author
+   * accepted a risk by mistake and wants to reconsider. Removing the acceptance
+   * un-settles the review (the issue blocks again). No-op if the issue was never
+   * accepted; idempotent like acceptContinuityIssue.
+   */
+  revokeContinuityAcceptance(issueId: string, decidedBy = "user"): void {
+    void decidedBy;
+    if (!this.pendingContinuityAudit) {
+      throw new Error("Pipeline.revokeContinuityAcceptance: no pending continuity audit");
+    }
+    const acceptances = this.pendingContinuityAudit.acceptances.filter(
+      (a) => a.issueId !== issueId,
+    );
+    if (acceptances.length === this.pendingContinuityAudit.acceptances.length) {
+      return; // issue was not accepted — nothing to revoke
+    }
+    this.pendingContinuityAudit = {
+      ...this.pendingContinuityAudit,
+      acceptances,
+    };
+  }
+
   acceptAllWarnContinuity(decidedBy = "user"): void {
     if (!this.pendingContinuityAudit) {
       throw new Error("Pipeline.acceptAllWarnContinuity: no pending continuity audit");

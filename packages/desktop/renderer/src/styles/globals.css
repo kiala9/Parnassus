@@ -4185,6 +4185,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   flex: 0 0 auto;
   white-space: nowrap;
 }
+.cag-issue-accepted-label {
+  flex: 1;
+  min-width: 0;
+  font: 500 11px var(--font-sans);
+  color: var(--text-3);
+}
 .cag-actions {
   display: flex;
   gap: 8px;

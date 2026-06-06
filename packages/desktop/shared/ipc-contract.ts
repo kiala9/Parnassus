@@ -611,7 +611,7 @@ export interface IpcRequest {
   'continuity:run-now':       void
   'continuity:resolve-gate':  {
     runId: string
-    action: 'accept-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve'
+    action: 'accept-issue' | 'revoke-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve'
     issueId?: string
     note?: string
     reason?: string

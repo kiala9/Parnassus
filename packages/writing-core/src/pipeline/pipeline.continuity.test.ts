@@ -496,6 +496,41 @@ describe("Pipeline continuity acceptance actions (Ship 3.4)", () => {
     ]);
   });
 
+  it("revokes a previously accepted block issue, un-settling the review (Q2)", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-block")]),
+    );
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    await pipeline.runContinuityGate([]);
+
+    pipeline.acceptContinuityIssue("ci-block", "accepted by mistake", "author");
+    expect(isContinuitySettled(pendingReview(pipeline)!)).toBe(true);
+
+    pipeline.revokeContinuityAcceptance("ci-block", "author");
+
+    const review = pendingReview(pipeline);
+    expect(review!.acceptances).toEqual([]);
+    expect(isContinuitySettled(review!)).toBe(false);
+  });
+
+  it("revoking an issue that was never accepted is a no-op (Q2)", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-block")]),
+    );
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+    await pipeline.runContinuityGate([]);
+
+    pipeline.revokeContinuityAcceptance("ci-block", "author");
+
+    expect(pendingReview(pipeline)!.acceptances).toEqual([]);
+  });
+
   it("accepts every warn issue in bulk without accepting info issues", async () => {
     const registry = new AgentRegistry();
     registerContinuityAuditor(

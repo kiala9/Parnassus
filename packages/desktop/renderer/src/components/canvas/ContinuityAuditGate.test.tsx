@@ -179,6 +179,26 @@ describe('ContinuityAuditGate', () => {
     })
   })
 
+  it('calls resolveGate with revoke-issue when an accepted issue is un-accepted (Q2)', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_continuity_acceptance"
+        pending={PENDING_REVIEW_WITH_ACCEPTANCES}
+      />
+    )
+
+    const revokeButtons = screen.getAllByRole('button', { name: '撤销' })
+    fireEvent.click(revokeButtons[0]!) // un-accept the first (block) issue
+
+    expect(mockResolveGate).toHaveBeenCalledWith({
+      runId: 'run-123',
+      action: 'revoke-issue',
+      issueId: 'iss-1'
+    })
+  })
+
   it('calls resolveGate with accept-all-warn when bulk accept warns clicked', () => {
     render(
       <ContinuityAuditGate
