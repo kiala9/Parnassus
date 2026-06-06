@@ -63,6 +63,10 @@ export function applyDelta(
     consecutiveContinuityPasses: current.consecutiveContinuityPasses ?? 0,
     continuityIntervalOverride: current.continuityIntervalOverride,
     continuityIntervalSuggestions: [...(current.continuityIntervalSuggestions ?? [])],
+    // p7-3: carry CPF suppression masks + rule writeback patches forward.
+    // `?? []` tolerates pre-p7-3 raw-cast hydrate (no Zod default).
+    cpfSuppressionMasks: [...(current.cpfSuppressionMasks ?? [])],
+    ruleWritebackPatches: [...(current.ruleWritebackPatches ?? [])],
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later

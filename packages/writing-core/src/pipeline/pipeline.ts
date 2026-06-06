@@ -2767,5 +2767,7 @@ function emptyState(): RuntimeState {
     // lastValidContinuityAuditChapter intentionally omitted (optional/undefined).
     consecutiveContinuityPasses: 0,
     continuityIntervalSuggestions: [],
+    cpfSuppressionMasks: [],
+    ruleWritebackPatches: [],
   };
 }
