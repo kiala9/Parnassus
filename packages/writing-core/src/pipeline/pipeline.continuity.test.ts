@@ -11,7 +11,9 @@ import {
   type ContinuityAuditIssue,
   type ContinuityAuditReview,
   type ContinuityAuditorInput,
+  type CpfSuppressionMask,
   type RuntimeState,
+  type StoryConflictWarning,
   type StatePatchProposal,
   isContinuitySettled,
 } from "@muses/writing-contracts";
@@ -140,6 +142,43 @@ function makeIssue(
     description: "A state change lacks an on-page bridge.",
     evidence: [{ chapter: 10, source: "summary", quote: "jump" }],
     suggestedAction: "Accept or rewrite the transition.",
+  };
+}
+
+function makePreflightWarning(
+  overrides: Partial<StoryConflictWarning> = {},
+): StoryConflictWarning {
+  return {
+    id: "cpf-1",
+    kind: "missing_transition",
+    severity: "warn",
+    subject: "林烬",
+    predicateFamily: "location",
+    oldFactIds: ["fact-old"],
+    newFactIds: ["fact-new"],
+    chapters: [9, 10],
+    explanation: "林烬 location lacks an on-page transition.",
+    suggestedAction: "Add a bridge scene or accept the retcon.",
+    ...overrides,
+  };
+}
+
+function makeCpfMask(overrides: Partial<CpfSuppressionMask> = {}): CpfSuppressionMask {
+  return {
+    maskId: "mask-existing",
+    issueFingerprint: {
+      kind: "missing_transition",
+      subject: "林烬",
+      predicateFamily: "location",
+      scope: { fromChapter: 1, toChapter: 10 },
+    },
+    sourceReviewId: "cr-old",
+    sourceIssueId: "ci-old",
+    settledAt: "2026-06-06T00:00:00Z",
+    chapterAtCreation: 8,
+    writebackRejected: false,
+    status: "active",
+    ...overrides,
   };
 }
 
@@ -1388,6 +1427,127 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       pipeline.confirmPendingAfterCaSettle(token);
       const next = pipeline.approve();
       expect(next.consecutiveContinuityPasses).toBe(0);
+    });
+
+    it("sidecar-only confirmed CA settlement persists CPF mask and writeback patch", async () => {
+      const registry = new AgentRegistry();
+      const issue: ContinuityAuditIssue = {
+        ...makeIssue("ci-block"),
+        relatedFactIds: ["fact-new"],
+      };
+      const review = makeContinuityReview({ from: 1, to: 10 }, [issue]);
+      registerContinuityAuditor(registry, () => review);
+      const snapshotStore = fakeSnapshotStore();
+      const pipeline = buildPipeline({
+        initialState: stateAt(10, 0),
+        registry,
+        snapshotStore,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      const warning = makePreflightWarning();
+      await pipeline.runContinuitySidecar(token, [warning]);
+      pipeline.attachCaResult({
+        review: {
+          ...review,
+          acceptances: [{
+            issueId: "ci-block",
+            decision: "accepted",
+            acceptedAtChapter: 10,
+            createdAt: "2026-06-06T00:00:00Z",
+          }],
+        },
+        token,
+      });
+      pipeline.confirmPendingAfterCaSettle(token);
+
+      const next = pipeline.approve();
+
+      expect(next.cpfSuppressionMasks).toHaveLength(1);
+      const mask = next.cpfSuppressionMasks[0]!;
+      expect(mask).toMatchObject({
+        sourceReviewId: review.reviewId,
+        sourceIssueId: "ci-block",
+        chapterAtCreation: 10,
+        writebackRejected: false,
+        status: "active",
+        issueFingerprint: {
+          kind: "missing_transition",
+          subject: "林烬",
+          predicateFamily: "location",
+          scope: { fromChapter: 1, toChapter: 10 },
+        },
+      });
+
+      expect(next.ruleWritebackPatches).toHaveLength(1);
+      expect(next.ruleWritebackPatches[0]).toMatchObject({
+        targetStore: "book-rules",
+        scope: "book",
+        entityId: "林烬",
+        ruleFamily: "location",
+        baseVersion: 0,
+        expectedEntityHash: "",
+        sourceMaskIds: [mask.maskId],
+        status: "pending",
+        operations: [{
+          op: "add-suppression",
+          kind: "missing_transition",
+          subject: "林烬",
+          predicateFamily: "location",
+          scope: { fromChapter: 1, toChapter: 10 },
+        }],
+      });
+      expect(snapshotStore.committed.at(-1)?.truth.cpfSuppressionMasks).toEqual(
+        next.cpfSuppressionMasks,
+      );
+      expect(snapshotStore.committed.at(-1)?.truth.ruleWritebackPatches).toEqual(
+        next.ruleWritebackPatches,
+      );
+    });
+
+    it("filters masked CPF repeats and expires masks with no repeat on sidecar CPF pass", async () => {
+      const registry = new AgentRegistry();
+      registerContinuityAuditor(
+        registry,
+        (input) => makeContinuityReview(input.chapterRange),
+      );
+      const pipeline = buildPipeline({
+        initialState: {
+          ...stateAt(10, 0),
+          cpfSuppressionMasks: [makeCpfMask()],
+        },
+        registry,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      await pipeline.runContinuitySidecar(token, [makePreflightWarning()]);
+      const repeated = pipeline.approve();
+
+      expect(repeated.cpfSuppressionMasks[0]!.status).toBe("active");
+      expect(repeated.continuityAuditCache.at(-1)?.preflightSignals).toEqual([]);
+
+      const nextPipeline = buildPipeline({
+        initialState: {
+          ...repeated,
+          worldClock: { currentChapter: 11 },
+        },
+        registry,
+      });
+      parkAtDecisions(nextPipeline, 11);
+      const nextToken = { ...baseToken, chapterIndex: 11, proposalId: "p11", candidateHash: "def" };
+      nextPipeline.setCurrentCandidateToken(nextToken);
+      nextPipeline.preselectAuditDecision("approve", nextToken);
+
+      await nextPipeline.runContinuitySidecar(nextToken, []);
+      const expired = nextPipeline.approve();
+
+      expect(expired.cpfSuppressionMasks[0]!.status).toBe("expired");
     });
 
     it("sidecar state is cleared after approve", async () => {

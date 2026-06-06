@@ -20,8 +20,11 @@ import type {
   ChapterTag,
   ComposerSource,
   ContinuityAuditFailureClass,
+  ContinuityAuditIssue,
   ContinuityModelTrace,
   ContinuityAuditReview,
+  CpfSuppressionMask,
+  RuleWritebackPatch,
   StoryConflictWarning,
   CrossVersionWarning,
   Hook,
@@ -63,6 +66,8 @@ import {
   ContinuityAuditError,
 } from "./continuity-gate.js";
 import { Curator } from "../curator/curator.js";
+import { applyCpfMasks, expireMasks } from "../narrative/cpf-mask-filter.js";
+import { generateWritebackPatch, registerPatch } from "../narrative/rule-writeback.js";
 import {
   type ArchiveIndexEntry,
   type ArchiveStore,
@@ -121,6 +126,11 @@ export interface ComposerContextEvent {
   runId: string;
   sources: ComposerSource[];
 }
+
+type CpfMaskStatusUpdate = {
+  readonly maskId: string;
+  readonly status: CpfSuppressionMask["status"];
+};
 
 function isAbortError(e: unknown): boolean {
   return (
@@ -253,6 +263,7 @@ export class Pipeline {
   // skip so approve() may proceed. All reset between chapters / on rewind.
   private pendingContinuityAudit: ContinuityAuditReview | undefined = undefined;
   private pendingContinuityPreflightWarnings: StoryConflictWarning[] = [];
+  private pendingCpfMaskStatusUpdates: CpfMaskStatusUpdate[] = [];
   private pendingContinuityFailure:
     | {
         readonly failureClass: ContinuityAuditFailureClass;
@@ -536,8 +547,10 @@ export class Pipeline {
     const auditState = this.pendingProposal
       ? applyDelta(this.state, this.pendingProposal.jsonDelta)
       : this.state;
+    const displayedPreflightWarnings =
+      this.prepareContinuityPreflightWarnings(preflightWarnings);
     const input = buildContinuityAuditorInput(auditState, chapterRange, {
-      preflightWarnings,
+      preflightWarnings: displayedPreflightWarnings,
       recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
     });
     const attemptedModelTrace = this.continuityAttemptModelTrace();
@@ -550,7 +563,7 @@ export class Pipeline {
         signal,
       )) as ContinuityAuditReview;
       this.pendingContinuityAudit = review;
-      this.pendingContinuityPreflightWarnings = [...preflightWarnings];
+      this.pendingContinuityPreflightWarnings = [...displayedPreflightWarnings];
       this.pendingContinuityFailure = undefined;
       this.continuitySkipped = false;
       this.continuitySkipReason = undefined;
@@ -598,8 +611,10 @@ export class Pipeline {
     const auditState = this.pendingProposal
       ? applyDelta(this.state, this.pendingProposal.jsonDelta)
       : this.state;
+    const displayedPreflightWarnings =
+      this.prepareContinuityPreflightWarnings(preflightWarnings);
     const input = buildContinuityAuditorInput(auditState, chapterRange, {
-      preflightWarnings,
+      preflightWarnings: displayedPreflightWarnings,
       recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
     });
 
@@ -629,7 +644,7 @@ export class Pipeline {
       this.releasePendingDecisionOnCaPass(review, token);
 
       // 4. Store preflight warnings for cache entry (but don't project into CA)
-      this.pendingContinuityPreflightWarnings = [...preflightWarnings];
+      this.pendingContinuityPreflightWarnings = [...displayedPreflightWarnings];
 
       return { attached: true };
     } catch (e) {
@@ -751,6 +766,7 @@ export class Pipeline {
   retryContinuityGate(): void {
     this.pendingContinuityAudit = undefined;
     this.pendingContinuityPreflightWarnings = [];
+    this.pendingCpfMaskStatusUpdates = [];
     this.pendingContinuityFailure = undefined;
     this.continuitySkipped = false;
     this.continuitySkipReason = undefined;
@@ -1758,6 +1774,7 @@ export class Pipeline {
     });
     const chapterNumber = this.chapter();
     let intervalSuggestionEvent: Parameters<EventBus["emit"]>[0] | undefined;
+    let committedContinuityReview: ContinuityAuditReview | undefined;
     if (this.pendingContinuityFailureCacheEntries.length > 0) {
       newState = applyDelta(newState, {
         chapter: chapterNumber,
@@ -1771,6 +1788,7 @@ export class Pipeline {
       });
     }
     if (this.pendingContinuityAudit !== undefined) {
+      committedContinuityReview = this.pendingContinuityAudit;
       newState = applyDelta(newState, {
         chapter: chapterNumber,
         summaryAppends: [],
@@ -1851,6 +1869,7 @@ export class Pipeline {
       // P7-3 sidecar-only path: the sidecar ran instead of the old serial gate.
       // Persist the sidecar review as the committed CA review + cache entry.
       const sidecarReview = this._caAttempt.review;
+      committedContinuityReview = sidecarReview;
       newState = applyDelta(newState, {
         chapter: chapterNumber,
         summaryAppends: [],
@@ -1894,6 +1913,15 @@ export class Pipeline {
       // and no pass marker to advance. Counter is left unchanged and the
       // durable force-due flag makes the next chapter run CA again.
       newState = { ...newState, forceContinuityAuditNextChapter: true };
+    }
+    const cpfWritebackDelta = this.buildCpfMaskWritebackDelta(
+      newState,
+      committedContinuityReview,
+      this.pendingContinuityPreflightWarnings,
+      chapterNumber,
+    );
+    if (cpfWritebackDelta) {
+      newState = applyDelta(newState, cpfWritebackDelta);
     }
     this.state = newState;
 
@@ -2816,6 +2844,7 @@ export class Pipeline {
   private clearPendingContinuityGate(): void {
     this.pendingContinuityAudit = undefined;
     this.pendingContinuityPreflightWarnings = [];
+    this.pendingCpfMaskStatusUpdates = [];
     this.pendingContinuityFailure = undefined;
     this.pendingContinuityFailureCacheEntries = [];
     this.continuitySkipped = false;
@@ -2830,6 +2859,172 @@ export class Pipeline {
     this._nextChapterCaDue = false;
     this._caWarnBlockOverridden = false;
     this._caUnavailableOverridden = false;
+  }
+
+  private prepareContinuityPreflightWarnings(
+    preflightWarnings: ReadonlyArray<StoryConflictWarning>,
+  ): StoryConflictWarning[] {
+    const masks = this.state.cpfSuppressionMasks ?? [];
+    if (masks.length === 0) {
+      return [...preflightWarnings];
+    }
+
+    const filterResult = applyCpfMasks(preflightWarnings, masks);
+    const expiredMasks = expireMasks(masks, {
+      currentChapter: this.chapter(),
+      matchedMaskIds: new Set(filterResult.maskedRepeats.map((repeat) => repeat.maskId)),
+      cpfPassCompleted: true,
+    });
+    this.queueCpfMaskStatusUpdates(
+      expiredMasks.flatMap((mask, index) => {
+        const current = masks[index];
+        return current && current.status !== mask.status
+          ? [{ maskId: mask.maskId, status: mask.status }]
+          : [];
+      }),
+    );
+    return filterResult.displayed;
+  }
+
+  private queueCpfMaskStatusUpdates(updates: ReadonlyArray<CpfMaskStatusUpdate>): void {
+    if (updates.length === 0) return;
+    const byMaskId = new Map(
+      this.pendingCpfMaskStatusUpdates.map((update) => [update.maskId, update]),
+    );
+    for (const update of updates) {
+      byMaskId.set(update.maskId, update);
+    }
+    this.pendingCpfMaskStatusUpdates = [...byMaskId.values()];
+  }
+
+  private buildCpfMaskWritebackDelta(
+    state: RuntimeState,
+    committedReview: ContinuityAuditReview | undefined,
+    preflightWarnings: ReadonlyArray<StoryConflictWarning>,
+    chapterNumber: number,
+  ): RuntimeStateDelta | undefined {
+    const originalMasks = state.cpfSuppressionMasks ?? [];
+    const masksById = new Map(originalMasks.map((mask) => [mask.maskId, mask]));
+
+    for (const update of this.pendingCpfMaskStatusUpdates) {
+      const current = masksById.get(update.maskId);
+      if (current && current.status !== update.status) {
+        masksById.set(update.maskId, { ...current, status: update.status });
+      }
+    }
+
+    const newMasks = committedReview
+      ? this.createCpfMasksForSettledReview(
+        committedReview,
+        preflightWarnings,
+        chapterNumber,
+      )
+      : [];
+    for (const mask of newMasks) {
+      for (const existing of masksById.values()) {
+        if (shouldSupersedeMask(existing, mask)) {
+          masksById.set(existing.maskId, { ...existing, status: "superseded" });
+        }
+      }
+      masksById.set(mask.maskId, mask);
+    }
+
+    const originalMaskById = new Map(originalMasks.map((mask) => [mask.maskId, mask]));
+    const maskUpserts = [...masksById.values()].filter((mask) => {
+      const original = originalMaskById.get(mask.maskId);
+      return original === undefined
+        || original.status !== mask.status
+        || original.writebackRejected !== mask.writebackRejected;
+    });
+
+    const originalPatches = state.ruleWritebackPatches ?? [];
+    let registeredPatches: RuleWritebackPatch[] = [...originalPatches];
+    for (const mask of newMasks) {
+      registeredPatches = registerPatch(
+        generateWritebackPatch(mask, { entityVersion: 0, entityHash: "" }),
+        registeredPatches,
+      );
+    }
+    const originalPatchById = new Map(originalPatches.map((patch) => [patch.id, patch]));
+    const patchUpserts = registeredPatches.filter((patch) => {
+      const original = originalPatchById.get(patch.id);
+      return original === undefined
+        || original.status !== patch.status
+        || !sameStringArray(original.supersedesPatchIds, patch.supersedesPatchIds);
+    });
+
+    if (maskUpserts.length === 0 && patchUpserts.length === 0) {
+      return undefined;
+    }
+    return {
+      chapter: chapterNumber,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      ...(maskUpserts.length > 0
+        ? {
+          cpfSuppressionMaskOps: {
+            upsert: maskUpserts,
+            setStatus: [],
+          },
+        }
+        : {}),
+      ...(patchUpserts.length > 0
+        ? {
+          ruleWritebackPatchOps: {
+            upsert: patchUpserts,
+            setStatus: [],
+          },
+        }
+        : {}),
+      notes: [],
+    };
+  }
+
+  private createCpfMasksForSettledReview(
+    review: ContinuityAuditReview,
+    preflightWarnings: ReadonlyArray<StoryConflictWarning>,
+    chapterNumber: number,
+  ): CpfSuppressionMask[] {
+    if (!isContinuitySettled(review)) return [];
+
+    const acceptancesByIssueId = new Map(
+      review.acceptances.map((acceptance) => [acceptance.issueId, acceptance]),
+    );
+    const settledIssues = continuityBlockingIssues(review).filter((issue) =>
+      acceptancesByIssueId.has(issue.id),
+    );
+    const usedWarningIds = new Set<string>();
+    const masks: CpfSuppressionMask[] = [];
+    for (const issue of settledIssues) {
+      const warning = findCpfWarningForIssue(
+        issue,
+        preflightWarnings.filter((candidate) => !usedWarningIds.has(candidate.id)),
+        settledIssues.length,
+      );
+      if (!warning) continue;
+
+      usedWarningIds.add(warning.id);
+      const acceptance = acceptancesByIssueId.get(issue.id);
+      masks.push({
+        maskId: genId("cpf_mask"),
+        issueFingerprint: {
+          kind: issue.kind,
+          subject: warning.subject,
+          predicateFamily: warning.predicateFamily,
+          scope: {
+            fromChapter: review.chapterRange.from,
+            toChapter: review.chapterRange.to,
+          },
+        },
+        sourceReviewId: review.reviewId,
+        sourceIssueId: issue.id,
+        settledAt: acceptance?.createdAt ?? nowIso(),
+        chapterAtCreation: chapterNumber,
+        writebackRejected: false,
+        status: "active",
+      });
+    }
+    return masks;
   }
 
   private releasePendingDecisionOnCaPass(
@@ -2878,6 +3073,83 @@ export class Pipeline {
         text: `第${fact.sourceChapter}章 ${fact.subject} ${fact.predicate} ${fact.object}`,
       }));
   }
+}
+
+function findCpfWarningForIssue(
+  issue: ContinuityAuditIssue,
+  warnings: ReadonlyArray<StoryConflictWarning>,
+  settledIssueCount: number,
+): StoryConflictWarning | undefined {
+  const compatibleWarnings = warnings.filter((warning) =>
+    warning.kind === cpfWarningKindForContinuityIssue(issue.kind),
+  );
+  return compatibleWarnings.find((warning) => warning.id === issue.id)
+    ?? compatibleWarnings.find((warning) => warningSharesRelatedFact(warning, issue))
+    ?? compatibleWarnings.find((warning) => warningMatchesPreflightEvidence(warning, issue))
+    ?? (settledIssueCount === 1 && compatibleWarnings.length === 1
+      ? compatibleWarnings[0]
+      : undefined);
+}
+
+function cpfWarningKindForContinuityIssue(
+  kind: ContinuityAuditIssue["kind"],
+): StoryConflictWarning["kind"] {
+  return kind === "missing_transition" || kind === "hook_debt"
+    ? "missing_transition"
+    : "exclusive_state_overlap";
+}
+
+function warningSharesRelatedFact(
+  warning: StoryConflictWarning,
+  issue: ContinuityAuditIssue,
+): boolean {
+  const relatedFactIds = issue.relatedFactIds ?? [];
+  if (relatedFactIds.length === 0) return false;
+  const warningFactIds = new Set([...warning.oldFactIds, ...warning.newFactIds]);
+  return relatedFactIds.some((id) => warningFactIds.has(id));
+}
+
+function warningMatchesPreflightEvidence(
+  warning: StoryConflictWarning,
+  issue: ContinuityAuditIssue,
+): boolean {
+  return issue.evidence.some((evidence) =>
+    evidence.source === "preflight"
+    && evidence.quote !== undefined
+    && (
+      evidence.quote.includes(warning.id)
+      || evidence.quote.includes(warning.subject)
+      || evidence.quote.includes(warning.predicateFamily)
+    ),
+  );
+}
+
+function shouldSupersedeMask(
+  existing: CpfSuppressionMask,
+  next: CpfSuppressionMask,
+): boolean {
+  return existing.status === "active"
+    && existing.maskId !== next.maskId
+    && existing.issueFingerprint.subject === next.issueFingerprint.subject
+    && existing.issueFingerprint.predicateFamily === next.issueFingerprint.predicateFamily
+    && maskScopesOverlap(existing, next);
+}
+
+function maskScopesOverlap(left: CpfSuppressionMask, right: CpfSuppressionMask): boolean {
+  const leftScope = left.issueFingerprint.scope;
+  const rightScope = right.issueFingerprint.scope;
+  return leftScope.fromChapter <= rightScope.toChapter
+    && rightScope.fromChapter <= leftScope.toChapter;
+}
+
+function sameStringArray(
+  left: ReadonlyArray<string> | undefined,
+  right: ReadonlyArray<string> | undefined,
+): boolean {
+  const leftValues = left ?? [];
+  const rightValues = right ?? [];
+  return leftValues.length === rightValues.length
+    && leftValues.every((value, index) => rightValues[index] === value);
 }
 
 function continuityFailureClass(e: unknown): ContinuityAuditFailureClass {
