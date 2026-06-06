@@ -390,6 +390,36 @@ const baseProposal: PredicateKeywordProposal = {
 };
 
 describe("p7-2-ad applyDelta continuity audit ops", () => {
+  it("preserves continuity interval tuning fields across unrelated deltas", () => {
+    const start = {
+      ...emptyRuntimeState(),
+      consecutiveContinuityPasses: 3,
+      continuityIntervalOverride: 15,
+      continuityIntervalSuggestions: [
+        {
+          id: "cis-1",
+          kind: "continuity_interval_suggestion" as const,
+          status: "pending" as const,
+          triggerPasses: 3,
+          currentIntervalChapters: 10,
+          suggestedIntervalChapters: 15,
+          createdAt: "2026-06-06T00:00:00.000Z",
+        },
+      ],
+    };
+
+    const next = applyDelta(start, {
+      chapter: 50,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+    });
+
+    expect(next.consecutiveContinuityPasses).toBe(3);
+    expect(next.continuityIntervalOverride).toBe(15);
+    expect(next.continuityIntervalSuggestions).toHaveLength(1);
+  });
+
   it("upserts a review then replaces by reviewId", () => {
     const s1 = applyDelta(emptyRuntimeState(), {
       chapter: 50, summaryAppends: [], summaryConsolidations: [], notes: [],

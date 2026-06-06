@@ -12,9 +12,11 @@
 
 import { z } from "zod";
 import {
+  CONTINUITY_AUDIT_SCHEDULE_BOUNDS,
   ContinuityAcceptanceSchema,
   ContinuityAuditCacheEntrySchema,
   ContinuityAuditReviewSchema,
+  ContinuityIntervalSuggestionSchema,
   PredicateKeywordProposalSchema,
   PredicateKeywordProposalStatusSchema,
 } from "./continuity-audit.js";
@@ -445,6 +447,31 @@ export const RuntimeStateSchema = z.object({
    * the schedule due-check; clamped on rewind. Absent until the first audit.
    */
   lastValidContinuityAuditChapter: z.number().int().nonnegative().optional(),
+
+  /**
+   * p7-2-ad: consecutive valid, non-blocking continuity gate passes for the
+   * current book. Used to suggest a larger per-book audit interval.
+   */
+  consecutiveContinuityPasses: z.number().int().nonnegative().default(0),
+
+  /**
+   * p7-2-ad: per-book override. Effective interval is
+   * `continuityIntervalOverride ?? global/default interval`.
+   */
+  continuityIntervalOverride: z
+    .number()
+    .int()
+    .min(1)
+    .max(CONTINUITY_AUDIT_SCHEDULE_BOUNDS.maxIntervalChapters)
+    .optional(),
+
+  /**
+   * p7-2-ad: durable interval suggestion notifications, pending until the
+   * author accepts/dismisses them.
+   */
+  continuityIntervalSuggestions: z
+    .array(ContinuityIntervalSuggestionSchema)
+    .default([]),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -635,6 +662,8 @@ export function emptyRuntimeState(): RuntimeState {
     continuityAuditCache: [],
     predicateKeywordProposals: [],
     // lastValidContinuityAuditChapter intentionally omitted (optional/undefined).
+    consecutiveContinuityPasses: 0,
+    continuityIntervalSuggestions: [],
   };
 }
 

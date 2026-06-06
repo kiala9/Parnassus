@@ -60,6 +60,9 @@ export function applyDelta(
     continuityAuditCache: [...(current.continuityAuditCache ?? [])],
     predicateKeywordProposals: [...(current.predicateKeywordProposals ?? [])],
     lastValidContinuityAuditChapter: current.lastValidContinuityAuditChapter,
+    consecutiveContinuityPasses: current.consecutiveContinuityPasses ?? 0,
+    continuityIntervalOverride: current.continuityIntervalOverride,
+    continuityIntervalSuggestions: [...(current.continuityIntervalSuggestions ?? [])],
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later

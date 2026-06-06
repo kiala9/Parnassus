@@ -236,6 +236,23 @@ export type RouterDecisionReason = z.infer<typeof RouterDecisionReasonSchema>;
 export type RouterDecisionEvent = z.infer<typeof RouterDecisionEventSchema>;
 
 // ---------------------------------------------------------------------------
+// Continuity interval suggestion (durable notification mirror)
+// ---------------------------------------------------------------------------
+
+export const ContinuityIntervalSuggestionEventSchema = z.object({
+  type: z.literal("continuity.intervalSuggestion"),
+  ...BaseEventFields,
+  suggestionId: z.string(),
+  consecutivePasses: z.number().int().positive(),
+  currentIntervalChapters: z.number().int().positive(),
+  suggestedIntervalChapters: z.number().int().positive(),
+});
+
+export type ContinuityIntervalSuggestionEvent = z.infer<
+  typeof ContinuityIntervalSuggestionEventSchema
+>;
+
+// ---------------------------------------------------------------------------
 // Discriminated union
 // ---------------------------------------------------------------------------
 
@@ -251,6 +268,7 @@ export const MusesEventSchema = z.discriminatedUnion("type", [
   SnapshotEventSchema,
   StyleDriftEventSchema,
   RouterDecisionEventSchema,
+  ContinuityIntervalSuggestionEventSchema,
 ]);
 
 export type MusesEvent = z.infer<typeof MusesEventSchema>;

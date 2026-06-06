@@ -9,6 +9,7 @@ import {
   isContinuitySettled,
   ContinuityAuditCacheEntrySchema,
   ContinuityAuditFailureClassSchema,
+  ContinuityIntervalSuggestionSchema,
   PredicateKeywordProposalSchema,
 } from "./continuity-audit.js";
 import { AgentNameSchema } from "./agent.js";
@@ -366,6 +367,23 @@ describe("predicate keyword proposals (Ship 5.1)", () => {
   });
 });
 
+describe("continuity interval suggestions", () => {
+  it("round-trips a durable interval suggestion notification", () => {
+    const suggestion = ContinuityIntervalSuggestionSchema.parse({
+      id: "cis-1",
+      kind: "continuity_interval_suggestion",
+      status: "pending",
+      triggerPasses: 3,
+      currentIntervalChapters: 10,
+      suggestedIntervalChapters: 20,
+      createdAt: "2026-06-06T00:00:00.000Z",
+    });
+
+    expect(suggestion.status).toBe("pending");
+    expect(suggestion.suggestedIntervalChapters).toBe(20);
+  });
+});
+
 describe("auditor-consistency routable slot (Ship 1, additive)", () => {
   it("AgentNameSchema accepts the two new names", () => {
     expect(AgentNameSchema.parse("auditor-consistency")).toBe("auditor-consistency");
@@ -435,6 +453,9 @@ describe("continuity audit RuntimeState buckets (Ship 1)", () => {
     expect(s.continuityAuditCache).toEqual([]);
     expect(s.predicateKeywordProposals).toEqual([]);
     expect(s.lastValidContinuityAuditChapter).toBeUndefined();
+    expect(s.consecutiveContinuityPasses).toBe(0);
+    expect(s.continuityIntervalOverride).toBeUndefined();
+    expect(s.continuityIntervalSuggestions).toEqual([]);
   });
 
   it("loads a pre-feature snapshot (no continuity fields) with defaults", () => {
@@ -442,10 +463,16 @@ describe("continuity audit RuntimeState buckets (Ship 1)", () => {
     delete old.continuityAuditReviews;
     delete old.continuityAuditCache;
     delete old.predicateKeywordProposals;
+    delete old.consecutiveContinuityPasses;
+    delete old.continuityIntervalOverride;
+    delete old.continuityIntervalSuggestions;
     const parsed = RuntimeStateSchema.parse(old);
     expect(parsed.continuityAuditReviews).toEqual([]);
     expect(parsed.continuityAuditCache).toEqual([]);
     expect(parsed.predicateKeywordProposals).toEqual([]);
+    expect(parsed.consecutiveContinuityPasses).toBe(0);
+    expect(parsed.continuityIntervalOverride).toBeUndefined();
+    expect(parsed.continuityIntervalSuggestions).toEqual([]);
   });
 
   it("delta carries continuity review + cache ops", () => {

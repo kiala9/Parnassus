@@ -70,6 +70,28 @@ export function validateContinuityInterval(input: number): ScheduleValidationRes
   };
 }
 
+export const ContinuityIntervalSuggestionSchema = z.object({
+  id: z.string(),
+  kind: z.literal("continuity_interval_suggestion"),
+  status: z.enum(["pending", "accepted", "dismissed"]).default("pending"),
+  triggerPasses: z.number().int().positive(),
+  currentIntervalChapters: z
+    .number()
+    .int()
+    .min(1)
+    .max(CONTINUITY_AUDIT_SCHEDULE_BOUNDS.maxIntervalChapters),
+  suggestedIntervalChapters: z
+    .number()
+    .int()
+    .min(1)
+    .max(CONTINUITY_AUDIT_SCHEDULE_BOUNDS.maxIntervalChapters),
+  createdAt: z.string(),
+  decidedAt: z.string().optional(),
+});
+export type ContinuityIntervalSuggestion = z.infer<
+  typeof ContinuityIntervalSuggestionSchema
+>;
+
 // ---------------------------------------------------------------------------
 // Issues — what the LLM continuity auditor reports (spec §9).
 // ---------------------------------------------------------------------------

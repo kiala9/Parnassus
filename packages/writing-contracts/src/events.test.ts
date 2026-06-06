@@ -29,3 +29,21 @@ describe("PM-5b taste.lifecycle event", () => {
     expect(ev.type).toBe("taste.lifecycle");
   });
 });
+
+describe("P7-2-ad continuity interval suggestion event", () => {
+  it("parses in the MusesEvent union", () => {
+    const ev = MusesEventSchema.parse({
+      type: "continuity.intervalSuggestion",
+      eventId: "e1",
+      timestamp: "2026-06-06T00:00:00Z",
+      bookId: "b1",
+      chapter: 30,
+      suggestionId: "cis-1",
+      consecutivePasses: 3,
+      currentIntervalChapters: 10,
+      suggestedIntervalChapters: 20,
+    });
+
+    expect(ev.type).toBe("continuity.intervalSuggestion");
+  });
+});

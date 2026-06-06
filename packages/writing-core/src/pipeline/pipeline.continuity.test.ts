@@ -237,6 +237,23 @@ describe("Pipeline continuity gate scheduling (Ship 3.2)", () => {
     expect(buildPipeline({ initialState: stateAt(9, 0) }).isContinuityAuditDue()).toBe(false);
   });
 
+  it("uses a per-book interval override before the global interval", () => {
+    const initialState = {
+      ...stateAt(13, 10),
+      continuityIntervalOverride: 3,
+    } as unknown as RuntimeState;
+
+    expect(buildPipeline({ initialState, intervalChapters: 10 }).isContinuityAuditDue()).toBe(true);
+  });
+
+  it("setContinuityInterval updates the live global interval without private casts", () => {
+    const pipeline = buildPipeline({ initialState: stateAt(4, 0), intervalChapters: 10 });
+
+    (pipeline as unknown as { setContinuityInterval(n: number): void }).setContinuityInterval(4);
+
+    expect(pipeline.isContinuityAuditDue()).toBe(true);
+  });
+
   it("window spans marker+1 .. current chapter", () => {
     expect(buildPipeline({ initialState: stateAt(50, 40), intervalChapters: 10 }).continuityAuditWindow())
       .toEqual({ from: 41, to: 50 });
@@ -569,6 +586,7 @@ describe("Pipeline continuity approve and rewind integration (Ship 3.5)", () => 
     const next = pipeline.approve();
 
     expect(next.lastValidContinuityAuditChapter).toBe(10);
+    expect(next.consecutiveContinuityPasses).toBe(1);
     expect(next.continuityAuditReviews).toHaveLength(1);
     expect(next.continuityAuditCache).toMatchObject([
       {
@@ -581,13 +599,58 @@ describe("Pipeline continuity approve and rewind integration (Ship 3.5)", () => 
     expect(pendingReview(pipeline)).toBeUndefined();
   });
 
+  it("emits a durable interval suggestion after three consecutive passing audits", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange),
+    );
+    const pipeline = buildPipeline({
+      initialState: {
+        ...stateAt(30, 20),
+        consecutiveContinuityPasses: 2,
+      } as unknown as RuntimeState,
+      registry,
+      intervalChapters: 10,
+    });
+    parkAtDecisions(pipeline, 30);
+    await pipeline.runContinuityGate([]);
+
+    const next = pipeline.approve();
+
+    expect(next.consecutiveContinuityPasses).toBe(3);
+    expect(next.continuityIntervalSuggestions).toHaveLength(1);
+    expect(next.continuityIntervalSuggestions[0]).toMatchObject({
+      kind: "continuity_interval_suggestion",
+      status: "pending",
+      triggerPasses: 3,
+      currentIntervalChapters: 10,
+      suggestedIntervalChapters: 20,
+    });
+    expect(pipeline.eventBus.historyOf("continuity.intervalSuggestion")).toMatchObject([
+      {
+        type: "continuity.intervalSuggestion",
+        suggestionId: next.continuityIntervalSuggestions[0]!.id,
+        consecutivePasses: 3,
+        currentIntervalChapters: 10,
+        suggestedIntervalChapters: 20,
+      },
+    ]);
+  });
+
   it("persists accepted block reviews with their cache entry and marker on approve", async () => {
     const registry = new AgentRegistry();
     registerContinuityAuditor(
       registry,
       (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-block")]),
     );
-    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    const pipeline = buildPipeline({
+      initialState: {
+        ...stateAt(10, 0),
+        consecutiveContinuityPasses: 2,
+      } as unknown as RuntimeState,
+      registry,
+    });
     parkAtDecisions(pipeline, 10);
     await pipeline.runContinuityGate([]);
     pipeline.acceptContinuityIssue("ci-block", "acceptable retcon", "author");
@@ -595,6 +658,7 @@ describe("Pipeline continuity approve and rewind integration (Ship 3.5)", () => 
     const next = pipeline.approve();
 
     expect(next.lastValidContinuityAuditChapter).toBe(10);
+    expect(next.consecutiveContinuityPasses).toBe(0);
     expect(next.continuityAuditReviews[0]!.acceptances).toHaveLength(1);
     expect(next.continuityAuditCache[0]).toMatchObject({
       reviewId: next.continuityAuditReviews[0]!.reviewId,
@@ -609,7 +673,13 @@ describe("Pipeline continuity approve and rewind integration (Ship 3.5)", () => 
       registry,
       (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-block")]),
     );
-    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    const pipeline = buildPipeline({
+      initialState: {
+        ...stateAt(10, 0),
+        consecutiveContinuityPasses: 2,
+      } as unknown as RuntimeState,
+      registry,
+    });
     parkAtDecisions(pipeline, 10);
     await pipeline.runContinuityGate([]);
 
@@ -629,6 +699,7 @@ describe("Pipeline continuity approve and rewind integration (Ship 3.5)", () => 
     const next = pipeline.approve();
 
     expect(next.lastValidContinuityAuditChapter).toBe(10);
+    expect(next.consecutiveContinuityPasses).toBe(0);
     expect(next.continuityAuditReviews).toHaveLength(0);
     expect(next.continuityAuditCache).toEqual(
       expect.arrayContaining([

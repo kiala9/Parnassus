@@ -40,6 +40,7 @@ import {
   continuityBlockingIssues,
   isContinuitySettled,
   isBlankBook,
+  validateContinuityInterval,
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
 import type { Router } from "../routing/router.js";
@@ -261,7 +262,7 @@ export class Pipeline {
   private pendingContinuityFailureCacheEntries: ContinuityAuditCacheEntry[] = [];
   private continuitySkipped = false;
   private continuitySkipReason: string | undefined = undefined;
-  private readonly continuityAuditIntervalChapters: number;
+  private continuityAuditIntervalChapters: number;
 
   constructor(options: PipelineOptions) {
     this.bus = options.bus;
@@ -294,13 +295,98 @@ export class Pipeline {
    */
   isContinuityAuditDue(): boolean {
     const lastValid = this.state.lastValidContinuityAuditChapter ?? 0;
-    return this.chapter() - lastValid >= this.continuityAuditIntervalChapters;
+    return this.chapter() - lastValid >= this.effectiveContinuityAuditInterval();
+  }
+
+  setContinuityInterval(intervalChapters: number): void {
+    this.continuityAuditIntervalChapters =
+      validateContinuityInterval(intervalChapters).value;
   }
 
   /** p7-2-ad: the chapter window a due continuity audit must cover. */
   continuityAuditWindow(): { from: number; to: number } {
     const lastValid = this.state.lastValidContinuityAuditChapter ?? 0;
     return { from: Math.max(1, lastValid + 1), to: this.chapter() };
+  }
+
+  private effectiveContinuityAuditIntervalFor(state: RuntimeState): number {
+    return state.continuityIntervalOverride ?? this.continuityAuditIntervalChapters;
+  }
+
+  private effectiveContinuityAuditInterval(): number {
+    return this.effectiveContinuityAuditIntervalFor(this.state);
+  }
+
+  private withContinuityPassOutcome(
+    state: RuntimeState,
+    passed: boolean,
+    chapter: number,
+  ): {
+    readonly state: RuntimeState;
+    readonly event?: Parameters<EventBus["emit"]>[0];
+  } {
+    if (!passed) {
+      return {
+        state: {
+          ...state,
+          consecutiveContinuityPasses: 0,
+        },
+      };
+    }
+
+    const consecutivePasses = (state.consecutiveContinuityPasses ?? 0) + 1;
+    let next: RuntimeState = {
+      ...state,
+      consecutiveContinuityPasses: consecutivePasses,
+    };
+    const currentIntervalChapters = this.effectiveContinuityAuditIntervalFor(next);
+    const maxIntervalChapters = CONTINUITY_AUDIT_SCHEDULE_BOUNDS.maxIntervalChapters;
+    const hasPendingSuggestion = (next.continuityIntervalSuggestions ?? []).some(
+      (suggestion) => suggestion.status === "pending",
+    );
+    if (
+      consecutivePasses < CONTINUITY_INTERVAL_SUGGESTION_PASS_THRESHOLD
+      || currentIntervalChapters >= maxIntervalChapters
+      || hasPendingSuggestion
+    ) {
+      return { state: next };
+    }
+
+    const timestamp = nowIso();
+    const suggestedIntervalChapters = Math.min(
+      maxIntervalChapters,
+      Math.max(currentIntervalChapters + 1, currentIntervalChapters * 2),
+    );
+    const suggestion = {
+      id: genId("cis"),
+      kind: "continuity_interval_suggestion" as const,
+      status: "pending" as const,
+      triggerPasses: consecutivePasses,
+      currentIntervalChapters,
+      suggestedIntervalChapters,
+      createdAt: timestamp,
+    };
+    next = {
+      ...next,
+      continuityIntervalSuggestions: [
+        ...(next.continuityIntervalSuggestions ?? []),
+        suggestion,
+      ],
+    };
+    return {
+      state: next,
+      event: {
+        type: "continuity.intervalSuggestion",
+        eventId: genId("cis_evt"),
+        timestamp,
+        bookId: this.bookId,
+        chapter,
+        suggestionId: suggestion.id,
+        consecutivePasses,
+        currentIntervalChapters,
+        suggestedIntervalChapters,
+      },
+    };
   }
 
   async runContinuityGate(
@@ -1376,6 +1462,7 @@ export class Pipeline {
       generatedBy: provenance,
     });
     const chapterNumber = this.chapter();
+    let intervalSuggestionEvent: Parameters<EventBus["emit"]>[0] | undefined;
     if (this.pendingContinuityFailureCacheEntries.length > 0) {
       newState = applyDelta(newState, {
         chapter: chapterNumber,
@@ -1409,6 +1496,13 @@ export class Pipeline {
         notes: [],
       });
       newState = { ...newState, lastValidContinuityAuditChapter: chapterNumber };
+      const passUpdate = this.withContinuityPassOutcome(
+        newState,
+        continuityBlockingIssues(this.pendingContinuityAudit).length === 0,
+        chapterNumber,
+      );
+      newState = passUpdate.state;
+      intervalSuggestionEvent = passUpdate.event;
     } else if (this.pendingContinuityFailure !== undefined && this.continuitySkipped) {
       newState = applyDelta(newState, {
         chapter: chapterNumber,
@@ -1431,9 +1525,17 @@ export class Pipeline {
         },
         notes: [],
       });
-      newState = { ...newState, lastValidContinuityAuditChapter: chapterNumber };
+      newState = {
+        ...newState,
+        lastValidContinuityAuditChapter: chapterNumber,
+        consecutiveContinuityPasses: 0,
+      };
     }
     this.state = newState;
+
+    if (intervalSuggestionEvent) {
+      this.bus.emit(intervalSuggestionEvent);
+    }
 
     this.bus.emit({
       type: "proposal.lifecycle",
@@ -2375,6 +2477,8 @@ function continuityFailureClass(e: unknown): ContinuityAuditFailureClass {
   return "provider_failure";
 }
 
+const CONTINUITY_INTERVAL_SUGGESTION_PASS_THRESHOLD = 3;
+
 function curatorIssueKey(reviewId: string, issueId: string): string {
   return `${reviewId}\u0000${issueId}`;
 }
@@ -2574,5 +2678,7 @@ function emptyState(): RuntimeState {
     continuityAuditCache: [],
     predicateKeywordProposals: [],
     // lastValidContinuityAuditChapter intentionally omitted (optional/undefined).
+    consecutiveContinuityPasses: 0,
+    continuityIntervalSuggestions: [],
   };
 }
