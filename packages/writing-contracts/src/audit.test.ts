@@ -79,10 +79,14 @@ describe("ReviseIssueRouting types", () => {
       description: "character age mismatch",
       repairLevel: "continuity_patch",
       majorCategory: "continuity",
+      replanTrigger: "plan_fact_conflict",
+      spanHash: "span-abc",
       userAdded: false,
     });
     expect(withRouting.repairLevel).toBe("continuity_patch");
     expect(withRouting.majorCategory).toBe("continuity");
+    expect(withRouting.replanTrigger).toBe("plan_fact_conflict");
+    expect(withRouting.spanHash).toBe("span-abc");
     expect(withRouting.userAdded).toBe(false);
   });
 
@@ -95,6 +99,8 @@ describe("ReviseIssueRouting types", () => {
     });
     expect(plain.repairLevel).toBeUndefined();
     expect(plain.majorCategory).toBeUndefined();
+    expect(plain.replanTrigger).toBeUndefined();
+    expect(plain.spanHash).toBeUndefined();
     expect(plain.userAdded).toBeUndefined();
   });
 

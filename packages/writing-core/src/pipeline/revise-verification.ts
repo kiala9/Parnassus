@@ -9,6 +9,7 @@ export function determineVerificationLevel(ctx: {
   hasBroaderRewrite?: boolean;
   hasRepeatedVerifyFailure?: boolean;
   largeDiffThreshold?: boolean;
+  largeDeletionAcknowledged?: boolean;
 }): VerificationLevel {
   // Full audit triggers
   if (ctx.hasBroaderRewrite) return "full_audit";
@@ -17,6 +18,8 @@ export function determineVerificationLevel(ctx: {
   if (ctx.selectedIssues.some((i) => i.repairLevel === "replan_required")) {
     return "full_audit";
   }
+
+  if (ctx.largeDeletionAcknowledged) return "full_regression_scan";
 
   // Cross >= 2 major categories → full regression scan
   const categories = new Set(
@@ -56,7 +59,8 @@ export function targetedVerification(
   // Nearby recurrence: same majorCategory issue in the vicinity
   const nearbyRecurrence = newIssues.some((ni) => {
     if (ni.id === originalIssue.id) return false;
-    if (ni.majorCategory === undefined || ni.majorCategory !== originalIssue.majorCategory) return false;
+    if (!sameVerificationCategory(ni, originalIssue)) return false;
+    if (!sameSeverity(ni, originalIssue)) return false;
     // If we have paragraph indices, check locality
     if (ctx.originalParagraphIndex !== undefined && ni.paragraphIndex !== undefined) {
       return Math.abs(ni.paragraphIndex - ctx.originalParagraphIndex) <= ctx.nearbyRecurrenceWindow;
@@ -70,10 +74,10 @@ export function targetedVerification(
     if (ni.id === originalIssue.id) return true;
     // Fingerprint match: same type + category + span hash
     return (
-      ni.majorCategory === originalIssue.majorCategory
+      sameVerificationCategory(ni, originalIssue)
       && ni.dimension === originalIssue.dimension
       && ctx.originalSpanHash !== ""
-      && (ni as { spanHash?: string }).spanHash === ctx.originalSpanHash
+      && ni.spanHash === ctx.originalSpanHash
     );
   });
 
@@ -85,4 +89,18 @@ export function targetedVerification(
     spanGuardFired,
     ...(spanGuardFired ? { escalation: "full_regression_scan" as const } : {}),
   };
+}
+
+function sameVerificationCategory(left: AuditIssue, right: AuditIssue): boolean {
+  const leftCategory = verificationCategory(left);
+  const rightCategory = verificationCategory(right);
+  return leftCategory !== undefined && leftCategory === rightCategory;
+}
+
+function verificationCategory(issue: AuditIssue): string | undefined {
+  return issue.majorCategory ?? issue.dimension ?? issue.module;
+}
+
+function sameSeverity(left: AuditIssue, right: AuditIssue): boolean {
+  return left.severity === right.severity;
 }

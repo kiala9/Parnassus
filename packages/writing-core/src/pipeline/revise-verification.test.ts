@@ -60,6 +60,22 @@ describe("determineVerificationLevel", () => {
     });
     expect(result).toBe("full_audit");
   });
+
+  it("upgrades acknowledged large deletions to full_regression_scan", () => {
+    const result = determineVerificationLevel({
+      selectedIssues: [makeIssue({})],
+      largeDeletionAcknowledged: true,
+    });
+    expect(result).toBe("full_regression_scan");
+  });
+
+  it("keeps full_audit above acknowledged large deletion when another full trigger applies", () => {
+    const result = determineVerificationLevel({
+      selectedIssues: [makeIssue({ repairLevel: "replan_required" })],
+      largeDeletionAcknowledged: true,
+    });
+    expect(result).toBe("full_audit");
+  });
 });
 
 describe("targetedVerification", () => {
@@ -101,6 +117,7 @@ describe("targetedVerification", () => {
       replacementRatio: 0.95,
     });
     expect(result.spanGuardFired).toBe(true);
+    expect(result.passed).toBe(false);
     expect(result.escalation).toBe("full_regression_scan");
   });
 
@@ -153,6 +170,62 @@ describe("targetedVerification", () => {
       replacementRatio: 0.3,
     });
     expect(result.nearbyRecurrence).toBe(true);
+    expect(result.passed).toBe(false);
+  });
+
+  it("detects nearby recurrence with dimension fallback when majorCategory is absent", () => {
+    const result = targetedVerification({
+      originalIssue: makeIssue({ id: "orig", dimension: "continuity", severity: "warn" }),
+      originalSpanHash: "abc",
+      originalParagraphIndex: 5,
+      newIssues: [
+        { ...makeIssue({ id: "near", dimension: "continuity", severity: "warn" }), paragraphIndex: 6 },
+      ],
+      nearbyRecurrenceWindow: 2,
+      replacementRatio: 0.3,
+    });
+
+    expect(result.nearbyRecurrence).toBe(true);
+    expect(result.passed).toBe(false);
+  });
+
+  it("does not count different-severity nearby issues as similar recurrence", () => {
+    const result = targetedVerification({
+      originalIssue: makeIssue({ majorCategory: "continuity", id: "orig", severity: "block" }),
+      originalSpanHash: "abc",
+      originalParagraphIndex: 5,
+      newIssues: [
+        { ...makeIssue({ majorCategory: "continuity", id: "near", severity: "info" }), paragraphIndex: 6 },
+      ],
+      nearbyRecurrenceWindow: 2,
+      replacementRatio: 0.3,
+    });
+
+    expect(result.nearbyRecurrence).toBe(false);
+    expect(result.passed).toBe(true);
+  });
+
+  it("fails when the original fingerprint recurs via spanHash", () => {
+    const result = targetedVerification({
+      originalIssue: makeIssue({
+        id: "orig",
+        majorCategory: "continuity",
+        dimension: "continuity",
+        spanHash: "span-1",
+      }),
+      originalSpanHash: "span-1",
+      newIssues: [
+        makeIssue({
+          id: "new",
+          majorCategory: "continuity",
+          dimension: "continuity",
+          spanHash: "span-1",
+        }),
+      ],
+      nearbyRecurrenceWindow: 2,
+      replacementRatio: 0.3,
+    });
+
     expect(result.passed).toBe(false);
   });
 });

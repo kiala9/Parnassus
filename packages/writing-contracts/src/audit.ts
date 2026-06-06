@@ -84,6 +84,13 @@ export const IssueMajorCategorySchema = z.enum([
 ]);
 export type IssueMajorCategory = z.infer<typeof IssueMajorCategorySchema>;
 
+export const ReplanTriggerSchema = z.enum([
+  "chapter_goal_conflict",
+  "transition_invalidates_action",
+  "plan_fact_conflict",
+]);
+export type ReplanTrigger = z.infer<typeof ReplanTriggerSchema>;
+
 export const AuditIssueSchema = z.object({
   id: z.string(), // stable per-issue id so UI can track selection
   severity: SeveritySchema,
@@ -107,6 +114,10 @@ export const AuditIssueSchema = z.object({
   // issue picker. All optional for back-compat with pre-P7 audit output.
   repairLevel: RepairLevelSchema.optional(),
   majorCategory: IssueMajorCategorySchema.optional(),
+  // Non-block issue shapes that still require planner-level repair.
+  replanTrigger: ReplanTriggerSchema.optional(),
+  // Stable hash of the source span used by targeted revise verification.
+  spanHash: z.string().optional(),
   // Marks issues added freeform by the user; excluded from auditor metrics.
   userAdded: z.boolean().optional(),
 });

@@ -61,8 +61,7 @@ describe("classifyRepairLevel", () => {
       userAdded: true,
       description: "这段需要改写",
     });
-    const level = classifyRepairLevel(issue);
-    expect(["textual_patch", "continuity_patch", "replan_required"]).toContain(level);
+    expect(classifyRepairLevel(issue)).toBe("continuity_patch");
   });
 
   it("classifies replan_required for block-severity structural issue", () => {
@@ -72,5 +71,44 @@ describe("classifyRepairLevel", () => {
       description: "章节结构冲突",
     }));
     expect(level).toBe("replan_required");
+  });
+
+  it("classifies replan_required for non-block chapter goal conflicts", () => {
+    const issue = makeIssue({
+      severity: "warn",
+      dimension: "continuity",
+      replanTrigger: "chapter_goal_conflict",
+      description: "本章目标和已知事实冲突",
+    });
+    expect(classifyRepairLevel(issue)).toBe("replan_required");
+  });
+
+  it("classifies replan_required for transition invalidating the chapter action", () => {
+    const issue = makeIssue({
+      severity: "warn",
+      module: "continuity",
+      replanTrigger: "transition_invalidates_action",
+      description: "缺失转场导致本章行动无法成立",
+    });
+    expect(classifyRepairLevel(issue)).toBe("replan_required");
+  });
+
+  it("classifies replan_required for plan-vs-facts conflicts", () => {
+    const issue = makeIssue({
+      severity: "warn",
+      module: "structural",
+      replanTrigger: "plan_fact_conflict",
+      description: "章纲动作和事实账本冲突",
+    });
+    expect(classifyRepairLevel(issue)).toBe("replan_required");
+  });
+
+  it("classifies replan_required for warn-severity structural major category", () => {
+    const issue = makeIssue({
+      severity: "warn",
+      majorCategory: "structural",
+      description: "结构性章纲冲突",
+    });
+    expect(classifyRepairLevel(issue)).toBe("replan_required");
   });
 });

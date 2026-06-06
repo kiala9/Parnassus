@@ -4,14 +4,22 @@ export function classifyRepairLevel(issue: AuditIssue): RepairLevel {
   // Trust existing classification if provided
   if (issue.repairLevel) return issue.repairLevel;
 
+  if (issue.replanTrigger) return "replan_required";
+
+  if (
+    issue.module === "structural"
+    || issue.dimension === "structural"
+    || issue.majorCategory === "structural"
+  ) {
+    return "replan_required";
+  }
+
   // block + continuity or structural → replan_required
   if (
     issue.severity === "block" &&
     (issue.module === "continuity"
       || issue.dimension === "continuity"
-      || issue.module === "structural"
-      || issue.dimension === "structural"
-      || issue.majorCategory === "structural")
+      || issue.majorCategory === "continuity")
   ) {
     return "replan_required";
   }
