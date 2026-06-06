@@ -1232,6 +1232,40 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       expect(next.consecutiveContinuityPasses).toBe(counterBefore);
     });
 
+    it("sidecar-only path persists review and updates counter", () => {
+      // Setup: pipeline at awaiting_decisions, sidecar review attached via
+      // attachCaResult, no runContinuityGate call → pendingContinuityAudit stays
+      // undefined. The new sidecar-only branch in approve() must persist the
+      // review and increment the counter.
+      const pipeline = buildPipeline({ initialState: stateAt(10, 0) });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      // Attach a passing sidecar review directly (old gate never runs)
+      const sidecarReview: ContinuityAuditReview = makeContinuityReview(
+        { from: 1, to: 10 },
+      );
+      pipeline.attachCaResult({ review: sidecarReview, token });
+      // attachCaResult auto-releases on pass, so _pendingAuditDecision.status = "released"
+      // No pendingContinuityAudit is set (old gate never ran)
+
+      const before = pipeline.consecutiveCaPasses();
+      const next = pipeline.approve();
+
+      // Review must be persisted in continuityAuditReviews
+      expect(next.continuityAuditReviews).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ reviewId: sidecarReview.reviewId }),
+        ]),
+      );
+      // lastValidContinuityAuditChapter must be updated
+      expect(next.lastValidContinuityAuditChapter).toBe(10);
+      // Counter must increment (clean pass, no overrides)
+      expect(next.consecutiveContinuityPasses).toBe(before + 1);
+    });
+
     it("sidecar state is cleared after approve", async () => {
       const registry = new AgentRegistry();
       registerContinuityAuditor(

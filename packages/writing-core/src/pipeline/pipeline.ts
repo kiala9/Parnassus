@@ -1732,7 +1732,11 @@ export class Pipeline {
       || (this.pendingContinuityFailure !== undefined && !this.continuitySkipped)
       || (this.isContinuityAuditDue()
         && this.pendingContinuityAudit === undefined
-        && this.pendingContinuityFailure === undefined)
+        && this.pendingContinuityFailure === undefined
+        // P7-3 sidecar-only: allow through when sidecar has an attached review or
+        // CA was overridden as unavailable (no old gate ran in either case).
+        && this._caAttempt?.status !== "attached"
+        && !this._caUnavailableOverridden)
     ) {
       throw new Error("Pipeline.approve: continuity gate unresolved");
     }
@@ -1827,6 +1831,52 @@ export class Pipeline {
         // a genuine skip (no sidecar override) resets the pass counter.
         ...(!this._caUnavailableOverridden ? { consecutiveContinuityPasses: 0 } : {}),
       };
+    } else if (
+      this._caAttempt?.status === "attached"
+      && this._caAttempt.review !== undefined
+    ) {
+      // P7-3 sidecar-only path: the sidecar ran instead of the old serial gate.
+      // Persist the sidecar review as the committed CA review + cache entry.
+      const sidecarReview = this._caAttempt.review;
+      newState = applyDelta(newState, {
+        chapter: chapterNumber,
+        summaryAppends: [],
+        summaryConsolidations: [],
+        continuityAuditReviewOps: {
+          upsert: [sidecarReview],
+          addAcceptance: [],
+        },
+        continuityAuditCacheOps: {
+          upsert: [
+            buildValidContinuityCacheEntry(
+              sidecarReview,
+              this.pendingContinuityPreflightWarnings,
+            ),
+          ],
+          setCuratorStatus: [],
+        },
+        notes: [],
+      });
+      newState = { ...newState, lastValidContinuityAuditChapter: chapterNumber };
+
+      // Counter logic: same as the pendingContinuityAudit branch
+      if (!this._caUnavailableOverridden) {
+        const caPassedClean =
+          sidecarReview.status === "passed"
+          && !this._caWarnBlockOverridden;
+        const passUpdate = this.withContinuityPassOutcome(
+          newState,
+          caPassedClean,
+          chapterNumber,
+        );
+        newState = passUpdate.state;
+        intervalSuggestionEvent = passUpdate.event;
+      }
+    } else if (this._caUnavailableOverridden) {
+      // P7-3: CA was unavailable and user overrode. No review to persist,
+      // but still mark lastValidContinuityAuditChapter so the next chapter
+      // advances. Counter is left unchanged (already handled by the flag).
+      newState = { ...newState, lastValidContinuityAuditChapter: chapterNumber };
     }
     this.state = newState;
 
