@@ -816,6 +816,12 @@ export interface RendererEvents {
     suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
     storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
     riskBrief: RiskBrief
+    /**
+     * Whether a continuity audit is due when this chapter reaches the decision
+     * point. The renderer holds the NAK StoryConflict cards when an audit is
+     * due (the audit becomes the sole authority); see story-conflict-visibility.
+     */
+    continuityAuditDue: boolean
   }
   'event:run-error': {
     runId: string

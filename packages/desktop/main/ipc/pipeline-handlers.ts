@@ -1844,6 +1844,7 @@ export async function runFullChapter(
             input.chapter,
             buildAuditGateSummary(currentAudit, view.prev, view.best),
             currentProposal,
+            pipeline.isContinuityAuditDue(),
           )
       forcedRunFromResume = false
 
@@ -2197,6 +2198,7 @@ async function waitForReviseGate(
   chapter: number,
   auditReport: AuditGateSummary,
   currentProposal: unknown,
+  continuityAuditDue: boolean,
 ): Promise<GateDecision> {
   return new Promise<GateDecision>((resolve) => {
     pendingReviseGates.set(runId, resolve)
@@ -2207,6 +2209,7 @@ async function waitForReviseGate(
       auditReport,
       storyConflictWarnings: storyConflicts.storyConflictWarnings,
       riskBrief: storyConflicts.riskBrief,
+      continuityAuditDue,
       // NOTE: vestigial renderer hint — the handler now builds the revise
       // input itself (audit-driven 'auto' mode); the renderer no longer
       // picks a mode. Kept at a contract-valid value; not consumed.

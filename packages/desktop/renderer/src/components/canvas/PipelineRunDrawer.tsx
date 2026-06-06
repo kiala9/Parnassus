@@ -11,6 +11,10 @@ import { SourcesSection } from './SourcesSection'
 import { ReviseGate } from './ReviseGate'
 import { ContinuityAuditGate } from './ContinuityAuditGate'
 import { StoryConflictCards } from './StoryConflictCards'
+import {
+  shouldShowStoryConflicts,
+  isContinuityAuditFailurePending,
+} from './story-conflict-visibility'
 import { PipelineCounters } from './PipelineCounters'
 import { useChapterCardData } from '../../hooks/use-chapter-card-data'
 import { usePipelineOutputs } from '../../hooks/use-pipeline-outputs'
@@ -309,7 +313,11 @@ function ChapterRunView({
         />
       )}
 
-      {state.storyConflictWarnings && state.storyConflictWarnings.length > 0 && (
+      {shouldShowStoryConflicts({
+        hasWarnings: (state.storyConflictWarnings?.length ?? 0) > 0,
+        continuityAuditDue: state.continuityAuditDue,
+        continuityAuditFailed: isContinuityAuditFailurePending(state.continuityGate?.pending),
+      }) && (
         <StoryConflictCards
           warnings={state.storyConflictWarnings}
           onResolve={() => {}}

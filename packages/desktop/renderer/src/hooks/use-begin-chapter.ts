@@ -55,6 +55,12 @@ export interface RunState {
    */
   storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
   riskBrief: RiskBrief
+  /**
+   * P7-2: whether a continuity audit is due at this chapter's decision point.
+   * When due, the audit is the sole authority and the NAK StoryConflict cards
+   * are held (see story-conflict-visibility). Set at the revise-gate surface.
+   */
+  continuityAuditDue: boolean
   error: { phase: string; message: string; retriable: boolean } | null
   chapterPath: string | null
 }
@@ -78,6 +84,7 @@ const INITIAL: RunState = {
   continuityGate: null,
   storyConflictWarnings: [],
   riskBrief: LOW_RISK_BRIEF,
+  continuityAuditDue: false,
   error: null,
   chapterPath: null,
 }
@@ -166,6 +173,7 @@ export function useBeginChapter() {
               reviseGate: r,
               storyConflictWarnings: r.storyConflictWarnings,
               riskBrief: r.riskBrief,
+              continuityAuditDue: r.continuityAuditDue,
             }
           : s,
       )
@@ -215,6 +223,7 @@ export function useBeginChapter() {
               chapter: e.chapter,
               reviseGate: null,
               continuityGate: null,
+              continuityAuditDue: false,
             }
           : s,
       )
