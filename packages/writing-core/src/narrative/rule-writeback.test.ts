@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { generateWritebackPatch } from "./rule-writeback.js";
-import type { CpfSuppressionMask } from "@muses/writing-contracts";
+import { generateWritebackPatch, applyPatch, rejectPatch, registerPatch } from "./rule-writeback.js";
+import type { CpfSuppressionMask, RuleWritebackPatch } from "@muses/writing-contracts";
 
 function makeMask(overrides?: Partial<CpfSuppressionMask>): CpfSuppressionMask {
   return {
@@ -20,6 +20,93 @@ function makeMask(overrides?: Partial<CpfSuppressionMask>): CpfSuppressionMask {
     ...overrides,
   };
 }
+
+function makePatch(overrides?: Partial<RuleWritebackPatch>): RuleWritebackPatch {
+  return {
+    id: "rwp-1",
+    targetStore: "book-rules",
+    scope: "book",
+    entityId: "张三",
+    ruleFamily: "location",
+    baseVersion: 0,
+    expectedEntityHash: "",
+    operations: [],
+    sourceMaskIds: ["mask-1"],
+    rationale: "test",
+    status: "pending",
+    createdAt: "2026-06-06T00:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("applyPatch", () => {
+  it("applies when pipeline idle and version matches", () => {
+    const patch = makePatch();
+    const result = applyPatch(patch, {
+      pipelineRunning: false,
+      currentVersion: 0,
+      currentEntityHash: "",
+    });
+    expect(result.patch.status).toBe("applied");
+  });
+
+  it("throws when pipeline is running", () => {
+    const patch = makePatch();
+    expect(() =>
+      applyPatch(patch, { pipelineRunning: true, currentVersion: 0, currentEntityHash: "" }),
+    ).toThrow("pipeline running");
+  });
+
+  it("throws on version mismatch", () => {
+    const patch = makePatch({ baseVersion: 0 });
+    expect(() =>
+      applyPatch(patch, { pipelineRunning: false, currentVersion: 1, currentEntityHash: "" }),
+    ).toThrow("version mismatch");
+  });
+
+  it("throws on entity hash mismatch", () => {
+    const patch = makePatch({ expectedEntityHash: "abc" });
+    expect(() =>
+      applyPatch(patch, { pipelineRunning: false, currentVersion: 0, currentEntityHash: "xyz" }),
+    ).toThrow("entity hash mismatch");
+  });
+});
+
+describe("rejectPatch", () => {
+  it("marks patch as rejected and mask as writebackRejected", () => {
+    const patch = makePatch();
+    const masks = [makeMask()];
+    const result = rejectPatch(patch, masks);
+    expect(result.patch.status).toBe("rejected");
+    const mask = result.masks.find((m) => m.maskId === "mask-1");
+    expect(mask?.writebackRejected).toBe(true);
+    expect(mask?.status).toBe("active"); // kept short-term
+  });
+});
+
+describe("registerPatch", () => {
+  it("supersedes older patch for same entity/family", () => {
+    const oldPatch = makePatch({ id: "rwp-old" });
+    const newPatch = makePatch({ id: "rwp-new" });
+    const result = registerPatch(newPatch, [oldPatch]);
+    expect(result.find((p) => p.id === "rwp-old")?.status).toBe("superseded");
+    expect(result.find((p) => p.id === "rwp-new")?.status).toBe("pending");
+  });
+
+  it("does not supersede patches for different entity", () => {
+    const oldPatch = makePatch({ id: "rwp-old", entityId: "李四" });
+    const newPatch = makePatch({ id: "rwp-new", entityId: "张三" });
+    const result = registerPatch(newPatch, [oldPatch]);
+    expect(result.find((p) => p.id === "rwp-old")?.status).toBe("pending");
+  });
+
+  it("does not supersede patches for different ruleFamily", () => {
+    const oldPatch = makePatch({ id: "rwp-old", ruleFamily: "possession" });
+    const newPatch = makePatch({ id: "rwp-new", ruleFamily: "location" });
+    const result = registerPatch(newPatch, [oldPatch]);
+    expect(result.find((p) => p.id === "rwp-old")?.status).toBe("pending");
+  });
+});
 
 describe("generateWritebackPatch", () => {
   it("generates patch from mask establishment", () => {
