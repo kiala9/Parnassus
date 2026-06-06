@@ -4006,9 +4006,17 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color: var(--text-1);
 }
 .cag-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font: 700 11px var(--font-sans);
   padding: 2px 8px;
   border-radius: var(--r-pill);
+}
+/* Compact sizing for the ReviseGate buttons reused inside the audit gate. */
+.cag-gate .rev-btn {
+  padding: 4px 8px;
+  font-size: 11px;
 }
 .cag-status-failed {
   background: rgba(239, 68, 68, 0.1);
@@ -4175,6 +4183,167 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   justify-content: flex-end;
   align-items: center;
   margin-top: 6px;
+}
+
+/* ── Continuity Audit — Settings page (P7-2 Ship 4 + self-tuning) ──── */
+.cag-page {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  overflow-y: auto;
+  flex: 1;
+}
+.cag-loading {
+  padding: 24px;
+  color: var(--text-4);
+}
+.cag-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cag-section.border-top {
+  padding-top: 20px;
+  border-top: 1px solid var(--border-subtle);
+}
+.cag-section-title {
+  margin: 0;
+  font: 600 14px var(--font-sans);
+  color: var(--text-1);
+}
+.cag-section-desc {
+  margin: 0;
+  font: 400 12px var(--font-sans);
+  color: var(--text-4);
+  line-height: 1.5;
+}
+.cag-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cag-field-label {
+  font: 500 11.5px var(--font-sans);
+  color: var(--text-3);
+}
+.cag-stepper-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cag-stepper-unit {
+  font: 400 12px var(--font-sans);
+  color: var(--text-3);
+}
+.cag-warning {
+  background: rgba(253, 186, 116, 0.08);
+  border: 1px solid rgba(253, 186, 116, 0.32);
+  border-radius: var(--r-md);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+.cag-warning-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 12px var(--font-sans);
+  color: #fdba74;
+}
+.cag-warning-desc {
+  margin: 0;
+  font: 400 11.5px var(--font-sans);
+  color: var(--text-3);
+  line-height: 1.4;
+}
+.cag-book-override {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 5px 9px;
+  border: 1px solid rgba(58, 166, 111, 0.28);
+  border-radius: var(--r-sm);
+  background: rgba(58, 166, 111, 0.1);
+  color: #3aa66f;
+  font: 600 11.5px var(--font-sans);
+}
+.cag-interval-suggestion {
+  background: rgba(58, 166, 111, 0.08);
+  border: 1px solid rgba(58, 166, 111, 0.3);
+  border-radius: var(--r-md);
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+.cag-interval-suggestion-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.cag-interval-suggestion-icon {
+  color: #3aa66f;
+  margin-top: 1px;
+  flex: 0 0 auto;
+}
+.cag-interval-suggestion-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.cag-interval-suggestion-title {
+  font: 600 12px var(--font-sans);
+  color: var(--text-1);
+}
+.cag-interval-suggestion-desc {
+  font: 400 11.5px var(--font-sans);
+  color: var(--text-3);
+  line-height: 1.4;
+}
+.cag-interval-suggestion-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.cag-interval-suggestion-actions .settings-btn-primary,
+.cag-interval-suggestion-actions .settings-btn-ghost {
+  padding: 5px 11px;
+  font-size: 11.5px;
+}
+.cag-run-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cag-spin {
+  animation: tc-spin 0.8s linear infinite;
+}
+.cag-toast {
+  margin-top: 10px;
+  padding: 6px 12px;
+  font: 400 11.5px var(--font-sans);
+  border-radius: var(--r-sm);
+  max-width: fit-content;
+}
+.cag-toast.success {
+  background: rgba(58, 166, 111, 0.12);
+  color: #3aa66f;
+  border: 1px solid rgba(58, 166, 111, 0.3);
+}
+.cag-toast.error {
+  background: rgba(229, 116, 113, 0.12);
+  color: #e57471;
+  border: 1px solid rgba(229, 116, 113, 0.3);
 }
 
 

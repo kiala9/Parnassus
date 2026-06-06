@@ -71,7 +71,7 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
       <section className="cag-gate" aria-label="Continuity Audit Gate Failure">
         <div className="cag-header">
           <h4 className="cag-title">连续性审计门</h4>
-          <span className="cag-status-badge cag-status-failed" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+          <span className="cag-status-badge cag-status-failed">
             <IconX size={12} aria-hidden="true" />
             运行异常
           </span>
@@ -167,7 +167,6 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
         <h4 className="cag-title">连续性审计门</h4>
         <span
           className={`cag-status-badge ${settled ? 'cag-status-pass' : 'cag-status-blocked'}`}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
         >
           {settled ? (
             <>
@@ -207,9 +206,7 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
                       <button
                         type="button"
                         className="rev-btn rev-accept"
-                        onClick={() => handleAcceptIssue(issue.id)}
-                        style={{ padding: '4px 8px', fontSize: '11px' }}
-                      >
+                        onClick={() => handleAcceptIssue(issue.id)}                      >
                         <IconCheck size={12} />
                         <span className="rev-btn-label">继续（记录此风险）</span>
                       </button>
@@ -252,9 +249,7 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
                 <button
                   type="button"
                   className="rev-btn rev-accept"
-                  onClick={() => void resolve('accept-all-warn')}
-                  style={{ padding: '4px 8px', fontSize: '11px' }}
-                >
+                  onClick={() => void resolve('accept-all-warn')}                >
                   <IconCheck size={12} />
                   <span className="rev-btn-label">全部接受</span>
                 </button>
@@ -273,9 +268,7 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
                       <button
                         type="button"
                         className="rev-btn rev-accept"
-                        onClick={() => handleAcceptIssue(issue.id)}
-                        style={{ padding: '4px 8px', fontSize: '11px' }}
-                      >
+                        onClick={() => handleAcceptIssue(issue.id)}                      >
                         <IconCheck size={12} />
                         <span className="rev-btn-label">继续（记录此风险）</span>
                       </button>
