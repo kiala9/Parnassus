@@ -25,7 +25,7 @@ export interface CuratorPattern {
   readonly createdAt: string;
 }
 
-interface Observation {
+export interface CuratorObservation {
   readonly source: CuratorPatternSource;
   readonly family: PredicateKeywordProposalFamily;
   readonly keyword: string;
@@ -45,54 +45,59 @@ interface MutableGroup {
   createdAt: string;
 }
 
+export function groupCuratorObservations(
+  observations: readonly CuratorObservation[],
+): CuratorPattern[] {
+  const groups = new Map<string, MutableGroup>();
+
+  for (const observation of observations) {
+    const key = [
+      observation.family,
+      observation.keyword,
+      observation.polarity,
+      observation.scope,
+    ].join("\u0000");
+    const existing = groups.get(key);
+    if (existing) {
+      existing.examples.push(observation.example);
+      if (observation.createdAt < existing.createdAt) {
+        existing.createdAt = observation.createdAt;
+      }
+    } else {
+      groups.set(key, {
+        source: observation.source,
+        family: observation.family,
+        keyword: observation.keyword,
+        polarity: observation.polarity,
+        scope: observation.scope,
+        examples: [observation.example],
+        createdAt: observation.createdAt,
+      });
+    }
+  }
+
+  const recurring = [...groups.values()].filter(
+    (group) => group.examples.length >= MIN_PATTERN_FREQUENCY,
+  );
+  return recurring.map((group) => ({
+    source: group.source,
+    family: group.family,
+    keyword: group.keyword,
+    polarity: group.polarity,
+    scope: group.scope,
+    frequency: group.examples.length,
+    examples: group.examples,
+    createdAt: group.createdAt,
+  }));
+}
+
 export const Curator = {
   parse(
     reviews: readonly ContinuityAuditReview[],
     cache: readonly ContinuityAuditCacheEntry[],
   ): CuratorPattern[] {
     void cache;
-    const observations = observationsFromReviews(reviews);
-    const groups = new Map<string, MutableGroup>();
-
-    for (const observation of observations) {
-      const key = [
-        observation.family,
-        observation.keyword,
-        observation.polarity,
-        observation.scope,
-      ].join("\u0000");
-      const existing = groups.get(key);
-      if (existing) {
-        existing.examples.push(observation.example);
-        if (observation.createdAt < existing.createdAt) {
-          existing.createdAt = observation.createdAt;
-        }
-      } else {
-        groups.set(key, {
-          source: observation.source,
-          family: observation.family,
-          keyword: observation.keyword,
-          polarity: observation.polarity,
-          scope: observation.scope,
-          examples: [observation.example],
-          createdAt: observation.createdAt,
-        });
-      }
-    }
-
-    const recurring = [...groups.values()].filter(
-      (group) => group.examples.length >= MIN_PATTERN_FREQUENCY,
-    );
-    return recurring.map((group) => ({
-      source: group.source,
-      family: group.family,
-      keyword: group.keyword,
-      polarity: group.polarity,
-      scope: group.scope,
-      frequency: group.examples.length,
-      examples: group.examples,
-      createdAt: group.createdAt,
-    }));
+    return groupCuratorObservations(observationsFromReviews(reviews));
   },
 
   generateProposals(patterns: readonly CuratorPattern[]): PredicateKeywordProposal[] {
@@ -117,7 +122,7 @@ export const Curator = {
 // valid issues to extract observations from.
 function observationsFromReviews(
   _reviews: readonly ContinuityAuditReview[],
-): Observation[] {
+): CuratorObservation[] {
   return [];
 }
 

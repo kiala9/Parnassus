@@ -1,7 +1,11 @@
 import type {
+  ContinuityAuditIssue,
   ContinuityAuditReview,
   ContinuityPreflightSignal,
 } from "@muses/writing-contracts";
+
+/** CA pass alone is non-authoritative for disproving CPF (spec §4/§5). */
+const FALSE_POSITIVE_CONFIDENCE = 0.35;
 
 export const CURATOR_DIAGNOSTIC_TYPES = [
   "predicate_table_gap",
@@ -62,16 +66,79 @@ export function runCuratorDiagnostic(
       continue;
     }
 
-    // deterministic_false_positive: CPF flagged but CA passed and found no related issue
-    if (input.caReview.status === "passed") {
+    // deterministic_false_positive: only when CA produced findings we can compare,
+    // none relate to this signal on subject/family/scope, and the signal sits in
+    // the reviewed chapter range. CA pass alone must not imply CPF was wrong.
+    if (
+      input.caReview.status === "passed" &&
+      input.caReview.issues.length > 0 &&
+      signalOverlapsReviewScope(signal, input.caReview) &&
+      !input.caReview.issues.some((issue) => isCaIssueRelatedToSignal(issue, signal))
+    ) {
       diagnostics.push({
         type: "deterministic_false_positive",
-        description: `CPF signal "${signal.kind}" for "${signal.subject}" was not confirmed by CA (passed)`,
+        description: `CPF signal "${signal.kind}" for "${signal.subject}" had no related CA finding in scope (CA passed; non-authoritative)`,
         signalId: signal.id,
-        confidence: 0.6,
+        confidence: FALSE_POSITIVE_CONFIDENCE,
       });
     }
   }
 
   return { diagnostics };
+}
+
+function signalOverlapsReviewScope(
+  signal: ContinuityPreflightSignal,
+  review: ContinuityAuditReview,
+): boolean {
+  const { from, to } = review.chapterRange;
+  return signal.chapters.some((chapter) => chapter >= from && chapter <= to);
+}
+
+function isCaIssueRelatedToSignal(
+  issue: ContinuityAuditIssue,
+  signal: ContinuityPreflightSignal,
+): boolean {
+  if (!signalOverlapsIssueScope(signal, issue)) return false;
+  if (!subjectsAlign(issue, signal.subject)) return false;
+  return familiesAlign(issue, signal);
+}
+
+function signalOverlapsIssueScope(
+  signal: ContinuityPreflightSignal,
+  issue: ContinuityAuditIssue,
+): boolean {
+  if (issue.evidence.length === 0) {
+    return signal.chapters.length === 0;
+  }
+  const issueChapters = issue.evidence.map((e) => e.chapter);
+  return signal.chapters.some((ch) => issueChapters.includes(ch));
+}
+
+function subjectsAlign(issue: ContinuityAuditIssue, subject: string): boolean {
+  if (subject.length === 0) return false;
+  const haystack = `${issue.title}\n${issue.description}`;
+  return haystack.includes(subject);
+}
+
+function familiesAlign(
+  issue: ContinuityAuditIssue,
+  signal: ContinuityPreflightSignal,
+): boolean {
+  if (issue.kind === signal.kind) return true;
+  return predicateFamiliesForIssueKind(issue.kind).includes(signal.predicateFamily);
+}
+
+function predicateFamiliesForIssueKind(kind: ContinuityAuditIssue["kind"]): string[] {
+  switch (kind) {
+    case "missing_transition":
+    case "hook_debt":
+      return ["location", "transition"];
+    case "timeline_drift":
+      return ["transition", "location"];
+    case "knowledge_boundary":
+      return ["knowledge_state"];
+    default:
+      return [];
+  }
 }
