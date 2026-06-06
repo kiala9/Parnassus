@@ -664,6 +664,29 @@ export function registerPipelineHandlers(
     return { ok: true }
   })
 
+  handlerIpcMain.handle('continuity:get-state', async () => {
+    const current = bookManager.getCurrent()
+    if (!current) return emptyContinuityRuntimeOverview()
+    return continuityRuntimeOverview(current.pipeline)
+  })
+
+  handlerIpcMain.handle(
+    'continuity:resolve-interval-suggestion',
+    async (
+      _evt,
+      input: IpcRequest['continuity:resolve-interval-suggestion'],
+    ): Promise<IpcResponse['continuity:resolve-interval-suggestion']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      if (input.action === 'accept') {
+        current.pipeline.acceptContinuityIntervalSuggestion(input.suggestionId)
+      } else {
+        current.pipeline.dismissContinuityIntervalSuggestion(input.suggestionId)
+      }
+      return continuityRuntimeOverview(current.pipeline)
+    },
+  )
+
   handlerIpcMain.handle('continuity:run-now', async () => {
     const current = bookManager.getCurrent()
     if (!current) throw new Error('no active book')
@@ -2197,6 +2220,26 @@ function broadcastContinuityGateState(
     phase: pipeline.phase(),
     pending,
   })
+}
+
+function continuityRuntimeOverview(
+  pipeline: Pipeline,
+): IpcResponse['continuity:get-state'] {
+  const state = pipeline.runtimeState()
+  return {
+    consecutiveContinuityPasses: state.consecutiveContinuityPasses ?? 0,
+    ...(state.continuityIntervalOverride !== undefined
+      ? { continuityIntervalOverride: state.continuityIntervalOverride }
+      : {}),
+    continuityIntervalSuggestions: state.continuityIntervalSuggestions ?? [],
+  }
+}
+
+function emptyContinuityRuntimeOverview(): IpcResponse['continuity:get-state'] {
+  return {
+    consecutiveContinuityPasses: 0,
+    continuityIntervalSuggestions: [],
+  }
 }
 
 async function waitForContinuityGate(

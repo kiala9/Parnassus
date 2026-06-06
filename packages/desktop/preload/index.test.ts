@@ -43,3 +43,26 @@ describe('preload muses.fs bridge surface', () => {
     })
   })
 })
+
+describe('preload continuity audit bridge surface', () => {
+  it('exposes interval suggestion state helpers', () => {
+    expect(typeof exposed.muses.continuityAudit.getState).toBe('function')
+    expect(typeof exposed.muses.continuityAudit.resolveIntervalSuggestion).toBe('function')
+  })
+
+  it('invokes continuity state channels with typed payloads', async () => {
+    invoke.mockClear()
+    await exposed.muses.continuityAudit.getState()
+    expect(invoke).toHaveBeenCalledWith('continuity:get-state')
+
+    invoke.mockClear()
+    await exposed.muses.continuityAudit.resolveIntervalSuggestion({
+      suggestionId: 'cis-1',
+      action: 'accept',
+    })
+    expect(invoke).toHaveBeenCalledWith('continuity:resolve-interval-suggestion', {
+      suggestionId: 'cis-1',
+      action: 'accept',
+    })
+  })
+})

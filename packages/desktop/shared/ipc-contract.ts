@@ -9,6 +9,7 @@
 
 import type {
   AuditReport,
+  ContinuityIntervalSuggestion,
   MusesEvent,
   RiskBrief,
   RouterConfig,
@@ -34,6 +35,12 @@ import type {
 export type Theme = 'dark' | 'light'
 
 // ── Shared payload types ────────────────────────────────────────────────────
+
+export interface ContinuityAuditRuntimeOverview {
+  consecutiveContinuityPasses: number
+  continuityIntervalOverride?: number
+  continuityIntervalSuggestions: ContinuityIntervalSuggestion[]
+}
 
 export type ActiveRunKind =
   | 'chapter'
@@ -596,6 +603,11 @@ export interface IpcRequest {
   // P7-2-ad: Continuity Audit Gate
   'continuity:get-config':    void
   'continuity:set-config':    { intervalChapters: number }
+  'continuity:get-state':     void
+  'continuity:resolve-interval-suggestion': {
+    suggestionId: string
+    action: 'accept' | 'dismiss'
+  }
   'continuity:run-now':       void
   'continuity:resolve-gate':  {
     runId: string
@@ -743,6 +755,8 @@ export interface IpcResponse {
   // P7-2-ad: Continuity Audit Gate
   'continuity:get-config':    { intervalChapters: number }
   'continuity:set-config':    { ok: true }
+  'continuity:get-state':     ContinuityAuditRuntimeOverview
+  'continuity:resolve-interval-suggestion': ContinuityAuditRuntimeOverview
   'continuity:run-now':       unknown
   'continuity:resolve-gate':  void
 }

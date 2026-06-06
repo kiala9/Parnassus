@@ -212,6 +212,12 @@ const api = {
     get: (): Promise<{ intervalChapters: number }> => ipcRenderer.invoke('continuity:get-config'),
     set: (cfg: { intervalChapters: number }): Promise<{ ok: true }> =>
       ipcRenderer.invoke('continuity:set-config', cfg),
+    getState: (): Promise<IpcResponse['continuity:get-state']> =>
+      ipcRenderer.invoke('continuity:get-state'),
+    resolveIntervalSuggestion: (
+      payload: IpcRequest['continuity:resolve-interval-suggestion'],
+    ): Promise<IpcResponse['continuity:resolve-interval-suggestion']> =>
+      ipcRenderer.invoke('continuity:resolve-interval-suggestion', payload),
     runNow: (): Promise<unknown> => ipcRenderer.invoke('continuity:run-now'),
     resolveGate: (payload: {
       runId: string

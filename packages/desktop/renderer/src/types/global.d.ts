@@ -108,6 +108,10 @@ declare global {
       continuityAudit: {
         get: () => Promise<{ intervalChapters: number }>
         set: (cfg: { intervalChapters: number }) => Promise<{ ok: true }>
+        getState: () => Promise<IpcResponse['continuity:get-state']>
+        resolveIntervalSuggestion: (
+          payload: IpcRequest['continuity:resolve-interval-suggestion'],
+        ) => Promise<IpcResponse['continuity:resolve-interval-suggestion']>
         runNow: () => Promise<unknown>
         resolveGate: (payload: {
           runId: string

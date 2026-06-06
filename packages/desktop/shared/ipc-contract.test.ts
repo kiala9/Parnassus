@@ -1,6 +1,11 @@
 import { describe, it, expectTypeOf } from 'vitest'
 import type { RendererEvents, IpcRequest, IpcResponse } from './ipc-contract.js'
-import type { RunIndexEntry, RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
+import type {
+  ContinuityIntervalSuggestion,
+  RunIndexEntry,
+  RunArchiveEvent,
+  RunMeta,
+} from '@muses/writing-contracts'
 
 describe('P6-3a IPC contract', () => {
   it('declares pipeline stream events + runs channels', () => {
@@ -77,6 +82,26 @@ describe('P6-3a IPC contract', () => {
       attempt: number
       reason: string
       productRef: string
+    }>()
+  })
+})
+
+describe('P7-2-ad continuity interval suggestion IPC contract', () => {
+  it('declares per-book continuity state and suggestion resolution channels', () => {
+    expectTypeOf<IpcRequest['continuity:get-state']>().toEqualTypeOf<void>()
+    expectTypeOf<IpcResponse['continuity:get-state']>().toEqualTypeOf<{
+      consecutiveContinuityPasses: number
+      continuityIntervalOverride?: number
+      continuityIntervalSuggestions: ContinuityIntervalSuggestion[]
+    }>()
+    expectTypeOf<IpcRequest['continuity:resolve-interval-suggestion']>().toEqualTypeOf<{
+      suggestionId: string
+      action: 'accept' | 'dismiss'
+    }>()
+    expectTypeOf<IpcResponse['continuity:resolve-interval-suggestion']>().toEqualTypeOf<{
+      consecutiveContinuityPasses: number
+      continuityIntervalOverride?: number
+      continuityIntervalSuggestions: ContinuityIntervalSuggestion[]
     }>()
   })
 })

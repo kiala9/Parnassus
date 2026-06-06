@@ -1,14 +1,28 @@
 import React, { useState } from 'react'
 import { validateContinuityInterval } from '@muses/writing-contracts'
+import type { ContinuityIntervalSuggestion } from '@muses/writing-contracts'
 import { useContinuityAuditConfig } from '../../hooks/use-continuity-audit-config'
-import { IconAlertTriangle, IconRetry } from '../icons'
+import { IconAlertTriangle, IconRetry, IconTrending } from '../icons'
+
+interface ContinuityRuntimeOverview {
+  consecutiveContinuityPasses: number
+  continuityIntervalOverride?: number
+  continuityIntervalSuggestions: ContinuityIntervalSuggestion[]
+}
 
 export function SettingsContinuityAuditPage() {
   const { config, save } = useContinuityAuditConfig()
+  const [runtimeState, setRuntimeState] = useState<ContinuityRuntimeOverview | null>(null)
   const [inputValue, setInputValue] = useState<string>('')
   const [costWarning, setCostWarning] = useState<boolean>(false)
   const [isRunning, setIsRunning] = useState<boolean>(false)
+  const [resolvingSuggestionId, setResolvingSuggestionId] = useState<string | null>(null)
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null)
+
+  const refreshRuntimeState = React.useCallback(async () => {
+    const next = await window.muses?.continuityAudit?.getState?.()
+    if (next) setRuntimeState(next)
+  }, [])
 
   React.useEffect(() => {
     if (config) {
@@ -17,6 +31,16 @@ export function SettingsContinuityAuditPage() {
       setCostWarning(validation.billingWarning)
     }
   }, [config])
+
+  React.useEffect(() => {
+    void refreshRuntimeState()
+    const off = window.muses?.events?.onMusesEvent?.((event) => {
+      if (event.type === 'continuity.intervalSuggestion') {
+        void refreshRuntimeState()
+      }
+    })
+    return off
+  }, [refreshRuntimeState])
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setInputValue(e.target.value)
@@ -43,6 +67,29 @@ export function SettingsContinuityAuditPage() {
     }
   }
 
+  const handleResolveIntervalSuggestion = async (
+    suggestion: ContinuityIntervalSuggestion,
+    action: 'accept' | 'dismiss',
+  ) => {
+    setResolvingSuggestionId(suggestion.id)
+    setMessage(null)
+    try {
+      const next = await window.muses.continuityAudit.resolveIntervalSuggestion({
+        suggestionId: suggestion.id,
+        action,
+      })
+      setRuntimeState(next)
+      if (action === 'accept') {
+        setMessage({ text: '已为本书调大审计间隔', type: 'success' })
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setMessage({ text: `建议处理失败: ${msg}`, type: 'error' })
+    } finally {
+      setResolvingSuggestionId(null)
+    }
+  }
+
   const handleRunNow = async () => {
     setIsRunning(true)
     setMessage(null)
@@ -60,6 +107,10 @@ export function SettingsContinuityAuditPage() {
   if (!config) {
     return <div className="cag-loading" style={{ padding: '24px', color: 'var(--text-4)' }}>正在加载配置...</div>
   }
+
+  const pendingIntervalSuggestion = runtimeState?.continuityIntervalSuggestions.find(
+    (suggestion) => suggestion.status === 'pending',
+  )
 
   return (
     <div className="cag-page" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '24px', overflowY: 'auto', flex: 1 }}>
@@ -123,6 +174,85 @@ export function SettingsContinuityAuditPage() {
             <p className="cag-warning-desc" style={{ margin: 0, font: '400 11.5px var(--font-sans)', color: 'var(--text-3)', lineHeight: 1.4 }}>
               当前配置的周期低于 5 章。频繁进行长文本上下文的跨章节连续性审计将大幅增加 Token 消耗与 API 费用。
             </p>
+          </div>
+        )}
+
+        {runtimeState?.continuityIntervalOverride !== undefined && (
+          <div className="cag-book-override" style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            width: 'fit-content',
+            padding: '5px 9px',
+            border: '1px solid rgba(58, 166, 111, 0.28)',
+            borderRadius: '5px',
+            background: 'rgba(58, 166, 111, 0.10)',
+            color: '#3aa66f',
+            font: '600 11.5px var(--font-sans)'
+          }}>
+            <IconTrending size={12} aria-hidden="true" />
+            本书覆盖间隔：{runtimeState.continuityIntervalOverride} 章
+          </div>
+        )}
+
+        {pendingIntervalSuggestion && (
+          <div className="cag-interval-suggestion" style={{
+            background: 'rgba(58, 166, 111, 0.08)',
+            border: '1px solid rgba(58, 166, 111, 0.30)',
+            borderRadius: '6px',
+            padding: '12px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            marginTop: '4px'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', minWidth: 0 }}>
+              <IconTrending size={14} aria-hidden="true" style={{ color: '#3aa66f', marginTop: '1px', flex: '0 0 auto' }} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
+                <span style={{ font: '600 12px var(--font-sans)', color: 'var(--text-1)' }}>
+                  本书连续 {pendingIntervalSuggestion.triggerPasses} 次通过连续性审计
+                </span>
+                <span style={{ font: '400 11.5px var(--font-sans)', color: 'var(--text-3)', lineHeight: 1.4 }}>
+                  可将本书审计间隔从 {pendingIntervalSuggestion.currentIntervalChapters} 章调至 {pendingIntervalSuggestion.suggestedIntervalChapters} 章，减少长上下文审计消耗。
+                </span>
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '0 0 auto' }}>
+              <button
+                type="button"
+                className="settings-btn-primary"
+                disabled={resolvingSuggestionId === pendingIntervalSuggestion.id}
+                onClick={() => void handleResolveIntervalSuggestion(pendingIntervalSuggestion, 'accept')}
+                style={{
+                  padding: '5px 11px',
+                  background: 'var(--brand)',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '5px',
+                  font: '600 11.5px var(--font-sans)',
+                  cursor: 'pointer'
+                }}
+              >
+                允许
+              </button>
+              <button
+                type="button"
+                disabled={resolvingSuggestionId === pendingIntervalSuggestion.id}
+                onClick={() => void handleResolveIntervalSuggestion(pendingIntervalSuggestion, 'dismiss')}
+                style={{
+                  padding: '5px 10px',
+                  background: 'transparent',
+                  color: 'var(--text-3)',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: '5px',
+                  font: '500 11.5px var(--font-sans)',
+                  cursor: 'pointer'
+                }}
+              >
+                忽略
+              </button>
+            </div>
           </div>
         )}
       </div>

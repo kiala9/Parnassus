@@ -4,6 +4,7 @@ import {
   cleanupPipelineHarness,
   createCurrentPipelineBook,
   eventPayloads,
+  invokeIpc,
   makeRuntimeStateWithSummaries,
   resetPipelineHarness,
   resolveContinuityGate,
@@ -105,6 +106,44 @@ describe('pipeline host continuity audit gate', () => {
       chapter: 1,
     })
     expect(lastContinuityGate(runId)?.pending).toBeUndefined()
+  })
+
+  it('accepts a pending interval suggestion through continuity IPC', async () => {
+    const current = await createCurrentPipelineBook({
+      initialState: {
+        ...makeRuntimeStateWithSummaries([]),
+        consecutiveContinuityPasses: 3,
+        continuityIntervalSuggestions: [
+          {
+            id: 'cis-1',
+            kind: 'continuity_interval_suggestion',
+            status: 'pending',
+            triggerPasses: 3,
+            currentIntervalChapters: 10,
+            suggestedIntervalChapters: 20,
+            createdAt: '2026-06-06T00:00:00.000Z',
+          },
+        ],
+      },
+      continuityAuditIntervalChapters: 10,
+    })
+
+    await expect(invokeIpc('continuity:get-state', undefined)).resolves.toMatchObject({
+      consecutiveContinuityPasses: 3,
+      continuityIntervalSuggestions: [{ id: 'cis-1', status: 'pending' }],
+    })
+
+    const next = await invokeIpc('continuity:resolve-interval-suggestion', {
+      suggestionId: 'cis-1',
+      action: 'accept',
+    })
+
+    expect(next).toMatchObject({
+      consecutiveContinuityPasses: 0,
+      continuityIntervalOverride: 20,
+      continuityIntervalSuggestions: [{ id: 'cis-1', status: 'accepted' }],
+    })
+    expect(current.pipeline.runtimeState().continuityIntervalOverride).toBe(20)
   })
 })
 

@@ -638,6 +638,81 @@ describe("Pipeline continuity approve and rewind integration (Ship 3.5)", () => 
     ]);
   });
 
+  it("accepts an interval suggestion as a per-book override and persists it", () => {
+    const snapshotStore = fakeSnapshotStore();
+    const pipeline = buildPipeline({
+      initialState: {
+        ...stateAt(30, 20),
+        consecutiveContinuityPasses: 3,
+        continuityIntervalSuggestions: [
+          {
+            id: "cis-1",
+            kind: "continuity_interval_suggestion",
+            status: "pending",
+            triggerPasses: 3,
+            currentIntervalChapters: 10,
+            suggestedIntervalChapters: 20,
+            createdAt: "2026-06-06T00:00:00.000Z",
+          },
+        ],
+      } as unknown as RuntimeState,
+      snapshotStore,
+      intervalChapters: 10,
+    });
+
+    const next = (
+      pipeline as unknown as {
+        acceptContinuityIntervalSuggestion(id: string): RuntimeState;
+      }
+    ).acceptContinuityIntervalSuggestion("cis-1");
+
+    expect(next.continuityIntervalOverride).toBe(20);
+    expect(next.consecutiveContinuityPasses).toBe(0);
+    expect(next.continuityIntervalSuggestions[0]).toMatchObject({
+      id: "cis-1",
+      status: "accepted",
+    });
+    expect(next.continuityIntervalSuggestions[0]!.decidedAt).toBeDefined();
+    expect(snapshotStore.committed.at(-1)?.truth.continuityIntervalOverride).toBe(20);
+  });
+
+  it("dismisses an interval suggestion without applying an override", () => {
+    const snapshotStore = fakeSnapshotStore();
+    const pipeline = buildPipeline({
+      initialState: {
+        ...stateAt(30, 20),
+        consecutiveContinuityPasses: 3,
+        continuityIntervalSuggestions: [
+          {
+            id: "cis-1",
+            kind: "continuity_interval_suggestion",
+            status: "pending",
+            triggerPasses: 3,
+            currentIntervalChapters: 10,
+            suggestedIntervalChapters: 20,
+            createdAt: "2026-06-06T00:00:00.000Z",
+          },
+        ],
+      } as unknown as RuntimeState,
+      snapshotStore,
+      intervalChapters: 10,
+    });
+
+    const next = (
+      pipeline as unknown as {
+        dismissContinuityIntervalSuggestion(id: string): RuntimeState;
+      }
+    ).dismissContinuityIntervalSuggestion("cis-1");
+
+    expect(next.continuityIntervalOverride).toBeUndefined();
+    expect(next.consecutiveContinuityPasses).toBe(0);
+    expect(next.continuityIntervalSuggestions[0]).toMatchObject({
+      id: "cis-1",
+      status: "dismissed",
+    });
+    expect(snapshotStore.committed.at(-1)?.truth.continuityIntervalOverride).toBeUndefined();
+  });
+
   it("persists accepted block reviews with their cache entry and marker on approve", async () => {
     const registry = new AgentRegistry();
     registerContinuityAuditor(

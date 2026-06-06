@@ -512,6 +512,16 @@ export class Pipeline {
     this.continuitySkipReason = reason;
   }
 
+  acceptContinuityIntervalSuggestion(id: string, decidedBy = "user"): RuntimeState {
+    void decidedBy;
+    return this.setContinuityIntervalSuggestionStatus(id, "accepted");
+  }
+
+  dismissContinuityIntervalSuggestion(id: string, decidedBy = "user"): RuntimeState {
+    void decidedBy;
+    return this.setContinuityIntervalSuggestionStatus(id, "dismissed");
+  }
+
   retryContinuityGate(): void {
     this.pendingContinuityAudit = undefined;
     this.pendingContinuityPreflightWarnings = [];
@@ -519,6 +529,56 @@ export class Pipeline {
     this.continuitySkipped = false;
     this.continuitySkipReason = undefined;
     this.sm.transitionTo("awaiting_continuity_acceptance", "user-invoke");
+  }
+
+  private setContinuityIntervalSuggestionStatus(
+    id: string,
+    status: "accepted" | "dismissed",
+  ): RuntimeState {
+    const suggestions = this.state.continuityIntervalSuggestions ?? [];
+    const target = suggestions.find((suggestion) => suggestion.id === id);
+    if (!target) {
+      throw new Error(`Pipeline.setContinuityIntervalSuggestionStatus: no suggestion ${id}`);
+    }
+    if (target.status !== "pending") {
+      throw new Error(
+        `Pipeline.setContinuityIntervalSuggestionStatus: suggestion ${id} is ${target.status}`,
+      );
+    }
+    const decidedAt = nowIso();
+    const next: RuntimeState = {
+      ...this.state,
+      ...(status === "accepted"
+        ? {
+          continuityIntervalOverride: validateContinuityInterval(
+            target.suggestedIntervalChapters,
+          ).value,
+        }
+        : {}),
+      consecutiveContinuityPasses: 0,
+      continuityIntervalSuggestions: suggestions.map((suggestion) =>
+        suggestion.id === id
+          ? { ...suggestion, status, decidedAt }
+          : suggestion
+      ),
+    };
+    return this.persistRuntimeState(next);
+  }
+
+  private persistRuntimeState(next: RuntimeState): RuntimeState {
+    this.state = next;
+    const chapterNumber = this.chapter();
+    const existing = this.snapshotStore.get(chapterNumber);
+    this.snapshotStore.commit({
+      chapter: chapterNumber,
+      text: existing?.text ?? "",
+      truth: next,
+      candidates: existing?.candidates,
+      traces: existing?.traces ?? [],
+      committedAt: nowIso(),
+      promptVersions: {},
+    });
+    return next;
   }
 
   /**
