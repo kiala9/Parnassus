@@ -142,6 +142,12 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
       beginChapterFullRun: vi.fn(async () => ({ runId: 'run-1' })),
       resolveReviseGate: vi.fn(),
       abort: vi.fn(),
+      takeoverStagedRun: vi.fn(async () => ({
+        runId: 'staged-run-1',
+        phase: 'writing',
+        attempt: 2,
+        degraded: false,
+      })),
     },
   }
   return {
@@ -529,5 +535,48 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.status).toBe('idle')
     expect(result.current.state.runId).toBeNull()
     expect(result.current.state.chapter).toBeNull()
+  })
+
+  it('hydrates run state from staged takeover even after local drawer reset', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(10)
+    })
+    act(() => {
+      result.current.reset()
+    })
+
+    await act(async () => {
+      await result.current.takeover(10)
+    })
+
+    expect(result.current.state.runId).toBe('staged-run-1')
+    expect(result.current.state.status).toBe('running')
+    expect(result.current.state.phase).toBe('writing')
+    expect(result.current.state.chapter).toBe(10)
+  })
+
+  it('surfaces staged takeover failure in run state', async () => {
+    const pipeline = window.muses.pipeline as unknown as {
+      takeoverStagedRun: ReturnType<typeof vi.fn>
+    }
+    pipeline.takeoverStagedRun.mockRejectedValueOnce(new Error('no staged run'))
+
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.takeover(11)
+    })
+
+    expect(result.current.state.status).toBe('errored')
+    expect(result.current.state.runId).toBeNull()
+    expect(result.current.state.phase).toBe('takeover')
+    expect(result.current.state.chapter).toBe(11)
+    expect(result.current.state.error).toEqual({
+      phase: 'takeover',
+      message: 'no staged run',
+      retriable: true,
+    })
   })
 })

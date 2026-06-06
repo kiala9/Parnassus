@@ -1141,6 +1141,63 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       expect(pipeline.pendingAuditDecision()?.status).toBe("released");
     });
 
+    it("parks blocked sidecar reviews in the continuity gate and syncs acceptances", async () => {
+      const registry = new AgentRegistry();
+      registerContinuityAuditor(
+        registry,
+        (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-sidecar", "warn")]),
+      );
+      const pipeline = buildPipeline({
+        initialState: stateAt(10),
+        registry,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      const result = await pipeline.runContinuitySidecar(token, []);
+
+      expect(result.attached).toBe(true);
+      expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+      expect(pendingReview(pipeline)?.issues.map((issue) => issue.id)).toEqual(["ci-sidecar"]);
+
+      pipeline.acceptContinuityIssue("ci-sidecar", "accepted by author");
+
+      expect(pendingReview(pipeline)?.acceptances).toEqual([
+        expect.objectContaining({ issueId: "ci-sidecar", userNote: "accepted by author" }),
+      ]);
+      expect(pipeline.caAttempt()?.review?.acceptances).toEqual([
+        expect.objectContaining({ issueId: "ci-sidecar", userNote: "accepted by author" }),
+      ]);
+      expect(pipeline.requiresSecondConfirmation()).toBe(true);
+    });
+
+    it("parks failed sidecar attempts in the continuity gate for explicit override", async () => {
+      const registry = new AgentRegistry();
+      registerContinuityAuditor(registry, () => {
+        throw new ContinuityAuditError("provider_failure", "CA unavailable");
+      });
+      const pipeline = buildPipeline({
+        initialState: stateAt(10),
+        registry,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token);
+      pipeline.preselectAuditDecision("approve", token);
+
+      const result = await pipeline.runContinuitySidecar(token, []);
+
+      expect(result.attached).toBe(false);
+      expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+      expect(pendingFailure(pipeline)).toMatchObject({
+        failureClass: "provider_failure",
+        reason: "CA unavailable",
+      });
+      expect(pipeline.pendingAuditDecision()?.status).toBe("pending");
+    });
+
     it("reject clears all sidecar release-gate state", () => {
       const pipeline = buildPipeline({ initialState: stateAt(10) });
       parkAtDecisions(pipeline, 10);

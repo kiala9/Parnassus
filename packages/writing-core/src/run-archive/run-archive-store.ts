@@ -145,6 +145,7 @@ export class InMemoryRunArchiveStore implements RunArchiveStore {
         chapter: m.chapter,
         startedAt: m.startedAt,
         status: m.status,
+        ...(m.staged !== undefined ? { staged: m.staged } : {}),
       }));
   }
   readEvents(runId: string): readonly RunArchiveEvent[] {

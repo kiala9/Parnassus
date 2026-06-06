@@ -64,6 +64,25 @@ describe("FsRunArchiveStore", () => {
     expect(s.list().map((e) => e.runId)).toEqual(["rB", "rA"]);
   });
 
+  it("includes staged recoverability in the run index", () => {
+    const s = new FsRunArchiveStore({ rootDir: root });
+    s.beginRun(meta({
+      runId: "r-stage-index",
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "writing",
+        recoverable: false,
+        availableActions: ["purge"],
+      },
+    }));
+
+    expect(s.list()[0]?.staged).toMatchObject({
+      recoverable: false,
+      availableActions: ["purge"],
+    });
+  });
+
   it("appendEvent does NOT throw when the run dir is missing (resilience)", () => {
     const s = new FsRunArchiveStore({ rootDir: root });
     expect(() =>

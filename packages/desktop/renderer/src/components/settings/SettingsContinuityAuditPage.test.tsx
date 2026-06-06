@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
 import { SettingsContinuityAuditPage } from './SettingsContinuityAuditPage'
 
 afterEach(() => {
@@ -19,7 +19,9 @@ describe('SettingsContinuityAuditPage', () => {
   let mockApplyRulePatch: any
   let mockRejectRulePatch: any
   let mockOnUpdated: any
+  let mockOnGateUpdated: any
   let unsubscribeMock: any
+  let gateUnsubscribeMock: any
 
   beforeEach(() => {
     mockGet = vi.fn().mockResolvedValue({ intervalChapters: 10 })
@@ -49,7 +51,9 @@ describe('SettingsContinuityAuditPage', () => {
     mockApplyRulePatch = vi.fn().mockResolvedValue(undefined)
     mockRejectRulePatch = vi.fn().mockResolvedValue(undefined)
     unsubscribeMock = vi.fn()
+    gateUnsubscribeMock = vi.fn()
     mockOnUpdated = vi.fn().mockReturnValue(unsubscribeMock)
+    mockOnGateUpdated = vi.fn().mockReturnValue(gateUnsubscribeMock)
 
     ;(window as any).muses = {
       continuityAudit: {
@@ -62,6 +66,7 @@ describe('SettingsContinuityAuditPage', () => {
         applyRulePatch: mockApplyRulePatch,
         rejectRulePatch: mockRejectRulePatch,
         onUpdated: mockOnUpdated,
+        onGateUpdated: mockOnGateUpdated,
       }
     }
   })
@@ -78,7 +83,9 @@ describe('SettingsContinuityAuditPage', () => {
       expect(screen.queryByText('正在加载配置...')).not.toBeInTheDocument()
     })
     const input = screen.getByLabelText('触发间隔（章节）') as HTMLInputElement
-    expect(input.value).toBe('10')
+    await waitFor(() => {
+      expect(input.value).toBe('10')
+    })
   })
 
   it('surfaces cost warning when interval is below 5', async () => {
@@ -214,6 +221,17 @@ describe('SettingsContinuityAuditPage', () => {
     mockGetState.mockResolvedValue({
       consecutiveContinuityPasses: 0,
       continuityIntervalSuggestions: [],
+      cpfSuppressionMasks: [
+        {
+          maskId: 'mask-1',
+          status: 'active',
+          fingerprint: 'fp-1',
+          issueId: 'issue-1',
+          reason: 'accepted continuity issue',
+          sourceChapter: 10,
+          createdAt: '2026-06-06T00:00:00.000Z',
+        },
+      ],
       ruleWritebackPatches: [
         {
           id: 'patch-1',
@@ -242,6 +260,52 @@ describe('SettingsContinuityAuditPage', () => {
       expect(mockApplyRulePatch).toHaveBeenCalledWith('patch-1')
     })
     expect(screen.getByText('规则回写已批准')).toBeInTheDocument()
+  })
+
+  it('disables applying a rule writeback patch when its source mask is inactive', async () => {
+    mockGetState.mockResolvedValue({
+      consecutiveContinuityPasses: 0,
+      continuityIntervalSuggestions: [],
+      cpfSuppressionMasks: [
+        {
+          maskId: 'mask-closed',
+          status: 'revoked',
+          fingerprint: 'fp-closed',
+          issueId: 'issue-closed',
+          reason: 'accepted continuity issue',
+          sourceChapter: 10,
+          createdAt: '2026-06-06T00:00:00.000Z',
+        },
+      ],
+      ruleWritebackPatches: [
+        {
+          id: 'patch-closed',
+          targetStore: 'book-rules',
+          scope: 'book',
+          entityId: '张三',
+          ruleFamily: 'location',
+          baseVersion: 1,
+          expectedEntityHash: 'hash-closed',
+          operations: [],
+          sourceMaskIds: ['mask-closed'],
+          rationale: 'Suppress stale CPF warning',
+          status: 'pending',
+          createdAt: '2026-06-06T00:00:00.000Z',
+        },
+      ],
+    })
+    render(<SettingsContinuityAuditPage />)
+    await waitFor(() => {
+      expect(screen.getByText(/待审规则回写/)).toBeInTheDocument()
+    })
+
+    const applyButton = screen.getByRole('button', { name: '批准' })
+    expect(applyButton).toBeDisabled()
+    expect(applyButton).toHaveAttribute('title', '关联的 CPF 掩码已失效，无法批准')
+    fireEvent.click(applyButton)
+
+    expect(mockApplyRulePatch).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: '拒绝' })).toBeEnabled()
   })
 
   it('rejects a pending rule writeback patch', async () => {
@@ -289,5 +353,38 @@ describe('SettingsContinuityAuditPage', () => {
     await waitFor(() => {
       expect(screen.getByText('审计运行指令发送成功')).toBeInTheDocument()
     })
+  })
+
+  it('refreshes runtime state when a continuity gate update arrives', async () => {
+    let gateUpdated: (() => void) | null = null
+    mockOnGateUpdated.mockImplementation((cb: () => void) => {
+      gateUpdated = cb
+      return gateUnsubscribeMock
+    })
+    mockGetState
+      .mockResolvedValueOnce({
+        consecutiveContinuityPasses: 0,
+        continuityIntervalSuggestions: [],
+      })
+      .mockResolvedValueOnce({
+        consecutiveContinuityPasses: 0,
+        continuityIntervalSuggestions: [],
+        caSidecar: { requiresSecondConfirmation: true },
+      })
+
+    render(<SettingsContinuityAuditPage />)
+    await waitFor(() => {
+      expect(screen.queryByText('正在加载配置...')).not.toBeInTheDocument()
+    })
+    expect(screen.queryByText('CA 侧车确认')).not.toBeInTheDocument()
+
+    await act(async () => {
+      gateUpdated?.()
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText('CA 侧车确认')).toBeInTheDocument()
+    })
+    expect(mockGetState).toHaveBeenCalledTimes(2)
   })
 })

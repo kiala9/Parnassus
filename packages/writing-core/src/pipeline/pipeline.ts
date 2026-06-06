@@ -395,6 +395,9 @@ export class Pipeline {
       status: "attached",
       review: result.review,
     };
+    if (this.pendingContinuityAudit?.reviewId === result.review.reviewId) {
+      this.pendingContinuityAudit = result.review;
+    }
 
     this.releasePendingDecisionOnCaPass(result.review, result.token);
   }
@@ -640,6 +643,7 @@ export class Pipeline {
         && !candidateTokensMatch(token, this._currentCandidateToken)
       ) {
         this._caAttempt = { candidateToken: token, status: "stale" };
+        this.pendingCpfMaskStatusUpdates = [];
         return { attached: false };
       }
 
@@ -653,6 +657,13 @@ export class Pipeline {
 
       // 4. Store preflight warnings for cache entry (but don't project into CA)
       this.pendingContinuityPreflightWarnings = [...displayedPreflightWarnings];
+      this.pendingContinuityFailure = undefined;
+      this.continuitySkipped = false;
+      this.continuitySkipReason = undefined;
+      if (continuityBlockingIssues(review).length > 0) {
+        this.pendingContinuityAudit = review;
+        this.parkAtContinuityAcceptance();
+      }
 
       return { attached: true };
     } catch (e) {
@@ -668,7 +679,19 @@ export class Pipeline {
           modelTrace: this.continuityAttemptModelTrace(),
         }),
       );
+      this.pendingContinuityAudit = undefined;
+      this.pendingContinuityPreflightWarnings = [];
+      this.pendingCpfMaskStatusUpdates = [];
+      this.pendingContinuityFailure = {
+        failureClass,
+        ...(reason !== undefined ? { reason } : {}),
+        chapterRange,
+        modelTrace: this.continuityAttemptModelTrace(),
+      };
+      this.continuitySkipped = false;
+      this.continuitySkipReason = undefined;
       this._caAttempt = { candidateToken: token, status: "stale" };
+      this.parkAtContinuityAcceptance();
       return { attached: false };
     }
   }
@@ -715,6 +738,7 @@ export class Pipeline {
         },
       ],
     };
+    this.syncSidecarReviewFromPendingContinuityAudit();
   }
 
   /**
@@ -738,6 +762,7 @@ export class Pipeline {
       ...this.pendingContinuityAudit,
       acceptances,
     };
+    this.syncSidecarReviewFromPendingContinuityAudit();
   }
 
   acceptAllWarnContinuity(decidedBy = "user"): void {
@@ -759,6 +784,7 @@ export class Pipeline {
     }
     this.continuitySkipped = true;
     this.continuitySkipReason = reason;
+    this.overrideCurrentSidecarUnavailableIfNeeded();
   }
 
   acceptContinuityIntervalSuggestion(id: string, decidedBy = "user"): RuntimeState {
@@ -3050,6 +3076,39 @@ export class Pipeline {
     }
   }
 
+  private parkAtContinuityAcceptance(): void {
+    if (this.sm.phase() === "awaiting_decisions") {
+      this.sm.transitionTo("awaiting_continuity_acceptance", "auto");
+    }
+  }
+
+  private syncSidecarReviewFromPendingContinuityAudit(): void {
+    if (
+      !this.pendingContinuityAudit
+      || this._caAttempt?.status !== "attached"
+      || !this._caAttempt.review
+      || this._caAttempt.review.reviewId !== this.pendingContinuityAudit.reviewId
+    ) {
+      return;
+    }
+    this._caAttempt = {
+      ...this._caAttempt,
+      review: this.pendingContinuityAudit,
+    };
+  }
+
+  private overrideCurrentSidecarUnavailableIfNeeded(): void {
+    if (
+      !this.pendingContinuityFailure
+      || !this._currentCandidateToken
+      || this._caAttempt?.status !== "stale"
+      || !candidateTokensMatch(this._caAttempt.candidateToken, this._currentCandidateToken)
+    ) {
+      return;
+    }
+    this.overrideCaUnavailable(this._currentCandidateToken);
+  }
+
   private sidecarReleaseGateUnresolved(): boolean {
     if (this._caAttempt?.status !== "attached" || !this._caAttempt.review) {
       return false;
@@ -3244,6 +3303,7 @@ function enrichAuditDrivenReviseInput(
   return {
     ...base,
     auditReport,
+    issues: selectedIssues,
     selectedIssues,
     revisionConstraints: selectedIssues,
     repairLevels,

@@ -83,7 +83,14 @@ function AppContent() {
 
   const peekTimer = useRef<number | null>(null)
 
-  const { state: runState, begin, resolveRevise, abort, reset } = useBeginChapter()
+  const {
+    state: runState,
+    begin,
+    resolveRevise,
+    abort,
+    takeover,
+    reset,
+  } = useBeginChapter()
   const bookbibleState = useBookBibleRun()
   const { runs, refresh: refreshRuns } = useRuns()
   const stagedRuns = useMemo(
@@ -93,7 +100,7 @@ function AppContent() {
         .map((run) => ({
           runId: run.runId,
           chapter: run.chapter,
-          recoverable: true,
+          recoverable: run.staged?.recoverable ?? false,
         })),
     [runs],
   )
@@ -228,10 +235,8 @@ function AppContent() {
   }
 
   const handleTakeoverStagedRun = async (chapter: number) => {
-    const result = await window.muses.pipeline.takeoverStagedRun(chapter)
-    if (result.phase !== 'awaiting_decisions' && result.phase !== 'awaiting_continuity_acceptance') {
-      setDrawerVisible(true)
-    }
+    await takeover(chapter)
+    setDrawerVisible(true)
     await refreshRuns()
   }
 

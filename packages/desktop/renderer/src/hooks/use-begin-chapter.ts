@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type { PipelinePhase, RiskBrief, StoryConflictWarning } from '@muses/writing-contracts'
 import type {
   ChapterTagLite,
+  IpcResponse,
   RendererEvents,
 } from '../../../shared/ipc-contract'
 import type { ChatMessageMetadata } from '../../../shared/session'
@@ -495,7 +496,79 @@ export function useBeginChapter() {
     await window.muses?.pipeline.abort()
   }, [])
 
+  const takeover = useCallback(async (chapter: number) => {
+    startTimeRef.current = Date.now()
+    try {
+      const result = await window.muses?.pipeline.takeoverStagedRun(chapter)
+      if (!result) throw new Error('preload unavailable')
+      hydrateTakeoverResult(chapter, result, setState)
+    } catch (e) {
+      setState((s) => ({
+        ...s,
+        runId: null,
+        status: 'errored',
+        phase: 'takeover',
+        chapter,
+        reviseGate: null,
+        continuityGate: null,
+        error: {
+          phase: 'takeover',
+          message: e instanceof Error ? e.message : String(e),
+          retriable: true,
+        },
+      }))
+    }
+  }, [])
+
   const reset = useCallback(() => setState({ ...INITIAL }), [])
 
-  return { state, begin, resolveRevise, abort, reset }
+  return { state, begin, resolveRevise, abort, takeover, reset }
+}
+
+function hydrateTakeoverResult(
+  chapter: number,
+  result: IpcResponse['pipeline:takeover-staged-run'],
+  setState: Dispatch<SetStateAction<RunState>>,
+): void {
+  const gateSurface = result.gateSurface
+  const gateSurfaceRecord =
+    typeof gateSurface === 'object' && gateSurface !== null
+      ? gateSurface as Record<string, unknown>
+      : null
+  const continuityGate =
+    result.phase === 'awaiting_continuity_acceptance'
+    && gateSurfaceRecord
+    && 'pending' in gateSurfaceRecord
+      ? {
+          runId: result.runId,
+          chapter,
+          phase: result.phase,
+          pending: gateSurfaceRecord.pending,
+        }
+      : null
+  const reviseGate =
+    result.phase === 'awaiting_decisions'
+    && gateSurfaceRecord
+    && 'auditReport' in gateSurfaceRecord
+      ? gateSurface as RendererEvents['event:revise-gate-pending']
+      : null
+  const isGatePhase =
+    result.phase === 'awaiting_decisions' ||
+    result.phase === 'awaiting_continuity_acceptance'
+  const status: RunStatus =
+    reviseGate ? 'awaiting-revise-decision'
+    : continuityGate ? 'running'
+    : isGatePhase ? 'staged'
+    : 'running'
+
+  setState((s) => ({
+    ...s,
+    runId: result.runId,
+    status,
+    phase: result.phase,
+    chapter,
+    reviseGate,
+    continuityGate,
+    error: null,
+  }))
 }

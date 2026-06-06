@@ -894,6 +894,7 @@ export function registerPipelineHandlers(
           resolver('retry')
         }
       } else if (input.action === 'approve') {
+        confirmSettledSidecarDecisionIfNeeded(pipeline)
         pipeline.approve('user')
         const resolver = pendingContinuityGates.get(input.runId)
         if (resolver) {
@@ -2257,11 +2258,24 @@ export async function runFullChapter(
         continuityPipeline.setCurrentCandidateToken(candidateToken)
         continuityPipeline.preselectAuditDecision('approve', candidateToken)
       })
-      const sidecarResult = await callPipeline(() =>
-        continuityPipeline.runContinuitySidecar(candidateToken, preflightWarnings, signal),
-      )
-      if (!sidecarResult.attached) {
-        throw new Error('Continuity sidecar did not attach to the current candidate')
+      for (;;) {
+        const sidecarResult = await callPipeline(() =>
+          continuityPipeline.runContinuitySidecar(candidateToken, preflightWarnings, signal),
+        )
+        const gatePending = continuityGateIsPending(pipeline)
+        if (!sidecarResult.attached && !gatePending) {
+          throw new Error('Continuity sidecar did not attach to the current candidate')
+        }
+        if (!gatePending) break
+
+        const decision = await waitForContinuityGate(runId, win, pipeline, input.chapter)
+        if (decision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
+          return
+        }
+        if (decision === 'retry') {
+          continue
+        }
+        break
       }
     }
 
@@ -2548,6 +2562,20 @@ function broadcastContinuityGateState(
   })
 }
 
+function continuityGateIsPending(pipeline: Pipeline): boolean {
+  const p = pipeline as unknown as PipelineWithContinuity
+  return p.pendingContinuityAudit !== undefined
+    || p.pendingContinuityFailure !== undefined
+}
+
+function confirmSettledSidecarDecisionIfNeeded(pipeline: Pipeline): void {
+  const p = pipeline as unknown as PipelineWithContinuity
+  if (!p.requiresSecondConfirmation()) return
+  const token = p.currentCandidateToken()
+  if (!token) throw new Error('continuity:resolve-gate: no current sidecar candidate token')
+  p.confirmPendingAfterCaSettle(token)
+}
+
 function findRuleWritebackPatch(
   state: RuntimeState,
   patchId: string,
@@ -2585,6 +2613,9 @@ function applyRuleWritebackPatch(pipeline: Pipeline, patchId: string): void {
     chapter: pipeline.chapter(),
     summaryAppends: [],
     summaryConsolidations: [],
+    bookBiblePatch: {
+      bookRules: applyRuleWritebackToBookRules(state.bookBible.bookRules, patch),
+    },
     ruleWritebackPatchOps: {
       upsert: [],
       setStatus: [{ id: patch.id, status: 'applied' }],
@@ -2596,6 +2627,15 @@ function applyRuleWritebackPatch(pipeline: Pipeline, patchId: string): void {
     notes: [],
   }
   pipeline.applyDecisionDelta(delta)
+}
+
+function applyRuleWritebackToBookRules(currentBookRules: string, patch: RuleWritebackPatch): string {
+  const marker = `[rule-writeback:${patch.id}]`
+  if (currentBookRules.includes(marker)) return currentBookRules
+  const ruleLine = `${marker} ${patch.entityId}/${patch.ruleFamily}: ${patch.rationale}`
+  return currentBookRules.trim()
+    ? `${currentBookRules.trimEnd()}\n${ruleLine}`
+    : ruleLine
 }
 
 function rejectRuleWritebackPatch(pipeline: Pipeline, patchId: string): void {

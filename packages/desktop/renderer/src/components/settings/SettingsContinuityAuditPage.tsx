@@ -31,12 +31,18 @@ export function SettingsContinuityAuditPage() {
 
   React.useEffect(() => {
     void refreshRuntimeState()
-    const off = window.muses?.events?.onMusesEvent?.((event) => {
+    const offMusesEvent = window.muses?.events?.onMusesEvent?.((event) => {
       if (event.type === 'continuity.intervalSuggestion') {
         void refreshRuntimeState()
       }
     })
-    return off
+    const offGateUpdated = window.muses?.continuityAudit?.onGateUpdated?.(() => {
+      void refreshRuntimeState()
+    })
+    return () => {
+      offMusesEvent?.()
+      offGateUpdated?.()
+    }
   }, [refreshRuntimeState])
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -151,6 +157,9 @@ export function SettingsContinuityAuditPage() {
   const pendingRulePatches = (runtimeState?.ruleWritebackPatches ?? []).filter(
     (patch) => patch.status === 'pending',
   )
+  const maskStatusById = new Map(
+    (runtimeState?.cpfSuppressionMasks ?? []).map((mask) => [mask.maskId, mask.status]),
+  )
 
   return (
     <div className="cag-page">
@@ -258,32 +267,42 @@ export function SettingsContinuityAuditPage() {
           </p>
           {pendingRulePatches.map((patch) => (
             <div key={patch.id} className="cag-interval-suggestion">
-              <div className="cag-interval-suggestion-main">
-                <div className="cag-interval-suggestion-text">
-                  <span className="cag-interval-suggestion-title">
-                    {patch.entityId} · {patch.ruleFamily}
-                  </span>
-                  <span className="cag-interval-suggestion-desc">{patch.rationale}</span>
-                </div>
-              </div>
-              <div className="cag-interval-suggestion-actions">
-                <button
-                  type="button"
-                  className="settings-btn-primary"
-                  disabled={resolvingPatchId === patch.id}
-                  onClick={() => void handleRulePatchAction(patch.id, 'apply')}
-                >
-                  批准
-                </button>
-                <button
-                  type="button"
-                  className="settings-btn-ghost"
-                  disabled={resolvingPatchId === patch.id}
-                  onClick={() => void handleRulePatchAction(patch.id, 'reject')}
-                >
-                  拒绝
-                </button>
-              </div>
+              {(() => {
+                const canApply = patch.sourceMaskIds.every(
+                  (maskId) => maskStatusById.get(maskId) === 'active',
+                )
+                return (
+                  <>
+                    <div className="cag-interval-suggestion-main">
+                      <div className="cag-interval-suggestion-text">
+                        <span className="cag-interval-suggestion-title">
+                          {patch.entityId} · {patch.ruleFamily}
+                        </span>
+                        <span className="cag-interval-suggestion-desc">{patch.rationale}</span>
+                      </div>
+                    </div>
+                    <div className="cag-interval-suggestion-actions">
+                      <button
+                        type="button"
+                        className="settings-btn-primary"
+                        disabled={!canApply || resolvingPatchId === patch.id}
+                        title={canApply ? undefined : '关联的 CPF 掩码已失效，无法批准'}
+                        onClick={() => void handleRulePatchAction(patch.id, 'apply')}
+                      >
+                        批准
+                      </button>
+                      <button
+                        type="button"
+                        className="settings-btn-ghost"
+                        disabled={resolvingPatchId === patch.id}
+                        onClick={() => void handleRulePatchAction(patch.id, 'reject')}
+                      >
+                        拒绝
+                      </button>
+                    </div>
+                  </>
+                )
+              })()}
             </div>
           ))}
         </div>

@@ -211,6 +211,7 @@ export class FsRunArchiveStore implements RunArchiveStore {
           chapter: meta.chapter,
           startedAt: meta.startedAt,
           status: meta.status,
+          ...(meta.staged !== undefined ? { staged: meta.staged } : {}),
         });
       } catch {
         // allow-silent-fallback: corrupt meta.json — skip from index

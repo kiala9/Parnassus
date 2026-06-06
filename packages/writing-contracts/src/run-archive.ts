@@ -213,5 +213,6 @@ export const RunIndexEntrySchema = z.object({
   chapter: z.number().int().nonnegative(),
   startedAt: z.number().int().nonnegative(),
   status: RunMetaSchema.shape.status,
+  staged: RunStagedInfoSchema.optional(),
 });
 export type RunIndexEntry = z.infer<typeof RunIndexEntrySchema>;

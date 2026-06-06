@@ -411,12 +411,18 @@ describe("Pipeline", () => {
     });
 
     const enriched = reviserInput as {
+      issues?: ReadonlyArray<{ id: string; repairLevel?: string }>;
       selectedIssues?: ReadonlyArray<{ id: string; repairLevel?: string }>;
       repairLevels?: Readonly<Record<string, string>>;
       repairPlan?: ReadonlyArray<{ issueId: string; repairLevel: string }>;
       revisionConstraints?: ReadonlyArray<{ id: string }>;
       verificationLevel?: string;
     };
+    expect(enriched.issues?.map((issue) => issue.id)).toEqual([
+      "continuity-block",
+      "surface-warn",
+      "user-added",
+    ]);
     expect(enriched.selectedIssues?.map((issue) => issue.id)).toEqual([
       "continuity-block",
       "surface-warn",

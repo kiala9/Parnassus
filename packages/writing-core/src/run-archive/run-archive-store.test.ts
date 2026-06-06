@@ -60,6 +60,25 @@ describe("InMemoryRunArchiveStore", () => {
     expect(s.readEvents("r1").some((event) => event.type === "run-purged")).toBe(true);
   });
 
+  it("includes staged recoverability in the run index", () => {
+    const s = new InMemoryRunArchiveStore();
+    s.beginRun(meta({
+      runId: "r-stage",
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "writing",
+        recoverable: false,
+        availableActions: ["purge"],
+      },
+    }));
+
+    expect(s.list()[0]?.staged).toMatchObject({
+      recoverable: false,
+      availableActions: ["purge"],
+    });
+  });
+
   it("writeCheckpoint stores metadata and product, readable back", () => {
     const s = new InMemoryRunArchiveStore();
     s.beginRun(meta({ runId: "r1", status: "running" }));
