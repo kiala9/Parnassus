@@ -57,6 +57,33 @@ export const AuditAnchorSchema = z.object({
 });
 export type AuditAnchor = z.infer<typeof AuditAnchorSchema>;
 
+/**
+ * P7-3 Revise Loop 2.0: which repair path an inconsistency takes.
+ *   - textual_patch:     surface-level prose fix; Reviser can apply inline.
+ *   - continuity_patch:  fact-level fix; requires truth-file update + prose edit.
+ *   - replan_required:   structural contradiction; must route back to Writer re-emit.
+ */
+export const RepairLevelSchema = z.enum([
+  "textual_patch",
+  "continuity_patch",
+  "replan_required",
+]);
+export type RepairLevel = z.infer<typeof RepairLevelSchema>;
+
+/**
+ * P7-3 Revise Loop 2.0: broad issue category for verification escalation.
+ * ≥2 distinct major categories in the working set → full regression scan.
+ */
+export const IssueMajorCategorySchema = z.enum([
+  "prose_surface",
+  "continuity",
+  "structural",
+  "memo_compliance",
+  "fair_play",
+  "word_count_or_format",
+]);
+export type IssueMajorCategory = z.infer<typeof IssueMajorCategorySchema>;
+
 export const AuditIssueSchema = z.object({
   id: z.string(), // stable per-issue id so UI can track selection
   severity: SeveritySchema,
@@ -76,6 +103,12 @@ export const AuditIssueSchema = z.object({
   // P6-3a: where in the chapter prose this issue applies, so 3b can inline
   // the comment card at the offending line. Optional for back-compat.
   anchor: AuditAnchorSchema.optional(),
+  // P7-3 Revise Loop 2.0: routing fields for the inconsistency router and
+  // issue picker. All optional for back-compat with pre-P7 audit output.
+  repairLevel: RepairLevelSchema.optional(),
+  majorCategory: IssueMajorCategorySchema.optional(),
+  // Marks issues added freeform by the user; excluded from auditor metrics.
+  userAdded: z.boolean().optional(),
 });
 
 export const AuditReportSchema = z.object({

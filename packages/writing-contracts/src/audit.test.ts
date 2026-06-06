@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { AgentNameSchema } from "./agent.js";
-import { AuditIssueSchema, AuditModuleSchema } from "./audit.js";
+import {
+  AuditIssueSchema,
+  AuditModuleSchema,
+  IssueMajorCategorySchema,
+  RepairLevelSchema,
+} from "./audit.js";
 
 describe("AuditIssue.anchor", () => {
   it("parses an issue WITHOUT anchor (back-compat)", () => {
@@ -38,6 +43,70 @@ describe("AuditIssue.anchor", () => {
       anchor: { matchQuality: "none" },
     });
     expect(issue.anchor?.matchQuality).toBe("none");
+  });
+});
+
+describe("ReviseIssueRouting types", () => {
+  it("accepts RepairLevel values", () => {
+    expect(RepairLevelSchema.parse("textual_patch")).toBe("textual_patch");
+    expect(RepairLevelSchema.parse("continuity_patch")).toBe("continuity_patch");
+    expect(RepairLevelSchema.parse("replan_required")).toBe("replan_required");
+  });
+
+  it("rejects unknown RepairLevel", () => {
+    expect(RepairLevelSchema.safeParse("auto_fix").success).toBe(false);
+  });
+
+  it("IssueMajorCategory accepts all 6 categories", () => {
+    const categories = [
+      "prose_surface",
+      "continuity",
+      "structural",
+      "memo_compliance",
+      "fair_play",
+      "word_count_or_format",
+    ];
+    for (const c of categories) {
+      expect(IssueMajorCategorySchema.parse(c)).toBe(c);
+    }
+  });
+
+  it("AuditIssue accepts optional routing fields", () => {
+    const withRouting = AuditIssueSchema.parse({
+      id: "r1",
+      severity: "warn",
+      dimension: "Continuity",
+      description: "character age mismatch",
+      repairLevel: "continuity_patch",
+      majorCategory: "continuity",
+      userAdded: false,
+    });
+    expect(withRouting.repairLevel).toBe("continuity_patch");
+    expect(withRouting.majorCategory).toBe("continuity");
+    expect(withRouting.userAdded).toBe(false);
+  });
+
+  it("AuditIssue still parses without routing fields (back-compat)", () => {
+    const plain = AuditIssueSchema.parse({
+      id: "r2",
+      severity: "info",
+      dimension: "Pacing",
+      description: "slow scene",
+    });
+    expect(plain.repairLevel).toBeUndefined();
+    expect(plain.majorCategory).toBeUndefined();
+    expect(plain.userAdded).toBeUndefined();
+  });
+
+  it("userAdded true marks a freeform user issue", () => {
+    const userIssue = AuditIssueSchema.parse({
+      id: "r3",
+      severity: "warn",
+      dimension: "Custom",
+      description: "user note",
+      userAdded: true,
+    });
+    expect(userIssue.userAdded).toBe(true);
   });
 });
 
