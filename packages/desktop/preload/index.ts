@@ -236,11 +236,11 @@ const api = {
     resolveSidecar: (payload: {
       action: 'confirm' | 'override-unavailable'
       token?: CandidateToken
-    }): Promise<void> =>
+    }): Promise<IpcResponse['continuity:resolve-sidecar']> =>
       ipcRenderer.invoke('continuity:resolve-sidecar', payload),
-    applyRulePatch: (patchId: string): Promise<void> =>
+    applyRulePatch: (patchId: string): Promise<IpcResponse['continuity:apply-rule-patch']> =>
       ipcRenderer.invoke('continuity:apply-rule-patch', { patchId }),
-    rejectRulePatch: (patchId: string): Promise<void> =>
+    rejectRulePatch: (patchId: string): Promise<IpcResponse['continuity:reject-rule-patch']> =>
       ipcRenderer.invoke('continuity:reject-rule-patch', { patchId }),
     onUpdated: (cb: (cfg: { intervalChapters: number }) => void) => {
       const handler = (_e: unknown, cfg: { intervalChapters: number }) => cb(cfg)

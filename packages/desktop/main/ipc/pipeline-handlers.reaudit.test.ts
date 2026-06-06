@@ -10,8 +10,10 @@ import {
 } from '@muses/writing-core'
 import type {
   CandidateToken,
+  CpfSuppressionMask,
   RunMeta,
   RuntimeStateDelta,
+  RuleWritebackPatch,
   StagedAction,
   StoryConflictWarning,
 } from '@muses/writing-contracts'
@@ -147,6 +149,216 @@ function makeBookSummary(bookId: string, root: string): BookSummary {
     hasBookBible: false,
   }
 }
+
+const sidecarToken: CandidateToken = {
+  runId: 'run-sidecar',
+  roundIndex: 0,
+  chapterIndex: 12,
+  proposalId: 'p1',
+  candidateHash: 'hash-1',
+}
+
+function makeCpfMask(overrides: Partial<CpfSuppressionMask> = {}): CpfSuppressionMask {
+  return {
+    maskId: 'mask-1',
+    issueFingerprint: {
+      kind: 'missing_transition',
+      subject: 'Ye Yi',
+      predicateFamily: 'location',
+      scope: { fromChapter: 10, toChapter: 12 },
+    },
+    sourceReviewId: 'ca-1',
+    sourceIssueId: 'issue-1',
+    settledAt: '2026-01-01T00:00:00.000Z',
+    chapterAtCreation: 12,
+    writebackRejected: false,
+    status: 'active',
+    ...overrides,
+  }
+}
+
+function makeRulePatch(overrides: Partial<RuleWritebackPatch> = {}): RuleWritebackPatch {
+  return {
+    id: 'rwp-1',
+    targetStore: 'book-rules',
+    scope: 'book',
+    entityId: 'Ye Yi',
+    ruleFamily: 'location',
+    baseVersion: 0,
+    expectedEntityHash: '',
+    operations: [{ op: 'add-suppression' }],
+    sourceMaskIds: ['mask-1'],
+    rationale: 'settled continuity issue',
+    status: 'pending',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+function makeContinuityIpcPipeline(options: {
+  masks?: CpfSuppressionMask[]
+  patches?: RuleWritebackPatch[]
+  currentToken?: CandidateToken
+}) {
+  const state = {
+    ...nonBlankRuntimeState(),
+    cpfSuppressionMasks: options.masks ?? [],
+    ruleWritebackPatches: options.patches ?? [],
+    consecutiveContinuityPasses: 2,
+    continuityIntervalSuggestions: [],
+  }
+  return {
+    runtimeState: vi.fn(() => state),
+    phase: vi.fn(() => 'awaiting_decisions'),
+    chapter: vi.fn(() => 12),
+    currentCandidateToken: vi.fn(() => options.currentToken ?? sidecarToken),
+    caAttempt: vi.fn(() => ({
+      candidateToken: options.currentToken ?? sidecarToken,
+      status: 'attached',
+      review: { reviewId: 'ca-1', status: 'blocked' },
+    })),
+    pendingAuditDecision: vi.fn(() => ({
+      action: 'approve',
+      candidateToken: options.currentToken ?? sidecarToken,
+      status: 'pending',
+    })),
+    requiresSecondConfirmation: vi.fn(() => true),
+    isNextChapterCaDue: vi.fn(() => false),
+    confirmPendingAfterCaSettle: vi.fn(),
+    overrideCaUnavailable: vi.fn(),
+    applyDecisionDelta: vi.fn((delta: RuntimeStateDelta) => ({ ...state, delta })),
+  }
+}
+
+describe('continuity sidecar/writeback IPC', () => {
+  let tmpRoot: string
+  let bookId: string
+
+  beforeEach(async () => {
+    handlers.clear()
+    fakeIpcMain.handle.mockClear()
+    fakeBroadcast.mockClear()
+    tmpRoot = mkdtempSync(join(tmpdir(), 'muses-continuity-ipc-'))
+    bookId = 'bk-continuity'
+
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReset()
+    vi.mocked(bookManager.isRunInFlight).mockReset()
+    vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)
+  })
+
+  afterEach(async () => {
+    rmSync(tmpRoot, { recursive: true, force: true })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReset()
+    vi.mocked(bookManager.isRunInFlight).mockReset()
+  })
+
+  it('exposes sidecar state and rule writeback patches from continuity:get-state', async () => {
+    const pipeline = makeContinuityIpcPipeline({
+      masks: [makeCpfMask()],
+      patches: [makeRulePatch()],
+    })
+    registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline,
+    } as never)
+
+    const getState = handlers.get('continuity:get-state')!
+    const state = await getState(null, undefined) as {
+      caSidecar: { requiresSecondConfirmation: boolean }
+      cpfSuppressionMasks: CpfSuppressionMask[]
+      ruleWritebackPatches: RuleWritebackPatch[]
+    }
+
+    expect(state.caSidecar.requiresSecondConfirmation).toBe(true)
+    expect(state.cpfSuppressionMasks).toHaveLength(1)
+    expect(state.ruleWritebackPatches).toEqual([expect.objectContaining({ id: 'rwp-1' })])
+  })
+
+  it('confirms the sidecar release gate for the current candidate token', async () => {
+    const pipeline = makeContinuityIpcPipeline({ currentToken: sidecarToken })
+    registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline,
+    } as never)
+
+    const resolve = handlers.get('continuity:resolve-sidecar')!
+    await resolve(null, { action: 'confirm' })
+
+    expect(pipeline.confirmPendingAfterCaSettle).toHaveBeenCalledWith(sidecarToken)
+    expect(pipeline.overrideCaUnavailable).not.toHaveBeenCalled()
+  })
+
+  it('overrides unavailable sidecar attempts for the current candidate token', async () => {
+    const pipeline = makeContinuityIpcPipeline({ currentToken: sidecarToken })
+    registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline,
+    } as never)
+
+    const resolve = handlers.get('continuity:resolve-sidecar')!
+    await resolve(null, { action: 'override-unavailable' })
+
+    expect(pipeline.overrideCaUnavailable).toHaveBeenCalledWith(sidecarToken)
+    expect(pipeline.confirmPendingAfterCaSettle).not.toHaveBeenCalled()
+  })
+
+  it('applies a pending rule writeback patch and expires linked masks while idle', async () => {
+    const pipeline = makeContinuityIpcPipeline({
+      masks: [makeCpfMask()],
+      patches: [makeRulePatch()],
+    })
+    registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline,
+    } as never)
+
+    const apply = handlers.get('continuity:apply-rule-patch')!
+    await apply(null, { patchId: 'rwp-1' })
+
+    expect(pipeline.applyDecisionDelta).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ruleWritebackPatchOps: { upsert: [], setStatus: [{ id: 'rwp-1', status: 'applied' }] },
+        cpfSuppressionMaskOps: { upsert: [], setStatus: [{ maskId: 'mask-1', status: 'expired' }] },
+      }),
+    )
+  })
+
+  it('rejects a pending rule writeback patch and marks linked masks writebackRejected', async () => {
+    const pipeline = makeContinuityIpcPipeline({
+      masks: [makeCpfMask()],
+      patches: [makeRulePatch()],
+    })
+    registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline,
+    } as never)
+
+    const reject = handlers.get('continuity:reject-rule-patch')!
+    await reject(null, { patchId: 'rwp-1' })
+
+    expect(pipeline.applyDecisionDelta).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ruleWritebackPatchOps: { upsert: [], setStatus: [{ id: 'rwp-1', status: 'rejected' }] },
+        cpfSuppressionMaskOps: {
+          upsert: [expect.objectContaining({ maskId: 'mask-1', writebackRejected: true })],
+          setStatus: [],
+        },
+      }),
+    )
+  })
+})
 
 describe('pipeline:request-revision-reaudit handler', () => {
   let tmpRoot: string

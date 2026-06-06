@@ -9,10 +9,14 @@
 
 import type {
   AuditReport,
+  CandidateToken,
   ContinuityIntervalSuggestion,
+  ContinuityAuditReview,
+  CpfSuppressionMask,
   MusesEvent,
   RiskBrief,
   RouterConfig,
+  RuleWritebackPatch,
   RunArchiveEvent,
   RunIndexEntry,
   RunMeta,
@@ -40,6 +44,23 @@ export interface ContinuityAuditRuntimeOverview {
   consecutiveContinuityPasses: number
   continuityIntervalOverride?: number
   continuityIntervalSuggestions: ContinuityIntervalSuggestion[]
+  caSidecar?: {
+    currentToken?: CandidateToken
+    attempt?: {
+      candidateToken: CandidateToken
+      status: string
+      review?: ContinuityAuditReview
+    }
+    pendingDecision?: {
+      action: string
+      candidateToken: CandidateToken
+      status: string
+    }
+    requiresSecondConfirmation: boolean
+    nextChapterCaDue: boolean
+  }
+  cpfSuppressionMasks: CpfSuppressionMask[]
+  ruleWritebackPatches: RuleWritebackPatch[]
 }
 
 export type ActiveRunKind =
@@ -617,6 +638,12 @@ export interface IpcRequest {
     note?: string
     reason?: string
   }
+  'continuity:resolve-sidecar': {
+    action: 'confirm' | 'override-unavailable'
+    token?: CandidateToken
+  }
+  'continuity:apply-rule-patch': { patchId: string }
+  'continuity:reject-rule-patch': { patchId: string }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -767,6 +794,9 @@ export interface IpcResponse {
   'continuity:resolve-interval-suggestion': ContinuityAuditRuntimeOverview
   'continuity:run-now':       unknown
   'continuity:resolve-gate':  void
+  'continuity:resolve-sidecar': ContinuityAuditRuntimeOverview
+  'continuity:apply-rule-patch': ContinuityAuditRuntimeOverview
+  'continuity:reject-rule-patch': ContinuityAuditRuntimeOverview
 }
 
 export type IpcChannel = keyof IpcRequest

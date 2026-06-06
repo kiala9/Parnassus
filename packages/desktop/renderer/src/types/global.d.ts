@@ -22,19 +22,9 @@ import type {
 } from '../../../shared/session'
 import type {
   CandidateToken,
-  ContinuityAuditReview,
   MusesEvent,
   RouterConfig,
-  RuleWritebackPatch,
 } from '@muses/writing-contracts'
-
-export type ContinuityCaSidecarOverview = {
-  status?: 'idle' | 'running' | 'attached' | 'stale'
-  reviewStatus?: ContinuityAuditReview['status']
-  requiresSecondConfirmation?: boolean
-  pendingAuditDecisionStatus?: 'pending' | 'released'
-  nextChapterCaDue?: boolean
-}
 
 export type ContinuitySidecarResolvePayload = {
   action: 'confirm' | 'override-unavailable'
@@ -42,10 +32,7 @@ export type ContinuitySidecarResolvePayload = {
 }
 
 /** Renderer view of continuity:get-state once P7-3 sidecar + writeback are wired. */
-export type ContinuityAuditStateView = IpcResponse['continuity:get-state'] & {
-  caSidecar?: ContinuityCaSidecarOverview
-  ruleWritebackPatches?: RuleWritebackPatch[]
-}
+export type ContinuityAuditStateView = IpcResponse['continuity:get-state']
 
 export {}
 
@@ -148,9 +135,9 @@ declare global {
           note?: string
           reason?: string
         }) => Promise<void>
-        resolveSidecar: (payload: ContinuitySidecarResolvePayload) => Promise<void>
-        applyRulePatch: (patchId: string) => Promise<void>
-        rejectRulePatch: (patchId: string) => Promise<void>
+        resolveSidecar: (payload: ContinuitySidecarResolvePayload) => Promise<IpcResponse['continuity:resolve-sidecar']>
+        applyRulePatch: (patchId: string) => Promise<IpcResponse['continuity:apply-rule-patch']>
+        rejectRulePatch: (patchId: string) => Promise<IpcResponse['continuity:reject-rule-patch']>
         onUpdated: (cb: (cfg: { intervalChapters: number }) => void) => () => void
         onGateUpdated: (
           cb: (p: {

@@ -26,9 +26,12 @@ import type {
   CandidateToken,
   ChapterSummary,
   ChapterTag,
+  ContinuityAuditReview,
   CheckpointProductKind,
+  CpfSuppressionMask,
   LlmCallEvent,
   PipelinePhase,
+  RuleWritebackPatch,
   RunMeta,
   RunStagedInfo,
   RuntimeState,
@@ -237,6 +240,25 @@ interface PipelineWithContinuity {
   ): Promise<{ blocked: boolean }>
   setCurrentCandidateToken(token: CandidateToken): void
   preselectAuditDecision(action: string, token: CandidateToken): void
+  currentCandidateToken(): CandidateToken | undefined
+  caAttempt():
+    | {
+        candidateToken: CandidateToken
+        status: string
+        review?: ContinuityAuditReview
+      }
+    | undefined
+  pendingAuditDecision():
+    | {
+        action: string
+        candidateToken: CandidateToken
+        status: string
+      }
+    | undefined
+  requiresSecondConfirmation(): boolean
+  isNextChapterCaDue(): boolean
+  confirmPendingAfterCaSettle(token: CandidateToken): void
+  overrideCaUnavailable(token: CandidateToken): void
   runContinuitySidecar(
     token: CandidateToken,
     preflightWarnings: StoryConflictWarning[],
@@ -880,6 +902,59 @@ export function registerPipelineHandlers(
         }
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
       }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'continuity:resolve-sidecar',
+    async (
+      _event,
+      input: IpcRequest['continuity:resolve-sidecar'],
+    ): Promise<IpcResponse['continuity:resolve-sidecar']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      const pipeline = current.pipeline
+      const continuityPipeline = pipeline as unknown as PipelineWithContinuity
+      const token = input.token ?? continuityPipeline.currentCandidateToken()
+      if (!token) throw new Error('continuity:resolve-sidecar: no current candidate token')
+
+      if (input.action === 'confirm') {
+        continuityPipeline.confirmPendingAfterCaSettle(token)
+      } else if (input.action === 'override-unavailable') {
+        continuityPipeline.overrideCaUnavailable(token)
+      } else {
+        throw new Error(`continuity:resolve-sidecar: unsupported action ${input.action}`)
+      }
+
+      return continuityRuntimeOverview(pipeline)
+    },
+  )
+
+  handlerIpcMain.handle(
+    'continuity:apply-rule-patch',
+    async (
+      _event,
+      input: IpcRequest['continuity:apply-rule-patch'],
+    ): Promise<IpcResponse['continuity:apply-rule-patch']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      if (bookManager.isRunInFlight()) throw new Error('run in flight')
+      applyRuleWritebackPatch(current.pipeline, input.patchId)
+      return continuityRuntimeOverview(current.pipeline)
+    },
+  )
+
+  handlerIpcMain.handle(
+    'continuity:reject-rule-patch',
+    async (
+      _event,
+      input: IpcRequest['continuity:reject-rule-patch'],
+    ): Promise<IpcResponse['continuity:reject-rule-patch']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      if (bookManager.isRunInFlight()) throw new Error('run in flight')
+      rejectRuleWritebackPatch(current.pipeline, input.patchId)
+      return continuityRuntimeOverview(current.pipeline)
     },
   )
 
@@ -2473,16 +2548,108 @@ function broadcastContinuityGateState(
   })
 }
 
+function findRuleWritebackPatch(
+  state: RuntimeState,
+  patchId: string,
+): RuleWritebackPatch {
+  const patch = (state.ruleWritebackPatches ?? []).find((candidate) => candidate.id === patchId)
+  if (!patch) throw new Error(`continuity:rule-patch: no patch ${patchId}`)
+  if (patch.status !== 'pending') {
+    throw new Error(`continuity:rule-patch: patch ${patchId} is ${patch.status}`)
+  }
+  return patch
+}
+
+function sourceMasksForPatch(
+  state: RuntimeState,
+  patch: RuleWritebackPatch,
+): CpfSuppressionMask[] {
+  const masks = state.cpfSuppressionMasks ?? []
+  const byId = new Map(masks.map((mask) => [mask.maskId, mask]))
+  return patch.sourceMaskIds.map((maskId) => {
+    const mask = byId.get(maskId)
+    if (!mask) throw new Error(`continuity:rule-patch: missing source mask ${maskId}`)
+    return mask
+  })
+}
+
+function applyRuleWritebackPatch(pipeline: Pipeline, patchId: string): void {
+  const state = pipeline.runtimeState()
+  const patch = findRuleWritebackPatch(state, patchId)
+  const sourceMasks = sourceMasksForPatch(state, patch)
+  const inactiveMask = sourceMasks.find((mask) => mask.status !== 'active')
+  if (inactiveMask) {
+    throw new Error(`continuity:rule-patch: source mask ${inactiveMask.maskId} is ${inactiveMask.status}`)
+  }
+  const delta: RuntimeStateDelta = {
+    chapter: pipeline.chapter(),
+    summaryAppends: [],
+    summaryConsolidations: [],
+    ruleWritebackPatchOps: {
+      upsert: [],
+      setStatus: [{ id: patch.id, status: 'applied' }],
+    },
+    cpfSuppressionMaskOps: {
+      upsert: [],
+      setStatus: sourceMasks.map((mask) => ({ maskId: mask.maskId, status: 'expired' })),
+    },
+    notes: [],
+  }
+  pipeline.applyDecisionDelta(delta)
+}
+
+function rejectRuleWritebackPatch(pipeline: Pipeline, patchId: string): void {
+  const state = pipeline.runtimeState()
+  const patch = findRuleWritebackPatch(state, patchId)
+  const sourceMasks = sourceMasksForPatch(state, patch)
+  const delta: RuntimeStateDelta = {
+    chapter: pipeline.chapter(),
+    summaryAppends: [],
+    summaryConsolidations: [],
+    ruleWritebackPatchOps: {
+      upsert: [],
+      setStatus: [{ id: patch.id, status: 'rejected' }],
+    },
+    cpfSuppressionMaskOps: {
+      upsert: sourceMasks.map((mask) => ({ ...mask, writebackRejected: true })),
+      setStatus: [],
+    },
+    notes: [],
+  }
+  pipeline.applyDecisionDelta(delta)
+}
+
 function continuityRuntimeOverview(
   pipeline: Pipeline,
 ): IpcResponse['continuity:get-state'] {
   const state = pipeline.runtimeState()
+  const continuityPipeline = pipeline as unknown as Partial<PipelineWithContinuity>
+  const currentToken = continuityPipeline.currentCandidateToken?.()
+  const attempt = continuityPipeline.caAttempt?.()
+  const pendingDecision = continuityPipeline.pendingAuditDecision?.()
   return {
     consecutiveContinuityPasses: state.consecutiveContinuityPasses ?? 0,
     ...(state.continuityIntervalOverride !== undefined
       ? { continuityIntervalOverride: state.continuityIntervalOverride }
       : {}),
     continuityIntervalSuggestions: state.continuityIntervalSuggestions ?? [],
+    caSidecar: {
+      ...(currentToken !== undefined ? { currentToken } : {}),
+      ...(attempt !== undefined
+        ? {
+          attempt: {
+            candidateToken: attempt.candidateToken,
+            status: attempt.status,
+            ...(attempt.review !== undefined ? { review: attempt.review } : {}),
+          },
+        }
+        : {}),
+      ...(pendingDecision !== undefined ? { pendingDecision } : {}),
+      requiresSecondConfirmation: continuityPipeline.requiresSecondConfirmation?.() ?? false,
+      nextChapterCaDue: continuityPipeline.isNextChapterCaDue?.() ?? false,
+    },
+    cpfSuppressionMasks: state.cpfSuppressionMasks ?? [],
+    ruleWritebackPatches: state.ruleWritebackPatches ?? [],
   }
 }
 
@@ -2490,6 +2657,8 @@ function emptyContinuityRuntimeOverview(): IpcResponse['continuity:get-state'] {
   return {
     consecutiveContinuityPasses: 0,
     continuityIntervalSuggestions: [],
+    cpfSuppressionMasks: [],
+    ruleWritebackPatches: [],
   }
 }
 
