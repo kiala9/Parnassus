@@ -22,6 +22,8 @@ export interface CanvasUtilityBarProps {
    * bookBible once chapter > 0). Pass undefined to hide.
    */
   onReopenWorkshop?: () => void
+  stagedRuns?: ReadonlyArray<{ runId: string; chapter: number; recoverable: boolean }>
+  onResumeStagedRun?: (runId: string) => void
 }
 
 export function CanvasUtilityBar({
@@ -35,6 +37,8 @@ export function CanvasUtilityBar({
   runInFlight,
   hasBookBible,
   onReopenWorkshop,
+  stagedRuns,
+  onResumeStagedRun,
 }: CanvasUtilityBarProps) {
   const { current } = useBook()
   const bookTitle = current?.bookTitle ?? '未打开书'
@@ -70,6 +74,9 @@ export function CanvasUtilityBar({
         <BeginChapterButton
           onBegin={onBeginChapter}
           disabled={!hasBookBible || runInFlight}
+          pipelineRunning={runInFlight}
+          {...(stagedRuns !== undefined ? { stagedRuns } : {})}
+          {...(onResumeStagedRun !== undefined ? { onResume: onResumeStagedRun } : {})}
           {...(!hasBookBible
             ? { disabledTooltip: '先在 Workshop 完成设定稿' }
             : {})}

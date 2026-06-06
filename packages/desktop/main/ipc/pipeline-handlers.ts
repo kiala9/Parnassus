@@ -472,50 +472,72 @@ export function registerPipelineHandlers(
         throw new Error('pipeline:takeover-staged-run: staged run has no phase')
       }
 
-      const baseResume = buildResumeFromCheckpoints(
-        internals.runArchiveStore,
-        meta.runId,
-        fromStage,
-      )
-      const partialOutput = extractStagePartial(
-        internals.runArchiveStore,
-        meta.runId,
-        fromStage,
-      )
-      const resume: ResumePlan = {
-        ...baseResume,
-        continuation: { stage: fromStage, partialOutput },
+      const GATE_PHASES: readonly string[] = [
+        'awaiting_decisions',
+        'awaiting_continuity_acceptance',
+      ]
+      const isGatePhase = GATE_PHASES.includes(fromStage as string)
+
+      let result: IpcResponse['pipeline:takeover-staged-run']
+
+      if (isGatePhase) {
+        // Gate-phase takeover: restore gate surface from staged metadata.
+        // No resume plan needed — the pipeline just needs to re-enter the gate;
+        // the worker-only helpers (buildResumeFromCheckpoints / extractStagePartial
+        // / stageProductKind / latestCheckpoint) do not handle gate phases and
+        // would throw here.
+        const checkpoints = internals.runArchiveStore.readCheckpoints(meta.runId)
+        const lastCheckpoint = checkpoints[checkpoints.length - 1]
+
+        result = {
+          runId: meta.runId,
+          phase: fromStage,
+          gateSurface: meta.staged ?? null,
+          attempt: lastCheckpoint?.attempt ?? 0,
+          degraded: false,
+        }
+      } else {
+        // Worker-phase takeover: use the existing resume infrastructure.
+        const baseResume = buildResumeFromCheckpoints(
+          internals.runArchiveStore,
+          meta.runId,
+          fromStage,
+        )
+        const partialOutput = extractStagePartial(
+          internals.runArchiveStore,
+          meta.runId,
+          fromStage,
+        )
+        const resume: ResumePlan = {
+          ...baseResume,
+          continuation: { stage: fromStage, partialOutput },
+        }
+        const checkpoint = latestCheckpoint(
+          internals.runArchiveStore.readCheckpoints(meta.runId),
+          stageProductKind(fromStage),
+        )
+        const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+
+        launchRecoveryRun({
+          runId: meta.runId,
+          meta,
+          current,
+          resume,
+          fromStage,
+          previousAttempt: nextAttempt - 1,
+          nextAttempt,
+          preRunEvent: { kind: 'resume', degraded: true },
+        })
+
+        result = {
+          runId: meta.runId,
+          phase: fromStage,
+          attempt: nextAttempt,
+          degraded: true,
+        }
       }
-      const checkpoint = latestCheckpoint(
-        internals.runArchiveStore.readCheckpoints(meta.runId),
-        stageProductKind(fromStage),
-      )
-      const nextAttempt = (checkpoint?.attempt ?? 0) + 1
 
-      // Gate-phase restoration: if the staged run was parked at a gate phase,
-      // surface the gate content for the renderer to restore.
-      const isGatePhase = (fromStage as string) === 'awaiting_continuity_acceptance'
-        || (fromStage as string) === 'awaiting_decisions'
-      const gateSurface = isGatePhase ? partialOutput : undefined
-
-      launchRecoveryRun({
-        runId: meta.runId,
-        meta,
-        current,
-        resume,
-        fromStage,
-        previousAttempt: nextAttempt - 1,
-        nextAttempt,
-        preRunEvent: { kind: 'resume', degraded: true },
-      })
-
-      return {
-        runId: meta.runId,
-        phase: fromStage,
-        ...(gateSurface !== undefined ? { gateSurface } : {}),
-        attempt: nextAttempt,
-        degraded: true,
-      }
+      return result
     },
   )
 
