@@ -569,14 +569,20 @@ export class Pipeline {
     this.state = next;
     const chapterNumber = this.chapter();
     const existing = this.snapshotStore.get(chapterNumber);
+    // This is a truth-only re-persist (e.g. accepting an interval suggestion or
+    // ticking the consecutive-pass counter), NOT a fresh chapter authoring.
+    // Carry forward the existing snapshot's authored artifacts — title,
+    // promptVersions, and the original commit timestamp — instead of clobbering
+    // them with empty/now values.
     this.snapshotStore.commit({
       chapter: chapterNumber,
+      ...(existing?.title !== undefined ? { title: existing.title } : {}),
       text: existing?.text ?? "",
       truth: next,
       candidates: existing?.candidates,
       traces: existing?.traces ?? [],
-      committedAt: nowIso(),
-      promptVersions: {},
+      committedAt: existing?.committedAt ?? nowIso(),
+      promptVersions: existing?.promptVersions ?? {},
     });
     return next;
   }

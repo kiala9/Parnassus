@@ -676,6 +676,61 @@ describe("Pipeline continuity approve and rewind integration (Ship 3.5)", () => 
     expect(snapshotStore.committed.at(-1)?.truth.continuityIntervalOverride).toBe(20);
   });
 
+  it("carries forward the authored snapshot (title/promptVersions/committedAt) on a truth-only re-persist (ST-1)", () => {
+    const snapshotStore = fakeSnapshotStore();
+    const pipeline = buildPipeline({
+      initialState: {
+        ...stateAt(30, 20),
+        consecutiveContinuityPasses: 3,
+        continuityIntervalSuggestions: [
+          {
+            id: "cis-1",
+            kind: "continuity_interval_suggestion",
+            status: "pending",
+            triggerPasses: 3,
+            currentIntervalChapters: 10,
+            suggestedIntervalChapters: 20,
+            createdAt: "2026-06-06T00:00:00.000Z",
+          },
+        ],
+      } as unknown as RuntimeState,
+      snapshotStore,
+      intervalChapters: 10,
+    });
+
+    // Pre-commit an AUTHORED snapshot at the live chapter, then drop any
+    // construction-time entries so it is the sole existing snapshot.
+    const chapter = pipeline.chapter();
+    snapshotStore.clear();
+    snapshotStore.commit({
+      chapter,
+      title: "第三十章 · 入京",
+      text: "原始正文",
+      truth: { ...stateAt(30, 20) },
+      candidates: [{ marker: "keep-me" }],
+      traces: [],
+      committedAt: "2020-01-01T00:00:00.000Z",
+      promptVersions: { writer: "w-7", "auditor-consistency": "cac-2" },
+    });
+
+    const next = (
+      pipeline as unknown as {
+        acceptContinuityIntervalSuggestion(id: string): RuntimeState;
+      }
+    ).acceptContinuityIntervalSuggestion("cis-1");
+
+    const latest = snapshotStore.committed.at(-1)!;
+    // truth updated...
+    expect(latest.truth.continuityIntervalOverride).toBe(20);
+    expect(next.continuityIntervalOverride).toBe(20);
+    // ...but the authored artifacts are preserved, not clobbered.
+    expect(latest.title).toBe("第三十章 · 入京");
+    expect(latest.text).toBe("原始正文");
+    expect(latest.candidates).toEqual([{ marker: "keep-me" }]);
+    expect(latest.promptVersions).toEqual({ writer: "w-7", "auditor-consistency": "cac-2" });
+    expect(latest.committedAt).toBe("2020-01-01T00:00:00.000Z");
+  });
+
   it("dismisses an interval suggestion without applying an override", () => {
     const snapshotStore = fakeSnapshotStore();
     const pipeline = buildPipeline({
