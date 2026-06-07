@@ -546,6 +546,17 @@ export interface IpcRequest {
     runId: string
     action: 'skip' | 'run' | 'revert' | 'revert-best'
   }
+  'pipeline:resolve-story-conflict': {
+    runId: string
+    warningId: string
+    /** 'accept-new' records a pending ledger decision (committed on approve);
+     *  'rewrite-chapter' resolves the revise gate into an instruct revise.
+     *  '两说待定' is front-end-only and does NOT use this channel. */
+    action: 'accept-new' | 'rewrite-chapter'
+    /** Required when action==='rewrite-chapter': the instruct-revise text. */
+    instruction?: string
+    note?: string
+  }
   'pipeline:abort': void
   'pipeline:purge-staged-run': { runId: string }
   'pipeline:retry-staged-stage': { runId: string }
@@ -720,6 +731,11 @@ export interface IpcResponse {
   // P1: pipeline orchestrator
   'pipeline:begin-chapter-full-run': { runId: string }
   'pipeline:resolve-revise-gate': void
+  'pipeline:resolve-story-conflict': {
+    /** Current pending accept-new decisions after this call, so the renderer
+     *  can sync the "已选" state without an optimistic-only guess. */
+    pendingDecisions: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
+  }
   'pipeline:abort': void
   'pipeline:purge-staged-run': { purgedRefs: number }
   'pipeline:retry-staged-stage': { runId: string; stage: string; nextAttempt: number }
