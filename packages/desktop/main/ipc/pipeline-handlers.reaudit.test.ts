@@ -1257,6 +1257,14 @@ async function waitForContinuityGatePending(): Promise<void> {
   throw new Error('timed out waiting for event:continuity-audit-gate')
 }
 
+async function waitForReviseCall(pipeline: FullChapterPipeline): Promise<void> {
+  for (let i = 0; i < 50; i += 1) {
+    if (pipeline.revise.mock.calls.length > 0) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('timed out waiting for pipeline.revise')
+}
+
 async function waitForNthReviseGatePending(n: number): Promise<void> {
   for (let i = 0; i < 100; i += 1) {
     const count = fakeBroadcast.mock.calls.filter(
@@ -2407,6 +2415,35 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await resolveReviseGate(null, { runId: 'gate-live-decisions', action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('resolving the revise gate with an instruct decision runs an instruct revise', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, {
+      runId,
+      action: { kind: 'instruct', instruction: '补林秋从七号门外到灶膛的过渡' },
+    })
+
+    await waitForReviseCall(pipeline)
+    expect(pipeline.revise).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'instruct',
+        instruction: '补林秋从七号门外到灶膛的过渡',
+      }),
+      expect.anything(),
+    )
+
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'skip' })
     await waitForRunEnded()
   })
 

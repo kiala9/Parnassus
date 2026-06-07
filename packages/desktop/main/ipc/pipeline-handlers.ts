@@ -100,7 +100,7 @@ import { flushReadUsageAtApprove } from './session-handlers'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
-type GateDecision = ReviseGateAction | 'abort'
+type GateDecision = ReviseGateAction | 'abort' | { kind: 'instruct'; instruction: string }
 type GateResolver = (decision: GateDecision) => void
 type StoryConflictDecisionSnapshot = IpcResponse['pipeline:resolve-story-conflict']['pendingDecisions']
 type RendererEventName = keyof RendererEvents
@@ -2370,73 +2370,7 @@ export async function runFullChapter(
       }
     }
 
-    if (continuityGateResume) {
-      const settled = await settleResumedContinuityGate()
-      if (!settled) return
-    } else {
-      for (;;) {
-      if (!forcedRunFromResume && !continuitySidecar) {
-        continuitySidecar = startContinuitySidecar(currentIndex)
-      }
-      const sidecarForGate = continuitySidecar
-      const view = reviseGateView(rounds, currentIndex)
-      const gateDecision: GateDecision = forcedRunFromResume
-        ? 'run'
-        : await waitForReviseGate(
-            runId,
-            win,
-            input.chapter,
-            pipeline,
-            buildAuditGateSummary(currentAudit, view.prev, view.best),
-            currentProposal,
-            pipeline.isContinuityAuditDue(),
-          )
-      forcedRunFromResume = false
-
-      if (gateDecision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
-        return
-      }
-      if (gateDecision === 'revert') {
-        // 回到上一稿: step to the chronologically previous round. Append-only —
-        // nothing is dropped, so reverting then revising re-appends a round and
-        // the affordance comes back (the bug this fixes).
-        if (currentIndex > 0) restoreRound(currentIndex - 1)
-        continuitySidecar = undefined
-        continue
-      }
-      if (gateDecision === 'revert-best') {
-        // 回到最优稿: jump straight to the highest-scoring round so far.
-        const best = pickBestRoundIndex(rounds)
-        if (best >= 0 && best !== currentIndex) restoreRound(best)
-        continuitySidecar = undefined
-        continue
-      }
-      if (gateDecision !== 'run') {
-        if (sidecarForGate) {
-          const settled = await settleContinuitySidecar(sidecarForGate)
-          if (!settled) return
-        }
-        break // 'skip' → accept the current draft
-      }
-
-      if (sidecarForGate) {
-        restoreRound(currentIndex)
-        continuitySidecar = undefined
-      }
-
-      const reviseIssues = selectReviseIssues(currentAudit.issues)
-      if (reviseIssues.length === 0) {
-        break // nothing actionable (audit clean) → accept
-      }
-
-      const reviseInput: ReviserInput = {
-        mode: 'auto',
-        issues: reviseIssues,
-        chapterText: effectiveChapterText,
-        chapterNumber: input.chapter,
-        chapterTitle: writerOutput.chapterTitle,
-        chapterMemo: plannerOutput.body,
-      }
+    const runRevisionRound = async (reviseInput: ReviserInput): Promise<void> => {
       const reviserOutput = await callPipeline(
         () => pipeline.revise(reviseInput, signal) as Promise<ReviserOutput>,
       )
@@ -2478,6 +2412,91 @@ export async function runFullChapter(
       activeRecorder?.auditReport(currentAudit)
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
       seedRound() // append the freshly revised round → currentIndex = end
+    }
+
+    if (continuityGateResume) {
+      const settled = await settleResumedContinuityGate()
+      if (!settled) return
+    } else {
+      for (;;) {
+      if (!forcedRunFromResume && !continuitySidecar) {
+        continuitySidecar = startContinuitySidecar(currentIndex)
+      }
+      const sidecarForGate = continuitySidecar
+      const view = reviseGateView(rounds, currentIndex)
+      const gateDecision: GateDecision = forcedRunFromResume
+        ? 'run'
+        : await waitForReviseGate(
+            runId,
+            win,
+            input.chapter,
+            pipeline,
+            buildAuditGateSummary(currentAudit, view.prev, view.best),
+            currentProposal,
+            pipeline.isContinuityAuditDue(),
+          )
+      forcedRunFromResume = false
+
+      if (gateDecision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
+        return
+      }
+      if (gateDecision === 'revert') {
+        // 回到上一稿: step to the chronologically previous round. Append-only —
+        // nothing is dropped, so reverting then revising re-appends a round and
+        // the affordance comes back (the bug this fixes).
+        if (currentIndex > 0) restoreRound(currentIndex - 1)
+        continuitySidecar = undefined
+        continue
+      }
+      if (gateDecision === 'revert-best') {
+        // 回到最优稿: jump straight to the highest-scoring round so far.
+        const best = pickBestRoundIndex(rounds)
+        if (best >= 0 && best !== currentIndex) restoreRound(best)
+        continuitySidecar = undefined
+        continue
+      }
+      if (typeof gateDecision === 'object' && gateDecision.kind === 'instruct') {
+        if (sidecarForGate) {
+          restoreRound(currentIndex)
+          continuitySidecar = undefined
+        }
+        await runRevisionRound({
+          mode: 'instruct',
+          instruction: gateDecision.instruction,
+          chapterText: effectiveChapterText,
+          chapterNumber: input.chapter,
+          chapterTitle: writerOutput.chapterTitle,
+          chapterMemo: plannerOutput.body,
+        })
+        continue
+      }
+      if (gateDecision !== 'run') {
+        if (sidecarForGate) {
+          const settled = await settleContinuitySidecar(sidecarForGate)
+          if (!settled) return
+        }
+        break // 'skip' → accept the current draft
+      }
+
+      if (sidecarForGate) {
+        restoreRound(currentIndex)
+        continuitySidecar = undefined
+      }
+
+      const reviseIssues = selectReviseIssues(currentAudit.issues)
+      if (reviseIssues.length === 0) {
+        break // nothing actionable (audit clean) → accept
+      }
+
+      const reviseInput: ReviserInput = {
+        mode: 'auto',
+        issues: reviseIssues,
+        chapterText: effectiveChapterText,
+        chapterNumber: input.chapter,
+        chapterTitle: writerOutput.chapterTitle,
+        chapterMemo: plannerOutput.body,
+      }
+      await runRevisionRound(reviseInput)
       // loop back → show the gate again with the fresh audit (+ trend / best)
       }
     }
