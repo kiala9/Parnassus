@@ -284,6 +284,12 @@ export class Pipeline {
   private continuitySkipped = false;
   private continuitySkipReason: string | undefined = undefined;
   private continuityAuditIntervalChapters: number;
+  // P7-2-WRITEBACK story-conflict reconcile. Only 'accept-new' is pending here;
+  // it is committed in approve() right after the proposal delta.
+  private pendingStoryConflictDecisions: {
+    readonly warningId: string;
+    readonly action: "accept-new";
+  }[] = [];
 
   // P7-3 sidecar + release gate state.
   private _pendingAuditDecision: {
@@ -751,6 +757,27 @@ export class Pipeline {
       ],
     };
     this.syncSidecarReviewFromPendingContinuityAudit();
+  }
+
+  /**
+   * Record a user "采纳本章" (accept-new) decision for a flagged story conflict.
+   * Validated against the pending proposal; committed in approve(). Idempotent:
+   * re-calling for the same warningId replaces instead of duplicating.
+   */
+  resolveStoryConflict(warningId: string, action: "accept-new"): void {
+    if (this.sm.phase() !== "awaiting_decisions") {
+      throw new Error(
+        `Pipeline.resolveStoryConflict: only at awaiting_decisions, current phase is ${this.sm.phase()}`,
+      );
+    }
+    const warnings = this.pendingProposal?.storyConflictWarnings ?? [];
+    if (!warnings.some((w) => w.id === warningId)) {
+      throw new Error(`Pipeline.resolveStoryConflict: no such story conflict warning ${warningId}`);
+    }
+    this.pendingStoryConflictDecisions = [
+      ...this.pendingStoryConflictDecisions.filter((d) => d.warningId !== warningId),
+      { warningId, action },
+    ];
   }
 
   /**
@@ -2936,6 +2963,7 @@ export class Pipeline {
     this.pendingContinuityFailureCacheEntries = [];
     this.continuitySkipped = false;
     this.continuitySkipReason = undefined;
+    this.pendingStoryConflictDecisions = [];
     this.clearSidecarState();
   }
 
