@@ -781,6 +781,16 @@ export class Pipeline {
     ];
   }
 
+  snapshotStoryConflictDecisions(): ReadonlyArray<{ warningId: string; action: "accept-new" }> {
+    return this.pendingStoryConflictDecisions.map((d) => ({ ...d }));
+  }
+
+  rehydrateStoryConflictDecisions(
+    decisions: ReadonlyArray<{ warningId: string; action: "accept-new" }>,
+  ): void {
+    this.pendingStoryConflictDecisions = decisions.map((d) => ({ ...d }));
+  }
+
   /**
    * Undo a prior acceptContinuityIssue before the gate is approved — the author
    * accepted a risk by mistake and wants to reconsider. Removing the acceptance

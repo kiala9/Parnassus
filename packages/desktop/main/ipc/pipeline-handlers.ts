@@ -77,7 +77,12 @@ import type {
   RendererEvents,
 } from '../../shared/ipc-contract'
 import { RunRecorder } from './run-recorder.js'
-import { pickBestRoundIndex, reviseGateView, rehydrateRounds } from './revise-history.js'
+import {
+  pickBestRoundIndex,
+  reviseGateView,
+  rehydrateRounds,
+  type RoundSnapshot,
+} from './revise-history.js'
 import {
   handlePurgeStagedRun,
   handleRunsList,
@@ -97,6 +102,7 @@ type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
 type GateDecision = ReviseGateAction | 'abort'
 type GateResolver = (decision: GateDecision) => void
+type StoryConflictDecisionSnapshot = IpcResponse['pipeline:resolve-story-conflict']['pendingDecisions']
 type RendererEventName = keyof RendererEvents
 type RunEndedTermination = RendererEvents['event:run-ended']['terminated']
 type CurrentBook = NonNullable<ReturnType<typeof bookManager.getCurrent>>
@@ -178,6 +184,35 @@ function proposalStoryConflicts(proposal: unknown): {
     ? record.riskBrief as RiskBrief
     : EMPTY_RISK_BRIEF
   return { storyConflictWarnings, riskBrief }
+}
+
+function snapshotStoryConflictDecisions(pipeline: Pipeline): StoryConflictDecisionSnapshot {
+  const p = pipeline as unknown as Partial<PipelineWithStoryConflictDecisions>
+  if (!p.snapshotStoryConflictDecisions) return []
+  return [...p.snapshotStoryConflictDecisions()]
+}
+
+function storyConflictDecisionsFromGateSurface(surface: unknown): StoryConflictDecisionSnapshot {
+  if (typeof surface !== 'object' || surface === null) return []
+  const pending = (surface as { pendingDecisions?: unknown }).pendingDecisions
+  if (!Array.isArray(pending)) return []
+  return pending
+    .filter((candidate): candidate is { warningId: string; action: 'accept-new' } => {
+      if (typeof candidate !== 'object' || candidate === null) return false
+      const record = candidate as { warningId?: unknown; action?: unknown }
+      return typeof record.warningId === 'string' && record.action === 'accept-new'
+    })
+    .map((decision) => ({ ...decision }))
+}
+
+function rehydrateStoryConflictDecisionsFromGateSurface(
+  pipeline: Pipeline,
+  surface: unknown,
+): void {
+  const decisions = storyConflictDecisionsFromGateSurface(surface)
+  if (decisions.length === 0) return
+  const p = pipeline as unknown as Partial<PipelineWithStoryConflictDecisions>
+  p.rehydrateStoryConflictDecisions?.(decisions)
 }
 
 function proposalIdForCandidate(proposal: unknown): string {
@@ -298,6 +333,11 @@ interface PipelineWithContinuity {
   acceptAllWarnContinuity(): void
   skipContinuityGateOnce(reason: string): void
   retryContinuityGate(): void
+}
+
+interface PipelineWithStoryConflictDecisions {
+  snapshotStoryConflictDecisions(): StoryConflictDecisionSnapshot
+  rehydrateStoryConflictDecisions(decisions: StoryConflictDecisionSnapshot): void
 }
 const abortedRunIds = new Set<string>()
 let activeRun: ActiveRunInfo | null = null
@@ -1793,6 +1833,7 @@ function launchRecoveryRun(args: {
     focusedWindow,
     controller.signal,
     args.resume,
+    meta.staged?.gateSurface,
   ).finally(() => {
     bookManager.markRunInFlight(false)
     if (activeRun?.runId === runId) activeRun = null
@@ -1805,6 +1846,7 @@ export async function runFullChapter(
   win: BrowserWindow | null,
   signal?: AbortSignal,
   resume?: ChapterResumePlan,
+  stagedGateSurface?: unknown,
 ): Promise<void> {
   const startedAt = Date.now()
   const totalTokens: TokenTotals = { prompt: 0, completion: 0 }
@@ -1992,6 +2034,11 @@ export async function runFullChapter(
     })
   }
 
+  let currentProposal: unknown = resume?.rehydrate.reconcilerProposal
+  let currentAudit: AuditReport | undefined
+  const rounds: RoundSnapshot[] = []
+  let currentIndex = -1
+
   try {
     if (needsBookBible(pipeline.runtimeState())) {
       throw new Error(
@@ -2026,6 +2073,7 @@ export async function runFullChapter(
             ...(input.tag !== undefined ? { tag: input.tag as ChapterTag } : {}),
           })
         }
+        rehydrateStoryConflictDecisionsFromGateSurface(pipeline, stagedGateSurface)
         if (resume.continuation) {
           ;(pipeline as PipelineWithResumeContinuation).setResumeContinuation(
             resume.continuation.partialOutput,
@@ -2153,7 +2201,6 @@ export async function runFullChapter(
     // rehydrateForRetry already restored the proposal into the pipeline —
     // seed our mirror from it so the pre-revise snapshot (and therefore the
     // "回退上一版" affordance) is still available. (Codex review P2.)
-    let currentProposal: unknown = resume?.rehydrate.reconcilerProposal
     if (shouldRun('reconciling')) {
       currentProposal = await reconcileChapter(
         pipeline,
@@ -2173,19 +2220,11 @@ export async function runFullChapter(
     // "回到上一稿" steps one round back (multi-level — survives a revert because
     // a subsequent revise re-appends), and "回到最优稿" jumps to the highest-
     // scoring round. currentIndex points at the live round.
-    type RoundSnapshot = {
-      chapterText: string
-      extractorCandidates: unknown
-      proposal: unknown
-      audit: AuditReport
-    }
     type ContinuitySidecarJob = {
       token: CandidateToken
       preflightWarnings: StoryConflictWarning[]
       promise: Promise<{ attached: boolean }>
     }
-    const rounds: RoundSnapshot[] = []
-    let currentIndex = -1
     if (resume) {
       // Rebuild the draft history from disk so 回到上一稿 / 回到最优稿 survive a
       // restart/resume — the in-memory rounds[] would otherwise start empty,
@@ -2265,7 +2304,7 @@ export async function runFullChapter(
     let continuitySidecar = !forcedRunFromResume && !continuityGateResume
       ? startContinuitySidecar(rounds.length)
       : undefined
-    let currentAudit: AuditReport = shouldRun('auditing')
+    currentAudit = shouldRun('auditing')
       ? await auditChapter(
           pipeline,
           input,
@@ -2276,6 +2315,9 @@ export async function runFullChapter(
           signal,
         )
       : (resume?.rehydrate.auditReport as AuditReport)
+    if (currentAudit === undefined) {
+      throw new Error('pipeline:runFullChapter: missing audit report for revise gate')
+    }
     if (shouldRun('auditing')) {
       activeRecorder?.auditReport(currentAudit)
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
@@ -2285,11 +2327,13 @@ export async function runFullChapter(
       // Only snapshot a full tuple. A resume-into-revising may not have
       // re-derived the proposal → that round simply isn't revertable.
       if (currentProposal === undefined) return
+      const audit = currentAudit
+      if (audit === undefined) return
       rounds.push({
         chapterText: effectiveChapterText,
         extractorCandidates: currentExtractorCandidates,
         proposal: currentProposal,
-        audit: currentAudit,
+        audit,
       })
       currentIndex = rounds.length - 1
     }
@@ -2342,6 +2386,7 @@ export async function runFullChapter(
             runId,
             win,
             input.chapter,
+            pipeline,
             buildAuditGateSummary(currentAudit, view.prev, view.best),
             currentProposal,
             pipeline.isContinuityAuditDue(),
@@ -2581,7 +2626,22 @@ export async function runFullChapter(
           safePhase(pipeline),
           'pipeline run stopped before completion',
         )
-        const infoWithGateSurface = attachContinuityGateSurface(info, pipeline, runId, input.chapter)
+        const infoWithReviseSurface = attachReviseGateSurface(
+          info,
+          pipeline,
+          runId,
+          input.chapter,
+          currentAudit,
+          currentProposal,
+          rounds,
+          currentIndex,
+        )
+        const infoWithGateSurface = attachContinuityGateSurface(
+          infoWithReviseSurface,
+          pipeline,
+          runId,
+          input.chapter,
+        )
         activeRecorder?.stage(infoWithGateSurface, totals)
         broadcast(win, 'event:run-staged', {
           runId,
@@ -2683,6 +2743,7 @@ async function waitForReviseGate(
   runId: string,
   win: BrowserWindow | null,
   chapter: number,
+  pipeline: Pipeline,
   auditReport: AuditGateSummary,
   currentProposal: unknown,
   continuityAuditDue: boolean,
@@ -2695,6 +2756,7 @@ async function waitForReviseGate(
       chapter,
       auditReport,
       storyConflictWarnings: storyConflicts.storyConflictWarnings,
+      pendingDecisions: snapshotStoryConflictDecisions(pipeline),
       riskBrief: storyConflicts.riskBrief,
       continuityAuditDue,
       // NOTE: vestigial renderer hint — the handler now builds the revise
@@ -2749,9 +2811,41 @@ function buildArchivedReviseGateSurface(
     chapter: meta.chapter,
     auditReport: buildAuditGateSummary(currentRound.audit, view.prev, view.best),
     storyConflictWarnings: storyConflicts.storyConflictWarnings,
+    pendingDecisions: storyConflictDecisionsFromGateSurface(meta.staged?.gateSurface),
     riskBrief: storyConflicts.riskBrief,
     continuityAuditDue: false,
     suggestedReviseMode: 'instruct',
+  }
+}
+
+function attachReviseGateSurface(
+  info: RunStagedInfo,
+  pipeline: Pipeline,
+  runId: string,
+  chapter: number,
+  currentAudit: AuditReport | undefined,
+  currentProposal: unknown,
+  rounds: readonly RoundSnapshot[],
+  currentIndex: number,
+): RunStagedInfo {
+  if (info.gateSurface !== undefined || info.phase !== 'awaiting_decisions') {
+    return info
+  }
+  if (currentAudit === undefined || currentProposal === undefined) return info
+  const view = reviseGateView(rounds, currentIndex)
+  const storyConflicts = proposalStoryConflicts(currentProposal)
+  return {
+    ...info,
+    gateSurface: {
+      runId,
+      chapter,
+      auditReport: buildAuditGateSummary(currentAudit, view.prev, view.best),
+      storyConflictWarnings: storyConflicts.storyConflictWarnings,
+      pendingDecisions: snapshotStoryConflictDecisions(pipeline),
+      riskBrief: storyConflicts.riskBrief,
+      continuityAuditDue: pipeline.isContinuityAuditDue(),
+      suggestedReviseMode: 'instruct',
+    },
   }
 }
 

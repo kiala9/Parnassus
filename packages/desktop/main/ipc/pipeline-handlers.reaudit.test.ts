@@ -802,6 +802,8 @@ type FullChapterPipeline = {
   confirmPendingAfterCaSettle: ReturnType<typeof vi.fn>
   retryContinuityGate: ReturnType<typeof vi.fn>
   rehydrateContinuityGate: ReturnType<typeof vi.fn>
+  snapshotStoryConflictDecisions: ReturnType<typeof vi.fn>
+  rehydrateStoryConflictDecisions: ReturnType<typeof vi.fn>
   acceptContinuityIssue: ReturnType<typeof vi.fn>
   revokeContinuityAcceptance: ReturnType<typeof vi.fn>
   acceptAllWarnContinuity: ReturnType<typeof vi.fn>
@@ -897,6 +899,7 @@ function makeFullChapterPipeline(options: {
     requiresSecondConfirmation?: boolean
     phase?: string
   }>
+  storyConflictDecisions?: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
   setResumeContinuation?: (partial: string | null) => void
   sidecarGate?: {
     pendingAudit?: unknown
@@ -957,6 +960,8 @@ function makeFullChapterPipeline(options: {
       currentCandidateToken = undefined
       transitionTo('awaiting_continuity_acceptance')
     }),
+    snapshotStoryConflictDecisions: vi.fn(() => options.storyConflictDecisions ?? []),
+    rehydrateStoryConflictDecisions: vi.fn(),
     acceptContinuityIssue: vi.fn((issueId: string, note?: string) => {
       if (!pendingContinuityAudit) throw new Error('no pending continuity audit')
       const review = pendingContinuityAudit as ContinuityAuditReview
@@ -2120,6 +2125,30 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(findBroadcastPayload('event:run-ended')?.terminated).toBe('staged')
   })
 
+  it('stages pending story-conflict decisions on a cancelled revise gate', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pendingDecisions = [{ warningId: 'scw-tf-old-tf-new', action: 'accept-new' as const }]
+    const pipeline = makeFullChapterPipeline({
+      store,
+      storyConflictDecisions: pendingDecisions,
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+    await handlers.get('pipeline:abort')!(null, undefined)
+    await waitForRunEnded()
+
+    const gateSurface = store.readMeta(runId).staged?.gateSurface as {
+      pendingDecisions?: unknown
+    } | undefined
+    expect(gateSurface?.pendingDecisions).toEqual(pendingDecisions)
+    expect(findBroadcastPayload('event:run-staged')?.gateSurface).toMatchObject({
+      pendingDecisions,
+    })
+  })
+
   it('stages a chapter run after a non-abort stage error', async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
@@ -2344,6 +2373,41 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await expect(resolveReviseGate(null, { runId: 'gate-live', action: 'skip' })).resolves.toBeUndefined()
     await waitForRunEnded()
     expect(store.readMeta('gate-live').status).toBe('completed')
+  })
+
+  it('takeover re-enters archived revise gates with pending story-conflict decisions restored', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pendingDecisions = [{ warningId: 'scw-tf-old-tf-new', action: 'accept-new' as const }]
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId: 'gate-live-decisions',
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+      gateSurface: { pendingDecisions },
+    }))
+    writeCompletedChapterCheckpoints(store, 'gate-live-decisions')
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      degraded: boolean
+    }
+
+    expect(result).toMatchObject({
+      runId: 'gate-live-decisions',
+      phase: 'auditing',
+      degraded: true,
+    })
+    await waitForReviseGatePending()
+    expect(pipeline.rehydrateStoryConflictDecisions).toHaveBeenCalledWith(pendingDecisions)
+
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId: 'gate-live-decisions', action: 'skip' })
+    await waitForRunEnded()
   })
 
   it('takeover re-enters archived serial continuity gates and restores the live resolver', async () => {

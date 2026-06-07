@@ -219,3 +219,19 @@ describe("approve() commits accept-new to the truth ledger (inclusive boundary)"
     expect(truth.temporalFacts.find((f) => f.id === "tf-old")!.validUntil).toBeNull();
   });
 });
+
+describe("staged/resume restores pending accept-new", () => {
+  it("rehydrateStoryConflictDecisions restores the pending decision into the Pipeline", () => {
+    const p = buildPipelineAtDecisions();
+    p.resolveStoryConflict("scw-tf-old-tf-new", "accept-new");
+    const snapshot = p.snapshotStoryConflictDecisions();
+    expect(snapshot).toEqual([{ warningId: "scw-tf-old-tf-new", action: "accept-new" }]);
+
+    const fresh = buildPipelineAtDecisions();
+    fresh.rehydrateStoryConflictDecisions(snapshot);
+
+    const pending = (fresh as unknown as { pendingStoryConflictDecisions: unknown[] })
+      .pendingStoryConflictDecisions;
+    expect(pending).toEqual([{ warningId: "scw-tf-old-tf-new", action: "accept-new" }]);
+  });
+});

@@ -869,6 +869,7 @@ export interface RendererEvents {
     auditReport: AuditGateSummary
     suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
     storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
+    pendingDecisions?: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
     riskBrief: RiskBrief
     /**
      * Whether a continuity audit is due when this chapter reaches the decision
