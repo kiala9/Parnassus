@@ -1507,7 +1507,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     ])
   })
 
-  it("abandons an early blocked sidecar when the author chooses to revise", async () => {
+  it("abandons an unresolved sidecar when the author chooses to revise", async () => {
     const store = new InMemoryRunArchiveStore()
     let resolveFirstSidecar:
       | ((result: {
@@ -1525,29 +1525,6 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
     let sidecarCalls = 0
     let auditCalls = 0
-    const blockedReview = {
-      reviewId: 'ca-block-before-revise',
-      chapterRange: { from: 1, to: 12 },
-      status: 'blocked',
-      issues: [
-        {
-          id: 'ci-sidecar',
-          severity: 'warn',
-          kind: 'missing_transition',
-          title: 'sidecar warn',
-          description: 'needs author acceptance',
-          suggestedAction: 'accept or revise',
-        },
-      ],
-      summary: 'blocked',
-      modelTrace: {
-        provider: 'mock',
-        model: 'mock',
-        promptVersion: '0.1.0',
-        generatedAt: '2026-06-06T00:00:00.000Z',
-      },
-      acceptances: [],
-    }
     const pipeline = makeFullChapterPipeline({
       store,
       isContinuityAuditDue: () => true,
@@ -1566,18 +1543,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const begin = handlers.get("pipeline:begin-chapter-full-run")!
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
-    resolveFirstSidecar?.({
-      attached: true,
-      pendingAudit: blockedReview,
-      phase: 'awaiting_continuity_acceptance',
-    })
-    for (let i = 0; i < 50 && pipeline.phase() !== 'awaiting_continuity_acceptance'; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
-    expect(pipeline.phase()).toBe('awaiting_continuity_acceptance')
-
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
     await resolveReviseGate(null, { runId, action: "run" })
+    resolveFirstSidecar?.({
+      attached: false,
+    })
     await waitForNthReviseGatePending(2)
 
     await resolveReviseGate(null, { runId, action: "skip" })
@@ -2531,6 +2501,62 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
 
     expect(store.readMeta('gate-sidecar-blocked').status).toBe('completed')
+  })
+
+  it('takeover surfaces continuity gate when the sidecar parks after revise gate broadcast', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let resolveSidecar:
+      | ((result: {
+        attached: boolean
+        pendingAudit?: unknown
+        phase?: string
+        requiresSecondConfirmation?: boolean
+      }) => void)
+      | undefined
+    const delayedSidecar = new Promise<{
+      attached: boolean
+      pendingAudit?: unknown
+      phase?: string
+      requiresSecondConfirmation?: boolean
+    }>((resolve) => {
+      resolveSidecar = resolve
+    })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      runContinuitySidecar: async () => delayedSidecar,
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId: 'gate-sidecar-delayed',
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+    }))
+    writeCompletedChapterCheckpoints(store, 'gate-sidecar-delayed')
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    await takeover(null, { chapter: 12 })
+    await waitForReviseGatePending()
+
+    resolveSidecar?.({
+      attached: true,
+      pendingAudit: blockedContinuityReview({ reviewId: 'ca-sidecar-delayed' }),
+      requiresSecondConfirmation: true,
+      phase: 'awaiting_continuity_acceptance',
+    })
+    await waitForContinuityGatePending()
+
+    expect(findBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
+      runId: 'gate-sidecar-delayed',
+      pending: expect.objectContaining({ reviewId: 'ca-sidecar-delayed' }),
+    })
+    const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
+    await resolveContinuityGate(null, { runId: 'gate-sidecar-delayed', action: 'approve' })
+    await waitForRunEnded()
+
+    expect(store.readMeta('gate-sidecar-delayed').status).toBe('completed')
   })
 
   it('takeover aborts cleanly while parked on a continuity sidecar gate', async () => {

@@ -2488,9 +2488,11 @@ export async function runFullChapter(
         continue
       }
       const view = reviseGateView(rounds, currentIndex)
-      const gateDecision: GateDecision = forcedRunFromResume
-        ? 'run'
-        : await waitForReviseGate(
+      let gateDecision: GateDecision
+      if (forcedRunFromResume) {
+        gateDecision = 'run'
+      } else {
+        const gatePromise = waitForReviseGate(
             runId,
             win,
             input.chapter,
@@ -2499,6 +2501,31 @@ export async function runFullChapter(
             currentProposal,
             pipeline.isContinuityAuditDue(),
           )
+        if (sidecarForGate) {
+          const first = await Promise.race([
+            gatePromise.then((decision) => ({ kind: 'gate' as const, decision })),
+            sidecarForGate.promise.then(() => ({ kind: 'sidecar' as const })),
+          ])
+          if (first.kind === 'sidecar') {
+            if (continuityGateIsPending(pipeline)) {
+              pendingReviseGates.delete(runId)
+              const settled = await settleContinuitySidecar(sidecarForGate)
+              if (!settled) return
+              continuitySidecar = undefined
+              if (pipeline.phase() === 'applying' || pipeline.phase() === 'completed') {
+                break
+              }
+              restoreRound(currentIndex)
+              continue
+            }
+            gateDecision = await gatePromise
+          } else {
+            gateDecision = first.decision
+          }
+        } else {
+          gateDecision = await gatePromise
+        }
+      }
       forcedRunFromResume = false
 
       if (gateDecision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
