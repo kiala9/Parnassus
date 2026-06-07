@@ -31,7 +31,7 @@ function warning(over: Partial<StoryConflictWarning> = {}): StoryConflictWarning
 describe('StoryConflictCards', () => {
   it('renders nothing when there are no warnings', () => {
     const { container } = render(
-      <StoryConflictCards warnings={[]} onResolve={() => {}} onDismiss={() => {}} />,
+      <StoryConflictCards warnings={[]} decisions={[]} onResolve={() => {}} onDismiss={() => {}} />,
     )
     expect(container.firstChild).toBeNull()
   })
@@ -40,6 +40,7 @@ describe('StoryConflictCards', () => {
     render(
       <StoryConflictCards
         warnings={[warning({ id: 'a' }), warning({ id: 'b', subject: '苏清' })]}
+        decisions={[]}
         onResolve={() => {}}
         onDismiss={() => {}}
       />,
@@ -48,7 +49,7 @@ describe('StoryConflictCards', () => {
   })
 
   it('maps missing_transition to the 缺过渡桥段 kind label', () => {
-    render(<StoryConflictCards warnings={[warning()]} onResolve={() => {}} onDismiss={() => {}} />)
+    render(<StoryConflictCards warnings={[warning()]} decisions={[]} onResolve={() => {}} onDismiss={() => {}} />)
     expect(screen.getByText('缺过渡桥段')).toBeInTheDocument()
   })
 
@@ -59,6 +60,7 @@ describe('StoryConflictCards', () => {
           warning({ id: 'missing', kind: 'missing_transition' }),
           warning({ id: 'exclusive', kind: 'exclusive_state_overlap' }),
         ]}
+        decisions={[]}
         onResolve={() => {}}
         onDismiss={() => {}}
       />,
@@ -69,35 +71,32 @@ describe('StoryConflictCards', () => {
   })
 
   it('shows the subject and predicateFamily', () => {
-    render(<StoryConflictCards warnings={[warning()]} onResolve={() => {}} onDismiss={() => {}} />)
-    // The card group is labelled with the subject; the header shows both
-    // subject and predicate family. (The subject string also legitimately
-    // appears inside evidence quotes, so scope to the header element.)
+    render(<StoryConflictCards warnings={[warning()]} decisions={[]} onResolve={() => {}} onDismiss={() => {}} />)
     const card = screen.getByRole('group', { name: /林烬/ })
     expect(card).toBeInTheDocument()
     expect(screen.getByText('possession', { exact: false })).toBeInTheDocument()
   })
 
   it('shows the old↔new chapters and objects', () => {
-    render(<StoryConflictCards warnings={[warning()]} onResolve={() => {}} onDismiss={() => {}} />)
-    // chapter badges
+    render(<StoryConflictCards warnings={[warning()]} decisions={[]} onResolve={() => {}} onDismiss={() => {}} />)
     expect(screen.getByText(/第\s*1\s*章/)).toBeInTheDocument()
     expect(screen.getByText(/第\s*3\s*章/)).toBeInTheDocument()
-    // objects (old vs new)
     expect(screen.getByText('木剑')).toBeInTheDocument()
     expect(screen.getByText('黑钥匙')).toBeInTheDocument()
   })
 
   it('shows old vs new evidence quotes when present', () => {
-    render(<StoryConflictCards warnings={[warning()]} onResolve={() => {}} onDismiss={() => {}} />)
+    render(<StoryConflictCards warnings={[warning()]} decisions={[]} onResolve={() => {}} onDismiss={() => {}} />)
     expect(screen.getByText(/林烬握着木剑/)).toBeInTheDocument()
     expect(screen.getByText(/林烬掏出黑钥匙/)).toBeInTheDocument()
   })
 
-  it('renders the 3 reconcile buttons and calls the right callback', () => {
+  it('renders the 3 reconcile buttons (undecided) and calls the right callback', () => {
     const onResolve = vi.fn()
     const onDismiss = vi.fn()
-    render(<StoryConflictCards warnings={[warning()]} onResolve={onResolve} onDismiss={onDismiss} />)
+    render(
+      <StoryConflictCards warnings={[warning()]} decisions={[]} onResolve={onResolve} onDismiss={onDismiss} />,
+    )
 
     const accept = screen.getByRole('button', { name: '采纳本章' })
     const rewrite = screen.getByRole('button', { name: '改本章' })
@@ -114,8 +113,24 @@ describe('StoryConflictCards', () => {
     expect(onDismiss).toHaveBeenCalledWith('scw-1')
   })
 
+  it('shows the "已选 · 采纳本章" state when a decision is present (no 采纳本章/两说待定 buttons)', () => {
+    render(
+      <StoryConflictCards
+        warnings={[warning()]}
+        decisions={[{ warningId: 'scw-1', action: 'accept-new' }]}
+        onResolve={() => {}}
+        onDismiss={() => {}}
+      />,
+    )
+    expect(screen.getByText(/已选 · 采纳本章/)).toBeInTheDocument()
+    // The selected card replaces 采纳本章/两说待定 with just a 改本章 (change) affordance.
+    expect(screen.queryByRole('button', { name: '采纳本章' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '两说待定' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '改本章' })).toBeInTheDocument()
+  })
+
   it('shows the missing-transition hint line', () => {
-    render(<StoryConflictCards warnings={[warning()]} onResolve={() => {}} onDismiss={() => {}} />)
+    render(<StoryConflictCards warnings={[warning()]} decisions={[]} onResolve={() => {}} onDismiss={() => {}} />)
     expect(screen.getByText(/跳跃大/)).toBeInTheDocument()
   })
 
@@ -126,8 +141,7 @@ describe('StoryConflictCards', () => {
       newObject: undefined,
       evidence: undefined,
     })
-    render(<StoryConflictCards warnings={[bare]} onResolve={() => {}} onDismiss={() => {}} />)
-    // header + evidence shell survive
+    render(<StoryConflictCards warnings={[bare]} decisions={[]} onResolve={() => {}} onDismiss={() => {}} />)
     expect(screen.getByText('缺过渡桥段')).toBeInTheDocument()
     expect(screen.getByRole('group', { name: /林烬/ })).toBeInTheDocument()
   })

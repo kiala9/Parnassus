@@ -334,6 +334,7 @@ function ChapterRunView({
       }) && (
         <StoryConflictCards
           warnings={state.storyConflictWarnings}
+          decisions={state.storyConflictDecisions}
           onResolve={onResolveStoryConflict}
           onDismiss={onDismissStoryConflict}
         />

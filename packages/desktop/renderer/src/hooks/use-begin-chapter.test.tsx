@@ -360,7 +360,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     })
   })
 
-  it('resolveStoryConflict(accept-new) calls the IPC and hides the card', async () => {
+  it('resolveStoryConflict(accept-new) calls the IPC and shows 已选 from the authoritative return (card stays)', async () => {
     const { result } = renderHook(() => useBeginChapter())
     await act(async () => {
       await result.current.begin(10)
@@ -375,6 +375,10 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
         riskBrief: { riskLevel: 'low', reasons: [] },
       })
     })
+    // The handler is authoritative: it returns the updated pending decisions.
+    window.muses.pipeline.resolveStoryConflict = vi.fn(async () => ({
+      pendingDecisions: [{ warningId: 'scw-1', action: 'accept-new' as const }],
+    }))
     await act(async () => {
       await result.current.resolveStoryConflict('scw-1', 'accept-new')
     })
@@ -383,8 +387,39 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       warningId: 'scw-1',
       action: 'accept-new',
     })
-    // accept-new hides the resolved card from the surfaced list.
-    expect(result.current.state.storyConflictWarnings).toEqual([])
+    // accept-new does NOT hide; the card stays + reflects the 已选 state from the return.
+    expect(result.current.state.storyConflictWarnings).toEqual([storyConflictWarning])
+    expect(result.current.state.storyConflictDecisions).toEqual([
+      { warningId: 'scw-1', action: 'accept-new' },
+    ])
+  })
+
+  it('accept-new swallows an IPC rejection (no unhandled throw; card + state intact)', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+    await act(async () => {
+      await result.current.begin(10)
+    })
+    act(() => {
+      emitter.emitReviseGate({
+        runId: 'run-1',
+        chapter: 10,
+        auditReport: { totalIssues: 0, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'low', reasons: [] },
+      })
+    })
+    window.muses.pipeline.resolveStoryConflict = vi.fn(async () => {
+      throw new Error('boom')
+    })
+    await act(async () => {
+      // The callback catches the rejection internally — it must resolve, not throw.
+      await expect(
+        result.current.resolveStoryConflict('scw-1', 'accept-new'),
+      ).resolves.toBeUndefined()
+    })
+    expect(result.current.state.storyConflictDecisions).toEqual([])
+    expect(result.current.state.storyConflictWarnings).toEqual([storyConflictWarning])
   })
 
   it('resolveStoryConflict(rewrite-chapter) sends an instruct and reverts to running', async () => {

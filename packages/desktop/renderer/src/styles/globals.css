@@ -3168,6 +3168,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .scw-hint{
   margin:6px 0 0;font:400 11px var(--font-sans);color:var(--text-4);line-height:1.5;
 }
+.scw-chosen{
+  display:inline-flex;align-items:center;margin-right:auto;
+  padding:6px 10px;border-radius:var(--r-sm);
+  background:var(--surface-hover);border:1px solid var(--brand);
+  color:var(--brand);font:600 11.5px var(--font-sans);line-height:1;
+}
 
 /* ── Pipeline counters (P3-2-2) ─────────────────────────────── */
 .pcnt{

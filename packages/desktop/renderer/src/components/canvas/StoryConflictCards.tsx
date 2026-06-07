@@ -13,8 +13,9 @@ import {
  * the contested subject + predicate family, and the old↔new collision
  * (chapters + objects + evidence quotes).
  *
- * v0 wiring: detection is visible as read-only evidence. NOTE[P7-2-DEFER]:
- * full TemporalFactOps writeback IPC is deferred.
+ * Wiring: 采纳本章 (accept-new) / 改本章 (rewrite-chapter) call the
+ * pipeline:resolve-story-conflict IPC; 两说待定 is a front-end-only dismiss.
+ * Accepted conflicts show a "已选" state driven by handler-returned pendingDecisions.
  */
 /** Backend-bound reconcile actions; the front-end-only 两说待定 dismiss is separate. */
 export type StoryConflictResolveAction = 'accept-new' | 'rewrite-chapter'
@@ -25,6 +26,8 @@ export interface StoryConflictCardsProps {
   onResolve: (warningId: string, action: StoryConflictResolveAction) => void
   /** 两说待定 → front-end-only dismiss for this run (re-flags next chapter). */
   onDismiss: (warningId: string) => void
+  /** Backend-authoritative pending accept-new decisions; drives the "已选" state. */
+  decisions: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
 }
 
 const KIND_LABELS: Record<StoryConflictWarning['kind'], string> = {
@@ -78,10 +81,12 @@ function ConflictSide({
 
 function ConflictCard({
   warning,
+  selectedAction,
   onResolve,
   onDismiss,
 }: {
   warning: StoryConflictWarning
+  selectedAction: 'accept-new' | null
   onResolve: (warningId: string, action: StoryConflictResolveAction) => void
   onDismiss: (warningId: string) => void
 }) {
@@ -119,27 +124,42 @@ function ConflictCard({
       </div>
 
       <div className="scw-actions">
-        <button
-          type="button"
-          className="scw-btn scw-btn-primary"
-          onClick={() => onResolve(warning.id, 'accept-new')}
-        >
-          采纳本章
-        </button>
-        <button
-          type="button"
-          className="scw-btn"
-          onClick={() => onResolve(warning.id, 'rewrite-chapter')}
-        >
-          改本章
-        </button>
-        <button
-          type="button"
-          className="scw-btn"
-          onClick={() => onDismiss(warning.id)}
-        >
-          两说待定
-        </button>
+        {selectedAction === 'accept-new' ? (
+          <>
+            <span className="scw-chosen">已选 · 采纳本章</span>
+            <button
+              type="button"
+              className="scw-btn"
+              onClick={() => onResolve(warning.id, 'rewrite-chapter')}
+            >
+              改本章
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="scw-btn scw-btn-primary"
+              onClick={() => onResolve(warning.id, 'accept-new')}
+            >
+              采纳本章
+            </button>
+            <button
+              type="button"
+              className="scw-btn"
+              onClick={() => onResolve(warning.id, 'rewrite-chapter')}
+            >
+              改本章
+            </button>
+            <button
+              type="button"
+              className="scw-btn"
+              onClick={() => onDismiss(warning.id)}
+            >
+              两说待定
+            </button>
+          </>
+        )}
       </div>
       {warning.kind === 'missing_transition' && (
         <p className="scw-hint">
@@ -153,6 +173,7 @@ function ConflictCard({
 
 export function StoryConflictCards({
   warnings,
+  decisions,
   onResolve,
   onDismiss,
 }: StoryConflictCardsProps) {
@@ -168,6 +189,9 @@ export function StoryConflictCards({
         <ConflictCard
           key={w.id}
           warning={w}
+          selectedAction={
+            decisions.some((d) => d.warningId === w.id) ? 'accept-new' : null
+          }
           onResolve={onResolve}
           onDismiss={onDismiss}
         />

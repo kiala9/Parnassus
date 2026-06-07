@@ -55,6 +55,13 @@ export interface RunState {
    * Detection is wired end-to-end; one-click truth writeback remains deferred.
    */
   storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
+  /**
+   * P7-2-WRITEBACK: backend-authoritative pending accept-new decisions for the
+   * shown conflicts (sourced from the IPC return / revise-gate event /
+   * staged-takeover surface). Drives each card's "已选:采纳本章" state and
+   * survives staged→resume. Committed to the truth ledger on approve.
+   */
+  storyConflictDecisions: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
   riskBrief: RiskBrief
   /**
    * P7-2: whether a continuity audit is due at this chapter's decision point.
@@ -84,6 +91,7 @@ const INITIAL: RunState = {
   reviseGate: null,
   continuityGate: null,
   storyConflictWarnings: [],
+  storyConflictDecisions: [],
   riskBrief: LOW_RISK_BRIEF,
   continuityAuditDue: false,
   error: null,
@@ -179,6 +187,7 @@ export function useBeginChapter() {
               status: 'awaiting-revise-decision',
               reviseGate: r,
               storyConflictWarnings: r.storyConflictWarnings,
+              storyConflictDecisions: r.pendingDecisions ?? [],
               riskBrief: r.riskBrief,
               continuityAuditDue: r.continuityAuditDue,
             }
@@ -295,6 +304,7 @@ export function useBeginChapter() {
 
     const handlePurged = (e: RendererEvents['event:run-purged']) => {
       setState((s) => (s.runId === e.runId ? { ...INITIAL } : s))
+      setDismissedConflicts(new Set())
       pushTail(`purged · chapter ${e.chapter}`)
     }
     const offPurged = window.muses?.events.onRunPurged?.(handlePurged)
@@ -500,22 +510,46 @@ export function useBeginChapter() {
         const instruction = w
           ? `补写${w.subject}从${w.oldObject ?? '前一状态'}到${w.newObject ?? '本章状态'}的过渡`
           : '补写缺失的过渡桥段'
-        // Resolving into an instruct revise resolves the gate; the run continues.
+        // Resolving into an instruct revise closes the gate; the run continues.
+        // Capture the gate so a rejected IPC can restore it (no stranded state).
+        const priorGate = state.reviseGate
         setState((s) => ({ ...s, status: 'running', reviseGate: null }))
-        await window.muses?.pipeline.resolveStoryConflict({
+        try {
+          await window.muses?.pipeline.resolveStoryConflict({
+            runId,
+            warningId,
+            action,
+            instruction,
+          })
+        } catch (e) {
+          setState((s) =>
+            s.runId === runId
+              ? { ...s, status: 'awaiting-revise-decision', reviseGate: priorGate }
+              : s,
+          )
+          console.error('resolveStoryConflict(rewrite-chapter) failed', e)
+        }
+        return
+      }
+      // accept-new: record a pending ledger decision (committed on approve). Keep
+      // the card visible in a "已选" state driven by the handler-authoritative
+      // pendingDecisions return — do NOT hide it (the gate stays open to change).
+      try {
+        const res = await window.muses?.pipeline.resolveStoryConflict({
           runId,
           warningId,
           action,
-          instruction,
         })
-        return
+        if (res) {
+          setState((s) =>
+            s.runId === runId ? { ...s, storyConflictDecisions: res.pendingDecisions } : s,
+          )
+        }
+      } catch (e) {
+        console.error('resolveStoryConflict(accept-new) failed', e)
       }
-      // accept-new: record a pending ledger decision (committed on approve) and
-      // hide this card; the gate stays open for further decisions / approve.
-      await window.muses?.pipeline.resolveStoryConflict({ runId, warningId, action })
-      setDismissedConflicts((s) => new Set(s).add(warningId))
     },
-    [state.runId, state.storyConflictWarnings],
+    [state.runId, state.storyConflictWarnings, state.reviseGate],
   )
 
   const dismissStoryConflict = useCallback((warningId: string) => {
@@ -547,6 +581,7 @@ export function useBeginChapter() {
 
   const takeover = useCallback(async (chapter: number) => {
     startTimeRef.current = Date.now()
+    setDismissedConflicts(new Set())
     try {
       const result = await window.muses?.pipeline.takeoverStagedRun(chapter)
       if (!result) throw new Error('preload unavailable')
@@ -647,6 +682,7 @@ function hydrateTakeoverResult(
   const status: RunStatus =
     isStaticTakeoverGate(result) ? 'staged' : 'running'
   const storyConflictWarnings = reviseGate?.storyConflictWarnings ?? []
+  const storyConflictDecisions = reviseGate?.pendingDecisions ?? []
   const riskBrief = reviseGate?.riskBrief ?? LOW_RISK_BRIEF
   const continuityAuditDue = reviseGate?.continuityAuditDue ?? false
 
@@ -659,6 +695,7 @@ function hydrateTakeoverResult(
     reviseGate,
     continuityGate,
     storyConflictWarnings,
+    storyConflictDecisions,
     riskBrief,
     continuityAuditDue,
     error: null,
