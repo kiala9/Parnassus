@@ -28,6 +28,8 @@ export interface StoryConflictCardsProps {
   onDismiss: (warningId: string) => void
   /** Backend-authoritative pending accept-new decisions; drives the "已选" state. */
   decisions: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
+  /** 撤回 a pending 采纳本章 (revoke) → backend IPC. */
+  onRevoke?: (warningId: string) => void
 }
 
 const KIND_LABELS: Record<StoryConflictWarning['kind'], string> = {
@@ -84,11 +86,13 @@ function ConflictCard({
   selectedAction,
   onResolve,
   onDismiss,
+  onRevoke = () => {},
 }: {
   warning: StoryConflictWarning
   selectedAction: 'accept-new' | null
   onResolve: (warningId: string, action: StoryConflictResolveAction) => void
   onDismiss: (warningId: string) => void
+  onRevoke?: ((warningId: string) => void) | undefined
 }) {
   const { oldChapter, newChapter } = chapterPair(warning.chapters)
   return (
@@ -127,6 +131,13 @@ function ConflictCard({
         {selectedAction === 'accept-new' ? (
           <>
             <span className="scw-chosen">已选 · 采纳本章</span>
+            <button
+              type="button"
+              className="scw-btn"
+              onClick={() => onRevoke(warning.id)}
+            >
+              撤回
+            </button>
             <button
               type="button"
               className="scw-btn"
@@ -176,6 +187,7 @@ export function StoryConflictCards({
   decisions,
   onResolve,
   onDismiss,
+  onRevoke,
 }: StoryConflictCardsProps) {
   if (warnings.length === 0) return null
 
@@ -194,6 +206,7 @@ export function StoryConflictCards({
           }
           onResolve={onResolve}
           onDismiss={onDismiss}
+          onRevoke={onRevoke}
         />
       ))}
     </section>

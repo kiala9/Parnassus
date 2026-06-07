@@ -556,6 +556,30 @@ export function useBeginChapter() {
     setDismissedConflicts((s) => new Set(s).add(warningId))
   }, [])
 
+  const revokeStoryConflict = useCallback(
+    async (warningId: string) => {
+      const runId = state.runId
+      if (!runId) return
+      // Undo a pending 采纳本章 before approve; backend removes the decision and
+      // returns the updated authoritative pendingDecisions (card returns to undecided).
+      try {
+        const res = await window.muses?.pipeline.resolveStoryConflict({
+          runId,
+          warningId,
+          action: 'revoke',
+        })
+        if (res) {
+          setState((s) =>
+            s.runId === runId ? { ...s, storyConflictDecisions: res.pendingDecisions } : s,
+          )
+        }
+      } catch (e) {
+        console.error('revokeStoryConflict failed', e)
+      }
+    },
+    [state.runId],
+  )
+
   const abort = useCallback(async () => {
     // P3-2-1.5 BC7: optimistically transition to 'aborting' so UI ack is immediate.
     // event:run-ended will arrive shortly after backend processes the abort,
@@ -634,6 +658,7 @@ export function useBeginChapter() {
     reset,
     resolveStoryConflict,
     dismissStoryConflict,
+    revokeStoryConflict,
   }
 }
 

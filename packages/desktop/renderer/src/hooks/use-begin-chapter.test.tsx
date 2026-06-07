@@ -451,6 +451,44 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.status).toBe('running')
   })
 
+  it('revokeStoryConflict calls the IPC with action:revoke and clears 已选 from the return', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+    await act(async () => {
+      await result.current.begin(10)
+    })
+    act(() => {
+      emitter.emitReviseGate({
+        runId: 'run-1',
+        chapter: 10,
+        auditReport: { totalIssues: 0, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'low', reasons: [] },
+      })
+    })
+    // Accept first (return carries the decision), then revoke (return is empty).
+    window.muses.pipeline.resolveStoryConflict = vi.fn(async () => ({
+      pendingDecisions: [{ warningId: 'scw-1', action: 'accept-new' as const }],
+    }))
+    await act(async () => {
+      await result.current.resolveStoryConflict('scw-1', 'accept-new')
+    })
+    expect(result.current.state.storyConflictDecisions).toEqual([
+      { warningId: 'scw-1', action: 'accept-new' },
+    ])
+
+    window.muses.pipeline.resolveStoryConflict = vi.fn(async () => ({ pendingDecisions: [] }))
+    await act(async () => {
+      await result.current.revokeStoryConflict('scw-1')
+    })
+    expect(window.muses.pipeline.resolveStoryConflict).toHaveBeenCalledWith({
+      runId: 'run-1',
+      warningId: 'scw-1',
+      action: 'revoke',
+    })
+    expect(result.current.state.storyConflictDecisions).toEqual([])
+  })
+
   it('dismissStoryConflict hides the card locally without calling the IPC', async () => {
     const { result } = renderHook(() => useBeginChapter())
     await act(async () => {

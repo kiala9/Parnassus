@@ -94,6 +94,7 @@ function AppContent() {
     reset,
     resolveStoryConflict,
     dismissStoryConflict,
+    revokeStoryConflict,
   } = useBeginChapter()
   const bookbibleState = useBookBibleRun()
   const { runs, refresh: refreshRuns } = useRuns()
@@ -397,6 +398,7 @@ function AppContent() {
             void resolveStoryConflict(warningId, action)
           }
           onDismissStoryConflict={dismissStoryConflict}
+          onRevokeStoryConflict={(warningId) => void revokeStoryConflict(warningId)}
         />
       )}
       {notificationCenterOpen && showPipelineNotifications && (

@@ -113,20 +113,25 @@ describe('StoryConflictCards', () => {
     expect(onDismiss).toHaveBeenCalledWith('scw-1')
   })
 
-  it('shows the "已选 · 采纳本章" state when a decision is present (no 采纳本章/两说待定 buttons)', () => {
+  it('shows the "已选 · 采纳本章" state with 撤回 + 改本章 (no 采纳本章/两说待定)', () => {
+    const onRevoke = vi.fn()
     render(
       <StoryConflictCards
         warnings={[warning()]}
         decisions={[{ warningId: 'scw-1', action: 'accept-new' }]}
         onResolve={() => {}}
         onDismiss={() => {}}
+        onRevoke={onRevoke}
       />,
     )
     expect(screen.getByText(/已选 · 采纳本章/)).toBeInTheDocument()
-    // The selected card replaces 采纳本章/两说待定 with just a 改本章 (change) affordance.
+    // The selected card replaces 采纳本章/两说待定 with 撤回 (revoke) + 改本章 (change).
     expect(screen.queryByRole('button', { name: '采纳本章' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '两说待定' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '改本章' })).toBeInTheDocument()
+    const revoke = screen.getByRole('button', { name: '撤回' })
+    revoke.click()
+    expect(onRevoke).toHaveBeenCalledWith('scw-1')
   })
 
   it('shows the missing-transition hint line', () => {
