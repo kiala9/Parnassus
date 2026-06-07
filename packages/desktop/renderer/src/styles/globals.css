@@ -3165,6 +3165,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .scw-btn-primary:disabled:hover{
   background:var(--surface-hover-subtle);border-color:var(--border);color:var(--text-4);
 }
+.scw-hint{
+  margin:6px 0 0;font:400 11px var(--font-sans);color:var(--text-4);line-height:1.5;
+}
 
 /* ── Pipeline counters (P3-2-2) ─────────────────────────────── */
 .pcnt{

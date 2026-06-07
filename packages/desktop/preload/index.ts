@@ -45,6 +45,10 @@ const api = {
       input: IpcRequest['pipeline:resolve-revise-gate'],
     ): Promise<void> =>
       ipcRenderer.invoke('pipeline:resolve-revise-gate', input),
+    resolveStoryConflict: (
+      input: IpcRequest['pipeline:resolve-story-conflict'],
+    ): Promise<IpcResponse['pipeline:resolve-story-conflict']> =>
+      ipcRenderer.invoke('pipeline:resolve-story-conflict', input),
     abort: (): Promise<void> => ipcRenderer.invoke('pipeline:abort'),
     purgeStagedRun: (
       runId: string,

@@ -92,6 +92,8 @@ function AppContent() {
     abort,
     takeover,
     reset,
+    resolveStoryConflict,
+    dismissStoryConflict,
   } = useBeginChapter()
   const bookbibleState = useBookBibleRun()
   const { runs, refresh: refreshRuns } = useRuns()
@@ -391,6 +393,10 @@ function AppContent() {
             setDrawerVisible(false)
             reset()
           }}
+          onResolveStoryConflict={(warningId, action) =>
+            void resolveStoryConflict(warningId, action)
+          }
+          onDismissStoryConflict={dismissStoryConflict}
         />
       )}
       {notificationCenterOpen && showPipelineNotifications && (

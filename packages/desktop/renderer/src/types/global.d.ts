@@ -54,6 +54,9 @@ declare global {
         resolveReviseGate: (
           input: IpcRequest['pipeline:resolve-revise-gate'],
         ) => Promise<void>
+        resolveStoryConflict: (
+          input: IpcRequest['pipeline:resolve-story-conflict'],
+        ) => Promise<IpcResponse['pipeline:resolve-story-conflict']>
         abort: () => Promise<void>
         purgeStagedRun: (
           runId: string,

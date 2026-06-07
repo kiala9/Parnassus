@@ -111,6 +111,12 @@ function optionalStringField<T extends object>(
 
 export function useBeginChapter() {
   const [state, setState] = useState<RunState>(INITIAL)
+  // P7-2-WRITEBACK: warningIds the user chose 两说待定 on — hidden for this run
+  // only (re-flags next chapter). Front-end state; reset when a fresh revise
+  // gate arrives so a new decision surface re-shows everything.
+  const [dismissedConflicts, setDismissedConflicts] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
   const startTimeRef = useRef<number>(0)
 
   useEffect(() => {
@@ -178,6 +184,7 @@ export function useBeginChapter() {
             }
           : s,
       )
+      setDismissedConflicts(new Set())
       pushTail(`revise gate · ${r.auditReport.totalIssues} issues`)
     })
     if (offRevise) offs.push(offRevise)
@@ -484,6 +491,37 @@ export function useBeginChapter() {
     [state.runId],
   )
 
+  const resolveStoryConflict = useCallback(
+    async (warningId: string, action: 'accept-new' | 'rewrite-chapter') => {
+      const runId = state.runId
+      if (!runId) return
+      if (action === 'rewrite-chapter') {
+        const w = state.storyConflictWarnings.find((x) => x.id === warningId)
+        const instruction = w
+          ? `补写${w.subject}从${w.oldObject ?? '前一状态'}到${w.newObject ?? '本章状态'}的过渡`
+          : '补写缺失的过渡桥段'
+        // Resolving into an instruct revise resolves the gate; the run continues.
+        setState((s) => ({ ...s, status: 'running', reviseGate: null }))
+        await window.muses?.pipeline.resolveStoryConflict({
+          runId,
+          warningId,
+          action,
+          instruction,
+        })
+        return
+      }
+      // accept-new: record a pending ledger decision (committed on approve) and
+      // hide this card; the gate stays open for further decisions / approve.
+      await window.muses?.pipeline.resolveStoryConflict({ runId, warningId, action })
+      setDismissedConflicts((s) => new Set(s).add(warningId))
+    },
+    [state.runId, state.storyConflictWarnings],
+  )
+
+  const dismissStoryConflict = useCallback((warningId: string) => {
+    setDismissedConflicts((s) => new Set(s).add(warningId))
+  }, [])
+
   const abort = useCallback(async () => {
     // P3-2-1.5 BC7: optimistically transition to 'aborting' so UI ack is immediate.
     // event:run-ended will arrive shortly after backend processes the abort,
@@ -541,7 +579,27 @@ export function useBeginChapter() {
 
   const reset = useCallback(() => setState({ ...INITIAL }), [])
 
-  return { state, begin, resolveRevise, abort, takeover, reset }
+  // 两说待定-dismissed conflicts are hidden from the surfaced state this run.
+  const visibleState: RunState =
+    dismissedConflicts.size === 0
+      ? state
+      : {
+          ...state,
+          storyConflictWarnings: state.storyConflictWarnings.filter(
+            (w) => !dismissedConflicts.has(w.id),
+          ),
+        }
+
+  return {
+    state: visibleState,
+    begin,
+    resolveRevise,
+    abort,
+    takeover,
+    reset,
+    resolveStoryConflict,
+    dismissStoryConflict,
+  }
 }
 
 function isStaticTakeoverGate(

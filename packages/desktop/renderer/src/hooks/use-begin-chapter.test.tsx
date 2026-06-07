@@ -141,6 +141,7 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
     pipeline: {
       beginChapterFullRun: vi.fn(async () => ({ runId: 'run-1' })),
       resolveReviseGate: vi.fn(),
+      resolveStoryConflict: vi.fn(async () => ({ pendingDecisions: [] })),
       abort: vi.fn(),
       takeoverStagedRun: vi.fn(async () => ({
         runId: 'staged-run-1',
@@ -357,6 +358,84 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       riskLevel: 'medium',
       reasons: ['林烬 possession 冲突'],
     })
+  })
+
+  it('resolveStoryConflict(accept-new) calls the IPC and hides the card', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+    await act(async () => {
+      await result.current.begin(10)
+    })
+    act(() => {
+      emitter.emitReviseGate({
+        runId: 'run-1',
+        chapter: 10,
+        auditReport: { totalIssues: 0, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'low', reasons: [] },
+      })
+    })
+    await act(async () => {
+      await result.current.resolveStoryConflict('scw-1', 'accept-new')
+    })
+    expect(window.muses.pipeline.resolveStoryConflict).toHaveBeenCalledWith({
+      runId: 'run-1',
+      warningId: 'scw-1',
+      action: 'accept-new',
+    })
+    // accept-new hides the resolved card from the surfaced list.
+    expect(result.current.state.storyConflictWarnings).toEqual([])
+  })
+
+  it('resolveStoryConflict(rewrite-chapter) sends an instruct and reverts to running', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+    await act(async () => {
+      await result.current.begin(10)
+    })
+    act(() => {
+      emitter.emitReviseGate({
+        runId: 'run-1',
+        chapter: 10,
+        auditReport: { totalIssues: 0, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'low', reasons: [] },
+      })
+    })
+    await act(async () => {
+      await result.current.resolveStoryConflict('scw-1', 'rewrite-chapter')
+    })
+    expect(window.muses.pipeline.resolveStoryConflict).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: 'run-1',
+        warningId: 'scw-1',
+        action: 'rewrite-chapter',
+        instruction: expect.stringContaining('木剑'),
+      }),
+    )
+    expect(result.current.state.status).toBe('running')
+  })
+
+  it('dismissStoryConflict hides the card locally without calling the IPC', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+    await act(async () => {
+      await result.current.begin(10)
+    })
+    act(() => {
+      emitter.emitReviseGate({
+        runId: 'run-1',
+        chapter: 10,
+        auditReport: { totalIssues: 0, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'low', reasons: [] },
+      })
+    })
+    act(() => {
+      result.current.dismissStoryConflict('scw-1')
+    })
+    expect(result.current.state.storyConflictWarnings).toEqual([])
+    expect(window.muses.pipeline.resolveStoryConflict).not.toHaveBeenCalled()
   })
 
   it('sets story conflict warnings from clean-audit auto-approve payloads', async () => {

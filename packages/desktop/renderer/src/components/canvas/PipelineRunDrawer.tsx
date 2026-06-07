@@ -99,6 +99,10 @@ export interface PipelineRunDrawerProps {
   onResolveRevise: (action: 'skip' | 'run' | 'revert' | 'revert-best') => void
   onAbort: () => void
   onDismiss: () => void
+  /** 采纳本章 / 改本章 on a story-conflict card → backend IPC. */
+  onResolveStoryConflict?: (warningId: string, action: 'accept-new' | 'rewrite-chapter') => void
+  /** 两说待定 → front-end-only dismiss for this run. */
+  onDismissStoryConflict?: (warningId: string) => void
 }
 
 const PHASES_ORDER = [
@@ -179,6 +183,8 @@ export function PipelineRunDrawer({
   onResolveRevise,
   onAbort,
   onDismiss,
+  onResolveStoryConflict,
+  onDismissStoryConflict,
 }: PipelineRunDrawerProps) {
   if (bookbibleState !== null) {
     return (
@@ -197,6 +203,8 @@ export function PipelineRunDrawer({
         onResolveRevise={onResolveRevise}
         onAbort={onAbort}
         onDismiss={onDismiss}
+        onResolveStoryConflict={onResolveStoryConflict}
+        onDismissStoryConflict={onDismissStoryConflict}
       />
     )
   }
@@ -209,11 +217,17 @@ function ChapterRunView({
   onResolveRevise,
   onAbort,
   onDismiss,
+  onResolveStoryConflict = () => {},
+  onDismissStoryConflict = () => {},
 }: {
   state: RunState
   onResolveRevise: (action: 'skip' | 'run' | 'revert' | 'revert-best') => void
   onAbort: () => void
   onDismiss: () => void
+  onResolveStoryConflict?:
+    | ((warningId: string, action: 'accept-new' | 'rewrite-chapter') => void)
+    | undefined
+  onDismissStoryConflict?: ((warningId: string) => void) | undefined
 }) {
   // Auto-dismiss on completed after 4s
   useEffect(() => {
@@ -320,7 +334,8 @@ function ChapterRunView({
       }) && (
         <StoryConflictCards
           warnings={state.storyConflictWarnings}
-          onResolve={() => {}}
+          onResolve={onResolveStoryConflict}
+          onDismiss={onDismissStoryConflict}
         />
       )}
 

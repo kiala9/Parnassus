@@ -16,20 +16,15 @@ import {
  * v0 wiring: detection is visible as read-only evidence. NOTE[P7-2-DEFER]:
  * full TemporalFactOps writeback IPC is deferred.
  */
-export type StoryConflictAction =
-  | 'accept-new' // 接受新事实：旧事实 expire，新事实转 canonical
-  | 'supersede-old' // 标旧 superseded
-  | 'mark-candidate' // 标新 candidate（保留两说，待后续裁决）
-  | 'rewrite-chapter' // 改本章：回写作改正文，不动 ledger
-  | 'ignore' // 忽略本次冲突
+/** Backend-bound reconcile actions; the front-end-only 两说待定 dismiss is separate. */
+export type StoryConflictResolveAction = 'accept-new' | 'rewrite-chapter'
 
 export interface StoryConflictCardsProps {
   warnings: ReadonlyArray<StoryConflictWarning>
-  /**
-   * TODO[P7-2-WRITEBACK]: resolve a conflict. No truth-writeback IPC exists yet
-   * — controls remain disabled until the reconcile-decision channel lands.
-   */
-  onResolve: (warningId: string, action: StoryConflictAction) => void
+  /** 采纳本章 (accept-new) / 改本章 (rewrite-chapter) → backend IPC. */
+  onResolve: (warningId: string, action: StoryConflictResolveAction) => void
+  /** 两说待定 → front-end-only dismiss for this run (re-flags next chapter). */
+  onDismiss: (warningId: string) => void
 }
 
 const KIND_LABELS: Record<StoryConflictWarning['kind'], string> = {
@@ -81,7 +76,15 @@ function ConflictSide({
   )
 }
 
-function ConflictCard({ warning }: { warning: StoryConflictWarning }) {
+function ConflictCard({
+  warning,
+  onResolve,
+  onDismiss,
+}: {
+  warning: StoryConflictWarning
+  onResolve: (warningId: string, action: StoryConflictResolveAction) => void
+  onDismiss: (warningId: string) => void
+}) {
   const { oldChapter, newChapter } = chapterPair(warning.chapters)
   return (
     <section
@@ -115,11 +118,44 @@ function ConflictCard({ warning }: { warning: StoryConflictWarning }) {
         />
       </div>
 
+      <div className="scw-actions">
+        <button
+          type="button"
+          className="scw-btn scw-btn-primary"
+          onClick={() => onResolve(warning.id, 'accept-new')}
+        >
+          采纳本章
+        </button>
+        <button
+          type="button"
+          className="scw-btn"
+          onClick={() => onResolve(warning.id, 'rewrite-chapter')}
+        >
+          改本章
+        </button>
+        <button
+          type="button"
+          className="scw-btn"
+          onClick={() => onDismiss(warning.id)}
+        >
+          两说待定
+        </button>
+      </div>
+      {warning.kind === 'missing_transition' && (
+        <p className="scw-hint">
+          跳跃大？「采纳本章」只记账本；过渡可：改本章补段 / 两说待定后续补一章 / 必要时
+          rewind 重写前章。
+        </p>
+      )}
     </section>
   )
 }
 
-export function StoryConflictCards({ warnings }: StoryConflictCardsProps) {
+export function StoryConflictCards({
+  warnings,
+  onResolve,
+  onDismiss,
+}: StoryConflictCardsProps) {
   if (warnings.length === 0) return null
 
   return (
@@ -129,7 +165,12 @@ export function StoryConflictCards({ warnings }: StoryConflictCardsProps) {
         <span className="scw-list-count">{warnings.length}</span>
       </h4>
       {warnings.map((w) => (
-        <ConflictCard key={w.id} warning={w} />
+        <ConflictCard
+          key={w.id}
+          warning={w}
+          onResolve={onResolve}
+          onDismiss={onDismiss}
+        />
       ))}
     </section>
   )
