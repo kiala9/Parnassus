@@ -984,7 +984,13 @@ function makeFullChapterPipeline(options: {
     snapshotStoryConflictDecisions: vi.fn(() => storyConflictDecisions.map((d) => ({ ...d }))),
     rehydrateStoryConflictDecisions: vi.fn(),
     currentStoryConflictWarnings: vi.fn(() => options.storyConflictWarnings ?? []),
-    resolveStoryConflict: vi.fn((warningId: string, action: 'accept-new') => {
+    resolveStoryConflict: vi.fn((warningId: string, action: 'accept-new' | 'revoke') => {
+      if (action === 'revoke') {
+        storyConflictDecisions = storyConflictDecisions.filter(
+          (decision) => decision.warningId !== warningId,
+        )
+        return
+      }
       if (!(options.storyConflictWarnings ?? []).some((warning) => warning.id === warningId)) {
         throw new Error(`no such story conflict warning ${warningId}`)
       }
@@ -2524,6 +2530,67 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       warningId: 'scw-nope',
       action: 'accept-new',
     })).rejects.toThrow(/no such story conflict warning/)
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('pipeline:resolve-story-conflict revoke removes pending decision twice without live warning', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const warning = storyConflictWarning()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      storyConflictDecisions: [{ warningId: warning.id, action: 'accept-new' }],
+      storyConflictWarnings: [],
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    const resolveStoryConflict = handlers.get('pipeline:resolve-story-conflict')!
+    const first = await resolveStoryConflict(null, {
+      runId,
+      warningId: warning.id,
+      action: 'revoke',
+    }) as { pendingDecisions: ReadonlyArray<{ warningId: string; action: 'accept-new' }> }
+    const second = await resolveStoryConflict(null, {
+      runId,
+      warningId: warning.id,
+      action: 'revoke',
+    }) as { pendingDecisions: ReadonlyArray<{ warningId: string; action: 'accept-new' }> }
+
+    expect(pipeline.resolveStoryConflict).toHaveBeenCalledWith(warning.id, 'revoke')
+    expect(first.pendingDecisions).toEqual([])
+    expect(second.pendingDecisions).toEqual([])
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('pipeline:resolve-story-conflict revoke unknown warningId is a no-op', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      storyConflictDecisions: [{ warningId: 'scw-existing', action: 'accept-new' }],
+      storyConflictWarnings: [],
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    const resolveStoryConflict = handlers.get('pipeline:resolve-story-conflict')!
+    const res = await resolveStoryConflict(null, {
+      runId,
+      warningId: 'scw-unknown',
+      action: 'revoke',
+    }) as { pendingDecisions: ReadonlyArray<{ warningId: string; action: 'accept-new' }> }
+
+    expect(pipeline.resolveStoryConflict).toHaveBeenCalledWith('scw-unknown', 'revoke')
+    expect(res.pendingDecisions).toEqual([{ warningId: 'scw-existing', action: 'accept-new' }])
 
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
     await waitForRunEnded()

@@ -551,8 +551,9 @@ export interface IpcRequest {
     warningId: string
     /** 'accept-new' records a pending ledger decision (committed on approve);
      *  'rewrite-chapter' resolves the revise gate into an instruct revise.
+     *  'revoke' removes a pending accept-new decision before approve.
      *  '两说待定' is front-end-only and does NOT use this channel. */
-    action: 'accept-new' | 'rewrite-chapter'
+    action: 'accept-new' | 'rewrite-chapter' | 'revoke'
     /** Required when action==='rewrite-chapter': the instruct-revise text. */
     instruction?: string
     note?: string

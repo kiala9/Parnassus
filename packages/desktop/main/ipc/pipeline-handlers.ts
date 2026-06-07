@@ -342,7 +342,7 @@ interface PipelineWithContinuity {
 
 interface PipelineWithStoryConflictDecisions {
   currentStoryConflictWarnings(): ReadonlyArray<StoryConflictWarning>
-  resolveStoryConflict(warningId: string, action: 'accept-new'): void
+  resolveStoryConflict(warningId: string, action: 'accept-new' | 'revoke'): void
   snapshotStoryConflictDecisions(): StoryConflictDecisionSnapshot
   rehydrateStoryConflictDecisions(decisions: StoryConflictDecisionSnapshot): void
 }
@@ -971,6 +971,11 @@ export function registerPipelineHandlers(
       }
       if (pipeline.phase() !== 'awaiting_decisions') {
         throw new Error('pipeline:resolve-story-conflict: not at awaiting_decisions')
+      }
+      if (input.action === 'revoke') {
+        const p = pipeline as unknown as PipelineWithStoryConflictDecisions
+        p.resolveStoryConflict(input.warningId, 'revoke')
+        return { pendingDecisions: snapshotStoryConflictDecisions(pipeline) }
       }
       const warnings = currentStoryConflictWarnings(pipeline)
       if (!warnings.some((warning) => warning.id === input.warningId)) {

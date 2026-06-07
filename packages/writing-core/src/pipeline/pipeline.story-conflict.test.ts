@@ -187,6 +187,27 @@ describe("Pipeline.resolveStoryConflict (records pending accept-new)", () => {
       .pendingStoryConflictDecisions;
     expect(pending).toHaveLength(1);
   });
+
+  it("revoke removes a pending accept-new decision and is idempotent", () => {
+    const p = buildPipelineAtDecisions();
+
+    p.resolveStoryConflict("scw-tf-old-tf-new", "accept-new");
+    p.resolveStoryConflict("scw-tf-old-tf-new", "revoke");
+    p.resolveStoryConflict("scw-tf-old-tf-new", "revoke");
+
+    expect(p.snapshotStoryConflictDecisions()).toEqual([]);
+  });
+
+  it("revoke unknown warningId is a no-op and leaves other pending decisions intact", () => {
+    const p = buildPipelineAtDecisions();
+
+    p.resolveStoryConflict("scw-tf-old-tf-new", "accept-new");
+    p.resolveStoryConflict("scw-unknown", "revoke");
+
+    expect(p.snapshotStoryConflictDecisions()).toEqual([
+      { warningId: "scw-tf-old-tf-new", action: "accept-new" },
+    ]);
+  });
 });
 
 describe("approve() commits accept-new to the truth ledger (inclusive boundary)", () => {

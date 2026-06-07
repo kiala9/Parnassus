@@ -761,15 +761,22 @@ export class Pipeline {
   }
 
   /**
-   * Record a user "采纳本章" (accept-new) decision for a flagged story conflict.
-   * Validated against the pending proposal; committed in approve(). Idempotent:
-   * re-calling for the same warningId replaces instead of duplicating.
+   * Record or revoke a user "采纳本章" (accept-new) decision for a flagged
+   * story conflict. accept-new is validated against the pending proposal and
+   * committed in approve(); revoke only removes a pending decision and is a
+   * no-op for unknown/stale warning IDs.
    */
-  resolveStoryConflict(warningId: string, action: "accept-new"): void {
+  resolveStoryConflict(warningId: string, action: "accept-new" | "revoke"): void {
     if (this.sm.phase() !== "awaiting_decisions") {
       throw new Error(
         `Pipeline.resolveStoryConflict: only at awaiting_decisions, current phase is ${this.sm.phase()}`,
       );
+    }
+    if (action === "revoke") {
+      this.pendingStoryConflictDecisions = this.pendingStoryConflictDecisions.filter(
+        (d) => d.warningId !== warningId,
+      );
+      return;
     }
     const warnings = this.pendingProposal?.storyConflictWarnings ?? [];
     if (!warnings.some((w) => w.id === warningId)) {
