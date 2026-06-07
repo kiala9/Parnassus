@@ -355,6 +355,25 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     })
   })
 
+  // point-2: backend completed (run-ended terminated:completed) but the drawer
+  // stuck at '完成 · 进行中' because run-ended/run-completed was missed/raced.
+  // The SM reaching the 'completed' phase is itself terminal — flip status here.
+  it('flips status to completed when the pipeline phase reaches completed', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(10)
+    })
+    expect(result.current.state.status).toBe('running')
+
+    act(() => {
+      emitter.emitPhase({ runId: 'run-1', phase: 'completed', chapter: 10 })
+    })
+
+    expect(result.current.state.status).toBe('completed')
+    expect(result.current.state.phase).toBe('completed')
+  })
+
   it('keeps a revise gate that arrives before begin hydrates runId', async () => {
     const pipeline = window.muses.pipeline as unknown as {
       beginChapterFullRun: ReturnType<typeof vi.fn>

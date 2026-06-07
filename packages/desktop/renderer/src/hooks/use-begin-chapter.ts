@@ -209,6 +209,24 @@ export function useBeginChapter() {
             chapter: p.chapter,
           }
         }
+        // point-2: terminal-phase fallback. The SM reaching 'completed' is a
+        // terminal signal; if event:run-completed/run-ended was missed or raced,
+        // the drawer used to stick at '完成 · 进行中'. Flip to terminal here too.
+        if (
+          p.phase === 'completed' &&
+          (s.status === 'running' ||
+            s.status === 'awaiting-revise-decision' ||
+            s.status === 'aborting')
+        ) {
+          return {
+            ...s,
+            status: 'completed',
+            phase: p.phase,
+            chapter: p.chapter,
+            reviseGate: null,
+            continuityGate: null,
+          }
+        }
         return { ...s, phase: p.phase, chapter: p.chapter }
       })
       pushTail(`phase → ${p.phase}`)
