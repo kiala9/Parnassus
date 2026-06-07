@@ -494,6 +494,17 @@ export function useBeginChapter() {
         : s,
     )
     await window.muses?.pipeline.abort()
+    setState((s) =>
+      s.status === 'aborting'
+        ? {
+            ...s,
+            status: 'aborted',
+            reviseGate: null,
+            continuityGate: null,
+            continuityAuditDue: false,
+          }
+        : s,
+    )
   }, [])
 
   const takeover = useCallback(async (chapter: number) => {
@@ -502,6 +513,14 @@ export function useBeginChapter() {
       const result = await window.muses?.pipeline.takeoverStagedRun(chapter)
       if (!result) throw new Error('preload unavailable')
       hydrateTakeoverResult(chapter, result, setState)
+      window.dispatchEvent(new CustomEvent('parnassus:open-run', {
+        detail: {
+          runId: result.runId,
+          chapter,
+          startedAt: Date.now(),
+          status: takeoverTabStatus(result),
+        },
+      }))
     } catch (e) {
       setState((s) => ({
         ...s,
@@ -523,6 +542,21 @@ export function useBeginChapter() {
   const reset = useCallback(() => setState({ ...INITIAL }), [])
 
   return { state, begin, resolveRevise, abort, takeover, reset }
+}
+
+function isStaticTakeoverGate(
+  result: IpcResponse['pipeline:takeover-staged-run'],
+): boolean {
+  return (
+    result.phase === 'awaiting_decisions' ||
+    result.phase === 'awaiting_continuity_acceptance'
+  )
+}
+
+function takeoverTabStatus(
+  result: IpcResponse['pipeline:takeover-staged-run'],
+): 'running' | 'staged' {
+  return isStaticTakeoverGate(result) ? 'staged' : 'running'
 }
 
 function hydrateTakeoverResult(
@@ -552,14 +586,8 @@ function hydrateTakeoverResult(
     && 'auditReport' in gateSurfaceRecord
       ? gateSurface as RendererEvents['event:revise-gate-pending']
       : null
-  const isGatePhase =
-    result.phase === 'awaiting_decisions' ||
-    result.phase === 'awaiting_continuity_acceptance'
   const status: RunStatus =
-    reviseGate ? 'awaiting-revise-decision'
-    : continuityGate ? 'running'
-    : isGatePhase ? 'staged'
-    : 'running'
+    isStaticTakeoverGate(result) ? 'staged' : 'running'
   const storyConflictWarnings = reviseGate?.storyConflictWarnings ?? []
   const riskBrief = reviseGate?.riskBrief ?? LOW_RISK_BRIEF
   const continuityAuditDue = reviseGate?.continuityAuditDue ?? false

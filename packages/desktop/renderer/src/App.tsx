@@ -107,7 +107,9 @@ function AppContent() {
     [runs],
   )
   const chapterRunInFlight =
-    runState.status === 'running' || runState.status === 'awaiting-revise-decision'
+    runState.status === 'running' ||
+    runState.status === 'awaiting-revise-decision' ||
+    runState.status === 'aborting'
   const bookbibleRunInFlight = bookbibleState?.status === 'running'
   const runInFlight =
     chapterRunInFlight || bookbibleRunInFlight

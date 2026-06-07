@@ -76,6 +76,31 @@ describe('useRunTabs', () => {
     expect(result.current.activeRunId).toBe('planrun-2-x')
   })
 
+  it('parnassus:open-run preserves staged status for recovered snapshots', () => {
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <RunTabsProvider>{children}</RunTabsProvider>
+    )
+    const { result } = renderHook(() => useRunTabsContext(), { wrapper })
+    act(() => {
+      window.dispatchEvent(new CustomEvent('parnassus:open-run', {
+        detail: {
+          runId: 'staged-gate-22',
+          chapter: 22,
+          startedAt: 22000,
+          status: 'staged',
+        },
+      }))
+    })
+    expect(result.current.runTabs).toHaveLength(1)
+    expect(result.current.runTabs[0]).toMatchObject({
+      runId: 'staged-gate-22',
+      chapter: 22,
+      startedAt: 22000,
+      status: 'staged',
+    })
+    expect(result.current.activeRunId).toBe('staged-gate-22')
+  })
+
   it('parnassus:open-run is ignored without runId or chapter', () => {
     const wrapper = ({ children }: { children: ReactNode }) => (
       <RunTabsProvider>{children}</RunTabsProvider>

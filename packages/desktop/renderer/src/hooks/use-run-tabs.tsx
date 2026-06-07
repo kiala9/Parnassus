@@ -69,6 +69,23 @@ type StageRecoveryEvents = {
   onStageRetryStarted?: (cb: (event: StageRecoveryEvent) => void) => (() => void)
   onStageResumeStarted?: (cb: (event: StageRecoveryEvent) => void) => (() => void)
 }
+type OpenRunEventDetail = {
+  runId?: string
+  chapter?: number
+  startedAt?: number
+  status?: unknown
+}
+
+function isRunTabStatus(value: unknown): value is RunIndexEntry['status'] {
+  return (
+    value === 'running' ||
+    value === 'completed' ||
+    value === 'aborted' ||
+    value === 'errored' ||
+    value === 'staged' ||
+    value === 'purged'
+  )
+}
 
 export function RunTabsProvider({ children }: { children: ReactNode }) {
   const value = useRunTabs()
@@ -92,9 +109,14 @@ export function RunTabsProvider({ children }: { children: ReactNode }) {
   // it into openRun; the history fetch + PlanCards render happen downstream.
   useEffect(() => {
     const onOpenRun = (e: Event): void => {
-      const d = (e as CustomEvent<{ runId?: string; chapter?: number }>).detail
+      const d = (e as CustomEvent<OpenRunEventDetail>).detail
       if (!d?.runId || d.chapter == null) return
-      value.openRun({ runId: d.runId, chapter: d.chapter, startedAt: Date.now(), status: 'completed' })
+      value.openRun({
+        runId: d.runId,
+        chapter: d.chapter,
+        startedAt: typeof d.startedAt === 'number' ? d.startedAt : Date.now(),
+        status: isRunTabStatus(d.status) ? d.status : 'completed',
+      })
     }
     window.addEventListener('parnassus:open-run', onOpenRun)
     return () => window.removeEventListener('parnassus:open-run', onOpenRun)

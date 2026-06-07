@@ -296,7 +296,7 @@ function ChapterRunView({
         />
       )}
 
-      {state.reviseGate && (
+      {state.status === 'awaiting-revise-decision' && state.reviseGate && (
         <ReviseGate
           auditReport={state.reviseGate.auditReport}
           onResolve={onResolveRevise}
@@ -304,7 +304,7 @@ function ChapterRunView({
         />
       )}
 
-      {state.phase === 'awaiting_continuity_acceptance' && state.continuityGate && (
+      {state.status === 'running' && state.phase === 'awaiting_continuity_acceptance' && state.continuityGate && (
         <ContinuityAuditGate
           runId={state.runId || ''}
           chapter={state.chapter || 1}

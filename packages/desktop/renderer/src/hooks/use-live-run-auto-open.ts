@@ -28,14 +28,16 @@ export function useLiveRunAutoOpen(
   useEffect(() => {
     if (!current.runId || current.chapter == null) return
     if (opened.current.has(current.runId)) return
+    const status = toRunTabStatus(current.status)
+    if (!status) return
     opened.current.add(current.runId)
     openRun({
       runId: current.runId,
       chapter: current.chapter,
       startedAt: Date.now(),
-      status: 'running',
+      status,
     })
-  }, [current.chapter, current.runId, openRun])
+  }, [current.chapter, current.runId, current.status, openRun])
 
   useEffect(() => {
     if (!current.runId) return

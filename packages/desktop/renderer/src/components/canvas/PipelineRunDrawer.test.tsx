@@ -153,6 +153,32 @@ describe('PipelineRunDrawer', () => {
     expect(screen.getByText('运行 Revise')).toBeInTheDocument()
   })
 
+  it('does not render live revise controls for staged gate snapshots', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'staged',
+          phase: 'awaiting_decisions',
+          reviseGate: {
+            runId: 'r1',
+            auditReport: {
+              totalIssues: 1,
+              moduleResults: [{ module: 'pacing', passed: false, issueCount: 1, topIssues: ['节奏过快'] }],
+            },
+          },
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(container.querySelector('.rev-gate')).not.toBeInTheDocument()
+    expect(screen.queryByText('接受现稿')).not.toBeInTheDocument()
+    expect(screen.queryByText('运行 Revise')).not.toBeInTheDocument()
+    expect(screen.getByText('已暂存')).toBeInTheDocument()
+  })
+
   it('does NOT render log tail JSX (deleted in C8)', () => {
     const { container } = render(
       <PipelineRunDrawer

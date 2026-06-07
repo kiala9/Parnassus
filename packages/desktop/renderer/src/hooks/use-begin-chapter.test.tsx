@@ -537,6 +537,22 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.chapter).toBeNull()
   })
 
+  it('aborts defensively when the backend returns without a run-ended event', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(10)
+    })
+    await act(async () => {
+      await result.current.abort()
+    })
+
+    expect(window.muses.pipeline.abort).toHaveBeenCalled()
+    expect(result.current.state.status).toBe('aborted')
+    expect(result.current.state.reviseGate).toBeNull()
+    expect(result.current.state.continuityGate).toBeNull()
+  })
+
   it('hydrates run state from staged takeover even after local drawer reset', async () => {
     const { result } = renderHook(() => useBeginChapter())
 
@@ -557,7 +573,28 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.chapter).toBe(10)
   })
 
+  it('opens takeover runs in Transcript history', async () => {
+    const onOpenRun = vi.fn()
+    window.addEventListener('parnassus:open-run', onOpenRun)
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.takeover(10)
+    })
+
+    expect(onOpenRun).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.objectContaining({
+        runId: 'staged-run-1',
+        chapter: 10,
+        status: 'running',
+      }),
+    }))
+    window.removeEventListener('parnassus:open-run', onOpenRun)
+  })
+
   it('hydrates revise gate metadata from staged takeover', async () => {
+    const onOpenRun = vi.fn()
+    window.addEventListener('parnassus:open-run', onOpenRun)
     const pipeline = window.muses.pipeline as unknown as {
       takeoverStagedRun: ReturnType<typeof vi.fn>
     }
@@ -582,11 +619,19 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       await result.current.takeover(12)
     })
 
-    expect(result.current.state.status).toBe('awaiting-revise-decision')
+    expect(result.current.state.status).toBe('staged')
     expect(result.current.state.reviseGate?.auditReport.totalIssues).toBe(1)
     expect(result.current.state.storyConflictWarnings).toEqual([storyConflictWarning])
     expect(result.current.state.riskBrief).toEqual({ riskLevel: 'high', reasons: ['conflict'] })
     expect(result.current.state.continuityAuditDue).toBe(true)
+    expect(onOpenRun).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.objectContaining({
+        runId: 'gate-run-1',
+        chapter: 12,
+        status: 'staged',
+      }),
+    }))
+    window.removeEventListener('parnassus:open-run', onOpenRun)
   })
 
   it('hydrates continuity gate from staged takeover', async () => {
@@ -615,7 +660,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       await result.current.takeover(12)
     })
 
-    expect(result.current.state.status).toBe('running')
+    expect(result.current.state.status).toBe('staged')
     expect(result.current.state.continuityGate).toEqual({
       runId: 'continuity-gate-run',
       chapter: 12,
