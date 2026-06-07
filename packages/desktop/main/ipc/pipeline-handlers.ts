@@ -19,6 +19,7 @@ import {
   stageOrdinal,
   type FactUsageEvent,
 } from '@muses/writing-core'
+import { ContinuityAuditReviewSchema } from '@muses/writing-contracts'
 import type {
   AuditIssue,
   AuditModule,
@@ -37,6 +38,7 @@ import type {
   RuntimeState,
   RuntimeStateDelta,
   RiskBrief,
+  StatePatchProposal,
   StagedAction,
   StoryConflictWarning,
 } from '@muses/writing-contracts'
@@ -99,6 +101,22 @@ type RendererEventName = keyof RendererEvents
 type RunEndedTermination = RendererEvents['event:run-ended']['terminated']
 type CurrentBook = NonNullable<ReturnType<typeof bookManager.getCurrent>>
 type IpcMainLike = Pick<typeof ipcMain, 'handle'>
+type ContinuityGateSource = 'serial-gate' | 'sidecar'
+
+interface ContinuityGateResumePlan extends ResumePlan {
+  readonly fromStage: 'awaiting_continuity_acceptance'
+  readonly targetPhase: 'awaiting_continuity_acceptance'
+  readonly rehydrate: ResumePlan['rehydrate'] & {
+    readonly targetPhase: 'awaiting_continuity_acceptance'
+    readonly reconcilerProposal: StatePatchProposal
+    readonly auditReport: AuditReport
+  }
+  readonly continuityGate: {
+    readonly review: ContinuityAuditReview
+  }
+}
+
+type ChapterResumePlan = ResumePlan | ContinuityGateResumePlan
 
 const EMPTY_RISK_BRIEF: RiskBrief = { riskLevel: 'low', reasons: [] }
 
@@ -259,12 +277,24 @@ interface PipelineWithContinuity {
   isNextChapterCaDue(): boolean
   confirmPendingAfterCaSettle(token: CandidateToken): void
   overrideCaUnavailable(token: CandidateToken): void
+  rehydrateContinuityGate(input: {
+    chapter: number
+    tag?: ChapterTag
+    chapterTitle?: string
+    chapterText?: string
+    extractorCandidates?: unknown
+    reconcilerProposal: StatePatchProposal
+    auditReport: AuditReport
+    continuityReview: ContinuityAuditReview
+    preflightWarnings?: readonly StoryConflictWarning[]
+  }): void
   runContinuitySidecar(
     token: CandidateToken,
     preflightWarnings: StoryConflictWarning[],
     signal?: AbortSignal,
   ): Promise<{ attached: boolean }>
   acceptContinuityIssue(issueId: string, note?: string): void
+  revokeContinuityAcceptance(issueId: string): void
   acceptAllWarnContinuity(): void
   skipContinuityGateOnce(reason: string): void
   retryContinuityGate(): void
@@ -315,7 +345,7 @@ interface GateReentryCandidate {
   readonly kind: 'gate-reentry'
   readonly meta: RunMeta
   readonly fromStage: PipelinePhase
-  readonly resume: ResumePlan
+  readonly resume: ChapterResumePlan
   readonly previousAttempt: number
   readonly nextAttempt: number
   readonly degraded: boolean
@@ -339,6 +369,20 @@ function buildTakeoverCandidate(
 ): TakeoverCandidate | null {
   const fromStage = meta.staged?.phase
   if (!fromStage) return null
+
+  if (fromStage === 'awaiting_continuity_acceptance') {
+    const continuityGate = buildContinuityGateResumeCandidate(store, meta)
+    if (continuityGate) return continuityGate
+
+    const checkpoints = store.readCheckpoints(meta.runId)
+    const lastCheckpoint = checkpoints[checkpoints.length - 1]
+    return {
+      kind: 'gate',
+      meta,
+      fromStage,
+      attempt: lastCheckpoint?.attempt ?? 0,
+    }
+  }
 
   if (isTakeoverGatePhase(fromStage)) {
     const checkpoints = store.readCheckpoints(meta.runId)
@@ -1630,7 +1674,7 @@ function launchRecoveryRun(args: {
   readonly runId: string
   readonly meta: RunMeta
   readonly current: CurrentBook
-  readonly resume: ResumePlan
+  readonly resume: ChapterResumePlan
   readonly fromStage: PipelinePhase
   readonly previousAttempt: number
   readonly nextAttempt: number
@@ -1760,7 +1804,7 @@ export async function runFullChapter(
   input: BeginFullRunInput,
   win: BrowserWindow | null,
   signal?: AbortSignal,
-  resume?: ResumePlan,
+  resume?: ChapterResumePlan,
 ): Promise<void> {
   const startedAt = Date.now()
   const totalTokens: TokenTotals = { prompt: 0, completion: 0 }
@@ -1786,6 +1830,8 @@ export async function runFullChapter(
   const internals = pipeline as unknown as PipelineInternals
   const routeOverride = resolveFullRunRouteOverride(input.modelOverride)
   if (routeOverride) pipeline.setRouteOverrideForRun(routeOverride)
+  const continuityGateResumePlan = isContinuityGateResumePlan(resume) ? resume : undefined
+  const continuityGateResume = continuityGateResumePlan?.continuityGate
   const fromOrdinal = resume ? stageOrdinal(resume.fromStage) : 0
   const shouldRun = (stage: PipelinePhase): boolean =>
     !resume || stageOrdinal(stage) >= fromOrdinal
@@ -1963,10 +2009,23 @@ export async function runFullChapter(
     if (resume) {
       callPipelineSync(() => {
         pipeline.resetAfterAbort()
-        pipeline.rehydrateForRetry({
-          ...resume.rehydrate,
-          ...(input.tag !== undefined ? { tag: input.tag as ChapterTag } : {}),
-        })
+        if (continuityGateResume) {
+          const continuityPipeline = pipeline as unknown as PipelineWithContinuity
+          const storyConflicts = proposalStoryConflicts(
+            continuityGateResumePlan.rehydrate.reconcilerProposal,
+          )
+          continuityPipeline.rehydrateContinuityGate({
+            ...continuityGateResumePlan.rehydrate,
+            ...(input.tag !== undefined ? { tag: input.tag as ChapterTag } : {}),
+            continuityReview: continuityGateResume.review,
+            preflightWarnings: storyConflicts.storyConflictWarnings,
+          })
+        } else {
+          pipeline.rehydrateForRetry({
+            ...resume.rehydrate,
+            ...(input.tag !== undefined ? { tag: input.tag as ChapterTag } : {}),
+          })
+        }
         if (resume.continuation) {
           ;(pipeline as PipelineWithResumeContinuation).setResumeContinuation(
             resume.continuation.partialOutput,
@@ -2203,7 +2262,7 @@ export async function runFullChapter(
     // the old hardcoded `instruct` no-op), then re-extracts / re-reconciles
     // / re-audits and loops back to the gate — so a still-failing revised
     // draft can never be silently approved.
-    let continuitySidecar = !forcedRunFromResume
+    let continuitySidecar = !forcedRunFromResume && !continuityGateResume
       ? startContinuitySidecar(rounds.length)
       : undefined
     let currentAudit: AuditReport = shouldRun('auditing')
@@ -2246,7 +2305,32 @@ export async function runFullChapter(
     }
     seedRound() // current round (round 0 on a fresh run; resumed draft on resume)
 
-    for (;;) {
+    const settleResumedContinuityGate = async (): Promise<boolean> => {
+      const continuityPipeline = pipeline as unknown as PipelineWithContinuity
+      for (;;) {
+        const decision = await waitForContinuityGate(runId, win, pipeline, input.chapter)
+        if (decision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
+          return false
+        }
+        if (decision !== 'retry') {
+          return true
+        }
+        const storyConflicts = proposalStoryConflicts(currentProposal)
+        const result = await callPipeline(() =>
+          continuityPipeline.runContinuityGate(
+            [...storyConflicts.storyConflictWarnings],
+            signal,
+          ),
+        )
+        if (!result.blocked) return true
+      }
+    }
+
+    if (continuityGateResume) {
+      const settled = await settleResumedContinuityGate()
+      if (!settled) return
+    } else {
+      for (;;) {
       if (!forcedRunFromResume && !continuitySidecar) {
         continuitySidecar = startContinuitySidecar(currentIndex)
       }
@@ -2350,6 +2434,7 @@ export async function runFullChapter(
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
       seedRound() // append the freshly revised round → currentIndex = end
       // loop back → show the gate again with the fresh audit (+ trend / best)
+      }
     }
 
     let approvedState: RuntimeState
@@ -2682,12 +2767,18 @@ function attachContinuityGateSurface(
   const p = pipeline as unknown as PipelineWithContinuity
   const pending = p.pendingContinuityAudit ?? p.pendingContinuityFailure
   if (pending === undefined) return info
+  const sidecarAttempt = p.caAttempt()
+  const source: ContinuityGateSource = sidecarAttempt !== undefined
+    ? 'sidecar'
+    : 'serial-gate'
   return {
     ...info,
     gateSurface: {
       runId,
       chapter,
       phase: info.phase,
+      source,
+      requiresSecondConfirmation: p.requiresSecondConfirmation(),
       pending,
     },
   }
@@ -2893,6 +2984,123 @@ async function maybeConsolidate(
     'consolidate skipped: no contiguous 10-window in unconsolidated summaries',
   ))
   return null
+}
+
+function buildContinuityGateResumeCandidate(
+  store: RunArchiveStore,
+  meta: RunMeta,
+): GateReentryCandidate | null {
+  const review = parsePersistedContinuityGateReview(meta)
+  if (!review) return null
+
+  try {
+    const resume = buildContinuityGateResumeFromCheckpoints(
+      store,
+      meta,
+      review,
+    )
+    const checkpoint = latestCheckpoint(store.readCheckpoints(meta.runId), 'audit-report')
+    const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+    return {
+      kind: 'gate-reentry',
+      meta,
+      fromStage: 'awaiting_continuity_acceptance',
+      resume,
+      previousAttempt: nextAttempt - 1,
+      nextAttempt,
+      degraded: true,
+    }
+  } catch {
+    return null
+  }
+}
+
+function parsePersistedContinuityGateReview(
+  meta: RunMeta,
+): ContinuityAuditReview | null {
+  const surface = meta.staged?.gateSurface
+  if (typeof surface !== 'object' || surface === null) return null
+  const record = surface as {
+    pending?: unknown
+    source?: unknown
+    requiresSecondConfirmation?: unknown
+  }
+  if (record.source === 'sidecar' || record.requiresSecondConfirmation === true) {
+    return null
+  }
+  const parsed = ContinuityAuditReviewSchema.safeParse(record.pending)
+  if (!parsed.success) return null
+  return parsed.data
+}
+
+function buildContinuityGateResumeFromCheckpoints(
+  store: RunArchiveStore,
+  meta: RunMeta,
+  review: ContinuityAuditReview,
+): ContinuityGateResumePlan {
+  const checkpoints = store.readCheckpoints(meta.runId)
+  const product = (kind: CheckpointProductKind): unknown => {
+    const checkpoint = latestCheckpoint(checkpoints, kind)
+    return checkpoint ? store.readCheckpointProduct(meta.runId, checkpoint.productRef) : undefined
+  }
+  const planProduct = product('plan') as { body?: string } | undefined
+  const composerProduct = product('composer-context')
+  const writerProduct = product('chapter-draft') as
+    | { chapterTitle?: string; chapterText?: string }
+    | undefined
+  const extractorProduct = product('extractor-output')
+  const reconcilerProduct = product('reconciler-proposal') as StatePatchProposal | undefined
+  const auditProduct = product('audit-report') as AuditReport | undefined
+
+  if (planProduct?.body === undefined) {
+    throw new Error('continuity gate resume: missing plan checkpoint')
+  }
+  if (composerProduct === undefined) {
+    throw new Error('continuity gate resume: missing composer checkpoint')
+  }
+  if (writerProduct?.chapterText === undefined) {
+    throw new Error('continuity gate resume: missing chapter draft checkpoint')
+  }
+  if (extractorProduct === undefined) {
+    throw new Error('continuity gate resume: missing extractor checkpoint')
+  }
+  if (reconcilerProduct === undefined) {
+    throw new Error('continuity gate resume: missing reconciler checkpoint')
+  }
+  if (auditProduct === undefined) {
+    throw new Error('continuity gate resume: missing audit checkpoint')
+  }
+
+  return {
+    runId: meta.runId,
+    chapter: meta.chapter,
+    fromStage: 'awaiting_continuity_acceptance',
+    targetPhase: 'awaiting_continuity_acceptance',
+    rehydrate: {
+      chapter: meta.chapter,
+      targetPhase: 'awaiting_continuity_acceptance',
+      ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
+      ...(writerProduct.chapterTitle !== undefined ? { chapterTitle: writerProduct.chapterTitle } : {}),
+      chapterText: writerProduct.chapterText,
+      extractorCandidates: extractorProduct,
+      reconcilerProposal: reconcilerProduct,
+      auditReport: auditProduct,
+    },
+    products: {
+      memo: planProduct.body,
+      composerOutput: composerProduct,
+      ...(writerProduct.chapterTitle !== undefined ? { chapterTitle: writerProduct.chapterTitle } : {}),
+      chapterText: writerProduct.chapterText,
+      extractorCandidates: extractorProduct,
+    },
+    continuityGate: { review },
+  }
+}
+
+function isContinuityGateResumePlan(
+  resume: ChapterResumePlan | undefined,
+): resume is ContinuityGateResumePlan {
+  return resume?.fromStage === 'awaiting_continuity_acceptance' && 'continuityGate' in resume
 }
 
 function previousChapterExcerpt(

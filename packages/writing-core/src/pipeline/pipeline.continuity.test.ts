@@ -872,6 +872,50 @@ describe("Pipeline continuity approve and rewind integration (Ship 3.5)", () => 
     });
   });
 
+  it("rehydrates a staged serial continuity gate and preserves approve guards", () => {
+    const snapshotStore = fakeSnapshotStore();
+    const pipeline = buildPipeline({
+      initialState: {
+        ...stateAt(10, 0),
+        consecutiveContinuityPasses: 2,
+      } as unknown as RuntimeState,
+      snapshotStore,
+    });
+    const review = makeContinuityReview({ from: 1, to: 10 }, [
+      makeIssue("ci-rehydrated", "warn"),
+    ]);
+
+    pipeline.rehydrateContinuityGate({
+      chapter: 10,
+      chapterTitle: "T",
+      chapterText: "正文",
+      extractorCandidates: { candidates: [] },
+      reconcilerProposal: makeProposal(10),
+      auditReport: makeAuditReport(10),
+      continuityReview: review,
+      preflightWarnings: [makePreflightWarning()],
+    });
+
+    expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+    expect(() => pipeline.approve()).toThrow(/continuity gate unresolved/i);
+
+    pipeline.acceptContinuityIssue("ci-rehydrated", "acceptable retcon", "author");
+    const next = pipeline.approve();
+
+    expect(next.lastValidContinuityAuditChapter).toBe(10);
+    expect(next.consecutiveContinuityPasses).toBe(0);
+    expect(next.continuityAuditReviews[0]).toMatchObject({
+      reviewId: review.reviewId,
+      acceptances: [expect.objectContaining({ issueId: "ci-rehydrated" })],
+    });
+    expect(next.continuityAuditCache[0]).toMatchObject({
+      reviewId: review.reviewId,
+      outcome: "valid",
+    });
+    expect(snapshotStore.committed.at(-1)?.truth.continuityAuditReviews[0]?.reviewId)
+      .toBe(review.reviewId);
+  });
+
   it("refuses approve while a continuity review is unsettled", async () => {
     const registry = new AgentRegistry();
     registerContinuityAuditor(

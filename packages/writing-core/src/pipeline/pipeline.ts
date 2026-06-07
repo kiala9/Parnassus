@@ -2180,6 +2180,44 @@ export class Pipeline {
   }
 
   /**
+   * Restore a staged serial continuity gate from durable checkpoints. This is
+   * intentionally narrower than sidecar recovery: sidecar release state also
+   * needs candidate-token/decision persistence before it can be safely restored.
+   */
+  rehydrateContinuityGate(input: {
+    chapter: number;
+    tag?: ChapterTag;
+    chapterTitle?: string;
+    chapterText?: string;
+    extractorCandidates?: unknown;
+    reconcilerProposal: StatePatchProposal;
+    auditReport: AuditReport;
+    continuityReview: ContinuityAuditReview;
+    preflightWarnings?: readonly StoryConflictWarning[];
+  }): void {
+    this.rehydrateForRetry({
+      chapter: input.chapter,
+      targetPhase: "awaiting_continuity_acceptance",
+      ...(input.tag !== undefined ? { tag: input.tag } : {}),
+      ...(input.chapterTitle !== undefined ? { chapterTitle: input.chapterTitle } : {}),
+      ...(input.chapterText !== undefined ? { chapterText: input.chapterText } : {}),
+      ...(input.extractorCandidates !== undefined
+        ? { extractorCandidates: input.extractorCandidates }
+        : {}),
+      reconcilerProposal: input.reconcilerProposal,
+      auditReport: input.auditReport,
+    });
+    this.pendingContinuityAudit = input.continuityReview;
+    this.pendingContinuityPreflightWarnings = [...(input.preflightWarnings ?? [])];
+    this.pendingContinuityFailure = undefined;
+    this.pendingContinuityFailureCacheEntries = [];
+    this.continuitySkipped = false;
+    this.continuitySkipReason = undefined;
+    this.clearSidecarState();
+    this.sm.forceTo("awaiting_continuity_acceptance", { chapter: input.chapter });
+  }
+
+  /**
    * P6-3c revise-loop v2 — restore a previously-captured revision round so
    * the orchestrator can "revert to the previous draft" when a revise made
    * the audit worse. Swaps only the four approve()-relevant fields (draft +

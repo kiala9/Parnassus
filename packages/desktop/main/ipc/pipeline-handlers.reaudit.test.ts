@@ -11,6 +11,7 @@ import {
 import type {
   CandidateToken,
   CheckpointProductKind,
+  ContinuityAuditReview,
   CpfSuppressionMask,
   RunMeta,
   RuntimeStateDelta,
@@ -800,6 +801,11 @@ type FullChapterPipeline = {
   requiresSecondConfirmation: ReturnType<typeof vi.fn>
   confirmPendingAfterCaSettle: ReturnType<typeof vi.fn>
   retryContinuityGate: ReturnType<typeof vi.fn>
+  rehydrateContinuityGate: ReturnType<typeof vi.fn>
+  acceptContinuityIssue: ReturnType<typeof vi.fn>
+  revokeContinuityAcceptance: ReturnType<typeof vi.fn>
+  acceptAllWarnContinuity: ReturnType<typeof vi.fn>
+  skipContinuityGateOnce: ReturnType<typeof vi.fn>
   runContinuityGate: ReturnType<typeof vi.fn>
   runContinuitySidecar: ReturnType<typeof vi.fn>
   beginChapter: ReturnType<typeof vi.fn>
@@ -810,6 +816,7 @@ type FullChapterPipeline = {
   applyStagedOutlineDelta: ReturnType<typeof vi.fn>
   compose: ReturnType<typeof vi.fn>
   write: ReturnType<typeof vi.fn>
+  audit: ReturnType<typeof vi.fn>
   revise: ReturnType<typeof vi.fn>
 }
 
@@ -940,6 +947,66 @@ function makeFullChapterPipeline(options: {
       pendingContinuityAudit = undefined
       pendingContinuityFailure = undefined
       transitionTo('awaiting_continuity_acceptance')
+    }),
+    rehydrateContinuityGate: vi.fn((input: {
+      continuityReview: ContinuityAuditReview
+    }) => {
+      pendingContinuityAudit = input.continuityReview
+      pendingContinuityFailure = undefined
+      requiresSecondConfirmation = false
+      currentCandidateToken = undefined
+      transitionTo('awaiting_continuity_acceptance')
+    }),
+    acceptContinuityIssue: vi.fn((issueId: string, note?: string) => {
+      if (!pendingContinuityAudit) throw new Error('no pending continuity audit')
+      const review = pendingContinuityAudit as ContinuityAuditReview
+      const issue = review.issues.find((candidate) =>
+        candidate.id === issueId && (candidate.severity === 'block' || candidate.severity === 'warn'))
+      if (!issue) throw new Error(`no blocking continuity issue ${issueId}`)
+      if (review.acceptances.some((acceptance) => acceptance.issueId === issueId)) return
+      pendingContinuityAudit = {
+        ...review,
+        acceptances: [
+          ...review.acceptances,
+          {
+            issueId,
+            decision: 'accepted',
+            ...(note !== undefined ? { userNote: note } : {}),
+            acceptedAtChapter: 12,
+            createdAt: '2026-06-06T00:02:00.000Z',
+          },
+        ],
+      }
+    }),
+    revokeContinuityAcceptance: vi.fn((issueId: string) => {
+      if (!pendingContinuityAudit) throw new Error('no pending continuity audit')
+      const review = pendingContinuityAudit as ContinuityAuditReview
+      pendingContinuityAudit = {
+        ...review,
+        acceptances: review.acceptances.filter((acceptance) => acceptance.issueId !== issueId),
+      }
+    }),
+    acceptAllWarnContinuity: vi.fn(() => {
+      if (!pendingContinuityAudit) throw new Error('no pending continuity audit')
+      const review = pendingContinuityAudit as ContinuityAuditReview
+      const accepted = new Set(review.acceptances.map((acceptance) => acceptance.issueId))
+      pendingContinuityAudit = {
+        ...review,
+        acceptances: [
+          ...review.acceptances,
+          ...review.issues
+            .filter((issue) => issue.severity === 'warn' && !accepted.has(issue.id))
+            .map((issue) => ({
+              issueId: issue.id,
+              decision: 'accepted' as const,
+              acceptedAtChapter: 12,
+              createdAt: '2026-06-06T00:02:00.000Z',
+            })),
+        ],
+      }
+    }),
+    skipContinuityGateOnce: vi.fn(() => {
+      if (!pendingContinuityFailure) throw new Error('no pending continuity failure')
     }),
     runContinuityGate: vi.fn(async (
       preflightWarnings: StoryConflictWarning[],
@@ -1099,6 +1166,66 @@ function stagedRunMeta(options: {
     },
     recordingComplete: true,
   }
+}
+
+function writeCompletedCheckpoint(
+  store: InMemoryRunArchiveStore,
+  runId: string,
+  stage: string,
+  agent: string,
+  productKind: CheckpointProductKind,
+  productRef: string,
+  productJson: unknown,
+  attempt = 1,
+): void {
+  store.writeCheckpoint(runId, {
+    checkpoint: {
+      runId,
+      chapter: 12,
+      stage,
+      agent,
+      attempt,
+      status: 'completed',
+      productKind,
+      productRef,
+      startedAt: attempt,
+      endedAt: attempt,
+    },
+    productJson,
+  })
+  store.appendEvent(runId, {
+    type: 'checkpoint-written',
+    t: attempt,
+    runId,
+    stage,
+    attempt,
+    productKind,
+    productRef,
+    status: 'completed',
+  })
+}
+
+function writeCompletedChapterCheckpoints(
+  store: InMemoryRunArchiveStore,
+  runId: string,
+): void {
+  writeCompletedCheckpoint(store, runId, 'planning', 'planner', 'plan', 'checkpoints/planning-attempt-1.json', {
+    body: 'memo',
+  })
+  writeCompletedCheckpoint(store, runId, 'composing', 'composer', 'composer-context', 'checkpoints/composing-attempt-1.json', {
+    sources: [],
+    assembledContext: 'ctx',
+  })
+  writeCompletedCheckpoint(store, runId, 'writing', 'writer', 'chapter-draft', 'checkpoints/writing-attempt-1.json', {
+    chapterTitle: 'T',
+    chapterText: '正文'.repeat(50),
+  })
+  writeCompletedCheckpoint(store, runId, 'extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
+  writeCompletedCheckpoint(store, runId, 'reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
+    proposalId: 'p1',
+    jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
+  })
+  writeCompletedCheckpoint(store, runId, 'auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', auditWithIssues(false))
 }
 
 async function waitForRunEnded(): Promise<void> {
@@ -2219,6 +2346,175 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readMeta('gate-live').status).toBe('completed')
   })
 
+  it('takeover re-enters archived serial continuity gates and restores the live resolver', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const gateReview = {
+      reviewId: 'ca-live',
+      status: 'blocked' as const,
+      chapterRange: { from: 1, to: 12 },
+      issues: [
+        {
+          id: 'ci-live',
+          severity: 'warn' as const,
+          kind: 'missing_transition' as const,
+          title: '缺过渡桥段',
+          description: '林烬的位置变化缺少过渡。',
+          evidence: [
+            {
+              chapter: 12,
+              quote: '林烬进入夜里。',
+              source: 'chapter' as const,
+            },
+          ],
+          suggestedAction: 'accept or revise',
+        },
+      ],
+      summary: 'blocked',
+      modelTrace: {
+        provider: 'mock',
+        model: 'mock',
+        promptVersion: '0.1.0',
+        generatedAt: '2026-06-06T00:00:00.000Z',
+      },
+      acceptances: [],
+    }
+    const pipeline = makeFullChapterPipeline({
+      store,
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId: 'continuity-live',
+      startedAt: 1000,
+      phase: 'awaiting_continuity_acceptance',
+      availableActions: ['purge'],
+      gateSurface: {
+        runId: 'continuity-live',
+        chapter: 12,
+        phase: 'awaiting_continuity_acceptance',
+        source: 'serial-gate',
+        requiresSecondConfirmation: false,
+        pending: gateReview,
+      },
+    }))
+    writeCompletedChapterCheckpoints(store, 'continuity-live')
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      degraded: boolean
+    }
+
+    expect(result).toMatchObject({
+      runId: 'continuity-live',
+      phase: 'awaiting_continuity_acceptance',
+      degraded: true,
+    })
+    await waitForContinuityGatePending()
+    expect(findBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
+      runId: 'continuity-live',
+      chapter: 12,
+      phase: 'awaiting_continuity_acceptance',
+    })
+    expect(pipeline.audit).not.toHaveBeenCalled()
+    expect(pipeline.runContinuitySidecar).not.toHaveBeenCalled()
+
+    const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
+    await expect(resolveContinuityGate(
+      null,
+      { runId: 'continuity-live', action: 'accept-issue', issueId: 'ci-live' },
+    )).resolves.toBeUndefined()
+    expect(findLastBroadcastPayload('event:continuity-audit-gate')?.pending).toMatchObject({
+      reviewId: 'ca-live',
+      acceptances: [expect.objectContaining({ issueId: 'ci-live' })],
+    })
+
+    await expect(resolveContinuityGate(
+      null,
+      { runId: 'continuity-live', action: 'approve' },
+    )).resolves.toBeUndefined()
+    await waitForRunEnded()
+
+    expect(pipeline.rehydrateContinuityGate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        continuityReview: expect.objectContaining({
+          reviewId: 'ca-live',
+          issues: [expect.objectContaining({ id: 'ci-live' })],
+        }),
+        chapter: 12,
+      }),
+    )
+    expect(pipeline.confirmPendingAfterCaSettle).not.toHaveBeenCalled()
+    expect(store.readMeta('continuity-live').status).toBe('completed')
+  })
+
+  it('takeover keeps archived sidecar continuity gates as a persisted surface', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const sidecarReview = {
+      reviewId: 'ca-sidecar',
+      status: 'blocked' as const,
+      chapterRange: { from: 1, to: 12 },
+      issues: [
+        {
+          id: 'ci-sidecar',
+          severity: 'warn' as const,
+          kind: 'missing_transition' as const,
+          title: '缺过渡桥段',
+          description: '林烬的位置变化缺少过渡。',
+          evidence: [{ chapter: 12, source: 'chapter' as const }],
+          suggestedAction: 'accept or revise',
+        },
+      ],
+      summary: 'blocked',
+      modelTrace: {
+        provider: 'mock',
+        model: 'mock',
+        promptVersion: '0.1.0',
+        generatedAt: '2026-06-06T00:00:00.000Z',
+      },
+      acceptances: [],
+    }
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId: 'continuity-sidecar',
+      startedAt: 1000,
+      phase: 'awaiting_continuity_acceptance',
+      availableActions: ['purge'],
+      gateSurface: {
+        runId: 'continuity-sidecar',
+        chapter: 12,
+        phase: 'awaiting_continuity_acceptance',
+        source: 'sidecar',
+        requiresSecondConfirmation: true,
+        pending: sidecarReview,
+      },
+    }))
+    writeCompletedChapterCheckpoints(store, 'continuity-sidecar')
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      degraded: boolean
+      gateSurface?: RendererEvents['event:continuity-audit-gate']
+    }
+
+    expect(result).toMatchObject({
+      runId: 'continuity-sidecar',
+      phase: 'awaiting_continuity_acceptance',
+      degraded: false,
+      gateSurface: {
+        source: 'sidecar',
+        requiresSecondConfirmation: true,
+      },
+    })
+    expect(pipeline.rehydrateContinuityGate).not.toHaveBeenCalled()
+    expect(pipeline.audit).not.toHaveBeenCalled()
+  })
+
   it('takeover returns persisted continuity gate surface', async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
@@ -2736,6 +3032,16 @@ function findBroadcastPayload<TName extends keyof RendererEvents>(
     return eventName === channel
   })
   return call?.[2] as RendererEvents[TName] | undefined
+}
+
+function findLastBroadcastPayload<TName extends keyof RendererEvents>(
+  channel: TName,
+): RendererEvents[TName] | undefined {
+  for (let i = fakeBroadcast.mock.calls.length - 1; i >= 0; i -= 1) {
+    const call = fakeBroadcast.mock.calls[i]
+    if (call?.[1] === channel) return call[2] as RendererEvents[TName]
+  }
+  return undefined
 }
 
 function isStoredDraft(value: unknown): value is {
