@@ -316,7 +316,9 @@ function ChapterRunView({
         />
       )}
 
-      {state.status === 'awaiting-revise-decision' && state.reviseGate && (
+      {state.status === 'awaiting-revise-decision' &&
+        state.reviseGate &&
+        state.phase !== 'awaiting_continuity_acceptance' && (
         <ReviseGate
           auditReport={state.reviseGate.auditReport}
           onResolve={onResolveRevise}
@@ -324,7 +326,13 @@ function ChapterRunView({
         />
       )}
 
-      {state.status === 'running' && state.phase === 'awaiting_continuity_acceptance' && state.continuityGate && (
+      {/* P7 sidecar/revise race: the continuity sidecar can win the race AFTER
+          revise-gate-pending was broadcast (status='awaiting-revise-decision'),
+          so gate on phase — not status==='running' — and suppress the now-dead
+          revise gate above when the phase has parked at continuity acceptance. */}
+      {(state.status === 'running' || state.status === 'awaiting-revise-decision') &&
+        state.phase === 'awaiting_continuity_acceptance' &&
+        state.continuityGate && (
         <ContinuityAuditGate
           runId={state.runId || ''}
           chapter={state.chapter || 1}

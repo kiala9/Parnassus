@@ -303,4 +303,94 @@ describe('PipelineRunDrawer', () => {
     )
     expect(screen.getByText('修订中')).toBeInTheDocument()
   })
+
+  // P7 sidecar/revise race (backend d3552cbc): waitForReviseGate already
+  // broadcast revise-gate-pending (status -> 'awaiting-revise-decision') when the
+  // continuity sidecar wins the race and parks a gate (phase ->
+  // 'awaiting_continuity_acceptance') with NO user revise action. The backend
+  // deleted the revise resolver, so the revise gate is now dead (clicking it
+  // throws 'no pending gate'). The drawer must surface the continuity gate and
+  // suppress the stale revise gate — keyed off phase, not the renderer status.
+  it('surfaces the continuity gate and hides the stale revise gate on the sidecar/revise race', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'awaiting-revise-decision',
+          phase: 'awaiting_continuity_acceptance',
+          reviseGate: {
+            runId: 'r1',
+            auditReport: {
+              totalIssues: 1,
+              moduleResults: [{ module: 'pacing', passed: false, issueCount: 1, topIssues: ['节奏过快'] }],
+            },
+          },
+          continuityGate: {
+            runId: 'r1',
+            chapter: 3,
+            phase: 'awaiting_continuity_acceptance',
+            pending: {
+              issues: [
+                {
+                  id: 'ci-1',
+                  severity: 'warn',
+                  kind: 'missing_transition',
+                  title: 'sidecar warn',
+                  description: '需要作者确认',
+                  evidence: [{ chapter: 3, source: 'chapter' }],
+                  suggestedAction: '接受或修订',
+                },
+              ],
+              acceptances: [],
+              chapterRange: { from: 1, to: 3 },
+            },
+          },
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    // Continuity gate shows...
+    expect(container.querySelector('.cag-gate')).toBeInTheDocument()
+    expect(screen.getByText('连续性审计门')).toBeInTheDocument()
+    // ...and the now-dead revise gate is suppressed.
+    expect(container.querySelector('.rev-gate')).not.toBeInTheDocument()
+    expect(screen.queryByText('运行 Revise')).not.toBeInTheDocument()
+  })
+
+  // Re-loop guard: once the continuity gate is settled and the run loops back to a
+  // fresh revise gate, phase returns to 'awaiting_decisions'. A continuityGate
+  // object lingering in renderer state (not yet cleared) must NOT hijack the
+  // revise gate — phase is the authoritative discriminator.
+  it('shows the revise gate (not a lingering continuity gate) once phase returns to awaiting_decisions', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'awaiting-revise-decision',
+          phase: 'awaiting_decisions',
+          reviseGate: {
+            runId: 'r1',
+            auditReport: {
+              totalIssues: 1,
+              moduleResults: [{ module: 'pacing', passed: false, issueCount: 1, topIssues: ['节奏过快'] }],
+            },
+          },
+          continuityGate: {
+            runId: 'r1',
+            chapter: 3,
+            phase: 'awaiting_continuity_acceptance',
+            pending: { issues: [], acceptances: [] },
+          },
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(container.querySelector('.rev-gate')).toBeInTheDocument()
+    expect(screen.getByText('运行 Revise')).toBeInTheDocument()
+    expect(container.querySelector('.cag-gate')).not.toBeInTheDocument()
+  })
 })
