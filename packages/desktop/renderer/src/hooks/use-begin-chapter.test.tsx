@@ -29,6 +29,12 @@ type MockEmitter = {
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
   }) => void
+  emitContinuityGate: (e: {
+    runId: string
+    chapter: number
+    phase: string
+    pending: unknown
+  }) => void
   emitRunError: (e: { runId: string; phase: string; message: string; retriable: boolean }) => void
   emitRunEnded: (e: { runId: string; kind: string; terminated: string }) => void
   emitRunStaged: (e: {
@@ -68,6 +74,12 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
     suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
+  }) => void) | null = null
+  let continuityGateCb: ((e: {
+    runId: string
+    chapter: number
+    phase: string
+    pending: unknown
   }) => void) | null = null
   let runErrorCb: ((e: { runId: string; phase: string; message: string; retriable: boolean }) => void) | null = null
   let runEndedCb: ((e: { runId: string; kind: string; terminated: string }) => void) | null = null
@@ -138,6 +150,12 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
         : {}),
       onChapterSaved: () => () => {},
     },
+    continuityAudit: {
+      onGateUpdated: (fn: typeof continuityGateCb) => {
+        continuityGateCb = fn
+        return () => { continuityGateCb = null }
+      },
+    },
     pipeline: {
       beginChapterFullRun: vi.fn(async () => ({ runId: 'run-1' })),
       resolveReviseGate: vi.fn(),
@@ -156,6 +174,7 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
     emitPhase: (e) => { phaseCb?.(e) },
     emitGateAutoApproved: (e) => { gateAutoApprovedCb?.(e) },
     emitReviseGate: (e) => { reviseGateCb?.(e) },
+    emitContinuityGate: (e) => { continuityGateCb?.(e) },
     emitRunError: (e) => { runErrorCb?.(e) },
     emitRunEnded: (e) => { runEndedCb?.(e) },
     emitRunStaged: (e) => { runStagedCb?.(e) },
@@ -332,6 +351,38 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       chapter: 10,
       phase: 'awaiting_plan',
     })
+  })
+
+  it('keeps a revise gate that arrives before begin hydrates runId', async () => {
+    const pipeline = window.muses.pipeline as unknown as {
+      beginChapterFullRun: ReturnType<typeof vi.fn>
+    }
+    pipeline.beginChapterFullRun.mockImplementationOnce(async () => {
+      emitter.emitPhase({
+        runId: 'begin-race-run',
+        chapter: 10,
+        phase: 'awaiting_decisions',
+      })
+      emitter.emitReviseGate({
+        runId: 'begin-race-run',
+        chapter: 10,
+        auditReport: { totalIssues: 1, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'medium', reasons: ['early begin gate'] },
+      })
+      return { runId: 'begin-race-run' }
+    })
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(10)
+    })
+
+    expect(result.current.state.runId).toBe('begin-race-run')
+    expect(result.current.state.phase).toBe('awaiting_decisions')
+    expect(result.current.state.status).toBe('awaiting-revise-decision')
+    expect(result.current.state.reviseGate?.auditReport.totalIssues).toBe(1)
   })
 
   it('sets story conflict warnings from revise gate payloads', async () => {
@@ -742,6 +793,184 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       }),
     }))
     window.removeEventListener('parnassus:open-run', onOpenRun)
+  })
+
+  it('keeps a revise gate that arrives before takeover hydrates runId', async () => {
+    const pipeline = window.muses.pipeline as unknown as {
+      takeoverStagedRun: ReturnType<typeof vi.fn>
+    }
+    pipeline.takeoverStagedRun.mockImplementationOnce(async () => {
+      emitter.emitPhase({
+        runId: 'race-gate-run',
+        chapter: 12,
+        phase: 'awaiting_decisions',
+      })
+      emitter.emitReviseGate({
+        runId: 'race-gate-run',
+        chapter: 12,
+        auditReport: { totalIssues: 2, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'high', reasons: ['race'] },
+      })
+      return {
+        runId: 'race-gate-run',
+        phase: 'auditing',
+        attempt: 2,
+        degraded: true,
+      }
+    })
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.takeover(12)
+    })
+
+    expect(result.current.state.runId).toBe('race-gate-run')
+    expect(result.current.state.phase).toBe('awaiting_decisions')
+    expect(result.current.state.status).toBe('awaiting-revise-decision')
+    expect(result.current.state.reviseGate?.auditReport.totalIssues).toBe(2)
+    expect(result.current.state.storyConflictWarnings).toEqual([storyConflictWarning])
+  })
+
+  it('replays an early continuity gate over an early revise gate during takeover', async () => {
+    const pipeline = window.muses.pipeline as unknown as {
+      takeoverStagedRun: ReturnType<typeof vi.fn>
+    }
+    const pending = {
+      reviewId: 'ca-race',
+      issues: [{ id: 'ci-1', severity: 'warn' }],
+      acceptances: [],
+    }
+    pipeline.takeoverStagedRun.mockImplementationOnce(async () => {
+      emitter.emitPhase({
+        runId: 'continuity-race-run',
+        chapter: 12,
+        phase: 'awaiting_decisions',
+      })
+      emitter.emitReviseGate({
+        runId: 'continuity-race-run',
+        chapter: 12,
+        auditReport: { totalIssues: 2, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'high', reasons: ['race'] },
+      })
+      emitter.emitPhase({
+        runId: 'continuity-race-run',
+        chapter: 12,
+        phase: 'awaiting_continuity_acceptance',
+      })
+      emitter.emitContinuityGate({
+        runId: 'continuity-race-run',
+        chapter: 12,
+        phase: 'awaiting_continuity_acceptance',
+        pending,
+      })
+      return {
+        runId: 'continuity-race-run',
+        phase: 'auditing',
+        attempt: 2,
+        degraded: true,
+      }
+    })
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.takeover(12)
+    })
+
+    expect(result.current.state.runId).toBe('continuity-race-run')
+    expect(result.current.state.phase).toBe('awaiting_continuity_acceptance')
+    expect(result.current.state.status).toBe('running')
+    expect(result.current.state.continuityGate).toEqual({
+      runId: 'continuity-race-run',
+      chapter: 12,
+      phase: 'awaiting_continuity_acceptance',
+      pending,
+    })
+  })
+
+  it('clears buffered gate events after run-ended before reusing a runId', async () => {
+    const pipeline = window.muses.pipeline as unknown as {
+      takeoverStagedRun: ReturnType<typeof vi.fn>
+    }
+    pipeline.takeoverStagedRun.mockImplementationOnce(async () => {
+      emitter.emitReviseGate({
+        runId: 'same-run',
+        chapter: 12,
+        auditReport: { totalIssues: 1, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'medium', reasons: ['first'] },
+      })
+      return {
+        runId: 'same-run',
+        phase: 'auditing',
+        attempt: 1,
+        degraded: true,
+      }
+    })
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.takeover(12)
+    })
+    expect(result.current.state.status).toBe('awaiting-revise-decision')
+
+    act(() => {
+      emitter.emitRunEnded({ runId: 'same-run', kind: 'chapter', terminated: 'aborted' })
+    })
+    pipeline.takeoverStagedRun.mockResolvedValueOnce({
+      runId: 'same-run',
+      phase: 'writing',
+      attempt: 2,
+      degraded: true,
+    })
+
+    await act(async () => {
+      await result.current.takeover(12)
+    })
+
+    expect(result.current.state.status).toBe('running')
+    expect(result.current.state.phase).toBe('writing')
+    expect(result.current.state.reviseGate).toBeNull()
+  })
+
+  it('clears buffered gate events when run-ended arrives before runId hydration', async () => {
+    const pipeline = window.muses.pipeline as unknown as {
+      takeoverStagedRun: ReturnType<typeof vi.fn>
+    }
+    pipeline.takeoverStagedRun.mockImplementationOnce(async () => {
+      emitter.emitReviseGate({
+        runId: 'ended-before-hydration',
+        chapter: 12,
+        auditReport: { totalIssues: 1, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'medium', reasons: ['first'] },
+      })
+      emitter.emitRunEnded({
+        runId: 'ended-before-hydration',
+        kind: 'chapter',
+        terminated: 'aborted',
+      })
+      return {
+        runId: 'ended-before-hydration',
+        phase: 'writing',
+        attempt: 1,
+        degraded: true,
+      }
+    })
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.takeover(12)
+    })
+
+    expect(result.current.state.status).toBe('running')
+    expect(result.current.state.phase).toBe('writing')
+    expect(result.current.state.reviseGate).toBeNull()
   })
 
   it('hydrates revise gate metadata from staged takeover', async () => {

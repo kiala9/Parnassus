@@ -2382,6 +2382,54 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readMeta('orphan-resume').status).toBe('completed')
   })
 
+  it('takeover re-enters an orphaned running awaiting-decisions archive and broadcasts the revise gate', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun({
+      runId: 'orphan-awaiting-decisions',
+      chapter: 12,
+      bookId: 'bk1',
+      startedAt: 1000,
+      status: 'running',
+      recordingComplete: true,
+    })
+    store.appendEvent('orphan-awaiting-decisions', {
+      type: 'run-started',
+      t: 0,
+      runId: 'orphan-awaiting-decisions',
+      chapter: 12,
+      bookId: 'bk1',
+    })
+    writeCompletedChapterCheckpoints(store, 'orphan-awaiting-decisions')
+    store.appendEvent('orphan-awaiting-decisions', {
+      type: 'stage-entered',
+      t: 10,
+      stage: 'awaiting_decisions',
+      agent: 'awaiting_decisions',
+    })
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      degraded: boolean
+    }
+
+    expect(result).toMatchObject({
+      runId: 'orphan-awaiting-decisions',
+      phase: 'auditing',
+      degraded: true,
+    })
+    await waitForReviseGatePending()
+    expect(findBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId: 'orphan-awaiting-decisions',
+      chapter: 12,
+      auditReport: expect.objectContaining({ totalIssues: expect.any(Number) }),
+    })
+  })
+
   it('takeover rebuilds archived revise gate surface from checkpoints', async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })

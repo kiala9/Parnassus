@@ -100,6 +100,43 @@ const INITIAL: RunState = {
 
 const TAIL_MAX = 6
 
+type PipelinePhaseEvent = RendererEvents['event:pipeline-phase']
+type ReviseGateEvent = RendererEvents['event:revise-gate-pending']
+type ContinuityGateEvent = RendererEvents['event:continuity-audit-gate']
+
+interface BufferedRunEvents {
+  phase?: PipelinePhaseEvent
+  reviseGate?: ReviseGateEvent
+  continuityGate?: ContinuityGateEvent
+}
+
+function withReviseGateState(state: RunState, gate: ReviseGateEvent): RunState {
+  // The revise-gate event has no phase field; backend emits it while parked at
+  // awaiting_decisions. If a continuity sidecar parks later, its phase/gate
+  // event overwrites this state and the drawer suppresses the stale revise gate.
+  return {
+    ...state,
+    status: 'awaiting-revise-decision',
+    phase: 'awaiting_decisions',
+    chapter: gate.chapter,
+    reviseGate: gate,
+    storyConflictWarnings: gate.storyConflictWarnings,
+    storyConflictDecisions: gate.pendingDecisions ?? [],
+    riskBrief: gate.riskBrief,
+    continuityAuditDue: gate.continuityAuditDue,
+  }
+}
+
+function withContinuityGateState(state: RunState, gate: ContinuityGateEvent): RunState {
+  return {
+    ...state,
+    status: state.status === 'awaiting-revise-decision' ? state.status : 'running',
+    phase: gate.phase,
+    chapter: gate.chapter,
+    continuityGate: gate,
+  }
+}
+
 function compactEventReason(
   value: string | undefined,
   fallback = 'unknown',
@@ -126,6 +163,26 @@ export function useBeginChapter() {
     () => new Set(),
   )
   const startTimeRef = useRef<number>(0)
+  const pendingPhaseEventsRef = useRef(new Map<string, PipelinePhaseEvent>())
+  const pendingReviseGatesRef = useRef(new Map<string, ReviseGateEvent>())
+  const pendingContinuityGatesRef = useRef(new Map<string, ContinuityGateEvent>())
+
+  const bufferedEventsForRun = useCallback((runId: string): BufferedRunEvents => {
+    const phase = pendingPhaseEventsRef.current.get(runId)
+    const reviseGate = pendingReviseGatesRef.current.get(runId)
+    const continuityGate = pendingContinuityGatesRef.current.get(runId)
+    return {
+      ...(phase ? { phase } : {}),
+      ...(reviseGate ? { reviseGate } : {}),
+      ...(continuityGate ? { continuityGate } : {}),
+    }
+  }, [])
+
+  const clearBufferedEventsForRun = useCallback((runId: string): void => {
+    pendingPhaseEventsRef.current.delete(runId)
+    pendingReviseGatesRef.current.delete(runId)
+    pendingContinuityGatesRef.current.delete(runId)
+  }, [])
 
   useEffect(() => {
     const offs: Array<() => void> = []
@@ -137,6 +194,7 @@ export function useBeginChapter() {
       }))
 
     const offPhase = window.muses?.events.onPipelinePhase((p) => {
+      pendingPhaseEventsRef.current.set(p.runId, p)
       setState((s) =>
         s.runId === p.runId
           ? { ...s, phase: p.phase, chapter: p.chapter }
@@ -180,18 +238,9 @@ export function useBeginChapter() {
     if (offStagedClaimed) offs.push(offStagedClaimed)
 
     const offRevise = window.muses?.events.onReviseGatePending((r) => {
+      pendingReviseGatesRef.current.set(r.runId, r)
       setState((s) =>
-        s.runId === r.runId
-          ? {
-              ...s,
-              status: 'awaiting-revise-decision',
-              reviseGate: r,
-              storyConflictWarnings: r.storyConflictWarnings,
-              storyConflictDecisions: r.pendingDecisions ?? [],
-              riskBrief: r.riskBrief,
-              continuityAuditDue: r.continuityAuditDue,
-            }
-          : s,
+        s.runId === r.runId ? withReviseGateState(s, r) : s,
       )
       setDismissedConflicts(new Set())
       pushTail(`revise gate · ${r.auditReport.totalIssues} issues`)
@@ -199,13 +248,9 @@ export function useBeginChapter() {
     if (offRevise) offs.push(offRevise)
 
     const offContinuity = window.muses?.continuityAudit?.onGateUpdated((g) => {
+      pendingContinuityGatesRef.current.set(g.runId, g)
       setState((s) =>
-        s.runId === g.runId
-          ? {
-              ...s,
-              continuityGate: g,
-            }
-          : s,
+        s.runId === g.runId ? withContinuityGateState(s, g) : s,
       )
       pushTail(`continuity gate updated · phase: ${g.phase}`)
     })
@@ -303,6 +348,7 @@ export function useBeginChapter() {
     if (offStageReleased) offs.push(offStageReleased)
 
     const handlePurged = (e: RendererEvents['event:run-purged']) => {
+      clearBufferedEventsForRun(e.runId)
       setState((s) => (s.runId === e.runId ? { ...INITIAL } : s))
       setDismissedConflicts(new Set())
       pushTail(`purged · chapter ${e.chapter}`)
@@ -312,6 +358,7 @@ export function useBeginChapter() {
     offs.push(onRendererRunPurged(handlePurged))
 
     const offCompleted = window.muses?.events.onRunCompleted((c) => {
+      clearBufferedEventsForRun(c.runId)
       setState((s) =>
         s.runId === c.runId
           ? {
@@ -338,6 +385,7 @@ export function useBeginChapter() {
       // P3-2-1.5 BC2: hard abort via PipelineAbortError exits through this
       // event (not event:run-error). Without this subscription, the drawer
       // never transitions out of 'running' state after a hard abort.
+      clearBufferedEventsForRun(e.runId)
       setState((s) => {
         if (s.runId !== e.runId) return s
         if (e.kind !== 'chapter') return s  // bookbible cycles have their own hook
@@ -467,13 +515,25 @@ export function useBeginChapter() {
           : {}),
       })
       if (!result) throw new Error('preload unavailable')
+      const buffered = bufferedEventsForRun(result.runId)
       setState((s) => ({
         ...s,
         runId: result.runId,
         status: 'running',
         chapter,
-        phase: s.phase === 'idle' ? 'awaiting_plan' : s.phase,
+        phase: buffered.phase?.phase ?? (s.phase === 'idle' ? 'awaiting_plan' : s.phase),
       }))
+      if (buffered.reviseGate || buffered.continuityGate) {
+        setState((s) => {
+          let next = s
+          if (buffered.reviseGate) next = withReviseGateState(next, buffered.reviseGate)
+          if (buffered.continuityGate) {
+            next = withContinuityGateState(next, buffered.continuityGate)
+          }
+          return next
+        })
+      }
+      clearBufferedEventsForRun(result.runId)
     } catch (e) {
       setState((s) => ({
         ...s,
@@ -609,7 +669,9 @@ export function useBeginChapter() {
     try {
       const result = await window.muses?.pipeline.takeoverStagedRun(chapter)
       if (!result) throw new Error('preload unavailable')
-      hydrateTakeoverResult(chapter, result, setState)
+      const buffered = bufferedEventsForRun(result.runId)
+      hydrateTakeoverResult(chapter, result, setState, buffered)
+      clearBufferedEventsForRun(result.runId)
       window.dispatchEvent(new CustomEvent('parnassus:open-run', {
         detail: {
           runId: result.runId,
@@ -681,13 +743,14 @@ function hydrateTakeoverResult(
   chapter: number,
   result: IpcResponse['pipeline:takeover-staged-run'],
   setState: Dispatch<SetStateAction<RunState>>,
+  buffered: BufferedRunEvents = {},
 ): void {
   const gateSurface = result.gateSurface
   const gateSurfaceRecord =
     typeof gateSurface === 'object' && gateSurface !== null
       ? gateSurface as Record<string, unknown>
       : null
-  const continuityGate =
+  const surfaceContinuityGate =
     result.phase === 'awaiting_continuity_acceptance'
     && gateSurfaceRecord
     && 'pending' in gateSurfaceRecord
@@ -698,14 +761,31 @@ function hydrateTakeoverResult(
           pending: gateSurfaceRecord.pending,
         }
       : null
-  const reviseGate =
+  const continuityGate = buffered.continuityGate ?? surfaceContinuityGate
+  const surfaceReviseGate =
     result.phase === 'awaiting_decisions'
     && gateSurfaceRecord
     && 'auditReport' in gateSurfaceRecord
       ? gateSurface as RendererEvents['event:revise-gate-pending']
       : null
+  const reviseGate = buffered.reviseGate ?? surfaceReviseGate
   const status: RunStatus =
-    isStaticTakeoverGate(result) ? 'staged' : 'running'
+    buffered.continuityGate
+      || buffered.phase?.phase === 'awaiting_continuity_acceptance'
+      ? 'running'
+      : buffered.reviseGate
+        ? 'awaiting-revise-decision'
+        : isStaticTakeoverGate(result)
+          ? 'staged'
+          : 'running'
+  const phase =
+    buffered.continuityGate?.phase
+      ?? (buffered.phase?.phase === 'awaiting_continuity_acceptance'
+        ? buffered.phase.phase
+        : buffered.reviseGate
+          ? 'awaiting_decisions'
+          : buffered.phase?.phase)
+      ?? result.phase
   const storyConflictWarnings = reviseGate?.storyConflictWarnings ?? []
   const storyConflictDecisions = reviseGate?.pendingDecisions ?? []
   const riskBrief = reviseGate?.riskBrief ?? LOW_RISK_BRIEF
@@ -715,7 +795,7 @@ function hydrateTakeoverResult(
     ...s,
     runId: result.runId,
     status,
-    phase: result.phase,
+    phase,
     chapter,
     reviseGate,
     continuityGate,
