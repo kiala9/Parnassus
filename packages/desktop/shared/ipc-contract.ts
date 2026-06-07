@@ -1044,3 +1044,11 @@ export interface RendererEvents {
   // P7-2-ad: Continuity Audit Gate
   'event:continuity-config-updated': { intervalChapters: number }
 }
+
+/** Composite staged gate surface when continuity + revise coexist at awaiting_decisions. */
+export type CoexistingGateSurface = {
+  kind: 'coexisting-gates'
+  reviseGate: RendererEvents['event:revise-gate-pending']
+  continuityGate: RendererEvents['event:continuity-audit-gate']
+  continuitySettled: boolean
+}

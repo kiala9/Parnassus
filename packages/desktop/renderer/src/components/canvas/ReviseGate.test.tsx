@@ -118,6 +118,35 @@ describe('ReviseGate', () => {
     expect(screen.queryByText(/回到最优稿/)).not.toBeInTheDocument()
   })
 
+  it('disables 接受现稿 and shows hint when continuity is not settled', () => {
+    render(
+      <ReviseGate
+        auditReport={SAMPLE_REPORT as any}
+        continuitySettled={false}
+        onResolve={() => {}}
+      />,
+    )
+    const acceptBtn = screen.getByRole('button', { name: '接受现稿' })
+    expect(acceptBtn).toBeDisabled()
+    expect(screen.getByText('请先处理上方连贯性')).toBeInTheDocument()
+  })
+
+  it('enables 接受现稿 when continuity is settled (default)', () => {
+    const onResolve = vi.fn()
+    render(
+      <ReviseGate
+        auditReport={SAMPLE_REPORT as any}
+        continuitySettled={true}
+        onResolve={onResolve}
+      />,
+    )
+    const acceptBtn = screen.getByRole('button', { name: '接受现稿' })
+    expect(acceptBtn).not.toBeDisabled()
+    expect(screen.queryByText('请先处理上方连贯性')).not.toBeInTheDocument()
+    fireEvent.click(acceptBtn)
+    expect(onResolve).toHaveBeenCalledWith('skip')
+  })
+
   it('offers 回到最优稿 (with the best score) and resolves "revert-best" when clicked', () => {
     const onResolve = vi.fn()
     const withBest = {

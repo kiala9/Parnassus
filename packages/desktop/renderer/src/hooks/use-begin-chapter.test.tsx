@@ -29,6 +29,7 @@ type MockEmitter = {
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
     continuityAuditDue?: boolean
+    continuitySettled?: boolean
   }) => void
   emitContinuityGate: (e: {
     runId: string
@@ -76,6 +77,7 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
     continuityAuditDue?: boolean
+    continuitySettled?: boolean
   }) => void) | null = null
   let continuityGateCb: ((e: {
     runId: string
@@ -1069,6 +1071,110 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       phase: 'awaiting_continuity_acceptance',
       pending,
     })
+  })
+
+  it('surfaces continuitySettled from revise-gate-pending and updates on re-broadcast', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(12)
+    })
+
+    const pending = {
+      reviewId: 'ca-coexist',
+      issues: [{ id: 'ci-1', severity: 'warn', kind: 'missing_transition', title: 'gap', description: '需要确认', evidence: [{ chapter: 12, source: 'chapter' }], suggestedAction: '接受' }],
+      acceptances: [],
+      chapterRange: { from: 1, to: 12 },
+    }
+
+    act(() => {
+      emitter.emitReviseGate({
+        runId: 'run-1',
+        chapter: 12,
+        auditReport: { totalIssues: 2, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [],
+        riskBrief: { riskLevel: 'low', reasons: [] },
+        continuityAuditDue: true,
+        continuitySettled: false,
+      })
+    })
+    expect(result.current.state.continuitySettled).toBe(false)
+
+    act(() => {
+      emitter.emitContinuityGate({
+        runId: 'run-1',
+        chapter: 12,
+        phase: 'awaiting_decisions',
+        pending,
+      })
+    })
+    expect(result.current.state.reviseGate).not.toBeNull()
+    expect(result.current.state.continuityGate?.pending).toEqual(pending)
+    expect(result.current.state.continuitySettled).toBe(false)
+
+    act(() => {
+      emitter.emitReviseGate({
+        runId: 'run-1',
+        chapter: 12,
+        auditReport: { totalIssues: 2, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [],
+        riskBrief: { riskLevel: 'low', reasons: [] },
+        continuityAuditDue: true,
+        continuitySettled: true,
+      })
+    })
+    expect(result.current.state.continuitySettled).toBe(true)
+  })
+
+  it('hydrates coexisting-gates composite surface from staged takeover', async () => {
+    const pipeline = window.muses.pipeline as unknown as {
+      takeoverStagedRun: ReturnType<typeof vi.fn>
+    }
+    const pending = {
+      reviewId: 'ca-staged',
+      issues: [{ id: 'ci-1', severity: 'warn', kind: 'missing_transition', title: 'gap', description: '需要确认', evidence: [{ chapter: 12, source: 'chapter' }], suggestedAction: '接受' }],
+      acceptances: [],
+      chapterRange: { from: 1, to: 12 },
+    }
+    pipeline.takeoverStagedRun.mockResolvedValueOnce({
+      runId: 'coexist-run',
+      phase: 'awaiting_decisions',
+      attempt: 1,
+      degraded: false,
+      gateSurface: {
+        kind: 'coexisting-gates',
+        continuitySettled: false,
+        reviseGate: {
+          runId: 'coexist-run',
+          chapter: 12,
+          auditReport: { totalIssues: 1, moduleResults: [] },
+          suggestedReviseMode: 'instruct',
+          storyConflictWarnings: [],
+          riskBrief: { riskLevel: 'low', reasons: [] },
+          continuityAuditDue: true,
+          continuitySettled: false,
+        },
+        continuityGate: {
+          runId: 'coexist-run',
+          chapter: 12,
+          phase: 'awaiting_decisions',
+          pending,
+        },
+      },
+    })
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.takeover(12)
+    })
+
+    expect(result.current.state.status).toBe('staged')
+    expect(result.current.state.phase).toBe('awaiting_decisions')
+    expect(result.current.state.continuitySettled).toBe(false)
+    expect(result.current.state.reviseGate?.continuitySettled).toBe(false)
+    expect(result.current.state.continuityGate?.pending).toEqual(pending)
   })
 
   it('clears stale revise gate when continuity park phase arrives before continuity-audit-gate', async () => {

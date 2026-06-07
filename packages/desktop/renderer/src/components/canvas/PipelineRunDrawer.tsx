@@ -316,28 +316,22 @@ function ChapterRunView({
         />
       )}
 
-      {/* P7 gate display keys the continuity gate off the GATE OBJECT, never
-          state.phase — the phase signal races/desyncs from the gate payloads (the
-          CH-22 deadlock: continuityGate already in state but state.phase still
-          'awaiting_decisions' because a stale phase event landed after it, so a
-          phase-keyed condition hid it). An active continuity gate
-          (continuityGate.pending != null) takes priority. The revise gate is
-          suppressed both when an active continuity gate exists AND during the
-          sidecar park gap (phase parked at awaiting_continuity_acceptance before
-          the payload lands) — its backend resolver is already gone in that gap. */}
-      {state.status === 'awaiting-revise-decision' &&
-        state.reviseGate &&
-        !(state.continuityGate && state.continuityGate.pending != null) &&
-        state.phase !== 'awaiting_continuity_acceptance' && (
-        <ReviseGate
-          auditReport={state.reviseGate.auditReport}
-          onResolve={onResolveRevise}
-          onOpenComments={() => scrollTranscriptStage('writing')}
+      {/* Coexistence: continuity gate above revise gate at awaiting_decisions.
+          Key off gate objects, not phase races. Legacy serial continuity still
+          parks at awaiting_continuity_acceptance — revise is suppressed only
+          in that legacy phase (resolver dead / park gap). */}
+      {(state.status === 'running' || state.status === 'awaiting-revise-decision') &&
+        state.continuityGate &&
+        state.continuityGate.pending != null && (
+        <ContinuityAuditGate
+          runId={state.runId || ''}
+          chapter={state.chapter || 1}
+          phase={state.continuityGate.phase}
+          pending={state.continuityGate.pending}
         />
       )}
 
-      {/* Sidecar park gap: SM parked at continuity but the gate payload hasn't
-          arrived yet — show a waiting placeholder instead of the dead revise gate. */}
+      {/* Legacy park gap: SM parked at continuity but payload hasn't landed. */}
       {(state.status === 'running' || state.status === 'awaiting-revise-decision') &&
         state.phase === 'awaiting_continuity_acceptance' &&
         !(state.continuityGate && state.continuityGate.pending != null) && (
@@ -347,14 +341,14 @@ function ChapterRunView({
         </div>
       )}
 
-      {(state.status === 'running' || state.status === 'awaiting-revise-decision') &&
-        state.continuityGate &&
-        state.continuityGate.pending != null && (
-        <ContinuityAuditGate
-          runId={state.runId || ''}
-          chapter={state.chapter || 1}
-          phase={state.continuityGate.phase}
-          pending={state.continuityGate.pending}
+      {state.status === 'awaiting-revise-decision' &&
+        state.reviseGate &&
+        state.phase !== 'awaiting_continuity_acceptance' && (
+        <ReviseGate
+          auditReport={state.reviseGate.auditReport}
+          continuitySettled={state.reviseGate.continuitySettled ?? true}
+          onResolve={onResolveRevise}
+          onOpenComments={() => scrollTranscriptStage('writing')}
         />
       )}
 

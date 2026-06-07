@@ -6,6 +6,8 @@ export type AuditReport = RendererEvents['event:revise-gate-pending']['auditRepo
 
 export interface ReviseGateProps {
   auditReport: AuditReport
+  /** When false, accept-draft stays disabled until continuity gate is settled. */
+  continuitySettled?: boolean
   onResolve: (action: 'skip' | 'run' | 'revert' | 'revert-best') => void
   onOpenComments?: () => void
 }
@@ -23,7 +25,12 @@ function parseIssue(raw: string): ParsedIssue {
   return { level: m[1]!.toLowerCase() as IssueLevel, text: raw.slice(m[0].length) }
 }
 
-export function ReviseGate({ auditReport, onResolve, onOpenComments }: ReviseGateProps) {
+export function ReviseGate({
+  auditReport,
+  continuitySettled = true,
+  onResolve,
+  onOpenComments,
+}: ReviseGateProps) {
   const openComments = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!onOpenComments) return
     event.preventDefault()
@@ -132,11 +139,15 @@ export function ReviseGate({ auditReport, onResolve, onOpenComments }: ReviseGat
           type="button"
           className="rev-btn rev-accept"
           onClick={() => onResolve('skip')}
+          disabled={!continuitySettled}
           aria-label="接受现稿"
         >
           <IconCheck size={15} />
           <span className="rev-btn-label">接受现稿</span>
         </button>
+        {!continuitySettled && (
+          <p className="rev-continuity-hint">请先处理上方连贯性</p>
+        )}
         <button
           type="button"
           className="rev-btn rev-run"

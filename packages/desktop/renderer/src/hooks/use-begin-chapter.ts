@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import type { PipelinePhase, RiskBrief, StoryConflictWarning } from '@muses/writing-contracts'
 import type {
   ChapterTagLite,
+  CoexistingGateSurface,
   IpcResponse,
   RendererEvents,
 } from '../../../shared/ipc-contract'
@@ -69,6 +70,11 @@ export interface RunState {
    * are held (see story-conflict-visibility). Set at the revise-gate surface.
    */
   continuityAuditDue: boolean
+  /**
+   * Backend-authoritative: whether continuity gate is settled enough to accept-draft.
+   * Sourced from revise-gate-pending payload; default true when no revise gate.
+   */
+  continuitySettled: boolean
   error: { phase: string; message: string; retriable: boolean } | null
   chapterPath: string | null
 }
@@ -94,6 +100,7 @@ const INITIAL: RunState = {
   storyConflictDecisions: [],
   riskBrief: LOW_RISK_BRIEF,
   continuityAuditDue: false,
+  continuitySettled: true,
   error: null,
   chapterPath: null,
 }
@@ -111,9 +118,6 @@ interface BufferedRunEvents {
 }
 
 function withReviseGateState(state: RunState, gate: ReviseGateEvent): RunState {
-  // The revise-gate event has no phase field; backend emits it while parked at
-  // awaiting_decisions. If a continuity sidecar parks later, its phase/gate
-  // event overwrites this state and the drawer suppresses the stale revise gate.
   return {
     ...state,
     status: 'awaiting-revise-decision',
@@ -124,6 +128,7 @@ function withReviseGateState(state: RunState, gate: ReviseGateEvent): RunState {
     storyConflictDecisions: gate.pendingDecisions ?? [],
     riskBrief: gate.riskBrief,
     continuityAuditDue: gate.continuityAuditDue,
+    continuitySettled: gate.continuitySettled,
   }
 }
 
@@ -197,9 +202,10 @@ export function useBeginChapter() {
       pendingPhaseEventsRef.current.set(p.runId, p)
       setState((s) => {
         if (s.runId !== p.runId) return s
-        // Sidecar park flips phase before event:continuity-audit-gate lands.
-        // Drop the now-dead revise gate immediately; keep phase at the park
-        // target so the drawer can show a pending continuity surface.
+        // Legacy serial continuity: park flips phase before continuity-audit-gate
+        // lands — revise resolver is dead. Coexistence flow stays at
+        // awaiting_decisions and keeps reviseGate; this branch only runs for the
+        // legacy park phase.
         if (p.phase === 'awaiting_continuity_acceptance' && !s.continuityGate) {
           return {
             ...s,
@@ -768,6 +774,14 @@ function takeoverTabStatus(
   return isStaticTakeoverGate(result) ? 'staged' : 'running'
 }
 
+function isCoexistingGateSurface(surface: unknown): surface is CoexistingGateSurface {
+  return (
+    typeof surface === 'object'
+    && surface !== null
+    && (surface as Record<string, unknown>).kind === 'coexisting-gates'
+  )
+}
+
 function hydrateTakeoverResult(
   chapter: number,
   result: IpcResponse['pipeline:takeover-staged-run'],
@@ -779,10 +793,12 @@ function hydrateTakeoverResult(
     typeof gateSurface === 'object' && gateSurface !== null
       ? gateSurface as Record<string, unknown>
       : null
-  const surfaceContinuityGate =
-    result.phase === 'awaiting_continuity_acceptance'
-    && gateSurfaceRecord
-    && 'pending' in gateSurfaceRecord
+  const coexistingSurface = isCoexistingGateSurface(gateSurface) ? gateSurface : null
+  const surfaceContinuityGate = coexistingSurface
+    ? coexistingSurface.continuityGate
+    : result.phase === 'awaiting_continuity_acceptance'
+      && gateSurfaceRecord
+      && 'pending' in gateSurfaceRecord
       ? {
           runId: result.runId,
           chapter,
@@ -791,34 +807,43 @@ function hydrateTakeoverResult(
         }
       : null
   const continuityGate = buffered.continuityGate ?? surfaceContinuityGate
-  const surfaceReviseGate =
-    result.phase === 'awaiting_decisions'
-    && gateSurfaceRecord
-    && 'auditReport' in gateSurfaceRecord
+  const surfaceReviseGate = coexistingSurface
+    ? coexistingSurface.reviseGate
+    : result.phase === 'awaiting_decisions'
+      && gateSurfaceRecord
+      && 'auditReport' in gateSurfaceRecord
       ? gateSurface as RendererEvents['event:revise-gate-pending']
       : null
   const reviseGate = buffered.reviseGate ?? surfaceReviseGate
   const status: RunStatus =
-    buffered.continuityGate
-      || buffered.phase?.phase === 'awaiting_continuity_acceptance'
-      ? 'running'
-      : buffered.reviseGate
-        ? 'awaiting-revise-decision'
-        : isStaticTakeoverGate(result)
-          ? 'staged'
-          : 'running'
-  const phase =
-    buffered.continuityGate?.phase
-      ?? (buffered.phase?.phase === 'awaiting_continuity_acceptance'
-        ? buffered.phase.phase
+    coexistingSurface
+      ? (isStaticTakeoverGate(result) ? 'staged' : 'awaiting-revise-decision')
+      : buffered.continuityGate
+        || buffered.phase?.phase === 'awaiting_continuity_acceptance'
+        ? 'running'
         : buffered.reviseGate
-          ? 'awaiting_decisions'
-          : buffered.phase?.phase)
-      ?? result.phase
+          ? 'awaiting-revise-decision'
+          : isStaticTakeoverGate(result)
+            ? 'staged'
+            : 'running'
+  const phase =
+    coexistingSurface
+      ? 'awaiting_decisions'
+      : buffered.continuityGate?.phase
+        ?? (buffered.phase?.phase === 'awaiting_continuity_acceptance'
+          ? buffered.phase.phase
+          : buffered.reviseGate
+            ? 'awaiting_decisions'
+            : buffered.phase?.phase)
+        ?? result.phase
   const storyConflictWarnings = reviseGate?.storyConflictWarnings ?? []
   const storyConflictDecisions = reviseGate?.pendingDecisions ?? []
   const riskBrief = reviseGate?.riskBrief ?? LOW_RISK_BRIEF
   const continuityAuditDue = reviseGate?.continuityAuditDue ?? false
+  const continuitySettled =
+    coexistingSurface?.continuitySettled
+    ?? reviseGate?.continuitySettled
+    ?? true
 
   setState((s) => ({
     ...s,
@@ -832,6 +857,7 @@ function hydrateTakeoverResult(
     storyConflictDecisions,
     riskBrief,
     continuityAuditDue,
+    continuitySettled,
     error: null,
   }))
 }

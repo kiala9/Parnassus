@@ -304,13 +304,69 @@ describe('PipelineRunDrawer', () => {
     expect(screen.getByText('修订中')).toBeInTheDocument()
   })
 
-  // P7 sidecar/revise race (backend d3552cbc): waitForReviseGate already
-  // broadcast revise-gate-pending (status -> 'awaiting-revise-decision') when the
-  // continuity sidecar wins the race and parks a gate (phase ->
-  // 'awaiting_continuity_acceptance') with NO user revise action. The backend
-  // deleted the revise resolver, so the revise gate is now dead (clicking it
-  // throws 'no pending gate'). The drawer must surface the continuity gate and
-  // suppress the stale revise gate — keyed off phase, not the renderer status.
+  // Coexistence flow: both gates live at awaiting_decisions — continuity on top,
+  // revise below. Backend keeps both resolvers; neither gate suppresses the other.
+  it('renders continuity and revise gates side by side when both are pending', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'awaiting-revise-decision',
+          phase: 'awaiting_decisions',
+          reviseGate: {
+            runId: 'r1',
+            chapter: 3,
+            continuitySettled: false,
+            continuityAuditDue: true,
+            auditReport: {
+              totalIssues: 1,
+              moduleResults: [{ module: 'pacing', passed: false, issueCount: 1, topIssues: ['节奏过快'] }],
+            },
+            storyConflictWarnings: [],
+            riskBrief: { riskLevel: 'low', reasons: [] },
+          },
+          continuityGate: {
+            runId: 'r1',
+            chapter: 3,
+            phase: 'awaiting_decisions',
+            pending: {
+              issues: [
+                {
+                  id: 'ci-1',
+                  severity: 'warn',
+                  kind: 'missing_transition',
+                  title: 'sidecar warn',
+                  description: '需要作者确认',
+                  evidence: [{ chapter: 3, source: 'chapter' }],
+                  suggestedAction: '接受或修订',
+                },
+              ],
+              acceptances: [],
+              chapterRange: { from: 1, to: 3 },
+            },
+          },
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+
+    const cag = container.querySelector('.cag-gate')
+    const rev = container.querySelector('.rev-gate')
+    expect(cag).toBeInTheDocument()
+    expect(rev).toBeInTheDocument()
+    expect(screen.getByText('连续性审计门')).toBeInTheDocument()
+    expect(screen.getByText('运行 Revise')).toBeInTheDocument()
+    // Continuity card must appear before revise card in DOM order.
+    expect(
+      cag!.compareDocumentPosition(rev!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  // Legacy park gap (serial continuity / pre-coexistence): phase parks at
+  // awaiting_continuity_acceptance before continuity-audit-gate lands — revise
+  // resolver is dead, so only the placeholder shows.
   it('surfaces the continuity gate and hides the stale revise gate on the sidecar/revise race', () => {
     const { container } = render(
       <PipelineRunDrawer
@@ -443,7 +499,7 @@ describe('PipelineRunDrawer', () => {
     expect(container.querySelector('.cag-gate')).not.toBeInTheDocument()
   })
 
-  it('surfaces a continuity gate payload that arrives while the run is still at awaiting_decisions', () => {
+  it('surfaces a continuity-only gate when revise gate is absent at awaiting_decisions', () => {
     const { container } = render(
       <PipelineRunDrawer
         chapterState={makeChapterState({
