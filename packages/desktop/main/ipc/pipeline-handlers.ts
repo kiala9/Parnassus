@@ -33,6 +33,7 @@ import type {
   LlmCallEvent,
   PipelinePhase,
   RuleWritebackPatch,
+  RunArchiveEvent,
   RunMeta,
   RunStagedInfo,
   RuntimeState,
@@ -84,6 +85,7 @@ import {
   type RoundSnapshot,
 } from './revise-history.js'
 import {
+  PLANNING_RUN_PREFIX,
   handlePurgeStagedRun,
   handleRunsList,
   handleRunsRead,
@@ -355,6 +357,19 @@ const TAKEOVER_GATE_PHASES = [
   'awaiting_continuity_acceptance',
 ] as const
 
+const ORPHAN_WAITING_PHASE_TARGETS: Readonly<Record<string, PipelinePhase>> = {
+  awaiting_plan: 'planning',
+  awaiting_plan_review: 'composing',
+  awaiting_compose: 'composing',
+  awaiting_write: 'writing',
+  awaiting_review: 'extracting',
+  awaiting_extract: 'extracting',
+  awaiting_reconcile: 'reconciling',
+  awaiting_audit: 'auditing',
+  awaiting_revise: 'revising',
+  applying: 'awaiting_decisions',
+}
+
 /**
  * A staged run is takeover-capable when:
  * - status === 'staged'
@@ -379,6 +394,84 @@ function isTakeoverGatePhase(phase: string): boolean {
 
 function isPipelinePhase(phase: string): phase is PipelinePhase {
   return STAGE_ORDER.includes(phase as PipelinePhase)
+}
+
+function normalizeOrphanPhase(phase: string | undefined): PipelinePhase | null {
+  if (!phase) return null
+  if (isPipelinePhase(phase) || isTakeoverGatePhase(phase)) return phase as PipelinePhase
+  return ORPHAN_WAITING_PHASE_TARGETS[phase] ?? null
+}
+
+function latestRecordedPhase(events: readonly RunArchiveEvent[]): PipelinePhase | null {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]
+    if (!event) continue
+    if (
+      event.type === 'stage-entered'
+      || event.type === 'stage-retry-started'
+      || event.type === 'stage-resume-started'
+    ) {
+      return normalizeOrphanPhase(event.stage)
+    }
+  }
+  return null
+}
+
+function inferOrphanedRunningPhase(store: RunArchiveStore, meta: RunMeta): PipelinePhase {
+  try {
+    const fromEvents = latestRecordedPhase(store.readEvents(meta.runId))
+    if (fromEvents) return fromEvents
+  } catch {
+    // Corrupt or missing events should not strand the run forever. Falling
+    // back to planning lets takeover retry from the safest start point.
+  }
+  return 'planning'
+}
+
+function makeManualPauseStagedInfo(phase: PipelinePhase): RunStagedInfo {
+  return {
+    reason: 'manual-pause',
+    phase,
+    message: 'application closed while this run was active',
+    recoverable: true,
+    availableActions: stagedActionsFor(phase),
+  }
+}
+
+function stageOrphanedRunningRun(store: RunArchiveStore, meta: RunMeta): void {
+  const phase = inferOrphanedRunningPhase(store, meta)
+  const staged = makeManualPauseStagedInfo(phase)
+  const endedAt = Date.now()
+  store.appendEvent(meta.runId, {
+    type: 'run-staged',
+    t: Math.max(0, endedAt - meta.startedAt),
+    runId: meta.runId,
+    ...staged,
+  })
+  store.finalizeRun({
+    ...meta,
+    endedAt,
+    status: 'staged',
+    staged,
+    recordingComplete: false,
+  })
+}
+
+function stageOrphanedRunningRuns(store: RunArchiveStore): void {
+  const activeRunId = activeRun?.runId ?? null
+  for (const entry of store.list()) {
+    if (entry.status !== 'running') continue
+    if (entry.runId === activeRunId) continue
+    if (entry.runId.startsWith(PLANNING_RUN_PREFIX)) continue
+    try {
+      const meta = store.readMeta(entry.runId)
+      if (meta.status !== 'running') continue
+      stageOrphanedRunningRun(store, meta)
+    } catch {
+      // Preserve list/read/takeover resilience: corrupt running archives should
+      // not block healthy runs from surfacing.
+    }
+  }
 }
 
 interface GateTakeoverCandidate {
@@ -561,6 +654,7 @@ export function registerPipelineHandlers(
     const current = bookManager.getCurrent()
     if (!current) return []
     const internals = current.pipeline as unknown as PipelineInternals
+    stageOrphanedRunningRuns(internals.runArchiveStore)
     return handleRunsList(internals.runArchiveStore)
   })
 
@@ -573,6 +667,7 @@ export function registerPipelineHandlers(
       const current = bookManager.getCurrent()
       if (!current) throw new Error('no active book')
       const internals = current.pipeline as unknown as PipelineInternals
+      stageOrphanedRunningRuns(internals.runArchiveStore)
       return handleRunsRead(internals.runArchiveStore, input)
     },
   )
@@ -720,6 +815,7 @@ export function registerPipelineHandlers(
       if (bookManager.isRunInFlight()) throw new Error('run in flight')
 
       const internals = current.pipeline as unknown as PipelineInternals
+      stageOrphanedRunningRuns(internals.runArchiveStore)
 
       // Find the latest takeover-capable staged run for this chapter. A raw
       // staged meta is not enough: worker phases also need a valid retry/resume

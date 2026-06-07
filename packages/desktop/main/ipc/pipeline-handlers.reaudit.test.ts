@@ -2257,6 +2257,131 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pipeline.write).not.toHaveBeenCalled()
   })
 
+  it('runs:list converts orphaned running chapter archives into manual-pause staged runs', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun({
+      runId: 'orphan-writing',
+      chapter: 12,
+      bookId: 'bk1',
+      startedAt: 1000,
+      status: 'running',
+      recordingComplete: true,
+    })
+    store.appendEvent('orphan-writing', {
+      type: 'run-started',
+      t: 0,
+      runId: 'orphan-writing',
+      chapter: 12,
+      bookId: 'bk1',
+    })
+    store.appendEvent('orphan-writing', {
+      type: 'stage-entered',
+      t: 1,
+      stage: 'writing',
+      agent: 'writer',
+    })
+
+    const list = handlers.get('runs:list')!
+    const result = await list(null, undefined) as Array<{
+      runId: string
+      status: string
+      staged?: { reason: string; phase: string; availableActions: string[] }
+    }>
+
+    expect(result[0]).toMatchObject({
+      runId: 'orphan-writing',
+      status: 'staged',
+      staged: {
+        reason: 'manual-pause',
+        phase: 'writing',
+        availableActions: ['resume', 'retry', 'purge'],
+      },
+    })
+    expect(store.readMeta('orphan-writing')).toMatchObject({
+      status: 'staged',
+      recordingComplete: false,
+      staged: {
+        reason: 'manual-pause',
+        phase: 'writing',
+        recoverable: true,
+      },
+    })
+  })
+
+  it('takeover resumes a same-chapter orphaned running archive after restart', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun({
+      runId: 'orphan-resume',
+      chapter: 12,
+      bookId: 'bk1',
+      startedAt: 1000,
+      status: 'running',
+      recordingComplete: true,
+    })
+    store.appendEvent('orphan-resume', {
+      type: 'run-started',
+      t: 0,
+      runId: 'orphan-resume',
+      chapter: 12,
+      bookId: 'bk1',
+    })
+    writeCompletedCheckpoint(store, 'orphan-resume', 'planning', 'planner', 'plan', 'checkpoints/planning-attempt-1.json', {
+      body: 'memo',
+    })
+    writeCompletedCheckpoint(store, 'orphan-resume', 'composing', 'composer', 'composer-context', 'checkpoints/composing-attempt-1.json', {
+      sources: [],
+      assembledContext: 'ctx',
+    })
+    store.appendEvent('orphan-resume', {
+      type: 'stage-entered',
+      t: 3,
+      stage: 'writing',
+      agent: 'writer',
+    })
+    store.appendEvent('orphan-resume', {
+      type: 'delta',
+      t: 4,
+      stage: 'writing',
+      agent: 'writer',
+      kind: 'text',
+      text: '半截正文',
+    })
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      degraded: boolean
+    }
+
+    expect(result).toMatchObject({
+      runId: 'orphan-resume',
+      phase: 'writing',
+      degraded: true,
+    })
+    expect(pipeline.setResumeContinuation).toHaveBeenCalledWith('半截正文')
+    expect(findBroadcastPayload('event:stage-resume-started')).toMatchObject({
+      runId: 'orphan-resume',
+      chapter: 12,
+      stage: 'writing',
+      degraded: true,
+    })
+
+    await waitForReviseGatePending()
+    await handlers.get('pipeline:resolve-revise-gate')!(
+      null,
+      { runId: 'orphan-resume', action: 'skip' },
+    )
+    await waitForRunEnded()
+    expect(store.readMeta('orphan-resume').status).toBe('completed')
+  })
+
   it('takeover rebuilds archived revise gate surface from checkpoints', async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
