@@ -3033,6 +3033,20 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 /* 回到最优稿: a green-tinted sibling of 回到上一稿 (jump to the best draft). */
 .rev-revert-best{border-color:#3aa66f;color:#3aa66f}
 .rev-revert-best:hover{background:rgba(58,166,111,.10);border-color:#3aa66f}
+.rev-actions{flex-wrap:wrap}
+.rev-accept:disabled{
+  opacity:.45;cursor:not-allowed;
+}
+.rev-accept:disabled:hover{
+  background:transparent;border-color:var(--border);transform:none;
+}
+.rev-continuity-hint{
+  order:99;flex-basis:100%;
+  margin:0;padding-top:2px;
+  text-align:right;
+  font:500 11px var(--font-sans);
+  color:var(--brand-hover);
+}
 
 /* ── Story conflict cards (P7-2 Ship 3c) ─────────────────────────
    Narrative-consistency conflicts the Reconciler flagged, surfaced at the
