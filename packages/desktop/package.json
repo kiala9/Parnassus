@@ -6,6 +6,7 @@
   "type": "module",
   "main": "dist/main/index.js",
   "scripts": {
+    "predev": "pnpm --filter @muses/writing-contracts build && pnpm --filter @muses/writing-prompts build && pnpm --filter @muses/writing-core build && pnpm --filter @muses/writing-agents build",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",

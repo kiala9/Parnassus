@@ -1188,6 +1188,7 @@ export function registerPipelineHandlers(
         }
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
       } else if (input.action === 'retry') {
+        parkContinuityGateIfPending(pipeline)
         pipeline.retryContinuityGate()
         const resolver = pendingContinuityGates.get(input.runId)
         if (resolver) {
@@ -3021,9 +3022,7 @@ function broadcastContinuityGateState(
   chapter: number,
 ): RendererEvents['event:continuity-audit-gate'] {
   const p = pipeline as unknown as PipelineWithContinuity
-  if (continuityGateIsPending(pipeline)) {
-    p.ensureContinuityGateParked()
-  }
+  parkContinuityGateIfPending(pipeline)
   const pending = p.pendingContinuityAudit ?? p.pendingContinuityFailure
   const payload: RendererEvents['event:continuity-audit-gate'] = {
     runId,
@@ -3137,6 +3136,26 @@ function continuityGateIsPending(pipeline: Pipeline): boolean {
   const p = pipeline as unknown as PipelineWithContinuity
   return p.pendingContinuityAudit !== undefined
     || p.pendingContinuityFailure !== undefined
+}
+
+function parkContinuityGateIfPending(pipeline: Pipeline): void {
+  if (!continuityGateIsPending(pipeline)) return
+
+  const p = pipeline as unknown as Partial<Pick<PipelineWithContinuity, 'ensureContinuityGateParked'>>
+    & { parkAtContinuityAcceptance?: () => void }
+  if (typeof p.ensureContinuityGateParked === 'function') {
+    p.ensureContinuityGateParked.call(pipeline)
+    return
+  }
+  const phase = pipeline.phase()
+  if (phase === 'awaiting_continuity_acceptance') return
+  if (phase === 'awaiting_decisions' && typeof p.parkAtContinuityAcceptance === 'function') {
+    p.parkAtContinuityAcceptance.call(pipeline)
+    return
+  }
+  throw new Error(
+    '[continuity-gate] @muses/writing-core runtime is out of date; run pnpm --filter @muses/writing-core build and fully restart Electron.',
+  )
 }
 
 function confirmSettledSidecarDecisionIfNeeded(pipeline: Pipeline): void {

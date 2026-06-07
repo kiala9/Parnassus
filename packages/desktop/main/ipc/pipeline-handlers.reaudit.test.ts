@@ -6,7 +6,7 @@ import {
   ContractViolationError,
   EventBus,
   InMemoryRunArchiveStore,
-  type Pipeline,
+  Pipeline,
 } from '@muses/writing-core'
 import type {
   CandidateToken,
@@ -254,6 +254,91 @@ describe('continuity sidecar/writeback IPC', () => {
     const { bookManager } = await import('../book/book-manager')
     vi.mocked(bookManager.getCurrent).mockReset()
     vi.mocked(bookManager.isRunInFlight).mockReset()
+  })
+
+  it('exposes continuity gate parking on the runtime Pipeline prototype', () => {
+    expect(typeof Pipeline.prototype.ensureContinuityGateParked).toBe('function')
+  })
+
+  it('parks a pending continuity gate through the legacy runtime park method when the public helper is absent', async () => {
+    let phase = 'awaiting_decisions'
+    const pendingAudit = blockedContinuityReview({ reviewId: 'ca-legacy-runtime' })
+    const legacyPark = vi.fn(() => {
+      if (phase === 'awaiting_decisions') phase = 'awaiting_continuity_acceptance'
+    })
+    const send = vi.fn()
+    electronState.browserWindow.getAllWindows.mockReturnValueOnce([
+      { isDestroyed: () => false, webContents: { send } },
+    ])
+    const pipeline = {
+      get pendingContinuityAudit() { return pendingAudit },
+      get pendingContinuityFailure() { return undefined },
+      phase: vi.fn(() => phase),
+      chapter: vi.fn(() => 12),
+      acceptContinuityIssue: vi.fn(),
+      parkAtContinuityAcceptance: legacyPark,
+    } as unknown as Pipeline
+    registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline,
+    } as never)
+
+    const resolve = handlers.get('continuity:resolve-gate')!
+    await expect(resolve(null, {
+      runId: 'run-legacy-runtime',
+      action: 'accept-issue',
+      issueId: 'ci-sidecar',
+    })).resolves.toBeUndefined()
+
+    expect(legacyPark).toHaveBeenCalledOnce()
+    expect(send).toHaveBeenCalledWith(
+      'event:continuity-audit-gate',
+      expect.objectContaining({
+        runId: 'run-legacy-runtime',
+        chapter: 12,
+        phase: 'awaiting_continuity_acceptance',
+        pending: expect.objectContaining({ reviewId: 'ca-legacy-runtime' }),
+      }),
+    )
+  })
+
+  it('broadcasts an already parked continuity gate when the stale runtime lacks the public park helper', async () => {
+    const pendingAudit = blockedContinuityReview({ reviewId: 'ca-already-parked-runtime' })
+    const send = vi.fn()
+    electronState.browserWindow.getAllWindows.mockReturnValueOnce([
+      { isDestroyed: () => false, webContents: { send } },
+    ])
+    const pipeline = {
+      get pendingContinuityAudit() { return pendingAudit },
+      get pendingContinuityFailure() { return undefined },
+      phase: vi.fn(() => 'awaiting_continuity_acceptance'),
+      chapter: vi.fn(() => 12),
+      acceptContinuityIssue: vi.fn(),
+    } as unknown as Pipeline
+    registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline,
+    } as never)
+
+    const resolve = handlers.get('continuity:resolve-gate')!
+    await expect(resolve(null, {
+      runId: 'run-already-parked-runtime',
+      action: 'accept-issue',
+      issueId: 'ci-sidecar',
+    })).resolves.toBeUndefined()
+
+    expect(send).toHaveBeenCalledWith(
+      'event:continuity-audit-gate',
+      expect.objectContaining({
+        runId: 'run-already-parked-runtime',
+        phase: 'awaiting_continuity_acceptance',
+        pending: expect.objectContaining({ reviewId: 'ca-already-parked-runtime' }),
+      }),
+    )
   })
 
   it('exposes sidecar state and rule writeback patches from continuity:get-state', async () => {

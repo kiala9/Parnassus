@@ -9,6 +9,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "dev": "pnpm --filter @muses/desktop dev",
     "typecheck": "corepack pnpm -r --parallel typecheck",
     "test": "corepack pnpm -r --parallel test",
     "build": "corepack pnpm -r --filter \"./packages/*\" build",
