@@ -804,6 +804,8 @@ type FullChapterPipeline = {
   rehydrateContinuityGate: ReturnType<typeof vi.fn>
   snapshotStoryConflictDecisions: ReturnType<typeof vi.fn>
   rehydrateStoryConflictDecisions: ReturnType<typeof vi.fn>
+  currentStoryConflictWarnings: ReturnType<typeof vi.fn>
+  resolveStoryConflict: ReturnType<typeof vi.fn>
   acceptContinuityIssue: ReturnType<typeof vi.fn>
   revokeContinuityAcceptance: ReturnType<typeof vi.fn>
   acceptAllWarnContinuity: ReturnType<typeof vi.fn>
@@ -872,6 +874,23 @@ function auditWithIssues(passed: boolean) {
   }
 }
 
+function storyConflictWarning(): StoryConflictWarning {
+  return {
+    id: 'scw-tf-old-tf-new',
+    kind: 'missing_transition',
+    severity: 'warn',
+    subject: '林秋',
+    predicateFamily: 'location',
+    oldFactIds: ['tf-old'],
+    newFactIds: ['tf-new'],
+    chapters: [20, 22],
+    oldObject: '七号门外',
+    newObject: '废窑灶膛后头',
+    explanation: '缺过渡',
+    suggestedAction: '人工裁决',
+  }
+}
+
 function makeFullChapterPipeline(options: {
   store: InMemoryRunArchiveStore
   runtimeState?: () => unknown
@@ -900,6 +919,7 @@ function makeFullChapterPipeline(options: {
     phase?: string
   }>
   storyConflictDecisions?: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
+  storyConflictWarnings?: ReadonlyArray<StoryConflictWarning>
   setResumeContinuation?: (partial: string | null) => void
   sidecarGate?: {
     pendingAudit?: unknown
@@ -914,6 +934,7 @@ function makeFullChapterPipeline(options: {
   let pendingContinuityAudit = options.sidecarGate?.pendingAudit
   let pendingContinuityFailure = options.sidecarGate?.pendingFailure
   let requiresSecondConfirmation = options.sidecarGate?.requiresSecondConfirmation ?? false
+  let storyConflictDecisions = [...(options.storyConflictDecisions ?? [])]
   const transitionTo = (next: string): void => {
     const from = phase
     phase = next
@@ -960,8 +981,18 @@ function makeFullChapterPipeline(options: {
       currentCandidateToken = undefined
       transitionTo('awaiting_continuity_acceptance')
     }),
-    snapshotStoryConflictDecisions: vi.fn(() => options.storyConflictDecisions ?? []),
+    snapshotStoryConflictDecisions: vi.fn(() => storyConflictDecisions.map((d) => ({ ...d }))),
     rehydrateStoryConflictDecisions: vi.fn(),
+    currentStoryConflictWarnings: vi.fn(() => options.storyConflictWarnings ?? []),
+    resolveStoryConflict: vi.fn((warningId: string, action: 'accept-new') => {
+      if (!(options.storyConflictWarnings ?? []).some((warning) => warning.id === warningId)) {
+        throw new Error(`no such story conflict warning ${warningId}`)
+      }
+      storyConflictDecisions = [
+        ...storyConflictDecisions.filter((decision) => decision.warningId !== warningId),
+        { warningId, action },
+      ]
+    }),
     acceptContinuityIssue: vi.fn((issueId: string, note?: string) => {
       if (!pendingContinuityAudit) throw new Error('no pending continuity audit')
       const review = pendingContinuityAudit as ContinuityAuditReview
@@ -2444,6 +2475,93 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     await waitForNthReviseGatePending(2)
     await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('pipeline:resolve-story-conflict accept-new records a pending decision and returns it', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const warning = storyConflictWarning()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      storyConflictWarnings: [warning],
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    const resolveStoryConflict = handlers.get('pipeline:resolve-story-conflict')!
+    const res = await resolveStoryConflict(null, {
+      runId,
+      warningId: warning.id,
+      action: 'accept-new',
+    }) as { pendingDecisions: ReadonlyArray<{ warningId: string; action: 'accept-new' }> }
+
+    expect(pipeline.resolveStoryConflict).toHaveBeenCalledWith(warning.id, 'accept-new')
+    expect(res.pendingDecisions).toEqual([{ warningId: warning.id, action: 'accept-new' }])
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('pipeline:resolve-story-conflict rejects an unknown warningId', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const warning = storyConflictWarning()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      storyConflictWarnings: [warning],
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    const resolveStoryConflict = handlers.get('pipeline:resolve-story-conflict')!
+    await expect(resolveStoryConflict(null, {
+      runId,
+      warningId: 'scw-nope',
+      action: 'accept-new',
+    })).rejects.toThrow(/no such story conflict warning/)
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('pipeline:resolve-story-conflict rewrite-chapter resolves the revise gate with instruct', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const warning = storyConflictWarning()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      storyConflictWarnings: [warning],
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    const resolveStoryConflict = handlers.get('pipeline:resolve-story-conflict')!
+    const res = await resolveStoryConflict(null, {
+      runId,
+      warningId: warning.id,
+      action: 'rewrite-chapter',
+      instruction: '补写林秋从七号门外到灶膛后头的过渡',
+    }) as { pendingDecisions: ReadonlyArray<{ warningId: string; action: 'accept-new' }> }
+
+    expect(res.pendingDecisions).toEqual([])
+    await waitForReviseCall(pipeline)
+    expect(pipeline.revise).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'instruct',
+        instruction: '补写林秋从七号门外到灶膛后头的过渡',
+      }),
+      expect.anything(),
+    )
+
+    await waitForNthReviseGatePending(2)
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
     await waitForRunEnded()
   })
 

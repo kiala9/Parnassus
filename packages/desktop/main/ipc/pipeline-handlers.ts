@@ -192,6 +192,11 @@ function snapshotStoryConflictDecisions(pipeline: Pipeline): StoryConflictDecisi
   return [...p.snapshotStoryConflictDecisions()]
 }
 
+function currentStoryConflictWarnings(pipeline: Pipeline): ReadonlyArray<StoryConflictWarning> {
+  const p = pipeline as unknown as Partial<PipelineWithStoryConflictDecisions>
+  return p.currentStoryConflictWarnings?.() ?? []
+}
+
 function storyConflictDecisionsFromGateSurface(surface: unknown): StoryConflictDecisionSnapshot {
   if (typeof surface !== 'object' || surface === null) return []
   const pending = (surface as { pendingDecisions?: unknown }).pendingDecisions
@@ -336,6 +341,8 @@ interface PipelineWithContinuity {
 }
 
 interface PipelineWithStoryConflictDecisions {
+  currentStoryConflictWarnings(): ReadonlyArray<StoryConflictWarning>
+  resolveStoryConflict(warningId: string, action: 'accept-new'): void
   snapshotStoryConflictDecisions(): StoryConflictDecisionSnapshot
   rehydrateStoryConflictDecisions(decisions: StoryConflictDecisionSnapshot): void
 }
@@ -947,6 +954,48 @@ export function registerPipelineHandlers(
       if (!resolver) throw new Error('no pending gate')
       pendingReviseGates.delete(input.runId)
       resolver(input.action)
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:resolve-story-conflict',
+    async (
+      _event,
+      input: IpcRequest['pipeline:resolve-story-conflict'],
+    ): Promise<IpcResponse['pipeline:resolve-story-conflict']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      const pipeline = current.pipeline
+      if (activeRun?.runId !== input.runId && !pendingReviseGates.has(input.runId)) {
+        throw new Error('pipeline:resolve-story-conflict: unknown runId')
+      }
+      if (pipeline.phase() !== 'awaiting_decisions') {
+        throw new Error('pipeline:resolve-story-conflict: not at awaiting_decisions')
+      }
+      const warnings = currentStoryConflictWarnings(pipeline)
+      if (!warnings.some((warning) => warning.id === input.warningId)) {
+        throw new Error(
+          `pipeline:resolve-story-conflict: no such story conflict warning ${input.warningId}`,
+        )
+      }
+
+      if (input.action === 'accept-new') {
+        const p = pipeline as unknown as PipelineWithStoryConflictDecisions
+        p.resolveStoryConflict(input.warningId, 'accept-new')
+      } else {
+        const instruction = input.instruction?.trim()
+        if (!instruction) {
+          throw new Error('pipeline:resolve-story-conflict: instruction required for rewrite-chapter')
+        }
+        const resolver = pendingReviseGates.get(input.runId)
+        if (!resolver) {
+          throw new Error('pipeline:resolve-story-conflict: no pending revise gate')
+        }
+        pendingReviseGates.delete(input.runId)
+        resolver({ kind: 'instruct', instruction })
+      }
+
+      return { pendingDecisions: snapshotStoryConflictDecisions(pipeline) }
     },
   )
 

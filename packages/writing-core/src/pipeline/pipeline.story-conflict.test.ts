@@ -235,3 +235,11 @@ describe("staged/resume restores pending accept-new", () => {
     expect(pending).toEqual([{ warningId: "scw-tf-old-tf-new", action: "accept-new" }]);
   });
 });
+
+describe("Pipeline.currentStoryConflictWarnings", () => {
+  it("returns the pending proposal story conflict warnings for handler validation", () => {
+    const p = buildPipelineAtDecisions();
+
+    expect(p.currentStoryConflictWarnings()).toEqual([warning()]);
+  });
+});

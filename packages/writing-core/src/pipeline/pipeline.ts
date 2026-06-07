@@ -791,6 +791,10 @@ export class Pipeline {
     this.pendingStoryConflictDecisions = decisions.map((d) => ({ ...d }));
   }
 
+  currentStoryConflictWarnings(): ReadonlyArray<StoryConflictWarning> {
+    return [...(this.pendingProposal?.storyConflictWarnings ?? [])];
+  }
+
   /**
    * Undo a prior acceptContinuityIssue before the gate is approved — the author
    * accepted a risk by mistake and wants to reconsider. Removing the acceptance
