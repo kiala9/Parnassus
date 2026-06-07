@@ -2593,6 +2593,89 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readMeta('gate-live').status).toBe('completed')
   })
 
+  it('pipeline:status replays a pending revise gate when the first gate event was missed', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const runId = 'gate-replay'
+    store.beginRun(stagedRunMeta({
+      runId,
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+    }))
+    const writeCheckpoint = (
+      stage: string,
+      agent: string,
+      productKind: CheckpointProductKind,
+      productRef: string,
+      productJson: unknown,
+      attempt = 1,
+    ) => {
+      store.writeCheckpoint(runId, {
+        checkpoint: {
+          runId,
+          chapter: 12,
+          stage,
+          agent,
+          attempt,
+          status: 'completed',
+          productKind,
+          productRef,
+          startedAt: attempt,
+          endedAt: attempt,
+        },
+        productJson,
+      })
+      store.appendEvent(runId, {
+        type: 'checkpoint-written',
+        t: attempt,
+        runId,
+        stage,
+        attempt,
+        productKind,
+        productRef,
+        status: 'completed',
+      })
+    }
+    writeCheckpoint('planning', 'planner', 'plan', 'checkpoints/planning-attempt-1.json', {
+      body: 'memo',
+    })
+    writeCheckpoint('composing', 'composer', 'composer-context', 'checkpoints/composing-attempt-1.json', {
+      sources: [],
+      assembledContext: 'ctx',
+    })
+    writeCheckpoint('writing', 'writer', 'chapter-draft', 'checkpoints/writing-attempt-1.json', {
+      chapterTitle: 'T',
+      chapterText: '正文'.repeat(50),
+    })
+    writeCheckpoint('extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
+    writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
+      proposalId: 'p1',
+      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
+    })
+    writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', auditWithIssues(false))
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    await takeover(null, { chapter: 12 })
+    await waitForReviseGatePending()
+    fakeBroadcast.mockClear()
+
+    const status = await handlers.get('pipeline:status')!(null, undefined) as PipelineStatus
+
+    expect(status.phase).toBe('awaiting_decisions')
+    expect(findBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      chapter: 12,
+      auditReport: expect.objectContaining({ totalIssues: expect.any(Number) }),
+    })
+
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await expect(resolveReviseGate(null, { runId, action: 'skip' })).resolves.toBeUndefined()
+    await waitForRunEnded()
+  })
+
   it('takeover re-enters archived revise gates with pending story-conflict decisions restored', async () => {
     const store = new InMemoryRunArchiveStore()
     const pendingDecisions = [{ warningId: 'scw-tf-old-tf-new', action: 'accept-new' as const }]
@@ -3041,6 +3124,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       degraded: true,
     })
     await waitForContinuityGatePending()
+    expect(findBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
+      runId: 'continuity-live',
+      chapter: 12,
+      phase: 'awaiting_continuity_acceptance',
+    })
+    fakeBroadcast.mockClear()
+    const status = await handlers.get('pipeline:status')!(null, undefined) as PipelineStatus
+    expect(status.phase).toBe('awaiting_continuity_acceptance')
     expect(findBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
       runId: 'continuity-live',
       chapter: 12,

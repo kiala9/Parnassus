@@ -28,6 +28,7 @@ type MockEmitter = {
     suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
+    continuityAuditDue?: boolean
   }) => void
   emitContinuityGate: (e: {
     runId: string
@@ -74,6 +75,7 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
     suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
+    continuityAuditDue?: boolean
   }) => void) | null = null
   let continuityGateCb: ((e: {
     runId: string
@@ -1044,6 +1046,65 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.status).toBe('staged')
     expect(result.current.state.continuityGate).toEqual({
       runId: 'continuity-gate-run',
+      chapter: 12,
+      phase: 'awaiting_continuity_acceptance',
+      pending,
+    })
+  })
+
+  it('clears stale revise gate when continuity park phase arrives before continuity-audit-gate', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(12)
+    })
+
+    act(() => {
+      emitter.emitReviseGate({
+        runId: 'run-1',
+        chapter: 12,
+        auditReport: { totalIssues: 2, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [storyConflictWarning],
+        riskBrief: { riskLevel: 'high', reasons: ['audit done'] },
+        continuityAuditDue: true,
+      })
+    })
+    expect(result.current.state.status).toBe('awaiting-revise-decision')
+    expect(result.current.state.phase).toBe('awaiting_decisions')
+    expect(result.current.state.reviseGate).not.toBeNull()
+
+    act(() => {
+      emitter.emitPhase({
+        runId: 'run-1',
+        chapter: 12,
+        phase: 'awaiting_continuity_acceptance',
+      })
+    })
+
+    // Sidecar parked: revise resolver is dead, but continuity payload has not landed.
+    expect(result.current.state.status).toBe('running')
+    expect(result.current.state.reviseGate).toBeNull()
+    expect(result.current.state.phase).toBe('awaiting_continuity_acceptance')
+    expect(result.current.state.continuityGate).toBeNull()
+
+    const pending = {
+      reviewId: 'ca-live-race',
+      issues: [{ id: 'ci-1', severity: 'warn', kind: 'missing_transition', title: 'gap', description: '需要确认', evidence: [{ chapter: 12, source: 'chapter' }], suggestedAction: '接受' }],
+      acceptances: [],
+      chapterRange: { from: 1, to: 12 },
+    }
+    act(() => {
+      emitter.emitContinuityGate({
+        runId: 'run-1',
+        chapter: 12,
+        phase: 'awaiting_continuity_acceptance',
+        pending,
+      })
+    })
+
+    expect(result.current.state.continuityGate).toEqual({
+      runId: 'run-1',
       chapter: 12,
       phase: 'awaiting_continuity_acceptance',
       pending,

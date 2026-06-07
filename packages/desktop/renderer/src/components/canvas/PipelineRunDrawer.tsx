@@ -332,6 +332,15 @@ function ChapterRunView({
           revise gate above when the phase has parked at continuity acceptance. */}
       {(state.status === 'running' || state.status === 'awaiting-revise-decision') &&
         state.phase === 'awaiting_continuity_acceptance' &&
+        !state.continuityGate && (
+        <div className="cag-gate cag-gate-pending" role="status" aria-live="polite">
+          <strong>连续性审计门</strong>
+          <span>侧车审计已挂起，正在等待门控数据…</span>
+        </div>
+      )}
+
+      {(state.status === 'running' || state.status === 'awaiting-revise-decision') &&
+        state.phase === 'awaiting_continuity_acceptance' &&
         state.continuityGate && (
         <ContinuityAuditGate
           runId={state.runId || ''}

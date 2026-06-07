@@ -363,6 +363,56 @@ describe('PipelineRunDrawer', () => {
   // fresh revise gate, phase returns to 'awaiting_decisions'. A continuityGate
   // object lingering in renderer state (not yet cleared) must NOT hijack the
   // revise gate — phase is the authoritative discriminator.
+  it('shows a continuity gate placeholder when phase parks before continuity-audit-gate lands', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'running',
+          phase: 'awaiting_continuity_acceptance',
+          reviseGate: null,
+          continuityGate: null,
+          costByPhase: { auditing: 0.01 },
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+
+    expect(container.querySelector('.cag-gate-pending')).toBeInTheDocument()
+    expect(container.querySelector('.rev-gate')).not.toBeInTheDocument()
+    expect(container.querySelector('.cag-gate:not(.cag-gate-pending)')).not.toBeInTheDocument()
+    expect(screen.getByText('审核结果')).toBeInTheDocument()
+  })
+
+  it('surfaces a pending continuity placeholder in the sidecar park gap before payload arrives', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'awaiting-revise-decision',
+          phase: 'awaiting_continuity_acceptance',
+          reviseGate: {
+            runId: 'r1',
+            auditReport: {
+              totalIssues: 1,
+              moduleResults: [{ module: 'pacing', passed: false, issueCount: 1, topIssues: ['节奏过快'] }],
+            },
+          },
+          continuityGate: null,
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+
+    expect(container.querySelector('.cag-gate-pending')).toBeInTheDocument()
+    expect(container.querySelector('.rev-gate')).not.toBeInTheDocument()
+    expect(container.querySelector('.cag-gate:not(.cag-gate-pending)')).not.toBeInTheDocument()
+  })
+
   it('shows the revise gate (not a lingering continuity gate) once phase returns to awaiting_decisions', () => {
     const { container } = render(
       <PipelineRunDrawer

@@ -278,7 +278,36 @@ export class HarnessViolationError extends Error {
 }
 
 const pendingReviseGates = new Map<string, GateResolver>()
+const pendingReviseGatePayloads = new Map<string, RendererEvents['event:revise-gate-pending']>()
 const pendingContinuityGates = new Map<string, (action: 'approve' | 'retry' | 'abort') => void>()
+const pendingContinuityGatePayloads = new Map<string, RendererEvents['event:continuity-audit-gate']>()
+
+function clearPendingReviseGate(runId: string): void {
+  pendingReviseGates.delete(runId)
+  pendingReviseGatePayloads.delete(runId)
+}
+
+function clearPendingContinuityGate(runId: string): void {
+  pendingContinuityGates.delete(runId)
+  pendingContinuityGatePayloads.delete(runId)
+}
+
+function replayPendingGateForStatus(
+  run: ActiveRunInfo,
+  phase: string,
+  send: typeof broadcast,
+): void {
+  if (run.kind !== 'chapter') return
+  if (phase === 'awaiting_decisions') {
+    const payload = pendingReviseGatePayloads.get(run.runId)
+    if (payload) send(null, 'event:revise-gate-pending', payload)
+    return
+  }
+  if (phase === 'awaiting_continuity_acceptance') {
+    const payload = pendingContinuityGatePayloads.get(run.runId)
+    if (payload) send(null, 'event:continuity-audit-gate', payload)
+  }
+}
 
 interface PipelineWithContinuity {
   readonly pendingContinuityAudit: unknown
@@ -638,11 +667,14 @@ export function registerPipelineHandlers(
       }
     }
 
+    const phase = activeRun.kind === 'chapter'
+      ? current.pipeline.phase()
+      : activeRunKindToPhase(activeRun.kind)
+    replayPendingGateForStatus(activeRun, phase, broadcastForHandler)
+
     return {
       bookId: current.summary.bookId,
-      phase: activeRun.kind === 'chapter'
-        ? current.pipeline.phase()
-        : activeRunKindToPhase(activeRun.kind),
+      phase,
       chapter: activeRun.chapter ?? null,
       chapterTag: activeRun.tag ?? null,
       hasPipeline: true,
@@ -1048,7 +1080,7 @@ export function registerPipelineHandlers(
     ): Promise<void> => {
       const resolver = pendingReviseGates.get(input.runId)
       if (!resolver) throw new Error('no pending gate')
-      pendingReviseGates.delete(input.runId)
+      clearPendingReviseGate(input.runId)
       resolver(input.action)
     },
   )
@@ -1092,11 +1124,16 @@ export function registerPipelineHandlers(
         if (!resolver) {
           throw new Error('pipeline:resolve-story-conflict: no pending revise gate')
         }
-        pendingReviseGates.delete(input.runId)
+        clearPendingReviseGate(input.runId)
         resolver({ kind: 'instruct', instruction })
       }
 
-      return { pendingDecisions: snapshotStoryConflictDecisions(pipeline) }
+      const pendingDecisions = snapshotStoryConflictDecisions(pipeline)
+      const payload = pendingReviseGatePayloads.get(input.runId)
+      if (payload) {
+        pendingReviseGatePayloads.set(input.runId, { ...payload, pendingDecisions })
+      }
+      return { pendingDecisions }
     },
   )
 
@@ -1106,12 +1143,12 @@ export function registerPipelineHandlers(
     abortedRunIds.add(activeRun.runId)
     const resolver = pendingReviseGates.get(activeRun.runId)
     if (resolver) {
-      pendingReviseGates.delete(activeRun.runId)
+      clearPendingReviseGate(activeRun.runId)
       resolver('abort')
     }
     const continuityResolver = pendingContinuityGates.get(activeRun.runId)
     if (continuityResolver) {
-      pendingContinuityGates.delete(activeRun.runId)
+      clearPendingContinuityGate(activeRun.runId)
       continuityResolver('abort')
     }
   })
@@ -1145,7 +1182,7 @@ export function registerPipelineHandlers(
         }
         const resolver = pendingContinuityGates.get(input.runId)
         if (resolver) {
-          pendingContinuityGates.delete(input.runId)
+          clearPendingContinuityGate(input.runId)
           resolver('approve')
         }
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
@@ -1153,7 +1190,7 @@ export function registerPipelineHandlers(
         pipeline.retryContinuityGate()
         const resolver = pendingContinuityGates.get(input.runId)
         if (resolver) {
-          pendingContinuityGates.delete(input.runId)
+          clearPendingContinuityGate(input.runId)
           resolver('retry')
         }
       } else if (input.action === 'approve') {
@@ -1161,7 +1198,7 @@ export function registerPipelineHandlers(
         pipeline.approve('user')
         const resolver = pendingContinuityGates.get(input.runId)
         if (resolver) {
-          pendingContinuityGates.delete(input.runId)
+          clearPendingContinuityGate(input.runId)
           resolver('approve')
         }
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
@@ -2604,7 +2641,7 @@ export async function runFullChapter(
           ])
           if (first.kind === 'sidecar') {
             if (continuityGateIsPending(pipeline)) {
-              pendingReviseGates.delete(runId)
+              clearPendingReviseGate(runId)
               const settled = await settleContinuitySidecar(sidecarForGate)
               if (!settled) return
               continuitySidecar = undefined
@@ -2884,7 +2921,8 @@ export async function runFullChapter(
     unsubscribeLlm()
     unsubscribePhase()
     unsubscribeComposerContext()
-    pendingReviseGates.delete(runId)
+    clearPendingReviseGate(runId)
+    clearPendingContinuityGate(runId)
   }
 }
 
@@ -2957,7 +2995,7 @@ async function waitForReviseGate(
   return new Promise<GateDecision>((resolve) => {
     pendingReviseGates.set(runId, resolve)
     const storyConflicts = proposalStoryConflicts(currentProposal)
-    broadcast(win, 'event:revise-gate-pending', {
+    const payload: RendererEvents['event:revise-gate-pending'] = {
       runId,
       chapter,
       auditReport,
@@ -2969,7 +3007,9 @@ async function waitForReviseGate(
       // input itself (audit-driven 'auto' mode); the renderer no longer
       // picks a mode. Kept at a contract-valid value; not consumed.
       suggestedReviseMode: 'instruct',
-    })
+    }
+    pendingReviseGatePayloads.set(runId, payload)
+    broadcast(win, 'event:revise-gate-pending', payload)
   })
 }
 
@@ -2978,15 +3018,20 @@ function broadcastContinuityGateState(
   win: BrowserWindow | null,
   pipeline: Pipeline,
   chapter: number,
-): void {
+): RendererEvents['event:continuity-audit-gate'] {
   const p = pipeline as unknown as PipelineWithContinuity
   const pending = p.pendingContinuityAudit ?? p.pendingContinuityFailure
-  broadcast(win, 'event:continuity-audit-gate', {
+  const payload: RendererEvents['event:continuity-audit-gate'] = {
     runId,
     chapter,
     phase: pipeline.phase(),
     pending,
-  })
+  }
+  if (pendingContinuityGates.has(runId)) {
+    pendingContinuityGatePayloads.set(runId, payload)
+  }
+  broadcast(win, 'event:continuity-audit-gate', payload)
+  return payload
 }
 
 function buildTakeoverGateSurface(store: RunArchiveStore, meta: RunMeta): unknown {

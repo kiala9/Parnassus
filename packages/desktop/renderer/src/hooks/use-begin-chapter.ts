@@ -195,11 +195,22 @@ export function useBeginChapter() {
 
     const offPhase = window.muses?.events.onPipelinePhase((p) => {
       pendingPhaseEventsRef.current.set(p.runId, p)
-      setState((s) =>
-        s.runId === p.runId
-          ? { ...s, phase: p.phase, chapter: p.chapter }
-          : s,
-      )
+      setState((s) => {
+        if (s.runId !== p.runId) return s
+        // Sidecar park flips phase before event:continuity-audit-gate lands.
+        // Drop the now-dead revise gate immediately; keep phase at the park
+        // target so the drawer can show a pending continuity surface.
+        if (p.phase === 'awaiting_continuity_acceptance' && !s.continuityGate) {
+          return {
+            ...s,
+            status: 'running',
+            reviseGate: null,
+            phase: p.phase,
+            chapter: p.chapter,
+          }
+        }
+        return { ...s, phase: p.phase, chapter: p.chapter }
+      })
       pushTail(`phase → ${p.phase}`)
     })
     if (offPhase) offs.push(offPhase)
