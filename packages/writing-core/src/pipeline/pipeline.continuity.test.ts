@@ -233,6 +233,12 @@ type ContinuityPendingProbe = {
   readonly continuitySkipped: boolean;
 };
 
+type PipelineForcePhaseProbe = {
+  readonly sm: {
+    forceTo(to: "awaiting_decisions", opts?: { chapter?: number }): void;
+  };
+};
+
 function pendingReview(pipeline: Pipeline): ContinuityAuditReview | undefined {
   return (pipeline as unknown as ContinuityPendingProbe).pendingContinuityAudit;
 }
@@ -243,6 +249,13 @@ function pendingFailure(pipeline: Pipeline): ContinuityPendingProbe["pendingCont
 
 function continuitySkipped(pipeline: Pipeline): boolean {
   return (pipeline as unknown as ContinuityPendingProbe).continuitySkipped;
+}
+
+function forceAwaitingDecisions(pipeline: Pipeline): void {
+  (pipeline as unknown as PipelineForcePhaseProbe).sm.forceTo(
+    "awaiting_decisions",
+    { chapter: pipeline.chapter() },
+  );
 }
 
 function commitSnapshot(store: SnapshotStore, chapter: number, truth: RuntimeState): void {
@@ -470,6 +483,26 @@ describe("Pipeline continuity gate dual-review regressions (Ship 3)", () => {
     expect(second).toEqual({ blocked: false });
     expect(pendingFailure(pipeline)).toBeUndefined();
     expect(pendingReview(pipeline)).toBeDefined();
+  });
+
+  it("parks a lagged pending failure before retry clears continuity gate state", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(registry, () => {
+      throw new ContinuityAuditError("provider_failure", "first try fails");
+    });
+    const pipeline = buildPipeline({ initialState: stateAt(10, 0), registry });
+    parkAtDecisions(pipeline, 10);
+
+    await pipeline.runContinuityGate([]);
+    expect(pendingFailure(pipeline)?.failureClass).toBe("provider_failure");
+    expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+
+    forceAwaitingDecisions(pipeline);
+    expect(pipeline.phase()).toBe("awaiting_decisions");
+
+    expect(() => pipeline.retryContinuityGate()).not.toThrow();
+    expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+    expect(pendingFailure(pipeline)).toBeUndefined();
   });
 
   it("commits a failed audit-trail entry when a failed attempt retries then passes", async () => {

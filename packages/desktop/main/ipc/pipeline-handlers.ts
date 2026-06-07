@@ -369,6 +369,7 @@ interface PipelineWithContinuity {
   acceptAllWarnContinuity(): void
   skipContinuityGateOnce(reason: string): void
   retryContinuityGate(): void
+  ensureContinuityGateParked(): void
 }
 
 interface PipelineWithStoryConflictDecisions {
@@ -3020,6 +3021,9 @@ function broadcastContinuityGateState(
   chapter: number,
 ): RendererEvents['event:continuity-audit-gate'] {
   const p = pipeline as unknown as PipelineWithContinuity
+  if (continuityGateIsPending(pipeline)) {
+    p.ensureContinuityGateParked()
+  }
   const pending = p.pendingContinuityAudit ?? p.pendingContinuityFailure
   const payload: RendererEvents['event:continuity-audit-gate'] = {
     runId,

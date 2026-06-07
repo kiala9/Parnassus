@@ -859,6 +859,11 @@ export class Pipeline {
   }
 
   retryContinuityGate(): void {
+    if (this.sm.phase() === "awaiting_decisions" && this.hasPendingContinuityGate()) {
+      this.parkAtContinuityAcceptance();
+    } else {
+      this.sm.transitionTo("awaiting_continuity_acceptance", "user-invoke");
+    }
     this.pendingContinuityAudit = undefined;
     this.pendingContinuityPreflightWarnings = [];
     this.pendingCpfMaskStatusUpdates = [];
@@ -866,7 +871,11 @@ export class Pipeline {
     this.continuitySkipped = false;
     this.continuitySkipReason = undefined;
     this.clearSidecarAttemptState();
-    this.sm.transitionTo("awaiting_continuity_acceptance", "user-invoke");
+  }
+
+  ensureContinuityGateParked(): void {
+    if (!this.hasPendingContinuityGate()) return;
+    this.parkAtContinuityAcceptance();
   }
 
   private setContinuityIntervalSuggestionStatus(
@@ -3217,6 +3226,11 @@ export class Pipeline {
     if (this.sm.phase() === "awaiting_decisions") {
       this.sm.transitionTo("awaiting_continuity_acceptance", "auto");
     }
+  }
+
+  private hasPendingContinuityGate(): boolean {
+    return this.pendingContinuityAudit !== undefined
+      || this.pendingContinuityFailure !== undefined;
   }
 
   private syncSidecarReviewFromPendingContinuityAudit(): void {
