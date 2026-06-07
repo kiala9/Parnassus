@@ -125,6 +125,29 @@ describe("buildResumeFromCheckpoints", () => {
     expect(resume.products.chapterText).toBe("正文草稿");
   });
 
+  it("uses the latest reconciling checkpoint as the auditing resume proposal", () => {
+    const store = new InMemoryRunArchiveStore();
+    seedRun(store, "r1");
+    store.writeCheckpoint("r1", {
+      checkpoint: {
+        runId: "r1",
+        chapter: 12,
+        stage: "reconciling",
+        agent: "reconciler",
+        attempt: 2,
+        status: "completed",
+        productKind: "reconciler-proposal",
+        productRef: "checkpoints/reconciling-attempt-2.json",
+        startedAt: 0,
+      },
+      productJson: { proposalId: "p2", jsonDelta: { chapter: 12 } },
+    });
+
+    const resume = buildResumeFromCheckpoints(store, "r1", "auditing");
+
+    expect(resume.rehydrate.reconcilerProposal).toMatchObject({ proposalId: "p2" });
+  });
+
   it("throws when a required upstream checkpoint is missing", () => {
     const store = new InMemoryRunArchiveStore();
     store.beginRun({

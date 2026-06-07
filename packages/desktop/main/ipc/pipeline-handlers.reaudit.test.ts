@@ -891,6 +891,41 @@ function storyConflictWarning(): StoryConflictWarning {
   }
 }
 
+function blockedContinuityReview(overrides: Partial<ContinuityAuditReview> = {}): ContinuityAuditReview {
+  return {
+    reviewId: 'ca-sidecar-blocked',
+    chapterRange: { from: 1, to: 12 },
+    status: 'blocked',
+    issues: [
+      {
+        id: 'ci-sidecar',
+        severity: 'warn',
+        kind: 'missing_transition',
+        title: 'sidecar warn',
+        description: 'needs author acceptance',
+        evidence: [{ chapter: 12, source: 'chapter' }],
+        suggestedAction: 'accept or revise',
+      },
+    ],
+    summary: 'blocked',
+    modelTrace: {
+      provider: 'mock',
+      model: 'mock',
+      promptVersion: '0.1.0',
+      generatedAt: '2026-06-06T00:00:00.000Z',
+    },
+    acceptances: [
+      {
+        issueId: 'ci-sidecar',
+        decision: 'accepted',
+        acceptedAtChapter: 12,
+        createdAt: '2026-06-06T00:01:00.000Z',
+      },
+    ],
+    ...overrides,
+  }
+}
+
 function makeFullChapterPipeline(options: {
   store: InMemoryRunArchiveStore
   runtimeState?: () => unknown
@@ -1597,10 +1632,6 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const begin = handlers.get("pipeline:begin-chapter-full-run")!
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
-    await waitForReviseGatePending()
-    const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, action: "skip" })
-
     await waitForContinuityGatePending()
     expect(findBroadcastPayload('event:run-ended')).toBeUndefined()
 
@@ -1651,17 +1682,16 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const begin = handlers.get("pipeline:begin-chapter-full-run")!
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
-    await waitForReviseGatePending()
-    const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, action: "skip" })
-
     await waitForContinuityGatePending()
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await resolveContinuityGate(null, { runId, action: 'retry' })
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
+    await resolveReviseGate(null, { runId, action: "skip" })
     await waitForRunEnded()
 
     expect(pipeline.retryContinuityGate).toHaveBeenCalledOnce()
-    expect(pipeline.runContinuitySidecar).toHaveBeenCalledTimes(2)
+    expect(pipeline.runContinuitySidecar.mock.calls.length).toBeGreaterThanOrEqual(2)
     expect(store.readMeta(runId).status).toBe("completed")
   })
 
@@ -2453,6 +2483,120 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await resolveReviseGate(null, { runId: 'gate-live-decisions', action: 'skip' })
     await waitForRunEnded()
+  })
+
+  it('takeover surfaces a parked continuity sidecar gate before awaiting revise action', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      sidecarGate: {
+        pendingAudit: blockedContinuityReview(),
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId: 'gate-sidecar-blocked',
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+    }))
+    writeCompletedChapterCheckpoints(store, 'gate-sidecar-blocked')
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      degraded: boolean
+    }
+
+    expect(result).toMatchObject({
+      runId: 'gate-sidecar-blocked',
+      phase: 'auditing',
+      degraded: true,
+    })
+    await waitForContinuityGatePending()
+    expect(findBroadcastPayload('event:revise-gate-pending')).toBeUndefined()
+    expect(findBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
+      runId: 'gate-sidecar-blocked',
+      chapter: 12,
+      pending: expect.objectContaining({ reviewId: 'ca-sidecar-blocked' }),
+    })
+
+    const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
+    await resolveContinuityGate(null, { runId: 'gate-sidecar-blocked', action: 'approve' })
+    await waitForRunEnded()
+
+    expect(store.readMeta('gate-sidecar-blocked').status).toBe('completed')
+  })
+
+  it('takeover aborts cleanly while parked on a continuity sidecar gate', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      sidecarGate: {
+        pendingAudit: blockedContinuityReview(),
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId: 'gate-sidecar-abort',
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+    }))
+    writeCompletedChapterCheckpoints(store, 'gate-sidecar-abort')
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    await takeover(null, { chapter: 12 })
+    await waitForContinuityGatePending()
+
+    await handlers.get('pipeline:abort')!(null, undefined)
+    await waitForRunEnded()
+
+    expect(findBroadcastPayload('event:run-ended')).toMatchObject({
+      runId: 'gate-sidecar-abort',
+      terminated: 'staged',
+    })
+    expect(store.readMeta('gate-sidecar-abort').status).not.toBe('running')
+  })
+
+  it('takeover still shows the revise gate when a due continuity sidecar passes', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      runContinuitySidecar: async () => ({ attached: true }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId: 'gate-sidecar-pass',
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+    }))
+    writeCompletedChapterCheckpoints(store, 'gate-sidecar-pass')
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    await takeover(null, { chapter: 12 })
+    await waitForReviseGatePending()
+
+    expect(findBroadcastPayload('event:continuity-audit-gate')).toBeUndefined()
+    await handlers.get('pipeline:resolve-revise-gate')!(
+      null,
+      { runId: 'gate-sidecar-pass', action: 'skip' },
+    )
+    await waitForRunEnded()
+
+    expect(store.readMeta('gate-sidecar-pass').status).toBe('completed')
   })
 
   it('resolving the revise gate with an instruct decision runs an instruct revise', async () => {

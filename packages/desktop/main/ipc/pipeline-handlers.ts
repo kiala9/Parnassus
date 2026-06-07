@@ -2477,6 +2477,16 @@ export async function runFullChapter(
         continuitySidecar = startContinuitySidecar(currentIndex)
       }
       const sidecarForGate = continuitySidecar
+      if (sidecarForGate && continuityGateIsPending(pipeline)) {
+        const settled = await settleContinuitySidecar(sidecarForGate)
+        if (!settled) return
+        continuitySidecar = undefined
+        if (pipeline.phase() === 'applying' || pipeline.phase() === 'completed') {
+          break
+        }
+        restoreRound(currentIndex)
+        continue
+      }
       const view = reviseGateView(rounds, currentIndex)
       const gateDecision: GateDecision = forcedRunFromResume
         ? 'run'
