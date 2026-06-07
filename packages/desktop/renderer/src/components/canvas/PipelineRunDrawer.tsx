@@ -316,8 +316,18 @@ function ChapterRunView({
         />
       )}
 
+      {/* P7 gate display keys the continuity gate off the GATE OBJECT, never
+          state.phase — the phase signal races/desyncs from the gate payloads (the
+          CH-22 deadlock: continuityGate already in state but state.phase still
+          'awaiting_decisions' because a stale phase event landed after it, so a
+          phase-keyed condition hid it). An active continuity gate
+          (continuityGate.pending != null) takes priority. The revise gate is
+          suppressed both when an active continuity gate exists AND during the
+          sidecar park gap (phase parked at awaiting_continuity_acceptance before
+          the payload lands) — its backend resolver is already gone in that gap. */}
       {state.status === 'awaiting-revise-decision' &&
         state.reviseGate &&
+        !(state.continuityGate && state.continuityGate.pending != null) &&
         state.phase !== 'awaiting_continuity_acceptance' && (
         <ReviseGate
           auditReport={state.reviseGate.auditReport}
@@ -326,13 +336,11 @@ function ChapterRunView({
         />
       )}
 
-      {/* P7 sidecar/revise race: the continuity sidecar can win the race AFTER
-          revise-gate-pending was broadcast (status='awaiting-revise-decision'),
-          so gate on phase — not status==='running' — and suppress the now-dead
-          revise gate above when the phase has parked at continuity acceptance. */}
+      {/* Sidecar park gap: SM parked at continuity but the gate payload hasn't
+          arrived yet — show a waiting placeholder instead of the dead revise gate. */}
       {(state.status === 'running' || state.status === 'awaiting-revise-decision') &&
         state.phase === 'awaiting_continuity_acceptance' &&
-        !state.continuityGate && (
+        !(state.continuityGate && state.continuityGate.pending != null) && (
         <div className="cag-gate cag-gate-pending" role="status" aria-live="polite">
           <strong>连续性审计门</strong>
           <span>侧车审计已挂起，正在等待门控数据…</span>
@@ -340,12 +348,12 @@ function ChapterRunView({
       )}
 
       {(state.status === 'running' || state.status === 'awaiting-revise-decision') &&
-        state.phase === 'awaiting_continuity_acceptance' &&
-        state.continuityGate && (
+        state.continuityGate &&
+        state.continuityGate.pending != null && (
         <ContinuityAuditGate
           runId={state.runId || ''}
           chapter={state.chapter || 1}
-          phase={state.phase}
+          phase={state.continuityGate.phase}
           pending={state.continuityGate.pending}
         />
       )}

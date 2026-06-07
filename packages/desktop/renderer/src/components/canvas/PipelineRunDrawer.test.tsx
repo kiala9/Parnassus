@@ -359,10 +359,9 @@ describe('PipelineRunDrawer', () => {
     expect(screen.queryByText('运行 Revise')).not.toBeInTheDocument()
   })
 
-  // Re-loop guard: once the continuity gate is settled and the run loops back to a
-  // fresh revise gate, phase returns to 'awaiting_decisions'. A continuityGate
-  // object lingering in renderer state (not yet cleared) must NOT hijack the
-  // revise gate — phase is the authoritative discriminator.
+  // Sidecar park gap: the SM phase parks at awaiting_continuity_acceptance but
+  // the continuity-audit-gate payload hasn't landed yet (continuityGate null).
+  // Show the waiting placeholder, suppress the now-dead revise gate.
   it('shows a continuity gate placeholder when phase parks before continuity-audit-gate lands', () => {
     const { container } = render(
       <PipelineRunDrawer
@@ -413,7 +412,7 @@ describe('PipelineRunDrawer', () => {
     expect(container.querySelector('.cag-gate:not(.cag-gate-pending)')).not.toBeInTheDocument()
   })
 
-  it('shows the revise gate (not a lingering continuity gate) once phase returns to awaiting_decisions', () => {
+  it('shows the revise gate when a lingering continuity gate has a cleared (null) payload', () => {
     const { container } = render(
       <PipelineRunDrawer
         chapterState={makeChapterState({
@@ -430,7 +429,7 @@ describe('PipelineRunDrawer', () => {
             runId: 'r1',
             chapter: 3,
             phase: 'awaiting_continuity_acceptance',
-            pending: { issues: [], acceptances: [] },
+            pending: null,
           },
         }) as any}
         bookbibleState={null}
@@ -442,5 +441,46 @@ describe('PipelineRunDrawer', () => {
     expect(container.querySelector('.rev-gate')).toBeInTheDocument()
     expect(screen.getByText('运行 Revise')).toBeInTheDocument()
     expect(container.querySelector('.cag-gate')).not.toBeInTheDocument()
+  })
+
+  it('surfaces a continuity gate payload that arrives while the run is still at awaiting_decisions', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'running',
+          phase: 'awaiting_decisions',
+          reviseGate: null,
+          continuityGate: {
+            runId: 'r1',
+            chapter: 3,
+            phase: 'awaiting_decisions',
+            pending: {
+              issues: [
+                {
+                  id: 'ci-1',
+                  severity: 'info',
+                  kind: 'show_vs_tell',
+                  title: 'comment',
+                  description: '保留关键悬念句',
+                  evidence: [{ chapter: 3, source: 'chapter' }],
+                  suggestedAction: '保留',
+                },
+              ],
+              acceptances: [],
+              chapterRange: { from: 1, to: 3 },
+            },
+          },
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+
+    expect(container.querySelector('.cag-gate')).toBeInTheDocument()
+    expect(screen.getByText('连续性审计门')).toBeInTheDocument()
+    expect(container.querySelector('.cag-gate-pending')).not.toBeInTheDocument()
+    expect(container.querySelector('.rev-gate')).not.toBeInTheDocument()
   })
 })
