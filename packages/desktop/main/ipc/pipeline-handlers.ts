@@ -3004,6 +3004,7 @@ async function waitForReviseGate(
       storyConflictWarnings: storyConflicts.storyConflictWarnings,
       pendingDecisions: snapshotStoryConflictDecisions(pipeline),
       riskBrief: storyConflicts.riskBrief,
+      continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
       continuityAuditDue,
       // NOTE: vestigial renderer hint — the handler now builds the revise
       // input itself (audit-driven 'auto' mode); the renderer no longer
@@ -3067,6 +3068,7 @@ function buildArchivedReviseGateSurface(
     storyConflictWarnings: storyConflicts.storyConflictWarnings,
     pendingDecisions: storyConflictDecisionsFromGateSurface(meta.staged?.gateSurface),
     riskBrief: storyConflicts.riskBrief,
+    continuitySettled: true,
     continuityAuditDue: false,
     suggestedReviseMode: 'instruct',
   }
@@ -3097,6 +3099,7 @@ function attachReviseGateSurface(
       storyConflictWarnings: storyConflicts.storyConflictWarnings,
       pendingDecisions: snapshotStoryConflictDecisions(pipeline),
       riskBrief: storyConflicts.riskBrief,
+      continuitySettled: continuitySettledForReviseGate(pipeline, pipeline.isContinuityAuditDue()),
       continuityAuditDue: pipeline.isContinuityAuditDue(),
       suggestedReviseMode: 'instruct',
     },
@@ -3136,6 +3139,20 @@ function continuityGateIsPending(pipeline: Pipeline): boolean {
   const p = pipeline as unknown as PipelineWithContinuity
   return p.pendingContinuityAudit !== undefined
     || p.pendingContinuityFailure !== undefined
+}
+
+function continuitySettledForReviseGate(
+  pipeline: Pipeline,
+  continuityAuditDue: boolean,
+): boolean {
+  const p = pipeline as unknown as Partial<PipelineWithContinuity & {
+    continuitySettled: () => boolean
+  }>
+  if (typeof p.continuitySettled === 'function') {
+    return p.continuitySettled()
+  }
+  if (!continuityAuditDue) return true
+  return false
 }
 
 function parkContinuityGateIfPending(pipeline: Pipeline): void {

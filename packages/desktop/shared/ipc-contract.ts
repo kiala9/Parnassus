@@ -872,6 +872,7 @@ export interface RendererEvents {
     storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
     pendingDecisions?: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
     riskBrief: RiskBrief
+    continuitySettled: boolean
     /**
      * Whether a continuity audit is due when this chapter reaches the decision
      * point. The renderer holds the NAK StoryConflict cards when an audit is

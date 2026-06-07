@@ -1560,6 +1560,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string };
     // resolve the revise gate with skip so the run completes without revision
     await waitForReviseGatePending();
+    expect(findBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      continuitySettled: true,
+    })
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!;
     await resolveReviseGate(null, { runId, action: "skip" });
     await waitForRunEnded();
