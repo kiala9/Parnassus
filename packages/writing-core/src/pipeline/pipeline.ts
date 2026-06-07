@@ -671,7 +671,6 @@ export class Pipeline {
       this.continuitySkipReason = undefined;
       if (continuityBlockingIssues(review).length > 0) {
         this.pendingContinuityAudit = review;
-        this.parkAtContinuityAcceptance();
       }
 
       return { attached: true };
@@ -710,9 +709,24 @@ export class Pipeline {
       this.continuitySkipped = false;
       this.continuitySkipReason = undefined;
       this._caAttempt = { candidateToken: token, status: "stale" };
-      this.parkAtContinuityAcceptance();
       return { attached: false };
     }
+  }
+
+  continuitySettled(): boolean {
+    if (this.pendingContinuityFailure !== undefined) {
+      return this.continuitySkipped;
+    }
+    if (this.pendingContinuityAudit !== undefined) {
+      return isContinuitySettled(this.pendingContinuityAudit);
+    }
+    if (this._caAttempt?.status === "attached" && this._caAttempt.review !== undefined) {
+      return isContinuitySettled(this._caAttempt.review);
+    }
+    if (!this.isContinuityAuditDue()) {
+      return true;
+    }
+    return false;
   }
 
   /** Read-only accessor for the attached CA review (if any). */
@@ -859,9 +873,11 @@ export class Pipeline {
   }
 
   retryContinuityGate(): void {
-    if (this.sm.phase() === "awaiting_decisions" && this.hasPendingContinuityGate()) {
+    const phase = this.sm.phase();
+    const sidecarGateActive = this._caAttempt !== undefined;
+    if (phase === "awaiting_decisions" && this.hasPendingContinuityGate() && !sidecarGateActive) {
       this.parkAtContinuityAcceptance();
-    } else {
+    } else if (phase !== "awaiting_decisions") {
       this.sm.transitionTo("awaiting_continuity_acceptance", "user-invoke");
     }
     this.pendingContinuityAudit = undefined;

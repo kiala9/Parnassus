@@ -1218,7 +1218,7 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       expect(pipeline.pendingAuditDecision()?.status).toBe("released");
     });
 
-    it("parks blocked sidecar reviews in the continuity gate and syncs acceptances", async () => {
+    it("keeps blocked sidecar reviews at the revise decision gate and syncs acceptances", async () => {
       const registry = new AgentRegistry();
       registerContinuityAuditor(
         registry,
@@ -1236,11 +1236,14 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       const result = await pipeline.runContinuitySidecar(token, []);
 
       expect(result.attached).toBe(true);
-      expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+      expect(pipeline.phase()).toBe("awaiting_decisions");
+      expect(pipeline.continuitySettled()).toBe(false);
       expect(pendingReview(pipeline)?.issues.map((issue) => issue.id)).toEqual(["ci-sidecar"]);
 
       pipeline.acceptContinuityIssue("ci-sidecar", "accepted by author");
 
+      expect(pipeline.phase()).toBe("awaiting_decisions");
+      expect(pipeline.continuitySettled()).toBe(true);
       expect(pendingReview(pipeline)?.acceptances).toEqual([
         expect.objectContaining({ issueId: "ci-sidecar", userNote: "accepted by author" }),
       ]);
@@ -1250,7 +1253,7 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       expect(pipeline.requiresSecondConfirmation()).toBe(true);
     });
 
-    it("parks failed sidecar attempts in the continuity gate for explicit override", async () => {
+    it("keeps failed sidecar attempts at the revise decision gate for explicit skip/retry", async () => {
       const registry = new AgentRegistry();
       registerContinuityAuditor(registry, () => {
         throw new ContinuityAuditError("provider_failure", "CA unavailable");
@@ -1267,12 +1270,18 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       const result = await pipeline.runContinuitySidecar(token, []);
 
       expect(result.attached).toBe(false);
-      expect(pipeline.phase()).toBe("awaiting_continuity_acceptance");
+      expect(pipeline.phase()).toBe("awaiting_decisions");
+      expect(pipeline.continuitySettled()).toBe(false);
       expect(pendingFailure(pipeline)).toMatchObject({
         failureClass: "provider_failure",
         reason: "CA unavailable",
       });
       expect(pipeline.pendingAuditDecision()?.status).toBe("pending");
+
+      pipeline.skipContinuityGateOnce("continue after provider outage");
+
+      expect(pipeline.phase()).toBe("awaiting_decisions");
+      expect(pipeline.continuitySettled()).toBe(true);
     });
 
     it("ignores sidecar failures after the candidate token becomes stale", async () => {
@@ -1359,6 +1368,7 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
 
       pipeline.retryContinuityGate();
 
+      expect(pipeline.phase()).toBe("awaiting_decisions");
       expect(pipeline.caAttempt()).toBeUndefined();
       expect(pipeline.pendingAuditDecision()?.status).toBe("pending");
       expect(pipeline.currentCandidateToken()).toEqual(token);
