@@ -135,6 +135,7 @@ function buildPipelineAtDecisions(): Pipeline {
   const state: RuntimeState = {
     ...emptyRuntimeState(),
     worldClock: { currentChapter: 22 },
+    lastValidContinuityAuditChapter: 22,
     temporalFacts: [oldFact()],
   };
   const p = new Pipeline({
@@ -185,5 +186,36 @@ describe("Pipeline.resolveStoryConflict (records pending accept-new)", () => {
     const pending = (p as unknown as { pendingStoryConflictDecisions: unknown[] })
       .pendingStoryConflictDecisions;
     expect(pending).toHaveLength(1);
+  });
+});
+
+describe("approve() commits accept-new to the truth ledger (inclusive boundary)", () => {
+  it("ends the old fact at newFact.validFrom-1 + superseded, promotes new to canonical", () => {
+    const p = buildPipelineAtDecisions();
+
+    p.resolveStoryConflict("scw-tf-old-tf-new", "accept-new");
+    p.approve("user");
+
+    const store = (p as unknown as { snapshotStore: { committed: { truth: RuntimeState }[] } })
+      .snapshotStore;
+    const truth = store.committed[store.committed.length - 1]!.truth;
+    const old = truth.temporalFacts.find((f) => f.id === "tf-old")!;
+    const neu = truth.temporalFacts.find((f) => f.id === "tf-new")!;
+    expect(old.validUntil).toBe(21);
+    expect(old.status).toBe("superseded");
+    expect(neu.status).toBe("canonical");
+    expect(neu.validUntil).toBeNull();
+  });
+
+  it("no accept-new decision leaves facts untouched (new stays candidate)", () => {
+    const p = buildPipelineAtDecisions();
+
+    p.approve("user");
+
+    const store = (p as unknown as { snapshotStore: { committed: { truth: RuntimeState }[] } })
+      .snapshotStore;
+    const truth = store.committed[store.committed.length - 1]!.truth;
+    expect(truth.temporalFacts.find((f) => f.id === "tf-new")!.status).toBe("candidate");
+    expect(truth.temporalFacts.find((f) => f.id === "tf-old")!.validUntil).toBeNull();
   });
 });

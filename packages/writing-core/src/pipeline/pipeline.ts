@@ -38,6 +38,7 @@ import type {
   RuntimeStateDelta,
   SliceProvenance,
   StatePatchProposal,
+  TemporalFact,
   SourceKind,
   RepairLevel,
 } from "@muses/writing-contracts";
@@ -1849,6 +1850,35 @@ export class Pipeline {
       generatedBy: provenance,
     });
     const chapterNumber = this.chapter();
+    if (this.pendingStoryConflictDecisions.length > 0) {
+      const warnings = this.pendingProposal.storyConflictWarnings ?? [];
+      const upserts: TemporalFact[] = [];
+      for (const decision of this.pendingStoryConflictDecisions) {
+        const warning = warnings.find((w) => w.id === decision.warningId);
+        if (!warning) continue;
+        const oldId = warning.oldFactIds[0];
+        const newId = warning.newFactIds[0];
+        const oldFact = newState.temporalFacts.find((f) => f.id === oldId);
+        const newFactRec = newState.temporalFacts.find((f) => f.id === newId);
+        if (!oldFact || !newFactRec) continue;
+        upserts.push({
+          ...oldFact,
+          status: "superseded",
+          validUntil: newFactRec.validFrom - 1,
+        });
+        upserts.push({ ...newFactRec, status: "canonical" });
+      }
+      if (upserts.length > 0) {
+        newState = applyDelta(newState, {
+          chapter: chapterNumber,
+          summaryAppends: [],
+          summaryConsolidations: [],
+          notes: [],
+          temporalFactOps: { upsert: upserts, retract: [], expire: [] },
+        });
+      }
+      this.pendingStoryConflictDecisions = [];
+    }
     let intervalSuggestionEvent: Parameters<EventBus["emit"]>[0] | undefined;
     let committedContinuityReview: ContinuityAuditReview | undefined;
     if (this.pendingContinuityFailureCacheEntries.length > 0) {
