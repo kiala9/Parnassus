@@ -260,7 +260,7 @@ describe('continuity sidecar/writeback IPC', () => {
     expect(typeof Pipeline.prototype.ensureContinuityGateParked).toBe('function')
   })
 
-  it('parks a pending continuity gate through the legacy runtime park method when the public helper is absent', async () => {
+  it('does not park a coexisting continuity gate through the legacy runtime park method', async () => {
     let phase = 'awaiting_decisions'
     const pendingAudit = blockedContinuityReview({ reviewId: 'ca-legacy-runtime' })
     const legacyPark = vi.fn(() => {
@@ -292,13 +292,13 @@ describe('continuity sidecar/writeback IPC', () => {
       issueId: 'ci-sidecar',
     })).resolves.toBeUndefined()
 
-    expect(legacyPark).toHaveBeenCalledOnce()
+    expect(legacyPark).not.toHaveBeenCalled()
     expect(send).toHaveBeenCalledWith(
       'event:continuity-audit-gate',
       expect.objectContaining({
         runId: 'run-legacy-runtime',
         chapter: 12,
-        phase: 'awaiting_continuity_acceptance',
+        phase: 'awaiting_decisions',
         pending: expect.objectContaining({ reviewId: 'ca-legacy-runtime' }),
       }),
     )
@@ -886,6 +886,7 @@ type FullChapterPipeline = {
   caAttempt: ReturnType<typeof vi.fn>
   pendingAuditDecision: ReturnType<typeof vi.fn>
   requiresSecondConfirmation: ReturnType<typeof vi.fn>
+  continuitySettled: ReturnType<typeof vi.fn>
   confirmPendingAfterCaSettle: ReturnType<typeof vi.fn>
   ensureContinuityGateParked: ReturnType<typeof vi.fn>
   retryContinuityGate: ReturnType<typeof vi.fn>
@@ -1070,10 +1071,22 @@ function makeFullChapterPipeline(options: {
   let currentCandidateToken: CandidateToken | undefined
   let pendingContinuityAudit = options.sidecarGate?.pendingAudit
   let pendingContinuityFailure = options.sidecarGate?.pendingFailure
+  let continuitySkipped = false
+  let sidecarAttemptStatus: 'none' | 'running' | 'attached' | 'failed' =
+    options.sidecarGate ? 'attached' : 'none'
   let requiresSecondConfirmation = options.sidecarGate?.requiresSecondConfirmation ?? false
   let storyConflictDecisions = [...(options.storyConflictDecisions ?? [])]
   const hasPendingContinuityGate = (): boolean =>
     pendingContinuityAudit !== undefined || pendingContinuityFailure !== undefined
+  const continuityReviewSettled = (review: unknown): boolean => {
+    const candidate = review as Partial<ContinuityAuditReview>
+    const issues = Array.isArray(candidate.issues) ? candidate.issues : []
+    const acceptances = Array.isArray(candidate.acceptances) ? candidate.acceptances : []
+    const accepted = new Set(acceptances.map((acceptance) => acceptance.issueId))
+    return issues
+      .filter((issue) => issue.severity === 'block' || issue.severity === 'warn')
+      .every((issue) => accepted.has(issue.id))
+  }
   const transitionTo = (next: string): void => {
     const from = phase
     phase = next
@@ -1124,6 +1137,14 @@ function makeFullChapterPipeline(options: {
         : undefined
     )),
     requiresSecondConfirmation: vi.fn(() => requiresSecondConfirmation),
+    continuitySettled: vi.fn(() => {
+      if (pendingContinuityFailure !== undefined) return continuitySkipped
+      if (pendingContinuityAudit !== undefined) {
+        return continuityReviewSettled(pendingContinuityAudit)
+      }
+      if (!options.isContinuityAuditDue?.()) return true
+      return sidecarAttemptStatus === 'attached'
+    }),
     confirmPendingAfterCaSettle: vi.fn(),
     ensureContinuityGateParked: vi.fn(() => {
       if (hasPendingContinuityGate() && phase === 'awaiting_decisions') {
@@ -1131,14 +1152,13 @@ function makeFullChapterPipeline(options: {
       }
     }),
     retryContinuityGate: vi.fn(() => {
-      if (phase === 'awaiting_decisions') {
-        throw new Error(
-          'Illegal pipeline transition: awaiting_decisions -[user-invoke]-> awaiting_continuity_acceptance',
-        )
-      }
       pendingContinuityAudit = undefined
       pendingContinuityFailure = undefined
-      transitionTo('awaiting_continuity_acceptance')
+      continuitySkipped = false
+      sidecarAttemptStatus = 'running'
+      if (phase !== 'awaiting_decisions') {
+        transitionTo('awaiting_continuity_acceptance')
+      }
     }),
     rehydrateContinuityGate: vi.fn((input: {
       continuityReview: ContinuityAuditReview
@@ -1217,6 +1237,7 @@ function makeFullChapterPipeline(options: {
     }),
     skipContinuityGateOnce: vi.fn(() => {
       if (!pendingContinuityFailure) throw new Error('no pending continuity failure')
+      continuitySkipped = true
     }),
     runContinuityGate: vi.fn(async (
       preflightWarnings: StoryConflictWarning[],
@@ -1227,6 +1248,7 @@ function makeFullChapterPipeline(options: {
       preflightWarnings: StoryConflictWarning[],
       signal?: AbortSignal,
     ) => {
+      sidecarAttemptStatus = 'running'
       const result = options.runContinuitySidecar
         ? await options.runContinuitySidecar(token, preflightWarnings, signal)
         : {
@@ -1236,19 +1258,21 @@ function makeFullChapterPipeline(options: {
                   pendingAudit: options.sidecarGate.pendingAudit,
                   pendingFailure: options.sidecarGate.pendingFailure,
                   requiresSecondConfirmation: options.sidecarGate.requiresSecondConfirmation,
-                  phase: 'awaiting_continuity_acceptance',
                 }
               : {}),
           }
       if (Object.prototype.hasOwnProperty.call(result, 'pendingAudit')) {
         pendingContinuityAudit = result.pendingAudit
+        continuitySkipped = false
       }
       if (Object.prototype.hasOwnProperty.call(result, 'pendingFailure')) {
         pendingContinuityFailure = result.pendingFailure
+        continuitySkipped = false
       }
       if (result.requiresSecondConfirmation !== undefined) {
         requiresSecondConfirmation = result.requiresSecondConfirmation
       }
+      sidecarAttemptStatus = result.pendingFailure !== undefined ? 'failed' : 'attached'
       if (result.phase) {
         transitionTo(result.phase)
       }
@@ -1460,6 +1484,14 @@ async function waitForContinuityGatePending(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
   throw new Error('timed out waiting for event:continuity-audit-gate')
+}
+
+async function waitForReviseGateContinuitySettled(): Promise<void> {
+  for (let i = 0; i < 50; i += 1) {
+    if (findLastBroadcastPayload('event:revise-gate-pending')?.continuitySettled) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('timed out waiting for continuitySettled revise-gate-pending')
 }
 
 async function waitForReviseCall(pipeline: FullChapterPipeline): Promise<void> {
@@ -1694,7 +1726,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readMeta(runId).status).toBe("completed")
   })
 
-  it("waits for a blocked sidecar continuity gate before completing the run", async () => {
+  it("keeps a blocked sidecar continuity gate beside the revise gate before completing", async () => {
     const store = new InMemoryRunArchiveStore()
     const sidecarReview = {
       reviewId: 'car-blocked',
@@ -1717,14 +1749,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
         promptVersion: '0.1.0',
         generatedAt: '2026-06-06T00:00:00.000Z',
       },
-      acceptances: [
-        {
-          issueId: 'ci-sidecar',
-          decision: 'accepted',
-          acceptedAtChapter: 12,
-          createdAt: '2026-06-06T00:01:00.000Z',
-        },
-      ],
+      acceptances: [],
     }
     const pipeline = makeFullChapterPipeline({
       store,
@@ -1740,10 +1765,29 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const begin = handlers.get("pipeline:begin-chapter-full-run")!
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+    expect(pipeline.phase()).toBe('awaiting_decisions')
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      continuitySettled: false,
+    })
     expect(findBroadcastPayload('event:run-ended')).toBeUndefined()
 
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
-    await resolveContinuityGate(null, { runId, action: 'approve' })
+    await resolveContinuityGate(null, {
+      runId,
+      action: 'accept-issue',
+      issueId: 'ci-sidecar',
+      note: 'accepted by author',
+    })
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      continuitySettled: true,
+    })
+    expect(findBroadcastPayload('event:run-ended')).toBeUndefined()
+
+    const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
+    await resolveReviseGate(null, { runId, action: "skip" })
     await waitForRunEnded()
 
     expect(pipeline.confirmPendingAfterCaSettle).toHaveBeenCalledWith(
@@ -1774,14 +1818,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
                 generatedAt: '2026-06-06T00:00:00.000Z',
               },
             },
-            phase: 'awaiting_continuity_acceptance',
           }
         }
         return {
           attached: true,
           pendingAudit: undefined,
           pendingFailure: undefined,
-          phase: 'awaiting_continuity_acceptance',
         }
       },
     })
@@ -1793,6 +1835,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await resolveContinuityGate(null, { runId, action: 'retry' })
     await waitForReviseGatePending()
+    await waitForReviseGateContinuitySettled()
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
     await resolveReviseGate(null, { runId, action: "skip" })
     await waitForRunEnded()
@@ -1802,7 +1845,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readMeta(runId).status).toBe("completed")
   })
 
-  it('parks a blocked-review sidecar gate before approve after audit phase lag', async () => {
+  it('coexists a blocked-review sidecar gate with revise after audit phase lag', async () => {
     const store = new InMemoryRunArchiveStore()
     let resolveSidecar:
       | ((result: {
@@ -1837,22 +1880,23 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const begin = handlers.get('pipeline:begin-chapter-full-run')!
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForContinuityGatePending()
+    await waitForReviseGatePending()
 
-    expect(pipeline.ensureContinuityGateParked).toHaveBeenCalled()
-    expect(pipeline.phase()).toBe('awaiting_continuity_acceptance')
-    expect(findBroadcastPayload('event:revise-gate-pending')).toBeUndefined()
+    expect(pipeline.ensureContinuityGateParked).not.toHaveBeenCalled()
+    expect(pipeline.phase()).toBe('awaiting_decisions')
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      continuitySettled: true,
+    })
     expect(findBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
       runId,
       chapter: 12,
-      phase: 'awaiting_continuity_acceptance',
+      phase: 'awaiting_decisions',
       pending: expect.objectContaining({ reviewId: 'ca-audit-lag' }),
     })
 
-    const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
-    await expect(resolveContinuityGate(
-      null,
-      { runId, action: 'approve' },
-    )).resolves.toBeUndefined()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.confirmPendingAfterCaSettle).toHaveBeenCalledWith(
@@ -1861,7 +1905,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readMeta(runId).status).toBe('completed')
   })
 
-  it('parks a provider-failure sidecar gate before skip-once after audit phase lag', async () => {
+  it('keeps a provider-failure sidecar gate beside revise until skip-once settles it', async () => {
     const store = new InMemoryRunArchiveStore()
     let resolveSidecar:
       | ((result: {
@@ -1893,25 +1937,41 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const begin = handlers.get('pipeline:begin-chapter-full-run')!
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForContinuityGatePending()
+    await waitForReviseGatePending()
 
-    expect(pipeline.ensureContinuityGateParked).toHaveBeenCalled()
-    expect(pipeline.phase()).toBe('awaiting_continuity_acceptance')
-    expect(findBroadcastPayload('event:revise-gate-pending')).toBeUndefined()
+    expect(pipeline.ensureContinuityGateParked).not.toHaveBeenCalled()
+    expect(pipeline.phase()).toBe('awaiting_decisions')
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      continuitySettled: false,
+    })
     expect(findBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
       runId,
       chapter: 12,
-      phase: 'awaiting_continuity_acceptance',
+      phase: 'awaiting_decisions',
       pending: expect.objectContaining({
         failureClass: 'provider_failure',
         reason: "Cannot read properties of undefined (reading 'length')",
       }),
     })
 
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await expect(resolveReviseGate(null, { runId, action: 'skip' })).rejects.toThrow(
+      /continuity/i,
+    )
+
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await expect(resolveContinuityGate(
       null,
       { runId, action: 'skip-once', reason: 'continue despite sidecar crash' },
     )).resolves.toBeUndefined()
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      continuitySettled: true,
+    })
+    expect(findBroadcastPayload('event:run-ended')).toBeUndefined()
+
+    await resolveReviseGate(null, { runId, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.skipContinuityGateOnce).toHaveBeenCalledWith(
@@ -1920,7 +1980,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readMeta(runId).status).toBe('completed')
   })
 
-  it('parks a provider-failure sidecar gate before retry after audit phase lag', async () => {
+  it('reruns a provider-failure sidecar gate without leaving the revise gate', async () => {
     const store = new InMemoryRunArchiveStore()
     let sidecarCalls = 0
     let resolveSidecar:
@@ -1945,7 +2005,6 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
           attached: true,
           pendingAudit: undefined,
           pendingFailure: undefined,
-          phase: 'awaiting_continuity_acceptance',
         }
       },
       audit: async () => {
@@ -1963,12 +2022,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForContinuityGatePending()
 
-    expect(pipeline.ensureContinuityGateParked).toHaveBeenCalled()
-    expect(pipeline.phase()).toBe('awaiting_continuity_acceptance')
+    expect(pipeline.ensureContinuityGateParked).not.toHaveBeenCalled()
+    expect(pipeline.phase()).toBe('awaiting_decisions')
     expect(findBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
       runId,
       chapter: 12,
-      phase: 'awaiting_continuity_acceptance',
+      phase: 'awaiting_decisions',
       pending: expect.objectContaining({ failureClass: 'provider_failure' }),
     })
 
@@ -1978,6 +2037,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       { runId, action: 'retry' },
     )).resolves.toBeUndefined()
     await waitForReviseGatePending()
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      continuitySettled: true,
+    })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await resolveReviseGate(null, { runId, action: 'skip' })
@@ -3034,7 +3097,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
   })
 
-  it('takeover surfaces a parked continuity sidecar gate before awaiting revise action', async () => {
+  it('takeover surfaces coexisting continuity and revise gates before awaiting revise action', async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -3068,15 +3131,20 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       degraded: true,
     })
     await waitForContinuityGatePending()
-    expect(findBroadcastPayload('event:revise-gate-pending')).toBeUndefined()
+    await waitForReviseGatePending()
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId: 'gate-sidecar-blocked',
+      continuitySettled: true,
+    })
     expect(findBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
       runId: 'gate-sidecar-blocked',
       chapter: 12,
+      phase: 'awaiting_decisions',
       pending: expect.objectContaining({ reviewId: 'ca-sidecar-blocked' }),
     })
 
-    const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
-    await resolveContinuityGate(null, { runId: 'gate-sidecar-blocked', action: 'approve' })
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId: 'gate-sidecar-blocked', action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta('gate-sidecar-blocked').status).toBe('completed')
@@ -3123,16 +3191,20 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       attached: true,
       pendingAudit: blockedContinuityReview({ reviewId: 'ca-sidecar-delayed' }),
       requiresSecondConfirmation: true,
-      phase: 'awaiting_continuity_acceptance',
     })
     await waitForContinuityGatePending()
 
     expect(findBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
       runId: 'gate-sidecar-delayed',
+      phase: 'awaiting_decisions',
       pending: expect.objectContaining({ reviewId: 'ca-sidecar-delayed' }),
     })
-    const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
-    await resolveContinuityGate(null, { runId: 'gate-sidecar-delayed', action: 'approve' })
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId: 'gate-sidecar-delayed',
+      continuitySettled: true,
+    })
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId: 'gate-sidecar-delayed', action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta('gate-sidecar-delayed').status).toBe('completed')

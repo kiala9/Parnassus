@@ -299,8 +299,10 @@ function replayPendingGateForStatus(
 ): void {
   if (run.kind !== 'chapter') return
   if (phase === 'awaiting_decisions') {
-    const payload = pendingReviseGatePayloads.get(run.runId)
-    if (payload) send(null, 'event:revise-gate-pending', payload)
+    const revisePayload = pendingReviseGatePayloads.get(run.runId)
+    if (revisePayload) send(null, 'event:revise-gate-pending', revisePayload)
+    const continuityPayload = pendingContinuityGatePayloads.get(run.runId)
+    if (continuityPayload) send(null, 'event:continuity-audit-gate', continuityPayload)
     return
   }
   if (phase === 'awaiting_continuity_acceptance') {
@@ -322,6 +324,7 @@ interface PipelineWithContinuity {
   readonly continuitySkipReason: string | undefined
   continuityAuditIntervalChapters: number
   isContinuityAuditDue(): boolean
+  continuitySettled(): boolean
   continuityAuditWindow(): { from: number; to: number }
   runContinuityGate(
     preflightWarnings: StoryConflictWarning[],
@@ -1079,8 +1082,22 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:resolve-revise-gate'],
     ): Promise<void> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
       const resolver = pendingReviseGates.get(input.runId)
       if (!resolver) throw new Error('no pending gate')
+      const payload = pendingReviseGatePayloads.get(input.runId)
+      if (
+        input.action === 'skip'
+        && payload?.continuityAuditDue
+        && !continuitySettledForReviseGate(current.pipeline, true)
+      ) {
+        refreshReviseGateContinuityState(input.runId, null, current.pipeline)
+        throw new Error('pipeline:resolve-revise-gate: continuity gate is not settled')
+      }
+      if (input.action === 'skip' && payload?.continuityAuditDue) {
+        confirmSettledSidecarDecisionIfNeeded(current.pipeline)
+      }
       clearPendingReviseGate(input.runId)
       resolver(input.action)
     },
@@ -1168,42 +1185,42 @@ export function registerPipelineHandlers(
         if (!input.issueId) throw new Error('issueId required')
         pipeline.acceptContinuityIssue(input.issueId, input.note)
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+        refreshReviseGateContinuityState(input.runId, null, pipeline)
       } else if (input.action === 'revoke-issue') {
         if (!input.issueId) throw new Error('issueId required')
         pipeline.revokeContinuityAcceptance(input.issueId)
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+        refreshReviseGateContinuityState(input.runId, null, pipeline)
       } else if (input.action === 'accept-all-warn') {
         pipeline.acceptAllWarnContinuity()
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+        refreshReviseGateContinuityState(input.runId, null, pipeline)
       } else if (input.action === 'skip-once') {
         if (!input.reason) throw new Error('reason required')
         pipeline.skipContinuityGateOnce(input.reason)
-        if (pipeline.phase() !== 'applying' && pipeline.phase() !== 'completed') {
-          pipeline.approve('user')
-        }
         const resolver = pendingContinuityGates.get(input.runId)
         if (resolver) {
           clearPendingContinuityGate(input.runId)
           resolver('approve')
         }
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+        refreshReviseGateContinuityState(input.runId, null, pipeline)
       } else if (input.action === 'retry') {
-        parkContinuityGateIfPending(pipeline)
         pipeline.retryContinuityGate()
         const resolver = pendingContinuityGates.get(input.runId)
         if (resolver) {
           clearPendingContinuityGate(input.runId)
           resolver('retry')
         }
+        refreshReviseGateContinuityState(input.runId, null, pipeline)
       } else if (input.action === 'approve') {
-        confirmSettledSidecarDecisionIfNeeded(pipeline)
-        pipeline.approve('user')
         const resolver = pendingContinuityGates.get(input.runId)
         if (resolver) {
           clearPendingContinuityGate(input.runId)
           resolver('approve')
         }
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+        refreshReviseGateContinuityState(input.runId, null, pipeline)
       }
     },
   )
@@ -2453,9 +2470,10 @@ export async function runFullChapter(
         ),
       }
     }
-    const settleContinuitySidecar = async (
+    let continuitySidecarMonitor: Promise<void> | undefined
+    const monitorContinuitySidecar = async (
       job: ContinuitySidecarJob,
-    ): Promise<boolean> => {
+    ): Promise<void> => {
       const continuityPipeline = pipeline as unknown as PipelineWithContinuity
       let sidecarPromise = job.promise
       for (;;) {
@@ -2464,12 +2482,12 @@ export async function runFullChapter(
         if (!sidecarResult.attached && !gatePending) {
           throw new Error('Continuity sidecar did not attach to the current candidate')
         }
-        if (!gatePending) return true
+        refreshReviseGateContinuityState(runId, win, pipeline)
+        if (!gatePending) return
 
         const decision = await waitForContinuityGate(runId, win, pipeline, input.chapter)
-        if (decision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
-          return false
-        }
+        refreshReviseGateContinuityState(runId, win, pipeline)
+        if (decision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) return
         if (decision === 'retry') {
           sidecarPromise = callPipeline(() =>
             continuityPipeline.runContinuitySidecar(
@@ -2478,10 +2496,26 @@ export async function runFullChapter(
               signal,
             ),
           )
+          refreshReviseGateContinuityState(runId, win, pipeline)
           continue
         }
-        return true
+        return
       }
+    }
+    const ensureContinuitySidecarMonitor = (job: ContinuitySidecarJob): Promise<void> => {
+      if (!continuitySidecarMonitor) {
+        continuitySidecarMonitor = monitorContinuitySidecar(job).catch((error) => {
+          if (errorReported || abortedRunIds.has(runId)) return
+          errorReported = true
+          broadcast(win, 'event:run-error', {
+            runId,
+            phase: safePhase(pipeline),
+            message: messageFromUnknown(error),
+            retriable: isRetriableError(error),
+          })
+        })
+      }
+      return continuitySidecarMonitor
     }
 
     // ── audit + user-driven revise loop (Bug 3+4 fix) ─────────────────
@@ -2589,6 +2623,7 @@ export async function runFullChapter(
       if (emitAbortIfRequested(runId, win, pipeline)) return
 
       continuitySidecar = startContinuitySidecar(rounds.length)
+      continuitySidecarMonitor = undefined
       currentAudit = await auditChapter(
         pipeline,
         input,
@@ -2613,14 +2648,7 @@ export async function runFullChapter(
       }
       const sidecarForGate = continuitySidecar
       if (sidecarForGate && continuityGateIsPending(pipeline)) {
-        const settled = await settleContinuitySidecar(sidecarForGate)
-        if (!settled) return
-        continuitySidecar = undefined
-        if (pipeline.phase() === 'applying' || pipeline.phase() === 'completed') {
-          break
-        }
-        restoreRound(currentIndex)
-        continue
+        void ensureContinuitySidecarMonitor(sidecarForGate)
       }
       const view = reviseGateView(rounds, currentIndex)
       let gateDecision: GateDecision
@@ -2642,17 +2670,7 @@ export async function runFullChapter(
             sidecarForGate.promise.then(() => ({ kind: 'sidecar' as const })),
           ])
           if (first.kind === 'sidecar') {
-            if (continuityGateIsPending(pipeline)) {
-              clearPendingReviseGate(runId)
-              const settled = await settleContinuitySidecar(sidecarForGate)
-              if (!settled) return
-              continuitySidecar = undefined
-              if (pipeline.phase() === 'applying' || pipeline.phase() === 'completed') {
-                break
-              }
-              restoreRound(currentIndex)
-              continue
-            }
+            void ensureContinuitySidecarMonitor(sidecarForGate)
             gateDecision = await gatePromise
           } else {
             gateDecision = first.decision
@@ -2697,10 +2715,6 @@ export async function runFullChapter(
         continue
       }
       if (gateDecision !== 'run') {
-        if (sidecarForGate) {
-          const settled = await settleContinuitySidecar(sidecarForGate)
-          if (!settled) return
-        }
         break // 'skip' → accept the current draft
       }
 
@@ -3023,7 +3037,6 @@ function broadcastContinuityGateState(
   chapter: number,
 ): RendererEvents['event:continuity-audit-gate'] {
   const p = pipeline as unknown as PipelineWithContinuity
-  parkContinuityGateIfPending(pipeline)
   const pending = p.pendingContinuityAudit ?? p.pendingContinuityFailure
   const payload: RendererEvents['event:continuity-audit-gate'] = {
     runId,
@@ -3035,6 +3048,23 @@ function broadcastContinuityGateState(
     pendingContinuityGatePayloads.set(runId, payload)
   }
   broadcast(win, 'event:continuity-audit-gate', payload)
+  return payload
+}
+
+function refreshReviseGateContinuityState(
+  runId: string,
+  win: BrowserWindow | null,
+  pipeline: Pipeline,
+): RendererEvents['event:revise-gate-pending'] | undefined {
+  const existing = pendingReviseGatePayloads.get(runId)
+  if (!existing) return undefined
+  const payload: RendererEvents['event:revise-gate-pending'] = {
+    ...existing,
+    pendingDecisions: snapshotStoryConflictDecisions(pipeline),
+    continuitySettled: continuitySettledForReviseGate(pipeline, existing.continuityAuditDue),
+  }
+  pendingReviseGatePayloads.set(runId, payload)
+  broadcast(win, 'event:revise-gate-pending', payload)
   return payload
 }
 
@@ -3153,26 +3183,6 @@ function continuitySettledForReviseGate(
   }
   if (!continuityAuditDue) return true
   return false
-}
-
-function parkContinuityGateIfPending(pipeline: Pipeline): void {
-  if (!continuityGateIsPending(pipeline)) return
-
-  const p = pipeline as unknown as Partial<Pick<PipelineWithContinuity, 'ensureContinuityGateParked'>>
-    & { parkAtContinuityAcceptance?: () => void }
-  if (typeof p.ensureContinuityGateParked === 'function') {
-    p.ensureContinuityGateParked.call(pipeline)
-    return
-  }
-  const phase = pipeline.phase()
-  if (phase === 'awaiting_continuity_acceptance') return
-  if (phase === 'awaiting_decisions' && typeof p.parkAtContinuityAcceptance === 'function') {
-    p.parkAtContinuityAcceptance.call(pipeline)
-    return
-  }
-  throw new Error(
-    '[continuity-gate] @muses/writing-core runtime is out of date; run pnpm --filter @muses/writing-core build and fully restart Electron.',
-  )
 }
 
 function confirmSettledSidecarDecisionIfNeeded(pipeline: Pipeline): void {
