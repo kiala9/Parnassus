@@ -311,6 +311,16 @@ interface GateTakeoverCandidate {
   readonly attempt: number
 }
 
+interface GateReentryCandidate {
+  readonly kind: 'gate-reentry'
+  readonly meta: RunMeta
+  readonly fromStage: PipelinePhase
+  readonly resume: ResumePlan
+  readonly previousAttempt: number
+  readonly nextAttempt: number
+  readonly degraded: boolean
+}
+
 interface WorkerTakeoverCandidate {
   readonly kind: 'resume' | 'retry'
   readonly meta: RunMeta
@@ -321,7 +331,7 @@ interface WorkerTakeoverCandidate {
   readonly degraded: boolean
 }
 
-type TakeoverCandidate = GateTakeoverCandidate | WorkerTakeoverCandidate
+type TakeoverCandidate = GateTakeoverCandidate | GateReentryCandidate | WorkerTakeoverCandidate
 
 function buildTakeoverCandidate(
   store: RunArchiveStore,
@@ -332,6 +342,25 @@ function buildTakeoverCandidate(
 
   if (isTakeoverGatePhase(fromStage)) {
     const checkpoints = store.readCheckpoints(meta.runId)
+    try {
+      const resumeStage: PipelinePhase = 'auditing'
+      const resume = buildResumeFromCheckpoints(store, meta.runId, resumeStage)
+      const checkpoint = latestCheckpoint(checkpoints, stageProductKind(resumeStage))
+      const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+      return {
+        kind: 'gate-reentry',
+        meta,
+        fromStage: resumeStage,
+        resume,
+        previousAttempt: nextAttempt - 1,
+        nextAttempt,
+        degraded: true,
+      }
+    } catch {
+      // Old/incomplete staged gate archives may not have enough checkpoints to
+      // safely re-enter the pipeline. Return a read-only surface instead of
+      // manufacturing a half-live gate with no downstream continuation.
+    }
     const lastCheckpoint = checkpoints[checkpoints.length - 1]
     return {
       kind: 'gate',
@@ -657,9 +686,9 @@ export function registerPipelineHandlers(
           fromStage: candidate.fromStage,
           previousAttempt: candidate.previousAttempt,
           nextAttempt: candidate.nextAttempt,
-          preRunEvent: candidate.kind === 'resume'
-            ? { kind: 'resume', degraded: candidate.degraded }
-            : { kind: 'retry' },
+          preRunEvent: candidate.kind === 'retry'
+            ? { kind: 'retry' }
+            : { kind: 'resume', degraded: candidate.degraded },
         })
 
         result = {
