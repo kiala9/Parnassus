@@ -2580,6 +2580,116 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
   })
 
+  it('stages coexisting revise and continuity gates on a cancelled decision run', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const continuityReview = blockedContinuityReview({
+      reviewId: 'ca-coexisting-staged',
+      acceptances: [],
+    })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      sidecarGate: {
+        pendingAudit: continuityReview,
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+    await handlers.get('pipeline:abort')!(null, undefined)
+    await waitForRunEnded()
+
+    const gateSurface = store.readMeta(runId).staged?.gateSurface as {
+      kind?: unknown
+      reviseGate?: RendererEvents['event:revise-gate-pending']
+      continuityGate?: RendererEvents['event:continuity-audit-gate']
+      continuitySettled?: unknown
+    } | undefined
+    expect(gateSurface).toMatchObject({
+      kind: 'coexisting-gates',
+      continuitySettled: false,
+      reviseGate: expect.objectContaining({
+        runId,
+        chapter: 12,
+        continuitySettled: false,
+      }),
+      continuityGate: expect.objectContaining({
+        runId,
+        chapter: 12,
+        phase: 'awaiting_decisions',
+        pending: expect.objectContaining({ reviewId: 'ca-coexisting-staged' }),
+      }),
+    })
+    expect(findBroadcastPayload('event:run-staged')?.gateSurface).toMatchObject({
+      kind: 'coexisting-gates',
+      continuitySettled: false,
+    })
+  })
+
+  it('takeover restores an archived coexisting gate surface without rerun', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+    const runId = 'coexisting-static'
+    const gateSurface = {
+      kind: 'coexisting-gates',
+      continuitySettled: false,
+      reviseGate: {
+        runId,
+        chapter: 12,
+        auditReport: {
+          moduleResults: [],
+          totalIssues: 0,
+          passed: true,
+          overallScore: 90,
+          severityCounts: { block: 0, warn: 0, info: 0 },
+        },
+        storyConflictWarnings: [],
+        pendingDecisions: [],
+        riskBrief: { riskLevel: 'low', reasons: [] },
+        continuitySettled: false,
+        continuityAuditDue: true,
+        suggestedReviseMode: 'instruct',
+      },
+      continuityGate: {
+        runId,
+        chapter: 12,
+        phase: 'awaiting_decisions',
+        pending: blockedContinuityReview({ reviewId: 'ca-static-coexisting' }),
+      },
+    }
+
+    store.beginRun(stagedRunMeta({
+      runId,
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+      gateSurface,
+    }))
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      degraded: boolean
+      gateSurface?: unknown
+    }
+
+    expect(result).toMatchObject({
+      runId,
+      phase: 'awaiting_decisions',
+      degraded: false,
+      gateSurface,
+    })
+    expect(pipeline.audit).not.toHaveBeenCalled()
+    expect(pipeline.runContinuitySidecar).not.toHaveBeenCalled()
+  })
+
   it('stages a chapter run after a non-abort stage error', async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({

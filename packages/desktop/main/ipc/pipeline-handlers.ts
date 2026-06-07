@@ -76,6 +76,7 @@ import type {
   LogLine,
   PipelineStatus,
   RendererEvents,
+  CoexistingGateSurface,
 } from '../../shared/ipc-contract'
 import { RunRecorder } from './run-recorder.js'
 import {
@@ -201,7 +202,14 @@ function currentStoryConflictWarnings(pipeline: Pipeline): ReadonlyArray<StoryCo
 
 function storyConflictDecisionsFromGateSurface(surface: unknown): StoryConflictDecisionSnapshot {
   if (typeof surface !== 'object' || surface === null) return []
-  const pending = (surface as { pendingDecisions?: unknown }).pendingDecisions
+  const surfaceRecord = surface as { kind?: unknown; reviseGate?: unknown; pendingDecisions?: unknown }
+  const decisionSurface =
+    surfaceRecord.kind === 'coexisting-gates'
+      && typeof surfaceRecord.reviseGate === 'object'
+      && surfaceRecord.reviseGate !== null
+      ? surfaceRecord.reviseGate as { pendingDecisions?: unknown }
+      : surfaceRecord
+  const pending = decisionSurface.pendingDecisions
   if (!Array.isArray(pending)) return []
   return pending
     .filter((candidate): candidate is { warningId: string; action: 'accept-new' } => {
@@ -1090,7 +1098,7 @@ export function registerPipelineHandlers(
       if (
         input.action === 'skip'
         && payload?.continuityAuditDue
-        && !continuitySettledForReviseGate(current.pipeline, true)
+        && !continuitySettledForReviseGate(current.pipeline, payload.continuityAuditDue)
       ) {
         refreshReviseGateContinuityState(input.runId, null, current.pipeline)
         throw new Error('pipeline:resolve-revise-gate: continuity gate is not settled')
@@ -2885,8 +2893,18 @@ export async function runFullChapter(
           safePhase(pipeline),
           'pipeline run stopped before completion',
         )
-        const infoWithReviseSurface = attachReviseGateSurface(
+        const infoWithCoexistingSurface = attachCoexistingGateSurface(
           info,
+          pipeline,
+          runId,
+          input.chapter,
+          currentAudit,
+          currentProposal,
+          rounds,
+          currentIndex,
+        )
+        const infoWithReviseSurface = attachReviseGateSurface(
+          infoWithCoexistingSurface,
           pipeline,
           runId,
           input.chapter,
@@ -3078,6 +3096,10 @@ function buildTakeoverGateSurface(store: RunArchiveStore, meta: RunMeta): unknow
   return meta.staged ?? null
 }
 
+// Pure-revise archives can reconstruct a revise gate from round checkpoints.
+// Coexisting continuity+revise archives must persist an explicit composite
+// gateSurface because the continuity pending payload is not derivable from
+// revise-history checkpoints alone.
 function buildArchivedReviseGateSurface(
   store: RunArchiveStore,
   meta: RunMeta,
@@ -3117,22 +3139,98 @@ function attachReviseGateSurface(
   if (info.gateSurface !== undefined || info.phase !== 'awaiting_decisions') {
     return info
   }
-  if (currentAudit === undefined || currentProposal === undefined) return info
-  const view = reviseGateView(rounds, currentIndex)
-  const storyConflicts = proposalStoryConflicts(currentProposal)
+  const gateSurface = buildLiveReviseGateSurface(
+    pipeline,
+    runId,
+    chapter,
+    currentAudit,
+    currentProposal,
+    rounds,
+    currentIndex,
+  )
+  if (!gateSurface) return info
   return {
     ...info,
-    gateSurface: {
-      runId,
-      chapter,
-      auditReport: buildAuditGateSummary(currentAudit, view.prev, view.best),
-      storyConflictWarnings: storyConflicts.storyConflictWarnings,
-      pendingDecisions: snapshotStoryConflictDecisions(pipeline),
-      riskBrief: storyConflicts.riskBrief,
-      continuitySettled: continuitySettledForReviseGate(pipeline, pipeline.isContinuityAuditDue()),
-      continuityAuditDue: pipeline.isContinuityAuditDue(),
-      suggestedReviseMode: 'instruct',
-    },
+    gateSurface,
+  }
+}
+
+function attachCoexistingGateSurface(
+  info: RunStagedInfo,
+  pipeline: Pipeline,
+  runId: string,
+  chapter: number,
+  currentAudit: AuditReport | undefined,
+  currentProposal: unknown,
+  rounds: readonly RoundSnapshot[],
+  currentIndex: number,
+): RunStagedInfo {
+  if (info.gateSurface !== undefined || info.phase !== 'awaiting_decisions') {
+    return info
+  }
+  const reviseGate = buildLiveReviseGateSurface(
+    pipeline,
+    runId,
+    chapter,
+    currentAudit,
+    currentProposal,
+    rounds,
+    currentIndex,
+  )
+  const continuityGate = buildContinuityGatePayload(pipeline, runId, chapter)
+  if (!reviseGate || !continuityGate) return info
+  const continuitySettled = reviseGate.continuitySettled
+  const gateSurface: CoexistingGateSurface = {
+    kind: 'coexisting-gates',
+    reviseGate: { ...reviseGate, continuitySettled },
+    continuityGate,
+    continuitySettled,
+  }
+  return {
+    ...info,
+    gateSurface,
+  }
+}
+
+function buildLiveReviseGateSurface(
+  pipeline: Pipeline,
+  runId: string,
+  chapter: number,
+  currentAudit: AuditReport | undefined,
+  currentProposal: unknown,
+  rounds: readonly RoundSnapshot[],
+  currentIndex: number,
+): RendererEvents['event:revise-gate-pending'] | undefined {
+  if (currentAudit === undefined || currentProposal === undefined) return undefined
+  const view = reviseGateView(rounds, currentIndex)
+  const storyConflicts = proposalStoryConflicts(currentProposal)
+  const continuityAuditDue = pipeline.isContinuityAuditDue()
+  return {
+    runId,
+    chapter,
+    auditReport: buildAuditGateSummary(currentAudit, view.prev, view.best),
+    storyConflictWarnings: storyConflicts.storyConflictWarnings,
+    pendingDecisions: snapshotStoryConflictDecisions(pipeline),
+    riskBrief: storyConflicts.riskBrief,
+    continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
+    continuityAuditDue,
+    suggestedReviseMode: 'instruct',
+  }
+}
+
+function buildContinuityGatePayload(
+  pipeline: Pipeline,
+  runId: string,
+  chapter: number,
+): RendererEvents['event:continuity-audit-gate'] | undefined {
+  const p = pipeline as unknown as PipelineWithContinuity
+  const pending = p.pendingContinuityAudit ?? p.pendingContinuityFailure
+  if (pending === undefined) return undefined
+  return {
+    runId,
+    chapter,
+    phase: pipeline.phase(),
+    pending,
   }
 }
 
@@ -3146,8 +3244,8 @@ function attachContinuityGateSurface(
     return info
   }
   const p = pipeline as unknown as PipelineWithContinuity
-  const pending = p.pendingContinuityAudit ?? p.pendingContinuityFailure
-  if (pending === undefined) return info
+  const gatePayload = buildContinuityGatePayload(pipeline, runId, chapter)
+  if (!gatePayload) return info
   const sidecarAttempt = p.caAttempt()
   const source: ContinuityGateSource = sidecarAttempt !== undefined
     ? 'sidecar'
@@ -3160,7 +3258,7 @@ function attachContinuityGateSurface(
       phase: info.phase,
       source,
       requiresSecondConfirmation: p.requiresSecondConfirmation(),
-      pending,
+      pending: gatePayload.pending,
     },
   }
 }

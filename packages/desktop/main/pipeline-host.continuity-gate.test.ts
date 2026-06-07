@@ -3,7 +3,6 @@ import {
   beginFullRun,
   cleanupPipelineHarness,
   createCurrentPipelineBook,
-  eventPayloads,
   invokeIpc,
   makeRuntimeStateWithSummaries,
   resetPipelineHarness,
@@ -22,7 +21,7 @@ describe('pipeline host continuity audit gate', () => {
     await cleanupPipelineHarness()
   })
 
-  it('completes the parked run when a blocked continuity gate is accepted then approved', async () => {
+  it('completes the coexisting run when a blocked continuity gate is accepted then revise-approved', async () => {
     const { runtime } = await createCurrentPipelineBook({
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 1,
@@ -40,9 +39,9 @@ describe('pipeline host continuity audit gate', () => {
     const { runId } = await beginFullRun({ chapter: 1, tag: 'opening' })
     await waitForEvent(
       'event:revise-gate-pending',
-      (payload) => payload.runId === runId,
+      (payload) => payload.runId === runId && payload.continuitySettled === false,
     )
-    await resolveReviseGate({ runId, action: 'skip' })
+    await expect(resolveReviseGate({ runId, action: 'skip' })).rejects.toThrow(/continuity/i)
     const gate = await waitForEvent(
       'event:continuity-audit-gate',
       (payload) => payload.runId === runId && payload.pending !== undefined,
@@ -51,7 +50,7 @@ describe('pipeline host continuity audit gate', () => {
     expect(gate).toMatchObject({
       runId,
       chapter: 1,
-      phase: 'awaiting_continuity_acceptance',
+      phase: 'awaiting_decisions',
     })
     await resolveContinuityGate({
       runId,
@@ -59,16 +58,20 @@ describe('pipeline host continuity audit gate', () => {
       issueId: 'ci-block',
       note: 'author accepts the risk',
     })
+    await waitForEvent(
+      'event:revise-gate-pending',
+      (payload) => payload.runId === runId && payload.continuitySettled === true,
+    )
     await resolveContinuityGate({ runId, action: 'approve' })
+    await resolveReviseGate({ runId, action: 'skip' })
 
     await expect(waitForRunCompleted(runId)).resolves.toMatchObject({
       runId,
       chapter: 1,
     })
-    expect(lastContinuityGate(runId)?.pending).toBeUndefined()
   })
 
-  it('completes the parked run when a failed continuity gate is skipped once', async () => {
+  it('completes the coexisting run when a failed continuity gate is skipped once then revise-approved', async () => {
     const { runtime } = await createCurrentPipelineBook({
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 1,
@@ -83,9 +86,9 @@ describe('pipeline host continuity audit gate', () => {
     const { runId } = await beginFullRun({ chapter: 1, tag: 'opening' })
     await waitForEvent(
       'event:revise-gate-pending',
-      (payload) => payload.runId === runId,
+      (payload) => payload.runId === runId && payload.continuitySettled === false,
     )
-    await resolveReviseGate({ runId, action: 'skip' })
+    await expect(resolveReviseGate({ runId, action: 'skip' })).rejects.toThrow(/continuity/i)
     const gate = await waitForEvent(
       'event:continuity-audit-gate',
       (payload) => payload.runId === runId && payload.pending !== undefined,
@@ -100,12 +103,16 @@ describe('pipeline host continuity audit gate', () => {
       action: 'skip-once',
       reason: 'continue this chapter',
     })
+    await waitForEvent(
+      'event:revise-gate-pending',
+      (payload) => payload.runId === runId && payload.continuitySettled === true,
+    )
+    await resolveReviseGate({ runId, action: 'skip' })
 
     await expect(waitForRunCompleted(runId)).resolves.toMatchObject({
       runId,
       chapter: 1,
     })
-    expect(lastContinuityGate(runId)?.pending).toBeUndefined()
   })
 
   it('accepts a pending interval suggestion through continuity IPC', async () => {
@@ -157,12 +164,4 @@ function makeBlockingContinuityIssue(): Record<string, unknown> {
     evidence: [{ chapter: 1, source: 'summary', quote: 'jump' }],
     suggestedAction: 'Accept or rewrite the transition.',
   }
-}
-
-function lastContinuityGate(runId: string):
-  | { pending: unknown }
-  | undefined {
-  return eventPayloads('event:continuity-audit-gate')
-    .filter((payload) => payload.runId === runId)
-    .at(-1)
 }
