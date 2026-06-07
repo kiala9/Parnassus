@@ -1,10 +1,5 @@
 import type { StoryConflictWarning } from '@muses/writing-contracts'
 import {
-  IconCheck,
-  IconHistory,
-  IconHexagon,
-  IconEdit,
-  IconX,
   IconQuote,
   IconDiff,
 } from '../icons'
@@ -15,11 +10,11 @@ import {
  * the awaiting_decisions review surface alongside the audit/revise gate.
  *
  * Each warning becomes a warm-toned "contested ledger entry" card: kind label,
- * the contested subject + predicate family, the old↔new collision (chapters +
- * objects + evidence quotes), and five resolution actions.
+ * the contested subject + predicate family, and the old↔new collision
+ * (chapters + objects + evidence quotes).
  *
- * v0 wiring: detection is visible, but one-click resolution is intentionally
- * disabled. NOTE[P7-2-DEFER]: full TemporalFactOps writeback IPC is deferred.
+ * v0 wiring: detection is visible as read-only evidence. NOTE[P7-2-DEFER]:
+ * full TemporalFactOps writeback IPC is deferred.
  */
 export type StoryConflictAction =
   | 'accept-new' // 接受新事实：旧事实 expire，新事实转 canonical
@@ -57,21 +52,6 @@ function chapterPair(chapters: ReadonlyArray<number>): {
     newChapter: chapters[chapters.length - 1] ?? null,
   }
 }
-
-interface ActionDef {
-  action: StoryConflictAction
-  label: string
-  icon: typeof IconCheck
-  primary?: boolean
-}
-
-const ACTIONS: ReadonlyArray<ActionDef> = [
-  { action: 'accept-new', label: '接受新事实', icon: IconCheck, primary: true },
-  { action: 'supersede-old', label: '标旧 superseded', icon: IconHistory },
-  { action: 'mark-candidate', label: '标新 candidate', icon: IconHexagon },
-  { action: 'rewrite-chapter', label: '改本章', icon: IconEdit },
-  { action: 'ignore', label: '忽略', icon: IconX },
-]
 
 function ConflictSide({
   variant,
@@ -135,21 +115,6 @@ function ConflictCard({ warning }: { warning: StoryConflictWarning }) {
         />
       </div>
 
-      <div className="scw-actions">
-        {ACTIONS.map(({ action, label, icon: Icon, primary }) => (
-          <button
-            key={action}
-            type="button"
-            className={`scw-btn${primary ? ' scw-btn-primary' : ''}`}
-            disabled
-            aria-label={`${label}（尚未接线）`}
-            title={`${label}（尚未接线）`}
-          >
-            <Icon size={14} />
-            <span className="scw-btn-label">{label}</span>
-          </button>
-        ))}
-      </div>
     </section>
   )
 }
@@ -158,9 +123,9 @@ export function StoryConflictCards({ warnings }: StoryConflictCardsProps) {
   if (warnings.length === 0) return null
 
   return (
-    <section className="scw-list" aria-label="设定冲突待裁决">
+    <section className="scw-list" aria-label="设定冲突">
       <h4 className="scw-list-title">
-        设定冲突待裁决
+        设定冲突
         <span className="scw-list-count">{warnings.length}</span>
       </h4>
       {warnings.map((w) => (

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { describe, it, expect, afterEach } from 'vitest'
+import { render, screen, cleanup } from '@testing-library/react'
 import type { StoryConflictWarning } from '@muses/writing-contracts'
 import { StoryConflictCards } from './StoryConflictCards'
 
@@ -92,32 +92,14 @@ describe('StoryConflictCards', () => {
     expect(screen.getByText(/林烬掏出黑钥匙/)).toBeInTheDocument()
   })
 
-  it('renders all five action buttons as deferred v0 controls', () => {
+  it('does not render deferred writeback action buttons', () => {
     render(<StoryConflictCards warnings={[warning()]} onResolve={() => {}} />)
-    const buttons = [
-      screen.getByRole('button', { name: /接受新事实/ }),
-      screen.getByRole('button', { name: /标旧 superseded/ }),
-      screen.getByRole('button', { name: /标新 candidate/ }),
-      screen.getByRole('button', { name: /改本章/ }),
-      screen.getByRole('button', { name: /忽略/ }),
-    ]
-    for (const button of buttons) {
-      expect(button).toBeDisabled()
-      expect(button).toHaveAttribute('title', expect.stringContaining('尚未接线'))
-    }
-  })
 
-  it('does not call onResolve while v0 resolution writeback is deferred', () => {
-    const onResolve = vi.fn()
-    render(<StoryConflictCards warnings={[warning({ id: 'scw-42' })]} onResolve={onResolve} />)
-
-    fireEvent.click(screen.getByRole('button', { name: /接受新事实/ }))
-    fireEvent.click(screen.getByRole('button', { name: /标旧 superseded/ }))
-    fireEvent.click(screen.getByRole('button', { name: /标新 candidate/ }))
-    fireEvent.click(screen.getByRole('button', { name: /改本章/ }))
-    fireEvent.click(screen.getByRole('button', { name: /忽略/ }))
-
-    expect(onResolve).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /接受新事实/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /标旧 superseded/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /标新 candidate/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /改本章/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /忽略/ })).not.toBeInTheDocument()
   })
 
   it('still renders cleanly when evidence/objects are absent', () => {
@@ -128,8 +110,8 @@ describe('StoryConflictCards', () => {
       evidence: undefined,
     })
     render(<StoryConflictCards warnings={[bare]} onResolve={() => {}} />)
-    // header + buttons survive
+    // header + evidence shell survive
     expect(screen.getByText('缺过渡桥段')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /接受新事实/ })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: /林烬/ })).toBeInTheDocument()
   })
 })
