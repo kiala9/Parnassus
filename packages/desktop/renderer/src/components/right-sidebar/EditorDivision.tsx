@@ -246,6 +246,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
       })
       audit.syncResolvedIds(res.resolvedIds)
       setOpenCard(nextAuditCardTarget(auditCardQueue, current))
+      setAuditToast('已解决 ✓')
     } catch {
       audit.unmarkResolved(issueId)
       setAuditToast('标记已解决失败，请重试')
@@ -492,7 +493,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
             type="button"
             onClick={() => setOpenCard({ kind: 'unplaced', issueIndex: 0 })}
           >
-            查看
+            逐条查看
           </button>
         </div>
       )}

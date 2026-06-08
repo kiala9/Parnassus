@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom'
 import type { AuditIssue } from '@muses/writing-contracts'
+import { SEVERITY_LABEL } from './audit-severity-label'
 import type { SelectionRect } from './EditorSelectionOverlay'
 
 interface AuditCommentCardProps {
@@ -10,12 +11,6 @@ interface AuditCommentCardProps {
   locked: boolean
   onResolve: () => void
   onSkip: () => void
-}
-
-const SEVERITY_LABEL: Record<AuditIssue['severity'], string> = {
-  block: 'block',
-  warn: 'warn',
-  info: 'info',
 }
 
 export function AuditCommentCard({

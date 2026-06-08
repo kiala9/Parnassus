@@ -148,7 +148,8 @@ describe('RightSidebar History→Transcript run open', () => {
     const chapter = await screen.findByRole('button', { name: /腰牌与晨雾/ })
     fireEvent.click(chapter)
 
-    expect(await screen.findAllByText('第 0001 章 · 腰牌与晨雾')).toHaveLength(2)
+    // Title appears once — in the tab only (meta-row duplicate removed in B1).
+    expect(await screen.findAllByText('第 0001 章 · 腰牌与晨雾')).toHaveLength(1)
     expect(screen.queryByText('第 0001 章 · text.md')).not.toBeInTheDocument()
   })
 })

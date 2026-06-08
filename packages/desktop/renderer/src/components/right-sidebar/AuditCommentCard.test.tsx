@@ -28,7 +28,7 @@ describe('AuditCommentCard', () => {
         onSkip={vi.fn()}
       />,
     )
-    expect(screen.getByText('warn')).toBeInTheDocument()
+    expect(screen.getByText('警告')).toBeInTheDocument()
     expect(screen.getByText('Hook Check')).toBeInTheDocument()
     expect(screen.getByText('未解决')).toBeInTheDocument()
     expect(screen.getByText('断章钩子偏弱')).toBeInTheDocument()

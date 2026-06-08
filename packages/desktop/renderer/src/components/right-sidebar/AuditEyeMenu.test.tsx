@@ -35,9 +35,9 @@ describe('AuditEyeMenu', () => {
     )
 
     fireEvent.mouseEnter(container.querySelector('.rs-editor-eye-wrap')!)
-    expect(screen.getByText('审稿批注 · 显示类型')).toBeInTheDocument()
+    expect(screen.getByText('审稿批注 / 显示类型')).toBeInTheDocument()
 
-    const infoBox = screen.getByLabelText('info')
+    const infoBox = screen.getByLabelText('提示')
     fireEvent.click(infoBox)
     expect(onVisibleSeveritiesChange).toHaveBeenCalledWith({
       block: true,
