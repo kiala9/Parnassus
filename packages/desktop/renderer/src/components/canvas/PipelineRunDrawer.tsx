@@ -15,6 +15,7 @@ import {
   isContinuityAuditFailurePending,
   shouldRenderStoryConflictCards,
 } from './story-conflict-visibility'
+import { shouldRenderContinuityGate } from './continuity-gate-visibility'
 import { PipelineCounters } from './PipelineCounters'
 import { useChapterCardData } from '../../hooks/use-chapter-card-data'
 import { usePipelineOutputs } from '../../hooks/use-pipeline-outputs'
@@ -325,10 +326,14 @@ function ChapterRunView({
       {/* Coexistence: continuity gate above revise gate at awaiting_decisions.
           Key off gate objects, not phase races. Legacy serial continuity still
           parks at awaiting_continuity_acceptance — revise is suppressed only
-          in that legacy phase (resolver dead / park gap). */}
-      {(state.status === 'running' || state.status === 'awaiting-revise-decision') &&
-        state.continuityGate &&
-        state.continuityGate.pending != null && (
+          in that legacy phase (resolver dead / park gap). Hidden while the
+          reviser is running (phase revising) — see continuity-gate-visibility. */}
+      {state.continuityGate &&
+        shouldRenderContinuityGate({
+          status: state.status,
+          phase: state.phase,
+          pending: state.continuityGate.pending,
+        }) && (
         <ContinuityAuditGate
           runId={state.runId || ''}
           chapter={state.chapter || 1}

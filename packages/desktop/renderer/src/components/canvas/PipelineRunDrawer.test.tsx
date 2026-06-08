@@ -713,4 +713,47 @@ describe('PipelineRunDrawer', () => {
     expect(container.querySelector('.cag-gate-pending')).not.toBeInTheDocument()
     expect(container.querySelector('.rev-gate')).not.toBeInTheDocument()
   })
+
+  // SP3 Phase C: once issues are handed to the reviser and the run is actively
+  // revising, the continuity gate must disappear (it reappears at the next
+  // decision point). A gate you cannot action mid-revise reads as a ghost.
+  it('hides the continuity gate while the reviser is running (phase revising)', () => {
+    const { container } = render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'running',
+          phase: 'revising',
+          reviseGate: null,
+          continuityGate: {
+            runId: 'r1',
+            chapter: 3,
+            phase: 'awaiting_decisions',
+            delegatedContinuityIssueIds: ['ci-1'],
+            pending: {
+              issues: [
+                {
+                  id: 'ci-1',
+                  severity: 'warn',
+                  kind: 'missing_transition',
+                  title: 'sidecar warn',
+                  description: '需要作者确认',
+                  evidence: [{ chapter: 3, source: 'chapter' }],
+                  suggestedAction: '接受或修订',
+                },
+              ],
+              acceptances: [],
+              chapterRange: { from: 1, to: 3 },
+            },
+          },
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+
+    expect(container.querySelector('.cag-gate')).not.toBeInTheDocument()
+    expect(screen.queryByText('连续性审计门')).not.toBeInTheDocument()
+  })
 })
