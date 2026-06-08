@@ -22,14 +22,15 @@ const baseProps = {
     snippet: '断章偏弱…',
     line: 12,
   }],
-  unplaced: [{
-    issueId: 'u1',
+  unplacedIssues: [{
+    id: 'u1',
     severity: 'info' as const,
     dimension: 'Tone',
-    snippet: '语气突兀…',
+    description: '语气突兀的描述',
   }],
   onLocate: vi.fn(),
-  onExpandUnplaced: vi.fn(),
+  onResolveUnplaced: vi.fn(),
+  isStale: false,
 }
 
 describe('AuditEyeMenu', () => {
@@ -86,18 +87,20 @@ describe('AuditEyeMenu', () => {
     expect(onLocate).toHaveBeenCalledWith(12)
   })
 
-  it('unplaced row click calls onExpandUnplaced', () => {
-    const onExpandUnplaced = vi.fn()
+  it('unplaced tab renders the full card and resolve calls onResolveUnplaced', () => {
+    const onResolveUnplaced = vi.fn()
     const { container } = render(
       <AuditEyeMenu
         {...baseProps}
         activeTab="unplaced"
-        onExpandUnplaced={onExpandUnplaced}
+        onResolveUnplaced={onResolveUnplaced}
       />,
     )
 
     fireEvent.mouseEnter(container.querySelector('.rs-editor-eye-wrap')!)
-    fireEvent.click(screen.getByText('Tone'))
-    expect(onExpandUnplaced).toHaveBeenCalledWith('u1')
+    // the full card (not just a one-line row) is shown so the comment is readable
+    expect(screen.getByText('语气突兀的描述')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /已解决/ }))
+    expect(onResolveUnplaced).toHaveBeenCalledWith('u1')
   })
 })

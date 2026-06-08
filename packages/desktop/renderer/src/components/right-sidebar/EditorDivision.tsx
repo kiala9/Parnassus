@@ -155,17 +155,6 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
     [audit.anchored],
   )
 
-  const auditConsoleUnplaced = useMemo(
-    () =>
-      audit.unplaced.map((issue) => ({
-        issueId: issue.id,
-        severity: issue.severity,
-        dimension: issue.dimension,
-        snippet: issue.description.slice(0, 32),
-      })),
-    [audit.unplaced],
-  )
-
   const handleAuditLocate = useCallback((line: number) => {
     editorApiRef.current?.locateLine(line)
   }, [])
@@ -529,9 +518,10 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
                   activeTab={auditConsoleTab}
                   onTab={setAuditConsoleTab}
                   placed={auditConsolePlaced}
-                  unplaced={auditConsoleUnplaced}
+                  unplacedIssues={audit.unplaced}
                   onLocate={handleAuditLocate}
-                  onExpandUnplaced={() => {}}
+                  onResolveUnplaced={handleAuditResolve}
+                  isStale={isDirty}
                 />
                 <button
                   type="button"

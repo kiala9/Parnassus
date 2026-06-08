@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import type { AuditIssue } from '@muses/writing-contracts'
 import { IconEye } from '../icons'
 import { SEVERITY_LABEL } from './audit-severity-label'
+import { AuditCommentCard } from './AuditCommentCard'
 
 const MENU_DELAY_MS = 120
 
@@ -22,14 +24,10 @@ interface AuditEyeMenuProps {
     snippet: string
     line: number
   }[]
-  unplaced: {
-    issueId: string
-    severity: AuditSeverity
-    dimension: string
-    snippet: string
-  }[]
+  unplacedIssues: AuditIssue[]
   onLocate: (line: number) => void
-  onExpandUnplaced: (issueId: string) => void
+  onResolveUnplaced: (issueId: string) => void
+  isStale?: boolean
 }
 
 export function AuditEyeMenu({
@@ -42,9 +40,10 @@ export function AuditEyeMenu({
   activeTab,
   onTab,
   placed,
-  unplaced,
+  unplacedIssues,
   onLocate,
-  onExpandUnplaced,
+  onResolveUnplaced,
+  isStale,
 }: AuditEyeMenuProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -68,8 +67,6 @@ export function AuditEyeMenu({
   }
 
   useEffect(() => () => clearHideTimer(), [])
-
-  const activeRows = activeTab === 'placed' ? placed : unplaced
 
   return (
     <div
@@ -137,30 +134,40 @@ export function AuditEyeMenu({
               aria-selected={activeTab === 'unplaced'}
               onClick={() => onTab('unplaced')}
             >
-              无法定位 ({unplaced.length})
+              无法定位 ({unplacedIssues.length})
             </button>
           </div>
           <div className="rs-editor-eye-console-list">
-            {activeRows.length === 0 ? (
+            {activeTab === 'placed' ? (
+              placed.length === 0 ? (
+                <div className="rs-editor-eye-console-empty">暂无批注</div>
+              ) : (
+                placed.map((row) => (
+                  <button
+                    key={row.issueId}
+                    type="button"
+                    className="rs-editor-eye-console-row"
+                    onClick={() => onLocate(row.line)}
+                  >
+                    <span className={`rs-editor-eye-severity-dot rs-editor-eye-severity-dot-${row.severity}`} />
+                    <span className="rs-editor-eye-console-dimension">{row.dimension}</span>
+                    <span className="rs-editor-eye-console-snippet">{row.snippet}</span>
+                  </button>
+                ))
+              )
+            ) : unplacedIssues.length === 0 ? (
               <div className="rs-editor-eye-console-empty">暂无批注</div>
             ) : (
-              activeRows.map((row) => (
-                <button
-                  key={row.issueId}
-                  type="button"
-                  className="rs-editor-eye-console-row"
-                  onClick={() => {
-                    if (activeTab === 'placed') {
-                      onLocate((row as (typeof placed)[number]).line)
-                    } else {
-                      onExpandUnplaced(row.issueId)
-                    }
-                  }}
-                >
-                  <span className={`rs-editor-eye-severity-dot rs-editor-eye-severity-dot-${row.severity}`} />
-                  <span className="rs-editor-eye-console-dimension">{row.dimension}</span>
-                  <span className="rs-editor-eye-console-snippet">{row.snippet}</span>
-                </button>
+              // Unplaced comments have no line to embed at, so show the full card
+              // right here in the console (per spec: 行内展开看全文).
+              unplacedIssues.map((issue) => (
+                <AuditCommentCard
+                  key={issue.id}
+                  issue={issue}
+                  placement="unplaced"
+                  isStale={isStale ?? false}
+                  onResolve={() => onResolveUnplaced(issue.id)}
+                />
               ))
             )}
           </div>
