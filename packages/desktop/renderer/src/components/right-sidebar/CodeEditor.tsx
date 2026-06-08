@@ -12,6 +12,7 @@ import {
   Decoration,
   EditorView,
   GutterMarker,
+  WidgetType,
   gutter,
   keymap,
   type DecorationSet,
@@ -198,6 +199,8 @@ export interface CodeEditorApi {
   setActiveRegion(from: number, to: number): void
   /** Paint audit gutter dots (one per line, highest severity wins). */
   setAuditMarkers(markers: AuditMarker[]): void
+  /** Place block-widget containers in the prose flow for embedded audit cards. */
+  setAuditEmbeds(embeds: AuditEmbed[]): void
 }
 
 interface CodeEditorProps {
@@ -216,6 +219,9 @@ interface CodeEditorProps {
   onHistoryChange?: (state: { canUndo: boolean; canRedo: boolean }) => void
   /** Fires when an audit gutter dot is clicked. */
   onAuditMarkerClick?: (line: number) => void
+  /** Fires after embed widgets (re)render, with their container DOM nodes so the
+   *  parent can portal React cards into them. */
+  onAuditEmbedsRendered?: (containers: { issueId: string; el: HTMLElement }[]) => void
   /** Identity of the loaded document (e.g. its relPath). When it changes the
    *  undo history is cleared so undo never crosses file boundaries. */
   docId?: string | undefined
@@ -312,6 +318,76 @@ const editorTheme = EditorView.theme({
   '.cm-audit-gutter-info': { backgroundColor: 'var(--audit-info)' },
 })
 
+// ── Audit embed cards (block widgets that sit in the prose flow) ─────────────
+export interface AuditEmbed {
+  line: number
+  issueId: string
+}
+
+// Single-editor-instance limitation (same shape as auditMarkerClickRef): the
+// latest-rendered CodeEditor's callback wins globally. Fine while Parnassus
+// mounts one editor; revisit a per-view facet before any split-view surface.
+const auditEmbedsRenderedRef: {
+  current: ((containers: { issueId: string; el: HTMLElement }[]) => void) | undefined
+} = { current: undefined }
+
+const setAuditEmbedsEffect = StateEffect.define<AuditEmbed[]>()
+
+class AuditCardWidget extends WidgetType {
+  constructor(readonly issueId: string) {
+    super()
+  }
+  override eq(other: AuditCardWidget): boolean {
+    return other.issueId === this.issueId
+  }
+  override toDOM(): HTMLElement {
+    // Build ONLY the empty container here. Never setState during toDOM — React
+    // is told to portal in afterwards, via the updateListener below (avoids
+    // reentrancy into React while CodeMirror is mid-DOM-build).
+    const el = document.createElement('div')
+    el.className = 'cm-audit-embed'
+    el.dataset.issueId = this.issueId
+    return el
+  }
+  override ignoreEvent(): boolean {
+    return true
+  }
+}
+
+const auditEmbedsField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setAuditEmbedsEffect)) {
+        const lines = tr.state.doc.lines
+        const ranges = effect.value
+          .map((em) => ({ issueId: em.issueId, lineNo: Math.min(Math.max(1, em.line), lines) }))
+          .sort((a, b) => a.lineNo - b.lineNo)
+          .map(({ issueId, lineNo }) =>
+            Decoration.widget({
+              widget: new AuditCardWidget(issueId),
+              block: true,
+              side: 1,
+            }).range(tr.state.doc.line(lineNo).to),
+          )
+        return Decoration.set(ranges, true)
+      }
+    }
+    // Keep widgets at their positions as the user edits around them.
+    return deco.map(tr.changes)
+  },
+  provide: (f) => EditorView.decorations.from(f),
+})
+
+function collectAuditEmbedContainers(
+  view: EditorView,
+): { issueId: string; el: HTMLElement }[] {
+  return Array.from(view.dom.querySelectorAll<HTMLElement>('.cm-audit-embed')).map((el) => ({
+    issueId: el.dataset.issueId ?? '',
+    el,
+  }))
+}
+
 export function CodeEditor({
   value,
   onChange,
@@ -322,6 +398,7 @@ export function CodeEditor({
   onGeometryChange,
   onHistoryChange,
   onAuditMarkerClick,
+  onAuditEmbedsRendered,
   docId,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -344,6 +421,9 @@ export function CodeEditor({
   onHistoryChangeRef.current = onHistoryChange
   onAuditMarkerClickRef.current = onAuditMarkerClick
   auditMarkerClickRef.current = onAuditMarkerClickRef.current
+  const onAuditEmbedsRenderedRef = useRef(onAuditEmbedsRendered)
+  onAuditEmbedsRenderedRef.current = onAuditEmbedsRendered
+  auditEmbedsRenderedRef.current = onAuditEmbedsRenderedRef.current
 
   const reportHistory = (view: EditorView): void => {
     const next = {
@@ -516,6 +596,11 @@ export function CodeEditor({
         if (!view) return
         view.dispatch({ effects: setAuditMarkersEffect.of(markers) })
       },
+      setAuditEmbeds(embeds: AuditEmbed[]) {
+        const view = viewRef.current
+        if (!view) return
+        view.dispatch({ effects: setAuditEmbedsEffect.of(embeds) })
+      },
     }
   }
 
@@ -535,6 +620,17 @@ export function CodeEditor({
       }
       if (update.docChanged) {
         reportHistory(update.view)
+      }
+      // After CM finishes its DOM build, hand the embed containers to React so
+      // it can portal cards in. Fires on doc/viewport change or an embed effect.
+      if (
+        update.docChanged ||
+        update.viewportChanged ||
+        update.transactions.some((tr) =>
+          tr.effects.some((e) => e.is(setAuditEmbedsEffect)),
+        )
+      ) {
+        auditEmbedsRenderedRef.current?.(collectAuditEmbedContainers(update.view))
       }
     })
 
@@ -572,6 +668,7 @@ export function CodeEditor({
           regionField,
           auditMarkersField,
           auditGutterExtension,
+          auditEmbedsField,
           editableComp.current.of([
             EditorView.editable.of(!readOnly),
             EditorState.readOnly.of(readOnly),
@@ -605,6 +702,7 @@ export function CodeEditor({
       effects: [
         historyComp.current.reconfigure(history()),
         setAuditMarkersEffect.of([]),
+        setAuditEmbedsEffect.of([]),
       ],
     })
     lastHistoryRef.current = { canUndo: false, canRedo: false }
