@@ -3736,13 +3736,18 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       selectedIssueIds: ['b1'],
     })
     await waitForReviseCall(pipeline)
-    expect(pipeline.revise).toHaveBeenCalledWith(
+    const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
+      mode?: string
+      instruction?: string
+      issues?: unknown
+    }
+    expect(reviseInput).toEqual(
       expect.objectContaining({
         mode: 'instruct',
         instruction: '补写林秋从七号门外到灶膛后头的过渡',
       }),
-      expect.anything(),
     )
+    expect(reviseInput).not.toHaveProperty('issues')
 
     await waitForNthReviseGatePending(2)
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
