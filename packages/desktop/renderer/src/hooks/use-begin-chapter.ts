@@ -112,7 +112,12 @@ type ReviseGateEvent = RendererEvents['event:revise-gate-pending']
 type ContinuityGateEvent = RendererEvents['event:continuity-audit-gate']
 
 function reviseGateIdentity(gate: ReviseGateEvent): string {
-  return `${gate.runId}:${gate.chapter}:${(gate.reviseIssues ?? []).map((i) => i.id).join(',')}`
+  // User-added issues (改本章) must not change identity — same audit round.
+  const auditIssueIds = (gate.reviseIssues ?? [])
+    .filter((i) => !i.userAdded)
+    .map((i) => i.id)
+    .join(',')
+  return `${gate.runId}:${gate.chapter}:${auditIssueIds}`
 }
 
 interface BufferedRunEvents {

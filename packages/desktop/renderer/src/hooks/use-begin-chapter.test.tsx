@@ -541,6 +541,85 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.rewrittenConflicts.has('scw-1')).toBe(true)
   })
 
+  describe('user-issue re-broadcast preserves local state (SP1 identity)', () => {
+    const warningB = { ...storyConflictWarning, id: 'scw-2', subject: '另一人' }
+    const baseGate = {
+      runId: 'run-1',
+      chapter: 10,
+      auditReport: { totalIssues: 1, moduleResults: [] },
+      reviseIssues: [
+        { id: 'iss-1', severity: 'block' as const, dimension: 'pacing', description: 'gap' },
+      ],
+      suggestedReviseMode: 'instruct' as const,
+      storyConflictWarnings: [storyConflictWarning, warningB],
+      riskBrief: { riskLevel: 'low' as const, reasons: [] },
+    }
+
+    it('keeps rewrittenConflicts after a user-issue re-broadcast', async () => {
+      const { result } = renderHook(() => useBeginChapter())
+      await act(async () => {
+        await result.current.begin(10)
+      })
+      act(() => {
+        emitter.emitReviseGate(baseGate)
+      })
+      await act(async () => {
+        await result.current.resolveStoryConflict('scw-1', 'rewrite-chapter')
+      })
+      act(() => {
+        emitter.emitReviseGate({
+          ...baseGate,
+          reviseIssues: [
+            { id: 'iss-1', severity: 'block' as const, dimension: 'pacing', description: 'gap' },
+            {
+              id: 'ui-1',
+              severity: 'warn' as const,
+              dimension: '改本章',
+              description: '补写林烬从木剑到黑钥匙的过渡',
+              userAdded: true,
+            },
+          ],
+        })
+      })
+      expect(result.current.rewrittenConflicts.has('scw-1')).toBe(true)
+    })
+
+    it('preserves 两说待定 on conflict A when 改本章 on conflict B re-broadcasts a user issue', async () => {
+      const { result } = renderHook(() => useBeginChapter())
+      await act(async () => {
+        await result.current.begin(10)
+      })
+      act(() => {
+        emitter.emitReviseGate(baseGate)
+      })
+      act(() => {
+        result.current.dismissStoryConflict('scw-1')
+      })
+      expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-2'])
+
+      await act(async () => {
+        await result.current.resolveStoryConflict('scw-2', 'rewrite-chapter')
+      })
+      act(() => {
+        emitter.emitReviseGate({
+          ...baseGate,
+          reviseIssues: [
+            { id: 'iss-1', severity: 'block' as const, dimension: 'pacing', description: 'gap' },
+            {
+              id: 'ui-2',
+              severity: 'warn' as const,
+              dimension: '改本章',
+              description: '补写另一人从木剑到黑钥匙的过渡',
+              userAdded: true,
+            },
+          ],
+        })
+      })
+      expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-2'])
+      expect(result.current.rewrittenConflicts.has('scw-2')).toBe(true)
+    })
+  })
+
   it('revokeStoryConflict calls the IPC with action:revoke and clears 已选 from the return', async () => {
     const { result } = renderHook(() => useBeginChapter())
     await act(async () => {
