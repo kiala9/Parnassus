@@ -9,6 +9,7 @@ import type {
   SnapshotStore,
 } from '@muses/writing-core'
 import {
+  addUserIssue,
   ContractViolationError,
   PipelineAbortError,
   STAGE_ORDER,
@@ -107,7 +108,6 @@ type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
 type GateDecision =
   | ReviseGateAction
   | 'abort'
-  | { kind: 'instruct'; instruction: string }
   | { kind: 'run'; selectedIssueIds?: string[] }
 type GateResolver = (decision: GateDecision) => void
 type StoryConflictDecisionSnapshot = IpcResponse['pipeline:resolve-story-conflict']['pendingDecisions']
@@ -292,12 +292,27 @@ export class HarnessViolationError extends Error {
 
 const pendingReviseGates = new Map<string, GateResolver>()
 const pendingReviseGatePayloads = new Map<string, RendererEvents['event:revise-gate-pending']>()
+const pendingUserIssues = new Map<string, Map<string, AuditIssue>>()
 const pendingContinuityGates = new Map<string, (action: 'approve' | 'retry' | 'abort') => void>()
 const pendingContinuityGatePayloads = new Map<string, RendererEvents['event:continuity-audit-gate']>()
 
 function clearPendingReviseGate(runId: string): void {
   pendingReviseGates.delete(runId)
   pendingReviseGatePayloads.delete(runId)
+}
+
+function userIssuesFor(runId: string): AuditIssue[] {
+  return Array.from((pendingUserIssues.get(runId) ?? new Map<string, AuditIssue>()).values())
+}
+
+function setUserIssue(runId: string, warningId: string, issue: AuditIssue): void {
+  const issues = pendingUserIssues.get(runId) ?? new Map<string, AuditIssue>()
+  issues.set(warningId, issue)
+  pendingUserIssues.set(runId, issues)
+}
+
+function clearUserIssues(runId: string): void {
+  pendingUserIssues.delete(runId)
 }
 
 function clearPendingContinuityGate(runId: string): void {
@@ -1111,10 +1126,7 @@ export function registerPipelineHandlers(
       if (input.action === 'skip' && payload?.continuityAuditDue) {
         confirmSettledSidecarDecisionIfNeeded(current.pipeline)
       }
-      if (input.action === 'run' && payload?.queuedInstruct) {
-        clearPendingReviseGate(input.runId)
-        resolver({ kind: 'instruct', instruction: payload.queuedInstruct.instruction })
-      } else if (input.action === 'run' && input.selectedIssueIds && input.selectedIssueIds.length > 0) {
+      if (input.action === 'run' && input.selectedIssueIds && input.selectedIssueIds.length > 0) {
         const known = new Set((payload?.reviseIssues ?? []).map((issue) => issue.id))
         const unknown = input.selectedIssueIds.filter((id) => !known.has(id))
         if (unknown.length > 0) {
@@ -1173,12 +1185,18 @@ export function registerPipelineHandlers(
         if (!payload) {
           throw new Error('pipeline:resolve-story-conflict: missing pending revise gate payload')
         }
-        const queued = {
+        const issue: AuditIssue = { ...addUserIssue(instruction), dimension: '改本章' }
+        setUserIssue(input.runId, input.warningId, issue)
+        const auditDigests = payload.reviseIssues.filter((digest) => !digest.userAdded)
+        const merged = {
           ...payload,
-          queuedInstruct: { warningId: input.warningId, instruction },
+          reviseIssues: [
+            ...auditDigests,
+            ...toReviseIssueDigests(userIssuesFor(input.runId)),
+          ],
         }
-        pendingReviseGatePayloads.set(input.runId, queued)
-        broadcastForHandler(null, 'event:revise-gate-pending', queued)
+        pendingReviseGatePayloads.set(input.runId, merged)
+        broadcastForHandler(null, 'event:revise-gate-pending', merged)
       }
 
       const pendingDecisions = snapshotStoryConflictDecisions(pipeline)
@@ -1196,6 +1214,7 @@ export function registerPipelineHandlers(
     abortedRunIds.add(activeRun.runId)
     const resolver = pendingReviseGates.get(activeRun.runId)
     if (resolver) {
+      clearUserIssues(activeRun.runId)
       clearPendingReviseGate(activeRun.runId)
       resolver('abort')
     }
@@ -2696,7 +2715,7 @@ export async function runFullChapter(
             input.chapter,
             pipeline,
             buildAuditGateSummary(currentAudit, view.prev, view.best),
-            toReviseIssueDigests(currentAudit.issues),
+            toReviseIssueDigests([...currentAudit.issues, ...userIssuesFor(runId)]),
             currentProposal,
             pipeline.isContinuityAuditDue(),
           )
@@ -2735,21 +2754,6 @@ export async function runFullChapter(
         continuitySidecar = undefined
         continue
       }
-      if (typeof gateDecision === 'object' && gateDecision.kind === 'instruct') {
-        if (sidecarForGate) {
-          restoreRound(currentIndex)
-          continuitySidecar = undefined
-        }
-        await runRevisionRound({
-          mode: 'instruct',
-          instruction: gateDecision.instruction,
-          chapterText: effectiveChapterText,
-          chapterNumber: input.chapter,
-          chapterTitle: writerOutput.chapterTitle,
-          chapterMemo: plannerOutput.body,
-        })
-        continue
-      }
       const isRun =
         gateDecision === 'run' ||
         (typeof gateDecision === 'object' && gateDecision.kind === 'run')
@@ -2766,9 +2770,10 @@ export async function runFullChapter(
         continuitySidecar = undefined
       }
 
+      const issuePool = [...currentAudit.issues, ...userIssuesFor(runId)]
       const reviseIssues =
         pickedIds && pickedIds.length > 0
-          ? currentAudit.issues.filter((issue) => pickedIds.includes(issue.id))
+          ? issuePool.filter((issue) => pickedIds.includes(issue.id))
           : selectReviseIssues(currentAudit.issues)
       if (reviseIssues.length === 0) {
         break // nothing actionable (audit clean) → accept
@@ -2783,6 +2788,7 @@ export async function runFullChapter(
         chapterMemo: plannerOutput.body,
       }
       await runRevisionRound(reviseInput)
+      clearUserIssues(runId)
       // loop back → show the gate again with the fresh audit (+ trend / best)
       }
     }
@@ -2993,6 +2999,7 @@ export async function runFullChapter(
     unsubscribeLlm()
     unsubscribePhase()
     unsubscribeComposerContext()
+    clearUserIssues(runId)
     clearPendingReviseGate(runId)
     clearPendingContinuityGate(runId)
   }
@@ -3250,7 +3257,7 @@ function buildLiveReviseGateSurface(
     runId,
     chapter,
     auditReport: buildAuditGateSummary(currentAudit, view.prev, view.best),
-    reviseIssues: toReviseIssueDigests(currentAudit.issues),
+    reviseIssues: toReviseIssueDigests([...currentAudit.issues, ...userIssuesFor(runId)]),
     storyConflictWarnings: storyConflicts.storyConflictWarnings,
     pendingDecisions: snapshotStoryConflictDecisions(pipeline),
     riskBrief: storyConflicts.riskBrief,
@@ -3713,6 +3720,7 @@ function toReviseIssueDigests(
     ...(issue.suggestion !== undefined ? { suggestion: issue.suggestion } : {}),
     ...(issue.module !== undefined ? { module: issue.module } : {}),
     ...(issue.repairLevel !== undefined ? { repairLevel: issue.repairLevel } : {}),
+    ...(issue.userAdded ? { userAdded: true } : {}),
   }))
 }
 

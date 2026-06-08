@@ -318,6 +318,8 @@ export interface ReviseIssueDigest {
   suggestion?: string
   module?: 'prose-surface' | 'memo-compliance' | 'continuity' | 'structural' | 'fair-play'
   repairLevel?: 'textual_patch' | 'continuity_patch' | 'replan_required'
+  /** SP1: true for issues injected by the user via 改本章. */
+  userAdded?: boolean
 }
 
 // P3-1 BookBible workshop wire types. These intentionally duplicate the
@@ -883,7 +885,6 @@ export interface RendererEvents {
     chapter: number
     auditReport: AuditGateSummary
     reviseIssues: ReviseIssueDigest[]
-    queuedInstruct?: { warningId: string; instruction: string }
     suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
     storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
     pendingDecisions?: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
