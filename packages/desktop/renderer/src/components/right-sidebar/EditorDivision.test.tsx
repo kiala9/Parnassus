@@ -198,6 +198,7 @@ describe('EditorDivision', () => {
       expect(container.querySelector('.cm-content')?.textContent).toContain('body paragraph')
     })
     expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '审稿批注' })).toBeDisabled()
   })
 
   it('renders undo/redo buttons for chapter files, disabled with no history yet', async () => {

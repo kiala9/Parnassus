@@ -1384,6 +1384,43 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .rs-editor-toolbtn:hover:not(:disabled){background:var(--surface-hover);color:var(--text-1)}
 .rs-editor-toolbtn:active:not(:disabled){background:var(--surface-hover-strong)}
 .rs-editor-toolbtn:disabled{color:var(--text-4);opacity:.45;cursor:default}
+.rs-editor-eye-btn{
+  position:relative;
+  flex:0 0 auto;
+  display:inline-flex;align-items:center;justify-content:center;
+  color:var(--text-3);
+  background:transparent;
+  border:1px solid var(--border-default);
+  border-radius:5px;
+  padding:3px;
+  line-height:0;
+  cursor:pointer;
+  transition:background .12s ease, color .12s ease, opacity .12s ease, border-color .12s ease;
+}
+.rs-editor-eye-btn:hover:not(:disabled){background:var(--surface-hover);color:var(--text-1)}
+.rs-editor-eye-btn:active:not(:disabled){background:var(--surface-hover-strong)}
+.rs-editor-eye-btn:disabled{color:var(--text-4);opacity:.45;cursor:default}
+.rs-editor-eye-btn.is-on{
+  color:var(--brand);
+  border-color:var(--brand-border);
+  background:var(--brand-soft);
+}
+.rs-editor-eye-btn.is-on:hover:not(:disabled){
+  color:var(--brand-hover);
+  background:var(--brand-soft-hover);
+}
+.rs-editor-eye-badge{
+  position:absolute;
+  top:-4px;right:-4px;
+  min-width:14px;height:14px;
+  padding:0 3px;
+  border-radius:var(--r-pill);
+  background:var(--brand);
+  color:#fff;
+  font:600 9px/14px var(--font-sans);
+  text-align:center;
+  pointer-events:none;
+}
 .rs-editor-save-btn{
   flex:0 0 auto;
   display:inline-flex;align-items:center;justify-content:center;

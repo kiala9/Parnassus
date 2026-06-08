@@ -187,6 +187,25 @@ export const IconRevise = ({ size = 16, ...p }: IconProps) => (
   </svg>
 )
 
+// Eye glyph (lucide-style, 24 viewBox — audit layer toggle).
+export const IconEye = ({ size = 16, ...p }: IconProps) => (
+  <svg
+    viewBox="0 0 24 24"
+    width={size}
+    height={size}
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    xmlns="http://www.w3.org/2000/svg"
+    {...p}
+  >
+    <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
+)
+
 // Floppy-disk "save" glyph (lucide-style, 16 viewBox).
 export const IconSave = (p: IconProps) => (
   <Ic {...p}>
