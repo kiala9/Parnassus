@@ -496,7 +496,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.storyConflictWarnings).toEqual([storyConflictWarning])
   })
 
-  it('resolveStoryConflict(rewrite-chapter) sends an instruct and reverts to running', async () => {
+  it('resolveStoryConflict(rewrite-chapter) stays at the gate while queueing instruct', async () => {
     const { result } = renderHook(() => useBeginChapter())
     await act(async () => {
       await result.current.begin(10)
@@ -522,7 +522,8 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
         instruction: expect.stringContaining('木剑'),
       }),
     )
-    expect(result.current.state.status).toBe('running')
+    expect(result.current.state.status).toBe('awaiting-revise-decision')
+    expect(result.current.state.reviseGate).not.toBeNull()
   })
 
   it('revokeStoryConflict calls the IPC with action:revoke and clears 已选 from the return', async () => {

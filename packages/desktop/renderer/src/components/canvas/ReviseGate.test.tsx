@@ -230,6 +230,22 @@ describe('ReviseGate', () => {
     })
   })
 
+  describe('queued instruct banner (P7-3 C4)', () => {
+    it('renders the .rev-queued banner with the instruction text', () => {
+      const { container } = render(
+        <ReviseGate
+          auditReport={SAMPLE_REPORT as any}
+          queuedInstruct={{ warningId: 'w', instruction: '补写过渡' }}
+          onResolve={() => {}}
+        />,
+      )
+      expect(container.querySelector('.rev-queued')).toBeInTheDocument()
+      expect(screen.getByText(/已排队改本章/)).toBeInTheDocument()
+      expect(screen.getByText(/补写过渡/)).toBeInTheDocument()
+      expect(screen.getByText(/点「运行 Revise」执行/)).toBeInTheDocument()
+    })
+  })
+
   it('offers 回到最优稿 (with the best score) and resolves "revert-best" when clicked', () => {
     const onResolve = vi.fn()
     const withBest = {
