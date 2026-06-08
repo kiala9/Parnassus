@@ -1155,6 +1155,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
         chapter: 12,
         phase: 'awaiting_continuity_acceptance',
         pending,
+        delegatedContinuityIssueIds: ['ci-direct'],
       },
     })
     const { result } = renderHook(() => useBeginChapter())
@@ -1169,6 +1170,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       chapter: 12,
       phase: 'awaiting_continuity_acceptance',
       pending,
+      delegatedContinuityIssueIds: ['ci-direct'],
     })
   })
 

@@ -816,6 +816,13 @@ function hydrateTakeoverResult(
     typeof gateSurface === 'object' && gateSurface !== null
       ? gateSurface as Record<string, unknown>
       : null
+  const directContinuityDelegatedIdsCandidate =
+    gateSurfaceRecord?.delegatedContinuityIssueIds
+  const directContinuityDelegatedIds = Array.isArray(directContinuityDelegatedIdsCandidate)
+    ? (directContinuityDelegatedIdsCandidate as readonly unknown[]).filter(
+        (id): id is string => typeof id === 'string',
+      )
+    : undefined
   const coexistingSurface = isCoexistingGateSurface(gateSurface) ? gateSurface : null
   const surfaceContinuityGate = coexistingSurface
     ? coexistingSurface.continuityGate
@@ -827,6 +834,9 @@ function hydrateTakeoverResult(
           chapter,
           phase: result.phase,
           pending: gateSurfaceRecord.pending,
+          ...(directContinuityDelegatedIds !== undefined
+            ? { delegatedContinuityIssueIds: directContinuityDelegatedIds }
+            : {}),
         }
       : null
   const continuityGate = buffered.continuityGate ?? surfaceContinuityGate
