@@ -3008,8 +3008,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font-weight: 600;
   white-space: nowrap;
 }
-.rev-chip-block { color: var(--accent-red, #ef4444); }
-.rev-chip-warn { color: var(--brand-hover, #f97316); }
+.rev-chip-block { color: var(--brand); }
+.rev-chip-warn { color: var(--brand-hover); }
 .rev-chip-info { color: var(--text-4); }
 .rev-actions{
   display:flex;gap:8px;justify-content:flex-end;align-items:center;
