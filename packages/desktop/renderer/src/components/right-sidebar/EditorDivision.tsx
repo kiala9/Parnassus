@@ -125,6 +125,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   // Undo/redo availability mirrored from the CodeMirror history, for the toolbar.
   const [editorHistory, setEditorHistory] = useState({ canUndo: false, canRedo: false })
   const [auditOpen, setAuditOpen] = useState(false)
+  const [auditConsoleTab, setAuditConsoleTab] = useState<'placed' | 'unplaced'>('placed')
   const [visibleSeverities, setVisibleSeverities] = useState({
     block: true,
     warn: true,
@@ -441,12 +442,20 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
               <span style={{ flex: 1 }} />
               <span className="rs-editor-toolbtns">
                 <AuditEyeMenu
+                  unresolvedCount={audit.unresolvedCount}
+                  hasReport={audit.hasReport}
                   auditOpen={auditOpen}
                   onToggle={() => setAuditOpen((v) => !v)}
-                  disabled={!audit.hasReport}
-                  unresolvedCount={audit.unresolvedCount}
                   visibleSeverities={visibleSeverities}
-                  onVisibleSeveritiesChange={setVisibleSeverities}
+                  onToggleSeverity={(s) =>
+                    setVisibleSeverities((prev) => ({ ...prev, [s]: !prev[s] }))
+                  }
+                  activeTab={auditConsoleTab}
+                  onTab={setAuditConsoleTab}
+                  placed={[]}
+                  unplaced={[]}
+                  onLocate={() => {}}
+                  onExpandUnplaced={() => {}}
                 />
                 <button
                   type="button"

@@ -6,43 +6,98 @@ import { AuditEyeMenu } from './AuditEyeMenu'
 
 afterEach(() => cleanup())
 
+const baseProps = {
+  unresolvedCount: 2,
+  hasReport: true,
+  auditOpen: true,
+  onToggle: vi.fn(),
+  visibleSeverities: { block: true, warn: true, info: true },
+  onToggleSeverity: vi.fn(),
+  activeTab: 'placed' as const,
+  onTab: vi.fn(),
+  placed: [{
+    issueId: 'p1',
+    severity: 'warn' as const,
+    dimension: 'Hook',
+    snippet: '断章偏弱…',
+    line: 12,
+  }],
+  unplaced: [{
+    issueId: 'u1',
+    severity: 'info' as const,
+    dimension: 'Tone',
+    snippet: '语气突兀…',
+  }],
+  onLocate: vi.fn(),
+  onExpandUnplaced: vi.fn(),
+}
+
 describe('AuditEyeMenu', () => {
   it('disables the eye button when there is no report', () => {
     render(
       <AuditEyeMenu
-        auditOpen={false}
-        onToggle={vi.fn()}
-        disabled
+        {...baseProps}
+        hasReport={false}
         unresolvedCount={0}
-        visibleSeverities={{ block: true, warn: true, info: true }}
-        onVisibleSeveritiesChange={vi.fn()}
       />,
     )
     expect(screen.getByRole('button', { name: '审稿批注' })).toBeDisabled()
   })
 
-  it('shows severity checkboxes on hover and toggles info visibility', () => {
-    const onVisibleSeveritiesChange = vi.fn()
+  it('filter toggle calls onToggleSeverity', () => {
+    const onToggleSeverity = vi.fn()
     const { container } = render(
       <AuditEyeMenu
-        auditOpen
-        onToggle={vi.fn()}
-        disabled={false}
-        unresolvedCount={2}
-        visibleSeverities={{ block: true, warn: true, info: true }}
-        onVisibleSeveritiesChange={onVisibleSeveritiesChange}
+        {...baseProps}
+        onToggleSeverity={onToggleSeverity}
       />,
     )
 
     fireEvent.mouseEnter(container.querySelector('.rs-editor-eye-wrap')!)
-    expect(screen.getByText('审稿批注 / 显示类型')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('提示'))
+    expect(onToggleSeverity).toHaveBeenCalledWith('info')
+  })
 
-    const infoBox = screen.getByLabelText('提示')
-    fireEvent.click(infoBox)
-    expect(onVisibleSeveritiesChange).toHaveBeenCalledWith({
-      block: true,
-      warn: true,
-      info: false,
-    })
+  it('tab switch calls onTab', () => {
+    const onTab = vi.fn()
+    const { container } = render(
+      <AuditEyeMenu
+        {...baseProps}
+        onTab={onTab}
+      />,
+    )
+
+    fireEvent.mouseEnter(container.querySelector('.rs-editor-eye-wrap')!)
+    fireEvent.click(screen.getByRole('tab', { name: /无法定位/ }))
+    expect(onTab).toHaveBeenCalledWith('unplaced')
+  })
+
+  it('placed row click calls onLocate with line', () => {
+    const onLocate = vi.fn()
+    const { container } = render(
+      <AuditEyeMenu
+        {...baseProps}
+        onLocate={onLocate}
+      />,
+    )
+
+    fireEvent.mouseEnter(container.querySelector('.rs-editor-eye-wrap')!)
+    fireEvent.click(screen.getByText('Hook'))
+    expect(onLocate).toHaveBeenCalledWith(12)
+  })
+
+  it('unplaced row click calls onExpandUnplaced', () => {
+    const onExpandUnplaced = vi.fn()
+    const { container } = render(
+      <AuditEyeMenu
+        {...baseProps}
+        activeTab="unplaced"
+        onExpandUnplaced={onExpandUnplaced}
+      />,
+    )
+
+    fireEvent.mouseEnter(container.querySelector('.rs-editor-eye-wrap')!)
+    fireEvent.click(screen.getByText('Tone'))
+    expect(onExpandUnplaced).toHaveBeenCalledWith('u1')
   })
 })
