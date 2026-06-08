@@ -96,7 +96,7 @@ function scrollTranscriptStage(phase: string): void {
 export interface PipelineRunDrawerProps {
   chapterState: RunState | null
   bookbibleState: BookBibleRunState | null
-  onResolveRevise: (action: 'skip' | 'run' | 'revert' | 'revert-best') => void
+  onResolveRevise: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
   onAbort: () => void
   onDismiss: () => void
   /** 采纳本章 / 改本章 on a story-conflict card → backend IPC. */
@@ -226,7 +226,7 @@ function ChapterRunView({
   onRevokeStoryConflict = () => {},
 }: {
   state: RunState
-  onResolveRevise: (action: 'skip' | 'run' | 'revert' | 'revert-best') => void
+  onResolveRevise: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
   onAbort: () => void
   onDismiss: () => void
   onResolveStoryConflict?:
@@ -346,6 +346,7 @@ function ChapterRunView({
         state.phase !== 'awaiting_continuity_acceptance' && (
         <ReviseGate
           auditReport={state.reviseGate.auditReport}
+          reviseIssues={state.reviseGate.reviseIssues}
           continuitySettled={state.reviseGate.continuitySettled ?? true}
           onResolve={onResolveRevise}
           onOpenComments={() => scrollTranscriptStage('writing')}
