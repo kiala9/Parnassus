@@ -566,11 +566,13 @@ export interface IpcRequest {
     runId: string
     warningId: string
     /** 'accept-new' records a pending ledger decision (committed on approve);
-     *  'rewrite-chapter' queues an instruct onto the open revise gate.
+     *  'rewrite-chapter' injects a pre-checked user issue into the revise gate's
+     *  picker (routed to the reviser like an audit issue when 运行 Revise runs).
      *  'revoke' removes a pending accept-new decision before approve.
      *  '两说待定' is front-end-only and does NOT use this channel. */
     action: 'accept-new' | 'rewrite-chapter' | 'revoke'
-    /** Required when action==='rewrite-chapter': the instruct-revise text. */
+    /** Required when action==='rewrite-chapter': becomes the user issue's
+     *  description (the 补写…过渡 text the reviser acts on). */
     instruction?: string
     note?: string
   }
