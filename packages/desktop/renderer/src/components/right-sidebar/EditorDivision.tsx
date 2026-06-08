@@ -1,4 +1,6 @@
 import { useRef, useState, useEffect, useMemo, useCallback } from 'react'
+import { createPortal } from 'react-dom'
+import type { AuditIssue } from '@muses/writing-contracts'
 import { RsTabs } from './RsTabs'
 import { MarkdownBody } from './markdown-body/MarkdownBody'
 import { NoFileSelectedState } from './NoFileSelectedState'
@@ -19,6 +21,7 @@ import { useChapterLock, parseChapterNumber } from '../../hooks/use-chapter-lock
 import { useEditorRewrite } from '../../hooks/use-editor-rewrite'
 import { useChapterAudit } from '../../hooks/use-chapter-audit'
 import { AuditEyeMenu } from './AuditEyeMenu'
+import { AuditCommentCard } from './AuditCommentCard'
 import type { IpcRequest, Prompt } from '../../../../shared/ipc-contract'
 import { useEditorPresets } from '../../contexts/PromptsContext'
 
@@ -166,6 +169,49 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   const handleAuditLocate = useCallback((line: number) => {
     editorApiRef.current?.locateLine(line)
   }, [])
+
+  // ── Embedded comment cards (portaled into CM block-widget containers) ───────
+  const [auditEmbedEls, setAuditEmbedEls] = useState<{ issueId: string; el: HTMLElement }[]>([])
+  const embedIssueById = useMemo(() => {
+    const map = new Map<string, AuditIssue>()
+    for (const { issues } of audit.anchored) for (const issue of issues) map.set(issue.id, issue)
+    return map
+  }, [audit.anchored])
+
+  const handleAuditResolve = useCallback(
+    async (issueId: string) => {
+      if (!bookId || chapterNum == null) return
+      audit.markResolved(issueId) // optimistic
+      try {
+        const res = await window.muses.audit.resolveIssue({
+          bookId,
+          chapter: chapterNum,
+          issueId,
+          resolved: true,
+        })
+        audit.syncResolvedIds(res.resolvedIds)
+      } catch {
+        audit.unmarkResolved(issueId) // rollback
+      }
+    },
+    [audit, bookId, chapterNum],
+  )
+
+  // Drive the block-widget containers from the anchored set while comment view
+  // is on; clear them when it's off / not a chapter file.
+  useEffect(() => {
+    const api = editorApiRef.current
+    if (!api?.setAuditEmbeds) return
+    if (!isChapterFile || !auditOpen) {
+      api.setAuditEmbeds([])
+      return
+    }
+    api.setAuditEmbeds(
+      audit.anchored.flatMap(({ line, issues }) =>
+        issues.map((issue) => ({ line, issueId: issue.id })),
+      ),
+    )
+  }, [auditOpen, audit.anchored, isChapterFile])
 
   // Merge base + latest-buffer mirror for content reconciliation (see the
   // reconcile effect below). Refs so the effect runs only on disk/file change,
@@ -549,6 +595,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
               onHistoryChange={setEditorHistory}
               onSave={() => write.save(localContent)}
               onGeometryChange={() => setGeomTick((t) => t + 1)}
+              onAuditEmbedsRendered={setAuditEmbedEls}
             />
           ) : (
             <MarkdownBody
@@ -557,6 +604,21 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
               truncated={truncated}
             />
           )}
+          {auditEmbedEls.map(({ issueId, el }) => {
+            const issue = embedIssueById.get(issueId)
+            return issue
+              ? createPortal(
+                  <AuditCommentCard
+                    issue={issue}
+                    placement="embed"
+                    isStale={isDirty}
+                    onResolve={() => handleAuditResolve(issueId)}
+                  />,
+                  el,
+                  issueId,
+                )
+              : null
+          })}
         </div>
       )}
       {rewrite.state === 'idle' && (
