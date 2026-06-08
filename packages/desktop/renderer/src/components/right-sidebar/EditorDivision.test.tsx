@@ -256,59 +256,6 @@ describe('EditorDivision', () => {
     })
   })
 
-  it('shows a success toast after resolving an audit comment', async () => {
-    const muses = (window as unknown as { muses: MusesMock }).muses
-    muses.uiState.read = vi.fn(async () => chapterFileState())
-    muses.audit!.readChapter = vi.fn(async () => ({
-      report: {
-        reportId: 'audit-1',
-        generatedAt: '2026-06-08T00:00:00.000Z',
-        chapter: 1,
-        passed: true,
-        issues: [{
-          id: 'issue-1',
-          severity: 'warn',
-          dimension: 'Hook Check',
-          description: '断章偏弱',
-          evidence: 'ghost quote not in file',
-        }],
-        summary: 'summary',
-        generatedBy: {
-          agent: { name: 'auditor', version: '0.0.1' },
-          promptRef: { agent: 'auditor', version: '1.0.0', language: 'zh', domain: 'webnovel' },
-          model: 'm',
-          provider: 'p',
-        },
-      },
-      resolvedIds: [],
-    }))
-    muses.audit!.resolveIssue = vi.fn(async () => ({ resolvedIds: ['issue-1'] }))
-
-    render(
-      <RightSidebarProvider>
-        <EditorTabsProvider scope={{ kind: 'book', bookId: 'bk1' }}>
-          <EditorDivision bookId="bk1" />
-        </EditorTabsProvider>
-      </RightSidebarProvider>,
-    )
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: '审稿批注' })).toBeEnabled()
-    })
-    fireEvent.click(screen.getByRole('button', { name: '审稿批注' }))
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: '逐条查看' })).toBeInTheDocument()
-    })
-    fireEvent.click(screen.getByRole('button', { name: '逐条查看' }))
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: '已解决 ✓' })).toBeInTheDocument()
-    })
-    fireEvent.click(screen.getByRole('button', { name: '已解决 ✓' }))
-    await waitFor(() => {
-      expect(screen.getByRole('status')).toHaveTextContent('已解决 ✓')
-    })
-  })
-
   it('Ctrl+S saves the chapter (calls fs.writeFile) without the editor being focused', async () => {
     ;(window as unknown as { muses: MusesMock }).muses.uiState.read = vi.fn(async () => chapterFileState())
     const { container } = render(

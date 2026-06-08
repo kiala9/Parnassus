@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useMemo, useCallback } from 'react'
+import { useRef, useState, useEffect } from 'react'
 import { RsTabs } from './RsTabs'
 import { MarkdownBody } from './markdown-body/MarkdownBody'
 import { NoFileSelectedState } from './NoFileSelectedState'
@@ -19,15 +19,6 @@ import { useChapterLock, parseChapterNumber } from '../../hooks/use-chapter-lock
 import { useEditorRewrite } from '../../hooks/use-editor-rewrite'
 import { useChapterAudit } from '../../hooks/use-chapter-audit'
 import { AuditEyeMenu } from './AuditEyeMenu'
-import { AuditCommentCard } from './AuditCommentCard'
-import { anchoredToAuditMarkers } from './audit-markers'
-import {
-  buildAuditCardQueue,
-  issueForTarget,
-  lineStartOffset,
-  nextAuditCardTarget,
-  type AuditCardTarget,
-} from './audit-card-nav'
 import type { IpcRequest, Prompt } from '../../../../shared/ipc-contract'
 import { useEditorPresets } from '../../contexts/PromptsContext'
 
@@ -139,9 +130,6 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
     warn: true,
     info: true,
   })
-  const [openCard, setOpenCard] = useState<AuditCardTarget | null>(null)
-  const [cardRect, setCardRect] = useState<SelectionRect | null>(null)
-  const [auditToast, setAuditToast] = useState<string | null>(null)
   const audit = useChapterAudit(
     isChapterFile ? bookId : null,
     chapterNum,
@@ -189,86 +177,6 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
       api.setActiveRegion(-1, -1)
     }
   }, [markFrom, markTo])
-
-  useEffect(() => {
-    const api = editorApiRef.current
-    if (!api?.setAuditMarkers) return
-    if (!isChapterFile || !auditOpen) {
-      api.setAuditMarkers([])
-      return
-    }
-    api.setAuditMarkers(anchoredToAuditMarkers(audit.anchored))
-  }, [auditOpen, audit.anchored, isChapterFile, relPathForFs])
-
-  const auditCardQueue = useMemo(
-    () => buildAuditCardQueue(audit),
-    [audit.anchored, audit.unplaced],
-  )
-
-  const openIssue = openCard ? issueForTarget(audit, openCard) : null
-
-  useEffect(() => {
-    if (!auditOpen) setOpenCard(null)
-  }, [auditOpen])
-
-  useEffect(() => {
-    setOpenCard(null)
-  }, [relPathForFs])
-
-  useEffect(() => {
-    if (!openCard || openCard.kind !== 'anchored') {
-      setCardRect(null)
-      return
-    }
-    const api = editorApiRef.current
-    if (!api) {
-      setCardRect(null)
-      return
-    }
-    setCardRect(api.coordsAtPos(lineStartOffset(localContent, openCard.line)))
-  }, [openCard, geomTick, localContent])
-
-  const advanceAuditCard = useCallback(() => {
-    setOpenCard((current) => nextAuditCardTarget(auditCardQueue, current))
-  }, [auditCardQueue])
-
-  const handleResolveOpenIssue = useCallback(async () => {
-    if (!openIssue || !bookId || chapterNum == null || !openCard) return
-    const issueId = openIssue.id
-    const current = openCard
-    audit.markResolved(issueId)
-    try {
-      const res = await window.muses.audit.resolveIssue({
-        bookId,
-        chapter: chapterNum,
-        issueId,
-        resolved: true,
-      })
-      audit.syncResolvedIds(res.resolvedIds)
-      setOpenCard(nextAuditCardTarget(auditCardQueue, current))
-      setAuditToast('已解决 ✓')
-    } catch {
-      audit.unmarkResolved(issueId)
-      setAuditToast('标记已解决失败，请重试')
-    }
-  }, [audit, auditCardQueue, bookId, chapterNum, openCard, openIssue])
-
-  useEffect(() => {
-    if (!auditToast) return
-    const timer = setTimeout(() => setAuditToast(null), 3000)
-    return () => clearTimeout(timer)
-  }, [auditToast])
-
-  useEffect(() => {
-    if (!openCard) return
-    const onDown = (e: MouseEvent): void => {
-      const target = e.target as HTMLElement | null
-      if (target?.closest('.rs-audit-card') || target?.closest('.cm-audit-gutter-dot')) return
-      setOpenCard(null)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [openCard])
 
   // Reconcile the editor buffer with disk on every content/file change. This
   // single effect replaces the old split (a sync effect that early-returned on a
@@ -486,18 +394,6 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
         </div>
       )}
 
-      {isChapterFile && auditOpen && audit.unplaced.length > 0 && (
-        <div className="rs-editor-audit-unplaced">
-          <span>无法定位 {audit.unplaced.length} 条审稿意见</span>
-          <button
-            type="button"
-            onClick={() => setOpenCard({ kind: 'unplaced', issueIndex: 0 })}
-          >
-            逐条查看
-          </button>
-        </div>
-      )}
-
       {externalConflict && (
         <div style={{ padding: '8px 12px', background: 'rgba(240, 192, 64, 0.15)', borderBottom: '1px solid rgba(240, 192, 64, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: 'var(--text-1)' }}>
           <span>本文件已被外部程序修改:</span>
@@ -614,10 +510,6 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
               onHistoryChange={setEditorHistory}
               onSave={() => write.save(localContent)}
               onGeometryChange={() => setGeomTick((t) => t + 1)}
-              onAuditMarkerClick={(line) => {
-                if (!auditOpen) return
-                setOpenCard({ kind: 'anchored', line, issueIndex: 0 })
-              }}
             />
           ) : (
             <MarkdownBody
@@ -657,22 +549,6 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
             window.getSelection()?.removeAllRanges()
           }}
         />
-      )}
-      {isChapterFile && auditOpen && openIssue && (
-        <AuditCommentCard
-          issue={openIssue}
-          rect={openCard?.kind === 'anchored' ? cardRect : null}
-          isStale={localContent !== content}
-          isUnplaced={openCard?.kind === 'unplaced'}
-          locked={locked}
-          onResolve={() => { void handleResolveOpenIssue() }}
-          onSkip={advanceAuditCard}
-        />
-      )}
-      {auditToast && (
-        <div className="rs-editor-audit-toast" role="status">
-          {auditToast}
-        </div>
       )}
       {rewrite.state !== 'idle' && (
         <EditorRewriteOverlay

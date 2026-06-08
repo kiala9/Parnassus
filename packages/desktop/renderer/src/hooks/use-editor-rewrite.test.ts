@@ -17,7 +17,6 @@ function mockApi(over: Partial<CodeEditorApi> = {}): CodeEditorApi {
     getValue: vi.fn(() => ''),
     coordsAtPos: vi.fn(() => null),
     setActiveRegion: vi.fn(),
-    setAuditMarkers: vi.fn(),
     setAuditEmbeds: vi.fn(),
     ...over,
   }
