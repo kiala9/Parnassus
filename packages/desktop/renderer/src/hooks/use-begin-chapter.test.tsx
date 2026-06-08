@@ -26,6 +26,13 @@ type MockEmitter = {
     chapter: number
     auditReport: { totalIssues: number; moduleResults: unknown[] }
     suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
+    reviseIssues?: ReadonlyArray<{
+      id: string
+      severity: 'block' | 'warn' | 'info'
+      dimension: string
+      description: string
+    }>
+    queuedInstruct?: { warningId: string; instruction: string }
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
     continuityAuditDue?: boolean
@@ -74,6 +81,13 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
     chapter: number
     auditReport: { totalIssues: number; moduleResults: unknown[] }
     suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
+    reviseIssues?: ReadonlyArray<{
+      id: string
+      severity: 'block' | 'warn' | 'info'
+      dimension: string
+      description: string
+    }>
+    queuedInstruct?: { warningId: string; instruction: string }
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
     continuityAuditDue?: boolean
@@ -1234,6 +1248,68 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       chapter: 12,
       phase: 'awaiting_continuity_acceptance',
       pending,
+    })
+  })
+
+  describe('dismissed conflict preservation on in-place gate re-broadcast (F3)', () => {
+    const warningB = { ...storyConflictWarning, id: 'scw-2', subject: '另一人' }
+    const baseGate = {
+      runId: 'run-1',
+      chapter: 10,
+      auditReport: { totalIssues: 1, moduleResults: [] },
+      reviseIssues: [
+        { id: 'iss-1', severity: 'block' as const, dimension: 'pacing', description: 'gap' },
+      ],
+      suggestedReviseMode: 'instruct' as const,
+      storyConflictWarnings: [storyConflictWarning, warningB],
+      riskBrief: { riskLevel: 'low' as const, reasons: [] },
+    }
+
+    it('preserves 两说待定 dismissals on same gate identity re-broadcast', async () => {
+      const { result } = renderHook(() => useBeginChapter())
+      await act(async () => {
+        await result.current.begin(10)
+      })
+      act(() => {
+        emitter.emitReviseGate(baseGate)
+      })
+      act(() => {
+        result.current.dismissStoryConflict('scw-1')
+      })
+      expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-2'])
+
+      act(() => {
+        emitter.emitReviseGate({
+          ...baseGate,
+          queuedInstruct: { warningId: 'scw-2', instruction: '补写过渡' },
+        })
+      })
+      expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-2'])
+    })
+
+    it('resets dismissals when a new gate identity arrives', async () => {
+      const { result } = renderHook(() => useBeginChapter())
+      await act(async () => {
+        await result.current.begin(10)
+      })
+      act(() => {
+        emitter.emitReviseGate(baseGate)
+      })
+      act(() => {
+        result.current.dismissStoryConflict('scw-1')
+      })
+      expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-2'])
+
+      act(() => {
+        emitter.emitReviseGate({
+          ...baseGate,
+          chapter: 11,
+          reviseIssues: [
+            { id: 'iss-2', severity: 'block' as const, dimension: 'voice', description: 'new' },
+          ],
+        })
+      })
+      expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-1', 'scw-2'])
     })
   })
 

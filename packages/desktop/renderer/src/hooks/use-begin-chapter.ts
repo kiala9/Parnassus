@@ -111,6 +111,10 @@ type PipelinePhaseEvent = RendererEvents['event:pipeline-phase']
 type ReviseGateEvent = RendererEvents['event:revise-gate-pending']
 type ContinuityGateEvent = RendererEvents['event:continuity-audit-gate']
 
+function reviseGateIdentity(gate: ReviseGateEvent): string {
+  return `${gate.chapter}:${(gate.reviseIssues ?? []).map((i) => i.id).join(',')}`
+}
+
 interface BufferedRunEvents {
   phase?: PipelinePhaseEvent
   reviseGate?: ReviseGateEvent
@@ -171,6 +175,7 @@ export function useBeginChapter() {
   const pendingPhaseEventsRef = useRef(new Map<string, PipelinePhaseEvent>())
   const pendingReviseGatesRef = useRef(new Map<string, ReviseGateEvent>())
   const pendingContinuityGatesRef = useRef(new Map<string, ContinuityGateEvent>())
+  const lastReviseGateIdentityRef = useRef<string | null>(null)
 
   const bufferedEventsForRun = useCallback((runId: string): BufferedRunEvents => {
     const phase = pendingPhaseEventsRef.current.get(runId)
@@ -277,7 +282,11 @@ export function useBeginChapter() {
       setState((s) =>
         s.runId === r.runId ? withReviseGateState(s, r) : s,
       )
-      setDismissedConflicts(new Set())
+      const identity = reviseGateIdentity(r)
+      if (lastReviseGateIdentityRef.current !== identity) {
+        setDismissedConflicts(new Set())
+        lastReviseGateIdentityRef.current = identity
+      }
       pushTail(`revise gate · ${r.auditReport.totalIssues} issues`)
     })
     if (offRevise) offs.push(offRevise)
@@ -386,6 +395,7 @@ export function useBeginChapter() {
       clearBufferedEventsForRun(e.runId)
       setState((s) => (s.runId === e.runId ? { ...INITIAL } : s))
       setDismissedConflicts(new Set())
+      lastReviseGateIdentityRef.current = null
       pushTail(`purged · chapter ${e.chapter}`)
     }
     const offPurged = window.muses?.events.onRunPurged?.(handlePurged)
@@ -699,6 +709,7 @@ export function useBeginChapter() {
   const takeover = useCallback(async (chapter: number) => {
     startTimeRef.current = Date.now()
     setDismissedConflicts(new Set())
+    lastReviseGateIdentityRef.current = null
     try {
       const result = await window.muses?.pipeline.takeoverStagedRun(chapter)
       if (!result) throw new Error('preload unavailable')
