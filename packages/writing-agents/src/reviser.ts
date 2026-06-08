@@ -149,6 +149,29 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     return lines.join("\n");
   }
 
+  protected override buildContinuationMessage(input: ReviserInput): string {
+    return [
+      "上面是你上一次被中断/未完成的 Reviser 输出。请在其基础上恢复，并重新输出本阶段【完整】最终结果。",
+      "",
+      "必须只输出以下区块，区块名必须逐字一致：",
+      "=== MODE_CONFIRMED ===",
+      input.mode,
+      "",
+      "=== FIXED_ISSUES ===",
+      "（列出本次实际修复的 issue id；如果没有则留空）",
+      "",
+      "=== REVISED_CONTENT ===",
+      "（完整修订后的章节正文；可以重述已经写好的部分，必须补全到结尾）",
+      "",
+      "=== REVISION_END ===",
+      "",
+      "=== NOTES ===",
+      "（可选，只写未改动的旁注）",
+      "",
+      "不要输出修改摘要、diff、modified_content、modified text、解释、Markdown 围栏或任何额外标题。",
+    ].join("\n");
+  }
+
   private buildInstructUserMessage(
     input: Extract<ReviserInput, { mode: "instruct" }>,
   ): string {

@@ -62,6 +62,7 @@ import type {
   WriterInput,
   WriterOutput,
 } from '@muses/writing-agents'
+import { isReviseMode } from '@muses/writing-agents'
 import { bookManager } from '../book/book-manager'
 import { providerStore } from '../providers/provider-store'
 import { computeDiffStats, checkHarness } from '../../shared/bookbible-diff'
@@ -249,6 +250,22 @@ function reviseGateFromGateSurface(
   const reviseGate = candidate as Partial<RendererEvents['event:revise-gate-pending']>
   return Array.isArray(reviseGate.reviseIssues)
     ? reviseGate as RendererEvents['event:revise-gate-pending']
+    : undefined
+}
+
+function reviseInputFromRecovery(input: unknown): ReviserInput | undefined {
+  if (!isRecord(input)) return undefined
+  if (!isReviseMode(input.mode)) return undefined
+  if (typeof input.chapterText !== 'string') return undefined
+  if (typeof input.chapterNumber !== 'number') return undefined
+  if (typeof input.chapterTitle !== 'string') return undefined
+  if (input.mode === 'instruct') {
+    return typeof input.instruction === 'string'
+      ? input as unknown as ReviserInput
+      : undefined
+  }
+  return Array.isArray(input.issues)
+    ? input as unknown as ReviserInput
     : undefined
 }
 
@@ -2494,6 +2511,7 @@ export async function runFullChapter(
 
   let currentProposal: unknown = resume?.rehydrate.reconcilerProposal
   let currentAudit: AuditReport | undefined
+  let currentReviseInput: ReviserInput | undefined
   const rounds: RoundSnapshot[] = []
   let currentIndex = -1
 
@@ -2675,6 +2693,9 @@ export async function runFullChapter(
 
     let effectiveChapterText = writerOutput.chapterText
     let forcedRunFromResume = resume?.fromStage === 'revising'
+    let forcedReviseInput = forcedRunFromResume
+      ? reviseInputFromRecovery(resume?.recoveryReviseInput)
+      : undefined
     // revise-loop: append-only history of every round produced this run.
     // "回到上一稿" steps one round back (multi-level — survives a revert because
     // a subsequent revise re-appends), and "回到最优稿" jumps to the highest-
@@ -2851,9 +2872,11 @@ export async function runFullChapter(
     }
 
     const runRevisionRound = async (reviseInput: ReviserInput): Promise<void> => {
+      currentReviseInput = reviseInput
       const reviserOutput = await callPipeline(
         () => pipeline.revise(reviseInput, signal) as Promise<ReviserOutput>,
       )
+      currentReviseInput = undefined
       effectiveChapterText = reviserOutput.revisedText
       recordCheckpoint('revising', 'reviser', 'revision-draft', reviserOutput, reviserOutput.revisedText)
       if (emitAbortIfRequested(runId, win, pipeline)) return
@@ -2964,6 +2987,13 @@ export async function runFullChapter(
         (typeof gateDecision === 'object' && gateDecision.kind === 'run')
       if (!isRun) {
         break // 'skip' → accept the current draft
+      }
+      if (forcedReviseInput) {
+        const reviseInput = forcedReviseInput
+        forcedReviseInput = undefined
+        await runRevisionRound(reviseInput)
+        clearUserIssues(runId)
+        continue
       }
       const pickedIds =
         typeof gateDecision === 'object' && gateDecision.kind === 'run'
@@ -3155,8 +3185,12 @@ export async function runFullChapter(
           safePhase(pipeline),
           'pipeline run stopped before completion',
         )
-        const infoWithCoexistingSurface = attachCoexistingGateSurface(
+        const infoWithRecoverySurface = attachRevisingRecoverySurface(
           info,
+          currentReviseInput,
+        )
+        const infoWithCoexistingSurface = attachCoexistingGateSurface(
+          infoWithRecoverySurface,
           pipeline,
           runId,
           input.chapter,
@@ -3419,6 +3453,22 @@ function attachReviseGateSurface(
   return {
     ...info,
     gateSurface,
+  }
+}
+
+function attachRevisingRecoverySurface(
+  info: RunStagedInfo,
+  reviseInput: ReviserInput | undefined,
+): RunStagedInfo {
+  if (info.gateSurface !== undefined || info.phase !== 'revising' || !reviseInput) {
+    return info
+  }
+  return {
+    ...info,
+    gateSurface: {
+      kind: 'revising-recovery',
+      reviseInput,
+    },
   }
 }
 

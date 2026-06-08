@@ -1528,6 +1528,17 @@ async function waitForReviseCall(pipeline: FullChapterPipeline): Promise<void> {
   throw new Error('timed out waiting for pipeline.revise')
 }
 
+async function waitForReviseCallCount(
+  pipeline: FullChapterPipeline,
+  count: number,
+): Promise<void> {
+  for (let i = 0; i < 50; i += 1) {
+    if (pipeline.revise.mock.calls.length >= count) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`timed out waiting for pipeline.revise call #${count}`)
+}
+
 async function waitForNthReviseGatePending(n: number): Promise<void> {
   for (let i = 0; i < 100; i += 1) {
     const count = fakeBroadcast.mock.calls.filter(
@@ -2917,6 +2928,58 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(reviseInput.issues?.map((issue) => issue.id)).toEqual(['i1'])
 
     await waitForNthReviseGatePending(2)
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('retry from revising preserves the originally selected issue subset', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let reviseCalls = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+      revise: async () => {
+        reviseCalls += 1
+        if (reviseCalls === 1) throw new Error('reviser upstream terminated')
+        return {
+          mode: 'auto',
+          fixedIssueIds: ['i1'],
+          revisedText: 'retry 后改稿'.repeat(50),
+          notes: [],
+          rawResponse: 'raw',
+        }
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, {
+      runId,
+      action: 'run',
+      selectedIssueIds: ['i1'],
+    })
+    await waitForRunEnded()
+
+    expect(store.readMeta(runId).status).toBe('staged')
+    expect(store.readMeta(runId).staged?.phase).toBe('revising')
+    expect((pipeline.revise.mock.calls[0]?.[0] as {
+      issues?: ReadonlyArray<{ id: string }>
+    }).issues?.map((issue) => issue.id)).toEqual(['i1'])
+
+    fakeBroadcast.mockClear()
+    const retry = handlers.get('pipeline:retry-staged-stage')!
+    await retry(null, { runId })
+    await waitForReviseCallCount(pipeline, 2)
+
+    const retryInput = pipeline.revise.mock.calls[1]?.[0] as {
+      issues?: ReadonlyArray<{ id: string }>
+    }
+    expect(retryInput.issues?.map((issue) => issue.id)).toEqual(['i1'])
+
+    await waitForNthReviseGatePending(1)
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
     await waitForRunEnded()
   })

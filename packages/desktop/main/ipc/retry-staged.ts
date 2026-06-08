@@ -81,6 +81,7 @@ export interface ResumePlan {
     chapterText?: string;
     extractorCandidates?: unknown;
   };
+  readonly recoveryReviseInput?: unknown;
 }
 
 const TARGET_PHASE: Partial<Record<PipelinePhase, PipelinePhase>> = {
@@ -226,5 +227,15 @@ export function buildResumeFromCheckpoints(
     targetPhase,
     rehydrate,
     products,
+    ...(fromStage === "revising"
+      ? { recoveryReviseInput: revisingRecoveryInputFromGateSurface(meta.staged?.gateSurface) }
+      : {}),
   };
+}
+
+function revisingRecoveryInputFromGateSurface(surface: unknown): unknown | undefined {
+  if (!surface || typeof surface !== "object") return undefined;
+  const record = surface as { kind?: unknown; reviseInput?: unknown };
+  if (record.kind !== "revising-recovery") return undefined;
+  return record.reviseInput;
 }

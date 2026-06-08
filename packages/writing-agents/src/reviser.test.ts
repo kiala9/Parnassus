@@ -160,6 +160,49 @@ describe("ReviserAgent — happy path", () => {
 });
 
 describe("ReviserAgent — output completeness gate", () => {
+  it("uses Reviser-specific continuation instructions when resuming partial output", async () => {
+    const { ctx, provider } = buildHarness();
+    let capturedMessages: ReadonlyArray<{ role: string; content: string }> = [];
+    provider.when(
+      (req) => {
+        const sys = req.messages.find((m) => m.role === "system");
+        if (!sys?.content?.includes("你是一位严谨的中文网文改稿编辑")) {
+          return false;
+        }
+        capturedMessages = req.messages;
+        return true;
+      },
+      cannedResponse({
+        mode: "auto",
+        fixedIds: ["i1"],
+        revisedText: "恢复后的完整改稿。",
+      }),
+    );
+    const agent = new ReviserAgent();
+    await agent.invoke(
+      {
+        mode: "auto",
+        issues: [buildIssue("i1")],
+        chapterText: "原文。",
+        chapterNumber: 1,
+        chapterTitle: "测试章",
+      },
+      {
+        ...ctx,
+        continuationFrom: "=== MODE_CONFIRMED ===\nauto\n\n=== REVISED_CONTENT ===\n半截改稿",
+      } as AgentContext & { readonly continuationFrom: string },
+    );
+
+    const tail = capturedMessages.at(-1)?.content ?? "";
+    expect(capturedMessages.slice(-2).map((m) => m.role)).toEqual(["assistant", "user"]);
+    expect(tail).toContain("=== MODE_CONFIRMED ===");
+    expect(tail).toContain("=== FIXED_ISSUES ===");
+    expect(tail).toContain("=== REVISED_CONTENT ===");
+    expect(tail).toContain("=== REVISION_END ===");
+    expect(tail).toContain("不要输出修改摘要");
+    expect(tail).not.toContain("=== CHAPTER_TITLE ===");
+  });
+
   it("rejects REVISED_CONTENT that reaches EOF without REVISION_END", async () => {
     const { ctx, provider } = buildHarness();
     provider.whenAgent(
