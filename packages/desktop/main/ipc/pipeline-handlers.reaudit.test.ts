@@ -3685,6 +3685,104 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
   })
 
+  it.each(['revert', 'revert-best'] as const)(
+    'pipeline:resolve-revise-gate %s clears pending story-conflict user issues',
+    async (action) => {
+      const store = new InMemoryRunArchiveStore()
+      const warning = storyConflictWarning()
+      const pipeline = makeFullChapterPipeline({
+        store,
+        storyConflictWarnings: [warning],
+      })
+      await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+      const begin = handlers.get('pipeline:begin-chapter-full-run')!
+      const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+      await waitForReviseGatePending()
+
+      await handlers.get('pipeline:resolve-story-conflict')!(null, {
+        runId,
+        warningId: warning.id,
+        action: 'rewrite-chapter',
+        instruction: '补写林秋从七号门外到灶膛后头的过渡',
+      })
+      expect(findLastBroadcastPayload('event:revise-gate-pending')?.reviseIssues.some((issue) =>
+        (issue as { userAdded?: boolean }).userAdded,
+      )).toBe(true)
+
+      await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action })
+      await waitForNthReviseGatePending(3)
+
+      expect(findLastBroadcastPayload('event:revise-gate-pending')?.reviseIssues.some((issue) =>
+        (issue as { userAdded?: boolean }).userAdded,
+      )).toBe(false)
+
+      await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+      await waitForRunEnded()
+    },
+  )
+
+  it('pipeline:resolve-story-conflict rewrite-chapter re-syncs continuity state before re-broadcast', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const warning = storyConflictWarning()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      sidecarGate: {
+        pendingAudit: blockedContinuityReview({
+          reviewId: 'ca-rewrite-sync',
+          acceptances: [],
+        }),
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+      storyConflictWarnings: [warning],
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      continuitySettled: false,
+    })
+
+    const continuityBroadcastsBefore = fakeBroadcast.mock.calls.filter(
+      ([, channel]) => channel === 'event:continuity-audit-gate',
+    ).length
+    pipeline.acceptContinuityIssue('ci-sidecar', 'accepted before rewrite')
+
+    await handlers.get('pipeline:resolve-story-conflict')!(null, {
+      runId,
+      warningId: warning.id,
+      action: 'rewrite-chapter',
+      instruction: '补写林秋从七号门外到灶膛后头的过渡',
+    })
+
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      continuitySettled: true,
+    })
+    const continuityBroadcastsAfter = fakeBroadcast.mock.calls.filter(
+      ([, channel]) => channel === 'event:continuity-audit-gate',
+    ).length
+    expect(continuityBroadcastsAfter).toBeGreaterThan(continuityBroadcastsBefore)
+    expect(findLastBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
+      runId,
+      chapter: 12,
+      phase: 'awaiting_decisions',
+      pending: expect.objectContaining({
+        reviewId: 'ca-rewrite-sync',
+        acceptances: [expect.objectContaining({ issueId: 'ci-sidecar' })],
+      }),
+    })
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
   it('pipeline:resolve-revise-gate run sends a selected story-conflict user issue to reviser', async () => {
     const store = new InMemoryRunArchiveStore()
     const warning = storyConflictWarning()

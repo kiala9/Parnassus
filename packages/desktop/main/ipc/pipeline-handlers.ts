@@ -1196,7 +1196,8 @@ export function registerPipelineHandlers(
           ],
         }
         pendingReviseGatePayloads.set(input.runId, merged)
-        broadcastForHandler(null, 'event:revise-gate-pending', merged)
+        refreshReviseGateContinuityState(input.runId, null, pipeline)
+        broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
       }
 
       const pendingDecisions = snapshotStoryConflictDecisions(pipeline)
@@ -2744,6 +2745,7 @@ export async function runFullChapter(
         // nothing is dropped, so reverting then revising re-appends a round and
         // the affordance comes back (the bug this fixes).
         if (currentIndex > 0) restoreRound(currentIndex - 1)
+        clearUserIssues(runId)
         continuitySidecar = undefined
         continue
       }
@@ -2751,6 +2753,7 @@ export async function runFullChapter(
         // 回到最优稿: jump straight to the highest-scoring round so far.
         const best = pickBestRoundIndex(rounds)
         if (best >= 0 && best !== currentIndex) restoreRound(best)
+        clearUserIssues(runId)
         continuitySidecar = undefined
         continue
       }
