@@ -212,7 +212,7 @@ export function ReviseGate({
           type="button"
           className="rev-btn rev-run"
           onClick={() => onResolve('run', hasPicker ? Array.from(selected) : undefined)}
-          disabled={hasPicker && selected.size === 0}
+          disabled={!queuedInstruct && hasPicker && selected.size === 0}
           aria-label="运行 Revise"
         >
           <IconRevise size={15} />

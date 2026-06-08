@@ -231,6 +231,30 @@ describe('ReviseGate', () => {
   })
 
   describe('queued instruct banner (P7-3 C4)', () => {
+    const makeIssue = (id: string, severity: 'block' | 'warn' | 'info') => ({
+      id,
+      severity,
+      dimension: 'pacing',
+      description: `issue ${id}`,
+    })
+
+    it('keeps 运行 Revise enabled when queued instruct is present with empty picker selection', () => {
+      const onResolve = vi.fn()
+      render(
+        <ReviseGate
+          auditReport={SAMPLE_REPORT as any}
+          reviseIssues={[makeIssue('a', 'block')]}
+          queuedInstruct={{ warningId: 'w', instruction: '补写过渡' }}
+          onResolve={onResolve}
+        />,
+      )
+      fireEvent.click(screen.getAllByRole('checkbox')[0]!)
+      const runBtn = screen.getByRole('button', { name: '运行 Revise' })
+      expect(runBtn).not.toBeDisabled()
+      fireEvent.click(runBtn)
+      expect(onResolve).toHaveBeenCalledWith('run', [])
+    })
+
     it('renders the .rev-queued banner with the instruction text', () => {
       const { container } = render(
         <ReviseGate
