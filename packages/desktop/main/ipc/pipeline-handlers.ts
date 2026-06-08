@@ -77,6 +77,7 @@ import type {
   PipelineStatus,
   RendererEvents,
   CoexistingGateSurface,
+  ReviseIssueDigest,
 } from '../../shared/ipc-contract'
 import { RunRecorder } from './run-recorder.js'
 import {
@@ -103,7 +104,11 @@ import { flushReadUsageAtApprove } from './session-handlers'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
-type GateDecision = ReviseGateAction | 'abort' | { kind: 'instruct'; instruction: string }
+type GateDecision =
+  | ReviseGateAction
+  | 'abort'
+  | { kind: 'instruct'; instruction: string }
+  | { kind: 'run'; selectedIssueIds?: string[] }
 type GateResolver = (decision: GateDecision) => void
 type StoryConflictDecisionSnapshot = IpcResponse['pipeline:resolve-story-conflict']['pendingDecisions']
 type RendererEventName = keyof RendererEvents
@@ -1106,8 +1111,20 @@ export function registerPipelineHandlers(
       if (input.action === 'skip' && payload?.continuityAuditDue) {
         confirmSettledSidecarDecisionIfNeeded(current.pipeline)
       }
-      clearPendingReviseGate(input.runId)
-      resolver(input.action)
+      if (input.action === 'run' && input.selectedIssueIds && input.selectedIssueIds.length > 0) {
+        const known = new Set((payload?.reviseIssues ?? []).map((issue) => issue.id))
+        const unknown = input.selectedIssueIds.filter((id) => !known.has(id))
+        if (unknown.length > 0) {
+          throw new Error(
+            `pipeline:resolve-revise-gate: stale selectedIssueIds (no match: ${unknown.join(',')})`,
+          )
+        }
+        clearPendingReviseGate(input.runId)
+        resolver({ kind: 'run', selectedIssueIds: input.selectedIssueIds })
+      } else {
+        clearPendingReviseGate(input.runId)
+        resolver(input.action)
+      }
     },
   )
 
@@ -2669,6 +2686,7 @@ export async function runFullChapter(
             input.chapter,
             pipeline,
             buildAuditGateSummary(currentAudit, view.prev, view.best),
+            toReviseIssueDigests(currentAudit.issues),
             currentProposal,
             pipeline.isContinuityAuditDue(),
           )
@@ -2722,16 +2740,26 @@ export async function runFullChapter(
         })
         continue
       }
-      if (gateDecision !== 'run') {
+      const isRun =
+        gateDecision === 'run' ||
+        (typeof gateDecision === 'object' && gateDecision.kind === 'run')
+      if (!isRun) {
         break // 'skip' → accept the current draft
       }
+      const pickedIds =
+        typeof gateDecision === 'object' && gateDecision.kind === 'run'
+          ? gateDecision.selectedIssueIds
+          : undefined
 
       if (sidecarForGate) {
         restoreRound(currentIndex)
         continuitySidecar = undefined
       }
 
-      const reviseIssues = selectReviseIssues(currentAudit.issues)
+      const reviseIssues =
+        pickedIds && pickedIds.length > 0
+          ? currentAudit.issues.filter((issue) => pickedIds.includes(issue.id))
+          : selectReviseIssues(currentAudit.issues)
       if (reviseIssues.length === 0) {
         break // nothing actionable (audit clean) → accept
       }
@@ -3023,6 +3051,7 @@ async function waitForReviseGate(
   chapter: number,
   pipeline: Pipeline,
   auditReport: AuditGateSummary,
+  reviseIssues: ReviseIssueDigest[],
   currentProposal: unknown,
   continuityAuditDue: boolean,
 ): Promise<GateDecision> {
@@ -3033,6 +3062,7 @@ async function waitForReviseGate(
       runId,
       chapter,
       auditReport,
+      reviseIssues,
       storyConflictWarnings: storyConflicts.storyConflictWarnings,
       pendingDecisions: snapshotStoryConflictDecisions(pipeline),
       riskBrief: storyConflicts.riskBrief,
@@ -3117,6 +3147,7 @@ function buildArchivedReviseGateSurface(
     runId: meta.runId,
     chapter: meta.chapter,
     auditReport: buildAuditGateSummary(currentRound.audit, view.prev, view.best),
+    reviseIssues: toReviseIssueDigests(currentRound.audit.issues),
     storyConflictWarnings: storyConflicts.storyConflictWarnings,
     pendingDecisions: storyConflictDecisionsFromGateSurface(meta.staged?.gateSurface),
     riskBrief: storyConflicts.riskBrief,
@@ -3209,6 +3240,7 @@ function buildLiveReviseGateSurface(
     runId,
     chapter,
     auditReport: buildAuditGateSummary(currentAudit, view.prev, view.best),
+    reviseIssues: toReviseIssueDigests(currentAudit.issues),
     storyConflictWarnings: storyConflicts.storyConflictWarnings,
     pendingDecisions: snapshotStoryConflictDecisions(pipeline),
     riskBrief: storyConflicts.riskBrief,
@@ -3658,6 +3690,20 @@ function selectReviseIssues(
     (i) => i.severity === 'block' || i.severity === 'warn',
   )
   return actionable.length > 0 ? actionable : issues
+}
+
+function toReviseIssueDigests(
+  issues: ReadonlyArray<AuditIssue>,
+): ReviseIssueDigest[] {
+  return issues.map((issue) => ({
+    id: issue.id,
+    severity: issue.severity,
+    dimension: issue.dimension,
+    description: issue.description,
+    ...(issue.suggestion !== undefined ? { suggestion: issue.suggestion } : {}),
+    ...(issue.module !== undefined ? { module: issue.module } : {}),
+    ...(issue.repairLevel !== undefined ? { repairLevel: issue.repairLevel } : {}),
+  }))
 }
 
 function countSeverity(report: AuditReport, severity: AuditIssue['severity']): number {

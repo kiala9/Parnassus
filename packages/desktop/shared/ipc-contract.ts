@@ -307,6 +307,19 @@ export interface AuditGateSummary {
   best?: { overallScore: number; blockCount: number }
 }
 
+// P7-3 Revise Loop 2.0 issue picker: per-issue digest so the revise gate can
+// render a checkbox list and the user can pick which issues the reviser fixes.
+// Slim renderer-facing projection of @muses/writing-contracts AuditIssue.
+export interface ReviseIssueDigest {
+  id: string
+  severity: 'block' | 'warn' | 'info'
+  dimension: string
+  description: string
+  suggestion?: string
+  module?: 'prose-surface' | 'memo-compliance' | 'continuity' | 'structural' | 'fair-play'
+  repairLevel?: 'textual_patch' | 'continuity_patch' | 'replan_required'
+}
+
 // P3-1 BookBible workshop wire types. These intentionally duplicate the
 // main-process BookBibleDraftStore shapes so shared code does not import main.
 export interface BookBibleReviewResult {
@@ -545,6 +558,7 @@ export interface IpcRequest {
   'pipeline:resolve-revise-gate': {
     runId: string
     action: 'skip' | 'run' | 'revert' | 'revert-best'
+    selectedIssueIds?: string[]
   }
   'pipeline:resolve-story-conflict': {
     runId: string
@@ -868,6 +882,7 @@ export interface RendererEvents {
     runId: string
     chapter: number
     auditReport: AuditGateSummary
+    reviseIssues: ReviseIssueDigest[]
     suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
     storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
     pendingDecisions?: ReadonlyArray<{ warningId: string; action: 'accept-new' }>

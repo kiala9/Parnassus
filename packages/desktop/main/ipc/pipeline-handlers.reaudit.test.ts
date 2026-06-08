@@ -2482,6 +2482,140 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(gates[1]!.moduleResults.map((result) => result.module)).toContain('fair-play')
   })
 
+  it('v2: revise gate payload carries per-issue digests', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    const gate = findBroadcastPayload('event:revise-gate-pending') as
+      | (RendererEvents['event:revise-gate-pending'] & {
+        reviseIssues?: ReadonlyArray<Record<string, unknown>>
+      })
+      | undefined
+
+    expect(gate).toMatchObject({ runId })
+    expect(gate?.reviseIssues).toEqual([
+      expect.objectContaining({
+        id: 'b1',
+        severity: 'block',
+        dimension: '性格锁',
+        description: 'x',
+        module: 'continuity',
+      }),
+      expect.objectContaining({
+        id: 'w1',
+        severity: 'warn',
+        dimension: '节奏',
+        description: 'y',
+        module: 'structural',
+      }),
+      expect.objectContaining({
+        id: 'i1',
+        severity: 'info',
+        dimension: 'AI味',
+        description: 'z',
+        module: 'prose-surface',
+      }),
+      expect.objectContaining({
+        id: 'i2',
+        severity: 'info',
+        dimension: '段落',
+        description: 'z2',
+        module: 'prose-surface',
+      }),
+    ])
+    expect(gate?.reviseIssues?.[0]).not.toHaveProperty('anchor')
+    expect(gate?.reviseIssues?.[0]).not.toHaveProperty('evidence')
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('v2: selectedIssueIds forwards exactly the selected audit issues to revise', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, {
+      runId,
+      action: 'run',
+      selectedIssueIds: ['w1'],
+    })
+    await waitForReviseCall(pipeline)
+
+    const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
+      issues?: ReadonlyArray<{ id: string }>
+    }
+    expect(reviseInput.issues?.map((issue) => issue.id)).toEqual(['w1'])
+
+    await waitForNthReviseGatePending(2)
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('v2: running without selectedIssueIds keeps legacy auto issue selection', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'run' })
+    await waitForReviseCall(pipeline)
+
+    const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
+      issues?: ReadonlyArray<{ id: string }>
+    }
+    expect(reviseInput.issues?.map((issue) => issue.id)).toEqual(['b1', 'w1'])
+
+    await waitForNthReviseGatePending(2)
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('v2: stale selectedIssueIds reject before clearing the revise gate', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await expect(resolveReviseGate(null, {
+      runId,
+      action: 'run',
+      selectedIssueIds: ['ghost'],
+    })).rejects.toThrow('stale selectedIssueIds')
+
+    expect(pipeline.revise).not.toHaveBeenCalled()
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
   it('v2: retry-from-auditing still offers revert (proposal seeded from resume)', async () => {
     const store = new InMemoryRunArchiveStore()
     let auditCalls = 0
@@ -3175,7 +3309,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   it('takeover re-enters archived revise gates with pending story-conflict decisions restored', async () => {
     const store = new InMemoryRunArchiveStore()
     const pendingDecisions = [{ warningId: 'scw-tf-old-tf-new', action: 'accept-new' as const }]
-    const pipeline = makeFullChapterPipeline({ store })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+    })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
     store.beginRun(stagedRunMeta({
@@ -3201,6 +3338,15 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
     await waitForReviseGatePending()
     expect(pipeline.rehydrateStoryConflictDecisions).toHaveBeenCalledWith(pendingDecisions)
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId: 'gate-live-decisions',
+      reviseIssues: [
+        expect.objectContaining({ id: 'b1', severity: 'block' }),
+        expect.objectContaining({ id: 'w1', severity: 'warn' }),
+        expect.objectContaining({ id: 'i1', severity: 'info' }),
+        expect.objectContaining({ id: 'i2', severity: 'info' }),
+      ],
+    })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await resolveReviseGate(null, { runId: 'gate-live-decisions', action: 'skip' })
