@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect, useMemo, useCallback } from 'react'
 import { RsTabs } from './RsTabs'
 import { MarkdownBody } from './markdown-body/MarkdownBody'
 import { NoFileSelectedState } from './NoFileSelectedState'
@@ -137,6 +137,36 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
     localContent,
     visibleSeverities,
   )
+
+  const auditConsolePlaced = useMemo(
+    () =>
+      audit.anchored.flatMap(({ line, issues }) =>
+        issues.map((issue) => ({
+          issueId: issue.id,
+          severity: issue.severity,
+          dimension: issue.dimension,
+          snippet: (issue.evidence ?? issue.description).slice(0, 32),
+          line,
+        })),
+      ),
+    [audit.anchored],
+  )
+
+  const auditConsoleUnplaced = useMemo(
+    () =>
+      audit.unplaced.map((issue) => ({
+        issueId: issue.id,
+        severity: issue.severity,
+        dimension: issue.dimension,
+        snippet: issue.description.slice(0, 32),
+      })),
+    [audit.unplaced],
+  )
+
+  const handleAuditLocate = useCallback((line: number) => {
+    editorApiRef.current?.locateLine(line)
+  }, [])
+
   // Merge base + latest-buffer mirror for content reconciliation (see the
   // reconcile effect below). Refs so the effect runs only on disk/file change,
   // not on every keystroke, while still reading the current buffer.
@@ -452,9 +482,9 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
                   }
                   activeTab={auditConsoleTab}
                   onTab={setAuditConsoleTab}
-                  placed={[]}
-                  unplaced={[]}
-                  onLocate={() => {}}
+                  placed={auditConsolePlaced}
+                  unplaced={auditConsoleUnplaced}
+                  onLocate={handleAuditLocate}
                   onExpandUnplaced={() => {}}
                 />
                 <button
