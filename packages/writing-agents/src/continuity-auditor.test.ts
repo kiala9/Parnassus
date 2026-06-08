@@ -116,6 +116,106 @@ describe("ContinuityAuditorAgent", () => {
     expect(review.status).toBe("blocked");
   });
 
+  it("drops evidence rows with null chapter while keeping the issue", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      MARKER,
+      canned({
+        issues: [
+          {
+            ...blockIssue,
+            evidence: [
+              { chapter: 51, quote: "他立于皇城", source: "chapter" },
+              { chapter: null, quote: "边关仍在身后", source: "summary" },
+            ],
+          },
+        ],
+        summary: "见问题",
+      }),
+    );
+
+    const review = await new ContinuityAuditorAgent().invoke(buildInput(), ctx);
+
+    expect(review.status).toBe("blocked");
+    expect(review.issues[0]!.evidence).toEqual([{
+      chapter: 51,
+      quote: "他立于皇城",
+      source: "chapter",
+    }]);
+  });
+
+  it("keeps an issue whose only evidence row has null chapter", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      MARKER,
+      canned({
+        issues: [
+          {
+            ...blockIssue,
+            evidence: [
+              { chapter: null, quote: "边关仍在身后", source: "summary" },
+            ],
+          },
+        ],
+        summary: "见问题",
+      }),
+    );
+
+    const review = await new ContinuityAuditorAgent().invoke(buildInput(), ctx);
+
+    expect(review.status).toBe("blocked");
+    expect(review.issues[0]).toMatchObject({
+      id: "ci-1",
+      evidence: [],
+    });
+  });
+
+  it("keeps strict fail-closed behavior for malformed required issue fields", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      MARKER,
+      canned({
+        issues: [{
+          ...blockIssue,
+          severity: null,
+          evidence: [{ chapter: null, quote: "边关仍在身后", source: "summary" }],
+        }],
+        summary: "见问题",
+      }),
+    );
+
+    await expect(new ContinuityAuditorAgent().invoke(buildInput(), ctx)).rejects.toMatchObject({
+      name: "ContinuityAuditError",
+      failureClass: "parse_error",
+    });
+  });
+
+  it("coerces numeric-string evidence chapter before validation", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      MARKER,
+      canned({
+        issues: [
+          {
+            ...blockIssue,
+            evidence: [
+              { chapter: "49", quote: "边关仍在身后", source: "summary" },
+            ],
+          },
+        ],
+        summary: "见问题",
+      }),
+    );
+
+    const review = await new ContinuityAuditorAgent().invoke(buildInput(), ctx);
+
+    expect(review.issues[0]!.evidence[0]).toMatchObject({
+      chapter: 49,
+      quote: "边关仍在身后",
+      source: "summary",
+    });
+  });
+
   it("fails closed on invalid JSON (ContinuityAuditError invalid_json)", async () => {
     const { ctx, provider } = buildHarness();
     provider.whenAgent(MARKER, "这不是 JSON，模型彻底跑偏了。");

@@ -116,8 +116,12 @@ export class ContinuityAuditorAgent
     const issues: ContinuityAuditIssue[] = [];
     for (const item of rawIssues) {
       // Strict: a malformed issue is a fail-closed parse_error, NOT silently
-      // dropped (unlike the loose ordinary auditor).
-      const parsed = ContinuityAuditIssueSchema.safeParse(item);
+      // dropped (unlike the loose ordinary auditor). Evidence rows are the
+      // exception: models sometimes emit `chapter: null`; drop only those
+      // rows so a valid blocking issue is not lost to display-only metadata.
+      const parsed = ContinuityAuditIssueSchema.safeParse(
+        sanitizeContinuityIssueRaw(item, input.chapterRange),
+      );
       if (!parsed.success) {
         throw new ContinuityAuditError(
           "parse_error",
@@ -166,6 +170,32 @@ export class ContinuityAuditorAgent
     }
     return validated.data;
   }
+}
+
+function sanitizeContinuityIssueRaw(
+  item: unknown,
+  _chapterRange: ContinuityAuditorInput["chapterRange"],
+): unknown {
+  if (typeof item !== "object" || item === null) return item;
+  const issue = item as Record<string, unknown>;
+  if (!Array.isArray(issue.evidence)) return item;
+  const evidence = issue.evidence
+    .map(sanitizeContinuityEvidenceRaw)
+    .filter((value): value is Record<string, unknown> => value !== undefined);
+  return { ...issue, evidence };
+}
+
+function sanitizeContinuityEvidenceRaw(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const evidence = value as Record<string, unknown>;
+  const chapter = evidence.chapter;
+  if (typeof chapter === "number" && Number.isInteger(chapter) && chapter >= 0) {
+    return evidence;
+  }
+  if (typeof chapter === "string" && /^\d+$/u.test(chapter.trim())) {
+    return { ...evidence, chapter: Number(chapter) };
+  }
+  return undefined;
 }
 
 function msg(e: unknown): string {
