@@ -414,19 +414,6 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
             <>
               <span className="rs-editor-meta-dot">·</span>
               <span>{localContent.length.toLocaleString()} 字</span>
-              
-              {isChapterFile && (
-                <>
-                  <span className="rs-editor-meta-dot">·</span>
-                  {write.saving ? (
-                    <span style={{ color: 'var(--text-3)' }}>保存中...</span>
-                  ) : isDirty ? (
-                    <span style={{ color: 'var(--brand)' }}>● 未保存</span>
-                  ) : (
-                    <span style={{ color: 'var(--text-4)' }}>已保存</span>
-                  )}
-                </>
-              )}
             </>
           )}
           {error && (
@@ -461,13 +448,13 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
                 </button>
                 <button
                   type="button"
-                  className="rs-editor-save-btn"
+                  className={`rs-editor-save-btn${isDirty && !write.saving ? ' rs-editor-save-btn--dirty' : ''}`}
                   onClick={() => { void write.save(localContent) }}
                   disabled={!isDirty || write.saving || locked}
-                  title="保存 (Ctrl+S)"
+                  title={write.saving ? '保存中…' : isDirty ? '未保存 · 点击保存 (Ctrl+S)' : '已保存 (Ctrl+S)'}
                   aria-label="保存"
                 >
-                  <IconSave size={13} />
+                  {write.saving ? <span className="rs-editor-save-spin" aria-hidden /> : <IconSave size={13} />}
                 </button>
               </span>
             </>
