@@ -1,44 +1,25 @@
-import { createPortal } from 'react-dom'
 import type { AuditIssue } from '@muses/writing-contracts'
 import { SEVERITY_LABEL } from './audit-severity-label'
-import type { SelectionRect } from './EditorSelectionOverlay'
 
 interface AuditCommentCardProps {
   issue: AuditIssue
-  rect: SelectionRect | null
-  isStale: boolean
-  isUnplaced: boolean
-  locked: boolean
+  placement: 'embed' | 'unplaced'
+  isStale?: boolean
   onResolve: () => void
-  onSkip: () => void
+  onSkip?: () => void
 }
 
 export function AuditCommentCard({
   issue,
-  rect,
+  placement,
   isStale,
-  isUnplaced,
-  locked,
   onResolve,
   onSkip,
 }: AuditCommentCardProps) {
-  if (typeof document === 'undefined') return null
-
-  const style: React.CSSProperties = rect
-    ? {
-        top: `${rect.top + rect.height + 8}px`,
-        left: `${rect.left}px`,
-      }
-    : {
-        top: '120px',
-        right: '24px',
-      }
-
-  const node = (
+  return (
     <div
-      className={`rs-audit-card${rect ? '' : ' rs-audit-card--unplaced'}`}
-      style={style}
-      role="dialog"
+      className={`rs-audit-card rs-audit-card--${placement}`}
+      role="article"
       aria-label="审稿批注"
       onMouseDown={(e) => e.stopPropagation()}
     >
@@ -49,10 +30,10 @@ export function AuditCommentCard({
         <span className="rs-audit-card-dimension">{issue.dimension}</span>
         <span className="rs-audit-card-status">未解决</span>
       </div>
-      {(isStale || isUnplaced) && (
+      {(isStale || placement === 'unplaced') && (
         <div className="rs-audit-card-hints">
           {isStale && <span className="rs-audit-card-hint">基于上次审稿</span>}
-          {isUnplaced && <span className="rs-audit-card-hint">无法定位原文</span>}
+          {placement === 'unplaced' && <span className="rs-audit-card-hint">无法定位原文</span>}
         </div>
       )}
       <div className="rs-audit-card-body">
@@ -65,20 +46,19 @@ export function AuditCommentCard({
         )}
       </div>
       <div className="rs-audit-card-footer">
-        <button type="button" className="rs-audit-card-btn" onClick={onSkip}>
-          跳过 → 下一条
-        </button>
+        {onSkip && (
+          <button type="button" className="rs-audit-card-btn" onClick={onSkip}>
+            跳过
+          </button>
+        )}
         <button
           type="button"
           className="rs-audit-card-btn rs-audit-card-btn-resolve"
           onClick={onResolve}
-          disabled={locked}
         >
           已解决 ✓
         </button>
       </div>
     </div>
   )
-
-  return createPortal(node, document.body)
 }

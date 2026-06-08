@@ -16,18 +16,16 @@ const issue = {
 }
 
 describe('AuditCommentCard', () => {
-  it('renders severity, dimension, body fields, and hints', () => {
-    render(
+  it('renders embed placement with severity, dimension, body fields, and stale hint', () => {
+    const { container } = render(
       <AuditCommentCard
         issue={issue}
-        rect={{ top: 100, left: 80, width: 0, height: 18 }}
+        placement="embed"
         isStale
-        isUnplaced
-        locked={false}
         onResolve={vi.fn()}
-        onSkip={vi.fn()}
       />,
     )
+    expect(container.querySelector('.rs-audit-card--embed')).toBeInTheDocument()
     expect(screen.getByText('警告')).toBeInTheDocument()
     expect(screen.getByText('Hook Check')).toBeInTheDocument()
     expect(screen.getByText('未解决')).toBeInTheDocument()
@@ -35,42 +33,54 @@ describe('AuditCommentCard', () => {
     expect(screen.getByText('加强悬念')).toBeInTheDocument()
     expect(screen.getByText('他转身离开。')).toBeInTheDocument()
     expect(screen.getByText('基于上次审稿')).toBeInTheDocument()
-    expect(screen.getByText('无法定位原文')).toBeInTheDocument()
+    expect(screen.queryByText('无法定位原文')).not.toBeInTheDocument()
   })
 
-  it('calls skip and resolve handlers', () => {
-    const onResolve = vi.fn()
-    const onSkip = vi.fn()
-    render(
+  it('renders unplaced placement with locate hint and skip button', () => {
+    const { container } = render(
       <AuditCommentCard
         issue={issue}
-        rect={{ top: 100, left: 80, width: 0, height: 18 }}
-        isStale={false}
-        isUnplaced={false}
-        locked={false}
-        onResolve={onResolve}
-        onSkip={onSkip}
-      />,
-    )
-    fireEvent.click(screen.getByRole('button', { name: '跳过 → 下一条' }))
-    fireEvent.click(screen.getByRole('button', { name: '已解决 ✓' }))
-    expect(onSkip).toHaveBeenCalledTimes(1)
-    expect(onResolve).toHaveBeenCalledTimes(1)
-  })
-
-  it('disables resolve only when locked', () => {
-    render(
-      <AuditCommentCard
-        issue={issue}
-        rect={{ top: 100, left: 80, width: 0, height: 18 }}
-        isStale={false}
-        isUnplaced={false}
-        locked
+        placement="unplaced"
         onResolve={vi.fn()}
         onSkip={vi.fn()}
       />,
     )
-    expect(screen.getByRole('button', { name: '已解决 ✓' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '跳过 → 下一条' })).toBeEnabled()
+    expect(container.querySelector('.rs-audit-card--unplaced')).toBeInTheDocument()
+    expect(screen.getByText('无法定位原文')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '跳过' })).toBeInTheDocument()
+  })
+
+  it('calls resolve handler optimistically', () => {
+    const onResolve = vi.fn()
+    render(
+      <AuditCommentCard
+        issue={issue}
+        placement="embed"
+        onResolve={onResolve}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '已解决 ✓' }))
+    expect(onResolve).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows Chinese severity labels for block and info', () => {
+    render(
+      <AuditCommentCard
+        issue={{ ...issue, severity: 'block' }}
+        placement="embed"
+        onResolve={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('阻断')).toBeInTheDocument()
+
+    cleanup()
+    render(
+      <AuditCommentCard
+        issue={{ ...issue, severity: 'info' }}
+        placement="embed"
+        onResolve={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('提示')).toBeInTheDocument()
   })
 })
