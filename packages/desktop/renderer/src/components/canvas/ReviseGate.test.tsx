@@ -131,6 +131,33 @@ describe('ReviseGate', () => {
     expect(screen.getByText('请先处理上方连贯性')).toBeInTheDocument()
   })
 
+  it('shows a waiting-for-continuity hint when the continuity audit has not returned yet', () => {
+    render(
+      <ReviseGate
+        auditReport={SAMPLE_REPORT as any}
+        continuitySettled={false}
+        continuityGatePending={false}
+        onResolve={() => {}}
+      />,
+    )
+    expect(screen.getByText('等待连续性审计返回…')).toBeInTheDocument()
+    expect(screen.queryByText('请先处理上方连贯性')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '接受现稿' })).toBeDisabled()
+  })
+
+  it('keeps the handle-continuity hint when a continuity gate is pending above', () => {
+    render(
+      <ReviseGate
+        auditReport={SAMPLE_REPORT as any}
+        continuitySettled={false}
+        continuityGatePending={true}
+        onResolve={() => {}}
+      />,
+    )
+    expect(screen.getByText('请先处理上方连贯性')).toBeInTheDocument()
+    expect(screen.queryByText(/等待连续性审计返回/)).not.toBeInTheDocument()
+  })
+
   it('enables 接受现稿 when continuity is settled (default)', () => {
     const onResolve = vi.fn()
     render(

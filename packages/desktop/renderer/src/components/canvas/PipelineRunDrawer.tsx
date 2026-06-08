@@ -362,6 +362,9 @@ function ChapterRunView({
           auditReport={state.reviseGate.auditReport}
           reviseIssues={state.reviseGate.reviseIssues}
           continuitySettled={state.reviseGate.continuitySettled ?? true}
+          continuityGatePending={
+            state.continuityGate != null && state.continuityGate.pending != null
+          }
           onResolve={onResolveRevise}
           onOpenComments={() => scrollTranscriptStage('writing')}
         />

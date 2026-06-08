@@ -714,6 +714,37 @@ describe('PipelineRunDrawer', () => {
     expect(container.querySelector('.rev-gate')).not.toBeInTheDocument()
   })
 
+  // Race: the common audit returns before the continuity sidecar. The revise
+  // gate shows with continuity unsettled but no continuity gate above to act on
+  // — the hint must say "等待…", not "请先处理上方连贯性" (nothing is up there yet).
+  it('shows a waiting-for-continuity hint on the revise gate when the continuity audit has not returned', () => {
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'awaiting-revise-decision',
+          phase: 'awaiting_decisions',
+          reviseGate: {
+            runId: 'r1',
+            continuitySettled: false,
+            continuityAuditDue: true,
+            auditReport: {
+              totalIssues: 1,
+              moduleResults: [{ module: 'pacing', passed: false, issueCount: 1, topIssues: ['节奏过快'] }],
+            },
+          },
+          continuityGate: null,
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+
+    expect(screen.getByText('等待连续性审计返回…')).toBeInTheDocument()
+    expect(screen.queryByText('请先处理上方连贯性')).not.toBeInTheDocument()
+  })
+
   // SP3 Phase C: once issues are handed to the reviser and the run is actively
   // revising, the continuity gate must disappear (it reappears at the next
   // decision point). A gate you cannot action mid-revise reads as a ghost.

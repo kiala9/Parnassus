@@ -10,6 +10,12 @@ export interface ReviseGateProps {
   reviseIssues?: ReviseIssueDigest[]
   /** When false, accept-draft stays disabled until continuity gate is settled. */
   continuitySettled?: boolean
+  /**
+   * Whether a continuity gate is actually rendered above. Distinguishes "handle
+   * the gate up there" from "the continuity audit hasn't returned yet" when
+   * the common audit wins the race. Defaults to true (legacy: gate present).
+   */
+  continuityGatePending?: boolean
   onResolve: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
   onOpenComments?: () => void
 }
@@ -31,6 +37,7 @@ export function ReviseGate({
   auditReport,
   reviseIssues,
   continuitySettled = true,
+  continuityGatePending = true,
   onResolve,
   onOpenComments,
 }: ReviseGateProps) {
@@ -201,7 +208,9 @@ export function ReviseGate({
           <span className="rev-btn-label">接受现稿</span>
         </button>
         {!continuitySettled && (
-          <p className="rev-continuity-hint">请先处理上方连贯性</p>
+          <p className="rev-continuity-hint">
+            {continuityGatePending ? '请先处理上方连贯性' : '等待连续性审计返回…'}
+          </p>
         )}
         <button
           type="button"
