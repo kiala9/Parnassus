@@ -153,6 +153,46 @@ describe('PipelineRunDrawer', () => {
     expect(screen.getByText('运行 Revise')).toBeInTheDocument()
   })
 
+  // Real fix site is App.tsx onResolveRevise adapter — this proves the drawer
+  // boundary forwards picker selection to the parent callback.
+  it('forwards selectedIssueIds from ReviseGate picker through onResolveRevise', () => {
+    const onResolveRevise = vi.fn()
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'awaiting-revise-decision',
+          phase: 'awaiting_decisions',
+          reviseGate: {
+            runId: 'r1',
+            chapter: 3,
+            auditReport: {
+              totalIssues: 2,
+              passed: false,
+              overallScore: 70,
+              moduleResults: [],
+            },
+            reviseIssues: [
+              { id: 'pick-a', severity: 'block', dimension: 'pacing', description: 'issue a' },
+              { id: 'pick-b', severity: 'info', dimension: 'voice', description: 'issue b' },
+            ],
+            suggestedReviseMode: 'spot-fix',
+            storyConflictWarnings: [],
+            riskBrief: { riskLevel: 'low', reasons: [] },
+          },
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={onResolveRevise}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    const boxes = screen.getAllByRole('checkbox')
+    fireEvent.click(boxes[0]!)
+    fireEvent.click(boxes[1]!)
+    fireEvent.click(screen.getByRole('button', { name: '运行 Revise' }))
+    expect(onResolveRevise).toHaveBeenCalledWith('run', ['pick-b'])
+  })
+
   it('does not render live revise controls for staged gate snapshots', () => {
     const { container } = render(
       <PipelineRunDrawer

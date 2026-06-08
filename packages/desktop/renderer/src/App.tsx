@@ -388,7 +388,9 @@ function AppContent() {
         <PipelineRunDrawer
           chapterState={runState.status === 'idle' ? null : runState}
           bookbibleState={bookbibleState}
-          onResolveRevise={(action) => void resolveRevise(action)}
+          onResolveRevise={(action, selectedIssueIds) =>
+            void resolveRevise(action, selectedIssueIds)
+          }
           onAbort={() => void abort()}
           onDismiss={() => {
             setDrawerVisible(false)
