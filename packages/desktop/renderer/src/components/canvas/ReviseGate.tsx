@@ -8,6 +8,8 @@ export interface ReviseGateProps {
   auditReport: AuditReport
   /** P7-3 picker: per-issue digests. Empty/undefined → fall back to read-only summary. */
   reviseIssues?: ReviseIssueDigest[]
+  /** P7-3 Phase C: story-conflict 改本章 instruct queued onto the open gate. */
+  queuedInstruct?: { warningId: string; instruction: string }
   /** When false, accept-draft stays disabled until continuity gate is settled. */
   continuitySettled?: boolean
   onResolve: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
@@ -30,6 +32,7 @@ function parseIssue(raw: string): ParsedIssue {
 export function ReviseGate({
   auditReport,
   reviseIssues,
+  queuedInstruct,
   continuitySettled = true,
   onResolve,
   onOpenComments,
@@ -97,6 +100,12 @@ export function ReviseGate({
           {worse ? '本轮改稿后审稿变差：' : '本轮：'}
           {prev.overallScore} → {auditReport.overallScore} 分 · 硬伤 {prev.blockCount} →{' '}
           {blockCount}
+        </p>
+      )}
+
+      {queuedInstruct && (
+        <p className="rev-queued">
+          已排队改本章：{queuedInstruct.instruction}（点「运行 Revise」执行）
         </p>
       )}
 

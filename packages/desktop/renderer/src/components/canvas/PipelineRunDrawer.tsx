@@ -347,6 +347,9 @@ function ChapterRunView({
         <ReviseGate
           auditReport={state.reviseGate.auditReport}
           reviseIssues={state.reviseGate.reviseIssues}
+          {...(state.reviseGate.queuedInstruct
+            ? { queuedInstruct: state.reviseGate.queuedInstruct }
+            : {})}
           continuitySettled={state.reviseGate.continuitySettled ?? true}
           onResolve={onResolveRevise}
           onOpenComments={() => scrollTranscriptStage('writing')}

@@ -609,10 +609,9 @@ export function useBeginChapter() {
         const instruction = w
           ? `补写${w.subject}从${w.oldObject ?? '前一状态'}到${w.newObject ?? '本章状态'}的过渡`
           : '补写缺失的过渡桥段'
-        // Resolving into an instruct revise closes the gate; the run continues.
-        // Capture the gate so a rejected IPC can restore it (no stranded state).
-        const priorGate = state.reviseGate
-        setState((s) => ({ ...s, status: 'running', reviseGate: null }))
+        // Phase C: queue the instruct onto the open gate. The handler
+        // re-broadcasts revise-gate-pending with queuedInstruct; we STAY at the
+        // gate (no optimistic running/reviseGate=null).
         try {
           await window.muses?.pipeline.resolveStoryConflict({
             runId,
@@ -621,11 +620,6 @@ export function useBeginChapter() {
             instruction,
           })
         } catch (e) {
-          setState((s) =>
-            s.runId === runId
-              ? { ...s, status: 'awaiting-revise-decision', reviseGate: priorGate }
-              : s,
-          )
           console.error('resolveStoryConflict(rewrite-chapter) failed', e)
         }
         return
@@ -648,7 +642,7 @@ export function useBeginChapter() {
         console.error('resolveStoryConflict(accept-new) failed', e)
       }
     },
-    [state.runId, state.storyConflictWarnings, state.reviseGate],
+    [state.runId, state.storyConflictWarnings],
   )
 
   const dismissStoryConflict = useCallback((warningId: string) => {
