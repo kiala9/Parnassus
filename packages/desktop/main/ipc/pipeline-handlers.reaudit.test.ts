@@ -3749,7 +3749,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
               dimension: '连续性',
               description: 'sidecar warn\nneeds author acceptance',
               suggestion: 'accept or revise',
+              evidence: 'chapter 第 11 章: old promise\nchapter 第 12 章: new contradiction',
               module: 'continuity',
+              majorCategory: 'continuity',
               repairLevel: 'continuity_patch',
               userAdded: true,
             },
@@ -3788,6 +3790,8 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
           id: bridgeId,
           userAdded: true,
           repairLevel: 'continuity_patch',
+          evidence: 'chapter 第 11 章: old promise\nchapter 第 12 章: new contradiction',
+          majorCategory: 'continuity',
         }),
       ]),
     )
@@ -3800,9 +3804,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
     await waitForReviseCall(pipeline)
     const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
-      issues?: ReadonlyArray<{ id: string }>
+      issues?: ReadonlyArray<{ id: string; evidence?: string; majorCategory?: string }>
     }
     expect(reviseInput.issues?.map((issue) => issue.id)).toEqual([bridgeId])
+    expect(reviseInput.issues?.[0]).toMatchObject({
+      evidence: 'chapter 第 11 章: old promise\nchapter 第 12 章: new contradiction',
+      majorCategory: 'continuity',
+    })
 
     await waitForNthReviseGatePending(2)
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })

@@ -433,7 +433,9 @@ function rehydrateContinuityDelegationsFromGateSurface(
       dimension: digest.dimension,
       description: digest.description,
       ...(digest.suggestion !== undefined ? { suggestion: digest.suggestion } : {}),
+      ...(digest.evidence !== undefined ? { evidence: digest.evidence } : {}),
       ...(digest.module !== undefined ? { module: digest.module } : {}),
+      ...(digest.majorCategory !== undefined ? { majorCategory: digest.majorCategory } : {}),
       ...(digest.repairLevel !== undefined ? { repairLevel: digest.repairLevel } : {}),
       ...(digest.userAdded ? { userAdded: true } : {}),
     }
@@ -3937,7 +3939,9 @@ function toReviseIssueDigests(
     dimension: issue.dimension,
     description: issue.description,
     ...(issue.suggestion !== undefined ? { suggestion: issue.suggestion } : {}),
+    ...(issue.evidence !== undefined ? { evidence: issue.evidence } : {}),
     ...(issue.module !== undefined ? { module: issue.module } : {}),
+    ...(issue.majorCategory !== undefined ? { majorCategory: issue.majorCategory } : {}),
     ...(issue.repairLevel !== undefined ? { repairLevel: issue.repairLevel } : {}),
     ...(issue.userAdded ? { userAdded: true } : {}),
   }))

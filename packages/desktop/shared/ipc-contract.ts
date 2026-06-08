@@ -8,6 +8,7 @@
  */
 
 import type {
+  AuditIssue,
   AuditReport,
   CandidateToken,
   ContinuityIntervalSuggestion,
@@ -316,7 +317,9 @@ export interface ReviseIssueDigest {
   dimension: string
   description: string
   suggestion?: string
+  evidence?: AuditIssue['evidence']
   module?: 'prose-surface' | 'memo-compliance' | 'continuity' | 'structural' | 'fair-play'
+  majorCategory?: AuditIssue['majorCategory']
   repairLevel?: 'textual_patch' | 'continuity_patch' | 'replan_required'
   /** SP1: true for issues injected by the user via 改本章. */
   userAdded?: boolean
