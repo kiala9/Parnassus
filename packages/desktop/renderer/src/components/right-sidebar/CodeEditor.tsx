@@ -3,6 +3,7 @@ import {
   Annotation,
   Compartment,
   EditorState,
+  RangeSetBuilder,
   StateEffect,
   StateField,
   Transaction,
@@ -10,6 +11,8 @@ import {
 import {
   Decoration,
   EditorView,
+  GutterMarker,
+  gutter,
   keymap,
   type DecorationSet,
   type ViewUpdate,
@@ -55,6 +58,121 @@ const regionField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 })
 
+// ── Audit gutter markers ─────────────────────────────────────────────────────
+export type AuditMarkerSeverity = 'block' | 'warn' | 'info'
+
+export interface AuditMarker {
+  line: number
+  severity: AuditMarkerSeverity
+  count: number
+}
+
+const AUDIT_SEVERITY_RANK: Record<AuditMarkerSeverity, number> = {
+  block: 3,
+  warn: 2,
+  info: 1,
+}
+
+function normalizeAuditMarkers(markers: AuditMarker[]): AuditMarker[] {
+  const byLine = new Map<number, AuditMarker>()
+  for (const marker of markers) {
+    const prev = byLine.get(marker.line)
+    if (!prev) {
+      byLine.set(marker.line, { ...marker })
+      continue
+    }
+    const severity =
+      AUDIT_SEVERITY_RANK[marker.severity] >= AUDIT_SEVERITY_RANK[prev.severity]
+        ? marker.severity
+        : prev.severity
+    byLine.set(marker.line, {
+      line: marker.line,
+      severity,
+      count: prev.count + marker.count,
+    })
+  }
+  return [...byLine.values()].sort((a, b) => a.line - b.line)
+}
+
+const setAuditMarkersEffect = StateEffect.define<AuditMarker[]>()
+
+const auditMarkersField = StateField.define<AuditMarker[]>({
+  create: () => [],
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setAuditMarkersEffect)) {
+        return normalizeAuditMarkers(effect.value)
+      }
+    }
+    return value
+  },
+})
+
+const auditMarkerClickRef: { current: ((line: number) => void) | undefined } = {
+  current: undefined,
+}
+
+class AuditGutterSpacer extends GutterMarker {
+  override eq(): boolean {
+    return true
+  }
+
+  override toDOM(): HTMLElement {
+    const el = document.createElement('span')
+    el.className = 'cm-audit-gutter-spacer'
+    el.setAttribute('aria-hidden', 'true')
+    return el
+  }
+}
+
+class AuditGutterMarker extends GutterMarker {
+  constructor(
+    public readonly severity: AuditMarkerSeverity,
+    public readonly line: number,
+    public readonly count: number,
+  ) {
+    super()
+  }
+
+  override eq(other: GutterMarker): boolean {
+    return (
+      other instanceof AuditGutterMarker
+      && other.severity === this.severity
+      && other.line === this.line
+      && other.count === this.count
+    )
+  }
+
+  override toDOM(): HTMLElement {
+    const el = document.createElement('span')
+    el.className = `cm-audit-gutter-dot cm-audit-gutter-${this.severity}`
+    el.dataset.line = String(this.line)
+    if (this.count > 1) {
+      el.dataset.count = String(this.count)
+    }
+    el.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      auditMarkerClickRef.current?.(this.line)
+    })
+    return el
+  }
+}
+
+const auditGutterExtension = gutter({
+  class: 'cm-audit-gutter',
+  markers(view) {
+    const markers = view.state.field(auditMarkersField)
+    const builder = new RangeSetBuilder<GutterMarker>()
+    for (const marker of markers) {
+      const lineNo = Math.min(Math.max(1, marker.line), view.state.doc.lines)
+      const line = view.state.doc.line(lineNo)
+      builder.add(line.from, line.from, new AuditGutterMarker(marker.severity, marker.line, marker.count))
+    }
+    return builder.finish()
+  },
+  initialSpacer: () => new AuditGutterSpacer(),
+})
+
 export interface SelectionRect {
   top: number
   left: number
@@ -77,6 +195,8 @@ export interface CodeEditorApi {
   coordsAtPos(pos: number): SelectionRect | null
   /** Paint/clear the active-region highlight. Pass from>=to (e.g. -1,-1) to clear. */
   setActiveRegion(from: number, to: number): void
+  /** Paint audit gutter dots (one per line, highest severity wins). */
+  setAuditMarkers(markers: AuditMarker[]): void
 }
 
 interface CodeEditorProps {
@@ -93,6 +213,8 @@ interface CodeEditorProps {
   onGeometryChange?: () => void
   /** Fires when undo/redo availability changes, so a toolbar can reflect it. */
   onHistoryChange?: (state: { canUndo: boolean; canRedo: boolean }) => void
+  /** Fires when an audit gutter dot is clicked. */
+  onAuditMarkerClick?: (line: number) => void
   /** Identity of the loaded document (e.g. its relPath). When it changes the
    *  undo history is cleared so undo never crosses file boundaries. */
   docId?: string | undefined
@@ -151,6 +273,35 @@ const editorTheme = EditorView.theme({
     borderRadius: '2px',
     boxShadow: '0 0 0 1px var(--brand-border) inset',
   },
+  '.cm-audit-gutter': {
+    width: '14px',
+    minWidth: '14px',
+    backgroundColor: 'transparent',
+    borderRight: 'none',
+  },
+  '.cm-audit-gutter .cm-gutterElement': {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: '0 2px',
+  },
+  '.cm-audit-gutter-spacer': {
+    width: '8px',
+    height: '8px',
+    display: 'inline-block',
+    flex: '0 0 auto',
+  },
+  '.cm-audit-gutter-dot': {
+    width: '8px',
+    height: '8px',
+    borderRadius: '50%',
+    display: 'inline-block',
+    cursor: 'pointer',
+    flex: '0 0 auto',
+  },
+  '.cm-audit-gutter-block': { backgroundColor: 'var(--brand)' },
+  '.cm-audit-gutter-warn': { backgroundColor: 'var(--brand-hover)' },
+  '.cm-audit-gutter-info': { backgroundColor: 'var(--text-3)' },
 })
 
 export function CodeEditor({
@@ -162,6 +313,7 @@ export function CodeEditor({
   onSave,
   onGeometryChange,
   onHistoryChange,
+  onAuditMarkerClick,
   docId,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -176,11 +328,14 @@ export function CodeEditor({
   const onSelectionChangeRef = useRef(onSelectionChange)
   const onGeometryChangeRef = useRef(onGeometryChange)
   const onHistoryChangeRef = useRef(onHistoryChange)
+  const onAuditMarkerClickRef = useRef(onAuditMarkerClick)
   onChangeRef.current = onChange
   onSaveRef.current = onSave
   onSelectionChangeRef.current = onSelectionChange
   onGeometryChangeRef.current = onGeometryChange
   onHistoryChangeRef.current = onHistoryChange
+  onAuditMarkerClickRef.current = onAuditMarkerClick
+  auditMarkerClickRef.current = onAuditMarkerClickRef.current
 
   const reportHistory = (view: EditorView): void => {
     const next = {
@@ -348,6 +503,11 @@ export function CodeEditor({
             : null
         view.dispatch({ effects: setRegionEffect.of(value) })
       },
+      setAuditMarkers(markers: AuditMarker[]) {
+        const view = viewRef.current
+        if (!view) return
+        view.dispatch({ effects: setAuditMarkersEffect.of(markers) })
+      },
     }
   }
 
@@ -402,6 +562,8 @@ export function CodeEditor({
           updateListener,
           scrollNotifier,
           regionField,
+          auditMarkersField,
+          auditGutterExtension,
           editableComp.current.of([
             EditorView.editable.of(!readOnly),
             EditorState.readOnly.of(readOnly),
@@ -431,7 +593,12 @@ export function CodeEditor({
     }
     const view = viewRef.current
     if (!view) return
-    view.dispatch({ effects: historyComp.current.reconfigure(history()) })
+    view.dispatch({
+      effects: [
+        historyComp.current.reconfigure(history()),
+        setAuditMarkersEffect.of([]),
+      ],
+    })
     lastHistoryRef.current = { canUndo: false, canRedo: false }
     onHistoryChangeRef.current?.({ canUndo: false, canRedo: false })
   }, [docId])

@@ -32,7 +32,6 @@ describe('CodeEditor (CodeMirror 6)', () => {
 
   it('does not render a line-number gutter', () => {
     const { container } = render(<CodeEditor value={'a\nb\nc'} onChange={vi.fn()} />)
-    expect(container.querySelector('.cm-gutters')).toBeNull()
     expect(container.querySelector('.cm-lineNumbers')).toBeNull()
   })
 
