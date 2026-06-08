@@ -105,6 +105,8 @@ export interface PipelineRunDrawerProps {
   onDismissStoryConflict?: (warningId: string) => void
   /** 撤回 a pending 采纳本章 → backend IPC. */
   onRevokeStoryConflict?: (warningId: string) => void
+  /** SP1: 改本章-queued warning ids for conflict-card feedback. */
+  rewrittenConflicts?: ReadonlySet<string>
 }
 
 const PHASES_ORDER = [
@@ -188,6 +190,7 @@ export function PipelineRunDrawer({
   onResolveStoryConflict,
   onDismissStoryConflict,
   onRevokeStoryConflict,
+  rewrittenConflicts,
 }: PipelineRunDrawerProps) {
   if (bookbibleState !== null) {
     return (
@@ -209,6 +212,7 @@ export function PipelineRunDrawer({
         onResolveStoryConflict={onResolveStoryConflict}
         onDismissStoryConflict={onDismissStoryConflict}
         onRevokeStoryConflict={onRevokeStoryConflict}
+        rewrittenConflicts={rewrittenConflicts}
       />
     )
   }
@@ -224,6 +228,7 @@ function ChapterRunView({
   onResolveStoryConflict = () => {},
   onDismissStoryConflict = () => {},
   onRevokeStoryConflict = () => {},
+  rewrittenConflicts,
 }: {
   state: RunState
   onResolveRevise: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
@@ -234,6 +239,7 @@ function ChapterRunView({
     | undefined
   onDismissStoryConflict?: ((warningId: string) => void) | undefined
   onRevokeStoryConflict?: ((warningId: string) => void) | undefined
+  rewrittenConflicts?: ReadonlySet<string> | undefined
 }) {
   // Auto-dismiss on completed after 4s
   useEffect(() => {
@@ -347,9 +353,6 @@ function ChapterRunView({
         <ReviseGate
           auditReport={state.reviseGate.auditReport}
           reviseIssues={state.reviseGate.reviseIssues}
-          {...(state.reviseGate.queuedInstruct
-            ? { queuedInstruct: state.reviseGate.queuedInstruct }
-            : {})}
           continuitySettled={state.reviseGate.continuitySettled ?? true}
           onResolve={onResolveRevise}
           onOpenComments={() => scrollTranscriptStage('writing')}
@@ -364,6 +367,7 @@ function ChapterRunView({
         <StoryConflictCards
           warnings={state.storyConflictWarnings}
           decisions={state.storyConflictDecisions}
+          {...(rewrittenConflicts ? { rewrittenConflicts } : {})}
           onResolve={onResolveStoryConflict}
           onDismiss={onDismissStoryConflict}
           onRevoke={onRevokeStoryConflict}

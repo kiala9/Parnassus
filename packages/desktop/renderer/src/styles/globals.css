@@ -3011,15 +3011,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .rev-chip-block { color: var(--brand); }
 .rev-chip-warn { color: var(--brand-hover); }
 .rev-chip-info { color: var(--text-4); }
-.rev-queued {
-  margin: 6px 0;
-  padding: 6px 10px;
-  border-left: 3px solid var(--brand);
-  background: var(--surface-hover);
-  border-radius: 6px;
-  color: var(--text-1);
-  font-size: 12px;
-}
+.rev-pick-usertag { color: var(--brand); font-weight: 600; white-space: nowrap; }
 .rev-actions{
   display:flex;gap:8px;justify-content:flex-end;align-items:center;
   margin-top:4px;
@@ -3228,6 +3220,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   display:inline-flex;align-items:center;margin-right:auto;
   padding:6px 10px;border-radius:var(--r-sm);
   background:var(--surface-hover);border:1px solid var(--brand);
+  color:var(--brand);font:600 11.5px var(--font-sans);line-height:1;
+}
+.scw-rewritten{
+  display:inline-flex;align-items:center;margin-right:auto;
+  padding:6px 10px;border-radius:var(--r-sm);
+  background:var(--brand-soft);border:1px solid var(--brand-border);
   color:var(--brand);font:600 11.5px var(--font-sans);line-height:1;
 }
 

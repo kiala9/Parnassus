@@ -171,6 +171,10 @@ export function useBeginChapter() {
   const [dismissedConflicts, setDismissedConflicts] = useState<ReadonlySet<string>>(
     () => new Set(),
   )
+  // SP1: warningIds the user queued via 改本章 — drives the conflict-card feedback.
+  const [rewrittenConflicts, setRewrittenConflicts] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
   const startTimeRef = useRef<number>(0)
   const pendingPhaseEventsRef = useRef(new Map<string, PipelinePhaseEvent>())
   const pendingReviseGatesRef = useRef(new Map<string, ReviseGateEvent>())
@@ -285,6 +289,7 @@ export function useBeginChapter() {
       const identity = reviseGateIdentity(r)
       if (lastReviseGateIdentityRef.current !== identity) {
         setDismissedConflicts(new Set())
+        setRewrittenConflicts(new Set())
       }
       lastReviseGateIdentityRef.current = identity
       pushTail(`revise gate · ${r.auditReport.totalIssues} issues`)
@@ -395,6 +400,7 @@ export function useBeginChapter() {
       clearBufferedEventsForRun(e.runId)
       setState((s) => (s.runId === e.runId ? { ...INITIAL } : s))
       setDismissedConflicts(new Set())
+      setRewrittenConflicts(new Set())
       lastReviseGateIdentityRef.current = null
       pushTail(`purged · chapter ${e.chapter}`)
     }
@@ -546,6 +552,7 @@ export function useBeginChapter() {
   ) => {
     startTimeRef.current = Date.now()
     setDismissedConflicts(new Set())
+    setRewrittenConflicts(new Set())
     lastReviseGateIdentityRef.current = null
     setState({
       ...INITIAL,
@@ -603,6 +610,7 @@ export function useBeginChapter() {
       // 'revert'/'revert-best' clear the gate too; the handler re-broadcasts a
       // fresh revise-gate-pending for the restored round.
       setDismissedConflicts(new Set())
+      setRewrittenConflicts(new Set())
       lastReviseGateIdentityRef.current = null
       setState((s) => ({ ...s, status: 'running', reviseGate: null }))
       await window.muses?.pipeline.resolveReviseGate({
@@ -623,9 +631,8 @@ export function useBeginChapter() {
         const instruction = w
           ? `补写${w.subject}从${w.oldObject ?? '前一状态'}到${w.newObject ?? '本章状态'}的过渡`
           : '补写缺失的过渡桥段'
-        // Phase C: queue the instruct onto the open gate. The handler
-        // re-broadcasts revise-gate-pending with queuedInstruct; we STAY at the
-        // gate (no optimistic running/reviseGate=null).
+        // SP1: backend injects a user issue into the picker and re-broadcasts
+        // revise-gate-pending; we stay at the gate (no optimistic close).
         try {
           await window.muses?.pipeline.resolveStoryConflict({
             runId,
@@ -633,6 +640,7 @@ export function useBeginChapter() {
             action,
             instruction,
           })
+          setRewrittenConflicts((s) => new Set(s).add(warningId))
         } catch (e) {
           console.error('resolveStoryConflict(rewrite-chapter) failed', e)
         }
@@ -713,6 +721,7 @@ export function useBeginChapter() {
   const takeover = useCallback(async (chapter: number) => {
     startTimeRef.current = Date.now()
     setDismissedConflicts(new Set())
+    setRewrittenConflicts(new Set())
     lastReviseGateIdentityRef.current = null
     try {
       const result = await window.muses?.pipeline.takeoverStagedRun(chapter)
@@ -761,6 +770,7 @@ export function useBeginChapter() {
 
   return {
     state: visibleState,
+    rewrittenConflicts,
     begin,
     resolveRevise,
     abort,

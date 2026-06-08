@@ -8,8 +8,6 @@ export interface ReviseGateProps {
   auditReport: AuditReport
   /** P7-3 picker: per-issue digests. Empty/undefined → fall back to read-only summary. */
   reviseIssues?: ReviseIssueDigest[]
-  /** P7-3 Phase C: story-conflict 改本章 instruct queued onto the open gate. */
-  queuedInstruct?: { warningId: string; instruction: string }
   /** When false, accept-draft stays disabled until continuity gate is settled. */
   continuitySettled?: boolean
   onResolve: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
@@ -32,7 +30,6 @@ function parseIssue(raw: string): ParsedIssue {
 export function ReviseGate({
   auditReport,
   reviseIssues,
-  queuedInstruct,
   continuitySettled = true,
   onResolve,
   onOpenComments,
@@ -103,12 +100,6 @@ export function ReviseGate({
         </p>
       )}
 
-      {queuedInstruct && (
-        <p className="rev-queued">
-          已排队改本章：{queuedInstruct.instruction}（点「运行 Revise」执行）
-        </p>
-      )}
-
       {auditReport.totalIssues > 0 && (
         <a className="rev-comments-link" href="#stage-writing" onClick={openComments}>
           查看 Writer 输出评论
@@ -139,7 +130,11 @@ export function ReviseGate({
                   onChange={() => toggle(iss.id)}
                 />
                 <span className={`rev-issue-chip rev-chip-${iss.severity}`}>{iss.severity}</span>
-                <span className="rev-pick-dim">{iss.dimension}</span>
+                {iss.userAdded ? (
+                  <span className="rev-pick-usertag">✎ {iss.dimension}</span>
+                ) : (
+                  <span className="rev-pick-dim">{iss.dimension}</span>
+                )}
                 <span className="rev-pick-desc">{iss.description}</span>
                 {iss.repairLevel === 'replan_required' && (
                   <span className="rev-pick-replan">需重规划</span>
@@ -212,7 +207,7 @@ export function ReviseGate({
           type="button"
           className="rev-btn rev-run"
           onClick={() => onResolve('run', hasPicker ? Array.from(selected) : undefined)}
-          disabled={!queuedInstruct && hasPicker && selected.size === 0}
+          disabled={hasPicker && selected.size === 0}
           aria-label="运行 Revise"
         >
           <IconRevise size={15} />

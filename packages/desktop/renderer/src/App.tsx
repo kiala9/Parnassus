@@ -87,6 +87,7 @@ function AppContent() {
 
   const {
     state: runState,
+    rewrittenConflicts,
     begin,
     resolveRevise,
     abort,
@@ -401,6 +402,7 @@ function AppContent() {
           }
           onDismissStoryConflict={dismissStoryConflict}
           onRevokeStoryConflict={(warningId) => void revokeStoryConflict(warningId)}
+          rewrittenConflicts={rewrittenConflicts}
         />
       )}
       {notificationCenterOpen && showPipelineNotifications && (

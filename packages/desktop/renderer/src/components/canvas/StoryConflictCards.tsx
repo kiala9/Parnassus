@@ -28,6 +28,8 @@ export interface StoryConflictCardsProps {
   onDismiss: (warningId: string) => void
   /** Backend-authoritative pending accept-new decisions; drives the "已选" state. */
   decisions: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
+  /** SP1: warningIds queued via 改本章 — drives "已加入改稿清单" + button lockout. */
+  rewrittenConflicts?: ReadonlySet<string>
   /** 撤回 a pending 采纳本章 (revoke) → backend IPC. */
   onRevoke?: (warningId: string) => void
 }
@@ -84,12 +86,14 @@ function ConflictSide({
 function ConflictCard({
   warning,
   selectedAction,
+  rewritten,
   onResolve,
   onDismiss,
   onRevoke = () => {},
 }: {
   warning: StoryConflictWarning
   selectedAction: 'accept-new' | null
+  rewritten: boolean
   onResolve: (warningId: string, action: StoryConflictResolveAction) => void
   onDismiss: (warningId: string) => void
   onRevoke?: ((warningId: string) => void) | undefined
@@ -128,7 +132,20 @@ function ConflictCard({
       </div>
 
       <div className="scw-actions">
-        {selectedAction === 'accept-new' ? (
+        {rewritten ? (
+          <>
+            <span className="scw-rewritten">✎ 已加入改稿清单</span>
+            <button type="button" className="scw-btn scw-btn-primary" disabled>
+              采纳本章
+            </button>
+            <button type="button" className="scw-btn" disabled>
+              改本章
+            </button>
+            <button type="button" className="scw-btn" disabled>
+              两说待定
+            </button>
+          </>
+        ) : selectedAction === 'accept-new' ? (
           <>
             <span className="scw-chosen">已选 · 采纳本章</span>
             <button
@@ -185,6 +202,7 @@ function ConflictCard({
 export function StoryConflictCards({
   warnings,
   decisions,
+  rewrittenConflicts,
   onResolve,
   onDismiss,
   onRevoke,
@@ -204,6 +222,7 @@ export function StoryConflictCards({
           selectedAction={
             decisions.some((d) => d.warningId === w.id) ? 'accept-new' : null
           }
+          rewritten={rewrittenConflicts?.has(w.id) ?? false}
           onResolve={onResolve}
           onDismiss={onDismiss}
           onRevoke={onRevoke}
