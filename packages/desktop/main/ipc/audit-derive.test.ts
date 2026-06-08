@@ -79,6 +79,18 @@ function runningMeta(runId: string, startedAt: number, chapter = 22): RunMeta {
   }
 }
 
+function abortedMeta(runId: string, startedAt: number, endedAt: number, chapter = 22): RunMeta {
+  return {
+    runId,
+    chapter,
+    bookId: 'book-1',
+    startedAt,
+    endedAt,
+    status: 'aborted',
+    recordingComplete: true,
+  }
+}
+
 function seedRun(store: InMemoryRunArchiveStore, meta: RunMeta, reports: AuditReport[]): void {
   store.beginRun({ ...meta, status: 'running', endedAt: undefined })
   for (const audit of reports) store.appendEvent(meta.runId, { type: 'audit-report', t: 1, report: audit })
@@ -141,6 +153,18 @@ describe('deriveChapterAudit', () => {
 
     expect(deriveChapterAudit(root, 22, () => store)).toBeNull()
     expect(existsSync(auditPath(root, 22))).toBe(false)
+  })
+
+  it('surfaces an audited chapter from a finalized aborted run', () => {
+    const root = tmpBookRoot()
+    const store = new InMemoryRunArchiveStore()
+    seedRun(store, abortedMeta('aborted', 1000, 2000), [report(22, 'aborted-report')])
+
+    const derived = deriveChapterAudit(root, 22, () => store)
+
+    expect(derived?.sourceRunId).toBe('aborted')
+    expect(derived?.sourceRunEndedAt).toBe('2000')
+    expect(derived?.report.reportId).toBe('aborted-report')
   })
 
   it('does not let a later generatedAt beat an older completed run endedAt', () => {

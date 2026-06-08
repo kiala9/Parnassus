@@ -66,7 +66,7 @@ function findLatestCompletedAudit(store: RunArchiveStore, chapter: number): Cand
     } catch {
       continue
     }
-    if (meta.status !== 'completed') continue
+    if (meta.status === 'running' || meta.endedAt == null) continue
 
     let candidateReport: AuditReport | null = null
     let candidateIndex = -1
