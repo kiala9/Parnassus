@@ -3532,35 +3532,6 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readMeta('gate-sidecar-pass').status).toBe('completed')
   })
 
-  it('resolving the revise gate with an instruct decision runs an instruct revise', async () => {
-    const store = new InMemoryRunArchiveStore()
-    const pipeline = makeFullChapterPipeline({ store })
-    await registerFullChapterBook(bookId, tmpRoot, pipeline)
-
-    const begin = handlers.get('pipeline:begin-chapter-full-run')!
-    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
-    await waitForReviseGatePending()
-
-    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, {
-      runId,
-      action: { kind: 'instruct', instruction: '补林秋从七号门外到灶膛的过渡' },
-    })
-
-    await waitForReviseCall(pipeline)
-    expect(pipeline.revise).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mode: 'instruct',
-        instruction: '补林秋从七号门外到灶膛的过渡',
-      }),
-      expect.anything(),
-    )
-
-    await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, action: 'skip' })
-    await waitForRunEnded()
-  })
-
   it('pipeline:resolve-story-conflict accept-new records a pending decision and returns it', async () => {
     const store = new InMemoryRunArchiveStore()
     const warning = storyConflictWarning()
@@ -3673,7 +3644,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
   })
 
-  it('pipeline:resolve-story-conflict rewrite-chapter queues instruct on the revise gate', async () => {
+  it('pipeline:resolve-story-conflict rewrite-chapter injects a checked user issue into the revise gate', async () => {
     const store = new InMemoryRunArchiveStore()
     const warning = storyConflictWarning()
     const pipeline = makeFullChapterPipeline({
@@ -3696,19 +3667,25 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(res.pendingDecisions).toEqual([])
     expect(pipeline.revise).not.toHaveBeenCalled()
-    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
-      runId,
-      queuedInstruct: {
-        warningId: warning.id,
-        instruction: '补写林秋从七号门外到灶膛后头的过渡',
-      },
-    })
+    const gate = findLastBroadcastPayload('event:revise-gate-pending')
+    expect(gate).toMatchObject({ runId })
+    expect(gate).not.toHaveProperty('queuedInstruct')
+    expect(gate?.reviseIssues.filter((issue) =>
+      (issue as { userAdded?: boolean }).userAdded,
+    )).toEqual([
+      expect.objectContaining({
+        severity: 'warn',
+        dimension: '改本章',
+        description: '补写林秋从七号门外到灶膛后头的过渡',
+        userAdded: true,
+      }),
+    ])
 
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
     await waitForRunEnded()
   })
 
-  it('pipeline:resolve-revise-gate run executes a queued story-conflict instruct', async () => {
+  it('pipeline:resolve-revise-gate run sends a selected story-conflict user issue to reviser', async () => {
     const store = new InMemoryRunArchiveStore()
     const warning = storyConflictWarning()
     const pipeline = makeFullChapterPipeline({
@@ -3729,27 +3706,86 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       instruction: '补写林秋从七号门外到灶膛后头的过渡',
     })
     expect(pipeline.revise).not.toHaveBeenCalled()
+    const gate = findLastBroadcastPayload('event:revise-gate-pending')
+    const userIssue = gate?.reviseIssues.find((issue) =>
+      (issue as { userAdded?: boolean }).userAdded,
+    )
+    expect(userIssue).toEqual(expect.objectContaining({
+      dimension: '改本章',
+      description: '补写林秋从七号门外到灶膛后头的过渡',
+    }))
 
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
       runId,
       action: 'run',
-      selectedIssueIds: ['b1'],
+      selectedIssueIds: [userIssue!.id],
     })
     await waitForReviseCall(pipeline)
     const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
       mode?: string
-      instruction?: string
-      issues?: unknown
+      issues?: ReadonlyArray<{
+        id: string
+        severity: string
+        dimension: string
+        description: string
+        userAdded?: boolean
+      }>
     }
-    expect(reviseInput).toEqual(
+    expect(reviseInput.mode).toBe('auto')
+    expect(reviseInput.issues).toEqual([
       expect.objectContaining({
-        mode: 'instruct',
-        instruction: '补写林秋从七号门外到灶膛后头的过渡',
+        id: userIssue!.id,
+        severity: 'warn',
+        dimension: '改本章',
+        description: '补写林秋从七号门外到灶膛后头的过渡',
+        userAdded: true,
       }),
-    )
-    expect(reviseInput).not.toHaveProperty('issues')
+    ])
 
     await waitForNthReviseGatePending(2)
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('pipeline:resolve-revise-gate clears consumed story-conflict user issues after a revise round', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const warning = storyConflictWarning()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+      storyConflictWarnings: [warning],
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    const instruction = '补写林秋从七号门外到灶膛后头的过渡'
+    await handlers.get('pipeline:resolve-story-conflict')!(null, {
+      runId,
+      warningId: warning.id,
+      action: 'rewrite-chapter',
+      instruction,
+    })
+    const firstGate = findLastBroadcastPayload('event:revise-gate-pending')
+    const userIssue = firstGate?.reviseIssues.find((issue) =>
+      (issue as { userAdded?: boolean }).userAdded,
+    )
+    expect(userIssue?.description).toBe(instruction)
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, {
+      runId,
+      action: 'run',
+      selectedIssueIds: [userIssue!.id],
+    })
+
+    await waitForNthReviseGatePending(3)
+    const secondGate = findLastBroadcastPayload('event:revise-gate-pending')
+    expect(secondGate?.reviseIssues.some((issue) =>
+      (issue as { userAdded?: boolean }).userAdded,
+    )).toBe(false)
+
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
     await waitForRunEnded()
   })
