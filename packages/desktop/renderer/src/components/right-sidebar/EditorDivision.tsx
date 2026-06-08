@@ -10,13 +10,16 @@ import {
 import { EditorPromptPanel } from './EditorPromptPanel'
 import { CodeEditor, type CodeEditorApi } from './CodeEditor'
 import { EditorRewriteOverlay, type RewritePhase } from './EditorRewriteOverlay'
-import { IconEye, IconSave, IconUndo, IconRedo } from '../icons'
+import { IconSave, IconUndo, IconRedo } from '../icons'
 import { useEditorTabsContext } from '../../hooks/use-editor-tabs'
 import { useFileContent } from '../../hooks/use-files'
 import { useFileWrite } from '../../hooks/use-file-write'
 import { reconcileEditorContent } from './reconcile-editor-content'
 import { useChapterLock, parseChapterNumber } from '../../hooks/use-chapter-lock'
 import { useEditorRewrite } from '../../hooks/use-editor-rewrite'
+import { useChapterAudit } from '../../hooks/use-chapter-audit'
+import { AuditEyeMenu } from './AuditEyeMenu'
+import { anchoredToAuditMarkers } from './audit-markers'
 import type { IpcRequest, Prompt } from '../../../../shared/ipc-contract'
 import { useEditorPresets } from '../../contexts/PromptsContext'
 
@@ -85,6 +88,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   )
 
   const isChapterFile = activeTab && /^\.swarm[\\/]chapters[\\/]\d{4}[\\/]text\.md$/.test(activeTab.relPath)
+  const chapterNum = parseChapterNumber(activeTab?.relPath ?? null)
 
   const hostRef = useRef<HTMLDivElement | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
@@ -121,10 +125,18 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   const [rewriteModel, setRewriteModel] = useState<string | undefined>(undefined)
   // Undo/redo availability mirrored from the CodeMirror history, for the toolbar.
   const [editorHistory, setEditorHistory] = useState({ canUndo: false, canRedo: false })
-  // Audit comment layer shell (B1) — wired to use-chapter-audit in B4.
   const [auditOpen, setAuditOpen] = useState(false)
-  const auditReport = null
-  const unresolvedCount = 0
+  const [visibleSeverities, setVisibleSeverities] = useState({
+    block: true,
+    warn: true,
+    info: true,
+  })
+  const audit = useChapterAudit(
+    isChapterFile ? bookId : null,
+    chapterNum,
+    localContent,
+    visibleSeverities,
+  )
   // Merge base + latest-buffer mirror for content reconciliation (see the
   // reconcile effect below). Refs so the effect runs only on disk/file change,
   // not on every keystroke, while still reading the current buffer.
@@ -166,6 +178,16 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
       api.setActiveRegion(-1, -1)
     }
   }, [markFrom, markTo])
+
+  useEffect(() => {
+    const api = editorApiRef.current
+    if (!api?.setAuditMarkers) return
+    if (!isChapterFile || !auditOpen) {
+      api.setAuditMarkers([])
+      return
+    }
+    api.setAuditMarkers(anchoredToAuditMarkers(audit.anchored))
+  }, [auditOpen, audit.anchored, isChapterFile, relPathForFs])
 
   // Reconcile the editor buffer with disk on every content/file change. This
   // single effect replaces the old split (a sync effect that early-returned on a
@@ -429,19 +451,14 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
             <>
               <span style={{ flex: 1 }} />
               <span className="rs-editor-toolbtns">
-                <button
-                  type="button"
-                  className={`rs-editor-eye-btn${auditOpen ? ' is-on' : ''}`}
-                  onClick={() => setAuditOpen((v) => !v)}
-                  disabled={!auditReport}
-                  title={!auditReport ? '本章尚无审稿意见' : auditOpen ? '隐藏审稿批注' : '显示审稿批注'}
-                  aria-label="审稿批注"
-                >
-                  <IconEye size={13} />
-                  {unresolvedCount > 0 && (
-                    <span className="rs-editor-eye-badge">{unresolvedCount}</span>
-                  )}
-                </button>
+                <AuditEyeMenu
+                  auditOpen={auditOpen}
+                  onToggle={() => setAuditOpen((v) => !v)}
+                  disabled={!audit.hasReport}
+                  unresolvedCount={audit.unresolvedCount}
+                  visibleSeverities={visibleSeverities}
+                  onVisibleSeveritiesChange={setVisibleSeverities}
+                />
                 <button
                   type="button"
                   className="rs-editor-toolbtn"

@@ -11,6 +11,10 @@ import type { UiState } from '../../../../shared/session'
 type MusesMock = {
   uiState: { read: ReturnType<typeof vi.fn>; write: ReturnType<typeof vi.fn> }
   fs: { readFile: ReturnType<typeof vi.fn>; writeFile?: ReturnType<typeof vi.fn> }
+  audit?: {
+    readChapter: ReturnType<typeof vi.fn>
+    resolveIssue: ReturnType<typeof vi.fn>
+  }
   pipeline?: { status: ReturnType<typeof vi.fn> }
   editorPrompt?: {
     assemble: ReturnType<typeof vi.fn>
@@ -60,6 +64,10 @@ beforeEach(() => {
         truncated: false,
       })),
       writeFile: vi.fn(async () => undefined),
+    },
+    audit: {
+      readChapter: vi.fn(async () => ({ report: null, resolvedIds: [] })),
+      resolveIssue: vi.fn(async () => ({ resolvedIds: [] })),
     },
     pipeline: {
       status: vi.fn(async () => ({ hasPipeline: false, chapter: null })),
