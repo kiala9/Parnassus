@@ -113,6 +113,22 @@ describe('StoryConflictCards', () => {
     expect(onDismiss).toHaveBeenCalledWith('scw-1')
   })
 
+  it('disables all action buttons when the warning is in rewrittenConflicts', () => {
+    render(
+      <StoryConflictCards
+        warnings={[warning()]}
+        decisions={[]}
+        rewrittenConflicts={new Set(['scw-1'])}
+        onResolve={() => {}}
+        onDismiss={() => {}}
+      />,
+    )
+    expect(screen.getByText(/已加入改稿清单/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '采纳本章' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '改本章' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '两说待定' })).toBeDisabled()
+  })
+
   it('shows the "已选 · 采纳本章" state with 撤回 + 改本章 (no 采纳本章/两说待定)', () => {
     const onRevoke = vi.fn()
     render(

@@ -230,43 +230,26 @@ describe('ReviseGate', () => {
     })
   })
 
-  describe('queued instruct banner (P7-3 C4)', () => {
-    const makeIssue = (id: string, severity: 'block' | 'warn' | 'info') => ({
-      id,
-      severity,
-      dimension: 'pacing',
-      description: `issue ${id}`,
-    })
-
-    it('keeps 运行 Revise enabled when queued instruct is present with empty picker selection', () => {
-      const onResolve = vi.fn()
+  describe('user-added issues (SP1)', () => {
+    it('renders the ✎ 改本章 tag for userAdded issues and default-checks them', () => {
       render(
         <ReviseGate
           auditReport={SAMPLE_REPORT as any}
-          reviseIssues={[makeIssue('a', 'block')]}
-          queuedInstruct={{ warningId: 'w', instruction: '补写过渡' }}
-          onResolve={onResolve}
-        />,
-      )
-      fireEvent.click(screen.getAllByRole('checkbox')[0]!)
-      const runBtn = screen.getByRole('button', { name: '运行 Revise' })
-      expect(runBtn).not.toBeDisabled()
-      fireEvent.click(runBtn)
-      expect(onResolve).toHaveBeenCalledWith('run', [])
-    })
-
-    it('renders the .rev-queued banner with the instruction text', () => {
-      const { container } = render(
-        <ReviseGate
-          auditReport={SAMPLE_REPORT as any}
-          queuedInstruct={{ warningId: 'w', instruction: '补写过渡' }}
+          reviseIssues={[
+            {
+              id: 'ui-1',
+              severity: 'warn',
+              dimension: '改本章',
+              description: '补写林烬从木剑到黑钥匙的过渡',
+              userAdded: true,
+            },
+          ]}
           onResolve={() => {}}
         />,
       )
-      expect(container.querySelector('.rev-queued')).toBeInTheDocument()
-      expect(screen.getByText(/已排队改本章/)).toBeInTheDocument()
-      expect(screen.getByText(/补写过渡/)).toBeInTheDocument()
-      expect(screen.getByText(/点「运行 Revise」执行/)).toBeInTheDocument()
+      expect(screen.getByText(/✎ 改本章/)).toBeInTheDocument()
+      expect(screen.getByText('补写林烬从木剑到黑钥匙的过渡')).toBeInTheDocument()
+      expect(screen.getAllByRole('checkbox')[0]).toBeChecked()
     })
   })
 

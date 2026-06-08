@@ -31,8 +31,8 @@ type MockEmitter = {
       severity: 'block' | 'warn' | 'info'
       dimension: string
       description: string
+      userAdded?: boolean
     }>
-    queuedInstruct?: { warningId: string; instruction: string }
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
     continuityAuditDue?: boolean
@@ -86,8 +86,8 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
       severity: 'block' | 'warn' | 'info'
       dimension: string
       description: string
+      userAdded?: boolean
     }>
-    queuedInstruct?: { warningId: string; instruction: string }
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
     continuityAuditDue?: boolean
@@ -510,7 +510,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.storyConflictWarnings).toEqual([storyConflictWarning])
   })
 
-  it('resolveStoryConflict(rewrite-chapter) stays at the gate while queueing instruct', async () => {
+  it('resolveStoryConflict(rewrite-chapter) stays at the gate and marks rewrittenConflicts', async () => {
     const { result } = renderHook(() => useBeginChapter())
     await act(async () => {
       await result.current.begin(10)
@@ -538,6 +538,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     )
     expect(result.current.state.status).toBe('awaiting-revise-decision')
     expect(result.current.state.reviseGate).not.toBeNull()
+    expect(result.current.rewrittenConflicts.has('scw-1')).toBe(true)
   })
 
   it('revokeStoryConflict calls the IPC with action:revoke and clears 已选 from the return', async () => {
@@ -1279,10 +1280,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-2'])
 
       act(() => {
-        emitter.emitReviseGate({
-          ...baseGate,
-          queuedInstruct: { warningId: 'scw-2', instruction: '补写过渡' },
-        })
+        emitter.emitReviseGate(baseGate)
       })
       expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-2'])
     })
@@ -1362,6 +1360,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
         })
       })
       expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-1', 'scw-2'])
+      expect(result.current.rewrittenConflicts.size).toBe(0)
     })
   })
 
