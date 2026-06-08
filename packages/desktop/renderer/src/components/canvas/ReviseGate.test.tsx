@@ -155,18 +155,23 @@ describe('ReviseGate', () => {
       description: `issue ${id}`,
     })
 
-    it('renders checkboxes with block pre-checked and info unchecked by default', () => {
+    it('renders checkboxes with block and warn pre-checked, info unchecked by default', () => {
       render(
         <ReviseGate
           auditReport={SAMPLE_REPORT as any}
-          reviseIssues={[makeIssue('a', 'block'), makeIssue('b', 'info')]}
+          reviseIssues={[
+            makeIssue('a', 'block'),
+            makeIssue('b', 'warn'),
+            makeIssue('c', 'info'),
+          ]}
           onResolve={() => {}}
         />,
       )
       const boxes = screen.getAllByRole('checkbox')
-      expect(boxes).toHaveLength(2)
+      expect(boxes).toHaveLength(3)
       expect(boxes[0]).toBeChecked()
-      expect(boxes[1]).not.toBeChecked()
+      expect(boxes[1]).toBeChecked()
+      expect(boxes[2]).not.toBeChecked()
       expect(screen.getByRole('button', { name: '运行 Revise' })).not.toBeDisabled()
     })
 
