@@ -144,6 +144,14 @@ declare global {
         list: () => Promise<IpcResponse['runs:list']>
         read: (runId: string) => Promise<IpcResponse['runs:read']>
       }
+      audit: {
+        readChapter: (
+          input: IpcRequest['audit:read-chapter'],
+        ) => Promise<IpcResponse['audit:read-chapter']>
+        resolveIssue: (
+          input: IpcRequest['audit:resolve-issue'],
+        ) => Promise<IpcResponse['audit:resolve-issue']>
+      }
       prompts: {
         list: () => Promise<IpcResponse['prompts:list']>
         get: (id: string) => Promise<IpcResponse['prompts:get']>
