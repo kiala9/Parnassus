@@ -3673,7 +3673,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
   })
 
-  it('pipeline:resolve-story-conflict rewrite-chapter resolves the revise gate with instruct', async () => {
+  it('pipeline:resolve-story-conflict rewrite-chapter queues instruct on the revise gate', async () => {
     const store = new InMemoryRunArchiveStore()
     const warning = storyConflictWarning()
     const pipeline = makeFullChapterPipeline({
@@ -3695,6 +3695,46 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     }) as { pendingDecisions: ReadonlyArray<{ warningId: string; action: 'accept-new' }> }
 
     expect(res.pendingDecisions).toEqual([])
+    expect(pipeline.revise).not.toHaveBeenCalled()
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      queuedInstruct: {
+        warningId: warning.id,
+        instruction: '补写林秋从七号门外到灶膛后头的过渡',
+      },
+    })
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('pipeline:resolve-revise-gate run executes a queued story-conflict instruct', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const warning = storyConflictWarning()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      storyConflictWarnings: [warning],
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    const resolveStoryConflict = handlers.get('pipeline:resolve-story-conflict')!
+    await resolveStoryConflict(null, {
+      runId,
+      warningId: warning.id,
+      action: 'rewrite-chapter',
+      instruction: '补写林秋从七号门外到灶膛后头的过渡',
+    })
+    expect(pipeline.revise).not.toHaveBeenCalled()
+
+    await handlers.get('pipeline:resolve-revise-gate')!(null, {
+      runId,
+      action: 'run',
+      selectedIssueIds: ['b1'],
+    })
     await waitForReviseCall(pipeline)
     expect(pipeline.revise).toHaveBeenCalledWith(
       expect.objectContaining({

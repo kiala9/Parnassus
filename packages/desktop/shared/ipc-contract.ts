@@ -564,7 +564,7 @@ export interface IpcRequest {
     runId: string
     warningId: string
     /** 'accept-new' records a pending ledger decision (committed on approve);
-     *  'rewrite-chapter' resolves the revise gate into an instruct revise.
+     *  'rewrite-chapter' queues an instruct onto the open revise gate.
      *  'revoke' removes a pending accept-new decision before approve.
      *  '两说待定' is front-end-only and does NOT use this channel. */
     action: 'accept-new' | 'rewrite-chapter' | 'revoke'
@@ -883,6 +883,7 @@ export interface RendererEvents {
     chapter: number
     auditReport: AuditGateSummary
     reviseIssues: ReviseIssueDigest[]
+    queuedInstruct?: { warningId: string; instruction: string }
     suggestedReviseMode: 'spot-fix' | 'tighten' | 'rewrite' | 'instruct'
     storyConflictWarnings: ReadonlyArray<StoryConflictWarning>
     pendingDecisions?: ReadonlyArray<{ warningId: string; action: 'accept-new' }>

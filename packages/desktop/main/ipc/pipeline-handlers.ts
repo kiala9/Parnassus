@@ -1111,7 +1111,10 @@ export function registerPipelineHandlers(
       if (input.action === 'skip' && payload?.continuityAuditDue) {
         confirmSettledSidecarDecisionIfNeeded(current.pipeline)
       }
-      if (input.action === 'run' && input.selectedIssueIds && input.selectedIssueIds.length > 0) {
+      if (input.action === 'run' && payload?.queuedInstruct) {
+        clearPendingReviseGate(input.runId)
+        resolver({ kind: 'instruct', instruction: payload.queuedInstruct.instruction })
+      } else if (input.action === 'run' && input.selectedIssueIds && input.selectedIssueIds.length > 0) {
         const known = new Set((payload?.reviseIssues ?? []).map((issue) => issue.id))
         const unknown = input.selectedIssueIds.filter((id) => !known.has(id))
         if (unknown.length > 0) {
@@ -1163,12 +1166,19 @@ export function registerPipelineHandlers(
         if (!instruction) {
           throw new Error('pipeline:resolve-story-conflict: instruction required for rewrite-chapter')
         }
-        const resolver = pendingReviseGates.get(input.runId)
-        if (!resolver) {
+        if (!pendingReviseGates.has(input.runId)) {
           throw new Error('pipeline:resolve-story-conflict: no pending revise gate')
         }
-        clearPendingReviseGate(input.runId)
-        resolver({ kind: 'instruct', instruction })
+        const payload = pendingReviseGatePayloads.get(input.runId)
+        if (!payload) {
+          throw new Error('pipeline:resolve-story-conflict: missing pending revise gate payload')
+        }
+        const queued = {
+          ...payload,
+          queuedInstruct: { warningId: input.warningId, instruction },
+        }
+        pendingReviseGatePayloads.set(input.runId, queued)
+        broadcastForHandler(null, 'event:revise-gate-pending', queued)
       }
 
       const pendingDecisions = snapshotStoryConflictDecisions(pipeline)
