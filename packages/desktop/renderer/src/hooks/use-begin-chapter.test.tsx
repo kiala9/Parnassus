@@ -1311,6 +1311,58 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       })
       expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-1', 'scw-2'])
     })
+
+    it('resets dismissals after resolveRevise before a fresh same-identity gate', async () => {
+      const { result } = renderHook(() => useBeginChapter())
+      await act(async () => {
+        await result.current.begin(10)
+      })
+      act(() => {
+        emitter.emitReviseGate(baseGate)
+      })
+      act(() => {
+        result.current.dismissStoryConflict('scw-1')
+      })
+      expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-2'])
+
+      await act(async () => {
+        await result.current.resolveRevise('run')
+      })
+      act(() => {
+        emitter.emitReviseGate({
+          ...baseGate,
+          auditReport: { totalIssues: 2, moduleResults: [] },
+        })
+      })
+      expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-1', 'scw-2'])
+    })
+
+    it('resets dismissals when a new run begins before a same-chapter same-issue gate', async () => {
+      const { result } = renderHook(() => useBeginChapter())
+      await act(async () => {
+        await result.current.begin(10)
+      })
+      act(() => {
+        emitter.emitReviseGate(baseGate)
+      })
+      act(() => {
+        result.current.dismissStoryConflict('scw-1')
+      })
+      expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-2'])
+
+      ;(window.muses.pipeline.beginChapterFullRun as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce({ runId: 'run-2' })
+      await act(async () => {
+        await result.current.begin(10)
+      })
+      act(() => {
+        emitter.emitReviseGate({
+          ...baseGate,
+          runId: 'run-2',
+        })
+      })
+      expect(result.current.state.storyConflictWarnings.map((w) => w.id)).toEqual(['scw-1', 'scw-2'])
+    })
   })
 
   describe('resolveRevise selectedIssueIds forwarding (P7-3 B4)', () => {

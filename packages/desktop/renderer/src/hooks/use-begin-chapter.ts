@@ -112,7 +112,7 @@ type ReviseGateEvent = RendererEvents['event:revise-gate-pending']
 type ContinuityGateEvent = RendererEvents['event:continuity-audit-gate']
 
 function reviseGateIdentity(gate: ReviseGateEvent): string {
-  return `${gate.chapter}:${(gate.reviseIssues ?? []).map((i) => i.id).join(',')}`
+  return `${gate.runId}:${gate.chapter}:${(gate.reviseIssues ?? []).map((i) => i.id).join(',')}`
 }
 
 interface BufferedRunEvents {
@@ -285,8 +285,8 @@ export function useBeginChapter() {
       const identity = reviseGateIdentity(r)
       if (lastReviseGateIdentityRef.current !== identity) {
         setDismissedConflicts(new Set())
-        lastReviseGateIdentityRef.current = identity
       }
+      lastReviseGateIdentityRef.current = identity
       pushTail(`revise gate · ${r.auditReport.totalIssues} issues`)
     })
     if (offRevise) offs.push(offRevise)
@@ -545,6 +545,8 @@ export function useBeginChapter() {
     metadata?: ChatMessageMetadata,
   ) => {
     startTimeRef.current = Date.now()
+    setDismissedConflicts(new Set())
+    lastReviseGateIdentityRef.current = null
     setState({
       ...INITIAL,
       status: 'running',
@@ -600,6 +602,8 @@ export function useBeginChapter() {
       if (!state.runId) return
       // 'revert'/'revert-best' clear the gate too; the handler re-broadcasts a
       // fresh revise-gate-pending for the restored round.
+      setDismissedConflicts(new Set())
+      lastReviseGateIdentityRef.current = null
       setState((s) => ({ ...s, status: 'running', reviseGate: null }))
       await window.muses?.pipeline.resolveReviseGate({
         runId: state.runId,
