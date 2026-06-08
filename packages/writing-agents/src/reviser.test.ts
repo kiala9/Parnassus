@@ -120,6 +120,43 @@ describe("ReviserAgent — happy path", () => {
       expect(out.revisedText).toContain(mode);
     }
   });
+
+  it("treats caller-selected info issues as editable work rather than notes-only", async () => {
+    const { ctx, provider } = buildHarness();
+    let capturedSystemMessage = "";
+    let capturedUserMessage = "";
+    provider.when(
+      (req) => {
+        capturedSystemMessage =
+          req.messages.find((message) => message.role === "system")?.content ?? "";
+        capturedUserMessage =
+          req.messages.find((message) => message.role === "user")?.content ?? "";
+        return capturedSystemMessage.includes("你是一位严谨的中文网文改稿编辑");
+      },
+      cannedResponse({
+        mode: "auto",
+        fixedIds: ["info-1"],
+        revisedText: "按 info issue 做了最小改稿后的正文。",
+      }),
+    );
+
+    const agent = new ReviserAgent();
+    const out = await agent.invoke(
+      {
+        mode: "auto",
+        issues: [buildIssue("info-1", "info")],
+        chapterText: "原文。",
+        chapterNumber: 1,
+        chapterTitle: "测试章",
+      },
+      ctx,
+    );
+
+    expect(out.fixedIssueIds).toEqual(["info-1"]);
+    expect(capturedUserMessage).toContain("[info]");
+    expect(capturedSystemMessage).not.toContain("info → 仅追加 NOTES 不改稿");
+    expect(capturedSystemMessage).toContain("不能因为 severity=info 拒绝改正文");
+  });
 });
 
 describe("ReviserAgent — output completeness gate", () => {

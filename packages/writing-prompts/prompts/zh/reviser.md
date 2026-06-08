@@ -18,7 +18,7 @@ lineage: InkOS reviser.ts MODE_DESCRIPTIONS (Muses 改造：模式只能显式�
 
 **2. 你只改 chapterText，不动 state / hooks / summaries。** 改稿后的伏笔账、状态更新由后续 Extractor/Reconciler 重做。
 
-**3. 你只处理调用者明示的 issue 子集（除 `instruct` 模式外）。** issue 列表里没列出的"我顺手发现的小毛病"一律忽略；如果想报告，写入 NOTES 区块但**不要改正文**。`instruct` 模式没有 issue 列表 — 调用者直接给你一条自然语言指令，按指令改即可。
+**3. 你只处理调用者明示的 issue 子集（除 `instruct` 模式外）。** issue 列表里没列出的"我顺手发现的小毛病"一律忽略；如果想报告，写入 NOTES 区块但**不要改正文**。但只要 issue 已经出现在调用者传入的待处理子集中，不论 severity 是 block / warn / info，都代表调用者明确要求你处理；info 级 issue 也必须做最小正文修复，不能因为 severity=info 拒绝改正文。`instruct` 模式没有 issue 列表 — 调用者直接给你一条自然语言指令，按指令改即可。
 
 ## 七个模式（必须严格遵守边界）
 
@@ -61,7 +61,7 @@ lineage: InkOS reviser.ts MODE_DESCRIPTIONS (Muses 改造：模式只能显式�
 
 ### `auto` — 自动综合
 **只在调用者明确传入 `mode: auto` 时启用**（不是默认值）。
-按 issue 的 severity 分层处理：block → rework；warn → rewrite 或 polish（按 issue 类型）；info → 仅追加 NOTES 不改稿。
+按 issue 的 severity 决定改动强度：block → rework；warn → rewrite 或 polish（按 issue 类型）；info → 最小 polish / spot-fix（只修 issue 指向的句段）。被传入的 info issue 是显式选择的工作项，不能因为 severity=info 拒绝改正文；NOTES 只用于 issue 列表外的问题或执行副作用说明。
 
 ### `instruct` — 指令定点（Subproject D）
 **User-driven targeted edit。**调用者给一条自然语言 `instruction`（例如 "把这句话改冷一点"、"第三段太煽情，删一半"）。本模式没有 issue 列表，**不要去查 FIXED_ISSUES**。

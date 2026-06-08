@@ -2538,7 +2538,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
   })
 
-  it('v2: selectedIssueIds forwards exactly the selected audit issues to revise', async () => {
+  it('v2: selectedIssueIds forwards exactly the selected info audit issues to revise', async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -2553,14 +2553,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
       runId,
       action: 'run',
-      selectedIssueIds: ['w1'],
+      selectedIssueIds: ['i1'],
     })
     await waitForReviseCall(pipeline)
 
     const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
       issues?: ReadonlyArray<{ id: string }>
     }
-    expect(reviseInput.issues?.map((issue) => issue.id)).toEqual(['w1'])
+    expect(reviseInput.issues?.map((issue) => issue.id)).toEqual(['i1'])
 
     await waitForNthReviseGatePending(2)
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
