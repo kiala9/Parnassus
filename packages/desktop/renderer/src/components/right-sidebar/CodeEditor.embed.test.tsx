@@ -83,4 +83,29 @@ describe('CodeEditor audit embeds (block widgets)', () => {
     expect(() => api!.setAuditEmbeds([{ line: 999, issueId: 'oob' }])).not.toThrow()
     expect(container.querySelectorAll('.cm-audit-embed')).toHaveLength(1)
   })
+
+  it('locateLine flashes the target line and clears it after ~900ms', () => {
+    let api: CodeEditorApi | null = null
+    const { container } = render(
+      <CodeEditor value={'one\ntwo\nthree\nfour'} onChange={vi.fn()} onReady={(a) => { api = a }} />,
+    )
+    vi.useFakeTimers()
+    try {
+      api!.locateLine(3)
+      expect(container.querySelector('.cm-audit-flash')).not.toBeNull()
+      vi.advanceTimersByTime(900)
+      expect(container.querySelector('.cm-audit-flash')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('locateLine clamps an out-of-range line without throwing', () => {
+    let api: CodeEditorApi | null = null
+    const { container } = render(
+      <CodeEditor value={'solo'} onChange={vi.fn()} onReady={(a) => { api = a }} />,
+    )
+    expect(() => api!.locateLine(42)).not.toThrow()
+    expect(container.querySelector('.cm-audit-flash')).not.toBeNull()
+  })
 })

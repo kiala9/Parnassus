@@ -80,6 +80,8 @@ export interface CodeEditorApi {
   setActiveRegion(from: number, to: number): void
   /** Place block-widget containers in the prose flow for embedded audit cards. */
   setAuditEmbeds(embeds: AuditEmbed[]): void
+  /** Scroll a line to center and briefly flash it (quick-locate from the console). */
+  locateLine(line: number): void
 }
 
 interface CodeEditorProps {
@@ -157,6 +159,10 @@ const editorTheme = EditorView.theme({
     borderRadius: '2px',
     boxShadow: '0 0 0 1px var(--brand-border) inset',
   },
+  '.cm-audit-flash': {
+    backgroundColor: 'var(--brand-soft)',
+    transition: 'background-color .3s ease',
+  },
   '.cm-gutters': {
     backgroundColor: 'transparent',
     border: 'none',
@@ -232,6 +238,28 @@ function collectAuditEmbedContainers(
     el,
   }))
 }
+
+// ── Locate flash (quick-locate from the comment console) ─────────────────────
+// A transient full-line highlight so the author sees which line a comment
+// jumped them to. Pass null to clear.
+const flashLineEffect = StateEffect.define<number | null>()
+
+const flashField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(flashLineEffect)) {
+        if (effect.value == null) return Decoration.none
+        const lineNo = Math.min(Math.max(1, effect.value), tr.state.doc.lines)
+        return Decoration.set([
+          Decoration.line({ class: 'cm-audit-flash' }).range(tr.state.doc.line(lineNo).from),
+        ])
+      }
+    }
+    return deco.map(tr.changes)
+  },
+  provide: (f) => EditorView.decorations.from(f),
+})
 
 export function CodeEditor({
   value,
@@ -437,6 +465,18 @@ export function CodeEditor({
         if (!view) return
         view.dispatch({ effects: setAuditEmbedsEffect.of(embeds) })
       },
+      locateLine(line: number) {
+        const view = viewRef.current
+        if (!view) return
+        const lineNo = Math.min(Math.max(1, line), view.state.doc.lines)
+        const pos = view.state.doc.line(lineNo).from
+        view.dispatch({
+          effects: [EditorView.scrollIntoView(pos, { y: 'center' }), flashLineEffect.of(lineNo)],
+        })
+        window.setTimeout(() => {
+          viewRef.current?.dispatch({ effects: flashLineEffect.of(null) })
+        }, 900)
+      },
     }
   }
 
@@ -503,6 +543,7 @@ export function CodeEditor({
           scrollNotifier,
           regionField,
           auditEmbedsField,
+          flashField,
           editableComp.current.of([
             EditorView.editable.of(!readOnly),
             EditorState.readOnly.of(readOnly),
