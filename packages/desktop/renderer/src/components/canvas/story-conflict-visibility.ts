@@ -21,6 +21,33 @@ export function shouldShowStoryConflicts(args: {
 }
 
 /**
+ * Story-conflict cards are a revise-gate decision surface (like ReviseGate).
+ * Hide them once the author commits an action and the run leaves
+ * awaiting-revise-decision — warnings may linger in state during revising.
+ *
+ * Exception: continuity-audit failure fallback may surface cards while the
+ * run is still `running` (legacy park / fail-closed gate).
+ */
+export function shouldRenderStoryConflictCards(args: {
+  status: string
+  continuityGatePending: unknown
+  hasWarnings: boolean
+  continuityAuditDue: boolean
+  continuityAuditFailed: boolean
+}): boolean {
+  const atReviseDecision = args.status === 'awaiting-revise-decision'
+  const continuityFailureFallback = isContinuityAuditFailurePending(
+    args.continuityGatePending,
+  )
+  if (!atReviseDecision && !continuityFailureFallback) return false
+  return shouldShowStoryConflicts({
+    hasWarnings: args.hasWarnings,
+    continuityAuditDue: args.continuityAuditDue,
+    continuityAuditFailed: args.continuityAuditFailed,
+  })
+}
+
+/**
  * A continuity gate's `pending` payload is a fail-closed failure (not a normal
  * review) when it carries a `failureClass` — mirrors ContinuityAuditGate's own
  * `isFailure` check.

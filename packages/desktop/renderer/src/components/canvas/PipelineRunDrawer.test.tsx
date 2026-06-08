@@ -155,6 +155,140 @@ describe('PipelineRunDrawer', () => {
 
   // Real fix site is App.tsx onResolveRevise adapter — this proves the drawer
   // boundary forwards picker selection to the parent callback.
+  it('hides story-conflict cards while revise is running even if warnings persist', () => {
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'running',
+          phase: 'revising',
+          reviseGate: null,
+          storyConflictWarnings: [
+            {
+              id: 'scw-1',
+              kind: 'exclusive_state_overlap',
+              severity: 'warn',
+              subject: '林烬',
+              predicateFamily: 'possession',
+              oldFactIds: [],
+              newFactIds: [],
+              chapters: [1, 3],
+              explanation: '缺少过渡桥段',
+              suggestedAction: '补桥段',
+            },
+          ],
+          continuityAuditDue: false,
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(screen.queryByLabelText('设定冲突')).not.toBeInTheDocument()
+    expect(screen.queryByText('采纳本章')).not.toBeInTheDocument()
+    expect(screen.queryByText('改本章')).not.toBeInTheDocument()
+    expect(screen.queryByText('两说待定')).not.toBeInTheDocument()
+  })
+
+  it('shows story-conflict cards during continuity-audit failure fallback while running', () => {
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'running',
+          phase: 'awaiting_continuity_acceptance',
+          reviseGate: null,
+          continuityAuditDue: true,
+          continuityGate: {
+            runId: 'r1',
+            chapter: 3,
+            phase: 'awaiting_continuity_acceptance',
+            pending: {
+              failureClass: 'timeout',
+              reason: 'Request timed out after 30s',
+              chapterRange: { from: 1, to: 3 },
+            },
+          },
+          storyConflictWarnings: [
+            {
+              id: 'scw-1',
+              kind: 'exclusive_state_overlap',
+              severity: 'warn',
+              subject: '林烬',
+              predicateFamily: 'possession',
+              oldFactIds: [],
+              newFactIds: [],
+              chapters: [1, 3],
+              explanation: '缺少过渡桥段',
+              suggestedAction: '补桥段',
+            },
+          ],
+          storyConflictDecisions: [],
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(screen.getByLabelText('设定冲突')).toBeInTheDocument()
+    expect(screen.getByText('采纳本章')).toBeInTheDocument()
+    expect(screen.getByText('改本章')).toBeInTheDocument()
+    expect(screen.getByText('两说待定')).toBeInTheDocument()
+  })
+
+  it('shows story-conflict cards at awaiting-revise-decision', () => {
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'awaiting-revise-decision',
+          phase: 'awaiting_decisions',
+          reviseGate: {
+            runId: 'r1',
+            chapter: 3,
+            auditReport: { totalIssues: 0, moduleResults: [] },
+            suggestedReviseMode: 'instruct',
+            storyConflictWarnings: [
+              {
+                id: 'scw-1',
+                kind: 'exclusive_state_overlap',
+                severity: 'warn',
+                subject: '林烬',
+                predicateFamily: 'possession',
+                oldFactIds: [],
+                newFactIds: [],
+                chapters: [1, 3],
+                explanation: '缺少过渡桥段',
+                suggestedAction: '补桥段',
+              },
+            ],
+            riskBrief: { riskLevel: 'low', reasons: [] },
+          },
+          storyConflictWarnings: [
+            {
+              id: 'scw-1',
+              kind: 'exclusive_state_overlap',
+              severity: 'warn',
+              subject: '林烬',
+              predicateFamily: 'possession',
+              oldFactIds: [],
+              newFactIds: [],
+              chapters: [1, 3],
+              explanation: '缺少过渡桥段',
+              suggestedAction: '补桥段',
+            },
+          ],
+          storyConflictDecisions: [],
+          continuityAuditDue: false,
+        }) as any}
+        bookbibleState={null}
+        onResolveRevise={noop}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(screen.getByLabelText('设定冲突')).toBeInTheDocument()
+  })
+
   it('forwards selectedIssueIds from ReviseGate picker through onResolveRevise', () => {
     const onResolveRevise = vi.fn()
     render(

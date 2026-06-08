@@ -12,8 +12,8 @@ import { ReviseGate } from './ReviseGate'
 import { ContinuityAuditGate } from './ContinuityAuditGate'
 import { StoryConflictCards } from './StoryConflictCards'
 import {
-  shouldShowStoryConflicts,
   isContinuityAuditFailurePending,
+  shouldRenderStoryConflictCards,
 } from './story-conflict-visibility'
 import { PipelineCounters } from './PipelineCounters'
 import { useChapterCardData } from '../../hooks/use-chapter-card-data'
@@ -362,7 +362,9 @@ function ChapterRunView({
         />
       )}
 
-      {shouldShowStoryConflicts({
+      {shouldRenderStoryConflictCards({
+        status: state.status,
+        continuityGatePending: state.continuityGate?.pending,
         hasWarnings: (state.storyConflictWarnings?.length ?? 0) > 0,
         continuityAuditDue: state.continuityAuditDue,
         continuityAuditFailed: isContinuityAuditFailurePending(state.continuityGate?.pending),

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   shouldShowStoryConflicts,
+  shouldRenderStoryConflictCards,
   isContinuityAuditFailurePending,
 } from './story-conflict-visibility'
 
@@ -30,6 +31,44 @@ describe('shouldShowStoryConflicts (NAK ↔ CA overlap rule)', () => {
     expect(
       shouldShowStoryConflicts({ hasWarnings: false, continuityAuditDue: true, continuityAuditFailed: true }),
     ).toBe(false)
+  })
+})
+
+describe('shouldRenderStoryConflictCards (revise-gate surface gate)', () => {
+  it('hides cards while revising even when warnings persist in state', () => {
+    expect(
+      shouldRenderStoryConflictCards({
+        status: 'running',
+        continuityGatePending: null,
+        hasWarnings: true,
+        continuityAuditDue: false,
+        continuityAuditFailed: false,
+      }),
+    ).toBe(false)
+  })
+
+  it('shows cards at awaiting-revise-decision when overlap rules allow', () => {
+    expect(
+      shouldRenderStoryConflictCards({
+        status: 'awaiting-revise-decision',
+        continuityGatePending: null,
+        hasWarnings: true,
+        continuityAuditDue: false,
+        continuityAuditFailed: false,
+      }),
+    ).toBe(true)
+  })
+
+  it('still shows cards during continuity-audit failure fallback while running', () => {
+    expect(
+      shouldRenderStoryConflictCards({
+        status: 'running',
+        continuityGatePending: { failureClass: 'timeout' },
+        hasWarnings: true,
+        continuityAuditDue: true,
+        continuityAuditFailed: true,
+      }),
+    ).toBe(true)
   })
 })
 
