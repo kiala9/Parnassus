@@ -233,6 +233,11 @@ type ContinuityPendingProbe = {
   readonly continuitySkipped: boolean;
 };
 
+type ContinuityReauditProbe = {
+  requestContinuityReauditForNextCandidate(): void;
+  consumeContinuityReauditRequest(): boolean;
+};
+
 type PipelineForcePhaseProbe = {
   readonly sm: {
     forceTo(to: "awaiting_decisions", opts?: { chapter?: number }): void;
@@ -1076,6 +1081,40 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
     pipeline.setCurrentCandidateToken({ ...baseToken, candidateHash: "new" });
     expect(pipeline.pendingAuditDecision()).toBeUndefined();
     expect(pipeline.currentCandidateToken()?.candidateHash).toBe("new");
+  });
+
+  it("requests a single next-candidate re-audit and clears only stale CA state", async () => {
+    const registry = new AgentRegistry();
+    registerContinuityAuditor(
+      registry,
+      (input) => makeContinuityReview(input.chapterRange, [makeIssue("ci-stale", "warn")]),
+    );
+    const pipeline = buildPipeline({
+      initialState: {
+        ...stateAt(10, 10),
+        forceContinuityAuditNextChapter: true,
+      },
+      registry,
+    });
+    parkAtDecisions(pipeline, 10);
+    const token = { ...baseToken };
+    pipeline.setCurrentCandidateToken(token);
+    pipeline.preselectAuditDecision("approve", token);
+
+    await pipeline.runContinuitySidecar(token, []);
+    expect(pendingReview(pipeline)?.issues.map((issue) => issue.id)).toEqual(["ci-stale"]);
+    expect(pipeline.caAttempt()?.status).toBe("attached");
+
+    (pipeline as unknown as ContinuityReauditProbe).requestContinuityReauditForNextCandidate();
+
+    expect(pendingReview(pipeline)).toBeUndefined();
+    expect(pendingFailure(pipeline)).toBeUndefined();
+    expect(pipeline.caAttempt()).toBeUndefined();
+    expect(pipeline.pendingAuditDecision()).toBeUndefined();
+    expect(pipeline.currentCandidateToken()).toBeUndefined();
+    expect(pipeline.runtimeState().forceContinuityAuditNextChapter).toBe(true);
+    expect((pipeline as unknown as ContinuityReauditProbe).consumeContinuityReauditRequest()).toBe(true);
+    expect((pipeline as unknown as ContinuityReauditProbe).consumeContinuityReauditRequest()).toBe(false);
   });
 
   describe("release gate", () => {

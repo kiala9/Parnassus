@@ -307,6 +307,7 @@ export class Pipeline {
 
   private _currentCandidateToken: CandidateToken | undefined = undefined;
   private _nextChapterCaDue = false;
+  private _forceContinuityReauditForNextCandidate = false;
   private _caWarnBlockOverridden = false;
   private _caUnavailableOverridden = false;
 
@@ -385,6 +386,28 @@ export class Pipeline {
 
   isNextChapterCaDue(): boolean {
     return this._nextChapterCaDue;
+  }
+
+  requestContinuityReauditForNextCandidate(): void {
+    this.pendingContinuityAudit = undefined;
+    this.pendingContinuityPreflightWarnings = [];
+    this.pendingCpfMaskStatusUpdates = [];
+    this.pendingContinuityFailure = undefined;
+    this.pendingContinuityFailureCacheEntries = [];
+    this.continuitySkipped = false;
+    this.continuitySkipReason = undefined;
+    this._pendingAuditDecision = undefined;
+    this._caAttempt = undefined;
+    this._currentCandidateToken = undefined;
+    this._caWarnBlockOverridden = false;
+    this._caUnavailableOverridden = false;
+    this._forceContinuityReauditForNextCandidate = true;
+  }
+
+  consumeContinuityReauditRequest(): boolean {
+    const requested = this._forceContinuityReauditForNextCandidate;
+    this._forceContinuityReauditForNextCandidate = false;
+    return requested;
   }
 
   attachCaResult(result: {
@@ -3048,6 +3071,7 @@ export class Pipeline {
     this._caAttempt = undefined;
     this._currentCandidateToken = undefined;
     this._nextChapterCaDue = false;
+    this._forceContinuityReauditForNextCandidate = false;
     this._caWarnBlockOverridden = false;
     this._caUnavailableOverridden = false;
   }
@@ -3055,6 +3079,7 @@ export class Pipeline {
   private clearSidecarAttemptState(): void {
     this._caAttempt = undefined;
     this._nextChapterCaDue = false;
+    this._forceContinuityReauditForNextCandidate = false;
     this._caWarnBlockOverridden = false;
     this._caUnavailableOverridden = false;
   }

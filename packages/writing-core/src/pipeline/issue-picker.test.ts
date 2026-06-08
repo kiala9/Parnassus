@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { defaultIssueSelection, addUserIssue } from "./issue-picker.js";
-import type { AuditIssue } from "@muses/writing-contracts";
+import { defaultIssueSelection, addUserIssue, continuityIssueToAuditIssue } from "./issue-picker.js";
+import type { AuditIssue, ContinuityAuditIssue } from "@muses/writing-contracts";
 
 function makeIssue(overrides: Partial<AuditIssue>): AuditIssue {
   return {
@@ -59,5 +59,53 @@ describe("addUserIssue", () => {
     const a = addUserIssue("A");
     const b = addUserIssue("B");
     expect(a.id).not.toBe(b.id);
+  });
+});
+
+describe("continuityIssueToAuditIssue", () => {
+  it("builds a deterministic continuity_patch user issue from a CA issue", () => {
+    const issue: ContinuityAuditIssue = {
+      id: "ci-22",
+      severity: "warn",
+      kind: "missing_transition",
+      title: "缺过渡桥段",
+      description: "林秋从桥头到灶膛后的移动缺少上页过渡。",
+      evidence: [
+        { chapter: 21, source: "summary", quote: "林秋仍在桥头" },
+        { chapter: 22, source: "chapter", quote: "她已蹲在灶膛后" },
+      ],
+      suggestedAction: "补写桥头到灶膛后的行动桥段。",
+    };
+
+    const bridged = continuityIssueToAuditIssue("cr-21-22", issue);
+
+    expect(bridged).toEqual({
+      id: "ca-revise:cr-21-22:ci-22",
+      severity: "warn",
+      dimension: "连续性",
+      module: "continuity",
+      majorCategory: "continuity",
+      repairLevel: "continuity_patch",
+      userAdded: true,
+      description: "缺过渡桥段\n林秋从桥头到灶膛后的移动缺少上页过渡。",
+      suggestion: "补写桥头到灶膛后的行动桥段。",
+      evidence: "summary 第 21 章: 林秋仍在桥头\nchapter 第 22 章: 她已蹲在灶膛后",
+    });
+  });
+
+  it("omits evidence when the CA issue has no evidence entries", () => {
+    const issue: ContinuityAuditIssue = {
+      id: "ci-no-evidence",
+      severity: "block",
+      kind: "entity_state_conflict",
+      title: "状态冲突",
+      description: "角色状态互相矛盾。",
+      evidence: [],
+      suggestedAction: "统一角色状态。",
+    };
+
+    const bridged = continuityIssueToAuditIssue("cr-1", issue);
+
+    expect(bridged.evidence).toBeUndefined();
   });
 });
