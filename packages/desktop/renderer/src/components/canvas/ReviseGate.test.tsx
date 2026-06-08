@@ -63,7 +63,7 @@ describe('ReviseGate', () => {
     const onResolve = vi.fn()
     render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={onResolve} />)
     fireEvent.click(screen.getByText('运行 Revise'))
-    expect(onResolve).toHaveBeenCalledWith('run')
+    expect(onResolve).toHaveBeenCalledWith('run', undefined)
   })
 
   it('renders a link back to Writer comments when audit issues exist', () => {
@@ -145,6 +145,84 @@ describe('ReviseGate', () => {
     expect(screen.queryByText('请先处理上方连贯性')).not.toBeInTheDocument()
     fireEvent.click(acceptBtn)
     expect(onResolve).toHaveBeenCalledWith('skip')
+  })
+
+  describe('issue picker (P7-3 B4)', () => {
+    const makeIssue = (id: string, severity: 'block' | 'warn' | 'info') => ({
+      id,
+      severity,
+      dimension: 'pacing',
+      description: `issue ${id}`,
+    })
+
+    it('renders checkboxes with block pre-checked and info unchecked by default', () => {
+      render(
+        <ReviseGate
+          auditReport={SAMPLE_REPORT as any}
+          reviseIssues={[makeIssue('a', 'block'), makeIssue('b', 'info')]}
+          onResolve={() => {}}
+        />,
+      )
+      const boxes = screen.getAllByRole('checkbox')
+      expect(boxes).toHaveLength(2)
+      expect(boxes[0]).toBeChecked()
+      expect(boxes[1]).not.toBeChecked()
+      expect(screen.getByRole('button', { name: '运行 Revise' })).not.toBeDisabled()
+    })
+
+    it('defaults to ALL checked for info-only audits (D2)', () => {
+      render(
+        <ReviseGate
+          auditReport={SAMPLE_REPORT as any}
+          reviseIssues={[makeIssue('a', 'info'), makeIssue('b', 'info')]}
+          onResolve={() => {}}
+        />,
+      )
+      const boxes = screen.getAllByRole('checkbox')
+      expect(boxes[0]).toBeChecked()
+      expect(boxes[1]).toBeChecked()
+      expect(screen.getByRole('button', { name: '运行 Revise' })).not.toBeDisabled()
+    })
+
+    it('forwards the picked subset on 运行 Revise and disables when none selected', () => {
+      const onResolve = vi.fn()
+      render(
+        <ReviseGate
+          auditReport={SAMPLE_REPORT as any}
+          reviseIssues={[makeIssue('a', 'block'), makeIssue('b', 'info')]}
+          onResolve={onResolve}
+        />,
+      )
+      const boxes = screen.getAllByRole('checkbox')
+      fireEvent.click(boxes[0]!)
+      fireEvent.click(boxes[1]!)
+      fireEvent.click(screen.getByRole('button', { name: '运行 Revise' }))
+      expect(onResolve).toHaveBeenCalledWith('run', ['b'])
+
+      fireEvent.click(boxes[1]!)
+      expect(screen.getByRole('button', { name: '运行 Revise' })).toBeDisabled()
+    })
+
+    it('falls back to read-only .rev-issues when reviseIssues is empty', () => {
+      const { container } = render(
+        <ReviseGate
+          auditReport={SAMPLE_REPORT as any}
+          reviseIssues={[]}
+          onResolve={() => {}}
+        />,
+      )
+      expect(container.querySelector('.rev-issues')).toBeInTheDocument()
+      expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+      expect(screen.getByText('节奏过快')).toBeInTheDocument()
+    })
+
+    it('falls back to read-only .rev-issues when reviseIssues is omitted', () => {
+      const { container } = render(
+        <ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />,
+      )
+      expect(container.querySelector('.rev-issues')).toBeInTheDocument()
+      expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+    })
   })
 
   it('offers 回到最优稿 (with the best score) and resolves "revert-best" when clicked', () => {

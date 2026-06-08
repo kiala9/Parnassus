@@ -1236,6 +1236,37 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     })
   })
 
+  describe('resolveRevise selectedIssueIds forwarding (P7-3 B4)', () => {
+    it('forwards selectedIssueIds on run', async () => {
+      const { result } = renderHook(() => useBeginChapter())
+      await act(async () => {
+        await result.current.begin(10)
+      })
+      await act(async () => {
+        await result.current.resolveRevise('run', ['x'])
+      })
+      expect(window.muses.pipeline.resolveReviseGate).toHaveBeenCalledWith({
+        runId: 'run-1',
+        action: 'run',
+        selectedIssueIds: ['x'],
+      })
+    })
+
+    it('omits selectedIssueIds on skip', async () => {
+      const { result } = renderHook(() => useBeginChapter())
+      await act(async () => {
+        await result.current.begin(10)
+      })
+      await act(async () => {
+        await result.current.resolveRevise('skip')
+      })
+      const call = (window.muses.pipeline.resolveReviseGate as ReturnType<typeof vi.fn>).mock
+        .calls[0]![0] as Record<string, unknown>
+      expect(call).toEqual({ runId: 'run-1', action: 'skip' })
+      expect(call).not.toHaveProperty('selectedIssueIds')
+    })
+  })
+
   it('surfaces staged takeover failure in run state', async () => {
     const pipeline = window.muses.pipeline as unknown as {
       takeoverStagedRun: ReturnType<typeof vi.fn>
