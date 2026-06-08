@@ -291,8 +291,8 @@ describe('ContinuityAuditGate', () => {
     expect(screen.getByText(/未通过 · 剩 1 风险未确认/)).toBeInTheDocument()
   })
 
-  it('shows reviser-pending header when only delegated block/warn issues remain', () => {
-    render(
+  it('shows a handed-to-reviser resting state (neutral header, no dead 继续) when all blocking issues are delegated', () => {
+    const { container } = render(
       <ContinuityAuditGate
         runId="run-123"
         chapter={5}
@@ -316,8 +316,13 @@ describe('ContinuityAuditGate', () => {
       />,
     )
 
-    expect(screen.getByText(/未通过 · 待 reviser 处理/)).toBeInTheDocument()
+    // Neutral "已交给 reviser" resting header — not the alarming 未通过 / 风险未确认.
+    expect(container.querySelector('.cag-status-delegated')).toBeInTheDocument()
     expect(screen.queryByText(/风险未确认/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/未通过 · 待 reviser 处理/)).not.toBeInTheDocument()
+    // The dead 继续 button is gone; a hint points to the revise gate below.
+    expect(screen.queryByRole('button', { name: '继续' })).not.toBeInTheDocument()
+    expect(screen.getByText(/在下方运行 Revise/)).toBeInTheDocument()
   })
 
   it('renders failure state and handles retry / skip actions', async () => {

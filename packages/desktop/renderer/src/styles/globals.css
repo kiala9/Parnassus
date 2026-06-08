@@ -4338,6 +4338,11 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   background: rgba(253, 186, 116, 0.1);
   color: #fdba74;
 }
+/* All blocking issues handed to the reviser — calm resting state, not an alarm. */
+.cag-status-delegated {
+  background: var(--surface-hover);
+  color: var(--text-3);
+}
 .cag-cache-note {
   font: 500 10.5px var(--font-sans);
   color: var(--text-3);
@@ -4520,6 +4525,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   justify-content: flex-end;
   align-items: center;
   margin-top: 6px;
+}
+/* Replaces the dead 继续 once every blocking issue is handed to the reviser:
+   points the author at the revise gate below instead of a disabled button. */
+.cag-reviser-hint {
+  margin: 0;
+  font: 500 11px var(--font-sans);
+  color: var(--text-3);
 }
 
 /* ── Continuity Audit — Settings page (P7-2 Ship 4 + self-tuning) ──── */

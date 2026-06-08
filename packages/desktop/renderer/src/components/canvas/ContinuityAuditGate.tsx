@@ -168,6 +168,10 @@ export function ContinuityAuditGate({
     (i) => !acceptedIds.has(i.id) && !delegatedIds.has(i.id),
   ).length
   const settled = acceptedBlockingCount === totalBlocking
+  // Every undecided blocking issue has been handed to the reviser: nothing left
+  // to accept here, but not fully accepted either. The gate's own 继续 is dead
+  // in this state — the forward path is the revise gate's 运行 Revise below.
+  const handedToReviser = !settled && remainingToAccept === 0
 
   const handleAcceptIssue = (issueId: string) => {
     const note = noteInputs[issueId]?.trim()
@@ -262,23 +266,32 @@ export function ContinuityAuditGate({
     )
   }
 
-  const blockedStatusLabel = settled
-    ? null
-    : remainingToAccept > 0
-      ? `未通过 · 剩 ${remainingToAccept} 风险未确认`
-      : '未通过 · 待 reviser 处理'
+  // Only reached in the blocked branch (!settled && !handedToReviser), where
+  // remainingToAccept is always ≥ 1; the all-delegated case is handedToReviser.
+  const blockedStatusLabel = `未通过 · 剩 ${remainingToAccept} 风险未确认`
 
   return (
     <section className="cag-gate" aria-label="Continuity Audit Gate">
       <div className="cag-header">
         <h4 className="cag-title">连续性审计门</h4>
         <span
-          className={`cag-status-badge ${settled ? 'cag-status-pass' : 'cag-status-blocked'}`}
+          className={`cag-status-badge ${
+            settled
+              ? 'cag-status-pass'
+              : handedToReviser
+                ? 'cag-status-delegated'
+                : 'cag-status-blocked'
+          }`}
         >
           {settled ? (
             <>
               <IconCheck size={12} aria-hidden="true" />
               通过 · 风险已确认
+            </>
+          ) : handedToReviser ? (
+            <>
+              <IconRetry size={12} aria-hidden="true" />
+              已交给 reviser
             </>
           ) : (
             <>
@@ -359,15 +372,19 @@ export function ContinuityAuditGate({
       </div>
 
       <div className="cag-actions">
-        <button
-          type="button"
-          className="rev-btn rev-run"
-          onClick={() => void resolve('approve')}
-          disabled={!settled}
-        >
-          <IconCheck size={15} />
-          <span className="rev-btn-label">继续</span>
-        </button>
+        {handedToReviser ? (
+          <p className="cag-reviser-hint">已交给 reviser，在下方运行 Revise 修订</p>
+        ) : (
+          <button
+            type="button"
+            className="rev-btn rev-run"
+            onClick={() => void resolve('approve')}
+            disabled={!settled}
+          >
+            <IconCheck size={15} />
+            <span className="rev-btn-label">继续</span>
+          </button>
+        )}
       </div>
     </section>
   )
