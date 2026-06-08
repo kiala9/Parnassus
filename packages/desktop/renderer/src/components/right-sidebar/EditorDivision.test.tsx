@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeAll, describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { EditorView } from '@codemirror/view'
 import { EditorDivision } from './EditorDivision'
 import { EditorTabsProvider } from '../../hooks/use-editor-tabs'
 import { RightSidebarProvider } from '../../hooks/use-right-sidebar'
@@ -213,6 +214,37 @@ describe('EditorDivision', () => {
     })
     expect(screen.getByRole('button', { name: '撤销' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '重做' })).toBeDisabled()
+  })
+
+  it('does not emphasise the save button when locked even if the buffer is dirty', async () => {
+    const muses = (window as unknown as { muses: MusesMock }).muses
+    muses.uiState.read = vi.fn(async () => chapterFileState())
+    muses.pipeline!.status = vi.fn(async () => ({ hasPipeline: true, chapter: 1 }))
+
+    const { container } = render(
+      <RightSidebarProvider>
+        <EditorTabsProvider scope={{ kind: 'book', bookId: 'bk1' }}>
+          <EditorDivision bookId="bk1" />
+        </EditorTabsProvider>
+      </RightSidebarProvider>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText(/编辑功能已锁/)).toBeInTheDocument()
+    })
+
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)
+    expect(view).toBeTruthy()
+    view!.dispatch({
+      changes: { from: view!.state.doc.length, insert: ' edited' },
+    })
+
+    const saveBtn = screen.getByRole('button', { name: '保存' })
+    await waitFor(() => {
+      expect(saveBtn).toBeDisabled()
+      expect(saveBtn.className).not.toContain('rs-editor-save-btn--dirty')
+      expect(saveBtn).toHaveAttribute('title', '编辑锁定，暂不可保存')
+    })
   })
 
   it('Ctrl+S saves the chapter (calls fs.writeFile) without the editor being focused', async () => {

@@ -448,10 +448,18 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
                 </button>
                 <button
                   type="button"
-                  className={`rs-editor-save-btn${isDirty && !write.saving ? ' rs-editor-save-btn--dirty' : ''}`}
+                  className={`rs-editor-save-btn${isDirty && !write.saving && !locked ? ' rs-editor-save-btn--dirty' : ''}`}
                   onClick={() => { void write.save(localContent) }}
                   disabled={!isDirty || write.saving || locked}
-                  title={write.saving ? '保存中…' : isDirty ? '未保存 · 点击保存 (Ctrl+S)' : '已保存 (Ctrl+S)'}
+                  title={
+                    locked
+                      ? '编辑锁定，暂不可保存'
+                      : write.saving
+                        ? '保存中…'
+                        : isDirty
+                          ? '未保存 · 点击保存 (Ctrl+S)'
+                          : '已保存 (Ctrl+S)'
+                  }
                   aria-label="保存"
                 >
                   {write.saving ? <span className="rs-editor-save-spin" aria-hidden /> : <IconSave size={13} />}
