@@ -274,6 +274,13 @@ const editorTheme = EditorView.theme({
     borderRadius: '2px',
     boxShadow: '0 0 0 1px var(--brand-border) inset',
   },
+  // The audit gutter adds CM's .cm-gutters container; without theming it shows
+  // CodeMirror's default (light) background as a stray vertical bar. Keep the
+  // whole gutter column transparent so only the severity dots read.
+  '.cm-gutters': {
+    backgroundColor: 'transparent',
+    border: 'none',
+  },
   '.cm-audit-gutter': {
     width: '14px',
     minWidth: '14px',
