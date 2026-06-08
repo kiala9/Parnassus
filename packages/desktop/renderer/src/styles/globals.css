@@ -4190,6 +4190,21 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   opacity: 0.6;
   border-color: var(--border-subtle);
 }
+.cag-issue-card.cag-issue-delegated {
+  opacity: 0.72;
+  border-color: var(--border-subtle);
+  background: var(--surface-hover);
+}
+.cag-issue-delegated-label {
+  flex: 1;
+  min-width: 0;
+  font: 500 11px var(--font-sans);
+  color: var(--text-3);
+}
+.cag-issue-delegate {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 .cag-issue-header {
   display: flex;
   justify-content: space-between;

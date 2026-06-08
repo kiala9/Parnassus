@@ -334,6 +334,9 @@ function ChapterRunView({
           chapter={state.chapter || 1}
           phase={state.continuityGate.phase}
           pending={state.continuityGate.pending}
+          {...(state.continuityGate.delegatedContinuityIssueIds !== undefined
+            ? { delegatedContinuityIssueIds: state.continuityGate.delegatedContinuityIssueIds }
+            : {})}
         />
       )}
 

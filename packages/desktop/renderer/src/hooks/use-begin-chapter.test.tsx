@@ -32,6 +32,7 @@ type MockEmitter = {
       dimension: string
       description: string
       userAdded?: boolean
+      repairLevel?: string
     }>
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
@@ -43,6 +44,7 @@ type MockEmitter = {
     chapter: number
     phase: string
     pending: unknown
+    delegatedContinuityIssueIds?: string[]
   }) => void
   emitRunError: (e: { runId: string; phase: string; message: string; retriable: boolean }) => void
   emitRunEnded: (e: { runId: string; kind: string; terminated: string }) => void
@@ -87,6 +89,7 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
       dimension: string
       description: string
       userAdded?: boolean
+      repairLevel?: string
     }>
     storyConflictWarnings?: unknown[]
     riskBrief?: unknown
@@ -98,6 +101,7 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
     chapter: number
     phase: string
     pending: unknown
+    delegatedContinuityIssueIds?: string[]
   }) => void) | null = null
   let runErrorCb: ((e: { runId: string; phase: string; message: string; retriable: boolean }) => void) | null = null
   let runEndedCb: ((e: { runId: string; kind: string; terminated: string }) => void) | null = null
@@ -1223,6 +1227,88 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.continuitySettled).toBe(true)
   })
 
+  it('lands delegated overlay and matching userAdded revise row on dual events', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.begin(12)
+    })
+
+    const pending = {
+      reviewId: 'ca-coexist',
+      issues: [{
+        id: 'ci-1',
+        severity: 'warn',
+        kind: 'missing_transition',
+        title: 'gap',
+        description: '需要确认',
+        evidence: [{ chapter: 12, source: 'chapter' }],
+        suggestedAction: '接受',
+      }],
+      acceptances: [],
+      chapterRange: { from: 1, to: 12 },
+    }
+
+    act(() => {
+      emitter.emitContinuityGate({
+        runId: 'run-1',
+        chapter: 12,
+        phase: 'awaiting_decisions',
+        pending,
+        delegatedContinuityIssueIds: ['ci-1'],
+      })
+      emitter.emitReviseGate({
+        runId: 'run-1',
+        chapter: 12,
+        auditReport: { totalIssues: 1, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [],
+        riskBrief: { riskLevel: 'low', reasons: [] },
+        continuityAuditDue: true,
+        continuitySettled: false,
+        reviseIssues: [{
+          id: 'ca-revise:ca-coexist:ci-1',
+          severity: 'warn',
+          dimension: '连续性',
+          description: '需要确认',
+          userAdded: true,
+          repairLevel: 'continuity_patch',
+        }],
+      })
+    })
+
+    expect(result.current.state.continuityGate?.delegatedContinuityIssueIds).toEqual(['ci-1'])
+    expect(result.current.state.reviseGate?.reviseIssues?.[0]).toMatchObject({
+      dimension: '连续性',
+      userAdded: true,
+      repairLevel: 'continuity_patch',
+    })
+
+    act(() => {
+      emitter.emitContinuityGate({
+        runId: 'run-1',
+        chapter: 12,
+        phase: 'awaiting_decisions',
+        pending,
+        delegatedContinuityIssueIds: [],
+      })
+      emitter.emitReviseGate({
+        runId: 'run-1',
+        chapter: 12,
+        auditReport: { totalIssues: 0, moduleResults: [] },
+        suggestedReviseMode: 'instruct',
+        storyConflictWarnings: [],
+        riskBrief: { riskLevel: 'low', reasons: [] },
+        continuityAuditDue: true,
+        continuitySettled: false,
+        reviseIssues: [],
+      })
+    })
+
+    expect(result.current.state.continuityGate?.delegatedContinuityIssueIds).toEqual([])
+    expect(result.current.state.reviseGate?.reviseIssues ?? []).toHaveLength(0)
+  })
+
   it('hydrates coexisting-gates composite surface from staged takeover', async () => {
     const pipeline = window.muses.pipeline as unknown as {
       takeoverStagedRun: ReturnType<typeof vi.fn>
@@ -1256,6 +1342,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
           chapter: 12,
           phase: 'awaiting_decisions',
           pending,
+          delegatedContinuityIssueIds: ['ci-1'],
         },
       },
     })
@@ -1270,6 +1357,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.continuitySettled).toBe(false)
     expect(result.current.state.reviseGate?.continuitySettled).toBe(false)
     expect(result.current.state.continuityGate?.pending).toEqual(pending)
+    expect(result.current.state.continuityGate?.delegatedContinuityIssueIds).toEqual(['ci-1'])
   })
 
   it('clears stale revise gate when continuity park phase arrives before continuity-audit-gate', async () => {

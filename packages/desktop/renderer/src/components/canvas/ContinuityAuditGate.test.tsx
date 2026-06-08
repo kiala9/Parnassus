@@ -218,6 +218,108 @@ describe('ContinuityAuditGate', () => {
     })
   })
 
+  it('delegates a block issue to reviser via IPC', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_decisions"
+        pending={PENDING_REVIEW_NO_ACCEPTANCES}
+      />,
+    )
+
+    fireEvent.click(screen.getAllByRole('button', { name: '交给 reviser 改' })[0]!)
+
+    expect(mockResolveGate).toHaveBeenCalledWith({
+      runId: 'run-123',
+      action: 'delegate-to-reviser',
+      issueId: 'iss-1',
+    })
+  })
+
+  it('renders delegated rows without accept-risk controls and supports revoke-delegation', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_decisions"
+        pending={PENDING_REVIEW_NO_ACCEPTANCES}
+        delegatedContinuityIssueIds={['iss-1']}
+      />,
+    )
+
+    expect(screen.getByText('✎ 已交给 reviser')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '接受风险' })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '交给 reviser 改' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '撤回' }))
+    expect(mockResolveGate).toHaveBeenCalledWith({
+      runId: 'run-123',
+      action: 'revoke-delegation',
+      issueId: 'iss-1',
+    })
+  })
+
+  it('does not render delegate controls on info issues', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_decisions"
+        pending={PENDING_REVIEW_NO_ACCEPTANCES}
+      />,
+    )
+
+    expect(screen.queryAllByRole('button', { name: '交给 reviser 改' })).toHaveLength(2)
+    expect(screen.queryByText('Better transitions')?.closest('.cag-issue-card')).not.toHaveClass(
+      'cag-issue-delegated',
+    )
+  })
+
+  it('hides accept-all-warn when warns are delegated and excludes delegated from header count', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_decisions"
+        pending={PENDING_REVIEW_NO_ACCEPTANCES}
+        delegatedContinuityIssueIds={['iss-2']}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: '全部接受' })).not.toBeInTheDocument()
+    expect(screen.getByText(/未通过 · 剩 1 风险未确认/)).toBeInTheDocument()
+  })
+
+  it('shows reviser-pending header when only delegated block/warn issues remain', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_decisions"
+        pending={{
+          issues: [
+            {
+              id: 'iss-1',
+              severity: 'warn',
+              kind: 'theme',
+              title: 'Theme divergence',
+              description: 'Theme deviates slightly.',
+              evidence: [],
+              suggestedAction: 'Align',
+            },
+          ],
+          acceptances: [],
+          chapterRange: { from: 3, to: 5 },
+        }}
+        delegatedContinuityIssueIds={['iss-1']}
+      />,
+    )
+
+    expect(screen.getByText(/未通过 · 待 reviser 处理/)).toBeInTheDocument()
+    expect(screen.queryByText(/风险未确认/)).not.toBeInTheDocument()
+  })
+
   it('renders failure state and handles retry / skip actions', async () => {
     render(
       <ContinuityAuditGate

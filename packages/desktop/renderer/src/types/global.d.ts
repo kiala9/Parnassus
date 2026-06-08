@@ -131,24 +131,13 @@ declare global {
           payload: IpcRequest['continuity:resolve-interval-suggestion'],
         ) => Promise<IpcResponse['continuity:resolve-interval-suggestion']>
         runNow: () => Promise<unknown>
-        resolveGate: (payload: {
-          runId: string
-          action: 'accept-issue' | 'revoke-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve'
-          issueId?: string
-          note?: string
-          reason?: string
-        }) => Promise<void>
+        resolveGate: (payload: IpcRequest['continuity:resolve-gate']) => Promise<void>
         resolveSidecar: (payload: ContinuitySidecarResolvePayload) => Promise<IpcResponse['continuity:resolve-sidecar']>
         applyRulePatch: (patchId: string) => Promise<IpcResponse['continuity:apply-rule-patch']>
         rejectRulePatch: (patchId: string) => Promise<IpcResponse['continuity:reject-rule-patch']>
         onUpdated: (cb: (cfg: { intervalChapters: number }) => void) => () => void
         onGateUpdated: (
-          cb: (p: {
-            runId: string
-            chapter: number
-            phase: string
-            pending: unknown
-          }) => void,
+          cb: (p: RendererEvents['event:continuity-audit-gate']) => void,
         ) => () => void
       }
       runs: {

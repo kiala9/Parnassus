@@ -45,12 +45,7 @@ export interface RunState {
   logTail: string[]
   sources: RendererEvents['event:composer-context']['sources']
   reviseGate: RendererEvents['event:revise-gate-pending'] | null
-  continuityGate: {
-    runId: string
-    chapter: number
-    phase: string
-    pending: unknown
-  } | null
+  continuityGate: ContinuityGateEvent | null
   /**
    * P7-2: narrative-consistency conflicts the Reconciler flagged this run.
    * Detection is wired end-to-end; one-click truth writeback remains deferred.

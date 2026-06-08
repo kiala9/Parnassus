@@ -13,6 +13,7 @@ export interface ContinuityAuditGateProps {
   chapter: number
   phase: string
   pending: unknown
+  delegatedContinuityIssueIds?: string[]
 }
 
 interface ContinuityIssue {
@@ -37,7 +38,21 @@ interface ContinuityAcceptance {
   createdAt: string
 }
 
-export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps) {
+type ResolveAction =
+  | 'accept-issue'
+  | 'revoke-issue'
+  | 'accept-all-warn'
+  | 'skip-once'
+  | 'retry'
+  | 'approve'
+  | 'delegate-to-reviser'
+  | 'revoke-delegation'
+
+export function ContinuityAuditGate({
+  runId,
+  pending,
+  delegatedContinuityIssueIds,
+}: ContinuityAuditGateProps) {
   const [skipReason, setSkipReason] = useState('')
   const [showSkipInput, setShowSkipInput] = useState(false)
   const [noteInputs, setNoteInputs] = useState<Record<string, string>>({})
@@ -45,7 +60,7 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
   const isFailure = pending && typeof pending === 'object' && 'failureClass' in pending
 
   const resolve = async (
-    action: 'accept-issue' | 'revoke-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve',
+    action: ResolveAction,
     options?: { issueId?: string; note?: string; reason?: string },
   ) => {
     try {
@@ -144,9 +159,14 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
   const warns = issues.filter((i) => i.severity === 'warn')
   const infos = issues.filter((i) => i.severity === 'info')
 
-  const totalBlocking = blocks.length + warns.length
+  const delegatedIds = new Set(delegatedContinuityIssueIds ?? [])
   const acceptedIds = new Set(acceptances.map((a) => a.issueId))
-  const acceptedBlockingCount = blocks.filter((i) => acceptedIds.has(i.id)).length + warns.filter((i) => acceptedIds.has(i.id)).length
+  const blockingIssues = [...blocks, ...warns]
+  const totalBlocking = blockingIssues.length
+  const acceptedBlockingCount = blockingIssues.filter((i) => acceptedIds.has(i.id)).length
+  const remainingToAccept = blockingIssues.filter(
+    (i) => !acceptedIds.has(i.id) && !delegatedIds.has(i.id),
+  ).length
   const settled = acceptedBlockingCount === totalBlocking
 
   const handleAcceptIssue = (issueId: string) => {
@@ -162,14 +182,14 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
     setNoteInputs((prev) => ({ ...prev, [issueId]: value }))
   }
 
-  // Block + warn issues share one card. The accept control lives on the same
-  // row as the note input (bottom), not crammed into the title header — the
-  // header row overflows in the narrow run drawer and the long button became
-  // hard to hit.
   const renderAcceptableIssue = (issue: ContinuityIssue) => {
     const accepted = acceptedIds.has(issue.id)
+    const delegated = delegatedIds.has(issue.id)
     return (
-      <div key={issue.id} className={`cag-issue-card ${accepted ? 'accepted' : ''}`}>
+      <div
+        key={issue.id}
+        className={`cag-issue-card ${accepted ? 'accepted' : ''} ${delegated ? 'cag-issue-delegated' : ''}`}
+      >
         <div className="cag-issue-header">
           <div className="cag-issue-meta">
             <span className="cag-issue-kind">{issue.kind}</span>
@@ -181,12 +201,25 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
           <div className="cag-issue-evidence-list">
             {issue.evidence.map((ev, idx) => (
               <div key={idx} className="cag-issue-evidence">
-                <strong>{ev.source === 'chapter' ? `第 ${ev.chapter} 章` : ev.source}</strong>: {ev.quote ? <span className="cag-evidence-quote">“{ev.quote}”</span> : '提及'}
+                <strong>{ev.source === 'chapter' ? `第 ${ev.chapter} 章` : ev.source}</strong>: {ev.quote ? <span className="cag-evidence-quote">"{ev.quote}"</span> : '提及'}
               </div>
             ))}
           </div>
         )}
-        {!accepted && (
+        {delegated && (
+          <div className="cag-issue-decide">
+            <span className="cag-issue-delegated-label">✎ 已交给 reviser</span>
+            <button
+              type="button"
+              className="rev-btn rev-revert cag-issue-accept"
+              onClick={() => void resolve('revoke-delegation', { issueId: issue.id })}
+            >
+              <IconHistory size={12} />
+              <span className="rev-btn-label">撤回</span>
+            </button>
+          </div>
+        )}
+        {!delegated && !accepted && (
           <div className="cag-issue-decide">
             <input
               className="cag-issue-note"
@@ -203,9 +236,16 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
               <IconCheck size={12} />
               <span className="rev-btn-label">接受风险</span>
             </button>
+            <button
+              type="button"
+              className="rev-btn rev-run cag-issue-delegate"
+              onClick={() => void resolve('delegate-to-reviser', { issueId: issue.id })}
+            >
+              <span className="rev-btn-label">交给 reviser 改</span>
+            </button>
           </div>
         )}
-        {accepted && (
+        {!delegated && accepted && (
           <div className="cag-issue-decide">
             <span className="cag-issue-accepted-label">已接受 · 记录在案</span>
             <button
@@ -222,6 +262,12 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
     )
   }
 
+  const blockedStatusLabel = settled
+    ? null
+    : remainingToAccept > 0
+      ? `未通过 · 剩 ${remainingToAccept} 风险未确认`
+      : '未通过 · 待 reviser 处理'
+
   return (
     <section className="cag-gate" aria-label="Continuity Audit Gate">
       <div className="cag-header">
@@ -237,7 +283,7 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
           ) : (
             <>
               <IconX size={12} aria-hidden="true" />
-              未通过 · 剩 {totalBlocking - acceptedBlockingCount} 风险未确认
+              {blockedStatusLabel}
             </>
           )}
         </span>
@@ -265,11 +311,12 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
                 <IconAlertTriangle size={12} />
                 潜在风险 (Warn)
               </span>
-              {!warns.every((i) => acceptedIds.has(i.id)) && (
+              {warns.some((i) => !acceptedIds.has(i.id) && !delegatedIds.has(i.id)) && (
                 <button
                   type="button"
                   className="rev-btn rev-accept"
-                  onClick={() => void resolve('accept-all-warn')}                >
+                  onClick={() => void resolve('accept-all-warn')}
+                >
                   <IconCheck size={12} />
                   <span className="rev-btn-label">全部接受</span>
                 </button>
@@ -300,7 +347,7 @@ export function ContinuityAuditGate({ runId, pending }: ContinuityAuditGateProps
                   <div className="cag-issue-evidence-list">
                     {issue.evidence.map((ev, idx) => (
                       <div key={idx} className="cag-issue-evidence">
-                        <strong>{ev.source === 'chapter' ? `第 ${ev.chapter} 章` : ev.source}</strong>: {ev.quote ? <span className="cag-evidence-quote">“{ev.quote}”</span> : '提及'}
+                        <strong>{ev.source === 'chapter' ? `第 ${ev.chapter} 章` : ev.source}</strong>: {ev.quote ? <span className="cag-evidence-quote">"{ev.quote}"</span> : '提及'}
                       </div>
                     ))}
                   </div>

@@ -251,6 +251,28 @@ describe('ReviseGate', () => {
       expect(screen.getByText('补写林烬从木剑到黑钥匙的过渡')).toBeInTheDocument()
       expect(screen.getAllByRole('checkbox')[0]).toBeChecked()
     })
+
+    it('renders the ✎ 连续性 tag for delegated continuity_patch issues and default-checks them', () => {
+      render(
+        <ReviseGate
+          auditReport={SAMPLE_REPORT as any}
+          reviseIssues={[
+            {
+              id: 'ca-revise:ca-1:ci-1',
+              severity: 'warn',
+              dimension: '连续性',
+              description: '角色状态前后不一致',
+              userAdded: true,
+              repairLevel: 'continuity_patch',
+            },
+          ]}
+          onResolve={() => {}}
+        />,
+      )
+      expect(screen.getByText(/✎ 连续性/)).toBeInTheDocument()
+      expect(screen.getByText('角色状态前后不一致')).toBeInTheDocument()
+      expect(screen.getAllByRole('checkbox')[0]).toBeChecked()
+    })
   })
 
   it('offers 回到最优稿 (with the best score) and resolves "revert-best" when clicked', () => {
