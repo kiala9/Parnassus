@@ -1473,6 +1473,15 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .rs-editor-eye-severity-dot-block{background:var(--audit-block);box-shadow:0 0 6px var(--audit-block)}
 .rs-editor-eye-severity-dot-warn{background:var(--audit-warn);box-shadow:0 0 6px var(--audit-warn)}
 .rs-editor-eye-severity-dot-info{background:var(--audit-info);box-shadow:0 0 4px var(--audit-info)}
+/* Unchecked filter = this severity is HIDDEN: hollow the dot (solid ring) and
+   dim the label so the toggle state is unmistakable (the native checkbox is
+   visually hidden). */
+.rs-editor-eye-console-filter:not(.is-checked){color:var(--text-4)}
+.rs-editor-eye-console-filter:not(.is-checked):hover{color:var(--text-3)}
+.rs-editor-eye-console-filter:not(.is-checked) .rs-editor-eye-severity-dot-block{background:transparent;box-shadow:inset 0 0 0 1.5px var(--audit-block)}
+.rs-editor-eye-console-filter:not(.is-checked) .rs-editor-eye-severity-dot-warn{background:transparent;box-shadow:inset 0 0 0 1.5px var(--audit-warn)}
+.rs-editor-eye-console-filter:not(.is-checked) .rs-editor-eye-severity-dot-info{background:transparent;box-shadow:inset 0 0 0 1.5px var(--audit-info)}
+.rs-editor-eye-console-filter:not(.is-checked) span:last-child{text-decoration:line-through;text-decoration-thickness:1px}
 .rs-editor-eye-console-divider{height:1px;background:var(--border)}
 .rs-editor-eye-console-tabs{
   display:flex;
