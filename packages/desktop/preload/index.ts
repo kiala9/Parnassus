@@ -273,6 +273,16 @@ const api = {
     read: (runId: string): Promise<IpcResponse['runs:read']> =>
       ipcRenderer.invoke('runs:read', { runId } satisfies IpcRequest['runs:read']),
   },
+  audit: {
+    readChapter: (
+      input: IpcRequest['audit:read-chapter'],
+    ): Promise<IpcResponse['audit:read-chapter']> =>
+      ipcRenderer.invoke('audit:read-chapter', input),
+    resolveIssue: (
+      input: IpcRequest['audit:resolve-issue'],
+    ): Promise<IpcResponse['audit:resolve-issue']> =>
+      ipcRenderer.invoke('audit:resolve-issue', input),
+  },
   prompts: {
     list: (): Promise<IpcResponse['prompts:list']> =>
       ipcRenderer.invoke('prompts:list'),

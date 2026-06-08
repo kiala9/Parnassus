@@ -655,6 +655,10 @@ export interface IpcRequest {
   'runs:list':                void
   'runs:read':                { runId: string }
 
+  // Editor audit comments
+  'audit:read-chapter':       { bookId: string; chapter: number }
+  'audit:resolve-issue':      { bookId: string; chapter: number; issueId: string; resolved: boolean }
+
   // P7-2-ad: Continuity Audit Gate
   'continuity:get-config':    void
   'continuity:set-config':    { intervalChapters: number }
@@ -832,6 +836,10 @@ export interface IpcResponse {
   // P6-3a: run archive reads
   'runs:list':                RunIndexEntry[]
   'runs:read':                { meta: RunMeta; events: RunArchiveEvent[] }
+
+  // Editor audit comments
+  'audit:read-chapter':       { report: AuditReport | null; resolvedIds: string[] }
+  'audit:resolve-issue':      { resolvedIds: string[] }
 
   // P7-2-ad: Continuity Audit Gate
   'continuity:get-config':    { intervalChapters: number }

@@ -19,6 +19,7 @@ import { wirePromptsHandlers } from './ipc/prompts-handlers'
 import { wireEditorPromptHandlers } from './ipc/editor-prompt-handlers'
 import { wireSkillsHandlers } from './ipc/skills-handlers'
 import { wireOauthHandlers } from './ipc/oauth-handlers'
+import { registerAuditCommentHandlers } from './ipc/audit-comments'
 import { OauthStore } from './oauth/oauth-store'
 import { stopLogsTail, wireLogsTail } from './ipc/logs-tail'
 import { settingsStore } from './stores/settings-store'
@@ -307,6 +308,7 @@ void app.whenReady().then(async () => {
     bookManager,
     resolveBookRoot,
   })
+  registerAuditCommentHandlers(ipcMain, { resolveBookRoot })
   // P5-5: OAuth flow + IPC. Singleton OauthStore writes to ~/.parnassus/
   // oauth-credentials.json. Successful login updates the matching
   // ProviderProfile via providerStore.update + broadcasts session-
