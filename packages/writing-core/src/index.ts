@@ -153,6 +153,7 @@ export * from "./pipeline/issue-picker.js";
 export * from "./pipeline/inconsistency-router.js";
 export * from "./pipeline/revise-verification.js";
 export * from "./curator/curator.js";
+export { auditIssueFingerprint } from "./audit/issue-fingerprint.js";
 export { ContractViolationError } from "./pipeline/contract-violation.js";
 export * from "./util/id.js";
 export * from "./run-archive/anchor-matcher.js";
