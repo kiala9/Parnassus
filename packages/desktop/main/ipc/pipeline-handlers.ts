@@ -15,6 +15,7 @@ import {
   STAGE_ORDER,
   applyDelta,
   buildPlannerInput,
+  continuityIssueToAuditIssue,
   foldUsageEvents,
   hashString,
   stageOrdinal,
@@ -29,6 +30,7 @@ import type {
   ChapterSummary,
   ChapterTag,
   ContinuityAuditReview,
+  ContinuityAuditIssue,
   CheckpointProductKind,
   CpfSuppressionMask,
   LlmCallEvent,
@@ -235,6 +237,50 @@ function rehydrateStoryConflictDecisionsFromGateSurface(
   p.rehydrateStoryConflictDecisions?.(decisions)
 }
 
+function reviseGateFromGateSurface(
+  surface: unknown,
+): RendererEvents['event:revise-gate-pending'] | undefined {
+  if (typeof surface !== 'object' || surface === null) return undefined
+  const surfaceRecord = surface as { kind?: unknown; reviseGate?: unknown; reviseIssues?: unknown }
+  const candidate = surfaceRecord.kind === 'coexisting-gates'
+    ? surfaceRecord.reviseGate
+    : surface
+  if (typeof candidate !== 'object' || candidate === null) return undefined
+  const reviseGate = candidate as Partial<RendererEvents['event:revise-gate-pending']>
+  return Array.isArray(reviseGate.reviseIssues)
+    ? reviseGate as RendererEvents['event:revise-gate-pending']
+    : undefined
+}
+
+function continuityGateFromGateSurface(
+  surface: unknown,
+): RendererEvents['event:continuity-audit-gate'] | undefined {
+  if (typeof surface !== 'object' || surface === null) return undefined
+  const surfaceRecord = surface as {
+    kind?: unknown
+    continuityGate?: unknown
+    pending?: unknown
+    delegatedContinuityIssueIds?: unknown
+  }
+  const candidate = surfaceRecord.kind === 'coexisting-gates'
+    ? surfaceRecord.continuityGate
+    : surface
+  if (typeof candidate !== 'object' || candidate === null) return undefined
+  const gate = candidate as Partial<RendererEvents['event:continuity-audit-gate']>
+  return 'pending' in gate
+    ? gate as RendererEvents['event:continuity-audit-gate']
+    : undefined
+}
+
+function sourceContinuityIssueIdFromBridgeId(id: string): string | undefined {
+  const prefix = 'ca-revise:'
+  if (!id.startsWith(prefix)) return undefined
+  const rest = id.slice(prefix.length)
+  const separator = rest.indexOf(':')
+  if (separator < 0 || separator === rest.length - 1) return undefined
+  return rest.slice(separator + 1)
+}
+
 function proposalIdForCandidate(proposal: unknown): string {
   if (typeof proposal !== 'object' || proposal === null) return 'unknown-proposal'
   const proposalId = (proposal as { proposalId?: unknown }).proposalId
@@ -293,6 +339,7 @@ export class HarnessViolationError extends Error {
 const pendingReviseGates = new Map<string, GateResolver>()
 const pendingReviseGatePayloads = new Map<string, RendererEvents['event:revise-gate-pending']>()
 const pendingUserIssues = new Map<string, Map<string, AuditIssue>>()
+const continuityDelegations = new Map<string, Set<string>>()
 const pendingContinuityGates = new Map<string, (action: 'approve' | 'retry' | 'abort') => void>()
 const pendingContinuityGatePayloads = new Map<string, RendererEvents['event:continuity-audit-gate']>()
 
@@ -311,8 +358,126 @@ function setUserIssue(runId: string, warningId: string, issue: AuditIssue): void
   pendingUserIssues.set(runId, issues)
 }
 
+function deleteUserIssue(runId: string, issueKey: string): void {
+  const issues = pendingUserIssues.get(runId)
+  if (!issues) return
+  issues.delete(issueKey)
+  if (issues.size === 0) pendingUserIssues.delete(runId)
+}
+
 function clearUserIssues(runId: string): void {
   pendingUserIssues.delete(runId)
+  continuityDelegations.delete(runId)
+}
+
+function delegatedContinuityIssueIdsFor(runId: string): string[] {
+  return [...(continuityDelegations.get(runId) ?? new Set<string>())]
+}
+
+function delegateContinuityIssue(runId: string, issueId: string): void {
+  const delegated = continuityDelegations.get(runId) ?? new Set<string>()
+  delegated.add(issueId)
+  continuityDelegations.set(runId, delegated)
+}
+
+function revokeContinuityDelegation(runId: string, issueId: string): void {
+  const delegated = continuityDelegations.get(runId)
+  if (!delegated) return
+  delegated.delete(issueId)
+  if (delegated.size === 0) continuityDelegations.delete(runId)
+}
+
+function rebuildReviseGatePayloadWithUserIssues(
+  runId: string,
+): RendererEvents['event:revise-gate-pending'] | undefined {
+  const payload = pendingReviseGatePayloads.get(runId)
+  if (!payload) return undefined
+  const auditDigests = payload.reviseIssues.filter((digest) => !digest.userAdded)
+  const merged: RendererEvents['event:revise-gate-pending'] = {
+    ...payload,
+    reviseIssues: [
+      ...auditDigests,
+      ...toReviseIssueDigests(userIssuesFor(runId)),
+    ],
+  }
+  pendingReviseGatePayloads.set(runId, merged)
+  return merged
+}
+
+function continuityPatchUserIssuesFor(runId: string): AuditIssue[] {
+  return userIssuesFor(runId).filter((issue) =>
+    issue.userAdded === true && issue.repairLevel === 'continuity_patch',
+  )
+}
+
+function rehydrateContinuityDelegationsFromGateSurface(
+  runId: string,
+  surface: unknown,
+): void {
+  const reviseGate = reviseGateFromGateSurface(surface)
+  if (!reviseGate) return
+  const continuityGate = continuityGateFromGateSurface(surface)
+  const delegatedIds = new Set(
+    Array.isArray(continuityGate?.delegatedContinuityIssueIds)
+      ? continuityGate.delegatedContinuityIssueIds
+      : [],
+  )
+  for (const digest of reviseGate.reviseIssues) {
+    if (!digest.userAdded || digest.repairLevel !== 'continuity_patch') continue
+    const sourceIssueId = sourceContinuityIssueIdFromBridgeId(digest.id)
+    if (!sourceIssueId) continue
+    if (delegatedIds.size > 0 && !delegatedIds.has(sourceIssueId)) continue
+    const issue: AuditIssue = {
+      id: digest.id,
+      severity: digest.severity,
+      dimension: digest.dimension,
+      description: digest.description,
+      ...(digest.suggestion !== undefined ? { suggestion: digest.suggestion } : {}),
+      ...(digest.module !== undefined ? { module: digest.module } : {}),
+      ...(digest.repairLevel !== undefined ? { repairLevel: digest.repairLevel } : {}),
+      ...(digest.userAdded ? { userAdded: true } : {}),
+    }
+    setUserIssue(runId, sourceIssueId, issue)
+    delegateContinuityIssue(runId, sourceIssueId)
+  }
+}
+
+function continuityReviewFromUnknown(value: unknown): ContinuityAuditReview | undefined {
+  const parsed = ContinuityAuditReviewSchema.safeParse(value)
+  return parsed.success ? parsed.data : undefined
+}
+
+function findContinuityIssueForDelegation(
+  pipeline: Pipeline,
+  issueId: string,
+): { review: ContinuityAuditReview; issue: ContinuityAuditIssue } | undefined {
+  const p = pipeline as unknown as PipelineWithContinuity
+  const pendingReview = continuityReviewFromUnknown(p.pendingContinuityAudit)
+  const attachedReview = p.caAttempt()?.review
+  for (const review of [pendingReview, attachedReview]) {
+    if (!review) continue
+    const issue = review.issues.find((candidate) => candidate.id === issueId)
+    if (issue) return { review, issue }
+  }
+  return undefined
+}
+
+function acceptNonDelegatedWarnContinuity(pipeline: Pipeline, runId: string): void {
+  const delegated = new Set(delegatedContinuityIssueIdsFor(runId))
+  if (delegated.size === 0) {
+    pipeline.acceptAllWarnContinuity()
+    return
+  }
+  const p = pipeline as unknown as PipelineWithContinuity
+  const review = continuityReviewFromUnknown(p.pendingContinuityAudit) ?? p.caAttempt()?.review
+  if (!review) {
+    pipeline.acceptAllWarnContinuity()
+    return
+  }
+  for (const issue of review.issues) {
+    if (issue.severity !== 'warn' || delegated.has(issue.id)) continue
+    pipeline.acceptContinuityIssue(issue.id)
+  }
 }
 
 function clearPendingContinuityGate(runId: string): void {
@@ -352,6 +517,8 @@ interface PipelineWithContinuity {
   readonly continuitySkipReason: string | undefined
   continuityAuditIntervalChapters: number
   isContinuityAuditDue(): boolean
+  requestContinuityReauditForNextCandidate(): void
+  consumeContinuityReauditRequest(): boolean
   continuitySettled(): boolean
   continuityAuditWindow(): { from: number; to: number }
   runContinuityGate(
@@ -1236,7 +1403,35 @@ export function registerPipelineHandlers(
       if (!current) throw new Error('no active book')
       const pipeline = current.pipeline
 
-      if (input.action === 'accept-issue') {
+      if (input.action === 'delegate-to-reviser') {
+        if (!input.issueId) throw new Error('issueId required')
+        if (!pendingReviseGatePayloads.has(input.runId)) {
+          throw new Error('continuity:resolve-gate: no pending revise gate')
+        }
+        const found = findContinuityIssueForDelegation(pipeline, input.issueId)
+        if (!found) {
+          throw new Error(`continuity:resolve-gate: no such continuity issue ${input.issueId}`)
+        }
+        if (found.issue.severity !== 'block' && found.issue.severity !== 'warn') {
+          throw new Error('continuity:resolve-gate: only block/warn issues can be delegated')
+        }
+        setUserIssue(
+          input.runId,
+          input.issueId,
+          continuityIssueToAuditIssue(found.review.reviewId, found.issue),
+        )
+        delegateContinuityIssue(input.runId, input.issueId)
+        rebuildReviseGatePayloadWithUserIssues(input.runId)
+        refreshReviseGateContinuityState(input.runId, null, pipeline)
+        broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+      } else if (input.action === 'revoke-delegation') {
+        if (!input.issueId) throw new Error('issueId required')
+        deleteUserIssue(input.runId, input.issueId)
+        revokeContinuityDelegation(input.runId, input.issueId)
+        rebuildReviseGatePayloadWithUserIssues(input.runId)
+        refreshReviseGateContinuityState(input.runId, null, pipeline)
+        broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
+      } else if (input.action === 'accept-issue') {
         if (!input.issueId) throw new Error('issueId required')
         pipeline.acceptContinuityIssue(input.issueId, input.note)
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
@@ -1247,7 +1442,7 @@ export function registerPipelineHandlers(
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
         refreshReviseGateContinuityState(input.runId, null, pipeline)
       } else if (input.action === 'accept-all-warn') {
-        pipeline.acceptAllWarnContinuity()
+        acceptNonDelegatedWarnContinuity(pipeline, input.runId)
         broadcastContinuityGateState(input.runId, null, pipeline, pipeline.chapter())
         refreshReviseGateContinuityState(input.runId, null, pipeline)
       } else if (input.action === 'skip-once') {
@@ -2335,6 +2530,7 @@ export async function runFullChapter(
           })
         }
         rehydrateStoryConflictDecisionsFromGateSurface(pipeline, stagedGateSurface)
+        rehydrateContinuityDelegationsFromGateSurface(runId, stagedGateSurface)
         if (resume.continuation) {
           ;(pipeline as PipelineWithResumeContinuation).setResumeContinuation(
             resume.continuation.partialOutput,
@@ -2500,10 +2696,14 @@ export async function runFullChapter(
       currentIndex = rounds.length - 1
     }
     const startContinuitySidecar = (roundIndex: number): ContinuitySidecarJob | undefined => {
-      if (!pipeline.isContinuityAuditDue() || currentProposal === undefined) {
+      if (currentProposal === undefined) {
         return undefined
       }
       const continuityPipeline = pipeline as unknown as PipelineWithContinuity
+      const forced = continuityPipeline.consumeContinuityReauditRequest()
+      if (!forced && !pipeline.isContinuityAuditDue()) {
+        return undefined
+      }
       const storyConflicts = proposalStoryConflicts(currentProposal)
       const preflightWarnings = [...storyConflicts.storyConflictWarnings]
       const token = buildChapterCandidateToken({
@@ -2773,13 +2973,26 @@ export async function runFullChapter(
         continuitySidecar = undefined
       }
 
-      const issuePool = [...currentAudit.issues, ...userIssuesFor(runId)]
-      const reviseIssues =
+      const userIssues = userIssuesFor(runId)
+      const issuePool = [...currentAudit.issues, ...userIssues]
+      const selectedReviseIssues =
         pickedIds && pickedIds.length > 0
           ? issuePool.filter((issue) => pickedIds.includes(issue.id))
           : selectReviseIssues(currentAudit.issues)
+      const continuityPatchIssues = continuityPatchUserIssuesFor(runId)
+      const selectedIds = new Set(selectedReviseIssues.map((issue) => issue.id))
+      const reviseIssues = [
+        ...selectedReviseIssues,
+        ...continuityPatchIssues.filter((issue) => !selectedIds.has(issue.id)),
+      ]
       if (reviseIssues.length === 0) {
         break // nothing actionable (audit clean) → accept
+      }
+      if (continuityPatchIssues.some((issue) =>
+        reviseIssues.some((selected) => selected.id === issue.id),
+      )) {
+        const continuityPipeline = pipeline as unknown as PipelineWithContinuity
+        continuityPipeline.requestContinuityReauditForNextCandidate()
       }
 
       const reviseInput: ReviserInput = {
@@ -3111,6 +3324,7 @@ function broadcastContinuityGateState(
     chapter,
     phase: pipeline.phase(),
     pending,
+    delegatedContinuityIssueIds: delegatedContinuityIssueIdsFor(runId),
   }
   if (pendingContinuityGates.has(runId)) {
     pendingContinuityGatePayloads.set(runId, payload)
@@ -3283,6 +3497,7 @@ function buildContinuityGatePayload(
     chapter,
     phase: pipeline.phase(),
     pending,
+    delegatedContinuityIssueIds: delegatedContinuityIssueIdsFor(runId),
   }
 }
 
@@ -3311,6 +3526,7 @@ function attachContinuityGateSurface(
       source,
       requiresSecondConfirmation: p.requiresSecondConfirmation(),
       pending: gatePayload.pending,
+      delegatedContinuityIssueIds: delegatedContinuityIssueIdsFor(runId),
     },
   }
 }

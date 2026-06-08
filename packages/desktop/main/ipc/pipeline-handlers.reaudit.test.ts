@@ -880,6 +880,8 @@ type FullChapterPipeline = {
   phase: ReturnType<typeof vi.fn>
   chapter: ReturnType<typeof vi.fn>
   isContinuityAuditDue: ReturnType<typeof vi.fn>
+  requestContinuityReauditForNextCandidate: ReturnType<typeof vi.fn>
+  consumeContinuityReauditRequest: ReturnType<typeof vi.fn>
   setCurrentCandidateToken: ReturnType<typeof vi.fn>
   preselectAuditDecision: ReturnType<typeof vi.fn>
   currentCandidateToken: ReturnType<typeof vi.fn>
@@ -1072,6 +1074,7 @@ function makeFullChapterPipeline(options: {
   let pendingContinuityAudit = options.sidecarGate?.pendingAudit
   let pendingContinuityFailure = options.sidecarGate?.pendingFailure
   let continuitySkipped = false
+  let forcedContinuityReauditRequested = false
   let sidecarAttemptStatus: 'none' | 'running' | 'attached' | 'failed' =
     options.sidecarGate ? 'attached' : 'none'
   let requiresSecondConfirmation = options.sidecarGate?.requiresSecondConfirmation ?? false
@@ -1111,6 +1114,19 @@ function makeFullChapterPipeline(options: {
     phase: vi.fn(() => phase),
     chapter: vi.fn(() => 12),
     isContinuityAuditDue: vi.fn(() => options.isContinuityAuditDue?.() ?? false),
+    requestContinuityReauditForNextCandidate: vi.fn(() => {
+      pendingContinuityAudit = undefined
+      pendingContinuityFailure = undefined
+      continuitySkipped = false
+      sidecarAttemptStatus = 'none'
+      currentCandidateToken = undefined
+      forcedContinuityReauditRequested = true
+    }),
+    consumeContinuityReauditRequest: vi.fn(() => {
+      const requested = forcedContinuityReauditRequested
+      forcedContinuityReauditRequested = false
+      return requested
+    }),
     runtimeState: vi.fn(() => options.runtimeState?.() ?? nonBlankRuntimeState()),
     setCurrentCandidateToken: vi.fn((token: CandidateToken) => {
       currentCandidateToken = token
@@ -1486,6 +1502,16 @@ async function waitForContinuityGatePending(): Promise<void> {
   throw new Error('timed out waiting for event:continuity-audit-gate')
 }
 
+async function waitForContinuityGateReview(reviewId: string): Promise<void> {
+  for (let i = 0; i < 100; i += 1) {
+    const gate = findLastBroadcastPayload('event:continuity-audit-gate')
+    const pending = gate?.pending as { reviewId?: string } | undefined
+    if (pending?.reviewId === reviewId) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`timed out waiting for continuity review ${reviewId}`)
+}
+
 async function waitForReviseGateContinuitySettled(): Promise<void> {
   for (let i = 0; i < 50; i += 1) {
     if (findLastBroadcastPayload('event:revise-gate-pending')?.continuitySettled) return
@@ -1794,6 +1820,334 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       expect.objectContaining({ runId, chapterIndex: 12, proposalId: 'p1' }),
     )
     expect(store.readMeta(runId).status).toBe("completed")
+  })
+
+  it("delegates a continuity issue to the reviser and rebuilds both gate surfaces", async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      sidecarGate: {
+        pendingAudit: blockedContinuityReview({ acceptances: [] }),
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+
+    const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
+    await resolveContinuityGate(null, {
+      runId,
+      action: 'delegate-to-reviser',
+      issueId: 'ci-sidecar',
+    })
+
+    const bridgeId = 'ca-revise:ca-sidecar-blocked:ci-sidecar'
+    expect(pipeline.acceptContinuityIssue).not.toHaveBeenCalled()
+    expect(findLastBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
+      runId,
+      delegatedContinuityIssueIds: ['ci-sidecar'],
+    })
+    expect(findLastBroadcastPayload('event:revise-gate-pending')?.reviseIssues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: bridgeId,
+          severity: 'warn',
+          dimension: '连续性',
+          module: 'continuity',
+          repairLevel: 'continuity_patch',
+          userAdded: true,
+        }),
+      ]),
+    )
+
+    await resolveContinuityGate(null, {
+      runId,
+      action: 'revoke-delegation',
+      issueId: 'ci-sidecar',
+    })
+    expect(findLastBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
+      runId,
+      delegatedContinuityIssueIds: [],
+    })
+    expect(findLastBroadcastPayload('event:revise-gate-pending')?.reviseIssues.some((issue) =>
+      issue.id === bridgeId,
+    )).toBe(false)
+
+    await resolveContinuityGate(null, {
+      runId,
+      action: 'accept-issue',
+      issueId: 'ci-sidecar',
+      note: 'accepted after revoke',
+    })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await waitForRunEnded()
+  })
+
+  it("accept-all-warn skips continuity issues already delegated to the reviser", async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      sidecarGate: {
+        pendingAudit: blockedContinuityReview({
+          acceptances: [],
+          issues: [
+            {
+              id: 'ci-sidecar',
+              severity: 'warn',
+              kind: 'missing_transition',
+              title: 'delegated warn',
+              description: 'send to reviser',
+              evidence: [],
+              suggestedAction: 'revise it',
+            },
+            {
+              id: 'ci-other',
+              severity: 'warn',
+              kind: 'hook_debt',
+              title: 'ordinary warn',
+              description: 'can be accepted',
+              evidence: [],
+              suggestedAction: 'accept risk',
+            },
+          ],
+        }),
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+
+    const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
+    await resolveContinuityGate(null, {
+      runId,
+      action: 'delegate-to-reviser',
+      issueId: 'ci-sidecar',
+    })
+    await resolveContinuityGate(null, {
+      runId,
+      action: 'accept-all-warn',
+    })
+
+    expect(pipeline.acceptAllWarnContinuity).not.toHaveBeenCalled()
+    expect(pipeline.acceptContinuityIssue).toHaveBeenCalledWith('ci-other')
+    expect(pipeline.acceptContinuityIssue).not.toHaveBeenCalledWith('ci-sidecar')
+
+    await resolveContinuityGate(null, {
+      runId,
+      action: 'revoke-delegation',
+      issueId: 'ci-sidecar',
+    })
+    await resolveContinuityGate(null, {
+      runId,
+      action: 'accept-issue',
+      issueId: 'ci-sidecar',
+    })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await waitForRunEnded()
+  })
+
+  it("force-includes delegated continuity issues and requests a candidate re-audit", async () => {
+    const store = new InMemoryRunArchiveStore()
+    let due = true
+    let sidecarCalls = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+      isContinuityAuditDue: () => due,
+      sidecarGate: {
+        pendingAudit: blockedContinuityReview({ acceptances: [] }),
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+      runContinuitySidecar: async () => {
+        sidecarCalls += 1
+        if (sidecarCalls === 1) {
+          return {
+            attached: true,
+            pendingAudit: blockedContinuityReview({ acceptances: [] }),
+            requiresSecondConfirmation: true,
+          }
+        }
+        return {
+          attached: true,
+          pendingAudit: undefined,
+          pendingFailure: undefined,
+          requiresSecondConfirmation: false,
+        }
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+
+    await handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'delegate-to-reviser',
+      issueId: 'ci-sidecar',
+    })
+
+    due = false
+    await handlers.get("pipeline:resolve-revise-gate")!(null, {
+      runId,
+      action: "run",
+      selectedIssueIds: ['i1'],
+    })
+    await waitForReviseCall(pipeline)
+
+    const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
+      issues?: ReadonlyArray<{ id: string; repairLevel?: string }>
+    }
+    expect(reviseInput.issues?.map((issue) => issue.id)).toEqual([
+      'i1',
+      'ca-revise:ca-sidecar-blocked:ci-sidecar',
+    ])
+    expect(pipeline.requestContinuityReauditForNextCandidate).toHaveBeenCalledOnce()
+
+    await waitForNthReviseGatePending(2)
+    expect(pipeline.consumeContinuityReauditRequest).toHaveBeenCalled()
+    expect(sidecarCalls).toBeGreaterThanOrEqual(2)
+
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await waitForRunEnded()
+  })
+
+  it("rejects delegation for info-level continuity issues", async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      sidecarGate: {
+        pendingAudit: blockedContinuityReview({
+          acceptances: [],
+          issues: [
+            {
+              id: 'ci-info',
+              severity: 'info',
+              kind: 'missing_transition',
+              title: 'info only',
+              description: 'read-only note',
+              evidence: [],
+              suggestedAction: 'no revise button',
+            },
+          ],
+        }),
+        attached: true,
+        requiresSecondConfirmation: false,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    await expect(handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'delegate-to-reviser',
+      issueId: 'ci-info',
+    })).rejects.toThrow('only block/warn')
+
+    expect(findLastBroadcastPayload('event:revise-gate-pending')?.reviseIssues.some((issue) =>
+      issue.id.startsWith('ca-revise:'),
+    )).toBe(false)
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await waitForRunEnded()
+  })
+
+  it("shows only the new continuity review when forced re-audit still blocks", async () => {
+    const store = new InMemoryRunArchiveStore()
+    let due = true
+    let sidecarCalls = 0
+    const nextReview = blockedContinuityReview({
+      reviewId: 'ca-after-revise',
+      acceptances: [],
+      issues: [
+        {
+          id: 'ci-after',
+          severity: 'block',
+          kind: 'direct_contradiction',
+          title: 'new blocker',
+          description: 'still inconsistent after revise',
+          evidence: [{ chapter: 12, source: 'chapter', quote: 'new evidence' }],
+          suggestedAction: 'fix the new blocker',
+        },
+      ],
+    })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+      isContinuityAuditDue: () => due,
+      sidecarGate: {
+        pendingAudit: blockedContinuityReview({ acceptances: [] }),
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+      runContinuitySidecar: async () => {
+        sidecarCalls += 1
+        if (sidecarCalls === 1) {
+          return {
+            attached: true,
+            pendingAudit: blockedContinuityReview({ acceptances: [] }),
+            requiresSecondConfirmation: true,
+          }
+        }
+        return {
+          attached: true,
+          pendingAudit: nextReview,
+          pendingFailure: undefined,
+          requiresSecondConfirmation: true,
+        }
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+    await handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'delegate-to-reviser',
+      issueId: 'ci-sidecar',
+    })
+
+    due = false
+    await handlers.get("pipeline:resolve-revise-gate")!(null, {
+      runId,
+      action: "run",
+      selectedIssueIds: ['ca-revise:ca-sidecar-blocked:ci-sidecar'],
+    })
+
+    await waitForContinuityGateReview('ca-after-revise')
+    const pending = findLastBroadcastPayload('event:continuity-audit-gate')
+      ?.pending as ContinuityAuditReview
+    expect(pending.issues.map((issue) => issue.id)).toEqual(['ci-after'])
+    expect(pending.issues.map((issue) => issue.id)).not.toContain('ci-sidecar')
+
+    await handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'accept-issue',
+      issueId: 'ci-after',
+      note: 'accepted new blocker for test cleanup',
+    })
+    await waitForReviseGateContinuitySettled()
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await waitForRunEnded()
   })
 
   it("continues when a failed sidecar gate is retried and the sidecar then passes", async () => {
@@ -3350,6 +3704,108 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await resolveReviseGate(null, { runId: 'gate-live-decisions', action: 'skip' })
+    await waitForRunEnded()
+  })
+
+  it('takeover rehydrates delegated continuity bridge issues from coexisting gate surface', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let due = true
+    const runId = 'gate-delegated-continuity'
+    const bridgeId = 'ca-revise:ca-sidecar-blocked:ci-sidecar'
+    const pendingReview = blockedContinuityReview({ acceptances: [] })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+      isContinuityAuditDue: () => due,
+      sidecarGate: {
+        pendingAudit: pendingReview,
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId,
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+      gateSurface: {
+        kind: 'coexisting-gates',
+        reviseGate: {
+          runId,
+          chapter: 12,
+          auditReport: {
+            moduleResults: [],
+            totalIssues: 1,
+            passed: false,
+            overallScore: 75,
+            severityCounts: { block: 1, warn: 0, info: 0 },
+          },
+          reviseIssues: [
+            {
+              id: bridgeId,
+              severity: 'warn',
+              dimension: '连续性',
+              description: 'sidecar warn\nneeds author acceptance',
+              suggestion: 'accept or revise',
+              module: 'continuity',
+              repairLevel: 'continuity_patch',
+              userAdded: true,
+            },
+          ],
+          storyConflictWarnings: [],
+          pendingDecisions: [],
+          riskBrief: { level: 'low', bullets: [] },
+          continuitySettled: false,
+          continuityAuditDue: true,
+          suggestedReviseMode: 'instruct',
+        },
+        continuityGate: {
+          runId,
+          chapter: 12,
+          phase: 'awaiting_decisions',
+          pending: pendingReview,
+          delegatedContinuityIssueIds: ['ci-sidecar'],
+        },
+        continuitySettled: false,
+      },
+    }))
+    writeCompletedChapterCheckpoints(store, runId)
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    await takeover(null, { chapter: 12 })
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+
+    expect(findLastBroadcastPayload('event:continuity-audit-gate')).toMatchObject({
+      runId,
+      delegatedContinuityIssueIds: ['ci-sidecar'],
+    })
+    expect(findLastBroadcastPayload('event:revise-gate-pending')?.reviseIssues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: bridgeId,
+          userAdded: true,
+          repairLevel: 'continuity_patch',
+        }),
+      ]),
+    )
+
+    due = false
+    await handlers.get('pipeline:resolve-revise-gate')!(null, {
+      runId,
+      action: 'run',
+      selectedIssueIds: [bridgeId],
+    })
+    await waitForReviseCall(pipeline)
+    const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
+      issues?: ReadonlyArray<{ id: string }>
+    }
+    expect(reviseInput.issues?.map((issue) => issue.id)).toEqual([bridgeId])
+
+    await waitForNthReviseGatePending(2)
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
     await waitForRunEnded()
   })
 

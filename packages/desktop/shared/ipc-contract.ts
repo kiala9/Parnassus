@@ -663,7 +663,15 @@ export interface IpcRequest {
   'continuity:run-now':       void
   'continuity:resolve-gate':  {
     runId: string
-    action: 'accept-issue' | 'revoke-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve'
+    action:
+      | 'accept-issue'
+      | 'revoke-issue'
+      | 'accept-all-warn'
+      | 'skip-once'
+      | 'retry'
+      | 'approve'
+      | 'delegate-to-reviser'
+      | 'revoke-delegation'
     issueId?: string
     note?: string
     reason?: string
@@ -855,6 +863,7 @@ export interface RendererEvents {
     chapter: number
     phase: string
     pending: unknown
+    delegatedContinuityIssueIds?: string[]
   }
 
   // P1
