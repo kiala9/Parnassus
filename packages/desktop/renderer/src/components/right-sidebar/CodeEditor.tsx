@@ -108,6 +108,7 @@ const auditMarkersField = StateField.define<AuditMarker[]>({
   },
 })
 
+// Module-level click bridge — fine for single CodeEditor; revisit before split-view.
 const auditMarkerClickRef: { current: ((line: number) => void) | undefined } = {
   current: undefined,
 }
@@ -299,9 +300,9 @@ const editorTheme = EditorView.theme({
     cursor: 'pointer',
     flex: '0 0 auto',
   },
-  '.cm-audit-gutter-block': { backgroundColor: 'var(--brand)' },
-  '.cm-audit-gutter-warn': { backgroundColor: 'var(--brand-hover)' },
-  '.cm-audit-gutter-info': { backgroundColor: 'var(--text-3)' },
+  '.cm-audit-gutter-block': { backgroundColor: 'var(--audit-block)' },
+  '.cm-audit-gutter-warn': { backgroundColor: 'var(--audit-warn)' },
+  '.cm-audit-gutter-info': { backgroundColor: 'var(--audit-info)' },
 })
 
 export function CodeEditor({
