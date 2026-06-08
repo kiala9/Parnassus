@@ -2978,6 +2978,39 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font:400 11.5px var(--font-sans);
   color:var(--text-3);
 }
+.rev-picker {
+  list-style: none;
+  margin: 8px 0 4px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.rev-pick-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.rev-pick-row:hover { background: var(--surface-hover); }
+.rev-pick-box { margin-top: 2px; accent-color: var(--brand); }
+.rev-pick-dim { color: var(--text-3); white-space: nowrap; }
+.rev-pick-desc { color: var(--text-1); flex: 1; }
+.rev-pick-replan {
+  color: var(--brand);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rev-chip-block { color: var(--accent-red, #ef4444); }
+.rev-chip-warn { color: var(--brand-hover, #f97316); }
+.rev-chip-info { color: var(--text-4); }
 .rev-actions{
   display:flex;gap:8px;justify-content:flex-end;align-items:center;
   margin-top:4px;

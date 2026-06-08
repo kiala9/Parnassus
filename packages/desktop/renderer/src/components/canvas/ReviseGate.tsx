@@ -1,14 +1,16 @@
-import type { MouseEvent } from 'react'
-import type { RendererEvents } from '../../../../shared/ipc-contract'
+import { useEffect, useState, type MouseEvent } from 'react'
+import type { RendererEvents, ReviseIssueDigest } from '../../../../shared/ipc-contract'
 import { IconUndo, IconStar, IconCheck, IconRevise } from '../icons'
 
 export type AuditReport = RendererEvents['event:revise-gate-pending']['auditReport']
 
 export interface ReviseGateProps {
   auditReport: AuditReport
+  /** P7-3 picker: per-issue digests. Empty/undefined → fall back to read-only summary. */
+  reviseIssues?: ReviseIssueDigest[]
   /** When false, accept-draft stays disabled until continuity gate is settled. */
   continuitySettled?: boolean
-  onResolve: (action: 'skip' | 'run' | 'revert' | 'revert-best') => void
+  onResolve: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
   onOpenComments?: () => void
 }
 
@@ -27,10 +29,38 @@ function parseIssue(raw: string): ParsedIssue {
 
 export function ReviseGate({
   auditReport,
+  reviseIssues,
   continuitySettled = true,
   onResolve,
   onOpenComments,
 }: ReviseGateProps) {
+  const pickable = reviseIssues ?? []
+  const hasPicker = pickable.length > 0
+  // Mirror the backend selectReviseIssues policy EXACTLY (D2): default-check
+  // block+warn; if none are actionable (info-only audit), default-check ALL —
+  // so "do nothing then 运行 Revise" matches today's auto behavior.
+  const defaultSelectedIds = (() => {
+    const actionable = pickable.filter((i) => i.severity === 'block' || i.severity === 'warn')
+    const base = actionable.length > 0 ? actionable : pickable
+    return base.map((i) => i.id)
+  })()
+  // Include severity in the signature so the default resets if severity changes
+  // under a stable id (solo #12014 note 3), not just when ids change.
+  const issueSig = pickable.map((i) => `${i.id}:${i.severity}`).join('|')
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(defaultSelectedIds))
+  // Reset to the default selection whenever a new audit round changes the issue set.
+  useEffect(() => {
+    setSelected(new Set(defaultSelectedIds))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [issueSig])
+  const toggle = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
   const openComments = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!onOpenComments) return
     event.preventDefault()
@@ -88,23 +118,44 @@ export function ReviseGate({
           </li>
         ))}
       </ul>
-      {auditReport.totalIssues > 0 && (
-        <ul className="rev-issues">
-          {auditReport.moduleResults
-            .flatMap((m) => m.topIssues)
-            .slice(0, 5)
-            .map((iss, i) => {
-              const { level, text } = parseIssue(iss)
-              return (
-                <li key={i} className={`rev-issue rev-issue-${level}`}>
-                  {level !== 'default' && (
-                    <span className="rev-issue-chip">{level}</span>
-                  )}
-                  <span>{text}</span>
-                </li>
-              )
-            })}
+      {hasPicker ? (
+        <ul className="rev-picker">
+          {pickable.map((iss) => (
+            <li key={iss.id} className={`rev-pick rev-pick-${iss.severity}`}>
+              <label className="rev-pick-row">
+                <input
+                  type="checkbox"
+                  className="rev-pick-box"
+                  checked={selected.has(iss.id)}
+                  onChange={() => toggle(iss.id)}
+                />
+                <span className={`rev-issue-chip rev-chip-${iss.severity}`}>{iss.severity}</span>
+                <span className="rev-pick-dim">{iss.dimension}</span>
+                <span className="rev-pick-desc">{iss.description}</span>
+                {iss.repairLevel === 'replan_required' && (
+                  <span className="rev-pick-replan">需重规划</span>
+                )}
+              </label>
+            </li>
+          ))}
         </ul>
+      ) : (
+        auditReport.totalIssues > 0 && (
+          <ul className="rev-issues">
+            {auditReport.moduleResults
+              .flatMap((m) => m.topIssues)
+              .slice(0, 5)
+              .map((iss, i) => {
+                const { level, text } = parseIssue(iss)
+                return (
+                  <li key={i} className={`rev-issue rev-issue-${level}`}>
+                    {level !== 'default' && <span className="rev-issue-chip">{level}</span>}
+                    <span>{text}</span>
+                  </li>
+                )
+              })}
+          </ul>
+        )
       )}
       {/* Compact icon buttons that expand to their full label on hover/focus,
           so four actions fit the narrow gate without crowding. */}
@@ -151,7 +202,8 @@ export function ReviseGate({
         <button
           type="button"
           className="rev-btn rev-run"
-          onClick={() => onResolve('run')}
+          onClick={() => onResolve('run', hasPicker ? Array.from(selected) : undefined)}
+          disabled={hasPicker && selected.size === 0}
           aria-label="运行 Revise"
         >
           <IconRevise size={15} />
