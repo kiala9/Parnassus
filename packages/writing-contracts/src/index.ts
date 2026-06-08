@@ -13,6 +13,7 @@ export * from "./continuity-audit.js";
 export * from "./context.js";
 export * from "./proposal.js";
 export * from "./audit.js";
+export * from "./anchor-matcher.js";
 export * from "./events.js";
 export * from "./routing.js";
 export * from "./routing-agents.js";

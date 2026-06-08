@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { computeAnchor } from '@muses/writing-core'
+import { computeAnchor } from '@muses/writing-contracts'
 import type { AuditIssue, AuditReport } from '@muses/writing-contracts'
 
 export interface VisibleSeverities {
