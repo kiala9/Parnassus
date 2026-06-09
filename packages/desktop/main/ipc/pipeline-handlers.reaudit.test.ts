@@ -1919,6 +1919,99 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pending?.acceptances?.some((acceptance) => acceptance.issueId === 'ci-1')).toBe(true)
   })
 
+  it("restores continuity from the archive after resume + revert", async () => {
+    const store = new InMemoryRunArchiveStore()
+    let due = true
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+      isContinuityAuditDue: () => due,
+      sidecarGate: {
+        pendingAudit: blockedContinuityReview({
+          reviewId: 'ca-archive-round-0',
+          acceptances: [],
+          issues: [
+            {
+              id: 'ci-1',
+              severity: 'block',
+              kind: 'direct_contradiction',
+              title: 'archived round 0 blocker',
+              description: 'needs author acceptance',
+              evidence: [{ chapter: 12, source: 'chapter', quote: 'archived draft' }],
+              suggestedAction: 'accept or revise',
+            },
+          ],
+        }),
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+
+    await handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'accept-issue',
+      issueId: 'ci-1',
+    })
+    due = false
+    await handlers.get("pipeline:resolve-revise-gate")!(null, {
+      runId,
+      action: "run",
+      selectedIssueIds: ['b1'],
+    })
+    await waitForReviseCall(pipeline)
+    await waitForNthReviseGatePending(3)
+
+    const continuityCheckpoint = store.readCheckpoints(runId).find((checkpoint) =>
+      checkpoint.productKind === 'continuity-review'
+    )
+    expect(continuityCheckpoint).toBeDefined()
+    const archivedReview = store.readCheckpointProduct(
+      runId,
+      continuityCheckpoint!.productRef,
+    ) as ContinuityAuditReview
+    expect(archivedReview.acceptances.some((acceptance) => acceptance.issueId === 'ci-1')).toBe(true)
+
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await waitForRunEnded()
+
+    const completedMeta = store.readMeta(runId)
+    store.finalizeRun({
+      ...completedMeta,
+      status: 'staged',
+      endedAt: Date.now(),
+      staged: {
+        reason: 'manual-pause',
+        phase: 'awaiting_decisions',
+        message: 'application closed while this run was active',
+        recoverable: true,
+        availableActions: ['purge'],
+      },
+      recordingComplete: true,
+    })
+    fakeBroadcast.mockClear()
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as { runId: string; phase: string }
+    expect(result).toMatchObject({ runId, phase: 'auditing' })
+    await waitForReviseGatePending()
+
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "revert" })
+    await waitForNthReviseGatePending(2)
+
+    const gate = findLastBroadcastPayload('event:continuity-audit-gate')
+    const pending = gate?.pending as { acceptances?: { issueId: string }[] } | undefined
+    expect(pending?.acceptances?.some((acceptance) => acceptance.issueId === 'ci-1')).toBe(true)
+
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await waitForRunEnded()
+  })
+
   it("delegates a continuity issue to the reviser and rebuilds both gate surfaces", async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({

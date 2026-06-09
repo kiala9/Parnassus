@@ -61,6 +61,7 @@ export const CheckpointProductKindSchema = z.enum([
   "audit-report",
   "revision-draft",
   "consolidation-proposal",
+  "continuity-review",
 ]);
 export type CheckpointProductKind = z.infer<typeof CheckpointProductKindSchema>;
 

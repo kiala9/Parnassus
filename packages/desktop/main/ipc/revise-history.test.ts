@@ -168,6 +168,33 @@ describe('rehydrateRounds', () => {
     expect(rehydrateRounds(events, read)).toEqual([])
   })
 
+  it('attaches a continuity-review checkpoint to the just-closed round', () => {
+    const review = {
+      reviewId: 'cr-1',
+      issues: [],
+      acceptances: [],
+      chapterRange: { from: 1, to: 1 },
+      status: 'passed',
+      summary: 'ok',
+      modelTrace: {
+        provider: 'mock',
+        model: 'mock',
+        promptVersion: '0.1.0',
+        generatedAt: '2026-06-09T00:00:00.000Z',
+      },
+    } satisfies ContinuityAuditReview
+    const rs = rehydrateRounds(
+      [
+        cp('chapter-draft', 'd1'),
+        cp('reconciler-proposal', 'p1'),
+        cp('audit-report', 'a1'),
+        cp('continuity-review', 'c1'),
+      ],
+      (ref) => (ref === 'a1' ? audit(90) : ref === 'd1' ? { chapterText: 't' } : ref === 'c1' ? review : {}),
+    )
+    expect(rs[0]?.continuity).toEqual(review)
+  })
+
   it('returns [] when there are no checkpoint events', () => {
     expect(rehydrateRounds([{ type: 'run-started' } as any], read)).toEqual([])
   })

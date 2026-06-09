@@ -2968,7 +2968,15 @@ export async function runFullChapter(
       // source of truth at the moment the author acts.
       if (currentIndex >= 0 && rounds[currentIndex]) {
         const p = pipeline as unknown as PipelineWithContinuity
-        rounds[currentIndex]!.continuity = p.pendingContinuityAudit as ContinuityAuditReview | undefined
+        const review = p.pendingContinuityAudit as ContinuityAuditReview | undefined
+        if (review !== undefined) {
+          rounds[currentIndex]!.continuity = review
+        } else {
+          delete rounds[currentIndex]!.continuity
+        }
+        if (review !== undefined && shouldRun('auditing')) {
+          recordCheckpoint('auditing', 'auditor', 'continuity-review', review)
+        }
       }
 
       if (gateDecision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {

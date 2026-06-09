@@ -143,6 +143,15 @@ export function rehydrateRounds(
         })
         break
       }
+      case 'continuity-review': {
+        const last = rounds[rounds.length - 1]
+        if (last) {
+          const review = readProduct(ev.productRef) as ContinuityAuditReview | undefined
+          if (review !== undefined) last.continuity = review
+          else delete last.continuity
+        }
+        break
+      }
       default:
         break
     }
