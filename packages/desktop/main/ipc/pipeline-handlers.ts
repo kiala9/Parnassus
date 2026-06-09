@@ -2962,6 +2962,15 @@ export async function runFullChapter(
       }
       forcedRunFromResume = false
 
+      // Capture this round's continuity review (incl. the author's acceptances)
+      // so a later revert can restore exactly this gate state. The accept/delegate
+      // IPC handlers mutate pendingContinuityAudit in place, so it is the live
+      // source of truth at the moment the author acts.
+      if (currentIndex >= 0 && rounds[currentIndex]) {
+        const p = pipeline as unknown as PipelineWithContinuity
+        rounds[currentIndex]!.continuity = p.pendingContinuityAudit as ContinuityAuditReview | undefined
+      }
+
       if (gateDecision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
         return
       }
