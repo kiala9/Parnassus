@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useGateDraft } from '../../hooks/use-gate-draft'
 import {
   IconCheck,
   IconX,
@@ -53,9 +53,14 @@ export function ContinuityAuditGate({
   pending,
   delegatedContinuityIssueIds,
 }: ContinuityAuditGateProps) {
-  const [skipReason, setSkipReason] = useState('')
-  const [showSkipInput, setShowSkipInput] = useState(false)
-  const [noteInputs, setNoteInputs] = useState<Record<string, string>>({})
+  const {
+    continuitySkipReason: skipReason,
+    continuityShowSkipInput: showSkipInput,
+    continuityNoteInputs: noteInputs,
+    setContinuitySkipReason: setSkipReason,
+    setContinuityShowSkipInput: setShowSkipInput,
+    setContinuityNote,
+  } = useGateDraft(runId)
 
   const isFailure = pending && typeof pending === 'object' && 'failureClass' in pending
 
@@ -183,7 +188,7 @@ export function ContinuityAuditGate({
   }
 
   const handleNoteChange = (issueId: string, value: string) => {
-    setNoteInputs((prev) => ({ ...prev, [issueId]: value }))
+    setContinuityNote(issueId, value)
   }
 
   const renderAcceptableIssue = (issue: ContinuityIssue) => {
