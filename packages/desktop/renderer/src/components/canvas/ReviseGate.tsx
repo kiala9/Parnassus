@@ -1,10 +1,13 @@
-import { useEffect, useState, type MouseEvent } from 'react'
+import { useEffect, type MouseEvent } from 'react'
+import { useGateDraft } from '../../hooks/use-gate-draft'
 import type { RendererEvents, ReviseIssueDigest } from '../../../../shared/ipc-contract'
 import { IconUndo, IconStar, IconCheck, IconRevise } from '../icons'
 
 export type AuditReport = RendererEvents['event:revise-gate-pending']['auditReport']
 
 export interface ReviseGateProps {
+  /** The active run id — scopes the draft (issue selection) store. */
+  runId: string
   auditReport: AuditReport
   /** P7-3 picker: per-issue digests. Empty/undefined → fall back to read-only summary. */
   reviseIssues?: ReviseIssueDigest[]
@@ -34,6 +37,7 @@ function parseIssue(raw: string): ParsedIssue {
 }
 
 export function ReviseGate({
+  runId,
   auditReport,
   reviseIssues,
   continuitySettled = true,
@@ -54,19 +58,25 @@ export function ReviseGate({
   // Include severity in the signature so the default resets if severity changes
   // under a stable id (solo #12014 note 3), not just when ids change.
   const issueSig = pickable.map((i) => `${i.id}:${i.severity}`).join('|')
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(defaultSelectedIds))
-  // Reset to the default selection whenever a new audit round changes the issue set.
+  const { reviseSelection, reviseSelectionSig, setReviseSelection } = useGateDraft(runId)
+  // Effective selection: the stored picks when they belong to THIS audit round,
+  // otherwise the defaults (avoids an empty first render before the effect runs).
+  const selected =
+    reviseSelectionSig === issueSig ? new Set(reviseSelection) : new Set(defaultSelectedIds)
+  // Persist the default into the store when the audit round changes, so later
+  // toggles have a stored baseline (and a reopen keeps the user's picks).
   useEffect(() => {
-    setSelected(new Set(defaultSelectedIds))
+    if (reviseSelectionSig !== issueSig) {
+      setReviseSelection(defaultSelectedIds, issueSig)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [issueSig])
-  const toggle = (id: string) =>
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+  }, [issueSig, reviseSelectionSig])
+  const toggle = (id: string) => {
+    const next = new Set(selected)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setReviseSelection(Array.from(next), issueSig)
+  }
 
   const openComments = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!onOpenComments) return
