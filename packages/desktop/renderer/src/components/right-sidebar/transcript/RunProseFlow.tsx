@@ -100,7 +100,7 @@ function StageBlock({
   return (
     <section className="tx-stage-block" aria-label={`${stage.agent} ${stage.stage}`}>
       <StageMark stage={stage.stage} agent={stage.agent} anchorId={stage.anchorId} />
-      {stage.hasThinking && (
+      {stage.hasThinking ? (
         <button
           className={`tx-think-chip${
             cap.kind === 'thinking' ? ` is-thinking is-${cap.activity}` : ''
@@ -115,7 +115,18 @@ function StageBlock({
           )}
           {cap.kind === 'done' && <span className="tx-chip-status is-done">·已完成</span>}
         </button>
-      )}
+      ) : cap.kind === 'outputting' || cap.kind === 'done' ? (
+        // Non-reasoning content stages (extractor / reconciler / writer) get the
+        // same output-state feedback without a "思考" chip to hang it on.
+        <span className="tx-stream-chip" aria-live="polite">
+          <IconActivity size={11} />
+          {cap.kind === 'outputting' ? (
+            <span className={`tx-chip-status is-output is-${cap.activity}`}>输出中…</span>
+          ) : (
+            <span className="tx-chip-status is-done">已完成</span>
+          )}
+        </span>
+      ) : null}
       <UnplacedIssues issues={unplacedIssues} />
       {plannerStreaming ? (
         <PlanSkeleton />

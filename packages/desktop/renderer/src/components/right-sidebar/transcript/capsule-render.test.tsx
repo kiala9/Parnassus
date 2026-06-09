@@ -65,4 +65,42 @@ describe('transcript capsule streaming feedback', () => {
     render(<RunProseFlow view={view([stage({ textLines: ['正文'] })])} live={false} />)
     expect(screen.getByText(/已完成/)).toBeInTheDocument()
   })
+
+  it('shows 输出中 for a non-thinking content stage streaming text (extractor/reconciler)', () => {
+    const ext = stage({
+      stage: 'extracting',
+      agent: 'extractor',
+      anchorId: 'stage-extracting-0',
+      hasThinking: false,
+      thinkingTokens: 0,
+      textLines: ['{ "partial": '],
+    })
+    render(<RunProseFlow view={view([ext])} live />)
+    expect(screen.getByText(/输出中/)).toBeInTheDocument()
+    // no 思考 chip text — this stage emitted no reasoning
+    expect(screen.queryByText(/思考/)).not.toBeInTheDocument()
+  })
+
+  it('shows 已完成 on a finished non-thinking stage once a later stage takes over', () => {
+    const ext = stage({
+      stage: 'extracting',
+      agent: 'extractor',
+      anchorId: 'stage-extracting-0',
+      hasThinking: false,
+      thinkingTokens: 0,
+      textLines: ['{ "done": true }'],
+    })
+    const rec = stage({
+      stage: 'reconciling',
+      agent: 'reconciler',
+      anchorId: 'stage-reconciling-1',
+      hasThinking: false,
+      thinkingTokens: 0,
+      textLines: ['proposal…'],
+    })
+    render(<RunProseFlow view={view([ext, rec])} live />)
+    // extractor (no longer tail) → 已完成; reconciler (tail, streaming) → 输出中
+    expect(screen.getByText(/已完成/)).toBeInTheDocument()
+    expect(screen.getByText(/输出中/)).toBeInTheDocument()
+  })
 })

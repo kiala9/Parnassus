@@ -2100,6 +2100,17 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .tx-think-chip.is-thinking.is-idle{
   opacity:.6;
 }
+/* Standalone output-state pill for content stages with no 思考 chip. */
+.tx-stream-chip{
+  align-self:flex-start;
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:3px 8px;
+  border-radius:var(--r-pill);
+  color:var(--text-4);
+  font:500 10px var(--font-mono);
+}
 .tx-chip-status{
   margin-left:2px;
   font-weight:600;
