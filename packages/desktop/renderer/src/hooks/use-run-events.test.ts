@@ -19,6 +19,7 @@ let stagedCb: ((p: {
   availableActions: ['purge']
 }) => void) | null = null
 let purgedCb: ((p: { runId: string; chapter: number; purgedRefs: number }) => void) | null = null
+let gateCb: ((p: { runId: string; chapter: number; phase: string; pending: unknown }) => void) | null = null
 
 const auditReport: AuditReport = {
   reportId: 'a1',
@@ -44,7 +45,7 @@ const auditReport: AuditReport = {
 }
 
 beforeEach(() => {
-  streamCb = null; doneCb = null; auditCb = null; stagedCb = null; purgedCb = null
+  streamCb = null; doneCb = null; auditCb = null; stagedCb = null; purgedCb = null; gateCb = null
   ;(window as unknown as { muses: unknown }).muses = {
     runs: {
       read: vi.fn().mockResolvedValue({
@@ -62,6 +63,9 @@ beforeEach(() => {
       onRunStaged: (cb: typeof stagedCb) => { stagedCb = cb; return () => {} },
       onRunPurged: (cb: typeof purgedCb) => { purgedCb = cb; return () => {} },
       onPipelinePhase: () => () => {},
+    },
+    continuityAudit: {
+      onGateUpdated: (cb: typeof gateCb) => { gateCb = cb; return () => {} },
     },
   } as never
 })
@@ -137,6 +141,22 @@ describe('useRunEvents', () => {
 
     await waitFor(() => expect(result.current?.status).toBe('purged'))
     expect(result.current?.staged).toBeUndefined()
+  })
+
+  it('marks the continuity sidecar stage done when its gate review lands', async () => {
+    const { result } = renderHook(() => useRunEvents('rL', { live: true }))
+    act(() => {
+      streamCb?.({ runId: 'rL', stage: 'auditing', agent: 'auditor-consistency', kind: 'thinking', delta: '思考…', seq: 0 })
+    })
+    await waitFor(() =>
+      expect(result.current?.stages.find((s) => s.agent === 'auditor-consistency')?.running).toBe(true),
+    )
+    act(() => {
+      gateCb?.({ runId: 'rL', chapter: 9, phase: 'awaiting_decisions', pending: { issues: [], acceptances: [] } })
+    })
+    await waitFor(() =>
+      expect(result.current?.stages.find((s) => s.agent === 'auditor-consistency')?.running).toBe(false),
+    )
   })
 
   it('live mode folds audit reports before the run ends', async () => {

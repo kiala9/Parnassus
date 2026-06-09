@@ -61,6 +61,15 @@ describe('transcript capsule streaming feedback', () => {
     expect(screen.queryByText(/输出中/)).not.toBeInTheDocument()
   })
 
+  it('shows 已完成 on a live tail reasoning stage once it has exited (continuity returned)', () => {
+    // The continuity sidecar stays the last stage at the gate; when its review
+    // lands, use-run-events synthesizes a stage-exit → running:false → 已完成.
+    const returned = stage({ thinkingTokens: 5325, running: false })
+    render(<RunProseFlow view={view([returned])} live />)
+    expect(screen.getByText(/已完成/)).toBeInTheDocument()
+    expect(screen.queryByText(/输出中/)).not.toBeInTheDocument()
+  })
+
   it('shows 已完成 in replay (not live)', () => {
     render(<RunProseFlow view={view([stage({ textLines: ['正文'] })])} live={false} />)
     expect(screen.getByText(/已完成/)).toBeInTheDocument()

@@ -16,6 +16,9 @@ export function useRunEvents(
   const [meta, setMeta] = useState<RunMeta | null>(null)
   const [status, setStatus] = useState<RunView['status'] | null>(null)
   const seqRef = useRef(0)
+  // Tracks whether the continuity gate currently holds a review, so we only
+  // synthesize a stage-exit on the null→landed transition (not every refresh).
+  const continuityPendingRef = useRef(false)
 
   // history: one-shot read
   useEffect(() => {
@@ -38,6 +41,7 @@ export function useRunEvents(
     setMeta(LIVE_META(runId))
     setStatus('running')
     seqRef.current = 0
+    continuityPendingRef.current = false
     const offStream = window.muses?.events.onPipelineStream((p) => {
       if (p.runId !== runId) return
       setEvents((prev) => [...prev, {
@@ -89,7 +93,20 @@ export function useRunEvents(
     }
     const offPurged = window.muses?.events.onRunPurged?.(handlePurged)
     const offLocalPurged = onRendererRunPurged(handlePurged)
-    return () => { offStream?.(); offPhase?.(); offDone?.(); offAudit?.(); offStaged?.(); offPurged?.(); offLocalPurged() }
+    // The continuity sidecar shares the 'auditing' phase and never emits a
+    // stage-exit, so its capsule would sit on 思考 forever. When its gate review
+    // lands (event:continuity-audit-gate, pending set), synthesize a stage-exit
+    // so the transcript's last running 'auditing' stage (the sidecar) flips to
+    // 已完成. Reset on clear (revert) so a re-audit can land again.
+    const offGate = window.muses?.continuityAudit?.onGateUpdated((g) => {
+      if (g.runId !== runId) return
+      const landed = g.pending != null
+      if (landed && !continuityPendingRef.current) {
+        setEvents((prev) => [...prev, { type: 'stage-exited', t: seqRef.current++, stage: 'auditing' }])
+      }
+      continuityPendingRef.current = landed
+    })
+    return () => { offStream?.(); offPhase?.(); offDone?.(); offAudit?.(); offStaged?.(); offPurged?.(); offLocalPurged(); offGate?.() }
   }, [runId, opts.live])
 
   return useMemo(() => {

@@ -18,12 +18,15 @@ export function capsuleState(args: {
   live: boolean
   isLastStage: boolean
   settled: boolean
+  running: boolean
   hasText: boolean
   activity: CapsuleActivity
 }): CapsuleState {
-  // Active only while this stage is the live, streaming tail and not yet
-  // settled (e.g. an auditing stage whose report has landed is done).
-  const active = args.live && args.isLastStage && !args.settled
+  // Active only while this stage is the live, still-running tail and not yet
+  // settled. `running` flips false when the stage exits — for the continuity
+  // sidecar that's synthesized from the continuity-gate landing, so a returned
+  // continuity audit shows 已完成 instead of a stuck 思考.
+  const active = args.live && args.isLastStage && args.running && !args.settled
   if (!active) return { kind: 'done' }
   return args.hasText
     ? { kind: 'outputting', activity: args.activity }

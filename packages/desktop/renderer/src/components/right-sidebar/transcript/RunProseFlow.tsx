@@ -91,11 +91,11 @@ function StageBlock({
   // marks a terminal stage — an auditing stage whose report has landed.
   const hasText = stage.textLines.some((line) => line.length > 0)
   const settled = stage.audit != null
-  const isLiveTail = live && isLastStage && !settled
+  const isLiveTail = live && isLastStage && !settled && stage.running
   const streamSize =
     stage.thinkingTokens + stage.textLines.reduce((sum, line) => sum + line.length, 0)
   const activity = useStreamingActivity(streamSize, isLiveTail)
-  const cap = capsuleState({ live, isLastStage, settled, hasText, activity })
+  const cap = capsuleState({ live, isLastStage, settled, running: stage.running, hasText, activity })
 
   return (
     <section className="tx-stage-block" aria-label={`${stage.agent} ${stage.stage}`}>
