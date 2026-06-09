@@ -1833,6 +1833,39 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readMeta(runId).status).toBe("completed")
   })
 
+  it("broadcasts a cleared continuity gate after revert (no stale ghost gate)", async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => false,
+      audit: async () => auditWithIssues(false),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+
+    // Round 0 → revise → round 1, so revert has a previous round to go to.
+    const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
+    await resolveReviseGate(null, { runId, action: "run" })
+    await waitForNthReviseGatePending(2)
+
+    const continuityBroadcasts = () =>
+      fakeBroadcast.mock.calls
+        .filter((c) => c[1] === 'event:continuity-audit-gate')
+        .map((c) => c[2] as RendererEvents['event:continuity-audit-gate'])
+    const beforeCount = continuityBroadcasts().length
+
+    // Revert must re-broadcast the (now cleared) continuity gate so the renderer
+    // drops any stale gate instead of leaving a ghost with a dead 接受风险.
+    await resolveReviseGate(null, { runId, action: "revert" })
+    await waitForNthReviseGatePending(3)
+
+    const afterRevert = continuityBroadcasts().slice(beforeCount)
+    expect(afterRevert.some((p) => p?.pending == null)).toBe(true)
+  })
+
   it("delegates a continuity issue to the reviser and rebuilds both gate surfaces", async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({

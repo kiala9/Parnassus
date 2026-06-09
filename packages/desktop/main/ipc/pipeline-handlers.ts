@@ -2972,6 +2972,10 @@ export async function runFullChapter(
         if (currentIndex > 0) restoreRound(currentIndex - 1)
         clearUserIssues(runId)
         continuitySidecar = undefined
+        // restoreRound cleared the backend continuity gate; tell the renderer so
+        // it drops the now-stale gate instead of leaving a ghost (dead 接受风险).
+        broadcastContinuityGateState(runId, win, pipeline, pipeline.chapter())
+        refreshReviseGateContinuityState(runId, win, pipeline)
         continue
       }
       if (gateDecision === 'revert-best') {
@@ -2980,6 +2984,8 @@ export async function runFullChapter(
         if (best >= 0 && best !== currentIndex) restoreRound(best)
         clearUserIssues(runId)
         continuitySidecar = undefined
+        broadcastContinuityGateState(runId, win, pipeline, pipeline.chapter())
+        refreshReviseGateContinuityState(runId, win, pipeline)
         continue
       }
       const isRun =
