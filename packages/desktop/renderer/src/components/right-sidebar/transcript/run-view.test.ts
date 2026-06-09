@@ -131,6 +131,20 @@ describe('reduceRunEvents — stages + text', () => {
     expect(v.stages[1]!.thinkingTokens).toBe('continuity-much-longer'.length)
   })
 
+  it('attaches the common audit-report to the auditor stage, not the continuity sidecar', () => {
+    const v = reduceRunEvents([
+      { type: 'delta', t: 1, stage: 'auditing', agent: 'auditor', kind: 'thinking', text: 'a' },
+      { type: 'delta', t: 2, stage: 'auditing', agent: 'auditor-consistency', kind: 'thinking', text: 'continuity-still-going' },
+      { type: 'audit-report', t: 3, report: { issues: [], overallScore: 90 } as never },
+    ], meta)
+    const common = v.stages.find((s) => s.agent === 'auditor')!
+    const continuity = v.stages.find((s) => s.agent === 'auditor-consistency')!
+    // The common report must settle the common auditor only — the continuity
+    // sidecar must not inherit a "已完成" while its own reasoning is still streaming.
+    expect(common.audit).toBeDefined()
+    expect(continuity.audit).toBeUndefined()
+  })
+
   it('a delta with no prior stage-entered lazily opens its stage', () => {
     const v = reduceRunEvents([
       { type: 'delta', t: 0, stage: 'planning', agent: 'planner', kind: 'text', text: '纲要一' },

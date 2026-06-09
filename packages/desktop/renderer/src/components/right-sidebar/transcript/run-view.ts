@@ -141,8 +141,13 @@ export function reduceRunEvents(events: readonly RunArchiveEvent[], meta: RunMet
         break
       }
       case 'audit-report': {
-        // attach report to the current/last auditing stage
-        const auditStage = [...view.stages].reverse().find((s) => s.stage === 'auditing')
+        // Attach to the common auditor stage (agent 'auditor'), NOT just the
+        // last auditing stage — the continuity sidecar ('auditor-consistency')
+        // is also phase 'auditing', and must not inherit the common report's
+        // "已完成" while its own reasoning is still streaming.
+        const auditStage = [...view.stages]
+          .reverse()
+          .find((s) => s.stage === 'auditing' && s.agent === 'auditor')
         if (auditStage) auditStage.audit = ev.report
         // bind issues to the most recent preceding writer/reviser stage (D12).
         // Resolve text lines NOW so out-of-range checks work even before the
