@@ -140,7 +140,9 @@ describe('ReviseGate', () => {
         onResolve={() => {}}
       />,
     )
-    expect(screen.getByText('等待连续性审计返回…')).toBeInTheDocument()
+    const hint = screen.getByText('等待连续性审计返回…')
+    expect(hint).toBeInTheDocument()
+    expect(hint.className).toMatch(/is-waiting/) // passive → grey
     expect(screen.queryByText('请先处理上方连贯性')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '接受现稿' })).toBeDisabled()
   })
@@ -154,7 +156,9 @@ describe('ReviseGate', () => {
         onResolve={() => {}}
       />,
     )
-    expect(screen.getByText('请先处理上方连贯性')).toBeInTheDocument()
+    const hint = screen.getByText('请先处理上方连贯性')
+    expect(hint).toBeInTheDocument()
+    expect(hint.className).toMatch(/is-action/) // actionable → orange
     expect(screen.queryByText(/等待连续性审计返回/)).not.toBeInTheDocument()
   })
 

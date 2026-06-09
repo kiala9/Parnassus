@@ -3353,8 +3353,11 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   margin:0;padding-top:2px;
   text-align:right;
   font:500 11px var(--font-sans);
-  color:var(--brand-hover);
+  color:var(--text-4);
 }
+/* Actionable ("请先处理上方连贯性") → orange; passive wait → muted grey. */
+.rev-continuity-hint.is-action{ color:var(--audit-warn); }
+.rev-continuity-hint.is-waiting{ color:var(--text-4); }
 
 /* ── Story conflict cards (P7-2 Ship 3c) ─────────────────────────
    Narrative-consistency conflicts the Reconciler flagged, surfaced at the

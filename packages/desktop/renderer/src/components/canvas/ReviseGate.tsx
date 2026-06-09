@@ -208,7 +208,7 @@ export function ReviseGate({
           <span className="rev-btn-label">接受现稿</span>
         </button>
         {!continuitySettled && (
-          <p className="rev-continuity-hint">
+          <p className={`rev-continuity-hint ${continuityGatePending ? 'is-action' : 'is-waiting'}`}>
             {continuityGatePending ? '请先处理上方连贯性' : '等待连续性审计返回…'}
           </p>
         )}
