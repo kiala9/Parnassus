@@ -318,7 +318,11 @@ function parseFixedIssues(block: string): string[] {
   if (!block) return [];
   const ids: string[] = [];
   for (const line of block.split("\n")) {
-    const m = line.match(/^[-*]\s*([A-Za-z0-9_-]+)\s*:/);
+    // The id may itself contain colons (continuity patches are
+    // `ca-revise:<reviewId>:<issueId>`), so include ':' in the id class. The
+    // greedy match backtracks to leave the final ':' as the id/description
+    // separator, recovering the full colon-bearing id rather than its prefix.
+    const m = line.match(/^[-*]\s*([A-Za-z0-9_:-]+)\s*:/);
     if (m && m[1]) ids.push(m[1]);
   }
   return ids;

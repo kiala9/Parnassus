@@ -97,6 +97,29 @@ describe("ReviserAgent — happy path", () => {
     expect(out.notes).toHaveLength(1);
   });
 
+  it("parses continuity-patch issue ids that contain colons (ca-revise:reviewId:issueId)", async () => {
+    const { ctx, provider } = buildHarness();
+    const id = "ca-revise:ca-1:ci-1";
+    provider.whenAgent(
+      "你是一位严谨的中文网文改稿编辑",
+      cannedResponse({ mode: "auto", fixedIds: [id], revisedText: "补了过渡桥段。" }),
+    );
+    const agent = new ReviserAgent();
+    const out = await agent.invoke(
+      {
+        mode: "auto",
+        issues: [buildIssue(id)],
+        chapterText: "原文。",
+        chapterNumber: 1,
+        chapterTitle: "测试章",
+      },
+      ctx,
+    );
+    // The full colon-bearing id must round-trip — not truncate to "ca-revise"
+    // and trip the "not in the requested set" guard (staged the run live).
+    expect(out.fixedIssueIds).toEqual([id]);
+  });
+
   it("supports all 6 modes when caller specifies them explicitly", async () => {
     const modes = ["polish", "rewrite", "rework", "anti-detect", "spot-fix", "auto"] as const;
     for (const mode of modes) {
