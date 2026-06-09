@@ -117,6 +117,20 @@ describe('reduceRunEvents — stages + text', () => {
     expect(s.thinkingTokens).toBeGreaterThan(0)
   })
 
+  it('splits the common auditor and continuity auditor — same phase, different agent', () => {
+    const v = reduceRunEvents([
+      { type: 'delta', t: 1, stage: 'auditing', agent: 'auditor', kind: 'thinking', text: 'common' },
+      { type: 'delta', t: 2, stage: 'auditing', agent: 'auditor-consistency', kind: 'thinking', text: 'continuity-much-longer' },
+    ], meta)
+    // The continuity audit's reasoning must NOT stack onto the common audit's
+    // capsule (boss: "audit 已完成 but 思考还在涨, 是 Continuity 的手笔").
+    expect(v.stages).toHaveLength(2)
+    expect(v.stages[0]!.agent).toBe('auditor')
+    expect(v.stages[1]!.agent).toBe('auditor-consistency')
+    expect(v.stages[0]!.thinkingTokens).toBe('common'.length)
+    expect(v.stages[1]!.thinkingTokens).toBe('continuity-much-longer'.length)
+  })
+
   it('a delta with no prior stage-entered lazily opens its stage', () => {
     const v = reduceRunEvents([
       { type: 'delta', t: 0, stage: 'planning', agent: 'planner', kind: 'text', text: '纲要一' },

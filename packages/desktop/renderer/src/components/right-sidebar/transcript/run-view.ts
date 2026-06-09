@@ -108,8 +108,13 @@ export function reduceRunEvents(events: readonly RunArchiveEvent[], meta: RunMet
         break
       }
       case 'delta': {
-        // bind to the current stage; lazily open one if none / stage changed
-        if (curIdx < 0 || view.stages[curIdx]!.stage !== ev.stage) {
+        // Bind to the current stage; open a new one if none, the phase changed,
+        // or the AGENT changed within the same phase. The last case keeps the
+        // common auditor and the continuity sidecar (both phase 'auditing',
+        // agents 'auditor' vs 'auditor-consistency') as separate capsules so
+        // continuity reasoning never stacks onto the finished common audit.
+        const cur = curIdx >= 0 ? view.stages[curIdx]! : undefined
+        if (!cur || cur.stage !== ev.stage || cur.agent !== ev.agent) {
           curIdx = ensureStage(ev.stage, ev.agent)
         }
         if (ev.kind === 'text') {
