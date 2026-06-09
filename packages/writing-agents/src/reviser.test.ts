@@ -46,6 +46,20 @@ function buildIssue(id: string, severity: AuditIssue["severity"] = "warn"): Audi
 }
 
 function cannedResponse(opts: {
+  revisedText: string;
+  includeEnd?: boolean;
+  mode?: string;
+  fixedIds?: string[];
+  notes?: string[];
+}): string {
+  return [
+    "=== REVISED_CONTENT ===",
+    opts.revisedText,
+    ...(opts.includeEnd === false ? [] : ["", "=== REVISION_END ==="]),
+  ].join("\n");
+}
+
+function legacyCannedResponse(opts: {
   mode: string;
   fixedIds: string[];
   revisedText: string;
@@ -70,15 +84,12 @@ function cannedResponse(opts: {
 }
 
 describe("ReviserAgent — happy path", () => {
-  it("returns revised text and the fixed issue ids for a valid spot-fix call", async () => {
+  it("returns revised text and infers fixed issue ids from the caller-selected issues", async () => {
     const { ctx, provider } = buildHarness();
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
       cannedResponse({
-        mode: "spot-fix",
-        fixedIds: ["i1"],
         revisedText: "改写后的正文。",
-        notes: ["发现一处可选优化但未改"],
       }),
     );
 
@@ -94,7 +105,7 @@ describe("ReviserAgent — happy path", () => {
     expect(out.mode).toBe("spot-fix");
     expect(out.fixedIssueIds).toEqual(["i1"]);
     expect(out.revisedText).toContain("改写");
-    expect(out.notes).toHaveLength(1);
+    expect(out.notes).toEqual([]);
   });
 
   it("parses continuity-patch issue ids that contain colons (ca-revise:reviewId:issueId)", async () => {
@@ -102,7 +113,7 @@ describe("ReviserAgent — happy path", () => {
     const id = "ca-revise:ca-1:ci-1";
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
-      cannedResponse({ mode: "auto", fixedIds: [id], revisedText: "补了过渡桥段。" }),
+      cannedResponse({ revisedText: "补了过渡桥段。" }),
     );
     const agent = new ReviserAgent();
     const out = await agent.invoke(
@@ -126,7 +137,7 @@ describe("ReviserAgent — happy path", () => {
       const { ctx, provider } = buildHarness();
       provider.whenAgent(
         "你是一位严谨的中文网文改稿编辑",
-        cannedResponse({ mode, fixedIds: ["i1"], revisedText: `${mode} 输出。` }),
+        cannedResponse({ revisedText: `${mode} 输出。` }),
       );
       const agent = new ReviserAgent();
       const out = await agent.invoke(
@@ -157,8 +168,6 @@ describe("ReviserAgent — happy path", () => {
         return capturedSystemMessage.includes("你是一位严谨的中文网文改稿编辑");
       },
       cannedResponse({
-        mode: "auto",
-        fixedIds: ["info-1"],
         revisedText: "按 info issue 做了最小改稿后的正文。",
       }),
     );
@@ -196,8 +205,6 @@ describe("ReviserAgent — output completeness gate", () => {
         return true;
       },
       cannedResponse({
-        mode: "auto",
-        fixedIds: ["i1"],
         revisedText: "恢复后的完整改稿。",
       }),
     );
@@ -212,17 +219,18 @@ describe("ReviserAgent — output completeness gate", () => {
       },
       {
         ...ctx,
-        continuationFrom: "=== MODE_CONFIRMED ===\nauto\n\n=== REVISED_CONTENT ===\n半截改稿",
+        continuationFrom: "=== REVISED_CONTENT ===\n半截改稿",
       } as AgentContext & { readonly continuationFrom: string },
     );
 
     const tail = capturedMessages.at(-1)?.content ?? "";
     expect(capturedMessages.slice(-2).map((m) => m.role)).toEqual(["assistant", "user"]);
-    expect(tail).toContain("=== MODE_CONFIRMED ===");
-    expect(tail).toContain("=== FIXED_ISSUES ===");
     expect(tail).toContain("=== REVISED_CONTENT ===");
     expect(tail).toContain("=== REVISION_END ===");
-    expect(tail).toContain("不要输出修改摘要");
+    expect(tail).not.toContain("=== MODE_CONFIRMED ===");
+    expect(tail).not.toContain("=== FIXED_ISSUES ===");
+    expect(tail).not.toContain("=== NOTES ===");
+    expect(tail).toContain("修改摘要");
     expect(tail).not.toContain("=== CHAPTER_TITLE ===");
   });
 
@@ -231,11 +239,6 @@ describe("ReviserAgent — output completeness gate", () => {
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
       [
-        "=== MODE_CONFIRMED ===",
-        "instruct",
-        "",
-        "=== FIXED_ISSUES ===",
-        "",
         "=== REVISED_CONTENT ===",
         "这是一段没有结束哨兵的修订正文。",
       ].join("\n"),
@@ -261,11 +264,6 @@ describe("ReviserAgent — output completeness gate", () => {
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
       [
-        "=== MODE_CONFIRMED ===",
-        "instruct",
-        "",
-        "=== FIXED_ISSUES ===",
-        "",
         "=== REVISED_CONTENT ===",
         "这是一段修订正文。",
         "",
@@ -296,11 +294,6 @@ describe("ReviserAgent — output completeness gate", () => {
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
       [
-        "=== MODE_CONFIRMED ===",
-        "instruct",
-        "",
-        "=== FIXED_ISSUES ===",
-        "",
         "=== REVISED_CONTENT ===",
         "这是一段修订正文。",
         "",
@@ -328,11 +321,6 @@ describe("ReviserAgent — output completeness gate", () => {
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
       [
-        "=== MODE_CONFIRMED ===",
-        "instruct",
-        "",
-        "=== FIXED_ISSUES ===",
-        "",
         "=== REVISED_CONTENT ===",
         "这是一段修订正文。",
         "=== REVISION_END === trailing",
@@ -361,8 +349,6 @@ describe("ReviserAgent — output completeness gate", () => {
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
       cannedResponse({
-        mode: "instruct",
-        fixedIds: [],
         revisedText: "这是带结束哨兵的修订正文。",
         includeEnd: true,
       }),
@@ -425,7 +411,7 @@ describe("ReviserAgent — contract enforcement", () => {
     // Caller asked spot-fix; model returns polish.
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
-      cannedResponse({ mode: "polish", fixedIds: ["i1"], revisedText: "改写。" }),
+      legacyCannedResponse({ mode: "polish", fixedIds: ["i1"], revisedText: "改写。" }),
     );
     const agent = new ReviserAgent();
     await expect(
@@ -446,7 +432,7 @@ describe("ReviserAgent — contract enforcement", () => {
     const { ctx, provider } = buildHarness();
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
-      cannedResponse({
+      legacyCannedResponse({
         mode: "polish",
         fixedIds: ["i1", "i-rogue"],
         revisedText: "改写。",
@@ -499,10 +485,7 @@ describe("ReviserAgent — instruct mode (Subproject D)", () => {
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
       cannedResponse({
-        mode: "instruct",
-        fixedIds: [],
         revisedText: "改写后的（按指令冷了一点的）正文。",
-        notes: ["指令含糊但已照办"],
       }),
     );
     const agent = new ReviserAgent();
@@ -517,7 +500,7 @@ describe("ReviserAgent — instruct mode (Subproject D)", () => {
     expect(out.mode).toBe("instruct");
     expect(out.fixedIssueIds).toEqual([]);
     expect(out.revisedText).toContain("冷了");
-    expect(out.notes).toHaveLength(1);
+    expect(out.notes).toEqual([]);
   });
 
   it("accepts instruct mode WITHOUT requiring any issueIds (issues field optional)", async () => {
@@ -527,8 +510,6 @@ describe("ReviserAgent — instruct mode (Subproject D)", () => {
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
       cannedResponse({
-        mode: "instruct",
-        fixedIds: [],
         revisedText: "instruct 输出（无 issue 列表）。",
       }),
     );
@@ -592,8 +573,6 @@ describe("ReviserAgent — instruct mode (Subproject D)", () => {
         return true;
       },
       cannedResponse({
-        mode: "instruct",
-        fixedIds: [],
         revisedText: "改写后的正文 — 仅范围内修改。",
       }),
     );
@@ -656,7 +635,7 @@ describe("ReviserAgent — instruct mode (Subproject D)", () => {
     const { ctx, provider } = buildHarness();
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
-      cannedResponse({
+      legacyCannedResponse({
         mode: "instruct",
         fixedIds: ["pretend-id-from-llm"],
         revisedText: "改稿。",
@@ -673,7 +652,7 @@ describe("ReviserAgent — instruct mode (Subproject D)", () => {
       },
       ctx,
     );
-    // Surfaced as-is, not validated against an allow-list.
+    // Legacy format compatibility: surfaced as-is, not validated against an allow-list.
     expect(out.fixedIssueIds).toEqual(["pretend-id-from-llm"]);
   });
 });

@@ -88,12 +88,13 @@ export type ReviserInput =
 
 export interface ReviserOutput {
   readonly mode: ReviseMode;
-  /** Issue IDs the agent claims it fixed. Caller should cross-check against
-   *  the input issue set; anything outside is a contract violation. */
+  /** Issue IDs covered by this revise pass. In the minimal output contract
+   *  these are inferred from the caller-selected issue set; legacy LLM replies
+   *  with FIXED_ISSUES are still parsed for compatibility. */
   readonly fixedIssueIds: ReadonlyArray<string>;
   /** Revised full chapter text. */
   readonly revisedText: string;
-  /** Side notes the agent surfaced WITHOUT modifying prose. */
+  /** Legacy side notes only. The current prompt tells the model not to emit them. */
   readonly notes: ReadonlyArray<string>;
   readonly rawResponse: string;
 }
@@ -144,7 +145,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       `## 原文`,
       input.chapterText,
       ``,
-      `按 prompt 指定的 === 区块输出，并在正文后单独一行写出 === REVISION_END === 哨兵。**只输出指定区块和最终哨兵**。`,
+      `只输出 === REVISED_CONTENT === 区块和最终 === REVISION_END === 哨兵。不要输出 MODE_CONFIRMED、FIXED_ISSUES、NOTES、修改摘要或解释。`,
     );
     return lines.join("\n");
   }
@@ -153,22 +154,15 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     return [
       "上面是你上一次被中断/未完成的 Reviser 输出。请在其基础上恢复，并重新输出本阶段【完整】最终结果。",
       "",
+      `mode 仍然是 caller 指定的 ${input.mode}；不要回显 mode，不要复述 issue。`,
+      "",
       "必须只输出以下区块，区块名必须逐字一致：",
-      "=== MODE_CONFIRMED ===",
-      input.mode,
-      "",
-      "=== FIXED_ISSUES ===",
-      "（列出本次实际修复的 issue id；如果没有则留空）",
-      "",
       "=== REVISED_CONTENT ===",
       "（完整修订后的章节正文；可以重述已经写好的部分，必须补全到结尾）",
       "",
       "=== REVISION_END ===",
       "",
-      "=== NOTES ===",
-      "（可选，只写未改动的旁注）",
-      "",
-      "不要输出修改摘要、diff、modified_content、modified text、解释、Markdown 围栏或任何额外标题。",
+      "不要输出 MODE_CONFIRMED、FIXED_ISSUES、NOTES、修改摘要、diff、modified_content、modified text、解释、Markdown 围栏或任何额外标题。",
     ].join("\n");
   }
 
@@ -235,7 +229,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       `## 原文（完整章节）`,
       input.chapterText,
       ``,
-      `按 prompt 指定的 === 区块输出，并在正文后单独一行写出 === REVISION_END === 哨兵。**只输出指定区块和最终哨兵**。FIXED_ISSUES 区块应留空（本模式不依赖 issue 列表）。`,
+      `只输出 === REVISED_CONTENT === 区块和最终 === REVISION_END === 哨兵。不要输出 MODE_CONFIRMED、FIXED_ISSUES、NOTES、修改摘要或解释。`,
     );
     return lines.join("\n");
   }
@@ -249,8 +243,10 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     if (modeConfirmed.startsWith("REFUSED")) {
       throw new Error(`ReviserAgent refused: ${modeConfirmed}`);
     }
-    if (modeConfirmed !== input.mode) {
-      // No silent fallback — the model is changing modes on us.
+    if (modeConfirmed && modeConfirmed !== input.mode) {
+      // Legacy response compatibility: old prompts required MODE_CONFIRMED.
+      // New prompts do not ask the model to repeat information the caller
+      // already controls, but if a legacy response does repeat it, validate it.
       throw new Error(
         `ReviserAgent: mode mismatch — caller requested ${input.mode}, agent returned ${modeConfirmed || "(empty)"}`,
       );
@@ -267,15 +263,14 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     }
 
     const fixed = extractSection(raw, "FIXED_ISSUES");
-    const fixedIssueIds = parseFixedIssues(fixed);
+    const legacyFixedIssueIds = parseFixedIssues(fixed);
 
-    // Contract check: every claimed fixed-issue id must be in the input set.
-    // Subproject D: `instruct` mode has no input issue set — the agent
-    // SHOULD return an empty FIXED_ISSUES block, but if it does emit any
-    // ids we still want to surface them (no allow-list to check against).
-    if (input.mode !== "instruct") {
+    // Legacy contract check: every claimed fixed-issue id must be in the input
+    // set. The minimal output contract does not ask the model to claim fixes;
+    // for that path, fixedIssueIds are inferred from caller selection.
+    if (input.mode !== "instruct" && legacyFixedIssueIds.length > 0) {
       const allowed = new Set(input.issues.map((i) => i.id));
-      for (const id of fixedIssueIds) {
+      for (const id of legacyFixedIssueIds) {
         if (!allowed.has(id)) {
           throw new Error(
             `ReviserAgent: agent claims to have fixed issue "${id}" which was not in the requested set`,
@@ -283,6 +278,10 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
         }
       }
     }
+
+    const fixedIssueIds = legacyFixedIssueIds.length > 0
+      ? legacyFixedIssueIds
+      : inferFixedIssueIds(input);
 
     const notesRaw = extractSection(raw, "NOTES");
     const notes = notesRaw
@@ -298,6 +297,11 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       rawResponse: raw,
     };
   }
+}
+
+function inferFixedIssueIds(input: ReviserInput): string[] {
+  if (input.mode === "instruct") return [];
+  return input.issues.map((issue) => issue.id);
 }
 
 function formatIssues(issues: ReadonlyArray<AuditIssue>): string {

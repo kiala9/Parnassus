@@ -117,30 +117,15 @@ const COMPLETE_WRITER_RESPONSE = [
 ].join("\n");
 
 const INCOMPLETE_REVISER_RESPONSE = [
-  "=== MODE_CONFIRMED ===",
-  "instruct",
-  "",
-  "=== FIXED_ISSUES ===",
-  "",
   "=== REVISED_CONTENT ===",
   "这是一段被 runtime 标记为不完整的修订正文。",
-  "",
-  "=== NOTES ===",
 ].join("\n");
 
 const COMPLETE_REVISER_RESPONSE = [
-  "=== MODE_CONFIRMED ===",
-  "instruct",
-  "",
-  "=== FIXED_ISSUES ===",
-  "",
   "=== REVISED_CONTENT ===",
   "这是一段有结束哨兵的完整修订正文。",
   "",
   "=== REVISION_END ===",
-  "",
-  "=== NOTES ===",
-  "- 可选旁注。",
 ].join("\n");
 
 describe("BaseAgent runtime result guards", () => {
@@ -237,6 +222,6 @@ describe("BaseAgent runtime result guards", () => {
     const out = await agent.invoke(input, ctx);
 
     expect(out.revisedText).toBe("这是一段有结束哨兵的完整修订正文。");
-    expect(out.notes).toEqual(["可选旁注。"]);
+    expect(out.notes).toEqual([]);
   });
 });
