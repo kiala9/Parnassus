@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import type { AuditReport } from '@muses/writing-contracts'
+import type { AuditReport, ContinuityAuditReview } from '@muses/writing-contracts'
 import { pickBestRoundIndex, reviseGateView, rehydrateRounds } from './revise-history'
+import type { RoundSnapshot } from './revise-history'
 
 // Minimal AuditReport factory — only the fields the history logic reads.
 function audit(overallScore: number, blocks = 0): AuditReport {
@@ -68,6 +69,45 @@ describe('reviseGateView', () => {
     const view = reviseGateView(hist, 1)
     expect(view.best).toBeUndefined()
     expect(view.prev?.overallScore).toBe(70)
+  })
+})
+
+describe('RoundSnapshot continuity', () => {
+  it('RoundSnapshot carries an optional continuity review', () => {
+    const review = {
+      reviewId: 'r1',
+      issues: [],
+      acceptances: [],
+      chapterRange: { from: 1, to: 1 },
+      status: 'passed',
+      summary: 'ok',
+      modelTrace: {
+        provider: 'mock',
+        model: 'mock',
+        promptVersion: '0.1.0',
+        generatedAt: '2026-06-09T00:00:00.000Z',
+      },
+    } satisfies ContinuityAuditReview
+    const snap: RoundSnapshot = {
+      chapterText: 'x',
+      extractorCandidates: undefined,
+      proposal: {},
+      audit: { issues: [], overallScore: 90 } as unknown as AuditReport,
+      continuity: review,
+    }
+    expect(snap.continuity?.reviewId).toBe('r1')
+  })
+
+  it('rehydrateRounds leaves continuity undefined when no continuity checkpoint precedes the audit', () => {
+    const rs = rehydrateRounds(
+      [
+        cp('chapter-draft', 'd1'),
+        cp('reconciler-proposal', 'p1'),
+        cp('audit-report', 'a1'),
+      ],
+      (ref) => (ref === 'a1' ? audit(90) : ref === 'd1' ? { chapterText: 't' } : {}),
+    )
+    expect(rs[0]?.continuity).toBeUndefined()
   })
 })
 

@@ -10,7 +10,7 @@
  * was wiped the instant you reverted — so "回到上一稿" vanished after use).
  */
 
-import type { AuditReport, AuditIssue } from '@muses/writing-contracts'
+import type { AuditReport, AuditIssue, ContinuityAuditReview } from '@muses/writing-contracts'
 
 export interface RoundAuditLike {
   readonly audit: AuditReport
@@ -30,6 +30,9 @@ export interface RoundSnapshot {
   extractorCandidates: unknown
   proposal: unknown
   audit: AuditReport
+  /** The continuity review (issues + acceptances) live when the author last
+   *  left this round's decision point. Absent when no audit ran for the round. */
+  continuity?: ContinuityAuditReview
 }
 
 function blockCount(report: AuditReport): number {
