@@ -1,11 +1,40 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { IconActivity } from '../../icons.js'
 import { AuditCard } from './AuditCard.js'
 import { PlanCards, PlanSkeleton } from './PlanCards.js'
 import { parsePlanMemo } from './plan-memo.js'
 import { ProseLines } from './ProseLines.js'
 import { StageMark } from './StageMark.js'
+import { capsuleState } from './capsule-state.js'
 import type { AnchoredIssue, RunView, StageView } from './run-view.js'
+
+/** Idle if the stage's streamed content hasn't grown for this long. */
+const STREAM_IDLE_MS = 1200
+
+/**
+ * Tracks whether a stage is actively streaming (content growing) or has gone
+ * idle. `size` is any monotonically-growing measure of streamed content; when
+ * it grows we flip to 'online' and arm a debounce that drops back to 'idle'.
+ * Disabled stages (not the live tail) report 'idle'.
+ */
+function useStreamingActivity(size: number, enabled: boolean): 'online' | 'idle' {
+  const [activity, setActivity] = useState<'online' | 'idle'>('idle')
+  const prevSize = useRef(size)
+  useEffect(() => {
+    if (!enabled) {
+      setActivity('idle')
+      return
+    }
+    if (size > prevSize.current) {
+      prevSize.current = size
+      setActivity('online')
+      const timer = setTimeout(() => setActivity('idle'), STREAM_IDLE_MS)
+      return () => clearTimeout(timer)
+    }
+    return
+  }, [size, enabled])
+  return activity
+}
 
 function issuesByLine(issues: AnchoredIssue[]): Map<number, AnchoredIssue[]> {
   const byLine = new Map<number, AnchoredIssue[]>()
@@ -57,13 +86,34 @@ function StageBlock({
   // starts (or in replayed history) the parsed memo renders as cards.
   const plannerStreaming = isPlanner && stage.running && isLastStage
 
+  // Streaming capsule feedback: pulse while reasoning, "·输出中…" while text
+  // streams (orange online / grey idle), "·已完成" once settled. `settled`
+  // marks a terminal stage — an auditing stage whose report has landed.
+  const hasText = stage.textLines.some((line) => line.length > 0)
+  const settled = stage.audit != null
+  const isLiveTail = live && isLastStage && !settled
+  const streamSize =
+    stage.thinkingTokens + stage.textLines.reduce((sum, line) => sum + line.length, 0)
+  const activity = useStreamingActivity(streamSize, isLiveTail)
+  const cap = capsuleState({ live, isLastStage, settled, hasText, activity })
+
   return (
     <section className="tx-stage-block" aria-label={`${stage.agent} ${stage.stage}`}>
       <StageMark stage={stage.stage} agent={stage.agent} anchorId={stage.anchorId} />
       {stage.hasThinking && (
-        <button className="tx-think-chip" type="button" title="思考详情（后续版本在抽屉展开）">
+        <button
+          className={`tx-think-chip${
+            cap.kind === 'thinking' ? ` is-thinking is-${cap.activity}` : ''
+          }`}
+          type="button"
+          title="思考详情（后续版本在抽屉展开）"
+        >
           <IconActivity size={11} />
           <span>思考 · {stage.thinkingTokens} tok</span>
+          {cap.kind === 'outputting' && (
+            <span className={`tx-chip-status is-output is-${cap.activity}`}>·输出中…</span>
+          )}
+          {cap.kind === 'done' && <span className="tx-chip-status is-done">·已完成</span>}
         </button>
       )}
       <UnplacedIssues issues={unplacedIssues} />

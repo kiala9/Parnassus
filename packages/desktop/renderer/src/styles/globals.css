@@ -2085,6 +2085,35 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-color:var(--brand-border);
   color:var(--text-1);
 }
+/* Streaming capsule feedback: orange pulse while actively reasoning, a dim
+   static state when the reasoning stream stalls, then a 输出中/已完成 suffix. */
+@keyframes tx-think-pulse{
+  0%,100%{ box-shadow:0 0 0 0 rgba(245,158,11,0); }
+  50%{ box-shadow:0 0 7px 1px rgba(245,158,11,.45); }
+}
+.tx-think-chip.is-thinking.is-online{
+  border-style:solid;
+  border-color:var(--audit-warn);
+  color:var(--audit-warn);
+  animation:tx-think-pulse 1.15s var(--ease) infinite;
+}
+.tx-think-chip.is-thinking.is-idle{
+  opacity:.6;
+}
+.tx-chip-status{
+  margin-left:2px;
+  font-weight:600;
+  transition:color var(--t-fast) var(--ease);
+}
+.tx-chip-status.is-output.is-online{ color:var(--audit-warn); }
+.tx-chip-status.is-output.is-idle{ color:var(--text-4); }
+.tx-chip-status.is-done{ color:var(--text-3); }
+@media (prefers-reduced-motion:reduce){
+  .tx-think-chip.is-thinking.is-online{
+    animation:none;
+    box-shadow:0 0 6px 1px rgba(245,158,11,.4);
+  }
+}
 .tx-prose{
   display:flex;
   flex-direction:column;
