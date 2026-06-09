@@ -91,11 +91,24 @@ function StageBlock({
   // marks a terminal stage — an auditing stage whose report has landed.
   const hasText = stage.textLines.some((line) => line.length > 0)
   const settled = stage.audit != null
-  const isLiveTail = live && isLastStage && !settled && stage.running
+  // The common auditor runs concurrently with the continuity sidecar, which
+  // becomes the tail below it — so it can't use "lost the tail" as done. Its
+  // completion is its own report landing (settled); treat it as a live tail for
+  // streaming-activity + capsule purposes until then.
+  const awaitsSettle = stage.stage === 'auditing' && stage.agent === 'auditor'
+  const isLiveTail = live && (isLastStage || awaitsSettle) && !settled && stage.running
   const streamSize =
     stage.thinkingTokens + stage.textLines.reduce((sum, line) => sum + line.length, 0)
   const activity = useStreamingActivity(streamSize, isLiveTail)
-  const cap = capsuleState({ live, isLastStage, settled, running: stage.running, hasText, activity })
+  const cap = capsuleState({
+    live,
+    isLastStage,
+    settled,
+    running: stage.running,
+    hasText,
+    activity,
+    awaitsSettle,
+  })
 
   return (
     <section className="tx-stage-block" aria-label={`${stage.agent} ${stage.stage}`}>

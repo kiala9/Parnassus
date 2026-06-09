@@ -38,4 +38,28 @@ describe('capsuleState', () => {
   it('is done in replay (not live), regardless of activity', () => {
     expect(capsuleState({ ...base, live: false })).toEqual({ kind: 'done' })
   })
+
+  // The common auditor streams concurrently with the continuity sidecar, which
+  // becomes the visual tail (a later stage in the array). A self-settling stage
+  // must stay active until its OWN report lands — losing the tail to a
+  // concurrent sibling is NOT "done", or the auditor flips to 已完成 while its
+  // own 思考 count is still climbing.
+  it('keeps a self-settling stage active while unsettled, even after a concurrent sidecar took the tail', () => {
+    expect(capsuleState({ ...base, isLastStage: false, awaitsSettle: true })).toEqual({
+      kind: 'thinking',
+      activity: 'online',
+    })
+  })
+
+  it('is outputting for a self-settling stage that lost the tail but is streaming text', () => {
+    expect(
+      capsuleState({ ...base, isLastStage: false, awaitsSettle: true, hasText: true }),
+    ).toEqual({ kind: 'outputting', activity: 'online' })
+  })
+
+  it('marks a self-settling stage done once its report lands (settled), tail or not', () => {
+    expect(
+      capsuleState({ ...base, isLastStage: false, awaitsSettle: true, settled: true }),
+    ).toEqual({ kind: 'done' })
+  })
 })
