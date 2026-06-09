@@ -42,6 +42,18 @@ interface CallArtifacts {
   readonly cost: number | undefined
 }
 
+const STREAM_IDLE_TIMEOUT_MS = 180_000
+export const STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS = 5_000
+const STREAM_TERMINAL_SENTINEL_STOP_REASON =
+  'stream_settled_after_terminal_sentinel'
+
+class StreamStallError extends Error {
+  constructor(idleMs: number) {
+    super(`响应超时：${Math.round(idleMs / 1000)} 秒无输出，已中断`)
+    this.name = 'StreamStallError'
+  }
+}
+
 /**
  * P5-5 T7: detect 401 (auth) errors from pi-ai's complete/stream so
  * we can refresh the OAuth token and retry once.
@@ -395,23 +407,60 @@ export async function executeStreamWithInstrumentation(
   let text = ''
   let thinking = ''
   let recoveredMissingFinishReason = false
+  let settledAfterTerminalSentinel = false
+  let terminalSentinelSeen = false
+  const terminalSentinel = terminalSentinelForAgent(req.agent)
 
   try {
     throwIfAborted(req.signal)
+    const streamController = new AbortController()
+    const streamSignal = req.signal
+      ? AbortSignal.any([req.signal, streamController.signal])
+      : streamController.signal
+    const streamReq: AgentRuntimeRequest = {
+      ...req,
+      signal: streamSignal,
+    }
     const stream = piAi.stream(
       modelHandle.model,
-      toPiAiContext(req, modelHandle),
-      buildLlmCallOptions(modelHandle, req, modelHandle.apiKey),
+      toPiAiContext(streamReq, modelHandle),
+      buildLlmCallOptions(modelHandle, streamReq, modelHandle.apiKey),
     )
+    const iterator = stream[Symbol.asyncIterator]()
 
     let finalMessage: AssistantMessage | undefined
-    for await (const event of stream) {
+    for (;;) {
+      const idleMs = terminalSentinelSeen
+        ? STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS
+        : STREAM_IDLE_TIMEOUT_MS
+      const next = iterator.next()
+      next.catch(() => {}) // a raced-out provider may reject after we settle
+      const nextResult = await nextStreamEvent(next, req.signal, idleMs)
+      if (nextResult === 'timeout') {
+        streamController.abort()
+        const returned = iterator.return?.()
+        returned?.catch(() => {})
+        if (terminalSentinelSeen) {
+          settledAfterTerminalSentinel = true
+          break
+        }
+        throw new StreamStallError(idleMs)
+      }
+      if (nextResult.done) break
+
+      const event = nextResult.value
       throwIfAborted(req.signal)
 
       switch (event.type) {
         case 'text_delta': {
           text += event.delta
           callbacks.onTextDelta?.(event.delta)
+          if (
+            terminalSentinel !== undefined
+            && hasStandaloneTerminalSentinel(text, terminalSentinel)
+          ) {
+            terminalSentinelSeen = true
+          }
           throwIfAborted(req.signal)
           break
         }
@@ -470,7 +519,9 @@ export async function executeStreamWithInstrumentation(
     const content = text.length > 0 ? text : artifacts.content
     const degradedStopReason = finalMessage
       ? degradedProviderStopReason(finalMessage)
-      : 'stream_closed_without_done'
+      : settledAfterTerminalSentinel
+        ? STREAM_TERMINAL_SENTINEL_STOP_REASON
+        : 'stream_closed_without_done'
     const observedThinking =
       thinking.length > 0 || !finalMessage
         ? thinking
@@ -629,6 +680,40 @@ export async function executeStreamWithInstrumentation(
   }
 }
 
+async function nextStreamEvent<T>(
+  next: Promise<IteratorResult<T>>,
+  signal: AbortSignal | undefined,
+  idleMs: number,
+): Promise<IteratorResult<T> | 'timeout'> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let cleanupAbort: (() => void) | undefined
+  const timeout = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), idleMs)
+  })
+  const aborted = new Promise<never>((_, reject) => {
+    if (!signal) return
+    const onAbort = (): void => reject(makeAbortError())
+    if (signal.aborted) {
+      onAbort()
+      return
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    cleanupAbort = () => signal.removeEventListener('abort', onAbort)
+  })
+  try {
+    return await Promise.race([next, aborted, timeout])
+  } finally {
+    if (timer) clearTimeout(timer)
+    cleanupAbort?.()
+  }
+}
+
+function makeAbortError(): Error {
+  const err = new Error('aborted')
+  err.name = 'AbortError'
+  return err
+}
+
 function assertProviderResponseOk(response: AssistantMessage): void {
   if (response.stopReason !== 'error' && response.stopReason !== 'aborted') {
     return
@@ -641,6 +726,19 @@ function degradedProviderStopReason(
   response: AssistantMessage,
 ): string | undefined {
   return response.stopReason === 'length' ? response.stopReason : undefined
+}
+
+function terminalSentinelForAgent(
+  agent: AgentRuntimeRequest['agent'],
+): string | undefined {
+  if (agent === 'writer') return 'CHAPTER_END'
+  if (agent === 'reviser') return 'REVISION_END'
+  return undefined
+}
+
+function hasStandaloneTerminalSentinel(raw: string, tag: string): boolean {
+  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`^===\\s*${escaped}\\s*===\\s*$`, 'im').test(raw)
 }
 
 function degradedResultFields(

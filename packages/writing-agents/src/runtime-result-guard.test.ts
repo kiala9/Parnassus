@@ -98,7 +98,7 @@ function buildComposerOutput(): ComposerOutput {
   };
 }
 
-const WRITER_RESPONSE = [
+const INCOMPLETE_WRITER_RESPONSE = [
   "=== CHAPTER_TITLE ===",
   "半截章",
   "",
@@ -106,7 +106,17 @@ const WRITER_RESPONSE = [
   "这是一段被 runtime 标记为不完整的正文。",
 ].join("\n");
 
-const REVISER_RESPONSE = [
+const COMPLETE_WRITER_RESPONSE = [
+  "=== CHAPTER_TITLE ===",
+  "完整章",
+  "",
+  "=== CHAPTER_CONTENT ===",
+  "这是一段有结束哨兵的完整正文。",
+  "",
+  "=== CHAPTER_END ===",
+].join("\n");
+
+const INCOMPLETE_REVISER_RESPONSE = [
   "=== MODE_CONFIRMED ===",
   "instruct",
   "",
@@ -116,6 +126,21 @@ const REVISER_RESPONSE = [
   "这是一段被 runtime 标记为不完整的修订正文。",
   "",
   "=== NOTES ===",
+].join("\n");
+
+const COMPLETE_REVISER_RESPONSE = [
+  "=== MODE_CONFIRMED ===",
+  "instruct",
+  "",
+  "=== FIXED_ISSUES ===",
+  "",
+  "=== REVISED_CONTENT ===",
+  "这是一段有结束哨兵的完整修订正文。",
+  "",
+  "=== REVISION_END ===",
+  "",
+  "=== NOTES ===",
+  "- 可选旁注。",
 ].join("\n");
 
 describe("BaseAgent runtime result guards", () => {
@@ -142,7 +167,7 @@ describe("BaseAgent runtime result guards", () => {
     };
     const ctx = buildCtx(
       "writer",
-      runtimeResult(WRITER_RESPONSE, { status: "degraded" }),
+      runtimeResult(INCOMPLETE_WRITER_RESPONSE, { status: "degraded" }),
       "writing",
     );
 
@@ -162,12 +187,56 @@ describe("BaseAgent runtime result guards", () => {
     };
     const ctx = buildCtx(
       "reviser",
-      runtimeResult(REVISER_RESPONSE, { status: "degraded" }),
+      runtimeResult(INCOMPLETE_REVISER_RESPONSE, { status: "degraded" }),
       "revising",
     );
 
     await expect(agent.invoke(input, ctx)).rejects.toThrow(
       /reviser.*status.*degraded/i,
     );
+  });
+
+  it("accepts complete WriterAgent content when runtime reports stopReason=length", async () => {
+    const agent = new WriterAgent();
+    const input: WriterInput = {
+      context: buildComposerOutput(),
+      memo: "按 memo 写正文",
+      targetWords: 100,
+      softMin: 10,
+    };
+    const ctx = buildCtx(
+      "writer",
+      runtimeResult(COMPLETE_WRITER_RESPONSE, { stopReason: "length" }),
+      "writing",
+    );
+
+    const out = await agent.invoke(input, ctx);
+
+    expect(out.chapterTitle).toBe("完整章");
+    expect(out.chapterText).toBe("这是一段有结束哨兵的完整正文。");
+  });
+
+  it("accepts complete ReviserAgent content settled after terminal sentinel", async () => {
+    const agent = new ReviserAgent();
+    const input: ReviserInput = {
+      mode: "instruct",
+      instruction: "压缩一点",
+      chapterText: "原文。",
+      chapterNumber: 1,
+      chapterTitle: "测试章",
+    };
+    const ctx = buildCtx(
+      "reviser",
+      runtimeResult(COMPLETE_REVISER_RESPONSE, {
+        status: "degraded",
+        stopReason: "stream_settled_after_terminal_sentinel",
+      }),
+      "revising",
+    );
+
+    const out = await agent.invoke(input, ctx);
+
+    expect(out.revisedText).toBe("这是一段有结束哨兵的完整修订正文。");
+    expect(out.notes).toEqual(["可选旁注。"]);
   });
 });

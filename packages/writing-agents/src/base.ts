@@ -186,6 +186,9 @@ export abstract class BaseAgent<TIn, TOut>
     const metadata = result as AgentRuntimeResult & RuntimeResultMetadata;
     const stopReason = metadata.stopReason?.toLowerCase();
     if (stopReason === "length") {
+      if (this.hasRecoverableProseTerminalSentinel(result.content, stopReason)) {
+        return;
+      }
       throw new Error(
         `${this.name}: runtime result rejected (stopReason=${metadata.stopReason})`,
       );
@@ -196,10 +199,22 @@ export abstract class BaseAgent<TIn, TOut>
       (this.name === "writer" || this.name === "reviser")
       && status === "degraded"
     ) {
+      if (this.hasRecoverableProseTerminalSentinel(result.content, stopReason)) {
+        return;
+      }
       throw new Error(
         `${this.name}: runtime result rejected (status=${metadata.status})`,
       );
     }
+  }
+
+  private hasRecoverableProseTerminalSentinel(
+    raw: string,
+    stopReason: string | undefined,
+  ): boolean {
+    if (!isRecoverableProseStopReason(stopReason)) return false;
+    const endTag = proseEndTagForAgent(this.name);
+    return endTag !== undefined && hasStandaloneSectionTag(raw, endTag);
   }
 
   protected loadOwnPrompt(): LoadedPrompt {
@@ -346,6 +361,23 @@ function findStandaloneSectionTag(
   const match = raw.match(pattern);
   if (match?.index === undefined) return null;
   return { index: match.index, text: match[0] };
+}
+
+function hasStandaloneSectionTag(raw: string, tag: string): boolean {
+  return findStandaloneSectionTag(raw, tag) !== null;
+}
+
+function proseEndTagForAgent(agent: AgentName): string | undefined {
+  if (agent === "writer") return "CHAPTER_END";
+  if (agent === "reviser") return "REVISION_END";
+  return undefined;
+}
+
+function isRecoverableProseStopReason(stopReason: string | undefined): boolean {
+  return stopReason === "length"
+    || stopReason === "missing_finish_reason"
+    || stopReason === "stream_closed_without_done"
+    || stopReason === "stream_settled_after_terminal_sentinel";
 }
 
 function findNextStandaloneSectionTag(

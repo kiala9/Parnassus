@@ -5,6 +5,7 @@ import {
   buildLlmCallOptions,
   executeStreamWithInstrumentation,
   executeWithInstrumentation,
+  STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS,
 } from './pi-runner.js'
 import type { AgentRuntimeRequest } from './agent-runtime.js'
 import type {
@@ -127,6 +128,7 @@ function responseWithToolCall(name: string, args: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  vi.useRealTimers()
   piAiMocks.calculateCost.mockReset()
   piAiMocks.complete.mockReset()
   piAiMocks.getModel.mockReset()
@@ -683,6 +685,53 @@ describe('executeStreamWithInstrumentation', () => {
     expect(llmCall).toMatchObject({
       status: 'degraded',
       stopReason: 'stream_closed_without_done',
+    })
+  })
+
+  it('settles prose streams shortly after a terminal sentinel even when upstream never sends done', async () => {
+    vi.useFakeTimers()
+    const { bus, events } = makeBus()
+    const raw = [
+      '=== MODE_CONFIRMED ===',
+      'auto',
+      '',
+      '=== FIXED_ISSUES ===',
+      'aud-1',
+      '',
+      '=== REVISED_CONTENT ===',
+      '修订后的正文。',
+      '',
+      '=== REVISION_END ===',
+      '',
+      '=== NOTES ===',
+      '- 已完成。',
+    ].join('\n')
+    const fakeStream = async function* () {
+      yield { type: 'text_delta', delta: raw } as const
+      await new Promise<never>(() => {})
+    }
+    piAiMocks.stream.mockImplementation(() => fakeStream())
+
+    const promise = executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ agent: 'reviser', stage: 'revising' }),
+      {},
+    )
+
+    await vi.advanceTimersByTimeAsync(STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS + 1)
+    const result = await promise
+
+    expect(result).toMatchObject({
+      content: raw,
+      status: 'degraded',
+      stopReason: 'stream_settled_after_terminal_sentinel',
+    })
+    const llmCall = events.find((event) => event.type === 'llm.call')
+    expect(llmCall).toMatchObject({
+      status: 'degraded',
+      stopReason: 'stream_settled_after_terminal_sentinel',
     })
   })
 
