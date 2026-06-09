@@ -19,6 +19,7 @@ import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
 import { useBook } from './hooks/use-book'
 import { useBeginChapter, type RunState } from './hooks/use-begin-chapter'
+import { shouldResetOnDismiss } from './utils/dismiss-policy'
 import { useLiveRunAutoOpen } from './hooks/use-live-run-auto-open'
 import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useRuns } from './hooks/use-runs'
@@ -395,7 +396,9 @@ function AppContent() {
           onAbort={() => void abort()}
           onDismiss={() => {
             setDrawerVisible(false)
-            reset()
+            // Preserve a still-parked run so reopening restores its gate; only
+            // clear when the run is already terminal (dismiss → notifications).
+            if (shouldResetOnDismiss(runState.status)) reset()
           }}
           onResolveStoryConflict={(warningId, action) =>
             void resolveStoryConflict(warningId, action)
