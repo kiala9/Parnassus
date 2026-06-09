@@ -106,6 +106,54 @@ describe('RunRecorder', () => {
     expect((streams[1]!.payload as { seq: number }).seq).toBe(1)
   })
 
+  it('flushes the pending segment on agent change so concurrent same-phase auditors do not bleed', () => {
+    // The common auditor ('auditor') and the continuity sidecar
+    // ('auditor-consistency') stream the SAME phase ('auditing') and the same
+    // kind ('thinking') concurrently — only the agent differs. With a deferred
+    // (throttled) flush their deltas interleave inside one window; the recorder
+    // must segment by agent or the sidecar's reasoning gets attributed to the
+    // common auditor (or vice versa), corrupting both the live stream and the
+    // archive. Repro the throttle window with a deferred flush we trigger by hand.
+    const store = new InMemoryRunArchiveStore()
+    const broadcasts: Array<{ channel: string; payload: unknown }> = []
+    // Holder (not a bare `let`) so TS keeps the call signature — closure
+    // assignments otherwise narrow the variable to `never` at the call site.
+    const deferred: { flush: (() => void) | null } = { flush: null }
+    const rec = new RunRecorder({
+      runId: 'r1',
+      chapter: 12,
+      bookId: 'b1',
+      store,
+      broadcast: (channel, payload) => broadcasts.push({ channel, payload }),
+      now: () => 1000,
+      scheduleFlush: (fn) => {
+        deferred.flush = fn
+        return 0 as unknown as NodeJS.Timeout
+      },
+      clearFlush: () => {
+        deferred.flush = null
+      },
+    })
+    rec.begin()
+    rec.record({ agent: 'auditor', stage: 'auditing', kind: 'thinking', delta: 'AAAA' })
+    rec.record({ agent: 'auditor-consistency', stage: 'auditing', kind: 'thinking', delta: 'BBBB' })
+    deferred.flush?.()
+
+    const streamed = broadcasts
+      .filter((b) => b.channel === 'event:pipeline-stream')
+      .map((b) => b.payload as { agent: string; delta: string })
+    const byAgent = (agent: string) =>
+      streamed.filter((s) => s.agent === agent).map((s) => s.delta).join('')
+    expect(byAgent('auditor')).toBe('AAAA')
+    expect(byAgent('auditor-consistency')).toBe('BBBB')
+
+    const deltas = store
+      .readEvents('r1')
+      .filter((e): e is Extract<RunArchiveEvent, { type: 'delta' }> => e.type === 'delta')
+    expect(deltas.find((d) => d.agent === 'auditor')?.text).toBe('AAAA')
+    expect(deltas.find((d) => d.agent === 'auditor-consistency')?.text).toBe('BBBB')
+  })
+
   it('finalize force-flushes, writes run-ended + meta totals + done broadcast', () => {
     const { store, broadcasts, rec, tick } = setup()
     rec.begin()

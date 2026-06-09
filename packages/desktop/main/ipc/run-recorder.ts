@@ -162,7 +162,19 @@ export class RunRecorder {
 
   record(d: AgentDelta): void {
     try {
-      if (this.pending && (this.pending.stage !== d.stage || this.pending.kind !== d.kind)) {
+      // Flush on stage, AGENT, or kind change. The agent check matters when two
+      // agents share a phase concurrently — the common auditor ('auditor') and
+      // the continuity sidecar ('auditor-consistency') both stream 'auditing'
+      // 'thinking' deltas at once. Without it the second agent's deltas append
+      // to the first's pending segment and inherit the wrong agent tag, so the
+      // sidecar's reasoning lands on the common-auditor capsule (and vice versa)
+      // in both the live stream and the archive.
+      if (
+        this.pending &&
+        (this.pending.stage !== d.stage ||
+          this.pending.agent !== d.agent ||
+          this.pending.kind !== d.kind)
+      ) {
         this.flush()
       }
       if (!this.pending) {
