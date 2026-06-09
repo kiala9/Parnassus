@@ -138,7 +138,14 @@ export function buildResumeFromCheckpoints(
     | undefined;
   const extractorProduct = product("extractor-output");
   const reconcilerProduct = product("reconciler-proposal") as StatePatchProposal | undefined;
-  const auditProduct = product("audit-report") as AuditReport | undefined;
+  const recoveryReviseInput = fromStage === "revising"
+    ? revisingRecoveryInputFromGateSurface(meta.staged?.gateSurface)
+    : undefined;
+  const auditProduct = (
+    product("audit-report") as AuditReport | undefined
+  )
+    ?? latestAuditReportFromEvents(store, runId, meta.chapter)
+    ?? auditReportFromRecoveryReviseInput(runId, meta.chapter, recoveryReviseInput);
 
   const need = (cond: boolean, what: string): void => {
     if (!cond) {
@@ -228,8 +235,61 @@ export function buildResumeFromCheckpoints(
     rehydrate,
     products,
     ...(fromStage === "revising"
-      ? { recoveryReviseInput: revisingRecoveryInputFromGateSurface(meta.staged?.gateSurface) }
+      ? { recoveryReviseInput }
       : {}),
+  };
+}
+
+function latestAuditReportFromEvents(
+  store: RunArchiveStore,
+  runId: string,
+  chapter: number,
+): AuditReport | undefined {
+  let latest: AuditReport | undefined;
+  for (const event of store.readEvents(runId)) {
+    if (event.type === "audit-report" && event.report.chapter === chapter) {
+      latest = event.report;
+    }
+  }
+  return latest;
+}
+
+function auditReportFromRecoveryReviseInput(
+  runId: string,
+  chapter: number,
+  input: unknown,
+): AuditReport | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const record = input as {
+    mode?: unknown;
+    issues?: unknown;
+    instruction?: unknown;
+  };
+  if (typeof record.mode !== "string") return undefined;
+  if (record.mode === "instruct" && typeof record.instruction !== "string") {
+    return undefined;
+  }
+  const issues = Array.isArray(record.issues)
+    ? record.issues as AuditReport["issues"]
+    : [];
+  return {
+    reportId: `recovered-revising-audit:${runId}`,
+    generatedAt: new Date(0).toISOString(),
+    chapter,
+    passed: !issues.some((issue) => issue.severity === "block"),
+    issues,
+    summary: "Recovered from staged reviser input because audit checkpoint was unavailable.",
+    generatedBy: {
+      agent: { name: "auditor", version: "recovered" },
+      promptRef: {
+        agent: "auditor",
+        version: "recovered",
+        language: "zh",
+        domain: "webnovel",
+      },
+      model: "recovered",
+      provider: "archive",
+    },
   };
 }
 

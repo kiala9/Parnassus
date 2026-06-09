@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryRunArchiveStore } from "@muses/writing-core";
+import type { AuditIssue, AuditReport } from "@muses/writing-contracts";
 import {
   latestCheckpoint,
   buildResumeFromCheckpoints,
@@ -43,6 +44,38 @@ function seedRun(store: InMemoryRunArchiveStore, runId: string): void {
   write("chapter-draft", "writing", 1, { chapterTitle: "T", chapterText: "正文草稿" });
   write("extractor-output", "extracting", 1, { candidates: [] });
   write("reconciler-proposal", "reconciling", 1, { proposalId: "p1", jsonDelta: {} });
+}
+
+function auditReport(issues: AuditIssue[] = []): AuditReport {
+  return {
+    reportId: "audit-1",
+    generatedAt: "2026-06-09T00:00:00.000Z",
+    chapter: 12,
+    passed: !issues.some((issue) => issue.severity === "block"),
+    overallScore: issues.length === 0 ? 90 : 72,
+    issues,
+    summary: issues.length === 0 ? "ok" : "needs revise",
+    generatedBy: {
+      agent: { name: "auditor", version: "1" },
+      promptRef: {
+        agent: "auditor",
+        version: "1",
+        language: "zh",
+        domain: "webnovel",
+      },
+      model: "m",
+      provider: "p",
+    },
+  };
+}
+
+function auditIssue(id = "i1"): AuditIssue {
+  return {
+    id,
+    severity: "warn",
+    dimension: "continuity",
+    description: "fix this",
+  };
 }
 
 describe("latestCheckpoint", () => {
@@ -215,6 +248,61 @@ describe("buildResumeFromCheckpoints", () => {
     });
 
     expect(() => buildResumeFromCheckpoints(store, runId, "revising")).toThrow(/checkpoint.*plan/i);
+  });
+
+  it("recovers revising retry audit report from run events when the checkpoint is missing", () => {
+    const store = new InMemoryRunArchiveStore();
+    const runId = "r4";
+    seedRun(store, runId);
+    store.finalizeRun({
+      ...store.readMeta(runId),
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "revising",
+        recoverable: true,
+        availableActions: ["resume", "retry", "purge"],
+      },
+    });
+    const report = auditReport([auditIssue()]);
+    store.appendEvent(runId, { type: "audit-report", t: 10, report });
+
+    const resume = buildResumeFromCheckpoints(store, runId, "revising");
+
+    expect(resume.rehydrate.auditReport?.reportId).toBe("audit-1");
+    expect(resume.rehydrate.auditReport?.issues.map((issue) => issue.id)).toEqual(["i1"]);
+  });
+
+  it("recovers revising retry audit report from staged recovery revise input", () => {
+    const store = new InMemoryRunArchiveStore();
+    const runId = "r5";
+    seedRun(store, runId);
+    const issue = auditIssue("selected-1");
+    store.finalizeRun({
+      ...store.readMeta(runId),
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "revising",
+        recoverable: true,
+        availableActions: ["resume", "retry", "purge"],
+        gateSurface: {
+          kind: "revising-recovery",
+          reviseInput: {
+            mode: "auto",
+            issues: [issue],
+            chapterText: "正文草稿",
+            chapterNumber: 12,
+            chapterTitle: "T",
+          },
+        },
+      },
+    });
+
+    const resume = buildResumeFromCheckpoints(store, runId, "revising");
+
+    expect(resume.rehydrate.auditReport?.reportId).toBe("recovered-revising-audit:r5");
+    expect(resume.rehydrate.auditReport?.issues).toEqual([issue]);
   });
 });
 
