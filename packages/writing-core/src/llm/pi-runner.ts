@@ -42,17 +42,15 @@ interface CallArtifacts {
   readonly cost: number | undefined
 }
 
-const STREAM_IDLE_TIMEOUT_MS = 180_000
-export const STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS = 5_000
+// Only a POST-terminal-sentinel settle timeout — there is deliberately no
+// generic pre-sentinel idle timeout. Buffered / slow-reasoning providers can
+// stream nothing for minutes (no token until the end, or a long first-token
+// gap), so a generic idle throw force-killed healthy streams across providers.
+// 30s lets delayed tail sections (e.g. reviser NOTES after REVISION_END) land
+// while still settling a prose call whose provider never sends 'done'.
+export const STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS = 30_000
 const STREAM_TERMINAL_SENTINEL_STOP_REASON =
   'stream_settled_after_terminal_sentinel'
-
-class StreamStallError extends Error {
-  constructor(idleMs: number) {
-    super(`响应超时：${Math.round(idleMs / 1000)} 秒无输出，已中断`)
-    this.name = 'StreamStallError'
-  }
-}
 
 /**
  * P5-5 T7: detect 401 (auth) errors from pi-ai's complete/stream so
@@ -430,21 +428,23 @@ export async function executeStreamWithInstrumentation(
 
     let finalMessage: AssistantMessage | undefined
     for (;;) {
+      // No pre-sentinel idle timeout (undefined → only race next vs abort).
+      // The settle timeout applies ONLY once a terminal sentinel has been seen.
       const idleMs = terminalSentinelSeen
         ? STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS
-        : STREAM_IDLE_TIMEOUT_MS
+        : undefined
       const next = iterator.next()
       next.catch(() => {}) // a raced-out provider may reject after we settle
       const nextResult = await nextStreamEvent(next, req.signal, idleMs)
       if (nextResult === 'timeout') {
+        // Reachable only post-sentinel: settle the prose call even if upstream
+        // never sends 'done' (the original e054f42a fix), without killing
+        // buffered/slow streams that simply haven't emitted the sentinel yet.
         streamController.abort()
         const returned = iterator.return?.()
         returned?.catch(() => {})
-        if (terminalSentinelSeen) {
-          settledAfterTerminalSentinel = true
-          break
-        }
-        throw new StreamStallError(idleMs)
+        settledAfterTerminalSentinel = true
+        break
       }
       if (nextResult.done) break
 
@@ -683,13 +683,17 @@ export async function executeStreamWithInstrumentation(
 async function nextStreamEvent<T>(
   next: Promise<IteratorResult<T>>,
   signal: AbortSignal | undefined,
-  idleMs: number,
+  idleMs: number | undefined,
 ): Promise<IteratorResult<T> | 'timeout'> {
   let timer: ReturnType<typeof setTimeout> | undefined
   let cleanupAbort: (() => void) | undefined
-  const timeout = new Promise<'timeout'>((resolve) => {
-    timer = setTimeout(() => resolve('timeout'), idleMs)
-  })
+  // No idle timeout when idleMs is undefined — race only next vs abort.
+  const timeout =
+    idleMs === undefined
+      ? undefined
+      : new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), idleMs)
+        })
   const aborted = new Promise<never>((_, reject) => {
     if (!signal) return
     const onAbort = (): void => reject(makeAbortError())
@@ -701,7 +705,9 @@ async function nextStreamEvent<T>(
     cleanupAbort = () => signal.removeEventListener('abort', onAbort)
   })
   try {
-    return await Promise.race([next, aborted, timeout])
+    const racers: Array<Promise<IteratorResult<T> | 'timeout' | never>> = [next, aborted]
+    if (timeout) racers.push(timeout)
+    return await Promise.race(racers)
   } finally {
     if (timer) clearTimeout(timer)
     cleanupAbort?.()

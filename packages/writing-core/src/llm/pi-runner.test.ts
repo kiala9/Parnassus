@@ -735,6 +735,65 @@ describe('executeStreamWithInstrumentation', () => {
     })
   })
 
+  it('does not stall a buffered prose stream whose first event arrives long after the old 180s threshold', async () => {
+    vi.useFakeTimers()
+    const { bus } = makeBus()
+    const fakeStream = async function* () {
+      // Buffered / slow-reasoning provider: no stream events for 200s (past the
+      // old generic 180s idle timeout), then the full content at once.
+      await new Promise((resolve) => setTimeout(resolve, 200_000))
+      yield { type: 'text_delta', delta: '迟到但完整的正文。' } as const
+    }
+    piAiMocks.stream.mockImplementation(() => fakeStream())
+
+    const promise = executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ agent: 'writer', stage: 'writing' }),
+      {},
+    )
+    await vi.advanceTimersByTimeAsync(200_001)
+    const result = await promise
+    expect(result.content).toContain('迟到但完整的正文')
+  })
+
+  it('does not truncate reviser NOTES that arrive after the terminal sentinel within the settle window', async () => {
+    vi.useFakeTimers()
+    const { bus } = makeBus()
+    const head = [
+      '=== MODE_CONFIRMED ===',
+      'auto',
+      '',
+      '=== FIXED_ISSUES ===',
+      'aud-1',
+      '',
+      '=== REVISED_CONTENT ===',
+      '正文。',
+      '',
+      '=== REVISION_END ===',
+      '',
+    ].join('\n')
+    const fakeStream = async function* () {
+      yield { type: 'text_delta', delta: head } as const
+      // NOTES land 10s after REVISION_END — must stay inside the settle window.
+      await new Promise((resolve) => setTimeout(resolve, 10_000))
+      yield { type: 'text_delta', delta: '\n=== NOTES ===\n- 延迟到达的备注。' } as const
+    }
+    piAiMocks.stream.mockImplementation(() => fakeStream())
+
+    const promise = executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ agent: 'reviser', stage: 'revising' }),
+      {},
+    )
+    await vi.advanceTimersByTimeAsync(STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS + 11_000)
+    const result = await promise
+    expect(result.content).toContain('延迟到达的备注')
+  })
+
   it('throws AbortError when signal aborts mid-stream', async () => {
     const { bus, events } = makeBus()
     const fakeStream = async function* () {
