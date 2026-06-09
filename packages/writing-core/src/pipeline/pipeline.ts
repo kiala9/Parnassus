@@ -2358,12 +2358,18 @@ export class Pipeline {
     extractorCandidates?: unknown;
     proposal: unknown;
     audit: AuditReport;
+    continuity?: ContinuityAuditReview;
   }): void {
     this.latestChapterText = snapshot.chapterText;
     this.latestExtractorCandidates = snapshot.extractorCandidates;
     this.pendingProposal = snapshot.proposal as StatePatchProposal;
     this.pendingAudit = snapshot.audit;
     this.clearPendingContinuityGate();
+    // Restore this draft's continuity gate (issues + acceptances) if it had one,
+    // so 回到上一稿/最优稿 brings the gate back instead of dropping it.
+    if (snapshot.continuity !== undefined) {
+      this.pendingContinuityAudit = snapshot.continuity;
+    }
     this.sm.forceTo("awaiting_decisions", { chapter: this.chapter() });
   }
 

@@ -1371,8 +1371,8 @@ function makeFullChapterPipeline(options: {
       transitionTo('awaiting_review')
       return result
     }),
-    loadRevisionSnapshot: vi.fn((_snapshot: unknown) => {
-      pendingContinuityAudit = undefined
+    loadRevisionSnapshot: vi.fn((snapshot: { continuity?: ContinuityAuditReview }) => {
+      pendingContinuityAudit = snapshot.continuity
       pendingContinuityFailure = undefined
       requiresSecondConfirmation = false
       currentCandidateToken = undefined
@@ -1864,6 +1864,59 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const afterRevert = continuityBroadcasts().slice(beforeCount)
     expect(afterRevert.some((p) => p?.pending == null)).toBe(true)
+  })
+
+  it("restores the accepted continuity review after revert", async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+      isContinuityAuditDue: () => true,
+      sidecarGate: {
+        pendingAudit: blockedContinuityReview({
+          reviewId: 'ca-round-0',
+          acceptances: [],
+          issues: [
+            {
+              id: 'ci-1',
+              severity: 'block',
+              kind: 'direct_contradiction',
+              title: 'round 0 blocker',
+              description: 'needs author acceptance',
+              evidence: [{ chapter: 12, source: 'chapter', quote: 'old draft' }],
+              suggestedAction: 'accept or revise',
+            },
+          ],
+        }),
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+
+    await handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'accept-issue',
+      issueId: 'ci-1',
+    })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, {
+      runId,
+      action: "run",
+      selectedIssueIds: ['b1'],
+    })
+    await waitForReviseCall(pipeline)
+    await waitForNthReviseGatePending(3)
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "revert" })
+    await waitForNthReviseGatePending(4)
+
+    const gate = findLastBroadcastPayload('event:continuity-audit-gate')
+    const pending = gate?.pending as { acceptances?: { issueId: string }[] } | undefined
+    expect(pending?.acceptances?.some((acceptance) => acceptance.issueId === 'ci-1')).toBe(true)
   })
 
   it("delegates a continuity issue to the reviser and rebuilds both gate surfaces", async () => {

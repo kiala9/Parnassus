@@ -323,6 +323,53 @@ describe("Pipeline continuity gate scheduling (Ship 3.2)", () => {
   });
 });
 
+describe("Pipeline.loadRevisionSnapshot continuity restore", () => {
+  it("loadRevisionSnapshot restores a snapshot's continuity review and its acceptances", () => {
+    const pipeline = buildPipeline({
+      initialState: stateAt(3, 0),
+      intervalChapters: 1,
+    });
+    parkAtDecisions(pipeline, 3);
+    const review: ContinuityAuditReview = {
+      ...makeContinuityReview({ from: 1, to: 3 }, [makeIssue("ci-1", "block")]),
+      reviewId: "rv-1",
+      acceptances: [
+        {
+          issueId: "ci-1",
+          decision: "accepted",
+          acceptedAtChapter: 3,
+          createdAt: "2026-06-09T00:00:00.000Z",
+        },
+      ],
+    };
+
+    pipeline.loadRevisionSnapshot({
+      chapterText: "t",
+      proposal: makeProposal(3),
+      audit: makeAuditReport(3),
+      continuity: review,
+    });
+
+    expect(pipeline.continuitySettled()).toBe(true);
+  });
+
+  it("loadRevisionSnapshot clears continuity when the snapshot has none", () => {
+    const pipeline = buildPipeline({
+      initialState: stateAt(3, 0),
+      intervalChapters: 1,
+    });
+    parkAtDecisions(pipeline, 3);
+
+    pipeline.loadRevisionSnapshot({
+      chapterText: "t",
+      proposal: makeProposal(3),
+      audit: makeAuditReport(3),
+    });
+
+    expect(pipeline.continuitySettled()).toBe(false);
+  });
+});
+
 describe("Pipeline.runContinuityGate (Ship 3.3)", () => {
   it("returns unblocked and stays at decisions when the auditor has no block or warn issues", async () => {
     const registry = new AgentRegistry();
