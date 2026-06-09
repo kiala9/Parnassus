@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { ReviseGate } from './ReviseGate'
+import { __resetGateDraftStore } from '../../hooks/use-gate-draft'
+
+beforeEach(() => __resetGateDraftStore())
 
 afterEach(() => {
   cleanup()
@@ -31,37 +34,37 @@ const PASSING_REPORT = {
 
 describe('ReviseGate', () => {
   it('renders the audit summary with total issue count', () => {
-    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
     expect(screen.getByText(/共 3 个 issue/)).toBeInTheDocument()
   })
 
   it('renders module results with passed/failed indicators', () => {
-    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
     expect(screen.getByText('pacing')).toBeInTheDocument()
     expect(screen.getByText('voice')).toBeInTheDocument()
   })
 
   it('renders the new button label 接受现稿 (NOT 跳过)', () => {
-    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
     expect(screen.getByText('接受现稿')).toBeInTheDocument()
     expect(screen.queryByText('跳过')).not.toBeInTheDocument()
   })
 
   it('renders the 运行 Revise button', () => {
-    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
     expect(screen.getByText('运行 Revise')).toBeInTheDocument()
   })
 
   it('calls onResolve with "skip" when 接受现稿 is clicked', () => {
     const onResolve = vi.fn()
-    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={onResolve} />)
+    render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={onResolve} />)
     fireEvent.click(screen.getByText('接受现稿'))
     expect(onResolve).toHaveBeenCalledWith('skip')
   })
 
   it('calls onResolve with "run" when 运行 Revise is clicked', () => {
     const onResolve = vi.fn()
-    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={onResolve} />)
+    render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={onResolve} />)
     fireEvent.click(screen.getByText('运行 Revise'))
     expect(onResolve).toHaveBeenCalledWith('run', undefined)
   })
@@ -70,6 +73,7 @@ describe('ReviseGate', () => {
     const onOpenComments = vi.fn()
     render(
       <ReviseGate
+        runId="run-test"
         auditReport={SAMPLE_REPORT as any}
         onResolve={() => {}}
         onOpenComments={onOpenComments}
@@ -83,23 +87,23 @@ describe('ReviseGate', () => {
 
   // revise-loop v2: verdict clarity + revert
   it('shows a ✓ 通过 verdict when the audit passed (no 硬伤)', () => {
-    render(<ReviseGate auditReport={PASSING_REPORT as any} onResolve={() => {}} />)
+    render(<ReviseGate runId="run-test" auditReport={PASSING_REPORT as any} onResolve={() => {}} />)
     expect(screen.getByText(/✓ 通过/)).toBeInTheDocument()
   })
 
   it('shows ✗ 未通过 + 硬伤数 when the audit failed', () => {
-    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
     expect(screen.getByText(/✗ 未通过 · 1 硬伤/)).toBeInTheDocument()
   })
 
   it('does NOT offer 回到上一稿 when there is no previous round', () => {
-    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
     expect(screen.queryByText('回到上一稿')).not.toBeInTheDocument()
   })
 
   it('offers 回到上一稿 + a degraded-trend note when a previous round was better', () => {
     const withPrev = { ...SAMPLE_REPORT, prev: { overallScore: 90, blockCount: 0 } }
-    render(<ReviseGate auditReport={withPrev as any} onResolve={() => {}} />)
+    render(<ReviseGate runId="run-test" auditReport={withPrev as any} onResolve={() => {}} />)
     expect(screen.getByText('回到上一稿')).toBeInTheDocument()
     // block 0 → 1 (and 90 → 78) ⇒ flagged as "改稿后审稿变差"
     expect(screen.getByText(/改稿后审稿变差/)).toBeInTheDocument()
@@ -108,19 +112,20 @@ describe('ReviseGate', () => {
   it('calls onResolve with "revert" when 回到上一稿 is clicked', () => {
     const onResolve = vi.fn()
     const withPrev = { ...SAMPLE_REPORT, prev: { overallScore: 90, blockCount: 0 } }
-    render(<ReviseGate auditReport={withPrev as any} onResolve={onResolve} />)
+    render(<ReviseGate runId="run-test" auditReport={withPrev as any} onResolve={onResolve} />)
     fireEvent.click(screen.getByText('回到上一稿'))
     expect(onResolve).toHaveBeenCalledWith('revert')
   })
 
   it('does NOT offer 回到最优稿 when there is no better earlier round', () => {
-    render(<ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
+    render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />)
     expect(screen.queryByText(/回到最优稿/)).not.toBeInTheDocument()
   })
 
   it('disables 接受现稿 and shows hint when continuity is not settled', () => {
     render(
       <ReviseGate
+        runId="run-test"
         auditReport={SAMPLE_REPORT as any}
         continuitySettled={false}
         onResolve={() => {}}
@@ -134,6 +139,7 @@ describe('ReviseGate', () => {
   it('shows a waiting-for-continuity hint when the continuity audit has not returned yet', () => {
     render(
       <ReviseGate
+        runId="run-test"
         auditReport={SAMPLE_REPORT as any}
         continuitySettled={false}
         continuityGatePending={false}
@@ -150,6 +156,7 @@ describe('ReviseGate', () => {
   it('keeps the handle-continuity hint when a continuity gate is pending above', () => {
     render(
       <ReviseGate
+        runId="run-test"
         auditReport={SAMPLE_REPORT as any}
         continuitySettled={false}
         continuityGatePending={true}
@@ -166,6 +173,7 @@ describe('ReviseGate', () => {
     const onResolve = vi.fn()
     render(
       <ReviseGate
+        runId="run-test"
         auditReport={SAMPLE_REPORT as any}
         continuitySettled={true}
         onResolve={onResolve}
@@ -189,6 +197,7 @@ describe('ReviseGate', () => {
     it('renders checkboxes with block and warn pre-checked, info unchecked by default', () => {
       render(
         <ReviseGate
+          runId="run-test"
           auditReport={SAMPLE_REPORT as any}
           reviseIssues={[
             makeIssue('a', 'block'),
@@ -209,6 +218,7 @@ describe('ReviseGate', () => {
     it('defaults to ALL checked for info-only audits (D2)', () => {
       render(
         <ReviseGate
+          runId="run-test"
           auditReport={SAMPLE_REPORT as any}
           reviseIssues={[makeIssue('a', 'info'), makeIssue('b', 'info')]}
           onResolve={() => {}}
@@ -224,6 +234,7 @@ describe('ReviseGate', () => {
       const onResolve = vi.fn()
       render(
         <ReviseGate
+          runId="run-test"
           auditReport={SAMPLE_REPORT as any}
           reviseIssues={[makeIssue('a', 'block'), makeIssue('b', 'info')]}
           onResolve={onResolve}
@@ -242,6 +253,7 @@ describe('ReviseGate', () => {
     it('falls back to read-only .rev-issues when reviseIssues is empty', () => {
       const { container } = render(
         <ReviseGate
+          runId="run-test"
           auditReport={SAMPLE_REPORT as any}
           reviseIssues={[]}
           onResolve={() => {}}
@@ -254,7 +266,7 @@ describe('ReviseGate', () => {
 
     it('falls back to read-only .rev-issues when reviseIssues is omitted', () => {
       const { container } = render(
-        <ReviseGate auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />,
+        <ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={() => {}} />,
       )
       expect(container.querySelector('.rev-issues')).toBeInTheDocument()
       expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
@@ -265,6 +277,7 @@ describe('ReviseGate', () => {
     it('renders the ✎ 改本章 tag for userAdded issues and default-checks them', () => {
       render(
         <ReviseGate
+          runId="run-test"
           auditReport={SAMPLE_REPORT as any}
           reviseIssues={[
             {
@@ -286,6 +299,7 @@ describe('ReviseGate', () => {
     it('renders the ✎ 连续性 tag for delegated continuity_patch issues and default-checks them', () => {
       render(
         <ReviseGate
+          runId="run-test"
           auditReport={SAMPLE_REPORT as any}
           reviseIssues={[
             {
@@ -313,7 +327,7 @@ describe('ReviseGate', () => {
       prev: { overallScore: 70, blockCount: 2 },
       best: { overallScore: 90, blockCount: 0 },
     }
-    render(<ReviseGate auditReport={withBest as any} onResolve={onResolve} />)
+    render(<ReviseGate runId="run-test" auditReport={withBest as any} onResolve={onResolve} />)
     const btn = screen.getByText(/回到最优稿/)
     expect(btn).toHaveTextContent('90分')
     fireEvent.click(btn)

@@ -359,6 +359,7 @@ function ChapterRunView({
         state.reviseGate &&
         state.phase !== 'awaiting_continuity_acceptance' && (
         <ReviseGate
+          runId={state.runId || ''}
           auditReport={state.reviseGate.auditReport}
           reviseIssues={state.reviseGate.reviseIssues}
           continuitySettled={state.reviseGate.continuitySettled ?? true}
