@@ -254,6 +254,63 @@ describe('ProseBoard locate button', () => {
     const line = document.querySelector('[data-tx-line="2"]')
     expect(line).toHaveClass('tx-line-flash')
   })
+
+  it('re-anchors by newSnippet against the committed text, beating a stale lineStart, and excludes finish_revision from counts', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    readAttempt.mockResolvedValue({
+      attemptId: 'attempt-000002',
+      revision: 'sha256:b',
+      text: '开头一行\n新插入的一行\n中间一行\n火把光从窑口晃进来',
+    })
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: [
+            {
+              attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+              status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+            },
+            {
+              attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+              status: 'committed', label: '稿2', issueIds: [], revision: 'sha256:b',
+              parentAttemptId: 'attempt-000001',
+            },
+          ],
+          headAttemptId: 'attempt-000002',
+          editOps: {
+            'attempt-000002': [
+              {
+                opId: 'op-1', seq: 2, attemptId: 'attempt-000002', state: 'applied',
+                tool: 'replace_range', issueIds: ['issue-1'], summary: '改火把段',
+                // baseline 行号已因前面插入漂移：真实文本在第 4 行
+                range: { baselineRevision: 'sha256:a', lineStart: 3, lineEnd: 3, charStart: 0, charEnd: 4 },
+                newSnippet: '火把光从窑口晃进来',
+              },
+              {
+                opId: 'op-finish', seq: 3, attemptId: 'attempt-000002', state: 'applied',
+                tool: 'finish_revision', issueIds: ['issue-1'], summary: '',
+              },
+            ],
+          },
+        })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByText('火把光从窑口晃进来')).toBeInTheDocument())
+    // finish_revision 不计入「本稿改动 N 处」，与定位器分母一致
+    expect(screen.getByText('本稿改动 1 处')).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: '定位到改动' })
+    expect(button.textContent).toContain('1/1')
+    fireEvent.click(button)
+    expect(document.querySelector('[data-tx-line="4"]')).toHaveClass('tx-line-flash')
+    expect(document.querySelector('[data-tx-line="3"]')).not.toHaveClass('tx-line-flash')
+  })
 })
 
 describe('ProseBoard 对比上稿 diff mode', () => {

@@ -3,6 +3,7 @@ import { ProseLines } from '../ProseLines.js'
 import { EditOpCardView } from './EditOpCard'
 import { diffLines } from './attempt-diff'
 import type { BoardsView } from './boards-view'
+import { resolveOpAnchors } from './op-anchors'
 import { partitionCards, resolveViewport, snapshotAttemptId } from './prose-viewport'
 import { useAttemptSnapshot } from './use-attempt-snapshot'
 
@@ -90,16 +91,14 @@ export function ProseBoard({
   }
 
   const [locateCursor, setLocateCursor] = useState(0)
-  const changeAnchors = [...new Set(
-    (resolution.cards ?? [])
-      .filter((card) => card.state === 'applied' && card.tool !== 'finish_revision')
-      .map((card) => card.range?.lineStart)
-      .filter((line): line is number => line !== undefined),
-  )]
+  const opAnchors = resolveOpAnchors(cards, lines)
+  const locatable = opAnchors.filter(
+    (a): a is typeof a & { line: number } => a.line !== null,
+  )
   const cycleLocate = (): void => {
-    if (changeAnchors.length === 0) return
-    const idx = locateCursor % changeAnchors.length
-    locateLine(changeAnchors[idx]!)
+    if (locatable.length === 0) return
+    const idx = locateCursor % locatable.length
+    locateLine(locatable[idx]!.line)
     setLocateCursor(idx + 1)
   }
 
@@ -144,7 +143,7 @@ export function ProseBoard({
       )}
       {!resolution.inline && cards.length > 0 && (
         <details className="tx-op-collapsed">
-          <summary>本稿改动 {cards.length} 处</summary>
+          <summary>本稿改动 {opAnchors.length} 处</summary>
           <div className="tx-op-collapsed-body">
             {cards.map((card) => (
               <EditOpCardView key={card.opId} card={card} />
@@ -201,20 +200,20 @@ export function ProseBoard({
           ))}
         </div>
       )}
-      {!diffMode && changeAnchors.length > 0 && (
+      {!diffMode && locatable.length > 0 && (
         <div className="tx-locate-float-wrap">
           <button
             type="button"
             className="tx-locate-float"
             aria-label="定位到改动"
-            title={`本稿 ${changeAnchors.length} 处改动，点击循环定位`}
+            title={`本稿 ${locatable.length} 处改动，点击循环定位`}
             onClick={cycleLocate}
           >
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3" />
               <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
             </svg>
-            改动 {(locateCursor % changeAnchors.length) + 1}/{changeAnchors.length}
+            改动 {(locateCursor % locatable.length) + 1}/{locatable.length}
           </button>
         </div>
       )}
