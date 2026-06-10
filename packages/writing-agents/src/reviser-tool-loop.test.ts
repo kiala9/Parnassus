@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { ToolCall } from "@earendil-works/pi-ai";
+import type { ToolCall } from "@muses/writing-core";
 import type {
   AgentContext,
   AgentRuntimeRequest,

@@ -20,7 +20,7 @@
  * clock. Never add a generic streaming idle timeout (pi-runner rule).
  */
 
-import type { ToolCall } from "@earendil-works/pi-ai";
+import type { ToolCall } from "@muses/writing-core";
 import type { AuditIssue } from "@muses/writing-contracts";
 import type {
   AgentContext,
