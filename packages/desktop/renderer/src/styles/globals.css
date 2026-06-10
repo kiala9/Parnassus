@@ -5220,6 +5220,11 @@ button.tx-rail-node {
 .tx-diff-view {
   font: 400 13px/1.7 var(--font-sans);
 }
+.tx-diff-head {
+  font: 500 11px var(--font-sans);
+  color: var(--text-3);
+  padding: 2px 4px 8px;
+}
 .tx-diff-row {
   display: flex;
   gap: 8px;

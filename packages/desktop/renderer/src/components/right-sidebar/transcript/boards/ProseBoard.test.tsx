@@ -401,14 +401,16 @@ describe('ProseBoard 对比上稿 diff mode', () => {
     )
 
     await waitFor(() => expect(screen.getByText('第二段利落。')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: '对比上稿' }))
+    // 按钮点名 parent 稿号——返回最优稿后 parent 不一定是 N-1
+    fireEvent.click(screen.getByRole('button', { name: '对比上稿（稿1）' }))
 
     await waitFor(() => expect(document.querySelector('.tx-diff-view')).toBeInTheDocument())
+    expect(screen.getByText('稿1 → 稿2')).toBeInTheDocument()
     expect(screen.getByText('第二段拖沓。').closest('.tx-diff-row')).toHaveClass('is-del')
     expect(screen.getByText('第二段利落。').closest('.tx-diff-row')).toHaveClass('is-add')
     expect(screen.getAllByText('第一段。')[0]!.closest('.tx-diff-row')).toHaveClass('is-same')
 
-    fireEvent.click(screen.getByRole('button', { name: '对比上稿' }))
+    fireEvent.click(screen.getByRole('button', { name: '对比上稿（稿1）' }))
     await waitFor(() => expect(document.querySelector('.tx-diff-view')).not.toBeInTheDocument())
   })
 })

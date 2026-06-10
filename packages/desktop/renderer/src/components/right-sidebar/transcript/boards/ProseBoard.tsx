@@ -61,6 +61,12 @@ export function ProseBoard({
   const diffEligible = !prose.legacy
     && selectedNode?.status === 'committed'
     && selectedNode.parentAttemptId !== undefined
+  // With 返回最优稿 in play the parent is not necessarily attempt N-1, so
+  // name it explicitly everywhere the diff is offered (boss 2026-06-10).
+  const parentNode = diffEligible
+    ? prose.attempts.find((a) => a.attemptId === selectedNode.parentAttemptId)
+    : undefined
+  const parentLabel = parentNode?.label ?? '上一稿'
   const parentFetchId = diffMode && diffEligible ? selectedNode.parentAttemptId ?? null : null
   const parentSnapshot = useAttemptSnapshot(bookId, chapter, parentFetchId)
   const parentLines = parentFetchId !== null
@@ -141,7 +147,7 @@ export function ProseBoard({
             className={`tx-rail-node tx-diff-toggle${diffMode ? ' is-selected' : ''}`}
             onClick={() => setDiffMode((v) => !v)}
           >
-            对比上稿
+            对比上稿（{parentLabel}）
           </button>
         )}
       </div>
@@ -160,6 +166,9 @@ export function ProseBoard({
       )}
       {diffRows ? (
         <div className="tx-diff-view" aria-label="与上一稿对比">
+          <div className="tx-diff-head">
+            {parentLabel} → {selectedNode?.label}
+          </div>
           {diffRows.map((row, idx) => (
             <div key={idx} className={`tx-diff-row is-${row.kind}`}>
               <span className="tx-diff-marker">
