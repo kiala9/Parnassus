@@ -108,13 +108,17 @@ const EditOpErrorSchema = z.object({
   message: z.string(),
 });
 
+const ArchiveSeqField = {
+  seq: z.number().int().nonnegative().optional(),
+};
+
 const DraftAttemptEventBaseSchema = z.object({
+  ...ArchiveSeqField,
   type: z.literal("draft-attempt"),
   t: z.number().int().nonnegative(),
   runId: z.string(),
   chapter: z.number().int().nonnegative(),
   attemptId: z.string(),
-  seq: z.number().int().nonnegative(),
   parentAttemptId: z.string().optional(),
   agent: z.enum(["writer", "reviser", "user", "importer"]),
   stage: z.enum(["writing", "revising", "manual-edit", "import"]),
@@ -184,6 +188,7 @@ const DraftAttemptEventSchema = z.discriminatedUnion("status", [
 
 export const RunArchiveEventSchema = z.discriminatedUnion("type", [
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("run-started"),
     t: z.number().int().nonnegative(),
     runId: z.string(),
@@ -191,12 +196,14 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     bookId: z.string(),
   }),
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("stage-entered"),
     t: z.number().int().nonnegative(),
     stage: z.string(),
     agent: z.string(),
   }),
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("delta"),
     t: z.number().int().nonnegative(),
     stage: z.string(),
@@ -205,6 +212,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     text: z.string(),
   }),
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("stage-exited"),
     t: z.number().int().nonnegative(),
     stage: z.string(),
@@ -213,11 +221,13 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     cost: z.number().optional(),
   }),
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("audit-report"),
     t: z.number().int().nonnegative(),
     report: AuditReportSchema,
   }),
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("run-staged"),
     t: z.number().int().nonnegative(),
     runId: z.string(),
@@ -229,6 +239,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     gateSurface: z.unknown().optional(),
   }),
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("run-purged"),
     t: z.number().int().nonnegative(),
     runId: z.string(),
@@ -236,6 +247,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     purgedRefs: z.number().int().nonnegative(),
   }),
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("checkpoint-written"),
     t: z.number().int().nonnegative(),
     runId: z.string(),
@@ -246,6 +258,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     status: CheckpointStatusSchema,
   }),
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("stage-retry-started"),
     t: z.number().int().nonnegative(),
     runId: z.string(),
@@ -254,6 +267,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     nextAttempt: z.number().int().positive(),
   }),
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("stage-resume-started"),
     t: z.number().int().nonnegative(),
     runId: z.string(),
@@ -263,6 +277,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     degraded: z.boolean(),
   }),
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("stage-released"),
     t: z.number().int().nonnegative(),
     runId: z.string(),
@@ -272,6 +287,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     productRef: z.string(),
   }),
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("edit-op"),
     t: z.number().int().nonnegative(),
     runId: z.string(),
@@ -280,7 +296,6 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     attemptId: z.string(),
     attempt: z.number().int().positive(),
     opId: z.string(),
-    seq: z.number().int().nonnegative(),
     state: z.enum(["proposed", "running", "applied", "failed", "skipped"]),
     tool: z.enum(["replace_range", "insert", "delete", "finish_revision"]),
     issueIds: z.array(z.string()).default([]),
@@ -293,6 +308,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
   }),
   DraftAttemptEventSchema,
   z.object({
+    ...ArchiveSeqField,
     type: z.literal("run-ended"),
     t: z.number().int().nonnegative(),
     terminated: z.enum(["completed", "aborted", "errored", "staged", "purged"]),

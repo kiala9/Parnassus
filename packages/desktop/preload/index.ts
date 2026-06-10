@@ -535,6 +535,9 @@ const api = {
     onPipelinePhase: (
       cb: (p: RendererEvents['event:pipeline-phase']) => void,
     ): (() => void) => subscribe('event:pipeline-phase', cb),
+    onPipelineStageExited: (
+      cb: (p: RendererEvents['event:pipeline-stage-exited']) => void,
+    ): (() => void) => subscribe('event:pipeline-stage-exited', cb),
     onComposerContext: (
       cb: (p: RendererEvents['event:composer-context']) => void,
     ): (() => void) => subscribe('event:composer-context', cb),

@@ -46,7 +46,7 @@ describe('RunRecorder', () => {
     const { store, rec } = setup()
     rec.begin()
     const ev = store.readEvents('r1')
-    expect(ev[0]).toMatchObject({ type: 'run-started', t: 0, runId: 'r1', chapter: 12 })
+    expect(ev[0]).toMatchObject({ type: 'run-started', t: 0, runId: 'r1', chapter: 12, seq: 0 })
     expect(store.readMeta('r1').status).toBe('running')
   })
 
@@ -95,15 +95,21 @@ describe('RunRecorder', () => {
   })
 
   it('record merges same-kind deltas and broadcasts event:pipeline-stream with seq', () => {
-    const { broadcasts, rec } = setup()
+    const { store, broadcasts, rec } = setup()
     rec.begin()
     rec.stageEntered('writing', 'writer')
     rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: '夜色' })
     rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: '压下来' })
     const streams = broadcasts.filter((b) => b.channel === 'event:pipeline-stream')
+    const deltas = store
+      .readEvents('r1')
+      .filter((event): event is Extract<RunArchiveEvent, { type: 'delta' }> =>
+        event.type === 'delta',
+      )
     expect(streams.length).toBeGreaterThan(0)
-    expect((streams[0]!.payload as { seq: number }).seq).toBe(0)
-    expect((streams[1]!.payload as { seq: number }).seq).toBe(1)
+    expect((streams[0]!.payload as { seq: number }).seq).toBe(2)
+    expect((streams[1]!.payload as { seq: number }).seq).toBe(3)
+    expect(deltas.map((d) => (d as { seq?: number }).seq)).toEqual([2, 3])
   })
 
   it('flushes the pending segment on agent change so concurrent same-phase auditors do not bleed', () => {
@@ -288,7 +294,7 @@ describe('RunRecorder', () => {
       payload: expect.objectContaining({
         runId: 'r1',
         opId: 'op-1',
-        seq: 0,
+        seq: 1,
       }),
     })
     expect(broadcasts.some((b) => b.channel === 'event:pipeline-stream')).toBe(false)
@@ -313,7 +319,7 @@ describe('RunRecorder', () => {
     expect(store.readEvents('r1')).toContainEqual(expect.objectContaining({
       type: 'draft-attempt',
       attemptId: 'attempt-000002',
-      seq: 0,
+      seq: 1,
       status: 'committed',
     }))
     expect(broadcasts).toContainEqual({
@@ -321,7 +327,7 @@ describe('RunRecorder', () => {
       payload: expect.objectContaining({
         runId: 'r1',
         attemptId: 'attempt-000002',
-        seq: 0,
+        seq: 1,
       }),
     })
   })
@@ -357,14 +363,14 @@ describe('RunRecorder', () => {
     const stream = broadcasts.find((b) => b.channel === 'event:pipeline-stream')
     const edit = broadcasts.find((b) => b.channel === 'event:pipeline-edit-op')
     const attempt = broadcasts.find((b) => b.channel === 'event:pipeline-draft-attempt')
-    expect((stream?.payload as { seq: number }).seq).toBe(0)
-    expect((edit?.payload as { seq: number }).seq).toBe(1)
-    expect((attempt?.payload as { seq: number }).seq).toBe(2)
+    expect((stream?.payload as { seq: number }).seq).toBe(1)
+    expect((edit?.payload as { seq: number }).seq).toBe(2)
+    expect((attempt?.payload as { seq: number }).seq).toBe(3)
 
     const archivedAttempt = store
       .readEvents('r1')
       .find((event) => event.type === 'draft-attempt')
-    expect(archivedAttempt).toMatchObject({ seq: 2 })
+    expect(archivedAttempt).toMatchObject({ seq: 3 })
   })
 
   it('uses one monotonic seq stream for non-stream live mirror events', () => {
@@ -372,6 +378,7 @@ describe('RunRecorder', () => {
     rec.begin()
 
     rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: '正文' })
+    rec.stageEntered('auditing', 'auditor')
     rec.phaseChanged({ phase: 'auditing', chapter: 12 })
     rec.auditReport(auditReport)
     rec.stage({
@@ -393,12 +400,137 @@ describe('RunRecorder', () => {
         'event:stage-resume-started',
       ].includes(b.channel))
       .map((b) => (b.payload as { seq?: number }).seq)
-    expect(seqs).toEqual([0, 1, 2, 3, 4, 5])
+    expect(seqs).toEqual([1, 2, 3, 4, 6, 7])
   })
 
-  it('can resume live seq above archived events when reopening a staged run', () => {
+  it('uses the archived delta seq for the stream mirror', () => {
+    const { store, broadcasts, rec } = setup()
+    rec.begin()
+    rec.stageEntered('writing', 'writer')
+
+    rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: '正文' })
+
+    const archived = store
+      .readEvents('r1')
+      .find((event): event is Extract<RunArchiveEvent, { type: 'delta' }> =>
+        event.type === 'delta',
+      )
+    const mirror = broadcasts
+      .find((event) => event.channel === 'event:pipeline-stream')
+      ?.payload as { seq?: number } | undefined
+    expect(archived).toMatchObject({ seq: 2 })
+    expect(mirror?.seq).toBe((archived as { seq?: number } | undefined)?.seq)
+  })
+
+  it('reuses the archived stage-entered seq for the phase mirror', () => {
+    const { store, broadcasts, rec } = setup()
+    rec.begin()
+
+    rec.stageEntered('writing', 'writer')
+    rec.phaseChanged({ phase: 'writing', chapter: 12 })
+
+    const archived = store
+      .readEvents('r1')
+      .find((event): event is Extract<RunArchiveEvent, { type: 'stage-entered' }> =>
+        event.type === 'stage-entered',
+      )
+    const mirror = broadcasts
+      .find((event) => event.channel === 'event:pipeline-phase')
+      ?.payload as { seq?: number } | undefined
+    expect(archived).toMatchObject({ seq: 1 })
+    expect(mirror?.seq).toBe((archived as { seq?: number } | undefined)?.seq)
+  })
+
+  it('assigns seq to append-only archive events and keeps later mirrors increasing', () => {
+    const { store, broadcasts, rec, tick } = setup()
+    rec.begin()
+    rec.stageEntered('writing', 'writer')
+    tick(500)
+    rec.stageExited('writing', {
+      model: 'model-a',
+      tokens: { prompt: 1, completion: 2 },
+      cost: 0.01,
+    })
+    rec.checkpoint({
+      checkpoint: {
+        runId: 'r1',
+        chapter: 12,
+        stage: 'writing',
+        agent: 'writer',
+        attempt: 1,
+        status: 'completed',
+        productKind: 'chapter-draft',
+        productRef: 'checkpoints/writing-attempt-1.json',
+        startedAt: 0,
+        endedAt: 500,
+      },
+      productJson: { chapterTitle: 'T', chapterText: '正文' },
+      productText: '正文',
+    })
+    rec.auditReport(auditReport)
+    rec.finalize('completed', {
+      tokens: { prompt: 1, completion: 2 },
+      cost: 0.01,
+      durationMs: 500,
+    })
+
+    expect(store.readEvents('r1').map((event) => ({
+      type: event.type,
+      seq: (event as { seq?: number }).seq,
+    }))).toEqual([
+      { type: 'run-started', seq: 0 },
+      { type: 'stage-entered', seq: 1 },
+      { type: 'stage-exited', seq: 2 },
+      { type: 'checkpoint-written', seq: 3 },
+      { type: 'audit-report', seq: 4 },
+      { type: 'run-ended', seq: 5 },
+    ])
+    expect(broadcasts).toContainEqual({
+      channel: 'event:pipeline-stage-exited',
+      payload: expect.objectContaining({ runId: 'r1', stage: 'writing', seq: 2 }),
+    })
+    expect(broadcasts).toContainEqual({
+      channel: 'event:pipeline-audit-report',
+      payload: expect.objectContaining({ runId: 'r1', seq: 4 }),
+    })
+  })
+
+  it('resumes live seq from max archived seq plus one when reopening a staged run', () => {
     const store = new InMemoryRunArchiveStore()
     const broadcasts: Array<{ channel: string; payload: unknown }> = []
+    store.beginRun({
+      runId: 'r-reopen',
+      chapter: 12,
+      bookId: 'b1',
+      startedAt: 1000,
+      status: 'staged',
+      staged: {
+        reason: 'stage-error',
+        phase: 'auditing',
+        recoverable: true,
+        availableActions: ['retry', 'purge'],
+      },
+      recordingComplete: true,
+    })
+    store.appendEvent('r-reopen', {
+      type: 'run-started',
+      t: 0,
+      runId: 'r-reopen',
+      chapter: 12,
+      bookId: 'b1',
+      seq: 0,
+    } as RunArchiveEvent)
+    store.appendEvent('r-reopen', {
+      type: 'checkpoint-written',
+      t: 10,
+      runId: 'r-reopen',
+      stage: 'auditing',
+      attempt: 1,
+      productKind: 'audit-report',
+      productRef: 'checkpoints/auditing-attempt-1.json',
+      status: 'completed',
+      seq: 7,
+    } as RunArchiveEvent)
     const rec = new RunRecorder({
       runId: 'r-reopen',
       chapter: 12,
@@ -406,14 +538,13 @@ describe('RunRecorder', () => {
       store,
       broadcast: (channel, payload) => broadcasts.push({ channel, payload }),
       now: () => 1000,
-      initialSeq: 9,
     })
 
     rec.reopenForRetry({ stage: 'auditing', previousAttempt: 1, nextAttempt: 2 })
 
     expect(broadcasts).toContainEqual({
       channel: 'event:stage-retry-started',
-      payload: expect.objectContaining({ runId: 'r-reopen', seq: 9 }),
+      payload: expect.objectContaining({ runId: 'r-reopen', seq: 8 }),
     })
   })
 

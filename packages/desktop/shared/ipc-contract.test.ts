@@ -33,6 +33,11 @@ describe('P6-3a IPC contract', () => {
       chapter: number | null
       seq?: number
     }>()
+    expectTypeOf<RendererEvents['event:pipeline-stage-exited']>().toEqualTypeOf<{
+      runId: string
+      stage: string
+      seq: number
+    }>()
     expectTypeOf<IpcResponse['runs:list']>().toMatchTypeOf<RunIndexEntry[]>()
     expectTypeOf<IpcRequest['runs:read']>().toMatchTypeOf<{ runId: string }>()
     expectTypeOf<IpcResponse['runs:read']>().toMatchTypeOf<{

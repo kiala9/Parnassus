@@ -47,6 +47,7 @@ interface PendingSeg {
   text: string
 }
 
+type SequencedArchiveEvent = RunArchiveEvent & { seq: number }
 type EditOpEvent = Extract<RunArchiveEvent, { type: 'edit-op' }>
 type DraftAttemptEvent = Extract<RunArchiveEvent, { type: 'draft-attempt' }>
 type EditOpInput = Omit<EditOpEvent, 'type' | 't' | 'runId' | 'seq'>
@@ -69,6 +70,21 @@ function buildDraftAttemptEvent(
   }
 }
 
+function nextSeqFromArchive(store: RunArchiveStore, runId: string): number {
+  try {
+    let max = -1
+    for (const event of store.readEvents(runId)) {
+      const seq = (event as { seq?: unknown }).seq
+      if (typeof seq === 'number' && Number.isInteger(seq) && seq >= 0) {
+        max = Math.max(max, seq)
+      }
+    }
+    return max + 1
+  } catch {
+    return 0
+  }
+}
+
 export class RunRecorder {
   private readonly o: Required<Pick<RunRecorderOptions, 'now' | 'scheduleFlush' | 'clearFlush'>> &
     RunRecorderOptions
@@ -79,6 +95,7 @@ export class RunRecorder {
   private flushScheduled = false
   private recordingComplete = true
   private store: RunArchiveStore
+  private pendingPhaseMirror: { phase: string; seq: number } | null = null
 
   constructor(options: RunRecorderOptions) {
     this.o = {
@@ -89,7 +106,7 @@ export class RunRecorder {
     }
     this.store = options.store
     this.startedAt = options.startedAt ?? this.o.now()
-    this.seq = Math.max(0, options.initialSeq ?? 0)
+    this.seq = Math.max(0, options.initialSeq ?? nextSeqFromArchive(options.store, options.runId))
   }
 
   private rel(): number {
@@ -128,7 +145,7 @@ export class RunRecorder {
     } catch {
       this.recordingComplete = false
     }
-    this.append({
+    this.appendSequenced({
       type: 'run-started',
       t: 0,
       runId: this.o.runId,
@@ -139,7 +156,8 @@ export class RunRecorder {
 
   stageEntered(stage: string, agent: string): void {
     this.flush()
-    this.append({ type: 'stage-entered', t: this.rel(), stage, agent })
+    const event = this.appendSequenced({ type: 'stage-entered', t: this.rel(), stage, agent })
+    this.pendingPhaseMirror = { phase: stage, seq: event.seq }
   }
 
   stageExited(
@@ -147,7 +165,7 @@ export class RunRecorder {
     meta: { model?: string; tokens?: { prompt: number; completion: number }; cost?: number },
   ): void {
     this.flush()
-    this.append({
+    const event = this.appendSequenced({
       type: 'stage-exited',
       t: this.rel(),
       stage,
@@ -155,27 +173,46 @@ export class RunRecorder {
       ...(meta.tokens ? { tokens: meta.tokens } : {}),
       ...(meta.cost !== undefined ? { cost: meta.cost } : {}),
     })
+    this.safeBroadcast('event:pipeline-stage-exited', {
+      runId: this.o.runId,
+      stage,
+      seq: event.seq,
+    })
   }
 
   auditReport(report: AuditReport): void {
     this.flush()
-    const seq = this.seq++
-    this.append({ type: 'audit-report', t: this.rel(), report })
+    const event = this.appendSequenced({ type: 'audit-report', t: this.rel(), report })
     this.safeBroadcast('event:pipeline-audit-report', {
       runId: this.o.runId,
       report,
-      seq,
+      seq: event.seq,
     })
+  }
+
+  private nextSeq(): number {
+    return this.seq++
+  }
+
+  private appendSequenced<T extends RunArchiveEvent>(
+    event: T,
+    seq = this.nextSeq(),
+  ): T & SequencedArchiveEvent {
+    const sequenced = { ...event, seq } as T & SequencedArchiveEvent
+    this.append(sequenced)
+    return sequenced
   }
 
   phaseChanged(input: { phase: string; chapter: number | null }): void {
     this.flush()
-    const seq = this.seq++
+    const pending = this.pendingPhaseMirror
+    if (pending?.phase !== input.phase) return
+    this.pendingPhaseMirror = null
     this.safeBroadcast('event:pipeline-phase', {
       runId: this.o.runId,
       phase: input.phase,
       chapter: input.chapter,
-      seq,
+      seq: pending.seq,
     })
   }
 
@@ -185,7 +222,7 @@ export class RunRecorder {
     } catch {
       this.recordingComplete = false
     }
-    this.append({
+    this.appendSequenced({
       type: 'checkpoint-written',
       t: this.rel(),
       runId: this.o.runId,
@@ -199,7 +236,7 @@ export class RunRecorder {
 
   editOp(input: EditOpInput): void {
     this.flush()
-    const seq = this.seq++
+    const seq = this.nextSeq()
     const event: EditOpEvent = {
       type: 'edit-op',
       t: this.rel(),
@@ -239,7 +276,7 @@ export class RunRecorder {
 
   draftAttempt(input: DraftAttemptInput): void {
     this.flush()
-    const seq = this.seq++
+    const seq = this.nextSeq()
     const event = buildDraftAttemptEvent(input, {
       t: this.rel(),
       runId: this.o.runId,
@@ -309,15 +346,21 @@ export class RunRecorder {
     }
     this.pending = null
     const t = this.rel()
-    this.append({ type: 'delta', t, stage: seg.stage, agent: seg.agent, kind: seg.kind, text: seg.text })
-    const seq = this.seq++
+    const event = this.appendSequenced({
+      type: 'delta',
+      t,
+      stage: seg.stage,
+      agent: seg.agent,
+      kind: seg.kind,
+      text: seg.text,
+    })
     this.safeBroadcast('event:pipeline-stream', {
       runId: this.o.runId,
       stage: seg.stage,
       agent: seg.agent,
       kind: seg.kind,
       delta: seg.text,
-      seq,
+      seq: event.seq,
     })
   }
 
@@ -326,7 +369,7 @@ export class RunRecorder {
     totals: { tokens: { prompt: number; completion: number }; cost: number; durationMs: number },
   ): void {
     this.flush()
-    this.append({ type: 'run-ended', t: this.rel(), terminated, totals })
+    this.appendSequenced({ type: 'run-ended', t: this.rel(), terminated, totals })
     const endedAt = this.o.now()
     try {
       this.store.finalizeRun({
@@ -356,8 +399,7 @@ export class RunRecorder {
     totals: { tokens: { prompt: number; completion: number }; cost: number; durationMs: number },
   ): void {
     this.flush()
-    const seq = this.seq++
-    this.append({
+    const event = this.appendSequenced({
       type: 'run-staged',
       t: this.rel(),
       runId: this.o.runId,
@@ -366,10 +408,10 @@ export class RunRecorder {
     this.safeBroadcast('event:run-staged', {
       runId: this.o.runId,
       chapter: this.o.chapter,
-      seq,
+      seq: event.seq,
       ...staged,
     })
-    this.append({ type: 'run-ended', t: this.rel(), terminated: 'staged', totals })
+    this.appendSequenced({ type: 'run-ended', t: this.rel(), terminated: 'staged', totals })
     const endedAt = this.o.now()
     try {
       this.store.finalizeRun({
@@ -397,8 +439,7 @@ export class RunRecorder {
 
   reopenForRetry(input: { stage: string; previousAttempt: number; nextAttempt: number }): void {
     this.flush()
-    const seq = this.seq++
-    this.append({
+    const event = this.appendSequenced({
       type: 'stage-retry-started',
       t: this.rel(),
       runId: this.o.runId,
@@ -409,7 +450,7 @@ export class RunRecorder {
     this.safeBroadcast('event:stage-retry-started', {
       runId: this.o.runId,
       chapter: this.o.chapter,
-      seq,
+      seq: event.seq,
       stage: input.stage,
       previousAttempt: input.previousAttempt,
       nextAttempt: input.nextAttempt,
@@ -432,8 +473,7 @@ export class RunRecorder {
 
   reopenForResume(input: { stage: string; attempt: number; degraded: boolean }): void {
     this.flush()
-    const seq = this.seq++
-    this.append({
+    const event = this.appendSequenced({
       type: 'stage-resume-started',
       t: this.rel(),
       runId: this.o.runId,
@@ -444,7 +484,7 @@ export class RunRecorder {
     this.safeBroadcast('event:stage-resume-started', {
       runId: this.o.runId,
       chapter: this.o.chapter,
-      seq,
+      seq: event.seq,
       stage: input.stage,
       attempt: input.attempt,
       degraded: input.degraded,

@@ -2297,7 +2297,6 @@ function launchRecoveryRun(args: {
       ?? BrowserWindow.getAllWindows()[0]
       ?? null
     const internals = args.current.pipeline as unknown as PipelineInternals
-    const initialSeq = internals.runArchiveStore.readEvents(runId).length
     const recorder = new RunRecorder({
       runId,
       chapter: meta.chapter,
@@ -2305,7 +2304,6 @@ function launchRecoveryRun(args: {
       store: internals.runArchiveStore,
       broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
       startedAt: meta.startedAt,
-      initialSeq,
       ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
       ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride } : {}),
     })

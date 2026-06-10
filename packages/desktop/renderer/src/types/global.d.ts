@@ -299,6 +299,9 @@ declare global {
         onPipelinePhase: (
           cb: (p: RendererEvents['event:pipeline-phase']) => void,
         ) => () => void
+        onPipelineStageExited: (
+          cb: (p: RendererEvents['event:pipeline-stage-exited']) => void,
+        ) => () => void
         onComposerContext: (
           cb: (p: RendererEvents['event:composer-context']) => void,
         ) => () => void

@@ -916,6 +916,11 @@ export interface RendererEvents {
     chapter: number | null
     seq?: number
   }
+  'event:pipeline-stage-exited': {
+    runId: string
+    stage: string
+    seq: number
+  }
   'event:composer-context': {
     runId: string
     sources: Array<{ kind: 'chapter' | 'note' | 'archive' | 'style'; label: string }>

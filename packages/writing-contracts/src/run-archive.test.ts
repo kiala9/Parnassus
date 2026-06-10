@@ -14,6 +14,66 @@ describe("RunArchiveEvent", () => {
     for (const v of variants) expect(RunArchiveEventSchema.parse(v).type).toBe(v.type);
   });
 
+  it("preserves optional seq on archived event variants while accepting old events without seq", () => {
+    const withSeq = RunArchiveEventSchema.parse({
+      type: "run-started",
+      t: 0,
+      runId: "r1",
+      chapter: 12,
+      bookId: "b1",
+      seq: 7,
+    });
+    expect((withSeq as { seq?: number }).seq).toBe(7);
+
+    const withoutSeq = RunArchiveEventSchema.parse({
+      type: "stage-entered",
+      t: 100,
+      stage: "writing",
+      agent: "writer",
+    });
+    expect((withoutSeq as { seq?: number }).seq).toBeUndefined();
+
+    const runEnded = RunArchiveEventSchema.parse({
+      type: "run-ended",
+      t: 200,
+      terminated: "completed",
+      totals: {
+        tokens: { prompt: 1, completion: 2 },
+        cost: 0.01,
+        durationMs: 200,
+      },
+      seq: 8,
+    });
+    expect((runEnded as { seq?: number }).seq).toBe(8);
+
+    const draftAttempt = RunArchiveEventSchema.parse({
+      type: "draft-attempt",
+      t: 300,
+      runId: "r1",
+      chapter: 12,
+      attemptId: "attempt-1",
+      agent: "writer",
+      stage: "writing",
+      status: "working",
+    });
+    expect((draftAttempt as { seq?: number }).seq).toBeUndefined();
+
+    const editOp = RunArchiveEventSchema.parse({
+      type: "edit-op",
+      t: 400,
+      runId: "r1",
+      stage: "revising",
+      agent: "reviser",
+      attemptId: "attempt-1",
+      attempt: 1,
+      opId: "op-1",
+      state: "proposed",
+      tool: "replace_range",
+      summary: "replace wording",
+    });
+    expect((editOp as { seq?: number }).seq).toBeUndefined();
+  });
+
   it("rejects an unknown event type", () => {
     expect(() => RunArchiveEventSchema.parse({ type: "bogus", t: 0 })).toThrow();
   });

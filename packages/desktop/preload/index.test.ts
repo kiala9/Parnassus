@@ -116,3 +116,9 @@ describe('preload drafts bridge surface', () => {
     })
   })
 })
+
+describe('preload pipeline event bridge surface', () => {
+  it('exposes pipeline stage-exited subscription', () => {
+    expect(typeof exposed.muses.events.onPipelineStageExited).toBe('function')
+  })
+})

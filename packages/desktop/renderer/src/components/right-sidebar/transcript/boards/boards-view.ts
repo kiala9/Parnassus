@@ -139,6 +139,10 @@ function editOpCardFrom(ev: EditOpEvent, firstSeq: number): EditOpCard {
   }
 }
 
+function eventSeq(ev: { seq?: number; t: number }): number {
+  return ev.seq ?? ev.t
+}
+
 function mergeEditOpCard(existing: EditOpCard, ev: EditOpEvent): EditOpCard {
   return {
     ...existing,
@@ -183,7 +187,7 @@ function draftAttemptNode(
 ): AttemptNode {
   const base: AttemptNode = {
     attemptId: ev.attemptId,
-    seq: ev.seq,
+    seq: eventSeq(ev),
     agent: ev.agent,
     stage: ev.stage,
     status: ev.status,
@@ -336,7 +340,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
         if (cardIdx >= 0) {
           cards[cardIdx] = mergeEditOpCard(cards[cardIdx]!, ev)
         } else {
-          cards.push(editOpCardFrom(ev, ev.seq))
+          cards.push(editOpCardFrom(ev, eventSeq(ev)))
         }
         view.prose.editOps[ev.attemptId] = cards
         break
