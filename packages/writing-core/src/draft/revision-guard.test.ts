@@ -3,6 +3,7 @@ import type { AuditIssue } from "@muses/writing-contracts";
 import {
   applyDraftEditTool,
   createDraftEditScratch,
+  type DraftAppliedEdit,
   parseDraftToolCall,
 } from "./edit-tool.js";
 import { draftRevision, type PinnedDraft } from "./draft-store.js";
@@ -182,5 +183,120 @@ describe("evaluateDraftRevisionGuard", () => {
         expect.objectContaining({ code: "broad_out_of_scope_change" }),
       ]),
     );
+  });
+
+  it("does not accept no-op edits as fixed issue evidence", () => {
+    const parent = pinned("abcdef");
+    const noop: DraftAppliedEdit = {
+      beforeRevision: parent.revision,
+      afterRevision: parent.revision,
+      operation: {
+        opId: "op-000001",
+        toolCallId: "call-noop",
+        attemptId: "attempt-000002",
+        baselineRevision: parent.revision,
+        issueIds: ["issue-1"],
+        summary: "空插入",
+        tool: "insert",
+        range: { charStart: 0, charEnd: 0 },
+        newText: "",
+      },
+      range: {
+        baselineRevision: parent.revision,
+        charStart: 0,
+        charEnd: 0,
+        lineStart: 1,
+        lineEnd: 1,
+      },
+      stats: { added: 0, removed: 0 },
+    };
+    const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: parent.text });
+    const unrelated = applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-2",
+      name: "insert",
+      arguments: {
+        baselineRevision: scratch.revision,
+        charStart: parent.text.length,
+        text: "!",
+        issueIds: ["other-issue"],
+        summary: "无关真改动",
+      },
+    }));
+
+    const result = evaluateDraftRevisionGuard({
+      parent,
+      finalText: scratch.text,
+      selectedIssues: [issue("issue-1"), issue("other-issue")],
+      fixedIssueIds: ["issue-1"],
+      appliedEdits: [noop, unrelated],
+      mode: "issue-bundle",
+    });
+
+    expect(result.status).toBe("failed");
+    expect(result.acceptedIssueIds).toEqual([]);
+    expect(result.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "fixed_issue_without_edit", issueId: "issue-1" }),
+      ]),
+    );
+  });
+
+  it("fails issue-bundle revisions with excessive added text", () => {
+    const parent = pinned("a".repeat(100));
+    const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: parent.text });
+    const edit = applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-1",
+      name: "insert",
+      arguments: {
+        baselineRevision: scratch.revision,
+        charStart: 0,
+        text: "b".repeat(200),
+        issueIds: ["issue-1"],
+        summary: "灌水",
+      },
+    }));
+
+    const result = evaluateDraftRevisionGuard({
+      parent,
+      finalText: scratch.text,
+      selectedIssues: [issue("issue-1")],
+      fixedIssueIds: ["issue-1"],
+      appliedEdits: [edit],
+      mode: "issue-bundle",
+    });
+
+    expect(result.status).toBe("failed");
+    expect(result.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "broad_out_of_scope_change" }),
+      ]),
+    );
+  });
+
+  it("allows small additive issue-bundle patches", () => {
+    const parent = pinned("a".repeat(100));
+    const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: parent.text });
+    const edit = applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-1",
+      name: "insert",
+      arguments: {
+        baselineRevision: scratch.revision,
+        charStart: 50,
+        text: "b".repeat(15),
+        issueIds: ["issue-1"],
+        summary: "小桥段",
+      },
+    }));
+
+    const result = evaluateDraftRevisionGuard({
+      parent,
+      finalText: scratch.text,
+      selectedIssues: [issue("issue-1")],
+      fixedIssueIds: ["issue-1"],
+      appliedEdits: [edit],
+      mode: "issue-bundle",
+    });
+
+    expect(result.status).toBe("passed");
   });
 });

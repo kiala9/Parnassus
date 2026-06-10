@@ -91,7 +91,8 @@ export type DraftEditValidationErrorCode =
   | "not_an_edit_tool"
   | "stale_baseline"
   | "range_out_of_bounds"
-  | "old_text_mismatch";
+  | "old_text_mismatch"
+  | "no_op_edit";
 
 export class DraftEditValidationError extends Error {
   readonly code: DraftEditValidationErrorCode;
@@ -210,6 +211,13 @@ export function applyDraftEditTool(
     newText +
     beforeText.slice(normalized.charEnd);
   const afterRevision = draftRevision(nextText);
+  if (afterRevision === beforeRevision) {
+    throw new DraftEditValidationError(
+      "no_op_edit",
+      "no_op_edit: edit did not change scratch text",
+      true,
+    );
+  }
   const lineStart = lineForOffset(beforeText, normalized.charStart);
   const lineEnd = normalized.charStart === normalized.charEnd
     ? lineStart

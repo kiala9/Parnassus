@@ -48,7 +48,7 @@ export function evaluateDraftRevisionGuard(input: DraftRevisionGuardInput): Draf
   const selectedIssueIds = new Set(input.selectedIssues.map((issue) => issue.id));
   const acceptedIssueIds = input.fixedIssueIds.filter((issueId) =>
     selectedIssueIds.has(issueId) &&
-    input.appliedEdits.some((edit) => edit.operation.issueIds.includes(issueId))
+    input.appliedEdits.some((edit) => isEvidenceEditForIssue(edit, issueId))
   );
 
   if (input.finalText.trim().length === 0) {
@@ -72,7 +72,7 @@ export function evaluateDraftRevisionGuard(input: DraftRevisionGuardInput): Draf
         detail: `fixed issue ${issueId} was not selected by the caller`,
       });
     }
-    if (!input.appliedEdits.some((edit) => edit.operation.issueIds.includes(issueId))) {
+    if (!input.appliedEdits.some((edit) => isEvidenceEditForIssue(edit, issueId))) {
       errors.push({
         code: "fixed_issue_without_edit",
         issueId,
@@ -132,6 +132,10 @@ export function evaluateDraftRevisionGuard(input: DraftRevisionGuardInput): Draf
   };
 }
 
+function isEvidenceEditForIssue(edit: DraftAppliedEdit, issueId: string): boolean {
+  return edit.beforeRevision !== edit.afterRevision && edit.operation.issueIds.includes(issueId);
+}
+
 function revisionChainError(
   parent: PinnedDraft,
   finalText: string,
@@ -177,7 +181,9 @@ function broadDamageDetail(
 ): string | undefined {
   const parentLength = parentText.length;
   const removedByEdit = edits.map((edit) => edit.operation.oldText?.length ?? 0);
+  const addedByEdit = edits.map((edit) => edit.operation.newText?.length ?? 0);
   const totalRemoved = removedByEdit.reduce((sum, removed) => sum + removed, 0);
+  const totalAdded = addedByEdit.reduce((sum, added) => sum + added, 0);
   if (
     parentLength >= 80 &&
     removedByEdit.some((removed) => removed > parentLength * 0.35)
@@ -186,6 +192,12 @@ function broadDamageDetail(
   }
   if (parentLength >= 80 && totalRemoved > parentLength * 0.45) {
     return "total edits removed more than 45% of the parent draft";
+  }
+  if (parentLength >= 80 && finalText.length > parentLength * 1.3) {
+    return "final text grew above the issue-bundle length upper bound";
+  }
+  if (parentLength >= 80 && totalAdded > parentLength * 0.45) {
+    return "total edits added more than 45% of the parent draft";
   }
 
   const beforeParagraphCount = paragraphCount(parentText);

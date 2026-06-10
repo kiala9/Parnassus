@@ -143,6 +143,36 @@ describe("draft edit tools", () => {
     }))).toThrow(/old_text_mismatch/);
   });
 
+  it("rejects no-op edit calls as retryable validation errors", () => {
+    const emptyInsert = createDraftEditScratch({ attemptId: "attempt-000002", text: "正文" });
+    expect(() => applyDraftEditTool(emptyInsert, parseDraftToolCall({
+      id: "call-1",
+      name: "insert",
+      arguments: {
+        baselineRevision: emptyInsert.revision,
+        charStart: 1,
+        text: "",
+        issueIds: ["issue-1"],
+        summary: "空插入",
+      },
+    }))).toThrow(/no_op_edit/);
+
+    const sameReplace = createDraftEditScratch({ attemptId: "attempt-000002", text: "正文" });
+    expect(() => applyDraftEditTool(sameReplace, parseDraftToolCall({
+      id: "call-2",
+      name: "replace_range",
+      arguments: {
+        baselineRevision: sameReplace.revision,
+        charStart: 0,
+        charEnd: 1,
+        oldText: "正",
+        newText: "正",
+        issueIds: ["issue-1"],
+        summary: "同文替换",
+      },
+    }))).toThrow(/no_op_edit/);
+  });
+
   it("parses finish_revision as a non-mutating tool contract", () => {
     const call = parseDraftToolCall({
       id: "call-finish",
@@ -184,6 +214,31 @@ describe("executeDraftToolCall", () => {
       retryable: true,
     });
     expect(result.content).toContain("stale_baseline");
+  });
+
+  it("returns structured retryable errors for no-op edit calls", async () => {
+    const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: "正文" });
+
+    const result = await executeDraftToolCall(scratch, {
+      type: "toolCall",
+      id: "call-1",
+      name: "insert",
+      arguments: {
+        baselineRevision: scratch.revision,
+        charStart: 0,
+        text: "",
+        issueIds: ["issue-1"],
+        summary: "空操作",
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toEqual({
+      code: "no_op_edit",
+      message: "no_op_edit: edit did not change scratch text",
+      retryable: true,
+    });
+    expect(scratch.applied).toEqual([]);
   });
 
   it("returns applied edit metadata for valid edit calls", async () => {
