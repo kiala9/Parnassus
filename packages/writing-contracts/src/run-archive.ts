@@ -108,6 +108,80 @@ const EditOpErrorSchema = z.object({
   message: z.string(),
 });
 
+const DraftAttemptEventBaseSchema = z.object({
+  type: z.literal("draft-attempt"),
+  t: z.number().int().nonnegative(),
+  runId: z.string(),
+  chapter: z.number().int().nonnegative(),
+  attemptId: z.string(),
+  seq: z.number().int().nonnegative(),
+  parentAttemptId: z.string().optional(),
+  agent: z.enum(["writer", "reviser", "user", "importer"]),
+  stage: z.enum(["writing", "revising", "manual-edit", "import"]),
+  issueIds: z.array(z.string()).default([]),
+});
+
+function isRootDraftAttempt(value: {
+  readonly agent: string;
+  readonly stage: string;
+}): boolean {
+  return (
+    (value.agent === "writer" && value.stage === "writing") ||
+    (value.agent === "importer" && value.stage === "import")
+  );
+}
+
+const DraftAttemptWorkingEventSchema = DraftAttemptEventBaseSchema.extend({
+  status: z.literal("working"),
+  parentRevision: z.string().optional(),
+  revision: z.string().optional(),
+  reason: z.string().optional(),
+}).superRefine((value, ctx) => {
+  if (!isRootDraftAttempt(value) && value.parentRevision === undefined) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["parentRevision"],
+      message: "working draft-attempt requires parentRevision unless it is a writer/import root",
+    });
+  }
+});
+
+const DraftAttemptCommittedEventSchema = DraftAttemptEventBaseSchema.extend({
+  status: z.literal("committed"),
+  revision: z.string(),
+  parentRevision: z.string().optional(),
+  reason: z.string().optional(),
+}).superRefine((value, ctx) => {
+  if ((value.agent === "reviser" || value.agent === "user") && value.parentRevision === undefined) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["parentRevision"],
+      message: "committed reviser/user draft-attempt requires parentRevision",
+    });
+  }
+});
+
+const DraftAttemptFailedEventSchema = DraftAttemptEventBaseSchema.extend({
+  status: z.literal("failed"),
+  reason: z.string(),
+  revision: z.string().optional(),
+  parentRevision: z.string().optional(),
+});
+
+const DraftAttemptAbortedEventSchema = DraftAttemptEventBaseSchema.extend({
+  status: z.literal("aborted"),
+  reason: z.string(),
+  revision: z.string().optional(),
+  parentRevision: z.string().optional(),
+});
+
+const DraftAttemptEventSchema = z.discriminatedUnion("status", [
+  DraftAttemptWorkingEventSchema,
+  DraftAttemptCommittedEventSchema,
+  DraftAttemptFailedEventSchema,
+  DraftAttemptAbortedEventSchema,
+]);
+
 export const RunArchiveEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("run-started"),
@@ -217,29 +291,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     stats: EditOpStatsSchema.optional(),
     error: EditOpErrorSchema.optional(),
   }),
-  z.object({
-    type: z.literal("edit-op-delta"),
-    t: z.number().int().nonnegative(),
-    runId: z.string(),
-    opId: z.string(),
-    field: z.literal("newSnippet"),
-    delta: z.string(),
-  }),
-  z.object({
-    type: z.literal("draft-attempt"),
-    t: z.number().int().nonnegative(),
-    runId: z.string(),
-    chapter: z.number().int().nonnegative(),
-    attemptId: z.string(),
-    parentAttemptId: z.string().optional(),
-    revision: z.string().optional(),
-    parentRevision: z.string().optional(),
-    agent: z.enum(["writer", "reviser", "user", "importer"]),
-    stage: z.enum(["writing", "revising", "manual-edit", "import"]),
-    status: z.enum(["working", "committed", "failed", "aborted"]),
-    issueIds: z.array(z.string()).default([]),
-    reason: z.string().optional(),
-  }),
+  DraftAttemptEventSchema,
   z.object({
     type: z.literal("run-ended"),
     t: z.number().int().nonnegative(),

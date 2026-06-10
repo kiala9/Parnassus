@@ -81,27 +81,25 @@ describe('BaseAgent streaming', () => {
       },
     } as unknown as AgentRuntime
     const events: AgentStreamEvent[] = []
+    const toolHost: NonNullable<AgentContext['toolHost']> = {
+      attemptId: 'attempt-000002',
+      draft: {
+        chapter: 1,
+        attemptId: 'attempt-000001',
+        revision: 'sha256:before',
+        text: '正文',
+        path: '.swarm/drafts/0001/draft.md',
+      },
+      tools: [],
+      async executeTool() {
+        return { ok: true, content: 'ok' }
+      },
+    }
     const ctx = {
       ...ctxWith(runtime),
       onAgentDelta: (_d: AgentDelta) => {},
       onAgentEvent: (event: AgentStreamEvent) => events.push(event),
-      toolHost: {
-        attemptId: 'attempt-000002',
-        draft: {
-          chapter: 1,
-          attemptId: 'attempt-000001',
-          revision: 'sha256:before',
-          text: '正文',
-          path: '.swarm/drafts/0001/draft.md',
-        },
-        tools: [],
-        async executeTool() {
-          return { ok: true, content: 'ok' }
-        },
-        emit(event: AgentStreamEvent) {
-          events.push(event)
-        },
-      },
+      toolHost,
     } as AgentContext
 
     await new ToolStreamingWriterAgent().invoke(

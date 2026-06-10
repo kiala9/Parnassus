@@ -1120,6 +1120,7 @@ export interface RendererEvents {
     runId: string
     chapter: number
     attemptId: string
+    seq: number
     parentAttemptId?: string
     revision?: string
     parentRevision?: string

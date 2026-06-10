@@ -277,6 +277,7 @@ describe("RunArchiveEvent", () => {
       runId: "r1",
       chapter: 12,
       attemptId: "attempt-000002",
+      seq: 1,
       parentAttemptId: "attempt-000001",
       revision: "sha256:after",
       parentRevision: "sha256:before",
@@ -289,8 +290,8 @@ describe("RunArchiveEvent", () => {
     expect(attempt.status).toBe("committed");
   });
 
-  it("parses an optional edit-op-delta archive event", () => {
-    expect(
+  it("rejects edit-op-delta archive events", () => {
+    expect(() =>
       RunArchiveEventSchema.parse({
         type: "edit-op-delta",
         t: 82,
@@ -298,8 +299,79 @@ describe("RunArchiveEvent", () => {
         opId: "op-1",
         field: "newSnippet",
         delta: "她绕过门槛",
+      }),
+    ).toThrow();
+  });
+
+  it("enforces draft-attempt status-specific anchors", () => {
+    const base = {
+      type: "draft-attempt",
+      t: 83,
+      runId: "r1",
+      chapter: 12,
+      attemptId: "attempt-000003",
+      seq: 2,
+      issueIds: [],
+    } as const;
+
+    expect(
+      RunArchiveEventSchema.parse({
+        ...base,
+        agent: "writer",
+        stage: "writing",
+        status: "working",
       }).type,
-    ).toBe("edit-op-delta");
+    ).toBe("draft-attempt");
+
+    expect(() =>
+      RunArchiveEventSchema.parse({
+        ...base,
+        agent: "reviser",
+        stage: "revising",
+        status: "working",
+      }),
+    ).toThrow();
+
+    expect(() =>
+      RunArchiveEventSchema.parse({
+        ...base,
+        agent: "reviser",
+        stage: "revising",
+        status: "committed",
+        parentRevision: "sha256:before",
+      }),
+    ).toThrow();
+
+    expect(() =>
+      RunArchiveEventSchema.parse({
+        ...base,
+        agent: "reviser",
+        stage: "revising",
+        status: "committed",
+        revision: "sha256:after",
+      }),
+    ).toThrow();
+
+    expect(() =>
+      RunArchiveEventSchema.parse({
+        ...base,
+        agent: "reviser",
+        stage: "revising",
+        status: "failed",
+        parentRevision: "sha256:before",
+      }),
+    ).toThrow();
+
+    expect(
+      RunArchiveEventSchema.parse({
+        ...base,
+        agent: "reviser",
+        stage: "revising",
+        status: "failed",
+        parentRevision: "sha256:before",
+        reason: "stale_head",
+      }).type,
+    ).toBe("draft-attempt");
   });
 
   it("parses attempt-backed checkpoint product kinds", () => {

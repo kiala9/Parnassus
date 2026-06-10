@@ -49,7 +49,24 @@ interface PendingSeg {
 type EditOpEvent = Extract<RunArchiveEvent, { type: 'edit-op' }>
 type DraftAttemptEvent = Extract<RunArchiveEvent, { type: 'draft-attempt' }>
 type EditOpInput = Omit<EditOpEvent, 'type' | 't' | 'runId' | 'seq'>
-type DraftAttemptInput = Omit<DraftAttemptEvent, 'type' | 't' | 'runId'>
+type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never
+type DraftAttemptInput = DistributiveOmit<DraftAttemptEvent, 'type' | 't' | 'runId' | 'seq'>
+
+function buildDraftAttemptEvent(
+  input: DraftAttemptInput,
+  base: Pick<DraftAttemptEvent, 't' | 'runId' | 'seq'>,
+): DraftAttemptEvent {
+  switch (input.status) {
+    case 'working':
+      return { type: 'draft-attempt', ...base, ...input }
+    case 'committed':
+      return { type: 'draft-attempt', ...base, ...input }
+    case 'failed':
+      return { type: 'draft-attempt', ...base, ...input }
+    case 'aborted':
+      return { type: 'draft-attempt', ...base, ...input }
+  }
+}
 
 export class RunRecorder {
   private readonly o: Required<Pick<RunRecorderOptions, 'now' | 'scheduleFlush' | 'clearFlush'>> &
@@ -207,17 +224,18 @@ export class RunRecorder {
 
   draftAttempt(input: DraftAttemptInput): void {
     this.flush()
-    const event: DraftAttemptEvent = {
-      type: 'draft-attempt',
+    const seq = this.seq++
+    const event = buildDraftAttemptEvent(input, {
       t: this.rel(),
       runId: this.o.runId,
-      ...input,
-    }
+      seq,
+    })
     this.append(event)
     this.safeBroadcast('event:pipeline-draft-attempt', {
       runId: this.o.runId,
       chapter: event.chapter,
       attemptId: event.attemptId,
+      seq,
       ...(event.parentAttemptId !== undefined ? { parentAttemptId: event.parentAttemptId } : {}),
       ...(event.revision !== undefined ? { revision: event.revision } : {}),
       ...(event.parentRevision !== undefined ? { parentRevision: event.parentRevision } : {}),

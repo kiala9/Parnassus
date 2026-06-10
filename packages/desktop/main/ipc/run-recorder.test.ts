@@ -313,6 +313,7 @@ describe('RunRecorder', () => {
     expect(store.readEvents('r1')).toContainEqual(expect.objectContaining({
       type: 'draft-attempt',
       attemptId: 'attempt-000002',
+      seq: 0,
       status: 'committed',
     }))
     expect(broadcasts).toContainEqual({
@@ -320,8 +321,50 @@ describe('RunRecorder', () => {
       payload: expect.objectContaining({
         runId: 'r1',
         attemptId: 'attempt-000002',
+        seq: 0,
       }),
     })
+  })
+
+  it('draftAttempt shares monotonic seq with stream and edit-op events', () => {
+    const { store, broadcasts, rec } = setup()
+    rec.begin()
+
+    rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: '正文' })
+    rec.editOp({
+      stage: 'revising',
+      agent: 'reviser',
+      attemptId: 'attempt-000002',
+      attempt: 2,
+      opId: 'op-1',
+      state: 'applied',
+      tool: 'replace_range',
+      issueIds: ['issue-1'],
+      summary: '补过渡',
+    })
+    rec.draftAttempt({
+      chapter: 12,
+      attemptId: 'attempt-000002',
+      parentAttemptId: 'attempt-000001',
+      revision: 'sha256:after',
+      parentRevision: 'sha256:before',
+      agent: 'reviser',
+      stage: 'revising',
+      status: 'committed',
+      issueIds: ['issue-1'],
+    })
+
+    const stream = broadcasts.find((b) => b.channel === 'event:pipeline-stream')
+    const edit = broadcasts.find((b) => b.channel === 'event:pipeline-edit-op')
+    const attempt = broadcasts.find((b) => b.channel === 'event:pipeline-draft-attempt')
+    expect((stream?.payload as { seq: number }).seq).toBe(0)
+    expect((edit?.payload as { seq: number }).seq).toBe(1)
+    expect((attempt?.payload as { seq: number }).seq).toBe(2)
+
+    const archivedAttempt = store
+      .readEvents('r1')
+      .find((event) => event.type === 'draft-attempt')
+    expect(archivedAttempt).toMatchObject({ seq: 2 })
   })
 
   it('store write failure does NOT throw out of record()', () => {

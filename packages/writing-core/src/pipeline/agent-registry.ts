@@ -55,7 +55,6 @@ export interface AgentToolHost {
   readonly draft: AgentPinnedDraftRef;
   readonly tools: readonly Tool[];
   executeTool(call: ToolCall): Promise<AgentToolResult>;
-  emit(event: AgentStreamEvent): void;
 }
 
 export interface AgentContext {
