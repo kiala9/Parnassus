@@ -87,6 +87,31 @@ export class FsDraftStore implements DraftStore {
     if (options.hydrate !== false) {
       this.hydrate();
     }
+    // The default id generator is process-local; without resuming past ids
+    // already on disk, a restart restarts numbering at 1 and OVERWRITES
+    // existing attempts (live bug 2026-06-10: duplicate attempt-000001 in
+    // a chapter index after an Electron restart).
+    this.resumeCounterPastExistingIds();
+  }
+
+  private resumeCounterPastExistingIds(): void {
+    const draftsDir = path.join(this.rootDir, ".swarm", "drafts");
+    if (!existsSync(draftsDir)) return;
+    let max = 0;
+    for (const chapterEntry of readdirSync(draftsDir, { withFileTypes: true })) {
+      if (!chapterEntry.isDirectory()) continue;
+      for (const sub of ["attempts", "workspaces"]) {
+        const dir = path.join(draftsDir, chapterEntry.name, sub);
+        if (!existsSync(dir)) continue;
+        for (const name of readdirSync(dir)) {
+          const match = name.match(/-(\d+)\.(?:json|md)$/);
+          if (!match?.[1]) continue;
+          const value = Number.parseInt(match[1], 10);
+          if (Number.isInteger(value)) max = Math.max(max, value);
+        }
+      }
+    }
+    this.counter = Math.max(this.counter, max + 1);
   }
 
   createWriterAttempt(input: {

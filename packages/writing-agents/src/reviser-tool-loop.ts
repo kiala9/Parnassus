@@ -49,7 +49,11 @@ export const DEFAULT_REVISER_TOOL_LOOP_BOUNDS: ReviserToolLoopBounds = {
   maxRounds: 8,
   maxEditOps: 16,
   maxToolErrors: 4,
-  wallClockMs: 240_000,
+  // Spec default was 240s, but a live CH21 run (2026-06-10) showed a
+  // reasoning model spending ~2min thinking per round — 240s bought only
+  // 2 edits before fail-closed timeout. Still a scoped per-invocation
+  // bound, never a transport/stream idle timeout.
+  wallClockMs: 600_000,
 };
 
 export type ReviserToolLoopFailureCode =
@@ -126,7 +130,10 @@ export async function runReviserToolLoop(
       } catch (error) {
         if (ctx.signal?.aborted) throw error; // user abort passes through untouched
         if (wallClock.signal.aborted && isAbortLikeError(error)) {
-          return failed("timeout", "改稿超出本次调用的局部时间预算");
+          return failed(
+            "timeout",
+            `改稿超出本次调用的局部时间预算（${Math.round(bounds.wallClockMs / 1000)}s，已应用 ${editOps} 个编辑）`,
+          );
         }
         // Provider/transport failures propagate so the surrounding pipeline
         // policy (retry / staging machinery) decides; the pipeline marks the

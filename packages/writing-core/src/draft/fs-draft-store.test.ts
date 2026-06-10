@@ -419,3 +419,27 @@ describe("FsDraftStore import + manual-edit attempts", () => {
     expect(s.tryPinHead(99)?.text).toBe("x");
   });
 });
+
+describe("FsDraftStore id continuity across restart", () => {
+  it("default id generator resumes past existing attempt/workspace ids after restart", () => {
+    const first = new FsDraftStore({ rootDir: root, now: () => "2026-06-10T00:00:00.000Z" });
+    const base = first.createWriterAttempt({ runId: "run-1", chapter: 21, text: "正文" });
+    first.beginRevisionAttempt({
+      runId: "run-1",
+      chapter: 21,
+      parentAttemptId: base.attemptId,
+      parentRevision: base.revision,
+      mode: "auto",
+      issueIds: ["i1"],
+    });
+
+    const restarted = new FsDraftStore({ rootDir: root, now: () => "2026-06-10T01:00:00.000Z" });
+    const seeded = restarted.createImportAttempt({ runId: "run-2", chapter: 21, text: "重启后正文" });
+
+    const ids = restarted.listAttempts(21).map((a) => a.attemptId);
+    expect(new Set(ids).size).toBe(ids.length); // no duplicate attempt ids
+    expect(seeded.attemptId).not.toBe(base.attemptId);
+    // base attempt content must remain intact (no overwrite)
+    expect(restarted.readAttempt(21, base.attemptId).text).toBe("正文");
+  });
+});
