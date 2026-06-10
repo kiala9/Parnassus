@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
+import { reduceBoardsView } from './boards-view'
 import { useBoardsEvents } from './use-boards-events'
 
 const LIVE_META: RunMeta = {
@@ -85,6 +86,27 @@ describe('useBoardsEvents live catch-up', () => {
       expect(result.current?.prose.attemptText['legacy-stage-1']).toEqual(['全新'])
     })
     expect(readMock).toHaveBeenCalled()
+  })
+
+  it('monotonic seed preserves file-order view on mixed-seq archives', async () => {
+    const mixedEvents: RunArchiveEvent[] = [
+      { type: 'stage-entered', t: 0, stage: 'planning', agent: 'planner' },
+      { type: 'delta', t: 1, stage: 'planning', agent: 'planner', kind: 'text', text: '纲' },
+      { type: 'stage-exited', t: 2, stage: 'planning' },
+      { type: 'stage-entered', t: 3, stage: 'writing', agent: 'writer', seq: 0 } as RunArchiveEvent,
+      { type: 'delta', t: 4, stage: 'writing', agent: 'writer', kind: 'text', text: '正文', seq: 0 } as RunArchiveEvent,
+    ]
+    const expected = reduceBoardsView(mixedEvents, LIVE_META)
+    const readMock = vi.fn().mockResolvedValue({ meta: LIVE_META, events: mixedEvents })
+    const muses = (window as unknown as { muses: { runs: { read: typeof readMock } } }).muses
+    muses.runs.read = readMock
+
+    const { result } = renderHook(() => useBoardsEvents('rL', { live: true }))
+
+    await waitFor(() => {
+      expect(result.current?.plan.blocks[0]?.textLines).toEqual(expected.plan.blocks[0]?.textLines)
+      expect(result.current?.prose.attemptText['legacy-stage-1']).toEqual(expected.prose.attemptText['legacy-stage-1'])
+    })
   })
 
   it('seeds archived writing stage and folds live deltas after resume race', async () => {

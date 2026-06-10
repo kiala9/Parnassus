@@ -158,8 +158,11 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
         if (!res && !cancelled) res = await readArchive()
         if (cancelled) return
         if (res) {
-          const seed = res.events.map((event, i) => {
-            const seq = (event as { seq?: number }).seq ?? i
+          let prevSeq = -1
+          const seed = res.events.map((event) => {
+            const raw = (event as { seq?: number }).seq ?? 0
+            const seq = Math.max(prevSeq + 1, raw)
+            prevSeq = seq
             if (seq > maxArchivedSeq) maxArchivedSeq = seq
             return { seq, event }
           })
