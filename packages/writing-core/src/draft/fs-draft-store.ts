@@ -96,6 +96,80 @@ export class FsDraftStore implements DraftStore {
     readonly text: string;
     readonly route?: DraftRouteRef;
   }): PinnedDraft {
+    return this.createRootAttempt(input, "writing", "writer");
+  }
+
+  createImportAttempt(input: {
+    readonly runId: string;
+    readonly chapter: number;
+    readonly title?: string;
+    readonly text: string;
+    readonly route?: DraftRouteRef;
+  }): PinnedDraft {
+    return this.createRootAttempt(input, "import", "importer");
+  }
+
+  createManualEditAttempt(input: {
+    readonly runId: string;
+    readonly chapter: number;
+    readonly parentAttemptId: string;
+    readonly expectedParentRevision: string;
+    readonly text: string;
+  }): PinnedDraft {
+    return this.withChapterLock(input.chapter, () => {
+      const index = this.readIndex(input.chapter);
+      const parent = this.requireAttemptFromIndex(index, input.parentAttemptId, input.chapter);
+      if (
+        parent.revision !== input.expectedParentRevision ||
+        index.headRevision !== input.expectedParentRevision
+      ) {
+        throw new DraftCasError(
+          `FsDraftStore: stale_head for manual edit on ${input.parentAttemptId}`,
+        );
+      }
+      const attemptId = this.nextId();
+      assertSafeId("attemptId", attemptId);
+      const revision = draftRevision(input.text);
+      const committedAt = this.now();
+      const attempt: DraftAttempt = {
+        attemptId,
+        chapter: input.chapter,
+        parentAttemptId: input.parentAttemptId,
+        runId: input.runId,
+        stage: "manual-edit",
+        agent: "user",
+        status: "committed",
+        revision,
+        parentRevision: input.expectedParentRevision,
+        draftPath: "draft.md",
+        contentRef: `attempts/${attemptId}.md`,
+        issueIds: [],
+        createdAt: committedAt,
+        committedAt,
+        productRefs: {},
+      };
+      const nextIndex: DraftAttemptIndex = {
+        ...index,
+        headAttemptId: attemptId,
+        headRevision: revision,
+        attempts: [...index.attempts, attempt],
+      };
+      this.writeCommittedAttempt(input.chapter, attempt, input.text, nextIndex);
+      return this.pinnedFromAttempt(input.chapter, attempt, input.text);
+    });
+  }
+
+  private createRootAttempt(
+    input: {
+      readonly runId: string;
+      readonly chapter: number;
+      readonly title?: string;
+      readonly text: string;
+      readonly route?: DraftRouteRef;
+    },
+    stage: "writing" | "import",
+    agent: "writer" | "importer",
+  ): PinnedDraft {
     return this.withChapterLock(input.chapter, () => {
       const attemptId = this.nextId();
       assertSafeId("attemptId", attemptId);
@@ -106,8 +180,8 @@ export class FsDraftStore implements DraftStore {
         chapter: input.chapter,
         runId: input.runId,
         ...(input.title !== undefined ? { title: input.title } : {}),
-        stage: "writing",
-        agent: "writer",
+        stage,
+        agent,
         status: "committed",
         revision,
         draftPath: "draft.md",
@@ -137,6 +211,15 @@ export class FsDraftStore implements DraftStore {
       throw new DraftNotFoundError(`FsDraftStore: no head attempt ${index.headAttemptId} for chapter ${chapter}`);
     }
     return this.pinnedFromAttempt(chapter, attempt);
+  }
+
+  tryPinHead(chapter: number): PinnedDraft | undefined {
+    try {
+      return this.pinHead(chapter);
+    } catch (error) {
+      if (error instanceof DraftNotFoundError) return undefined;
+      throw error;
+    }
   }
 
   beginRevisionAttempt(input: {

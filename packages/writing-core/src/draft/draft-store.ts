@@ -85,7 +85,23 @@ export interface DraftStore {
     readonly text: string;
     readonly route?: DraftRouteRef;
   }): PinnedDraft;
+  createImportAttempt(input: {
+    readonly runId: string;
+    readonly chapter: number;
+    readonly title?: string;
+    readonly text: string;
+    readonly route?: DraftRouteRef;
+  }): PinnedDraft;
+  createManualEditAttempt(input: {
+    readonly runId: string;
+    readonly chapter: number;
+    readonly parentAttemptId: string;
+    readonly expectedParentRevision: string;
+    readonly text: string;
+  }): PinnedDraft;
   pinHead(chapter: number): PinnedDraft;
+  /** Like pinHead, but returns undefined instead of throwing when the chapter has no head yet. */
+  tryPinHead(chapter: number): PinnedDraft | undefined;
   beginRevisionAttempt(input: {
     readonly runId: string;
     readonly chapter: number;
@@ -177,6 +193,74 @@ export class InMemoryDraftStore implements DraftStore {
     readonly text: string;
     readonly route?: DraftRouteRef;
   }): PinnedDraft {
+    return this.createRootAttempt(input, "writing", "writer");
+  }
+
+  createImportAttempt(input: {
+    readonly runId: string;
+    readonly chapter: number;
+    readonly title?: string;
+    readonly text: string;
+    readonly route?: DraftRouteRef;
+  }): PinnedDraft {
+    return this.createRootAttempt(input, "import", "importer");
+  }
+
+  createManualEditAttempt(input: {
+    readonly runId: string;
+    readonly chapter: number;
+    readonly parentAttemptId: string;
+    readonly expectedParentRevision: string;
+    readonly text: string;
+  }): PinnedDraft {
+    const state = this.requireState(input.chapter);
+    const parent = this.requireAttempt(input.chapter, input.parentAttemptId);
+    if (
+      parent.revision !== input.expectedParentRevision ||
+      state.headRevision !== input.expectedParentRevision
+    ) {
+      throw new DraftCasError(
+        `InMemoryDraftStore: stale_head for manual edit on ${input.parentAttemptId}`,
+      );
+    }
+    const attemptId = this.nextId();
+    const revision = draftRevision(input.text);
+    const committedAt = this.now();
+    const attempt: DraftAttempt = {
+      attemptId,
+      chapter: input.chapter,
+      parentAttemptId: input.parentAttemptId,
+      runId: input.runId,
+      stage: "manual-edit",
+      agent: "user",
+      status: "committed",
+      revision,
+      parentRevision: input.expectedParentRevision,
+      draftPath: "draft.md",
+      contentRef: `attempts/${attemptId}.md`,
+      issueIds: [],
+      createdAt: committedAt,
+      committedAt,
+      productRefs: {},
+    };
+    state.attempts.push(attempt);
+    state.contents.set(attemptId, input.text);
+    state.headAttemptId = attemptId;
+    state.headRevision = revision;
+    return this.pinnedFrom(input.chapter, attempt);
+  }
+
+  private createRootAttempt(
+    input: {
+      readonly runId: string;
+      readonly chapter: number;
+      readonly title?: string;
+      readonly text: string;
+      readonly route?: DraftRouteRef;
+    },
+    stage: Extract<DraftStage, "writing" | "import">,
+    agent: Extract<DraftAgent, "writer" | "importer">,
+  ): PinnedDraft {
     const attemptId = this.nextId();
     const revision = draftRevision(input.text);
     const committedAt = this.now();
@@ -185,8 +269,8 @@ export class InMemoryDraftStore implements DraftStore {
       chapter: input.chapter,
       runId: input.runId,
       ...(input.title !== undefined ? { title: input.title } : {}),
-      stage: "writing",
-      agent: "writer",
+      stage,
+      agent,
       status: "committed",
       revision,
       draftPath: "draft.md",
@@ -203,6 +287,15 @@ export class InMemoryDraftStore implements DraftStore {
     state.headAttemptId = attemptId;
     state.headRevision = revision;
     return this.pinnedFrom(input.chapter, attempt);
+  }
+
+  tryPinHead(chapter: number): PinnedDraft | undefined {
+    try {
+      return this.pinHead(chapter);
+    } catch (error) {
+      if (error instanceof DraftNotFoundError) return undefined;
+      throw error;
+    }
   }
 
   pinHead(chapter: number): PinnedDraft {

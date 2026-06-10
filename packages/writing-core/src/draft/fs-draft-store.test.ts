@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DraftCasError, draftRevision } from "./draft-store.js";
 import { FsDraftStore } from "./fs-draft-store.js";
 
 let root: string;
@@ -349,5 +350,72 @@ describe("FsDraftStore hydration repair and validation", () => {
     writeFileSync(path.join(chapterDir(), "attempts", `${pinned.attemptId}.md`), "损坏 attempt", "utf-8");
 
     expect(() => new FsDraftStore({ rootDir: root })).toThrow(/failed to hydrate draft chapter 12/);
+  });
+});
+
+describe("FsDraftStore import + manual-edit attempts", () => {
+  it("createImportAttempt creates a committed import root, sets head, and survives restart", () => {
+    const s = store(["attempt-000001"]);
+    const pinned = s.createImportAttempt({ runId: "run-1", chapter: 3, text: "导入正文" });
+
+    expect(pinned.revision).toBe(draftRevision("导入正文"));
+    expect(s.listAttempts(3)[0]).toMatchObject({
+      stage: "import",
+      agent: "importer",
+      status: "committed",
+    });
+    expect(readFileSync(path.join(chapterDir(3), "draft.md"), "utf-8")).toBe("导入正文");
+
+    const restarted = new FsDraftStore({ rootDir: root });
+    expect(restarted.pinHead(3)).toEqual(pinned);
+  });
+
+  it("createManualEditAttempt publishes by CAS, supersedes head, and survives restart", () => {
+    const s = store(["attempt-000001", "attempt-000002"]);
+    const base = s.createWriterAttempt({ runId: "run-1", chapter: 3, text: "原文" });
+    const edited = s.createManualEditAttempt({
+      runId: "run-1",
+      chapter: 3,
+      parentAttemptId: base.attemptId,
+      expectedParentRevision: base.revision,
+      text: "用户改后",
+    });
+
+    expect(s.pinHead(3).text).toBe("用户改后");
+    expect(readFileSync(path.join(chapterDir(3), "draft.md"), "utf-8")).toBe("用户改后");
+    expect(s.listAttempts(3).find((a) => a.attemptId === edited.attemptId)).toMatchObject({
+      stage: "manual-edit",
+      agent: "user",
+      status: "committed",
+      parentAttemptId: base.attemptId,
+      parentRevision: base.revision,
+    });
+
+    const restarted = new FsDraftStore({ rootDir: root });
+    expect(restarted.pinHead(3)).toEqual(edited);
+  });
+
+  it("createManualEditAttempt with stale revision throws DraftCasError and keeps head", () => {
+    const s = store(["attempt-000001"]);
+    const base = s.createWriterAttempt({ runId: "run-1", chapter: 3, text: "原文" });
+
+    expect(() =>
+      s.createManualEditAttempt({
+        runId: "run-1",
+        chapter: 3,
+        parentAttemptId: base.attemptId,
+        expectedParentRevision: "sha256:bogus",
+        text: "用户改后",
+      }),
+    ).toThrow(DraftCasError);
+    expect(s.pinHead(3).text).toBe("原文");
+    expect(readFileSync(path.join(chapterDir(3), "draft.md"), "utf-8")).toBe("原文");
+  });
+
+  it("tryPinHead returns undefined when chapter has no head", () => {
+    const s = store(["attempt-000001"]);
+    expect(s.tryPinHead(99)).toBeUndefined();
+    s.createWriterAttempt({ runId: "r", chapter: 99, text: "x" });
+    expect(s.tryPinHead(99)?.text).toBe("x");
   });
 });

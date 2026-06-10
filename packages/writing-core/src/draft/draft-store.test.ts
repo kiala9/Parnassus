@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DraftCasError,
   DraftNotFoundError,
+  draftRevision,
   InMemoryDraftStore,
 } from "./draft-store.js";
 
@@ -150,5 +151,63 @@ describe("InMemoryDraftStore", () => {
       status: "failed",
       failureReason: "model_error",
     });
+  });
+});
+
+describe("InMemoryDraftStore import + manual-edit attempts", () => {
+  it("createImportAttempt creates a committed import root and sets head", () => {
+    const store = new InMemoryDraftStore();
+    const pinned = store.createImportAttempt({ runId: "run-1", chapter: 3, text: "导入正文" });
+    expect(pinned.revision).toBe(draftRevision("导入正文"));
+    const attempts = store.listAttempts(3);
+    expect(attempts[0]).toMatchObject({
+      stage: "import",
+      agent: "importer",
+      status: "committed",
+    });
+    expect(store.pinHead(3).attemptId).toBe(pinned.attemptId);
+  });
+
+  it("createManualEditAttempt publishes by CAS and supersedes head", () => {
+    const store = new InMemoryDraftStore();
+    const root = store.createWriterAttempt({ runId: "run-1", chapter: 3, text: "原文" });
+    const edited = store.createManualEditAttempt({
+      runId: "run-1",
+      chapter: 3,
+      parentAttemptId: root.attemptId,
+      expectedParentRevision: root.revision,
+      text: "用户改后",
+    });
+    expect(store.pinHead(3).text).toBe("用户改后");
+    const attempt = store.listAttempts(3).find((a) => a.attemptId === edited.attemptId);
+    expect(attempt).toMatchObject({
+      stage: "manual-edit",
+      agent: "user",
+      status: "committed",
+      parentAttemptId: root.attemptId,
+      parentRevision: root.revision,
+    });
+  });
+
+  it("createManualEditAttempt with stale revision throws DraftCasError and keeps head", () => {
+    const store = new InMemoryDraftStore();
+    const root = store.createWriterAttempt({ runId: "run-1", chapter: 3, text: "原文" });
+    expect(() =>
+      store.createManualEditAttempt({
+        runId: "run-1",
+        chapter: 3,
+        parentAttemptId: root.attemptId,
+        expectedParentRevision: "sha256:bogus",
+        text: "用户改后",
+      }),
+    ).toThrow(DraftCasError);
+    expect(store.pinHead(3).text).toBe("原文");
+  });
+
+  it("tryPinHead returns undefined when chapter has no head", () => {
+    const store = new InMemoryDraftStore();
+    expect(store.tryPinHead(99)).toBeUndefined();
+    store.createWriterAttempt({ runId: "r", chapter: 99, text: "x" });
+    expect(store.tryPinHead(99)?.text).toBe("x");
   });
 });
