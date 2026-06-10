@@ -5011,6 +5011,22 @@ button.tx-rail-node {
 .tx-review-stage {
   margin-bottom: 10px;
 }
+/* one extract→reconcile→audit cycle per box, so consecutive rounds
+   don't blur into a single stream */
+.tx-review-round {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  padding: 10px 10px 4px;
+  margin-bottom: 12px;
+}
+.tx-review-round .tx-review-stage:last-child {
+  margin-bottom: 4px;
+}
+.tx-audit-empty {
+  margin-top: 8px;
+  font: 400 12px var(--font-sans);
+  color: #3aa66f;
+}
 .tx-audit-card,
 .tx-audit-report {
   border: 1px solid var(--border);

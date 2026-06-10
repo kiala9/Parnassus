@@ -152,4 +152,37 @@ describe('ReviewBoard', () => {
     expect(screen.getByText('auditor-consistency')).toBeInTheDocument()
     expect(screen.getByText('结果见连续性闸门')).toBeInTheDocument()
   })
+
+  it('boxes each extractor-led cycle into its own round group', () => {
+    const view = reduceBoardsView([
+      ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
+      stage(1, 'extracting', 'extractor'),
+      stage(2, 'reconciling', 'reconciler'),
+      auditReport(3, [{ id: 'i1', severity: 'warn', description: '第一轮问题', anchor: { line: 3 } }]),
+      stage(4, 'extracting', 'extractor'),
+      stage(5, 'reconciling', 'reconciler'),
+      auditReport(6, [{ id: 'i2', severity: 'warn', description: '第二轮问题', anchor: { line: 5 } }]),
+    ], META)
+
+    const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+
+    const groups = [...container.querySelectorAll('.tx-review-round')]
+    expect(groups).toHaveLength(2)
+    expect(groups[0]!.textContent).toContain('第一轮问题')
+    expect(groups[0]!.textContent).not.toContain('第二轮问题')
+    expect(groups[1]!.textContent).toContain('第二轮问题')
+  })
+
+  it('shows 本轮无任何评论 when an audit report has zero issues', () => {
+    const view = reduceBoardsView([
+      ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
+      stage(1, 'extracting', 'extractor'),
+      auditReport(2, []),
+    ], META)
+
+    render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+
+    expect(screen.getByText('本轮无任何评论')).toBeInTheDocument()
+    expect(document.querySelector('.tx-review-issues')).not.toBeInTheDocument()
+  })
 })

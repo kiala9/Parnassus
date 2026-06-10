@@ -41,6 +41,25 @@ function buildTimeline(view: BoardsView): TimelineItem[] {
   return items.sort((a, b) => a.t - b.t)
 }
 
+/**
+ * Chunk the timeline into visual rounds: each extractor stage opens a new
+ * extract→reconcile→audit cycle (boss feedback 2026-06-10: the flat
+ * interleaved list still read as one undifferentiated stream).
+ */
+function groupRounds(items: TimelineItem[]): TimelineItem[][] {
+  const rounds: TimelineItem[][] = []
+  let current: TimelineItem[] = []
+  for (const item of items) {
+    if (item.kind === 'block' && item.block.agent === 'extractor' && current.length > 0) {
+      rounds.push(current)
+      current = []
+    }
+    current.push(item)
+  }
+  if (current.length > 0) rounds.push(current)
+  return rounds
+}
+
 export function ReviewBoard({
   view,
   live = false,
@@ -51,10 +70,13 @@ export function ReviewBoard({
   onJumpToProse: (attemptId: string | null, line: number | null) => void
 }) {
   const timeline = buildTimeline(view)
+  const rounds = groupRounds(timeline)
 
   return (
     <div className="tx-review-board">
-      {timeline.map((item) => {
+      {rounds.map((roundItems, roundIdx) => (
+      <section className="tx-review-round" key={roundIdx}>
+      {roundItems.map((item) => {
         if (item.kind === 'block') {
           const block = item.block
           return (
@@ -85,29 +107,35 @@ export function ReviewBoard({
               <span>第 {round} 轮审核{stamp ? ` · ${stamp}` : ''}</span>
               {card.stale && <span className="tx-stale-tag">已过期</span>}
             </div>
-            <ul className="rev-issues tx-review-issues">
-              {card.report.issues.map((issue) => (
-                <li key={issue.id} className={`rev-issue ${SEVERITY_CLASS[issue.severity]}`}>
-                  <span className={`rev-issue-chip rev-chip-${issue.severity}`}>{issue.severity}</span>
-                  <span className="tx-review-issue-desc">{issue.description}</span>
-                  {issue.anchor?.line !== undefined && (
-                    <span className="tx-review-issue-line">L{issue.anchor.line}</span>
-                  )}
-                  {issue.anchor?.line !== undefined && (
-                    <button
-                      type="button"
-                      className="tx-jump-prose"
-                      onClick={() => onJumpToProse(card.againstAttemptId, issue.anchor?.line ?? null)}
-                    >
-                      跳正文
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
+            {card.report.issues.length === 0 ? (
+              <div className="tx-audit-empty">本轮无任何评论</div>
+            ) : (
+              <ul className="rev-issues tx-review-issues">
+                {card.report.issues.map((issue) => (
+                  <li key={issue.id} className={`rev-issue ${SEVERITY_CLASS[issue.severity]}`}>
+                    <span className={`rev-issue-chip rev-chip-${issue.severity}`}>{issue.severity}</span>
+                    <span className="tx-review-issue-desc">{issue.description}</span>
+                    {issue.anchor?.line !== undefined && (
+                      <span className="tx-review-issue-line">L{issue.anchor.line}</span>
+                    )}
+                    {issue.anchor?.line !== undefined && (
+                      <button
+                        type="button"
+                        className="tx-jump-prose"
+                        onClick={() => onJumpToProse(card.againstAttemptId, issue.anchor?.line ?? null)}
+                      >
+                        跳正文
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )
       })}
+      </section>
+      ))}
       {timeline.length === 0 && (
         <div className="tx-board-placeholder">尚无审读内容</div>
       )}
