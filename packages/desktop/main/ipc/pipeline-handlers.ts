@@ -24,6 +24,7 @@ import {
 import {
   ContinuityAuditReviewSchema,
   ContinuityPatchContextSchema,
+  ContinuityPatchGuardResultSchema,
 } from '@muses/writing-contracts'
 import type {
   AuditIssue,
@@ -34,6 +35,7 @@ import type {
   ChapterTag,
   ContinuityAuditReview,
   ContinuityAuditIssue,
+  ContinuityPatchGuardResult,
   CheckpointProductKind,
   CpfSuppressionMask,
   LlmCallEvent,
@@ -127,6 +129,9 @@ type RunEndedTermination = RendererEvents['event:run-ended']['terminated']
 type CurrentBook = NonNullable<ReturnType<typeof bookManager.getCurrent>>
 type IpcMainLike = Pick<typeof ipcMain, 'handle'>
 type ContinuityGateSource = 'serial-gate' | 'sidecar'
+type ReviseGateContinuityPatchGuard = NonNullable<
+  RendererEvents['event:revise-gate-pending']['continuityPatchGuard']
+>
 
 interface ContinuityGateResumePlan extends ResumePlan {
   readonly fromStage: 'awaiting_continuity_acceptance'
@@ -433,6 +438,21 @@ function continuityPatchUserIssuesFor(runId: string): AuditIssue[] {
   return userIssuesFor(runId).filter((issue) =>
     issue.userAdded === true && issue.repairLevel === 'continuity_patch',
   )
+}
+
+function toReviseGateContinuityPatchGuard(
+  value: unknown,
+): ReviseGateContinuityPatchGuard | undefined {
+  const parsed = ContinuityPatchGuardResultSchema.safeParse(value)
+  if (!parsed.success) return undefined
+  return {
+    status: parsed.data.status,
+    unresolved: parsed.data.unresolved.map((entry) => ({
+      issueId: entry.issueId,
+      reason: entry.reason,
+      detail: entry.detail,
+    })),
+  }
 }
 
 function rehydrateContinuityDelegationsFromGateSurface(
@@ -2538,6 +2558,9 @@ export async function runFullChapter(
     productText?: string,
   ): void => {
     const attempt = nextAttemptFor(productKind)
+    const productRef = productKind === 'continuity-patch-guard'
+      ? `checkpoints/${stage}-${productKind}-attempt-${attempt}.json`
+      : `checkpoints/${stage}-attempt-${attempt}.json`
     activeRecorder?.checkpoint({
       checkpoint: {
         runId,
@@ -2547,7 +2570,7 @@ export async function runFullChapter(
         attempt,
         status: 'completed',
         productKind,
-        productRef: `checkpoints/${stage}-attempt-${attempt}.json`,
+        productRef,
         startedAt: 0,
         endedAt: Math.max(0, Date.now() - startedAt),
       },
@@ -2559,6 +2582,7 @@ export async function runFullChapter(
   let currentProposal: unknown = resume?.rehydrate.reconcilerProposal
   let currentAudit: AuditReport | undefined
   let currentReviseInput: ReviserInput | undefined
+  let latestContinuityPatchGuard: ReviseGateContinuityPatchGuard | undefined
   const rounds: RoundSnapshot[] = []
   let currentIndex = -1
 
@@ -2926,6 +2950,18 @@ export async function runFullChapter(
       currentReviseInput = undefined
       effectiveChapterText = reviserOutput.revisedText
       recordCheckpoint('revising', 'reviser', 'revision-draft', reviserOutput, reviserOutput.revisedText)
+      latestContinuityPatchGuard = toReviseGateContinuityPatchGuard(
+        reviserOutput.continuityPatchGuard,
+      )
+      if (reviserOutput.continuityPatchGuard !== undefined) {
+        const continuityPatchGuard: ContinuityPatchGuardResult = reviserOutput.continuityPatchGuard
+        recordCheckpoint(
+          'revising',
+          'reviser',
+          'continuity-patch-guard',
+          continuityPatchGuard,
+        )
+      }
       if (emitAbortIfRequested(runId, win, pipeline)) return
 
       currentExtractorCandidates = await extractChapter(
@@ -2991,6 +3027,7 @@ export async function runFullChapter(
             toReviseIssueDigests([...currentAudit.issues, ...userIssuesFor(runId)]),
             currentProposal,
             pipeline.isContinuityAuditDue(),
+            latestContinuityPatchGuard,
           )
         if (sidecarForGate) {
           const first = await Promise.race([
@@ -3034,6 +3071,7 @@ export async function runFullChapter(
         // nothing is dropped, so reverting then revising re-appends a round and
         // the affordance comes back (the bug this fixes).
         if (currentIndex > 0) restoreRound(currentIndex - 1)
+        latestContinuityPatchGuard = undefined
         clearUserIssues(runId)
         continuitySidecar = undefined
         // restoreRound cleared the backend continuity gate; tell the renderer so
@@ -3046,6 +3084,7 @@ export async function runFullChapter(
         // 回到最优稿: jump straight to the highest-scoring round so far.
         const best = pickBestRoundIndex(rounds)
         if (best >= 0 && best !== currentIndex) restoreRound(best)
+        latestContinuityPatchGuard = undefined
         clearUserIssues(runId)
         continuitySidecar = undefined
         broadcastContinuityGateState(runId, win, pipeline, pipeline.chapter())
@@ -3268,6 +3307,7 @@ export async function runFullChapter(
           currentProposal,
           rounds,
           currentIndex,
+          latestContinuityPatchGuard,
         )
         const infoWithReviseSurface = attachReviseGateSurface(
           infoWithCoexistingSurface,
@@ -3278,6 +3318,7 @@ export async function runFullChapter(
           currentProposal,
           rounds,
           currentIndex,
+          latestContinuityPatchGuard,
         )
         const infoWithGateSurface = attachContinuityGateSurface(
           infoWithReviseSurface,
@@ -3393,6 +3434,7 @@ async function waitForReviseGate(
   reviseIssues: ReviseIssueDigest[],
   currentProposal: unknown,
   continuityAuditDue: boolean,
+  continuityPatchGuard?: ReviseGateContinuityPatchGuard,
 ): Promise<GateDecision> {
   return new Promise<GateDecision>((resolve) => {
     pendingReviseGates.set(runId, resolve)
@@ -3406,6 +3448,7 @@ async function waitForReviseGate(
       pendingDecisions: snapshotStoryConflictDecisions(pipeline),
       riskBrief: storyConflicts.riskBrief,
       continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
+      ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
       continuityAuditDue,
       // NOTE: vestigial renderer hint — the handler now builds the revise
       // input itself (audit-driven 'auto' mode); the renderer no longer
@@ -3483,6 +3526,7 @@ function buildArchivedReviseGateSurface(
 
   const view = reviseGateView(rounds, currentIndex)
   const storyConflicts = proposalStoryConflicts(currentRound.proposal)
+  const continuityPatchGuard = latestContinuityPatchGuardFromArchive(store, meta.runId)
   return {
     runId: meta.runId,
     chapter: meta.chapter,
@@ -3492,9 +3536,24 @@ function buildArchivedReviseGateSurface(
     pendingDecisions: storyConflictDecisionsFromGateSurface(meta.staged?.gateSurface),
     riskBrief: storyConflicts.riskBrief,
     continuitySettled: true,
+    ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
     continuityAuditDue: false,
     suggestedReviseMode: 'instruct',
   }
+}
+
+function latestContinuityPatchGuardFromArchive(
+  store: RunArchiveStore,
+  runId: string,
+): ReviseGateContinuityPatchGuard | undefined {
+  const checkpoint = latestCheckpoint(
+    store.readCheckpoints(runId),
+    'continuity-patch-guard',
+  )
+  if (!checkpoint) return undefined
+  return toReviseGateContinuityPatchGuard(
+    store.readCheckpointProduct(runId, checkpoint.productRef),
+  )
 }
 
 function attachReviseGateSurface(
@@ -3506,6 +3565,7 @@ function attachReviseGateSurface(
   currentProposal: unknown,
   rounds: readonly RoundSnapshot[],
   currentIndex: number,
+  continuityPatchGuard?: ReviseGateContinuityPatchGuard,
 ): RunStagedInfo {
   if (info.gateSurface !== undefined || info.phase !== 'awaiting_decisions') {
     return info
@@ -3518,6 +3578,7 @@ function attachReviseGateSurface(
     currentProposal,
     rounds,
     currentIndex,
+    continuityPatchGuard,
   )
   if (!gateSurface) return info
   return {
@@ -3551,6 +3612,7 @@ function attachCoexistingGateSurface(
   currentProposal: unknown,
   rounds: readonly RoundSnapshot[],
   currentIndex: number,
+  continuityPatchGuard?: ReviseGateContinuityPatchGuard,
 ): RunStagedInfo {
   if (info.gateSurface !== undefined || info.phase !== 'awaiting_decisions') {
     return info
@@ -3563,6 +3625,7 @@ function attachCoexistingGateSurface(
     currentProposal,
     rounds,
     currentIndex,
+    continuityPatchGuard,
   )
   const continuityGate = buildContinuityGatePayload(pipeline, runId, chapter)
   if (!reviseGate || !continuityGate) return info
@@ -3587,6 +3650,7 @@ function buildLiveReviseGateSurface(
   currentProposal: unknown,
   rounds: readonly RoundSnapshot[],
   currentIndex: number,
+  continuityPatchGuard?: ReviseGateContinuityPatchGuard,
 ): RendererEvents['event:revise-gate-pending'] | undefined {
   if (currentAudit === undefined || currentProposal === undefined) return undefined
   const view = reviseGateView(rounds, currentIndex)
@@ -3601,6 +3665,7 @@ function buildLiveReviseGateSurface(
     pendingDecisions: snapshotStoryConflictDecisions(pipeline),
     riskBrief: storyConflicts.riskBrief,
     continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
+    ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
     continuityAuditDue,
     suggestedReviseMode: 'instruct',
   }

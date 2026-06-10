@@ -60,6 +60,7 @@ export const CheckpointProductKindSchema = z.enum([
   "reconciler-proposal",
   "audit-report",
   "revision-draft",
+  "continuity-patch-guard",
   "consolidation-proposal",
   "continuity-review",
 ]);

@@ -2990,6 +2990,77 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(auditAttempts).toEqual([1, 2])
   })
 
+  it('v2: revise round checkpoints continuity patch guard diagnostics', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const continuityPatchGuard = {
+      status: 'unresolved',
+      attempts: 1,
+      passedIssueIds: [],
+      unresolved: [
+        {
+          issueId: 'ca-revise:cr-1:ci-1',
+          sourceIssueId: 'ci-1',
+          reason: 'token_hint_missing',
+          detail: '改动未包含上下文实体词',
+        },
+      ],
+    } as const
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+      revise: async () => ({
+        mode: 'auto',
+        fixedIssueIds: [],
+        revisedText: '改写后的完整正文'.repeat(50),
+        notes: [],
+        rawResponse: 'raw',
+        continuityPatchGuard,
+      }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await waitForNthReviseGatePending(1)
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForReviseCall(pipeline)
+    await waitForNthReviseGatePending(2)
+
+    const revisionCheckpoint = store
+      .readCheckpoints(runId)
+      .find((checkpoint) => checkpoint.productKind === 'revision-draft')
+    const guardCheckpoint = store
+      .readCheckpoints(runId)
+      .find((checkpoint) => checkpoint.productKind === 'continuity-patch-guard')
+
+    expect(revisionCheckpoint).toBeDefined()
+    expect(guardCheckpoint).toBeDefined()
+    expect(guardCheckpoint!.productRef).not.toBe(revisionCheckpoint!.productRef)
+    expect(guardCheckpoint!.productRef).toContain('continuity-patch-guard')
+    expect(store.readCheckpointProduct(runId, revisionCheckpoint!.productRef)).toMatchObject({
+      revisedText: '改写后的完整正文'.repeat(50),
+    })
+    expect(store.readCheckpointProduct(runId, guardCheckpoint!.productRef)).toMatchObject(
+      continuityPatchGuard,
+    )
+
+    expect(findLastBroadcastPayload('event:revise-gate-pending')?.continuityPatchGuard)
+      .toEqual({
+        status: 'unresolved',
+        unresolved: [
+          {
+            issueId: 'ca-revise:cr-1:ci-1',
+            reason: 'token_hint_missing',
+            detail: '改动未包含上下文实体词',
+          },
+        ],
+      })
+
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
   it('v2: revise gate summary surfaces passed + severity counts + prev-round trend', async () => {
     const store = new InMemoryRunArchiveStore()
     let auditCalls = 0

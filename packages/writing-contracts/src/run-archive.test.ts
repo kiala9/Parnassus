@@ -154,6 +154,23 @@ describe("RunArchiveEvent", () => {
     expect(cp.attempt).toBe(1);
   });
 
+  it("parses a continuity patch guard checkpoint", () => {
+    const cp = RunStageCheckpointSchema.parse({
+      runId: "r-guard",
+      chapter: 12,
+      stage: "revising",
+      agent: "reviser",
+      attempt: 1,
+      status: "completed",
+      productKind: "continuity-patch-guard",
+      productRef: "checkpoints/revising-continuity-patch-guard-attempt-1.json",
+      startedAt: 1000,
+      endedAt: 2000,
+    });
+
+    expect(cp.productKind).toBe("continuity-patch-guard");
+  });
+
   it("rejects a non-positive checkpoint attempt", () => {
     expect(() =>
       RunStageCheckpointSchema.parse({

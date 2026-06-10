@@ -936,6 +936,10 @@ export interface RendererEvents {
     pendingDecisions?: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
     riskBrief: RiskBrief
     continuitySettled: boolean
+    continuityPatchGuard?: {
+      status: 'passed' | 'unresolved'
+      unresolved: Array<{ issueId: string; reason: string; detail: string }>
+    }
     /**
      * Whether a continuity audit is due when this chapter reaches the decision
      * point. The renderer holds the NAK StoryConflict cards when an audit is
