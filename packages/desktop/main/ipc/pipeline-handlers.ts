@@ -21,7 +21,10 @@ import {
   stageOrdinal,
   type FactUsageEvent,
 } from '@muses/writing-core'
-import { ContinuityAuditReviewSchema } from '@muses/writing-contracts'
+import {
+  ContinuityAuditReviewSchema,
+  ContinuityPatchContextSchema,
+} from '@muses/writing-contracts'
 import type {
   AuditIssue,
   AuditModule,
@@ -449,6 +452,7 @@ function rehydrateContinuityDelegationsFromGateSurface(
     const sourceIssueId = sourceContinuityIssueIdFromBridgeId(digest.id)
     if (!sourceIssueId) continue
     if (delegatedIds.size > 0 && !delegatedIds.has(sourceIssueId)) continue
+    const continuityPatchContext = continuityPatchContextFromDigest(digest)
     const issue: AuditIssue = {
       id: digest.id,
       severity: digest.severity,
@@ -459,14 +463,22 @@ function rehydrateContinuityDelegationsFromGateSurface(
       ...(digest.module !== undefined ? { module: digest.module } : {}),
       ...(digest.majorCategory !== undefined ? { majorCategory: digest.majorCategory } : {}),
       ...(digest.repairLevel !== undefined ? { repairLevel: digest.repairLevel } : {}),
-      ...(digest.continuityPatchContext !== undefined
-        ? { continuityPatchContext: digest.continuityPatchContext }
+      ...(continuityPatchContext !== undefined
+        ? { continuityPatchContext }
         : {}),
       ...(digest.userAdded ? { userAdded: true } : {}),
     }
     setUserIssue(runId, sourceIssueId, issue)
     delegateContinuityIssue(runId, sourceIssueId)
   }
+}
+
+function continuityPatchContextFromDigest(
+  digest: ReviseIssueDigest,
+): AuditIssue['continuityPatchContext'] | undefined {
+  if (digest.continuityPatchContext === undefined) return undefined
+  const parsed = ContinuityPatchContextSchema.safeParse(digest.continuityPatchContext)
+  return parsed.success ? parsed.data : undefined
 }
 
 function continuityReviewFromUnknown(value: unknown): ContinuityAuditReview | undefined {

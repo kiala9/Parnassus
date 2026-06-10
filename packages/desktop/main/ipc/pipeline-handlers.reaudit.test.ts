@@ -4082,6 +4082,109 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
   })
 
+  it('takeover drops malformed delegated continuity patch context from archived gate surface', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let due = true
+    const runId = 'gate-delegated-continuity-malformed'
+    const bridgeId = 'ca-revise:ca-sidecar-blocked:ci-sidecar'
+    const pendingReview = blockedContinuityReview({ acceptances: [] })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+      isContinuityAuditDue: () => due,
+      sidecarGate: {
+        pendingAudit: pendingReview,
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId,
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+      gateSurface: {
+        kind: 'coexisting-gates',
+        reviseGate: {
+          runId,
+          chapter: 12,
+          auditReport: {
+            moduleResults: [],
+            totalIssues: 1,
+            passed: false,
+            overallScore: 75,
+            severityCounts: { block: 1, warn: 0, info: 0 },
+          },
+          reviseIssues: [
+            {
+              id: bridgeId,
+              severity: 'warn',
+              dimension: '连续性',
+              description: 'sidecar warn\nneeds author acceptance',
+              suggestion: 'accept or revise',
+              evidence: 'chapter 第 11 章: old promise\nchapter 第 12 章: new contradiction',
+              module: 'continuity',
+              majorCategory: 'continuity',
+              repairLevel: 'continuity_patch',
+              continuityPatchContext: {
+                reviewId: 'cr-1',
+                sourceIssueId: 'ci-sidecar',
+              },
+              userAdded: true,
+            },
+          ],
+          storyConflictWarnings: [],
+          pendingDecisions: [],
+          riskBrief: { level: 'low', bullets: [] },
+          continuitySettled: false,
+          continuityAuditDue: true,
+          suggestedReviseMode: 'instruct',
+        },
+        continuityGate: {
+          runId,
+          chapter: 12,
+          phase: 'awaiting_decisions',
+          pending: pendingReview,
+          delegatedContinuityIssueIds: ['ci-sidecar'],
+        },
+        continuitySettled: false,
+      },
+    }))
+    writeCompletedChapterCheckpoints(store, runId)
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    await takeover(null, { chapter: 12 })
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+
+    due = false
+    await handlers.get('pipeline:resolve-revise-gate')!(null, {
+      runId,
+      action: 'run',
+      selectedIssueIds: [bridgeId],
+    })
+    await waitForReviseCall(pipeline)
+
+    const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
+      issues?: ReadonlyArray<{
+        id: string
+        repairLevel?: string
+        continuityPatchContext?: unknown
+      }>
+    }
+    expect(reviseInput.issues?.map((issue) => issue.id)).toEqual([bridgeId])
+    expect(reviseInput.issues?.[0]).toMatchObject({
+      repairLevel: 'continuity_patch',
+    })
+    expect(reviseInput.issues?.[0]?.continuityPatchContext).toBeUndefined()
+
+    await waitForNthReviseGatePending(2)
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
   it('takeover surfaces coexisting continuity and revise gates before awaiting revise action', async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
