@@ -147,6 +147,11 @@ export function ProseBoard({
             className={`tx-rail-node tx-diff-toggle${diffMode ? ' is-selected' : ''}`}
             onClick={() => setDiffMode((v) => !v)}
           >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M12 3v18" />
+              <rect x="3" y="7" width="5.5" height="10" rx="1" />
+              <rect x="15.5" y="7" width="5.5" height="10" rx="1" />
+            </svg>
             对比上稿（{parentLabel}）
           </button>
         )}

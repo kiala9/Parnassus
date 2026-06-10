@@ -4922,29 +4922,54 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color: var(--text-1);
   font-weight: 600;
 }
+/* attempt rail — reads as a lineage of drafts (tabs on a hairline), not a
+   row of heavyweight pills; the diff toggle is an action, not a sibling
+   draft, so it gets a distinct ghost-button family on the right */
 .tx-rail-row {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin-bottom: 10px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .tx-rail-node {
-  font: 500 11px var(--font-sans);
-  color: var(--text-2);
-  background: var(--surface-hover);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
+  position: relative;
+  font: 500 11.5px var(--font-sans);
+  color: var(--text-3);
+  background: none;
+  border: 0;
+  border-radius: var(--r-sm);
   padding: 3px 8px;
   cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
 }
 button.tx-rail-node {
   appearance: none;
   font: inherit;
 }
-.tx-rail-node.is-selected {
-  border-color: var(--brand);
+/* lineage connector between draft nodes */
+.tx-rail-node:not(.tx-diff-toggle):not(:first-child)::before {
+  content: '';
+  position: absolute;
+  left: -8.5px;
+  top: 50%;
+  width: 9px;
+  height: 1px;
+  background: var(--border);
+}
+.tx-rail-node:hover {
   color: var(--text-1);
-  background: var(--brand-soft);
+  background: var(--surface-hover);
+}
+.tx-rail-node:active {
+  transform: translateY(1px);
+}
+.tx-rail-node.is-selected {
+  color: var(--text-1);
+  box-shadow: inset 0 -2px 0 var(--brand);
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
 }
 .tx-prose-banner {
   font: 500 12px var(--font-sans);
@@ -4974,16 +4999,29 @@ button.tx-rail-node {
   margin-top: 6px;
 }
 .tx-rail-node.is-working {
-  border-color: var(--brand);
-  color: var(--text-1);
+  color: var(--brand);
 }
-.tx-rail-node.is-committed {
-  border-color: var(--border-subtle);
-  color: var(--text-3);
+/* live indicator — semantic state, not decoration */
+.tx-rail-node.is-working::after {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--brand);
+  vertical-align: 1px;
+  animation: tx-rail-pulse 1.3s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tx-rail-node.is-working::after { animation: none; }
+}
+@keyframes tx-rail-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 .tx-rail-node.is-failed,
 .tx-rail-node.is-aborted {
-  border-color: rgba(229, 116, 113, 0.4);
   color: #e57471;
 }
 .tx-board-placeholder {
@@ -5216,6 +5254,27 @@ button.tx-rail-node {
 /* 对比上稿 — attempt-vs-parent inline line diff */
 .tx-diff-toggle {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 11px var(--font-sans);
+  color: var(--text-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  padding: 3px 10px;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+.tx-diff-toggle:hover {
+  color: var(--brand);
+  border-color: var(--brand);
+  background: none;
+}
+.tx-rail-node.tx-diff-toggle.is-selected {
+  color: var(--brand);
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  box-shadow: none;
+  border-radius: var(--r-pill);
 }
 .tx-diff-view {
   font: 400 13px/1.7 var(--font-sans);
