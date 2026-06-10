@@ -214,6 +214,27 @@ function appendAttemptText(
   attemptText[attemptId] = lines
 }
 
+function previousCommittedAttemptId(attempts: AttemptNode[], beforeAttemptId: string): string | null {
+  const idx = attempts.findIndex((a) => a.attemptId === beforeAttemptId)
+  if (idx <= 0) return null
+  for (let i = idx - 1; i >= 0; i--) {
+    if (attempts[i]!.status === 'committed') return attempts[i]!.attemptId
+  }
+  return null
+}
+
+function failLegacyAttempt(
+  attempts: AttemptNode[],
+  attemptIndex: Map<string, number>,
+  attemptId: string,
+  reason: string,
+): void {
+  const idx = attemptIndex.get(attemptId)
+  if (idx === undefined) return
+  const prev = attempts[idx]!
+  attempts[idx] = { ...prev, status: 'failed', reason }
+}
+
 export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMeta): BoardsView {
   const view = emptyView(meta)
   const legacy = !events.some((e) => e.type === 'draft-attempt')
@@ -231,6 +252,9 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
 
   let legacyStageCounter = 0
   let activeLegacyAttemptId: string | null = null
+  /** Survives stage-exited until the next content stage-entered (run-staged接棒). */
+  let lastClosedLegacyAttemptId: string | null = null
+  let lastClosedLegacyStage: string | null = null
   const legacyTextBuf = new Map<string, string>()
 
   let tombstoned = meta.status === 'purged'
@@ -293,6 +317,8 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
 
       case 'stage-entered': {
         if (!CONTENT_PHASES.has(ev.stage)) break
+        lastClosedLegacyAttemptId = null
+        lastClosedLegacyStage = null
         const board = boardFor(ev.stage)
         if (board !== null) {
           view.camera.liveBoard = board
@@ -386,6 +412,8 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
             headAttemptId = activeLegacyAttemptId
           }
           appendAttemptText(view.prose.attemptText, activeLegacyAttemptId, legacyTextBuf.get(activeLegacyAttemptId) ?? '')
+          lastClosedLegacyAttemptId = activeLegacyAttemptId
+          lastClosedLegacyStage = ev.stage
           activeLegacyAttemptId = null
         }
         break
@@ -402,6 +430,22 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
       }
 
       case 'run-staged': {
+        // Legacy attempt bookkeeping is historical — runs even when meta is purged.
+        const stagedReason = ev.message ?? ev.reason
+        if (legacy && activeLegacyAttemptId !== null) {
+          failLegacyAttempt(view.prose.attempts, attemptIndex, activeLegacyAttemptId, stagedReason)
+          appendAttemptText(view.prose.attemptText, activeLegacyAttemptId, legacyTextBuf.get(activeLegacyAttemptId) ?? '')
+          activeLegacyAttemptId = null
+        } else if (
+          legacy
+          && lastClosedLegacyAttemptId !== null
+          && lastClosedLegacyStage !== null
+          && ev.phase === lastClosedLegacyStage
+        ) {
+          failLegacyAttempt(view.prose.attempts, attemptIndex, lastClosedLegacyAttemptId, stagedReason)
+          const rolled = previousCommittedAttemptId(view.prose.attempts, lastClosedLegacyAttemptId)
+          if (rolled !== null) headAttemptId = rolled
+        }
         if (tombstoned) break
         view.status = 'staged'
         view.staged = {
@@ -411,19 +455,14 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
           recoverable: ev.recoverable,
           availableActions: ev.availableActions,
         }
-        if (legacy && activeLegacyAttemptId !== null) {
-          const idx = attemptIndex.get(activeLegacyAttemptId)
-          if (idx !== undefined) {
-            const prev = view.prose.attempts[idx]!
-            view.prose.attempts[idx] = {
-              ...prev,
-              status: 'failed',
-              ...(ev.message !== undefined ? { reason: ev.message } : { reason: ev.reason }),
-            }
-          }
-          appendAttemptText(view.prose.attemptText, activeLegacyAttemptId, legacyTextBuf.get(activeLegacyAttemptId) ?? '')
-          activeLegacyAttemptId = null
-        }
+        break
+      }
+
+      case 'stage-resume-started':
+      case 'stage-retry-started': {
+        if (tombstoned) break
+        view.status = 'running'
+        delete view.staged
         break
       }
 

@@ -177,6 +177,60 @@ describe('boards-view routing + stale + camera', () => {
   })
 })
 
+const stageExited = (t: number, s: string): RunArchiveEvent =>
+  ({ type: 'stage-exited', t, stage: s } as RunArchiveEvent)
+const runStaged = (t: number, phase: string, over: Record<string, unknown> = {}): RunArchiveEvent =>
+  ({
+    type: 'run-staged', t, runId: 'r1', reason: 'stage-error', phase,
+    recoverable: true, availableActions: ['resume', 'retry', 'purge'],
+    ...over,
+  } as RunArchiveEvent)
+const stageResume = (t: number, stage: string): RunArchiveEvent =>
+  ({ type: 'stage-resume-started', t, runId: 'r1', stage, attempt: 2, degraded: false } as RunArchiveEvent)
+
+describe('boards-view legacy run-staged接棒', () => {
+  it('marks closed legacy revising failed and rolls head back when run-staged follows stage-exited', () => {
+    const view = reduceBoardsView([
+      stage(0, 'writing', 'writer'),
+      stageExited(1, 'writing'),
+      stage(2, 'revising', 'reviser'),
+      stageExited(3, 'revising'),
+      runStaged(4, 'revising', { message: '401 auth failed' }),
+    ], META)
+
+    expect(view.prose.attempts).toHaveLength(2)
+    expect(view.prose.attempts[0]).toMatchObject({ attemptId: 'legacy-stage-1', status: 'committed', stage: 'writing' })
+    expect(view.prose.attempts[1]).toMatchObject({
+      attemptId: 'legacy-stage-2', status: 'failed', stage: 'revising', reason: '401 auth failed',
+    })
+    expect(view.prose.headAttemptId).toBe('legacy-stage-1')
+    expect(view.status).toBe('staged')
+  })
+})
+
+describe('boards-view resume/retry', () => {
+  it('clears staged and returns to running on stage-resume-started', () => {
+    const stagedMeta: RunMeta = {
+      ...META,
+      status: 'staged',
+      staged: {
+        reason: 'stage-error',
+        phase: 'revising',
+        recoverable: true,
+        availableActions: ['resume', 'retry', 'purge'],
+      },
+    }
+    const view = reduceBoardsView([
+      runStaged(0, 'revising'),
+      stageResume(1, 'revising'),
+      stage(2, 'revising', 'reviser'),
+    ], stagedMeta)
+
+    expect(view.status).toBe('running')
+    expect(view.staged).toBeUndefined()
+  })
+})
+
 describe('boards-view ordering contract', () => {
   it('shuffled live events, re-sorted by seq, reduce to an identical view', () => {
     const ordered: RunArchiveEvent[] = [

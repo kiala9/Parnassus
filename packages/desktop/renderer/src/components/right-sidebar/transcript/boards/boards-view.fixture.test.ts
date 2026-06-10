@@ -28,6 +28,14 @@ describe.skipIf(!existsSync(RUN_DIR))('boards-view legacy replay (real archive)'
     expect(view.prose.attempts).toHaveLength(7)
     expect(view.prose.attempts.every((a) => a.legacySynthetic)).toBe(true)
     expect(view.prose.attempts[0]).toMatchObject({ agent: 'writer', stage: 'writing', label: '稿1' })
+    // 401-staged 幕：第 2 次 revising enter（legacy-stage-3，writing=1）须在 exited→run-staged 序后标 failed
+    expect(view.prose.attempts[2]).toMatchObject({
+      attemptId: 'legacy-stage-3',
+      stage: 'revising',
+      status: 'failed',
+    })
+    expect(view.prose.attempts[2]!.reason).toMatch(/401/)
+    expect(view.prose.headAttemptId).toBe('legacy-stage-6')
     expect(Object.keys(view.prose.editOps)).toHaveLength(0)
     // every synthesized node has its stream text available
     for (const a of view.prose.attempts) {
