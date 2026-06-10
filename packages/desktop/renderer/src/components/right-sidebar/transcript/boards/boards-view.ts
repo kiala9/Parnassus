@@ -120,6 +120,38 @@ function emptyView(meta: RunMeta): BoardsView {
   }
 }
 
+function editOpCardFrom(ev: EditOpEvent, firstSeq: number): EditOpCard {
+  return {
+    opId: ev.opId,
+    seq: firstSeq,
+    attemptId: ev.attemptId,
+    state: ev.state,
+    tool: ev.tool,
+    issueIds: ev.issueIds,
+    summary: ev.summary,
+    ...(ev.range !== undefined ? { range: ev.range } : {}),
+    ...(ev.oldSnippet !== undefined ? { oldSnippet: ev.oldSnippet } : {}),
+    ...(ev.newSnippet !== undefined ? { newSnippet: ev.newSnippet } : {}),
+    ...(ev.stats !== undefined ? { stats: ev.stats } : {}),
+    ...(ev.error !== undefined ? { error: ev.error } : {}),
+  }
+}
+
+function mergeEditOpCard(existing: EditOpCard, ev: EditOpEvent): EditOpCard {
+  return {
+    ...existing,
+    state: ev.state,
+    tool: ev.tool,
+    issueIds: ev.issueIds,
+    summary: ev.summary,
+    ...(ev.range !== undefined ? { range: ev.range } : {}),
+    ...(ev.oldSnippet !== undefined ? { oldSnippet: ev.oldSnippet } : {}),
+    ...(ev.newSnippet !== undefined ? { newSnippet: ev.newSnippet } : {}),
+    ...(ev.stats !== undefined ? { stats: ev.stats } : {}),
+    ...(ev.error !== undefined ? { error: ev.error } : {}),
+  }
+}
+
 function draftAttemptNode(ev: DraftAttemptEvent, label: string): AttemptNode {
   const base: AttemptNode = {
     attemptId: ev.attemptId,
@@ -149,6 +181,19 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
   let headAttemptId: string | null = null
 
   for (const ev of events) {
+    if (ev.type === 'edit-op') {
+      if (legacy) continue
+      const cards = view.prose.editOps[ev.attemptId] ?? []
+      const cardIdx = cards.findIndex((c) => c.opId === ev.opId)
+      if (cardIdx >= 0) {
+        cards[cardIdx] = mergeEditOpCard(cards[cardIdx]!, ev)
+      } else {
+        cards.push(editOpCardFrom(ev, ev.seq))
+      }
+      view.prose.editOps[ev.attemptId] = cards
+      continue
+    }
+
     if (ev.type !== 'draft-attempt') continue
 
     const existingIdx = attemptIndex.get(ev.attemptId)

@@ -32,6 +32,15 @@ const ev = {
   },
 }
 
+const editOp = (seq: number, opId: string, state: string, over: Record<string, unknown> = {}): RunArchiveEvent => ({
+  type: 'edit-op', t: seq, runId: 'r1', stage: 'revising', agent: 'reviser',
+  attemptId: 'attempt-000002', attempt: 2, opId, seq, state,
+  tool: 'replace_range', issueIds: ['issue-1'], summary: '补过渡',
+  range: { baselineRevision: 'sha256:a', charStart: 10, charEnd: 20, lineStart: 3, lineEnd: 4 },
+  oldSnippet: '旧', newSnippet: '新', stats: { added: 1, removed: 1 },
+  ...over,
+} as RunArchiveEvent)
+
 describe('boards-view attempt rail', () => {
   it('opens a node on working and seals it in place on committed', () => {
     const view = reduceBoardsView([
@@ -72,5 +81,33 @@ describe('boards-view attempt rail', () => {
 
     expect(view.prose.attempts.map((a) => a.label)).toEqual(['稿1', '稿2'])
     expect(view.prose.headAttemptId).toBe('attempt-000002')
+  })
+})
+
+describe('boards-view edit-op cards', () => {
+  it('updates a card in place across proposed → applied (single card, stable opId)', () => {
+    const view = reduceBoardsView([
+      ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
+      ev.attemptWorking(1, 'attempt-000002', { agent: 'reviser', stage: 'revising', parentAttemptId: 'attempt-000001', parentRevision: 'sha256:a' }),
+      editOp(2, 'op-000001', 'proposed'),
+      editOp(3, 'op-000001', 'applied'),
+    ], META)
+
+    const cards = view.prose.editOps['attempt-000002']!
+    expect(cards).toHaveLength(1)
+    expect(cards[0]).toMatchObject({ opId: 'op-000001', state: 'applied', seq: 2 })
+  })
+
+  it('groups cards by attemptId ordered by first-seen seq', () => {
+    const view = reduceBoardsView([
+      ev.attemptWorking(0, 'attempt-000002', { agent: 'reviser', stage: 'revising', parentRevision: 'sha256:a' }),
+      editOp(1, 'op-000001', 'applied'),
+      editOp(2, 'op-000002', 'applied', { summary: '删冗句', tool: 'delete' }),
+      editOp(3, 'op-000003', 'failed', { error: { code: 'old_text_mismatch', message: '前置不符' } }),
+    ], META)
+
+    const cards = view.prose.editOps['attempt-000002']!
+    expect(cards.map((c) => c.opId)).toEqual(['op-000001', 'op-000002', 'op-000003'])
+    expect(cards[2]).toMatchObject({ state: 'failed', error: { code: 'old_text_mismatch' } })
   })
 })
