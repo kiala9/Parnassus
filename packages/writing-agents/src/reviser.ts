@@ -23,6 +23,10 @@ import {
   evaluateContinuityPatchGuard,
   locateContinuityPatchWindows,
 } from "./continuity-patch-guard.js";
+import {
+  runReviserToolLoop,
+  type ReviserToolLoopOutcome,
+} from "./reviser-tool-loop.js";
 
 /**
  * Seven revision modes.
@@ -107,6 +111,10 @@ export interface ReviserOutput {
   readonly notes: ReadonlyArray<string>;
   readonly rawResponse: string;
   readonly continuityPatchGuard?: ContinuityPatchGuardResult;
+  /** Ship 4: present only on the edit-tool loop path. The pipeline reads
+   *  this (plus its own scratch) to decide guard/publish/fail; legacy
+   *  sentinel responses never set it. */
+  readonly toolLoop?: ReviserToolLoopOutcome;
 }
 
 const CONTINUITY_PATCH_REVISER_TIMEOUT_MS = 240_000;
@@ -121,6 +129,12 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
 
   override async invoke(input: ReviserInput, ctx: AgentContext): Promise<ReviserOutput> {
     if (input.mode === "instruct") return super.invoke(input, ctx);
+
+    // Ship 4: when the pipeline provides a tool host, ALL audit-driven
+    // modes (continuity issues included) go through the bounded edit-tool
+    // loop. The legacy sentinel path + continuity micro-loop remain only
+    // for store-less callers and instruct mode.
+    if (ctx.toolHost) return this.invokeToolLoop(input, ctx);
 
     const continuityIssues = input.issues.filter(isContinuityPatchIssue);
     if (continuityIssues.length === 0) return super.invoke(input, ctx);
@@ -156,6 +170,42 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       ...(continuityOutput.continuityPatchGuard
         ? { continuityPatchGuard: continuityOutput.continuityPatchGuard }
         : {}),
+    };
+  }
+
+  private async invokeToolLoop(
+    input: Extract<ReviserInput, { mode: Exclude<ReviseMode, "instruct"> }>,
+    ctx: AgentContext,
+  ): Promise<ReviserOutput> {
+    if (input.issues.length === 0) {
+      throw new Error(
+        "ReviserAgent: empty issues list. Reviser must not run without an explicit issue selection.",
+      );
+    }
+    const toolHost = ctx.toolHost;
+    if (!toolHost) {
+      throw new Error("ReviserAgent.invokeToolLoop: ctx.toolHost is required");
+    }
+    const outcome = await runReviserToolLoop(
+      {
+        mode: input.mode,
+        issues: input.issues,
+        chapterNumber: input.chapterNumber,
+        chapterTitle: input.chapterTitle,
+        ...(input.chapterMemo !== undefined ? { chapterMemo: input.chapterMemo } : {}),
+      },
+      stripContinuationFromContext(ctx),
+    );
+    return {
+      mode: input.mode,
+      fixedIssueIds: outcome.status === "finished" ? [...outcome.finish.fixedIssueIds] : [],
+      // Placeholder only: the pipeline replaces this with the published
+      // scratch text (success) or the parent text (failure). The agent
+      // must not act as a second whole-chapter truth source (spec §3).
+      revisedText: toolHost.draft.text,
+      notes: [],
+      rawResponse: outcome.rawResponse,
+      toolLoop: outcome,
     };
   }
 

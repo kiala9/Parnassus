@@ -7,9 +7,18 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { AgentContext } from "@muses/writing-core";
+import type { ToolCall } from "@earendil-works/pi-ai";
+import type {
+  AgentContext,
+  AgentRuntimeRequest,
+  AgentRuntimeResult,
+} from "@muses/writing-core";
 import {
+  DRAFT_EDIT_TOOLS,
   EventBus,
+  createDraftEditScratch,
+  draftRevision,
+  executeDraftToolCall,
 } from "@muses/writing-core";
 import type { AuditIssue, RouteSpec } from "@muses/writing-contracts";
 import { ReviserAgent, REVISE_MODES, type ReviserInput } from "./reviser.js";
@@ -972,5 +981,123 @@ describe("ReviserAgent — instruct mode (Subproject D)", () => {
     );
     // Legacy format compatibility: surfaced as-is, not validated against an allow-list.
     expect(out.fixedIssueIds).toEqual(["pretend-id-from-llm"]);
+  });
+});
+
+describe("ReviserAgent — edit-tool loop path (Ship 4)", () => {
+  const DRAFT = "第一段。\n\n第二段有问题。\n\n第三段。";
+
+  function buildToolCtx(replies: Array<{ content?: string; toolCalls?: ToolCall[] }>): {
+    ctx: AgentContext;
+    requests: AgentRuntimeRequest[];
+    scratch: ReturnType<typeof createDraftEditScratch>;
+  } {
+    const bus = new EventBus();
+    const requests: AgentRuntimeRequest[] = [];
+    const queue = [...replies];
+    const execute = async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      requests.push(req);
+      const next = queue.shift();
+      if (next === undefined) throw new Error("no scripted reply left");
+      return {
+        content: next.content ?? "",
+        ...(next.toolCalls !== undefined ? { toolCalls: next.toolCalls } : {}),
+        sessionId: "session-mock",
+      };
+    };
+    const scratch = createDraftEditScratch({ attemptId: "attempt-rev-1", text: DRAFT });
+    const ctx: AgentContext = {
+      runtime: { execute, stream: async (req) => execute(req) },
+      bus,
+      bookId: "book-test",
+      chapter: 7,
+      stage: "revising",
+      route: { provider: "mock", model: "mock-model", temperature: 0.5, matched: true },
+      toolHost: {
+        attemptId: "attempt-rev-1",
+        draft: {
+          chapter: 7,
+          attemptId: "attempt-base-1",
+          revision: draftRevision(DRAFT),
+          text: DRAFT,
+          path: ".swarm/drafts/0007/draft.md",
+        },
+        tools: DRAFT_EDIT_TOOLS,
+        executeTool: (call) => executeDraftToolCall(scratch, call),
+      },
+    };
+    return { ctx, requests, scratch };
+  }
+
+  const finishToolCall = {
+    id: "call-finish",
+    name: "finish_revision",
+    arguments: { fixedIssueIds: ["i1"], summary: "完成" },
+  } as ToolCall;
+
+  it("uses the tool loop when ctx.toolHost is present (audit-driven mode)", async () => {
+    const { ctx, requests } = buildToolCtx([{ toolCalls: [finishToolCall] }]);
+    const agent = new ReviserAgent();
+    const out = await agent.invoke(
+      {
+        mode: "polish",
+        issues: [buildIssue("i1")],
+        chapterText: DRAFT,
+        chapterNumber: 7,
+        chapterTitle: "第七章",
+      },
+      ctx,
+    );
+
+    expect(out.toolLoop?.status).toBe("finished");
+    expect(out.fixedIssueIds).toEqual(["i1"]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.tools?.map((t) => t.name)).toContain("finish_revision");
+    // tool path never asks for the legacy sentinels
+    expect(requests[0]!.messages.some((m) => m.content.includes("REVISED_CONTENT"))).toBe(false);
+  });
+
+  it("instruct mode ignores toolHost and stays on the legacy sentinel path", async () => {
+    const { ctx, requests } = buildToolCtx([
+      { content: cannedResponse({ revisedText: "改后的正文" }) },
+    ]);
+    const agent = new ReviserAgent();
+    const out = await agent.invoke(
+      {
+        mode: "instruct",
+        instruction: "把第二段改冷一点",
+        chapterText: DRAFT,
+        chapterNumber: 7,
+        chapterTitle: "第七章",
+      },
+      ctx,
+    );
+
+    expect(out.revisedText).toBe("改后的正文");
+    expect(out.toolLoop).toBeUndefined();
+    expect(requests[0]!.tools).toBeUndefined();
+  });
+
+  it("tool path runs continuity issues through the same loop (no micro-loop)", async () => {
+    const { ctx, requests } = buildToolCtx([{ toolCalls: [finishToolCall] }]);
+    const agent = new ReviserAgent();
+    const out = await agent.invoke(
+      {
+        mode: "spot-fix",
+        issues: [buildIssue("i1"), continuityPatchIssue()],
+        chapterText: DRAFT,
+        chapterNumber: 7,
+        chapterTitle: "第七章",
+      },
+      ctx,
+    );
+
+    expect(out.toolLoop?.status).toBe("finished");
+    // single tool-loop invocation — not ordinary + continuity micro-loop
+    expect(requests).toHaveLength(1);
+    expect(out.continuityPatchGuard).toBeUndefined();
+    // both issues are listed in the bundle prompt
+    expect(requests[0]!.messages[1]!.content).toContain("i1");
+    expect(requests[0]!.messages[1]!.content).toContain("ca-revise:cr-1:ci-1");
   });
 });
