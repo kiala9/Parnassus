@@ -84,7 +84,7 @@ export function BoardsTranscript({
         active={camera.board}
         onUserSwipe={(board) => dispatch({ type: 'user-gesture', board })}
         children={{
-          plan: <PlanBoard blocks={view.plan.blocks} />,
+          plan: <PlanBoard blocks={view.plan.blocks} live={live} />,
           prose: (
             <ProseBoard
               prose={view.prose}

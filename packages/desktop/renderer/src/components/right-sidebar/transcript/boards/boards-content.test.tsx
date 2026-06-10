@@ -146,6 +146,7 @@ describe('board content (presentational)', () => {
   it('PlanBoard falls back to plain text when memo does not parse', () => {
     render(
       <PlanBoard
+        live={false}
         blocks={[{
           stage: 'planning',
           agent: 'planner',
