@@ -255,3 +255,46 @@ describe('ProseBoard locate button', () => {
     expect(line).toHaveClass('tx-line-flash')
   })
 })
+
+describe('ProseBoard 对比上稿 diff mode', () => {
+  it('toggles an inline line diff against the parent attempt', async () => {
+    readAttempt.mockImplementation(async ({ attemptId }: { attemptId: string }) =>
+      attemptId === 'attempt-000001'
+        ? { attemptId, revision: 'sha256:a', text: '第一段。\n第二段拖沓。\n第三段。' }
+        : { attemptId, revision: 'sha256:b', text: '第一段。\n第二段利落。\n第三段。' })
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: [
+            {
+              attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+              status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+            },
+            {
+              attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+              status: 'committed', label: '稿2', issueIds: [],
+              parentAttemptId: 'attempt-000001', revision: 'sha256:b',
+            },
+          ],
+          headAttemptId: 'attempt-000002',
+        })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByText('第二段利落。')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '对比上稿' }))
+
+    await waitFor(() => expect(document.querySelector('.tx-diff-view')).toBeInTheDocument())
+    expect(screen.getByText('第二段拖沓。').closest('.tx-diff-row')).toHaveClass('is-del')
+    expect(screen.getByText('第二段利落。').closest('.tx-diff-row')).toHaveClass('is-add')
+    expect(screen.getAllByText('第一段。')[0]!.closest('.tx-diff-row')).toHaveClass('is-same')
+
+    fireEvent.click(screen.getByRole('button', { name: '对比上稿' }))
+    await waitFor(() => expect(document.querySelector('.tx-diff-view')).not.toBeInTheDocument())
+  })
+})

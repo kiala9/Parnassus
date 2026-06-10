@@ -5122,6 +5122,41 @@ button.tx-rail-node {
   color: var(--brand);
   border-color: var(--brand);
 }
+/* 对比上稿 — attempt-vs-parent inline line diff */
+.tx-diff-toggle {
+  margin-left: auto;
+}
+.tx-diff-view {
+  font: 400 13px/1.7 var(--font-sans);
+}
+.tx-diff-row {
+  display: flex;
+  gap: 8px;
+  padding: 1px 4px;
+  border-radius: var(--r-sm);
+}
+.tx-diff-marker {
+  flex: 0 0 12px;
+  text-align: center;
+  font-family: var(--font-mono);
+  color: var(--text-4);
+  user-select: none;
+}
+.tx-diff-text { white-space: pre-wrap; flex: 1; color: var(--text-2); }
+.tx-diff-row.is-del {
+  background: rgba(239, 68, 68, 0.10);
+}
+.tx-diff-row.is-del .tx-diff-text {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.tx-diff-row.is-del .tx-diff-marker { color: #ef4444; }
+.tx-diff-row.is-add {
+  background: rgba(58, 166, 111, 0.10);
+}
+.tx-diff-row.is-add .tx-diff-text { color: var(--text-1); }
+.tx-diff-row.is-add .tx-diff-marker { color: #3aa66f; }
+
 /* stage status badge: 思考中 / 等待输出… / 已完成 */
 .tx-stage-status {
   font: 500 10px var(--font-sans);

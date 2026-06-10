@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ProseLines } from '../ProseLines.js'
 import { EditOpCardView } from './EditOpCard'
+import { diffLines } from './attempt-diff'
 import type { BoardsView } from './boards-view'
 import { partitionCards, resolveViewport, snapshotAttemptId } from './prose-viewport'
 import { useAttemptSnapshot } from './use-attempt-snapshot'
@@ -49,6 +50,25 @@ export function ProseBoard({
     : undefined
   const lines = buffered
     ?? (snapshot.state === 'ready' ? snapshot.lines : null)
+
+  // 对比上稿 — the board's core job (boss 2026-06-10): show what THIS
+  // attempt changed versus its parent. Available for committed attempts
+  // with a real parent; renders an inline line diff instead of the text.
+  const [diffMode, setDiffMode] = useState(false)
+  useEffect(() => setDiffMode(false), [selectedAttemptId])
+  const selectedNode = prose.attempts.find((a) => a.attemptId === resolution.viewportAttemptId)
+  const diffEligible = !prose.legacy
+    && selectedNode?.status === 'committed'
+    && selectedNode.parentAttemptId !== undefined
+  const parentFetchId = diffMode && diffEligible ? selectedNode.parentAttemptId ?? null : null
+  const parentSnapshot = useAttemptSnapshot(bookId, chapter, parentFetchId)
+  const parentLines = parentFetchId !== null
+    ? prose.attemptText[parentFetchId]
+      ?? (parentSnapshot.state === 'ready' ? parentSnapshot.lines : null)
+    : null
+  const diffRows = diffMode && diffEligible && lines && parentLines
+    ? diffLines(parentLines, lines)
+    : null
 
   const cards = resolution.cards ?? []
   const { byLine, unanchored, finish } = partitionCards(cards)
@@ -109,6 +129,15 @@ export function ProseBoard({
             {node.label}
           </button>
         ))}
+        {diffEligible && (
+          <button
+            type="button"
+            className={`tx-rail-node tx-diff-toggle${diffMode ? ' is-selected' : ''}`}
+            onClick={() => setDiffMode((v) => !v)}
+          >
+            对比上稿
+          </button>
+        )}
       </div>
       {resolution.banner && (
         <div className="tx-prose-banner" role="status">{resolution.banner}</div>
@@ -123,7 +152,22 @@ export function ProseBoard({
           </div>
         </details>
       )}
-      {lines ? (
+      {diffRows ? (
+        <div className="tx-diff-view" aria-label="与上一稿对比">
+          {diffRows.map((row, idx) => (
+            <div key={idx} className={`tx-diff-row is-${row.kind}`}>
+              <span className="tx-diff-marker">
+                {row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ''}
+              </span>
+              <span className="tx-diff-text">{row.text || ' '}</span>
+            </div>
+          ))}
+        </div>
+      ) : diffMode && diffEligible ? (
+        <div className="tx-board-placeholder">
+          {parentSnapshot.state === 'error' ? '上一稿快照加载失败' : '加载对比…'}
+        </div>
+      ) : lines ? (
         <ProseLines
           lines={lines}
           cursorOnLast={cursorOnLast}
@@ -157,7 +201,7 @@ export function ProseBoard({
           ))}
         </div>
       )}
-      {changeAnchors.length > 0 && (
+      {!diffMode && changeAnchors.length > 0 && (
         <div className="tx-locate-float-wrap">
           <button
             type="button"
