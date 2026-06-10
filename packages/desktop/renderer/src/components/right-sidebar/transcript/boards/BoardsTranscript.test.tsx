@@ -2,8 +2,13 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
 import { BoardsTranscript } from './BoardsTranscript'
 import { __resetSnapshotCache } from './use-attempt-snapshot'
+
+const LEGACY_META: RunMeta = {
+  runId: 'rL', chapter: 21, bookId: 'b1', startedAt: 0, status: 'running', recordingComplete: false,
+}
 
 let phaseCb: ((p: { runId: string; phase: string; chapter: number | null }) => void) | null = null
 let streamCb: ((p: { runId: string; stage: string; agent: string; kind: 'text' | 'thinking'; delta: string; seq: number }) => void) | null = null
@@ -84,6 +89,53 @@ describe('BoardsTranscript', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '回到直播' }))
     await waitFor(() => expect(screen.getByRole('tab', { name: '正文' })).toHaveClass('is-active'))
+  })
+
+  it('legacy jump-to-prose switches board and exposes data-tx-line anchor', async () => {
+    const legacyEvents: RunArchiveEvent[] = [
+      { type: 'stage-entered', t: 0, stage: 'writing', agent: 'writer' },
+      { type: 'delta', t: 1, stage: 'writing', agent: 'writer', kind: 'text', text: '第一行\n第二行\n第三行' },
+      { type: 'stage-exited', t: 2, stage: 'writing' },
+      {
+        type: 'audit-report',
+        t: 3,
+        report: {
+          reportId: 'a1',
+          generatedAt: '',
+          chapter: 21,
+          passed: false,
+          issues: [{
+            id: 'i1',
+            severity: 'warn',
+            dimension: '连续性',
+            description: 'legacy 跳正文',
+            anchor: { matchQuality: 'exact', line: 2, charStart: 0, charEnd: 1 },
+          }],
+          summary: '',
+          generatedBy: {
+            agent: { name: 'auditor', version: '1' },
+            promptRef: { agent: 'auditor', version: '1', language: 'zh', domain: 'webnovel' },
+            model: 'm',
+            provider: 'p',
+          },
+        },
+      },
+      { type: 'stage-entered', t: 4, stage: 'auditing', agent: 'auditor' },
+    ]
+    const readMock = vi.fn().mockResolvedValue({ meta: LEGACY_META, events: legacyEvents })
+    const muses = (window as unknown as { muses: { runs: { read: typeof readMock } } }).muses
+    muses.runs.read = readMock
+
+    render(<BoardsTranscript runId="rL" live />)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '跳正文' })).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('tab', { name: '审读' }))
+    fireEvent.click(screen.getByRole('button', { name: '跳正文' }))
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: '正文' })).toHaveClass('is-active'))
+    await waitFor(() => expect(document.querySelector('[data-tx-line="2"]')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: '稿1' })).not.toHaveClass('is-selected')
   })
 
   it('jump-to-prose switches board, selects attempt, and takes over camera', async () => {
