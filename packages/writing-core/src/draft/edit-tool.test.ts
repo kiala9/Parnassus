@@ -112,35 +112,111 @@ describe("draft edit tools", () => {
     }))).toThrow(DraftEditValidationError);
   });
 
-  it("rejects out-of-bounds ranges and wrong oldText", () => {
+  it("rejects oldText that does not appear in the scratch text", () => {
     const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: "正文" });
-
-    expect(() => applyDraftEditTool(scratch, parseDraftToolCall({
-      id: "call-1",
-      name: "delete",
-      arguments: {
-        baselineRevision: scratch.revision,
-        charStart: 0,
-        charEnd: 9,
-        oldText: "正文",
-        issueIds: ["issue-1"],
-        summary: "越界",
-      },
-    }))).toThrow(/range_out_of_bounds/);
 
     expect(() => applyDraftEditTool(scratch, parseDraftToolCall({
       id: "call-2",
       name: "replace_range",
       arguments: {
         baselineRevision: scratch.revision,
-        charStart: 0,
-        charEnd: 1,
         oldText: "错",
         newText: "新",
         issueIds: ["issue-1"],
         summary: "错 oldText",
       },
-    }))).toThrow(/old_text_mismatch/);
+    }))).toThrow(DraftEditValidationError);
+  });
+
+  it("locates edits by oldText alone — offsets are not required (model-locates-by-text)", () => {
+    const scratch = createDraftEditScratch({
+      attemptId: "attempt-000002",
+      text: "第一句。\n第二句拖沓。\n第三句。",
+    });
+
+    const applied = applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-1",
+      name: "replace_range",
+      arguments: {
+        baselineRevision: scratch.revision,
+        oldText: "第二句拖沓。",
+        newText: "第二句利落。",
+        issueIds: ["issue-1"],
+        summary: "收紧",
+      },
+    }));
+
+    expect(scratch.text).toBe("第一句。\n第二句利落。\n第三句。");
+    expect(applied.range.charStart).toBe("第一句。\n".length);
+    expect(applied.range.lineStart).toBe(2);
+  });
+
+  it("rejects ambiguous oldText without a hint, resolves nearest occurrence with one", () => {
+    const scratch = createDraftEditScratch({
+      attemptId: "attempt-000002",
+      text: "他说。中间一些话。他说。",
+    });
+
+    expect(() => applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-1",
+      name: "delete",
+      arguments: {
+        baselineRevision: scratch.revision,
+        oldText: "他说。",
+        issueIds: [],
+        summary: "删重复",
+      },
+    }))).toThrow(/出现 2 次/);
+
+    const applied = applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-2",
+      name: "delete",
+      arguments: {
+        baselineRevision: scratch.revision,
+        oldText: "他说。",
+        charStart: 10,
+        issueIds: [],
+        summary: "删后一处",
+      },
+    }));
+    expect(applied.range.charStart).toBe("他说。中间一些话。".length);
+    expect(scratch.text).toBe("他说。中间一些话。");
+  });
+
+  it("inserts by anchorText before/after without offsets", () => {
+    const scratch = createDraftEditScratch({
+      attemptId: "attempt-000002",
+      text: "第一段。\n\n第三段。",
+    });
+
+    const after = applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-1",
+      name: "insert",
+      arguments: {
+        baselineRevision: scratch.revision,
+        anchorText: "第一段。",
+        position: "after",
+        text: "\n\n第二段。",
+        issueIds: ["issue-1"],
+        summary: "补第二段",
+      },
+    }));
+    expect(scratch.text).toBe("第一段。\n\n第二段。\n\n第三段。");
+    expect(after.range.charStart).toBe("第一段。".length);
+
+    applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-2",
+      name: "insert",
+      arguments: {
+        baselineRevision: scratch.revision,
+        anchorText: "第一段。",
+        position: "before",
+        text: "楔子。",
+        issueIds: [],
+        summary: "补楔子",
+      },
+    }));
+    expect(scratch.text.startsWith("楔子。第一段。")).toBe(true);
   });
 
   it("rejects no-op edit calls as retryable validation errors", () => {
@@ -155,7 +231,7 @@ describe("draft edit tools", () => {
         issueIds: ["issue-1"],
         summary: "空插入",
       },
-    }))).toThrow(/no_op_edit/);
+    }))).toThrow(/did not change scratch text/);
 
     const sameReplace = createDraftEditScratch({ attemptId: "attempt-000002", text: "正文" });
     expect(() => applyDraftEditTool(sameReplace, parseDraftToolCall({
@@ -170,7 +246,7 @@ describe("draft edit tools", () => {
         issueIds: ["issue-1"],
         summary: "同文替换",
       },
-    }))).toThrow(/no_op_edit/);
+    }))).toThrow(/did not change scratch text/);
   });
 
   it("parses finish_revision as a non-mutating tool contract", () => {
@@ -233,11 +309,10 @@ describe("executeDraftToolCall", () => {
     });
 
     expect(result.ok).toBe(false);
-    expect(result.error).toEqual({
-      code: "no_op_edit",
-      message: "no_op_edit: edit did not change scratch text",
-      retryable: true,
-    });
+    expect(result.error?.code).toBe("no_op_edit");
+    // message must not duplicate the code prefix (renderer shows `code: message`)
+    expect(result.error?.message).not.toContain("no_op_edit");
+    expect(result.error?.retryable).toBe(true);
     expect(scratch.applied).toEqual([]);
   });
 

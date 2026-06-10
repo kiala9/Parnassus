@@ -15,21 +15,26 @@ describe("DRAFT_EDIT_TOOLS", () => {
     }
   });
 
-  it("requires the fields the edit-tool zod schemas require", () => {
+  it("requires locate-by-text fields, never absolute offsets", () => {
     const byName = new Map(DRAFT_EDIT_TOOLS.map((t) => [t.name, t.parameters as {
       required?: string[];
       properties?: Record<string, unknown>;
     }]));
     expect(byName.get("replace_range")?.required).toEqual([
-      "baselineRevision", "charStart", "charEnd", "oldText", "newText", "summary",
+      "baselineRevision", "oldText", "newText", "summary",
     ]);
     expect(byName.get("insert")?.required).toEqual([
-      "baselineRevision", "charStart", "text", "summary",
+      "baselineRevision", "anchorText", "text", "summary",
     ]);
     expect(byName.get("delete")?.required).toEqual([
-      "baselineRevision", "charStart", "charEnd", "oldText", "summary",
+      "baselineRevision", "oldText", "summary",
     ]);
     expect(byName.get("finish_revision")?.required).toEqual(["summary"]);
+    // offsets are optional hints only
+    for (const tool of ["replace_range", "insert", "delete"] as const) {
+      expect(byName.get(tool)?.required).not.toContain("charStart");
+      expect(byName.get(tool)?.required).not.toContain("charEnd");
+    }
     expect(byName.get("replace_range")?.properties).toHaveProperty("issueIds");
     expect(byName.get("finish_revision")?.properties).toHaveProperty("fixedIssueIds");
   });

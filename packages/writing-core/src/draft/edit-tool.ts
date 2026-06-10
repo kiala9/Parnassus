@@ -6,29 +6,43 @@ import {
   type DraftEditOperation,
 } from "./draft-store.js";
 
+/**
+ * Locate-by-text contract (2026-06-10): models cannot count character
+ * offsets (they see tokens, not chars — CJK especially), so absolute
+ * charStart/charEnd arguments produced constant old_text_mismatch
+ * failures in live runs. The harness now locates edits by verbatim
+ * oldText / anchorText; numeric offsets are accepted only as an optional
+ * disambiguation hint when the text occurs more than once.
+ */
 export const DraftReplaceRangeArgsSchema = z.object({
   baselineRevision: z.string(),
-  charStart: z.number().int().nonnegative(),
-  charEnd: z.number().int().nonnegative(),
-  oldText: z.string(),
+  oldText: z.string().min(1),
   newText: z.string(),
+  charStart: z.number().int().nonnegative().optional(),
+  charEnd: z.number().int().nonnegative().optional(),
   issueIds: z.array(z.string()).default([]),
   summary: z.string(),
 });
 
-export const DraftInsertArgsSchema = z.object({
-  baselineRevision: z.string(),
-  charStart: z.number().int().nonnegative(),
-  text: z.string(),
-  issueIds: z.array(z.string()).default([]),
-  summary: z.string(),
-});
+export const DraftInsertArgsSchema = z
+  .object({
+    baselineRevision: z.string(),
+    anchorText: z.string().min(1).optional(),
+    position: z.enum(["before", "after"]).optional(),
+    charStart: z.number().int().nonnegative().optional(),
+    text: z.string(),
+    issueIds: z.array(z.string()).default([]),
+    summary: z.string(),
+  })
+  .refine((value) => value.anchorText !== undefined || value.charStart !== undefined, {
+    message: "insert requires anchorText (preferred) or charStart",
+  });
 
 export const DraftDeleteArgsSchema = z.object({
   baselineRevision: z.string(),
-  charStart: z.number().int().nonnegative(),
-  charEnd: z.number().int().nonnegative(),
-  oldText: z.string(),
+  oldText: z.string().min(1),
+  charStart: z.number().int().nonnegative().optional(),
+  charEnd: z.number().int().nonnegative().optional(),
   issueIds: z.array(z.string()).default([]),
   summary: z.string(),
 });
@@ -92,6 +106,7 @@ export type DraftEditValidationErrorCode =
   | "stale_baseline"
   | "range_out_of_bounds"
   | "old_text_mismatch"
+  | "ambiguous_old_text"
   | "no_op_edit";
 
 export class DraftEditValidationError extends Error {
@@ -175,34 +190,15 @@ export function applyDraftEditTool(
       false,
     );
   }
-  const normalized = normalizeEditCall(call);
-  if (normalized.baselineRevision !== scratch.revision) {
+  if (call.arguments.baselineRevision !== scratch.revision) {
     throw new DraftEditValidationError(
       "stale_baseline",
       "baselineRevision does not match the current scratch revision",
       true,
     );
   }
-  if (
-    normalized.charStart > normalized.charEnd ||
-    normalized.charEnd > scratch.text.length
-  ) {
-    throw new DraftEditValidationError(
-      "range_out_of_bounds",
-      "range_out_of_bounds: range is outside scratch text",
-      true,
-    );
-  }
-
+  const normalized = normalizeEditCall(call, scratch.text);
   const actualOldText = scratch.text.slice(normalized.charStart, normalized.charEnd);
-  if (normalized.oldText !== undefined && actualOldText !== normalized.oldText) {
-    throw new DraftEditValidationError(
-      "old_text_mismatch",
-      "old_text_mismatch: oldText does not match scratch text",
-      true,
-    );
-  }
-
   const beforeText = scratch.text;
   const beforeRevision = scratch.revision;
   const newText = normalized.newText ?? "";
@@ -214,7 +210,7 @@ export function applyDraftEditTool(
   if (afterRevision === beforeRevision) {
     throw new DraftEditValidationError(
       "no_op_edit",
-      "no_op_edit: edit did not change scratch text",
+      "edit did not change scratch text",
       true,
     );
   }
@@ -343,40 +339,104 @@ type NormalizedEditCall = {
   readonly summary: string;
 };
 
-function normalizeEditCall(call: Exclude<DraftToolCall, { readonly name: "finish_revision" }>): NormalizedEditCall {
+/**
+ * Locate `needle` in `haystack` by verbatim text. Unique → that occurrence.
+ * Multiple → pick the occurrence closest to `hint` when provided, else
+ * reject as ambiguous (the model should extend the context). None → reject.
+ */
+function locateByText(
+  haystack: string,
+  needle: string,
+  hint: number | undefined,
+  label: string,
+): number {
+  const occurrences: number[] = [];
+  let from = 0;
+  for (;;) {
+    const idx = haystack.indexOf(needle, from);
+    if (idx < 0) break;
+    occurrences.push(idx);
+    from = idx + 1;
+    if (occurrences.length > 50) break; // degenerate needle guard
+  }
+  if (occurrences.length === 0) {
+    throw new DraftEditValidationError(
+      "old_text_mismatch",
+      `在当前草稿中找不到 ${label}，请逐字复制草稿原文（包括标点和换行）`,
+      true,
+    );
+  }
+  if (occurrences.length === 1) return occurrences[0]!;
+  if (hint !== undefined) {
+    return occurrences.reduce((best, idx) =>
+      Math.abs(idx - hint) < Math.abs(best - hint) ? idx : best
+    );
+  }
+  throw new DraftEditValidationError(
+    "ambiguous_old_text",
+    `${label} 在草稿中出现 ${occurrences.length} 次，请扩大上下文使其唯一（或附 charStart 提示）`,
+    true,
+  );
+}
+
+function normalizeEditCall(
+  call: Exclude<DraftToolCall, { readonly name: "finish_revision" }>,
+  scratchText: string,
+): NormalizedEditCall {
   switch (call.name) {
-    case "replace_range":
+    case "replace_range": {
+      const start = locateByText(scratchText, call.arguments.oldText, call.arguments.charStart, "oldText");
       return {
         tool: "replace_range",
         baselineRevision: call.arguments.baselineRevision,
-        charStart: call.arguments.charStart,
-        charEnd: call.arguments.charEnd,
+        charStart: start,
+        charEnd: start + call.arguments.oldText.length,
         oldText: call.arguments.oldText,
         newText: call.arguments.newText,
         issueIds: call.arguments.issueIds,
         summary: call.arguments.summary,
       };
-    case "insert":
+    }
+    case "insert": {
+      let offset: number;
+      if (call.arguments.anchorText !== undefined) {
+        const idx = locateByText(scratchText, call.arguments.anchorText, call.arguments.charStart, "anchorText");
+        offset = (call.arguments.position ?? "after") === "after"
+          ? idx + call.arguments.anchorText.length
+          : idx;
+      } else {
+        offset = call.arguments.charStart ?? 0;
+        if (offset > scratchText.length) {
+          throw new DraftEditValidationError(
+            "range_out_of_bounds",
+            "charStart is outside scratch text",
+            true,
+          );
+        }
+      }
       return {
         tool: "insert",
         baselineRevision: call.arguments.baselineRevision,
-        charStart: call.arguments.charStart,
-        charEnd: call.arguments.charStart,
+        charStart: offset,
+        charEnd: offset,
         newText: call.arguments.text,
         issueIds: call.arguments.issueIds,
         summary: call.arguments.summary,
       };
-    case "delete":
+    }
+    case "delete": {
+      const start = locateByText(scratchText, call.arguments.oldText, call.arguments.charStart, "oldText");
       return {
         tool: "delete",
         baselineRevision: call.arguments.baselineRevision,
-        charStart: call.arguments.charStart,
-        charEnd: call.arguments.charEnd,
+        charStart: start,
+        charEnd: start + call.arguments.oldText.length,
         oldText: call.arguments.oldText,
         newText: "",
         issueIds: call.arguments.issueIds,
         summary: call.arguments.summary,
       };
+    }
   }
 }
 

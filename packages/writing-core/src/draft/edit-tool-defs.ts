@@ -1,11 +1,11 @@
 /**
  * pi-ai Tool definitions for the Reviser edit-tool loop (Ship 4).
  *
- * JSON-schema mirrors of the zod argument schemas in edit-tool.ts. The
- * descriptions are written for the model: offsets are 0-based character
- * offsets into the CURRENT scratch text, and baselineRevision must echo
- * the revision returned by the previous tool result (or the initial
- * pinned revision for the first edit).
+ * Locate-by-text contract: the model never supplies character offsets —
+ * it cannot count characters (tokens ≠ chars, CJK especially). Edits are
+ * located by verbatim `oldText` / `anchorText`; the harness computes all
+ * offsets, line anchors, and stats. `charStart` survives only as an
+ * optional disambiguation hint when the text occurs more than once.
  */
 
 import type { Tool } from "@earendil-works/pi-ai";
@@ -27,6 +27,12 @@ const summaryProperty = {
   description: "一句话概括这次修改做了什么（中文，≤40 字）",
 } as const;
 
+const charStartHintProperty = {
+  type: "integer",
+  minimum: 0,
+  description: "可选提示：目标文字出现多次时，给一个大致位置以选取最近的一处。通常不需要",
+} as const;
+
 function objectSchema(
   properties: Record<string, unknown>,
   required: readonly string[],
@@ -43,49 +49,53 @@ export const DRAFT_EDIT_TOOLS: Tool[] = [
   {
     name: "replace_range",
     description:
-      "把草稿中 [charStart, charEnd) 的文字替换为 newText。charStart/charEnd 是对当前 scratch 正文的 0-based 字符偏移；oldText 必须与该区间现有文字逐字一致（前置校验，不一致会被拒绝）。",
+      "把草稿中的 oldText 替换为 newText。oldText 必须从草稿逐字复制（含标点和换行）且在全章唯一——不唯一就扩大上下文。不需要任何字符偏移。",
     parameters: objectSchema(
       {
         baselineRevision: baselineRevisionProperty,
-        charStart: { type: "integer", minimum: 0, description: "替换区间起点（含）" },
-        charEnd: { type: "integer", minimum: 0, description: "替换区间终点（不含）" },
-        oldText: { type: "string", description: "区间内现有文字，逐字一致" },
+        oldText: { type: "string", description: "要替换的原文，逐字复制，全章唯一" },
         newText: { type: "string", description: "替换后的新文字" },
+        charStart: charStartHintProperty,
         issueIds: issueIdsProperty,
         summary: summaryProperty,
       },
-      ["baselineRevision", "charStart", "charEnd", "oldText", "newText", "summary"],
+      ["baselineRevision", "oldText", "newText", "summary"],
     ),
   },
   {
     name: "insert",
     description:
-      "在草稿的 charStart 处插入 text（0-based 字符偏移，原有文字整体后移，不删除任何内容）。",
+      "在锚点文字（anchorText）的前面或后面插入 text。anchorText 必须从草稿逐字复制且全章唯一；position 取 before/after（默认 after）。不需要任何字符偏移。",
     parameters: objectSchema(
       {
         baselineRevision: baselineRevisionProperty,
-        charStart: { type: "integer", minimum: 0, description: "插入位置" },
-        text: { type: "string", description: "要插入的文字" },
+        anchorText: { type: "string", description: "定位锚点，逐字复制，全章唯一" },
+        position: {
+          type: "string",
+          enum: ["before", "after"],
+          description: "插入到锚点之前还是之后，默认 after",
+        },
+        text: { type: "string", description: "要插入的文字（需要换行/空行请自带 \\n）" },
+        charStart: charStartHintProperty,
         issueIds: issueIdsProperty,
         summary: summaryProperty,
       },
-      ["baselineRevision", "charStart", "text", "summary"],
+      ["baselineRevision", "anchorText", "text", "summary"],
     ),
   },
   {
     name: "delete",
     description:
-      "删除草稿中 [charStart, charEnd) 的文字。oldText 必须与该区间现有文字逐字一致（前置校验）。",
+      "删除草稿中的 oldText。oldText 必须从草稿逐字复制且全章唯一——不唯一就扩大上下文。不需要任何字符偏移。",
     parameters: objectSchema(
       {
         baselineRevision: baselineRevisionProperty,
-        charStart: { type: "integer", minimum: 0, description: "删除区间起点（含）" },
-        charEnd: { type: "integer", minimum: 0, description: "删除区间终点（不含）" },
-        oldText: { type: "string", description: "区间内现有文字，逐字一致" },
+        oldText: { type: "string", description: "要删除的原文，逐字复制，全章唯一" },
+        charStart: charStartHintProperty,
         issueIds: issueIdsProperty,
         summary: summaryProperty,
       },
-      ["baselineRevision", "charStart", "charEnd", "oldText", "summary"],
+      ["baselineRevision", "oldText", "summary"],
     ),
   },
   {
