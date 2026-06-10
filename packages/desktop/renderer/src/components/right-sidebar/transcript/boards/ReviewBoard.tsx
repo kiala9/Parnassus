@@ -1,5 +1,5 @@
 import type { AuditIssue } from '@muses/writing-contracts'
-import type { BoardsView } from './boards-view'
+import type { BoardsView, ReviewAuditCard, StageBlock } from './boards-view'
 
 const SEVERITY_CLASS: Record<AuditIssue['severity'], string> = {
   block: 'rev-issue-error',
@@ -17,6 +17,29 @@ function agentChipLabel(agent: string): string {
   return agent
 }
 
+/**
+ * Chronological timeline: stage blocks and audit reports interleaved by
+ * run-relative time, so consecutive extract→reconcile→audit rounds read
+ * top-to-bottom and each report sits right after the round that produced
+ * it (boss feedback 2026-06-10: grouped layout made rounds indistinguishable).
+ */
+type TimelineItem =
+  | { kind: 'block'; t: number; block: StageBlock }
+  | { kind: 'audit'; t: number; card: ReviewAuditCard; round: number }
+
+function buildTimeline(view: BoardsView): TimelineItem[] {
+  const items: TimelineItem[] = [
+    ...view.review.blocks.map((block): TimelineItem => ({ kind: 'block', t: block.t, block })),
+    ...view.review.audits.map((card, index): TimelineItem => ({
+      kind: 'audit',
+      t: card.seq,
+      card,
+      round: index + 1,
+    })),
+  ]
+  return items.sort((a, b) => a.t - b.t)
+}
+
 export function ReviewBoard({
   view,
   onJumpToProse,
@@ -24,22 +47,26 @@ export function ReviewBoard({
   view: BoardsView
   onJumpToProse: (attemptId: string | null, line: number | null) => void
 }) {
-  const { review } = view
+  const timeline = buildTimeline(view)
 
   return (
     <div className="tx-review-board">
-      {review.blocks.map((block) => (
-        <div key={block.anchorId} className="tx-review-stage">
-          <span className="tx-board-agent-chip">{agentChipLabel(block.agent)}</span>
-          {block.hasThinking && (
-            <span className="tx-audit-card-meta">思考 · {block.thinkingTokens} tok</span>
-          )}
-          {block.agent === 'auditor-consistency' && (
-            <span className="tx-continuity-hint">结果见连续性闸门</span>
-          )}
-        </div>
-      ))}
-      {review.audits.map((card) => {
+      {timeline.map((item) => {
+        if (item.kind === 'block') {
+          const block = item.block
+          return (
+            <div key={block.anchorId} className="tx-review-stage">
+              <span className="tx-board-agent-chip">{agentChipLabel(block.agent)}</span>
+              {block.hasThinking && (
+                <span className="tx-audit-card-meta">思考 · {block.thinkingTokens} tok</span>
+              )}
+              {block.agent === 'auditor-consistency' && (
+                <span className="tx-continuity-hint">结果见连续性闸门</span>
+              )}
+            </div>
+          )
+        }
+        const { card, round } = item
         const stamp = stampLabel(view, card.againstAttemptId)
         return (
           <div
@@ -47,7 +74,7 @@ export function ReviewBoard({
             className={`tx-audit-report${card.stale ? ' is-stale' : ''}`}
           >
             <div className="tx-audit-card-head">
-              <span>{stamp ? `审核 · ${stamp}` : '审核'}</span>
+              <span>第 {round} 轮审核{stamp ? ` · ${stamp}` : ''}</span>
               {card.stale && <span className="tx-stale-tag">已过期</span>}
             </div>
             <ul className="rev-issues tx-review-issues">
@@ -73,7 +100,7 @@ export function ReviewBoard({
           </div>
         )
       })}
-      {review.blocks.length === 0 && review.audits.length === 0 && (
+      {timeline.length === 0 && (
         <div className="tx-board-placeholder">尚无审读内容</div>
       )}
     </div>

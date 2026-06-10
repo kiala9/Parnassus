@@ -87,9 +87,29 @@ describe('ReviewBoard', () => {
 
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
 
-    expect(screen.getByText('审核')).toBeInTheDocument()
+    expect(screen.getByText('第 1 轮审核')).toBeInTheDocument()
     expect(screen.queryByText(/旧档/)).not.toBeInTheDocument()
     expect(screen.queryByText('已过期')).not.toBeInTheDocument()
+  })
+
+  it('renders a chronological timeline: stage chips interleaved with their round reports', () => {
+    const view = reduceBoardsView([
+      ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
+      stage(1, 'extracting', 'extractor'),
+      delta(2, 'extracting', 'extractor', 'thinking', 'AA'),
+      auditReport(3, [{ id: 'i1', severity: 'warn', description: '第一轮问题', anchor: { line: 3 } }]),
+      stage(4, 'extracting', 'extractor'),
+      delta(5, 'extracting', 'extractor', 'thinking', 'BB'),
+      auditReport(6, [{ id: 'i2', severity: 'warn', description: '第二轮问题', anchor: { line: 5 } }]),
+    ], META)
+
+    const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+
+    const sequence = [...container.querySelectorAll('.tx-review-stage, .tx-audit-report')]
+      .map((el) => el.className.includes('tx-audit-report') ? 'audit' : 'block')
+    expect(sequence).toEqual(['block', 'audit', 'block', 'audit'])
+    expect(screen.getByText(/第 1 轮审核/)).toBeInTheDocument()
+    expect(screen.getByText(/第 2 轮审核/)).toBeInTheDocument()
   })
 
   it('stamps audit cards with 对稿N and stale tag on superseded head', () => {

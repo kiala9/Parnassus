@@ -67,10 +67,6 @@ export function BoardsTranscript({
 
   return (
     <div className="tx-boards">
-      <div className="tx-boards-header">
-        <strong>第 {pad4(view.chapter)} 章</strong>
-        <span>{statusLabel(view.status)}</span>
-      </div>
       {showBackToLive && (
         <button
           type="button"
@@ -87,6 +83,11 @@ export function BoardsTranscript({
       <BoardStrip
         active={camera.board}
         onUserSwipe={(board) => dispatch({ type: 'user-gesture', board })}
+        trailing={
+          <span className={`tx-boards-status is-${view.status}`} title={`第 ${pad4(view.chapter)} 章`}>
+            {statusLabel(view.status)}
+          </span>
+        }
         children={{
           plan: <PlanBoard blocks={view.plan.blocks} live={live} />,
           prose: (

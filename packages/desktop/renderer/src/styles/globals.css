@@ -4841,11 +4841,27 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .tx-board-dots {
   display: flex;
-  justify-content: center;
+  align-items: center;
   gap: 6px;
-  padding: 8px 10px 10px;
-  border-top: 1px solid var(--border-subtle);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-subtle);
   background: var(--color-panel);
+}
+.tx-board-strip-trailing {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+.tx-boards-status {
+  font: 400 11px var(--font-sans);
+  color: var(--text-3);
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill);
+}
+.tx-boards-status.is-running {
+  color: var(--brand);
+  border-color: var(--brand);
 }
 .tx-board-dot {
   font: 500 11px var(--font-sans);

@@ -153,6 +153,7 @@ describe('board content (presentational)', () => {
           stage: 'planning',
           agent: 'planner',
           anchorId: 'stage-planning-0',
+          t: 0,
           textLines: ['这不是 planner memo', '第二行'],
           hasThinking: false,
           thinkingTokens: 0,

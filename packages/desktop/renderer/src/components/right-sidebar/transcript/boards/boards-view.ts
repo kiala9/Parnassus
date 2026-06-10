@@ -55,6 +55,8 @@ export interface StageBlock {
   stage: string
   agent: string
   anchorId: string
+  /** Run-relative ms of the block's first event — timeline ordering key. */
+  t: number
   textLines: string[]
   hasThinking: boolean
   thinkingTokens: number
@@ -265,12 +267,13 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
 
   let tombstoned = meta.status === 'purged'
 
-  const ensureBlock = (blocks: StageBlock[], stage: string, agent: string): number => {
+  const ensureBlock = (blocks: StageBlock[], stage: string, agent: string, t: number): number => {
     const idx = blocks.length
     blocks.push({
       stage,
       agent,
       anchorId: `stage-${stage}-${idx}`,
+      t,
       textLines: [],
       hasThinking: false,
       thinkingTokens: 0,
@@ -355,9 +358,9 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
           view.camera.liveBoard = board
         }
         if (board === 'plan') {
-          curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent)
+          curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent, ev.t)
         } else if (board === 'review') {
-          curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent)
+          curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent, ev.t)
         } else if (legacy && PROSE_STAGES.has(ev.stage)) {
           const activeIdx = activeLegacyAttemptId !== null
             ? attemptIndex.get(activeLegacyAttemptId)
@@ -376,7 +379,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
         if (board === 'plan') {
           const cur = curPlanIdx >= 0 ? view.plan.blocks[curPlanIdx] : undefined
           if (!cur || cur.stage !== ev.stage || cur.agent !== ev.agent) {
-            curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent)
+            curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent, ev.t)
           }
           if (ev.kind === 'text') {
             planTextBuf.set(curPlanIdx, (planTextBuf.get(curPlanIdx) ?? '') + ev.text)
@@ -388,7 +391,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
         } else if (board === 'review') {
           const cur = curReviewIdx >= 0 ? view.review.blocks[curReviewIdx] : undefined
           if (!cur || cur.stage !== ev.stage || cur.agent !== ev.agent) {
-            curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent)
+            curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent, ev.t)
           }
           if (ev.kind === 'text') {
             reviewTextBuf.set(curReviewIdx, (reviewTextBuf.get(curReviewIdx) ?? '') + ev.text)

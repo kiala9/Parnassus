@@ -19,10 +19,13 @@ export function BoardStrip({
   active,
   onUserSwipe,
   children,
+  trailing,
 }: {
   active: BoardId
   onUserSwipe: (board: BoardId) => void
   children: { plan: ReactNode; prose: ReactNode; review: ReactNode }
+  /** Right-aligned extra content on the pager row (e.g. run status chip). */
+  trailing?: ReactNode
 }) {
   const trackRef = useRef<HTMLDivElement>(null)
   const pointerRef = useRef<{ x: number; y: number; fired: boolean } | null>(null)
@@ -73,6 +76,21 @@ export function BoardStrip({
 
   return (
     <div className="tx-board-strip">
+      <div className="tx-board-dots" role="tablist" aria-label="看板切换">
+        {BOARDS.map((board) => (
+          <button
+            key={board}
+            type="button"
+            role="tab"
+            className={`tx-board-dot${board === active ? ' is-active' : ''}`}
+            aria-current={board === active ? true : undefined}
+            onClick={() => swipeTo(board)}
+          >
+            {BOARD_LABELS[board]}
+          </button>
+        ))}
+        {trailing !== undefined && <span className="tx-board-strip-trailing">{trailing}</span>}
+      </div>
       <div
         ref={trackRef}
         className="tx-board-track"
@@ -100,20 +118,6 @@ export function BoardStrip({
             </div>
           )
         })}
-      </div>
-      <div className="tx-board-dots" role="tablist" aria-label="看板切换">
-        {BOARDS.map((board) => (
-          <button
-            key={board}
-            type="button"
-            role="tab"
-            className={`tx-board-dot${board === active ? ' is-active' : ''}`}
-            aria-current={board === active ? true : undefined}
-            onClick={() => swipeTo(board)}
-          >
-            {BOARD_LABELS[board]}
-          </button>
-        ))}
       </div>
     </div>
   )
