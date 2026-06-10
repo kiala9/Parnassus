@@ -8,6 +8,8 @@ import type {
 } from '../../../shared/ipc-contract'
 import type { ChatMessageMetadata } from '../../../shared/session'
 import { onRendererRunPurged } from '../utils/run-purge-notification'
+import { clearGateDraft } from './use-gate-draft'
+import { shouldClearGateDraftOnRunEnd } from '../utils/dismiss-policy'
 
 export type RunStatus =
   | 'idle'
@@ -437,6 +439,9 @@ export function useBeginChapter() {
       // event (not event:run-error). Without this subscription, the drawer
       // never transitions out of 'running' state after a hard abort.
       clearBufferedEventsForRun(e.runId)
+      if (e.kind === 'chapter' && shouldClearGateDraftOnRunEnd(e.terminated)) {
+        clearGateDraft(e.runId)
+      }
       setState((s) => {
         if (s.runId !== e.runId) return s
         if (e.kind !== 'chapter') return s  // bookbible cycles have their own hook
