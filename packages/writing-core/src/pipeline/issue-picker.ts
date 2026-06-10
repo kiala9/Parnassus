@@ -104,22 +104,32 @@ function continuityPatchTokenHints(
   return tokens;
 }
 
+/** Common Chinese function words — split segments so token hints stay entity-sized. */
+const CONTINUITY_FUNCTION_WORD_RE =
+  /[的了吗是在也有与和而或但从到后仍已]/u;
+
 function tokenizeChineseContinuityText(text: string): string[] {
   const tokens: string[] = [];
   const segments = text
     .split(/[^\p{Script=Han}A-Za-z0-9_]+/u)
     .map((token) => token.trim())
-    .filter((token) => token.length >= 2);
+    .filter((token) => token.length > 0);
   for (const segment of segments) {
-    tokens.push(segment);
-    const hanRuns = segment.match(/[\p{Script=Han}]{2,}/gu) ?? [];
-    for (const run of hanRuns) {
-      for (let size = 2; size <= Math.min(4, run.length); size++) {
-        for (let i = 0; i <= run.length - size; i++) {
-          tokens.push(run.slice(i, i + size));
-        }
-      }
-    }
+    collectContinuityTokens(segment, tokens);
   }
   return tokens;
+}
+
+function collectContinuityTokens(segment: string, out: string[]): void {
+  for (const chunk of segment.split(CONTINUITY_FUNCTION_WORD_RE)) {
+    const token = chunk.trim();
+    if (token.length < 2) continue;
+    // Peel common bridge-action verb prefix so locations stay separate entities.
+    if (token.startsWith("补写") && token.length > 2) {
+      out.push("补写");
+      collectContinuityTokens(token.slice(2), out);
+      continue;
+    }
+    out.push(token);
+  }
 }

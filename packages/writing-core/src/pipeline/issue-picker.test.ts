@@ -62,24 +62,51 @@ describe("addUserIssue", () => {
   });
 });
 
+/** Canonical CA issue used across continuity patch bridge / guard tests. */
+const CANONICAL_BRIDGE_ISSUE: ContinuityAuditIssue = {
+  id: "ci-22",
+  severity: "warn",
+  kind: "missing_transition",
+  title: "缺过渡桥段",
+  description: "林秋从桥头到灶膛后的移动缺少上页过渡。",
+  evidence: [
+    { chapter: 21, source: "summary", quote: "林秋仍在桥头" },
+    { chapter: 22, source: "chapter", quote: "她已蹲在灶膛后" },
+  ],
+  suggestedAction: "补写桥头到灶膛后的行动桥段。",
+  relatedFactIds: ["fact-bridge"],
+  relatedHookIds: ["hook-token"],
+};
+
+const CANONICAL_TOKEN_HINTS = [
+  "缺过渡桥段",
+  "林秋",
+  "桥头",
+  "灶膛",
+  "移动缺少上页过渡",
+  "补写",
+  "行动桥段",
+] as const;
+
+const SLIDING_WINDOW_NOISE = [
+  "秋从桥",
+  "膛后的",
+  "林秋从",
+  "从桥头",
+  "头到灶",
+  "到灶膛",
+  "缺过渡",
+  "过渡桥",
+  "渡桥段",
+  "林秋仍",
+  "仍在桥",
+  "她已蹲",
+  "蹲在灶",
+] as const;
+
 describe("continuityIssueToAuditIssue", () => {
   it("builds a deterministic continuity_patch user issue from a CA issue", () => {
-    const issue: ContinuityAuditIssue = {
-      id: "ci-22",
-      severity: "warn",
-      kind: "missing_transition",
-      title: "缺过渡桥段",
-      description: "林秋从桥头到灶膛后的移动缺少上页过渡。",
-      evidence: [
-        { chapter: 21, source: "summary", quote: "林秋仍在桥头" },
-        { chapter: 22, source: "chapter", quote: "她已蹲在灶膛后" },
-      ],
-      suggestedAction: "补写桥头到灶膛后的行动桥段。",
-      relatedFactIds: ["fact-bridge"],
-      relatedHookIds: ["hook-token"],
-    };
-
-    const bridged = continuityIssueToAuditIssue("cr-21-22", issue);
+    const bridged = continuityIssueToAuditIssue("cr-21-22", CANONICAL_BRIDGE_ISSUE);
 
     expect(bridged).toMatchObject({
       id: "ca-revise:cr-21-22:ci-22",
@@ -109,9 +136,10 @@ describe("continuityIssueToAuditIssue", () => {
       relatedHookIds: ["hook-token"],
       recalledFactExcerpts: [],
     });
-    expect(bridged.continuityPatchContext?.tokenHints).toEqual(
-      expect.arrayContaining(["林秋", "桥头", "灶膛", "行动桥段"]),
-    );
+    expect(bridged.continuityPatchContext?.tokenHints).toEqual([...CANONICAL_TOKEN_HINTS]);
+    for (const noise of SLIDING_WINDOW_NOISE) {
+      expect(bridged.continuityPatchContext?.tokenHints).not.toContain(noise);
+    }
   });
 
   it("includes recalled fact excerpts in continuity patch context when provided", () => {
@@ -133,9 +161,40 @@ describe("continuityIssueToAuditIssue", () => {
     expect(bridged.continuityPatchContext?.recalledFactExcerpts).toEqual([
       { id: "fact-bridge", chapter: 21, text: "林秋仍在桥头" },
     ]);
-    expect(bridged.continuityPatchContext?.tokenHints).toEqual(
-      expect.arrayContaining(["林秋", "桥头", "灶膛"]),
-    );
+    expect(bridged.continuityPatchContext?.tokenHints).toEqual([...CANONICAL_TOKEN_HINTS]);
+    for (const noise of SLIDING_WINDOW_NOISE) {
+      expect(bridged.continuityPatchContext?.tokenHints).not.toContain(noise);
+    }
+  });
+
+  it("emits entity tokens that continuity patch guard can match in revised prose", () => {
+    const bridged = continuityIssueToAuditIssue("cr-21-22", CANONICAL_BRIDGE_ISSUE);
+    const hints = bridged.continuityPatchContext!.tokenHints;
+    const successfulPatch = "林秋从桥头绕到灶膛后，蹲下屏住气。";
+    expect(hints.some((hint) => successfulPatch.includes(hint))).toBe(true);
+  });
+
+  it("keeps location entity tokens from evidence when quotes use pronouns only", () => {
+    const issue: ContinuityAuditIssue = {
+      id: "ci-pronoun",
+      severity: "warn",
+      kind: "missing_transition",
+      title: "缺过渡桥段",
+      description: "她与场景衔接不连贯。",
+      evidence: [{ chapter: 22, source: "chapter", quote: "她已蹲在灶膛后" }],
+      suggestedAction: "补写行动桥段。",
+    };
+
+    const hints = continuityIssueToAuditIssue("cr-1", issue).continuityPatchContext!.tokenHints;
+
+    // Pronouns (她) are <2 chars and are dropped; guard must match on location
+    // entities extracted from the evidence quote / action instead.
+    expect(hints).toEqual(["缺过渡桥段", "场景衔接不连贯", "补写", "行动桥段", "灶膛"]);
+    expect(hints).not.toContain("她");
+    const pronounOnlyPatch = "她蹲了下去，没有点名地点。";
+    expect(hints.some((hint) => pronounOnlyPatch.includes(hint))).toBe(false);
+    const locationPatch = "她已蹲在灶膛后，屏住气。";
+    expect(hints.some((hint) => locationPatch.includes(hint))).toBe(true);
   });
 
   it("omits evidence when the CA issue has no evidence entries", () => {
