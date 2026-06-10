@@ -299,7 +299,7 @@ describe("ReviserAgent — continuity patch micro-loop", () => {
     expect(prompts[1]).not.toContain("不要润色无关段落");
   });
 
-  it("returns the ordinary baseline and marks continuity unresolved when ordinary rewrite removes the anchor", async () => {
+  it("returns the ordinary baseline and marks continuity unresolved when continuity retry cannot repair it", async () => {
     const { ctx, provider } = buildHarness();
     let calls = 0;
     provider.whenAgent("你是一位严谨的中文网文改稿编辑", () => {
@@ -325,12 +325,13 @@ describe("ReviserAgent — continuity patch micro-loop", () => {
       ],
     }, ctx);
 
-    expect(calls).toBe(1);
+    expect(calls).toBe(3);
     expect(output.revisedText).toBe("普通改写后，但原锚点消失。");
     expect(output.fixedIssueIds).toEqual(["surface-1"]);
     expect(output.continuityPatchGuard?.status).toBe("unresolved");
+    expect(output.continuityPatchGuard?.attempts).toBe(2);
     expect(output.continuityPatchGuard?.unresolved[0]?.reason).toBe(
-      "missing_current_chapter_anchor",
+      "target_not_touched",
     );
   });
 
