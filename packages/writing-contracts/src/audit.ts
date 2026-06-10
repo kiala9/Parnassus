@@ -15,6 +15,10 @@
 
 import { z } from "zod";
 import { AgentRefSchema, PromptRefSchema } from "./agent.js";
+import {
+  ContinuityAuditEvidenceSchema,
+  ContinuityAuditIssueKindSchema,
+} from "./continuity-audit.js";
 
 export const SeveritySchema = z.enum(["block", "warn", "info"]);
 
@@ -91,6 +95,57 @@ export const ReplanTriggerSchema = z.enum([
 ]);
 export type ReplanTrigger = z.infer<typeof ReplanTriggerSchema>;
 
+export const ContinuityPatchRecalledFactExcerptSchema = z.object({
+  id: z.string().optional(),
+  chapter: z.number().int().nonnegative(),
+  text: z.string(),
+});
+export type ContinuityPatchRecalledFactExcerpt = z.infer<
+  typeof ContinuityPatchRecalledFactExcerptSchema
+>;
+
+export const ContinuityPatchContextSchema = z.object({
+  reviewId: z.string(),
+  sourceIssueId: z.string(),
+  bridgeIssueId: z.string(),
+  kind: ContinuityAuditIssueKindSchema,
+  title: z.string(),
+  description: z.string(),
+  suggestedAction: z.string(),
+  evidence: z.array(ContinuityAuditEvidenceSchema).default([]),
+  relatedFactIds: z.array(z.string()).default([]),
+  relatedHookIds: z.array(z.string()).default([]),
+  recalledFactExcerpts: z.array(ContinuityPatchRecalledFactExcerptSchema).default([]),
+  tokenHints: z.array(z.string()).default([]),
+});
+export type ContinuityPatchContext = z.infer<typeof ContinuityPatchContextSchema>;
+
+export const ContinuityPatchUnresolvedReasonSchema = z.enum([
+  "missing_frozen_context",
+  "missing_current_chapter_anchor",
+  "target_not_touched",
+  "token_hint_missing",
+  "out_of_window_change",
+  "structural_tripwire",
+  "timeout",
+]);
+export type ContinuityPatchUnresolvedReason = z.infer<
+  typeof ContinuityPatchUnresolvedReasonSchema
+>;
+
+export const ContinuityPatchGuardResultSchema = z.object({
+  status: z.enum(["passed", "unresolved"]),
+  attempts: z.number().int().nonnegative(),
+  passedIssueIds: z.array(z.string()).default([]),
+  unresolved: z.array(z.object({
+    issueId: z.string(),
+    sourceIssueId: z.string().optional(),
+    reason: ContinuityPatchUnresolvedReasonSchema,
+    detail: z.string(),
+  })).default([]),
+});
+export type ContinuityPatchGuardResult = z.infer<typeof ContinuityPatchGuardResultSchema>;
+
 export const AuditIssueSchema = z.object({
   id: z.string(), // stable per-issue id so UI can track selection
   severity: SeveritySchema,
@@ -120,6 +175,7 @@ export const AuditIssueSchema = z.object({
   spanHash: z.string().optional(),
   // Marks issues added freeform by the user; excluded from auditor metrics.
   userAdded: z.boolean().optional(),
+  continuityPatchContext: ContinuityPatchContextSchema.optional(),
 });
 
 export const AuditReportSchema = z.object({

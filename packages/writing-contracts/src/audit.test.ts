@@ -116,6 +116,66 @@ describe("ReviseIssueRouting types", () => {
   });
 });
 
+describe("AuditIssue.continuityPatchContext", () => {
+  it("accepts a structured continuityPatchContext on an AuditIssue", () => {
+    const parsed = AuditIssueSchema.parse({
+      id: "ca-revise:cr-1:ci-1",
+      severity: "warn",
+      dimension: "连续性",
+      description: "缺桥段",
+      repairLevel: "continuity_patch",
+      majorCategory: "continuity",
+      continuityPatchContext: {
+        reviewId: "cr-1",
+        sourceIssueId: "ci-1",
+        bridgeIssueId: "ca-revise:cr-1:ci-1",
+        kind: "missing_transition",
+        title: "缺过渡",
+        description: "从桥头到灶膛后的移动缺过渡。",
+        suggestedAction: "补写桥头到灶膛后的行动桥段。",
+        evidence: [
+          { chapter: 21, source: "summary", quote: "林秋仍在桥头" },
+          { chapter: 22, source: "chapter", quote: "她已蹲在灶膛后" },
+        ],
+        relatedFactIds: ["fact-bridge"],
+        relatedHookIds: ["hook-tiger-token"],
+        recalledFactExcerpts: [{ id: "fact-bridge", chapter: 21, text: "林秋仍在桥头" }],
+        tokenHints: ["林秋", "桥头", "灶膛", "虎符"],
+      },
+    });
+
+    expect(parsed.continuityPatchContext?.reviewId).toBe("cr-1");
+    expect(parsed.continuityPatchContext?.evidence).toHaveLength(2);
+    expect(parsed.continuityPatchContext?.tokenHints).toContain("灶膛");
+  });
+
+  it("rejects malformed structured continuityPatchContext", () => {
+    const result = AuditIssueSchema.safeParse({
+      id: "ca-revise:cr-1:ci-1",
+      severity: "warn",
+      dimension: "连续性",
+      description: "缺桥段",
+      repairLevel: "continuity_patch",
+      continuityPatchContext: {
+        reviewId: "cr-1",
+        sourceIssueId: "ci-1",
+        bridgeIssueId: "ca-revise:cr-1:ci-1",
+        kind: "not_a_kind",
+        title: "缺过渡",
+        description: "bad",
+        suggestedAction: "bad",
+        evidence: [],
+        relatedFactIds: [],
+        relatedHookIds: [],
+        recalledFactExcerpts: [],
+        tokenHints: [],
+      },
+    });
+
+    expect(result.success).toBe(false);
+  });
+});
+
 describe("PM-6 fair-play audit contracts", () => {
   it("accepts fair-play as an audit module", () => {
     expect(AuditModuleSchema.parse("fair-play")).toBe("fair-play");

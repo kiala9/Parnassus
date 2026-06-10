@@ -75,11 +75,13 @@ describe("continuityIssueToAuditIssue", () => {
         { chapter: 22, source: "chapter", quote: "她已蹲在灶膛后" },
       ],
       suggestedAction: "补写桥头到灶膛后的行动桥段。",
+      relatedFactIds: ["fact-bridge"],
+      relatedHookIds: ["hook-token"],
     };
 
     const bridged = continuityIssueToAuditIssue("cr-21-22", issue);
 
-    expect(bridged).toEqual({
+    expect(bridged).toMatchObject({
       id: "ca-revise:cr-21-22:ci-22",
       severity: "warn",
       dimension: "连续性",
@@ -91,6 +93,49 @@ describe("continuityIssueToAuditIssue", () => {
       suggestion: "补写桥头到灶膛后的行动桥段。",
       evidence: "summary 第 21 章: 林秋仍在桥头\nchapter 第 22 章: 她已蹲在灶膛后",
     });
+    expect(bridged.continuityPatchContext).toMatchObject({
+      reviewId: "cr-21-22",
+      sourceIssueId: "ci-22",
+      bridgeIssueId: "ca-revise:cr-21-22:ci-22",
+      kind: "missing_transition",
+      title: "缺过渡桥段",
+      description: "林秋从桥头到灶膛后的移动缺少上页过渡。",
+      suggestedAction: "补写桥头到灶膛后的行动桥段。",
+      evidence: [
+        { chapter: 21, source: "summary", quote: "林秋仍在桥头" },
+        { chapter: 22, source: "chapter", quote: "她已蹲在灶膛后" },
+      ],
+      relatedFactIds: ["fact-bridge"],
+      relatedHookIds: ["hook-token"],
+      recalledFactExcerpts: [],
+    });
+    expect(bridged.continuityPatchContext?.tokenHints).toEqual(
+      expect.arrayContaining(["林秋", "桥头", "灶膛", "行动桥段"]),
+    );
+  });
+
+  it("includes recalled fact excerpts in continuity patch context when provided", () => {
+    const issue: ContinuityAuditIssue = {
+      id: "ci-22",
+      severity: "warn",
+      kind: "missing_transition",
+      title: "缺过渡桥段",
+      description: "林秋从桥头到灶膛后的移动缺少上页过渡。",
+      evidence: [{ chapter: 22, source: "chapter", quote: "她已蹲在灶膛后" }],
+      suggestedAction: "补写桥头到灶膛后的行动桥段。",
+      relatedFactIds: ["fact-bridge"],
+    };
+
+    const bridged = continuityIssueToAuditIssue("cr-21-22", issue, {
+      recalledFactExcerpts: [{ id: "fact-bridge", chapter: 21, text: "林秋仍在桥头" }],
+    });
+
+    expect(bridged.continuityPatchContext?.recalledFactExcerpts).toEqual([
+      { id: "fact-bridge", chapter: 21, text: "林秋仍在桥头" },
+    ]);
+    expect(bridged.continuityPatchContext?.tokenHints).toEqual(
+      expect.arrayContaining(["林秋", "桥头", "灶膛"]),
+    );
   });
 
   it("omits evidence when the CA issue has no evidence entries", () => {
