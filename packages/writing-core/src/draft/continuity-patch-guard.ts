@@ -675,6 +675,15 @@ export function evaluateStructuralTripwire(input: {
   });
 }
 
+export function changedParagraphsForStructuralTripwire(input: {
+  readonly beforeText: string;
+  readonly afterText: string;
+}): ReadonlyArray<string> {
+  const before = splitParagraphs(input.beforeText);
+  const after = splitParagraphs(input.afterText);
+  return changedParagraphsByStableAnchors(before, after);
+}
+
 function structuralTripwire(input: {
   readonly afterText: string;
   readonly changedParagraphs: ReadonlyArray<string>;
@@ -707,6 +716,33 @@ function structuralTripwire(input: {
     seen.add(paragraph);
   }
   return undefined;
+}
+
+function changedParagraphsByStableAnchors(
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+): string[] {
+  let prefix = 0;
+  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    suffix < before.length - prefix &&
+    suffix < after.length - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const end = suffix === 0 ? after.length : after.length - suffix;
+  const seen = new Set<string>();
+  const changed: string[] = [];
+  for (const paragraph of after.slice(prefix, end)) {
+    if (seen.has(paragraph)) continue;
+    seen.add(paragraph);
+    changed.push(paragraph);
+  }
+  return changed;
 }
 
 function unresolvedIssue(
