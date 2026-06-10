@@ -7,8 +7,8 @@ const SEVERITY_CLASS: Record<AuditIssue['severity'], string> = {
   info: 'rev-issue-info',
 }
 
-function stampLabel(view: BoardsView, againstAttemptId: string | null): string {
-  if (!againstAttemptId) return '旧档'
+function stampLabel(view: BoardsView, againstAttemptId: string | null): string | null {
+  if (!againstAttemptId) return null
   const node = view.prose.attempts.find((a) => a.attemptId === againstAttemptId)
   return node ? `对${node.label}` : againstAttemptId
 }
@@ -47,7 +47,7 @@ export function ReviewBoard({
             className={`tx-audit-report${card.stale ? ' is-stale' : ''}`}
           >
             <div className="tx-audit-card-head">
-              <span>审核 · {stamp}</span>
+              <span>{stamp ? `审核 · ${stamp}` : '审核'}</span>
               {card.stale && <span className="tx-stale-tag">已过期</span>}
             </div>
             <ul className="rev-issues tx-review-issues">

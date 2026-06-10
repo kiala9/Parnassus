@@ -24,6 +24,8 @@ const ev = {
 
 const stage = (t: number, s: string, agent: string): RunArchiveEvent =>
   ({ type: 'stage-entered', t, stage: s, agent } as RunArchiveEvent)
+const stageExited = (t: number, s: string): RunArchiveEvent =>
+  ({ type: 'stage-exited', t, stage: s } as RunArchiveEvent)
 const delta = (t: number, s: string, agent: string, kind: 'text' | 'thinking', text: string): RunArchiveEvent =>
   ({ type: 'delta', t, stage: s, agent, kind, text } as RunArchiveEvent)
 
@@ -75,6 +77,21 @@ function buildReviewView(): ReturnType<typeof reduceBoardsView> {
 }
 
 describe('ReviewBoard', () => {
+  it('shows plain 审核 label for legacy audits without againstAttemptId', () => {
+    const view = reduceBoardsView([
+      stage(0, 'writing', 'writer'),
+      delta(1, 'writing', 'writer', 'text', '文'),
+      stageExited(2, 'writing'),
+      auditReport(3, [{ id: 'i1', severity: 'warn', description: 'legacy issue', anchor: { line: 1 } }]),
+    ], META)
+
+    render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+
+    expect(screen.getByText('审核')).toBeInTheDocument()
+    expect(screen.queryByText(/旧档/)).not.toBeInTheDocument()
+    expect(screen.queryByText('已过期')).not.toBeInTheDocument()
+  })
+
   it('stamps audit cards with 对稿N and stale tag on superseded head', () => {
     const view = buildReviewView()
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
