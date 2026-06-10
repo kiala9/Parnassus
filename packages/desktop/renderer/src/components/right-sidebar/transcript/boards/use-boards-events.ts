@@ -1,9 +1,6 @@
 // use-boards-events.ts — live/history acquisition for BoardsTranscript.
-// History: events.jsonl order (already total). Live: every IPC mirror carries
-// `seq` for stream/edit-op/draft-attempt; events without seq (phase, audit,
-// staged…) are sequenced by arrival using a local monotonic counter that is
-// always kept ABOVE the largest seen seq, so cross-channel order is stable and
-// the reducer's ordering contract (sort by seq) holds.
+// History: events.jsonl order (already total). Live: subscribe-first buffer, seed
+// from runs.read archive snapshot, dedup mirror tail by seq, then fold live events.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
 import type { RendererEvents } from '../../../../../../shared/ipc-contract.js'
@@ -14,6 +11,7 @@ const LIVE_META = (runId: string): RunMeta => ({
 })
 
 interface SeqEvent { seq: number; event: RunArchiveEvent }
+interface BufferedEvent { seq: number | undefined; event: RunArchiveEvent }
 
 export function useBoardsEvents(runId: string | null, opts: { live: boolean }): BoardsView | null {
   const [items, setItems] = useState<SeqEvent[]>([])
@@ -35,13 +33,17 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
     return () => { cancelled = true }
   }, [runId, opts.live])
 
-  // live: subscribe all channels, key by seq
+  // live: subscribe first, seed archive, dedup tail by seq
   useEffect(() => {
     if (!runId || !opts.live) return
+    let cancelled = false
     setItems([])
     setMeta(LIVE_META(runId))
     setStatus('running')
     localSeq.current = 0
+    let seeded = false
+    let maxArchivedSeq = -1
+    const buffered: BufferedEvent[] = []
 
     const claim = (seq?: number): number => {
       if (seq !== undefined) {
@@ -50,8 +52,17 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
       }
       return localSeq.current++
     }
-    const push = (seq: number | undefined, event: RunArchiveEvent) =>
+    const fold = (seq: number | undefined, event: RunArchiveEvent) => {
+      if (seq !== undefined && seq <= maxArchivedSeq) return
       setItems((prev) => [...prev, { seq: claim(seq), event }])
+    }
+    const push = (seq: number | undefined, event: RunArchiveEvent) => {
+      if (!seeded) {
+        buffered.push({ seq, event })
+        return
+      }
+      fold(seq, event)
+    }
 
     const offs: Array<(() => void) | undefined> = [
       window.muses?.events.onPipelineStream((p) => {
@@ -62,9 +73,13 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
       }),
       window.muses?.events.onPipelinePhase((p) => {
         if (p.runId !== runId) return
-        push(undefined, {
-          type: 'stage-entered', t: 0, stage: p.phase, agent: agentForPhase(p.phase),
+        push(p.seq, {
+          type: 'stage-entered', t: p.seq ?? 0, stage: p.phase, agent: agentForPhase(p.phase),
         })
+      }),
+      window.muses?.events.onPipelineStageExited?.((p) => {
+        if (p.runId !== runId) return
+        push(p.seq, { type: 'stage-exited', t: p.seq, stage: p.stage })
       }),
       window.muses?.events.onPipelineEditOp?.((p) => {
         if (p.runId !== runId) return
@@ -76,14 +91,14 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
       }),
       window.muses?.events.onPipelineAuditReport?.((p) => {
         if (p.runId !== runId) return
-        push(undefined, { type: 'audit-report', t: 0, report: p.report })
+        push(p.seq, { type: 'audit-report', t: p.seq ?? 0, report: p.report })
       }),
       window.muses?.events.onRunStaged?.((p) => {
         if (p.runId !== runId) return
         setStatus('staged')
-        push(undefined, {
+        push(p.seq, {
           type: 'run-staged',
-          t: 0,
+          t: p.seq ?? 0,
           runId: p.runId,
           reason: p.reason,
           phase: p.phase,
@@ -128,7 +143,26 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
         )
       }),
     ]
-    return () => { for (const off of offs) off?.() }
+
+    void (async () => {
+      const res = await window.muses?.runs.read(runId)
+      if (cancelled) return
+      if (res) {
+        const seed = res.events.map((event, i) => {
+          const seq = (event as { seq?: number }).seq ?? i
+          if (seq > maxArchivedSeq) maxArchivedSeq = seq
+          return { seq, event }
+        })
+        localSeq.current = maxArchivedSeq + 1
+        setMeta(res.meta)
+        setItems(seed)
+      }
+      seeded = true
+      for (const b of buffered) fold(b.seq, b.event)
+      buffered.length = 0
+    })()
+
+    return () => { cancelled = true; for (const off of offs) off?.() }
   }, [runId, opts.live])
 
   return useMemo(() => {

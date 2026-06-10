@@ -1,8 +1,18 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
+import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
 import { useBoardsEvents } from './use-boards-events'
 
+const LIVE_META: RunMeta = {
+  runId: 'rL', chapter: 21, bookId: 'b1', startedAt: 100, status: 'running', recordingComplete: false,
+}
+
+let streamCb: ((p: {
+  runId: string; stage: string; agent: string; kind: 'text' | 'thinking'; delta: string; seq: number
+}) => void) | null = null
+let phaseCb: ((p: { runId: string; phase: string; chapter: number | null; seq?: number }) => void) | null = null
+let stageExitedCb: ((p: { runId: string; stage: string; seq: number }) => void) | null = null
 let stagedCb: ((p: {
   runId: string
   chapter: number
@@ -11,6 +21,7 @@ let stagedCb: ((p: {
   message?: string
   recoverable: boolean
   availableActions: Array<'resume' | 'retry' | 'purge'>
+  seq?: number
 }) => void) | null = null
 let resumeCb: ((p: {
   runId: string
@@ -21,14 +32,25 @@ let resumeCb: ((p: {
   degraded: boolean
 }) => void) | null = null
 
+let resolveRead: ((value: { meta: RunMeta; events: RunArchiveEvent[] }) => void) | null = null
+
 beforeEach(() => {
+  streamCb = null
+  phaseCb = null
+  stageExitedCb = null
   stagedCb = null
   resumeCb = null
+  resolveRead = null
   ;(window as unknown as { muses: unknown }).muses = {
-    runs: { read: vi.fn() },
+    runs: {
+      read: vi.fn(() => new Promise<{ meta: RunMeta; events: RunArchiveEvent[] }>((resolve) => {
+        resolveRead = resolve
+      })),
+    },
     events: {
-      onPipelineStream: () => () => {},
-      onPipelinePhase: () => () => {},
+      onPipelineStream: (cb: typeof streamCb) => { streamCb = cb; return () => {} },
+      onPipelinePhase: (cb: typeof phaseCb) => { phaseCb = cb; return () => {} },
+      onPipelineStageExited: (cb: typeof stageExitedCb) => { stageExitedCb = cb; return () => {} },
       onPipelineStreamDone: () => () => {},
       onPipelineEditOp: () => () => {},
       onPipelineDraftAttempt: () => () => {},
@@ -40,9 +62,112 @@ beforeEach(() => {
   } as never
 })
 
+function seedArchive(events: RunArchiveEvent[], meta: RunMeta = LIVE_META): void {
+  act(() => { resolveRead?.({ meta, events }) })
+}
+
+describe('useBoardsEvents live catch-up', () => {
+  it('seeds archived writing stage and folds live deltas after resume race', async () => {
+    const { result } = renderHook(() => useBoardsEvents('rL', { live: true }))
+
+    act(() => {
+      streamCb?.({
+        runId: 'rL', stage: 'writing', agent: 'writer', kind: 'text', delta: '直播', seq: 2,
+      })
+    })
+
+    seedArchive([
+      { type: 'stage-entered', t: 0, stage: 'writing', agent: 'writer', seq: 0 } as RunArchiveEvent,
+      { type: 'delta', t: 1, stage: 'writing', agent: 'writer', kind: 'text', text: '归档', seq: 1 } as RunArchiveEvent,
+    ])
+
+    await waitFor(() => {
+      expect(result.current?.prose.attempts).toHaveLength(1)
+      expect(result.current?.prose.attemptText['legacy-stage-1']).toEqual(['归档直播'])
+    })
+  })
+
+  it('dedups buffered mirrors already covered by the archive snapshot', async () => {
+    const { result } = renderHook(() => useBoardsEvents('rL', { live: true }))
+
+    act(() => {
+      streamCb?.({
+        runId: 'rL', stage: 'writing', agent: 'writer', kind: 'text', delta: '一次', seq: 5,
+      })
+    })
+
+    seedArchive([
+      { type: 'stage-entered', t: 0, stage: 'writing', agent: 'writer', seq: 0 } as RunArchiveEvent,
+      { type: 'delta', t: 1, stage: 'writing', agent: 'writer', kind: 'text', text: '一次', seq: 5 } as RunArchiveEvent,
+    ])
+
+    await waitFor(() => {
+      expect(result.current?.prose.attemptText['legacy-stage-1']).toEqual(['一次'])
+    })
+  })
+
+  it('adopts chapter and bookId from runs.read meta instead of LIVE_META placeholder', async () => {
+    const { result } = renderHook(() => useBoardsEvents('rL', { live: true }))
+
+    seedArchive([
+      { type: 'stage-entered', t: 0, stage: 'planning', agent: 'planner', seq: 0 } as RunArchiveEvent,
+    ])
+
+    await waitFor(() => {
+      expect(result.current?.chapter).toBe(21)
+      expect(result.current?.bookId).toBe('b1')
+    })
+  })
+
+  it('appends live extracting deltas after archived planning and writing history', async () => {
+    const { result } = renderHook(() => useBoardsEvents('rL', { live: true }))
+
+    seedArchive([
+      { type: 'stage-entered', t: 0, stage: 'planning', agent: 'planner', seq: 0 } as RunArchiveEvent,
+      { type: 'delta', t: 1, stage: 'planning', agent: 'planner', kind: 'text', text: '纲', seq: 1 } as RunArchiveEvent,
+      { type: 'stage-exited', t: 2, stage: 'planning', seq: 2 } as RunArchiveEvent,
+      { type: 'stage-entered', t: 3, stage: 'writing', agent: 'writer', seq: 3 } as RunArchiveEvent,
+      { type: 'delta', t: 4, stage: 'writing', agent: 'writer', kind: 'text', text: '文', seq: 4 } as RunArchiveEvent,
+      { type: 'stage-exited', t: 5, stage: 'writing', seq: 5 } as RunArchiveEvent,
+    ])
+
+    await waitFor(() => expect(result.current?.plan.blocks[0]?.textLines).toEqual(['纲']))
+
+    act(() => {
+      phaseCb?.({ runId: 'rL', phase: 'extracting', chapter: 21, seq: 6 })
+      streamCb?.({
+        runId: 'rL', stage: 'extracting', agent: 'extractor', kind: 'text', delta: '取', seq: 7,
+      })
+    })
+
+    await waitFor(() => {
+      expect(result.current?.review.blocks.at(-1)?.textLines).toEqual(['取'])
+      expect(result.current?.plan.blocks[0]?.running).toBe(false)
+    })
+  })
+
+  it('folds stage-exited mirrors so live review blocks can finish', async () => {
+    const { result } = renderHook(() => useBoardsEvents('rL', { live: true }))
+
+    seedArchive([
+      { type: 'stage-entered', t: 0, stage: 'auditing', agent: 'auditor', seq: 0 } as RunArchiveEvent,
+      { type: 'delta', t: 1, stage: 'auditing', agent: 'auditor', kind: 'text', text: '审', seq: 1 } as RunArchiveEvent,
+    ])
+
+    await waitFor(() => expect(result.current?.review.blocks[0]?.running).toBe(true))
+
+    act(() => {
+      stageExitedCb?.({ runId: 'rL', stage: 'auditing', seq: 2 })
+    })
+
+    await waitFor(() => expect(result.current?.review.blocks[0]?.running).toBe(false))
+  })
+})
+
 describe('useBoardsEvents resume/retry mirrors', () => {
   it('flips status back to running and clears staged after stage-resume-started', async () => {
     const { result } = renderHook(() => useBoardsEvents('rL', { live: true }))
+    seedArchive([])
 
     act(() => {
       stagedCb?.({
