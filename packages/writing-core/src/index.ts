@@ -120,6 +120,7 @@ export * from "./snapshot/fs-snapshot-store.js";
 export * from "./draft/draft-store.js";
 export * from "./draft/fs-draft-store.js";
 export * from "./draft/continuity-patch-guard.js";
+export * from "./draft/edit-tool.js";
 export {
   type AgentRuntime,
   type AgentRuntimeRequest,
