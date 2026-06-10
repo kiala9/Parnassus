@@ -92,6 +92,32 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
           availableActions: p.availableActions,
         })
       }),
+      window.muses?.events.onStageResumeStarted?.((p) => {
+        if (p.runId !== runId) return
+        setStatus('running')
+        push(p.seq, {
+          type: 'stage-resume-started',
+          t: p.seq ?? 0,
+          runId: p.runId,
+          stage: p.stage,
+          attempt: p.attempt,
+          degraded: p.degraded,
+          ...(p.seq !== undefined ? { seq: p.seq } : {}),
+        })
+      }),
+      window.muses?.events.onStageRetryStarted?.((p) => {
+        if (p.runId !== runId) return
+        setStatus('running')
+        push(p.seq, {
+          type: 'stage-retry-started',
+          t: p.seq ?? 0,
+          runId: p.runId,
+          stage: p.stage,
+          previousAttempt: p.previousAttempt,
+          nextAttempt: p.nextAttempt,
+          ...(p.seq !== undefined ? { seq: p.seq } : {}),
+        })
+      }),
       window.muses?.events.onPipelineStreamDone((p) => {
         if (p.runId !== runId) return
         setStatus(
