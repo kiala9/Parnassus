@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+import {
+  DraftCasError,
+  DraftNotFoundError,
+  InMemoryDraftStore,
+} from "./draft-store.js";
+
+describe("InMemoryDraftStore", () => {
+  it("creates a writer attempt and pins the head", () => {
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => "attempt-000001",
+    });
+
+    const pinned = store.createWriterAttempt({
+      runId: "run-1",
+      chapter: 12,
+      title: "第12章",
+      text: "第一版正文",
+      route: { provider: "openai", model: "gpt-5.5" },
+    });
+
+    expect(pinned).toEqual({
+      chapter: 12,
+      attemptId: "attempt-000001",
+      revision: pinned.revision,
+      text: "第一版正文",
+      path: ".swarm/drafts/0012/draft.md",
+    });
+    expect(pinned.revision).toMatch(/^sha256:[a-f0-9]{16}$/);
+    expect(store.pinHead(12)).toEqual(pinned);
+    expect(store.listAttempts(12)).toHaveLength(1);
+    expect(store.listAttempts(12)[0]).toMatchObject({
+      attemptId: "attempt-000001",
+      stage: "writing",
+      agent: "writer",
+      status: "committed",
+      draftPath: "draft.md",
+      contentRef: "attempts/attempt-000001.md",
+      title: "第12章",
+    });
+  });
+
+  it("publishes a revision workspace with compare-and-swap", () => {
+    const ids = ["attempt-000001", "attempt-000002", "workspace-000001"];
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => ids.shift()!,
+    });
+    const base = store.createWriterAttempt({ runId: "run-1", chapter: 12, text: "旧正文" });
+
+    const workspace = store.beginRevisionAttempt({
+      runId: "run-1",
+      chapter: 12,
+      parentAttemptId: base.attemptId,
+      parentRevision: base.revision,
+      mode: "issue-bundle",
+      issueIds: ["issue-1"],
+      route: { provider: "anthropic", model: "claude-opus" },
+    });
+
+    expect(workspace).toMatchObject({
+      workspaceId: "workspace-000001",
+      attemptId: "attempt-000002",
+      chapter: 12,
+      parentAttemptId: base.attemptId,
+      parentRevision: base.revision,
+      text: "旧正文",
+    });
+
+    const revised = store.publishRevisionAttempt({
+      workspaceId: workspace.workspaceId,
+      expectedParentRevision: base.revision,
+      finalText: "新正文",
+      editOps: [{
+        opId: "op-1",
+        toolCallId: "call-1",
+        attemptId: workspace.attemptId,
+        baselineRevision: base.revision,
+        issueIds: ["issue-1"],
+        summary: "替换正文",
+        tool: "replace_range",
+        range: { charStart: 0, charEnd: 3 },
+        oldText: "旧正文",
+        newText: "新正文",
+      }],
+    });
+
+    expect(revised.text).toBe("新正文");
+    expect(revised.attemptId).toBe("attempt-000002");
+    expect(store.pinHead(12)).toEqual(revised);
+    expect(store.resolvePrevious(12, revised.attemptId)?.attemptId).toBe(base.attemptId);
+    expect(store.listAttempts(12).map((a) => a.status)).toEqual(["committed", "committed"]);
+  });
+
+  it("rejects a stale revision publish and leaves the head untouched", () => {
+    const ids = ["attempt-000001", "attempt-000002", "workspace-000001", "attempt-000003"];
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => ids.shift()!,
+    });
+    const base = store.createWriterAttempt({ runId: "run-1", chapter: 12, text: "base" });
+    const workspace = store.beginRevisionAttempt({
+      runId: "run-1",
+      chapter: 12,
+      parentAttemptId: base.attemptId,
+      parentRevision: base.revision,
+      mode: "bundle-a",
+      issueIds: ["issue-1"],
+    });
+    const newer = store.createWriterAttempt({ runId: "run-2", chapter: 12, text: "newer" });
+
+    expect(() =>
+      store.publishRevisionAttempt({
+        workspaceId: workspace.workspaceId,
+        expectedParentRevision: newer.revision,
+        finalText: "stale edit",
+        editOps: [],
+      }),
+    ).toThrow(DraftCasError);
+
+    expect(store.pinHead(12)).toEqual(newer);
+    const failed = store.listAttempts(12).find((a) => a.attemptId === workspace.attemptId);
+    expect(failed).toMatchObject({ status: "failed", failureReason: "stale_head" });
+  });
+
+  it("fails a workspace and resolves previous attempts", () => {
+    const ids = ["attempt-000001", "attempt-000002", "workspace-000001"];
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => ids.shift()!,
+    });
+    const base = store.createWriterAttempt({ runId: "run-1", chapter: 12, text: "base" });
+    const workspace = store.beginRevisionAttempt({
+      runId: "run-1",
+      chapter: 12,
+      parentAttemptId: base.attemptId,
+      parentRevision: base.revision,
+      mode: "bundle-a",
+      issueIds: ["issue-1"],
+    });
+
+    store.failAttempt({ workspaceId: workspace.workspaceId, reason: "model_error" });
+
+    expect(store.pinHead(12)).toEqual(base);
+    expect(store.resolvePrevious(12, base.attemptId)).toBeUndefined();
+    expect(store.readAttempt(12, base.attemptId)).toEqual(base);
+    expect(() => store.readAttempt(12, "missing")).toThrow(DraftNotFoundError);
+    expect(store.listAttempts(12).find((a) => a.attemptId === workspace.attemptId)).toMatchObject({
+      status: "failed",
+      failureReason: "model_error",
+    });
+  });
+});
