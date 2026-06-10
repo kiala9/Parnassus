@@ -152,6 +152,28 @@ function mergeEditOpCard(existing: EditOpCard, ev: EditOpEvent): EditOpCard {
   }
 }
 
+/** Copied from run-view.ts — content phases that stream agent output. */
+const CONTENT_PHASES: ReadonlySet<string> = new Set([
+  'planning',
+  'composing',
+  'writing',
+  'extracting',
+  'reconciling',
+  'auditing',
+  'revising',
+])
+
+const PLAN_STAGES: ReadonlySet<string> = new Set(['planning', 'composing'])
+const PROSE_STAGES: ReadonlySet<string> = new Set(['writing', 'revising'])
+const REVIEW_STAGES: ReadonlySet<string> = new Set(['extracting', 'reconciling', 'auditing'])
+
+function boardFor(stage: string): BoardId | null {
+  if (PLAN_STAGES.has(stage)) return 'plan'
+  if (PROSE_STAGES.has(stage)) return 'prose'
+  if (REVIEW_STAGES.has(stage)) return 'review'
+  return null
+}
+
 function draftAttemptNode(ev: DraftAttemptEvent, label: string): AttemptNode {
   const base: AttemptNode = {
     attemptId: ev.attemptId,
@@ -172,6 +194,15 @@ function draftAttemptNode(ev: DraftAttemptEvent, label: string): AttemptNode {
   return base
 }
 
+function appendAttemptText(
+  attemptText: Record<string, string[]>,
+  attemptId: string,
+  buf: string,
+): void {
+  const lines = buf.replace(/\n$/, '').split('\n')
+  attemptText[attemptId] = lines
+}
+
 export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMeta): BoardsView {
   const view = emptyView(meta)
   const legacy = !events.some((e) => e.type === 'draft-attempt')
@@ -179,42 +210,193 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
 
   const attemptIndex = new Map<string, number>()
   let headAttemptId: string | null = null
+  let streamingAttemptId: string | null = null
+
+  let curPlanIdx = -1
+  let curReviewIdx = -1
+  const planTextBuf = new Map<number, string>()
+  const reviewTextBuf = new Map<number, string>()
+  const proseAttemptTextBuf = new Map<string, string>()
+
+  let tombstoned = meta.status === 'purged'
+
+  const ensureBlock = (blocks: StageBlock[], stage: string, agent: string): number => {
+    const idx = blocks.length
+    blocks.push({
+      stage,
+      agent,
+      anchorId: `stage-${stage}-${idx}`,
+      textLines: [],
+      hasThinking: false,
+      thinkingTokens: 0,
+      running: true,
+    })
+    return idx
+  }
 
   for (const ev of events) {
-    if (ev.type === 'edit-op') {
-      if (legacy) continue
-      const cards = view.prose.editOps[ev.attemptId] ?? []
-      const cardIdx = cards.findIndex((c) => c.opId === ev.opId)
-      if (cardIdx >= 0) {
-        cards[cardIdx] = mergeEditOpCard(cards[cardIdx]!, ev)
-      } else {
-        cards.push(editOpCardFrom(ev, ev.seq))
+    switch (ev.type) {
+      case 'draft-attempt': {
+        const existingIdx = attemptIndex.get(ev.attemptId)
+        const label =
+          existingIdx !== undefined
+            ? view.prose.attempts[existingIdx]!.label
+            : `稿${view.prose.attempts.length + 1}`
+        const node = draftAttemptNode(ev, label)
+
+        if (existingIdx !== undefined) {
+          view.prose.attempts[existingIdx] = node
+        } else {
+          attemptIndex.set(ev.attemptId, view.prose.attempts.length)
+          view.prose.attempts.push(node)
+        }
+
+        if (ev.status === 'working' && ev.stage === 'writing') {
+          streamingAttemptId = ev.attemptId
+        } else if (ev.attemptId === streamingAttemptId && ev.status !== 'working') {
+          streamingAttemptId = null
+        }
+
+        if (ev.status === 'committed') {
+          headAttemptId = ev.attemptId
+        }
+        break
       }
-      view.prose.editOps[ev.attemptId] = cards
-      continue
-    }
 
-    if (ev.type !== 'draft-attempt') continue
+      case 'edit-op': {
+        if (legacy) break
+        const cards = view.prose.editOps[ev.attemptId] ?? []
+        const cardIdx = cards.findIndex((c) => c.opId === ev.opId)
+        if (cardIdx >= 0) {
+          cards[cardIdx] = mergeEditOpCard(cards[cardIdx]!, ev)
+        } else {
+          cards.push(editOpCardFrom(ev, ev.seq))
+        }
+        view.prose.editOps[ev.attemptId] = cards
+        break
+      }
 
-    const existingIdx = attemptIndex.get(ev.attemptId)
-    const label =
-      existingIdx !== undefined
-        ? view.prose.attempts[existingIdx]!.label
-        : `稿${view.prose.attempts.length + 1}`
-    const node = draftAttemptNode(ev, label)
+      case 'stage-entered': {
+        if (!CONTENT_PHASES.has(ev.stage)) break
+        const board = boardFor(ev.stage)
+        if (board !== null) {
+          view.camera.liveBoard = board
+        }
+        if (board === 'plan') {
+          curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent)
+        } else if (board === 'review') {
+          curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent)
+        }
+        break
+      }
 
-    if (existingIdx !== undefined) {
-      view.prose.attempts[existingIdx] = node
-    } else {
-      attemptIndex.set(ev.attemptId, view.prose.attempts.length)
-      view.prose.attempts.push(node)
-    }
+      case 'delta': {
+        const board = boardFor(ev.stage)
+        if (board === 'plan') {
+          const cur = curPlanIdx >= 0 ? view.plan.blocks[curPlanIdx] : undefined
+          if (!cur || cur.stage !== ev.stage || cur.agent !== ev.agent) {
+            curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent)
+          }
+          if (ev.kind === 'text') {
+            planTextBuf.set(curPlanIdx, (planTextBuf.get(curPlanIdx) ?? '') + ev.text)
+          } else {
+            const s = view.plan.blocks[curPlanIdx]!
+            s.hasThinking = true
+            s.thinkingTokens += ev.text.length
+          }
+        } else if (board === 'review') {
+          const cur = curReviewIdx >= 0 ? view.review.blocks[curReviewIdx] : undefined
+          if (!cur || cur.stage !== ev.stage || cur.agent !== ev.agent) {
+            curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent)
+          }
+          if (ev.kind === 'text') {
+            reviewTextBuf.set(curReviewIdx, (reviewTextBuf.get(curReviewIdx) ?? '') + ev.text)
+          } else {
+            const s = view.review.blocks[curReviewIdx]!
+            s.hasThinking = true
+            s.thinkingTokens += ev.text.length
+          }
+        } else if (!legacy && ev.stage === 'writing' && ev.kind === 'text' && streamingAttemptId !== null) {
+          proseAttemptTextBuf.set(
+            streamingAttemptId,
+            (proseAttemptTextBuf.get(streamingAttemptId) ?? '') + ev.text,
+          )
+        }
+        break
+      }
 
-    if (ev.status === 'committed') {
-      headAttemptId = ev.attemptId
+      case 'stage-exited': {
+        const closeBlock = (blocks: StageBlock[]) => {
+          const s = [...blocks].reverse().find((x) => x.stage === ev.stage && x.running)
+          if (s) s.running = false
+        }
+        if (PLAN_STAGES.has(ev.stage)) closeBlock(view.plan.blocks)
+        if (REVIEW_STAGES.has(ev.stage)) closeBlock(view.review.blocks)
+        break
+      }
+
+      case 'audit-report': {
+        view.review.audits.push({
+          seq: ev.t,
+          report: ev.report,
+          againstAttemptId: legacy ? null : headAttemptId,
+          stale: false,
+        })
+        break
+      }
+
+      case 'run-staged': {
+        if (tombstoned) break
+        view.status = 'staged'
+        view.staged = {
+          reason: ev.reason,
+          phase: ev.phase,
+          ...(ev.message !== undefined ? { message: ev.message } : {}),
+          recoverable: ev.recoverable,
+          availableActions: ev.availableActions,
+        }
+        break
+      }
+
+      case 'run-purged': {
+        tombstoned = true
+        view.status = 'purged'
+        delete view.staged
+        break
+      }
+
+      case 'run-ended': {
+        if (tombstoned) break
+        view.status = ev.terminated
+        if (ev.terminated === 'purged') {
+          tombstoned = true
+          delete view.staged
+        }
+        break
+      }
+
+      default:
+        break
     }
   }
 
+  for (const [idx, buf] of planTextBuf) {
+    view.plan.blocks[idx]!.textLines = buf.replace(/\n$/, '').split('\n')
+  }
+  for (const [idx, buf] of reviewTextBuf) {
+    view.review.blocks[idx]!.textLines = buf.replace(/\n$/, '').split('\n')
+  }
+  for (const [attemptId, buf] of proseAttemptTextBuf) {
+    appendAttemptText(view.prose.attemptText, attemptId, buf)
+  }
+
   view.prose.headAttemptId = headAttemptId
+  view.prose.streamingAttemptId = streamingAttemptId
+
+  const finalHead = headAttemptId
+  for (const card of view.review.audits) {
+    card.stale = card.againstAttemptId !== null && card.againstAttemptId !== finalHead
+  }
+
   return view
 }

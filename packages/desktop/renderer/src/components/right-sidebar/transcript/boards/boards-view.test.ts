@@ -111,3 +111,68 @@ describe('boards-view edit-op cards', () => {
     expect(cards[2]).toMatchObject({ state: 'failed', error: { code: 'old_text_mismatch' } })
   })
 })
+
+const stage = (t: number, s: string, agent: string): RunArchiveEvent =>
+  ({ type: 'stage-entered', t, stage: s, agent } as RunArchiveEvent)
+const delta = (t: number, s: string, agent: string, kind: 'text' | 'thinking', text: string): RunArchiveEvent =>
+  ({ type: 'delta', t, stage: s, agent, kind, text } as RunArchiveEvent)
+const audit = (t: number): RunArchiveEvent =>
+  ({
+    type: 'audit-report', t,
+    report: {
+      reportId: `a${t}`, generatedAt: '', chapter: 21, passed: false, issues: [], summary: '',
+      generatedBy: {
+        agent: { name: 'auditor', version: '1' },
+        promptRef: { agent: 'auditor', version: '1', language: 'zh', domain: 'webnovel' },
+        model: 'm', provider: 'p',
+      },
+    },
+  } as unknown as RunArchiveEvent)
+
+describe('boards-view routing + stale + camera', () => {
+  it('routes plan/review stages to their boards and keeps concurrent same-phase agents separate', () => {
+    const view = reduceBoardsView([
+      stage(0, 'planning', 'planner'),
+      delta(1, 'planning', 'planner', 'text', '目标…'),
+      stage(2, 'auditing', 'auditor'),
+      delta(3, 'auditing', 'auditor', 'thinking', 'AAAA'),
+      delta(4, 'auditing', 'auditor-consistency', 'thinking', 'BBBB'),
+    ], META)
+
+    expect(view.plan.blocks).toHaveLength(1)
+    expect(view.plan.blocks[0]!.textLines).toEqual(['目标…'])
+    expect(view.review.blocks.map((b) => b.agent)).toEqual(['auditor', 'auditor-consistency'])
+    expect(view.review.blocks[0]!.thinkingTokens).toBe(4)
+    expect(view.review.blocks[1]!.thinkingTokens).toBe(4)
+  })
+
+  it('accumulates writing stream into the working attempt text', () => {
+    const view = reduceBoardsView([
+      ev.attemptWorking(0, 'attempt-000001'),
+      stage(1, 'writing', 'writer'),
+      delta(2, 'writing', 'writer', 'text', '夜色\n压下来'),
+    ], META)
+
+    expect(view.prose.streamingAttemptId).toBe('attempt-000001')
+    expect(view.prose.attemptText['attempt-000001']).toEqual(['夜色', '压下来'])
+  })
+
+  it('stamps audits with the head at landing time and marks them stale after a new head', () => {
+    const view = reduceBoardsView([
+      ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
+      audit(1),
+      ev.attemptCommitted(2, 'attempt-000002', 'sha256:b', { agent: 'reviser', stage: 'revising', parentRevision: 'sha256:a' }),
+      audit(3),
+    ], META)
+
+    expect(view.review.audits[0]).toMatchObject({ againstAttemptId: 'attempt-000001', stale: true })
+    expect(view.review.audits[1]).toMatchObject({ againstAttemptId: 'attempt-000002', stale: false })
+  })
+
+  it('camera hint follows the owning board of the latest content stage', () => {
+    const events = [stage(0, 'planning', 'planner'), stage(1, 'writing', 'writer'), stage(2, 'extracting', 'extractor')]
+    expect(reduceBoardsView(events.slice(0, 1), META).camera.liveBoard).toBe('plan')
+    expect(reduceBoardsView(events.slice(0, 2), META).camera.liveBoard).toBe('prose')
+    expect(reduceBoardsView(events, META).camera.liveBoard).toBe('review')
+  })
+})
