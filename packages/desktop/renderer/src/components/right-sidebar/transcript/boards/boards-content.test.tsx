@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import type { BoardsView } from './boards-view'
+import { PlanBoard } from './PlanBoard'
+import { ProseBoard } from './ProseBoard'
+import { ReviewBoard } from './ReviewBoard'
+
+afterEach(cleanup)
+
+const emptyReport = {
+  reportId: 'r1',
+  generatedAt: '',
+  chapter: 1,
+  passed: false,
+  issues: [
+    { id: 'i1', severity: 'warn' as const, dimension: 'x', description: 'd' },
+    { id: 'i2', severity: 'block' as const, dimension: 'y', description: 'd2' },
+  ],
+  summary: '',
+  generatedBy: {
+    agent: { name: 'auditor', version: '1' },
+    promptRef: { agent: 'auditor', version: '1', language: 'zh', domain: 'webnovel' },
+    model: 'm',
+    provider: 'p',
+  },
+}
+
+describe('board content (presentational)', () => {
+  it('ProseBoard rail renders nodes with status classes', () => {
+    const prose: BoardsView['prose'] = {
+      legacy: false,
+      attempts: [
+        {
+          attemptId: 'a1', seq: 0, agent: 'writer', stage: 'writing',
+          status: 'committed', label: '稿1', issueIds: [], revision: 'sha:a',
+        },
+        {
+          attemptId: 'a2', seq: 1, agent: 'reviser', stage: 'revising',
+          status: 'failed', label: '稿2', issueIds: [], reason: 'guard',
+        },
+      ],
+      editOps: {},
+      headAttemptId: 'a1',
+      attemptText: {},
+      streamingAttemptId: null,
+    }
+    const { container } = render(<ProseBoard prose={prose} />)
+    expect(screen.getByText('稿1')).toHaveClass('is-committed')
+    expect(screen.getByText('稿2')).toHaveClass('is-failed')
+    expect(container.querySelectorAll('.tx-rail-node')).toHaveLength(2)
+  })
+
+  it('ProseBoard shows placeholder when no text available', () => {
+    const prose: BoardsView['prose'] = {
+      legacy: false,
+      attempts: [],
+      editOps: {},
+      headAttemptId: null,
+      attemptText: {},
+      streamingAttemptId: null,
+    }
+    render(<ProseBoard prose={prose} />)
+    expect(screen.getByText('快照视图 Ship C 接入')).toBeInTheDocument()
+  })
+
+  it('ReviewBoard shows stale badge with attempt label', () => {
+    render(
+      <ReviewBoard
+        review={{
+          blocks: [],
+          audits: [{
+            seq: 1,
+            report: emptyReport,
+            againstAttemptId: 'a1',
+            stale: true,
+          }],
+        }}
+        attemptLabel={(id) => (id === 'a1' ? '稿1' : id)}
+      />,
+    )
+    expect(screen.getByText('已过期 · 稿1')).toBeInTheDocument()
+  })
+
+  it('ReviewBoard hides stale badge when not stale', () => {
+    render(
+      <ReviewBoard
+        review={{
+          blocks: [],
+          audits: [{
+            seq: 1,
+            report: emptyReport,
+            againstAttemptId: 'a1',
+            stale: false,
+          }],
+        }}
+        attemptLabel={() => '稿1'}
+      />,
+    )
+    expect(screen.queryByText(/已过期/)).not.toBeInTheDocument()
+  })
+
+  it('PlanBoard falls back to plain text when memo does not parse', () => {
+    render(
+      <PlanBoard
+        blocks={[{
+          stage: 'planning',
+          agent: 'planner',
+          anchorId: 'stage-planning-0',
+          textLines: ['这不是 planner memo', '第二行'],
+          hasThinking: false,
+          thinkingTokens: 0,
+          running: false,
+        }]}
+      />,
+    )
+    expect(screen.getByText(/这不是 planner memo/)).toBeInTheDocument()
+  })
+})
