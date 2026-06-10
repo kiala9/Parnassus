@@ -73,13 +73,14 @@ function buildDraftAttemptEvent(
 function nextSeqFromArchive(store: RunArchiveStore, runId: string): number {
   try {
     let max = -1
-    for (const event of store.readEvents(runId)) {
+    const events = store.readEvents(runId)
+    for (const event of events) {
       const seq = (event as { seq?: unknown }).seq
       if (typeof seq === 'number' && Number.isInteger(seq) && seq >= 0) {
         max = Math.max(max, seq)
       }
     }
-    return max + 1
+    return Math.max(max + 1, events.length)
   } catch {
     return 0
   }

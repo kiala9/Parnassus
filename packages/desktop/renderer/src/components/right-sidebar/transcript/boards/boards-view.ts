@@ -139,7 +139,7 @@ function editOpCardFrom(ev: EditOpEvent, firstSeq: number): EditOpCard {
   }
 }
 
-function eventSeq(ev: { seq?: number; t: number }): number {
+function eventSeq(ev: { seq?: number | undefined; t: number }): number {
   return ev.seq ?? ev.t
 }
 

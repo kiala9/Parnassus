@@ -548,6 +548,146 @@ describe('RunRecorder', () => {
     })
   })
 
+  it('resumes live seq from archive event count when old staged events have no seq', () => {
+    const store = new InMemoryRunArchiveStore()
+    const broadcasts: Array<{ channel: string; payload: unknown }> = []
+    store.beginRun({
+      runId: 'r-old',
+      chapter: 12,
+      bookId: 'b1',
+      startedAt: 1000,
+      status: 'staged',
+      staged: {
+        reason: 'stage-error',
+        phase: 'auditing',
+        recoverable: true,
+        availableActions: ['retry', 'purge'],
+      },
+      recordingComplete: true,
+    })
+    store.appendEvent('r-old', {
+      type: 'run-started',
+      t: 0,
+      runId: 'r-old',
+      chapter: 12,
+      bookId: 'b1',
+    })
+    store.appendEvent('r-old', {
+      type: 'stage-entered',
+      t: 1,
+      stage: 'auditing',
+      agent: 'auditor',
+    })
+    store.appendEvent('r-old', {
+      type: 'checkpoint-written',
+      t: 2,
+      runId: 'r-old',
+      stage: 'auditing',
+      attempt: 1,
+      productKind: 'audit-report',
+      productRef: 'checkpoints/auditing-attempt-1.json',
+      status: 'completed',
+    })
+    const rec = new RunRecorder({
+      runId: 'r-old',
+      chapter: 12,
+      bookId: 'b1',
+      store,
+      broadcast: (channel, payload) => broadcasts.push({ channel, payload }),
+      now: () => 1000,
+    })
+
+    rec.reopenForRetry({ stage: 'auditing', previousAttempt: 1, nextAttempt: 2 })
+
+    expect(broadcasts).toContainEqual({
+      channel: 'event:stage-retry-started',
+      payload: expect.objectContaining({ runId: 'r-old', seq: 3 }),
+    })
+  })
+
+  it('resumes live seq from archive event count when a no-seq prefix already has low seq suffixes', () => {
+    const store = new InMemoryRunArchiveStore()
+    const broadcasts: Array<{ channel: string; payload: unknown }> = []
+    store.beginRun({
+      runId: 'r-mixed',
+      chapter: 12,
+      bookId: 'b1',
+      startedAt: 1000,
+      status: 'staged',
+      staged: {
+        reason: 'stage-error',
+        phase: 'auditing',
+        recoverable: true,
+        availableActions: ['retry', 'purge'],
+      },
+      recordingComplete: true,
+    })
+    store.appendEvent('r-mixed', {
+      type: 'run-started',
+      t: 0,
+      runId: 'r-mixed',
+      chapter: 12,
+      bookId: 'b1',
+    })
+    store.appendEvent('r-mixed', {
+      type: 'stage-entered',
+      t: 1,
+      stage: 'writing',
+      agent: 'writer',
+    })
+    store.appendEvent('r-mixed', {
+      type: 'delta',
+      t: 2,
+      stage: 'writing',
+      agent: 'writer',
+      kind: 'text',
+      text: '正文',
+    })
+    store.appendEvent('r-mixed', {
+      type: 'stage-exited',
+      t: 3,
+      stage: 'writing',
+    })
+    store.appendEvent('r-mixed', {
+      type: 'checkpoint-written',
+      t: 4,
+      runId: 'r-mixed',
+      stage: 'writing',
+      attempt: 1,
+      productKind: 'chapter-draft',
+      productRef: 'checkpoints/writing-attempt-1.json',
+      status: 'completed',
+    })
+    store.appendEvent('r-mixed', {
+      type: 'stage-entered',
+      t: 5,
+      stage: 'auditing',
+      agent: 'auditor',
+      seq: 0,
+    })
+    store.appendEvent('r-mixed', {
+      type: 'audit-report',
+      t: 6,
+      report: auditReport,
+      seq: 1,
+    })
+    const rec = new RunRecorder({
+      runId: 'r-mixed',
+      chapter: 12,
+      bookId: 'b1',
+      store,
+      broadcast: (channel, payload) => broadcasts.push({ channel, payload }),
+      now: () => 1000,
+    })
+
+    rec.reopenForRetry({ stage: 'auditing', previousAttempt: 1, nextAttempt: 2 })
+
+    expect(broadcasts).toContainEqual({
+      channel: 'event:stage-retry-started',
+      payload: expect.objectContaining({ runId: 'r-mixed', seq: 7 }),
+    })
+  })
+
   it('store write failure does NOT throw out of record()', () => {
     const { rec } = setup()
     rec.begin()
