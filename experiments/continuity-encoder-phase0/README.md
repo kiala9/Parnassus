@@ -1,0 +1,73 @@
+# Phase 0 — 中文 encoder 零训练选型（本地连续性判别层）
+
+> 立项依据：cadence/discussions/2026-06-10-boards-ui-and-revise-architecture.md 决策第 6 点。
+> 执行：2026-06-11，Opus 亲自实施。测试语料 = test-fixtures/.swarm 归档（boss 真实书目录，23 章）。
+
+## 任务定义
+
+转场判别（transition adjudication）：给定 preflight 形态的 claim
+「X 从 A（第 M 章）变为 B（第 N 章），缺少过渡桥段」+ 第 N 章正文，
+找出叙述该转场的证据 span（销 warn），或确认缺失（保 warn）。
+
+## 测试集（data/cases.jsonl，171 案）
+
+| 维度 | 分布 |
+|---|---|
+| evidence_label | movement_narrated 92 · presence_only 43 · alias_same_place 6 · none 30 |
+| verdict_label | dismiss 140 · keep_warn 31 |
+| 案源 | 章内 locationChanges 正例 · 跨章 truth 快照 · 合成错目的地负例 30 · boss 判决硬案 1（ch20→21 废柴窑） |
+
+标注 = Opus 全量人工复审（兼作 Phase 2 蒸馏标注 pilot）。
+
+## 结果（report/phase0-report.md 全表）
+
+| 配置 | span hit@1 | AUC | 销-prec | 销-recall | 本地销终局率 |
+|---|---|---|---|---|---|
+| bge-reranker-v2-m3 + 锚定滤 | 48.9% (hit@3 72.8%) | 0.712 | **100%** | **70.0%** | **57.3%** |
+| bge-m3 + 锚定滤 | 39.1% | 0.730 | 100% | 57.9% | 47.4% |
+| roberta-wwm + 锚定滤 | 16.3% | 0.521 | 100% | 39.3% | 32.2% |
+| （任一模型，纯分数无锚定滤） | — | — | ≤95.3% | ≤43.6% | 且必假销诱饵案 |
+
+锚定滤 = 确定性后滤：top-1 证据窗口必须覆盖 claim 目的地 ≥50% bigram
+（= 拍板设计 ③「裁决必带 span 引文可审计」的可执行化）。
+
+## 五条核心发现
+
+1. **L0 词表对真实行文近乎全盲**：92 条真转场叙述里 88 条（96%）不含
+   TRANSITION_PREDICATE_GROUPS 任何关键词（滑进/钻入/挤出去/翻上/摸到…全是词表外动词）。
+   规则层无法自销自己的 warn，证实判别层必要性。
+2. **纯 embedding 分数会被碎片回闪骗销**：ch20→21 诱饵案（boss accepted 真缺口）
+   bge-m3 打 0.710（高于 95% 档阈值）、reranker 打 0.973 —— 拍板时预判的失效模式实锤。
+3. **确定性目的地锚定是胜负手**：加滤后两个 bge 模型在本集 0 假销，
+   95% 精度档销-recall 从 33-44% 跳到 58-70%。分数沦为证据排序器（审计性 reranker 62% vs roberta 0%）。
+4. **roberta-wwm zero-shot 出局**（AUC 0.521 ≈ 抛硬币），只配当蒸馏底座；
+   且蒸馏底座 bge-reranker 架构可能更优。
+5. **auto-保 = 0**：zero-shot 在低分区无法高精度确认「真缺失」，保/不确定必须升级
+   （或按不对称阈值接受低精度保——保 warn 成本只是一次 approve 点击）。
+
+## 诚实声明（限制）
+
+- 合成负例被锚定滤「按构造排除」（构造时即剔除含目的地 token 的章节），
+  真实假阳性负例只有 1 例（诱饵案），且它被拦是因为 claim 写「废柴窑」、正文写「废窑」——
+  命名变体一换就漏。**锚定滤的真实世界鲁棒性证据不足，是本集最大缺口。**
+- 负例需要管线运行回收：boss 的 approve/dismiss 记录就是天然标注流。
+- ms/case 数字是全章离线打分（GPU）；生产路径 = 章 embedding 缓存 + dense 预筛 +
+  top-3 rerank（int8 CPU），单 claim 预估几十 ms，在 10ms~100ms 设计包络内。
+
+## Phase 0 结论与建议
+
+- **选型**：bge-m3（dense 检索底座）+ bge-reranker-v2-m3（证据复核）+ 确定性锚定滤。
+- **定位**：zero-shot 不足以独立升格「置信门控终局裁决层」（发现 2/限制条），
+  但已够格进 Phase 1 的 fail-closed L0 预筛位：grounded 销通道本地终局，
+  其余升级 API micro。
+- **Phase 2 蒸馏价值已量化**：目标 = AUC 0.71→0.9+、span hit@1 49%→80%+；
+  标注流 = 本测试集方法论 + 管线运行期回收的 boss 判决。
+
+## 复现
+
+```
+python build_testset.py      # 归档挖案 → data/candidates.jsonl
+python finalize_testset.py   # 人工复审处置 → data/cases.jsonl
+python eval_encoders.py      # 三模型打分 → results/*.json（需 GPU/HF 下载）
+python analyze_results.py    # 校准/政策分析 → report/phase0-report.md
+```
