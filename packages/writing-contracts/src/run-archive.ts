@@ -63,6 +63,8 @@ export const CheckpointProductKindSchema = z.enum([
   "continuity-patch-guard",
   "consolidation-proposal",
   "continuity-review",
+  "draft-snapshot",
+  "revision-attempt",
 ]);
 export type CheckpointProductKind = z.infer<typeof CheckpointProductKindSchema>;
 
@@ -86,6 +88,24 @@ export type RunStageCheckpoint = z.infer<typeof RunStageCheckpointSchema>;
 const TokensSchema = z.object({
   prompt: z.number().int().nonnegative(),
   completion: z.number().int().nonnegative(),
+});
+
+const EditOpRangeSchema = z.object({
+  baselineRevision: z.string(),
+  charStart: z.number().int().nonnegative(),
+  charEnd: z.number().int().nonnegative(),
+  lineStart: z.number().int().positive().optional(),
+  lineEnd: z.number().int().positive().optional(),
+});
+
+const EditOpStatsSchema = z.object({
+  added: z.number().int().nonnegative(),
+  removed: z.number().int().nonnegative(),
+});
+
+const EditOpErrorSchema = z.object({
+  code: z.string(),
+  message: z.string(),
 });
 
 export const RunArchiveEventSchema = z.discriminatedUnion("type", [
@@ -176,6 +196,49 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     attempt: z.number().int().positive(),
     reason: z.string(),
     productRef: z.string(),
+  }),
+  z.object({
+    type: z.literal("edit-op"),
+    t: z.number().int().nonnegative(),
+    runId: z.string(),
+    stage: z.literal("revising"),
+    agent: z.literal("reviser"),
+    attemptId: z.string(),
+    attempt: z.number().int().positive(),
+    opId: z.string(),
+    seq: z.number().int().nonnegative(),
+    state: z.enum(["proposed", "running", "applied", "failed", "skipped"]),
+    tool: z.enum(["replace_range", "insert", "delete", "finish_revision"]),
+    issueIds: z.array(z.string()).default([]),
+    summary: z.string(),
+    range: EditOpRangeSchema.optional(),
+    oldSnippet: z.string().optional(),
+    newSnippet: z.string().optional(),
+    stats: EditOpStatsSchema.optional(),
+    error: EditOpErrorSchema.optional(),
+  }),
+  z.object({
+    type: z.literal("edit-op-delta"),
+    t: z.number().int().nonnegative(),
+    runId: z.string(),
+    opId: z.string(),
+    field: z.literal("newSnippet"),
+    delta: z.string(),
+  }),
+  z.object({
+    type: z.literal("draft-attempt"),
+    t: z.number().int().nonnegative(),
+    runId: z.string(),
+    chapter: z.number().int().nonnegative(),
+    attemptId: z.string(),
+    parentAttemptId: z.string().optional(),
+    revision: z.string().optional(),
+    parentRevision: z.string().optional(),
+    agent: z.enum(["writer", "reviser", "user", "importer"]),
+    stage: z.enum(["writing", "revising", "manual-edit", "import"]),
+    status: z.enum(["working", "committed", "failed", "aborted"]),
+    issueIds: z.array(z.string()).default([]),
+    reason: z.string().optional(),
   }),
   z.object({
     type: z.literal("run-ended"),

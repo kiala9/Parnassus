@@ -241,4 +241,95 @@ describe("RunArchiveEvent", () => {
       }).type,
     ).toBe("stage-released");
   });
+
+  it("parses edit-op and draft-attempt archive events", () => {
+    const edit = RunArchiveEventSchema.parse({
+      type: "edit-op",
+      t: 80,
+      runId: "r1",
+      stage: "revising",
+      agent: "reviser",
+      attemptId: "attempt-000002",
+      attempt: 2,
+      opId: "op-1",
+      seq: 0,
+      state: "applied",
+      tool: "replace_range",
+      issueIds: ["issue-1"],
+      summary: "补一处行动过渡",
+      range: {
+        baselineRevision: "sha256:before",
+        charStart: 10,
+        charEnd: 20,
+        lineStart: 3,
+        lineEnd: 4,
+      },
+      oldSnippet: "她已经在门后。",
+      newSnippet: "她绕过门槛，才在门后蹲下。",
+      stats: { added: 8, removed: 2 },
+    });
+    expect(edit.type).toBe("edit-op");
+    expect(edit.attemptId).toBe("attempt-000002");
+
+    const attempt = RunArchiveEventSchema.parse({
+      type: "draft-attempt",
+      t: 81,
+      runId: "r1",
+      chapter: 12,
+      attemptId: "attempt-000002",
+      parentAttemptId: "attempt-000001",
+      revision: "sha256:after",
+      parentRevision: "sha256:before",
+      agent: "reviser",
+      stage: "revising",
+      status: "committed",
+      issueIds: ["issue-1"],
+    });
+    expect(attempt.type).toBe("draft-attempt");
+    expect(attempt.status).toBe("committed");
+  });
+
+  it("parses an optional edit-op-delta archive event", () => {
+    expect(
+      RunArchiveEventSchema.parse({
+        type: "edit-op-delta",
+        t: 82,
+        runId: "r1",
+        opId: "op-1",
+        field: "newSnippet",
+        delta: "她绕过门槛",
+      }).type,
+    ).toBe("edit-op-delta");
+  });
+
+  it("parses attempt-backed checkpoint product kinds", () => {
+    const snapshot = RunStageCheckpointSchema.parse({
+      runId: "r1",
+      chapter: 12,
+      stage: "writing",
+      agent: "writer",
+      attempt: 1,
+      status: "completed",
+      productKind: "draft-snapshot",
+      productRef: "checkpoints/writing-draft-snapshot-attempt-1.json",
+      startedAt: 1000,
+      endedAt: 2000,
+    });
+    expect(snapshot.productKind).toBe("draft-snapshot");
+
+    const revisionAttempt = RunStageCheckpointSchema.parse({
+      runId: "r1",
+      chapter: 12,
+      stage: "revising",
+      agent: "reviser",
+      attempt: 2,
+      status: "failed",
+      productKind: "revision-attempt",
+      productRef: "checkpoints/revising-revision-attempt-2.json",
+      startedAt: 2000,
+      endedAt: 2600,
+      errorMessage: "stale_head",
+    });
+    expect(revisionAttempt.productKind).toBe("revision-attempt");
+  });
 });
