@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import {
+  DraftCasError,
   DraftNotFoundError,
   draftChapterPath,
   draftRevision,
@@ -29,6 +30,12 @@ export interface FsDraftStoreOptions {
 }
 
 const chapterLocks = new Set<string>();
+
+interface WorkspaceFile {
+  readonly workspace: DraftRevisionWorkspace;
+  readonly attempt: DraftAttempt;
+  readonly editOps: readonly DraftEditOperation[];
+}
 
 function assertSafeId(kind: string, id: string): void {
   if (id.length === 0 || id.includes("/") || id.includes("\\") || id.includes("..") || id.includes(":")) {
@@ -124,7 +131,7 @@ export class FsDraftStore implements DraftStore {
     return this.pinnedFromAttempt(chapter, attempt);
   }
 
-  beginRevisionAttempt(_input: {
+  beginRevisionAttempt(input: {
     readonly runId: string;
     readonly chapter: number;
     readonly parentAttemptId: string;
@@ -133,20 +140,121 @@ export class FsDraftStore implements DraftStore {
     readonly issueIds: readonly string[];
     readonly route?: DraftRouteRef;
   }): DraftRevisionWorkspace {
-    throw new Error("FsDraftStore: beginRevisionAttempt not implemented");
+    return this.withChapterLock(input.chapter, () => {
+      const parent = this.requireAttempt(input.chapter, input.parentAttemptId);
+      if (parent.revision !== input.parentRevision) {
+        throw new DraftCasError(`FsDraftStore: parent revision mismatch for ${input.parentAttemptId}`);
+      }
+      const attemptId = this.nextId();
+      const workspaceId = this.nextId();
+      assertSafeId("attemptId", attemptId);
+      assertSafeId("workspaceId", workspaceId);
+      const text = readFileSync(path.join(this.chapterDir(input.chapter), parent.contentRef), "utf-8");
+      const createdAt = this.now();
+      const attempt: DraftAttempt = {
+        attemptId,
+        chapter: input.chapter,
+        parentAttemptId: input.parentAttemptId,
+        runId: input.runId,
+        stage: "revising",
+        agent: "reviser",
+        status: "working",
+        revision: input.parentRevision,
+        parentRevision: input.parentRevision,
+        draftPath: "draft.md",
+        contentRef: `attempts/${attemptId}.md`,
+        issueIds: [...input.issueIds],
+        mode: input.mode,
+        createdAt,
+        ...(input.route !== undefined ? { route: input.route } : {}),
+        productRefs: {},
+      };
+      const workspace: DraftRevisionWorkspace = {
+        workspaceId,
+        attemptId,
+        chapter: input.chapter,
+        parentAttemptId: input.parentAttemptId,
+        parentRevision: input.parentRevision,
+        text,
+      };
+      const index = this.readIndex(input.chapter);
+      this.writeIndex(input.chapter, {
+        ...index,
+        attempts: [...index.attempts, attempt],
+      });
+      writeJson(this.attemptJsonPath(input.chapter, attemptId), attempt);
+      this.writeWorkspace(input.chapter, workspaceId, { workspace, attempt, editOps: [] });
+      return workspace;
+    });
   }
 
-  publishRevisionAttempt(_input: {
+  publishRevisionAttempt(input: {
     readonly workspaceId: string;
     readonly expectedParentRevision: string;
     readonly finalText: string;
     readonly editOps: readonly DraftEditOperation[];
   }): PinnedDraft {
-    throw new Error("FsDraftStore: publishRevisionAttempt not implemented");
+    const located = this.findWorkspace(input.workspaceId);
+    return this.withChapterLock(located.chapter, () => {
+      const payload = this.readWorkspaceFile(located.file);
+      const index = this.readIndex(located.chapter);
+      const attempt = this.requireAttemptFromIndex(index, payload.workspace.attemptId, located.chapter);
+      if (
+        input.expectedParentRevision !== payload.workspace.parentRevision ||
+        payload.workspace.parentRevision !== index.headRevision
+      ) {
+        const failed = this.failDraftAttempt(attempt, "stale_head");
+        const nextIndex = this.replaceAttemptInIndex(index, failed, located.chapter);
+        this.writeIndex(located.chapter, nextIndex);
+        writeJson(this.attemptJsonPath(located.chapter, failed.attemptId), failed);
+        this.writeWorkspace(located.chapter, payload.workspace.workspaceId, {
+          ...payload,
+          attempt: failed,
+        });
+        throw new DraftCasError(`FsDraftStore: stale_head for workspace ${input.workspaceId}`);
+      }
+
+      const revision = draftRevision(input.finalText);
+      const committed: DraftAttempt = {
+        ...attempt,
+        status: "committed",
+        revision,
+        committedAt: this.now(),
+      };
+      const nextIndex = this.replaceAttemptInIndex(
+        {
+          ...index,
+          headAttemptId: committed.attemptId,
+          headRevision: revision,
+        },
+        committed,
+        located.chapter,
+      );
+      this.writeCommittedAttempt(located.chapter, committed, input.finalText, nextIndex);
+      this.writeWorkspace(located.chapter, payload.workspace.workspaceId, {
+        workspace: payload.workspace,
+        attempt: committed,
+        editOps: input.editOps,
+      });
+      return this.pinHead(located.chapter);
+    });
   }
 
-  failAttempt(_input: { readonly workspaceId: string; readonly reason: string }): void {
-    throw new Error("FsDraftStore: failAttempt not implemented");
+  failAttempt(input: { readonly workspaceId: string; readonly reason: string }): void {
+    const located = this.findWorkspace(input.workspaceId);
+    this.withChapterLock(located.chapter, () => {
+      const payload = this.readWorkspaceFile(located.file);
+      const index = this.readIndex(located.chapter);
+      const attempt = this.requireAttemptFromIndex(index, payload.workspace.attemptId, located.chapter);
+      const failed = this.failDraftAttempt(attempt, input.reason);
+      const nextIndex = this.replaceAttemptInIndex(index, failed, located.chapter);
+      this.writeIndex(located.chapter, nextIndex);
+      writeJson(this.attemptJsonPath(located.chapter, failed.attemptId), failed);
+      this.writeWorkspace(located.chapter, payload.workspace.workspaceId, {
+        ...payload,
+        attempt: failed,
+      });
+    });
   }
 
   readAttempt(chapter: number, attemptId: string): PinnedDraft {
@@ -174,6 +282,10 @@ export class FsDraftStore implements DraftStore {
     return path.join(this.chapterDir(chapter), "attempts");
   }
 
+  private workspacesDir(chapter: number): string {
+    return path.join(this.chapterDir(chapter), "workspaces");
+  }
+
   private attemptJsonPath(chapter: number, attemptId: string): string {
     assertSafeId("attemptId", attemptId);
     return path.join(this.attemptsDir(chapter), `${attemptId}.json`);
@@ -186,6 +298,11 @@ export class FsDraftStore implements DraftStore {
 
   private indexPath(chapter: number): string {
     return path.join(this.attemptsDir(chapter), "index.json");
+  }
+
+  private workspacePath(chapter: number, workspaceId: string): string {
+    assertSafeId("workspaceId", workspaceId);
+    return path.join(this.workspacesDir(chapter), `${workspaceId}.json`);
   }
 
   private readIndex(chapter: number): DraftAttemptIndex {
@@ -207,7 +324,11 @@ export class FsDraftStore implements DraftStore {
   }
 
   private requireAttempt(chapter: number, attemptId: string): DraftAttempt {
-    const attempt = this.readIndex(chapter).attempts.find((entry) => entry.attemptId === attemptId);
+    return this.requireAttemptFromIndex(this.readIndex(chapter), attemptId, chapter);
+  }
+
+  private requireAttemptFromIndex(index: DraftAttemptIndex, attemptId: string, chapter: number): DraftAttempt {
+    const attempt = index.attempts.find((entry) => entry.attemptId === attemptId);
     if (attempt === undefined) {
       throw new DraftNotFoundError(`FsDraftStore: no attempt ${attemptId} for chapter ${chapter}`);
     }
@@ -234,6 +355,56 @@ export class FsDraftStore implements DraftStore {
     writeJson(this.attemptJsonPath(chapter, attempt.attemptId), attempt);
     atomicWriteFile(path.join(this.chapterDir(chapter), "draft.md"), text);
     this.writeIndex(chapter, index);
+  }
+
+  private writeWorkspace(chapter: number, workspaceId: string, payload: WorkspaceFile): void {
+    writeJson(this.workspacePath(chapter, workspaceId), payload);
+  }
+
+  private findWorkspace(workspaceId: string): { chapter: number; file: string } {
+    assertSafeId("workspaceId", workspaceId);
+    const draftsDir = path.join(this.rootDir, ".swarm", "drafts");
+    if (!existsSync(draftsDir)) {
+      throw new DraftNotFoundError(`FsDraftStore: no workspace ${workspaceId}`);
+    }
+    for (const entry of readdirSync(draftsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const chapter = Number.parseInt(entry.name, 10);
+      if (!Number.isInteger(chapter)) continue;
+      const file = this.workspacePath(chapter, workspaceId);
+      if (existsSync(file)) return { chapter, file };
+    }
+    throw new DraftNotFoundError(`FsDraftStore: no workspace ${workspaceId}`);
+  }
+
+  private readWorkspaceFile(file: string): WorkspaceFile {
+    return JSON.parse(readFileSync(file, "utf-8")) as WorkspaceFile;
+  }
+
+  private replaceAttemptInIndex(
+    index: DraftAttemptIndex,
+    attempt: DraftAttempt,
+    chapter: number,
+  ): DraftAttemptIndex {
+    let replaced = false;
+    const attempts = index.attempts.map((entry) => {
+      if (entry.attemptId !== attempt.attemptId) return entry;
+      replaced = true;
+      return attempt;
+    });
+    if (!replaced) {
+      throw new DraftNotFoundError(`FsDraftStore: no attempt ${attempt.attemptId} for chapter ${chapter}`);
+    }
+    return { ...index, attempts };
+  }
+
+  private failDraftAttempt(attempt: DraftAttempt, reason: string): DraftAttempt {
+    return {
+      ...attempt,
+      status: "failed",
+      failedAt: this.now(),
+      failureReason: reason,
+    };
   }
 
   private withChapterLock<T>(chapter: number, fn: () => T): T {
