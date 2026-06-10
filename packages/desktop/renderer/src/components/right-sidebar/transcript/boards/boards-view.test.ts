@@ -176,3 +176,20 @@ describe('boards-view routing + stale + camera', () => {
     expect(reduceBoardsView(events, META).camera.liveBoard).toBe('review')
   })
 })
+
+describe('boards-view ordering contract', () => {
+  it('shuffled live events, re-sorted by seq, reduce to an identical view', () => {
+    const ordered: RunArchiveEvent[] = [
+      ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
+      ev.attemptWorking(1, 'attempt-000002', { agent: 'reviser', stage: 'revising', parentRevision: 'sha256:a' }),
+      editOp(2, 'op-000001', 'proposed'),
+      editOp(3, 'op-000001', 'applied'),
+      ev.attemptCommitted(4, 'attempt-000002', 'sha256:b', { agent: 'reviser', stage: 'revising', parentRevision: 'sha256:a' }),
+    ]
+    const shuffled = [ordered[3]!, ordered[0]!, ordered[4]!, ordered[2]!, ordered[1]!]
+    const bySeq = [...shuffled].sort((a, b) =>
+      ((a as { seq?: number }).seq ?? a.t) - ((b as { seq?: number }).seq ?? b.t))
+
+    expect(reduceBoardsView(bySeq, META)).toEqual(reduceBoardsView(ordered, META))
+  })
+})
