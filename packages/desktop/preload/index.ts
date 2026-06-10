@@ -273,6 +273,12 @@ const api = {
     read: (runId: string): Promise<IpcResponse['runs:read']> =>
       ipcRenderer.invoke('runs:read', { runId } satisfies IpcRequest['runs:read']),
   },
+  drafts: {
+    readAttempt: (
+      input: IpcRequest['drafts:read-attempt'],
+    ): Promise<IpcResponse['drafts:read-attempt']> =>
+      ipcRenderer.invoke('drafts:read-attempt', input),
+  },
   gateDraft: {
     read: (runId: string): Promise<IpcResponse['gate-draft:read']> =>
       ipcRenderer.invoke('gate-draft:read', { runId } satisfies IpcRequest['gate-draft:read']),

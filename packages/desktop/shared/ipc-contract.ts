@@ -70,6 +70,12 @@ export type ActiveRunKind =
   | 'bookbible-retry'
   | 'bookbible-reaudit'
 
+export interface DraftAttemptReadResult {
+  attemptId: string
+  revision: string
+  text: string
+}
+
 export interface PipelineStatus {
   bookId: string | null
   phase: string
@@ -669,6 +675,7 @@ export interface IpcRequest {
   // P6-3a: run archive reads
   'runs:list':                void
   'runs:read':                { runId: string }
+  'drafts:read-attempt':      { chapter: number; attemptId: string }
 
   // Gate-state persistence Ship 2: unsubmitted gate UI drafts
   'gate-draft:read':          { runId: string }
@@ -856,6 +863,7 @@ export interface IpcResponse {
   // P6-3a: run archive reads
   'runs:list':                RunIndexEntry[]
   'runs:read':                { meta: RunMeta; events: RunArchiveEvent[] }
+  'drafts:read-attempt':      DraftAttemptReadResult
 
   'gate-draft:read':          GateDraftPayload | null
   'gate-draft:save':          { ok: boolean }

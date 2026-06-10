@@ -100,3 +100,18 @@ describe('preload continuity audit bridge surface', () => {
     expect(invoke).toHaveBeenCalledWith('continuity:reject-rule-patch', { patchId: 'patch-2' })
   })
 })
+
+describe('preload drafts bridge surface', () => {
+  it('exposes drafts.readAttempt as a function', () => {
+    expect(typeof exposed.muses.drafts.readAttempt).toBe('function')
+  })
+
+  it('drafts.readAttempt invokes the drafts:read-attempt channel', async () => {
+    invoke.mockClear()
+    await exposed.muses.drafts.readAttempt({ chapter: 12, attemptId: 'attempt-000001' })
+    expect(invoke).toHaveBeenCalledWith('drafts:read-attempt', {
+      chapter: 12,
+      attemptId: 'attempt-000001',
+    })
+  })
+})

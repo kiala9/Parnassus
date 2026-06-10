@@ -33,6 +33,15 @@ describe('P6-3a IPC contract', () => {
       meta: RunMeta
       events: RunArchiveEvent[]
     }>()
+    expectTypeOf<IpcRequest['drafts:read-attempt']>().toEqualTypeOf<{
+      chapter: number
+      attemptId: string
+    }>()
+    expectTypeOf<IpcResponse['drafts:read-attempt']>().toEqualTypeOf<{
+      attemptId: string
+      revision: string
+      text: string
+    }>()
     expectTypeOf<IpcRequest['pipeline:purge-staged-run']>().toEqualTypeOf<{ runId: string }>()
     expectTypeOf<IpcResponse['pipeline:purge-staged-run']>().toEqualTypeOf<{ purgedRefs: number }>()
     expectTypeOf<IpcRequest['pipeline:retry-staged-stage']>().toEqualTypeOf<{ runId: string }>()

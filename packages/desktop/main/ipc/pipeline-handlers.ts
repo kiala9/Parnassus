@@ -100,6 +100,7 @@ import {
   readGateDraftFile,
   writeGateDraftFile,
 } from './gate-draft-handlers.js'
+import { handleDraftsReadAttempt } from './drafts-handlers.js'
 import {
   PLANNING_RUN_PREFIX,
   handlePurgeStagedRun,
@@ -959,6 +960,18 @@ export function registerPipelineHandlers(
       const internals = current.pipeline as unknown as PipelineInternals
       stageOrphanedRunningRuns(internals.runArchiveStore)
       return handleRunsRead(internals.runArchiveStore, input)
+    },
+  )
+
+  handlerIpcMain.handle(
+    'drafts:read-attempt',
+    async (
+      _event,
+      input: IpcRequest['drafts:read-attempt'],
+    ): Promise<IpcResponse['drafts:read-attempt']> => {
+      const current = bookManager.getCurrent()
+      if (!current) throw new Error('no active book')
+      return handleDraftsReadAttempt(current.summary.path, input)
     },
   )
 
