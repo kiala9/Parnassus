@@ -453,6 +453,20 @@ export type SettingFileEntry =
       byteCount: number
     }
 
+/**
+ * Unsubmitted gate UI draft, persisted per run as
+ * `<bookRoot>/.swarm/runs/<runId>/gate-draft.json` (Ship 2 of gate-state
+ * persistence). The renderer's GateDraft type aliases this — single source.
+ */
+export interface GateDraftPayload {
+  reviseSelection: string[]
+  reviseSelectionSig: string | null
+  continuitySig: string | null
+  continuitySkipReason: string
+  continuityShowSkipInput: boolean
+  continuityNoteInputs: Record<string, string>
+}
+
 // ── Request channels (renderer → main, await for reply) ────────────────────
 
 export interface IpcRequest {
