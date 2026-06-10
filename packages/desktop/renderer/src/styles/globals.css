@@ -4973,3 +4973,64 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   margin-top: 4px;
 }
 
+/* tx-op-card — Ship C edit-op inline cards */
+.tx-op-card {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+  margin: 6px 0 6px 28px;
+  background: var(--surface-hover);
+  font: 400 12px/1.5 var(--font-sans);
+  color: var(--text-2);
+}
+.tx-op-card.is-applied {
+  border-color: rgba(58, 166, 111, 0.45);
+}
+.tx-op-card.is-failed {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+.tx-op-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font: 500 11px var(--font-sans);
+  color: var(--text-1);
+}
+.tx-op-tool { color: var(--text-1); }
+.tx-op-range {
+  font-family: var(--font-mono);
+  color: var(--text-3);
+}
+.tx-op-state { color: var(--text-4); }
+.tx-op-issue {
+  font: 500 10px var(--font-mono);
+  color: var(--text-3);
+  background: var(--surface-hover-strong);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  padding: 1px 5px;
+}
+.tx-op-summary { color: var(--text-2); margin-bottom: 4px; }
+.tx-op-old {
+  color: var(--text-3);
+  text-decoration: line-through;
+  background: rgba(239, 68, 68, 0.12);
+  border-radius: var(--r-sm);
+  padding: 4px 6px;
+  margin-bottom: 4px;
+}
+.tx-op-new {
+  color: var(--text-1);
+  background: var(--brand-soft);
+  border-radius: var(--r-sm);
+  padding: 4px 6px;
+  margin-bottom: 4px;
+}
+.tx-op-error {
+  font: 500 11px var(--font-mono);
+  color: var(--audit-block);
+  margin-top: 4px;
+}
+
