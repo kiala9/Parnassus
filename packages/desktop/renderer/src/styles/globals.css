@@ -4906,6 +4906,43 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border: 1px solid var(--border);
   border-radius: var(--r-pill);
   padding: 3px 8px;
+  cursor: pointer;
+}
+button.tx-rail-node {
+  appearance: none;
+  font: inherit;
+}
+.tx-rail-node.is-selected {
+  border-color: var(--brand);
+  color: var(--text-1);
+  background: var(--brand-soft);
+}
+.tx-prose-banner {
+  font: 500 12px var(--font-sans);
+  color: var(--audit-block);
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.tx-op-unanchored {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.tx-op-unanchored-title {
+  font: 600 11px var(--font-sans);
+  color: var(--text-3);
+  margin: 0 0 6px;
+}
+.tx-op-collapsed {
+  margin-bottom: 8px;
+  font: 500 11px var(--font-sans);
+  color: var(--text-2);
+}
+.tx-op-collapsed-body {
+  margin-top: 6px;
 }
 .tx-rail-node.is-working {
   border-color: var(--brand);

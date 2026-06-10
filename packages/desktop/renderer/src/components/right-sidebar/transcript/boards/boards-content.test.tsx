@@ -1,14 +1,29 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import { __resetSnapshotCache } from './use-attempt-snapshot'
 import type { AuditReport } from '@muses/writing-contracts'
 import type { BoardsView } from './boards-view'
 import { PlanBoard } from './PlanBoard'
 import { ProseBoard } from './ProseBoard'
 import { ReviewBoard } from './ReviewBoard'
 
+beforeEach(() => {
+  __resetSnapshotCache()
+  ;(window as unknown as { muses: unknown }).muses = {
+    drafts: { readAttempt: vi.fn().mockResolvedValue({ attemptId: 'a1', revision: 'sha:a', text: 'x' }) },
+  }
+})
+
 afterEach(cleanup)
+
+const proseBoardProps = {
+  chapter: 21,
+  live: false,
+  selectedAttemptId: null as string | null,
+  onSelectAttempt: vi.fn(),
+}
 
 const emptyReport = {
   reportId: 'r1',
@@ -47,7 +62,7 @@ describe('board content (presentational)', () => {
       attemptText: {},
       streamingAttemptId: null,
     }
-    const { container } = render(<ProseBoard prose={prose} />)
+    const { container } = render(<ProseBoard prose={prose} {...proseBoardProps} />)
     expect(screen.getByText('稿1')).toHaveClass('is-committed')
     expect(screen.getByText('稿2')).toHaveClass('is-failed')
     expect(container.querySelectorAll('.tx-rail-node')).toHaveLength(2)
@@ -62,8 +77,8 @@ describe('board content (presentational)', () => {
       attemptText: {},
       streamingAttemptId: null,
     }
-    render(<ProseBoard prose={prose} />)
-    expect(screen.getByText('快照视图 Ship C 接入')).toBeInTheDocument()
+    render(<ProseBoard prose={prose} {...proseBoardProps} />)
+    expect(screen.getByText('暂无正文')).toBeInTheDocument()
   })
 
   it('ReviewBoard shows stale badge with attempt label', () => {

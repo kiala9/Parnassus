@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 import { BoardStrip } from './BoardStrip'
 import { PlanBoard } from './PlanBoard'
 import { ProseBoard } from './ProseBoard'
@@ -31,7 +31,12 @@ export function BoardsTranscript({
 }) {
   const view = useBoardsEvents(runId, { live })
   const [camera, dispatch] = useReducer(cameraReduce, CAMERA_INITIAL)
+  const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null)
   const prevStatus = useRef<string | null>(null)
+
+  useEffect(() => {
+    setSelectedAttemptId(null)
+  }, [runId])
 
   useEffect(() => {
     if (!live || !view) return
@@ -75,7 +80,18 @@ export function BoardsTranscript({
         onUserSwipe={(board) => dispatch({ type: 'user-gesture', board })}
         children={{
           plan: <PlanBoard blocks={view.plan.blocks} />,
-          prose: <ProseBoard prose={view.prose} />,
+          prose: (
+            <ProseBoard
+              prose={view.prose}
+              chapter={view.chapter}
+              live={live}
+              selectedAttemptId={selectedAttemptId}
+              onSelectAttempt={(id) => {
+                setSelectedAttemptId(id)
+                dispatch({ type: 'user-gesture', board: 'prose' })
+              }}
+            />
+          ),
           review: <ReviewBoard review={view.review} attemptLabel={attemptLabel} />,
         }}
       />

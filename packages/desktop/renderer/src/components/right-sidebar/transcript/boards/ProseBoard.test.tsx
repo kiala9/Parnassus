@@ -1,0 +1,196 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { BoardsView } from './boards-view'
+import { ProseBoard } from './ProseBoard'
+import { __resetSnapshotCache } from './use-attempt-snapshot'
+
+const readAttempt = vi.fn()
+
+const baseProse = (over: Partial<BoardsView['prose']> = {}): BoardsView['prose'] => ({
+  legacy: false,
+  attempts: [],
+  editOps: {},
+  headAttemptId: null,
+  attemptText: {},
+  streamingAttemptId: null,
+  ...over,
+})
+
+beforeEach(() => {
+  __resetSnapshotCache()
+  readAttempt.mockReset().mockResolvedValue({
+    attemptId: 'attempt-000001',
+    revision: 'sha256:a',
+    text: '基线第一行\n基线第二行\n基线第三行',
+  })
+  ;(window as unknown as { muses: unknown }).muses = { drafts: { readAttempt } }
+})
+
+afterEach(cleanup)
+
+describe('ProseBoard three states', () => {
+  it('writing follow mode streams lines with cursor and does not fetch', () => {
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: [{
+            attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+            status: 'working', label: '稿1', issueIds: [],
+          }],
+          streamingAttemptId: 'attempt-000001',
+          attemptText: { 'attempt-000001': ['雨落下', '第二行'] },
+        })}
+        chapter={21}
+        live
+        selectedAttemptId={null}
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('雨落下')).toBeInTheDocument()
+    expect(document.querySelector('.tx-line-cursor')).toBeInTheDocument()
+    expect(readAttempt).not.toHaveBeenCalled()
+  })
+
+  it('revising follow pins baseline, fetches parent, and anchors cards inline', async () => {
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: [
+            {
+              attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+              status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+            },
+            {
+              attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+              status: 'working', label: '稿2', issueIds: [],
+              parentAttemptId: 'attempt-000001', parentRevision: 'sha256:a',
+            },
+          ],
+          headAttemptId: 'attempt-000001',
+          editOps: {
+            'attempt-000002': [
+              {
+                opId: 'op-1', seq: 2, attemptId: 'attempt-000002', state: 'applied',
+                tool: 'replace_range', issueIds: ['issue-1'], summary: '行内改动',
+                range: { baselineRevision: 'sha256:a', lineStart: 2, lineEnd: 2, charStart: 0, charEnd: 4 },
+              },
+              {
+                opId: 'op-2', seq: 3, attemptId: 'attempt-000002', state: 'proposed',
+                tool: 'insert', issueIds: [], summary: '尾部改动',
+              },
+            ],
+          },
+        })}
+        chapter={21}
+        live
+        selectedAttemptId={null}
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => expect(readAttempt).toHaveBeenCalledWith({ chapter: 21, attemptId: 'attempt-000001' }))
+    await waitFor(() => expect(screen.getByText('基线第一行')).toBeInTheDocument())
+    expect(screen.getByText('行内改动')).toBeInTheDocument()
+    expect(screen.getByText('未定位改动')).toBeInTheDocument()
+    expect(screen.getByText('尾部改动')).toBeInTheDocument()
+  })
+
+  it('post-mortem failed selection shows banner, baseline, inline cards, and fires onSelectAttempt', async () => {
+    const onSelect = vi.fn()
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: [
+            {
+              attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+              status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+            },
+            {
+              attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+              status: 'failed', label: '稿2', issueIds: [], reason: 'guard_failed',
+              parentAttemptId: 'attempt-000001',
+            },
+          ],
+          headAttemptId: 'attempt-000001',
+          editOps: {
+            'attempt-000002': [{
+              opId: 'op-1', seq: 2, attemptId: 'attempt-000002', state: 'failed',
+              tool: 'replace_range', issueIds: [], summary: '失败改动',
+              range: { baselineRevision: 'sha256:a', lineStart: 1, lineEnd: 1, charStart: 0, charEnd: 4 },
+              error: { code: 'guard_failed', message: 'out of range' },
+            }],
+          },
+        })}
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={onSelect}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByText('guard_failed')).toBeInTheDocument())
+    expect(screen.getByText('失败改动')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '稿2' }))
+    expect(onSelect).toHaveBeenCalledWith('attempt-000002')
+  })
+
+  it('committed selection fetches own snapshot and collapses cards instead of inline', async () => {
+    readAttempt.mockResolvedValue({
+      attemptId: 'attempt-000002',
+      revision: 'sha256:b',
+      text: '成稿A\n成稿B',
+    })
+    const onSelect = vi.fn()
+    const prose = baseProse({
+      attempts: [
+        {
+          attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+          status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+        },
+        {
+          attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+          status: 'committed', label: '稿2', issueIds: [], revision: 'sha256:b',
+          parentAttemptId: 'attempt-000001',
+        },
+      ],
+      headAttemptId: 'attempt-000002',
+      editOps: {
+        'attempt-000002': [{
+          opId: 'op-1', seq: 2, attemptId: 'attempt-000002', state: 'applied',
+          tool: 'replace_range', issueIds: [], summary: '已折叠改动',
+          range: { baselineRevision: 'sha256:a', lineStart: 1, lineEnd: 1, charStart: 0, charEnd: 4 },
+        }],
+      },
+    })
+    const { rerender } = render(
+      <ProseBoard
+        prose={prose}
+        chapter={21}
+        live={false}
+        selectedAttemptId={null}
+        onSelectAttempt={onSelect}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '稿2' }))
+    expect(onSelect).toHaveBeenCalledWith('attempt-000002')
+
+    rerender(
+      <ProseBoard
+        prose={prose}
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={onSelect}
+      />,
+    )
+
+    await waitFor(() => expect(readAttempt).toHaveBeenCalledWith({ chapter: 21, attemptId: 'attempt-000002' }))
+    expect(screen.getByText('本稿改动 1 处')).toBeInTheDocument()
+    expect(document.querySelector('.tx-op-collapsed-body')).toContainElement(screen.getByText('已折叠改动', { hidden: true }))
+    expect(document.querySelectorAll('.tx-line-group .tx-op-card')).toHaveLength(0)
+  })
+})

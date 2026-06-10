@@ -1,5 +1,8 @@
 import { ProseLines } from '../ProseLines.js'
+import { EditOpCardView } from './EditOpCard'
 import type { BoardsView } from './boards-view'
+import { partitionCards, resolveViewport, snapshotAttemptId } from './prose-viewport'
+import { useAttemptSnapshot } from './use-attempt-snapshot'
 
 function statusClass(status: string): string {
   if (status === 'working') return 'is-working'
@@ -9,38 +12,94 @@ function statusClass(status: string): string {
   return ''
 }
 
-function proseLines(prose: BoardsView['prose']): string[] | null {
-  const streamingId = prose.streamingAttemptId
-  if (streamingId && prose.attemptText[streamingId]) {
-    return prose.attemptText[streamingId]!
-  }
-  const headId = prose.headAttemptId
-  if (headId && prose.attemptText[headId]) {
-    return prose.attemptText[headId]!
-  }
-  return null
-}
+export { resolveViewport } from './prose-viewport'
 
-export function ProseBoard({ prose }: { prose: BoardsView['prose'] }) {
-  const lines = proseLines(prose)
+export function ProseBoard({
+  prose,
+  chapter,
+  live,
+  selectedAttemptId,
+  onSelectAttempt,
+}: {
+  prose: BoardsView['prose']
+  chapter: number
+  live: boolean
+  selectedAttemptId: string | null
+  onSelectAttempt: (id: string) => void
+}) {
+  const resolution = resolveViewport(prose, selectedAttemptId)
+  const fetchId = snapshotAttemptId(prose, resolution.viewportAttemptId)
+  const snapshot = useAttemptSnapshot(chapter, fetchId)
+
+  const buffered = resolution.viewportAttemptId
+    ? prose.attemptText[resolution.viewportAttemptId]
+    : undefined
+  const lines = buffered
+    ?? (snapshot.state === 'ready' ? snapshot.lines : null)
+
+  const cards = resolution.cards ?? []
+  const { byLine, unanchored, finish } = partitionCards(cards)
+  const cursorOnLast = live && resolution.cursorOnLast && lines !== null
 
   return (
     <div className="tx-prose-board">
       <div className="tx-rail-row" aria-label="稿次轨道">
         {prose.attempts.map((node) => (
-          <span
+          <button
             key={node.attemptId}
-            className={`tx-rail-node ${statusClass(node.status)}`}
+            type="button"
+            className={`tx-rail-node ${statusClass(node.status)}${selectedAttemptId === node.attemptId ? ' is-selected' : ''}`}
             title={node.reason ?? node.revision ?? ''}
+            onClick={() => onSelectAttempt(node.attemptId)}
           >
             {node.label}
-          </span>
+          </button>
         ))}
       </div>
+      {resolution.banner && (
+        <div className="tx-prose-banner" role="status">{resolution.banner}</div>
+      )}
+      {!resolution.inline && cards.length > 0 && (
+        <details className="tx-op-collapsed">
+          <summary>本稿改动 {cards.length} 处</summary>
+          <div className="tx-op-collapsed-body">
+            {cards.map((card) => (
+              <EditOpCardView key={card.opId} card={card} />
+            ))}
+          </div>
+        </details>
+      )}
       {lines ? (
-        <ProseLines lines={lines} />
+        <ProseLines
+          lines={lines}
+          cursorOnLast={cursorOnLast}
+          lineAfter={resolution.inline
+            ? (line) => byLine.get(line)?.map((card) => (
+              <EditOpCardView key={card.opId} card={card} />
+            ))
+            : undefined}
+        />
+      ) : snapshot.state === 'loading' ? (
+        <div className="tx-board-placeholder">加载快照…</div>
+      ) : snapshot.state === 'error' ? (
+        <div className="tx-board-placeholder">快照加载失败</div>
       ) : (
-        <div className="tx-board-placeholder">快照视图 Ship C 接入</div>
+        <div className="tx-board-placeholder">暂无正文</div>
+      )}
+      {resolution.inline && unanchored.length > 0 && (
+        <section className="tx-op-unanchored">
+          <h4 className="tx-op-unanchored-title">未定位改动</h4>
+          {unanchored.map((card) => (
+            <EditOpCardView key={card.opId} card={card} />
+          ))}
+        </section>
+      )}
+      {resolution.inline && finish.length > 0 && (
+        <div className="tx-op-finish-tail">
+          {finish.map((card) => (
+            <EditOpCardView key={card.opId} card={card} />
+          ))}
+        </div>
       )}
     </div>
   )
