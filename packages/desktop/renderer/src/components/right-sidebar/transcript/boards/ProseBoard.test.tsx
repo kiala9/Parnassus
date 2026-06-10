@@ -208,3 +208,48 @@ describe('ProseBoard three states', () => {
     expect(document.querySelectorAll('.tx-line-group .tx-op-card')).toHaveLength(0)
   })
 })
+
+describe('ProseBoard locate button', () => {
+  it('clicking 定位到正文 scrolls to the op line and flashes it', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: [
+            {
+              attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+              status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+            },
+            {
+              attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+              status: 'working', label: '稿2', issueIds: [],
+              parentAttemptId: 'attempt-000001',
+            },
+          ],
+          headAttemptId: 'attempt-000001',
+          editOps: {
+            'attempt-000002': [
+              {
+                opId: 'op-1', seq: 2, attemptId: 'attempt-000002', state: 'applied',
+                tool: 'replace_range', issueIds: ['issue-1'], summary: '行内改动',
+                range: { baselineRevision: 'sha256:a', lineStart: 2, lineEnd: 2, charStart: 0, charEnd: 4 },
+              },
+            ],
+          },
+        })}
+        bookId="book-1"
+        chapter={21}
+        live
+        selectedAttemptId={null}
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByText('基线第一行')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '定位到正文' }))
+    expect(scrollIntoView).toHaveBeenCalled()
+    const line = document.querySelector('[data-tx-line="2"]')
+    expect(line).toHaveClass('tx-line-flash')
+  })
+})

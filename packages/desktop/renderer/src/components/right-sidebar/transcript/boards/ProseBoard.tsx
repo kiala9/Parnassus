@@ -54,6 +54,29 @@ export function ProseBoard({
   const { byLine, unanchored, finish } = partitionCards(cards)
   const cursorOnLast = live && resolution.cursorOnLast && lines !== null
 
+  // Quick-locate from an edit-op card: scroll the anchor line into view and
+  // flash it. Pure DOM gesture inside this board — no camera/board switch.
+  const locateLine = (line: number): void => {
+    const el = boardRef.current?.querySelector(`[data-tx-line="${line}"]`)
+    if (!el || !('scrollIntoView' in el)) return
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    el.classList.remove('tx-line-flash')
+    // restart the flash animation when re-triggered on the same line
+    void (el as HTMLElement).offsetWidth
+    el.classList.add('tx-line-flash')
+    window.setTimeout(() => el.classList.remove('tx-line-flash'), 1600)
+  }
+
+  const locateHandlerFor = (card: {
+    tool: string
+    range?: { lineStart?: number | undefined } | undefined
+  }) => {
+    const line = card.range?.lineStart
+    return card.tool !== 'finish_revision' && line !== undefined
+      ? () => locateLine(line)
+      : undefined
+  }
+
   useEffect(() => {
     if (!scrollTarget || scrollTarget.line === null) return
     const jumpAttempt = scrollTarget.attemptId ?? resolution.viewportAttemptId
@@ -89,7 +112,7 @@ export function ProseBoard({
           <summary>本稿改动 {cards.length} 处</summary>
           <div className="tx-op-collapsed-body">
             {cards.map((card) => (
-              <EditOpCardView key={card.opId} card={card} />
+              <EditOpCardView key={card.opId} card={card} onLocate={locateHandlerFor(card)} />
             ))}
           </div>
         </details>
@@ -101,7 +124,7 @@ export function ProseBoard({
           {...(resolution.inline
             ? {
               lineAfter: (line: number) => byLine.get(line)?.map((card) => (
-                <EditOpCardView key={card.opId} card={card} />
+                <EditOpCardView key={card.opId} card={card} onLocate={locateHandlerFor(card)} />
               )),
             }
             : {})}
