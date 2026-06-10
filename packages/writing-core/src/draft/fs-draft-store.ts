@@ -29,12 +29,20 @@ export interface FsDraftStoreOptions {
   readonly hydrate?: boolean;
 }
 
+// Process-local only. FsDraftStore assumes one Electron main process owns writes;
+// cross-process writes require an OS lock and are explicitly unsupported.
 const chapterLocks = new Set<string>();
 
 interface WorkspaceFile {
   readonly workspace: DraftRevisionWorkspace;
   readonly attempt: DraftAttempt;
   readonly editOps: readonly DraftEditOperation[];
+}
+
+type JsonRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function assertSafeId(kind: string, id: string): void {
@@ -178,12 +186,12 @@ export class FsDraftStore implements DraftStore {
         text,
       };
       const index = this.readIndex(input.chapter);
+      writeJson(this.attemptJsonPath(input.chapter, attemptId), attempt);
+      this.writeWorkspace(input.chapter, workspaceId, { workspace, attempt, editOps: [] });
       this.writeIndex(input.chapter, {
         ...index,
         attempts: [...index.attempts, attempt],
       });
-      writeJson(this.attemptJsonPath(input.chapter, attemptId), attempt);
-      this.writeWorkspace(input.chapter, workspaceId, { workspace, attempt, editOps: [] });
       return workspace;
     });
   }
@@ -203,6 +211,14 @@ export class FsDraftStore implements DraftStore {
         input.expectedParentRevision !== payload.workspace.parentRevision ||
         payload.workspace.parentRevision !== index.headRevision
       ) {
+        const repaired = this.repairAlreadyPublishedRetry({
+          chapter: located.chapter,
+          payload,
+          index,
+          attempt,
+          editOps: input.editOps,
+        });
+        if (repaired !== undefined) return repaired;
         const failed = this.failDraftAttempt(attempt, "stale_head");
         const nextIndex = this.replaceAttemptInIndex(index, failed, located.chapter);
         this.writeIndex(located.chapter, nextIndex);
@@ -238,6 +254,29 @@ export class FsDraftStore implements DraftStore {
       });
       return this.pinHead(located.chapter);
     });
+  }
+
+  private repairAlreadyPublishedRetry(input: {
+    readonly chapter: number;
+    readonly payload: WorkspaceFile;
+    readonly index: DraftAttemptIndex;
+    readonly attempt: DraftAttempt;
+    readonly editOps: readonly DraftEditOperation[];
+  }): PinnedDraft | undefined {
+    if (
+      input.index.headAttemptId !== input.payload.workspace.attemptId ||
+      input.index.headRevision !== input.attempt.revision ||
+      input.attempt.status !== "committed" ||
+      input.attempt.revision === input.payload.workspace.parentRevision
+    ) {
+      return undefined;
+    }
+    this.writeWorkspace(input.chapter, input.payload.workspace.workspaceId, {
+      workspace: input.payload.workspace,
+      attempt: input.attempt,
+      editOps: input.editOps,
+    });
+    return this.pinHead(input.chapter);
   }
 
   failAttempt(input: { readonly workspaceId: string; readonly reason: string }): void {
@@ -316,11 +355,117 @@ export class FsDraftStore implements DraftStore {
   private readIndexIfExists(chapter: number): DraftAttemptIndex | undefined {
     const file = this.indexPath(chapter);
     if (!existsSync(file)) return undefined;
-    return JSON.parse(readFileSync(file, "utf-8")) as DraftAttemptIndex;
+    return this.parseIndex(chapter, JSON.parse(readFileSync(file, "utf-8")));
   }
 
   private writeIndex(chapter: number, index: DraftAttemptIndex): void {
     writeJson(this.indexPath(chapter), index);
+  }
+
+  private parseIndex(chapter: number, value: unknown): DraftAttemptIndex {
+    if (!isRecord(value)) {
+      throw new Error(`FsDraftStore: invalid index shape for chapter ${chapter}`);
+    }
+    if (value.chapter !== chapter) {
+      throw new Error(`FsDraftStore: index chapter mismatch for chapter ${chapter}`);
+    }
+    if (typeof value.headAttemptId !== "string" || value.headAttemptId.length === 0) {
+      throw new Error(`FsDraftStore: index missing headAttemptId for chapter ${chapter}`);
+    }
+    if (typeof value.headRevision !== "string" || value.headRevision.length === 0) {
+      throw new Error(`FsDraftStore: index missing headRevision for chapter ${chapter}`);
+    }
+    if (!Array.isArray(value.attempts)) {
+      throw new Error(`FsDraftStore: index attempts must be an array for chapter ${chapter}`);
+    }
+    return value as unknown as DraftAttemptIndex;
+  }
+
+  private validateIndex(chapter: number, index: DraftAttemptIndex): DraftAttemptIndex {
+    const failedOrphans: DraftAttempt[] = [];
+    const attempts = index.attempts.map((attempt) => {
+      this.validateAttemptShape(chapter, attempt);
+      if (attempt.status === "working" && !this.workspaceExistsForAttempt(chapter, attempt.attemptId)) {
+        const failed = this.failDraftAttempt(attempt, "orphaned_workspace");
+        failedOrphans.push(failed);
+        return failed;
+      }
+      return attempt;
+    });
+    const nextIndex: DraftAttemptIndex = failedOrphans.length > 0 ? { ...index, attempts } : index;
+    const head = this.requireAttemptFromIndex(nextIndex, nextIndex.headAttemptId, chapter);
+    if (head.status !== "committed") {
+      throw new Error(`FsDraftStore: head attempt ${head.attemptId} is not committed for chapter ${chapter}`);
+    }
+    if (head.revision !== nextIndex.headRevision) {
+      throw new Error(`FsDraftStore: head revision mismatch for chapter ${chapter}`);
+    }
+    for (const attempt of nextIndex.attempts) {
+      if (attempt.status === "committed") {
+        this.validateCommittedContent(chapter, attempt);
+      }
+    }
+    for (const attempt of failedOrphans) {
+      writeJson(this.attemptJsonPath(chapter, attempt.attemptId), attempt);
+    }
+    if (failedOrphans.length > 0) {
+      this.writeIndex(chapter, nextIndex);
+    }
+    return nextIndex;
+  }
+
+  private validateAttemptShape(chapter: number, attempt: DraftAttempt): void {
+    if (attempt.chapter !== chapter) {
+      throw new Error(`FsDraftStore: attempt chapter mismatch for chapter ${chapter}`);
+    }
+    assertSafeId("attemptId", attempt.attemptId);
+    if (attempt.parentAttemptId !== undefined) assertSafeId("parentAttemptId", attempt.parentAttemptId);
+    if (attempt.draftPath !== "draft.md") {
+      throw new Error(`FsDraftStore: invalid draftPath for attempt ${attempt.attemptId}`);
+    }
+    if (attempt.contentRef !== `attempts/${attempt.attemptId}.md`) {
+      throw new Error(`FsDraftStore: invalid contentRef for attempt ${attempt.attemptId}`);
+    }
+    if (!["writing", "revising", "manual-edit", "import"].includes(attempt.stage)) {
+      throw new Error(`FsDraftStore: invalid stage for attempt ${attempt.attemptId}`);
+    }
+    if (!["writer", "reviser", "user", "importer"].includes(attempt.agent)) {
+      throw new Error(`FsDraftStore: invalid agent for attempt ${attempt.attemptId}`);
+    }
+    if (!["working", "committed", "failed", "aborted", "superseded"].includes(attempt.status)) {
+      throw new Error(`FsDraftStore: invalid status for attempt ${attempt.attemptId}`);
+    }
+    if (attempt.revision.length === 0) {
+      throw new Error(`FsDraftStore: missing revision for attempt ${attempt.attemptId}`);
+    }
+    if (!Array.isArray(attempt.issueIds)) {
+      throw new Error(`FsDraftStore: issueIds must be an array for attempt ${attempt.attemptId}`);
+    }
+    if (!isRecord(attempt.productRefs)) {
+      throw new Error(`FsDraftStore: productRefs must be an object for attempt ${attempt.attemptId}`);
+    }
+  }
+
+  private validateCommittedContent(chapter: number, attempt: DraftAttempt): void {
+    const file = path.join(this.chapterDir(chapter), attempt.contentRef);
+    if (!existsSync(file)) {
+      throw new Error(`FsDraftStore: missing committed content for attempt ${attempt.attemptId}`);
+    }
+    const text = readFileSync(file, "utf-8");
+    if (draftRevision(text) !== attempt.revision) {
+      throw new Error(`FsDraftStore: committed content revision mismatch for attempt ${attempt.attemptId}`);
+    }
+  }
+
+  private workspaceExistsForAttempt(chapter: number, attemptId: string): boolean {
+    const dir = this.workspacesDir(chapter);
+    if (!existsSync(dir)) return false;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+      const payload = this.readWorkspaceFile(path.join(dir, entry.name));
+      if (payload.workspace.attemptId === attemptId) return true;
+    }
+    return false;
   }
 
   private requireAttempt(chapter: number, attemptId: string): DraftAttempt {
@@ -420,6 +565,15 @@ export class FsDraftStore implements DraftStore {
     }
   }
 
+  private repairDraftCopy(chapter: number, index: DraftAttemptIndex): void {
+    const head = this.requireAttemptFromIndex(index, index.headAttemptId, chapter);
+    const headText = readFileSync(path.join(this.chapterDir(chapter), head.contentRef), "utf-8");
+    const draftPath = path.join(this.chapterDir(chapter), "draft.md");
+    if (!existsSync(draftPath) || draftRevision(readFileSync(draftPath, "utf-8")) !== index.headRevision) {
+      atomicWriteFile(draftPath, headText);
+    }
+  }
+
   private hydrate(): void {
     const draftsDir = path.join(this.rootDir, ".swarm", "drafts");
     if (!existsSync(draftsDir)) return;
@@ -429,9 +583,10 @@ export class FsDraftStore implements DraftStore {
       if (!Number.isInteger(chapter)) continue;
       const dir = path.join(draftsDir, entry.name);
       try {
-        this.readIndex(chapter);
-        this.pinHead(chapter);
+        const index = this.validateIndex(chapter, this.readIndex(chapter));
+        this.repairDraftCopy(chapter, index);
       } catch (error) {
+        // Intentional whole-library fail-loud behavior: per-chapter isolation is deferred.
         throw new Error(`FsDraftStore: failed to hydrate draft chapter ${chapter} at ${dir}`, {
           cause: error,
         });

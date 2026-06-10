@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -26,6 +28,19 @@ function store(ids: string[]): FsDraftStore {
     now: () => "2026-06-10T00:00:00.000Z",
     nextId: () => ids.shift()!,
   });
+}
+
+function chapterDir(chapter = 12): string {
+  return path.join(root, ".swarm", "drafts", String(chapter).padStart(4, "0"));
+}
+
+function readJson(file: string): unknown {
+  return JSON.parse(readFileSync(file, "utf-8"));
+}
+
+function writeJson(file: string, value: unknown): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, "utf-8");
 }
 
 describe("FsDraftStore writer attempts", () => {
@@ -188,6 +203,58 @@ describe("FsDraftStore revision attempts", () => {
     });
   });
 
+  it("retries an already-published workspace without marking the committed head failed", () => {
+    const s = store(["attempt-000001", "attempt-000002", "workspace-000001"]);
+    const base = s.createWriterAttempt({ runId: "run-1", chapter: 12, text: "旧正文" });
+    const workspace = s.beginRevisionAttempt({
+      runId: "run-1",
+      chapter: 12,
+      parentAttemptId: base.attemptId,
+      parentRevision: base.revision,
+      mode: "issue-bundle",
+      issueIds: ["issue-1"],
+    });
+    const workspacePath = path.join(chapterDir(), "workspaces", "workspace-000001.json");
+    const staleWorkspaceJson = readJson(workspacePath);
+    const editOps = [{
+      opId: "op-1",
+      toolCallId: "call-1",
+      attemptId: workspace.attemptId,
+      baselineRevision: base.revision,
+      issueIds: ["issue-1"],
+      summary: "替换正文",
+      tool: "replace_range",
+      range: { charStart: 0, charEnd: 3 },
+      oldText: "旧正文",
+      newText: "新正文",
+    }] as const;
+    const published = s.publishRevisionAttempt({
+      workspaceId: workspace.workspaceId,
+      expectedParentRevision: base.revision,
+      finalText: "新正文",
+      editOps,
+    });
+    writeJson(workspacePath, staleWorkspaceJson);
+
+    const retried = s.publishRevisionAttempt({
+      workspaceId: workspace.workspaceId,
+      expectedParentRevision: base.revision,
+      finalText: "新正文",
+      editOps,
+    });
+
+    expect(retried).toEqual(published);
+    expect(s.pinHead(12)).toEqual(published);
+    expect(s.listAttempts(12).find((a) => a.attemptId === workspace.attemptId)).toMatchObject({
+      status: "committed",
+      revision: published.revision,
+    });
+    expect(readJson(workspacePath)).toMatchObject({
+      attempt: { attemptId: workspace.attemptId, status: "committed" },
+      editOps,
+    });
+  });
+
   it("failAttempt persists failed workspace metadata and keeps head unchanged", () => {
     const s = store(["attempt-000001", "attempt-000002", "workspace-000001"]);
     const base = s.createWriterAttempt({ runId: "run-1", chapter: 12, text: "base" });
@@ -209,5 +276,49 @@ describe("FsDraftStore revision attempts", () => {
       status: "failed",
       failureReason: "model_error",
     });
+  });
+});
+
+describe("FsDraftStore hydration repair and validation", () => {
+  it("treats index as authoritative and repairs a divergent draft.md on restart", () => {
+    const first = store(["attempt-000001"]);
+    const pinned = first.createWriterAttempt({ runId: "run-1", chapter: 12, text: "权威正文" });
+    const draftPath = path.join(chapterDir(), "draft.md");
+    writeFileSync(draftPath, "损坏副本", "utf-8");
+
+    const restarted = new FsDraftStore({ rootDir: root });
+
+    expect(restarted.pinHead(12)).toEqual(pinned);
+    expect(readFileSync(draftPath, "utf-8")).toBe("权威正文");
+  });
+
+  it("marks working attempts with missing workspace JSON as orphaned during hydrate", () => {
+    const first = store(["attempt-000001", "attempt-000002", "workspace-000001"]);
+    const base = first.createWriterAttempt({ runId: "run-1", chapter: 12, text: "base" });
+    const workspace = first.beginRevisionAttempt({
+      runId: "run-1",
+      chapter: 12,
+      parentAttemptId: base.attemptId,
+      parentRevision: base.revision,
+      mode: "issue-bundle",
+      issueIds: ["issue-1"],
+    });
+    rmSync(path.join(chapterDir(), "workspaces", `${workspace.workspaceId}.json`), { force: true });
+
+    const restarted = new FsDraftStore({ rootDir: root });
+
+    expect(restarted.pinHead(12)).toEqual(base);
+    expect(restarted.listAttempts(12).find((a) => a.attemptId === workspace.attemptId)).toMatchObject({
+      status: "failed",
+      failureReason: "orphaned_workspace",
+    });
+  });
+
+  it("fails loud when head attempt content no longer matches its revision", () => {
+    const first = store(["attempt-000001"]);
+    const pinned = first.createWriterAttempt({ runId: "run-1", chapter: 12, text: "权威正文" });
+    writeFileSync(path.join(chapterDir(), "attempts", `${pinned.attemptId}.md`), "损坏 attempt", "utf-8");
+
+    expect(() => new FsDraftStore({ rootDir: root })).toThrow(/failed to hydrate draft chapter 12/);
   });
 });
