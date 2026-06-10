@@ -1,8 +1,14 @@
+import { useEffect, useRef } from 'react'
 import { ProseLines } from '../ProseLines.js'
 import { EditOpCardView } from './EditOpCard'
 import type { BoardsView } from './boards-view'
 import { partitionCards, resolveViewport, snapshotAttemptId } from './prose-viewport'
 import { useAttemptSnapshot } from './use-attempt-snapshot'
+
+export type ProseScrollTarget = {
+  attemptId: string | null
+  line: number | null
+}
 
 function statusClass(status: string): string {
   if (status === 'working') return 'is-working'
@@ -20,13 +26,18 @@ export function ProseBoard({
   live,
   selectedAttemptId,
   onSelectAttempt,
+  scrollTarget,
+  onScrollTargetClear,
 }: {
   prose: BoardsView['prose']
   chapter: number
   live: boolean
   selectedAttemptId: string | null
   onSelectAttempt: (id: string) => void
+  scrollTarget?: ProseScrollTarget | null
+  onScrollTargetClear?: () => void
 }) {
+  const boardRef = useRef<HTMLDivElement>(null)
   const resolution = resolveViewport(prose, selectedAttemptId)
   const fetchId = snapshotAttemptId(prose, resolution.viewportAttemptId)
   const snapshot = useAttemptSnapshot(chapter, fetchId)
@@ -41,8 +52,20 @@ export function ProseBoard({
   const { byLine, unanchored, finish } = partitionCards(cards)
   const cursorOnLast = live && resolution.cursorOnLast && lines !== null
 
+  useEffect(() => {
+    if (!scrollTarget || scrollTarget.line === null) return
+    const jumpAttempt = scrollTarget.attemptId ?? resolution.viewportAttemptId
+    if (jumpAttempt !== resolution.viewportAttemptId) return
+    if (!lines) return
+    const el = boardRef.current?.querySelector(`[data-tx-line="${scrollTarget.line}"]`)
+    if (el && 'scrollIntoView' in el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'center' })
+      onScrollTargetClear?.()
+    }
+  }, [scrollTarget, lines, resolution.viewportAttemptId, onScrollTargetClear])
+
   return (
-    <div className="tx-prose-board">
+    <div className="tx-prose-board" ref={boardRef}>
       <div className="tx-rail-row" aria-label="稿次轨道">
         {prose.attempts.map((node) => (
           <button

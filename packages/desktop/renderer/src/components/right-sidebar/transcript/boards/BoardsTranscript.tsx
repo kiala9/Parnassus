@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { BoardStrip } from './BoardStrip'
 import { PlanBoard } from './PlanBoard'
-import { ProseBoard } from './ProseBoard'
+import { ProseBoard, type ProseScrollTarget } from './ProseBoard'
 import { ReviewBoard } from './ReviewBoard'
 import { CAMERA_INITIAL, cameraReduce } from './camera-state'
 import { useBoardsEvents } from './use-boards-events'
@@ -32,11 +32,19 @@ export function BoardsTranscript({
   const view = useBoardsEvents(runId, { live })
   const [camera, dispatch] = useReducer(cameraReduce, CAMERA_INITIAL)
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null)
+  const [scrollTarget, setScrollTarget] = useState<ProseScrollTarget | null>(null)
   const prevStatus = useRef<string | null>(null)
 
   useEffect(() => {
     setSelectedAttemptId(null)
+    setScrollTarget(null)
   }, [runId])
+
+  const handleJumpToProse = (attemptId: string | null, line: number | null): void => {
+    dispatch({ type: 'user-gesture', board: 'prose' })
+    if (attemptId !== null) setSelectedAttemptId(attemptId)
+    if (line !== null) setScrollTarget({ attemptId, line })
+  }
 
   useEffect(() => {
     if (!live || !view) return
@@ -54,9 +62,6 @@ export function BoardsTranscript({
   if (!view) {
     return <div className="rs-empty">加载中...</div>
   }
-
-  const attemptLabel = (attemptId: string): string =>
-    view.prose.attempts.find((a) => a.attemptId === attemptId)?.label ?? attemptId
 
   const showBackToLive = live && camera.mode === 'manual' && view.status === 'running'
 
@@ -86,13 +91,15 @@ export function BoardsTranscript({
               chapter={view.chapter}
               live={live}
               selectedAttemptId={selectedAttemptId}
+              scrollTarget={scrollTarget}
+              onScrollTargetClear={() => setScrollTarget(null)}
               onSelectAttempt={(id) => {
                 setSelectedAttemptId(id)
                 dispatch({ type: 'user-gesture', board: 'prose' })
               }}
             />
           ),
-          review: <ReviewBoard review={view.review} attemptLabel={attemptLabel} />,
+          review: <ReviewBoard view={view} onJumpToProse={handleJumpToProse} />,
         }}
       />
     </div>

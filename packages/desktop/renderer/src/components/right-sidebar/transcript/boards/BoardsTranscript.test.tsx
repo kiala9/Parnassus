@@ -3,24 +3,50 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { BoardsTranscript } from './BoardsTranscript'
+import { __resetSnapshotCache } from './use-attempt-snapshot'
 
 let phaseCb: ((p: { runId: string; phase: string; chapter: number | null }) => void) | null = null
 let streamCb: ((p: { runId: string; stage: string; agent: string; kind: 'text' | 'thinking'; delta: string; seq: number }) => void) | null = null
 let doneCb: ((p: { runId: string; ok: boolean; error?: string }) => void) | null = null
+let draftCb: ((p: {
+  runId: string; chapter: number; attemptId: string; seq: number
+  agent: 'writer'; stage: 'writing'; status: 'committed'; revision: string; issueIds: string[]
+}) => void) | null = null
+let auditCb: ((p: { runId: string; report: {
+  reportId: string; generatedAt: string; chapter: number; passed: boolean; issues: Array<{
+    id: string; severity: 'warn'; dimension: string; description: string
+    anchor: { matchQuality: 'exact'; line: number; charStart: number; charEnd: number }
+  }>; summary: string; generatedBy: {
+    agent: { name: 'auditor'; version: string }
+    promptRef: { agent: 'auditor'; version: string; language: 'zh'; domain: 'webnovel' }
+    model: string; provider: string
+  }
+} }) => void) | null = null
+
+const readAttempt = vi.fn()
 
 beforeEach(() => {
+  __resetSnapshotCache()
   phaseCb = null
   streamCb = null
   doneCb = null
+  draftCb = null
+  auditCb = null
+  readAttempt.mockReset().mockResolvedValue({
+    attemptId: 'attempt-000001',
+    revision: 'sha256:a',
+    text: '第一行\n第二行\n第三行',
+  })
   ;(window as unknown as { muses: unknown }).muses = {
     runs: { read: vi.fn() },
+    drafts: { readAttempt },
     events: {
       onPipelineStream: (cb: typeof streamCb) => { streamCb = cb; return () => {} },
       onPipelinePhase: (cb: typeof phaseCb) => { phaseCb = cb; return () => {} },
       onPipelineStreamDone: (cb: typeof doneCb) => { doneCb = cb; return () => {} },
       onPipelineEditOp: () => () => {},
-      onPipelineDraftAttempt: () => () => {},
-      onPipelineAuditReport: () => () => {},
+      onPipelineDraftAttempt: (cb: typeof draftCb) => { draftCb = cb; return () => {} },
+      onPipelineAuditReport: (cb: typeof auditCb) => { auditCb = cb; return () => {} },
       onRunStaged: () => () => {},
     },
   } as never
@@ -57,6 +83,58 @@ describe('BoardsTranscript', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '回到直播' }))
     await waitFor(() => expect(screen.getByRole('tab', { name: '正文' })).toHaveClass('is-active'))
+  })
+
+  it('jump-to-prose switches board, selects attempt, and takes over camera', async () => {
+    render(<BoardsTranscript runId="rL" live />)
+    act(() => {
+      phaseCb?.({ runId: 'rL', phase: 'writing', chapter: 21 })
+      draftCb?.({
+        runId: 'rL',
+        chapter: 0,
+        attemptId: 'attempt-000001',
+        seq: 1,
+        agent: 'writer',
+        stage: 'writing',
+        status: 'committed',
+        revision: 'sha256:a',
+        issueIds: [],
+      })
+      auditCb?.({
+        runId: 'rL',
+        report: {
+          reportId: 'a1',
+          generatedAt: '',
+          chapter: 21,
+          passed: false,
+          issues: [{
+            id: 'i1',
+            severity: 'warn',
+            dimension: '连续性',
+            description: '跳转到正文',
+            anchor: { matchQuality: 'exact', line: 2, charStart: 0, charEnd: 1 },
+          }],
+          summary: '',
+          generatedBy: {
+            agent: { name: 'auditor', version: '1' },
+            promptRef: { agent: 'auditor', version: '1', language: 'zh', domain: 'webnovel' },
+            model: 'm',
+            provider: 'p',
+          },
+        },
+      })
+      phaseCb?.({ runId: 'rL', phase: 'auditing', chapter: 21 })
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: '审读' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '跳正文' })).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: '跳正文' }))
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: '正文' })).toHaveClass('is-active'))
+    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-selected')
+    expect(screen.getByRole('button', { name: '回到直播' })).toBeInTheDocument()
+    await waitFor(() => expect(readAttempt).toHaveBeenCalledWith({ chapter: 0, attemptId: 'attempt-000001' }))
   })
 
   it('run end hides back-to-live and ignores further hints', async () => {

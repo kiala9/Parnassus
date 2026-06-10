@@ -139,7 +139,7 @@ export function ProseLines({ lines, flaggedLines = [], cursorOnLast = false, lin
         }${isChapterTitleLine ? ' tx-line-chapter-title' : ''}${inFrontmatter ? ' tx-line-plan-meta' : ''}${rendered.extraClass ? ` ${rendered.extraClass}` : ''}`
         return (
           <div key={i} className="tx-line-group">
-            <div className={cls} data-line={ln}>
+            <div className={cls} data-line={ln} data-tx-line={ln}>
               <span className="tx-line-no" aria-hidden="true">{ln}</span>
               <span className="tx-line-text">{rendered.node}</span>
             </div>
