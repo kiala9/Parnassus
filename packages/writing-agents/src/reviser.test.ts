@@ -74,6 +74,43 @@ function continuityPatchIssue(): AuditIssue {
   } as AuditIssue;
 }
 
+function productionContinuityPatchIssue(): AuditIssue {
+  return {
+    id: "ca-revise:cr-prod:issue-world-rule-violation-tiger-tally",
+    severity: "warn",
+    dimension: "连续性",
+    description: "虎符来源冲突\n青铜虎符在本章出现，但账本和书规未给出取得过程。",
+    suggestion: "补写青铜虎符如何进入林秋手中的过渡。",
+    evidence: [
+      "summary 第 20 章: 林秋尚未取得虎符",
+      "truth 第 21 章: 青铜虎符仍在库房",
+      "book_rules 第 1 章: 虎符不得凭空出现",
+    ].join("\n"),
+    module: "continuity",
+    majorCategory: "continuity",
+    repairLevel: "continuity_patch",
+    userAdded: true,
+    continuityPatchContext: {
+      reviewId: "cr-prod",
+      sourceIssueId: "issue-world-rule-violation-tiger-tally",
+      bridgeIssueId: "ca-revise:cr-prod:issue-world-rule-violation-tiger-tally",
+      kind: "world_rule_violation",
+      title: "虎符来源冲突",
+      description: "青铜虎符在本章出现，但账本和书规未给出取得过程。",
+      suggestedAction: "补写青铜虎符如何进入林秋手中的过渡。",
+      evidence: [
+        { chapter: 20, source: "summary", quote: "林秋尚未取得虎符" },
+        { chapter: 21, source: "truth", quote: "青铜虎符仍在库房" },
+        { chapter: 1, source: "book_rules", quote: "虎符不得凭空出现" },
+      ],
+      relatedFactIds: ["fact-tiger-tally"],
+      relatedHookIds: [],
+      recalledFactExcerpts: [{ id: "fact-tiger-tally", chapter: 21, text: "青铜虎符仍在库房" }],
+      tokenHints: ["章至", "至第", "青铜虎符"],
+    },
+  } as AuditIssue;
+}
+
 function cannedResponse(opts: {
   revisedText: string;
   includeEnd?: boolean;
@@ -366,6 +403,42 @@ describe("ReviserAgent — continuity patch micro-loop", () => {
       status: "passed",
       passedIssueIds: ["ca-revise:cr-1:ci-1"],
     });
+  });
+
+  it("runs the micro-loop when production continuity evidence anchors by token hints", async () => {
+    const { ctx, provider } = buildHarness();
+    let calls = 0;
+    provider.whenAgent("你是一位严谨的中文网文改稿编辑", () => {
+      calls += 1;
+      return cannedResponse({
+        revisedText: [
+          "开场。",
+          "林秋先从库房暗格取出青铜虎符，确认铜纹无误。",
+          "林秋摸到青铜虎符，掌心发凉。",
+          "第三段。",
+          "第四段。",
+        ].join("\n\n"),
+      });
+    });
+
+    const output = await new ReviserAgent().invoke({
+      mode: "auto",
+      chapterText: [
+        "开场。",
+        "林秋摸到青铜虎符，掌心发凉。",
+        "第三段。",
+        "第四段。",
+      ].join("\n\n"),
+      chapterNumber: 21,
+      chapterTitle: "虎符入手",
+      issues: [productionContinuityPatchIssue()],
+    }, ctx);
+
+    expect(calls).toBe(1);
+    expect(output.fixedIssueIds).toEqual([
+      "ca-revise:cr-prod:issue-world-rule-violation-tiger-tally",
+    ]);
+    expect(output.continuityPatchGuard?.status).toBe("passed");
   });
 
   it("strips stale continuationFrom before the ordinary subcall in mixed bundles", async () => {

@@ -35,6 +35,8 @@ type LocalityAnalysis =
       readonly detail: string;
     };
 
+const TOKEN_HINT_WINDOW_LIMIT = 3;
+
 export function locateContinuityPatchWindows(
   baselineText: string,
   issues: ReadonlyArray<AuditIssue>,
@@ -58,18 +60,34 @@ export function locateContinuityPatchWindows(
 
     const quotes = currentChapterQuotes(ctx);
     const hits = paragraphIndicesContainingAny(paragraphs, quotes);
-    if (hits.length === 0) {
-      unresolved.push(
-        unresolvedIssue(
-          issue,
-          "missing_current_chapter_anchor",
-          "当前章证据原文未匹配基准稿",
-        ),
-      );
+    if (hits.length > 0) {
+      windows.push(...mergeAnchorHits(issue.id, hits));
       continue;
     }
 
-    windows.push(...mergeAnchorHits(issue.id, hits));
+    const tokenWindows = tokenHintAnchorWindows(issue.id, ctx, paragraphs);
+    if (tokenWindows.length > 0) {
+      windows.push(...tokenWindows);
+      continue;
+    }
+
+    if (ctx.kind === "missing_transition" && paragraphs.length > 0) {
+      windows.push({
+        issueId: issue.id,
+        startParagraph: 0,
+        endParagraph: Math.min(2, paragraphs.length - 1),
+      });
+      continue;
+    }
+
+    unresolved.push(
+      unresolvedIssue(
+        issue,
+        "missing_current_chapter_anchor",
+        "当前章证据原文未匹配基准稿",
+      ),
+    );
+    continue;
   }
 
   return { windows, unresolved };
@@ -231,6 +249,33 @@ function paragraphIndicesContainingAny(
     }
   }
   return hits;
+}
+
+function tokenHintAnchorWindows(
+  issueId: string,
+  ctx: ContinuityPatchContext,
+  paragraphs: ReadonlyArray<string>,
+): PatchWindow[] {
+  // Old delegated contexts may still contain pre-F4 n-gram noise; re-delegation
+  // rebuilds clean entity hints. Keep this fallback deterministic and bounded
+  // so noisy hints cannot open the whole chapter.
+  const tokens = dedupeStrings(ctx.tokenHints.map((hint) => hint.trim()))
+    .filter((hint) => hint.length >= 2)
+    .sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+  const hits: number[] = [];
+  const seenHits = new Set<number>();
+  for (const token of tokens) {
+    for (const hit of paragraphIndicesContainingAny(paragraphs, [token])) {
+      if (seenHits.has(hit)) continue;
+      seenHits.add(hit);
+      hits.push(hit);
+    }
+    const windows = mergeAnchorHits(issueId, hits);
+    if (windows.length >= TOKEN_HINT_WINDOW_LIMIT) {
+      return windows.slice(0, TOKEN_HINT_WINDOW_LIMIT);
+    }
+  }
+  return mergeAnchorHits(issueId, hits).slice(0, TOKEN_HINT_WINDOW_LIMIT);
 }
 
 function mergeAnchorHits(issueId: string, hits: ReadonlyArray<number>): PatchWindow[] {

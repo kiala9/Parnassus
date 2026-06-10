@@ -43,8 +43,83 @@ describe("locateContinuityPatchWindows", () => {
     ]);
   });
 
+  it("falls back to token hint entity anchors when production evidence has no chapter quote", () => {
+    const text = [
+      "第一段。",
+      "林秋摸到青铜虎符，掌心发凉。",
+      "第三段。",
+      "第四段。",
+    ].join("\n\n");
+    const productionIssue = issue({
+      id: "ca-revise:cr-prod:issue-world-rule-violation-tiger-tally",
+      continuityPatchContext: {
+        ...issue().continuityPatchContext!,
+        sourceIssueId: "issue-world-rule-violation-tiger-tally",
+        bridgeIssueId: "ca-revise:cr-prod:issue-world-rule-violation-tiger-tally",
+        kind: "world_rule_violation",
+        evidence: [
+          { chapter: 20, source: "summary", quote: "林秋还未取得虎符" },
+          { chapter: 21, source: "truth", quote: "青铜虎符仍在库房" },
+          { chapter: 1, source: "book_rules", quote: "虎符不得凭空出现" },
+        ],
+        tokenHints: ["章至", "至第", "青铜虎符"],
+      },
+    });
+
+    const located = locateContinuityPatchWindows(text, [productionIssue]);
+
+    expect(located.unresolved).toEqual([]);
+    expect(located.windows).toEqual([
+      {
+        issueId: "ca-revise:cr-prod:issue-world-rule-violation-tiger-tally",
+        startParagraph: 1,
+        endParagraph: 1,
+      },
+    ]);
+  });
+
+  it("falls back to the opening paragraphs for missing_transition without entity hits", () => {
+    const text = [
+      "第一段。",
+      "第二段。",
+      "第三段。",
+      "第四段。",
+      "第五段。",
+    ].join("\n\n");
+    const transitionIssue = issue({
+      continuityPatchContext: {
+        ...issue().continuityPatchContext!,
+        kind: "missing_transition",
+        evidence: [
+          { chapter: 20, source: "summary", quote: "上一章仍在旧地点" },
+          { chapter: 21, source: "truth", quote: "位置变化缺少过渡" },
+        ],
+        tokenHints: ["不存在实体"],
+      },
+    });
+
+    const located = locateContinuityPatchWindows(text, [transitionIssue]);
+
+    expect(located.unresolved).toEqual([]);
+    expect(located.windows).toEqual([
+      { issueId: "ca-revise:cr-1:ci-1", startParagraph: 0, endParagraph: 2 },
+    ]);
+  });
+
   it("fails closed when no current-chapter anchor is found", () => {
-    const windows = locateContinuityPatchWindows("第一段。\n\n第二段。", [issue()]);
+    const productionIssue = issue({
+      continuityPatchContext: {
+        ...issue().continuityPatchContext!,
+        kind: "world_rule_violation",
+        evidence: [
+          { chapter: 20, source: "summary", quote: "上一章账本" },
+          { chapter: 21, source: "truth", quote: "事实账本" },
+          { chapter: 1, source: "book_rules", quote: "书规" },
+        ],
+        tokenHints: ["不存在实体"],
+      },
+    });
+    const windows = locateContinuityPatchWindows("第一段。\n\n第二段。", [productionIssue]);
 
     expect(windows.unresolved).toEqual([
       expect.objectContaining({
