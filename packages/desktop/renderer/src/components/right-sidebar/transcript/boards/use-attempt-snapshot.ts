@@ -1,4 +1,4 @@
-// Permanent per-(chapter, attemptId) snapshot cache. Attempt content is
+// Permanent per-(bookId, chapter, attemptId) snapshot cache. Attempt content is
 // immutable (DraftStore attempts are write-once), so a successful fetch is
 // cached forever at module scope; failures are NOT cached (retry on remount).
 // Legacy synthetic ids (legacy-*) have no DraftStore entity — never fetched.
@@ -20,13 +20,14 @@ const IDLE: SnapshotState = { state: 'idle', lines: null }
 
 const emit = (): void => { for (const fn of subs) fn() }
 const sub = (fn: () => void): (() => void) => { subs.add(fn); return () => { subs.delete(fn) } }
-const keyOf = (chapter: number, attemptId: string): string => `${chapter}::${attemptId}`
+const keyOf = (bookId: string, chapter: number, attemptId: string): string =>
+  `${bookId}::${chapter}::${attemptId}`
 const fetchable = (attemptId: string | null): attemptId is string =>
   attemptId !== null && attemptId.length > 0 && !attemptId.startsWith('legacy-')
 
-function snapshotFor(chapter: number, attemptId: string | null): SnapshotState {
+function snapshotFor(bookId: string, chapter: number, attemptId: string | null): SnapshotState {
   if (!fetchable(attemptId)) return IDLE
-  const key = keyOf(chapter, attemptId)
+  const key = keyOf(bookId, chapter, attemptId)
   const hit = cache.get(key)
   if (hit) {
     const existing = stateByKey.get(key)
@@ -57,15 +58,15 @@ export function __resetSnapshotCache(): void {
   emit()
 }
 
-async function fetchSnapshot(chapter: number, attemptId: string): Promise<void> {
-  const key = keyOf(chapter, attemptId)
+async function fetchSnapshot(bookId: string, chapter: number, attemptId: string): Promise<void> {
+  const key = keyOf(bookId, chapter, attemptId)
   if (cache.has(key) || pending.has(key)) return
   pending.add(key)
   errors.delete(key)
   stateByKey.delete(key)
   emit()
   try {
-    const res = await window.muses?.drafts?.readAttempt({ chapter, attemptId })
+    const res = await window.muses?.drafts?.readAttempt({ bookId, chapter, attemptId })
     if (res) {
       const lines = res.text.replace(/\n$/, '').split('\n')
       cache.set(key, lines)
@@ -83,14 +84,14 @@ async function fetchSnapshot(chapter: number, attemptId: string): Promise<void> 
   }
 }
 
-export function useAttemptSnapshot(chapter: number, attemptId: string | null): SnapshotState {
+export function useAttemptSnapshot(bookId: string, chapter: number, attemptId: string | null): SnapshotState {
   const snap = useSyncExternalStore(
     sub,
-    () => snapshotFor(chapter, attemptId),
-    () => snapshotFor(chapter, attemptId),
+    () => snapshotFor(bookId, chapter, attemptId),
+    () => snapshotFor(bookId, chapter, attemptId),
   )
   useEffect(() => {
-    if (fetchable(attemptId)) void fetchSnapshot(chapter, attemptId)
-  }, [chapter, attemptId])
+    if (fetchable(attemptId)) void fetchSnapshot(bookId, chapter, attemptId)
+  }, [bookId, chapter, attemptId])
   return snap
 }

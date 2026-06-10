@@ -19,6 +19,7 @@ beforeEach(() => {
 afterEach(cleanup)
 
 const proseBoardProps = {
+  bookId: 'book-1',
   chapter: 21,
   live: false,
   selectedAttemptId: null as string | null,
@@ -83,6 +84,7 @@ describe('board content (presentational)', () => {
 
   const minimalView = (over: Partial<BoardsView> = {}): BoardsView => ({
     runId: 'r1',
+    bookId: 'book-1',
     chapter: 21,
     status: 'running',
     plan: { blocks: [] },

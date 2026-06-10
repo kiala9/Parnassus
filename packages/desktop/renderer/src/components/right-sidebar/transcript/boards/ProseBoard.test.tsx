@@ -42,6 +42,7 @@ describe('ProseBoard three states', () => {
           streamingAttemptId: 'attempt-000001',
           attemptText: { 'attempt-000001': ['雨落下', '第二行'] },
         })}
+        bookId="book-1"
         chapter={21}
         live
         selectedAttemptId={null}
@@ -84,6 +85,7 @@ describe('ProseBoard three states', () => {
             ],
           },
         })}
+        bookId="book-1"
         chapter={21}
         live
         selectedAttemptId={null}
@@ -91,7 +93,11 @@ describe('ProseBoard three states', () => {
       />,
     )
 
-    await waitFor(() => expect(readAttempt).toHaveBeenCalledWith({ chapter: 21, attemptId: 'attempt-000001' }))
+    await waitFor(() => expect(readAttempt).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      chapter: 21,
+      attemptId: 'attempt-000001',
+    }))
     await waitFor(() => expect(screen.getByText('基线第一行')).toBeInTheDocument())
     expect(screen.getByText('行内改动')).toBeInTheDocument()
     expect(screen.getByText('未定位改动')).toBeInTheDocument()
@@ -124,6 +130,7 @@ describe('ProseBoard three states', () => {
             }],
           },
         })}
+        bookId="book-1"
         chapter={21}
         live={false}
         selectedAttemptId="attempt-000002"
@@ -168,6 +175,7 @@ describe('ProseBoard three states', () => {
     const { rerender } = render(
       <ProseBoard
         prose={prose}
+        bookId="book-1"
         chapter={21}
         live={false}
         selectedAttemptId={null}
@@ -181,6 +189,7 @@ describe('ProseBoard three states', () => {
     rerender(
       <ProseBoard
         prose={prose}
+        bookId="book-1"
         chapter={21}
         live={false}
         selectedAttemptId="attempt-000002"
@@ -188,7 +197,11 @@ describe('ProseBoard three states', () => {
       />,
     )
 
-    await waitFor(() => expect(readAttempt).toHaveBeenCalledWith({ chapter: 21, attemptId: 'attempt-000002' }))
+    await waitFor(() => expect(readAttempt).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      chapter: 21,
+      attemptId: 'attempt-000002',
+    }))
     expect(screen.getByText('本稿改动 1 处')).toBeInTheDocument()
     const collapsedBody = document.querySelector('.tx-op-collapsed-body')
     expect(collapsedBody?.textContent).toContain('已折叠改动')

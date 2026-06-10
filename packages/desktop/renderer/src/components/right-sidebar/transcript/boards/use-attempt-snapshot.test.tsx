@@ -4,8 +4,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { useAttemptSnapshot, __resetSnapshotCache } from './use-attempt-snapshot'
 
-function Probe({ chapter, attemptId }: { chapter: number; attemptId: string | null }) {
-  const snap = useAttemptSnapshot(chapter, attemptId)
+function Probe({ bookId = 'book-1', chapter, attemptId }: { bookId?: string; chapter: number; attemptId: string | null }) {
+  const snap = useAttemptSnapshot(bookId, chapter, attemptId)
   return <span data-testid="s">{snap.state}:{snap.lines?.join('|') ?? ''}</span>
 }
 
@@ -26,6 +26,30 @@ describe('useAttemptSnapshot', () => {
     render(<Probe chapter={21} attemptId="attempt-000001" />)
     expect(screen.getByTestId('s').textContent).toBe('ready:第一行|第二行')
     expect(readAttempt).toHaveBeenCalledTimes(1)
+    expect(readAttempt).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      chapter: 21,
+      attemptId: 'attempt-000001',
+    })
+  })
+
+  it('keys the permanent cache by bookId as well as chapter and attempt', async () => {
+    readAttempt
+      .mockResolvedValueOnce({ attemptId: 'attempt-000001', revision: 'sha256:a', text: '书一' })
+      .mockResolvedValueOnce({ attemptId: 'attempt-000001', revision: 'sha256:b', text: '书二' })
+
+    const first = render(<Probe bookId="book-1" chapter={21} attemptId="attempt-000001" />)
+    await waitFor(() => expect(screen.getByTestId('s').textContent).toBe('ready:书一'))
+    first.unmount()
+    render(<Probe bookId="book-2" chapter={21} attemptId="attempt-000001" />)
+    await waitFor(() => expect(screen.getByTestId('s').textContent).toBe('ready:书二'))
+
+    expect(readAttempt).toHaveBeenCalledTimes(2)
+    expect(readAttempt).toHaveBeenNthCalledWith(2, {
+      bookId: 'book-2',
+      chapter: 21,
+      attemptId: 'attempt-000001',
+    })
   })
 
   it('reports error state on IPC failure and does not cache the failure', async () => {

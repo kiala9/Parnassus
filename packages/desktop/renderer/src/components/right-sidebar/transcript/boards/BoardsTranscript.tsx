@@ -88,6 +88,7 @@ export function BoardsTranscript({
           prose: (
             <ProseBoard
               prose={view.prose}
+              bookId={view.bookId}
               chapter={view.chapter}
               live={live}
               selectedAttemptId={selectedAttemptId}

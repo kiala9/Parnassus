@@ -134,7 +134,11 @@ describe('BoardsTranscript', () => {
     await waitFor(() => expect(screen.getByRole('tab', { name: '正文' })).toHaveClass('is-active'))
     expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-selected')
     expect(screen.getByRole('button', { name: '回到直播' })).toBeInTheDocument()
-    await waitFor(() => expect(readAttempt).toHaveBeenCalledWith({ chapter: 0, attemptId: 'attempt-000001' }))
+    await waitFor(() => expect(readAttempt).toHaveBeenCalledWith({
+      bookId: '',
+      chapter: 0,
+      attemptId: 'attempt-000001',
+    }))
   })
 
   it('run end hides back-to-live and ignores further hints', async () => {

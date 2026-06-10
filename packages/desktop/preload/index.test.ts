@@ -108,8 +108,9 @@ describe('preload drafts bridge surface', () => {
 
   it('drafts.readAttempt invokes the drafts:read-attempt channel', async () => {
     invoke.mockClear()
-    await exposed.muses.drafts.readAttempt({ chapter: 12, attemptId: 'attempt-000001' })
+    await exposed.muses.drafts.readAttempt({ bookId: 'book-1', chapter: 12, attemptId: 'attempt-000001' })
     expect(invoke).toHaveBeenCalledWith('drafts:read-attempt', {
+      bookId: 'book-1',
       chapter: 12,
       attemptId: 'attempt-000001',
     })

@@ -21,9 +21,13 @@ function assertChapter(chapter: number): void {
 
 export function handleDraftsReadAttempt(
   rootDir: string,
+  activeBookId: string,
   input: IpcRequest['drafts:read-attempt'],
   store: DraftStore = new FsDraftStore({ rootDir }),
 ): IpcResponse['drafts:read-attempt'] {
+  if (input.bookId !== activeBookId) {
+    throw new Error(`drafts:read-attempt: no active book matching ${input.bookId}`)
+  }
   assertChapter(input.chapter)
   assertSafeAttemptId(input.attemptId)
   const pinned = store.readAttempt(input.chapter, input.attemptId)

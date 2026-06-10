@@ -675,7 +675,7 @@ export interface IpcRequest {
   // P6-3a: run archive reads
   'runs:list':                void
   'runs:read':                { runId: string }
-  'drafts:read-attempt':      { chapter: number; attemptId: string }
+  'drafts:read-attempt':      { bookId: string; chapter: number; attemptId: string }
 
   // Gate-state persistence Ship 2: unsubmitted gate UI drafts
   'gate-draft:read':          { runId: string }
@@ -914,6 +914,7 @@ export interface RendererEvents {
     runId: string
     phase: string                            // PipelinePhase as string
     chapter: number | null
+    seq?: number
   }
   'event:composer-context': {
     runId: string
@@ -977,6 +978,7 @@ export interface RendererEvents {
   'event:run-staged': {
     runId: string
     chapter: number
+    seq?: number
   } & RunStagedInfo
   'event:staged-outline-claimed': {
     runId: string
@@ -990,6 +992,7 @@ export interface RendererEvents {
   'event:stage-retry-started': {
     runId: string
     chapter: number
+    seq?: number
     stage: string
     previousAttempt: number
     nextAttempt: number
@@ -997,6 +1000,7 @@ export interface RendererEvents {
   'event:stage-resume-started': {
     runId: string
     chapter: number
+    seq?: number
     stage: string
     attempt: number
     degraded: boolean
@@ -1146,6 +1150,7 @@ export interface RendererEvents {
   'event:pipeline-audit-report': {
     runId: string
     report: AuditReport
+    seq?: number
   }
 
   // P5-5 — OAuth progress strip in ProviderForm

@@ -37,6 +37,7 @@ export interface RunRecorderOptions {
   /** schedule a flush; default setTimeout(fn, 33). Injectable for tests. */
   readonly scheduleFlush?: (fn: () => void) => NodeJS.Timeout
   readonly clearFlush?: (h: NodeJS.Timeout) => void
+  readonly initialSeq?: number
 }
 
 interface PendingSeg {
@@ -88,6 +89,7 @@ export class RunRecorder {
     }
     this.store = options.store
     this.startedAt = options.startedAt ?? this.o.now()
+    this.seq = Math.max(0, options.initialSeq ?? 0)
   }
 
   private rel(): number {
@@ -157,10 +159,23 @@ export class RunRecorder {
 
   auditReport(report: AuditReport): void {
     this.flush()
+    const seq = this.seq++
     this.append({ type: 'audit-report', t: this.rel(), report })
     this.safeBroadcast('event:pipeline-audit-report', {
       runId: this.o.runId,
       report,
+      seq,
+    })
+  }
+
+  phaseChanged(input: { phase: string; chapter: number | null }): void {
+    this.flush()
+    const seq = this.seq++
+    this.safeBroadcast('event:pipeline-phase', {
+      runId: this.o.runId,
+      phase: input.phase,
+      chapter: input.chapter,
+      seq,
     })
   }
 
@@ -341,10 +356,17 @@ export class RunRecorder {
     totals: { tokens: { prompt: number; completion: number }; cost: number; durationMs: number },
   ): void {
     this.flush()
+    const seq = this.seq++
     this.append({
       type: 'run-staged',
       t: this.rel(),
       runId: this.o.runId,
+      ...staged,
+    })
+    this.safeBroadcast('event:run-staged', {
+      runId: this.o.runId,
+      chapter: this.o.chapter,
+      seq,
       ...staged,
     })
     this.append({ type: 'run-ended', t: this.rel(), terminated: 'staged', totals })
@@ -374,6 +396,8 @@ export class RunRecorder {
   }
 
   reopenForRetry(input: { stage: string; previousAttempt: number; nextAttempt: number }): void {
+    this.flush()
+    const seq = this.seq++
     this.append({
       type: 'stage-retry-started',
       t: this.rel(),
@@ -381,6 +405,49 @@ export class RunRecorder {
       stage: input.stage,
       previousAttempt: input.previousAttempt,
       nextAttempt: input.nextAttempt,
+    })
+    this.safeBroadcast('event:stage-retry-started', {
+      runId: this.o.runId,
+      chapter: this.o.chapter,
+      seq,
+      stage: input.stage,
+      previousAttempt: input.previousAttempt,
+      nextAttempt: input.nextAttempt,
+    })
+    try {
+      this.store.finalizeRun({
+        runId: this.o.runId,
+        chapter: this.o.chapter,
+        bookId: this.o.bookId,
+        ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
+        ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
+        startedAt: this.startedAt,
+        status: 'running',
+        recordingComplete: this.recordingComplete,
+      })
+    } catch {
+      this.recordingComplete = false
+    }
+  }
+
+  reopenForResume(input: { stage: string; attempt: number; degraded: boolean }): void {
+    this.flush()
+    const seq = this.seq++
+    this.append({
+      type: 'stage-resume-started',
+      t: this.rel(),
+      runId: this.o.runId,
+      stage: input.stage,
+      attempt: input.attempt,
+      degraded: input.degraded,
+    })
+    this.safeBroadcast('event:stage-resume-started', {
+      runId: this.o.runId,
+      chapter: this.o.chapter,
+      seq,
+      stage: input.stage,
+      attempt: input.attempt,
+      degraded: input.degraded,
     })
     try {
       this.store.finalizeRun({

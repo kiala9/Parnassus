@@ -27,6 +27,12 @@ describe('P6-3a IPC contract', () => {
       ok: boolean
       error?: string
     }>()
+    expectTypeOf<RendererEvents['event:pipeline-phase']>().toMatchTypeOf<{
+      runId: string
+      phase: string
+      chapter: number | null
+      seq?: number
+    }>()
     expectTypeOf<IpcResponse['runs:list']>().toMatchTypeOf<RunIndexEntry[]>()
     expectTypeOf<IpcRequest['runs:read']>().toMatchTypeOf<{ runId: string }>()
     expectTypeOf<IpcResponse['runs:read']>().toMatchTypeOf<{
@@ -34,6 +40,7 @@ describe('P6-3a IPC contract', () => {
       events: RunArchiveEvent[]
     }>()
     expectTypeOf<IpcRequest['drafts:read-attempt']>().toEqualTypeOf<{
+      bookId: string
       chapter: number
       attemptId: string
     }>()
@@ -66,6 +73,7 @@ describe('P6-3a IPC contract', () => {
     expectTypeOf<RendererEvents['event:run-staged']>().toMatchTypeOf<{
       runId: string
       chapter: number
+      seq?: number
       phase: string
       recoverable: boolean
       availableActions: Array<'resume' | 'retry' | 'release' | 'purge'>
@@ -78,6 +86,7 @@ describe('P6-3a IPC contract', () => {
     expectTypeOf<RendererEvents['event:stage-retry-started']>().toMatchTypeOf<{
       runId: string
       chapter: number
+      seq?: number
       stage: string
       previousAttempt: number
       nextAttempt: number
@@ -85,9 +94,15 @@ describe('P6-3a IPC contract', () => {
     expectTypeOf<RendererEvents['event:stage-resume-started']>().toMatchTypeOf<{
       runId: string
       chapter: number
+      seq?: number
       stage: string
       attempt: number
       degraded: boolean
+    }>()
+    expectTypeOf<RendererEvents['event:pipeline-audit-report']>().toMatchTypeOf<{
+      runId: string
+      report: unknown
+      seq?: number
     }>()
     expectTypeOf<RendererEvents['event:stage-released']>().toMatchTypeOf<{
       runId: string

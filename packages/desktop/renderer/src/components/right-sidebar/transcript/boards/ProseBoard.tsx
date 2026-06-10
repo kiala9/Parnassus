@@ -22,6 +22,7 @@ export { resolveViewport } from './prose-viewport'
 
 export function ProseBoard({
   prose,
+  bookId,
   chapter,
   live,
   selectedAttemptId,
@@ -30,6 +31,7 @@ export function ProseBoard({
   onScrollTargetClear,
 }: {
   prose: BoardsView['prose']
+  bookId: string
   chapter: number
   live: boolean
   selectedAttemptId: string | null
@@ -40,7 +42,7 @@ export function ProseBoard({
   const boardRef = useRef<HTMLDivElement>(null)
   const resolution = resolveViewport(prose, selectedAttemptId)
   const fetchId = snapshotAttemptId(prose, resolution.viewportAttemptId)
-  const snapshot = useAttemptSnapshot(chapter, fetchId)
+  const snapshot = useAttemptSnapshot(bookId, chapter, fetchId)
 
   const buffered = resolution.viewportAttemptId
     ? prose.attemptText[resolution.viewportAttemptId]

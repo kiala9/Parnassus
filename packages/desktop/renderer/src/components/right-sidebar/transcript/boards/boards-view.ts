@@ -74,6 +74,7 @@ export type BoardId = 'plan' | 'prose' | 'review'
 
 export interface BoardsView {
   runId: string
+  bookId: string
   chapter: number
   status: RunMeta['status']
   staged?: RunStagedInfo
@@ -103,6 +104,7 @@ export interface BoardsView {
 function emptyView(meta: RunMeta): BoardsView {
   return {
     runId: meta.runId,
+    bookId: meta.bookId,
     chapter: meta.chapter,
     status: meta.status,
     ...(meta.status !== 'purged' && meta.staged ? { staged: meta.staged } : {}),

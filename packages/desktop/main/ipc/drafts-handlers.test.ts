@@ -33,7 +33,8 @@ describe('drafts handlers', () => {
       text: '正文',
     })
 
-    expect(handleDraftsReadAttempt(rootDir, {
+    expect(handleDraftsReadAttempt(rootDir, 'book-1', {
+      bookId: 'book-1',
       chapter: 12,
       attemptId: pinned.attemptId,
     })).toEqual({
@@ -52,7 +53,8 @@ describe('drafts handlers', () => {
     })
     store.createWriterAttempt({ runId: 'run-1', chapter: 12, text: '正文' })
 
-    expect(() => handleDraftsReadAttempt(rootDir, {
+    expect(() => handleDraftsReadAttempt(rootDir, 'book-1', {
+      bookId: 'book-1',
       chapter: 12,
       attemptId: 'attempt-999999',
     })).toThrow(/no attempt attempt-999999/)
@@ -61,9 +63,30 @@ describe('drafts handlers', () => {
   it('drafts:read-attempt rejects unsafe attempt ids before reading disk', () => {
     const rootDir = bookRoot()
 
-    expect(() => handleDraftsReadAttempt(rootDir, {
+    expect(() => handleDraftsReadAttempt(rootDir, 'book-1', {
+      bookId: 'book-1',
       chapter: 12,
       attemptId: '../attempt-000001',
     })).toThrow(/unsafe attemptId/)
+  })
+
+  it('drafts:read-attempt rejects a bookId that does not match the active book', () => {
+    const rootDir = bookRoot()
+    const store = new FsDraftStore({
+      rootDir,
+      now: () => '2026-06-10T00:00:00.000Z',
+      nextId: () => 'attempt-000001',
+    })
+    const pinned = store.createWriterAttempt({
+      runId: 'run-1',
+      chapter: 12,
+      text: '正文',
+    })
+
+    expect(() => handleDraftsReadAttempt(rootDir, 'book-1', {
+      bookId: 'other-book',
+      chapter: 12,
+      attemptId: pinned.attemptId,
+    }, store)).toThrow(/no active book matching other-book/)
   })
 })

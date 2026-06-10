@@ -971,7 +971,7 @@ export function registerPipelineHandlers(
     ): Promise<IpcResponse['drafts:read-attempt']> => {
       const current = bookManager.getCurrent()
       if (!current) throw new Error('no active book')
-      return handleDraftsReadAttempt(current.summary.path, input)
+      return handleDraftsReadAttempt(current.summary.path, current.summary.bookId, input)
     },
   )
 
@@ -2292,21 +2292,12 @@ function launchRecoveryRun(args: {
   bookManager.markRunInFlight(true)
 
   let focusedWindow: BrowserWindow | null = null
-  const safeBroadcastRecovery = <T extends keyof RendererEvents>(
-    channel: T,
-    payload: RendererEvents[T],
-  ): void => {
-    try {
-      broadcast(focusedWindow, channel, payload)
-    } catch {
-      // UI recovery notifications are best-effort; archive boundaries must stand.
-    }
-  }
   try {
     focusedWindow = BrowserWindow.getFocusedWindow()
       ?? BrowserWindow.getAllWindows()[0]
       ?? null
     const internals = args.current.pipeline as unknown as PipelineInternals
+    const initialSeq = internals.runArchiveStore.readEvents(runId).length
     const recorder = new RunRecorder({
       runId,
       chapter: meta.chapter,
@@ -2314,6 +2305,7 @@ function launchRecoveryRun(args: {
       store: internals.runArchiveStore,
       broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
       startedAt: meta.startedAt,
+      initialSeq,
       ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
       ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride } : {}),
     })
@@ -2325,35 +2317,8 @@ function launchRecoveryRun(args: {
         previousAttempt: args.previousAttempt,
         nextAttempt: args.nextAttempt,
       })
-      safeBroadcastRecovery('event:stage-retry-started', {
-        runId,
-        chapter: meta.chapter,
-        stage: args.fromStage,
-        previousAttempt: args.previousAttempt,
-        nextAttempt: args.nextAttempt,
-      })
     } else {
-      internals.runArchiveStore.finalizeRun({
-        runId,
-        chapter: meta.chapter,
-        bookId: meta.bookId,
-        ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
-        ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride } : {}),
-        startedAt: meta.startedAt,
-        status: 'running',
-        recordingComplete: meta.recordingComplete,
-      })
-      internals.runArchiveStore.appendEvent(runId, {
-        type: 'stage-resume-started',
-        t: 0,
-        runId,
-        stage: args.fromStage,
-        attempt: args.nextAttempt,
-        degraded: args.preRunEvent.degraded,
-      })
-      safeBroadcastRecovery('event:stage-resume-started', {
-        runId,
-        chapter: meta.chapter,
+      recorder.reopenForResume({
         stage: args.fromStage,
         attempt: args.nextAttempt,
         degraded: args.preRunEvent.degraded,
@@ -2496,11 +2461,15 @@ export async function runFullChapter(
     flushStageExit(event.from)
     activeStage = event.to
     activeRecorder?.stageEntered(event.to, agentForPhase(event.to))
-    broadcast(win, 'event:pipeline-phase', {
-      runId,
-      phase: event.to,
-      chapter: event.chapter ?? null,
-    })
+    if (activeRecorder) {
+      activeRecorder.phaseChanged({ phase: event.to, chapter: event.chapter ?? null })
+    } else {
+      broadcast(win, 'event:pipeline-phase', {
+        runId,
+        phase: event.to,
+        chapter: event.chapter ?? null,
+      })
+    }
   })
   const unsubscribeComposerContext = internals.bus.on(
     'pipeline.composerContext',
@@ -3339,12 +3308,15 @@ export async function runFullChapter(
           runId,
           input.chapter,
         )
-        activeRecorder?.stage(infoWithGateSurface, totals)
-        broadcast(win, 'event:run-staged', {
-          runId,
-          chapter: input.chapter,
-          ...infoWithGateSurface,
-        })
+        if (activeRecorder) {
+          activeRecorder.stage(infoWithGateSurface, totals)
+        } else {
+          broadcast(win, 'event:run-staged', {
+            runId,
+            chapter: input.chapter,
+            ...infoWithGateSurface,
+          })
+        }
       }
     } finally {
       activeRecorder = null

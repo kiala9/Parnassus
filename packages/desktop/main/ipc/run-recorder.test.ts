@@ -367,6 +367,56 @@ describe('RunRecorder', () => {
     expect(archivedAttempt).toMatchObject({ seq: 2 })
   })
 
+  it('uses one monotonic seq stream for non-stream live mirror events', () => {
+    const { broadcasts, rec } = setup()
+    rec.begin()
+
+    rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: '正文' })
+    rec.phaseChanged({ phase: 'auditing', chapter: 12 })
+    rec.auditReport(auditReport)
+    rec.stage({
+      reason: 'stage-error',
+      phase: 'auditing',
+      recoverable: true,
+      availableActions: ['retry', 'purge'],
+    }, { tokens: { prompt: 1, completion: 1 }, cost: 0, durationMs: 100 })
+    rec.reopenForRetry({ stage: 'auditing', previousAttempt: 1, nextAttempt: 2 })
+    rec.reopenForResume({ stage: 'auditing', attempt: 2, degraded: true })
+
+    const seqs = broadcasts
+      .filter((b) => [
+        'event:pipeline-stream',
+        'event:pipeline-phase',
+        'event:pipeline-audit-report',
+        'event:run-staged',
+        'event:stage-retry-started',
+        'event:stage-resume-started',
+      ].includes(b.channel))
+      .map((b) => (b.payload as { seq?: number }).seq)
+    expect(seqs).toEqual([0, 1, 2, 3, 4, 5])
+  })
+
+  it('can resume live seq above archived events when reopening a staged run', () => {
+    const store = new InMemoryRunArchiveStore()
+    const broadcasts: Array<{ channel: string; payload: unknown }> = []
+    const rec = new RunRecorder({
+      runId: 'r-reopen',
+      chapter: 12,
+      bookId: 'b1',
+      store,
+      broadcast: (channel, payload) => broadcasts.push({ channel, payload }),
+      now: () => 1000,
+      initialSeq: 9,
+    })
+
+    rec.reopenForRetry({ stage: 'auditing', previousAttempt: 1, nextAttempt: 2 })
+
+    expect(broadcasts).toContainEqual({
+      channel: 'event:stage-retry-started',
+      payload: expect.objectContaining({ runId: 'r-reopen', seq: 9 }),
+    })
+  })
+
   it('store write failure does NOT throw out of record()', () => {
     const { rec } = setup()
     rec.begin()
