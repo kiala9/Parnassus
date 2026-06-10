@@ -60,7 +60,7 @@ describe("evaluateContinuityPatchGuard", () => {
     const before = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。"].join("\n\n");
     const after = [
       "第一段。",
-      "林秋从桥头绕到灶膛后，蹲下屏住气。",
+      "林秋从桥头绕到灶膛后，确认她已蹲在灶膛后，屏住气。",
       "第三段。",
     ].join("\n\n");
     const located = locateContinuityPatchWindows(before, [issue()]);
@@ -158,7 +158,7 @@ describe("evaluateContinuityPatchGuard", () => {
     ].join("\n\n");
     const after = [
       "他低声道——别怕，不是我，是她。",
-      "林秋从桥头绕到灶膛后，屏住气。",
+      "林秋从桥头绕到灶膛后，确认她已蹲在灶膛后，屏住气。",
       "第三段。",
     ].join("\n\n");
     const located = locateContinuityPatchWindows(before, [issue()]);
@@ -299,5 +299,104 @@ describe("evaluateContinuityPatchGuard", () => {
         }),
       ]),
     );
+  });
+
+  it("treats malformed continuityPatchContext as missing frozen context", () => {
+    const malformed = issue({
+      continuityPatchContext: {
+        reviewId: "cr-1",
+        sourceIssueId: "ci-1",
+      } as unknown as AuditIssue["continuityPatchContext"],
+    });
+
+    const located = locateContinuityPatchWindows("第一段。\n\n第二段。", [malformed]);
+
+    expect(located.unresolved).toEqual([
+      expect.objectContaining({
+        issueId: "ca-revise:cr-1:ci-1",
+        reason: "missing_frozen_context",
+      }),
+    ]);
+  });
+
+  it("passes when one issue has two distant anchors and the patch lands on the second anchor", () => {
+    const multiAnchor = issue({
+      continuityPatchContext: {
+        ...issue().continuityPatchContext!,
+        evidence: [
+          { chapter: 22, source: "chapter", quote: "她仍在桥头" },
+          { chapter: 22, source: "chapter", quote: "她已蹲在灶膛后" },
+        ],
+      },
+    });
+    const before = [
+      "开场。",
+      "她仍在桥头，听见雨声。",
+      "中段。",
+      "雨势压低屋檐。",
+      "她已蹲在灶膛后，屏住气。",
+      "收束。",
+    ].join("\n\n");
+    const after = [
+      "开场。",
+      "她仍在桥头，听见雨声。",
+      "中段。",
+      "雨势压低屋檐。",
+      "林秋从桥头绕到灶膛后，确认她已蹲在灶膛后，屏住气。",
+      "收束。",
+    ].join("\n\n");
+    const located = locateContinuityPatchWindows(before, [multiAnchor]);
+
+    const result = evaluateContinuityPatchGuard({
+      beforeText: before,
+      afterText: after,
+      issues: [multiAnchor],
+      located,
+    });
+
+    expect(located.windows).toEqual([
+      { issueId: "ca-revise:cr-1:ci-1", startParagraph: 1, endParagraph: 1 },
+      { issueId: "ca-revise:cr-1:ci-1", startParagraph: 4, endParagraph: 4 },
+    ]);
+    expect(result.status).toBe("passed");
+  });
+
+  it("fails when the anchor evidence quote is removed on the first attempt", () => {
+    const before = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。"].join("\n\n");
+    const after = ["第一段。", "林秋从桥头绕到灶膛边，压低呼吸。", "第三段。"].join("\n\n");
+    const located = locateContinuityPatchWindows(before, [issue()]);
+
+    const result = evaluateContinuityPatchGuard({
+      beforeText: before,
+      afterText: after,
+      issues: [issue()],
+      located,
+    });
+
+    expect(result.status).toBe("unresolved");
+    expect(result.unresolved).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reason: "structural_tripwire",
+          detail: expect.stringContaining("锚点段被整段替换"),
+        }),
+      ]),
+    );
+  });
+
+  it("allows anchor replacement when retry explicitly permits it", () => {
+    const before = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。"].join("\n\n");
+    const after = ["第一段。", "林秋从桥头绕到灶膛边，压低呼吸。", "第三段。"].join("\n\n");
+    const located = locateContinuityPatchWindows(before, [issue()]);
+
+    const result = evaluateContinuityPatchGuard({
+      beforeText: before,
+      afterText: after,
+      issues: [issue()],
+      located,
+      allowAnchorReplacement: true,
+    });
+
+    expect(result.status).toBe("passed");
   });
 });

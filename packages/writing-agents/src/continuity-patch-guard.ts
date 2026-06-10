@@ -1,7 +1,9 @@
-import type {
-  AuditIssue,
-  ContinuityPatchGuardResult,
-  ContinuityPatchUnresolvedReason,
+import {
+  ContinuityPatchContextSchema,
+  type AuditIssue,
+  type ContinuityPatchContext,
+  type ContinuityPatchGuardResult,
+  type ContinuityPatchUnresolvedReason,
 } from "@muses/writing-contracts";
 
 export interface PatchWindow {
@@ -42,7 +44,7 @@ export function locateContinuityPatchWindows(
   const unresolved: ContinuityPatchGuardResult["unresolved"] = [];
 
   for (const issue of issues) {
-    const ctx = issue.continuityPatchContext;
+    const ctx = continuityPatchContextForIssue(issue);
     if (!ctx) {
       unresolved.push(
         unresolvedIssue(
@@ -54,14 +56,9 @@ export function locateContinuityPatchWindows(
       continue;
     }
 
-    const quotes = ctx.evidence
-      .filter(
-        (evidence): evidence is typeof evidence & { readonly quote: string } =>
-          evidence.source === "chapter" && typeof evidence.quote === "string",
-      )
-      .map((evidence) => evidence.quote);
-    const hit = firstParagraphContainingAny(paragraphs, quotes);
-    if (hit === -1) {
+    const quotes = currentChapterQuotes(ctx);
+    const hits = paragraphIndicesContainingAny(paragraphs, quotes);
+    if (hits.length === 0) {
       unresolved.push(
         unresolvedIssue(
           issue,
@@ -72,7 +69,7 @@ export function locateContinuityPatchWindows(
       continue;
     }
 
-    windows.push({ issueId: issue.id, startParagraph: hit, endParagraph: hit });
+    windows.push(...mergeAnchorHits(issue.id, hits));
   }
 
   return { windows, unresolved };
@@ -83,6 +80,7 @@ export function evaluateContinuityPatchGuard(input: {
   readonly afterText: string;
   readonly issues: ReadonlyArray<AuditIssue>;
   readonly located: LocatedContinuityPatchWindows;
+  readonly allowAnchorReplacement?: boolean;
 }): ContinuityPatchGuardResult {
   const unresolved: ContinuityPatchGuardResult["unresolved"] = [
     ...input.located.unresolved,
@@ -104,23 +102,25 @@ export function evaluateContinuityPatchGuard(input: {
 
   for (const issue of input.issues) {
     if (unresolved.some((entry) => entry.issueId === issue.id)) continue;
-    const span = locality.status === "passed"
-      ? locality.mutableSpans.find((candidate) => candidate.issueId === issue.id)
+    const ctx = continuityPatchContextForIssue(issue);
+    if (!ctx) {
+      unresolved.push(
+        unresolvedIssue(issue, "missing_frozen_context", "缺少冻结的 continuityPatchContext"),
+      );
+      continue;
+    }
+    const spans = locality.status === "passed"
+      ? locality.mutableSpans.filter((candidate) => candidate.issueId === issue.id)
       : undefined;
-    if (!span) {
+    if (!spans || spans.length === 0) {
       unresolved.push(
         unresolvedIssue(issue, "missing_current_chapter_anchor", "未找到当前章定位窗口"),
       );
       continue;
     }
 
-    const beforeWindow = before
-      .slice(span.beforeStartParagraph, span.beforeEndParagraph + 1)
-      .join("\n");
-    const afterWindow = after
-      .slice(span.afterStartParagraph, span.afterEndParagraph + 1)
-      .join("\n");
-    if (beforeWindow === afterWindow) {
+    const changedSpans = spans.filter((span) => windowChanged(before, after, span));
+    if (changedSpans.length === 0) {
       unresolved.push(
         unresolvedIssue(
           issue,
@@ -131,8 +131,13 @@ export function evaluateContinuityPatchGuard(input: {
       continue;
     }
 
-    const token = issue.continuityPatchContext?.tokenHints.find(
-      (hint) => hint.length >= 2 && afterWindow.includes(hint),
+    const changedAfterText = changedSpans
+      .map((span) => after
+        .slice(span.afterStartParagraph, span.afterEndParagraph + 1)
+        .join("\n"))
+      .join("\n");
+    const token = ctx.tokenHints.find(
+      (hint) => hint.length >= 2 && changedAfterText.includes(hint),
     );
     if (!token) {
       unresolved.push(
@@ -142,6 +147,20 @@ export function evaluateContinuityPatchGuard(input: {
           "改动未包含上下文实体词",
         ),
       );
+      continue;
+    }
+
+    if (!input.allowAnchorReplacement) {
+      const missingAnchor = firstMissingAnchorQuote({ before, after, spans: changedSpans, ctx });
+      if (missingAnchor) {
+        unresolved.push(
+          unresolvedIssue(
+            issue,
+            "structural_tripwire",
+            `触发结构闸：锚点段被整段替换（${missingAnchor}）`,
+          ),
+        );
+      }
     }
   }
 
@@ -184,16 +203,54 @@ function splitParagraphs(text: string): string[] {
   return trimmed.split(/\n\s*\n/g).map((paragraph) => paragraph.trim());
 }
 
-function firstParagraphContainingAny(
+function continuityPatchContextForIssue(
+  issue: AuditIssue,
+): ContinuityPatchContext | undefined {
+  const parsed = ContinuityPatchContextSchema.safeParse(issue.continuityPatchContext);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function currentChapterQuotes(ctx: ContinuityPatchContext): string[] {
+  return dedupeStrings(
+    ctx.evidence
+      .filter(
+        (evidence): evidence is typeof evidence & { readonly quote: string } =>
+          evidence.source === "chapter" && typeof evidence.quote === "string",
+      )
+      .map((evidence) => evidence.quote.trim())
+      .filter((quote) => quote.length > 0),
+  );
+}
+
+function paragraphIndicesContainingAny(
   paragraphs: ReadonlyArray<string>,
   quotes: ReadonlyArray<string>,
-): number {
+): number[] {
+  const hits: number[] = [];
   for (let i = 0; i < paragraphs.length; i += 1) {
     if (quotes.some((quote) => quote.length > 0 && paragraphs[i]?.includes(quote))) {
-      return i;
+      hits.push(i);
     }
   }
-  return -1;
+  return hits;
+}
+
+function mergeAnchorHits(issueId: string, hits: ReadonlyArray<number>): PatchWindow[] {
+  const sorted = [...new Set(hits)].sort((a, b) => a - b);
+  const windows: PatchWindow[] = [];
+  for (const hit of sorted) {
+    const previous = windows.at(-1);
+    if (previous && hit <= previous.endParagraph + 2) {
+      windows[windows.length - 1] = {
+        issueId,
+        startParagraph: previous.startParagraph,
+        endParagraph: hit,
+      };
+      continue;
+    }
+    windows.push({ issueId, startParagraph: hit, endParagraph: hit });
+  }
+  return windows;
 }
 
 function analyzeAnchoredLocality(
@@ -358,6 +415,41 @@ function changedMutableParagraphs(
   return changed;
 }
 
+function windowChanged(
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+  span: MutableSpan,
+): boolean {
+  const beforeWindow = before
+    .slice(span.beforeStartParagraph, span.beforeEndParagraph + 1)
+    .join("\n");
+  const afterWindow = after
+    .slice(span.afterStartParagraph, span.afterEndParagraph + 1)
+    .join("\n");
+  return beforeWindow !== afterWindow;
+}
+
+function firstMissingAnchorQuote(input: {
+  readonly before: ReadonlyArray<string>;
+  readonly after: ReadonlyArray<string>;
+  readonly spans: ReadonlyArray<MutableSpan>;
+  readonly ctx: ContinuityPatchContext;
+}): string | undefined {
+  const quotes = currentChapterQuotes(input.ctx);
+  for (const span of input.spans) {
+    const beforeWindow = input.before
+      .slice(span.beforeStartParagraph, span.beforeEndParagraph + 1)
+      .join("\n");
+    const afterWindow = input.after
+      .slice(span.afterStartParagraph, span.afterEndParagraph + 1)
+      .join("\n");
+    const anchoredQuotes = quotes.filter((quote) => beforeWindow.includes(quote));
+    const missing = anchoredQuotes.find((quote) => !afterWindow.includes(quote));
+    if (missing) return missing;
+  }
+  return undefined;
+}
+
 function structuralTripwire(input: {
   readonly afterText: string;
   readonly changedParagraphs: ReadonlyArray<string>;
@@ -419,4 +511,8 @@ function dedupeUnresolved(
     out.push(entry);
   }
   return out;
+}
+
+function dedupeStrings(values: ReadonlyArray<string>): string[] {
+  return [...new Set(values)];
 }
