@@ -669,6 +669,11 @@ export interface IpcRequest {
   'runs:list':                void
   'runs:read':                { runId: string }
 
+  // Gate-state persistence Ship 2: unsubmitted gate UI drafts
+  'gate-draft:read':          { runId: string }
+  'gate-draft:save':          { runId: string; draft: GateDraftPayload }
+  'gate-draft:clear':         { runId: string }
+
   // Editor audit comments
   'audit:read-chapter':       { bookId: string; chapter: number }
   'audit:resolve-issue':      { bookId: string; chapter: number; issueId: string; resolved: boolean }
@@ -850,6 +855,10 @@ export interface IpcResponse {
   // P6-3a: run archive reads
   'runs:list':                RunIndexEntry[]
   'runs:read':                { meta: RunMeta; events: RunArchiveEvent[] }
+
+  'gate-draft:read':          GateDraftPayload | null
+  'gate-draft:save':          { ok: boolean }
+  'gate-draft:clear':         { ok: boolean }
 
   // Editor audit comments
   'audit:read-chapter':       { report: AuditReport | null; resolvedIds: string[] }

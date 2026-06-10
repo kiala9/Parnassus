@@ -273,6 +273,17 @@ const api = {
     read: (runId: string): Promise<IpcResponse['runs:read']> =>
       ipcRenderer.invoke('runs:read', { runId } satisfies IpcRequest['runs:read']),
   },
+  gateDraft: {
+    read: (runId: string): Promise<IpcResponse['gate-draft:read']> =>
+      ipcRenderer.invoke('gate-draft:read', { runId } satisfies IpcRequest['gate-draft:read']),
+    save: (
+      runId: string,
+      draft: IpcRequest['gate-draft:save']['draft'],
+    ): Promise<IpcResponse['gate-draft:save']> =>
+      ipcRenderer.invoke('gate-draft:save', { runId, draft } satisfies IpcRequest['gate-draft:save']),
+    clear: (runId: string): Promise<IpcResponse['gate-draft:clear']> =>
+      ipcRenderer.invoke('gate-draft:clear', { runId } satisfies IpcRequest['gate-draft:clear']),
+  },
   audit: {
     readChapter: (
       input: IpcRequest['audit:read-chapter'],

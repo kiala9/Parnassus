@@ -144,6 +144,14 @@ declare global {
         list: () => Promise<IpcResponse['runs:list']>
         read: (runId: string) => Promise<IpcResponse['runs:read']>
       }
+      gateDraft: {
+        read: (runId: string) => Promise<IpcResponse['gate-draft:read']>
+        save: (
+          runId: string,
+          draft: IpcRequest['gate-draft:save']['draft'],
+        ) => Promise<IpcResponse['gate-draft:save']>
+        clear: (runId: string) => Promise<IpcResponse['gate-draft:clear']>
+      }
       audit: {
         readChapter: (
           input: IpcRequest['audit:read-chapter'],

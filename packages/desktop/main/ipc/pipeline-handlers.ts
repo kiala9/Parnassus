@@ -91,6 +91,11 @@ import {
   type RoundSnapshot,
 } from './revise-history.js'
 import {
+  clearGateDraftFile,
+  readGateDraftFile,
+  writeGateDraftFile,
+} from './gate-draft-handlers.js'
+import {
   PLANNING_RUN_PREFIX,
   handlePurgeStagedRun,
   handleRunsList,
@@ -919,6 +924,33 @@ export function registerPipelineHandlers(
       const internals = current.pipeline as unknown as PipelineInternals
       stageOrphanedRunningRuns(internals.runArchiveStore)
       return handleRunsRead(internals.runArchiveStore, input)
+    },
+  )
+
+  handlerIpcMain.handle(
+    'gate-draft:read',
+    async (_event, input: IpcRequest['gate-draft:read']): Promise<IpcResponse['gate-draft:read']> => {
+      const current = bookManager.getCurrent()
+      if (!current) return null
+      return readGateDraftFile(current.summary.path, input.runId)
+    },
+  )
+
+  handlerIpcMain.handle(
+    'gate-draft:save',
+    async (_event, input: IpcRequest['gate-draft:save']): Promise<IpcResponse['gate-draft:save']> => {
+      const current = bookManager.getCurrent()
+      if (!current) return { ok: false }
+      return { ok: writeGateDraftFile(current.summary.path, input.runId, input.draft) }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'gate-draft:clear',
+    async (_event, input: IpcRequest['gate-draft:clear']): Promise<IpcResponse['gate-draft:clear']> => {
+      const current = bookManager.getCurrent()
+      if (!current) return { ok: false }
+      return { ok: clearGateDraftFile(current.summary.path, input.runId) }
     },
   )
 
