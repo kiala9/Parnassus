@@ -103,7 +103,7 @@ describe('ContinuityAuditGate draft persistence', () => {
     expect(screen.getAllByRole('button', { name: '接受风险' })[0]!.hasAttribute('disabled')).toBe(true)
     expect(screen.getAllByRole('button', { name: /交给 reviser/ })[0]!.hasAttribute('disabled')).toBe(true)
     expect(screen.getByRole('button', { name: '全部接受' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('button', { name: '继续' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByRole('button', { name: '继续' })).toBeNull()
 
     await act(async () => {
       resolveRead(null)

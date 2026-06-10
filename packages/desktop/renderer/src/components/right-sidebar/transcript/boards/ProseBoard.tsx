@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ProseLines } from '../ProseLines.js'
 import { EditOpCardView } from './EditOpCard'
 import type { BoardsView } from './boards-view'
@@ -54,8 +54,10 @@ export function ProseBoard({
   const { byLine, unanchored, finish } = partitionCards(cards)
   const cursorOnLast = live && resolution.cursorOnLast && lines !== null
 
-  // Quick-locate from an edit-op card: scroll the anchor line into view and
-  // flash it. Pure DOM gesture inside this board — no camera/board switch.
+  // Persistent quick-locate: a floating button that cycles through every
+  // applied change anchor of the current attempt, so the user can browse
+  // elsewhere and jump back to what changed (boss feedback 2026-06-10 —
+  // replaces the pointless per-card button next to the change itself).
   const locateLine = (line: number): void => {
     const el = boardRef.current?.querySelector(`[data-tx-line="${line}"]`)
     if (!el || !('scrollIntoView' in el)) return
@@ -67,14 +69,18 @@ export function ProseBoard({
     window.setTimeout(() => el.classList.remove('tx-line-flash'), 1600)
   }
 
-  const locateHandlerFor = (card: {
-    tool: string
-    range?: { lineStart?: number | undefined } | undefined
-  }) => {
-    const line = card.range?.lineStart
-    return card.tool !== 'finish_revision' && line !== undefined
-      ? () => locateLine(line)
-      : undefined
+  const [locateCursor, setLocateCursor] = useState(0)
+  const changeAnchors = [...new Set(
+    (resolution.cards ?? [])
+      .filter((card) => card.state === 'applied' && card.tool !== 'finish_revision')
+      .map((card) => card.range?.lineStart)
+      .filter((line): line is number => line !== undefined),
+  )]
+  const cycleLocate = (): void => {
+    if (changeAnchors.length === 0) return
+    const idx = locateCursor % changeAnchors.length
+    locateLine(changeAnchors[idx]!)
+    setLocateCursor(idx + 1)
   }
 
   useEffect(() => {
@@ -112,7 +118,7 @@ export function ProseBoard({
           <summary>本稿改动 {cards.length} 处</summary>
           <div className="tx-op-collapsed-body">
             {cards.map((card) => (
-              <EditOpCardView key={card.opId} card={card} onLocate={locateHandlerFor(card)} />
+              <EditOpCardView key={card.opId} card={card} />
             ))}
           </div>
         </details>
@@ -124,7 +130,7 @@ export function ProseBoard({
           {...(resolution.inline
             ? {
               lineAfter: (line: number) => byLine.get(line)?.map((card) => (
-                <EditOpCardView key={card.opId} card={card} onLocate={locateHandlerFor(card)} />
+                <EditOpCardView key={card.opId} card={card} />
               )),
             }
             : {})}
@@ -149,6 +155,23 @@ export function ProseBoard({
           {finish.map((card) => (
             <EditOpCardView key={card.opId} card={card} />
           ))}
+        </div>
+      )}
+      {changeAnchors.length > 0 && (
+        <div className="tx-locate-float-wrap">
+          <button
+            type="button"
+            className="tx-locate-float"
+            aria-label="定位到改动"
+            title={`本稿 ${changeAnchors.length} 处改动，点击循环定位`}
+            onClick={cycleLocate}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+            </svg>
+            改动 {(locateCursor % changeAnchors.length) + 1}/{changeAnchors.length}
+          </button>
         </div>
       )}
     </div>

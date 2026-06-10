@@ -20,35 +20,11 @@ function issueChip(id: string): string {
   return tail ?? id
 }
 
-export function EditOpCardView({
-  card,
-  onLocate,
-}: {
-  card: EditOpCard
-  /** Jump to this op's anchor line in the prose text. Rendered only for
-   *  anchored edit ops (finish_revision and unanchored ops have no target). */
-  onLocate?: (() => void) | undefined
-}) {
+export function EditOpCardView({ card }: { card: EditOpCard }) {
   const isFinish = card.tool === 'finish_revision'
-  const canLocate = !isFinish && onLocate !== undefined && card.range?.lineStart !== undefined
 
   return (
     <div className={`tx-op-card is-${card.state}`}>
-      {canLocate && (
-        <button
-          type="button"
-          className="tx-op-locate"
-          aria-label="定位到正文"
-          title="定位到正文"
-          onClick={onLocate}
-        >
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
-          </svg>
-          定位
-        </button>
-      )}
       <div className="tx-op-head">
         <span className="tx-op-tool">{TOOL_LABEL[card.tool]}</span>
         {!isFinish && card.range?.lineStart !== undefined && (

@@ -210,7 +210,7 @@ describe('ProseBoard three states', () => {
 })
 
 describe('ProseBoard locate button', () => {
-  it('clicking 定位到正文 scrolls to the op line and flashes it', async () => {
+  it('floating 定位到改动 button cycles to the applied op line and flashes it', async () => {
     const scrollIntoView = vi.fn()
     Element.prototype.scrollIntoView = scrollIntoView
     render(
@@ -247,7 +247,9 @@ describe('ProseBoard locate button', () => {
     )
 
     await waitFor(() => expect(screen.getByText('基线第一行')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: '定位到正文' }))
+    const button = screen.getByRole('button', { name: '定位到改动' })
+    expect(button.textContent).toContain('1/1')
+    fireEvent.click(button)
     expect(scrollIntoView).toHaveBeenCalled()
     const line = document.querySelector('[data-tx-line="2"]')
     expect(line).toHaveClass('tx-line-flash')

@@ -154,7 +154,7 @@ export function ReviseGate({
                 ) : (
                   <span className="rev-pick-dim">{iss.dimension}</span>
                 )}
-                <span className="rev-pick-desc">{iss.description}</span>
+                <span className="rev-pick-desc" title={iss.description}>{iss.description}</span>
                 {iss.repairLevel === 'replan_required' && (
                   <span className="rev-pick-replan">需重规划</span>
                 )}

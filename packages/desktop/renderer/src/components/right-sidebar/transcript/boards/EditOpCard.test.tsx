@@ -59,29 +59,6 @@ describe('EditOpCardView', () => {
     expect(screen.getByText('声明修复 3 处')).toBeInTheDocument()
   })
 
-  it('renders a locate button when onLocate is provided and the op has a line anchor', () => {
-    const onLocate = vi.fn()
-    render(<EditOpCardView card={baseCard()} onLocate={onLocate} />)
-    const button = screen.getByRole('button', { name: '定位到正文' })
-    fireEvent.click(button)
-    expect(onLocate).toHaveBeenCalledTimes(1)
-  })
-
-  it('hides the locate button for finish_revision, missing anchors, and missing handler', () => {
-    const onLocate = vi.fn()
-    const { rerender } = render(
-      <EditOpCardView card={baseCard({ tool: 'finish_revision' })} onLocate={onLocate} />,
-    )
-    expect(screen.queryByRole('button', { name: '定位到正文' })).not.toBeInTheDocument()
-
-    const { range: _range, ...noRange } = baseCard()
-    rerender(<EditOpCardView card={noRange as EditOpCard} onLocate={onLocate} />)
-    expect(screen.queryByRole('button', { name: '定位到正文' })).not.toBeInTheDocument()
-
-    rerender(<EditOpCardView card={baseCard()} />)
-    expect(screen.queryByRole('button', { name: '定位到正文' })).not.toBeInTheDocument()
-  })
-
   it('renders error row for failed ops', () => {
     render(
       <EditOpCardView

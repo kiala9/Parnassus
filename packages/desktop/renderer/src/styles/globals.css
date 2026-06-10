@@ -3263,9 +3263,14 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   overflow-y: auto;
 }
 .rev-pick-row {
-  display: flex;
+  /* two-row grid: [checkbox | chip | dimension | replan] then the
+     description spanning the full width — long issue text wraps at card
+     width instead of a skinny column squeezed beside the chips */
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
   align-items: baseline;
-  gap: 8px;
+  column-gap: 8px;
+  row-gap: 2px;
   padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -3275,8 +3280,16 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .rev-pick-row:hover { background: var(--surface-hover); }
 .rev-pick-box { margin-top: 2px; accent-color: var(--brand); }
-.rev-pick-dim { color: var(--text-3); white-space: nowrap; }
-.rev-pick-desc { color: var(--text-1); flex: 1; }
+.rev-pick-dim { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rev-pick-desc {
+  color: var(--text-1);
+  grid-column: 1 / -1;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
 .rev-pick-replan {
   color: var(--brand);
   font-weight: 600;
@@ -5080,31 +5093,52 @@ button.tx-rail-node {
   font: 400 12px/1.5 var(--font-sans);
   color: var(--text-2);
 }
-/* floating quick-locate chip: quiet until the card is hovered/focused */
-.tx-op-locate {
-  position: absolute;
-  top: 6px;
-  right: 6px;
+/* persistent floating quick-locate: pinned to the prose board's bottom
+   edge while scrolling; cycles through all applied change anchors */
+.tx-locate-float-wrap {
+  position: sticky;
+  bottom: 8px;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+  z-index: 3;
+}
+.tx-locate-float {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font: 500 10px var(--font-sans);
-  color: var(--text-3);
-  background: var(--surface-hover-strong);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-sm);
-  padding: 2px 7px;
+  gap: 5px;
+  font: 500 11px var(--font-sans);
+  color: var(--text-2);
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  padding: 5px 12px;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 120ms ease, color 120ms ease, border-color 120ms ease;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  transition: color 120ms ease, border-color 120ms ease;
 }
-.tx-op-card:hover .tx-op-locate,
-.tx-op-locate:focus-visible {
-  opacity: 1;
-}
-.tx-op-locate:hover {
+.tx-locate-float:hover {
   color: var(--brand);
   border-color: var(--brand);
+}
+/* stage status badge: 思考中 / 等待输出… / 已完成 */
+.tx-stage-status {
+  font: 500 10px var(--font-sans);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill);
+  padding: 1px 7px;
+  color: var(--text-4);
+}
+.tx-stage-status.is-thinking {
+  color: var(--brand);
+  border-color: var(--brand);
+}
+.tx-stage-status.is-waiting {
+  color: var(--text-3);
+}
+.tx-stage-status.is-done {
+  color: var(--text-4);
 }
 /* locate flash on the target prose line */
 @keyframes tx-line-flash-pulse {

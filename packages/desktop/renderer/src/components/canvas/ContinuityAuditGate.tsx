@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { ensureContinuitySurface, useGateDraft } from '../../hooks/use-gate-draft'
 import { continuitySurfaceSig } from './continuity-surface-sig'
 import {
@@ -76,6 +76,19 @@ export function ContinuityAuditGate({
 
   const isFailure = pending && typeof pending === 'object' && 'failureClass' in pending
 
+  // Per-issue acceptance IS the decision — a trailing 继续 button was a
+  // redundant second confirmation (boss feedback 2026-06-10). Once every
+  // blocking issue is accepted, the gate releases itself.
+  const reviewShape = !isFailure
+    ? (pending as { issues?: ContinuityIssue[]; acceptances?: ContinuityAcceptance[] } | null)
+    : null
+  const allIssues = reviewShape?.issues ?? []
+  const acceptedIdSet = new Set((reviewShape?.acceptances ?? []).map((a) => a.issueId))
+  const blockingAll = allIssues.filter((i) => i.severity !== 'info')
+  const allBlockingAccepted =
+    blockingAll.length > 0 && blockingAll.every((i) => acceptedIdSet.has(i.id))
+  const autoApprovedRef = useRef(false)
+
   const resolve = async (
     action: ResolveAction,
     options?: { issueId?: string; note?: string; reason?: string },
@@ -90,6 +103,14 @@ export function ContinuityAuditGate({
       console.error('Failed to resolve continuity gate:', e)
     }
   }
+
+  useEffect(() => {
+    if (isFailure || hydrationPending || !allBlockingAccepted) return
+    if (autoApprovedRef.current) return
+    autoApprovedRef.current = true
+    void resolve('approve')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFailure, hydrationPending, allBlockingAccepted])
 
   if (isFailure) {
     const p = pending as {
@@ -395,16 +416,10 @@ export function ContinuityAuditGate({
       <div className="cag-actions">
         {handedToReviser ? (
           <p className="cag-reviser-hint">已交给 reviser，在下方运行 Revise 修订</p>
+        ) : settled ? (
+          <p className="cag-reviser-hint">风险已逐条确认，闸门自动放行</p>
         ) : (
-          <button
-            type="button"
-            className="rev-btn rev-run"
-            onClick={() => void resolve('approve')}
-            disabled={!settled || hydrationPending}
-          >
-            <IconCheck size={15} />
-            <span className="rev-btn-label">继续</span>
-          </button>
+          <p className="cag-reviser-hint">逐条处理上方风险后闸门自动放行</p>
         )}
       </div>
     </section>

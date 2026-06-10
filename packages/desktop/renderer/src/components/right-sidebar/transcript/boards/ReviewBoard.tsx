@@ -1,4 +1,5 @@
 import type { AuditIssue } from '@muses/writing-contracts'
+import { StageStatusBadge } from './StageStatusBadge'
 import type { BoardsView, ReviewAuditCard, StageBlock } from './boards-view'
 
 const SEVERITY_CLASS: Record<AuditIssue['severity'], string> = {
@@ -42,9 +43,11 @@ function buildTimeline(view: BoardsView): TimelineItem[] {
 
 export function ReviewBoard({
   view,
+  live = false,
   onJumpToProse,
 }: {
   view: BoardsView
+  live?: boolean
   onJumpToProse: (attemptId: string | null, line: number | null) => void
 }) {
   const timeline = buildTimeline(view)
@@ -57,6 +60,11 @@ export function ReviewBoard({
           return (
             <div key={block.anchorId} className="tx-review-stage">
               <span className="tx-board-agent-chip">{agentChipLabel(block.agent)}</span>
+              <StageStatusBadge
+                running={block.running}
+                live={live}
+                activitySignal={block.thinkingTokens + block.textLines.length}
+              />
               {block.hasThinking && (
                 <span className="tx-audit-card-meta">思考 · {block.thinkingTokens} tok</span>
               )}

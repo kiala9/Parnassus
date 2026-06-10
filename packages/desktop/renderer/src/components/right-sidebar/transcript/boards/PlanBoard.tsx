@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { parsePlanMemo } from '../plan-memo.js'
 import { PlanCards, PlanSkeleton } from '../PlanCards.js'
+import { StageStatusBadge } from './StageStatusBadge'
 import type { StageBlock } from './boards-view'
 
 function PlanBlock({ block, live, isLast }: { block: StageBlock; live: boolean; isLast: boolean }) {
@@ -14,6 +15,11 @@ function PlanBlock({ block, live, isLast }: { block: StageBlock; live: boolean; 
   return (
     <section className="tx-plan-board-block">
       <span className="tx-board-agent-chip">{block.agent}</span>
+      <StageStatusBadge
+        running={block.running}
+        live={live}
+        activitySignal={block.thinkingTokens + block.textLines.length}
+      />
       {plannerStreaming ? (
         <PlanSkeleton />
       ) : plan ? (

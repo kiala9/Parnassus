@@ -105,7 +105,7 @@ export function BoardsTranscript({
               }}
             />
           ),
-          review: <ReviewBoard view={view} onJumpToProse={handleJumpToProse} />,
+          review: <ReviewBoard view={view} live={live} onJumpToProse={handleJumpToProse} />,
         }}
       />
     </div>

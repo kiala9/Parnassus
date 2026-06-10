@@ -123,7 +123,7 @@ describe('ContinuityAuditGate', () => {
     expectNoStatusGlyphs(blockedStatus!)
   })
 
-  it('disables the Continue button if block or warn issues are not accepted', () => {
+  it('does not auto-approve (and renders no 继续 button) while blocking issues remain', async () => {
     render(
       <ContinuityAuditGate
         runId="run-123"
@@ -133,11 +133,12 @@ describe('ContinuityAuditGate', () => {
       />
     )
 
-    const continueBtn = screen.getByRole('button', { name: '继续' })
-    expect(continueBtn).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '继续' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('逐条处理上方风险后闸门自动放行')).toBeInTheDocument())
+    expect(mockResolveGate).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'approve' }))
   })
 
-  it('enables the Continue button if all block and warn issues are accepted', () => {
+  it('auto-approves once all block and warn issues are accepted', async () => {
     render(
       <ContinuityAuditGate
         runId="run-123"
@@ -147,11 +148,16 @@ describe('ContinuityAuditGate', () => {
       />
     )
 
-    const continueBtn = screen.getByRole('button', { name: '继续' })
-    expect(continueBtn).toBeEnabled()
+    expect(screen.queryByRole('button', { name: '继续' })).not.toBeInTheDocument()
     const passStatus = screen.getByText(/通过 · 风险已确认/).closest('.cag-status-badge')
     expect(passStatus).toBeInTheDocument()
     expectNoStatusGlyphs(passStatus!)
+    await waitFor(() =>
+      expect(mockResolveGate).toHaveBeenCalledWith(
+        expect.objectContaining({ runId: 'run-123', action: 'approve' }),
+      ),
+    )
+    expect(mockResolveGate.mock.calls.filter((c: any[]) => c[0]?.action === 'approve')).toHaveLength(1)
   })
 
   it('calls resolveGate with accept-issue and optional note when accept clicked', () => {
