@@ -174,7 +174,11 @@ function boardFor(stage: string): BoardId | null {
   return null
 }
 
-function draftAttemptNode(ev: DraftAttemptEvent, label: string): AttemptNode {
+function draftAttemptNode(
+  ev: DraftAttemptEvent,
+  label: string,
+  legacySynthetic?: boolean,
+): AttemptNode {
   const base: AttemptNode = {
     attemptId: ev.attemptId,
     seq: ev.seq,
@@ -184,6 +188,7 @@ function draftAttemptNode(ev: DraftAttemptEvent, label: string): AttemptNode {
     label,
     issueIds: ev.issueIds,
     ...(ev.parentAttemptId !== undefined ? { parentAttemptId: ev.parentAttemptId } : {}),
+    ...(legacySynthetic === true ? { legacySynthetic: true } : {}),
   }
   if (ev.status === 'committed') {
     return { ...base, revision: ev.revision }
@@ -192,6 +197,12 @@ function draftAttemptNode(ev: DraftAttemptEvent, label: string): AttemptNode {
     return { ...base, reason: ev.reason }
   }
   return base
+}
+
+function agentForProseStage(stage: string, agent: string): DraftAttemptEvent['agent'] {
+  if (stage === 'writing') return 'writer'
+  if (stage === 'revising') return 'reviser'
+  return agent as DraftAttemptEvent['agent']
 }
 
 function appendAttemptText(
@@ -217,6 +228,10 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
   const planTextBuf = new Map<number, string>()
   const reviewTextBuf = new Map<number, string>()
   const proseAttemptTextBuf = new Map<string, string>()
+
+  let legacyStageCounter = 0
+  let activeLegacyAttemptId: string | null = null
+  const legacyTextBuf = new Map<string, string>()
 
   let tombstoned = meta.status === 'purged'
 
@@ -286,6 +301,29 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
           curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent)
         } else if (board === 'review') {
           curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent)
+        } else if (legacy && PROSE_STAGES.has(ev.stage)) {
+          legacyStageCounter += 1
+          const legacyId = `legacy-stage-${legacyStageCounter}`
+          activeLegacyAttemptId = legacyId
+          legacyTextBuf.set(legacyId, '')
+          const synth = draftAttemptNode(
+            {
+              type: 'draft-attempt',
+              t: ev.t,
+              runId: meta.runId,
+              chapter: meta.chapter,
+              attemptId: legacyId,
+              seq: ev.t,
+              agent: agentForProseStage(ev.stage, ev.agent),
+              stage: ev.stage as DraftAttemptEvent['stage'],
+              status: 'working',
+              issueIds: [],
+            },
+            `稿${view.prose.attempts.length + 1}`,
+            true,
+          )
+          attemptIndex.set(legacyId, view.prose.attempts.length)
+          view.prose.attempts.push(synth)
         }
         break
       }
@@ -316,11 +354,18 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
             s.hasThinking = true
             s.thinkingTokens += ev.text.length
           }
-        } else if (!legacy && ev.stage === 'writing' && ev.kind === 'text' && streamingAttemptId !== null) {
-          proseAttemptTextBuf.set(
-            streamingAttemptId,
-            (proseAttemptTextBuf.get(streamingAttemptId) ?? '') + ev.text,
-          )
+        } else if (PROSE_STAGES.has(ev.stage) && ev.kind === 'text') {
+          if (legacy && activeLegacyAttemptId !== null) {
+            legacyTextBuf.set(
+              activeLegacyAttemptId,
+              (legacyTextBuf.get(activeLegacyAttemptId) ?? '') + ev.text,
+            )
+          } else if (!legacy && ev.stage === 'writing' && streamingAttemptId !== null) {
+            proseAttemptTextBuf.set(
+              streamingAttemptId,
+              (proseAttemptTextBuf.get(streamingAttemptId) ?? '') + ev.text,
+            )
+          }
         }
         break
       }
@@ -332,6 +377,17 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
         }
         if (PLAN_STAGES.has(ev.stage)) closeBlock(view.plan.blocks)
         if (REVIEW_STAGES.has(ev.stage)) closeBlock(view.review.blocks)
+
+        if (legacy && PROSE_STAGES.has(ev.stage) && activeLegacyAttemptId !== null) {
+          const idx = attemptIndex.get(activeLegacyAttemptId)
+          if (idx !== undefined) {
+            const prev = view.prose.attempts[idx]!
+            view.prose.attempts[idx] = { ...prev, status: 'committed' }
+            headAttemptId = activeLegacyAttemptId
+          }
+          appendAttemptText(view.prose.attemptText, activeLegacyAttemptId, legacyTextBuf.get(activeLegacyAttemptId) ?? '')
+          activeLegacyAttemptId = null
+        }
         break
       }
 
@@ -354,6 +410,19 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
           ...(ev.message !== undefined ? { message: ev.message } : {}),
           recoverable: ev.recoverable,
           availableActions: ev.availableActions,
+        }
+        if (legacy && activeLegacyAttemptId !== null) {
+          const idx = attemptIndex.get(activeLegacyAttemptId)
+          if (idx !== undefined) {
+            const prev = view.prose.attempts[idx]!
+            view.prose.attempts[idx] = {
+              ...prev,
+              status: 'failed',
+              ...(ev.message !== undefined ? { reason: ev.message } : { reason: ev.reason }),
+            }
+          }
+          appendAttemptText(view.prose.attemptText, activeLegacyAttemptId, legacyTextBuf.get(activeLegacyAttemptId) ?? '')
+          activeLegacyAttemptId = null
         }
         break
       }
@@ -388,6 +457,9 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
   }
   for (const [attemptId, buf] of proseAttemptTextBuf) {
     appendAttemptText(view.prose.attemptText, attemptId, buf)
+  }
+  if (legacy && activeLegacyAttemptId !== null) {
+    appendAttemptText(view.prose.attemptText, activeLegacyAttemptId, legacyTextBuf.get(activeLegacyAttemptId) ?? '')
   }
 
   view.prose.headAttemptId = headAttemptId
