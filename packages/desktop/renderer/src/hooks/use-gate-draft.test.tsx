@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act, cleanup } from '@testing-library/react'
-import { useGateDraft, clearGateDraft, __resetGateDraftStore } from './use-gate-draft'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react'
+import {
+  useGateDraft,
+  clearGateDraft,
+  hydrateGateDraft,
+  __resetGateDraftStore,
+} from './use-gate-draft'
 
 function Probe({ runId }: { runId: string }) {
   const d = useGateDraft(runId)
@@ -50,5 +55,79 @@ describe('useGateDraft', () => {
     fireEvent.click(screen.getByText('reason'))
     act(() => clearGateDraft('run-1'))
     expect(screen.getByTestId('reason').textContent).toBe('')
+  })
+})
+
+describe('useGateDraft disk persistence', () => {
+  const gateDraft = {
+    read: vi.fn(),
+    save: vi.fn().mockResolvedValue({ ok: true }),
+    clear: vi.fn().mockResolvedValue({ ok: true }),
+  }
+  beforeEach(() => {
+    __resetGateDraftStore()
+    gateDraft.read.mockReset().mockResolvedValue(null)
+    gateDraft.save.mockClear()
+    gateDraft.clear.mockClear()
+    ;(window as unknown as { muses: unknown }).muses = { gateDraft }
+  })
+  afterEach(() => cleanup())
+
+  it('debounces a burst of changes into a single save', () => {
+    vi.useFakeTimers()
+    try {
+      render(<Probe runId="run-1" />)
+      fireEvent.click(screen.getByText('reason'))
+      fireEvent.click(screen.getByText('sel'))
+      fireEvent.click(screen.getByText('note'))
+      expect(gateDraft.save).not.toHaveBeenCalled()
+      act(() => vi.advanceTimersByTime(450))
+      expect(gateDraft.save).toHaveBeenCalledTimes(1)
+      const [runId, payload] = gateDraft.save.mock.calls[0]!
+      expect(runId).toBe('run-1')
+      expect(payload.continuitySkipReason).toBe('太赶了')
+      expect(payload.reviseSelection).toEqual(['a', 'b'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hydrates a run draft from disk once, without clobbering local edits', async () => {
+    gateDraft.read.mockResolvedValue({
+      reviseSelection: ['from-disk'],
+      reviseSelectionSig: 'sig-disk',
+      continuitySig: null,
+      continuitySkipReason: '磁盘草稿',
+      continuityShowSkipInput: false,
+      continuityNoteInputs: {},
+    })
+    render(<Probe runId="run-1" />)
+    await waitFor(() => expect(screen.getByTestId('reason').textContent).toBe('磁盘草稿'))
+    expect(gateDraft.read).toHaveBeenCalledTimes(1)
+
+    // A second hydrate (e.g. another component mounting) must not re-read.
+    await act(() => hydrateGateDraft('run-1'))
+    expect(gateDraft.read).toHaveBeenCalledTimes(1)
+  })
+
+  it('local edits win over a late disk read', async () => {
+    let resolveRead: (v: unknown) => void = () => {}
+    gateDraft.read.mockReturnValue(new Promise((r) => { resolveRead = r }))
+    render(<Probe runId="run-1" />)
+    fireEvent.click(screen.getByText('reason')) // user types before disk answers
+    await act(async () => {
+      resolveRead({ ...{
+        reviseSelection: [], reviseSelectionSig: null, continuitySig: null,
+        continuityShowSkipInput: false, continuityNoteInputs: {},
+      }, continuitySkipReason: '迟到的磁盘稿' })
+    })
+    expect(screen.getByTestId('reason').textContent).toBe('太赶了')
+  })
+
+  it('clearGateDraft deletes the disk file too', () => {
+    render(<Probe runId="run-1" />)
+    fireEvent.click(screen.getByText('reason'))
+    act(() => clearGateDraft('run-1'))
+    expect(gateDraft.clear).toHaveBeenCalledWith('run-1')
   })
 })

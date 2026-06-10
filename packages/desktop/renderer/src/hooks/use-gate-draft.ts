@@ -1,35 +1,15 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import type { GateDraftPayload } from '../../../shared/ipc-contract'
 
 /**
  * Per-run UI-draft state for the two pipeline gates. This is the UNSUBMITTED
  * half — checked-but-not-yet-run revise issues, a half-typed skip reason, and
  * per-issue notes. It lives at module scope (not inside the gate components),
  * so it survives the pipeline drawer unmounting on close and is restored when
- * the drawer reopens within the same session. Ship 2 will persist it to disk;
- * Ship 1 only lifts it out of the components.
+ * the drawer reopens within the same session. Ship 2 persists it to disk.
  */
-export interface GateDraft {
-  /** Revise gate: issue ids the user has checked but not yet run. */
-  reviseSelection: string[]
-  /**
-   * The issue-set signature (`id:severity|...`) the selection was made for.
-   * When the audit round changes (new signature), ReviseGate re-seeds the
-   * selection to its defaults; an unchanged signature keeps the user's picks.
-   */
-  reviseSelectionSig: string | null
-  /**
-   * Identity of the continuity surface the continuity draft fields belong to
-   * (see continuitySurfaceSig). A new surface in the same run re-seeds the
-   * continuity fields, exactly like reviseSelectionSig does for the selection.
-   */
-  continuitySig: string | null
-  /** Continuity gate: skip-once reason draft. */
-  continuitySkipReason: string
-  /** Continuity gate: whether the skip-reason input is revealed. */
-  continuityShowSkipInput: boolean
-  /** Continuity gate: per-issue note drafts, keyed by issue id. */
-  continuityNoteInputs: Record<string, string>
-}
+/** See GateDraftPayload in shared/ipc-contract.ts — single source of shape. */
+export type GateDraft = GateDraftPayload
 
 const EMPTY_DRAFT: GateDraft = {
   reviseSelection: [],
@@ -50,6 +30,12 @@ const keyFor = (runId: string | null): string =>
 const store = new Map<string, GateDraft>()
 const subscribers = new Set<() => void>()
 
+/** Debounce window for draft → disk writes; keystroke-level events collapse. */
+const SAVE_DEBOUNCE_MS = 400
+const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
+// Keys that already hydrated (or had local edits) — disk must not clobber them.
+const hydratedKeys = new Set<string>()
+
 function emit(): void {
   for (const fn of subscribers) fn()
 }
@@ -65,10 +51,49 @@ function readDraft(runId: string | null): GateDraft {
   return store.get(keyFor(runId)) ?? EMPTY_DRAFT
 }
 
+function scheduleSave(runId: string | null): void {
+  const key = keyFor(runId)
+  if (key === NO_RUN_KEY) return // nothing durable to key the file by
+  const pending = saveTimers.get(key)
+  if (pending) clearTimeout(pending)
+  saveTimers.set(
+    key,
+    setTimeout(() => {
+      saveTimers.delete(key)
+      const draft = store.get(key)
+      if (!draft) return
+      void window.muses?.gateDraft?.save(key, draft).catch(() => {
+        // best-effort: a failed draft write must never surface to the user
+      })
+    }, SAVE_DEBOUNCE_MS),
+  )
+}
+
+/**
+ * One-shot per-run hydration from disk. Local state wins: if the store gained
+ * an entry (user typed) before the read resolves, the disk copy is dropped.
+ */
+export async function hydrateGateDraft(runId: string | null): Promise<void> {
+  const key = keyFor(runId)
+  if (key === NO_RUN_KEY || hydratedKeys.has(key)) return
+  hydratedKeys.add(key)
+  try {
+    const draft = await window.muses?.gateDraft?.read(key)
+    if (draft && !store.has(key)) {
+      store.set(key, { ...EMPTY_DRAFT, ...draft })
+      emit()
+    }
+  } catch {
+    // unreadable draft → start fresh
+  }
+}
+
 function patch(runId: string | null, p: Partial<GateDraft>): void {
   const key = keyFor(runId)
   store.set(key, { ...(store.get(key) ?? EMPTY_DRAFT), ...p })
+  hydratedKeys.add(key) // local edit wins over any in-flight disk read
   emit()
+  scheduleSave(runId)
 }
 
 /**
@@ -86,13 +111,24 @@ export function ensureContinuitySurface(runId: string | null, sig: string): void
   })
 }
 
-/** Drop a run's draft (e.g. when the run ends — wired in Ship 2). */
+/** Drop a run's draft locally AND on disk (run ended / decision consumed). */
 export function clearGateDraft(runId: string): void {
-  if (store.delete(keyFor(runId))) emit()
+  const key = keyFor(runId)
+  const timer = saveTimers.get(key)
+  if (timer) {
+    clearTimeout(timer)
+    saveTimers.delete(key)
+  }
+  hydratedKeys.delete(key)
+  void window.muses?.gateDraft?.clear(key).catch(() => {})
+  if (store.delete(key)) emit()
 }
 
 /** Test-only: wipe the whole store between tests. */
 export function __resetGateDraftStore(): void {
+  for (const t of saveTimers.values()) clearTimeout(t)
+  saveTimers.clear()
+  hydratedKeys.clear()
   store.clear()
   emit()
 }
@@ -106,6 +142,10 @@ export interface UseGateDraft extends GateDraft {
 
 export function useGateDraft(runId: string | null): UseGateDraft {
   const draft = useSyncExternalStore(subscribe, () => readDraft(runId))
+
+  useEffect(() => {
+    void hydrateGateDraft(runId)
+  }, [runId])
 
   const setReviseSelection = useCallback(
     (ids: string[], sig: string) => patch(runId, { reviseSelection: ids, reviseSelectionSig: sig }),
