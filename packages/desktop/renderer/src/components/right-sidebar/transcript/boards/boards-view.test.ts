@@ -188,6 +188,43 @@ const runStaged = (t: number, phase: string, over: Record<string, unknown> = {})
 const stageResume = (t: number, stage: string): RunArchiveEvent =>
   ({ type: 'stage-resume-started', t, runId: 'r1', stage, attempt: 2, degraded: false } as RunArchiveEvent)
 
+describe('boards-view legacy prose delta fallback', () => {
+  it('opens a synthetic writing attempt when writing deltas arrive without stage-entered', () => {
+    const view = reduceBoardsView([
+      delta(0, 'writing', 'writer', 'text', '夜色'),
+      delta(1, 'writing', 'writer', 'text', '沉沉'),
+    ], META)
+
+    expect(view.prose.attempts).toHaveLength(1)
+    expect(view.prose.attempts[0]).toMatchObject({
+      attemptId: 'legacy-stage-1', status: 'working', stage: 'writing', legacySynthetic: true,
+    })
+    expect(view.prose.attemptText['legacy-stage-1']).toEqual(['夜色沉沉'])
+  })
+
+  it('opens a synthetic revising attempt for revising deltas without stage-entered', () => {
+    const view = reduceBoardsView([
+      delta(0, 'revising', 'reviser', 'text', '修订'),
+    ], META)
+
+    expect(view.prose.attempts[0]).toMatchObject({
+      attemptId: 'legacy-stage-1', stage: 'revising', status: 'working', legacySynthetic: true,
+    })
+    expect(view.prose.attemptText['legacy-stage-1']).toEqual(['修订'])
+  })
+
+  it('keeps the delta-opened node when stage-entered arrives later for the same stage', () => {
+    const view = reduceBoardsView([
+      delta(0, 'writing', 'writer', 'text', 'A'),
+      stage(1, 'writing', 'writer'),
+      delta(2, 'writing', 'writer', 'text', 'B'),
+    ], META)
+
+    expect(view.prose.attempts).toHaveLength(1)
+    expect(view.prose.attemptText['legacy-stage-1']).toEqual(['AB'])
+  })
+})
+
 describe('boards-view legacy run-staged接棒', () => {
   it('marks closed legacy revising failed and rolls head back when run-staged follows stage-exited', () => {
     const view = reduceBoardsView([
