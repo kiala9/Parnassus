@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import type { AgentContext, AgentRuntime, AgentDelta, AgentStreamEvent } from '@muses/writing-core'
-import type { Tool, ToolCall } from '@earendil-works/pi-ai'
+import type { AgentContext, AgentRuntime, AgentDelta, AgentStreamEvent, Tool, ToolCall } from '@muses/writing-core'
 import { WriterAgent } from './writer.js'
 
 // Minimal fake runtime: stream() fires deltas then resolves like execute().

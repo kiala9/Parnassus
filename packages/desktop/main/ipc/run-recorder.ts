@@ -176,6 +176,15 @@ export class RunRecorder {
       ...input,
     }
     this.append(event)
+    const range = event.range !== undefined
+      ? {
+          baselineRevision: event.range.baselineRevision,
+          charStart: event.range.charStart,
+          charEnd: event.range.charEnd,
+          ...(event.range.lineStart !== undefined ? { lineStart: event.range.lineStart } : {}),
+          ...(event.range.lineEnd !== undefined ? { lineEnd: event.range.lineEnd } : {}),
+        }
+      : undefined
     this.safeBroadcast('event:pipeline-edit-op', {
       runId: this.o.runId,
       stage: event.stage,
@@ -188,7 +197,7 @@ export class RunRecorder {
       tool: event.tool,
       issueIds: event.issueIds,
       summary: event.summary,
-      ...(event.range !== undefined ? { range: event.range } : {}),
+      ...(range !== undefined ? { range } : {}),
       ...(event.oldSnippet !== undefined ? { oldSnippet: event.oldSnippet } : {}),
       ...(event.newSnippet !== undefined ? { newSnippet: event.newSnippet } : {}),
       ...(event.stats !== undefined ? { stats: event.stats } : {}),

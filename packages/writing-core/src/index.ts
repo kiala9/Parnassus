@@ -130,6 +130,7 @@ export {
   type PiAiAgentRuntimeOptions,
   PiAiAgentRuntime,
 } from "./llm/agent-runtime.js";
+export type { Tool, ToolCall } from "@earendil-works/pi-ai";
 export { type AgentStreamResponder } from "./llm/pi-mock.js";
 export {
   type ProviderConfig,

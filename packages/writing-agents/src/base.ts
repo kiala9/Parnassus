@@ -15,7 +15,6 @@ import {
   type Language,
   type AgentName,
 } from "@muses/writing-contracts";
-import type { Tool } from "@earendil-works/pi-ai";
 import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
 import type {
   AgentContext,
@@ -23,6 +22,7 @@ import type {
   AgentMessage,
   AgentRuntimeResult,
   AgentStreamEvent,
+  Tool,
 } from "@muses/writing-core";
 
 export interface BaseAgentOptions {
