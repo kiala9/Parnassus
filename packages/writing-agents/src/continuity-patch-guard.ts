@@ -29,6 +29,7 @@ type LocalityAnalysis =
   | {
       readonly status: "passed";
       readonly mutableSpans: ReadonlyArray<MutableSpan>;
+      readonly issueSpans: ReadonlyArray<MutableSpan>;
     }
   | {
       readonly status: "failed";
@@ -128,7 +129,7 @@ export function evaluateContinuityPatchGuard(input: {
       continue;
     }
     const spans = locality.status === "passed"
-      ? locality.mutableSpans.filter((candidate) => candidate.issueId === issue.id)
+      ? locality.issueSpans.filter((candidate) => candidate.issueId === issue.id)
       : undefined;
     if (!spans || spans.length === 0) {
       unresolved.push(
@@ -304,13 +305,14 @@ function analyzeAnchoredLocality(
   const merged = mergeWindows(windows);
   if (merged.length === 0) {
     return paragraphsEqual(before, after)
-      ? { status: "passed", mutableSpans: [] }
+      ? { status: "passed", mutableSpans: [], issueSpans: [] }
       : { status: "failed", detail: "未定位到补丁窗口但章节文本发生变化" };
   }
 
   let beforeCursor = 0;
   let afterCursor = 0;
   const mutableSpans: MutableSpan[] = [];
+  const issueSpans: MutableSpan[] = [];
 
   for (let windowIndex = 0; windowIndex < merged.length; windowIndex += 1) {
     const window = merged[windowIndex];
@@ -341,15 +343,15 @@ function analyzeAnchoredLocality(
           detail: `窗口外段落被改动：定位窗口 ${window.issueIds.join(",")} 后方稳定段落变化或缺失`,
         };
       }
-      for (const issueId of window.issueIds) {
-        mutableSpans.push({
-          issueId,
-          beforeStartParagraph: window.startParagraph,
-          beforeEndParagraph: window.endParagraph,
-          afterStartParagraph: afterCursor,
-          afterEndParagraph: Math.max(afterCursor, stableStart) - 1,
-        });
-      }
+      const envelopeSpan: MutableSpan = {
+        issueId: window.issueIds.join(","),
+        beforeStartParagraph: window.startParagraph,
+        beforeEndParagraph: window.endParagraph,
+        afterStartParagraph: afterCursor,
+        afterEndParagraph: Math.max(afterCursor, stableStart) - 1,
+      };
+      mutableSpans.push(envelopeSpan);
+      issueSpans.push(...issueSpansForMergedWindow(before, after, window.windows, envelopeSpan));
       beforeCursor = nextWindow.startParagraph;
       afterCursor = stableStart + stableBetweenWindows.length;
       continue;
@@ -369,24 +371,25 @@ function analyzeAnchoredLocality(
         detail: `窗口外段落被改动：定位窗口 ${window.issueIds.join(",")} 后方稳定结尾变化`,
       };
     }
-    for (const issueId of window.issueIds) {
-      mutableSpans.push({
-        issueId,
-        beforeStartParagraph: window.startParagraph,
-        beforeEndParagraph: window.endParagraph,
-        afterStartParagraph: afterCursor,
-        afterEndParagraph: afterSuffixStart - 1,
-      });
-    }
+    const envelopeSpan: MutableSpan = {
+      issueId: window.issueIds.join(","),
+      beforeStartParagraph: window.startParagraph,
+      beforeEndParagraph: window.endParagraph,
+      afterStartParagraph: afterCursor,
+      afterEndParagraph: afterSuffixStart - 1,
+    };
+    mutableSpans.push(envelopeSpan);
+    issueSpans.push(...issueSpansForMergedWindow(before, after, window.windows, envelopeSpan));
     beforeCursor = before.length;
     afterCursor = after.length;
   }
 
-  return { status: "passed", mutableSpans };
+  return { status: "passed", mutableSpans, issueSpans };
 }
 
 function mergeWindows(windows: ReadonlyArray<PatchWindow>): Array<{
   readonly issueIds: string[];
+  readonly windows: PatchWindow[];
   readonly startParagraph: number;
   endParagraph: number;
 }> {
@@ -395,23 +398,122 @@ function mergeWindows(windows: ReadonlyArray<PatchWindow>): Array<{
   );
   const merged: Array<{
     issueIds: string[];
+    windows: PatchWindow[];
     startParagraph: number;
     endParagraph: number;
   }> = [];
   for (const window of sorted) {
     const previous = merged.at(-1);
     if (previous && window.startParagraph <= previous.endParagraph + 1) {
-      previous.issueIds.push(window.issueId);
+      if (!previous.issueIds.includes(window.issueId)) {
+        previous.issueIds.push(window.issueId);
+      }
+      previous.windows.push(window);
       previous.endParagraph = Math.max(previous.endParagraph, window.endParagraph);
       continue;
     }
     merged.push({
       issueIds: [window.issueId],
+      windows: [window],
       startParagraph: window.startParagraph,
       endParagraph: window.endParagraph,
     });
   }
   return merged;
+}
+
+function issueSpansForMergedWindow(
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+  windows: ReadonlyArray<PatchWindow>,
+  envelopeSpan: MutableSpan,
+): MutableSpan[] {
+  const sorted = [...windows].sort(
+    (a, b) => a.startParagraph - b.startParagraph || a.endParagraph - b.endParagraph,
+  );
+  const preservedStarts = preservedSubwindowStarts(before, after, sorted, envelopeSpan);
+  const spans: MutableSpan[] = [];
+  let previousAfterEnd = envelopeSpan.afterStartParagraph - 1;
+
+  for (let index = 0; index < sorted.length; index += 1) {
+    const window = sorted[index];
+    if (!window) continue;
+    const preservedStart = preservedStarts[index];
+    const windowLength = window.endParagraph - window.startParagraph + 1;
+    const nextPreservedStart = preservedStarts
+      .slice(index + 1)
+      .find((candidate): candidate is number => candidate !== undefined);
+
+    let afterStart: number;
+    let afterEnd: number;
+    if (preservedStart !== undefined) {
+      afterStart = index === 0
+        ? envelopeSpan.afterStartParagraph
+        : preservedStart;
+      const preservedEnd = preservedStart + windowLength - 1;
+      afterEnd = index === sorted.length - 1
+        ? envelopeSpan.afterEndParagraph
+        : preservedEnd;
+    } else {
+      afterStart = index === 0
+        ? envelopeSpan.afterStartParagraph
+        : previousAfterEnd + 1;
+      afterEnd = nextPreservedStart !== undefined
+        ? nextPreservedStart - 1
+        : envelopeSpan.afterEndParagraph;
+    }
+
+    spans.push({
+      issueId: window.issueId,
+      beforeStartParagraph: window.startParagraph,
+      beforeEndParagraph: window.endParagraph,
+      afterStartParagraph: afterStart,
+      afterEndParagraph: afterEnd,
+    });
+    previousAfterEnd = afterEnd;
+  }
+
+  return spans;
+}
+
+function preservedSubwindowStarts(
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+  windows: ReadonlyArray<PatchWindow>,
+  envelopeSpan: MutableSpan,
+): Array<number | undefined> {
+  const starts: Array<number | undefined> = [];
+  let cursor = envelopeSpan.afterStartParagraph;
+  for (const window of windows) {
+    const sequence = before.slice(window.startParagraph, window.endParagraph + 1);
+    const start = findParagraphSequenceWithin(
+      after,
+      sequence,
+      cursor,
+      envelopeSpan.afterEndParagraph,
+    );
+    starts.push(start);
+    if (start !== undefined) {
+      cursor = start + sequence.length;
+    }
+  }
+  return starts;
+}
+
+function findParagraphSequenceWithin(
+  paragraphs: ReadonlyArray<string>,
+  sequence: ReadonlyArray<string>,
+  fromIndex: number,
+  throughIndex: number,
+): number | undefined {
+  if (sequence.length === 0) return fromIndex;
+  const lastStart = Math.min(throughIndex - sequence.length + 1, paragraphs.length - sequence.length);
+  for (let index = fromIndex; index <= lastStart; index += 1) {
+    if (paragraphsEqual(sequence, paragraphs.slice(index, index + sequence.length))) {
+      return index;
+    }
+  }
+  return undefined;
 }
 
 function findParagraphSequence(

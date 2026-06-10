@@ -3546,13 +3546,47 @@ function latestContinuityPatchGuardFromArchive(
   store: RunArchiveStore,
   runId: string,
 ): ReviseGateContinuityPatchGuard | undefined {
-  const checkpoint = latestCheckpoint(
-    store.readCheckpoints(runId),
-    'continuity-patch-guard',
-  )
-  if (!checkpoint) return undefined
+  const events = store.readEvents(runId)
+  let latestAuditEventIndex = -1
+  for (const [index, event] of events.entries()) {
+    if (
+      event.type === 'checkpoint-written'
+      && event.productKind === 'audit-report'
+      && event.productRef
+    ) {
+      latestAuditEventIndex = index
+    }
+  }
+  if (latestAuditEventIndex < 0) return undefined
+
+  let latestRevisionEventIndex = -1
+  for (let index = 0; index < latestAuditEventIndex; index += 1) {
+    const event = events[index]
+    if (
+      event?.type === 'checkpoint-written'
+      && event.productKind === 'revision-draft'
+      && event.productRef
+    ) {
+      latestRevisionEventIndex = index
+    }
+  }
+  if (latestRevisionEventIndex < 0) return undefined
+
+  let productRef: string | undefined
+  for (let index = latestRevisionEventIndex + 1; index < latestAuditEventIndex; index += 1) {
+    const event = events[index]
+    if (
+      event?.type === 'checkpoint-written'
+      && event.productKind === 'continuity-patch-guard'
+      && event.productRef
+    ) {
+      productRef = event.productRef
+    }
+  }
+  if (!productRef) return undefined
+
   return toReviseGateContinuityPatchGuard(
-    store.readCheckpointProduct(runId, checkpoint.productRef),
+    store.readCheckpointProduct(runId, productRef),
   )
 }
 

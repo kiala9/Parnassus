@@ -173,6 +173,64 @@ describe("evaluateContinuityPatchGuard", () => {
     expect(result.passedIssueIds).toEqual(["ca-revise:cr-1:ci-1"]);
   });
 
+  it("does not credit a neighboring issue when only an adjacent merged window changed", () => {
+    const issueA = issue({
+      id: "ca-revise:cr-1:ci-a",
+      continuityPatchContext: {
+        ...issue().continuityPatchContext!,
+        sourceIssueId: "ci-a",
+        bridgeIssueId: "ca-revise:cr-1:ci-a",
+        evidence: [{ chapter: 22, source: "chapter", quote: "她已蹲在灶膛后" }],
+        tokenHints: ["林秋", "桥头", "灶膛"],
+      },
+    });
+    const issueB = issue({
+      id: "ca-revise:cr-1:ci-b",
+      continuityPatchContext: {
+        ...issue().continuityPatchContext!,
+        sourceIssueId: "ci-b",
+        bridgeIssueId: "ca-revise:cr-1:ci-b",
+        title: "铜铃状态缺交代",
+        description: "铜铃仍在门口，不能被前一段改动误算。",
+        evidence: [{ chapter: 22, source: "chapter", quote: "铜铃还挂在门口" }],
+        relatedFactIds: ["fact-bell"],
+        recalledFactExcerpts: [{ id: "fact-bell", chapter: 21, text: "铜铃还挂在门口" }],
+        tokenHints: ["铜铃"],
+      },
+    });
+    const before = [
+      "第一段。",
+      "她已蹲在灶膛后，屏住气。",
+      "铜铃还挂在门口，没有人碰它。",
+      "第四段。",
+    ].join("\n\n");
+    const after = [
+      "第一段。",
+      "林秋从桥头绕到灶膛后，确认她已蹲在灶膛后，怀里铜铃轻响。",
+      "铜铃还挂在门口，没有人碰它。",
+      "第四段。",
+    ].join("\n\n");
+    const located = locateContinuityPatchWindows(before, [issueA, issueB]);
+
+    const result = evaluateContinuityPatchGuard({
+      beforeText: before,
+      afterText: after,
+      issues: [issueA, issueB],
+      located,
+    });
+
+    expect(result.status).toBe("unresolved");
+    expect(result.passedIssueIds).toEqual([]);
+    expect(result.unresolved).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          issueId: "ca-revise:cr-1:ci-b",
+          reason: "target_not_touched",
+        }),
+      ]),
+    );
+  });
+
   it("fails when an inserted bridge paragraph has no context token of its own", () => {
     const before = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。", "第四段。"].join("\n\n");
     const after = [

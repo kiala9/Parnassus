@@ -3798,6 +3798,75 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(result.gateSurface?.suggestedReviseMode).toBe('instruct')
   })
 
+  it('takeover does not attach an earlier continuity patch guard to a later ordinary revise round', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const runId = 'gate-archived-stale-guard'
+    store.beginRun(stagedRunMeta({
+      runId,
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+    }))
+    writeCompletedCheckpoint(store, runId, 'writing', 'writer', 'chapter-draft', 'checkpoints/writing-attempt-1.json', {
+      chapterTitle: 'T',
+      chapterText: '初稿正文'.repeat(50),
+    })
+    writeCompletedCheckpoint(store, runId, 'extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
+    writeCompletedCheckpoint(store, runId, 'reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
+      proposalId: 'p1',
+      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
+    })
+    writeCompletedCheckpoint(store, runId, 'auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', auditWithIssues(false), 1)
+    writeCompletedCheckpoint(store, runId, 'revising', 'reviser', 'revision-draft', 'checkpoints/revising-attempt-1.json', {
+      revisedText: '连续性改稿'.repeat(50),
+    }, 1)
+    writeCompletedCheckpoint(store, runId, 'revising', 'reviser', 'continuity-patch-guard', 'checkpoints/revising-continuity-patch-guard-attempt-1.json', {
+      status: 'unresolved',
+      attempts: 1,
+      passedIssueIds: [],
+      unresolved: [
+        {
+          issueId: 'ca-revise:cr-1:ci-1',
+          sourceIssueId: 'ci-1',
+          reason: 'token_hint_missing',
+          detail: '旧一轮 guard',
+        },
+      ],
+    }, 1)
+    writeCompletedCheckpoint(store, runId, 'extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-2.json', {}, 2)
+    writeCompletedCheckpoint(store, runId, 'reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-2.json', {
+      proposalId: 'p2',
+      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
+    }, 2)
+    writeCompletedCheckpoint(store, runId, 'auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-2.json', auditWithIssues(false), 2)
+    writeCompletedCheckpoint(store, runId, 'revising', 'reviser', 'revision-draft', 'checkpoints/revising-attempt-2.json', {
+      revisedText: '普通改稿'.repeat(50),
+    }, 2)
+    writeCompletedCheckpoint(store, runId, 'extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-3.json', {}, 3)
+    writeCompletedCheckpoint(store, runId, 'reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-3.json', {
+      proposalId: 'p3',
+      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
+    }, 3)
+    writeCompletedCheckpoint(store, runId, 'auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-3.json', auditWithIssues(false), 3)
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      gateSurface?: RendererEvents['event:revise-gate-pending']
+    }
+
+    expect(result).toMatchObject({
+      runId,
+      phase: 'awaiting_decisions',
+    })
+    expect(result.gateSurface?.auditReport.totalIssues).toBe(4)
+    expect(result.gateSurface?.continuityPatchGuard).toBeUndefined()
+  })
+
   it('takeover re-enters archived revise gates as a live run with a pending resolver', async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
