@@ -33,8 +33,16 @@ const subscribers = new Set<() => void>()
 /** Debounce window for draft → disk writes; keystroke-level events collapse. */
 const SAVE_DEBOUNCE_MS = 400
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
-// Keys that already hydrated (or had local edits) — disk must not clobber them.
-const hydratedKeys = new Set<string>()
+// Keys whose draft was edited locally this session — a late disk read must not clobber them.
+const locallyEdited = new Set<string>()
+// Per-key disk hydration lifecycle. Gates defer mount-time seeding until 'done',
+// so seeding cannot race the async read and shadow (then overwrite) a saved draft.
+const hydration = new Map<string, 'pending' | 'done'>()
+
+function isHydrated(runId: string | null): boolean {
+  const key = keyFor(runId)
+  return key === NO_RUN_KEY || hydration.get(key) === 'done' // no disk file behind NO_RUN_KEY
+}
 
 function emit(): void {
   for (const fn of subscribers) fn()
@@ -75,23 +83,25 @@ function scheduleSave(runId: string | null): void {
  */
 export async function hydrateGateDraft(runId: string | null): Promise<void> {
   const key = keyFor(runId)
-  if (key === NO_RUN_KEY || hydratedKeys.has(key)) return
-  hydratedKeys.add(key)
+  if (key === NO_RUN_KEY || hydration.has(key)) return
+  hydration.set(key, 'pending')
   try {
     const draft = await window.muses?.gateDraft?.read(key)
-    if (draft && !store.has(key)) {
+    if (draft && !store.has(key) && !locallyEdited.has(key)) {
       store.set(key, { ...EMPTY_DRAFT, ...draft })
-      emit()
     }
   } catch {
     // unreadable draft → start fresh
+  } finally {
+    hydration.set(key, 'done')
+    emit() // wake gates waiting on `hydrated` to run their deferred seeding
   }
 }
 
 function patch(runId: string | null, p: Partial<GateDraft>): void {
   const key = keyFor(runId)
   store.set(key, { ...(store.get(key) ?? EMPTY_DRAFT), ...p })
-  hydratedKeys.add(key) // local edit wins over any in-flight disk read
+  locallyEdited.add(key) // user edits win over an in-flight disk read
   emit()
   scheduleSave(runId)
 }
@@ -119,7 +129,8 @@ export function clearGateDraft(runId: string): void {
     clearTimeout(timer)
     saveTimers.delete(key)
   }
-  hydratedKeys.delete(key)
+  locallyEdited.delete(key)
+  hydration.delete(key)
   void window.muses?.gateDraft?.clear(key).catch(() => {})
   if (store.delete(key)) emit()
 }
@@ -128,12 +139,16 @@ export function clearGateDraft(runId: string): void {
 export function __resetGateDraftStore(): void {
   for (const t of saveTimers.values()) clearTimeout(t)
   saveTimers.clear()
-  hydratedKeys.clear()
+  locallyEdited.clear()
+  hydration.clear()
   store.clear()
   emit()
 }
 
 export interface UseGateDraft extends GateDraft {
+  /** False while this run's draft is still being read from disk. Gates MUST NOT
+   *  run mount-time seeding (default selection / surface reset) until true. */
+  hydrated: boolean
   setReviseSelection: (ids: string[], sig: string) => void
   setContinuitySkipReason: (reason: string) => void
   setContinuityShowSkipInput: (show: boolean) => void
@@ -142,6 +157,7 @@ export interface UseGateDraft extends GateDraft {
 
 export function useGateDraft(runId: string | null): UseGateDraft {
   const draft = useSyncExternalStore(subscribe, () => readDraft(runId))
+  const hydrated = useSyncExternalStore(subscribe, () => isHydrated(runId))
 
   useEffect(() => {
     void hydrateGateDraft(runId)
@@ -169,6 +185,7 @@ export function useGateDraft(runId: string | null): UseGateDraft {
 
   return {
     ...draft,
+    hydrated,
     setReviseSelection,
     setContinuitySkipReason,
     setContinuityShowSkipInput,

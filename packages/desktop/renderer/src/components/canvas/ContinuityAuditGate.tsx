@@ -58,8 +58,9 @@ export function ContinuityAuditGate({
   const surfaceSig = continuitySurfaceSig(pending)
   const draft = useGateDraft(runId)
   useEffect(() => {
+    if (!draft.hydrated) return
     ensureContinuitySurface(runId, surfaceSig)
-  }, [runId, surfaceSig])
+  }, [draft.hydrated, runId, surfaceSig])
   // Effective values: only trust the stored draft when it belongs to THIS
   // surface (the ensure effect hasn't run yet on first render after a change).
   const sigMatches = draft.continuitySig === surfaceSig

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { useEffect } from 'react'
 import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react'
 import {
   useGateDraft,
@@ -129,5 +130,64 @@ describe('useGateDraft disk persistence', () => {
     fireEvent.click(screen.getByText('reason'))
     act(() => clearGateDraft('run-1'))
     expect(gateDraft.clear).toHaveBeenCalledWith('run-1')
+  })
+})
+
+function SeedingProbe({ runId }: { runId: string }) {
+  const d = useGateDraft(runId)
+  useEffect(() => {
+    if (!d.hydrated) return
+    if (d.reviseSelectionSig !== 'sig-live') d.setReviseSelection(['default'], 'sig-live')
+  }, [d])
+  return <span data-testid="seeded-sel">{d.reviseSelection.join(',')}</span>
+}
+
+describe('useGateDraft deferred seeding (hero block regression)', () => {
+  const gateDraft = {
+    read: vi.fn(),
+    save: vi.fn().mockResolvedValue({ ok: true }),
+    clear: vi.fn().mockResolvedValue({ ok: true }),
+  }
+  beforeEach(() => {
+    __resetGateDraftStore()
+    gateDraft.read.mockReset()
+    gateDraft.save.mockClear()
+    gateDraft.clear.mockClear()
+    ;(window as unknown as { muses: unknown }).muses = { gateDraft }
+  })
+  afterEach(() => {
+    cleanup()
+    delete (window as unknown as { muses?: unknown }).muses
+  })
+
+  it('restores a saved disk draft without mount-time seeding overwriting it', async () => {
+    gateDraft.read.mockResolvedValue({
+      reviseSelection: ['saved'],
+      reviseSelectionSig: 'sig-live',
+      continuitySig: null,
+      continuitySkipReason: '',
+      continuityShowSkipInput: false,
+      continuityNoteInputs: {},
+    })
+    render(<SeedingProbe runId="run-1" />)
+    await waitFor(() => expect(screen.getByTestId('seeded-sel').textContent).toBe('saved'))
+    const defaultSaves = gateDraft.save.mock.calls.filter(
+      ([, payload]: [string, { reviseSelection: string[] }]) =>
+        payload.reviseSelection?.join(',') === 'default',
+    )
+    expect(defaultSaves).toHaveLength(0)
+  })
+
+  it('seeds defaults when the disk draft has a stale signature', async () => {
+    gateDraft.read.mockResolvedValue({
+      reviseSelection: ['stale-pick'],
+      reviseSelectionSig: 'sig-old',
+      continuitySig: null,
+      continuitySkipReason: '',
+      continuityShowSkipInput: false,
+      continuityNoteInputs: {},
+    })
+    render(<SeedingProbe runId="run-1" />)
+    await waitFor(() => expect(screen.getByTestId('seeded-sel').textContent).toBe('default'))
   })
 })

@@ -58,7 +58,7 @@ export function ReviseGate({
   // Include severity in the signature so the default resets if severity changes
   // under a stable id (solo #12014 note 3), not just when ids change.
   const issueSig = pickable.map((i) => `${i.id}:${i.severity}`).join('|')
-  const { reviseSelection, reviseSelectionSig, setReviseSelection } = useGateDraft(runId)
+  const { reviseSelection, reviseSelectionSig, hydrated, setReviseSelection } = useGateDraft(runId)
   // Effective selection: the stored picks when they belong to THIS audit round,
   // otherwise the defaults (avoids an empty first render before the effect runs).
   const selected =
@@ -66,11 +66,12 @@ export function ReviseGate({
   // Persist the default into the store when the audit round changes, so later
   // toggles have a stored baseline (and a reopen keeps the user's picks).
   useEffect(() => {
+    if (!hydrated) return
     if (reviseSelectionSig !== issueSig) {
       setReviseSelection(defaultSelectedIds, issueSig)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [issueSig, reviseSelectionSig])
+  }, [hydrated, issueSig, reviseSelectionSig])
   const toggle = (id: string) => {
     const next = new Set(selected)
     if (next.has(id)) next.delete(id)
