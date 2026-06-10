@@ -176,6 +176,14 @@ vi.mock('@muses/writing-core', () => {
     }
   }
 
+  class FsDraftStore {
+    readonly rootDir: string
+
+    constructor(options: { rootDir: string }) {
+      this.rootDir = options.rootDir
+    }
+  }
+
   class Router {
     readonly config: unknown
 
@@ -252,6 +260,7 @@ vi.mock('@muses/writing-core', () => {
     EventBus,
     FileSystemArchiveStore,
     FileSystemSnapshotStore,
+    FsDraftStore,
     FsRunArchiveStore,
     PiAiAgentRuntime,
     Pipeline,

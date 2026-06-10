@@ -8,6 +8,7 @@ import {
   EventBus,
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
+  FsDraftStore,
   FsRunArchiveStore,
   Pipeline,
   Router,
@@ -199,6 +200,7 @@ class DefaultBookManager implements BookManager {
     const snapshotStore = new FileSystemSnapshotStore({ rootDir })
     const archiveStore = new FileSystemArchiveStore({ rootDir })
     const runArchiveStore = new FsRunArchiveStore({ rootDir })
+    const draftStore = new FsDraftStore({ rootDir })
     // Seed the Router from the persisted routing config so per-agent muse-card
     // selections (and the class-mixing toggle) take effect on the FIRST run
     // after open — not only after an in-session routing edit (the
@@ -237,6 +239,7 @@ class DefaultBookManager implements BookManager {
       bookId: metadata.bookId,
       archiveStore,
       runtime,
+      draftStore,
       continuityAuditIntervalChapters: continuityConfig.intervalChapters,
       ...(latestSnapshot
         ? {

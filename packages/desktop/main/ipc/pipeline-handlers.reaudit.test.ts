@@ -1295,6 +1295,8 @@ function makeFullChapterPipeline(options: {
       return { attached: result.attached }
     }),
     setStreamSink: vi.fn(),
+    setActiveRunId: vi.fn(),
+    setDraftEventSink: vi.fn(),
     setRouteOverrideForRun: vi.fn(),
     setResumeContinuation: vi.fn((partial: string | null) => {
       options.setResumeContinuation?.(partial)

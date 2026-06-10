@@ -89,6 +89,7 @@ import type {
   ReviseIssueDigest,
 } from '../../shared/ipc-contract'
 import { RunRecorder } from './run-recorder.js'
+import { bridgeDraftEventsToRecorder } from './draft-event-bridge.js'
 import {
   pickBestRoundIndex,
   reviseGateView,
@@ -1355,6 +1356,8 @@ export function registerPipelineHandlers(
       })
       recorder.begin()
       current.pipeline.setStreamSink((delta) => recorder.record(delta))
+      current.pipeline.setActiveRunId(runId)
+      current.pipeline.setDraftEventSink(bridgeDraftEventsToRecorder(recorder))
       activeRecorder = recorder
       void runFullChapter(
         runId,
@@ -2308,6 +2311,8 @@ function launchRecoveryRun(args: {
       ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride } : {}),
     })
     args.current.pipeline.setStreamSink((delta) => recorder.record(delta))
+    args.current.pipeline.setActiveRunId(runId)
+    args.current.pipeline.setDraftEventSink(bridgeDraftEventsToRecorder(recorder))
     activeRecorder = recorder
     if (args.preRunEvent.kind === 'retry') {
       recorder.reopenForRetry({
@@ -2328,6 +2333,8 @@ function launchRecoveryRun(args: {
     if (activeRecorder) activeRecorder = null
     try {
       args.current.pipeline.setStreamSink(null)
+      args.current.pipeline.setActiveRunId(null)
+      args.current.pipeline.setDraftEventSink(null)
     } catch {
       // Best-effort cleanup; preserve the original setup failure.
     }
@@ -3236,6 +3243,8 @@ export async function runFullChapter(
     const totals = terminalTotals ?? makeRunTotals(startedAt, totalTokens, totalCostUsd)
     flushPendingStageExits()
     pipeline.setStreamSink(null)
+    pipeline.setActiveRunId(null)
+    pipeline.setDraftEventSink(null)
     if (terminated === 'staged' && releasableProduct) {
       const attempt = (
         latestCheckpoint(
