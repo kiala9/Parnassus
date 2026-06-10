@@ -459,6 +459,9 @@ function rehydrateContinuityDelegationsFromGateSurface(
       ...(digest.module !== undefined ? { module: digest.module } : {}),
       ...(digest.majorCategory !== undefined ? { majorCategory: digest.majorCategory } : {}),
       ...(digest.repairLevel !== undefined ? { repairLevel: digest.repairLevel } : {}),
+      ...(digest.continuityPatchContext !== undefined
+        ? { continuityPatchContext: digest.continuityPatchContext }
+        : {}),
       ...(digest.userAdded ? { userAdded: true } : {}),
     }
     setUserIssue(runId, sourceIssueId, issue)
@@ -4048,6 +4051,9 @@ function toReviseIssueDigests(
     ...(issue.module !== undefined ? { module: issue.module } : {}),
     ...(issue.majorCategory !== undefined ? { majorCategory: issue.majorCategory } : {}),
     ...(issue.repairLevel !== undefined ? { repairLevel: issue.repairLevel } : {}),
+    ...(issue.continuityPatchContext !== undefined
+      ? { continuityPatchContext: issue.continuityPatchContext }
+      : {}),
     ...(issue.userAdded ? { userAdded: true } : {}),
   }))
 }

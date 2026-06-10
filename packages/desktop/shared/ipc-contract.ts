@@ -321,6 +321,7 @@ export interface ReviseIssueDigest {
   module?: 'prose-surface' | 'memo-compliance' | 'continuity' | 'structural' | 'fair-play'
   majorCategory?: AuditIssue['majorCategory']
   repairLevel?: 'textual_patch' | 'continuity_patch' | 'replan_required'
+  continuityPatchContext?: AuditIssue['continuityPatchContext']
   /** SP1: true for issues injected by the user via 改本章. */
   userAdded?: boolean
 }

@@ -3995,6 +3995,20 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
               module: 'continuity',
               majorCategory: 'continuity',
               repairLevel: 'continuity_patch',
+              continuityPatchContext: {
+                reviewId: 'cr-1',
+                sourceIssueId: 'ci-sidecar',
+                bridgeIssueId: bridgeId,
+                kind: 'missing_transition',
+                title: '缺过渡',
+                description: 'sidecar warn',
+                suggestedAction: 'accept or revise',
+                evidence: [],
+                relatedFactIds: [],
+                relatedHookIds: [],
+                recalledFactExcerpts: [],
+                tokenHints: ['old promise'],
+              },
               userAdded: true,
             },
           ],
@@ -4046,12 +4060,21 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
     await waitForReviseCall(pipeline)
     const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
-      issues?: ReadonlyArray<{ id: string; evidence?: string; majorCategory?: string }>
+      issues?: ReadonlyArray<{
+        id: string
+        evidence?: string
+        majorCategory?: string
+        continuityPatchContext?: unknown
+      }>
     }
     expect(reviseInput.issues?.map((issue) => issue.id)).toEqual([bridgeId])
     expect(reviseInput.issues?.[0]).toMatchObject({
       evidence: 'chapter 第 11 章: old promise\nchapter 第 12 章: new contradiction',
       majorCategory: 'continuity',
+    })
+    expect(reviseInput.issues?.[0]?.continuityPatchContext).toMatchObject({
+      reviewId: 'cr-1',
+      sourceIssueId: 'ci-sidecar',
     })
 
     await waitForNthReviseGatePending(2)
