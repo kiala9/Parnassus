@@ -4982,12 +4982,55 @@ button.tx-rail-node {
 .tx-review-stage {
   margin-bottom: 10px;
 }
-.tx-audit-card {
+.tx-audit-card,
+.tx-audit-report {
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   padding: 8px 10px;
   margin-bottom: 8px;
   background: var(--surface-hover);
+}
+.tx-audit-report.is-stale {
+  opacity: 0.72;
+}
+.tx-review-issues {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.tx-review-issues .rev-issue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.tx-review-issue-desc {
+  flex: 1 1 160px;
+  color: var(--text-2);
+  font: 400 12px/1.5 var(--font-sans);
+}
+.tx-review-issue-line {
+  font: 500 10px var(--font-mono);
+  color: var(--text-4);
+}
+.tx-jump-prose {
+  font: 500 10px var(--font-sans);
+  color: var(--brand);
+  background: transparent;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-sm);
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.tx-jump-prose:hover {
+  background: var(--brand-soft);
+}
+.tx-continuity-hint {
+  display: block;
+  margin-top: 4px;
+  font: 400 11px var(--font-sans);
+  color: var(--text-4);
 }
 .tx-audit-card-head {
   font: 500 12px var(--font-sans);

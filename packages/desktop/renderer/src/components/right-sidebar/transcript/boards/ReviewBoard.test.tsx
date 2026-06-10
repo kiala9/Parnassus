@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
+import { reduceBoardsView } from './boards-view'
+import { ReviewBoard } from './ReviewBoard'
+
+afterEach(cleanup)
+
+const META: RunMeta = {
+  runId: 'r1', chapter: 21, bookId: 'b1', startedAt: 0,
+  status: 'running', recordingComplete: true,
+}
+
+const ev = {
+  attemptCommitted(seq: number, attemptId: string, revision: string, over: Record<string, unknown> = {}): RunArchiveEvent {
+    return {
+      type: 'draft-attempt', t: seq, runId: 'r1', chapter: 21, attemptId, seq,
+      agent: 'writer', stage: 'writing', status: 'committed', revision, issueIds: [], ...over,
+    } as RunArchiveEvent
+  },
+}
+
+const stage = (t: number, s: string, agent: string): RunArchiveEvent =>
+  ({ type: 'stage-entered', t, stage: s, agent } as RunArchiveEvent)
+const delta = (t: number, s: string, agent: string, kind: 'text' | 'thinking', text: string): RunArchiveEvent =>
+  ({ type: 'delta', t, stage: s, agent, kind, text } as RunArchiveEvent)
+
+const auditReport = (
+  t: number,
+  issues: Array<{ id: string; severity: 'block' | 'warn' | 'info'; description: string; anchor?: { line: number } }>,
+): RunArchiveEvent => ({
+  type: 'audit-report',
+  t,
+  report: {
+    reportId: `a${t}`,
+    generatedAt: '',
+    chapter: 21,
+    passed: false,
+    issues: issues.map((i) => ({
+      ...i,
+      dimension: '连续性',
+      ...(i.anchor ? { anchor: { matchQuality: 'exact' as const, line: i.anchor.line, charStart: 0, charEnd: 1 } } : {}),
+    })),
+    summary: '',
+    generatedBy: {
+      agent: { name: 'auditor', version: '1' },
+      promptRef: { agent: 'auditor', version: '1', language: 'zh', domain: 'webnovel' },
+      model: 'm',
+      provider: 'p',
+    },
+  },
+} as RunArchiveEvent)
+
+function buildReviewView(): ReturnType<typeof reduceBoardsView> {
+  return reduceBoardsView([
+    ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
+    auditReport(1, [
+      { id: 'i1', severity: 'warn', description: '锚点问题一', anchor: { line: 3 } },
+      { id: 'i2', severity: 'block', description: '锚点问题二', anchor: { line: 7 } },
+      { id: 'i3', severity: 'info', description: '无锚点问题' },
+    ]),
+    ev.attemptCommitted(2, 'attempt-000002', 'sha256:b', {
+      agent: 'reviser', stage: 'revising', parentAttemptId: 'attempt-000001',
+    }),
+    auditReport(3, [{ id: 'i4', severity: 'warn', description: '新稿问题', anchor: { line: 2 } }]),
+    stage(4, 'extracting', 'extractor'),
+    delta(5, 'extracting', 'extractor', 'thinking', 'AAAAA'),
+    stage(6, 'reconciling', 'reconciler'),
+    delta(7, 'reconciling', 'reconciler', 'thinking', 'BBBB'),
+    stage(8, 'auditing', 'auditor-consistency'),
+    delta(9, 'auditing', 'auditor-consistency', 'thinking', 'CCCCC'),
+  ], META)
+}
+
+describe('ReviewBoard', () => {
+  it('stamps audit cards with 对稿N and stale tag on superseded head', () => {
+    const view = buildReviewView()
+    render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+
+    expect(screen.getByText(/审核 · 对稿1/)).toBeInTheDocument()
+    expect(screen.getByText('已过期')).toBeInTheDocument()
+    expect(document.querySelector('.tx-audit-report.is-stale')).toBeInTheDocument()
+
+    expect(screen.getByText(/审核 · 对稿2/)).toBeInTheDocument()
+    expect(screen.queryAllByText('已过期')).toHaveLength(1)
+  })
+
+  it('renders issue severity, description, and anchor line', () => {
+    const view = buildReviewView()
+    render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+
+    expect(screen.getByText('锚点问题一')).toBeInTheDocument()
+    expect(screen.getByText('L3')).toBeInTheDocument()
+    expect(screen.getByText('锚点问题二')).toBeInTheDocument()
+    expect(screen.getByText('L7')).toBeInTheDocument()
+    expect(screen.getByText('无锚点问题')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '跳正文' })).toHaveLength(3)
+  })
+
+  it('renders extractor/reconciler stage chips with thinking tokens', () => {
+    const view = buildReviewView()
+    render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+
+    expect(screen.getByText('extractor')).toBeInTheDocument()
+    expect(screen.getByText('reconciler')).toBeInTheDocument()
+    expect(screen.getAllByText(/思考 · \d+ tok/)).toHaveLength(3)
+  })
+
+  it('renders continuity sidecar chip with gate hint', () => {
+    const view = buildReviewView()
+    render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+
+    expect(screen.getByText('auditor-consistency')).toBeInTheDocument()
+    expect(screen.getByText('结果见连续性闸门')).toBeInTheDocument()
+  })
+})

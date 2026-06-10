@@ -1,40 +1,75 @@
+import type { AuditIssue } from '@muses/writing-contracts'
 import type { BoardsView } from './boards-view'
 
+const SEVERITY_CLASS: Record<AuditIssue['severity'], string> = {
+  block: 'rev-issue-error',
+  warn: 'rev-issue-warn',
+  info: 'rev-issue-info',
+}
+
+function stampLabel(view: BoardsView, againstAttemptId: string | null): string {
+  if (!againstAttemptId) return '旧档'
+  const node = view.prose.attempts.find((a) => a.attemptId === againstAttemptId)
+  return node ? `对${node.label}` : againstAttemptId
+}
+
+function agentChipLabel(agent: string): string {
+  return agent
+}
+
 export function ReviewBoard({
-  review,
-  attemptLabel,
+  view,
+  onJumpToProse,
 }: {
-  review: BoardsView['review']
-  attemptLabel: (attemptId: string) => string
+  view: BoardsView
+  onJumpToProse: (attemptId: string | null, line: number | null) => void
 }) {
+  const { review } = view
+
   return (
     <div className="tx-review-board">
       {review.blocks.map((block) => (
         <div key={block.anchorId} className="tx-review-stage">
-          <span className="tx-board-agent-chip">{block.agent}</span>
+          <span className="tx-board-agent-chip">{agentChipLabel(block.agent)}</span>
           {block.hasThinking && (
             <span className="tx-audit-card-meta">思考 · {block.thinkingTokens} tok</span>
+          )}
+          {block.agent === 'auditor-consistency' && (
+            <span className="tx-continuity-hint">结果见连续性闸门</span>
           )}
         </div>
       ))}
       {review.audits.map((card) => {
-        const issues = card.report.issues
-        const block = issues.filter((i) => i.severity === 'block').length
-        const warn = issues.filter((i) => i.severity === 'warn').length
-        const info = issues.filter((i) => i.severity === 'info').length
-        const staleLabel =
-          card.stale && card.againstAttemptId
-            ? `已过期 · ${attemptLabel(card.againstAttemptId)}`
-            : null
+        const stamp = stampLabel(view, card.againstAttemptId)
         return (
-          <div key={card.seq} className="tx-audit-card">
+          <div
+            key={card.seq}
+            className={`tx-audit-report${card.stale ? ' is-stale' : ''}`}
+          >
             <div className="tx-audit-card-head">
-              <span>审计报告 · {issues.length} 项</span>
-              {staleLabel && <span className="tx-stale-tag">{staleLabel}</span>}
+              <span>审核 · {stamp}</span>
+              {card.stale && <span className="tx-stale-tag">已过期</span>}
             </div>
-            <div className="tx-audit-card-meta">
-              block {block} · warn {warn} · info {info}
-            </div>
+            <ul className="rev-issues tx-review-issues">
+              {card.report.issues.map((issue) => (
+                <li key={issue.id} className={`rev-issue ${SEVERITY_CLASS[issue.severity]}`}>
+                  <span className={`rev-issue-chip rev-chip-${issue.severity}`}>{issue.severity}</span>
+                  <span className="tx-review-issue-desc">{issue.description}</span>
+                  {issue.anchor?.line !== undefined && (
+                    <span className="tx-review-issue-line">L{issue.anchor.line}</span>
+                  )}
+                  {issue.anchor?.line !== undefined && (
+                    <button
+                      type="button"
+                      className="tx-jump-prose"
+                      onClick={() => onJumpToProse(card.againstAttemptId, issue.anchor?.line ?? null)}
+                    >
+                      跳正文
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
           </div>
         )
       })}

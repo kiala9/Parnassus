@@ -81,37 +81,63 @@ describe('board content (presentational)', () => {
     expect(screen.getByText('暂无正文')).toBeInTheDocument()
   })
 
-  it('ReviewBoard shows stale badge with attempt label', () => {
+  const minimalView = (over: Partial<BoardsView> = {}): BoardsView => ({
+    runId: 'r1',
+    chapter: 21,
+    status: 'running',
+    plan: { blocks: [] },
+    prose: {
+      legacy: false,
+      attempts: [{
+        attemptId: 'a1', seq: 0, agent: 'writer', stage: 'writing',
+        status: 'committed', label: '稿1', issueIds: [], revision: 'sha:a',
+      }],
+      editOps: {},
+      headAttemptId: 'a1',
+      attemptText: {},
+      streamingAttemptId: null,
+    },
+    review: { blocks: [], audits: [] },
+    camera: { liveBoard: 'prose' },
+    ...over,
+  })
+
+  it('ReviewBoard shows stale badge with attempt stamp', () => {
     render(
       <ReviewBoard
-        review={{
-          blocks: [],
-          audits: [{
-            seq: 1,
-            report: emptyReport,
-            againstAttemptId: 'a1',
-            stale: true,
-          }],
-        }}
-        attemptLabel={(id) => (id === 'a1' ? '稿1' : id)}
+        view={minimalView({
+          review: {
+            blocks: [],
+            audits: [{
+              seq: 1,
+              report: emptyReport,
+              againstAttemptId: 'a1',
+              stale: true,
+            }],
+          },
+        })}
+        onJumpToProse={vi.fn()}
       />,
     )
-    expect(screen.getByText('已过期 · 稿1')).toBeInTheDocument()
+    expect(screen.getByText(/审核 · 对稿1/)).toBeInTheDocument()
+    expect(screen.getByText('已过期')).toBeInTheDocument()
   })
 
   it('ReviewBoard hides stale badge when not stale', () => {
     render(
       <ReviewBoard
-        review={{
-          blocks: [],
-          audits: [{
-            seq: 1,
-            report: emptyReport,
-            againstAttemptId: 'a1',
-            stale: false,
-          }],
-        }}
-        attemptLabel={() => '稿1'}
+        view={minimalView({
+          review: {
+            blocks: [],
+            audits: [{
+              seq: 1,
+              report: emptyReport,
+              againstAttemptId: 'a1',
+              stale: false,
+            }],
+          },
+        })}
+        onJumpToProse={vi.fn()}
       />,
     )
     expect(screen.queryByText(/已过期/)).not.toBeInTheDocument()
