@@ -286,6 +286,11 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
     legacyStageCounter += 1
     const legacyId = `legacy-stage-${legacyStageCounter}`
     activeLegacyAttemptId = legacyId
+    // The synthetic working attempt IS the live stream: without claiming
+    // streamingAttemptId the follow viewport (streaming → working reviser →
+    // head) resolves to nothing and the board shows 暂无正文 while the
+    // writer's text is already buffered (boss bug 2026-06-10).
+    streamingAttemptId = legacyId
     legacyTextBuf.set(legacyId, '')
     const synth = draftAttemptNode(
       {
@@ -435,6 +440,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
           appendAttemptText(view.prose.attemptText, activeLegacyAttemptId, legacyTextBuf.get(activeLegacyAttemptId) ?? '')
           lastClosedLegacyAttemptId = activeLegacyAttemptId
           lastClosedLegacyStage = ev.stage
+          if (streamingAttemptId === activeLegacyAttemptId) streamingAttemptId = null
           activeLegacyAttemptId = null
         }
         break
@@ -456,6 +462,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
         if (legacy && activeLegacyAttemptId !== null) {
           failLegacyAttempt(view.prose.attempts, attemptIndex, activeLegacyAttemptId, stagedReason)
           appendAttemptText(view.prose.attemptText, activeLegacyAttemptId, legacyTextBuf.get(activeLegacyAttemptId) ?? '')
+          if (streamingAttemptId === activeLegacyAttemptId) streamingAttemptId = null
           activeLegacyAttemptId = null
         } else if (
           legacy

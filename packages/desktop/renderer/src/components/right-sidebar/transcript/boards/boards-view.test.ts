@@ -223,6 +223,42 @@ describe('boards-view legacy prose delta fallback', () => {
     expect(view.prose.attempts).toHaveLength(1)
     expect(view.prose.attemptText['legacy-stage-1']).toEqual(['AB'])
   })
+
+  // boss bug 2026-06-10 二报: live writer stream invisible until extractor.
+  // The synthetic legacy attempt never claimed streamingAttemptId, so the
+  // follow viewport (streaming → working reviser → head) resolved to nothing
+  // and the board showed 暂无正文 while text was already buffered.
+  it('marks the working synthetic attempt as streaming so the live viewport can follow it', () => {
+    const view = reduceBoardsView([
+      stage(0, 'writing', 'writer'),
+      delta(1, 'writing', 'writer', 'text', '雨水从窑顶裂缝滴下来'),
+    ], META)
+
+    expect(view.prose.streamingAttemptId).toBe('legacy-stage-1')
+    expect(view.prose.attemptText['legacy-stage-1']).toEqual(['雨水从窑顶裂缝滴下来'])
+  })
+
+  it('clears streaming when the synthetic attempt commits on stage-exited', () => {
+    const view = reduceBoardsView([
+      stage(0, 'writing', 'writer'),
+      delta(1, 'writing', 'writer', 'text', '正文'),
+      stageExited(2, 'writing'),
+    ], META)
+
+    expect(view.prose.streamingAttemptId).toBeNull()
+    expect(view.prose.headAttemptId).toBe('legacy-stage-1')
+  })
+
+  it('clears streaming when the active synthetic attempt fails on run-staged', () => {
+    const view = reduceBoardsView([
+      stage(0, 'writing', 'writer'),
+      delta(1, 'writing', 'writer', 'text', '正文'),
+      runStaged(2, 'writing', { message: 'provider exploded' }),
+    ], META)
+
+    expect(view.prose.streamingAttemptId).toBeNull()
+    expect(view.prose.attempts[0]).toMatchObject({ status: 'failed' })
+  })
 })
 
 describe('boards-view legacy run-staged接棒', () => {
