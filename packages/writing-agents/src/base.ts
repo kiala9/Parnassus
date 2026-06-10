@@ -15,12 +15,14 @@ import {
   type Language,
   type AgentName,
 } from "@muses/writing-contracts";
+import type { Tool } from "@earendil-works/pi-ai";
 import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
 import type {
   AgentContext,
   AgentHandler,
   AgentMessage,
   AgentRuntimeResult,
+  AgentStreamEvent,
 } from "@muses/writing-core";
 
 export interface BaseAgentOptions {
@@ -81,6 +83,11 @@ export abstract class BaseAgent<TIn, TOut>
     return 2;
   }
 
+  /** Optional tool definitions for agents that use native tool calls. */
+  protected buildTools(_input: TIn, _ctx: AgentContext): readonly Tool[] | undefined {
+    return undefined;
+  }
+
   /** Build the corrective user instruction for a failed parse. Override per agent. */
   protected buildCorrectiveMessage(error: unknown, _raw: string, _input: TIn): string {
     const reason = error instanceof Error ? error.message : String(error);
@@ -128,6 +135,13 @@ export abstract class BaseAgent<TIn, TOut>
     ctx: AgentContext,
     messages: AgentMessage[],
   ): Promise<TOut> {
+    const tools = this.buildTools(input, ctx);
+    const eventSink = (ctx as AgentContext & {
+      readonly onAgentEvent?: (event: AgentStreamEvent) => void;
+    }).onAgentEvent;
+    const attemptId = (ctx as AgentContext & {
+      readonly toolHost?: { readonly attemptId: string };
+    }).toolHost?.attemptId;
     const req = {
       agent: this.name,
       stage: ctx.stage,
@@ -135,6 +149,7 @@ export abstract class BaseAgent<TIn, TOut>
       ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
       messages,
       route: ctx.route,
+      ...(tools !== undefined && tools.length > 0 ? { tools: [...tools] } : {}),
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     };
 
@@ -144,6 +159,17 @@ export abstract class BaseAgent<TIn, TOut>
       ? await ctx.runtime.stream(req, {
           onThinkingDelta: (delta) =>
             sink({ agent: this.name, stage: ctx.stage, kind: "thinking", delta }),
+          onToolCall: (call) => {
+            if (eventSink && attemptId) {
+              eventSink({
+                type: "tool-call",
+                agent: this.name,
+                stage: ctx.stage,
+                attemptId,
+                call,
+              });
+            }
+          },
           ...(this.streamsText
             ? {
                 onTextDelta: (delta) =>

@@ -12,6 +12,7 @@ import type {
   PipelinePhase,
   ResolvedRoute,
 } from "@muses/writing-contracts";
+import type { Tool, ToolCall } from "@earendil-works/pi-ai";
 import type { EventBus } from "../events/event-bus.js";
 import type { AgentRuntime } from "../llm/agent-runtime.js";
 
@@ -21,6 +22,40 @@ export interface AgentDelta {
   readonly stage: string;
   readonly kind: "text" | "thinking";
   readonly delta: string;
+}
+
+export interface AgentPinnedDraftRef {
+  readonly chapter: number;
+  readonly attemptId: string;
+  readonly revision: string;
+  readonly text: string;
+  readonly path: string;
+}
+
+export interface AgentToolResult {
+  readonly ok: boolean;
+  readonly content: string;
+  readonly data?: unknown;
+  readonly error?: {
+    readonly code: string;
+    readonly message: string;
+    readonly retryable?: boolean;
+  };
+}
+
+export type AgentStreamEvent =
+  | { readonly type: "text-delta"; readonly agent: string; readonly stage: string; readonly delta: string }
+  | { readonly type: "thinking-delta"; readonly agent: string; readonly stage: string; readonly delta: string }
+  | { readonly type: "tool-call"; readonly agent: string; readonly stage: string; readonly attemptId: string; readonly call: ToolCall }
+  | { readonly type: "tool-result"; readonly agent: string; readonly stage: string; readonly attemptId: string; readonly toolCallId: string; readonly result: AgentToolResult }
+  | { readonly type: "attempt-event"; readonly agent: string; readonly stage: string; readonly attemptId: string; readonly status: string; readonly reason?: string };
+
+export interface AgentToolHost {
+  readonly attemptId: string;
+  readonly draft: AgentPinnedDraftRef;
+  readonly tools: readonly Tool[];
+  executeTool(call: ToolCall): Promise<AgentToolResult>;
+  emit(event: AgentStreamEvent): void;
 }
 
 export interface AgentContext {
@@ -40,6 +75,8 @@ export interface AgentContext {
    * path.
    */
   readonly onAgentDelta?: (d: AgentDelta) => void;
+  readonly onAgentEvent?: (event: AgentStreamEvent) => void;
+  readonly toolHost?: AgentToolHost;
 }
 
 export interface AgentHandler<TInput = unknown, TOutput = unknown> {
