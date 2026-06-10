@@ -1092,6 +1092,43 @@ export interface RendererEvents {
     delta: string
     seq: number
   }
+  'event:pipeline-edit-op': {
+    runId: string
+    stage: 'revising'
+    agent: 'reviser'
+    attemptId: string
+    attempt: number
+    opId: string
+    seq: number
+    state: 'proposed' | 'running' | 'applied' | 'failed' | 'skipped'
+    tool: 'replace_range' | 'insert' | 'delete' | 'finish_revision'
+    issueIds: string[]
+    summary: string
+    range?: {
+      baselineRevision: string
+      charStart: number
+      charEnd: number
+      lineStart?: number
+      lineEnd?: number
+    }
+    oldSnippet?: string
+    newSnippet?: string
+    stats?: { added: number; removed: number }
+    error?: { code: string; message: string }
+  }
+  'event:pipeline-draft-attempt': {
+    runId: string
+    chapter: number
+    attemptId: string
+    parentAttemptId?: string
+    revision?: string
+    parentRevision?: string
+    agent: 'writer' | 'reviser' | 'user' | 'importer'
+    stage: 'writing' | 'revising' | 'manual-edit' | 'import'
+    status: 'working' | 'committed' | 'failed' | 'aborted'
+    issueIds: string[]
+    reason?: string
+  }
   'event:pipeline-stream-done': {
     runId: string
     ok: boolean

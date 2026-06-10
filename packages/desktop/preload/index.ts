@@ -607,6 +607,12 @@ const api = {
     onPipelineStream: (
       cb: (p: RendererEvents['event:pipeline-stream']) => void,
     ): (() => void) => subscribe('event:pipeline-stream', cb),
+    onPipelineEditOp: (
+      cb: (p: RendererEvents['event:pipeline-edit-op']) => void,
+    ): (() => void) => subscribe('event:pipeline-edit-op', cb),
+    onPipelineDraftAttempt: (
+      cb: (p: RendererEvents['event:pipeline-draft-attempt']) => void,
+    ): (() => void) => subscribe('event:pipeline-draft-attempt', cb),
     onPipelineStreamDone: (
       cb: (p: RendererEvents['event:pipeline-stream-done']) => void,
     ): (() => void) => subscribe('event:pipeline-stream-done', cb),

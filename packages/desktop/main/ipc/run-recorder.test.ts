@@ -250,6 +250,80 @@ describe('RunRecorder', () => {
     expect(store.readCheckpoints("r1").map((c) => c.productKind)).toEqual(["chapter-draft"]);
   });
 
+  it('editOp writes archive event and broadcasts without using pipeline-stream', () => {
+    const { store, broadcasts, rec } = setup()
+    rec.begin()
+
+    rec.editOp({
+      stage: 'revising',
+      agent: 'reviser',
+      attemptId: 'attempt-000002',
+      attempt: 2,
+      opId: 'op-1',
+      state: 'applied',
+      tool: 'replace_range',
+      issueIds: ['issue-1'],
+      summary: '补过渡',
+      range: {
+        baselineRevision: 'sha256:before',
+        charStart: 1,
+        charEnd: 4,
+        lineStart: 1,
+        lineEnd: 1,
+      },
+      oldSnippet: '旧句',
+      newSnippet: '新句',
+      stats: { added: 2, removed: 2 },
+    })
+
+    const events = store.readEvents('r1')
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'edit-op',
+      runId: 'r1',
+      opId: 'op-1',
+      attemptId: 'attempt-000002',
+    }))
+    expect(broadcasts).toContainEqual({
+      channel: 'event:pipeline-edit-op',
+      payload: expect.objectContaining({
+        runId: 'r1',
+        opId: 'op-1',
+        seq: 0,
+      }),
+    })
+    expect(broadcasts.some((b) => b.channel === 'event:pipeline-stream')).toBe(false)
+  })
+
+  it('draftAttempt writes archive event and broadcasts attempt lifecycle', () => {
+    const { store, broadcasts, rec } = setup()
+    rec.begin()
+
+    rec.draftAttempt({
+      chapter: 12,
+      attemptId: 'attempt-000002',
+      parentAttemptId: 'attempt-000001',
+      revision: 'sha256:after',
+      parentRevision: 'sha256:before',
+      agent: 'reviser',
+      stage: 'revising',
+      status: 'committed',
+      issueIds: ['issue-1'],
+    })
+
+    expect(store.readEvents('r1')).toContainEqual(expect.objectContaining({
+      type: 'draft-attempt',
+      attemptId: 'attempt-000002',
+      status: 'committed',
+    }))
+    expect(broadcasts).toContainEqual({
+      channel: 'event:pipeline-draft-attempt',
+      payload: expect.objectContaining({
+        runId: 'r1',
+        attemptId: 'attempt-000002',
+      }),
+    })
+  })
+
   it('store write failure does NOT throw out of record()', () => {
     const { rec } = setup()
     rec.begin()

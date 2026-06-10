@@ -372,6 +372,12 @@ declare global {
         onPipelineStream: (
           cb: (p: RendererEvents['event:pipeline-stream']) => void,
         ) => () => void
+        onPipelineEditOp: (
+          cb: (p: RendererEvents['event:pipeline-edit-op']) => void,
+        ) => () => void
+        onPipelineDraftAttempt: (
+          cb: (p: RendererEvents['event:pipeline-draft-attempt']) => void,
+        ) => () => void
         onPipelineStreamDone: (
           cb: (p: RendererEvents['event:pipeline-stream-done']) => void,
         ) => () => void

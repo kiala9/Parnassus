@@ -46,6 +46,11 @@ interface PendingSeg {
   text: string
 }
 
+type EditOpEvent = Extract<RunArchiveEvent, { type: 'edit-op' }>
+type DraftAttemptEvent = Extract<RunArchiveEvent, { type: 'draft-attempt' }>
+type EditOpInput = Omit<EditOpEvent, 'type' | 't' | 'runId' | 'seq'>
+type DraftAttemptInput = Omit<DraftAttemptEvent, 'type' | 't' | 'runId'>
+
 export class RunRecorder {
   private readonly o: Required<Pick<RunRecorderOptions, 'now' | 'scheduleFlush' | 'clearFlush'>> &
     RunRecorderOptions
@@ -157,6 +162,61 @@ export class RunRecorder {
       productKind: input.checkpoint.productKind,
       productRef: input.checkpoint.productRef,
       status: input.checkpoint.status,
+    })
+  }
+
+  editOp(input: EditOpInput): void {
+    this.flush()
+    const seq = this.seq++
+    const event: EditOpEvent = {
+      type: 'edit-op',
+      t: this.rel(),
+      runId: this.o.runId,
+      seq,
+      ...input,
+    }
+    this.append(event)
+    this.safeBroadcast('event:pipeline-edit-op', {
+      runId: this.o.runId,
+      stage: event.stage,
+      agent: event.agent,
+      attemptId: event.attemptId,
+      attempt: event.attempt,
+      opId: event.opId,
+      seq,
+      state: event.state,
+      tool: event.tool,
+      issueIds: event.issueIds,
+      summary: event.summary,
+      ...(event.range !== undefined ? { range: event.range } : {}),
+      ...(event.oldSnippet !== undefined ? { oldSnippet: event.oldSnippet } : {}),
+      ...(event.newSnippet !== undefined ? { newSnippet: event.newSnippet } : {}),
+      ...(event.stats !== undefined ? { stats: event.stats } : {}),
+      ...(event.error !== undefined ? { error: event.error } : {}),
+    })
+  }
+
+  draftAttempt(input: DraftAttemptInput): void {
+    this.flush()
+    const event: DraftAttemptEvent = {
+      type: 'draft-attempt',
+      t: this.rel(),
+      runId: this.o.runId,
+      ...input,
+    }
+    this.append(event)
+    this.safeBroadcast('event:pipeline-draft-attempt', {
+      runId: this.o.runId,
+      chapter: event.chapter,
+      attemptId: event.attemptId,
+      ...(event.parentAttemptId !== undefined ? { parentAttemptId: event.parentAttemptId } : {}),
+      ...(event.revision !== undefined ? { revision: event.revision } : {}),
+      ...(event.parentRevision !== undefined ? { parentRevision: event.parentRevision } : {}),
+      agent: event.agent,
+      stage: event.stage,
+      status: event.status,
+      issueIds: event.issueIds,
+      ...(event.reason !== undefined ? { reason: event.reason } : {}),
     })
   }
 
