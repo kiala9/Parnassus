@@ -85,6 +85,24 @@ import {
   type RewoundManifest,
   NoopArchiveStore,
 } from "../archive/archive-store.js";
+import {
+  DraftCasError,
+  type DraftStore,
+  type PinnedDraft,
+} from "../draft/draft-store.js";
+import {
+  createDraftEditScratch,
+  executeDraftToolCall,
+  type DraftEditScratch,
+} from "../draft/edit-tool.js";
+import { DRAFT_EDIT_TOOLS } from "../draft/edit-tool-defs.js";
+import { evaluateDraftRevisionGuard } from "../draft/revision-guard.js";
+import type { AgentToolHost, AgentToolResult } from "./agent-registry.js";
+import type { ToolCall } from "@earendil-works/pi-ai";
+import type {
+  PipelineDraftEvent,
+  PipelineDraftEventSink,
+} from "./draft-events.js";
 
 declare module "./agent-registry.js" {
   interface AgentContext {
@@ -178,6 +196,13 @@ export interface PipelineOptions {
    * (config is global, the per-book marker lives in RuntimeState).
    */
   readonly continuityAuditIntervalChapters?: number;
+  /**
+   * Ship 5: active-draft attempt store. When provided, writer/import/manual
+   * edits publish committed attempts and the Reviser runs through the
+   * transactional edit-tool path (pin head → scratch workspace → guard →
+   * CAS publish or fail-closed). Absent → legacy whole-text behavior.
+   */
+  readonly draftStore?: DraftStore;
 }
 
 export type PipelineRouteOverride = Pick<
@@ -229,6 +254,9 @@ export class Pipeline {
   private routeOverride: PipelineRouteOverride | undefined = undefined;
   private streamSink: ((d: AgentDelta) => void) | null = null;
   private resumeContinuation: string | undefined = undefined;
+  private draftStore: DraftStore | undefined;
+  private draftEventSink: PipelineDraftEventSink | null = null;
+  private activeRunId: string | null = null;
 
   // Cross-stage cache for the current chapter cycle.
   // These use explicit `T | undefined` (not `?:`) so we can null them out
@@ -320,6 +348,7 @@ export class Pipeline {
     this.bookId = options.bookId;
     this.styleBaselineStore = options.styleBaselineStore;
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
+    this.draftStore = options.draftStore;
     this.continuityAuditIntervalChapters =
       options.continuityAuditIntervalChapters
       ?? CONTINUITY_AUDIT_SCHEDULE_BOUNDS.defaultIntervalChapters;
@@ -1308,6 +1337,31 @@ export class Pipeline {
     this.streamSink = sink;
   }
 
+  /**
+   * Ship 5: run correlation for DraftStore attempt provenance. The IPC layer
+   * sets this when a run starts and clears (null) at run end.
+   */
+  setActiveRunId(runId: string | null): void {
+    this.activeRunId = runId;
+  }
+
+  /**
+   * Ship 5: draft-attempt / edit-op event sink. The IPC layer bridges this
+   * to RunRecorder.draftAttempt()/editOp(); clears (null) at run end.
+   */
+  setDraftEventSink(sink: PipelineDraftEventSink | null): void {
+    this.draftEventSink = sink;
+  }
+
+  /** Event delivery is telemetry — never let a sink error break the pipeline. */
+  private emitDraftEvent(event: PipelineDraftEvent): void {
+    try {
+      this.draftEventSink?.(event);
+    } catch {
+      // allow-silent-fallback: recorder bridge failures must not block writes.
+    }
+  }
+
   /** P6-3c Ship 4 — one-shot continuation context for the next agent call. */
   setResumeContinuation(partial: string | null): void {
     this.resumeContinuation = partial ?? undefined;
@@ -1415,6 +1469,23 @@ export class Pipeline {
     // Imported chapters are also user-authored — treat them the same as a
     // direct editDraft() for style-baseline purposes.
     this.userEditedThisChapter = true;
+    if (this.draftStore) {
+      const pinned = this.draftStore.createImportAttempt({
+        runId: this.activeRunId ?? "no-run",
+        chapter: input.chapter,
+        text: input.text,
+      });
+      this.emitDraftEvent({
+        kind: "draft-attempt",
+        chapter: input.chapter,
+        attemptId: pinned.attemptId,
+        revision: pinned.revision,
+        agent: "importer",
+        stage: "import",
+        status: "committed",
+        issueIds: [],
+      });
+    }
     this.sm.transitionTo("awaiting_review", "user-invoke");
   }
 
@@ -1440,6 +1511,38 @@ export class Pipeline {
       throw new Error("Pipeline.editDraft: newText must be non-empty");
     }
     const previousLength = this.latestChapterText?.length ?? 0;
+    // Ship 5: deliberate user edits get the same attempt/rollback semantics
+    // as writer/reviser output (spec §10.5). Pin the head BEFORE updating.
+    if (this.draftStore) {
+      const chapter = this.chapter();
+      const head = this.draftStore.tryPinHead(chapter);
+      const pinned = head !== undefined
+        ? this.draftStore.createManualEditAttempt({
+            runId: this.activeRunId ?? "no-run",
+            chapter,
+            parentAttemptId: head.attemptId,
+            expectedParentRevision: head.revision,
+            text: input.newText,
+          })
+        : this.draftStore.createImportAttempt({
+            runId: this.activeRunId ?? "no-run",
+            chapter,
+            text: input.newText,
+          });
+      this.emitDraftEvent({
+        kind: "draft-attempt",
+        chapter,
+        attemptId: pinned.attemptId,
+        ...(head !== undefined
+          ? { parentAttemptId: head.attemptId, parentRevision: head.revision }
+          : {}),
+        revision: pinned.revision,
+        agent: head !== undefined ? "user" : "importer",
+        stage: head !== undefined ? "manual-edit" : "import",
+        status: "committed",
+        issueIds: [],
+      });
+    }
     this.latestChapterText = input.newText;
     this.userEditedThisChapter = true;
     // Emit a synthetic event so the audit trail captures the manual edit.
@@ -1721,6 +1824,27 @@ export class Pipeline {
       typeof title === "string" && title.trim().length > 0
         ? title.trim()
         : undefined;
+    // Ship 5: the writer's draft becomes the committed root attempt. Draft
+    // writes are authoritative — failures propagate (fail loud, spec §6).
+    if (this.draftStore && typeof this.latestChapterText === "string"
+      && this.latestChapterText.trim().length > 0) {
+      const pinned = this.draftStore.createWriterAttempt({
+        runId: this.activeRunId ?? "no-run",
+        chapter: this.chapter(),
+        ...(this.latestChapterTitle !== undefined ? { title: this.latestChapterTitle } : {}),
+        text: this.latestChapterText,
+      });
+      this.emitDraftEvent({
+        kind: "draft-attempt",
+        chapter: this.chapter(),
+        attemptId: pinned.attemptId,
+        revision: pinned.revision,
+        agent: "writer",
+        stage: "writing",
+        status: "committed",
+        issueIds: [],
+      });
+    }
     return result;
   }
 
@@ -1862,7 +1986,12 @@ export class Pipeline {
 
     this.sm.transitionTo("awaiting_revise", "user-invoke");
     this.sm.transitionTo("revising", "user-invoke");
-    const result = await this.invokeAgent("reviser", "revising", agentInput, signal);
+    // Ship 4/5: audit-driven modes run through the transactional edit-tool
+    // path when a DraftStore is configured. instruct + store-less callers
+    // keep the legacy whole-text contract.
+    const result = this.draftStore && !isInstruct
+      ? await this.reviseThroughDraftStore(this.draftStore, agentInput, mode, signal)
+      : await this.invokeAgent("reviser", "revising", agentInput, signal);
     // Capture revised text so snapshot at approve-time reflects the revision.
     if (
       typeof result === "object"
@@ -1879,6 +2008,292 @@ export class Pipeline {
     this.latestExtractorCandidates = undefined;
     this.sm.transitionTo("awaiting_review", "auto");
     return result;
+  }
+
+  /**
+   * Ship 4/5 — transactional Reviser invocation over the DraftStore:
+   *
+   *   pin head (lazy import seed) → begin revision workspace → scratch +
+   *   toolHost → agent edit-tool loop → deterministic guard → CAS publish
+   *   or fail-closed (head untouched).
+   *
+   * Always returns a ReviserOutput-shaped object whose `revisedText` is the
+   * published head text on success or the parent text on failure, so the
+   * downstream handler contract (checkpoints, rounds, effectiveChapterText)
+   * keeps working unchanged.
+   */
+  private async reviseThroughDraftStore(
+    store: DraftStore,
+    agentInput: unknown,
+    mode: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const chapter = this.chapter();
+    const runId = this.activeRunId ?? "no-run";
+    const inputRecord = isRecord(agentInput) ? agentInput : {};
+    const liveText = typeof inputRecord.chapterText === "string"
+      ? inputRecord.chapterText
+      : this.latestChapterText ?? "";
+
+    // 1. Pin head. Seed an import root when the store has no head for this
+    //    chapter (restored/staged runs predating the attempt model) or the
+    //    live working text drifted from the head (state restored without
+    //    going through the store). Head is authority going forward.
+    let head = store.tryPinHead(chapter);
+    if (head === undefined || head.text !== liveText) {
+      if (liveText.trim().length === 0) {
+        throw new Error("Pipeline.revise: no chapter text available to seed the draft head");
+      }
+      head = store.createImportAttempt({ runId, chapter, text: liveText });
+      this.emitDraftEvent({
+        kind: "draft-attempt",
+        chapter,
+        attemptId: head.attemptId,
+        revision: head.revision,
+        agent: "importer",
+        stage: "import",
+        status: "committed",
+        issueIds: [],
+      });
+    }
+
+    const issues = auditIssuesFromUnknown(inputRecord.issues) ?? [];
+    const issueIds = issues.map((issue) => issue.id);
+
+    // 2. Begin workspace + scratch + tool host.
+    const workspace = store.beginRevisionAttempt({
+      runId,
+      chapter,
+      parentAttemptId: head.attemptId,
+      parentRevision: head.revision,
+      mode: mode ?? "auto",
+      issueIds,
+    });
+    this.emitDraftEvent({
+      kind: "draft-attempt",
+      chapter,
+      attemptId: workspace.attemptId,
+      parentAttemptId: head.attemptId,
+      parentRevision: head.revision,
+      agent: "reviser",
+      stage: "revising",
+      status: "working",
+      issueIds,
+    });
+    const scratch = createDraftEditScratch({
+      attemptId: workspace.attemptId,
+      text: workspace.text,
+    });
+    const toolHost: AgentToolHost = {
+      attemptId: workspace.attemptId,
+      draft: {
+        chapter,
+        attemptId: head.attemptId,
+        revision: head.revision,
+        text: head.text,
+        path: head.path,
+      },
+      tools: DRAFT_EDIT_TOOLS,
+      executeTool: async (call) => {
+        const result = await executeDraftToolCall(scratch, call);
+        this.emitEditOpEvent(workspace.attemptId, call, result, scratch);
+        return result;
+      },
+    };
+
+    const failClosed = (reason: string, status: "failed" | "aborted"): void => {
+      try {
+        store.failAttempt({ workspaceId: workspace.workspaceId, reason });
+      } catch {
+        // allow-silent-fallback: attempt bookkeeping must not mask the
+        // original failure; head was never touched.
+      }
+      this.emitDraftEvent({
+        kind: "draft-attempt",
+        chapter,
+        attemptId: workspace.attemptId,
+        parentAttemptId: head.attemptId,
+        parentRevision: head.revision,
+        agent: "reviser",
+        stage: "revising",
+        status,
+        issueIds,
+        reason,
+      });
+    };
+
+    // 3. Agent-side bounded edit-tool loop.
+    let agentResult: unknown;
+    try {
+      agentResult = await this.invokeAgent("reviser", "revising", agentInput, signal, toolHost);
+    } catch (error) {
+      const aborted = error instanceof PipelineAbortError;
+      failClosed(
+        aborted ? "aborted" : (error instanceof Error ? error.message : String(error)),
+        aborted ? "aborted" : "failed",
+      );
+      throw error;
+    }
+
+    const resultRecord = isRecord(agentResult) ? agentResult : {};
+    const toolLoop = isRecord(resultRecord.toolLoop) ? resultRecord.toolLoop : undefined;
+    const unresolvedOutput = (reason: string): unknown => ({
+      ...resultRecord,
+      revisedText: head.text,
+      fixedIssueIds: [],
+      revisionAttempt: {
+        attemptId: workspace.attemptId,
+        status: "failed",
+        reason,
+      },
+    });
+
+    if (toolLoop === undefined || toolLoop.status !== "finished") {
+      const reason = typeof toolLoop?.reason === "string"
+        ? toolLoop.reason
+        : "reviser tool loop did not finish";
+      failClosed(reason, "failed");
+      return unresolvedOutput(reason);
+    }
+
+    // 4. Deterministic guard before publish (spec §9).
+    const finish = isRecord(toolLoop.finish) ? toolLoop.finish : {};
+    const claimedIds = Array.isArray(finish.fixedIssueIds)
+      ? finish.fixedIssueIds.filter((id): id is string => typeof id === "string")
+      : [];
+    const guard = evaluateDraftRevisionGuard({
+      parent: head,
+      finalText: scratch.text,
+      selectedIssues: issues,
+      fixedIssueIds: claimedIds,
+      appliedEdits: scratch.applied,
+      mode: isBroaderRewriteMode(mode) ? "broad-rewrite" : "issue-bundle",
+    });
+    if (guard.status === "failed") {
+      const reason = guard.errors
+        .map((entry) => `${entry.code}: ${entry.detail}`)
+        .join("; ");
+      failClosed(reason, "failed");
+      return unresolvedOutput(reason);
+    }
+
+    // 5. Atomic CAS publish.
+    let published: PinnedDraft;
+    try {
+      published = store.publishRevisionAttempt({
+        workspaceId: workspace.workspaceId,
+        expectedParentRevision: head.revision,
+        finalText: scratch.text,
+        editOps: scratch.applied.map((edit) => edit.operation),
+      });
+    } catch (error) {
+      if (error instanceof DraftCasError) {
+        // The store already marked the workspace failed (stale_head).
+        this.emitDraftEvent({
+          kind: "draft-attempt",
+          chapter,
+          attemptId: workspace.attemptId,
+          parentAttemptId: head.attemptId,
+          parentRevision: head.revision,
+          agent: "reviser",
+          stage: "revising",
+          status: "failed",
+          issueIds,
+          reason: "stale_head",
+        });
+        return unresolvedOutput("stale_head");
+      }
+      failClosed(error instanceof Error ? error.message : String(error), "failed");
+      throw error;
+    }
+    this.emitDraftEvent({
+      kind: "draft-attempt",
+      chapter,
+      attemptId: published.attemptId,
+      parentAttemptId: head.attemptId,
+      parentRevision: head.revision,
+      revision: published.revision,
+      agent: "reviser",
+      stage: "revising",
+      status: "committed",
+      issueIds,
+    });
+    return {
+      ...resultRecord,
+      revisedText: published.text,
+      fixedIssueIds: guard.acceptedIssueIds,
+    };
+  }
+
+  /** Translate one tool-call result into a transcript edit-op event. */
+  private emitEditOpEvent(
+    attemptId: string,
+    call: ToolCall,
+    result: AgentToolResult,
+    scratch: DraftEditScratch,
+  ): void {
+    const toolName = isDraftToolName(call.name) ? call.name : "replace_range";
+    if (!result.ok) {
+      const args = isRecord(call.arguments) ? call.arguments : {};
+      this.emitDraftEvent({
+        kind: "edit-op",
+        attemptId,
+        opId: `err-${call.id}`,
+        state: "failed",
+        tool: toolName,
+        issueIds: Array.isArray(args.issueIds)
+          ? args.issueIds.filter((id): id is string => typeof id === "string")
+          : [],
+        summary: typeof args.summary === "string" ? args.summary : "",
+        error: {
+          code: result.error?.code ?? "tool_error",
+          message: result.error?.message ?? "tool call failed",
+        },
+      });
+      return;
+    }
+    const data = isRecord(result.data) ? result.data : {};
+    if (data.kind === "finish-revision") {
+      this.emitDraftEvent({
+        kind: "edit-op",
+        attemptId,
+        opId: `finish-${call.id}`,
+        state: "applied",
+        tool: "finish_revision",
+        issueIds: Array.isArray(data.fixedIssueIds)
+          ? data.fixedIssueIds.filter((id): id is string => typeof id === "string")
+          : [],
+        summary: typeof data.summary === "string" ? data.summary : "",
+      });
+      return;
+    }
+    if (data.kind === "edit-applied") {
+      const edit = scratch.applied.at(-1);
+      if (edit === undefined) return;
+      this.emitDraftEvent({
+        kind: "edit-op",
+        attemptId,
+        opId: edit.operation.opId,
+        state: "applied",
+        tool: edit.operation.tool,
+        issueIds: [...edit.operation.issueIds],
+        summary: edit.operation.summary,
+        range: {
+          baselineRevision: edit.range.baselineRevision,
+          charStart: edit.range.charStart,
+          charEnd: edit.range.charEnd,
+          lineStart: edit.range.lineStart,
+          lineEnd: edit.range.lineEnd,
+        },
+        ...(edit.operation.oldText !== undefined
+          ? { oldSnippet: truncateSnippet(edit.operation.oldText) }
+          : {}),
+        ...(edit.operation.newText !== undefined
+          ? { newSnippet: truncateSnippet(edit.operation.newText) }
+          : {}),
+        stats: edit.stats,
+      });
+    }
   }
 
   /**
@@ -3008,6 +3423,7 @@ export class Pipeline {
     stage: PipelinePhase,
     input: unknown,
     signal?: AbortSignal,
+    toolHost?: AgentToolHost,
   ): Promise<unknown> {
     const handler = this.registry.require(name);
     const queryArgs: Parameters<Router["resolve"]>[0] = { agent: name };
@@ -3028,6 +3444,7 @@ export class Pipeline {
       ...(signal ? { signal } : {}),
       ...(this.streamSink ? { onAgentDelta: this.streamSink } : {}),
       ...(continuationFrom !== undefined ? { continuationFrom } : {}),
+      ...(toolHost !== undefined ? { toolHost } : {}),
     };
     try {
       return await handler.invoke(input, ctx);
@@ -3532,6 +3949,17 @@ function isAuditSeverity(value: unknown): value is AuditIssue["severity"] {
 
 function isBroaderRewriteMode(mode: string | undefined): boolean {
   return mode === "rewrite" || mode === "rework";
+}
+
+const DRAFT_TOOL_NAMES = ["replace_range", "insert", "delete", "finish_revision"] as const;
+
+function isDraftToolName(value: string): value is (typeof DRAFT_TOOL_NAMES)[number] {
+  return (DRAFT_TOOL_NAMES as readonly string[]).includes(value);
+}
+
+/** Edit-op events carry short previews; full text lives in DraftStore refs. */
+function truncateSnippet(text: string, maxChars = 160): string {
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars)}…`;
 }
 
 /**

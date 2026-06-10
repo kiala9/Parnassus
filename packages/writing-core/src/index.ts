@@ -123,6 +123,7 @@ export * from "./draft/continuity-patch-guard.js";
 export * from "./draft/edit-tool.js";
 export * from "./draft/edit-tool-defs.js";
 export * from "./draft/revision-guard.js";
+export * from "./pipeline/draft-events.js";
 export {
   type AgentRuntime,
   type AgentRuntimeRequest,
