@@ -203,6 +203,35 @@ describe("FsDraftStore revision attempts", () => {
     });
   });
 
+  it("does not repair stale publishes for a different committed head workspace", () => {
+    const s = store(["attempt-000001", "attempt-000002", "workspace-000001", "attempt-000003"]);
+    const base = s.createWriterAttempt({ runId: "run-1", chapter: 12, text: "base" });
+    const workspace = s.beginRevisionAttempt({
+      runId: "run-1",
+      chapter: 12,
+      parentAttemptId: base.attemptId,
+      parentRevision: base.revision,
+      mode: "issue-bundle",
+      issueIds: ["issue-1"],
+    });
+    const newer = s.createWriterAttempt({ runId: "run-2", chapter: 12, text: "newer" });
+
+    expect(() =>
+      s.publishRevisionAttempt({
+        workspaceId: workspace.workspaceId,
+        expectedParentRevision: base.revision,
+        finalText: "stale",
+        editOps: [],
+      }),
+    ).toThrow(/stale_head/);
+
+    expect(s.pinHead(12)).toEqual(newer);
+    expect(s.listAttempts(12).find((a) => a.attemptId === workspace.attemptId)).toMatchObject({
+      status: "failed",
+      failureReason: "stale_head",
+    });
+  });
+
   it("retries an already-published workspace without marking the committed head failed", () => {
     const s = store(["attempt-000001", "attempt-000002", "workspace-000001"]);
     const base = s.createWriterAttempt({ runId: "run-1", chapter: 12, text: "旧正文" });
