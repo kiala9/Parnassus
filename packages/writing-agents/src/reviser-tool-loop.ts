@@ -291,7 +291,8 @@ function buildToolLoopSystemPrompt(): string {
     "5. 只处理给定的 issue 子集；做最小必要修改，不要重写整章。",
     "6. 全部修改完成后必须调用 finish_revision 收尾，列出已修复的 issue id。",
     "7. 不要输出修改说明、issue 清单、整章正文或任何解释性文字——一切信息通过工具参数表达。",
-    "8. 工具结果的 applied 字段列出你已应用的全部修改。每个 issue 修复一次就够了：禁止再插入与已应用修改语义重复的内容，禁止在同一位置反复补写。所列 issue 都已有对应修改时，立即调用 finish_revision。",
+    "8. 工具结果的 applied 字段列出你已应用的全部修改。每个 issue 修复一次就够了：禁止再插入与已应用修改语义重复的内容，禁止在同一位置反复补写。",
+    "9. 调用 finish_revision 前自查 applied 清单：所列的每个 issue 都应有至少一个对应编辑（issueIds 标注了它）；还有 issue 没处理就继续编辑，不要提前收尾。确实无法修复的 issue 不要硬改，也不要把它列进 fixedIssueIds。",
   ].join("\n");
 }
 

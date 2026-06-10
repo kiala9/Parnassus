@@ -443,3 +443,20 @@ describe("FsDraftStore id continuity across restart", () => {
     expect(restarted.readAttempt(21, base.attemptId).text).toBe("正文");
   });
 });
+
+describe("FsDraftStore hydrate dedupes duplicate attempt ids", () => {
+  it("keeps the last occurrence of a duplicated attempt id and rewrites the index", () => {
+    const first = new FsDraftStore({ rootDir: root, now: () => "2026-06-10T00:00:00.000Z" });
+    const base = first.createWriterAttempt({ runId: "run-1", chapter: 21, text: "正文" });
+    // simulate the pre-fix restart collision: duplicate row for the same id
+    const indexPath = path.join(chapterDir(21), "attempts", "index.json");
+    const index = readJson(indexPath) as { attempts: unknown[] };
+    writeJson(indexPath, { ...index, attempts: [...index.attempts, ...index.attempts] });
+
+    const restarted = new FsDraftStore({ rootDir: root });
+
+    const ids = restarted.listAttempts(21).map((a) => a.attemptId);
+    expect(ids).toEqual([base.attemptId]);
+    expect(restarted.pinHead(21).text).toBe("正文");
+  });
+});

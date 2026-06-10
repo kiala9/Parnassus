@@ -490,6 +490,20 @@ export class FsDraftStore implements DraftStore {
   }
 
   private validateIndex(chapter: number, index: DraftAttemptIndex): DraftAttemptIndex {
+    // Repair duplicate-id rows left behind by the pre-fix restart counter
+    // collision (2026-06-10): keep the LAST occurrence (most recent write)
+    // and persist the deduped index.
+    const byId = new Map<string, DraftAttempt>();
+    for (const attempt of index.attempts) {
+      byId.set(attempt.attemptId, attempt);
+    }
+    let deduped = index;
+    if (byId.size !== index.attempts.length) {
+      deduped = { ...index, attempts: [...byId.values()] };
+      this.writeIndex(chapter, deduped);
+    }
+    index = deduped;
+
     const failedOrphans: DraftAttempt[] = [];
     const attempts = index.attempts.map((attempt) => {
       this.validateAttemptShape(chapter, attempt);
