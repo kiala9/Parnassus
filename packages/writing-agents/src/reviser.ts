@@ -126,13 +126,14 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     if (continuityIssues.length === 0) return super.invoke(input, ctx);
 
     const ordinaryIssues = input.issues.filter((issue) => !isContinuityPatchIssue(issue));
+    const scopedCtx = stripContinuationFromContext(ctx);
     let baselineText = input.chapterText;
     let fixedIssueIds: string[] = [];
     let rawResponse = "";
     let notes: string[] = [];
 
     if (ordinaryIssues.length > 0) {
-      const ordinaryOutput = await super.invoke({ ...input, issues: ordinaryIssues }, ctx);
+      const ordinaryOutput = await super.invoke({ ...input, issues: ordinaryIssues }, scopedCtx);
       baselineText = ordinaryOutput.revisedText;
       fixedIssueIds = [...ordinaryOutput.fixedIssueIds];
       rawResponse = ordinaryOutput.rawResponse;
@@ -141,7 +142,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
 
     const continuityOutput = await this.runContinuityPatchLoop(
       { ...input, issues: continuityIssues, chapterText: baselineText },
-      ctx,
+      scopedCtx,
     );
 
     return {
@@ -345,6 +346,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
         afterText: output.revisedText,
         issues: input.issues,
         located,
+        allowAnchorReplacement: attempt > 1,
       });
       lastGuard = { ...guard, attempts: attempt };
       if (guard.status === "passed") {
@@ -411,7 +413,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     return [
       "## continuity_patch bundle",
       "只处理这些 continuity_patch issue。",
-      "你要补桥接事实 / 信息流 / 状态变化，不要润色无关段落。",
+      "你要补桥接事实 / 信息流 / 状态变化。",
       "只允许修改定位窗口内的文字；窗口外段落必须逐字保持不变。",
       "",
       "## located windows",
@@ -445,6 +447,8 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       ...failures,
       "",
       "请只在同一定位窗口内做更窄修复；窗口外段落必须逐字保持不变。",
+      "只针对上面列出的具体失败原因缩窄修复，不要换路线或重写整章。",
+      "这次允许在同一定位窗口内替换锚点段，但必须保留窗口外段落。",
       "",
       "## located windows",
       formatPatchWindows(located.windows),
@@ -538,7 +542,7 @@ function formatPatchWindows(
   if (windows.length === 0) return "(none)";
   return windows
     .map((window) =>
-      `- ${window.issueId}: paragraphs ${window.startParagraph}-${window.endParagraph}`
+      `- ${window.issueId}: 段落 ${window.startParagraph}-${window.endParagraph}`
     )
     .join("\n");
 }
@@ -570,9 +574,18 @@ function timeoutGuard(
         ? { sourceIssueId: issue.continuityPatchContext.sourceIssueId }
         : {}),
       reason: "timeout",
-      detail: "continuity_patch micro-loop exceeded its scoped wall-clock budget",
+      detail: "改稿超时：continuity_patch micro-loop 超过局部时间预算",
     })),
   };
+}
+
+function stripContinuationFromContext(ctx: AgentContext): AgentContext {
+  if (!("continuationFrom" in ctx)) return ctx;
+  const {
+    continuationFrom: _continuationFrom,
+    ...rest
+  } = ctx as AgentContext & { readonly continuationFrom?: string };
+  return rest;
 }
 
 function combineAbortSignals(...signals: Array<AbortSignal | undefined>): AbortSignal {

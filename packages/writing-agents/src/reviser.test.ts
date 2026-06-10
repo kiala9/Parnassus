@@ -226,7 +226,9 @@ describe("ReviserAgent — continuity patch micro-loop", () => {
     const prompts: string[] = [];
     const responses = [
       cannedResponse({ revisedText: "普通改写后。\n\n她已蹲在灶膛后，屏住气。" }),
-      cannedResponse({ revisedText: "普通改写后。\n\n林秋从桥头绕到灶膛后，屏住气。" }),
+      cannedResponse({
+        revisedText: "普通改写后。\n\n林秋从桥头绕到灶膛后，确认她已蹲在灶膛后，屏住气。",
+      }),
     ];
     provider.whenAgent("你是一位严谨的中文网文改稿编辑", (req) => {
       prompts.push(req.messages.at(-1)?.content ?? "");
@@ -257,6 +259,7 @@ describe("ReviserAgent — continuity patch micro-loop", () => {
     expect(prompts[0]).not.toContain("ca-revise:cr-1:ci-1");
     expect(prompts[1]).toContain("ca-revise:cr-1:ci-1");
     expect(prompts[1]).toContain("普通改写后");
+    expect(prompts[1]).not.toContain("不要润色无关段落");
   });
 
   it("returns the ordinary baseline and marks continuity unresolved when ordinary rewrite removes the anchor", async () => {
@@ -316,6 +319,8 @@ describe("ReviserAgent — continuity patch micro-loop", () => {
 
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("上一次 continuity_patch 未通过确定性 guard");
+    expect(prompts[1]).toContain("只针对上面列出的具体失败原因缩窄修复，不要换路线或重写整章");
+    expect(prompts[1]).toContain("允许在同一定位窗口内替换锚点段");
     expect(output.continuityPatchGuard?.attempts).toBe(2);
     expect(output.fixedIssueIds).toEqual(["ca-revise:cr-1:ci-1"]);
   });
@@ -344,7 +349,9 @@ describe("ReviserAgent — continuity patch micro-loop", () => {
     const { ctx, provider } = buildHarness();
     provider.whenAgent(
       "你是一位严谨的中文网文改稿编辑",
-      cannedResponse({ revisedText: "原文。\n\n林秋从桥头绕到灶膛后，屏住气。" }),
+      cannedResponse({
+        revisedText: "原文。\n\n林秋从桥头绕到灶膛后，确认她已蹲在灶膛后，屏住气。",
+      }),
     );
 
     const output = await new ReviserAgent().invoke({
@@ -359,6 +366,72 @@ describe("ReviserAgent — continuity patch micro-loop", () => {
       status: "passed",
       passedIssueIds: ["ca-revise:cr-1:ci-1"],
     });
+  });
+
+  it("strips stale continuationFrom before the ordinary subcall in mixed bundles", async () => {
+    const { ctx, provider } = buildHarness();
+    const capturedMessages: string[][] = [];
+    const responses = [
+      cannedResponse({ revisedText: "普通改写后。\n\n她已蹲在灶膛后，屏住气。" }),
+      cannedResponse({
+        revisedText: "普通改写后。\n\n林秋从桥头绕到灶膛后，确认她已蹲在灶膛后，屏住气。",
+      }),
+    ];
+    provider.whenAgent("你是一位严谨的中文网文改稿编辑", (req) => {
+      capturedMessages.push(req.messages.map((message) => message.content));
+      return responses[capturedMessages.length - 1] ?? responses.at(-1)!;
+    });
+
+    await new ReviserAgent().invoke({
+      mode: "auto",
+      chapterText: "原文。\n\n她已蹲在灶膛后，屏住气。",
+      chapterNumber: 22,
+      chapterTitle: "灰口藏符",
+      issues: [
+        {
+          id: "surface-1",
+          severity: "warn",
+          dimension: "节奏",
+          description: "开头略慢",
+          majorCategory: "prose_surface",
+          repairLevel: "textual_patch",
+        },
+        continuityPatchIssue(),
+      ],
+    }, {
+      ...ctx,
+      continuationFrom: "=== REVISED_CONTENT ===\n半截 continuity 输出",
+    } as AgentContext & { readonly continuationFrom: string });
+
+    expect(capturedMessages[0]?.join("\n")).not.toContain("半截 continuity 输出");
+    expect(capturedMessages[0]?.join("\n")).not.toContain("在其基础上恢复");
+    expect(capturedMessages[1]?.join("\n")).not.toContain("半截 continuity 输出");
+  });
+
+  it("strips stale continuationFrom before continuity-only micro-loop calls", async () => {
+    const { ctx, provider } = buildHarness();
+    let captured = "";
+    provider.whenAgent("你是一位严谨的中文网文改稿编辑", (req) => {
+      captured = req.messages.map((message) => message.content).join("\n");
+      return cannedResponse({
+        revisedText: "原文。\n\n林秋从桥头绕到灶膛后，确认她已蹲在灶膛后，屏住气。",
+      });
+    });
+
+    const output = await new ReviserAgent().invoke({
+      mode: "auto",
+      chapterText: "原文。\n\n她已蹲在灶膛后，屏住气。",
+      chapterNumber: 22,
+      chapterTitle: "灰口藏符",
+      issues: [continuityPatchIssue()],
+    }, {
+      ...ctx,
+      continuationFrom: "=== REVISED_CONTENT ===\n半截 continuity 输出",
+    } as AgentContext & { readonly continuationFrom: string });
+
+    expect(captured).not.toContain("半截 continuity 输出");
+    expect(captured).not.toContain("在其基础上恢复");
+    expect(output.continuityPatchGuard?.status).toBe("passed");
   });
 });
 
