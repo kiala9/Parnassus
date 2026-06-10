@@ -51,8 +51,11 @@
   真实假阳性负例只有 1 例（诱饵案），且它被拦是因为 claim 写「废柴窑」、正文写「废窑」——
   命名变体一换就漏。**锚定滤的真实世界鲁棒性证据不足，是本集最大缺口。**
 - 负例需要管线运行回收：boss 的 approve/dismiss 记录就是天然标注流。
-- ms/case 数字是全章离线打分（GPU）；生产路径 = 章 embedding 缓存 + dense 预筛 +
-  top-3 rerank（int8 CPU），单 claim 预估几十 ms，在 10ms~100ms 设计包络内。
+- ms/case 数字是全章离线打分（GPU）。CPU 实测（4 线程 fp32，.tmp-archive/phase0_cpu_bench.py）：
+  query encode 122ms + top-3 rerank 758ms ≈ **0.9s/claim**，与 API micro（1-2s）同量级——
+  零训练栈的优势是零 token 成本/离线/确定性，不是延迟量级。全章 windows 重嵌 16.7s（fp32），
+  靠增量嵌入（revise 只动少数 span）+ int8 onnx（预估 2-4×）压到亚秒级。
+  「10ms 量级」目标只有 Phase 2 蒸馏小头（~100M params + int8，参照 headroom Kompress 261MB 先例）可达。
 
 ## Phase 0 结论与建议
 
