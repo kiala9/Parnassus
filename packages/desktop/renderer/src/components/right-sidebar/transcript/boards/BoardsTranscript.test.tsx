@@ -10,7 +10,8 @@ let streamCb: ((p: { runId: string; stage: string; agent: string; kind: 'text' |
 let doneCb: ((p: { runId: string; ok: boolean; error?: string }) => void) | null = null
 let draftCb: ((p: {
   runId: string; chapter: number; attemptId: string; seq: number
-  agent: 'writer'; stage: 'writing'; status: 'committed'; revision: string; issueIds: string[]
+  agent: 'writer'; stage: 'writing'; status: 'committed' | 'working'
+  revision?: string; issueIds: string[]
 }) => void) | null = null
 let auditCb: ((p: { runId: string; report: {
   reportId: string; generatedAt: string; chapter: number; passed: boolean; issues: Array<{
@@ -139,6 +140,51 @@ describe('BoardsTranscript', () => {
       chapter: 0,
       attemptId: 'attempt-000001',
     }))
+  })
+
+  it('back-to-live clears attempt selection and scroll target', async () => {
+    render(<BoardsTranscript runId="rL" live />)
+    act(() => {
+      phaseCb?.({ runId: 'rL', phase: 'writing', chapter: 21 })
+      draftCb?.({
+        runId: 'rL',
+        chapter: 0,
+        attemptId: 'attempt-000001',
+        seq: 1,
+        agent: 'writer',
+        stage: 'writing',
+        status: 'committed',
+        revision: 'sha256:a',
+        issueIds: [],
+      })
+      draftCb?.({
+        runId: 'rL',
+        chapter: 0,
+        attemptId: 'attempt-000002',
+        seq: 2,
+        agent: 'writer',
+        stage: 'writing',
+        status: 'working',
+        issueIds: [],
+      })
+      streamCb?.({ runId: 'rL', stage: 'writing', agent: 'writer', kind: 'text', delta: '流', seq: 3 })
+    })
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '稿2' })).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: '稿1' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-selected'))
+
+    fireEvent.click(screen.getByRole('tab', { name: '审读' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '回到直播' })).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: '回到直播' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '稿1' })).not.toHaveClass('is-selected')
+      expect(screen.getByRole('button', { name: '稿2' })).not.toHaveClass('is-selected')
+    })
+    await waitFor(() => expect(screen.getByRole('tab', { name: '正文' })).toHaveClass('is-active'))
   })
 
   it('run end hides back-to-live and ignores further hints', async () => {

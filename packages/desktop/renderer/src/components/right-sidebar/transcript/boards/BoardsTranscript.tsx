@@ -75,7 +75,11 @@ export function BoardsTranscript({
         <button
           type="button"
           className="tx-back-to-live"
-          onClick={() => dispatch({ type: 'back-to-live', liveBoard: view.camera.liveBoard })}
+          onClick={() => {
+            setSelectedAttemptId(null)
+            setScrollTarget(null)
+            dispatch({ type: 'back-to-live', liveBoard: view.camera.liveBoard })
+          }}
         >
           回到直播
         </button>
