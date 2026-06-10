@@ -1,11 +1,21 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { ReviseGate } from './ReviseGate'
 import { __resetGateDraftStore } from '../../hooks/use-gate-draft'
 
 beforeEach(() => __resetGateDraftStore())
+
+/** Gate controls stay disabled until async disk hydration completes. */
+async function waitForReviseGateHydrated(): Promise<void> {
+  const boxes = screen.queryAllByRole('checkbox')
+  if (boxes.length > 0) {
+    await waitFor(() => expect(boxes[0]).not.toBeDisabled())
+    return
+  }
+  await waitFor(() => expect(screen.getByRole('button', { name: '接受现稿' })).not.toBeDisabled())
+}
 
 afterEach(() => {
   cleanup()
@@ -55,16 +65,18 @@ describe('ReviseGate', () => {
     expect(screen.getByText('运行 Revise')).toBeInTheDocument()
   })
 
-  it('calls onResolve with "skip" when 接受现稿 is clicked', () => {
+  it('calls onResolve with "skip" when 接受现稿 is clicked', async () => {
     const onResolve = vi.fn()
     render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={onResolve} />)
+    await waitForReviseGateHydrated()
     fireEvent.click(screen.getByText('接受现稿'))
     expect(onResolve).toHaveBeenCalledWith('skip')
   })
 
-  it('calls onResolve with "run" when 运行 Revise is clicked', () => {
+  it('calls onResolve with "run" when 运行 Revise is clicked', async () => {
     const onResolve = vi.fn()
     render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={onResolve} />)
+    await waitForReviseGateHydrated()
     fireEvent.click(screen.getByText('运行 Revise'))
     expect(onResolve).toHaveBeenCalledWith('run', undefined)
   })
@@ -109,10 +121,11 @@ describe('ReviseGate', () => {
     expect(screen.getByText(/改稿后审稿变差/)).toBeInTheDocument()
   })
 
-  it('calls onResolve with "revert" when 回到上一稿 is clicked', () => {
+  it('calls onResolve with "revert" when 回到上一稿 is clicked', async () => {
     const onResolve = vi.fn()
     const withPrev = { ...SAMPLE_REPORT, prev: { overallScore: 90, blockCount: 0 } }
     render(<ReviseGate runId="run-test" auditReport={withPrev as any} onResolve={onResolve} />)
+    await waitForReviseGateHydrated()
     fireEvent.click(screen.getByText('回到上一稿'))
     expect(onResolve).toHaveBeenCalledWith('revert')
   })
@@ -169,7 +182,7 @@ describe('ReviseGate', () => {
     expect(screen.queryByText(/等待连续性审计返回/)).not.toBeInTheDocument()
   })
 
-  it('enables 接受现稿 when continuity is settled (default)', () => {
+  it('enables 接受现稿 when continuity is settled (default)', async () => {
     const onResolve = vi.fn()
     render(
       <ReviseGate
@@ -179,6 +192,7 @@ describe('ReviseGate', () => {
         onResolve={onResolve}
       />,
     )
+    await waitForReviseGateHydrated()
     const acceptBtn = screen.getByRole('button', { name: '接受现稿' })
     expect(acceptBtn).not.toBeDisabled()
     expect(screen.queryByText('请先处理上方连贯性')).not.toBeInTheDocument()
@@ -194,7 +208,7 @@ describe('ReviseGate', () => {
       description: `issue ${id}`,
     })
 
-    it('renders checkboxes with block and warn pre-checked, info unchecked by default', () => {
+    it('renders checkboxes with block and warn pre-checked, info unchecked by default', async () => {
       render(
         <ReviseGate
           runId="run-test"
@@ -207,6 +221,7 @@ describe('ReviseGate', () => {
           onResolve={() => {}}
         />,
       )
+      await waitForReviseGateHydrated()
       const boxes = screen.getAllByRole('checkbox')
       expect(boxes).toHaveLength(3)
       expect(boxes[0]).toBeChecked()
@@ -215,7 +230,7 @@ describe('ReviseGate', () => {
       expect(screen.getByRole('button', { name: '运行 Revise' })).not.toBeDisabled()
     })
 
-    it('defaults to ALL checked for info-only audits (D2)', () => {
+    it('defaults to ALL checked for info-only audits (D2)', async () => {
       render(
         <ReviseGate
           runId="run-test"
@@ -224,13 +239,14 @@ describe('ReviseGate', () => {
           onResolve={() => {}}
         />,
       )
+      await waitForReviseGateHydrated()
       const boxes = screen.getAllByRole('checkbox')
       expect(boxes[0]).toBeChecked()
       expect(boxes[1]).toBeChecked()
       expect(screen.getByRole('button', { name: '运行 Revise' })).not.toBeDisabled()
     })
 
-    it('forwards the picked subset on 运行 Revise and disables when none selected', () => {
+    it('forwards the picked subset on 运行 Revise and disables when none selected', async () => {
       const onResolve = vi.fn()
       render(
         <ReviseGate
@@ -240,6 +256,7 @@ describe('ReviseGate', () => {
           onResolve={onResolve}
         />,
       )
+      await waitForReviseGateHydrated()
       const boxes = screen.getAllByRole('checkbox')
       fireEvent.click(boxes[0]!)
       fireEvent.click(boxes[1]!)
@@ -320,7 +337,7 @@ describe('ReviseGate', () => {
     })
   })
 
-  it('offers 回到最优稿 (with the best score) and resolves "revert-best" when clicked', () => {
+  it('offers 回到最优稿 (with the best score) and resolves "revert-best" when clicked', async () => {
     const onResolve = vi.fn()
     const withBest = {
       ...SAMPLE_REPORT,
@@ -328,6 +345,7 @@ describe('ReviseGate', () => {
       best: { overallScore: 90, blockCount: 0 },
     }
     render(<ReviseGate runId="run-test" auditReport={withBest as any} onResolve={onResolve} />)
+    await waitForReviseGateHydrated()
     const btn = screen.getByText(/回到最优稿/)
     expect(btn).toHaveTextContent('90分')
     fireEvent.click(btn)

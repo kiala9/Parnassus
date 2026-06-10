@@ -72,6 +72,7 @@ export function ContinuityAuditGate({
   const handleNoteChange = (issueId: string, value: string) => {
     draft.setContinuityNote(issueId, value)
   }
+  const hydrationPending = !draft.hydrated
 
   const isFailure = pending && typeof pending === 'object' && 'failureClass' in pending
 
@@ -124,6 +125,7 @@ export function ContinuityAuditGate({
               value={skipReason}
               onChange={(e) => setSkipReason(e.target.value)}
               placeholder="请输入跳过此安全门的原因..."
+              disabled={hydrationPending}
             />
           </div>
         )}
@@ -139,7 +141,7 @@ export function ContinuityAuditGate({
                 setShowSkipInput(true)
               }
             }}
-            disabled={showSkipInput && !skipReason.trim()}
+            disabled={hydrationPending || (showSkipInput && !skipReason.trim())}
           >
             <IconX size={14} />
             <span className="rev-btn-label">
@@ -151,6 +153,7 @@ export function ContinuityAuditGate({
             type="button"
             className="rev-btn rev-run"
             onClick={() => void resolve('retry')}
+            disabled={hydrationPending}
           >
             <IconRetry size={14} />
             <span className="rev-btn-label">重试审计</span>
@@ -229,6 +232,7 @@ export function ContinuityAuditGate({
               type="button"
               className="rev-btn rev-revert cag-issue-accept"
               onClick={() => void resolve('revoke-delegation', { issueId: issue.id })}
+              disabled={hydrationPending}
             >
               <IconHistory size={12} />
               <span className="rev-btn-label">撤回</span>
@@ -243,11 +247,13 @@ export function ContinuityAuditGate({
               placeholder="添加批注/裁决说明 (可选)..."
               value={noteInputs[issue.id] ?? ''}
               onChange={(e) => handleNoteChange(issue.id, e.target.value)}
+              disabled={hydrationPending}
             />
             <button
               type="button"
               className="rev-btn rev-accept cag-issue-accept"
               onClick={() => handleAcceptIssue(issue.id)}
+              disabled={hydrationPending}
             >
               <IconCheck size={12} />
               <span className="rev-btn-label">接受风险</span>
@@ -256,6 +262,7 @@ export function ContinuityAuditGate({
               type="button"
               className="rev-btn rev-run cag-issue-delegate"
               onClick={() => void resolve('delegate-to-reviser', { issueId: issue.id })}
+              disabled={hydrationPending}
             >
               <span className="rev-btn-label">交给 reviser 改</span>
             </button>
@@ -268,6 +275,7 @@ export function ContinuityAuditGate({
               type="button"
               className="rev-btn rev-revert cag-issue-accept"
               onClick={() => resolve('revoke-issue', { issueId: issue.id })}
+              disabled={hydrationPending}
             >
               <IconHistory size={12} />
               <span className="rev-btn-label">撤销</span>
@@ -341,6 +349,7 @@ export function ContinuityAuditGate({
                   type="button"
                   className="rev-btn rev-accept"
                   onClick={() => void resolve('accept-all-warn')}
+                  disabled={hydrationPending}
                 >
                   <IconCheck size={12} />
                   <span className="rev-btn-label">全部接受</span>
@@ -391,7 +400,7 @@ export function ContinuityAuditGate({
             type="button"
             className="rev-btn rev-run"
             onClick={() => void resolve('approve')}
-            disabled={!settled}
+            disabled={!settled || hydrationPending}
           >
             <IconCheck size={15} />
             <span className="rev-btn-label">继续</span>

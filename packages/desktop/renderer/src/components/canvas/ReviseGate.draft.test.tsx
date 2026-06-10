@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { ReviseGate, type AuditReport } from './ReviseGate'
 import { __resetGateDraftStore } from '../../hooks/use-gate-draft'
 
@@ -16,6 +16,52 @@ const reviseIssues = [
   { id: 'iss-a', severity: 'block', dimension: 'HOOK', description: 'a', userAdded: false },
   { id: 'iss-b', severity: 'warn', dimension: 'PACE', description: 'b', userAdded: false },
 ] as never
+
+describe('ReviseGate hydration gating', () => {
+  beforeEach(() => __resetGateDraftStore())
+  afterEach(() => {
+    delete (window as unknown as { muses?: unknown }).muses
+  })
+
+  it('disables picker and actions until draft hydration completes', async () => {
+    let resolveRead: (v: unknown) => void = () => {}
+    const gateDraft = {
+      read: vi.fn(() => new Promise((r) => { resolveRead = r })),
+      save: vi.fn().mockResolvedValue({ ok: true }),
+      clear: vi.fn().mockResolvedValue({ ok: true }),
+    }
+    ;(window as unknown as { muses: unknown }).muses = { gateDraft }
+
+    const auditWithRevert = {
+      ...auditReport,
+      prev: { overallScore: 55, severityCounts: { block: 0, warn: 1, info: 0 } },
+      best: { overallScore: 80, severityCounts: { block: 0, warn: 0, info: 0 } },
+    } as unknown as AuditReport
+
+    render(
+      <ReviseGate
+        auditReport={auditWithRevert}
+        reviseIssues={reviseIssues}
+        runId="run-1"
+        onResolve={vi.fn()}
+        continuitySettled
+      />,
+    )
+
+    const checkbox = screen.getAllByRole('checkbox')[0] as HTMLInputElement
+    expect(checkbox.disabled).toBe(true)
+    expect(screen.getByRole('button', { name: '回到上一稿' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: /回到最优稿/ }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: '接受现稿' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: '运行 Revise' }).hasAttribute('disabled')).toBe(true)
+
+    await act(async () => {
+      resolveRead(null)
+    })
+    await waitFor(() => expect(checkbox.disabled).toBe(false))
+    expect(screen.getByRole('button', { name: '运行 Revise' }).hasAttribute('disabled')).toBe(false)
+  })
+})
 
 describe('ReviseGate draft persistence', () => {
   beforeEach(() => __resetGateDraftStore())

@@ -146,6 +146,7 @@ export function ReviseGate({
                   className="rev-pick-box"
                   checked={selected.has(iss.id)}
                   onChange={() => toggle(iss.id)}
+                  disabled={!hydrated}
                 />
                 <span className={`rev-issue-chip rev-chip-${iss.severity}`}>{iss.severity}</span>
                 {iss.userAdded ? (
@@ -189,6 +190,7 @@ export function ReviseGate({
                 type="button"
                 className={`rev-btn rev-revert${worse ? ' rev-revert-strong' : ''}`}
                 onClick={() => onResolve('revert')}
+                disabled={!hydrated}
                 aria-label="回到上一稿"
               >
                 <IconUndo size={15} />
@@ -200,6 +202,7 @@ export function ReviseGate({
                 type="button"
                 className="rev-btn rev-revert rev-revert-best"
                 onClick={() => onResolve('revert-best')}
+                disabled={!hydrated}
                 aria-label={`回到最优稿 · ${best!.overallScore}分`}
               >
                 <IconStar size={15} filled />
@@ -212,7 +215,7 @@ export function ReviseGate({
           type="button"
           className="rev-btn rev-accept"
           onClick={() => onResolve('skip')}
-          disabled={!continuitySettled}
+          disabled={!continuitySettled || !hydrated}
           aria-label="接受现稿"
         >
           <IconCheck size={15} />
@@ -227,7 +230,7 @@ export function ReviseGate({
           type="button"
           className="rev-btn rev-run"
           onClick={() => onResolve('run', hasPicker ? Array.from(selected) : undefined)}
-          disabled={hasPicker && selected.size === 0}
+          disabled={(hasPicker && selected.size === 0) || !hydrated}
           aria-label="运行 Revise"
         >
           <IconRevise size={15} />
