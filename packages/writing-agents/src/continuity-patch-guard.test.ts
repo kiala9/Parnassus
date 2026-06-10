@@ -77,12 +77,13 @@ describe("evaluateContinuityPatchGuard", () => {
   });
 
   it("passes when a bridge paragraph is inserted inside the anchored patch window", () => {
-    const before = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。"].join("\n\n");
+    const before = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。", "第四段。"].join("\n\n");
     const after = [
       "第一段。",
       "林秋从桥头绕到灶膛后，伏低身形。",
       "她已蹲在灶膛后，屏住气。",
       "第三段。",
+      "第四段。",
     ].join("\n\n");
     const located = locateContinuityPatchWindows(before, [issue()]);
 
@@ -147,5 +148,156 @@ describe("evaluateContinuityPatchGuard", () => {
 
     expect(result.status).toBe("unresolved");
     expect(result.unresolved.some((entry) => entry.reason === "structural_tripwire")).toBe(true);
+  });
+
+  it("ignores forbidden style patterns that already existed outside the patch window", () => {
+    const before = [
+      "他低声道——别怕，不是我，是她。",
+      "她已蹲在灶膛后，屏住气。",
+      "第三段。",
+    ].join("\n\n");
+    const after = [
+      "他低声道——别怕，不是我，是她。",
+      "林秋从桥头绕到灶膛后，屏住气。",
+      "第三段。",
+    ].join("\n\n");
+    const located = locateContinuityPatchWindows(before, [issue()]);
+
+    const result = evaluateContinuityPatchGuard({
+      beforeText: before,
+      afterText: after,
+      issues: [issue()],
+      located,
+    });
+
+    expect(result.status).toBe("passed");
+  });
+
+  it("fails when a newly changed paragraph introduces forbidden dash style", () => {
+    const before = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。"].join("\n\n");
+    const after = [
+      "第一段。",
+      "林秋——从桥头绕到灶膛后，屏住气。",
+      "第三段。",
+    ].join("\n\n");
+    const located = locateContinuityPatchWindows(before, [issue()]);
+
+    const result = evaluateContinuityPatchGuard({
+      beforeText: before,
+      afterText: after,
+      issues: [issue()],
+      located,
+    });
+
+    expect(result.status).toBe("unresolved");
+    expect(result.unresolved).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reason: "structural_tripwire",
+          detail: expect.stringContaining("触发结构闸"),
+        }),
+      ]),
+    );
+  });
+
+  it("fails when a newly changed paragraph introduces forbidden contrast style", () => {
+    const before = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。"].join("\n\n");
+    const after = [
+      "第一段。",
+      "林秋不是从桥头走来，而是忽然出现在灶膛后。",
+      "第三段。",
+    ].join("\n\n");
+    const located = locateContinuityPatchWindows(before, [issue()]);
+
+    const result = evaluateContinuityPatchGuard({
+      beforeText: before,
+      afterText: after,
+      issues: [issue()],
+      located,
+    });
+
+    expect(result.status).toBe("unresolved");
+    expect(result.unresolved).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reason: "structural_tripwire",
+          detail: expect.stringContaining("触发结构闸"),
+        }),
+      ]),
+    );
+  });
+
+  it("fails when paragraph count drops below the conservative lower bound", () => {
+    const before = [
+      "第一段。",
+      "第二段。",
+      "她仍在桥头。",
+      "她已蹲在灶膛后，屏住气。",
+      "灶膛后有灰。",
+      "第六段。",
+      "第七段。",
+      "第八段。",
+      "第九段。",
+      "第十段。",
+    ].join("\n\n");
+    const after = [
+      "第一段。",
+      "第二段。",
+      "林秋从桥头绕到灶膛后，屏住气。",
+      "第六段。",
+      "第七段。",
+      "第八段。",
+      "第九段。",
+      "第十段。",
+    ].join("\n\n");
+
+    const result = evaluateContinuityPatchGuard({
+      beforeText: before,
+      afterText: after,
+      issues: [issue()],
+      located: {
+        windows: [{ issueId: "ca-revise:cr-1:ci-1", startParagraph: 2, endParagraph: 4 }],
+        unresolved: [],
+      },
+    });
+
+    expect(result.status).toBe("unresolved");
+    expect(result.unresolved).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reason: "structural_tripwire",
+          detail: expect.stringContaining("段落数"),
+        }),
+      ]),
+    );
+  });
+
+  it("fails when paragraph count grows above the conservative upper bound", () => {
+    const before = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。"].join("\n\n");
+    const after = [
+      "第一段。",
+      "林秋从桥头绕到灶膛后。",
+      "她伏低身形。",
+      "她在灶膛后屏住气。",
+      "第三段。",
+    ].join("\n\n");
+    const located = locateContinuityPatchWindows(before, [issue()]);
+
+    const result = evaluateContinuityPatchGuard({
+      beforeText: before,
+      afterText: after,
+      issues: [issue()],
+      located,
+    });
+
+    expect(result.status).toBe("unresolved");
+    expect(result.unresolved).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reason: "structural_tripwire",
+          detail: expect.stringContaining("段落数"),
+        }),
+      ]),
+    );
   });
 });

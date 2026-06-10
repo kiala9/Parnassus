@@ -48,7 +48,7 @@ export function locateContinuityPatchWindows(
         unresolvedIssue(
           issue,
           "missing_frozen_context",
-          "continuityPatchContext is missing",
+          "缺少冻结的 continuityPatchContext",
         ),
       );
       continue;
@@ -66,7 +66,7 @@ export function locateContinuityPatchWindows(
         unresolvedIssue(
           issue,
           "missing_current_chapter_anchor",
-          "No chapter evidence quote matched the baseline text",
+          "当前章证据原文未匹配基准稿",
         ),
       );
       continue;
@@ -90,6 +90,9 @@ export function evaluateContinuityPatchGuard(input: {
   const before = splitParagraphs(input.beforeText);
   const after = splitParagraphs(input.afterText);
   const locality = analyzeAnchoredLocality(before, after, input.located.windows);
+  const changedParagraphs = locality.status === "passed"
+    ? changedMutableParagraphs(before, after, locality.mutableSpans)
+    : [];
   if (locality.status === "failed") {
     // Bundle-level locality failures are attached to the first issue as a
     // representative owner so the gate has a stable issue id to display.
@@ -106,7 +109,7 @@ export function evaluateContinuityPatchGuard(input: {
       : undefined;
     if (!span) {
       unresolved.push(
-        unresolvedIssue(issue, "missing_current_chapter_anchor", "No located patch window exists"),
+        unresolvedIssue(issue, "missing_current_chapter_anchor", "未找到当前章定位窗口"),
       );
       continue;
     }
@@ -122,7 +125,7 @@ export function evaluateContinuityPatchGuard(input: {
         unresolvedIssue(
           issue,
           "target_not_touched",
-          "No diff hunk overlaps the located continuity window",
+          "目标窗口未修改",
         ),
       );
       continue;
@@ -136,13 +139,18 @@ export function evaluateContinuityPatchGuard(input: {
         unresolvedIssue(
           issue,
           "token_hint_missing",
-          "Changed target window did not mention any continuity context token",
+          "改动未包含上下文实体词",
         ),
       );
     }
   }
 
-  const tripwire = structuralTripwire(input.afterText, before.length, after.length);
+  const tripwire = structuralTripwire({
+    afterText: input.afterText,
+    changedParagraphs,
+    beforeCount: before.length,
+    afterCount: after.length,
+  });
   if (tripwire) {
     // Bundle-level structural failures are attached to the first issue as a
     // representative owner so the gate has a stable issue id to display.
@@ -197,7 +205,7 @@ function analyzeAnchoredLocality(
   if (merged.length === 0) {
     return paragraphsEqual(before, after)
       ? { status: "passed", mutableSpans: [] }
-      : { status: "failed", detail: "No patch windows were located but chapter text changed" };
+      : { status: "failed", detail: "未定位到补丁窗口但章节文本发生变化" };
   }
 
   let beforeCursor = 0;
@@ -215,7 +223,7 @@ function analyzeAnchoredLocality(
     if (!paragraphsEqual(stableBeforeWindow, afterStableBeforeWindow)) {
       return {
         status: "failed",
-        detail: `Stable paragraph region before window ${window.issueIds.join(",")} changed outside the allowed patch window`,
+        detail: `窗口外段落被改动：定位窗口 ${window.issueIds.join(",")} 前方稳定段落变化`,
       };
     }
     afterCursor += stableBeforeWindow.length;
@@ -230,7 +238,7 @@ function analyzeAnchoredLocality(
       if (stableStart === -1) {
         return {
           status: "failed",
-          detail: `Stable paragraph region after window ${window.issueIds.join(",")} was changed or removed`,
+          detail: `窗口外段落被改动：定位窗口 ${window.issueIds.join(",")} 后方稳定段落变化或缺失`,
         };
       }
       for (const issueId of window.issueIds) {
@@ -251,14 +259,14 @@ function analyzeAnchoredLocality(
     if (after.length < afterCursor + stableAfterWindow.length) {
       return {
         status: "failed",
-        detail: `Chapter became too short to preserve suffix after window ${window.issueIds.join(",")}`,
+        detail: `窗口外段落被改动：定位窗口 ${window.issueIds.join(",")} 后方稳定结尾缺失`,
       };
     }
     const afterSuffixStart = after.length - stableAfterWindow.length;
     if (!paragraphsEqual(stableAfterWindow, after.slice(afterSuffixStart))) {
       return {
         status: "failed",
-        detail: `Stable suffix after window ${window.issueIds.join(",")} changed outside the allowed patch window`,
+        detail: `窗口外段落被改动：定位窗口 ${window.issueIds.join(",")} 后方稳定结尾变化`,
       };
     }
     for (const issueId of window.issueIds) {
@@ -326,28 +334,58 @@ function paragraphsEqual(left: ReadonlyArray<string>, right: ReadonlyArray<strin
     && left.every((paragraph, index) => paragraph === right[index]);
 }
 
-function structuralTripwire(
-  afterText: string,
-  beforeCount: number,
-  afterCount: number,
-): string | undefined {
-  if (!afterText.trim()) return "Revised text is empty";
+function changedMutableParagraphs(
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+  spans: ReadonlyArray<MutableSpan>,
+): string[] {
+  const seen = new Set<string>();
+  const changed: string[] = [];
+  for (const span of spans) {
+    const beforeWindow = before
+      .slice(span.beforeStartParagraph, span.beforeEndParagraph + 1)
+      .join("\n");
+    const afterWindow = after
+      .slice(span.afterStartParagraph, span.afterEndParagraph + 1)
+      .join("\n");
+    if (beforeWindow === afterWindow) continue;
+    for (const paragraph of after.slice(span.afterStartParagraph, span.afterEndParagraph + 1)) {
+      if (seen.has(paragraph)) continue;
+      seen.add(paragraph);
+      changed.push(paragraph);
+    }
+  }
+  return changed;
+}
+
+function structuralTripwire(input: {
+  readonly afterText: string;
+  readonly changedParagraphs: ReadonlyArray<string>;
+  readonly beforeCount: number;
+  readonly afterCount: number;
+}): string | undefined {
+  const { afterText, changedParagraphs, beforeCount, afterCount } = input;
+  if (!afterText.trim()) return "触发结构闸：改后正文为空";
   if (/===\s*(MODE_CONFIRMED|FIXED_ISSUES|NOTES)\s*===/i.test(afterText)) {
-    return "Leaked non-prose section marker";
+    return "触发结构闸：输出泄漏非正文区块标记";
   }
-  if (/```/.test(afterText)) return "Markdown fence leaked into prose";
-  if (/——/.test(afterText)) return "Forbidden dash appeared";
-  if (/不是[^。\n]{0,24}(而是|，是)/.test(afterText)) {
-    return "Forbidden contrast pattern appeared";
+  if (/```/.test(afterText)) return "触发结构闸：Markdown 围栏泄漏到正文";
+  const changedText = changedParagraphs.join("\n");
+  if (/——/.test(changedText)) return "触发结构闸：新增或改动段落含禁用破折号";
+  if (/不是[^。\n]{0,24}(而是|，是)/.test(changedText)) {
+    return "触发结构闸：新增或改动段落含禁用对比句式";
   }
-  if (afterCount < Math.max(1, Math.floor(beforeCount * 0.6))) {
-    return "Paragraph count dropped too far";
+  if (afterCount < Math.max(1, Math.ceil(beforeCount * 0.85))) {
+    return "触发结构闸：段落数低于允许下限";
+  }
+  if (afterCount > Math.max(1, Math.floor(beforeCount * 1.3))) {
+    return "触发结构闸：段落数高于允许上限";
   }
   const paragraphs = splitParagraphs(afterText);
   const seen = new Set<string>();
   for (const paragraph of paragraphs) {
     if (paragraph.length >= 16 && seen.has(paragraph)) {
-      return "Duplicated paragraph appeared";
+      return "触发结构闸：出现重复段落";
     }
     seen.add(paragraph);
   }
