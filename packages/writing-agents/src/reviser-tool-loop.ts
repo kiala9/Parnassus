@@ -142,9 +142,17 @@ export async function runReviserToolLoop(
           "模型未调用任何工具（纯文本回复按畸形输出处理）",
         );
       }
+      // Conversation fidelity: ALWAYS record the full tool calls (name +
+      // arguments) in the assistant turn. Reasoning models often emit no
+      // text on tool turns; a bare "(tool call)" placeholder makes the
+      // model blind to its own prior edits, and it then re-inserts
+      // near-duplicate content for the same issue every round (live bug
+      // observed 2026-06-10: three semantically identical L1 inserts).
       messages.push({
         role: "assistant",
-        content: raw.length > 0 ? raw : describeToolCalls(calls),
+        content: raw.length > 0
+          ? `${raw}\n\n${describeToolCalls(calls)}`
+          : describeToolCalls(calls),
       });
 
       for (const call of calls) {
@@ -251,7 +259,17 @@ function emitToolEvent(
 }
 
 function describeToolCalls(calls: readonly ToolCall[]): string {
-  return calls.map((call) => `(tool call: ${call.name})`).join("\n");
+  return calls
+    .map((call) => {
+      let args: string;
+      try {
+        args = JSON.stringify(call.arguments);
+      } catch {
+        args = String(call.arguments);
+      }
+      return `[tool call ${call.name} (${call.id})]\n${args}`;
+    })
+    .join("\n\n");
 }
 
 function buildToolLoopSystemPrompt(): string {
@@ -266,6 +284,7 @@ function buildToolLoopSystemPrompt(): string {
     "5. 只处理给定的 issue 子集；做最小必要修改，不要重写整章。",
     "6. 全部修改完成后必须调用 finish_revision 收尾，列出已修复的 issue id。",
     "7. 不要输出修改说明、issue 清单、整章正文或任何解释性文字——一切信息通过工具参数表达。",
+    "8. 工具结果的 applied 字段列出你已应用的全部修改。每个 issue 修复一次就够了：禁止再插入与已应用修改语义重复的内容，禁止在同一位置反复补写。所列 issue 都已有对应修改时，立即调用 finish_revision。",
   ].join("\n");
 }
 

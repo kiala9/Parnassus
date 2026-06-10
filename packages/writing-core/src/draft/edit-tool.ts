@@ -288,11 +288,18 @@ export async function executeDraftToolCall(
     const data = { kind: "edit-applied", edit, revision: scratch.revision };
     return {
       ok: true,
+      // Recap every applied op so far: tool-loop models (especially
+      // reasoning models with empty text turns) need the running list to
+      // avoid re-fixing the same issue with near-duplicate edits.
       content: JSON.stringify({
         ok: true,
         kind: "edit-applied",
         opId: edit.operation.opId,
         revision: scratch.revision,
+        applied: scratch.applied.map((entry) =>
+          `${entry.operation.opId} ${entry.operation.tool} L${entry.range.lineStart}` +
+          `${entry.operation.issueIds.length > 0 ? ` [${entry.operation.issueIds.join(",")}]` : ""}: ${entry.operation.summary}`
+        ),
       }),
       data,
     };

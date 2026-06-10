@@ -272,3 +272,49 @@ describe("runReviserToolLoop", () => {
     expect(requests[0]!.messages.some((m) => m.content.includes("上次中断"))).toBe(false);
   });
 });
+
+describe("runReviserToolLoop — conversation fidelity (anti duplicate-insert)", () => {
+  it("assistant history carries prior tool call arguments so the model sees its own edits", async () => {
+    const baseline = draftRevision(DRAFT_TEXT);
+    const { ctx, requests } = buildHarness([
+      // reasoning model: empty content, tool calls only
+      { content: "", toolCalls: [replaceCall("c1", baseline)] },
+      { toolCalls: [finishCall("c2")] },
+    ]);
+
+    await runReviserToolLoop(buildInput(), ctx);
+
+    const assistant = requests[1]!.messages.filter((m) => m.role === "assistant").at(-1);
+    // must contain the actual edit payload, not a bare "(tool call: …)" placeholder
+    expect(assistant?.content).toContain("replace_range");
+    expect(assistant?.content).toContain("第二段已收紧。");
+  });
+
+  it("appends tool-call details even when the model also emitted text", async () => {
+    const baseline = draftRevision(DRAFT_TEXT);
+    const { ctx, requests } = buildHarness([
+      { content: "我来修第二段。", toolCalls: [replaceCall("c1", baseline)] },
+      { toolCalls: [finishCall("c2")] },
+    ]);
+
+    await runReviserToolLoop(buildInput(), ctx);
+
+    const assistant = requests[1]!.messages.filter((m) => m.role === "assistant").at(-1);
+    expect(assistant?.content).toContain("我来修第二段。");
+    expect(assistant?.content).toContain("第二段已收紧。");
+  });
+
+  it("edit-applied tool results recap all applied ops so far", async () => {
+    const baseline = draftRevision(DRAFT_TEXT);
+    const { ctx, requests } = buildHarness([
+      { toolCalls: [replaceCall("c1", baseline)] },
+      { toolCalls: [finishCall("c2")] },
+    ]);
+
+    await runReviserToolLoop(buildInput(), ctx);
+
+    const feedback = requests[1]!.messages.filter((m) => m.role === "user").at(-1);
+    expect(feedback?.content).toContain("applied");
+    expect(feedback?.content).toContain("收紧第二段"); // op summary recap
+  });
+});
