@@ -67,6 +67,26 @@ function seedArchive(events: RunArchiveEvent[], meta: RunMeta = LIVE_META): void
 }
 
 describe('useBoardsEvents live catch-up', () => {
+  it('flushes buffered mirrors when runs.read rejects for a not-yet-archived run', async () => {
+    const readMock = vi.fn().mockRejectedValue(new Error('ENOENT: meta.json'))
+    const muses = (window as unknown as { muses: { runs: { read: typeof readMock } } }).muses
+    muses.runs.read = readMock
+
+    const { result } = renderHook(() => useBoardsEvents('rNew', { live: true }))
+
+    act(() => {
+      phaseCb?.({ runId: 'rNew', phase: 'writing', chapter: 21, seq: 0 })
+      streamCb?.({
+        runId: 'rNew', stage: 'writing', agent: 'writer', kind: 'text', delta: '全新', seq: 1,
+      })
+    })
+
+    await waitFor(() => {
+      expect(result.current?.prose.attemptText['legacy-stage-1']).toEqual(['全新'])
+    })
+    expect(readMock).toHaveBeenCalled()
+  })
+
   it('seeds archived writing stage and folds live deltas after resume race', async () => {
     const { result } = renderHook(() => useBoardsEvents('rL', { live: true }))
 

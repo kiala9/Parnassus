@@ -144,22 +144,35 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
       }),
     ]
 
-    void (async () => {
-      const res = await window.muses?.runs.read(runId)
-      if (cancelled) return
-      if (res) {
-        const seed = res.events.map((event, i) => {
-          const seq = (event as { seq?: number }).seq ?? i
-          if (seq > maxArchivedSeq) maxArchivedSeq = seq
-          return { seq, event }
-        })
-        localSeq.current = maxArchivedSeq + 1
-        setMeta(res.meta)
-        setItems(seed)
+    const readArchive = async (): Promise<Awaited<ReturnType<NonNullable<typeof window.muses>['runs']['read']>> | null> => {
+      try {
+        return (await window.muses?.runs.read(runId)) ?? null
+      } catch {
+        return null
       }
-      seeded = true
-      for (const b of buffered) fold(b.seq, b.event)
-      buffered.length = 0
+    }
+
+    void (async () => {
+      try {
+        let res = await readArchive()
+        if (!res && !cancelled) res = await readArchive()
+        if (cancelled) return
+        if (res) {
+          const seed = res.events.map((event, i) => {
+            const seq = (event as { seq?: number }).seq ?? i
+            if (seq > maxArchivedSeq) maxArchivedSeq = seq
+            return { seq, event }
+          })
+          localSeq.current = maxArchivedSeq + 1
+          setMeta(res.meta)
+          setItems(seed)
+        }
+      } finally {
+        if (cancelled) return
+        seeded = true
+        for (const b of buffered) fold(b.seq, b.event)
+        buffered.length = 0
+      }
     })()
 
     return () => { cancelled = true; for (const off of offs) off?.() }
