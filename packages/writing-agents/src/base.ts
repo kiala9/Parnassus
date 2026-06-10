@@ -120,6 +120,14 @@ export abstract class BaseAgent<TIn, TOut>
             },
           ]
         : baseMessages;
+    return this.executeAndParseMessages(input, ctx, messages);
+  }
+
+  protected async executeAndParseMessages(
+    input: TIn,
+    ctx: AgentContext,
+    messages: AgentMessage[],
+  ): Promise<TOut> {
     const req = {
       agent: this.name,
       stage: ctx.stage,
