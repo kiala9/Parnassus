@@ -47,12 +47,11 @@ export function BoardStrip({
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (e.button !== 0) return
+    // Do NOT capture here: with pointer capture active, pointerup — and the
+    // click synthesized from it — retarget to the track, so every button
+    // inside the panes (attempt rail, locator, card toggles) goes dead in a
+    // real browser while jsdom tests stay green (boss bug 2026-06-10 三报).
     pointerRef.current = { x: e.clientX, y: e.clientY, fired: false }
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId)
-    } catch {
-      /* jsdom may not implement pointer capture */
-    }
   }
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
@@ -63,6 +62,14 @@ export function BoardStrip({
     if (Math.abs(dy) > Math.abs(dx)) return
     if (Math.abs(dx) < SWIPE_THRESHOLD_PX) return
     p.fired = true
+    // Capture only once the gesture is unambiguously a swipe: from here on
+    // the retargeting is what we want — it swallows the accidental click on
+    // whatever sat under the finger.
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      /* jsdom may not implement pointer capture */
+    }
     if (dx < 0 && activeIndex < BOARDS.length - 1) {
       onUserSwipe(BOARDS[activeIndex + 1]!)
     } else if (dx > 0 && activeIndex > 0) {

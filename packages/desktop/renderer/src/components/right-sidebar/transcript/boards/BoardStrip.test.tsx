@@ -75,4 +75,29 @@ describe('BoardStrip', () => {
     expect(panes[1]).not.toHaveAttribute('inert')
     expect(panes[2]).toHaveAttribute('inert')
   })
+
+  // boss bug 2026-06-10 三报: capturing on pointerdown retargets pointerup —
+  // and the click synthesized from it — to the track, killing every button
+  // inside the panes in a real browser (rail switch / locator / card toggle).
+  it('does NOT capture the pointer on bare pointerdown (clicks must reach pane buttons)', () => {
+    renderStrip('prose')
+    const track = document.querySelector('.tx-board-track') as HTMLElement
+    const capture = vi.fn()
+    track.setPointerCapture = capture
+    fireEvent.pointerDown(track, { clientX: 100, clientY: 100, button: 0, pointerId: 5 })
+    fireEvent.pointerMove(track, { clientX: 95, clientY: 100, pointerId: 5 })
+    fireEvent.pointerUp(track, { pointerId: 5 })
+    expect(capture).not.toHaveBeenCalled()
+  })
+
+  it('captures the pointer only once the swipe threshold is crossed', () => {
+    const { onUserSwipe } = renderStrip('prose')
+    const track = document.querySelector('.tx-board-track') as HTMLElement
+    const capture = vi.fn()
+    track.setPointerCapture = capture
+    fireEvent.pointerDown(track, { clientX: 100, clientY: 100, button: 0, pointerId: 6 })
+    fireEvent.pointerMove(track, { clientX: 40, clientY: 102, pointerId: 6 })
+    expect(capture).toHaveBeenCalledTimes(1)
+    expect(onUserSwipe).toHaveBeenCalledWith('review')
+  })
 })
