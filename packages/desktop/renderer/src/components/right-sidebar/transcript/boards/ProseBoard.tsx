@@ -73,11 +73,13 @@ export function ProseBoard({
         <ProseLines
           lines={lines}
           cursorOnLast={cursorOnLast}
-          lineAfter={resolution.inline
-            ? (line) => byLine.get(line)?.map((card) => (
-              <EditOpCardView key={card.opId} card={card} />
-            ))
-            : undefined}
+          {...(resolution.inline
+            ? {
+              lineAfter: (line: number) => byLine.get(line)?.map((card) => (
+                <EditOpCardView key={card.opId} card={card} />
+              )),
+            }
+            : {})}
         />
       ) : snapshot.state === 'loading' ? (
         <div className="tx-board-placeholder">加载快照…</div>

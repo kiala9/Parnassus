@@ -90,7 +90,7 @@ function manualViewport(prose: BoardsView['prose'], selectedAttemptId: string): 
       cardAttemptId: node.attemptId,
       cards: cardsFor(prose, node.attemptId),
       inline: true,
-      banner: node.reason,
+      ...(node.reason !== undefined ? { banner: node.reason } : {}),
       cursorOnLast: false,
     }
   }

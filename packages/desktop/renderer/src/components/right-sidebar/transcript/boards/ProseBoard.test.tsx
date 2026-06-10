@@ -66,7 +66,7 @@ describe('ProseBoard three states', () => {
             {
               attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
               status: 'working', label: '稿2', issueIds: [],
-              parentAttemptId: 'attempt-000001', parentRevision: 'sha256:a',
+              parentAttemptId: 'attempt-000001',
             },
           ],
           headAttemptId: 'attempt-000001',
@@ -190,7 +190,8 @@ describe('ProseBoard three states', () => {
 
     await waitFor(() => expect(readAttempt).toHaveBeenCalledWith({ chapter: 21, attemptId: 'attempt-000002' }))
     expect(screen.getByText('本稿改动 1 处')).toBeInTheDocument()
-    expect(document.querySelector('.tx-op-collapsed-body')).toContainElement(screen.getByText('已折叠改动', { hidden: true }))
+    const collapsedBody = document.querySelector('.tx-op-collapsed-body')
+    expect(collapsedBody?.textContent).toContain('已折叠改动')
     expect(document.querySelectorAll('.tx-line-group .tx-op-card')).toHaveLength(0)
   })
 })

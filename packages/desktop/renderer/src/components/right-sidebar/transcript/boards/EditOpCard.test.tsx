@@ -52,9 +52,6 @@ describe('EditOpCardView', () => {
           state: 'applied',
           issueIds: ['a', 'b', 'c'],
           summary: 'done',
-          oldSnippet: undefined,
-          newSnippet: undefined,
-          range: undefined,
         })}
       />,
     )
