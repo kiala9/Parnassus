@@ -108,8 +108,11 @@ describe('ReviewBoard', () => {
     const sequence = [...container.querySelectorAll('.tx-review-stage, .tx-audit-report')]
       .map((el) => el.className.includes('tx-audit-report') ? 'audit' : 'block')
     expect(sequence).toEqual(['block', 'audit', 'block', 'audit'])
-    expect(screen.getByText(/第 1 轮审核/)).toBeInTheDocument()
-    expect(screen.getByText(/第 2 轮审核/)).toBeInTheDocument()
+    // extractor-led groups carry the round number in the group header;
+    // the audit card head drops the redundant prefix
+    expect(screen.getByText('第 1 轮')).toBeInTheDocument()
+    expect(screen.getByText('第 2 轮')).toBeInTheDocument()
+    expect(screen.getAllByText(/审核 · 对稿1/)).toHaveLength(2)
   })
 
   it('stamps audit cards with 对稿N and stale tag on superseded head', () => {
@@ -168,8 +171,10 @@ describe('ReviewBoard', () => {
 
     const groups = [...container.querySelectorAll('.tx-review-round')]
     expect(groups).toHaveLength(2)
+    expect(groups[0]!.textContent).toContain('第 1 轮')
     expect(groups[0]!.textContent).toContain('第一轮问题')
     expect(groups[0]!.textContent).not.toContain('第二轮问题')
+    expect(groups[1]!.textContent).toContain('第 2 轮')
     expect(groups[1]!.textContent).toContain('第二轮问题')
   })
 

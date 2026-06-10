@@ -71,11 +71,22 @@ export function ReviewBoard({
 }) {
   const timeline = buildTimeline(view)
   const rounds = groupRounds(timeline)
+  // Number only extractor-led cycles; a legacy/preamble group keeps the
+  // audit card's own 第 N 轮审核 label instead of a group header.
+  let extractorRound = 0
+  const groups = rounds.map((items) => {
+    const led = items[0]?.kind === 'block' && items[0].block.agent === 'extractor'
+    extractorRound += led ? 1 : 0
+    return { items, headerRound: led ? extractorRound : null }
+  })
 
   return (
     <div className="tx-review-board">
-      {rounds.map((roundItems, roundIdx) => (
+      {groups.map(({ items: roundItems, headerRound }, roundIdx) => (
       <section className="tx-review-round" key={roundIdx}>
+      {headerRound !== null && (
+        <header className="tx-review-round-head">第 {headerRound} 轮</header>
+      )}
       {roundItems.map((item) => {
         if (item.kind === 'block') {
           const block = item.block
@@ -104,7 +115,8 @@ export function ReviewBoard({
             className={`tx-audit-report${card.stale ? ' is-stale' : ''}`}
           >
             <div className="tx-audit-card-head">
-              <span>第 {round} 轮审核{stamp ? ` · ${stamp}` : ''}</span>
+              {/* inside a numbered round group the round prefix is redundant */}
+              <span>{headerRound !== null ? '审核' : `第 ${round} 轮审核`}{stamp ? ` · ${stamp}` : ''}</span>
               {card.stale && <span className="tx-stale-tag">已过期</span>}
             </div>
             {card.report.issues.length === 0 ? (
