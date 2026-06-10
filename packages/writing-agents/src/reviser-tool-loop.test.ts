@@ -1,0 +1,274 @@
+/**
+ * Reviser edit-tool loop tests (Ship 4).
+ *
+ * Fake runtime returns scripted AgentRuntimeResults (with toolCalls);
+ * the tool host is a real DraftEditScratch + executeDraftToolCall so the
+ * loop is exercised against real validation semantics.
+ */
+
+import { describe, expect, it } from "vitest";
+import type { ToolCall } from "@earendil-works/pi-ai";
+import type {
+  AgentContext,
+  AgentRuntimeRequest,
+  AgentRuntimeResult,
+  AgentStreamEvent,
+  AgentToolHost,
+} from "@muses/writing-core";
+import {
+  DRAFT_EDIT_TOOLS,
+  EventBus,
+  createDraftEditScratch,
+  draftRevision,
+  executeDraftToolCall,
+} from "@muses/writing-core";
+import type { AuditIssue, RouteSpec } from "@muses/writing-contracts";
+import {
+  runReviserToolLoop,
+  type ReviserToolLoopInput,
+} from "./reviser-tool-loop.js";
+
+const DRAFT_TEXT = "第一段。\n\n第二段有问题。\n\n第三段。";
+
+type ScriptedReply =
+  | { readonly content?: string; readonly toolCalls?: ToolCall[] }
+  | ((req: AgentRuntimeRequest) => { readonly content?: string; readonly toolCalls?: ToolCall[] });
+
+function buildHarness(replies: ScriptedReply[], opts: {
+  readonly signal?: AbortSignal;
+  readonly continuationFrom?: string;
+  readonly hangUntilAbort?: boolean;
+} = {}): {
+  ctx: AgentContext;
+  requests: AgentRuntimeRequest[];
+  scratch: ReturnType<typeof createDraftEditScratch>;
+  events: AgentStreamEvent[];
+} {
+  const bus = new EventBus();
+  const requests: AgentRuntimeRequest[] = [];
+  const events: AgentStreamEvent[] = [];
+  const queue = [...replies];
+  const execute = async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+    requests.push(req);
+    if (req.signal?.aborted) {
+      const err = new Error("Aborted");
+      err.name = "AbortError";
+      throw err;
+    }
+    if (opts.hangUntilAbort) {
+      await new Promise<never>((_, reject) => {
+        req.signal?.addEventListener("abort", () => {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          reject(err);
+        }, { once: true });
+      });
+    }
+    const next = queue.shift();
+    if (next === undefined) throw new Error("fake runtime: no scripted reply left");
+    const reply = typeof next === "function" ? next(req) : next;
+    return {
+      content: reply.content ?? "",
+      ...(reply.toolCalls !== undefined ? { toolCalls: reply.toolCalls } : {}),
+      sessionId: "session-mock",
+    };
+  };
+  const scratch = createDraftEditScratch({ attemptId: "attempt-rev-1", text: DRAFT_TEXT });
+  const toolHost: AgentToolHost = {
+    attemptId: "attempt-rev-1",
+    draft: {
+      chapter: 7,
+      attemptId: "attempt-base-1",
+      revision: draftRevision(DRAFT_TEXT),
+      text: DRAFT_TEXT,
+      path: ".swarm/drafts/0007/draft.md",
+    },
+    tools: DRAFT_EDIT_TOOLS,
+    executeTool: (call) => executeDraftToolCall(scratch, call),
+  };
+  const route: RouteSpec = { provider: "mock", model: "mock-model", temperature: 0.5, matched: true };
+  const ctx: AgentContext = {
+    runtime: { execute, stream: async (req) => execute(req) },
+    bus,
+    bookId: "book-test",
+    chapter: 7,
+    stage: "revising",
+    route,
+    toolHost,
+    onAgentEvent: (event) => events.push(event),
+    ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.continuationFrom !== undefined
+      ? ({ continuationFrom: opts.continuationFrom } as Partial<AgentContext>)
+      : {}),
+  } as AgentContext;
+  return { ctx, requests, scratch, events };
+}
+
+function buildInput(): ReviserToolLoopInput {
+  const issues: AuditIssue[] = [{
+    id: "issue-1",
+    severity: "warn",
+    dimension: "Pacing",
+    description: "第二段拖沓",
+    suggestion: "收紧第二段",
+  }];
+  return {
+    mode: "polish",
+    issues,
+    chapterNumber: 7,
+    chapterTitle: "第七章",
+  };
+}
+
+function replaceCall(id: string, baselineRevision: string): ToolCall {
+  return {
+    id,
+    name: "replace_range",
+    arguments: {
+      baselineRevision,
+      charStart: DRAFT_TEXT.indexOf("第二段有问题。"),
+      charEnd: DRAFT_TEXT.indexOf("第二段有问题。") + "第二段有问题。".length,
+      oldText: "第二段有问题。",
+      newText: "第二段已收紧。",
+      issueIds: ["issue-1"],
+      summary: "收紧第二段",
+    },
+  } as ToolCall;
+}
+
+function finishCall(id: string): ToolCall {
+  return {
+    id,
+    name: "finish_revision",
+    arguments: { fixedIssueIds: ["issue-1"], summary: "完成第二段修复" },
+  } as ToolCall;
+}
+
+describe("runReviserToolLoop", () => {
+  it("applies edits then finish_revision → finished with claims", async () => {
+    const baseline = draftRevision(DRAFT_TEXT);
+    const { ctx, scratch, events } = buildHarness([
+      { toolCalls: [replaceCall("call-1", baseline)] },
+      { toolCalls: [finishCall("call-2")] },
+    ]);
+
+    const outcome = await runReviserToolLoop(buildInput(), ctx);
+
+    expect(outcome.status).toBe("finished");
+    if (outcome.status === "finished") {
+      expect(outcome.finish.fixedIssueIds).toEqual(["issue-1"]);
+      expect(outcome.rounds).toBe(2);
+    }
+    expect(scratch.text).toContain("第二段已收紧。");
+    expect(scratch.applied).toHaveLength(1);
+    expect(events.filter((e) => e.type === "tool-call")).toHaveLength(2);
+    expect(events.filter((e) => e.type === "tool-result")).toHaveLength(2);
+  });
+
+  it("prose-only reply (no tool calls) → failed/no_tool_calls", async () => {
+    const { ctx } = buildHarness([{ content: "我改好了，正文如下……" }]);
+    const outcome = await runReviserToolLoop(buildInput(), ctx);
+    expect(outcome).toMatchObject({ status: "failed", code: "no_tool_calls" });
+  });
+
+  it("validation errors beyond maxToolErrors → failed/max_tool_errors", async () => {
+    const bad = (id: string): ToolCall => replaceCall(id, "sha256:bogus");
+    const { ctx } = buildHarness([
+      { toolCalls: [bad("c1")] },
+      { toolCalls: [bad("c2")] },
+      { toolCalls: [bad("c3")] },
+    ]);
+    const outcome = await runReviserToolLoop(buildInput(), ctx, { maxToolErrors: 2 });
+    expect(outcome).toMatchObject({ status: "failed", code: "max_tool_errors" });
+  });
+
+  it("exceeding maxEditOps → failed/max_edit_ops", async () => {
+    const { ctx } = buildHarness([
+      ((req) => {
+        void req;
+        return { toolCalls: [replaceCall("c1", draftRevision(DRAFT_TEXT))] };
+      }),
+      ((req) => {
+        void req;
+        // second edit against the updated scratch revision
+        return {
+          toolCalls: [{
+            id: "c2",
+            name: "insert",
+            arguments: {
+              baselineRevision: draftRevision(DRAFT_TEXT.replace("第二段有问题。", "第二段已收紧。")),
+              charStart: 0,
+              text: "新开头。",
+              issueIds: ["issue-1"],
+              summary: "补开头",
+            },
+          } as ToolCall],
+        };
+      }),
+    ]);
+    const outcome = await runReviserToolLoop(buildInput(), ctx, { maxEditOps: 1 });
+    expect(outcome).toMatchObject({ status: "failed", code: "max_edit_ops" });
+  });
+
+  it("never finishes within maxRounds → failed/max_rounds", async () => {
+    const baseline = draftRevision(DRAFT_TEXT);
+    const { ctx } = buildHarness([
+      { toolCalls: [replaceCall("c1", baseline)] },
+      ((req) => {
+        void req;
+        return {
+          toolCalls: [{
+            id: "c2",
+            name: "insert",
+            arguments: {
+              baselineRevision: draftRevision(DRAFT_TEXT.replace("第二段有问题。", "第二段已收紧。")),
+              charStart: 0,
+              text: "再补一句。",
+              issueIds: [],
+              summary: "补一句",
+            },
+          } as ToolCall],
+        };
+      }),
+    ]);
+    const outcome = await runReviserToolLoop(buildInput(), ctx, { maxRounds: 2 });
+    expect(outcome).toMatchObject({ status: "failed", code: "max_rounds" });
+  });
+
+  it("user abort rethrows AbortError", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { ctx } = buildHarness([{ content: "unused" }], { signal: controller.signal });
+    await expect(runReviserToolLoop(buildInput(), ctx)).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("wall clock timeout → failed/timeout when ctx.signal not aborted", async () => {
+    const { ctx } = buildHarness([{ content: "unused" }], { hangUntilAbort: true });
+    const outcome = await runReviserToolLoop(buildInput(), ctx, { wallClockMs: 25 });
+    expect(outcome).toMatchObject({ status: "failed", code: "timeout" });
+  });
+
+  it("feeds tool validation error text back to the model as user message", async () => {
+    const baseline = draftRevision(DRAFT_TEXT);
+    const { ctx, requests } = buildHarness([
+      { toolCalls: [replaceCall("c1", "sha256:bogus")] },
+      { toolCalls: [replaceCall("c2", baseline)] },
+      { toolCalls: [finishCall("c3")] },
+    ]);
+    const outcome = await runReviserToolLoop(buildInput(), ctx);
+    expect(outcome.status).toBe("finished");
+    const secondRequest = requests[1]!;
+    const feedback = secondRequest.messages.filter((m) => m.role === "user").at(-1);
+    expect(feedback?.content).toContain("stale_baseline");
+  });
+
+  it("does not include continuationFrom messages", async () => {
+    const { ctx, requests } = buildHarness(
+      [{ toolCalls: [finishCall("c1")] }],
+      { continuationFrom: "上次中断的整章输出……" },
+    );
+    await runReviserToolLoop(buildInput(), ctx);
+    expect(requests[0]!.messages).toHaveLength(2);
+    expect(requests[0]!.messages.some((m) => m.content.includes("上次中断"))).toBe(false);
+  });
+});

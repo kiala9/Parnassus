@@ -1,0 +1,338 @@
+/**
+ * Reviser edit-tool loop (Ship 4).
+ *
+ * Bounded ReAct-style loop: the model edits the draft through the
+ * AgentToolHost (replace_range / insert / delete) and must terminate
+ * with finish_revision. No prose sentinels, no continuationFrom — a
+ * staged/interrupted revision restarts as a NEW attempt from the
+ * current pinned draft (spec §10.3).
+ *
+ * The loop owns only the LLM conversation. The pipeline owns the
+ * transaction around it (pin head → workspace/scratch → deterministic
+ * guard → CAS publish or fail-closed).
+ *
+ * Prompts are code-built here rather than in writing-prompts: the prompt
+ * registry is keyed by AgentName and the reviser.md entry mandates the
+ * legacy `=== REVISED_CONTENT ===` contract. Migrating tool-mode prompts
+ * into writing-prompts is a follow-up once the legacy path is removed.
+ *
+ * Red line: the only timeout here is the scoped per-invocation wall
+ * clock. Never add a generic streaming idle timeout (pi-runner rule).
+ */
+
+import type { ToolCall } from "@earendil-works/pi-ai";
+import type { AuditIssue } from "@muses/writing-contracts";
+import type {
+  AgentContext,
+  AgentMessage,
+  AgentRuntimeRequest,
+  AgentRuntimeResult,
+  AgentToolHost,
+} from "@muses/writing-core";
+
+export interface ReviserToolLoopInput {
+  readonly mode: string;
+  readonly issues: ReadonlyArray<AuditIssue>;
+  readonly chapterNumber: number;
+  readonly chapterTitle: string;
+  readonly chapterMemo?: string;
+}
+
+export interface ReviserToolLoopBounds {
+  readonly maxRounds: number;
+  readonly maxEditOps: number;
+  readonly maxToolErrors: number;
+  readonly wallClockMs: number;
+}
+
+export const DEFAULT_REVISER_TOOL_LOOP_BOUNDS: ReviserToolLoopBounds = {
+  maxRounds: 8,
+  maxEditOps: 16,
+  maxToolErrors: 4,
+  wallClockMs: 240_000,
+};
+
+export type ReviserToolLoopFailureCode =
+  | "no_tool_calls"
+  | "max_rounds"
+  | "max_edit_ops"
+  | "max_tool_errors"
+  | "timeout";
+
+export type ReviserToolLoopOutcome =
+  | {
+      readonly status: "finished";
+      readonly finish: {
+        readonly fixedIssueIds: readonly string[];
+        readonly summary: string;
+      };
+      readonly rounds: number;
+      readonly rawResponse: string;
+    }
+  | {
+      readonly status: "failed";
+      readonly code: ReviserToolLoopFailureCode;
+      readonly reason: string;
+      readonly rounds: number;
+      readonly rawResponse: string;
+    };
+
+export async function runReviserToolLoop(
+  input: ReviserToolLoopInput,
+  ctx: AgentContext,
+  boundsOverride?: Partial<ReviserToolLoopBounds>,
+): Promise<ReviserToolLoopOutcome> {
+  const toolHost = ctx.toolHost;
+  if (!toolHost) {
+    throw new Error("runReviserToolLoop: ctx.toolHost is required");
+  }
+  const bounds: ReviserToolLoopBounds = {
+    ...DEFAULT_REVISER_TOOL_LOOP_BOUNDS,
+    ...boundsOverride,
+  };
+
+  // Scoped wall clock for THIS invocation only (never a transport timeout).
+  const wallClock = new AbortController();
+  const timer = setTimeout(() => wallClock.abort(), bounds.wallClockMs);
+  const signal = combineAbortSignals(ctx.signal, wallClock.signal);
+
+  // Deliberately ignores ctx.continuationFrom: tool-loop revisions never
+  // continue a partial assistant text stream (spec review checklist).
+  const messages: AgentMessage[] = [
+    { role: "system", content: buildToolLoopSystemPrompt() },
+    { role: "user", content: buildToolLoopUserMessage(input, toolHost) },
+  ];
+
+  let rounds = 0;
+  let editOps = 0;
+  let toolErrors = 0;
+  let raw = "";
+  const failed = (
+    code: ReviserToolLoopFailureCode,
+    reason: string,
+  ): ReviserToolLoopOutcome => ({
+    status: "failed",
+    code,
+    reason,
+    rounds,
+    rawResponse: raw,
+  });
+
+  try {
+    for (; rounds < bounds.maxRounds; ) {
+      let result: AgentRuntimeResult;
+      try {
+        result = await dispatchRound(ctx, toolHost, messages, signal);
+      } catch (error) {
+        if (ctx.signal?.aborted) throw error; // user abort passes through untouched
+        if (wallClock.signal.aborted && isAbortLikeError(error)) {
+          return failed("timeout", "改稿超出本次调用的局部时间预算");
+        }
+        // Provider/transport failures propagate so the surrounding pipeline
+        // policy (retry / staging machinery) decides; the pipeline marks the
+        // attempt failed before rethrowing.
+        throw error;
+      }
+      rounds += 1;
+      raw = result.content;
+      const calls = result.toolCalls ?? [];
+      if (calls.length === 0) {
+        return failed(
+          "no_tool_calls",
+          "模型未调用任何工具（纯文本回复按畸形输出处理）",
+        );
+      }
+      messages.push({
+        role: "assistant",
+        content: raw.length > 0 ? raw : describeToolCalls(calls),
+      });
+
+      for (const call of calls) {
+        emitToolEvent(ctx, toolHost, { type: "call", call });
+        const result = await toolHost.executeTool(call);
+        emitToolEvent(ctx, toolHost, { type: "result", call, result });
+        messages.push({
+          role: "user",
+          content: `[tool ${call.name} result]\n${result.content}`,
+        });
+        if (!result.ok) {
+          toolErrors += 1;
+          if (toolErrors > bounds.maxToolErrors) {
+            return failed("max_tool_errors", `工具参数校验连续失败超过 ${bounds.maxToolErrors} 次`);
+          }
+          continue;
+        }
+        const data = result.data as { kind?: unknown } | undefined;
+        if (data?.kind === "finish-revision") {
+          const finish = data as { fixedIssueIds?: unknown; summary?: unknown };
+          return {
+            status: "finished",
+            finish: {
+              fixedIssueIds: Array.isArray(finish.fixedIssueIds)
+                ? finish.fixedIssueIds.filter((id): id is string => typeof id === "string")
+                : [],
+              summary: typeof finish.summary === "string" ? finish.summary : "",
+            },
+            rounds,
+            rawResponse: raw,
+          };
+        }
+        editOps += 1;
+        if (editOps > bounds.maxEditOps) {
+          return failed("max_edit_ops", `编辑操作数超过上限 ${bounds.maxEditOps}`);
+        }
+      }
+    }
+    return failed("max_rounds", `模型在 ${bounds.maxRounds} 轮内未调用 finish_revision`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function dispatchRound(
+  ctx: AgentContext,
+  toolHost: AgentToolHost,
+  messages: readonly AgentMessage[],
+  signal: AbortSignal,
+): Promise<AgentRuntimeResult> {
+  const req: AgentRuntimeRequest = {
+    agent: "reviser",
+    stage: ctx.stage,
+    bookId: ctx.bookId,
+    ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
+    messages: [...messages],
+    route: ctx.route,
+    tools: [...toolHost.tools],
+    signal,
+  };
+  const sink = ctx.onAgentDelta;
+  if (sink) {
+    return ctx.runtime.stream(req, {
+      onThinkingDelta: (delta) =>
+        sink({ agent: "reviser", stage: ctx.stage, kind: "thinking", delta }),
+      // §8.4: prose output is ignored by the product contract — do not
+      // forward text deltas for the tool path.
+    });
+  }
+  return ctx.runtime.execute(req);
+}
+
+function emitToolEvent(
+  ctx: AgentContext,
+  toolHost: AgentToolHost,
+  event:
+    | { readonly type: "call"; readonly call: ToolCall }
+    | {
+        readonly type: "result";
+        readonly call: ToolCall;
+        readonly result: Awaited<ReturnType<AgentToolHost["executeTool"]>>;
+      },
+): void {
+  const sink = ctx.onAgentEvent;
+  if (!sink) return;
+  if (event.type === "call") {
+    sink({
+      type: "tool-call",
+      agent: "reviser",
+      stage: ctx.stage,
+      attemptId: toolHost.attemptId,
+      call: event.call,
+    });
+    return;
+  }
+  sink({
+    type: "tool-result",
+    agent: "reviser",
+    stage: ctx.stage,
+    attemptId: toolHost.attemptId,
+    toolCallId: event.call.id,
+    result: event.result,
+  });
+}
+
+function describeToolCalls(calls: readonly ToolCall[]): string {
+  return calls.map((call) => `(tool call: ${call.name})`).join("\n");
+}
+
+function buildToolLoopSystemPrompt(): string {
+  return [
+    "你是一名中文网文改稿编辑，通过编辑工具对章节草稿做定点修改。",
+    "",
+    "规则：",
+    "1. 只能通过工具修改草稿：replace_range（替换区间）、insert（插入）、delete（删除）。",
+    "2. 所有偏移量是对当前草稿正文的 0-based 字符偏移；oldText 必须与区间现有文字逐字一致。",
+    "3. 每次工具调用的 baselineRevision 必须是最新的草稿 revision：第一次编辑用任务给出的初始 revision，之后用上一次工具结果返回的 revision。",
+    "4. 每个编辑操作在 issueIds 里标注它服务的 issue id（来自给定子集，不得扩展）。",
+    "5. 只处理给定的 issue 子集；做最小必要修改，不要重写整章。",
+    "6. 全部修改完成后必须调用 finish_revision 收尾，列出已修复的 issue id。",
+    "7. 不要输出修改说明、issue 清单、整章正文或任何解释性文字——一切信息通过工具参数表达。",
+  ].join("\n");
+}
+
+function buildToolLoopUserMessage(
+  input: ReviserToolLoopInput,
+  toolHost: AgentToolHost,
+): string {
+  const lines: string[] = [
+    `请修订第 ${input.chapterNumber} 章「${input.chapterTitle}」。`,
+    "",
+    "## 模式（caller 显式指定）",
+    `mode: ${input.mode}`,
+    "",
+    "## 待处理 issue 子集（只处理这些，不许扩展）",
+    formatIssues(input.issues),
+  ];
+  if (input.chapterMemo) {
+    lines.push("", "## 章节备忘（参考，不得改写它）", input.chapterMemo);
+  }
+  lines.push(
+    "",
+    "## 草稿初始 revision（第一次编辑的 baselineRevision）",
+    toolHost.draft.revision,
+    "",
+    "## 草稿正文",
+    toolHost.draft.text,
+    "",
+    "通过工具完成修改，最后调用 finish_revision。不要输出任何正文或解释。",
+  );
+  return lines.join("\n");
+}
+
+function formatIssues(issues: ReadonlyArray<AuditIssue>): string {
+  if (issues.length === 0) return "(无 — 调用 finish_revision 时 fixedIssueIds 留空)";
+  return issues
+    .map((issue) => {
+      const suggestion = issue.suggestion ? `\n  建议: ${issue.suggestion}` : "";
+      const evidence = issue.evidence ? `\n  证据: ${issue.evidence}` : "";
+      return `- [${issue.id}] [${issue.severity}] ${issue.dimension}: ${issue.description}${suggestion}${evidence}`;
+    })
+    .join("\n");
+}
+
+function combineAbortSignals(
+  ...signals: Array<AbortSignal | undefined>
+): AbortSignal {
+  const live = signals.filter((s): s is AbortSignal => s !== undefined);
+  const withAny = AbortSignal as typeof AbortSignal & {
+    any?: (signals: AbortSignal[]) => AbortSignal;
+  };
+  if (withAny.any) return withAny.any(live);
+  const controller = new AbortController();
+  for (const signal of live) {
+    if (signal.aborted) {
+      controller.abort();
+      break;
+    }
+    signal.addEventListener("abort", () => controller.abort(), { once: true });
+  }
+  return controller.signal;
+}
+
+function isAbortLikeError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error as { readonly name?: unknown }).name === "AbortError"
+  );
+}
