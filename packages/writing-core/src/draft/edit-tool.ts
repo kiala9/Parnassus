@@ -1,4 +1,6 @@
+import type { ToolCall } from "@earendil-works/pi-ai";
 import { z } from "zod";
+import type { AgentToolResult } from "../pipeline/agent-registry.js";
 import {
   draftRevision,
   type DraftEditOperation,
@@ -249,6 +251,62 @@ export function applyDraftEditTool(
   scratch.nextOpIndex += 1;
   scratch.applied.push(applied);
   return applied;
+}
+
+export async function executeDraftToolCall(
+  scratch: DraftEditScratch,
+  call: ToolCall,
+): Promise<AgentToolResult> {
+  try {
+    const parsed = parseDraftToolCall({
+      id: call.id,
+      name: call.name,
+      arguments: call.arguments,
+    });
+    if (parsed.name === "finish_revision") {
+      const data = {
+        kind: "finish-revision",
+        fixedIssueIds: parsed.arguments.fixedIssueIds,
+        summary: parsed.arguments.summary,
+      };
+      return {
+        ok: true,
+        content: JSON.stringify({ ok: true, ...data }),
+        data,
+      };
+    }
+
+    const edit = applyDraftEditTool(scratch, parsed);
+    const data = { kind: "edit-applied", edit, revision: scratch.revision };
+    return {
+      ok: true,
+      content: JSON.stringify({
+        ok: true,
+        kind: "edit-applied",
+        opId: edit.operation.opId,
+        revision: scratch.revision,
+      }),
+      data,
+    };
+  } catch (error) {
+    if (error instanceof DraftEditValidationError) {
+      return {
+        ok: false,
+        content: JSON.stringify({
+          ok: false,
+          code: error.code,
+          message: error.message,
+          retryable: error.retryable,
+        }),
+        error: {
+          code: error.code,
+          message: error.message,
+          retryable: error.retryable,
+        },
+      };
+    }
+    throw error;
+  }
 }
 
 function parseArgs<T>(schema: z.ZodType<T>, value: unknown): T {

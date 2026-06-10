@@ -3,6 +3,7 @@ import {
   DraftEditValidationError,
   applyDraftEditTool,
   createDraftEditScratch,
+  executeDraftToolCall,
   parseDraftToolCall,
 } from "./edit-tool.js";
 import { draftRevision } from "./draft-store.js";
@@ -154,5 +155,84 @@ describe("draft edit tools", () => {
 
     expect(call.name).toBe("finish_revision");
     expect(call.arguments).toEqual({ fixedIssueIds: ["issue-1"], summary: "完成" });
+  });
+});
+
+describe("executeDraftToolCall", () => {
+  it("returns structured retryable errors for invalid edit calls", async () => {
+    const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: "正文" });
+
+    const result = await executeDraftToolCall(scratch, {
+      type: "toolCall",
+      id: "call-1",
+      name: "replace_range",
+      arguments: {
+        baselineRevision: "sha256:stale",
+        charStart: 0,
+        charEnd: 2,
+        oldText: "正文",
+        newText: "新文",
+        issueIds: ["issue-1"],
+        summary: "错基线",
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toEqual({
+      code: "stale_baseline",
+      message: "baselineRevision does not match the current scratch revision",
+      retryable: true,
+    });
+    expect(result.content).toContain("stale_baseline");
+  });
+
+  it("returns applied edit metadata for valid edit calls", async () => {
+    const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: "正文" });
+
+    const result = await executeDraftToolCall(scratch, {
+      type: "toolCall",
+      id: "call-1",
+      name: "insert",
+      arguments: {
+        baselineRevision: scratch.revision,
+        charStart: 2,
+        text: "补句。",
+        issueIds: ["issue-1"],
+        summary: "补句",
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.content).toContain("applied");
+    expect(result.data).toEqual(expect.objectContaining({
+      kind: "edit-applied",
+      edit: expect.objectContaining({
+        operation: expect.objectContaining({ tool: "insert" }),
+      }),
+      revision: scratch.revision,
+    }));
+  });
+
+  it("returns finish metadata without mutating scratch text", async () => {
+    const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: "正文" });
+    const before = scratch.text;
+
+    const result = await executeDraftToolCall(scratch, {
+      type: "toolCall",
+      id: "call-finish",
+      name: "finish_revision",
+      arguments: {
+        fixedIssueIds: ["issue-1"],
+        summary: "完成",
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    expect(scratch.text).toBe(before);
+    expect(result.data).toEqual({
+      kind: "finish-revision",
+      fixedIssueIds: ["issue-1"],
+      summary: "完成",
+    });
   });
 });
