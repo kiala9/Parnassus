@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ProseLines } from '../ProseLines.js'
-import { EditOpCardView } from './EditOpCard'
+import { EditOpCardView, TOOL_LABEL, issueChip } from './EditOpCard'
 import { diffLines } from './attempt-diff'
 import type { BoardsView } from './boards-view'
 import { resolveOpAnchors } from './op-anchors'
@@ -91,6 +91,7 @@ export function ProseBoard({
   }
 
   const [locateCursor, setLocateCursor] = useState(0)
+  const [locateMenuOpen, setLocateMenuOpen] = useState(false)
   const opAnchors = resolveOpAnchors(cards, lines)
   const locatable = opAnchors.filter(
     (a): a is typeof a & { line: number } => a.line !== null,
@@ -98,6 +99,12 @@ export function ProseBoard({
   const cycleLocate = (): void => {
     if (locatable.length === 0) return
     const idx = locateCursor % locatable.length
+    locateLine(locatable[idx]!.line)
+    setLocateCursor(idx + 1)
+  }
+  const locateAnchor = (opId: string): void => {
+    const idx = locatable.findIndex((a) => a.card.opId === opId)
+    if (idx < 0) return
     locateLine(locatable[idx]!.line)
     setLocateCursor(idx + 1)
   }
@@ -201,20 +208,52 @@ export function ProseBoard({
         </div>
       )}
       {!diffMode && locatable.length > 0 && (
-        <div className="tx-locate-float-wrap">
-          <button
-            type="button"
-            className="tx-locate-float"
-            aria-label="定位到改动"
-            title={`本稿 ${locatable.length} 处改动，点击循环定位`}
-            onClick={cycleLocate}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
-            </svg>
-            改动 {(locateCursor % locatable.length) + 1}/{locatable.length}
-          </button>
+        <div
+          className="tx-locate-float-wrap"
+          onMouseEnter={() => setLocateMenuOpen(true)}
+          onMouseLeave={() => setLocateMenuOpen(false)}
+        >
+          <div className="tx-locate-stack">
+            {locateMenuOpen && (
+              <div className="tx-locate-menu" role="menu" aria-label="本稿改动清单">
+                {opAnchors.map((anchor) => (
+                  <button
+                    key={anchor.card.opId}
+                    type="button"
+                    role="menuitem"
+                    className="tx-locate-item"
+                    disabled={anchor.line === null}
+                    onClick={() => locateAnchor(anchor.card.opId)}
+                  >
+                    <span className="tx-locate-item-line">
+                      {anchor.line !== null ? `L${anchor.line}` : '未定位'}
+                    </span>
+                    <span className="tx-locate-item-tool">{TOOL_LABEL[anchor.card.tool]}</span>
+                    {anchor.card.issueIds.length > 0 && (
+                      <span className="tx-locate-item-issues">
+                        {anchor.card.issueIds.map(issueChip).join(' ')}
+                      </span>
+                    )}
+                    <span className="tx-locate-item-desc">{anchor.card.summary}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              className="tx-locate-float"
+              aria-label="定位到改动"
+              title={`本稿 ${locatable.length} 处改动，点击循环定位，悬停看清单`}
+              onClick={cycleLocate}
+              onFocus={() => setLocateMenuOpen(true)}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+              </svg>
+              改动 {(locateCursor % locatable.length) + 1}/{locatable.length}
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -5122,6 +5122,81 @@ button.tx-rail-node {
   color: var(--brand);
   border-color: var(--brand);
 }
+/* hover-up change menu: lists each applied op (resolved line + tool +
+   issue tails + summary); rendered above the pill so it never covers
+   the prose the user is about to jump to */
+.tx-locate-stack {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.tx-locate-menu {
+  margin-bottom: 6px;
+  min-width: 240px;
+  max-width: 340px;
+  max-height: 40vh;
+  overflow-y: auto;
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+  animation: tx-locate-menu-in 140ms ease;
+}
+@keyframes tx-locate-menu-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.tx-locate-item {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  width: 100%;
+  text-align: left;
+  font: 400 11px/1.5 var(--font-sans);
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  border-radius: var(--r-sm);
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.tx-locate-item:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+.tx-locate-item:disabled {
+  color: var(--text-4);
+  cursor: default;
+}
+.tx-locate-item-line {
+  flex: 0 0 auto;
+  font: 500 10px var(--font-mono);
+  color: var(--brand);
+}
+.tx-locate-item:disabled .tx-locate-item-line {
+  color: var(--text-4);
+}
+.tx-locate-item-tool {
+  flex: 0 0 auto;
+  color: var(--text-3);
+}
+.tx-locate-item-issues {
+  flex: 0 0 auto;
+  font: 500 10px var(--font-mono);
+  color: var(--text-3);
+  background: var(--surface-hover);
+  border-radius: var(--r-sm);
+  padding: 0 4px;
+}
+.tx-locate-item-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* 对比上稿 — attempt-vs-parent inline line diff */
 .tx-diff-toggle {
   margin-left: auto;

@@ -1,6 +1,6 @@
 import type { EditOpCard } from './boards-view'
 
-const TOOL_LABEL: Record<EditOpCard['tool'], string> = {
+export const TOOL_LABEL: Record<EditOpCard['tool'], string> = {
   replace_range: '替换',
   insert: '插入',
   delete: '删除',
@@ -15,7 +15,7 @@ const STATE_LABEL: Record<EditOpCard['state'], string> = {
   skipped: '已跳过',
 }
 
-function issueChip(id: string): string {
+export function issueChip(id: string): string {
   const tail = id.split(':').pop()
   return tail ?? id
 }

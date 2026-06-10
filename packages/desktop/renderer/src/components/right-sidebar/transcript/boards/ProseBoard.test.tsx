@@ -311,6 +311,63 @@ describe('ProseBoard locate button', () => {
     expect(document.querySelector('[data-tx-line="4"]')).toHaveClass('tx-line-flash')
     expect(document.querySelector('[data-tx-line="3"]')).not.toHaveClass('tx-line-flash')
   })
+
+  it('hovering the locator pops a menu listing line, tool, issue and summary; clicking an item jumps', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    readAttempt.mockResolvedValue({
+      attemptId: 'attempt-000002',
+      revision: 'sha256:b',
+      text: '第一行\n火把光从窑口晃进来\n第三行',
+    })
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: [
+            {
+              attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+              status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+            },
+            {
+              attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+              status: 'committed', label: '稿2', issueIds: [], revision: 'sha256:b',
+              parentAttemptId: 'attempt-000001',
+            },
+          ],
+          headAttemptId: 'attempt-000002',
+          editOps: {
+            'attempt-000002': [
+              {
+                opId: 'op-1', seq: 2, attemptId: 'attempt-000002', state: 'applied',
+                tool: 'replace_range', issueIds: ['audit:W1'], summary: '改火把段',
+                range: { baselineRevision: 'sha256:a', lineStart: 2, lineEnd: 2, charStart: 0, charEnd: 4 },
+                newSnippet: '火把光从窑口晃进来',
+              },
+            ],
+          },
+        })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByText('火把光从窑口晃进来')).toBeInTheDocument())
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    fireEvent.mouseEnter(document.querySelector('.tx-locate-float-wrap')!)
+    const menu = screen.getByRole('menu', { name: '本稿改动清单' })
+    const item = screen.getByRole('menuitem')
+    expect(item.textContent).toContain('L2')
+    expect(item.textContent).toContain('替换')
+    expect(item.textContent).toContain('W1')
+    expect(item.textContent).toContain('改火把段')
+    fireEvent.click(item)
+    expect(document.querySelector('[data-tx-line="2"]')).toHaveClass('tx-line-flash')
+    fireEvent.mouseLeave(document.querySelector('.tx-locate-float-wrap')!)
+    expect(menu).not.toBeInTheDocument()
+  })
 })
 
 describe('ProseBoard 对比上稿 diff mode', () => {
