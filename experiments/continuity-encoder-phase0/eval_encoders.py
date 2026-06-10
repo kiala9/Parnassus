@@ -101,12 +101,16 @@ def eval_biencoder(model_name: str, cases: list[dict], ctx_cache: dict) -> list[
     return results
 
 
-def eval_crossencoder(model_name: str, cases: list[dict], ctx_cache: dict) -> list[dict]:
+def eval_crossencoder(
+    model_name: str, cases: list[dict], ctx_cache: dict, trust_remote_code: bool = False
+) -> list[dict]:
     from sentence_transformers import CrossEncoder
     import torch
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = CrossEncoder(model_name, device=device, max_length=512)
+    model = CrossEncoder(
+        model_name, device=device, max_length=512, trust_remote_code=trust_remote_code
+    )
     results = []
     for i, case in enumerate(cases):
         text = ctx_cache[case["context_file"]]
@@ -129,9 +133,15 @@ def eval_crossencoder(model_name: str, cases: list[dict], ctx_cache: dict) -> li
 
 
 MODELS = {
-    "bge-m3": ("BAAI/bge-m3", "bi"),
-    "roberta-wwm": ("hfl/chinese-roberta-wwm-ext", "bi"),
-    "bge-reranker-v2-m3": ("BAAI/bge-reranker-v2-m3", "cross"),
+    "bge-m3": ("BAAI/bge-m3", "bi", False),
+    "roberta-wwm": ("hfl/chinese-roberta-wwm-ext", "bi", False),
+    "bge-reranker-v2-m3": ("BAAI/bge-reranker-v2-m3", "cross", False),
+    # smaller reranker tier (~280-306M)
+    "bge-reranker-base": ("BAAI/bge-reranker-base", "cross", False),
+    "bce-reranker-base": ("maidalun1020/bce-reranker-base_v1", "cross", False),
+    "gte-mlr-base": ("Alibaba-NLP/gte-multilingual-reranker-base", "cross", True),
+    # smallest multilingual cross-encoder (~118M)
+    "mminilm-l12": ("cross-encoder/mmarco-mMiniLMv2-L12-H384-v1", "cross", False),
 }
 
 
@@ -149,11 +159,13 @@ def main() -> None:
 
     OUT.mkdir(exist_ok=True)
     for key in args.models:
-        name, kind = MODELS[key]
+        name, kind, trc = MODELS[key]
         print(f"== {key} ({name}) ==")
         t0 = time.time()
-        fn = eval_biencoder if kind == "bi" else eval_crossencoder
-        results = fn(name, cases, ctx_cache)
+        if kind == "bi":
+            results = eval_biencoder(name, cases, ctx_cache)
+        else:
+            results = eval_crossencoder(name, cases, ctx_cache, trust_remote_code=trc)
         dt = time.time() - t0
         payload = {
             "model": name,

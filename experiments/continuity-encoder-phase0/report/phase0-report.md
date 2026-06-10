@@ -1,5 +1,39 @@
 # Phase 0 — zero-shot encoder calibration report
 
+## bce-reranker-base  (`maidalun1020/bce-reranker-base_v1`, cross-encoder, 370.4 ms/case)
+
+- span hit@1 (movement, n=92): **34.78%**  · hit@3: 55.43%  · implicit-only hit@1 (n=88): 35.23%
+- verdict AUC (dismiss vs keep_warn): **0.651**
+- mean score by evidence class: movement 0.651 · presence 0.652 · alias 0.648 · none 0.647
+- ch20→21 decoy case score: 0.655 (above 25% of all cases — lower is better)
+
+| precision target | τ_hi | auto-销 | 销-prec | 销-recall | τ_lo | auto-保 | 保-prec | 本地终局率 | 升级率 |
+|---|---|---|---|---|---|---|---|---|---|
+| 90% | 0.652 | 71 | 90.14% | 45.71% | 0.626 | 1 | 100.00% | 42.11% | 57.89% |
+| 95% | 0.655 | 41 | 95.12% | 27.86% | 0.626 | 1 | 100.00% | 24.56% | 75.44% |
+
+with destination-grounding post-filter (top-1 window must cover ≥50% of destination bigrams):
+
+| precision target | τ_hi | auto-销 | 销-prec | 销-recall | 本地销终局率 |
+|---|---|---|---|---|---|
+| 90% | 0.638 | 74 | 100.00% | 52.86% | 43.27% |
+| 95% | 0.638 | 74 | 100.00% | 52.86% | 43.27% |
+
+- auditability: top-1 gold-span hit among auto-销 movement cases @95% = 46.15%
+
+calibration bins (score range → n, dismiss share):
+
+- [0.626, 0.643]  n= 18  dismiss=72.22%
+- [0.643, 0.645]  n= 18  dismiss=77.78%
+- [0.645, 0.647]  n= 18  dismiss=66.67%
+- [0.647, 0.649]  n= 18  dismiss=88.89%
+- [0.649, 0.650]  n= 18  dismiss=83.33%
+- [0.650, 0.652]  n= 18  dismiss=77.78%
+- [0.652, 0.653]  n= 18  dismiss=88.89%
+- [0.653, 0.656]  n= 18  dismiss=83.33%
+- [0.656, 0.658]  n= 18  dismiss=94.44%
+- [0.658, 0.667]  n= 18  dismiss=94.44%
+
 ## bge-m3  (`BAAI/bge-m3`, bi-encoder, 349.7 ms/case)
 
 - span hit@1 (movement, n=92): **39.13%**  · hit@3: 57.61%  · implicit-only hit@1 (n=88): 40.91%
@@ -34,6 +68,40 @@ calibration bins (score range → n, dismiss share):
 - [0.719, 0.736]  n= 18  dismiss=94.44%
 - [0.736, 0.808]  n= 18  dismiss=100.00%
 
+## bge-reranker-base  (`BAAI/bge-reranker-base`, cross-encoder, 418.8 ms/case)
+
+- span hit@1 (movement, n=92): **60.87%**  · hit@3: 76.09%  · implicit-only hit@1 (n=88): 60.23%
+- verdict AUC (dismiss vs keep_warn): **0.805**
+- mean score by evidence class: movement 0.726 · presence 0.724 · alias 0.722 · none 0.718
+- ch20→21 decoy case score: 0.727 (above 42% of all cases — lower is better)
+
+| precision target | τ_hi | auto-销 | 销-prec | 销-recall | τ_lo | auto-保 | 保-prec | 本地终局率 | 升级率 |
+|---|---|---|---|---|---|---|---|---|---|
+| 90% | 0.720 | 130 | 90.00% | 83.57% | — | 0 | — | 76.02% | 23.98% |
+| 95% | 0.727 | 75 | 96.00% | 51.43% | — | 0 | — | 43.86% | 56.14% |
+
+with destination-grounding post-filter (top-1 window must cover ≥50% of destination bigrams):
+
+| precision target | τ_hi | auto-销 | 销-prec | 销-recall | 本地销终局率 |
+|---|---|---|---|---|---|
+| 90% | 0.682 | 97 | 100.00% | 69.29% | 56.73% |
+| 95% | 0.682 | 97 | 100.00% | 69.29% | 56.73% |
+
+- auditability: top-1 gold-span hit among auto-销 movement cases @95% = 74.51%
+
+calibration bins (score range → n, dismiss share):
+
+- [0.682, 0.714]  n= 18  dismiss=38.89%
+- [0.714, 0.719]  n= 18  dismiss=72.22%
+- [0.719, 0.722]  n= 18  dismiss=61.11%
+- [0.722, 0.724]  n= 18  dismiss=88.89%
+- [0.724, 0.726]  n= 18  dismiss=83.33%
+- [0.726, 0.727]  n= 18  dismiss=83.33%
+- [0.727, 0.728]  n= 18  dismiss=94.44%
+- [0.728, 0.729]  n= 18  dismiss=94.44%
+- [0.729, 0.730]  n= 18  dismiss=100.00%
+- [0.730, 0.731]  n= 18  dismiss=100.00%
+
 ## bge-reranker-v2-m3  (`BAAI/bge-reranker-v2-m3`, cross-encoder, 643.9 ms/case)
 
 - span hit@1 (movement, n=92): **48.91%**  · hit@3: 72.83%  · implicit-only hit@1 (n=88): 50.00%
@@ -67,6 +135,74 @@ calibration bins (score range → n, dismiss share):
 - [0.722, 0.725]  n= 18  dismiss=88.89%
 - [0.725, 0.728]  n= 18  dismiss=88.89%
 - [0.728, 0.730]  n= 18  dismiss=100.00%
+
+## gte-mlr-base  (`Alibaba-NLP/gte-multilingual-reranker-base`, cross-encoder, 448.8 ms/case)
+
+- span hit@1 (movement, n=92): **46.74%**  · hit@3: 75.00%  · implicit-only hit@1 (n=88): 47.73%
+- verdict AUC (dismiss vs keep_warn): **0.782**
+- mean score by evidence class: movement 0.662 · presence 0.661 · alias 0.654 · none 0.651
+- ch20→21 decoy case score: 0.660 (above 50% of all cases — lower is better)
+
+| precision target | τ_hi | auto-销 | 销-prec | 销-recall | τ_lo | auto-保 | 保-prec | 本地终局率 | 升级率 |
+|---|---|---|---|---|---|---|---|---|---|
+| 90% | 0.653 | 122 | 90.16% | 78.57% | — | 0 | — | 71.35% | 28.65% |
+| 95% | 0.662 | 71 | 95.77% | 48.57% | — | 0 | — | 41.52% | 58.48% |
+
+with destination-grounding post-filter (top-1 window must cover ≥50% of destination bigrams):
+
+| precision target | τ_hi | auto-销 | 销-prec | 销-recall | 本地销终局率 |
+|---|---|---|---|---|---|
+| 90% | 0.638 | 82 | 98.78% | 57.86% | 47.95% |
+| 95% | 0.638 | 82 | 98.78% | 57.86% | 47.95% |
+
+- auditability: top-1 gold-span hit among auto-销 movement cases @95% = 63.04%
+
+calibration bins (score range → n, dismiss share):
+
+- [0.636, 0.645]  n= 18  dismiss=50.00%
+- [0.645, 0.650]  n= 18  dismiss=55.56%
+- [0.650, 0.654]  n= 18  dismiss=66.67%
+- [0.654, 0.656]  n= 18  dismiss=88.89%
+- [0.656, 0.660]  n= 18  dismiss=83.33%
+- [0.660, 0.663]  n= 18  dismiss=83.33%
+- [0.663, 0.665]  n= 18  dismiss=94.44%
+- [0.665, 0.668]  n= 18  dismiss=94.44%
+- [0.668, 0.673]  n= 18  dismiss=94.44%
+- [0.673, 0.688]  n= 18  dismiss=100.00%
+
+## mminilm-l12  (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`, cross-encoder, 163.8 ms/case)
+
+- span hit@1 (movement, n=92): **57.61%**  · hit@3: 78.26%  · implicit-only hit@1 (n=88): 57.95%
+- verdict AUC (dismiss vs keep_warn): **0.755**
+- mean score by evidence class: movement 0.816 · presence 0.762 · alias 0.748 · none 0.565
+- ch20→21 decoy case score: 0.847 (above 50% of all cases — lower is better)
+
+| precision target | τ_hi | auto-销 | 销-prec | 销-recall | τ_lo | auto-保 | 保-prec | 本地终局率 | 升级率 |
+|---|---|---|---|---|---|---|---|---|---|
+| 90% | 0.673 | 122 | 90.16% | 78.57% | 0.049 | 1 | 100.00% | 71.93% | 28.07% |
+| 95% | 0.946 | 45 | 95.56% | 30.71% | 0.049 | 1 | 100.00% | 26.90% | 73.10% |
+
+with destination-grounding post-filter (top-1 window must cover ≥50% of destination bigrams):
+
+| precision target | τ_hi | auto-销 | 销-prec | 销-recall | 本地销终局率 |
+|---|---|---|---|---|---|
+| 90% | 0.065 | 92 | 100.00% | 65.71% | 53.80% |
+| 95% | 0.065 | 92 | 100.00% | 65.71% | 53.80% |
+
+- auditability: top-1 gold-span hit among auto-销 movement cases @95% = 73.33%
+
+calibration bins (score range → n, dismiss share):
+
+- [0.049, 0.359]  n= 18  dismiss=61.11%
+- [0.359, 0.582]  n= 18  dismiss=44.44%
+- [0.582, 0.686]  n= 18  dismiss=88.89%
+- [0.686, 0.794]  n= 18  dismiss=83.33%
+- [0.794, 0.847]  n= 18  dismiss=83.33%
+- [0.847, 0.898]  n= 18  dismiss=88.89%
+- [0.898, 0.936]  n= 18  dismiss=94.44%
+- [0.936, 0.964]  n= 17  dismiss=88.24%
+- [0.964, 0.991]  n= 18  dismiss=94.44%
+- [0.991, 0.998]  n= 18  dismiss=100.00%
 
 ## roberta-wwm  (`hfl/chinese-roberta-wwm-ext`, bi-encoder, 305.8 ms/case)
 
@@ -108,6 +244,10 @@ calibration bins (score range → n, dismiss share):
 
 | model | span hit@1 | verdict AUC | 本地终局率@95% | ms/case |
 |---|---|---|---|---|
+| bce-reranker-base | 34.78% | 0.651 | 24.56% | 370.4 |
 | bge-m3 | 39.13% | 0.730 | 37.43% | 349.7 |
+| bge-reranker-base | 60.87% | 0.805 | 43.86% | 418.8 |
 | bge-reranker-v2-m3 | 48.91% | 0.712 | 28.07% | 643.9 |
+| gte-mlr-base | 46.74% | 0.782 | 41.52% | 448.8 |
+| mminilm-l12 | 57.61% | 0.755 | 26.90% | 163.8 |
 | roberta-wwm | 16.30% | 0.521 | 4.68% | 305.8 |
