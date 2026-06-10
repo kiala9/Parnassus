@@ -339,6 +339,27 @@ describe("ReviserAgent — continuity patch micro-loop", () => {
     }, { ...ctx, signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
     expect(handlerCalls).toBe(0);
   });
+
+  it("keeps guard diagnostics when structural proxy passes", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位严谨的中文网文改稿编辑",
+      cannedResponse({ revisedText: "原文。\n\n林秋从桥头绕到灶膛后，屏住气。" }),
+    );
+
+    const output = await new ReviserAgent().invoke({
+      mode: "auto",
+      chapterText: "原文。\n\n她已蹲在灶膛后，屏住气。",
+      chapterNumber: 22,
+      chapterTitle: "灰口藏符",
+      issues: [continuityPatchIssue()],
+    }, ctx);
+
+    expect(output.continuityPatchGuard).toMatchObject({
+      status: "passed",
+      passedIssueIds: ["ca-revise:cr-1:ci-1"],
+    });
+  });
 });
 
 describe("ReviserAgent — output completeness gate", () => {

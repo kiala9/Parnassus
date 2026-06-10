@@ -335,7 +335,7 @@ describe("Pipeline", () => {
     expect(snapshot?.text).toBe("改稿后的正文");
   });
 
-  it("revise enriches audit-driven input with issue selection, repair plan, and verification level", async () => {
+  it("revise enriches audit-driven input with issue selection, repair plan, verification level, and continuityPatchContext", async () => {
     const h = buildHarness();
     let reviserInput: unknown;
     const auditReport: AuditReport = {
@@ -372,6 +372,20 @@ describe("Pipeline", () => {
           description: "用户补充：这里要保留伏笔。",
           repairLevel: "continuity_patch",
           userAdded: true,
+          continuityPatchContext: {
+            reviewId: "cr-user",
+            sourceIssueId: "ci-user",
+            bridgeIssueId: "user-added",
+            kind: "missing_transition",
+            title: "缺过渡",
+            description: "用户补充：这里要保留伏笔。",
+            suggestedAction: "补写保留伏笔所需的承接动作。",
+            evidence: [],
+            relatedFactIds: [],
+            relatedHookIds: [],
+            recalledFactExcerpts: [],
+            tokenHints: ["伏笔"],
+          },
         },
       ],
     };
@@ -411,11 +425,11 @@ describe("Pipeline", () => {
     });
 
     const enriched = reviserInput as {
-      issues?: ReadonlyArray<{ id: string; repairLevel?: string }>;
-      selectedIssues?: ReadonlyArray<{ id: string; repairLevel?: string }>;
+      issues?: ReadonlyArray<{ id: string; repairLevel?: string; continuityPatchContext?: unknown }>;
+      selectedIssues?: ReadonlyArray<{ id: string; repairLevel?: string; continuityPatchContext?: unknown }>;
       repairLevels?: Readonly<Record<string, string>>;
       repairPlan?: ReadonlyArray<{ issueId: string; repairLevel: string }>;
-      revisionConstraints?: ReadonlyArray<{ id: string }>;
+      revisionConstraints?: ReadonlyArray<{ id: string; continuityPatchContext?: unknown }>;
       verificationLevel?: string;
     };
     expect(enriched.issues?.map((issue) => issue.id)).toEqual([
@@ -449,6 +463,26 @@ describe("Pipeline", () => {
       "continuity_patch",
     ]);
     expect(enriched.verificationLevel).toBe("full_audit");
+    expect(
+      enriched.issues?.find((issue) => issue.id === "user-added")?.continuityPatchContext,
+    ).toMatchObject({
+      reviewId: "cr-user",
+      sourceIssueId: "ci-user",
+      kind: "missing_transition",
+    });
+    expect(
+      enriched.selectedIssues?.find((issue) => issue.id === "user-added")?.continuityPatchContext,
+    ).toMatchObject({
+      reviewId: "cr-user",
+      sourceIssueId: "ci-user",
+    });
+    expect(
+      enriched.revisionConstraints?.find((issue) => issue.id === "user-added")
+        ?.continuityPatchContext,
+    ).toMatchObject({
+      reviewId: "cr-user",
+      sourceIssueId: "ci-user",
+    });
   });
 
   it("beginChapter resets completed cycles before planning the next chapter", async () => {
