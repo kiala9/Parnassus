@@ -45,6 +45,35 @@ function buildIssue(id: string, severity: AuditIssue["severity"] = "warn"): Audi
   };
 }
 
+function continuityPatchIssue(): AuditIssue {
+  return {
+    id: "ca-revise:cr-1:ci-1",
+    severity: "warn",
+    dimension: "连续性",
+    description: "缺过渡\n林秋从桥头到灶膛后的移动缺过渡。",
+    suggestion: "补写桥头到灶膛后的行动桥段。",
+    evidence: "chapter 第 22 章: 她已蹲在灶膛后，屏住气。",
+    module: "continuity",
+    majorCategory: "continuity",
+    repairLevel: "continuity_patch",
+    userAdded: true,
+    continuityPatchContext: {
+      reviewId: "cr-1",
+      sourceIssueId: "ci-1",
+      bridgeIssueId: "ca-revise:cr-1:ci-1",
+      kind: "missing_transition",
+      title: "缺过渡",
+      description: "林秋从桥头到灶膛后的移动缺过渡。",
+      suggestedAction: "补写桥头到灶膛后的行动桥段。",
+      evidence: [{ chapter: 22, source: "chapter", quote: "她已蹲在灶膛后，屏住气。" }],
+      relatedFactIds: ["fact-bridge"],
+      relatedHookIds: [],
+      recalledFactExcerpts: [{ id: "fact-bridge", chapter: 21, text: "林秋仍在桥头" }],
+      tokenHints: ["林秋", "桥头", "灶膛"],
+    },
+  } as AuditIssue;
+}
+
 function cannedResponse(opts: {
   revisedText: string;
   includeEnd?: boolean;
@@ -188,6 +217,127 @@ describe("ReviserAgent — happy path", () => {
     expect(capturedUserMessage).toContain("[info]");
     expect(capturedSystemMessage).not.toContain("info → 仅追加 NOTES 不改稿");
     expect(capturedSystemMessage).toContain("不能因为 severity=info 拒绝改正文");
+  });
+});
+
+describe("ReviserAgent — continuity patch micro-loop", () => {
+  it("runs ordinary issues first and continuity_patch micro-loop last", async () => {
+    const { ctx, provider } = buildHarness();
+    const prompts: string[] = [];
+    const responses = [
+      cannedResponse({ revisedText: "普通改写后。\n\n她已蹲在灶膛后，屏住气。" }),
+      cannedResponse({ revisedText: "普通改写后。\n\n林秋从桥头绕到灶膛后，屏住气。" }),
+    ];
+    provider.whenAgent("你是一位严谨的中文网文改稿编辑", (req) => {
+      prompts.push(req.messages.at(-1)?.content ?? "");
+      return responses[prompts.length - 1] ?? responses.at(-1)!;
+    });
+
+    const output = await new ReviserAgent().invoke({
+      mode: "auto",
+      chapterText: "原文。\n\n她已蹲在灶膛后，屏住气。",
+      chapterNumber: 22,
+      chapterTitle: "灰口藏符",
+      issues: [
+        {
+          id: "surface-1",
+          severity: "warn",
+          dimension: "节奏",
+          description: "开头略慢",
+          majorCategory: "prose_surface",
+          repairLevel: "textual_patch",
+        },
+        continuityPatchIssue(),
+      ],
+    }, ctx);
+
+    expect(output.revisedText).toContain("林秋从桥头绕到灶膛后");
+    expect(output.fixedIssueIds).toEqual(["surface-1", "ca-revise:cr-1:ci-1"]);
+    expect(prompts[0]).toContain("surface-1");
+    expect(prompts[0]).not.toContain("ca-revise:cr-1:ci-1");
+    expect(prompts[1]).toContain("ca-revise:cr-1:ci-1");
+    expect(prompts[1]).toContain("普通改写后");
+  });
+
+  it("returns the ordinary baseline and marks continuity unresolved when ordinary rewrite removes the anchor", async () => {
+    const { ctx, provider } = buildHarness();
+    let calls = 0;
+    provider.whenAgent("你是一位严谨的中文网文改稿编辑", () => {
+      calls += 1;
+      return cannedResponse({ revisedText: "普通改写后，但原锚点消失。" });
+    });
+
+    const output = await new ReviserAgent().invoke({
+      mode: "auto",
+      chapterText: "原文。\n\n她已蹲在灶膛后，屏住气。",
+      chapterNumber: 22,
+      chapterTitle: "灰口藏符",
+      issues: [
+        {
+          id: "surface-1",
+          severity: "warn",
+          dimension: "节奏",
+          description: "开头略慢",
+          majorCategory: "prose_surface",
+          repairLevel: "textual_patch",
+        },
+        continuityPatchIssue(),
+      ],
+    }, ctx);
+
+    expect(calls).toBe(1);
+    expect(output.revisedText).toBe("普通改写后，但原锚点消失。");
+    expect(output.fixedIssueIds).toEqual(["surface-1"]);
+    expect(output.continuityPatchGuard?.status).toBe("unresolved");
+    expect(output.continuityPatchGuard?.unresolved[0]?.reason).toBe(
+      "missing_current_chapter_anchor",
+    );
+  });
+
+  it("retries once with a narrower continuity prompt after guard failure", async () => {
+    const { ctx, provider } = buildHarness();
+    const prompts: string[] = [];
+    const responses = [
+      cannedResponse({ revisedText: "原文被乱改。\n\n林秋从桥头绕到灶膛后，屏住气。" }),
+      cannedResponse({ revisedText: "原文。\n\n林秋从桥头绕到灶膛后，屏住气。" }),
+    ];
+    provider.whenAgent("你是一位严谨的中文网文改稿编辑", (req) => {
+      prompts.push(req.messages.at(-1)?.content ?? "");
+      return responses[prompts.length - 1] ?? responses.at(-1)!;
+    });
+
+    const output = await new ReviserAgent().invoke({
+      mode: "auto",
+      chapterText: "原文。\n\n她已蹲在灶膛后，屏住气。",
+      chapterNumber: 22,
+      chapterTitle: "灰口藏符",
+      issues: [continuityPatchIssue()],
+    }, ctx);
+
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("上一次 continuity_patch 未通过确定性 guard");
+    expect(output.continuityPatchGuard?.attempts).toBe(2);
+    expect(output.fixedIssueIds).toEqual(["ca-revise:cr-1:ci-1"]);
+  });
+
+  it("does not convert user abort into continuity timeout metadata", async () => {
+    const { ctx, provider } = buildHarness();
+    let handlerCalls = 0;
+    provider.whenAgent("你是一位严谨的中文网文改稿编辑", () => {
+      handlerCalls += 1;
+      return cannedResponse({ revisedText: "不会执行。" });
+    });
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(new ReviserAgent().invoke({
+      mode: "auto",
+      chapterText: "原文。\n\n她已蹲在灶膛后，屏住气。",
+      chapterNumber: 22,
+      chapterTitle: "灰口藏符",
+      issues: [continuityPatchIssue()],
+    }, { ...ctx, signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(handlerCalls).toBe(0);
   });
 });
 

@@ -7,13 +7,22 @@
  * those are re-derived by Extractor/Reconciler on the revised draft.
  */
 
-import type { AgentName, AuditIssue, Severity } from "@muses/writing-contracts";
-import type { AgentContext } from "@muses/writing-core";
+import type {
+  AgentName,
+  AuditIssue,
+  ContinuityPatchGuardResult,
+  Severity,
+} from "@muses/writing-contracts";
+import type { AgentContext, AgentMessage } from "@muses/writing-core";
 import {
   BaseAgent,
   extractSection,
   extractSectionUntilRequiredEnd,
 } from "./base.js";
+import {
+  evaluateContinuityPatchGuard,
+  locateContinuityPatchWindows,
+} from "./continuity-patch-guard.js";
 
 /**
  * Seven revision modes.
@@ -97,13 +106,56 @@ export interface ReviserOutput {
   /** Legacy side notes only. The current prompt tells the model not to emit them. */
   readonly notes: ReadonlyArray<string>;
   readonly rawResponse: string;
+  readonly continuityPatchGuard?: ContinuityPatchGuardResult;
 }
+
+const CONTINUITY_PATCH_REVISER_TIMEOUT_MS = 240_000;
+const CONTINUITY_PATCH_FIRST_ATTEMPT_BUDGET_MS = 160_000;
 
 export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
   override readonly name: AgentName = "reviser";
 
   protected override get streamsText(): boolean {
     return true;
+  }
+
+  override async invoke(input: ReviserInput, ctx: AgentContext): Promise<ReviserOutput> {
+    if (input.mode === "instruct") return super.invoke(input, ctx);
+
+    const continuityIssues = input.issues.filter(isContinuityPatchIssue);
+    if (continuityIssues.length === 0) return super.invoke(input, ctx);
+
+    const ordinaryIssues = input.issues.filter((issue) => !isContinuityPatchIssue(issue));
+    let baselineText = input.chapterText;
+    let fixedIssueIds: string[] = [];
+    let rawResponse = "";
+    let notes: string[] = [];
+
+    if (ordinaryIssues.length > 0) {
+      const ordinaryOutput = await super.invoke({ ...input, issues: ordinaryIssues }, ctx);
+      baselineText = ordinaryOutput.revisedText;
+      fixedIssueIds = [...ordinaryOutput.fixedIssueIds];
+      rawResponse = ordinaryOutput.rawResponse;
+      notes = [...ordinaryOutput.notes];
+    }
+
+    const continuityOutput = await this.runContinuityPatchLoop(
+      { ...input, issues: continuityIssues, chapterText: baselineText },
+      ctx,
+    );
+
+    return {
+      mode: input.mode,
+      fixedIssueIds: [...fixedIssueIds, ...continuityOutput.fixedIssueIds],
+      revisedText: continuityOutput.revisedText,
+      notes,
+      rawResponse: rawResponse && continuityOutput.rawResponse
+        ? `${rawResponse}\n\n${continuityOutput.rawResponse}`
+        : rawResponse || continuityOutput.rawResponse,
+      ...(continuityOutput.continuityPatchGuard
+        ? { continuityPatchGuard: continuityOutput.continuityPatchGuard }
+        : {}),
+    };
   }
 
   protected override buildUserMessage(input: ReviserInput): string {
@@ -234,6 +286,183 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     return lines.join("\n");
   }
 
+  private async runContinuityPatchLoop(
+    input: Extract<ReviserInput, { mode: Exclude<ReviseMode, "instruct"> }>,
+    ctx: AgentContext,
+  ): Promise<ReviserOutput> {
+    const startedAt = Date.now();
+    const located = locateContinuityPatchWindows(input.chapterText, input.issues);
+    if (located.unresolved.length > 0) {
+      return this.unresolvedContinuityOutput(input, {
+        status: "unresolved",
+        attempts: 0,
+        passedIssueIds: [],
+        unresolved: located.unresolved,
+      });
+    }
+
+    let lastGuard: ContinuityPatchGuardResult | undefined;
+    let rawResponse = "";
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const elapsedMs = Date.now() - startedAt;
+      const remainingTotalMs = CONTINUITY_PATCH_REVISER_TIMEOUT_MS - elapsedMs;
+      if (remainingTotalMs <= 0) {
+        return this.unresolvedContinuityOutput(input, timeoutGuard(input, attempt));
+      }
+
+      const attemptBudgetMs = attempt === 1
+        ? Math.min(CONTINUITY_PATCH_FIRST_ATTEMPT_BUDGET_MS, remainingTotalMs)
+        : remainingTotalMs;
+      const prompt = attempt === 1
+        ? this.buildContinuityPatchMessage(input, located)
+        : this.buildContinuityPatchRetryMessage(input, located, lastGuard);
+
+      let output: ReviserOutput;
+      try {
+        output = await this.executeContinuityPatchAttempt(
+          input,
+          ctx,
+          prompt,
+          attemptBudgetMs,
+        );
+      } catch (error) {
+        if (ctx.signal?.aborted) {
+          throw error;
+        }
+        if (!isAbortLikeError(error)) {
+          throw error;
+        }
+        lastGuard = timeoutGuard(input, attempt);
+        if (attempt >= 2) {
+          return this.unresolvedContinuityOutput(input, lastGuard, rawResponse);
+        }
+        continue;
+      }
+
+      rawResponse = output.rawResponse;
+      const guard = evaluateContinuityPatchGuard({
+        beforeText: input.chapterText,
+        afterText: output.revisedText,
+        issues: input.issues,
+        located,
+      });
+      lastGuard = { ...guard, attempts: attempt };
+      if (guard.status === "passed") {
+        return {
+          ...output,
+          fixedIssueIds: input.issues.map((issue) => issue.id),
+          continuityPatchGuard: { ...guard, attempts: attempt },
+        };
+      }
+    }
+
+    return this.unresolvedContinuityOutput(
+      input,
+      {
+        ...(lastGuard ?? timeoutGuard(input, 2)),
+        attempts: 2,
+      },
+      rawResponse,
+    );
+  }
+
+  private async executeContinuityPatchAttempt(
+    input: Extract<ReviserInput, { mode: Exclude<ReviseMode, "instruct"> }>,
+    ctx: AgentContext,
+    userPrompt: string,
+    timeoutMs: number,
+  ): Promise<ReviserOutput> {
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), timeoutMs);
+    const messages: AgentMessage[] = [
+      { role: "system", content: this.loadOwnPrompt().systemPrompt },
+      { role: "user", content: userPrompt },
+    ];
+    try {
+      return await this.executeAndParseMessages(
+        input,
+        { ...ctx, signal: combineAbortSignals(ctx.signal, timeout.signal) },
+        messages,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private unresolvedContinuityOutput(
+    input: Extract<ReviserInput, { mode: Exclude<ReviseMode, "instruct"> }>,
+    guard: ContinuityPatchGuardResult,
+    rawResponse = "",
+  ): ReviserOutput {
+    return {
+      mode: input.mode,
+      fixedIssueIds: [],
+      revisedText: input.chapterText,
+      notes: [],
+      rawResponse,
+      continuityPatchGuard: guard,
+    };
+  }
+
+  private buildContinuityPatchMessage(
+    input: Extract<ReviserInput, { mode: Exclude<ReviseMode, "instruct"> }>,
+    located: ReturnType<typeof locateContinuityPatchWindows>,
+  ): string {
+    return [
+      "## continuity_patch bundle",
+      "只处理这些 continuity_patch issue。",
+      "你要补桥接事实 / 信息流 / 状态变化，不要润色无关段落。",
+      "只允许修改定位窗口内的文字；窗口外段落必须逐字保持不变。",
+      "",
+      "## located windows",
+      formatPatchWindows(located.windows),
+      "",
+      "## frozen continuity context",
+      formatContinuityPatchIssues(input.issues),
+      "",
+      "## baseline chapter",
+      input.chapterText,
+      "",
+      "## output contract",
+      "只输出下面两个区块；不要输出 MODE_CONFIRMED、FIXED_ISSUES、NOTES、修改摘要或解释。",
+      "=== REVISED_CONTENT ===",
+      "<完整改后正文；必须包含全章，不是 diff>",
+      "=== REVISION_END ===",
+    ].join("\n");
+  }
+
+  private buildContinuityPatchRetryMessage(
+    input: Extract<ReviserInput, { mode: Exclude<ReviseMode, "instruct"> }>,
+    located: ReturnType<typeof locateContinuityPatchWindows>,
+    previousGuard: ContinuityPatchGuardResult | undefined,
+  ): string {
+    const failures = previousGuard?.unresolved.map((entry) =>
+      `- ${entry.issueId} / ${entry.reason}: ${entry.detail}`
+    ) ?? ["- unknown: guard failed without detail"];
+    return [
+      "上一次 continuity_patch 未通过确定性 guard。",
+      "失败原因：",
+      ...failures,
+      "",
+      "请只在同一定位窗口内做更窄修复；窗口外段落必须逐字保持不变。",
+      "",
+      "## located windows",
+      formatPatchWindows(located.windows),
+      "",
+      "## frozen continuity context",
+      formatContinuityPatchIssues(input.issues),
+      "",
+      "## baseline chapter",
+      input.chapterText,
+      "",
+      "## output contract",
+      "只输出下面两个区块；不要输出 MODE_CONFIRMED、FIXED_ISSUES、NOTES、修改摘要或解释。",
+      "=== REVISED_CONTENT ===",
+      "<完整改后正文；必须包含全章，不是 diff>",
+      "=== REVISION_END ===",
+    ].join("\n");
+  }
+
   protected override parseResponse(
     raw: string,
     input: ReviserInput,
@@ -297,6 +526,85 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       rawResponse: raw,
     };
   }
+}
+
+function isContinuityPatchIssue(issue: AuditIssue): boolean {
+  return issue.repairLevel === "continuity_patch";
+}
+
+function formatPatchWindows(
+  windows: ReturnType<typeof locateContinuityPatchWindows>["windows"],
+): string {
+  if (windows.length === 0) return "(none)";
+  return windows
+    .map((window) =>
+      `- ${window.issueId}: paragraphs ${window.startParagraph}-${window.endParagraph}`
+    )
+    .join("\n");
+}
+
+function formatContinuityPatchIssues(issues: ReadonlyArray<AuditIssue>): string {
+  return JSON.stringify(
+    issues.map((issue) => ({
+      id: issue.id,
+      description: issue.description,
+      suggestion: issue.suggestion,
+      continuityPatchContext: issue.continuityPatchContext,
+    })),
+    null,
+    2,
+  );
+}
+
+function timeoutGuard(
+  input: Extract<ReviserInput, { mode: Exclude<ReviseMode, "instruct"> }>,
+  attempts: number,
+): ContinuityPatchGuardResult {
+  return {
+    status: "unresolved",
+    attempts,
+    passedIssueIds: [],
+    unresolved: input.issues.map((issue) => ({
+      issueId: issue.id,
+      ...(issue.continuityPatchContext?.sourceIssueId
+        ? { sourceIssueId: issue.continuityPatchContext.sourceIssueId }
+        : {}),
+      reason: "timeout",
+      detail: "continuity_patch micro-loop exceeded its scoped wall-clock budget",
+    })),
+  };
+}
+
+function combineAbortSignals(...signals: Array<AbortSignal | undefined>): AbortSignal {
+  const liveSignals = signals.filter((signal): signal is AbortSignal => signal !== undefined);
+  const abortSignal = AbortSignal as typeof AbortSignal & {
+    any?: (signals: AbortSignal[]) => AbortSignal;
+  };
+  if (abortSignal.any) {
+    return abortSignal.any(liveSignals);
+  }
+
+  const controller = new AbortController();
+  for (const signal of liveSignals) {
+    if (signal.aborted) {
+      controller.abort();
+      break;
+    }
+    signal.addEventListener("abort", () => controller.abort(), { once: true });
+  }
+  return controller.signal;
+}
+
+function isAbortLikeError(error: unknown): boolean {
+  if (error instanceof Error && error.name === "AbortError") {
+    return true;
+  }
+  return (
+    typeof error === "object"
+    && error !== null
+    && "name" in error
+    && (error as { readonly name?: unknown }).name === "AbortError"
+  );
 }
 
 function inferFixedIssueIds(input: ReviserInput): string[] {
