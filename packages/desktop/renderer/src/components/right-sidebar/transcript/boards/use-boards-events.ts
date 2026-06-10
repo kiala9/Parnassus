@@ -1,0 +1,166 @@
+// use-boards-events.ts — live/history acquisition for BoardsTranscript.
+// History: events.jsonl order (already total). Live: every IPC mirror carries
+// `seq` for stream/edit-op/draft-attempt; events without seq (phase, audit,
+// staged…) are sequenced by arrival using a local monotonic counter that is
+// always kept ABOVE the largest seen seq, so cross-channel order is stable and
+// the reducer's ordering contract (sort by seq) holds.
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
+import type { RendererEvents } from '../../../../../../shared/ipc-contract.js'
+import { reduceBoardsView, type BoardsView } from './boards-view'
+
+const LIVE_META = (runId: string): RunMeta => ({
+  runId, chapter: 0, bookId: '', startedAt: 0, status: 'running', recordingComplete: true,
+})
+
+interface SeqEvent { seq: number; event: RunArchiveEvent }
+
+export function useBoardsEvents(runId: string | null, opts: { live: boolean }): BoardsView | null {
+  const [items, setItems] = useState<SeqEvent[]>([])
+  const [meta, setMeta] = useState<RunMeta | null>(null)
+  const [status, setStatus] = useState<BoardsView['status'] | null>(null)
+  const localSeq = useRef(0)
+
+  // history: one-shot read, file order is authoritative
+  useEffect(() => {
+    if (!runId || opts.live) return
+    let cancelled = false
+    void (async () => {
+      const res = await window.muses?.runs.read(runId)
+      if (cancelled || !res) return
+      setItems(res.events.map((event, i) => ({ seq: i, event })))
+      setMeta(res.meta)
+      setStatus(null)
+    })()
+    return () => { cancelled = true }
+  }, [runId, opts.live])
+
+  // live: subscribe all channels, key by seq
+  useEffect(() => {
+    if (!runId || !opts.live) return
+    setItems([])
+    setMeta(LIVE_META(runId))
+    setStatus('running')
+    localSeq.current = 0
+
+    const claim = (seq?: number): number => {
+      if (seq !== undefined) {
+        localSeq.current = Math.max(localSeq.current, seq + 1)
+        return seq
+      }
+      return localSeq.current++
+    }
+    const push = (seq: number | undefined, event: RunArchiveEvent) =>
+      setItems((prev) => [...prev, { seq: claim(seq), event }])
+
+    const offs: Array<(() => void) | undefined> = [
+      window.muses?.events.onPipelineStream((p) => {
+        if (p.runId !== runId) return
+        push(p.seq, {
+          type: 'delta', t: p.seq, stage: p.stage, agent: p.agent, kind: p.kind, text: p.delta,
+        })
+      }),
+      window.muses?.events.onPipelinePhase((p) => {
+        if (p.runId !== runId) return
+        push(undefined, {
+          type: 'stage-entered', t: 0, stage: p.phase, agent: agentForPhase(p.phase),
+        })
+      }),
+      window.muses?.events.onPipelineEditOp?.((p) => {
+        if (p.runId !== runId) return
+        push(p.seq, editOpFromPayload(p))
+      }),
+      window.muses?.events.onPipelineDraftAttempt?.((p) => {
+        if (p.runId !== runId) return
+        push(p.seq, draftAttemptFromPayload(p))
+      }),
+      window.muses?.events.onPipelineAuditReport?.((p) => {
+        if (p.runId !== runId) return
+        push(undefined, { type: 'audit-report', t: 0, report: p.report })
+      }),
+      window.muses?.events.onRunStaged?.((p) => {
+        if (p.runId !== runId) return
+        setStatus('staged')
+        push(undefined, {
+          type: 'run-staged',
+          t: 0,
+          runId: p.runId,
+          reason: p.reason,
+          phase: p.phase,
+          ...(p.message !== undefined ? { message: p.message } : {}),
+          recoverable: p.recoverable,
+          availableActions: p.availableActions,
+        })
+      }),
+      window.muses?.events.onPipelineStreamDone((p) => {
+        if (p.runId !== runId) return
+        setStatus(
+          p.ok ? 'completed'
+            : p.error === 'aborted' ? 'aborted'
+              : p.error === 'staged' ? 'staged'
+                : 'errored',
+        )
+      }),
+    ]
+    return () => { for (const off of offs) off?.() }
+  }, [runId, opts.live])
+
+  return useMemo(() => {
+    if (!runId || !meta) return null
+    const ordered = [...items].sort((a, b) => a.seq - b.seq).map((x) => x.event)
+    const view = reduceBoardsView(ordered, meta)
+    if (status) view.status = status
+    return view
+  }, [runId, items, meta, status])
+}
+
+function editOpFromPayload(p: RendererEvents['event:pipeline-edit-op']): RunArchiveEvent {
+  return {
+    type: 'edit-op',
+    t: p.seq,
+    runId: p.runId,
+    stage: p.stage,
+    agent: p.agent,
+    attemptId: p.attemptId,
+    attempt: p.attempt,
+    opId: p.opId,
+    seq: p.seq,
+    state: p.state,
+    tool: p.tool,
+    issueIds: p.issueIds,
+    summary: p.summary,
+    ...(p.range !== undefined ? { range: p.range } : {}),
+    ...(p.oldSnippet !== undefined ? { oldSnippet: p.oldSnippet } : {}),
+    ...(p.newSnippet !== undefined ? { newSnippet: p.newSnippet } : {}),
+    ...(p.stats !== undefined ? { stats: p.stats } : {}),
+    ...(p.error !== undefined ? { error: p.error } : {}),
+  }
+}
+
+function draftAttemptFromPayload(p: RendererEvents['event:pipeline-draft-attempt']): RunArchiveEvent {
+  const base = {
+    type: 'draft-attempt' as const,
+    t: p.seq,
+    runId: p.runId,
+    chapter: p.chapter,
+    attemptId: p.attemptId,
+    seq: p.seq,
+    agent: p.agent,
+    stage: p.stage,
+    status: p.status,
+    issueIds: p.issueIds,
+    ...(p.parentAttemptId !== undefined ? { parentAttemptId: p.parentAttemptId } : {}),
+    ...(p.revision !== undefined ? { revision: p.revision } : {}),
+    ...(p.parentRevision !== undefined ? { parentRevision: p.parentRevision } : {}),
+    ...(p.reason !== undefined ? { reason: p.reason } : {}),
+  }
+  return base as RunArchiveEvent
+}
+
+function agentForPhase(phase: string): string {
+  const map: Record<string, string> = {
+    planning: 'planner', writing: 'writer', revising: 'reviser',
+    auditing: 'auditor', composing: 'composer', extracting: 'extractor', reconciling: 'reconciler',
+  }
+  return map[phase] ?? phase
+}

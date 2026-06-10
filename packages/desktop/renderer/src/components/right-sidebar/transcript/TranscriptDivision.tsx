@@ -4,6 +4,8 @@ import { RsTabs, type RsTab } from '../RsTabs.js'
 import { useRunEvents } from '../../../hooks/use-run-events.js'
 import { useRunTabsContext } from '../../../hooks/use-run-tabs.js'
 import { emitRendererRunPurged } from '../../../utils/run-purge-notification.js'
+import { boardsTranscriptEnabled } from './boards/boards-flag.js'
+import { BoardsTranscript } from './boards/BoardsTranscript.js'
 import { RunTheatre } from './RunTheatre.js'
 import type { RunView } from './run-view.js'
 
@@ -142,7 +144,9 @@ function ActiveRun({
       )}
       {view.status === 'aborted' && <div className="tx-banner tx-banner-warn">已中止</div>}
       {view.status === 'errored' && <div className="tx-banner tx-banner-err">运行出错</div>}
-      <RunTheatre view={view} live={live} />
+      {boardsTranscriptEnabled()
+        ? <BoardsTranscript runId={runId} live={live} />
+        : <RunTheatre view={view} live={live} />}
     </>
   )
 }

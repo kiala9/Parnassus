@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { RunIndexEntry } from '@muses/writing-contracts'
 import { RunTabsProvider, useRunTabsContext } from '../../../hooks/use-run-tabs.js'
+import { boardsTranscriptEnabled } from './boards/boards-flag.js'
 import { TranscriptDivision } from './TranscriptDivision.js'
+
+vi.mock('./boards/boards-flag.js', () => ({
+  boardsTranscriptEnabled: vi.fn(() => false),
+}))
 
 const historyRun: RunIndexEntry = { runId: 'rH', chapter: 9, startedAt: 1, status: 'completed' }
 const stagedRun: RunIndexEntry = { runId: 'rS', chapter: 12, startedAt: 2, status: 'staged' }
@@ -229,5 +234,30 @@ describe('TranscriptDivision', () => {
 
     await waitFor(() => expect(window.muses.pipeline.releaseStagedStage).toHaveBeenCalledWith('rS'))
     expect(window.muses.pipeline.retryStagedStage).not.toHaveBeenCalled()
+  })
+
+  it('flag off renders legacy RunTheatre', async () => {
+    vi.mocked(boardsTranscriptEnabled).mockReturnValue(false)
+    render(
+      <RunTabsProvider>
+        <AutoOpenRun entry={historyRun} />
+        <TranscriptDivision />
+      </RunTabsProvider>,
+    )
+    await waitFor(() => expect(screen.getByText('历史正文')).toBeInTheDocument())
+    expect(document.querySelector('.tx-theatre')).toBeInTheDocument()
+    expect(document.querySelector('.tx-board-strip')).not.toBeInTheDocument()
+  })
+
+  it('flag on renders BoardsTranscript shell', async () => {
+    vi.mocked(boardsTranscriptEnabled).mockReturnValue(true)
+    render(
+      <RunTabsProvider>
+        <AutoOpenRun entry={historyRun} />
+        <TranscriptDivision />
+      </RunTabsProvider>,
+    )
+    await waitFor(() => expect(document.querySelector('.tx-board-strip')).toBeInTheDocument())
+    expect(document.querySelector('.tx-theatre')).not.toBeInTheDocument()
   })
 })

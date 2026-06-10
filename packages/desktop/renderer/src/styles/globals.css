@@ -4813,6 +4813,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 
 /* tx-boards — Ship B board strip shell */
+.tx-boards {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
 .tx-board-strip {
   display: flex;
   flex-direction: column;

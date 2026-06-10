@@ -1,0 +1,84 @@
+import { useEffect, useReducer, useRef } from 'react'
+import { BoardStrip } from './BoardStrip'
+import { PlanBoard } from './PlanBoard'
+import { ProseBoard } from './ProseBoard'
+import { ReviewBoard } from './ReviewBoard'
+import { CAMERA_INITIAL, cameraReduce } from './camera-state'
+import { useBoardsEvents } from './use-boards-events'
+
+function pad4(value: number): string {
+  return String(value).padStart(4, '0')
+}
+
+function statusLabel(status: string): string {
+  const map: Record<string, string> = {
+    running: '运行中',
+    completed: '已完成',
+    aborted: '已中止',
+    errored: '出错',
+    staged: '已暂存',
+    purged: '已清除',
+  }
+  return map[status] ?? status
+}
+
+export function BoardsTranscript({
+  runId,
+  live,
+}: {
+  runId: string | null
+  live: boolean
+}) {
+  const view = useBoardsEvents(runId, { live })
+  const [camera, dispatch] = useReducer(cameraReduce, CAMERA_INITIAL)
+  const prevStatus = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!live || !view) return
+    dispatch({ type: 'live-board-changed', board: view.camera.liveBoard })
+  }, [live, view?.camera.liveBoard])
+
+  useEffect(() => {
+    if (!view) return
+    if (prevStatus.current === 'running' && view.status !== 'running') {
+      dispatch({ type: 'run-ended' })
+    }
+    prevStatus.current = view.status
+  }, [view?.status])
+
+  if (!view) {
+    return <div className="rs-empty">加载中...</div>
+  }
+
+  const attemptLabel = (attemptId: string): string =>
+    view.prose.attempts.find((a) => a.attemptId === attemptId)?.label ?? attemptId
+
+  const showBackToLive = live && camera.mode === 'manual' && view.status === 'running'
+
+  return (
+    <div className="tx-boards">
+      <div className="tx-boards-header">
+        <strong>第 {pad4(view.chapter)} 章</strong>
+        <span>{statusLabel(view.status)}</span>
+      </div>
+      {showBackToLive && (
+        <button
+          type="button"
+          className="tx-back-to-live"
+          onClick={() => dispatch({ type: 'back-to-live', liveBoard: view.camera.liveBoard })}
+        >
+          回到直播
+        </button>
+      )}
+      <BoardStrip
+        active={camera.board}
+        onUserSwipe={(board) => dispatch({ type: 'user-gesture', board })}
+        children={{
+          plan: <PlanBoard blocks={view.plan.blocks} />,
+          prose: <ProseBoard prose={view.prose} />,
+          review: <ReviewBoard review={view.review} attemptLabel={attemptLabel} />,
+        }}
+      />
+    </div>
+  )
+}

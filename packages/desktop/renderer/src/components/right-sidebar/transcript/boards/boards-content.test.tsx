@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import type { AuditReport } from '@muses/writing-contracts'
 import type { BoardsView } from './boards-view'
 import { PlanBoard } from './PlanBoard'
 import { ProseBoard } from './ProseBoard'
@@ -20,12 +21,12 @@ const emptyReport = {
   ],
   summary: '',
   generatedBy: {
-    agent: { name: 'auditor', version: '1' },
-    promptRef: { agent: 'auditor', version: '1', language: 'zh', domain: 'webnovel' },
+    agent: { name: 'auditor' as const, version: '1' },
+    promptRef: { agent: 'auditor' as const, version: '1', language: 'zh' as const, domain: 'webnovel' as const },
     model: 'm',
     provider: 'p',
   },
-}
+} satisfies AuditReport
 
 describe('board content (presentational)', () => {
   it('ProseBoard rail renders nodes with status classes', () => {
