@@ -1,0 +1,120 @@
+import { useRef, type ReactNode } from 'react'
+import type { BoardId } from './boards-view'
+
+const BOARDS: BoardId[] = ['plan', 'prose', 'review']
+const BOARD_LABELS: Record<BoardId, string> = {
+  plan: '规划',
+  prose: '正文',
+  review: '审读',
+}
+const BOARD_PANEL_LABELS: Record<BoardId, string> = {
+  plan: '规划板',
+  prose: '正文板',
+  review: '审读板',
+}
+
+const SWIPE_THRESHOLD_PX = 48
+
+export function BoardStrip({
+  active,
+  onUserSwipe,
+  children,
+}: {
+  active: BoardId
+  onUserSwipe: (board: BoardId) => void
+  children: { plan: ReactNode; prose: ReactNode; review: ReactNode }
+}) {
+  const trackRef = useRef<HTMLDivElement>(null)
+  const pointerRef = useRef<{ x: number; y: number; fired: boolean } | null>(null)
+  const activeIndex = BOARDS.indexOf(active)
+
+  const swipeTo = (board: BoardId): void => {
+    if (board !== active) onUserSwipe(board)
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (e.key === 'ArrowRight' && activeIndex < BOARDS.length - 1) {
+      e.preventDefault()
+      onUserSwipe(BOARDS[activeIndex + 1]!)
+    } else if (e.key === 'ArrowLeft' && activeIndex > 0) {
+      e.preventDefault()
+      onUserSwipe(BOARDS[activeIndex - 1]!)
+    }
+  }
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0) return
+    pointerRef.current = { x: e.clientX, y: e.clientY, fired: false }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      /* jsdom may not implement pointer capture */
+    }
+  }
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const p = pointerRef.current
+    if (!p || p.fired) return
+    const dx = e.clientX - p.x
+    const dy = e.clientY - p.y
+    if (Math.abs(dy) > Math.abs(dx)) return
+    if (Math.abs(dx) < SWIPE_THRESHOLD_PX) return
+    p.fired = true
+    if (dx < 0 && activeIndex < BOARDS.length - 1) {
+      onUserSwipe(BOARDS[activeIndex + 1]!)
+    } else if (dx > 0 && activeIndex > 0) {
+      onUserSwipe(BOARDS[activeIndex - 1]!)
+    }
+  }
+
+  const onPointerUp = (): void => {
+    pointerRef.current = null
+  }
+
+  return (
+    <div className="tx-board-strip">
+      <div
+        ref={trackRef}
+        className="tx-board-track"
+        tabIndex={0}
+        role="group"
+        aria-label="运行看板"
+        style={{ transform: `translateX(-${activeIndex * 100}%)` }}
+        onKeyDown={onKeyDown}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+      >
+        {BOARDS.map((board) => {
+          const inactive = board !== active
+          return (
+            <div
+              key={board}
+              className="tx-board-pane"
+              role="tabpanel"
+              aria-label={BOARD_PANEL_LABELS[board]}
+              {...(inactive ? { inert: '' as const } : {})}
+            >
+              {children[board]}
+            </div>
+          )
+        })}
+      </div>
+      <div className="tx-board-dots" role="tablist" aria-label="看板切换">
+        {BOARDS.map((board) => (
+          <button
+            key={board}
+            type="button"
+            role="tab"
+            className={`tx-board-dot${board === active ? ' is-active' : ''}`}
+            aria-current={board === active ? true : undefined}
+            onClick={() => swipeTo(board)}
+          >
+            {BOARD_LABELS[board]}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
