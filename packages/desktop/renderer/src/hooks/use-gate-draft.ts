@@ -17,6 +17,12 @@ export interface GateDraft {
    * selection to its defaults; an unchanged signature keeps the user's picks.
    */
   reviseSelectionSig: string | null
+  /**
+   * Identity of the continuity surface the continuity draft fields belong to
+   * (see continuitySurfaceSig). A new surface in the same run re-seeds the
+   * continuity fields, exactly like reviseSelectionSig does for the selection.
+   */
+  continuitySig: string | null
   /** Continuity gate: skip-once reason draft. */
   continuitySkipReason: string
   /** Continuity gate: whether the skip-reason input is revealed. */
@@ -28,6 +34,7 @@ export interface GateDraft {
 const EMPTY_DRAFT: GateDraft = {
   reviseSelection: [],
   reviseSelectionSig: null,
+  continuitySig: null,
   continuitySkipReason: '',
   continuityShowSkipInput: false,
   continuityNoteInputs: {},
@@ -62,6 +69,21 @@ function patch(runId: string | null, p: Partial<GateDraft>): void {
   const key = keyFor(runId)
   store.set(key, { ...(store.get(key) ?? EMPTY_DRAFT), ...p })
   emit()
+}
+
+/**
+ * Re-seed the continuity draft fields when the gate's surface changes.
+ * Called from ContinuityAuditGate's render effect; no-op when the signature
+ * already matches, so it never clobbers in-progress typing on re-renders.
+ */
+export function ensureContinuitySurface(runId: string | null, sig: string): void {
+  if (readDraft(runId).continuitySig === sig) return
+  patch(runId, {
+    continuitySig: sig,
+    continuitySkipReason: '',
+    continuityShowSkipInput: false,
+    continuityNoteInputs: {},
+  })
 }
 
 /** Drop a run's draft (e.g. when the run ends — wired in Ship 2). */

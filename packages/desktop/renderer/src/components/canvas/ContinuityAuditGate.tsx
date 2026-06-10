@@ -1,4 +1,6 @@
-import { useGateDraft } from '../../hooks/use-gate-draft'
+import { useEffect } from 'react'
+import { ensureContinuitySurface, useGateDraft } from '../../hooks/use-gate-draft'
+import { continuitySurfaceSig } from './continuity-surface-sig'
 import {
   IconCheck,
   IconX,
@@ -53,14 +55,22 @@ export function ContinuityAuditGate({
   pending,
   delegatedContinuityIssueIds,
 }: ContinuityAuditGateProps) {
-  const {
-    continuitySkipReason: skipReason,
-    continuityShowSkipInput: showSkipInput,
-    continuityNoteInputs: noteInputs,
-    setContinuitySkipReason: setSkipReason,
-    setContinuityShowSkipInput: setShowSkipInput,
-    setContinuityNote,
-  } = useGateDraft(runId)
+  const surfaceSig = continuitySurfaceSig(pending)
+  const draft = useGateDraft(runId)
+  useEffect(() => {
+    ensureContinuitySurface(runId, surfaceSig)
+  }, [runId, surfaceSig])
+  // Effective values: only trust the stored draft when it belongs to THIS
+  // surface (the ensure effect hasn't run yet on first render after a change).
+  const sigMatches = draft.continuitySig === surfaceSig
+  const skipReason = sigMatches ? draft.continuitySkipReason : ''
+  const showSkipInput = sigMatches ? draft.continuityShowSkipInput : false
+  const noteInputs = sigMatches ? draft.continuityNoteInputs : {}
+  const setSkipReason = draft.setContinuitySkipReason
+  const setShowSkipInput = draft.setContinuityShowSkipInput
+  const handleNoteChange = (issueId: string, value: string) => {
+    draft.setContinuityNote(issueId, value)
+  }
 
   const isFailure = pending && typeof pending === 'object' && 'failureClass' in pending
 
@@ -185,10 +195,6 @@ export function ContinuityAuditGate({
       options.note = note
     }
     void resolve('accept-issue', options)
-  }
-
-  const handleNoteChange = (issueId: string, value: string) => {
-    setContinuityNote(issueId, value)
   }
 
   const renderAcceptableIssue = (issue: ContinuityIssue) => {
