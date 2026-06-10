@@ -171,10 +171,10 @@ describe('useGateDraft deferred seeding (hero block regression)', () => {
     })
     render(<SeedingProbe runId="run-1" />)
     await waitFor(() => expect(screen.getByTestId('seeded-sel').textContent).toBe('saved'))
-    const defaultSaves = gateDraft.save.mock.calls.filter(
-      ([, payload]: [string, { reviseSelection: string[] }]) =>
-        payload.reviseSelection?.join(',') === 'default',
-    )
+    const defaultSaves = gateDraft.save.mock.calls.filter((call) => {
+      const payload = call[1] as { reviseSelection?: string[] }
+      return payload.reviseSelection?.join(',') === 'default'
+    })
     expect(defaultSaves).toHaveLength(0)
   })
 
