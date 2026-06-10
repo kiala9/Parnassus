@@ -98,6 +98,34 @@ describe("evaluateContinuityPatchGuard", () => {
     expect(result.passedIssueIds).toEqual(["ca-revise:cr-1:ci-1"]);
   });
 
+  it("fails when an inserted bridge paragraph has no context token of its own", () => {
+    const before = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。", "第四段。"].join("\n\n");
+    const after = [
+      "第一段。",
+      "风声忽地低下来。",
+      "她已蹲在灶膛后，屏住气。",
+      "第三段。",
+      "第四段。",
+    ].join("\n\n");
+    const located = locateContinuityPatchWindows(before, [issue()]);
+
+    const result = evaluateContinuityPatchGuard({
+      beforeText: before,
+      afterText: after,
+      issues: [issue()],
+      located,
+    });
+
+    expect(result.status).toBe("unresolved");
+    expect(result.unresolved).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reason: "token_hint_missing",
+        }),
+      ]),
+    );
+  });
+
   it("fails when the target window is untouched", () => {
     const before = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。"].join("\n\n");
     const after = ["第一段。", "她已蹲在灶膛后，屏住气。", "第三段。"].join("\n\n");

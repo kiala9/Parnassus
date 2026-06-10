@@ -132,9 +132,7 @@ export function evaluateContinuityPatchGuard(input: {
     }
 
     const changedAfterText = changedSpans
-      .map((span) => after
-        .slice(span.afterStartParagraph, span.afterEndParagraph + 1)
-        .join("\n"))
+      .map((span) => tokenEvidenceTextForSpan({ before, after, span, ctx }))
       .join("\n");
     const token = ctx.tokenHints.find(
       (hint) => hint.length >= 2 && changedAfterText.includes(hint),
@@ -427,6 +425,73 @@ function windowChanged(
     .slice(span.afterStartParagraph, span.afterEndParagraph + 1)
     .join("\n");
   return beforeWindow !== afterWindow;
+}
+
+function tokenEvidenceTextForSpan(input: {
+  readonly before: ReadonlyArray<string>;
+  readonly after: ReadonlyArray<string>;
+  readonly span: MutableSpan;
+  readonly ctx: ContinuityPatchContext;
+}): string {
+  const beforeWindow = input.before.slice(
+    input.span.beforeStartParagraph,
+    input.span.beforeEndParagraph + 1,
+  );
+  const afterWindow = input.after.slice(
+    input.span.afterStartParagraph,
+    input.span.afterEndParagraph + 1,
+  );
+  const preservedAfterIndices = preservedAfterParagraphIndices(beforeWindow, afterWindow);
+  const quotes = currentChapterQuotes(input.ctx);
+  return afterWindow
+    .map((paragraph, index) =>
+      preservedAfterIndices.has(index)
+        ? ""
+        : stripAnchorQuotes(paragraph, quotes)
+    )
+    .filter((paragraph) => paragraph.trim().length > 0)
+    .join("\n");
+}
+
+function preservedAfterParagraphIndices(
+  beforeWindow: ReadonlyArray<string>,
+  afterWindow: ReadonlyArray<string>,
+): Set<number> {
+  const dp = Array.from({ length: beforeWindow.length + 1 }, () =>
+    Array<number>(afterWindow.length + 1).fill(0)
+  );
+  for (let i = beforeWindow.length - 1; i >= 0; i -= 1) {
+    for (let j = afterWindow.length - 1; j >= 0; j -= 1) {
+      dp[i]![j] = beforeWindow[i] === afterWindow[j]
+        ? 1 + dp[i + 1]![j + 1]!
+        : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+    }
+  }
+
+  const preserved = new Set<number>();
+  let i = 0;
+  let j = 0;
+  while (i < beforeWindow.length && j < afterWindow.length) {
+    if (beforeWindow[i] === afterWindow[j]) {
+      preserved.add(j);
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
+      i += 1;
+    } else {
+      j += 1;
+    }
+  }
+  return preserved;
+}
+
+function stripAnchorQuotes(text: string, quotes: ReadonlyArray<string>): string {
+  let out = text;
+  for (const quote of quotes) {
+    if (!quote) continue;
+    out = out.split(quote).join("");
+  }
+  return out;
 }
 
 function firstMissingAnchorQuote(input: {
