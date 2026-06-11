@@ -58,6 +58,25 @@ money and is boss/Opus-assisted — do NOT run it autonomously.**
 - Side benefit: the four-class token table is the first measured
   old-vs-new savings number, replacing the spec's 45–70% estimate.
 
+## Stagger / cache caveats (learned from the 2026-06-12 real run)
+
+- **The stagger gate keys on pi-ai's model catalog pricing.** Models the
+  catalog doesn't know (e.g. `deepseek-v4-flash` on pi-ai 0.74.2, or any
+  model run through a mismatched `--preset`) resolve to zero cost → the
+  gate stays closed → all 5 modules fire in parallel. Providers with
+  *async* cache writes (DeepSeek) then miss every intra-audit cache hit:
+  cold-run `cacheRead = 0` even though the shared bundle is byte-identical.
+  Pass **`--stagger force`** on the NEW side to measure the intended
+  economics; the run log prints `[stagger] … ENGAGED/OFF` so a silent
+  catalog miss can't hide. (Old shape has per-module system prompts at
+  position 0, so it has no intra-audit sharing to lose — `--stagger` is a
+  no-op there in practice.)
+- **Provider-side prefix caches persist across runs and labels.** A second
+  invocation of the same chapters arrives warm (the 2026-06-12 `-b` labels
+  ran at ~99% cacheRead on both shapes). For clean cold-start numbers use
+  chapters that haven't been sent to the provider recently; warm-run
+  numbers are still useful as the cross-round ceiling.
+
 ## Inputs & fairness notes
 
 - chapterText = snapshot(N).text; truth = snapshot(N-1).truth (pre-chapter

@@ -17,6 +17,18 @@
  *   MUSES_API_KEY=sk-...   (env; never on the command line)
  *
  *   --dry-run     faux runtime, zero spend — validates plumbing end-to-end
+ *   --stagger force|auto|off   (default auto)
+ *                 auto  = trust the model catalog's price metadata (pi-ai);
+ *                         models missing from the catalog resolve to zero
+ *                         cost → stagger gate stays CLOSED (found in the
+ *                         2026-06-12 run: deepseek-v4-flash not in pi-ai
+ *                         0.74.2's catalog → 5 modules fired in parallel →
+ *                         DeepSeek's async cache write missed → cold-run
+ *                         cacheRead = 0, intra-audit sharing untested).
+ *                 force = report a fake discounted price so the auditor
+ *                         staggers 1-then-N regardless of catalog coverage.
+ *                 off   = report no pricing (never stagger) — for A/B-ing
+ *                         the stagger itself.
  *
  * Inputs per chapter N (from the book's .swarm stores):
  *   chapterText = snapshot(N).text
@@ -172,6 +184,41 @@ bus.onAny((event) => {
 const runtimeBundle = dryRun
   ? { runtime: fauxRuntime(bus), providerId: "faux" }
   : realRuntime(bus);
+
+// --stagger force|auto|off — see header. Wraps cachePricing only; execute()
+// still goes through the real runtime so accounting stays untouched.
+const staggerMode = arg("stagger", "auto");
+if (!["auto", "force", "off"].includes(staggerMode)) {
+  console.error(`unknown --stagger value: ${staggerMode} (want force|auto|off)`);
+  process.exit(2);
+}
+if (staggerMode !== "auto") {
+  const base = runtimeBundle.runtime;
+  const forced = staggerMode === "force" ? { input: 1, cacheRead: 0.1 } : undefined;
+  runtimeBundle.runtime = {
+    execute: (req) => base.execute(req),
+    stream: (req, callbacks) => base.stream(req, callbacks),
+    cachePricing: () => forced,
+  };
+}
+
+// Surface the stagger gate's view up front: this is what AuditorAgent will
+// see, so a silent "off" (catalog miss) is visible in the run log instead of
+// only showing up later as cacheRead=0 in the results.
+{
+  const probeRoute = {
+    matched: true,
+    provider: runtimeBundle.providerId,
+    model,
+    temperature: 0.2,
+  };
+  const pricing = runtimeBundle.runtime.cachePricing?.(probeRoute);
+  const engaged = pricing !== undefined && pricing.cacheRead > 0 && pricing.cacheRead < pricing.input;
+  console.error(
+    `[stagger] mode=${staggerMode} pricing=${pricing ? `in=${pricing.input}/cacheRead=${pricing.cacheRead}` : "unknown"}` +
+      ` → ${engaged ? "ENGAGED (1-then-N)" : "OFF (all modules parallel)"}`,
+  );
+}
 
 const auditor = new agents.AuditorAgent();
 const summary = { label, model: dryRun ? "faux" : model, chapters: {}, totals: zeroTotals() };
