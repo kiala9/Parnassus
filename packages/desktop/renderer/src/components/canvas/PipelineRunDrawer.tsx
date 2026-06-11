@@ -4,8 +4,7 @@ import type { BookBibleRunState } from '../../hooks/use-bookbible-run'
 import { IconCheck, IconSparkle, IconX } from '../icons'
 import { StageArcChart } from './StageArcChart'
 import { ChapterCard } from './ChapterCard'
-import { ProgressSection } from './ProgressSection'
-import { CONTENT_PHASES } from '../right-sidebar/transcript/run-view'
+import { ProgressSection, type ProgressStation } from './ProgressSection'
 import { OutputsSection } from './OutputsSection'
 import { SourcesSection } from './SourcesSection'
 import { ReviseGate } from './ReviseGate'
@@ -110,75 +109,72 @@ export interface PipelineRunDrawerProps {
   rewrittenConflicts?: ReadonlySet<string>
 }
 
-const PHASES_ORDER = [
-  'awaiting_plan',
-  'planning',
-  'awaiting_plan_review',
-  'awaiting_compose',
-  'composing',
-  'awaiting_write',
-  'writing',
-  'awaiting_review',
-  'awaiting_extract',
-  'extracting',
-  'awaiting_reconcile',
-  'reconciling',
-  'awaiting_audit',
-  'auditing',
-  'awaiting_decisions',
-  'applying',
-  'completed',
-] as const
-
-const PHASE_LABELS: Record<string, string> = {
-  awaiting_plan: '准备规划',
-  planning: '规划中',
-  awaiting_plan_review: '规划审核',
-  awaiting_compose: '准备组装上下文',
-  composing: '组装上下文',
-  awaiting_write: '准备写作',
-  writing: '写作中',
-  awaiting_review: '写作完成',
-  awaiting_extract: '准备抽取',
-  extracting: '抽取事实',
-  awaiting_reconcile: '准备对账',
-  reconciling: '对账',
-  awaiting_audit: '准备审核',
-  auditing: '审核中',
-  awaiting_decisions: '审核结果',
-  awaiting_revise: '准备 revise',
-  revising: '修订中',
-  applying: '提交',
-  completed: '完成',
-  failed: '失败',
-  idle: '空闲',
-}
-
-const REVISE_PHASES = ['awaiting_revise', 'revising'] as const
-
-// Bug 2: the revise stage is conditional (only when the user runs a revise)
-// and can repeat (the audit→gate→revise loop). Rather than hard-coding it into
-// the static linear order — which would show a misleading 修订中 row on every
-// run, or a false checkmark on a completed run that never revised — we inject
-// it only when the run actually touches revise: either it's the live phase, or
-// revise cost has been attributed. Inserted right after 审核结果
-// (awaiting_decisions). 'revising' is already in CONTENT_PHASES, so the row
-// stays jumpable to its transcript stage.
-function buildPhaseOrder(state: {
+// Route-prediction station map (UI batch 2026-06-12, boss's 7 stations:
+// 规划→写作（修订）→审计→审计结果→抽取→对账→完成). One row per station;
+// transient awaiting_* phases light their owning station instead of
+// rendering their own rows. Order = the post-rearrange pipeline truth
+// (audit-first critical path: write → audit → verdict → post-processing).
+// The revise loop does NOT append rows: it re-enters 写作 in place
+// (ProgressSection relabels via returnLabel + plays the 打回 animation).
+// Extraction/reconcile sit under the 后处理 divider per the boss ruling
+// ("extraction phase 一律视为后处理").
+function buildStations(state: {
   phase: string
   costByPhase?: Partial<Record<string, number>>
-}): readonly string[] {
+}): ProgressStation[] {
   const reviseTouched =
     state.phase === 'awaiting_revise'
     || state.phase === 'revising'
     || state.costByPhase?.awaiting_revise != null
     || state.costByPhase?.revising != null
-  if (!reviseTouched) return PHASES_ORDER
-  const at = PHASES_ORDER.indexOf('awaiting_decisions')
   return [
-    ...PHASES_ORDER.slice(0, at + 1),
-    ...REVISE_PHASES,
-    ...PHASES_ORDER.slice(at + 1),
+    {
+      id: 'plan',
+      label: '规划',
+      phases: ['awaiting_plan', 'planning', 'awaiting_plan_review'],
+      jump: 'planning',
+    },
+    {
+      id: 'write',
+      label: '写作',
+      returnLabel: '修订',
+      // composing is writer prep — it lights this station, not its own row.
+      phases: [
+        'awaiting_compose',
+        'composing',
+        'awaiting_write',
+        'writing',
+        'awaiting_review',
+        'awaiting_revise',
+        'revising',
+      ],
+      jump: reviseTouched ? 'revising' : 'writing',
+      // data-known 打回: a fresh mount mid-revise (or a completed run that
+      // revised) still relabels 写作 → 修订 without observing the transition.
+      ...(reviseTouched ? { returned: true } : {}),
+    },
+    { id: 'audit', label: '审计', phases: ['awaiting_audit', 'auditing'], jump: 'auditing' },
+    {
+      id: 'verdict',
+      label: '审计结果',
+      // gate phases — no transcript anchor, so no jump.
+      phases: ['awaiting_decisions', 'awaiting_continuity_acceptance'],
+    },
+    {
+      id: 'extract',
+      label: '抽取',
+      phases: ['awaiting_extract', 'extracting'],
+      jump: 'extracting',
+      postProcess: true,
+    },
+    {
+      id: 'reconcile',
+      label: '对账',
+      phases: ['awaiting_reconcile', 'reconciling'],
+      jump: 'reconciling',
+      postProcess: true,
+    },
+    { id: 'done', label: '完成', phases: ['applying', 'completed'] },
   ]
 }
 
@@ -251,9 +247,9 @@ function ChapterRunView({
     return
   }, [state.status, onDismiss])
 
-  const phases = buildPhaseOrder(state)
-  const currentIdx = phases.findIndex((p) => p === state.phase)
-  const progress = currentIdx < 0 ? 0 : (currentIdx + 1) / phases.length
+  const stations = buildStations(state)
+  const currentIdx = stations.findIndex((s) => s.phases.includes(state.phase))
+  const progress = currentIdx < 0 ? 0 : (currentIdx + 1) / stations.length
   const cardData = useChapterCardData(state.chapterPath)
   const outputs = usePipelineOutputs(state.chapterPath)
   const isActive =
@@ -389,13 +385,11 @@ function ChapterRunView({
       )}
 
       <ProgressSection
-        phases={phases}
-        currentPhaseIndex={currentIdx}
-        phaseLabels={PHASE_LABELS}
+        stations={stations}
+        currentPhase={state.phase}
         costByPhase={state.costByPhase}
         onPhaseSelect={scrollTranscriptStage}
         active={isActive}
-        jumpablePhases={CONTENT_PHASES}
       />
 
       <OutputsSection outputs={outputs} />

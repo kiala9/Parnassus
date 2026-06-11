@@ -3135,15 +3135,53 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color:var(--brand);background:var(--brand-soft);
   padding:1px 7px;border-radius:var(--r-pill);
 }
-/* P5-4 — per-phase cost cell on ProgressSection row */
+/* P5-4 — per-phase cost cell on ProgressSection row.
+   UI batch 2026-06-12: fixed-width right-aligned column so the em-dash
+   placeholders and $ amounts share one straight edge (横杠对齐). */
 .prs-phase-cost{
   margin-left:auto;padding-left:12px;
+  min-width:56px;text-align:right;
   font-size:11px;
   color:var(--text-3);
   font-variant-numeric:tabular-nums;
   font-feature-settings:'tnum';
 }
 .prs-phase-pending .prs-phase-cost{color:var(--text-4)}
+/* ── Route-prediction additions (UI batch 2026-06-12) ────────── */
+/* 后处理 group divider — extraction/reconcile are post-processing */
+.prs-divider{
+  display:flex;align-items:center;gap:8px;
+  padding:6px 6px 2px;
+  user-select:none;
+}
+.prs-divider-label{
+  flex-shrink:0;
+  font:500 10px var(--font-sans);
+  letter-spacing:0.12em;
+  color:var(--text-4);
+}
+.prs-divider::after{
+  content:'';flex:1;height:1px;
+  background:var(--border-subtle);
+}
+/* 打回动画 — the verdict sent the run back to 写作: the re-entered row
+   slides back in from the route ahead with a brand flash. */
+.prs-station-returned{
+  animation:prs-return 420ms var(--ease);
+}
+@keyframes prs-return{
+  0%{transform:translateY(10px);background:var(--brand-soft)}
+  55%{transform:translateY(-2px);background:var(--brand-soft)}
+  100%{transform:none;background:transparent}
+}
+.prs-station-returned .prs-phase-pill{
+  animation:prs-return-pill 420ms var(--ease);
+}
+@keyframes prs-return-pill{
+  0%{opacity:0;transform:scale(0.6)}
+  60%{opacity:1;transform:scale(1.08)}
+  100%{transform:scale(1)}
+}
 
 /* ── Outputs section (P3-2-2) ───────────────────────────────── */
 .outs-section{display:flex;flex-direction:column;gap:4px}
