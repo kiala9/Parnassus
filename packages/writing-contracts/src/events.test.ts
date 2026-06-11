@@ -1,5 +1,35 @@
 import { describe, it, expect } from "vitest";
 import { MusesEventSchema } from "./events.js";
+import { TokenUsageSchema } from "./agent.js";
+
+describe("Audit Token Economy v1: four-class TokenUsage", () => {
+  it("accepts optional cacheRead/cacheWrite and stays back-compat", () => {
+    expect(TokenUsageSchema.parse({ prompt: 10, completion: 5 }))
+      .toEqual({ prompt: 10, completion: 5 });
+    expect(TokenUsageSchema.parse({ prompt: 10, completion: 5, cacheRead: 800, cacheWrite: 200 }))
+      .toEqual({ prompt: 10, completion: 5, cacheRead: 800, cacheWrite: 200 });
+    expect(() => TokenUsageSchema.parse({ prompt: 10, completion: 5, cacheRead: -1 })).toThrow();
+  });
+
+  it("llm.call event round-trips cache token classes", () => {
+    const ev = MusesEventSchema.parse({
+      type: "llm.call",
+      eventId: "e1", timestamp: "2026-06-11T00:00:00Z", bookId: "b1", chapter: 2,
+      agent: "auditor", stage: "auditing",
+      route: {
+        provider: "openai", model: "gpt-5.5", temperature: 0.2, matched: true,
+      },
+      promptHash: "h1",
+      tokens: { prompt: 1000, completion: 200, cacheRead: 800, cacheWrite: 150 },
+      durationMs: 1200, status: "success",
+    });
+    expect(ev.type).toBe("llm.call");
+    if (ev.type === "llm.call") {
+      expect(ev.tokens?.cacheRead).toBe(800);
+      expect(ev.tokens?.cacheWrite).toBe(150);
+    }
+  });
+});
 
 describe("PM-5a decision.lifecycle event", () => {
   it("parses inside the MusesEvent union", () => {

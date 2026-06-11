@@ -62,6 +62,15 @@ export type Domain = z.infer<typeof DomainSchema>;
 export const TokenUsageSchema = z.object({
   prompt: z.number().int().nonnegative(),
   completion: z.number().int().nonnegative(),
+  /**
+   * Four-class accounting (Audit Token Economy v1). Cache-discounted token
+   * counts as reported by the provider. Absent → the provider reported no
+   * cache traffic for this call (or the event predates these fields) —
+   * never zero-filled at the source, so absence stays distinguishable from
+   * a measured zero (NoSilentFallback).
+   */
+  cacheRead: z.number().int().nonnegative().optional(),
+  cacheWrite: z.number().int().nonnegative().optional(),
 });
 
 export type TokenUsage = z.infer<typeof TokenUsageSchema>;

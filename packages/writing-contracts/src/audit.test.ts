@@ -3,9 +3,31 @@ import { AgentNameSchema } from "./agent.js";
 import {
   AuditIssueSchema,
   AuditModuleSchema,
+  AuditScopeSchema,
+  AuditVerificationLevelSchema,
   IssueMajorCategorySchema,
   RepairLevelSchema,
 } from "./audit.js";
+
+describe("Audit Token Economy v1: verification scope", () => {
+  it("AuditVerificationLevelSchema parses the three levels", () => {
+    expect(AuditVerificationLevelSchema.parse("targeted")).toBe("targeted");
+    expect(AuditVerificationLevelSchema.parse("full_regression_scan")).toBe("full_regression_scan");
+    expect(AuditVerificationLevelSchema.parse("full_audit")).toBe("full_audit");
+    expect(() => AuditVerificationLevelSchema.parse("nope")).toThrow();
+  });
+
+  it("AuditScopeSchema parses level + module subset", () => {
+    const scope = AuditScopeSchema.parse({
+      level: "full_regression_scan",
+      modules: ["continuity"],
+    });
+    expect(scope.modules).toEqual(["continuity"]);
+    expect(AuditScopeSchema.parse({ level: "targeted", modules: [] }).modules).toEqual([]);
+    expect(() => AuditScopeSchema.parse({ level: "nope", modules: [] })).toThrow();
+    expect(() => AuditScopeSchema.parse({ level: "targeted", modules: ["not-a-module"] })).toThrow();
+  });
+});
 
 describe("AuditIssue.anchor", () => {
   it("parses an issue WITHOUT anchor (back-compat)", () => {

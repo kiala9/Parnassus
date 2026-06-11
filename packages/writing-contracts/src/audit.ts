@@ -88,6 +88,25 @@ export const IssueMajorCategorySchema = z.enum([
 ]);
 export type IssueMajorCategory = z.infer<typeof IssueMajorCategorySchema>;
 
+/**
+ * Audit Token Economy v1: re-audit scoping (spec §3). Mirrors
+ * writing-core's VerificationLevel — the string values must stay identical
+ * (core re-exports this type as its VerificationLevel).
+ */
+export const AuditVerificationLevelSchema = z.enum([
+  "targeted",
+  "full_regression_scan",
+  "full_audit",
+]);
+export type AuditVerificationLevel = z.infer<typeof AuditVerificationLevelSchema>;
+
+export const AuditScopeSchema = z.object({
+  level: AuditVerificationLevelSchema,
+  /** Modules to re-run. Empty for "targeted" (no LLM re-audit). */
+  modules: z.array(AuditModuleSchema),
+});
+export type AuditScope = z.infer<typeof AuditScopeSchema>;
+
 export const ReplanTriggerSchema = z.enum([
   "chapter_goal_conflict",
   "transition_invalidates_action",
