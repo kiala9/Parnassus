@@ -64,9 +64,11 @@ describe('board content (presentational)', () => {
       streamingAttemptId: null,
     }
     const { container } = render(<ProseBoard prose={prose} {...proseBoardProps} />)
-    expect(screen.getByText('稿1')).toHaveClass('is-committed')
-    expect(screen.getByText('稿2')).toHaveClass('is-failed')
-    expect(container.querySelectorAll('.tx-rail-node')).toHaveLength(2)
+    // Codex prototype rail: pills show 中文数字, attempt label is the
+    // accessible name, status classes ride on the pill button.
+    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-committed')
+    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-failed')
+    expect(container.querySelectorAll('.tx-draft-pill')).toHaveLength(2)
   })
 
   it('ProseBoard shows placeholder when no text available', () => {

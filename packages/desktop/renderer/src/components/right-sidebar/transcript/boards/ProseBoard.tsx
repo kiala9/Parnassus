@@ -20,6 +20,13 @@ function statusClass(status: string): string {
   return ''
 }
 
+// Codex prototype (UI batch 2026-06-12): rail pills carry 中文数字 visually;
+// the attempt label (稿N) stays the accessible name.
+const ZH_NUMERALS = '一二三四五六七八九十'
+function zhOrdinal(n: number): string {
+  return n >= 1 && n <= 10 ? ZH_NUMERALS[n - 1]! : String(n)
+}
+
 export { resolveViewport } from './prose-viewport'
 
 export function ProseBoard({
@@ -127,35 +134,86 @@ export function ProseBoard({
     }
   }, [scrollTarget, lines, resolution.viewportAttemptId, onScrollTargetClear])
 
+  // Codex prototype header: card-stack badge + 稿N/共N稿 + chevron-stepped
+  // numbered pill rail + icon diff toggle. Selection behavior unchanged.
+  const viewportIdx = prose.attempts.findIndex(
+    (a) => a.attemptId === resolution.viewportAttemptId,
+  )
+  const effectiveIdx = viewportIdx >= 0 ? viewportIdx : prose.attempts.length - 1
+  const stepTo = (delta: number): void => {
+    const next = prose.attempts[effectiveIdx + delta]
+    if (next) onSelectAttempt(next.attemptId)
+  }
+
   return (
     <div className="tx-prose-board" ref={boardRef}>
-      <div className="tx-rail-row" aria-label="稿次轨道">
-        {prose.attempts.map((node) => (
+      {prose.attempts.length > 0 && (
+        <div className="tx-draft-head" aria-label="稿次轨道">
+          <div className="tx-draft-badge">
+            <span className="tx-draft-stack" aria-hidden="true">
+              <i /><i /><i />
+            </span>
+            <span className="tx-draft-meta">
+              <span className="tx-draft-current">
+                稿 <b>{viewportIdx >= 0 ? viewportIdx + 1 : '—'}</b>
+              </span>
+              <span className="tx-draft-total">共 {prose.attempts.length} 稿</span>
+            </span>
+          </div>
           <button
-            key={node.attemptId}
             type="button"
-            className={`tx-rail-node ${statusClass(node.status)}${selectedAttemptId === node.attemptId ? ' is-selected' : ''}`}
-            title={node.reason ?? node.revision ?? ''}
-            onClick={() => onSelectAttempt(node.attemptId)}
+            className="tx-draft-chev"
+            aria-label="上一稿"
+            disabled={effectiveIdx <= 0}
+            onClick={() => stepTo(-1)}
           >
-            {node.label}
-          </button>
-        ))}
-        {diffEligible && (
-          <button
-            type="button"
-            className={`tx-rail-node tx-diff-toggle${diffMode ? ' is-selected' : ''}`}
-            onClick={() => setDiffMode((v) => !v)}
-          >
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <path d="M12 3v18" />
-              <rect x="3" y="7" width="5.5" height="10" rx="1" />
-              <rect x="15.5" y="7" width="5.5" height="10" rx="1" />
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M15 18l-6-6 6-6" />
             </svg>
-            对比上稿（{parentLabel}）
           </button>
-        )}
-      </div>
+          <div className="tx-draft-rail" role="group">
+            {prose.attempts.map((node, i) => (
+              <button
+                key={node.attemptId}
+                type="button"
+                className={`tx-draft-pill ${statusClass(node.status)}${selectedAttemptId === node.attemptId ? ' is-selected' : ''}${resolution.viewportAttemptId === node.attemptId ? ' is-viewport' : ''}`}
+                aria-label={node.label}
+                title={node.reason ?? node.revision ?? node.label}
+                onClick={() => onSelectAttempt(node.attemptId)}
+              >
+                <span className="tx-draft-pill-num" aria-hidden="true">{zhOrdinal(i + 1)}</span>
+                <span className="tx-draft-pill-dot" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="tx-draft-chev"
+            aria-label="下一稿"
+            disabled={effectiveIdx < 0 || effectiveIdx >= prose.attempts.length - 1}
+            onClick={() => stepTo(1)}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </button>
+          {diffEligible && (
+            <button
+              type="button"
+              className={`tx-draft-diff${diffMode ? ' is-selected' : ''}`}
+              aria-label={`对比上稿（${parentLabel}）`}
+              title={`对比上稿（${parentLabel}）`}
+              onClick={() => setDiffMode((v) => !v)}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M12 3v18" />
+                <rect x="3" y="7" width="5.5" height="10" rx="1" />
+                <rect x="15.5" y="7" width="5.5" height="10" rx="1" />
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
       {resolution.banner && (
         <div className="tx-prose-banner" role="status">{resolution.banner}</div>
       )}

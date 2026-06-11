@@ -4961,54 +4961,185 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color: var(--text-1);
   font-weight: 600;
 }
-/* attempt rail — reads as a lineage of drafts (tabs on a hairline), not a
-   row of heavyweight pills; the diff toggle is an action, not a sibling
-   draft, so it gets a distinct ghost-button family on the right */
-.tx-rail-row {
+/* ── draft head (Codex prototype, UI batch 2026-06-12) ───────────
+   card-stack badge + 稿N/共N稿 + chevron-stepped numbered pill rail
+   threaded on a hairline + icon diff toggle on the right */
+.tx-draft-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
-  padding-bottom: 7px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 8px;
+  background: var(--surface-hover-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
 }
-.tx-rail-node {
+.tx-draft-badge {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 10px 4px 6px;
+  background: var(--color-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+}
+/* pure-CSS card stack: three offset rounded rects */
+.tx-draft-stack {
   position: relative;
-  font: 500 11.5px var(--font-sans);
-  color: var(--text-3);
-  background: none;
+  width: 22px;
+  height: 26px;
+  flex-shrink: 0;
+}
+.tx-draft-stack i {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+}
+.tx-draft-stack i:nth-child(1) { transform: translate(-3px, 2px) rotate(-7deg); }
+.tx-draft-stack i:nth-child(2) { transform: translate(-1px, 1px) rotate(-3deg); }
+.tx-draft-stack i:nth-child(3) { background: var(--color-panel); }
+.tx-draft-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.tx-draft-current {
+  font: 500 12px var(--font-sans);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.tx-draft-current b {
+  font: 600 15px var(--font-sans);
+  color: var(--brand);
+}
+.tx-draft-total {
+  font: 400 10.5px var(--font-sans);
+  color: var(--text-4);
+  white-space: nowrap;
+}
+.tx-draft-chev {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 26px;
+  background: transparent;
   border: 0;
   border-radius: var(--r-sm);
-  padding: 3px 8px;
+  color: var(--text-3);
   cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease;
 }
-button.tx-rail-node {
-  appearance: none;
-  font: inherit;
-}
-/* lineage connector between draft nodes */
-.tx-rail-node:not(.tx-diff-toggle):not(:first-child)::before {
-  content: '';
-  position: absolute;
-  left: -8.5px;
-  top: 50%;
-  width: 9px;
-  height: 1px;
-  background: var(--border);
-}
-.tx-rail-node:hover {
+.tx-draft-chev:hover:not(:disabled) {
   color: var(--text-1);
   background: var(--surface-hover);
 }
-.tx-rail-node:active {
-  transform: translateY(1px);
+.tx-draft-chev:disabled {
+  color: var(--text-4);
+  opacity: 0.45;
+  cursor: default;
 }
-.tx-rail-node.is-selected {
+/* rail: vertical pills threaded on a center hairline */
+.tx-draft-rail {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px 4px;
+  scrollbar-width: none;
+}
+.tx-draft-rail::-webkit-scrollbar { display: none; }
+.tx-draft-rail::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 50%;
+  height: 1px;
+  background: var(--border);
+}
+.tx-draft-pill {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 24px;
+  padding: 5px 0 4px;
+  background: var(--color-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  font: 500 11px var(--font-sans);
+  color: var(--text-3);
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.tx-draft-pill:hover {
   color: var(--text-1);
-  box-shadow: inset 0 -2px 0 var(--brand);
-  border-radius: var(--r-sm) var(--r-sm) 0 0;
+  border-color: var(--border);
+}
+.tx-draft-pill-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--border);
+}
+.tx-draft-pill.is-viewport {
+  color: var(--text-1);
+  border-color: var(--brand);
+}
+.tx-draft-pill.is-selected {
+  color: #fff;
+  background: var(--brand);
+  border-color: var(--brand);
+}
+.tx-draft-pill.is-selected .tx-draft-pill-dot,
+.tx-draft-pill.is-viewport .tx-draft-pill-dot {
+  background: currentColor;
+}
+.tx-draft-pill.is-working {
+  color: var(--brand);
+}
+.tx-draft-pill.is-working .tx-draft-pill-dot {
+  background: var(--brand);
+  animation: tx-rail-pulse 1.3s ease-in-out infinite;
+}
+.tx-draft-pill.is-failed,
+.tx-draft-pill.is-aborted {
+  color: #e57471;
+  border-style: dashed;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tx-draft-pill.is-working .tx-draft-pill-dot { animation: none; }
+}
+.tx-draft-diff {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: var(--color-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  color: var(--text-3);
+  cursor: pointer;
+}
+.tx-draft-diff:hover {
+  color: var(--text-1);
+  border-color: var(--border);
+}
+.tx-draft-diff.is-selected {
+  color: var(--brand);
+  border-color: var(--brand);
+  background: var(--brand-soft);
 }
 .tx-prose-banner {
   font: 500 12px var(--font-sans);
@@ -5029,39 +5160,41 @@ button.tx-rail-node {
   color: var(--text-3);
   margin: 0 0 6px;
 }
+/* 本稿改动 N 处 — collapsible change-count header (Codex prototype) */
 .tx-op-collapsed {
   margin-bottom: 8px;
-  font: 500 11px var(--font-sans);
+  font: 500 11.5px var(--font-sans);
   color: var(--text-2);
 }
+.tx-op-collapsed > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-2);
+}
+.tx-op-collapsed > summary::-webkit-details-marker { display: none; }
+.tx-op-collapsed > summary::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 4px solid var(--text-4);
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform var(--t-fast) var(--ease);
+}
+.tx-op-collapsed[open] > summary::before {
+  transform: rotate(90deg);
+}
+.tx-op-collapsed > summary:hover { color: var(--text-1); }
 .tx-op-collapsed-body {
   margin-top: 6px;
-}
-.tx-rail-node.is-working {
-  color: var(--brand);
-}
-/* live indicator — semantic state, not decoration */
-.tx-rail-node.is-working::after {
-  content: '';
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-left: 5px;
-  border-radius: 50%;
-  background: var(--brand);
-  vertical-align: 1px;
-  animation: tx-rail-pulse 1.3s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .tx-rail-node.is-working::after { animation: none; }
 }
 @keyframes tx-rail-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
-}
-.tx-rail-node.is-failed,
-.tx-rail-node.is-aborted {
-  color: #e57471;
 }
 .tx-board-placeholder {
   font: 400 12px var(--font-sans);
@@ -5311,31 +5444,8 @@ button.tx-rail-node {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 对比上稿 — attempt-vs-parent inline line diff */
-.tx-diff-toggle {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font: 500 11px var(--font-sans);
-  color: var(--text-3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  padding: 3px 10px;
-  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
-}
-.tx-diff-toggle:hover {
-  color: var(--brand);
-  border-color: var(--brand);
-  background: none;
-}
-.tx-rail-node.tx-diff-toggle.is-selected {
-  color: var(--brand);
-  border-color: var(--brand);
-  background: var(--brand-soft);
-  box-shadow: none;
-  border-radius: var(--r-pill);
-}
+/* 对比上稿 — attempt-vs-parent inline line diff
+   (toggle button styles live with the draft head: .tx-draft-diff) */
 .tx-diff-view {
   font: 400 13px/1.7 var(--font-sans);
 }
