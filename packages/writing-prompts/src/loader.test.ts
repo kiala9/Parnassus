@@ -75,11 +75,13 @@ describe("loadPrompt", () => {
         agent: agent as PromptRef["agent"],
         language: "zh",
         domain: "webnovel",
-        version: "0.1.0",
+        // 0.2.0: module prompts became user-tail instructions; shared rules
+        // moved to audit-framework.md (Audit Token Economy v1).
+        version: "0.2.0",
       };
       const loaded = loadPrompt(ref, { fileName });
       expect(loaded.frontmatter.agent).toBe(agent);
-      expect(loaded.frontmatter.version).toBe("0.1.0");
+      expect(loaded.frontmatter.version).toBe("0.2.0");
       expect(loaded.frontmatter.language).toBe("zh");
       expect(loaded.systemPrompt.length).toBeGreaterThan(200);
       // Each module prompt must self-identify its module name in the body so
@@ -88,6 +90,16 @@ describe("loadPrompt", () => {
       expect(loaded.sourcePath).toContain(`${fileName}.md`);
     },
   );
+
+  it("loads the unified audit framework system prompt (agent=auditor, audit-framework.md)", () => {
+    const loaded = loadPrompt(
+      { agent: "auditor", language: "zh", domain: "webnovel", version: "0.1.0" },
+      { fileName: "audit-framework" },
+    );
+    expect(loaded.frontmatter.agent).toBe("auditor");
+    expect(loaded.systemPrompt).toContain("本次审查模块指令");
+    expect(loaded.systemPrompt).toContain("必须是合法 JSON");
+  });
 
   it("auditor-legacy.md frontmatter says agent=auditor (kept for reference, not loaded by orchestrator)", () => {
     // Loading the legacy prompt directly with the orchestrator-style ref

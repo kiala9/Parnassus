@@ -123,9 +123,13 @@ interface AuditModuleRunner {
   readonly agentName: AgentName;
   readonly promptFileName: string;
   readonly promptVersion: string;
-  /** Some modules don't need every input field — skip the rendering. */
-  readonly needsMemo: boolean;
-  readonly needsTruth: boolean;
+  /**
+   * Audit Token Economy v1: the shared bundle carries the union of all
+   * modules' shared needs (memo + truth + chapter text, byte-identical
+   * across the 5 calls), so per-module needsMemo/needsTruth flags are
+   * gone. Only the structural module still gets a module-specific data
+   * block in its tail.
+   */
   readonly needsStyleBaseline: boolean;
 }
 
@@ -134,48 +138,42 @@ export const AUDIT_MODULE_RUNNERS: ReadonlyArray<AuditModuleRunner> = [
     module: "prose-surface",
     agentName: "auditor-prose-surface",
     promptFileName: "audit-prose-surface",
-    promptVersion: "0.1.0",
-    needsMemo: false,
-    needsTruth: false,
+    promptVersion: "0.2.0",
     needsStyleBaseline: false,
   },
   {
     module: "memo-compliance",
     agentName: "auditor-memo-compliance",
     promptFileName: "audit-memo-compliance",
-    promptVersion: "0.1.0",
-    needsMemo: true,
-    needsTruth: false,
+    promptVersion: "0.2.0",
     needsStyleBaseline: false,
   },
   {
     module: "continuity",
     agentName: "auditor-continuity",
     promptFileName: "audit-continuity",
-    promptVersion: "0.1.0",
-    needsMemo: true,
-    needsTruth: true,
+    promptVersion: "0.2.0",
     needsStyleBaseline: false,
   },
   {
     module: "structural",
     agentName: "auditor-structural",
     promptFileName: "audit-structural",
-    promptVersion: "0.1.0",
-    needsMemo: false,
-    needsTruth: false,
+    promptVersion: "0.2.0",
     needsStyleBaseline: true,
   },
   {
     module: "fair-play",
     agentName: "auditor-fair-play",
     promptFileName: "audit-fair-play",
-    promptVersion: "0.1.0",
-    needsMemo: false,
-    needsTruth: true,
+    promptVersion: "0.2.0",
     needsStyleBaseline: false,
   },
 ];
+
+/** Unified framework system prompt (Audit Token Economy v1, spec §4.1). */
+const FRAMEWORK_PROMPT_FILE = "audit-framework";
+const FRAMEWORK_PROMPT_VERSION = "0.1.0";
 
 const RUNNER_BY_MODULE: ReadonlyMap<AuditModule, AuditModuleRunner> = new Map(
   AUDIT_MODULE_RUNNERS.map((r) => [r.module, r] as const),
@@ -258,6 +256,9 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
    */
   private readonly promptCache: Map<AuditModule, LoadedPrompt> = new Map();
 
+  /** Unified framework system prompt, loaded lazily and shared by all modules. */
+  private frameworkPrompt: LoadedPrompt | undefined = undefined;
+
   async invoke(input: AuditorInput, ctx: AgentContext): Promise<AuditReport> {
     const profile = input.profile ?? "full";
     const tag = input.chapterTag;
@@ -269,11 +270,16 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
         }
       : profileToModules(profile, tag);
 
+    // Audit Token Economy v1 (spec §4.1): the shared bundle is built ONCE
+    // and passed to every module verbatim — constructing it per-module
+    // risks accidental byte divergence, which would defeat prefix caching.
+    const sharedBundle = buildSharedBundle(input);
+
     // Run modules in parallel — they don't share state. Each call goes
     // through the same runtime so token accounting + verbose
     // logging fire as usual.
     const partials = await Promise.all(
-      planned.modules.map((m) => this.runModule(m, input, ctx)),
+      planned.modules.map((m) => this.runModule(m, input, ctx, sharedBundle)),
     );
 
     return this.mergeReports(partials, {
@@ -296,6 +302,7 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
     module: AuditModule,
     input: AuditorInput,
     ctx: AgentContext,
+    sharedBundle: string,
   ): Promise<ModulePartial> {
     const runner = RUNNER_BY_MODULE.get(module);
     if (!runner) {
@@ -304,25 +311,45 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
       );
     }
 
-    const prompt = this.loadModulePrompt(runner);
-    const userMessage = buildModuleUserMessage(runner, input);
+    const framework = this.loadFrameworkPrompt();
+    const modulePrompt = this.loadModulePrompt(runner);
     // Subproject J: each module is its own runtime session, so each
     // call to ctx.runtime.execute() gets a fresh sessionId. The 4
     // concurrent modules thus produce 4 distinct childSessionId values
     // in the llm.call events — the cost UI can group them by module.
+    //
+    // Audit Token Economy v1 (spec §4.1): message shape is
+    //   [identical system] + [identical shared bundle] + [module tail]
+    // so the cross-call shared prefix covers system + bundle; only the
+    // tail differs per module.
     const result = await ctx.runtime.execute({
       agent: runner.agentName,
       stage: ctx.stage,
       bookId: ctx.bookId,
       ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
       messages: [
-        { role: 'system', content: prompt.systemPrompt },
-        { role: 'user', content: userMessage },
+        { role: 'system', content: framework.systemPrompt },
+        { role: 'user', content: sharedBundle },
+        { role: 'user', content: buildModuleTail(runner, input, modulePrompt) },
       ],
       route: ctx.route,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     });
     return parseModuleResponse(module, result.content);
+  }
+
+  private loadFrameworkPrompt(): LoadedPrompt {
+    if (this.frameworkPrompt) return this.frameworkPrompt;
+    this.frameworkPrompt = loadPrompt(
+      {
+        agent: "auditor",
+        version: FRAMEWORK_PROMPT_VERSION,
+        language: "zh",
+        domain: "webnovel",
+      },
+      { fileName: FRAMEWORK_PROMPT_FILE },
+    );
+    return this.frameworkPrompt;
   }
 
   private loadModulePrompt(runner: AuditModuleRunner): LoadedPrompt {
@@ -462,37 +489,54 @@ function parseModuleResponse(
 }
 
 // ---------------------------------------------------------------------------
-// Per-module user message builders
+// Shared bundle + per-module tail builders (Audit Token Economy v1, spec §4.1)
 // ---------------------------------------------------------------------------
 
-function buildModuleUserMessage(
+/**
+ * The shared 审材 bundle — byte-identical across all five module calls so
+ * provider prefix caches cover `system + bundle`. Stable-first ordering:
+ * memo + truth change rarely within a chapter cycle; the chapter text is
+ * the one block a revision always rewrites — putting it last preserves
+ * the only possible cross-round prefix hit (spec §4.3: not budgeted,
+ * picked up when it lands).
+ *
+ * The bundle carries the union of all modules' shared needs; each module's
+ * tail instruction states which parts are its 判据 and which to ignore.
+ */
+export function buildSharedBundle(input: AuditorInput): string {
+  const lines: string[] = [];
+  lines.push(`请审查第 ${input.chapterNumber} 章「${input.chapterTitle}」。`);
+  lines.push("");
+  lines.push(`## 章节备忘（memo）`);
+  lines.push(input.memo || "(无 memo —— 当前为 sparse 模式，无承诺即无偏离)");
+  lines.push("");
+  lines.push(`## 当前 truth 概览`);
+  lines.push(renderTruthSnapshot(input.currentTruth));
+  lines.push("");
+  lines.push(`## 待审章节正文`);
+  lines.push(input.chapterText);
+  return lines.join("\n");
+}
+
+/**
+ * The per-module tail: module identity + the module's instruction body
+ * (loaded from its prompt file) + module-specific data blocks. This is the
+ * only part that differs between the five sibling calls.
+ */
+export function buildModuleTail(
   runner: AuditModuleRunner,
   input: AuditorInput,
+  modulePrompt: LoadedPrompt,
 ): string {
   const lines: string[] = [];
-  lines.push(
-    `请审查第 ${input.chapterNumber} 章「${input.chapterTitle}」（仅本模块维度: ${runner.module}）。`,
-  );
+  lines.push(`# 本次审查模块指令（module: ${runner.module}）`);
   lines.push("");
-  lines.push(
-    `严格按 prompt 指定的 JSON 格式输出。**你只产 issue 列表，不动正文**。`,
-  );
   lines.push(
     `**所有 issue 的 module 字段必须等于 "${runner.module}"**（契约要求）。`,
   );
   lines.push("");
-
-  if (runner.needsMemo) {
-    lines.push(`## 章节备忘（用于 memo 偏离 / hook 兑现检测）`);
-    lines.push(input.memo || "(无 memo —— 当前为 sparse 模式，无承诺即无偏离)");
-    lines.push("");
-  }
-
-  if (runner.needsTruth) {
-    lines.push(`## 当前 truth 概览`);
-    lines.push(renderTruthSnapshot(input.currentTruth));
-    lines.push("");
-  }
+  lines.push(modulePrompt.systemPrompt);
+  lines.push("");
 
   if (runner.needsStyleBaseline) {
     lines.push(`## 章节结构上下文`);
@@ -542,9 +586,7 @@ function buildModuleUserMessage(
     }
   }
 
-  lines.push(`## 待审章节正文`);
-  lines.push(input.chapterText);
-  return lines.join("\n");
+  return lines.join("\n").trimEnd();
 }
 
 function renderTruthSnapshot(state: RuntimeState): string {

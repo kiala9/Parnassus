@@ -88,11 +88,30 @@ function wireAllModules(
   });
   for (const runner of AUDIT_MODULE_RUNNERS) {
     const response = perModule[runner.module] ?? fallback;
-    const marker = runner.module === "fair-play"
-      ? "fair-play 审稿子模块"
-      : `你是中文网文 ${runner.module} 审稿子模块`;
-    provider.whenAgent(marker, response);
+    // Audit Token Economy v1: the system prompt is the unified framework
+    // (identical across modules) — match on the agent name instead.
+    provider.when((req) => req.agent === runner.agentName, response, runner.module);
   }
+}
+
+/** Capture helper: the v1 message shape is [system, bundle, tail]. */
+function captureModule(
+  provider: ScriptedRuntime,
+  agentName: string,
+  sink: { bundle: string; tail: string; system: string },
+  response = cannedResponse({ passed: true, score: 85, issues: [] }),
+): void {
+  provider.when(
+    (req) => req.agent === agentName,
+    (req) => {
+      const userMessages = req.messages.filter((m) => m.role === "user");
+      sink.system = req.messages.find((m) => m.role === "system")?.content ?? "";
+      sink.bundle = userMessages[0]?.content ?? "";
+      sink.tail = userMessages[1]?.content ?? "";
+      return response;
+    },
+    `capture-${agentName}`,
+  );
 }
 
 function buildInput(overrides: Partial<AuditorInput> = {}): AuditorInput {
@@ -203,38 +222,13 @@ describe("profileToModules", () => {
 // Per-module data dependency contract
 // ---------------------------------------------------------------------------
 
-describe("AUDIT_MODULE_RUNNERS — data dependency flags", () => {
-  it("prose-surface needs NEITHER memo NOR truth NOR style baseline", () => {
-    const r = AUDIT_MODULE_RUNNERS.find((m) => m.module === "prose-surface");
-    expect(r?.needsMemo).toBe(false);
-    expect(r?.needsTruth).toBe(false);
-    expect(r?.needsStyleBaseline).toBe(false);
-  });
-
-  it("memo-compliance needs memo only", () => {
-    const r = AUDIT_MODULE_RUNNERS.find((m) => m.module === "memo-compliance");
-    expect(r?.needsMemo).toBe(true);
-    expect(r?.needsTruth).toBe(false);
-  });
-
-  it("continuity needs memo + truth", () => {
-    const r = AUDIT_MODULE_RUNNERS.find((m) => m.module === "continuity");
-    expect(r?.needsMemo).toBe(true);
-    expect(r?.needsTruth).toBe(true);
-  });
-
-  it("structural needs style baseline", () => {
-    const r = AUDIT_MODULE_RUNNERS.find((m) => m.module === "structural");
-    expect(r?.needsMemo).toBe(false);
-    expect(r?.needsTruth).toBe(false);
-    expect(r?.needsStyleBaseline).toBe(true);
-  });
-
-  it("fair-play needs truth only", () => {
-    const r = AUDIT_MODULE_RUNNERS.find((m) => m.module === "fair-play");
-    expect(r?.needsMemo).toBe(false);
-    expect(r?.needsTruth).toBe(true);
-    expect(r?.needsStyleBaseline).toBe(false);
+describe("AUDIT_MODULE_RUNNERS — v1 shared-bundle shape", () => {
+  it("only the structural module carries a module-specific data block flag", () => {
+    // Audit Token Economy v1: memo/truth ride the shared bundle for every
+    // module; needsMemo/needsTruth are gone by design.
+    for (const r of AUDIT_MODULE_RUNNERS) {
+      expect(r.needsStyleBaseline).toBe(r.module === "structural");
+    }
   });
 
   it("each runner has a unique on-disk file basename + agent name", () => {
@@ -531,26 +525,11 @@ describe("AuditorAgent.invoke — merge", () => {
 // Per-module input shaping (data dependency respected in user message)
 // ---------------------------------------------------------------------------
 
-describe("AuditorAgent.invoke — per-module user message respects data deps", () => {
-  it("prose-surface module call does NOT include memo or truth in user message", async () => {
+describe("AuditorAgent.invoke — shared bundle + module tail shape (v1)", () => {
+  it("the shared bundle carries memo + truth + chapter for every module; the tail stays module-pure", async () => {
     const { ctx, provider } = buildHarness();
-    // Record the user message via a custom matcher — registered BEFORE
-    // wireAllModules so it matches first.
-    let proseUserMsg = "";
-    provider.when(
-      (req) =>
-        Boolean(
-          req.messages
-            .find((m) => m.role === "system")
-            ?.content.includes("你是中文网文 prose-surface 审稿子模块"),
-        ),
-      (req) => {
-        proseUserMsg =
-          req.messages.find((m) => m.role === "user")?.content ?? "";
-        return cannedResponse({ passed: true, score: 85, issues: [] });
-      },
-      "capture-prose-surface",
-    );
+    const sink = { bundle: "", tail: "", system: "" };
+    captureModule(provider, "auditor-prose-surface", sink);
 
     const truth: RuntimeState = {
       ...emptyRuntimeState(),
@@ -576,32 +555,61 @@ describe("AuditorAgent.invoke — per-module user message respects data deps", (
       }),
       ctx,
     );
-    // Prose-surface MUST NOT see memo or truth-rendered names — even if
-    // input carries them. We use canary strings so we know whether each
-    // appeared from its own field vs leaked from another.
-    expect(proseUserMsg).not.toContain("SOME-MEMO-CANARY");
-    expect(proseUserMsg).not.toContain("林秋角色专属哈希CANARY");
-    // It MUST see the chapter text.
-    expect(proseUserMsg).toContain("CHAPTER-TEXT-CANARY");
+    // v1: the bundle is the union of shared needs — memo/truth/chapter all
+    // present even for prose-surface (its instruction tells it to ignore
+    // memo/truth; isolation is by instruction, not data washing).
+    expect(sink.bundle).toContain("SOME-MEMO-CANARY");
+    expect(sink.bundle).toContain("林秋角色专属哈希CANARY");
+    expect(sink.bundle).toContain("CHAPTER-TEXT-CANARY");
+    // The tail carries the module identity + instruction, no audit data.
+    expect(sink.tail).toContain('module: prose-surface');
+    expect(sink.tail).toContain("prose-surface 审稿子模块");
+    expect(sink.tail).not.toContain("SOME-MEMO-CANARY");
+    // The system prompt is the unified framework, not the module persona.
+    expect(sink.system).toContain("本次审查模块指令");
+    expect(sink.system).not.toContain("prose-surface 审稿子模块");
   });
 
-  it("prose-surface module call includes active taste rules", async () => {
+  it("the system prompt and shared bundle are byte-identical across all five modules", async () => {
     const { ctx, provider } = buildHarness();
-    let proseUserMsg = "";
-    provider.when(
-      (req) =>
-        Boolean(
-          req.messages
-            .find((m) => m.role === "system")
-            ?.content.includes("你是中文网文 prose-surface 审稿子模块"),
-        ),
-      (req) => {
-        proseUserMsg =
-          req.messages.find((m) => m.role === "user")?.content ?? "";
-        return cannedResponse({ passed: true, score: 85, issues: [] });
-      },
-      "capture-prose-surface-taste",
-    );
+    const sinks = new Map<string, { bundle: string; tail: string; system: string }>();
+    for (const runner of AUDIT_MODULE_RUNNERS) {
+      const sink = { bundle: "", tail: "", system: "" };
+      sinks.set(runner.module, sink);
+      captureModule(provider, runner.agentName, sink);
+    }
+
+    const agent = new AuditorAgent();
+    await agent.invoke(buildInput({ profile: "full" }), ctx);
+
+    const systems = new Set([...sinks.values()].map((s) => s.system));
+    const bundles = new Set([...sinks.values()].map((s) => s.bundle));
+    const tails = new Set([...sinks.values()].map((s) => s.tail));
+    expect(systems.size).toBe(1);
+    expect(bundles.size).toBe(1);
+    expect(tails.size).toBe(5); // only the tail differs per module
+  });
+
+  it("shared bundle is stable-first: memo + truth before the chapter text", async () => {
+    const { ctx, provider } = buildHarness();
+    const sink = { bundle: "", tail: "", system: "" };
+    captureModule(provider, "auditor-prose-surface", sink);
+
+    const agent = new AuditorAgent();
+    await agent.invoke(buildInput({ profile: "prose-only" }), ctx);
+
+    const memoIdx = sink.bundle.indexOf("## 章节备忘");
+    const truthIdx = sink.bundle.indexOf("## 当前 truth 概览");
+    const chapterIdx = sink.bundle.indexOf("## 待审章节正文");
+    expect(memoIdx).toBeGreaterThanOrEqual(0);
+    expect(memoIdx).toBeLessThan(truthIdx);
+    expect(truthIdx).toBeLessThan(chapterIdx);
+  });
+
+  it("prose-surface module tail includes active taste rules", async () => {
+    const { ctx, provider } = buildHarness();
+    const sink = { bundle: "", tail: "", system: "" };
+    captureModule(provider, "auditor-prose-surface", sink);
 
     const truth: RuntimeState = {
       ...emptyRuntimeState(),
@@ -626,28 +634,15 @@ describe("AuditorAgent.invoke — per-module user message respects data deps", (
       ctx,
     );
 
-    expect(proseUserMsg).toContain("控AI腔");
-    expect(proseUserMsg).toContain("仿佛");
-    expect(proseUserMsg).toContain("不禁");
+    expect(sink.tail).toContain("控AI腔");
+    expect(sink.tail).toContain("仿佛");
+    expect(sink.tail).toContain("不禁");
   });
 
-  it("prose-surface module call includes computed corpus taste rules when the ledger is empty", async () => {
+  it("prose-surface module tail includes computed corpus taste rules when the ledger is empty", async () => {
     const { ctx, provider } = buildHarness();
-    let proseUserMsg = "";
-    provider.when(
-      (req) =>
-        Boolean(
-          req.messages
-            .find((m) => m.role === "system")
-            ?.content.includes("你是中文网文 prose-surface 审稿子模块"),
-        ),
-      (req) => {
-        proseUserMsg =
-          req.messages.find((m) => m.role === "user")?.content ?? "";
-        return cannedResponse({ passed: true, score: 85, issues: [] });
-      },
-      "capture-prose-surface-default-taste",
-    );
+    const sink = { bundle: "", tail: "", system: "" };
+    captureModule(provider, "auditor-prose-surface", sink);
 
     const agent = new AuditorAgent();
     await agent.invoke(
@@ -658,29 +653,16 @@ describe("AuditorAgent.invoke — per-module user message respects data deps", (
       ctx,
     );
 
-    expect(proseUserMsg).toContain("禁用 AI 腔单字");
-    expect(proseUserMsg).toContain("涌");
+    expect(sink.tail).toContain("禁用 AI 腔单字");
+    expect(sink.tail).toContain("涌");
   });
 
-  it("continuity module call DOES include memo + truth in user message", async () => {
+  it("continuity module sees memo + truth via the shared bundle", async () => {
     const { ctx, provider } = buildHarness();
-    let continuityUserMsg = "";
+    const sink = { bundle: "", tail: "", system: "" };
     // Register the capture handler BEFORE wireAllModules so MockProvider
     // hits it first (handlers are tried in registration order).
-    provider.when(
-      (req) =>
-        Boolean(
-          req.messages
-            .find((m) => m.role === "system")
-            ?.content.includes("你是中文网文 continuity 审稿子模块"),
-        ),
-      (req) => {
-        continuityUserMsg =
-          req.messages.find((m) => m.role === "user")?.content ?? "";
-        return cannedResponse({ passed: true, score: 85, issues: [] });
-      },
-      "capture-continuity",
-    );
+    captureModule(provider, "auditor-continuity", sink);
     wireAllModules(provider);
 
     const truth: RuntimeState = {
@@ -705,27 +687,14 @@ describe("AuditorAgent.invoke — per-module user message respects data deps", (
       }),
       ctx,
     );
-    expect(continuityUserMsg).toContain("MEMO-CANARY-MUST-APPEAR");
-    expect(continuityUserMsg).toContain("林秋");
+    expect(sink.bundle).toContain("MEMO-CANARY-MUST-APPEAR");
+    expect(sink.bundle).toContain("林秋");
   });
 
-  it("fair-play module call includes the secret/clue ledger", async () => {
+  it("fair-play module tail includes the secret/clue ledger", async () => {
     const { ctx, provider } = buildHarness();
-    let fairPlayUserMsg = "";
-    provider.when(
-      (req) =>
-        Boolean(
-          req.messages
-            .find((m) => m.role === "system")
-            ?.content.includes("fair-play 审稿子模块"),
-        ),
-      (req) => {
-        fairPlayUserMsg =
-          req.messages.find((m) => m.role === "user")?.content ?? "";
-        return cannedResponse({ passed: true, score: 85, issues: [] });
-      },
-      "capture-fair-play",
-    );
+    const sink = { bundle: "", tail: "", system: "" };
+    captureModule(provider, "auditor-fair-play", sink);
     wireAllModules(provider);
 
     const truth: RuntimeState = {
@@ -760,27 +729,19 @@ describe("AuditorAgent.invoke — per-module user message respects data deps", (
       }),
       ctx,
     );
-    expect(fairPlayUserMsg).toContain("本格保密/伏笔账本");
-    expect(fairPlayUserMsg).toContain("凶手是管家老周");
-    expect(fairPlayUserMsg).toContain("密室是通风管诡计");
+    expect(sink.tail).toContain("本格保密/伏笔账本");
+    expect(sink.tail).toContain("凶手是管家老周");
+    expect(sink.tail).toContain("密室是通风管诡计");
   });
 
-  it("structural module receives style baseline when frozen", async () => {
+  it("structural module tail receives style baseline when frozen", async () => {
     const { ctx, provider } = buildHarness();
-    let structuralUserMsg = "";
-    provider.when(
-      (req) =>
-        Boolean(
-          req.messages
-            .find((m) => m.role === "system")
-            ?.content.includes("你是中文网文 structural 审稿子模块"),
-        ),
-      (req) => {
-        structuralUserMsg =
-          req.messages.find((m) => m.role === "user")?.content ?? "";
-        return cannedResponse({ passed: true, score: 85 });
-      },
-      "capture-structural",
+    const sink = { bundle: "", tail: "", system: "" };
+    captureModule(
+      provider,
+      "auditor-structural",
+      sink,
+      cannedResponse({ passed: true, score: 85 }),
     );
     wireAllModules(provider);
     const agent = new AuditorAgent();
@@ -797,32 +758,24 @@ describe("AuditorAgent.invoke — per-module user message respects data deps", (
       }),
       ctx,
     );
-    expect(structuralUserMsg).toContain("paragraphLengthAvg=60");
-    expect(structuralUserMsg).toContain("dialogueRatio=0.3");
-    expect(structuralUserMsg).toContain("chapterTag: buildup");
+    expect(sink.tail).toContain("paragraphLengthAvg=60");
+    expect(sink.tail).toContain("dialogueRatio=0.3");
+    expect(sink.tail).toContain("chapterTag: buildup");
   });
 
   it("structural module gracefully degrades when style baseline is not frozen", async () => {
     const { ctx, provider } = buildHarness();
-    let structuralUserMsg = "";
-    provider.when(
-      (req) =>
-        Boolean(
-          req.messages
-            .find((m) => m.role === "system")
-            ?.content.includes("你是中文网文 structural 审稿子模块"),
-        ),
-      (req) => {
-        structuralUserMsg =
-          req.messages.find((m) => m.role === "user")?.content ?? "";
-        return cannedResponse({ passed: true, score: 85 });
-      },
-      "capture-structural",
+    const sink = { bundle: "", tail: "", system: "" };
+    captureModule(
+      provider,
+      "auditor-structural",
+      sink,
+      cannedResponse({ passed: true, score: 85 }),
     );
     wireAllModules(provider);
     const agent = new AuditorAgent();
     await agent.invoke(buildInput({ profile: "structural" }), ctx);
-    expect(structuralUserMsg).toContain("styleBaseline: not yet frozen");
+    expect(sink.tail).toContain("styleBaseline: not yet frozen");
   });
 });
 
