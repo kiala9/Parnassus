@@ -19,6 +19,7 @@ import {
   foldUsageEvents,
   hashString,
   stageOrdinal,
+  synthesizeTargetedAudit,
   type FactUsageEvent,
 } from '@muses/writing-core'
 import {
@@ -2974,15 +2975,41 @@ export async function runFullChapter(
 
       continuitySidecar = startContinuitySidecar(rounds.length)
       continuitySidecarMonitor = undefined
-      currentAudit = await auditChapter(
-        pipeline,
-        input,
-        writerOutput.chapterTitle,
-        effectiveChapterText,
-        plannerOutput.body,
-        callPipeline,
-        signal,
-      )
+      // Audit Token Economy v1 (spec §3): scope the re-audit by the
+      // verification level the revise derived. targeted → no LLM call,
+      // deterministic evidence-verbatim核销; regression → module union of
+      // the selected issues; full → unchanged 5-module audit.
+      const scope = pipeline.verificationScope()
+        ?? { level: 'full_audit' as const, modules: [] }
+      if (scope.level === 'targeted') {
+        const previousAudit = currentAudit
+        if (previousAudit === undefined) {
+          throw new Error(
+            'pipeline:runRevisionRound: targeted round without a previous audit report',
+          )
+        }
+        const synthesized = synthesizeTargetedAudit(
+          previousAudit,
+          reviseInput.issues ?? [],
+          effectiveChapterText,
+        )
+        currentAudit = callPipelineSync(() =>
+          pipeline.installSynthesizedAudit(synthesized),
+        )
+      } else {
+        currentAudit = await auditChapter(
+          pipeline,
+          input,
+          writerOutput.chapterTitle,
+          effectiveChapterText,
+          plannerOutput.body,
+          callPipeline,
+          signal,
+          scope.level === 'full_regression_scan' && scope.modules.length > 0
+            ? scope.modules
+            : undefined,
+        )
+      }
       activeRecorder?.auditReport(currentAudit)
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
       seedRound() // append the freshly revised round → currentIndex = end
@@ -3402,6 +3429,9 @@ async function auditChapter(
   memo: string,
   callPipeline: <T>(operation: () => Promise<T>) => Promise<T>,
   signal?: AbortSignal,
+  // Audit Token Economy v1: explicit re-audit module subset (regression
+  // scan). undefined → first-audit behavior, full profile + auto-upgrade.
+  modules?: ReadonlyArray<AuditModule>,
 ): Promise<AuditReport> {
   const auditorInput: AuditorInput = {
     chapterNumber: input.chapter,
@@ -3411,6 +3441,7 @@ async function auditChapter(
     currentTruth: pipeline.runtimeState(),
     profile: 'full',
     ...(input.tag !== undefined ? { chapterTag: input.tag } : {}),
+    ...(modules !== undefined && modules.length > 0 ? { modules } : {}),
   }
   return callPipeline(
     () => pipeline.audit(auditorInput, signal) as Promise<AuditReport>,

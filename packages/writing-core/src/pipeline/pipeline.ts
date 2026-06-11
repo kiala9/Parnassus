@@ -16,6 +16,7 @@ import type {
   AgentName,
   AuditIssue,
   AuditReport,
+  AuditScope,
   CandidateToken,
   ContinuityAuditCacheEntry,
   ChapterTag,
@@ -72,6 +73,7 @@ import { defaultIssueSelection } from "./issue-picker.js";
 import { classifyRepairLevel } from "./inconsistency-router.js";
 import {
   determineVerificationLevel,
+  resolveAuditScope,
   type VerificationLevel,
 } from "./revise-verification.js";
 import { Curator } from "../curator/curator.js";
@@ -264,6 +266,14 @@ export class Pipeline {
   private currentChapterTag: ChapterTag | undefined = undefined;
   private pendingProposal: StatePatchProposal | undefined = undefined;
   private pendingAudit: AuditReport | undefined = undefined;
+  /**
+   * Audit Token Economy v1: re-audit scope computed from the last
+   * audit-driven revise (verificationLevel + selected issues). Survives
+   * revise() clearing pendingAudit — the workflow reads it AFTER revise
+   * returns to decide the next audit's module subset. Cleared when a fresh
+   * audit lands or the chapter cycle resets.
+   */
+  private lastVerificationScope: AuditScope | undefined = undefined;
   private latestExtractorCandidates: unknown = undefined;
   private latestChapterTitle: string | undefined = undefined;
   private latestChapterText: string | undefined = undefined;
@@ -1391,6 +1401,7 @@ export class Pipeline {
     else this.currentChapterTag = undefined;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
+    this.lastVerificationScope = undefined;
     this.pendingPlanMemo = undefined;
     this.clearPendingContinuityGate();
     this.latestChapterTitle = undefined;
@@ -1424,6 +1435,7 @@ export class Pipeline {
     else this.currentChapterTag = undefined;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
+    this.lastVerificationScope = undefined;
     this.pendingPlanMemo = undefined;
     this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
@@ -1460,6 +1472,7 @@ export class Pipeline {
     else this.currentChapterTag = undefined;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
+    this.lastVerificationScope = undefined;
     this.pendingPlanMemo = undefined;
     this.latestChapterTitle = undefined;
     this.latestChapterText = input.text;
@@ -1919,6 +1932,38 @@ export class Pipeline {
       signal,
     )) as AuditReport;
     this.pendingAudit = result;
+    // A fresh audit supersedes the scope derived from the previous revise.
+    this.lastVerificationScope = undefined;
+    this.emitAuditLifecycleAndAdvance(result);
+    return result;
+  }
+
+  /**
+   * Audit Token Economy v1: the re-audit scope derived from the last
+   * audit-driven revise. The workflow reads this after revise() returns to
+   * decide whether (and with which module subset) to re-audit. undefined →
+   * no audit-driven revise has run since the last audit / cycle reset.
+   */
+  verificationScope(): AuditScope | undefined {
+    return this.lastVerificationScope;
+  }
+
+  /**
+   * Audit Token Economy v1: install a deterministically synthesized audit
+   * report for a "targeted" round — no auditor LLM call. Walks the same
+   * state transitions and emits the same audit.lifecycle event as audit(),
+   * so the run recorder, transcript and approve() preconditions are
+   * indistinguishable from a real audit.
+   */
+  installSynthesizedAudit(report: AuditReport): AuditReport {
+    this.sm.transitionTo("auditing", "user-invoke");
+    this.pendingAudit = report;
+    this.lastVerificationScope = undefined;
+    this.emitAuditLifecycleAndAdvance(report);
+    return report;
+  }
+
+  private emitAuditLifecycleAndAdvance(result: AuditReport): void {
     this.bus.emit({
       type: "audit.lifecycle",
       eventId: genId("alf"),
@@ -1930,7 +1975,6 @@ export class Pipeline {
       actor: "system",
     });
     this.sm.transitionTo("awaiting_decisions", "auto");
-    return result;
   }
 
   /**
@@ -1973,7 +2017,15 @@ export class Pipeline {
           `Pipeline.revise: audit-driven modes only allowed at awaiting_decisions, current phase is ${phase}`,
         );
       }
-      agentInput = enrichAuditDrivenReviseInput(input, this.pendingAudit, mode);
+      const enriched = enrichAuditDrivenReviseInput(input, this.pendingAudit, mode);
+      agentInput = enriched;
+      // Audit Token Economy v1: stash the next re-audit's scope. Computed
+      // here (not in the workflow) because only the enriched input carries
+      // the authoritative verificationLevel + selected working set.
+      this.lastVerificationScope = resolveAuditScope(
+        enriched.verificationLevel,
+        enriched.selectedIssues,
+      );
     } else {
       // Instruct mode: allow awaiting_review (no audit yet) OR
       // awaiting_decisions (audit ran, user wants a freeform tweak now).
@@ -2681,6 +2733,7 @@ export class Pipeline {
     this.clearPendingContinuityGate();
     this.resumeContinuation = undefined;
     this.latestChapterTitle = undefined;
+    this.lastVerificationScope = undefined;
     this.sm.forceTo("idle", { chapter: this.chapter() });
   }
 

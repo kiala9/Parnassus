@@ -73,6 +73,14 @@ export interface AuditorInput {
    * full StyleBaselineStore is wired only in production.
    */
   readonly styleBaseline?: StyleBaselineSnapshot;
+  /**
+   * Audit Token Economy v1: explicit module subset (re-audit scoping).
+   * When present and non-empty it wins over `profile` AND the chapterTag
+   * auto-upgrade — the first audit of an opening/climax chapter was
+   * already full; a scoped re-audit re-runs only what the revision
+   * touched. First audits never pass this field.
+   */
+  readonly modules?: ReadonlyArray<AuditModule>;
 }
 
 /** Narrow descriptor handed to the structural module. */
@@ -253,7 +261,13 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
   async invoke(input: AuditorInput, ctx: AgentContext): Promise<AuditReport> {
     const profile = input.profile ?? "full";
     const tag = input.chapterTag;
-    const planned = profileToModules(profile, tag);
+    const planned = input.modules !== undefined && input.modules.length > 0
+      ? {
+          modules: input.modules,
+          effectiveProfile: profile,
+          autoUpgradedFrom: undefined,
+        }
+      : profileToModules(profile, tag);
 
     // Run modules in parallel — they don't share state. Each call goes
     // through the same runtime so token accounting + verbose

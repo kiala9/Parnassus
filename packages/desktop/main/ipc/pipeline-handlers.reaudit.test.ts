@@ -1042,6 +1042,9 @@ function makeFullChapterPipeline(options: {
   reconcile?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   audit?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   revise?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+  /** Audit Token Economy v1: re-audit scope the handler reads after each
+   *  revise. Default undefined → handler falls back to full_audit. */
+  verificationScope?: () => unknown
   isContinuityAuditDue?: () => boolean
   runContinuityGate?: (
     preflightWarnings: StoryConflictWarning[],
@@ -1372,6 +1375,14 @@ function makeFullChapterPipeline(options: {
           }
       transitionTo('awaiting_review')
       return result
+    }),
+    verificationScope: vi.fn(() =>
+      options.verificationScope ? options.verificationScope() : undefined,
+    ),
+    installSynthesizedAudit: vi.fn((report: unknown) => {
+      transitionTo('auditing')
+      transitionTo('awaiting_decisions')
+      return report
     }),
     loadRevisionSnapshot: vi.fn((snapshot: { continuity?: ContinuityAuditReview }) => {
       pendingContinuityAudit = snapshot.continuity
@@ -2930,6 +2941,92 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(reviseCalls).toBe(1)
     expect(approveOrder).toEqual(['approve']) // approved only after explicit skip
+  })
+
+  it('TokenEconomy: regression scope re-audits only the implicated module subset', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const auditInputs: any[] = []
+    let auditCalls = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: '正文草稿足够长'.repeat(50) }),
+      audit: async (input) => {
+        auditCalls += 1
+        auditInputs.push(input)
+        return auditCalls === 1 ? auditWithIssues(false) : fullChapterAuditReport
+      },
+      revise: async () => ({
+        mode: 'auto', fixedIssueIds: ['b1', 'w1'],
+        revisedText: '改写后的正文'.repeat(60), notes: [], rawResponse: 'raw',
+      }),
+      verificationScope: () => ({
+        level: 'full_regression_scan',
+        modules: ['continuity', 'structural'],
+      }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForNthReviseGatePending(1)
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(auditCalls).toBe(2)
+    // first audit = full first-audit behavior, no subset
+    expect(auditInputs[0].modules).toBeUndefined()
+    // re-audit carries the regression module subset
+    expect(auditInputs[1].modules).toEqual(['continuity', 'structural'])
+  })
+
+  it('TokenEconomy: targeted scope skips the LLM re-audit and installs a synthesized report', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let auditCalls = 0
+    // the block issue's evidence disappears in the revised text → fixed;
+    // w1 has no evidence → fixed on trust; i1/i2 not selected → carried over.
+    const firstAudit = {
+      ...auditWithIssues(false),
+      issues: auditWithIssues(false).issues.map((issue: any) =>
+        issue.id === 'b1' ? { ...issue, evidence: '他知道这是陷阱' } : issue,
+      ),
+    }
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: '他知道这是陷阱。'.repeat(30) }),
+      audit: async () => {
+        auditCalls += 1
+        return firstAudit
+      },
+      revise: async () => ({
+        mode: 'auto', fixedIssueIds: ['b1', 'w1'],
+        revisedText: '他看出了埋伏。'.repeat(40), notes: [], rawResponse: 'raw',
+      }),
+      verificationScope: () => ({ level: 'targeted', modules: [] }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForNthReviseGatePending(1)
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    // exactly ONE LLM audit (the first); the re-audit was synthesized
+    expect(auditCalls).toBe(1)
+    const install = (pipeline as any).installSynthesizedAudit
+    expect(install).toHaveBeenCalledTimes(1)
+    const synthesized = install.mock.calls[0][0]
+    const ids = synthesized.issues.map((i: any) => i.id)
+    expect(ids).not.toContain('b1') // evidence gone → 核销
+    expect(ids).not.toContain('w1') // no evidence → fixed on trust
+    expect(ids).toEqual(expect.arrayContaining(['i1', 'i2'])) // untouched info carried
+    expect(synthesized.passed).toBe(true) // no block issue survives
   })
 
   it('v2 revert: restores the previous round into the pipeline and approves it', async () => {

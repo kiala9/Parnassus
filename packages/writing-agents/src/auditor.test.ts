@@ -825,3 +825,45 @@ describe("AuditorAgent.invoke — per-module user message respects data deps", (
     expect(structuralUserMsg).toContain("styleBaseline: not yet frozen");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Audit Token Economy v1: explicit module subset (re-audit scoping)
+// ---------------------------------------------------------------------------
+
+describe("AuditorAgent.invoke — explicit modules subset", () => {
+  it("runs exactly the requested modules", async () => {
+    const { ctx, provider, bus } = buildHarness();
+    wireAllModules(provider);
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({ modules: ["continuity", "prose-surface"] }),
+      ctx,
+    );
+    const agents = new Set(bus.historyOf("llm.call").map((e) => e.agent));
+    expect(agents).toEqual(
+      new Set(["auditor-continuity", "auditor-prose-surface"]),
+    );
+  });
+
+  it("wins over the chapterTag auto-upgrade (first audits never pass modules)", async () => {
+    const { ctx, provider, bus } = buildHarness();
+    wireAllModules(provider);
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({ modules: ["continuity"], chapterTag: "opening" }),
+      ctx,
+    );
+    expect(bus.historyOf("llm.call")).toHaveLength(1);
+  });
+
+  it("empty modules array falls back to the profile path", async () => {
+    const { ctx, provider, bus } = buildHarness();
+    wireAllModules(provider);
+    const agent = new AuditorAgent();
+    await agent.invoke(buildInput({ modules: [], profile: "quick" }), ctx);
+    const agents = new Set(bus.historyOf("llm.call").map((e) => e.agent));
+    expect(agents).toEqual(
+      new Set(["auditor-prose-surface", "auditor-structural"]),
+    );
+  });
+});

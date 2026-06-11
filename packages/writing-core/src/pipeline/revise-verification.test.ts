@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   determineVerificationLevel,
+  resolveAuditScope,
+  synthesizeTargetedAudit,
   targetedVerification,
   type VerificationLevel,
 } from "./revise-verification.js";
@@ -227,5 +229,100 @@ describe("targetedVerification", () => {
     });
 
     expect(result.passed).toBe(false);
+  });
+});
+
+describe("resolveAuditScope (Audit Token Economy v1)", () => {
+  it("full_audit returns all five modules", () => {
+    const scope = resolveAuditScope("full_audit", []);
+    expect(scope.level).toBe("full_audit");
+    expect(scope.modules).toHaveLength(5);
+  });
+
+  it("targeted returns an empty module list", () => {
+    const scope = resolveAuditScope("targeted", [makeIssue({ module: "continuity" })]);
+    expect(scope.level).toBe("targeted");
+    expect(scope.modules).toEqual([]);
+  });
+
+  it("regression returns the union of issue modules, deduped", () => {
+    const scope = resolveAuditScope("full_regression_scan", [
+      makeIssue({ module: "continuity" }),
+      makeIssue({ module: "prose-surface" }),
+      makeIssue({ module: "continuity" }),
+    ]);
+    expect(scope.level).toBe("full_regression_scan");
+    expect(new Set(scope.modules)).toEqual(new Set(["continuity", "prose-surface"]));
+  });
+
+  it("regression maps module-less issues via majorCategory", () => {
+    const scope = resolveAuditScope("full_regression_scan", [
+      makeIssue({ module: undefined, majorCategory: "word_count_or_format" }),
+    ]);
+    expect(scope.modules).toEqual(["structural"]);
+  });
+
+  it("regression escalates to full when an issue is unmappable", () => {
+    const scope = resolveAuditScope("full_regression_scan", [
+      makeIssue({ module: "continuity" }),
+      makeIssue({ module: undefined, majorCategory: undefined, userAdded: true }),
+    ]);
+    expect(scope.level).toBe("full_audit");
+    expect(scope.modules).toHaveLength(5);
+  });
+});
+
+describe("synthesizeTargetedAudit (Audit Token Economy v1)", () => {
+  const previous = {
+    reportId: "r-prev",
+    generatedAt: "2026-06-11T00:00:00Z",
+    chapter: 3,
+    passed: false,
+    issues: [
+      makeIssue({ id: "fixed-1", severity: "block", evidence: "他知道这是个陷阱", module: "prose-surface" }),
+      makeIssue({ id: "unfixed-1", severity: "warn", evidence: "瞳孔猛地收缩", module: "prose-surface" }),
+      makeIssue({ id: "trusted-1", severity: "warn", evidence: undefined, module: "continuity" }),
+      makeIssue({ id: "untouched-1", severity: "info", evidence: "残留的info", module: "structural" }),
+    ],
+    summary: "prev",
+    generatedBy: {
+      agent: { name: "auditor", version: "0.0.1" },
+      promptRef: { agent: "auditor", version: "0.0.1", language: "zh", domain: "webnovel" },
+      model: "mock-model",
+      provider: "mock",
+    },
+  } as unknown as import("@muses/writing-contracts").AuditReport;
+
+  const revisedText = "正文开头。瞳孔猛地收缩，他没有动。残留的info还在。";
+
+  it("drops selected issues whose evidence no longer appears; keeps unfixed + untouched", () => {
+    const out = synthesizeTargetedAudit(
+      previous,
+      previous.issues.filter((i) => i.id !== "untouched-1"),
+      revisedText,
+    );
+    const ids = out.issues.map((i) => i.id);
+    expect(ids).not.toContain("fixed-1");      // evidence gone → fixed
+    expect(ids).toContain("unfixed-1");        // evidence still present → kept
+    expect(ids).not.toContain("trusted-1");    // no evidence → fixed on trust
+    expect(ids).toContain("untouched-1");      // not selected → kept
+  });
+
+  it("recomputes passed and re-stamps anchors against the revised text", () => {
+    const out = synthesizeTargetedAudit(previous, previous.issues, revisedText);
+    // the only block issue was fixed → passed flips to true
+    expect(out.passed).toBe(true);
+    const unfixed = out.issues.find((i) => i.id === "unfixed-1");
+    expect(unfixed?.anchor?.matchQuality).toBe("exact");
+    expect(out.reportId).not.toBe(previous.reportId);
+  });
+
+  it("keeps passed=false when an unfixed block issue remains", () => {
+    const prev2 = {
+      ...previous,
+      issues: [makeIssue({ id: "b1", severity: "block", evidence: "瞳孔猛地收缩", module: "prose-surface" })],
+    } as typeof previous;
+    const out = synthesizeTargetedAudit(prev2, prev2.issues, revisedText);
+    expect(out.passed).toBe(false);
   });
 });

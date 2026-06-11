@@ -46,6 +46,7 @@ import {
   PipelineAbortError,
   buildComposerSourcesForTest,
 } from "./pipeline.js";
+import { synthesizeTargetedAudit } from "./revise-verification.js";
 
 function buildHarness() {
   const bus = new EventBus();
@@ -2621,5 +2622,123 @@ describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
     });
     pipe.setRouter(newRouter);
     expect(pipe.router).toBe(newRouter);
+  });
+});
+
+describe("Audit Token Economy v1: verificationScope stash + lifecycle", () => {
+  it("revise stashes the re-audit scope; it survives extract/reconcile and a fresh audit clears it", async () => {
+    const h = buildHarness();
+    const auditReport: AuditReport = {
+      ...makeAuditReport(1, false),
+      issues: [
+        {
+          id: "ps-1",
+          severity: "warn",
+          dimension: "AI Tells",
+          description: "套话",
+          module: "prose-surface",
+          majorCategory: "prose_surface",
+        },
+      ],
+    };
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "草稿" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", auditReport));
+    h.registry.register(makeLlmHandler("reviser", {
+      mode: "auto",
+      fixedIssueIds: ["ps-1"],
+      revisedText: "改稿",
+      notes: [],
+      rawResponse: "",
+    }));
+    const pipe = new Pipeline({ ...h, bookId: "book-scope" });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    expect(pipe.verificationScope()).toBeUndefined();
+
+    await pipe.revise({ mode: "auto", chapterText: "草稿" });
+    // single prose_surface issue → targeted, empty module subset
+    expect(pipe.verificationScope()).toEqual({ level: "targeted", modules: [] });
+
+    // scope survives the (current-flow) re-extract/re-reconcile...
+    await pipe.extract({});
+    await pipe.reconcile({});
+    expect(pipe.verificationScope()).toEqual({ level: "targeted", modules: [] });
+
+    // ...and a fresh audit supersedes it
+    await pipe.audit({});
+    expect(pipe.verificationScope()).toBeUndefined();
+  });
+});
+
+describe("Audit Token Economy v1: installSynthesizedAudit", () => {
+  it("walks the audit transitions without an auditor call and satisfies approve()", async () => {
+    const h = buildHarness();
+    const auditReport: AuditReport = {
+      ...makeAuditReport(1, false),
+      issues: [
+        {
+          id: "ps-1",
+          severity: "warn",
+          dimension: "AI Tells",
+          description: "套话",
+          module: "prose-surface",
+          majorCategory: "prose_surface",
+          evidence: "他知道",
+        },
+      ],
+    };
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "他知道这是陷阱。" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", auditReport));
+    h.registry.register(makeLlmHandler("reviser", {
+      mode: "auto",
+      fixedIssueIds: ["ps-1"],
+      revisedText: "他看出这是陷阱。",
+      notes: [],
+      rawResponse: "",
+    }));
+    const pipe = new Pipeline({ ...h, bookId: "book-synth" });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    await pipe.revise({ mode: "auto", chapterText: "他知道这是陷阱。" });
+    // current flow: re-extract + re-reconcile, then install the synthesized
+    // report in place of an LLM re-audit.
+    await pipe.extract({});
+    await pipe.reconcile({});
+    const auditorCallsBefore = h.bus
+      .historyOf("llm.call")
+      .filter((e) => (e as { agent?: string }).agent === "auditor").length;
+    const synthesized = synthesizeTargetedAudit(auditReport, auditReport.issues, "他看出这是陷阱。");
+    const installed = pipe.installSynthesizedAudit(synthesized);
+    expect(installed.passed).toBe(true);
+    expect(pipe.verificationScope()).toBeUndefined();
+    const auditorCallsAfter = h.bus
+      .historyOf("llm.call")
+      .filter((e) => (e as { agent?: string }).agent === "auditor").length;
+    expect(auditorCallsAfter).toBe(auditorCallsBefore); // no LLM call
+    // approve() preconditions hold exactly as after a real audit
+    const state = pipe.approve();
+    expect(state).toBeDefined();
   });
 });
