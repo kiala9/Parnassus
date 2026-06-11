@@ -105,7 +105,50 @@ export function buildLlmCallOptions(
       : {}),
     ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
+    // Audit Token Economy v1 (spec §4.2): pi-ai's Anthropic auto-breakpoints
+    // cover the system block and the LAST user message; the shared-bundle /
+    // module-tail boundary in the middle needs its own explicit breakpoint
+    // so sibling audit calls read the bundle prefix at cache price. Other
+    // providers ignore the field (their prefix caching is automatic).
+    ...(req.cacheBoundaryMessageIndex !== undefined
+      && modelHandle.api === 'anthropic-messages'
+      ? {
+          onPayload: (payload: unknown) =>
+            injectAnthropicCacheBoundary(payload, req.cacheBoundaryMessageIndex!),
+        }
+      : {}),
   }
+}
+
+/**
+ * Set an ephemeral cache_control breakpoint on the last content block of
+ * `payload.messages[messageIndex]` (the Anthropic payload's messages array
+ * excludes the system block, so index 0 = the first user message). Returns
+ * the mutated payload, or undefined (= keep payload unchanged) when the
+ * shape doesn't match — NoSilentFallback does not apply: a missed
+ * breakpoint degrades to full price, never to wrong behavior.
+ */
+export function injectAnthropicCacheBoundary(
+  payload: unknown,
+  messageIndex: number,
+): unknown | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined
+  const params = payload as { messages?: Array<{ content?: unknown }> }
+  const message = params.messages?.[messageIndex]
+  if (!message) return undefined
+  const content = message.content
+  if (typeof content === 'string') {
+    message.content = [
+      { type: 'text', text: content, cache_control: { type: 'ephemeral' } },
+    ]
+    return payload
+  }
+  if (Array.isArray(content) && content.length > 0) {
+    const last = content[content.length - 1] as Record<string, unknown>
+    last['cache_control'] = { type: 'ephemeral' }
+    return payload
+  }
+  return undefined
 }
 
 export async function executeWithInstrumentation(

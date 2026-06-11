@@ -820,3 +820,94 @@ describe("AuditorAgent.invoke — explicit modules subset", () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// Audit Token Economy v1 spec 4.2: staggered dispatch ("1 then 4")
+// ---------------------------------------------------------------------------
+
+describe("AuditorAgent.invoke — staggered dispatch", () => {
+  function buildStaggerHarness(pricing: { input: number; cacheRead: number } | undefined) {
+    const { ctx, provider, bus } = buildHarness();
+    const started: string[] = [];
+    let firstResolved = false;
+    let violation = false;
+    for (const runner of AUDIT_MODULE_RUNNERS) {
+      provider.when(
+        (req) => req.agent === runner.agentName,
+        async () => {
+          started.push(runner.module);
+          if (started.length === 1) {
+            // hold the first call one macrotask so any eagerly-started
+            // sibling would be observed before it resolves
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            firstResolved = true;
+          } else if (!firstResolved && startedFirstIsPending()) {
+            violation = true;
+          }
+          return cannedResponse({ passed: true, score: 85, issues: [] });
+        },
+        runner.module,
+      );
+    }
+    const startedFirstIsPending = () => started.length > 1 && !firstResolved;
+    const runtimeWithPricing = Object.assign(
+      Object.create(Object.getPrototypeOf(ctx.runtime)),
+      ctx.runtime,
+      pricing === undefined ? {} : { cachePricing: () => pricing },
+    );
+    const staggerCtx = { ...ctx, runtime: runtimeWithPricing };
+    return { ctx: staggerCtx, bus, started, wasViolated: () => violation };
+  }
+
+  it("runs 1-then-4 when cache reads are discounted", async () => {
+    const { ctx, started, wasViolated } = buildStaggerHarness({ input: 3, cacheRead: 0.3 });
+    const agent = new AuditorAgent();
+    await agent.invoke(buildInput({ profile: "full" }), ctx);
+    expect(started).toHaveLength(5);
+    expect(wasViolated()).toBe(false); // no sibling started before #1 resolved
+  });
+
+  it("runs all modules in parallel when pricing is unknown", async () => {
+    const { ctx, started, wasViolated } = buildStaggerHarness(undefined);
+    const agent = new AuditorAgent();
+    await agent.invoke(buildInput({ profile: "full" }), ctx);
+    expect(started).toHaveLength(5);
+    expect(wasViolated()).toBe(true); // siblings started while #1 pending
+  });
+
+  it("runs in parallel when cache reads are not discounted", async () => {
+    const { ctx, wasViolated } = buildStaggerHarness({ input: 3, cacheRead: 3 });
+    const agent = new AuditorAgent();
+    await agent.invoke(buildInput({ profile: "full" }), ctx);
+    expect(wasViolated()).toBe(true);
+  });
+
+  it("does not stagger ≤2-module subsets", async () => {
+    const { ctx, started, wasViolated } = buildStaggerHarness({ input: 3, cacheRead: 0.3 });
+    const agent = new AuditorAgent();
+    await agent.invoke(
+      buildInput({ modules: ["prose-surface", "structural"] }),
+      ctx,
+    );
+    expect(started).toHaveLength(2);
+    expect(wasViolated()).toBe(true); // both fired together
+  });
+
+  it("every module call carries the bundle cache boundary index", async () => {
+    const { ctx, provider } = buildHarness();
+    const indices: Array<number | undefined> = [];
+    for (const runner of AUDIT_MODULE_RUNNERS) {
+      provider.when(
+        (req) => req.agent === runner.agentName,
+        (req) => {
+          indices.push((req as { cacheBoundaryMessageIndex?: number }).cacheBoundaryMessageIndex);
+          return cannedResponse({ passed: true, score: 85, issues: [] });
+        },
+        runner.module,
+      );
+    }
+    const agent = new AuditorAgent();
+    await agent.invoke(buildInput({ profile: "full" }), ctx);
+    expect(indices).toEqual([0, 0, 0, 0, 0]);
+  });
+});

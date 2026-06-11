@@ -275,12 +275,33 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
     // risks accidental byte divergence, which would defeat prefix caching.
     const sharedBundle = buildSharedBundle(input);
 
-    // Run modules in parallel — they don't share state. Each call goes
-    // through the same runtime so token accounting + verbose
-    // logging fire as usual.
-    const partials = await Promise.all(
-      planned.modules.map((m) => this.runModule(m, input, ctx, sharedBundle)),
-    );
+    // Spec §4.2 staggered dispatch ("1 then 4"): when the model's price
+    // metadata says cache reads are discounted, the first module runs alone
+    // (cache write), then the rest fire in parallel (cache reads). Costs
+    // one module-call of wall time; skipped for ≤2-module subsets (nothing
+    // to amortize) and when pricing is unknown (mock/local providers).
+    const pricing = ctx.runtime.cachePricing?.(ctx.route);
+    const stagger =
+      planned.modules.length >= 3
+      && pricing !== undefined
+      && pricing.cacheRead > 0
+      && pricing.cacheRead < pricing.input;
+
+    // Modules don't share state. Each call goes through the same runtime so
+    // token accounting + verbose logging fire as usual.
+    let partials: ModulePartial[];
+    if (stagger) {
+      const [first, ...rest] = planned.modules;
+      const firstPartial = await this.runModule(first!, input, ctx, sharedBundle);
+      const restPartials = await Promise.all(
+        rest.map((m) => this.runModule(m, input, ctx, sharedBundle)),
+      );
+      partials = [firstPartial, ...restPartials];
+    } else {
+      partials = await Promise.all(
+        planned.modules.map((m) => this.runModule(m, input, ctx, sharedBundle)),
+      );
+    }
 
     return this.mergeReports(partials, {
       chapterNumber: input.chapterNumber,
@@ -333,6 +354,9 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
         { role: 'user', content: buildModuleTail(runner, input, modulePrompt) },
       ],
       route: ctx.route,
+      // Spec §4.2: explicit Anthropic breakpoint after the shared bundle
+      // (= non-system message 0); other providers ignore the field.
+      cacheBoundaryMessageIndex: 0,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     });
     return parseModuleResponse(module, result.content);
