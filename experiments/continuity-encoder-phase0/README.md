@@ -114,6 +114,33 @@ mminilm-l12-int8 + 词法预筛（vs 全扫 int8）：
 - **Phase 2 蒸馏价值已量化**：目标 = AUC 0.71→0.9+、span hit@1 49%→80%+；
   标注流 = 本测试集方法论 + 管线运行期回收的 boss 判决。
 
+## 补测：gte vs Qwen3-Reranker 三问法（2026-06-11，Codex 执行 / Opus review，GPU fp32）
+
+> 案源仍是同一套 171 案，三种**问法**（transition 原版 / fact_probe 风格 / verify_proxy 风格）——
+> 是 probe/verify 任务的**问法 proxy**，不是从 L1 锚点 / edit-op 挖的真分布。
+> GPU 跑分数有效（fp32 数值 GPU≈CPU）；ms/case 与 τ 均非部署数字（int8+预筛轨另校准）。
+> 结果：results-gte-qwen3/ + eval_gte_qwen3.py。
+
+| 模型 | 问法 | hit@1 | AUC | 锚定@100% 销-recall | 诱饵分 |
+|---|---|---|---|---|---|
+| gte-mlr-base 306M/8192ctx | transition | 46.7% | 0.782 | 45.0% | 0.660 |
+| | fact_probe | 45.7% | 0.790 | **68.6%** | 0.649 |
+| | verify_proxy | 25.0% | 0.627 | 42.1% | 0.623 |
+| Qwen3-Reranker-0.6B/32k | transition | 66.3% | 0.872 | **75.7%** | ⚠️0.996 |
+| | fact_probe | 60.9% | 0.773 | 70.0% | ⚠️0.997 |
+| | verify_proxy | 71.7% | **0.958** | **86.4%** | ⚠️0.976 |
+
+- **Qwen3 三轨全面压 gte**（gte 最好成绩 68.6% < Qwen3 最差 70%），transition 销-recall 75.7%
+  还反超 minilm 生产档（64.3%）。e8 的「主押 gte / Plan B Qwen3」排序受此挑战，待 boss 重权衡。
+- **Qwen3 校准红旗**：yes/no 概率饱和（诱饵案 0.976-0.997，全超 τ）——分数门对"仅在场"类
+  完全失效，只剩锚定滤独木撑。裁决头场景缺乏目的地式确定性锚 → 饱和是真风险；
+  恰好强化 e8 ④腐蚀监督的必要性（"无证据"校准侧必须训）。
+- **gte 问法敏感**：fact_probe 问法把销-recall 从 45%→68.6%，verify_proxy 问法则崩到 0.627 AUC——
+  query 工程对 gte 是一阶变量。
+- gte「内存异常」部分澄清：CUDA peak 1.3-1.9GiB ≈ fp32 权重常驻，非泄漏；int8 行为仍待核。
+- 未做（仍挂待办）：真 probe 集（L1 exact 锚点 79 条）/ 真 verify 集（edit-op issueIds）挖掘；
+  tokenizer 字/token 实测；Qwen3 continuity-prompt 变体（脚本里有配置未跑）。
+
 ## 复现
 
 ```
@@ -121,4 +148,5 @@ python build_testset.py      # 归档挖案 → data/candidates.jsonl
 python finalize_testset.py   # 人工复审处置 → data/cases.jsonl
 python eval_encoders.py      # 三模型打分 → results/*.json（需 GPU/HF 下载）
 python analyze_results.py    # 校准/政策分析 → report/phase0-report.md
+python eval_gte_qwen3.py     # 补测：gte/Qwen3 三问法 → results-gte-qwen3/
 ```

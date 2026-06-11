@@ -1,0 +1,212 @@
+[
+  {
+    "model_key": "gte-mlr-base",
+    "query_mode": "transition",
+    "engine": "cross_encoder",
+    "model": "Alibaba-NLP/gte-multilingual-reranker-base",
+    "prompt": null,
+    "n_cases": 171,
+    "span_hit1_movement": 0.4673913043478261,
+    "span_hit3_movement": 0.75,
+    "verdict_auc": 0.7815668202764977,
+    "decoy_score": 0.6596567684462784,
+    "decoy_above_share": 0.5029239766081871,
+    "grounded_policy": {
+      "0.95": {
+        "tau_hi": 0.6381248784372301,
+        "auto_dismiss": 82,
+        "dismiss_precision": 0.9878048780487805,
+        "dismiss_recall": 0.5785714285714286,
+        "local_final_rate": 0.47953216374269003
+      },
+      "1.0": {
+        "tau_hi": 0.6600235754508006,
+        "auto_dismiss": 63,
+        "dismiss_precision": 1.0,
+        "dismiss_recall": 0.45,
+        "local_final_rate": 0.3684210526315789
+      }
+    },
+    "per_case_ms": 256.0,
+    "load_s": 4.4,
+    "cuda_peak_allocated_gib": 1.31,
+    "cuda_peak_reserved_gib": 1.55,
+    "batch_size": 16,
+    "max_length": 512
+  },
+  {
+    "model_key": "gte-mlr-base",
+    "query_mode": "fact_probe",
+    "engine": "cross_encoder",
+    "model": "Alibaba-NLP/gte-multilingual-reranker-base",
+    "prompt": null,
+    "n_cases": 171,
+    "span_hit1_movement": 0.45652173913043476,
+    "span_hit3_movement": 0.7065217391304348,
+    "verdict_auc": 0.78963133640553,
+    "decoy_score": 0.6490766706959099,
+    "decoy_above_share": 0.42105263157894735,
+    "grounded_policy": {
+      "0.95": {
+        "tau_hi": 0.6332305011472885,
+        "auto_dismiss": 96,
+        "dismiss_precision": 1.0,
+        "dismiss_recall": 0.6857142857142857,
+        "local_final_rate": 0.5614035087719298
+      },
+      "1.0": {
+        "tau_hi": 0.6332305011472885,
+        "auto_dismiss": 96,
+        "dismiss_precision": 1.0,
+        "dismiss_recall": 0.6857142857142857,
+        "local_final_rate": 0.5614035087719298
+      }
+    },
+    "per_case_ms": 292.5,
+    "load_s": 4.1,
+    "cuda_peak_allocated_gib": 1.33,
+    "cuda_peak_reserved_gib": 1.66,
+    "batch_size": 16,
+    "max_length": 512
+  },
+  {
+    "model_key": "gte-mlr-base",
+    "query_mode": "verify_proxy",
+    "engine": "cross_encoder",
+    "model": "Alibaba-NLP/gte-multilingual-reranker-base",
+    "prompt": null,
+    "n_cases": 171,
+    "span_hit1_movement": 0.25,
+    "span_hit3_movement": 0.5652173913043478,
+    "verdict_auc": 0.6269585253456221,
+    "decoy_score": 0.622532250500751,
+    "decoy_above_share": 0.42105263157894735,
+    "grounded_policy": {
+      "0.95": {
+        "tau_hi": 0.5989576976593691,
+        "auto_dismiss": 59,
+        "dismiss_precision": 1.0,
+        "dismiss_recall": 0.42142857142857143,
+        "local_final_rate": 0.34502923976608185
+      },
+      "1.0": {
+        "tau_hi": 0.5989576976593691,
+        "auto_dismiss": 59,
+        "dismiss_precision": 1.0,
+        "dismiss_recall": 0.42142857142857143,
+        "local_final_rate": 0.34502923976608185
+      }
+    },
+    "per_case_ms": 422.5,
+    "load_s": 4.1,
+    "cuda_peak_allocated_gib": 1.38,
+    "cuda_peak_reserved_gib": 1.94,
+    "batch_size": 16,
+    "max_length": 512
+  },
+  {
+    "model_key": "qwen3-reranker-0.6b",
+    "query_mode": "transition",
+    "engine": "qwen_causal_yesno",
+    "model": "Qwen/Qwen3-Reranker-0.6B",
+    "prompt": "Given a narrative continuity claim, retrieve passages that directly support, refute, or verify the claim with span-level textual evidence.",
+    "n_cases": 171,
+    "span_hit1_movement": 0.6630434782608695,
+    "span_hit3_movement": 0.8478260869565217,
+    "verdict_auc": 0.871889400921659,
+    "decoy_score": 0.9961755163553627,
+    "decoy_above_share": 0.6608187134502924,
+    "grounded_policy": {
+      "0.95": {
+        "tau_hi": 0.9362850057480346,
+        "auto_dismiss": 106,
+        "dismiss_precision": 1.0,
+        "dismiss_recall": 0.7571428571428571,
+        "local_final_rate": 0.6198830409356725
+      },
+      "1.0": {
+        "tau_hi": 0.9362850057480346,
+        "auto_dismiss": 106,
+        "dismiss_precision": 1.0,
+        "dismiss_recall": 0.7571428571428571,
+        "local_final_rate": 0.6198830409356725
+      }
+    },
+    "per_case_ms": 2075.9,
+    "load_s": 3.1,
+    "cuda_peak_allocated_gib": 1.65,
+    "cuda_peak_reserved_gib": 3.61,
+    "batch_size": 4,
+    "max_length": 2048
+  },
+  {
+    "model_key": "qwen3-reranker-0.6b",
+    "query_mode": "fact_probe",
+    "engine": "qwen_causal_yesno",
+    "model": "Qwen/Qwen3-Reranker-0.6B",
+    "prompt": "Given a narrative continuity claim, retrieve passages that directly support, refute, or verify the claim with span-level textual evidence.",
+    "n_cases": 171,
+    "span_hit1_movement": 0.6086956521739131,
+    "span_hit3_movement": 0.8152173913043478,
+    "verdict_auc": 0.772811059907834,
+    "decoy_score": 0.9968273171575148,
+    "decoy_above_share": 0.6666666666666666,
+    "grounded_policy": {
+      "0.95": {
+        "tau_hi": 0.9770226300899744,
+        "auto_dismiss": 98,
+        "dismiss_precision": 1.0,
+        "dismiss_recall": 0.7,
+        "local_final_rate": 0.5730994152046783
+      },
+      "1.0": {
+        "tau_hi": 0.9770226300899744,
+        "auto_dismiss": 98,
+        "dismiss_precision": 1.0,
+        "dismiss_recall": 0.7,
+        "local_final_rate": 0.5730994152046783
+      }
+    },
+    "per_case_ms": 2105.8,
+    "load_s": 3.3,
+    "cuda_peak_allocated_gib": 1.68,
+    "cuda_peak_reserved_gib": 3.53,
+    "batch_size": 4,
+    "max_length": 2048
+  },
+  {
+    "model_key": "qwen3-reranker-0.6b",
+    "query_mode": "verify_proxy",
+    "engine": "qwen_causal_yesno",
+    "model": "Qwen/Qwen3-Reranker-0.6B",
+    "prompt": "Given a narrative continuity claim, retrieve passages that directly support, refute, or verify the claim with span-level textual evidence.",
+    "n_cases": 171,
+    "span_hit1_movement": 0.717391304347826,
+    "span_hit3_movement": 0.8695652173913043,
+    "verdict_auc": 0.9576036866359448,
+    "decoy_score": 0.9755769099458929,
+    "decoy_above_share": 0.8245614035087719,
+    "grounded_policy": {
+      "0.95": {
+        "tau_hi": 0.8933094060543487,
+        "auto_dismiss": 121,
+        "dismiss_precision": 1.0,
+        "dismiss_recall": 0.8642857142857143,
+        "local_final_rate": 0.7076023391812866
+      },
+      "1.0": {
+        "tau_hi": 0.8933094060543487,
+        "auto_dismiss": 121,
+        "dismiss_precision": 1.0,
+        "dismiss_recall": 0.8642857142857143,
+        "local_final_rate": 0.7076023391812866
+      }
+    },
+    "per_case_ms": 2183.0,
+    "load_s": 3.2,
+    "cuda_peak_allocated_gib": 1.83,
+    "cuda_peak_reserved_gib": 4.58,
+    "batch_size": 4,
+    "max_length": 2048
+  }
+]
