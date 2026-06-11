@@ -75,6 +75,22 @@
 - 生产再省一步：锚定滤要求证据窗含目的地 token → 候选窗可以先用词法滤（目的地/主语 token 命中）
   再 rerank（通常 <20 窗），dense 预筛底座（bge-m3 2.2GB）可整个砍掉。
 
+## 管线形态实测（2026-06-11，pipeline_eval.py → report/pipeline-eval.md）
+
+> 此前所有评测都是单模型全章扫描，dense→rerank 链没实测过。本轮实测
+> 「词法预筛（候选窗 = 含目的地任一 bigram）→ int8 rerank」，回答 reranker-only 是否足够。
+
+mminilm-l12-int8 + 词法预筛（vs 全扫 int8）：
+
+- 候选窗 mean 12.5（压缩 15×）；**单 claim mean 62ms / p95 193ms**（全扫 867ms）
+- span hit@1 **68.5%**（全扫 58.7% —— 预筛剪掉干扰窗反而更准）· hit@3 89.1%
+- 锚定 + 阈值双门：grounded 116 案中 keep_warn 仅 1 例 = ch20→21 诱饵案，
+  且 minilm 只给它 0.138 分（排 91/116）——**锚定滤抓错目的地、分数门抓"仅在场"，互补成立**
+- 政策档位：**τ@100% 销-prec → 销-recall 64.3%**；放到 99.1% prec → 82.1%（多收的恰是诱饵案）
+- 词法预筛天花板：92 个 movement case 仅 1 例 gold span 完全不含目的地 token（1.1%），
+  且该案锚定滤本来就不许销 → **dense 预筛对 auto-销通道增益为零，正式裁掉**。
+  reranker-only（词法预筛 + 119MB int8 单模型）= Phase 1 生产形态。
+
 ## 诚实声明（限制）
 
 - 合成负例被锚定滤「按构造排除」（构造时即剔除含目的地 token 的章节），
