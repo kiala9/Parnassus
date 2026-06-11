@@ -307,6 +307,44 @@ describe('executeWithInstrumentation', () => {
     })
   })
 
+  it('3b. cache token classes thread through to llm.call event and result', async () => {
+    const resp = responseWithText('cached call')
+    resp.usage.cacheRead = 7
+    resp.usage.cacheWrite = 9
+    piAiMocks.complete.mockResolvedValue(resp)
+    const { bus, events } = makeBus()
+
+    const result = await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq(),
+    )
+
+    const llmCall = events.find((event) => event.type === 'llm.call')
+    expect(llmCall).toMatchObject({
+      status: 'success',
+      tokens: { prompt: 100, completion: 50, cacheRead: 7, cacheWrite: 9 },
+    })
+    expect(result).toMatchObject({
+      tokens: { prompt: 100, completion: 50, cacheRead: 7, cacheWrite: 9 },
+    })
+  })
+
+  it('3c. zero cache traffic omits cache fields (absent ≠ measured zero)', async () => {
+    piAiMocks.complete.mockResolvedValue(responseWithText('uncached call'))
+    const { bus, events } = makeBus()
+
+    await executeWithInstrumentation(providerStore, bus, undefined, baseReq())
+
+    const llmCall = events.find((event) => event.type === 'llm.call')
+    expect(llmCall?.type).toBe('llm.call')
+    if (llmCall?.type === 'llm.call') {
+      expect(llmCall.tokens).toEqual({ prompt: 100, completion: 50 })
+      expect(llmCall.tokens && 'cacheRead' in llmCall.tokens).toBe(false)
+    }
+  })
+
   it('marks length stopReason responses as degraded while preserving content', async () => {
     piAiMocks.complete.mockResolvedValue({
       ...responseWithText('partial response text'),

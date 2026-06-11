@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -271,6 +272,64 @@ describe("TokenCumulator", () => {
       next = cum.read().updatedAt;
     }
     expect(next).not.toBe(first);
+  });
+
+  it("accumulates four token classes globally and per agent/chapter", () => {
+    const cum = new TokenCumulator({ rootDir: tmp, bookId: "b" });
+    cum.attach(bus);
+    bus.emit(
+      makeLlmCall({
+        agent: "auditor",
+        chapter: 3,
+        cost: 0.01,
+        tokens: { prompt: 1000, completion: 200, cacheRead: 800, cacheWrite: 150 },
+      }),
+    );
+    const totals = cum.read();
+    expect(totals.totalPromptTokens).toBe(1000);
+    expect(totals.totalCacheReadTokens).toBe(800);
+    expect(totals.totalCacheWriteTokens).toBe(150);
+    expect(totals.perAgent.auditor?.cacheReadTokens).toBe(800);
+    expect(totals.perAgent.auditor?.cacheWriteTokens).toBe(150);
+    expect(totals.perChapter[3]?.cacheReadTokens).toBe(800);
+    expect(totals.perChapter[3]?.cacheWriteTokens).toBe(150);
+    // combined `tokens` stays prompt+completion — cache classes are
+    // separate columns, folding them in would double-count the prompt.
+    expect(totals.perAgent.auditor?.tokens).toBe(1200);
+  });
+
+  it("zero-fills cache classes when reading a pre-upgrade cost.json", () => {
+    const cum = new TokenCumulator({ rootDir: tmp, bookId: "b" });
+    cum.attach(bus);
+    bus.emit(makeLlmCall({ eventId: "legacy-1" }));
+    // Simulate a legacy file: strip the new fields from disk.
+    const onDisk = JSON.parse(readFileSync(cum.filePath(), "utf-8")) as Record<string, unknown>;
+    delete onDisk.totalCacheReadTokens;
+    delete onDisk.totalCacheWriteTokens;
+    const perAgent = onDisk.perAgent as Record<string, Record<string, unknown>>;
+    for (const entry of Object.values(perAgent)) {
+      delete entry.cacheReadTokens;
+      delete entry.cacheWriteTokens;
+    }
+    const perChapter = onDisk.perChapter as Record<string, Record<string, unknown>>;
+    for (const entry of Object.values(perChapter)) {
+      delete entry.cacheReadTokens;
+      delete entry.cacheWriteTokens;
+    }
+    writeFileSync(cum.filePath(), JSON.stringify(onDisk), "utf-8");
+
+    const totals = cum.read();
+    expect(totals.totalCacheReadTokens).toBe(0);
+    expect(totals.perAgent.writer?.cacheReadTokens).toBe(0);
+    // and a subsequent event with cache traffic accumulates cleanly
+    bus.emit(
+      makeLlmCall({
+        eventId: "new-1",
+        tokens: { prompt: 10, completion: 5, cacheRead: 40, cacheWrite: 4 },
+      }),
+    );
+    expect(cum.read().totalCacheReadTokens).toBe(40);
+    expect(cum.read().perAgent.writer?.cacheWriteTokens).toBe(4);
   });
 
   it("ignores stale costUsd field — only consumes cost (no fallback)", () => {

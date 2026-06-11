@@ -81,7 +81,14 @@ export interface AgentRuntimeResult {
   readonly sessionId: string
   readonly status?: LlmCallStatus
   readonly stopReason?: string
-  readonly tokens?: { readonly prompt: number; readonly completion: number }
+  readonly tokens?: {
+    readonly prompt: number
+    readonly completion: number
+    /** Four-class accounting: present only when the provider reported
+     *  cache traffic (absent ≠ measured zero). */
+    readonly cacheRead?: number
+    readonly cacheWrite?: number
+  }
   readonly cost?: number
 }
 

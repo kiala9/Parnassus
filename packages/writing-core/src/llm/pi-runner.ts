@@ -306,6 +306,7 @@ export async function executeWithInstrumentation(
             tokens: {
               prompt: artifacts.promptTokens,
               completion: artifacts.completionTokens,
+              ...cacheTokenFields(artifacts.usage),
             },
           }
         : {}),
@@ -614,6 +615,7 @@ export async function executeStreamWithInstrumentation(
             tokens: {
               prompt: artifacts.promptTokens,
               completion: artifacts.completionTokens,
+              ...cacheTokenFields(artifacts.usage),
             },
           }
         : {}),
@@ -840,6 +842,25 @@ function toPiAiContext(
   }
 }
 
+/**
+ * Four-class accounting (Audit Token Economy v1): surface cache token
+ * counts only when the provider actually reported cache traffic. Absent
+ * fields stay distinguishable from a measured zero (NoSilentFallback).
+ */
+function cacheTokenFields(
+  usage: UsageWithOptionalCost | undefined,
+): { cacheRead?: number; cacheWrite?: number } {
+  if (!usage) return {}
+  return {
+    ...(typeof usage.cacheRead === 'number' && usage.cacheRead > 0
+      ? { cacheRead: usage.cacheRead }
+      : {}),
+    ...(typeof usage.cacheWrite === 'number' && usage.cacheWrite > 0
+      ? { cacheWrite: usage.cacheWrite }
+      : {}),
+  }
+}
+
 function collectArtifacts(
   response: AssistantMessage,
   modelHandle: ModelHandle,
@@ -964,6 +985,7 @@ function makeLlmCallEvent(opts: {
           tokens: {
             prompt: opts.promptTokens ?? 0,
             completion: opts.completionTokens ?? 0,
+            ...cacheTokenFields(opts.usage),
           },
         }
       : {}),
