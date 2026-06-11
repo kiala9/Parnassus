@@ -48,6 +48,8 @@ describe('pipeline host full chapter run revise branch', () => {
 
     // No second gate: with no actionable issues the loop accepts immediately.
     expect(eventPayloads('event:revise-gate-pending')).toHaveLength(1)
+    // Audit Token Economy v1 audit-first order: audit straight after the
+    // draft; extract/reconcile run once in the approve path after accept.
     expect(phaseEvents()).toEqual([
       'awaiting_plan',
       'planning',
@@ -57,12 +59,14 @@ describe('pipeline host full chapter run revise branch', () => {
       'awaiting_write',
       'writing',
       'awaiting_review',
+      'awaiting_audit',
+      'auditing',
+      'awaiting_decisions',
       'awaiting_extract',
       'extracting',
       'awaiting_reconcile',
       'reconciling',
       'awaiting_audit',
-      'auditing',
       'awaiting_decisions',
       'applying',
       'completed',

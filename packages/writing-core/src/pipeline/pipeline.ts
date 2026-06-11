@@ -136,14 +136,21 @@ export class PipelineAbortError extends Error {
 export type { ComposerSource, SourceKind } from "@muses/writing-contracts";
 
 /** Execution order of the productive stages, for retry re-entry gating. */
+/**
+ * Audit Token Economy v1: audit-first critical path. Audit follows the
+ * draft directly; extract/reconcile run once in the approve path, after
+ * the revise loop settles. Resume ordinals follow this order — staged
+ * runs recorded under the pre-reorder flow may resume with a different
+ * stage-skip shape than they were staged with.
+ */
 export const STAGE_ORDER: readonly PipelinePhase[] = [
   "planning",
   "composing",
   "writing",
-  "extracting",
-  "reconciling",
   "auditing",
   "revising",
+  "extracting",
+  "reconciling",
 ];
 
 export function stageOrdinal(stage: PipelinePhase): number {
@@ -1587,6 +1594,19 @@ export class Pipeline {
     this.sm.transitionTo("awaiting_audit", "user-invoke");
   }
 
+  /**
+   * Audit Token Economy v1: approve-path reconcile parks at awaiting_audit
+   * (reconciling → awaiting_audit is the table's auto edge); this returns
+   * the cycle to the decision point with the proposal in hand so the CA
+   * sidecar/release gate and approve() run with unchanged preconditions.
+   *
+   * Pre: phase === awaiting_audit (right after the approve-path reconcile).
+   * Post: phase === awaiting_decisions.
+   */
+  returnToDecisions(): void {
+    this.sm.transitionTo("awaiting_decisions", "auto");
+  }
+
   // -------------------------------------------------------------------------
   // Stage methods (each transitions the state machine + invokes an agent)
   // -------------------------------------------------------------------------
@@ -2824,20 +2844,20 @@ export class Pipeline {
   loadRevisionSnapshot(snapshot: {
     chapterText: string;
     extractorCandidates?: unknown;
-    proposal: unknown;
+    /** Audit Token Economy v1: rounds no longer carry a proposal (extract/
+     * reconcile run once in the approve path); absent → pendingProposal is
+     * cleared and re-derived at approve time. */
+    proposal?: unknown;
     audit: AuditReport;
     continuity?: ContinuityAuditReview;
   }): void {
     this.latestChapterText = snapshot.chapterText;
     this.latestExtractorCandidates = snapshot.extractorCandidates;
-    this.pendingProposal = snapshot.proposal as StatePatchProposal;
+    this.pendingProposal = snapshot.proposal as StatePatchProposal | undefined;
     this.pendingAudit = snapshot.audit;
-    this.clearPendingContinuityGate();
-    // Restore this draft's continuity gate (issues + acceptances) if it had one,
-    // so 回到上一稿/最优稿 brings the gate back instead of dropping it.
-    if (snapshot.continuity !== undefined) {
-      this.pendingContinuityAudit = snapshot.continuity;
-    }
+    // Component 5 v3: the 大CA verdict is range-scoped (candidate-blind) —
+    // it survives round restores untouched. Pre-v3 snapshots carried a
+    // per-round `continuity` review; that field is ignored now.
     this.sm.forceTo("awaiting_decisions", { chapter: this.chapter() });
   }
 

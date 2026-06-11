@@ -94,3 +94,25 @@ describe("PipelineStateMachine", () => {
     expect(sm.snapshot().chapter).toBe(5);
   });
 });
+
+describe("Audit Token Economy v1: audit-first edges", () => {
+  const makeAtPhase = (initialPhase: Parameters<PipelineStateMachine["transitionTo"]>[0]) =>
+    new PipelineStateMachine({ bus: new EventBus(), bookId: "book-1", initialPhase });
+
+  it("allows the approve-path prep: awaiting_decisions -> awaiting_extract (user-invoke)", () => {
+    const sm = makeAtPhase("awaiting_decisions");
+    sm.transitionTo("awaiting_extract", "user-invoke");
+    expect(sm.phase()).toBe("awaiting_extract");
+  });
+
+  it("allows the approve-path return: awaiting_audit -> awaiting_decisions (auto)", () => {
+    const sm = makeAtPhase("awaiting_audit");
+    sm.transitionTo("awaiting_decisions", "auto");
+    expect(sm.phase()).toBe("awaiting_decisions");
+  });
+
+  it("still forbids awaiting_extract -> revising", () => {
+    const sm = makeAtPhase("awaiting_extract");
+    expect(() => sm.transitionTo("revising", "user-invoke")).toThrow(/Illegal/);
+  });
+});

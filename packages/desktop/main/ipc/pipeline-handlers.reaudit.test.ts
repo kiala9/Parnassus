@@ -911,8 +911,13 @@ type FullChapterPipeline = {
   applyStagedOutlineDelta: ReturnType<typeof vi.fn>
   compose: ReturnType<typeof vi.fn>
   write: ReturnType<typeof vi.fn>
+  auditOnly: ReturnType<typeof vi.fn>
+  returnToDecisions: ReturnType<typeof vi.fn>
   audit: ReturnType<typeof vi.fn>
   revise: ReturnType<typeof vi.fn>
+  verificationScope: ReturnType<typeof vi.fn>
+  installSynthesizedAudit: ReturnType<typeof vi.fn>
+  loadRevisionSnapshot: ReturnType<typeof vi.fn>
 }
 
 function nonBlankRuntimeState() {
@@ -1353,6 +1358,12 @@ function makeFullChapterPipeline(options: {
       transitionTo('awaiting_audit')
       return result
     }),
+    auditOnly: vi.fn(() => {
+      transitionTo('awaiting_audit')
+    }),
+    returnToDecisions: vi.fn(() => {
+      transitionTo('awaiting_decisions')
+    }),
     audit: vi.fn(async (input: unknown, signal?: AbortSignal) => {
       transitionTo('auditing')
       const result = options.audit
@@ -1652,13 +1663,15 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(store.readMeta(runId).status).toBe("completed");
     const kinds = store.readCheckpoints(runId).map((c) => c.productKind);
+    // Component 5 v3 audit-first order: audit checkpoints before the
+    // post-accept extraction 后处理.
     expect(kinds).toEqual([
       "plan",
       "composer-context",
       "chapter-draft",
+      "audit-report",
       "extractor-output",
       "reconciler-proposal",
-      "audit-report",
     ]);
     const events = store.readEvents(runId).filter((e) => e.type === "checkpoint-written");
     expect(events).toHaveLength(6);
@@ -1679,16 +1692,18 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await resolveReviseGate(null, { runId, action: "skip" })
     await waitForRunEnded()
 
+    // v3: the round-1 大CA launch is candidate-blind — no proposal exists
+    // yet, so the token is text-hash based with the placeholder proposalId.
     expect(pipeline.setCurrentCandidateToken).toHaveBeenCalledWith(
       expect.objectContaining({
         runId,
         chapterIndex: 12,
-        proposalId: "p1",
+        proposalId: "unknown-proposal",
       }),
     )
     expect(pipeline.preselectAuditDecision).toHaveBeenCalledWith(
       "approve",
-      expect.objectContaining({ runId, chapterIndex: 12, proposalId: "p1" }),
+      expect.objectContaining({ runId, chapterIndex: 12, proposalId: "unknown-proposal" }),
     )
     expect(pipeline.runContinuitySidecar).toHaveBeenCalledOnce()
     expect(pipeline.runContinuityGate).not.toHaveBeenCalled()
@@ -1841,7 +1856,8 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
 
     expect(pipeline.confirmPendingAfterCaSettle).toHaveBeenCalledWith(
-      expect.objectContaining({ runId, chapterIndex: 12, proposalId: 'p1' }),
+      // v3 candidate-blind token: no proposal at sidecar launch time
+      expect.objectContaining({ runId, chapterIndex: 12, proposalId: 'unknown-proposal' }),
     )
     expect(store.readMeta(runId).status).toBe("completed")
   })
@@ -1864,19 +1880,16 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await resolveReviseGate(null, { runId, action: "run" })
     await waitForNthReviseGatePending(2)
 
-    const continuityBroadcasts = () =>
-      fakeBroadcast.mock.calls
-        .filter((c) => c[1] === 'event:continuity-audit-gate')
-        .map((c) => c[2] as RendererEvents['event:continuity-audit-gate'])
-    const beforeCount = continuityBroadcasts().length
-
-    // Revert must re-broadcast the (now cleared) continuity gate so the renderer
-    // drops any stale gate instead of leaving a ghost with a dead 接受风险.
+    // Component 5 v3: the 大CA verdict is range-scoped and candidate-blind —
+    // a round revert neither clears nor restores it, so no ghost-clearing
+    // broadcast is needed (or sent). The gate simply re-pends on the
+    // restored round.
     await resolveReviseGate(null, { runId, action: "revert" })
     await waitForNthReviseGatePending(3)
 
-    const afterRevert = continuityBroadcasts().slice(beforeCount)
-    expect(afterRevert.some((p) => p?.pending == null)).toBe(true)
+    expect(pipeline.loadRevisionSnapshot).toHaveBeenCalled()
+    const latestGate = findLastBroadcastPayload('event:revise-gate-pending')
+    expect(latestGate).toMatchObject({ runId, continuitySettled: true })
   })
 
   it("restores the accepted continuity review after revert", async () => {
@@ -1980,15 +1993,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseCall(pipeline)
     await waitForNthReviseGatePending(3)
 
+    // Component 5 v3: continuity reviews are range-scoped — no per-round
+    // continuity-review checkpoints are written anymore.
     const continuityCheckpoint = store.readCheckpoints(runId).find((checkpoint) =>
       checkpoint.productKind === 'continuity-review'
     )
-    expect(continuityCheckpoint).toBeDefined()
-    const archivedReview = store.readCheckpointProduct(
-      runId,
-      continuityCheckpoint!.productRef,
-    ) as ContinuityAuditReview
-    expect(archivedReview.acceptances.some((acceptance) => acceptance.issueId === 'ci-1')).toBe(true)
+    expect(continuityCheckpoint).toBeUndefined()
 
     await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
     await waitForRunEnded()
@@ -2017,9 +2027,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "revert" })
     await waitForNthReviseGatePending(2)
 
+    // v3: revert does not resurrect per-round continuity state — the range
+    // verdict lives outside rounds, and this takeover (CA no longer due)
+    // carries no pending continuity gate at all.
     const gate = findLastBroadcastPayload('event:continuity-audit-gate')
     const pending = gate?.pending as { acceptances?: { issueId: string }[] } | undefined
-    expect(pending?.acceptances?.some((acceptance) => acceptance.issueId === 'ci-1')).toBe(true)
+    expect(pending?.acceptances?.some((acceptance) => acceptance.issueId === 'ci-1') ?? false).toBe(false)
 
     await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
     await waitForRunEnded()
@@ -2222,11 +2235,18 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pipeline.requestContinuityReauditForNextCandidate).toHaveBeenCalledOnce()
 
     await waitForNthReviseGatePending(2)
-    expect(pipeline.consumeContinuityReauditRequest).toHaveBeenCalled()
-    expect(sidecarCalls).toBeGreaterThanOrEqual(2)
+    // Component 5 v3: the forced re-audit is NOT honored mid-loop (fresh
+    // preflight signals only exist post-extraction) — the round-1 sidecar
+    // call is still the only one at gate #2.
+    expect(sidecarCalls).toBe(1)
 
     await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
     await waitForRunEnded()
+
+    // The post-accept verification pass consumes the forced request and
+    // re-runs 大CA against the final candidate.
+    expect(pipeline.consumeContinuityReauditRequest).toHaveBeenCalled()
+    expect(sidecarCalls).toBeGreaterThanOrEqual(2)
   })
 
   it("rejects delegation for info-level continuity issues", async () => {
@@ -2336,6 +2356,23 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       selectedIssueIds: ['ca-revise:ca-sidecar-blocked:ci-sidecar'],
     })
 
+    // Component 5 v3: the forced re-audit runs in the post-accept
+    // verification pass — accept first, then the new review parks the run.
+    await waitForReviseCall(pipeline)
+    expect(sidecarCalls).toBe(1)
+    // gate#2 registration races the broadcast counter — poll the skip until
+    // the fresh resolver exists.
+    let skipped = false
+    for (let i = 0; i < 100 && !skipped; i += 1) {
+      try {
+        await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+        skipped = true
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    }
+    expect(skipped).toBe(true)
+
     await waitForContinuityGateReview('ca-after-revise')
     const pending = findLastBroadcastPayload('event:continuity-audit-gate')
       ?.pending as ContinuityAuditReview
@@ -2348,8 +2385,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       issueId: 'ci-after',
       note: 'accepted new blocker for test cleanup',
     })
-    await waitForReviseGateContinuitySettled()
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
     await waitForRunEnded()
   })
 
@@ -2457,7 +2493,8 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
 
     expect(pipeline.confirmPendingAfterCaSettle).toHaveBeenCalledWith(
-      expect.objectContaining({ runId, chapterIndex: 12, proposalId: 'p1' }),
+      // v3 candidate-blind token: no proposal at sidecar launch time
+      expect.objectContaining({ runId, chapterIndex: 12, proposalId: 'unknown-proposal' }),
     )
     expect(store.readMeta(runId).status).toBe('completed')
   })
@@ -4317,7 +4354,24 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     await waitForNthReviseGatePending(2)
+    const continuityBroadcastsBeforeSkip = fakeBroadcast.mock.calls
+      .filter((call) => call[1] === 'event:continuity-audit-gate').length
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    // v3: the delegated patch's forced re-audit runs in the post-accept
+    // verification pass; the mock sidecar re-parks the blocked review —
+    // settle it to release the run.
+    for (let i = 0; i < 100; i += 1) {
+      const count = fakeBroadcast.mock.calls
+        .filter((call) => call[1] === 'event:continuity-audit-gate').length
+      if (count > continuityBroadcastsBeforeSkip) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    await handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'accept-issue',
+      issueId: 'ci-sidecar',
+    })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
     await waitForRunEnded()
   })
 
@@ -4420,7 +4474,22 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(reviseInput.issues?.[0]?.continuityPatchContext).toBeUndefined()
 
     await waitForNthReviseGatePending(2)
+    const continuityBroadcastsBeforeSkip = fakeBroadcast.mock.calls
+      .filter((call) => call[1] === 'event:continuity-audit-gate').length
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    // v3: settle the post-accept verification gate to release the run.
+    for (let i = 0; i < 100; i += 1) {
+      const count = fakeBroadcast.mock.calls
+        .filter((call) => call[1] === 'event:continuity-audit-gate').length
+      if (count > continuityBroadcastsBeforeSkip) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    await handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'accept-issue',
+      issueId: 'ci-sidecar',
+    })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
     await waitForRunEnded()
   })
 

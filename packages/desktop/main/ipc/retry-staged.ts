@@ -153,6 +153,8 @@ export function buildResumeFromCheckpoints(
     }
   };
 
+  // Component 5 v3 audit-first order: planning → composing → writing →
+  // auditing → revising → (post-accept) extracting → reconciling.
   switch (fromStage) {
     case "planning":
       break;
@@ -163,28 +165,28 @@ export function buildResumeFromCheckpoints(
       need(planProduct?.body !== undefined, "plan");
       need(composerProduct !== undefined, "composer-context");
       break;
-    case "extracting":
-      need(planProduct?.body !== undefined, "plan");
-      need(composerProduct !== undefined, "composer-context");
-      need(writerProduct?.chapterText !== undefined, "chapter-draft");
-      break;
-    case "reconciling":
-      need(planProduct?.body !== undefined, "plan");
-      need(composerProduct !== undefined, "composer-context");
-      need(writerProduct?.chapterText !== undefined, "chapter-draft");
-      need(extractorProduct !== undefined, "extractor-output");
-      break;
     case "auditing":
       need(planProduct?.body !== undefined, "plan");
       need(composerProduct !== undefined, "composer-context");
       need(writerProduct?.chapterText !== undefined, "chapter-draft");
-      need(extractorProduct !== undefined, "extractor-output");
-      need(reconcilerProduct !== undefined, "reconciler-proposal");
       break;
     case "revising":
       need(planProduct?.body !== undefined, "plan");
       need(writerProduct?.chapterText !== undefined, "chapter-draft");
       need(auditProduct !== undefined, "audit-report");
+      break;
+    case "extracting":
+      need(planProduct?.body !== undefined, "plan");
+      need(composerProduct !== undefined, "composer-context");
+      need(writerProduct?.chapterText !== undefined, "chapter-draft");
+      need(auditProduct !== undefined, "audit-report");
+      break;
+    case "reconciling":
+      need(planProduct?.body !== undefined, "plan");
+      need(composerProduct !== undefined, "composer-context");
+      need(writerProduct?.chapterText !== undefined, "chapter-draft");
+      need(auditProduct !== undefined, "audit-report");
+      need(extractorProduct !== undefined, "extractor-output");
       break;
     default:
       throw new Error(`retry: stage "${fromStage}" is not retriable`);
@@ -204,17 +206,14 @@ export function buildResumeFromCheckpoints(
       rehydrate.chapterText = writerProduct.chapterText;
     }
   }
-  if (fromStage === "reconciling" || fromStage === "auditing") {
+  if (fromStage === "reconciling") {
     if (extractorProduct !== undefined) {
       rehydrate.extractorCandidates = extractorProduct;
     }
   }
-  if (fromStage === "auditing") {
-    if (reconcilerProduct !== undefined) {
-      rehydrate.reconcilerProposal = reconcilerProduct;
-    }
-  }
-  if (fromStage === "revising") {
+  // v3: a retry from auditing re-derives extract/reconcile in the
+  // post-accept 后处理 — no candidates/proposal rehydration needed there.
+  if (fromStage === "revising" || fromStage === "extracting" || fromStage === "reconciling") {
     if (auditProduct !== undefined) {
       rehydrate.auditReport = auditProduct;
     }
