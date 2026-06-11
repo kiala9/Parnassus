@@ -152,7 +152,7 @@ export const AUDIT_MODULE_RUNNERS: ReadonlyArray<AuditModuleRunner> = [
     module: "continuity",
     agentName: "auditor-continuity",
     promptFileName: "audit-continuity",
-    promptVersion: "0.2.0",
+    promptVersion: "0.2.1",
     needsStyleBaseline: false,
   },
   {

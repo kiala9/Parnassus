@@ -63,25 +63,27 @@ describe("loadPrompt", () => {
   // file basename (`audit-<module>`).
   // -------------------------------------------------------------------------
   it.each([
-    ["auditor-prose-surface", "audit-prose-surface"],
-    ["auditor-memo-compliance", "audit-memo-compliance"],
-    ["auditor-continuity", "audit-continuity"],
-    ["auditor-structural", "audit-structural"],
-    ["auditor-fair-play", "audit-fair-play"],
+    // 0.2.0: module prompts became user-tail instructions; shared rules
+    // moved to audit-framework.md (Audit Token Economy v1).
+    // continuity 0.2.1: dimension-ownership clarification added after the
+    // 2026-06-12 detection regression review.
+    ["auditor-prose-surface", "audit-prose-surface", "0.2.0"],
+    ["auditor-memo-compliance", "audit-memo-compliance", "0.2.0"],
+    ["auditor-continuity", "audit-continuity", "0.2.1"],
+    ["auditor-structural", "audit-structural", "0.2.0"],
+    ["auditor-fair-play", "audit-fair-play", "0.2.0"],
   ])(
     "loads auditor sub-module %s from %s.md with fileName override",
-    (agent, fileName) => {
+    (agent, fileName, version) => {
       const ref: PromptRef = {
         agent: agent as PromptRef["agent"],
         language: "zh",
         domain: "webnovel",
-        // 0.2.0: module prompts became user-tail instructions; shared rules
-        // moved to audit-framework.md (Audit Token Economy v1).
-        version: "0.2.0",
+        version,
       };
       const loaded = loadPrompt(ref, { fileName });
       expect(loaded.frontmatter.agent).toBe(agent);
-      expect(loaded.frontmatter.version).toBe("0.2.0");
+      expect(loaded.frontmatter.version).toBe(version);
       expect(loaded.frontmatter.language).toBe("zh");
       expect(loaded.systemPrompt.length).toBeGreaterThan(200);
       // Each module prompt must self-identify its module name in the body so
