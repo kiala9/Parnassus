@@ -4902,6 +4902,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   margin-left: auto;
   display: inline-flex;
   align-items: center;
+  gap: 6px;
 }
 .tx-boards-status {
   font: 400 11px var(--font-sans);
@@ -4932,15 +4933,15 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-color: var(--brand);
   background: var(--surface-hover-strong);
 }
+/* lives in the BoardStrip trailing slot (UI batch 2026-06-12) — same row
+   as the board tabs, right-aligned next to the status pill */
 .tx-back-to-live {
-  align-self: flex-start;
-  margin: 6px 10px 0;
   font: 500 11px var(--font-sans);
   color: var(--brand);
   background: var(--surface-hover);
   border: 1px solid var(--border);
   border-radius: var(--r-pill);
-  padding: 4px 10px;
+  padding: 2px 9px;
   cursor: pointer;
 }
 .tx-back-to-live:hover {

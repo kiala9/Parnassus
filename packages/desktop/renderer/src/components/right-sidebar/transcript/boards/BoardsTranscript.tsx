@@ -67,26 +67,28 @@ export function BoardsTranscript({
 
   return (
     <div className="tx-boards">
-      {showBackToLive && (
-        <button
-          type="button"
-          className="tx-back-to-live"
-          onClick={() => {
-            setSelectedAttemptId(null)
-            setScrollTarget(null)
-            dispatch({ type: 'back-to-live', liveBoard: view.camera.liveBoard })
-          }}
-        >
-          回到直播
-        </button>
-      )}
       <BoardStrip
         active={camera.board}
         onUserSwipe={(board) => dispatch({ type: 'user-gesture', board })}
         trailing={
-          <span className={`tx-boards-status is-${view.status}`} title={`第 ${pad4(view.chapter)} 章`}>
-            {statusLabel(view.status)}
-          </span>
+          <>
+            {showBackToLive && (
+              <button
+                type="button"
+                className="tx-back-to-live"
+                onClick={() => {
+                  setSelectedAttemptId(null)
+                  setScrollTarget(null)
+                  dispatch({ type: 'back-to-live', liveBoard: view.camera.liveBoard })
+                }}
+              >
+                回到直播
+              </button>
+            )}
+            <span className={`tx-boards-status is-${view.status}`} title={`第 ${pad4(view.chapter)} 章`}>
+              {statusLabel(view.status)}
+            </span>
+          </>
         }
         children={{
           plan: <PlanBoard blocks={view.plan.blocks} live={live} />,
