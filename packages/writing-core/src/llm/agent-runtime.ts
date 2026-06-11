@@ -55,10 +55,15 @@ export interface AgentRuntime {
   cachePricing?(route: ResolvedRoute): AgentCachePricing | undefined
 }
 
-/** Per-token prices (USD/MTok) for the cache gate. */
+/** Per-token prices (USD/MTok) for the cache gate, plus the transport the
+ * route resolves to. The 2026-06-12 regression run showed auto-cache
+ * providers (DeepSeek) build cache entries asynchronously — too slowly to be
+ * hittable within one audit — so staggering only pays on transports with
+ * explicit, synchronously-available cache breakpoints (anthropic-messages). */
 export interface AgentCachePricing {
   readonly input: number
   readonly cacheRead: number
+  readonly api: 'openai-completions' | 'openai-responses' | 'openai-codex-responses' | 'anthropic-messages'
 }
 
 /** pi-ai supported thinking levels. Mirror of pi-ai's `ThinkingLevel`.
@@ -204,7 +209,7 @@ export class PiAiAgentRuntime implements AgentRuntime {
       ) {
         return undefined
       }
-      return { input: cost.input, cacheRead: cost.cacheRead }
+      return { input: cost.input, cacheRead: cost.cacheRead, api: handle.api }
     } catch {
       // allow-silent-fallback: pricing metadata is an optimization input —
       // "unknown" must degrade to "don't stagger", never break the audit.

@@ -826,7 +826,9 @@ describe("AuditorAgent.invoke — explicit modules subset", () => {
 // ---------------------------------------------------------------------------
 
 describe("AuditorAgent.invoke — staggered dispatch", () => {
-  function buildStaggerHarness(pricing: { input: number; cacheRead: number } | undefined) {
+  function buildStaggerHarness(
+    pricing: { input: number; cacheRead: number; api: string } | undefined,
+  ) {
     const { ctx, provider, bus } = buildHarness();
     const started: string[] = [];
     let firstResolved = false;
@@ -859,12 +861,30 @@ describe("AuditorAgent.invoke — staggered dispatch", () => {
     return { ctx: staggerCtx, bus, started, wasViolated: () => violation };
   }
 
-  it("runs 1-then-4 when cache reads are discounted", async () => {
-    const { ctx, started, wasViolated } = buildStaggerHarness({ input: 3, cacheRead: 0.3 });
+  it("runs 1-then-4 on anthropic-messages when cache reads are discounted", async () => {
+    const { ctx, started, wasViolated } = buildStaggerHarness({
+      input: 3,
+      cacheRead: 0.3,
+      api: "anthropic-messages",
+    });
     const agent = new AuditorAgent();
     await agent.invoke(buildInput({ profile: "full" }), ctx);
     expect(started).toHaveLength(5);
     expect(wasViolated()).toBe(false); // no sibling started before #1 resolved
+  });
+
+  it("runs in parallel on auto-cache transports even with discounted reads", async () => {
+    // 2026-06-12 regression run: DeepSeek's async cache writes never became
+    // hittable within one audit — staggering there pays latency for nothing.
+    const { ctx, started, wasViolated } = buildStaggerHarness({
+      input: 3,
+      cacheRead: 0.3,
+      api: "openai-completions",
+    });
+    const agent = new AuditorAgent();
+    await agent.invoke(buildInput({ profile: "full" }), ctx);
+    expect(started).toHaveLength(5);
+    expect(wasViolated()).toBe(true); // siblings started while #1 pending
   });
 
   it("runs all modules in parallel when pricing is unknown", async () => {
@@ -876,14 +896,22 @@ describe("AuditorAgent.invoke — staggered dispatch", () => {
   });
 
   it("runs in parallel when cache reads are not discounted", async () => {
-    const { ctx, wasViolated } = buildStaggerHarness({ input: 3, cacheRead: 3 });
+    const { ctx, wasViolated } = buildStaggerHarness({
+      input: 3,
+      cacheRead: 3,
+      api: "anthropic-messages",
+    });
     const agent = new AuditorAgent();
     await agent.invoke(buildInput({ profile: "full" }), ctx);
     expect(wasViolated()).toBe(true);
   });
 
   it("does not stagger ≤2-module subsets", async () => {
-    const { ctx, started, wasViolated } = buildStaggerHarness({ input: 3, cacheRead: 0.3 });
+    const { ctx, started, wasViolated } = buildStaggerHarness({
+      input: 3,
+      cacheRead: 0.3,
+      api: "anthropic-messages",
+    });
     const agent = new AuditorAgent();
     await agent.invoke(
       buildInput({ modules: ["prose-surface", "structural"] }),

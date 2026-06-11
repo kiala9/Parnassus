@@ -194,7 +194,12 @@ if (!["auto", "force", "off"].includes(staggerMode)) {
 }
 if (staggerMode !== "auto") {
   const base = runtimeBundle.runtime;
-  const forced = staggerMode === "force" ? { input: 1, cacheRead: 0.1 } : undefined;
+  // force pretends an explicit-breakpoint route: since the 2026-06-12 run the
+  // product gate staggers on anthropic-messages only (auto-cache providers'
+  // async writes never became hittable within one audit).
+  const forced = staggerMode === "force"
+    ? { input: 1, cacheRead: 0.1, api: "anthropic-messages" }
+    : undefined;
   runtimeBundle.runtime = {
     execute: (req) => base.execute(req),
     stream: (req, callbacks) => base.stream(req, callbacks),
@@ -213,9 +218,13 @@ if (staggerMode !== "auto") {
     temperature: 0.2,
   };
   const pricing = runtimeBundle.runtime.cachePricing?.(probeRoute);
-  const engaged = pricing !== undefined && pricing.cacheRead > 0 && pricing.cacheRead < pricing.input;
+  const engaged =
+    pricing !== undefined &&
+    pricing.api === "anthropic-messages" &&
+    pricing.cacheRead > 0 &&
+    pricing.cacheRead < pricing.input;
   console.error(
-    `[stagger] mode=${staggerMode} pricing=${pricing ? `in=${pricing.input}/cacheRead=${pricing.cacheRead}` : "unknown"}` +
+    `[stagger] mode=${staggerMode} pricing=${pricing ? `in=${pricing.input}/cacheRead=${pricing.cacheRead}/api=${pricing.api}` : "unknown"}` +
       ` → ${engaged ? "ENGAGED (1-then-N)" : "OFF (all modules parallel)"}`,
   );
 }

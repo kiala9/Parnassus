@@ -60,17 +60,22 @@ money and is boss/Opus-assisted — do NOT run it autonomously.**
 
 ## Stagger / cache caveats (learned from the 2026-06-12 real run)
 
-- **The stagger gate keys on pi-ai's model catalog pricing.** Models the
-  catalog doesn't know (e.g. `deepseek-v4-flash` on pi-ai 0.74.2, or any
-  model run through a mismatched `--preset`) resolve to zero cost → the
-  gate stays closed → all 5 modules fire in parallel. Providers with
-  *async* cache writes (DeepSeek) then miss every intra-audit cache hit:
-  cold-run `cacheRead = 0` even though the shared bundle is byte-identical.
-  Pass **`--stagger force`** on the NEW side to measure the intended
-  economics; the run log prints `[stagger] … ENGAGED/OFF` so a silent
-  catalog miss can't hide. (Old shape has per-module system prompts at
-  position 0, so it has no intra-audit sharing to lose — `--stagger` is a
-  no-op there in practice.)
+- **The stagger gate is anthropic-messages-only since 2026-06-12.** The
+  cold-force run (fresh chapters 4-5, `--stagger force`, DeepSeek) proved
+  auto-cache providers build entries *asynchronously*: modules 2-5 missed
+  the bundle module 1 had just written (per-chapter cacheRead = exactly
+  4×640 = the cross-chapter shared header, none of the 4.3K bundle), while
+  re-runs ≥5 min later hit ~99%. So staggering on auto-cache transports
+  pays one module-call of latency for nothing, and the product gate now
+  also requires `pricing.api === 'anthropic-messages'` (explicit
+  breakpoints are hittable as soon as call 1 completes). `--stagger force`
+  pretends an anthropic route so the dispatch path itself stays testable
+  anywhere. Also note the gate keys on pi-ai's model catalog pricing:
+  models the catalog doesn't know (e.g. `deepseek-v4-flash` on pi-ai
+  0.74.2) resolve to zero cost and the gate stays closed regardless — the
+  run log prints `[stagger] … ENGAGED/OFF` so neither cause can hide.
+  (Old shape has per-module system prompts at position 0, so it has no
+  intra-audit sharing to lose — `--stagger` is a no-op there in practice.)
 - **Provider-side prefix caches persist across runs and labels.** A second
   invocation of the same chapters arrives warm (the 2026-06-12 `-b` labels
   ran at ~99% cacheRead on both shapes). For clean cold-start numbers use

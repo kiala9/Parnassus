@@ -275,15 +275,21 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
     // risks accidental byte divergence, which would defeat prefix caching.
     const sharedBundle = buildSharedBundle(input);
 
-    // Spec §4.2 staggered dispatch ("1 then 4"): when the model's price
-    // metadata says cache reads are discounted, the first module runs alone
+    // Spec §4.2 staggered dispatch ("1 then 4"): the first module runs alone
     // (cache write), then the rest fire in parallel (cache reads). Costs
     // one module-call of wall time; skipped for ≤2-module subsets (nothing
     // to amortize) and when pricing is unknown (mock/local providers).
+    // Anthropic-only: the 2026-06-12 regression run proved auto-cache
+    // providers (DeepSeek) build entries asynchronously — modules 2-5 missed
+    // the bundle module 1 had just written (cacheRead = cross-chapter header
+    // only) — so staggering there pays latency for nothing. Anthropic's
+    // explicit breakpoints (cacheBoundaryMessageIndex) are hittable as soon
+    // as the first call completes.
     const pricing = ctx.runtime.cachePricing?.(ctx.route);
     const stagger =
       planned.modules.length >= 3
       && pricing !== undefined
+      && pricing.api === 'anthropic-messages'
       && pricing.cacheRead > 0
       && pricing.cacheRead < pricing.input;
 
