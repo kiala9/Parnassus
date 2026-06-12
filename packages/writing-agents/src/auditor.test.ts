@@ -17,6 +17,7 @@ import {
   EventBus,
 } from "@muses/writing-core";
 import {
+  AUDIT_MODULE_TO_CATEGORY,
   type AuditIssue,
   type AuditModule,
   type ChapterTag,
@@ -937,5 +938,33 @@ describe("AuditorAgent.invoke — staggered dispatch", () => {
     const agent = new AuditorAgent();
     await agent.invoke(buildInput({ profile: "full" }), ctx);
     expect(indices).toEqual([0, 0, 0, 0, 0]);
+  });
+});
+
+describe("Re-audit Strictness Fix: majorCategory stamp", () => {
+  it("stamps majorCategory from the module on every parsed issue", async () => {
+    const { ctx, provider } = buildHarness();
+    const perModule: Partial<Record<AuditModule, string>> = {};
+    for (const runner of AUDIT_MODULE_RUNNERS) {
+      perModule[runner.module] = cannedResponse({
+        passed: true,
+        score: 80,
+        issues: [{
+          id: `i-${runner.module}`,
+          severity: "warn",
+          dimension: "d",
+          description: "x",
+          // deliberately NO majorCategory — the parse layer must stamp it
+        }],
+      });
+    }
+    wireAllModules(provider, perModule);
+    const agent = new AuditorAgent();
+    const report = await agent.invoke(buildInput({ profile: "full" }), ctx);
+    expect(report.issues).toHaveLength(5);
+    for (const issue of report.issues) {
+      expect(issue.module).toBeDefined();
+      expect(issue.majorCategory).toBe(AUDIT_MODULE_TO_CATEGORY[issue.module!]);
+    }
   });
 });

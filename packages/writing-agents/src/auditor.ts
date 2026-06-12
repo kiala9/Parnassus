@@ -23,6 +23,7 @@
  */
 
 import {
+  AUDIT_MODULE_TO_CATEGORY,
   AuditIssueSchema,
   type AgentName,
   type AuditIssue,
@@ -503,9 +504,14 @@ function parseModuleResponse(
   for (const item of rawIssues) {
     const result = AuditIssueSchema.safeParse(item);
     if (!result.success) continue; // skip malformed issues (loose-parse contract)
-    // Stamp the module name regardless of what the LLM wrote, so a module
-    // CAN'T accidentally claim issues belong to a different module.
-    issues.push({ ...result.data, module });
+    // Stamp module AND majorCategory regardless of what the LLM wrote —
+    // module identity is decided by dispatch, not by the model, and the
+    // category is the verification-level signal (Re-audit Strictness Fix).
+    issues.push({
+      ...result.data,
+      module,
+      majorCategory: AUDIT_MODULE_TO_CATEGORY[module],
+    });
   }
 
   const scoreRaw = parsed.overall_score;
