@@ -5191,7 +5191,10 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-radius: 50%;
   /* flat wooden bead: no glossy highlight, just solid color + shadow */
   background: var(--color-panel-muted);
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+  box-shadow: 
+    0 0 0 1px rgba(0, 0, 0, 0.8), 
+    0 2px 4px rgba(0, 0, 0, 0.4), 
+    inset 0 1px 1px rgba(255, 255, 255, 0.08);
 }
 /* the draft being read: flat terracotta clay surface with one faint
    top-to-bottom falloff and a thin deeper edge — same shadow family
@@ -5215,7 +5218,10 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   width: 10px;
   height: 10px;
   background: color-mix(in srgb, var(--brand) 70%, #d47a61 30%);
-  box-shadow: 0 6px 12px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+  box-shadow: 
+    0 0 0 1px rgba(0, 0, 0, 0.8), 
+    0 3px 6px rgba(0, 0, 0, 0.5), 
+    inset 0 1px 1px rgba(255, 255, 255, 0.2);
 }
 .tx-bamboo-slip.is-working {
   color: var(--brand);
