@@ -5094,7 +5094,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   /* centered when the rail has slack; falls back to start when overflowing
      so horizontal scroll still reaches bamboo slip 一 */
   justify-content: safe center;
-  gap: 2px;
+  gap: 4px;
   flex: 1;
   min-width: 0;
   height: 84px;
