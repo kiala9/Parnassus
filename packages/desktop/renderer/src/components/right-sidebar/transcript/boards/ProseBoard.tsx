@@ -151,9 +151,9 @@ export function ProseBoard({
         <div className="tx-draft-head" aria-label="稿次轨道">
           <div className="tx-draft-badge">
             <span className="tx-draft-stack" aria-hidden="true">
-              <i /><i /><i />
+              <i /><i /><i /><i />
             </span>
-            <span className="tx-draft-meta">
+            <span className="tx-draft-card">
               <span className="tx-draft-current">
                 稿 <b>{viewportIdx >= 0 ? viewportIdx + 1 : '—'}</b>
               </span>
@@ -167,7 +167,7 @@ export function ProseBoard({
             disabled={effectiveIdx <= 0}
             onClick={() => stepTo(-1)}
           >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M15 18l-6-6 6-6" />
             </svg>
           </button>
@@ -193,7 +193,7 @@ export function ProseBoard({
             disabled={effectiveIdx < 0 || effectiveIdx >= prose.attempts.length - 1}
             onClick={() => stepTo(1)}
           >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M9 6l6 6-6 6" />
             </svg>
           </button>
@@ -205,7 +205,7 @@ export function ProseBoard({
               title={`对比上稿（${parentLabel}）`}
               onClick={() => setDiffMode((v) => !v)}
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
                 <path d="M12 3v18" />
                 <rect x="3" y="7" width="5.5" height="10" rx="1" />
                 <rect x="15.5" y="7" width="5.5" height="10" rx="1" />
