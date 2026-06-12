@@ -58,6 +58,19 @@ money and is boss/Opus-assisted — do NOT run it autonomously.**
 - Side benefit: the four-class token table is the first measured
   old-vs-new savings number, replacing the spec's 45–70% estimate.
 
+## Component 5 v4 note (2026-06-12)
+
+The streaming-watchdog rework (spec §7.1) reshaped the chapter workflow —
+on normal chapters extraction now runs round-1 in parallel with the audit
+and is incrementally maintained by reconciler-watchdog; the post-accept
+extraction segment survives only as the 大CA-chapter shape / repair lane.
+**This harness is unaffected**: it audits prompt shape by invoking the
+auditor directly (no workflow), and both comparison sides predate/postdate
+only the prompt restructure. The measured savings tables remain valid; the
+per-chapter call-count arithmetic in the spec changes (reconciler full
+calls mostly replaced by memo-sized watchdog increments), which the
+harness never measured.
+
 ## Stagger / cache caveats (learned from the 2026-06-12 real run)
 
 - **The stagger gate is anthropic-messages-only since 2026-06-12.** The
