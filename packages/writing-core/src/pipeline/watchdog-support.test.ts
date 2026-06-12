@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { FeedDogMemo, StatePatchProposal } from "@muses/writing-contracts";
 import {
   buildWatchdogClips,
+  changedRegionAnchor,
   renderExtractionSlice,
   stampFeedDogMemo,
+  synthesizeSmallCaMemoDraft,
 } from "./watchdog-support.js";
 
 function memo(anchors: string[], entities: string[] = ["腰牌"]): FeedDogMemo {
@@ -93,5 +95,65 @@ describe("renderExtractionSlice", () => {
     const slice = renderExtractionSlice(proposal, [memo([], ["腰牌", "林秋"])]);
     expect(slice).toContain("tf-2");
     expect(slice).toContain("character 林秋");
+  });
+});
+
+// Ch28 field bug (2026-06-12): the reviser bridged a missing_transition by
+// inserting a movement paragraph but declared no entityImpact — zero memos,
+// extraction facts unchanged, deterministic 小CA re-flagged the same warning
+// every round. These helpers power the handler's forced-feed backstop: a
+// selected smallCa issue whose subject got no memo this round is fed to the
+// dog from the warning itself + the round's changed text region.
+describe("changedRegionAnchor", () => {
+  it("anchors at the head of the changed region of the revised text", () => {
+    const parent = "甲段。乙段。丙段。";
+    const revised = "甲段。乙段。新桥段：林秋移步石门。丙段。";
+    const anchor = changedRegionAnchor(parent, revised);
+    expect(anchor).toBeDefined();
+    expect(anchor!.startsWith("新桥段")).toBe(true);
+    expect(revised.includes(anchor!)).toBe(true); // locatable in live text
+  });
+
+  it("caps the anchor at 60 chars", () => {
+    const parent = "开头。结尾。";
+    const inserted = "插".repeat(200);
+    const anchor = changedRegionAnchor(parent, `开头。${inserted}结尾。`);
+    expect(anchor!.length).toBeLessThanOrEqual(60);
+  });
+
+  it("returns undefined when nothing changed or on pure deletion", () => {
+    expect(changedRegionAnchor("同文。", "同文。")).toBeUndefined();
+    expect(changedRegionAnchor("甲段。被删的话。乙段。", "甲段。乙段。")).toBeUndefined();
+  });
+});
+
+describe("synthesizeSmallCaMemoDraft", () => {
+  const warning = {
+    id: "scw-1",
+    kind: "missing_transition",
+    severity: "warn",
+    subject: "林秋",
+    predicateFamily: "location",
+    oldFactIds: ["tf-a"],
+    newFactIds: ["tf-b"],
+    chapters: [27, 28],
+    explanation: "缺少从廊柱到石门的过渡",
+    suggestedAction: "补移动桥段",
+  } as never;
+
+  it("builds a modified-kind draft anchored at the changed region", () => {
+    const draft = synthesizeSmallCaMemoDraft(warning, "新桥段：林秋移步石门。");
+    expect(draft.kind).toBe("modified");
+    expect(draft.entities).toEqual(["林秋"]);
+    expect(draft.spans).toHaveLength(1);
+    expect(draft.spans[0]!.anchorText).toBe("新桥段：林秋移步石门。");
+    expect(draft.note).toContain("missing_transition");
+    expect(draft.note).toContain("缺少从廊柱到石门的过渡");
+    expect(draft.note).toContain("兜底");
+  });
+
+  it("falls back to the subject as anchor when no changed region exists", () => {
+    const draft = synthesizeSmallCaMemoDraft(warning, undefined);
+    expect(draft.spans[0]!.anchorText).toBe("林秋");
   });
 });

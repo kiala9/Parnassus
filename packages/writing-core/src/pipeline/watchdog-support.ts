@@ -9,6 +9,7 @@
 import type {
   FeedDogMemo,
   StatePatchProposal,
+  StoryConflictWarning,
 } from "@muses/writing-contracts";
 import { genId } from "../util/id.js";
 import type { FeedDogMemoDraft } from "./feed-dog-queue.js";
@@ -28,6 +29,63 @@ export function stampFeedDogMemo(
 }
 
 const CLIP_RADIUS_CHARS = 120;
+const SYNTH_ANCHOR_MAX_CHARS = 60;
+
+/**
+ * Head of the changed region of `revisedText` vs `parentText` (common
+ * prefix/suffix stripped), capped at 60 chars — a locate-by-text anchor
+ * into the live draft. undefined when the texts are identical or the
+ * change was a pure deletion (nothing new to anchor on).
+ */
+export function changedRegionAnchor(
+  parentText: string,
+  revisedText: string,
+): string | undefined {
+  if (parentText === revisedText) return undefined;
+  let prefix = 0;
+  const maxPrefix = Math.min(parentText.length, revisedText.length);
+  while (prefix < maxPrefix && parentText[prefix] === revisedText[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < maxPrefix - prefix
+    && parentText[parentText.length - 1 - suffix] === revisedText[revisedText.length - 1 - suffix]
+  ) suffix += 1;
+  const changed = revisedText.slice(prefix, revisedText.length - suffix);
+  if (changed.length === 0) return undefined; // pure deletion
+  return changed.slice(0, SYNTH_ANCHOR_MAX_CHARS);
+}
+
+/**
+ * Ch28 field bug (2026-06-12) backstop — the trust asymmetry's blind spot:
+ * a reviser round that FIXES a fact-level 小CA issue (e.g. bridging a
+ * missing_transition) may not self-declare any entityImpact, so the dog
+ * starves, extraction never updates, and the deterministic 小CA re-check
+ * re-flags the same warning forever. When the round's selected issues
+ * include a 小CA warning whose subject got no memo, the handler feeds the
+ * dog from the warning itself: subject as entity, the round's changed text
+ * region (fallback: the subject) as anchor.
+ */
+export function synthesizeSmallCaMemoDraft(
+  warning: StoryConflictWarning,
+  changedAnchor: string | undefined,
+): FeedDogMemoDraft {
+  const note =
+    `小CA 兜底申报（reviser 本轮针对该 issue 修订了正文但未自检申报）：`
+    + `[${warning.kind}] ${warning.explanation}`
+    + (warning.suggestedAction ? `；建议动作：${warning.suggestedAction}` : "")
+    + `。请核对相关事实是否需要增补/修订（如补过渡事实、更替旧事实）。`;
+  return {
+    kind: "modified",
+    entities: [warning.subject],
+    spans: [{
+      anchorText: changedAnchor ?? warning.subject,
+      note: changedAnchor !== undefined
+        ? "本轮正文变更区起始处"
+        : "本轮变更区不可定位（可能为纯删除），以主体名定位",
+    }],
+    note,
+  };
+}
 
 /**
  * Locate each memo anchor in the revised draft and cut a ±120-char excerpt.

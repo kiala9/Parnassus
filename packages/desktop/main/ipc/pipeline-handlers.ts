@@ -19,6 +19,7 @@ import {
   applyDelta,
   buildPlannerInput,
   buildWatchdogClips,
+  changedRegionAnchor,
   computeReplacementRatio,
   continuityIssueToAuditIssue,
   foldUsageEvents,
@@ -28,6 +29,7 @@ import {
   resolveAuditScope,
   stampFeedDogMemo,
   stageOrdinal,
+  synthesizeSmallCaMemoDraft,
   synthesizeTargetedAudit,
   type FactUsageEvent,
 } from '@muses/writing-core'
@@ -3037,10 +3039,16 @@ export async function runFullChapter(
       // repair lane re-derives extraction wholesale.
       const watchdogActive =
         watchdogFlow && extractionWorkspace.hasCanon() && !extractionWorkspace.hasOpenScratch()
+      // Ch28 backstop bookkeeping: entities the dog actually got fed this
+      // round (declared per-edit or via the whole-round fallback), plus the
+      // round's starting text for the changed-region anchor.
+      const roundStartText = effectiveChapterText
+      const roundFedEntities = new Set<string>()
       if (watchdogActive) {
         extractionWorkspace.begin(rounds.length)
         pipeline.setFeedDogSink((draft, liveText) => {
           latestRevisingText = liveText
+          for (const entity of draft.entities) roundFedEntities.add(entity)
           watchdogQueue.enqueue(stampFeedDogMemo(draft, rounds.length))
         })
       }
@@ -3065,7 +3073,25 @@ export async function runFullChapter(
         // Whole-round fallback (store-less / instruct paths): the reviser
         // self-report rides the output instead of the tool host.
         for (const impact of reviserOutput.entityImpacts ?? []) {
+          for (const entity of impact.entities) roundFedEntities.add(entity)
           watchdogQueue.enqueue({ ...impact, roundIndex: rounds.length })
+        }
+        // Ch28 field bug (2026-06-12): a round that fixes a fact-level 小CA
+        // issue (e.g. inserting the missing transition) may declare no
+        // entityImpact — the dog starves, extraction never updates, and the
+        // deterministic re-check re-flags the same warning forever. Selected
+        // 小CA warnings whose subject got no memo are force-fed from the
+        // warning itself + the round's changed text region.
+        const selectedIssueIds = new Set(
+          (reviseInput.issues ?? []).map((issue) => issue.id),
+        )
+        for (const warning of pipeline.currentStoryConflictWarnings()) {
+          if (!selectedIssueIds.has(`smallca:${warning.id}`)) continue
+          if (roundFedEntities.has(warning.subject)) continue
+          const anchor = changedRegionAnchor(roundStartText, reviserOutput.revisedText)
+          watchdogQueue.enqueue(
+            stampFeedDogMemo(synthesizeSmallCaMemoDraft(warning, anchor), rounds.length),
+          )
         }
       }
       effectiveChapterText = reviserOutput.revisedText
