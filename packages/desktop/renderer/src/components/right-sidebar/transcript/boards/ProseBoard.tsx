@@ -136,10 +136,18 @@ export function ProseBoard({
 
   // Codex prototype header: card-stack badge + 稿N/共N稿 + chevron-stepped
   // numbered pill rail + icon diff toggle. Selection behavior unchanged.
+  // The badge/stepping index follows the SELECTED attempt, not the resolved
+  // viewport: a failed round resolves its viewport to the parent's text, and
+  // using that index showed 稿1 while the user stood on 稿3 (ch27 2026-06-12).
   const viewportIdx = prose.attempts.findIndex(
     (a) => a.attemptId === resolution.viewportAttemptId,
   )
-  const effectiveIdx = viewportIdx >= 0 ? viewportIdx : prose.attempts.length - 1
+  const selectedIdx = selectedAttemptId
+    ? prose.attempts.findIndex((a) => a.attemptId === selectedAttemptId)
+    : -1
+  const effectiveIdx = selectedIdx >= 0
+    ? selectedIdx
+    : viewportIdx >= 0 ? viewportIdx : prose.attempts.length - 1
   const stepTo = (delta: number): void => {
     const next = prose.attempts[effectiveIdx + delta]
     if (next) onSelectAttempt(next.attemptId)
@@ -155,7 +163,7 @@ export function ProseBoard({
             </span>
             <span className="tx-draft-card">
               <span className="tx-draft-current">
-                稿 <b>{viewportIdx >= 0 ? viewportIdx + 1 : '—'}</b>
+                稿 <b>{effectiveIdx >= 0 ? effectiveIdx + 1 : '—'}</b>
               </span>
               <span className="tx-draft-total">共 {prose.attempts.length} 稿</span>
             </span>

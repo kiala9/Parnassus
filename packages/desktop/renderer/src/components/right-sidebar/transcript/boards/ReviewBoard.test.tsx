@@ -92,7 +92,11 @@ describe('ReviewBoard', () => {
     expect(screen.queryByText('已过期')).not.toBeInTheDocument()
   })
 
-  it('renders a chronological timeline: stage chips interleaved with their round reports', () => {
+  // Component 5 v4: extraction runs as a background chain (off the audit
+  // cadence), so extraction-stage chips live in their own 后台抽取 strip and
+  // the audit stream groups per audit pass (ch27 feedback 2026-06-12: the
+  // extractor-led grouping dumped every audit card into one giant 第 1 轮).
+  it('separates extraction chips into the background strip; audits group per pass', () => {
     const view = reduceBoardsView([
       ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
       stage(1, 'extracting', 'extractor'),
@@ -105,14 +109,37 @@ describe('ReviewBoard', () => {
 
     const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
 
-    const sequence = [...container.querySelectorAll('.tx-review-stage, .tx-audit-report')]
-      .map((el) => el.className.includes('tx-audit-report') ? 'audit' : 'block')
-    expect(sequence).toEqual(['block', 'audit', 'block', 'audit'])
-    // extractor-led groups carry the round number in the group header;
-    // the audit card head drops the redundant prefix
-    expect(screen.getByText('第 1 轮')).toBeInTheDocument()
-    expect(screen.getByText('第 2 轮')).toBeInTheDocument()
+    // extraction chips are NOT interleaved with audit cards anymore
+    const strip = container.querySelector('.tx-review-extraction')
+    expect(strip).not.toBeNull()
+    expect(strip!.querySelectorAll('.tx-review-stage')).toHaveLength(2)
+    expect(screen.getByText('事实抽取 · 后台')).toBeInTheDocument()
+    // each audit pass is its own numbered group
+    expect(screen.getByText('第 1 轮审核')).toBeInTheDocument()
+    expect(screen.getByText('第 2 轮审核')).toBeInTheDocument()
     expect(screen.getAllByText(/审核 · 对稿1/)).toHaveLength(2)
+  })
+
+  it('groups each auditor pass (block + report) into its own round', () => {
+    const view = reduceBoardsView([
+      ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
+      stage(1, 'auditing', 'auditor'),
+      delta(2, 'auditing', 'auditor', 'thinking', 'AA'),
+      auditReport(3, [{ id: 'i1', severity: 'warn', description: '第一轮问题', anchor: { line: 3 } }]),
+      stage(4, 'auditing', 'auditor'),
+      delta(5, 'auditing', 'auditor', 'thinking', 'BB'),
+      auditReport(6, [{ id: 'i2', severity: 'warn', description: '第二轮问题', anchor: { line: 5 } }]),
+    ], META)
+
+    const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+
+    const groups = [...container.querySelectorAll('.tx-review-round')]
+    expect(groups).toHaveLength(2)
+    expect(groups[0]!.textContent).toContain('第 1 轮审核')
+    expect(groups[0]!.textContent).toContain('第一轮问题')
+    expect(groups[0]!.textContent).not.toContain('第二轮问题')
+    expect(groups[1]!.textContent).toContain('第 2 轮审核')
+    expect(groups[1]!.textContent).toContain('第二轮问题')
   })
 
   it('stamps audit cards with 对稿N and stale tag on superseded head', () => {
@@ -154,28 +181,6 @@ describe('ReviewBoard', () => {
 
     expect(screen.getByText('auditor-consistency')).toBeInTheDocument()
     expect(screen.getByText('结果见连续性闸门')).toBeInTheDocument()
-  })
-
-  it('boxes each extractor-led cycle into its own round group', () => {
-    const view = reduceBoardsView([
-      ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
-      stage(1, 'extracting', 'extractor'),
-      stage(2, 'reconciling', 'reconciler'),
-      auditReport(3, [{ id: 'i1', severity: 'warn', description: '第一轮问题', anchor: { line: 3 } }]),
-      stage(4, 'extracting', 'extractor'),
-      stage(5, 'reconciling', 'reconciler'),
-      auditReport(6, [{ id: 'i2', severity: 'warn', description: '第二轮问题', anchor: { line: 5 } }]),
-    ], META)
-
-    const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
-
-    const groups = [...container.querySelectorAll('.tx-review-round')]
-    expect(groups).toHaveLength(2)
-    expect(groups[0]!.textContent).toContain('第 1 轮')
-    expect(groups[0]!.textContent).toContain('第一轮问题')
-    expect(groups[0]!.textContent).not.toContain('第二轮问题')
-    expect(groups[1]!.textContent).toContain('第 2 轮')
-    expect(groups[1]!.textContent).toContain('第二轮问题')
   })
 
   it('shows 本轮无任何评论 when an audit report has zero issues', () => {

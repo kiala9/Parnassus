@@ -85,12 +85,16 @@ function manualViewport(prose: BoardsView['prose'], selectedAttemptId: string): 
 
   if (node.status === 'failed' || node.status === 'aborted') {
     const baseline = node.parentAttemptId ?? node.attemptId
+    // ch27 feedback 2026-06-12: a dead round's text IS the parent text, so
+    // without an explicit banner adjacent drafts look "stuck together" —
+    // say so instead of silently showing the baseline.
+    const verdict = node.status === 'failed' ? '本稿修订失败' : '本稿已中止'
     return {
       viewportAttemptId: baseline,
       cardAttemptId: node.attemptId,
       cards: cardsFor(prose, node.attemptId),
       inline: true,
-      ...(node.reason !== undefined ? { banner: node.reason } : {}),
+      banner: `${verdict} · 正文显示上一稿原文${node.reason !== undefined ? `：${node.reason}` : ''}`,
       cursorOnLast: false,
     }
   }

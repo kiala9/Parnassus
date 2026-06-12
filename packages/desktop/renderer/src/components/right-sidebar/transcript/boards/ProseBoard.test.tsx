@@ -138,10 +138,18 @@ describe('ProseBoard three states', () => {
       />,
     )
 
-    await waitFor(() => expect(screen.getByText('guard_failed')).toBeInTheDocument())
+    // ch27 2026-06-12: dead-round text = parent text, so the banner must say
+    // so explicitly instead of dumping the raw reason.
+    await waitFor(() => expect(
+      screen.getByText(/本稿修订失败 · 正文显示上一稿原文：guard_failed/),
+    ).toBeInTheDocument())
     expect(screen.getByText('失败改动')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '稿2' }))
     expect(onSelect).toHaveBeenCalledWith('attempt-000002')
+    // The badge follows the SELECTED attempt (稿2), not the parent viewport
+    // (稿1) the failed round resolves its text to.
+    const badge = document.querySelector('.tx-draft-current')
+    expect(badge?.textContent).toContain('2')
   })
 
   it('committed selection fetches own snapshot and collapses cards instead of inline', async () => {

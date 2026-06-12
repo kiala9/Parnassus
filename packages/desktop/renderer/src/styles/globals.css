@@ -5302,6 +5302,20 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   background: var(--color-panel);
   border: 2px solid var(--brand);
 }
+/* Component 5 v4: background extraction chain strip — same rail language
+   as audit rounds but muted (it's bookkeeping, not review verdicts). */
+.tx-review-extraction {
+  position: relative;
+  border-left: 2px dashed var(--border-subtle);
+  padding: 1px 0 2px 14px;
+  margin-bottom: 18px;
+}
+.tx-review-extraction-head {
+  font: 600 11px var(--font-sans);
+  color: var(--text-4);
+  letter-spacing: 0.02em;
+  margin: 0 0 9px;
+}
 .tx-review-round .tx-review-stage:last-child {
   margin-bottom: 4px;
 }
