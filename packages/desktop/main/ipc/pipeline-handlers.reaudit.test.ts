@@ -1128,7 +1128,7 @@ function makeFullChapterPipeline(options: {
     // coverage lives in the real-pipeline host tests.
     runExtractionChain: vi.fn(async () => {}),
     extractionChainState: vi.fn(() => ({ status: 'idle' as const, conflicts: 0 })),
-    currentStoryConflictWarnings: vi.fn(() => []),
+    // (currentStoryConflictWarnings already exists further down in this fake)
     pendingProposalView: vi.fn(() => undefined),
     latestExtractorCandidatesView: vi.fn(() => undefined),
     setFeedDogSink: vi.fn(),
