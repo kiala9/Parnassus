@@ -3030,16 +3030,23 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
         issue.id === 'b1' ? { ...issue, evidence: '他知道这是陷阱' } : issue,
       ),
     }
+    // Multi-paragraph fixture: the revision must keep >20% of the old
+    // paragraphs verbatim or the strictness-fix span-guard escalates the
+    // round to a scoped regression (covered by its own test below).
+    const keptParagraphs = ['段二保持不变。', '段三保持不变。', '段四保持不变。', '段五保持不变。']
     const pipeline = makeFullChapterPipeline({
       store,
-      write: async () => ({ chapterTitle: 'T', chapterText: '他知道这是陷阱。'.repeat(30) }),
+      write: async () => ({
+        chapterTitle: 'T',
+        chapterText: ['他知道这是陷阱。', ...keptParagraphs].join('\n'),
+      }),
       audit: async () => {
         auditCalls += 1
         return firstAudit
       },
       revise: async () => ({
         mode: 'auto', fixedIssueIds: ['b1', 'w1'],
-        revisedText: '他看出了埋伏。'.repeat(40), notes: [], rawResponse: 'raw',
+        revisedText: ['他看出了埋伏。', ...keptParagraphs].join('\n'), notes: [], rawResponse: 'raw',
       }),
       verificationScope: () => ({ level: 'targeted', modules: [] }),
     })
@@ -3064,6 +3071,104 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(ids).not.toContain('w1') // no evidence → fixed on trust
     expect(ids).toEqual(expect.arrayContaining(['i1', 'i2'])) // untouched info carried
     expect(synthesized.passed).toBe(true) // no block issue survives
+  })
+
+  it('StrictnessFix: span-guard escalates a targeted round to scoped regression + merge keeps unrun-module issues', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const auditInputs: any[] = []
+    let auditCalls = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: '正文草稿足够长'.repeat(50) }),
+      audit: async (input) => {
+        auditCalls += 1
+        auditInputs.push(input)
+        return auditCalls === 1 ? auditWithIssues(false) : fullChapterAuditReport
+      },
+      // near-total rewrite: zero old paragraphs survive → span-guard fires
+      revise: async () => ({
+        mode: 'auto', fixedIssueIds: ['b1', 'w1'],
+        revisedText: '完全重写的正文'.repeat(60), notes: [], rawResponse: 'raw',
+      }),
+      verificationScope: () => ({ level: 'targeted', modules: [] }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForNthReviseGatePending(1)
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(2)
+    const gate2 = findLastBroadcastPayload('event:revise-gate-pending')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    // targeted resolution was overridden — no synthesized report, a real
+    // subset audit ran with the selected issues' module union
+    expect((pipeline as any).installSynthesizedAudit).not.toHaveBeenCalled()
+    expect(auditCalls).toBe(2)
+    expect([...auditInputs[1].modules].sort()).toEqual(['continuity', 'structural'])
+    // merge semantics: the unrun prose-surface module's info issues carried
+    // into the second gate instead of vanishing with the subset report
+    const gateIds = (gate2.reviseIssues as Array<{ id: string }>).map((issue) => issue.id)
+    expect(gateIds).toEqual(expect.arrayContaining(['i1', 'i2']))
+    expect((gate2.auditReport as { passed: boolean }).passed).toBe(true)
+  })
+
+  it('StrictnessFix: 3rd consecutive targeted round forces a scoped regression; survivors stack verifyFailures', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const auditInputs: any[] = []
+    let auditCalls = 0
+    const paragraphs = ['暗门的铰链没有上油。', '段二不变。', '段三不变。', '段四不变。', '段五不变。']
+    const firstAudit = {
+      ...fullChapterAuditReport,
+      passed: false,
+      issues: [
+        { id: 'b1', severity: 'block', dimension: '性格锁', description: 'x', module: 'continuity', evidence: '暗门的铰链没有上油', anchor: { matchQuality: 'none' } },
+      ],
+    }
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: paragraphs.join('\n') }),
+      audit: async (input) => {
+        auditCalls += 1
+        auditInputs.push(input)
+        return auditCalls === 1 ? firstAudit : fullChapterAuditReport
+      },
+      // every revise returns the text unchanged: ratio 0 (no span-guard),
+      // evidence survives → the deterministic 核销 fails round after round
+      revise: async () => ({
+        mode: 'auto', fixedIssueIds: [],
+        revisedText: paragraphs.join('\n'), notes: [], rawResponse: 'raw',
+      }),
+      verificationScope: () => ({ level: 'targeted', modules: [] }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await waitForNthReviseGatePending(1)
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(3)
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(4)
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    const install = (pipeline as any).installSynthesizedAudit
+    // rounds 1-2 synthesized; round 3 hit the fuse and ran a real audit
+    expect(install).toHaveBeenCalledTimes(2)
+    const survivorRound1 = install.mock.calls[0][0].issues.find((i: any) => i.id === 'b1')
+    const survivorRound2 = install.mock.calls[1][0].issues.find((i: any) => i.id === 'b1')
+    expect(survivorRound1.verifyFailures).toBe(1)
+    expect(survivorRound2.verifyFailures).toBe(2)
+    expect(install.mock.calls[0][0].synthesized).toBe(true)
+    expect(auditCalls).toBe(2)
+    expect(auditInputs[1].modules).toEqual(['continuity'])
   })
 
   it('v2 revert: restores the previous round into the pipeline and approves it', async () => {

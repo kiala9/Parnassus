@@ -13,11 +13,15 @@ import {
   ContractViolationError,
   PipelineAbortError,
   STAGE_ORDER,
+  SPAN_PRESERVATION_THRESHOLD,
   applyDelta,
   buildPlannerInput,
+  computeReplacementRatio,
   continuityIssueToAuditIssue,
   foldUsageEvents,
   hashString,
+  mergeScopedReaudit,
+  resolveAuditScope,
   stageOrdinal,
   synthesizeTargetedAudit,
   type FactUsageEvent,
@@ -2368,6 +2372,23 @@ function launchRecoveryRun(args: {
   })
 }
 
+/**
+ * Trailing run of deterministic (zero-LLM) synthesized rounds — input to
+ * the consecutive-targeted fuse (Re-audit Strictness Fix §7): two trailing
+ * synthesized rounds force the 3rd targeted resolution up to a scoped
+ * regression. Counts from rounds[] so it survives resume rehydration.
+ */
+function countTrailingSynthesizedRounds(
+  rounds: ReadonlyArray<{ readonly audit: AuditReport }>,
+): number {
+  let n = 0
+  for (let i = rounds.length - 1; i >= 0; i -= 1) {
+    if (rounds[i]?.audit.synthesized === true) n += 1
+    else break
+  }
+  return n
+}
+
 export async function runFullChapter(
   runId: string,
   input: BeginFullRunInput,
@@ -2938,8 +2959,21 @@ export async function runFullChapter(
       // unchanged 5-module audit.
       const scope = pipeline.verificationScope()
         ?? { level: 'full_audit' as const, modules: [] }
+      const previousAudit = currentAudit
+      let effectiveScope = scope
       if (scope.level === 'targeted') {
-        const previousAudit = currentAudit
+        // Re-audit Strictness Fix §5.1/§7: two deterministic escalations a
+        // targeted resolution can't opt out of — a near-total rewrite
+        // (span-guard) and a 3rd consecutive zero-LLM round (fuse). Both
+        // re-scope to the selected issues' module union via resolveAuditScope
+        // (which itself escalates unmappable selections to full).
+        const ratio = computeReplacementRatio(reviseInput.chapterText, effectiveChapterText)
+        const consecutiveSynthesized = countTrailingSynthesizedRounds(rounds)
+        if (ratio > SPAN_PRESERVATION_THRESHOLD || consecutiveSynthesized >= 2) {
+          effectiveScope = resolveAuditScope('full_regression_scan', reviseInput.issues ?? [])
+        }
+      }
+      if (effectiveScope.level === 'targeted') {
         if (previousAudit === undefined) {
           throw new Error(
             'pipeline:runRevisionRound: targeted round without a previous audit report',
@@ -2954,7 +2988,9 @@ export async function runFullChapter(
           pipeline.installSynthesizedAudit(synthesized),
         )
       } else {
-        currentAudit = await auditChapter(
+        const scoped =
+          effectiveScope.level === 'full_regression_scan' && effectiveScope.modules.length > 0
+        const fresh = await auditChapter(
           pipeline,
           input,
           writerOutput.chapterTitle,
@@ -2962,10 +2998,13 @@ export async function runFullChapter(
           plannerOutput.body,
           callPipeline,
           signal,
-          scope.level === 'full_regression_scan' && scope.modules.length > 0
-            ? scope.modules
-            : undefined,
+          scoped ? effectiveScope.modules : undefined,
         )
+        // Re-audit Strictness Fix §4: a subset re-audit merges with the
+        // previous report — modules it didn't run keep their issues.
+        currentAudit = scoped && previousAudit !== undefined
+          ? mergeScopedReaudit(previousAudit, fresh, effectiveScope.modules, effectiveChapterText)
+          : fresh
       }
       activeRecorder?.auditReport(currentAudit)
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
