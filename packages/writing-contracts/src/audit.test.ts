@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { AgentNameSchema } from "./agent.js";
 import {
+  AUDIT_MODULE_TO_CATEGORY,
   AuditIssueSchema,
+  AuditReportSchema,
   AuditModuleSchema,
   AuditScopeSchema,
   AuditVerificationLevelSchema,
@@ -205,5 +207,51 @@ describe("PM-6 fair-play audit contracts", () => {
 
   it("accepts auditor-fair-play as an agent name", () => {
     expect(AgentNameSchema.parse("auditor-fair-play")).toBe("auditor-fair-play");
+  });
+});
+
+describe("Re-audit Strictness Fix: verifyFailures + synthesized + module map", () => {
+  it("AuditIssueSchema accepts optional verifyFailures, rejects negatives", () => {
+    expect(
+      AuditIssueSchema.parse({
+        id: "i1", severity: "warn", dimension: "d", description: "x", verifyFailures: 2,
+      }).verifyFailures,
+    ).toBe(2);
+    expect(
+      AuditIssueSchema.parse({ id: "i1", severity: "warn", dimension: "d", description: "x" })
+        .verifyFailures,
+    ).toBeUndefined();
+    expect(() =>
+      AuditIssueSchema.parse({
+        id: "i1", severity: "warn", dimension: "d", description: "x", verifyFailures: -1,
+      }),
+    ).toThrow();
+  });
+
+  it("AuditReportSchema accepts optional synthesized flag (back-compat)", () => {
+    const base = {
+      reportId: "r1",
+      generatedAt: "2026-06-12T00:00:00Z",
+      chapter: 1,
+      passed: true,
+      issues: [],
+      summary: "s",
+      generatedBy: {
+        agent: { name: "auditor", version: "0.1.0" },
+        promptRef: { agent: "auditor", version: "0.1.0" },
+        model: "m",
+        provider: "p",
+      },
+    };
+    expect(AuditReportSchema.parse(base).synthesized).toBeUndefined();
+    expect(AuditReportSchema.parse({ ...base, synthesized: true }).synthesized).toBe(true);
+  });
+
+  it("AUDIT_MODULE_TO_CATEGORY covers all five modules, inverse of category mapping", () => {
+    expect(AUDIT_MODULE_TO_CATEGORY["prose-surface"]).toBe("prose_surface");
+    expect(AUDIT_MODULE_TO_CATEGORY["memo-compliance"]).toBe("memo_compliance");
+    expect(AUDIT_MODULE_TO_CATEGORY.continuity).toBe("continuity");
+    expect(AUDIT_MODULE_TO_CATEGORY.structural).toBe("structural");
+    expect(AUDIT_MODULE_TO_CATEGORY["fair-play"]).toBe("fair_play");
   });
 });
