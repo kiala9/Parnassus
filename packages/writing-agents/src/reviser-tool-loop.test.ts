@@ -165,8 +165,49 @@ describe("runReviserToolLoop", () => {
     expect(events.filter((e) => e.type === "tool-result")).toHaveLength(2);
   });
 
-  it("prose-only reply (no tool calls) → failed/no_tool_calls", async () => {
-    const { ctx } = buildHarness([{ content: "我改好了，正文如下……" }]);
+  // 2026-06-12 ch27 field bug: opus-4.1 occasionally replies with plain text
+  // mid-loop; instant fail-closed threw away whole rounds of applied edits
+  // (two of three revise rounds died). A bounded nudge recovers the loop.
+  it("text-only turn → nudged back to tools, loop recovers and finishes", async () => {
+    const baseline = draftRevision(DRAFT_TEXT);
+    const { ctx, requests } = buildHarness([
+      { content: "我先说明一下修改思路……" },
+      { toolCalls: [replaceCall("call-1", baseline)] },
+      { toolCalls: [finishCall("call-2")] },
+    ]);
+
+    const outcome = await runReviserToolLoop(buildInput(), ctx);
+
+    expect(outcome.status).toBe("finished");
+    // The nudge turn keeps conversation fidelity: assistant text + a user
+    // reminder are appended before the next dispatch.
+    const secondMessages = requests[1]!.messages;
+    expect(secondMessages.at(-2)?.role).toBe("assistant");
+    expect(secondMessages.at(-2)?.content).toContain("修改思路");
+    expect(secondMessages.at(-1)?.role).toBe("user");
+    expect(secondMessages.at(-1)?.content).toContain("finish_revision");
+  });
+
+  it("tool turn resets the nudge budget (non-consecutive text-only turns)", async () => {
+    const baseline = draftRevision(DRAFT_TEXT);
+    const { ctx } = buildHarness([
+      { content: "说明一……" },
+      { content: "说明二……" },
+      { toolCalls: [replaceCall("call-1", baseline)] },
+      { content: "再说明一……" },
+      { content: "再说明二……" },
+      { toolCalls: [finishCall("call-2")] },
+    ]);
+    const outcome = await runReviserToolLoop(buildInput(), ctx);
+    expect(outcome.status).toBe("finished");
+  });
+
+  it("persistent prose-only replies exhaust the nudges → failed/no_tool_calls", async () => {
+    const { ctx } = buildHarness([
+      { content: "我改好了，正文如下……" },
+      { content: "好的，以下是修改说明……" },
+      { content: "正文已经没有问题了。" },
+    ]);
     const outcome = await runReviserToolLoop(buildInput(), ctx);
     expect(outcome).toMatchObject({ status: "failed", code: "no_tool_calls" });
   });
