@@ -156,6 +156,13 @@ export function ProseBoard({
   const score = currentAudit?.report.overallScore
   const isPassed = currentAudit?.report.passed
 
+  const attemptScores = prose.attempts.map((a) => {
+    const audit = audits ? [...audits].reverse().find((aud) => aud.againstAttemptId === a.attemptId) : undefined
+    return { id: a.attemptId, score: audit?.report.overallScore }
+  })
+  const maxScore = Math.max(...attemptScores.map((a) => a.score ?? -1))
+  const bestAttemptIds = maxScore >= 0 ? attemptScores.filter((a) => a.score === maxScore).map((a) => a.id) : []
+
   return (
     <div className="tx-prose-board" ref={boardRef}>
       {prose.attempts.length > 0 && (
@@ -191,13 +198,21 @@ export function ProseBoard({
               <button
                 key={node.attemptId}
                 type="button"
-                className={`tx-bamboo-slip ${statusClass(node.status)}${i === 0 ? ' is-edge-start' : ''}${i === prose.attempts.length - 1 ? ' is-edge-end' : ''}${selectedAttemptId === node.attemptId ? ' is-selected' : ''}${resolution.viewportAttemptId === node.attemptId ? ' is-viewport' : ''}`}
+                className={`tx-bamboo-slip ${statusClass(node.status)}${i === 0 ? ' is-edge-start' : ''}${i === prose.attempts.length - 1 ? ' is-edge-end' : ''}${selectedAttemptId === node.attemptId ? ' is-selected' : ''}${resolution.viewportAttemptId === node.attemptId ? ' is-viewport' : ''}${bestAttemptIds.includes(node.attemptId) ? ' is-best' : ''}${prose.headAttemptId === node.attemptId ? ' is-head' : ''}`}
                 aria-label={node.label}
                 title={node.reason ?? node.revision ?? node.label}
                 onClick={() => onSelectAttempt(node.attemptId)}
               >
                 <span className="tx-bamboo-mark" aria-hidden="true">{zhOrdinal(i + 1)}</span>
                 <span className="tx-bamboo-pin" aria-hidden="true" />
+                <div className="tx-bamboo-badges" aria-hidden="true">
+                  {bestAttemptIds.includes(node.attemptId) && (
+                    <svg className="tx-badge-star" viewBox="0 0 24 24" width="10" height="10" fill="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+                  )}
+                  {prose.headAttemptId === node.attemptId && (
+                    <svg className="tx-badge-check" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                  )}
+                </div>
               </button>
             ))}
           </div>
