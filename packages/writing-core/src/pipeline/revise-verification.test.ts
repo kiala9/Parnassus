@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
+  computeReplacementRatio,
   determineVerificationLevel,
+  mergeScopedReaudit,
   resolveAuditScope,
   synthesizeTargetedAudit,
   targetedVerification,
@@ -324,5 +326,146 @@ describe("synthesizeTargetedAudit (Audit Token Economy v1)", () => {
     } as typeof previous;
     const out = synthesizeTargetedAudit(prev2, prev2.issues, revisedText);
     expect(out.passed).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Re-audit Strictness Fix (2026-06-12)
+// ---------------------------------------------------------------------------
+
+function makeReport(
+  issues: AuditIssue[],
+  overrides: Partial<import("@muses/writing-contracts").AuditReport> = {},
+): import("@muses/writing-contracts").AuditReport {
+  return {
+    reportId: "r-x",
+    generatedAt: "2026-06-12T00:00:00Z",
+    chapter: 3,
+    passed: !issues.some((i) => i.severity === "block"),
+    issues,
+    summary: "fresh summary",
+    generatedBy: {
+      agent: { name: "auditor", version: "0.0.1" },
+      promptRef: { agent: "auditor", version: "0.0.1", language: "zh", domain: "webnovel" },
+      model: "mock-model",
+      provider: "mock",
+    },
+    ...overrides,
+  } as unknown as import("@muses/writing-contracts").AuditReport;
+}
+
+describe("determineVerificationLevel — strictness fix", () => {
+  it("counts module-derived categories (legacy issues without majorCategory)", () => {
+    const level = determineVerificationLevel({
+      selectedIssues: [
+        makeIssue({ module: "continuity", majorCategory: undefined }),
+        makeIssue({ module: "prose-surface", majorCategory: undefined }),
+      ],
+    });
+    expect(level).toBe("full_regression_scan");
+  });
+
+  it("verifyFailures >= 1 escalates to regression", () => {
+    expect(
+      determineVerificationLevel({
+        selectedIssues: [makeIssue({ majorCategory: "prose_surface", verifyFailures: 1 })],
+      }),
+    ).toBe("full_regression_scan");
+  });
+
+  it("verifyFailures >= 2 escalates to full", () => {
+    expect(
+      determineVerificationLevel({
+        selectedIssues: [makeIssue({ majorCategory: "prose_surface", verifyFailures: 2 })],
+      }),
+    ).toBe("full_audit");
+  });
+
+  it("unmappable selected issue (no module, no category) never falls to targeted", () => {
+    expect(
+      determineVerificationLevel({
+        selectedIssues: [
+          makeIssue({ module: undefined, majorCategory: undefined, userAdded: true }),
+        ],
+      }),
+    ).toBe("full_regression_scan");
+  });
+
+  it("single-category mappable selection still targets", () => {
+    expect(
+      determineVerificationLevel({
+        selectedIssues: [makeIssue({ module: undefined, majorCategory: "prose_surface" })],
+      }),
+    ).toBe("targeted");
+  });
+});
+
+describe("synthesizeTargetedAudit — strictness fix", () => {
+  it("marks the report synthesized and increments verifyFailures on survivors", () => {
+    const prev = makeReport([
+      makeIssue({ id: "a", severity: "warn", evidence: "还在的句子", module: "prose-surface" }),
+    ]);
+    const out = synthesizeTargetedAudit(prev, [prev.issues[0]!], "正文里 还在的句子 没动");
+    expect(out.synthesized).toBe(true);
+    expect(out.issues[0]?.verifyFailures).toBe(1);
+  });
+
+  it("stacks verifyFailures across consecutive survivals", () => {
+    const prev = makeReport([
+      makeIssue({ id: "a", severity: "warn", evidence: "还在的句子", module: "prose-surface", verifyFailures: 1 }),
+    ]);
+    const out = synthesizeTargetedAudit(prev, [prev.issues[0]!], "正文里 还在的句子 没动");
+    expect(out.issues[0]?.verifyFailures).toBe(2);
+  });
+
+  it("does not touch verifyFailures on unselected carried issues", () => {
+    const prev = makeReport([
+      makeIssue({ id: "a", severity: "warn", evidence: "句子甲", module: "prose-surface" }),
+      makeIssue({ id: "b", severity: "warn", evidence: "句子乙", module: "continuity" }),
+    ]);
+    const out = synthesizeTargetedAudit(prev, [prev.issues[0]!], "句子甲 句子乙 都在");
+    expect(out.issues.find((i) => i.id === "b")?.verifyFailures).toBeUndefined();
+  });
+});
+
+describe("mergeScopedReaudit", () => {
+  it("carries unrun-module issues and recomputes passed over the union", () => {
+    const prev = makeReport([
+      makeIssue({ id: "old-block", module: "continuity", severity: "block", evidence: "铁律句" }),
+    ]);
+    const fresh = makeReport(
+      [makeIssue({ id: "new-warn", module: "prose-surface", severity: "warn" })],
+      { passed: true },
+    );
+    const out = mergeScopedReaudit(prev, fresh, ["prose-surface"], "铁律句 仍在正文");
+    expect(out.issues.map((i) => i.id).sort()).toEqual(["new-warn", "old-block"]);
+    expect(out.passed).toBe(false); // carried block keeps the gate red
+    expect(out.summary).toContain("carried 1 issue");
+  });
+
+  it("carries module-less legacy issues conservatively", () => {
+    const prev = makeReport([makeIssue({ id: "legacy", module: undefined })]);
+    const out = mergeScopedReaudit(prev, makeReport([]), ["prose-surface"], "text");
+    expect(out.issues.map((i) => i.id)).toContain("legacy");
+  });
+
+  it("full overlap carries nothing", () => {
+    const prev = makeReport([makeIssue({ id: "x", module: "prose-surface" })]);
+    const out = mergeScopedReaudit(prev, makeReport([]), ["prose-surface"], "text");
+    expect(out.issues).toHaveLength(0);
+  });
+});
+
+describe("computeReplacementRatio", () => {
+  it("0 when every old paragraph survives verbatim", () => {
+    expect(computeReplacementRatio("甲段\n\n乙段", "前言 甲段 中插 乙段 后记")).toBe(0);
+  });
+
+  it("1 when nothing survives", () => {
+    expect(computeReplacementRatio("甲段\n\n乙段", "完全重写的正文")).toBe(1);
+  });
+
+  it("0 for empty previous text (no guard on round 0)", () => {
+    expect(computeReplacementRatio("", "anything")).toBe(0);
   });
 });
