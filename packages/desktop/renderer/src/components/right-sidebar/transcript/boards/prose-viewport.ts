@@ -53,7 +53,7 @@ function followViewport(prose: BoardsView['prose']): ViewportResolution {
       viewportAttemptId: headId,
       cardAttemptId: headId,
       cards: cardsFor(prose, headId),
-      inline: false,
+      inline: true,
       cursorOnLast: false,
     }
   }
@@ -78,7 +78,7 @@ function manualViewport(prose: BoardsView['prose'], selectedAttemptId: string): 
       viewportAttemptId: node.attemptId,
       cardAttemptId: node.attemptId,
       cards: cardsFor(prose, node.attemptId),
-      inline: false,
+      inline: true,
       cursorOnLast: false,
     }
   }
@@ -113,7 +113,7 @@ function manualViewport(prose: BoardsView['prose'], selectedAttemptId: string): 
     viewportAttemptId: node.attemptId,
     cardAttemptId: node.attemptId,
     cards: cardsFor(prose, node.attemptId),
-    inline: false,
+    inline: true,
     cursorOnLast: node.status === 'working' && node.stage === 'writing',
   }
 }
