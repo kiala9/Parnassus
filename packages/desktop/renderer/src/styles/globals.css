@@ -5097,7 +5097,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   gap: 6px;
   flex: 1;
   min-width: 0;
-  height: 76px;
+  height: 84px;
   overflow-x: auto;
   padding: 0 3px;
   scrollbar-width: none;
@@ -5124,9 +5124,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   height: 2px;
   border-radius: var(--r-pill);
   background:
-    linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 24%, #b39476) 7% 93%, transparent);
-  opacity: 0.9;
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.3);
+    linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 16%, #ab8d5e) 7% 93%, transparent);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
 }
 .tx-bamboo-slip {
   position: relative;
@@ -5136,41 +5135,41 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  width: 20px;
-  height: 76px;
-  padding: 12px 0 0;
+  width: 16px;
+  height: 84px;
+  padding: 13px 0 0;
   box-sizing: border-box;
   background: transparent;
   border: 0;
-  font: 500 13px var(--font-sans);
-  /* engraved warm-tan numerals, like ink rubbed into the wood */
-  color: color-mix(in srgb, var(--text-3) 55%, #c9a268);
+  /* 中文数字走宋体笔锋（原型是刻字气质），暖铜色 */
+  font: 600 11.5px/1 'Noto Serif SC', 'Source Han Serif SC', 'STSong', 'SimSun', serif;
+  color: color-mix(in srgb, #c1a06b 70%, var(--text-3));
   text-align: center;
   cursor: pointer;
   transition: color var(--t-fast) var(--ease);
 }
 /* slip body: slightly shorter than the element for unselected; full
-   height when selected (the prototype's selected slip only outgrows
-   its neighbours by a few px each way) */
+   height when selected. No visible outline — the prototype models the
+   edge purely with light: top-lit vertical falloff + cylinder shading. */
 .tx-bamboo-slip::before {
   content: '';
   position: absolute;
   z-index: 0;
-  inset: 4px 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  inset: 5px 0;
+  border: 1px solid rgba(255, 255, 255, 0.03);
+  border-radius: 5px;
   background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.04), transparent 40%, rgba(0, 0, 0, 0.14) 100%),
-    linear-gradient(180deg, color-mix(in srgb, var(--color-panel) 88%, #8b6a4f 8%), color-mix(in srgb, var(--color-panel) 52%, var(--color-app)));
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 22%, rgba(0, 0, 0, 0.16) 100%),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.05), transparent 30% 70%, rgba(0, 0, 0, 0.22)),
+    linear-gradient(180deg, color-mix(in srgb, var(--color-panel) 90%, #8b6a4f 10%), color-mix(in srgb, var(--color-panel) 55%, var(--color-app)));
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.05),
-    inset -1px 0 0 rgba(0, 0, 0, 0.14),
-    0 8px 14px rgba(0, 0, 0, 0.22);
+    0 6px 12px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transition: inset var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
     filter var(--t-fast) var(--ease);
 }
 .tx-bamboo-slip:hover {
-  color: var(--text-1);
+  color: color-mix(in srgb, #d9b87f 75%, var(--text-2));
 }
 .tx-bamboo-slip:hover::before {
   border-color: var(--border-default);
@@ -5181,7 +5180,10 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   z-index: 2;
   display: block;
   line-height: 1;
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45);
+  /* carved-in: dark above the strokes, faint light catching below */
+  text-shadow:
+    0 -1px 0 rgba(0, 0, 0, 0.4),
+    0 1px 0 rgba(255, 255, 255, 0.06);
 }
 .tx-bamboo-pin {
   /* fixed offset below the slip's center = below the rail's center: pins of
@@ -5190,53 +5192,58 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   left: 50%;
   top: 50%;
   z-index: 3;
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
+  /* wooden bead resting ON the slip: top-left highlight, soft drop
+     shadow falling onto the slip face below */
   background:
-    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.22), transparent 58%),
-    #5d4a3f;
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.04) 55%, transparent 70%),
+    #51423a;
   box-shadow:
-    inset 0 1px 1px rgba(0, 0, 0, 0.4),
-    0 1px 1px rgba(255, 255, 255, 0.05);
+    0 2px 3px rgba(0, 0, 0, 0.4),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.35),
+    inset 0 1px 1px rgba(255, 255, 255, 0.1);
 }
-/* the draft being read: full-height terracotta slip, glowing pin */
+/* the draft being read: full-height terracotta slip, glowing pin.
+   Rosy top deepening to fired-clay bottom, thin rim light along the
+   top arc, soft cylinder shading on the right edge. */
 .tx-bamboo-slip.is-viewport,
 .tx-bamboo-slip.is-selected {
-  color: #2e201d;
-  font-weight: 600;
+  color: #3a221c;
   z-index: 2;
 }
 .tx-bamboo-slip.is-viewport .tx-bamboo-mark,
 .tx-bamboo-slip.is-selected .tx-bamboo-mark {
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.18);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 .tx-bamboo-slip.is-viewport::before,
 .tx-bamboo-slip.is-selected::before {
   inset: 0;
   background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.09), transparent 40%, rgba(60, 24, 18, 0.2)),
-    linear-gradient(180deg, color-mix(in srgb, var(--brand) 88%, white 3%), color-mix(in srgb, var(--brand) 80%, black 16%)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 30%, rgba(60, 20, 14, 0.22) 100%),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.07), transparent 35% 65%, rgba(70, 24, 18, 0.3)),
+    linear-gradient(180deg, color-mix(in srgb, var(--brand) 75%, white 14%), color-mix(in srgb, var(--brand) 78%, black 18%)),
     var(--brand);
-  border-color: color-mix(in srgb, var(--brand) 68%, black 18%);
+  border-color: color-mix(in srgb, var(--brand) 55%, black 25%);
   box-shadow:
-    0 8px 18px rgba(0, 0, 0, 0.32),
-    0 0 14px rgba(225, 112, 104, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset -1px 0 0 rgba(80, 28, 24, 0.24);
+    0 8px 16px rgba(0, 0, 0, 0.35),
+    0 0 12px rgba(225, 112, 104, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
   animation: tx-bamboo-select-pop 180ms var(--ease);
 }
 .tx-bamboo-slip.is-selected .tx-bamboo-pin,
 .tx-bamboo-slip.is-viewport .tx-bamboo-pin {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   background:
-    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.5), transparent 58%),
-    color-mix(in srgb, var(--brand) 62%, white 22%);
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.1) 55%, transparent 70%),
+    color-mix(in srgb, var(--brand) 55%, white 30%);
   box-shadow:
-    inset 0 1px 1px rgba(0, 0, 0, 0.22),
-    0 0 9px rgba(255, 200, 190, 0.4);
+    0 2px 3px rgba(70, 20, 14, 0.4),
+    inset 0 -1px 1px rgba(120, 40, 30, 0.3),
+    0 0 8px rgba(255, 200, 190, 0.35);
 }
 .tx-bamboo-slip.is-working {
   color: var(--brand);
@@ -5246,7 +5253,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .tx-bamboo-slip.is-working.is-viewport,
 .tx-bamboo-slip.is-working.is-selected {
-  color: #2e201d;
+  color: #3a221c;
 }
 .tx-bamboo-slip.is-working .tx-bamboo-pin {
   background: currentColor;
@@ -5256,9 +5263,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .tx-bamboo-slip.is-aborted {
   color: #e57471;
 }
+/* base slip border is near-invisible, so give the dashed outline an
+   explicit color or failed/aborted slips would lose their marker */
 .tx-bamboo-slip.is-failed::before,
 .tx-bamboo-slip.is-aborted::before {
   border-style: dashed;
+  border-color: rgba(229, 116, 113, 0.45);
 }
 @keyframes tx-bamboo-select-pop {
   0% {
