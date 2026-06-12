@@ -45,6 +45,7 @@ import type {
 } from "@muses/writing-contracts";
 import {
   candidateTokensMatch,
+  computeRiskBrief,
   CONTINUITY_AUDIT_SCHEDULE_BOUNDS,
   continuityBlockingIssues,
   isContinuitySettled,
@@ -78,6 +79,7 @@ import {
 } from "./revise-verification.js";
 import { Curator } from "../curator/curator.js";
 import { applyCpfMasks, expireMasks } from "../narrative/cpf-mask-filter.js";
+import { consistencyPreflight } from "../narrative/consistency-preflight.js";
 import { generateWritebackPatch, registerPatch } from "../narrative/rule-writeback.js";
 import {
   type ArchiveIndexEntry,
@@ -296,6 +298,13 @@ export class Pipeline {
    * audit lands or the chapter cycle resets.
    */
   private lastVerificationScope: AuditScope | undefined = undefined;
+  /** Component 5 v4: round-1 background extraction chain state (normal
+   *  chapters). idle = never launched this cycle. */
+  private extractionChain: {
+    readonly status: "idle" | "running" | "fresh" | "degraded";
+    readonly conflicts: number;
+    readonly error?: string;
+  } = { status: "idle", conflicts: 0 };
   private latestExtractorCandidates: unknown = undefined;
   private latestChapterTitle: string | undefined = undefined;
   private latestChapterText: string | undefined = undefined;
@@ -1425,6 +1434,7 @@ export class Pipeline {
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
     this.lastVerificationScope = undefined;
+    this.extractionChain = { status: "idle", conflicts: 0 };
     this.pendingPlanMemo = undefined;
     this.clearPendingContinuityGate();
     this.latestChapterTitle = undefined;
@@ -1459,6 +1469,7 @@ export class Pipeline {
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
     this.lastVerificationScope = undefined;
+    this.extractionChain = { status: "idle", conflicts: 0 };
     this.pendingPlanMemo = undefined;
     this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
@@ -1496,6 +1507,7 @@ export class Pipeline {
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
     this.lastVerificationScope = undefined;
+    this.extractionChain = { status: "idle", conflicts: 0 };
     this.pendingPlanMemo = undefined;
     this.latestChapterTitle = undefined;
     this.latestChapterText = input.text;
@@ -1922,9 +1934,19 @@ export class Pipeline {
       input,
       signal,
     )) as StatePatchProposal;
-    // Attach cross-version drift warnings (plan §8). Computed here rather
-    // than inside the agent so the contract stays narrow: the agent owns
-    // delta + rationale; the pipeline owns "is this delta safe to apply?"
+    const result = this.adoptProposal(raw);
+    this.sm.transitionTo("awaiting_audit", "auto");
+    return result;
+  }
+
+  /**
+   * Shared proposal adoption (reconcile() + the v4 background extraction
+   * chain): attach cross-version drift warnings (plan §8) — computed here
+   * rather than inside the agent so the contract stays narrow: the agent
+   * owns delta + rationale; the pipeline owns "is this delta safe to
+   * apply?" — then install as pendingProposal and announce.
+   */
+  private adoptProposal(raw: StatePatchProposal): StatePatchProposal {
     const newProv: SliceProvenance = {
       agent: raw.generatedBy.agent,
       promptVersion: raw.generatedBy.promptVersion,
@@ -1955,8 +1977,127 @@ export class Pipeline {
       action: "created",
       actor: "system",
     });
-    this.sm.transitionTo("awaiting_audit", "auto");
     return result;
+  }
+
+  /**
+   * Component 5 v4 (spec §7.1): the round-1 background extraction chain on
+   * normal chapters — extract → reconcile (initial proposal build) → 小CA
+   * (the proposal carries the preflight verdict) — run OFF the phase
+   * machine, sidecar-style, in parallel with the first audit. The revise
+   * gate waits on `extractionChainState()` before releasing. Failures mark
+   * the chain degraded (escape hatch: gate releases, accept routes through
+   * the checkpoint repair lane) and emit a degradation event — never thrown
+   * into the caller, never silent.
+   */
+  async runExtractionChain(
+    input: {
+      readonly chapterNumber: number;
+      readonly chapterTitle: string;
+      readonly chapterText: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.extractionChain = { status: "running", conflicts: 0 };
+    try {
+      const candidates = await this.invokeAgent(
+        "extractor",
+        "extracting",
+        {
+          chapterNumber: input.chapterNumber,
+          chapterTitle: input.chapterTitle,
+          chapterText: input.chapterText,
+        },
+        signal,
+      );
+      const raw = (await this.invokeAgent(
+        "reconciler",
+        "reconciling",
+        {
+          chapterNumber: input.chapterNumber,
+          candidates,
+          currentTruth: this.state,
+        },
+        signal,
+      )) as StatePatchProposal;
+      this.latestExtractorCandidates = candidates;
+      const adopted = this.adoptProposal(raw);
+      this.extractionChain = {
+        status: "fresh",
+        conflicts: adopted.storyConflictWarnings?.length ?? 0,
+      };
+    } catch (err) {
+      const aborted = err instanceof Error && err.name === "AbortError";
+      this.extractionChain = {
+        status: "degraded",
+        conflicts: 0,
+        error: err instanceof Error ? err.message : String(err),
+      };
+      if (!aborted) {
+        this.bus.emit({
+          type: "degradation",
+          eventId: genId("deg"),
+          timestamp: nowIso(),
+          bookId: this.bookId,
+          chapter: this.chapter(),
+          source: "extraction-chain",
+          reason: err instanceof Error ? err.message : String(err),
+          attemptedAction: "background extract→reconcile→小CA (Component 5 v4)",
+          fallbackAction:
+            "gate releases degraded; accept routes through the checkpoint repair lane",
+        });
+      }
+    }
+  }
+
+  /** v4 gate-readiness surface. idle → chain never launched this cycle
+   *  (大CA chapters / legacy paths). */
+  extractionChainState(): {
+    readonly status: "idle" | "running" | "fresh" | "degraded";
+    readonly conflicts: number;
+    readonly error?: string;
+  } {
+    return this.extractionChain;
+  }
+
+  /**
+   * Component 5 v4: adopt the watchdog-edited proposal after a round
+   * publishes (workspace merge), then re-run 小CA over the edited delta's
+   * chapter-new facts and rewrite the proposal's conflict surface so the
+   * gate/story-conflict machinery sees the post-edit truth. Pure
+   * deterministic re-check — no LLM.
+   */
+  replacePendingProposal(proposal: StatePatchProposal): StatePatchProposal {
+    if (this.pendingProposal === undefined) {
+      throw new Error(
+        "Pipeline.replacePendingProposal: no pending proposal to replace (chain never seeded)",
+      );
+    }
+    const chapter = proposal.jsonDelta.chapter;
+    const newFacts = (proposal.jsonDelta.temporalFactOps?.upsert ?? []).filter(
+      (fact) => fact.sourceChapter === chapter,
+    );
+    const preflight = consistencyPreflight(newFacts, this.state, chapter);
+    const refreshed: StatePatchProposal = {
+      ...proposal,
+      storyConflictWarnings: preflight.warnings,
+      riskBrief: computeRiskBrief(preflight.warnings),
+    };
+    this.pendingProposal = refreshed;
+    if (this.extractionChain.status === "fresh" || this.extractionChain.status === "degraded") {
+      this.extractionChain = {
+        status: "fresh",
+        conflicts: preflight.warnings.length,
+      };
+    }
+    return refreshed;
+  }
+
+  /** Component 5 v4: route per-edit feed-dog drafts to the active run's
+   *  coalescing queue. Mirrors setDraftEventSink — the Pipeline is
+   *  constructed once at boot, the sink swaps per run. */
+  setFeedDogSink(sink: ((draft: FeedDogMemoDraft) => void) | undefined): void {
+    this.onFeedDog = sink;
   }
 
   async audit(input: unknown, signal?: AbortSignal): Promise<AuditReport> {
@@ -2787,6 +2928,7 @@ export class Pipeline {
     this.resumeContinuation = undefined;
     this.latestChapterTitle = undefined;
     this.lastVerificationScope = undefined;
+    this.extractionChain = { status: "idle", conflicts: 0 };
     this.sm.forceTo("idle", { chapter: this.chapter() });
   }
 

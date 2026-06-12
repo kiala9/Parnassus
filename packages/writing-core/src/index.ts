@@ -161,6 +161,8 @@ export * from "./pipeline/issue-picker.js";
 export * from "./pipeline/inconsistency-router.js";
 export * from "./pipeline/revise-verification.js";
 export * from "./pipeline/extraction-workspace.js";
+export * from "./pipeline/feed-dog-queue.js";
+export * from "./pipeline/watchdog-support.js";
 export * from "./curator/curator.js";
 export { auditIssueFingerprint } from "./audit/issue-fingerprint.js";
 export { ContractViolationError } from "./pipeline/contract-violation.js";

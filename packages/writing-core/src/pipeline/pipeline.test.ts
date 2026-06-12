@@ -2742,3 +2742,93 @@ describe("Audit Token Economy v1: installSynthesizedAudit", () => {
     expect(state).toBeDefined();
   });
 });
+
+describe("Component 5 v4: background extraction chain + smallCa surface", () => {
+  function chainHarness(opts: { reconcilerWarnings?: number; failExtractor?: boolean } = {}) {
+    const h = buildHarness();
+    const warnings = Array.from({ length: opts.reconcilerWarnings ?? 0 }, (_, i) => ({
+      id: `scw-${i}`,
+      kind: "missing_transition",
+      severity: "warn",
+      subject: "林秋",
+      predicateFamily: "location",
+      oldFactIds: ["tf-old"],
+      newFactIds: [`tf-new-${i}`],
+      chapters: [6, 7],
+      explanation: "缺过渡",
+      suggestedAction: "补桥段",
+    }));
+    const proposal = {
+      ...makeProposal(7),
+      storyConflictWarnings: warnings,
+      riskBrief: { riskLevel: warnings.length > 0 ? "medium" : "low", reasons: [] },
+    };
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "草稿" }));
+    if (opts.failExtractor) {
+      h.registry.register({
+        name: "extractor",
+        invoke: async () => { throw new Error("extractor exploded"); },
+      });
+    } else {
+      h.registry.register(makeLlmHandler("extractor", { temporalFacts: [] }));
+    }
+    h.registry.register(makeLlmHandler("reconciler", proposal));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(7, true)));
+    const pipe = new Pipeline({ ...h, bookId: "book-chain" });
+    pipe.beginChapter(7);
+    return { h, pipe };
+  }
+
+  it("fresh chain: seeds pendingProposal off-phase, reports conflicts", async () => {
+    const { pipe } = chainHarness({ reconcilerWarnings: 2 });
+    expect(pipe.extractionChainState().status).toBe("idle");
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    const phaseBefore = pipe.phase();
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(pipe.phase()).toBe(phaseBefore); // off the phase machine
+    const state = pipe.extractionChainState();
+    expect(state.status).toBe("fresh");
+    expect(state.conflicts).toBe(2);
+  });
+
+  it("failed chain: degraded + degradation event, never throws", async () => {
+    const { h, pipe } = chainHarness({ failExtractor: true });
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    const state = pipe.extractionChainState();
+    expect(state.status).toBe("degraded");
+    expect(state.error).toContain("extractor exploded");
+    const degradations = h.bus.historyOf("degradation");
+    expect(degradations.some((e) => e.type === "degradation" && e.source === "extraction-chain")).toBe(true);
+  });
+
+  it("replacePendingProposal re-runs 小CA over chapter-new facts and refreshes the surface", async () => {
+    const { pipe } = chainHarness({ reconcilerWarnings: 1 });
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(pipe.extractionChainState().conflicts).toBe(1);
+    // watchdog-edited proposal: no chapter-new facts left → deterministic
+    // preflight returns zero warnings → surface refreshes to 0.
+    const edited = { ...makeProposal(7) };
+    const refreshed = pipe.replacePendingProposal(edited);
+    expect(refreshed.storyConflictWarnings).toEqual([]);
+    expect(refreshed.riskBrief?.riskLevel).toBe("low");
+    expect(pipe.extractionChainState().conflicts).toBe(0);
+  });
+
+  it("replacePendingProposal without a seeded chain throws", () => {
+    const { pipe } = chainHarness();
+    expect(() => pipe.replacePendingProposal(makeProposal(7) as never)).toThrow(/no pending proposal/);
+  });
+
+  it("beginChapter resets the chain state", async () => {
+    const { pipe } = chainHarness();
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(pipe.extractionChainState().status).toBe("fresh");
+    pipe.beginChapter(8);
+    expect(pipe.extractionChainState().status).toBe("idle");
+  });
+});
