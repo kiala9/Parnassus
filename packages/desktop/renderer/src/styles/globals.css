@@ -5094,7 +5094,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   /* centered when the rail has slack; falls back to start when overflowing
      so horizontal scroll still reaches bamboo slip 一 */
   justify-content: safe center;
-  gap: 6px;
+  gap: 2px;
   flex: 1;
   min-width: 0;
   height: 84px;
@@ -5117,6 +5117,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .tx-bamboo-rail::before {
   content: '';
   position: absolute;
+  z-index: 1;
   left: 2px;
   right: 2px;
   /* the cord runs through the middle of the slips, same as the pins */
@@ -5128,20 +5129,18 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .tx-bamboo-slip {
   position: relative;
-  z-index: 1;
   flex: none;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  width: 16px;
-  height: 84px;
-  padding: 13px 0 0;
+  width: 20px;
+  height: 76px;
+  padding: 11px 0 0;
   box-sizing: border-box;
   background: transparent;
   border: 0;
-  /* 中文数字走宋体笔锋（原型是刻字气质），暖铜色 */
-  font: 600 11.5px/1 'Noto Serif SC', 'Source Han Serif SC', 'STSong', 'SimSun', serif;
+  font: 600 12px/1 system-ui, -apple-system, sans-serif;
   color: color-mix(in srgb, #c1a06b 70%, var(--text-3));
   text-align: center;
   cursor: pointer;
@@ -5154,15 +5153,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   content: '';
   position: absolute;
   z-index: 0;
-  inset: 5px 0;
-  border: 1px solid rgba(255, 255, 255, 0.03);
+  inset: 0;
+  border: 1px solid rgba(255, 255, 255, 0.04);
   border-radius: 5px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.1)),
-    linear-gradient(180deg, color-mix(in srgb, var(--color-panel) 90%, #8b6a4f 10%), color-mix(in srgb, var(--color-panel) 60%, var(--color-app)));
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.24);
-  transition: inset var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
-    filter var(--t-fast) var(--ease);
+  background: color-mix(in srgb, var(--color-panel) 85%, #4a3b32 15%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  transition: border-color var(--t-fast) var(--ease), filter var(--t-fast) var(--ease);
 }
 .tx-bamboo-slip:hover {
   color: color-mix(in srgb, #d9b87f 75%, var(--text-2));
@@ -5190,29 +5186,25 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-radius: 50%;
   /* flat wooden bead: one gentle highlight, one soft shadow */
   background:
-    radial-gradient(circle at 35% 32%, rgba(255, 255, 255, 0.18), transparent 60%),
-    #564840;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.4), transparent 50%),
+    #4a3e36;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 /* the draft being read: flat terracotta clay surface with one faint
    top-to-bottom falloff and a thin deeper edge — same shadow family
    as the card stack */
 .tx-bamboo-slip.is-viewport,
 .tx-bamboo-slip.is-selected {
-  color: #3a221c;
-  z-index: 2;
+  color: #f5b682;
+  text-shadow: 0 0 6px rgba(245, 182, 130, 0.3);
 }
 .tx-bamboo-slip.is-viewport::before,
 .tx-bamboo-slip.is-selected::before {
-  inset: 0;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(0, 0, 0, 0.12)),
-    linear-gradient(180deg, color-mix(in srgb, var(--brand) 80%, white 9%), color-mix(in srgb, var(--brand) 82%, black 12%)),
-    var(--brand);
-  border-color: color-mix(in srgb, var(--brand) 60%, black 20%);
+  background: color-mix(in srgb, var(--brand) 40%, #3d2218 60%);
+  border-color: color-mix(in srgb, var(--brand) 80%, #ffcda8 40%);
   box-shadow:
-    0 4px 12px rgba(0, 0, 0, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    0 4px 12px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.15);
   animation: tx-bamboo-select-pop 180ms var(--ease);
 }
 .tx-bamboo-slip.is-selected .tx-bamboo-pin,
@@ -5220,9 +5212,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   width: 10px;
   height: 10px;
   background:
-    radial-gradient(circle at 35% 32%, rgba(255, 255, 255, 0.35), transparent 60%),
-    color-mix(in srgb, var(--brand) 58%, white 26%);
-  box-shadow: 0 1px 2px rgba(120, 40, 30, 0.35);
+    radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.6), transparent 50%),
+    color-mix(in srgb, var(--brand) 70%, #d47a61 30%);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
 }
 .tx-bamboo-slip.is-working {
   color: var(--brand);
