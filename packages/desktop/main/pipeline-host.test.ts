@@ -119,6 +119,16 @@ describe('pipeline host full chapter run', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === first.runId,
     )
+    // 小CA conflict-gate alignment (boss 2026-06-12): on the fresh-chain
+    // path the gate payload carries the proposal's conflicts so the
+    // StoryConflictCards surface lights up at the revise gate (改本章 there
+    // routes the conflict into the picker — no auto smallca entries).
+    const gatePayload = eventPayloads('event:revise-gate-pending')
+      .find((payload) => payload.runId === first.runId)
+    expect(gatePayload?.storyConflictWarnings?.length).toBeGreaterThan(0)
+    expect(
+      gatePayload?.reviseIssues.some((issue) => issue.id.startsWith('smallca:')),
+    ).toBe(false)
     await resolveReviseGate({ runId: first.runId, action: 'skip' })
     await waitForRunCompleted(first.runId)
     const warningApproval = eventPayloads('event:gate-auto-approved')

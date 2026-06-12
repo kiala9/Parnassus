@@ -1468,7 +1468,15 @@ export function registerPipelineHandlers(
         if (!payload) {
           throw new Error('pipeline:resolve-story-conflict: missing pending revise gate payload')
         }
-        const issue: AuditIssue = { ...addUserIssue(instruction), dimension: '改本章' }
+        // Deterministic id: the ch28 forced-feed backstop matches selected
+        // issues against `smallca:${warning.id}` to know a fact-level 小CA
+        // conflict was worked on this round (so the dog gets fed even when
+        // the reviser declares no entityImpact).
+        const issue: AuditIssue = {
+          ...addUserIssue(instruction),
+          id: `smallca:${input.warningId}`,
+          dimension: '改本章',
+        }
         setUserIssue(input.runId, input.warningId, issue)
         const auditDigests = payload.reviseIssues.filter((digest) => !digest.userAdded)
         const merged = {
@@ -3220,17 +3228,18 @@ export async function runFullChapter(
         await extractionChainPromise
         if (emitAbortIfRequested(runId, win, pipeline)) return
       }
-      const smallCaIssues = watchdogFlow
-        ? smallCaAuditIssues(pipeline.currentStoryConflictWarnings())
-        : []
       const view = reviseGateView(rounds, currentIndex)
       let gateDecision: GateDecision
       if (forcedRunFromResume) {
         gateDecision = 'run'
       } else {
         // v4: on normal chapters the proposal DOES exist during gate rounds
-        // (background chain); 小CA findings ride the issue list. 大CA
-        // chapters keep the v3 shape (post-release extraction).
+        // (background chain) — passing it lights up the StoryConflictCards
+        // conflict gate alongside the picker (boss 2026-06-12: 跟大CA对齐,
+        // 改本章 sends the conflict into the picker instead of auto-listing
+        // smallca entries). 大CA chapters keep the v3 shape: currentProposal
+        // is still undefined at gate time there, cards stay dark, and the
+        // post-release conflict gate remains the authority.
         const chainState = pipeline.extractionChainState()
         const gatePromise = waitForReviseGate(
             runId,
@@ -3240,10 +3249,9 @@ export async function runFullChapter(
             buildAuditGateSummary(currentAudit, view.prev, view.best),
             toReviseIssueDigests([
               ...currentAudit.issues,
-              ...smallCaIssues,
               ...userIssuesFor(runId),
             ]),
-            undefined,
+            currentProposal,
             pipeline.isContinuityAuditDue(),
             latestContinuityPatchGuard,
             watchdogFlow
@@ -3311,7 +3319,9 @@ export async function runFullChapter(
           : undefined
 
       const userIssues = userIssuesFor(runId)
-      const issuePool = [...currentAudit.issues, ...smallCaIssues, ...userIssues]
+      // 小CA conflicts enter the pool only via the conflict card's 改本章
+      // (setUserIssue with a smallca:-prefixed id) — userIssues carries them.
+      const issuePool = [...currentAudit.issues, ...userIssues]
       const selectedReviseIssues =
         pickedIds && pickedIds.length > 0
           ? issuePool.filter((issue) => pickedIds.includes(issue.id))
@@ -3688,27 +3698,6 @@ async function auditChapter(
   return callPipeline(
     () => pipeline.audit(auditorInput, signal) as Promise<AuditReport>,
   )
-}
-
-/**
- * Component 5 v4: 小CA findings enter the revise issue picker as ordinary
- * issues (boss design 二.2 — "CA 改本章 进入 revise issue picker"). The
- * continuity module/majorCategory routing means selecting one scopes the
- * re-audit correctly, and evidence rides for the targeted 核销 path.
- */
-function smallCaAuditIssues(
-  warnings: ReadonlyArray<StoryConflictWarning>,
-): AuditIssue[] {
-  return warnings.map((w) => ({
-    id: `smallca:${w.id}`,
-    severity: w.severity,
-    dimension: '连续性（小CA）',
-    description: w.explanation,
-    suggestion: w.suggestedAction,
-    ...(w.evidence?.new !== undefined ? { evidence: w.evidence.new } : {}),
-    module: 'continuity' as const,
-    majorCategory: 'continuity' as const,
-  }))
 }
 
 async function waitForReviseGate(
