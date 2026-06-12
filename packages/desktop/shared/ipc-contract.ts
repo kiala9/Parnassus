@@ -960,6 +960,19 @@ export interface RendererEvents {
      * due (the audit becomes the sole authority); see story-conflict-visibility.
      */
     continuityAuditDue: boolean
+    /**
+     * Component 5 v4: 小CA state at gate time (normal chapters only).
+     * "fresh" — deterministic ledger check ran against the current round's
+     * merged extraction; "pending" — round-1 background chain still running;
+     * "degraded" — chain failed/timed out, gate released via the escape
+     * hatch (accept routes through the checkpoint repair lane). Absent on
+     * 大CA chapters (extraction post-released) and on pre-v4 payloads.
+     * Renderer may ignore (UI 留白拍板 2026-06-12).
+     */
+    smallCa?: {
+      status: 'fresh' | 'pending' | 'degraded'
+      conflicts: number
+    }
   }
   'event:run-error': {
     runId: string

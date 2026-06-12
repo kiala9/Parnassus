@@ -32,6 +32,10 @@ export const AgentNameSchema = z.enum([
   "auditor-structural",
   "auditor-fair-play",
   "reviser",
+  // Component 5 v4: standby reconciler-family incremental agent. Wakes only
+  // on feed-dog memos; edits the round's extraction scratch via tool calls.
+  // Distinct name → own prompt file + own llm.call / cost.json attribution.
+  "reconciler-watchdog",
   "consolidator",
   "foundation-reviewer",
   "revision-relevance-reviewer",

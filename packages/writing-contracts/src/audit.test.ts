@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { AgentNameSchema } from "./agent.js";
+import { FeedDogMemoSchema } from "./watchdog.js";
 import {
   AUDIT_MODULE_TO_CATEGORY,
   AuditIssueSchema,
@@ -253,5 +254,39 @@ describe("Re-audit Strictness Fix: verifyFailures + synthesized + module map", (
     expect(AUDIT_MODULE_TO_CATEGORY.continuity).toBe("continuity");
     expect(AUDIT_MODULE_TO_CATEGORY.structural).toBe("structural");
     expect(AUDIT_MODULE_TO_CATEGORY["fair-play"]).toBe("fair_play");
+  });
+});
+
+describe("Component 5 v4: FeedDogMemo + reconciler-watchdog agent name", () => {
+  it("FeedDogMemoSchema parses a full memo and rejects empty spans/entities", () => {
+    const memo = FeedDogMemoSchema.parse({
+      memoId: "fdm-1",
+      roundIndex: 2,
+      kind: "modified",
+      entities: ["林秋", "曹管事"],
+      spans: [{ anchorText: "他把腰牌塞回了灰袍人手里", note: "腰牌归属反转" }],
+      note: "物证持有人变更",
+    });
+    expect(memo.kind).toBe("modified");
+    expect(memo.spans[0]?.anchorText).toContain("腰牌");
+    expect(() =>
+      FeedDogMemoSchema.parse({
+        memoId: "fdm-2", roundIndex: 0, kind: "created", entities: [], spans: [{ anchorText: "x" }],
+      }),
+    ).toThrow();
+    expect(() =>
+      FeedDogMemoSchema.parse({
+        memoId: "fdm-3", roundIndex: 0, kind: "created", entities: ["a"], spans: [],
+      }),
+    ).toThrow();
+    expect(() =>
+      FeedDogMemoSchema.parse({
+        memoId: "fdm-4", roundIndex: -1, kind: "created", entities: ["a"], spans: [{ anchorText: "x" }],
+      }),
+    ).toThrow();
+  });
+
+  it("AgentNameSchema accepts reconciler-watchdog", () => {
+    expect(AgentNameSchema.parse("reconciler-watchdog")).toBe("reconciler-watchdog");
   });
 });
