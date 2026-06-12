@@ -33,6 +33,28 @@ const charStartHintProperty = {
   description: "可选提示：目标文字出现多次时，给一个大致位置以选取最近的一处。通常不需要",
 } as const;
 
+const entityImpactProperty = {
+  type: "object",
+  description:
+    "【事实层自检申报】本次编辑若创建/破坏/修改了实体或实体关系（人物登场退场、物证归属、地点状态、时间线事实、伏笔兑现等），必须在此申报，事实账本据此增量更新。纯文字润色（措辞、节奏、AI味）不要带这个字段。",
+  properties: {
+    kind: {
+      type: "string",
+      enum: ["created", "destroyed", "modified"],
+      description: "created=新建了实体/关系；destroyed=移除了；modified=改变了既有事实",
+    },
+    entities: {
+      type: "array",
+      items: { type: "string" },
+      minItems: 1,
+      description: "涉及的实体/关系名（人物、物证、地点等，按正文用名）",
+    },
+    note: { type: "string", description: "一句话：事实层具体发生了什么变化（中文）" },
+  },
+  required: ["kind", "entities"],
+  additionalProperties: false,
+} as const;
+
 function objectSchema(
   properties: Record<string, unknown>,
   required: readonly string[],
@@ -58,6 +80,7 @@ export const DRAFT_EDIT_TOOLS: Tool[] = [
         charStart: charStartHintProperty,
         issueIds: issueIdsProperty,
         summary: summaryProperty,
+        entityImpact: entityImpactProperty,
       },
       ["baselineRevision", "oldText", "newText", "summary"],
     ),
@@ -79,6 +102,7 @@ export const DRAFT_EDIT_TOOLS: Tool[] = [
         charStart: charStartHintProperty,
         issueIds: issueIdsProperty,
         summary: summaryProperty,
+        entityImpact: entityImpactProperty,
       },
       ["baselineRevision", "anchorText", "text", "summary"],
     ),
@@ -94,6 +118,7 @@ export const DRAFT_EDIT_TOOLS: Tool[] = [
         charStart: charStartHintProperty,
         issueIds: issueIdsProperty,
         summary: summaryProperty,
+        entityImpact: entityImpactProperty,
       },
       ["baselineRevision", "oldText", "summary"],
     ),

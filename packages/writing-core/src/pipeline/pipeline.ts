@@ -95,8 +95,13 @@ import {
 import {
   createDraftEditScratch,
   executeDraftToolCall,
+  parseDraftToolCall,
   type DraftEditScratch,
 } from "../draft/edit-tool.js";
+import {
+  feedDogDraftFromToolCall,
+  type FeedDogMemoDraft,
+} from "./feed-dog-queue.js";
 import { DRAFT_EDIT_TOOLS } from "../draft/edit-tool-defs.js";
 import { evaluateDraftRevisionGuard } from "../draft/revision-guard.js";
 import type { AgentToolHost, AgentToolResult } from "./agent-registry.js";
@@ -212,6 +217,15 @@ export interface PipelineOptions {
    * CAS publish or fail-closed). Absent → legacy whole-text behavior.
    */
   readonly draftStore?: DraftStore;
+  /**
+   * Component 5 v4: per-edit feed-dog emission. Fired from the reviser
+   * edit-tool loop when a successful edit carried an entityImpact
+   * declaration. The workflow layer stamps memoId/roundIndex and enqueues
+   * into its coalescing watchdog queue. Absent → declarations are ignored
+   * here (the whole-round ReviserOutput.entityImpacts fallback still
+   * applies at the workflow layer).
+   */
+  readonly onFeedDog?: (draft: FeedDogMemoDraft) => void;
 }
 
 export type PipelineRouteOverride = Pick<
@@ -264,6 +278,7 @@ export class Pipeline {
   private streamSink: ((d: AgentDelta) => void) | null = null;
   private resumeContinuation: string | undefined = undefined;
   private draftStore: DraftStore | undefined;
+  private onFeedDog: ((draft: FeedDogMemoDraft) => void) | undefined;
   private draftEventSink: PipelineDraftEventSink | null = null;
   private activeRunId: string | null = null;
 
@@ -366,6 +381,7 @@ export class Pipeline {
     this.styleBaselineStore = options.styleBaselineStore;
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
+    this.onFeedDog = options.onFeedDog;
     this.continuityAuditIntervalChapters =
       options.continuityAuditIntervalChapters
       ?? CONTINUITY_AUDIT_SCHEDULE_BOUNDS.defaultIntervalChapters;
@@ -2169,6 +2185,23 @@ export class Pipeline {
       executeTool: async (call) => {
         const result = await executeDraftToolCall(scratch, call);
         this.emitEditOpEvent(workspace.attemptId, call, result, scratch);
+        // Component 5 v4: a successful edit carrying an entityImpact
+        // declaration feeds the dog. Lenient re-parse — a malformed call
+        // already surfaced through `result`, never through this hook.
+        if (result.ok && this.onFeedDog) {
+          try {
+            const draft = feedDogDraftFromToolCall(parseDraftToolCall({
+              id: call.id,
+              name: call.name,
+              arguments: call.arguments,
+            }));
+            if (draft) this.onFeedDog(draft);
+          } catch {
+            // allow-silent-fallback: feed-dog is an auxiliary signal; the
+            // edit itself succeeded and 小CA re-validation remains the
+            // backstop for undeclared impacts.
+          }
+        }
         return result;
       },
     };
