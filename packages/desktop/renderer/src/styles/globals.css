@@ -4996,8 +4996,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   left: 2px;
   top: 50%;
   width: 18px;
-  height: 50px;
-  margin-top: -25px;
+  height: 56px;
+  margin-top: -28px;
 }
 .tx-draft-stack i {
   position: absolute;
@@ -5026,7 +5026,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   gap: 2px;
   line-height: 1.2;
   width: 62px;
-  height: 58px;
+  height: 66px;
   box-sizing: border-box;
   background:
     radial-gradient(circle at 65% 20%, rgba(255, 255, 255, 0.05), transparent 35%),
@@ -5094,10 +5094,10 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   /* centered when the rail has slack; falls back to start when overflowing
      so horizontal scroll still reaches bamboo slip 一 */
   justify-content: safe center;
-  gap: 5px;
+  gap: 6px;
   flex: 1;
   min-width: 0;
-  height: 60px;
+  height: 76px;
   overflow-x: auto;
   padding: 0 3px;
   scrollbar-width: none;
@@ -5119,8 +5119,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   position: absolute;
   left: 2px;
   right: 2px;
-  /* same offset below center as the slip pins */
-  top: calc(50% + 8px);
+  /* the cord runs through the middle of the slips, same as the pins */
+  top: 50%;
   height: 2px;
   border-radius: var(--r-pill);
   background:
@@ -5136,32 +5136,35 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  width: 26px;
-  height: 60px;
-  padding: 10px 0 0;
+  width: 20px;
+  height: 76px;
+  padding: 12px 0 0;
   box-sizing: border-box;
   background: transparent;
   border: 0;
-  font: 500 12px var(--font-sans);
-  color: var(--text-3);
+  font: 500 13px var(--font-sans);
+  /* engraved warm-tan numerals, like ink rubbed into the wood */
+  color: color-mix(in srgb, var(--text-3) 55%, #c9a268);
   text-align: center;
   cursor: pointer;
   transition: color var(--t-fast) var(--ease);
 }
-/* slip body: inset for unselected, full element height when selected */
+/* slip body: slightly shorter than the element for unselected; full
+   height when selected (the prototype's selected slip only outgrows
+   its neighbours by a few px each way) */
 .tx-bamboo-slip::before {
   content: '';
   position: absolute;
   z-index: 0;
-  inset: 6px 1px 6px;
+  inset: 4px 0;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 6px;
   background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02) 34%, rgba(0, 0, 0, 0.2) 100%),
-    linear-gradient(180deg, color-mix(in srgb, var(--color-panel) 88%, #8b6a4f 8%), color-mix(in srgb, var(--color-panel) 45%, var(--color-app)));
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04), transparent 40%, rgba(0, 0, 0, 0.14) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--color-panel) 88%, #8b6a4f 8%), color-mix(in srgb, var(--color-panel) 52%, var(--color-app)));
   box-shadow:
-    inset 1px 0 0 rgba(255, 255, 255, 0.045),
-    inset -1px 0 0 rgba(0, 0, 0, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    inset -1px 0 0 rgba(0, 0, 0, 0.14),
     0 8px 14px rgba(0, 0, 0, 0.22);
   transition: inset var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
     filter var(--t-fast) var(--ease);
@@ -5178,23 +5181,24 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   z-index: 2;
   display: block;
   line-height: 1;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45);
 }
 .tx-bamboo-pin {
   /* fixed offset below the slip's center = below the rail's center: pins of
      mixed-height slips all sit exactly on the cord */
   position: absolute;
   left: 50%;
-  top: calc(50% + 8px);
+  top: 50%;
   z-index: 3;
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
   background:
-    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.2), transparent 55%),
-    #54423a;
+    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.22), transparent 58%),
+    #5d4a3f;
   box-shadow:
-    inset 0 1px 1px rgba(0, 0, 0, 0.45),
+    inset 0 1px 1px rgba(0, 0, 0, 0.4),
     0 1px 1px rgba(255, 255, 255, 0.05);
 }
 /* the draft being read: full-height terracotta slip, glowing pin */
@@ -5202,8 +5206,11 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .tx-bamboo-slip.is-selected {
   color: #2e201d;
   font-weight: 600;
-  font-size: 13px;
   z-index: 2;
+}
+.tx-bamboo-slip.is-viewport .tx-bamboo-mark,
+.tx-bamboo-slip.is-selected .tx-bamboo-mark {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .tx-bamboo-slip.is-viewport::before,
 .tx-bamboo-slip.is-selected::before {
@@ -5222,12 +5229,14 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .tx-bamboo-slip.is-selected .tx-bamboo-pin,
 .tx-bamboo-slip.is-viewport .tx-bamboo-pin {
+  width: 12px;
+  height: 12px;
   background:
-    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.45), transparent 55%),
-    color-mix(in srgb, var(--brand) 60%, white 24%);
+    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.5), transparent 58%),
+    color-mix(in srgb, var(--brand) 62%, white 22%);
   box-shadow:
     inset 0 1px 1px rgba(0, 0, 0, 0.22),
-    0 0 8px rgba(255, 200, 190, 0.35);
+    0 0 9px rgba(255, 200, 190, 0.4);
 }
 .tx-bamboo-slip.is-working {
   color: var(--brand);
