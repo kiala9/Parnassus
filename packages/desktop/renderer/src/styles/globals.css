@@ -5125,7 +5125,6 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-radius: var(--r-pill);
   background:
     linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 16%, #ab8d5e) 7% 93%, transparent);
-  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
 }
 .tx-bamboo-slip {
   position: relative;
@@ -5149,8 +5148,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   transition: color var(--t-fast) var(--ease);
 }
 /* slip body: slightly shorter than the element for unselected; full
-   height when selected. No visible outline — the prototype models the
-   edge purely with light: top-lit vertical falloff + cylinder shading. */
+   height when selected. Soft-flat like the card stack: a near-flat
+   warm surface, one faint top-to-bottom falloff, one soft shadow. */
 .tx-bamboo-slip::before {
   content: '';
   position: absolute;
@@ -5159,12 +5158,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border: 1px solid rgba(255, 255, 255, 0.03);
   border-radius: 5px;
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 22%, rgba(0, 0, 0, 0.16) 100%),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.05), transparent 30% 70%, rgba(0, 0, 0, 0.22)),
-    linear-gradient(180deg, color-mix(in srgb, var(--color-panel) 90%, #8b6a4f 10%), color-mix(in srgb, var(--color-panel) 55%, var(--color-app)));
-  box-shadow:
-    0 6px 12px rgba(0, 0, 0, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.1)),
+    linear-gradient(180deg, color-mix(in srgb, var(--color-panel) 90%, #8b6a4f 10%), color-mix(in srgb, var(--color-panel) 60%, var(--color-app)));
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.24);
   transition: inset var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
     filter var(--t-fast) var(--ease);
 }
@@ -5180,10 +5176,6 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   z-index: 2;
   display: block;
   line-height: 1;
-  /* carved-in: dark above the strokes, faint light catching below */
-  text-shadow:
-    0 -1px 0 rgba(0, 0, 0, 0.4),
-    0 1px 0 rgba(255, 255, 255, 0.06);
 }
 .tx-bamboo-pin {
   /* fixed offset below the slip's center = below the rail's center: pins of
@@ -5196,41 +5188,31 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   height: 8px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  /* wooden bead resting ON the slip: top-left highlight, soft drop
-     shadow falling onto the slip face below */
+  /* flat wooden bead: one gentle highlight, one soft shadow */
   background:
-    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.04) 55%, transparent 70%),
-    #51423a;
-  box-shadow:
-    0 2px 3px rgba(0, 0, 0, 0.4),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.35),
-    inset 0 1px 1px rgba(255, 255, 255, 0.1);
+    radial-gradient(circle at 35% 32%, rgba(255, 255, 255, 0.18), transparent 60%),
+    #564840;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
-/* the draft being read: full-height terracotta slip, glowing pin.
-   Rosy top deepening to fired-clay bottom, thin rim light along the
-   top arc, soft cylinder shading on the right edge. */
+/* the draft being read: flat terracotta clay surface with one faint
+   top-to-bottom falloff and a thin deeper edge — same shadow family
+   as the card stack */
 .tx-bamboo-slip.is-viewport,
 .tx-bamboo-slip.is-selected {
   color: #3a221c;
   z-index: 2;
 }
-.tx-bamboo-slip.is-viewport .tx-bamboo-mark,
-.tx-bamboo-slip.is-selected .tx-bamboo-mark {
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.16);
-}
 .tx-bamboo-slip.is-viewport::before,
 .tx-bamboo-slip.is-selected::before {
   inset: 0;
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 30%, rgba(60, 20, 14, 0.22) 100%),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.07), transparent 35% 65%, rgba(70, 24, 18, 0.3)),
-    linear-gradient(180deg, color-mix(in srgb, var(--brand) 75%, white 14%), color-mix(in srgb, var(--brand) 78%, black 18%)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(0, 0, 0, 0.12)),
+    linear-gradient(180deg, color-mix(in srgb, var(--brand) 80%, white 9%), color-mix(in srgb, var(--brand) 82%, black 12%)),
     var(--brand);
-  border-color: color-mix(in srgb, var(--brand) 55%, black 25%);
+  border-color: color-mix(in srgb, var(--brand) 60%, black 20%);
   box-shadow:
-    0 8px 16px rgba(0, 0, 0, 0.35),
-    0 0 12px rgba(225, 112, 104, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    0 4px 12px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
   animation: tx-bamboo-select-pop 180ms var(--ease);
 }
 .tx-bamboo-slip.is-selected .tx-bamboo-pin,
@@ -5238,12 +5220,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   width: 10px;
   height: 10px;
   background:
-    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.1) 55%, transparent 70%),
-    color-mix(in srgb, var(--brand) 55%, white 30%);
-  box-shadow:
-    0 2px 3px rgba(70, 20, 14, 0.4),
-    inset 0 -1px 1px rgba(120, 40, 30, 0.3),
-    0 0 8px rgba(255, 200, 190, 0.35);
+    radial-gradient(circle at 35% 32%, rgba(255, 255, 255, 0.35), transparent 60%),
+    color-mix(in srgb, var(--brand) 58%, white 26%);
+  box-shadow: 0 1px 2px rgba(120, 40, 30, 0.35);
 }
 .tx-bamboo-slip.is-working {
   color: var(--brand);
