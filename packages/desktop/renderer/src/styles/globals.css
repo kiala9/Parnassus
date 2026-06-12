@@ -4967,11 +4967,11 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .tx-draft-head {
   position: relative;
   display: grid;
-  grid-template-columns: 90px 24px minmax(88px, 1fr) 24px 32px;
+  grid-template-columns: 140px 28px minmax(88px, 1fr) 28px 36px;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   margin-bottom: 10px;
-  padding: 8px;
+  padding: 10px;
   background:
     radial-gradient(circle at 58% 52%, rgba(225, 112, 104, 0.08), transparent 42%),
     linear-gradient(180deg, color-mix(in srgb, var(--color-panel-muted) 86%, white 2%), var(--surface-hover-subtle));
@@ -4988,36 +4988,38 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .tx-draft-badge {
   position: relative;
-  width: 90px;
+  width: 140px;
   min-width: 0;
   box-sizing: border-box;
-  /* just a page-edge hint behind the chip; the rail owns the row width */
-  padding-left: 12px;
+  /* the card fan peeks out behind the chip; the rail owns the row width */
+  padding-left: 52px;
 }
-/* pure-CSS card fan: rotated dark rects peeking out behind the chip */
+/* pure-CSS card fan: a spread of dark page cards fanned out left of the chip */
 .tx-draft-stack {
   position: absolute;
-  left: 3px;
+  left: 4px;
   top: 50%;
-  width: 18px;
-  height: 46px;
-  margin-top: -23px;
-  opacity: 0.72;
+  width: 30px;
+  height: 74px;
+  margin-top: -37px;
+  opacity: 0.95;
 }
 .tx-draft-stack i {
   position: absolute;
-  inset: 0;
-  border-radius: 7px;
+  top: 0;
+  bottom: 0;
+  width: 30px;
+  border-radius: 8px;
   background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.035), transparent 52%, rgba(0, 0, 0, 0.18)),
-    var(--color-app);
+    linear-gradient(90deg, rgba(255, 255, 255, 0.05), transparent 52%, rgba(0, 0, 0, 0.22)),
+    color-mix(in srgb, var(--color-panel) 55%, var(--color-app));
   border: 1px solid var(--border);
-  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.16);
+  box-shadow: -4px 6px 14px rgba(0, 0, 0, 0.3);
 }
-.tx-draft-stack i:nth-child(1) { transform: rotate(-14deg) translate(-2px, 2px); }
-.tx-draft-stack i:nth-child(2) { transform: rotate(-9deg) translate(1px, 1px); }
-.tx-draft-stack i:nth-child(3) { transform: rotate(-4deg) translate(4px, 0); }
-.tx-draft-stack i:nth-child(4) { display: none; }
+.tx-draft-stack i:nth-child(1) { left: 0; transform: rotate(-7deg) translateY(3px); }
+.tx-draft-stack i:nth-child(2) { left: 11px; transform: rotate(-4.5deg) translateY(2px); }
+.tx-draft-stack i:nth-child(3) { left: 22px; transform: rotate(-2deg) translateY(1px); }
+.tx-draft-stack i:nth-child(4) { left: 33px; transform: rotate(0.5deg); }
 /* raised chip riding the fan */
 .tx-draft-card {
   position: relative;
@@ -5025,12 +5027,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1px;
+  justify-content: center;
+  gap: 3px;
   line-height: 1.3;
-  width: 78px;
-  min-width: 78px;
-  min-height: 62px;
-  padding: 9px 8px 8px;
+  width: 88px;
+  min-width: 88px;
+  min-height: 76px;
+  padding: 10px 8px 9px;
   box-sizing: border-box;
   background:
     radial-gradient(circle at 65% 22%, rgba(255, 255, 255, 0.055), transparent 30%),
@@ -5042,16 +5045,19 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .tx-draft-current {
-  font: 500 12.5px var(--font-sans);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font: 500 16px var(--font-sans);
   color: var(--text-2);
   white-space: nowrap;
 }
 .tx-draft-current b {
-  font: 700 22px/1 var(--font-sans);
+  font: 700 26px/1 var(--font-sans);
   color: var(--brand);
 }
 .tx-draft-total {
-  font: 400 11px var(--font-sans);
+  font: 400 12px var(--font-sans);
   color: var(--text-4);
   white-space: nowrap;
 }
@@ -5060,8 +5066,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 38px;
+  width: 28px;
+  height: 44px;
   background: color-mix(in srgb, var(--color-panel) 86%, transparent);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
@@ -5091,11 +5097,11 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   /* centered when the rail has slack; falls back to start when overflowing
      so horizontal scroll still reaches bamboo slip 一 */
   justify-content: safe center;
-  gap: 2px;
+  gap: 6px;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
-  padding: 6px;
+  padding: 8px 6px;
   scrollbar-width: none;
 }
 .tx-bamboo-rail.is-fit {
@@ -5113,27 +5119,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   left: 4px;
   right: 4px;
   /* same offset below center as the slip pins */
-  top: calc(50% + 4px);
-  height: 3px;
+  top: calc(50% + 7px);
+  height: 2px;
   border-radius: var(--r-pill);
   background:
-    linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 48%, #b08b63) 10% 90%, transparent),
-    color-mix(in srgb, var(--brand) 32%, var(--text-4));
-  opacity: 0.74;
+    linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 26%, #b39476) 8% 92%, transparent);
+  opacity: 0.95;
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.28);
-}
-.tx-bamboo-rail::after {
-  /* endcap beads where the cord runs out */
-  content: '';
-  position: absolute;
-  left: 2px;
-  right: 2px;
-  top: calc(50% + 2px);
-  height: 5px;
-  pointer-events: none;
-  background:
-    radial-gradient(circle, color-mix(in srgb, var(--brand) 42%, #aa8b66) 0 2.2px, transparent 2.6px) left center / 6px 6px no-repeat,
-    radial-gradient(circle, color-mix(in srgb, var(--brand) 42%, #aa8b66) 0 2.2px, transparent 2.6px) right center / 6px 6px no-repeat;
 }
 .tx-bamboo-slip {
   position: relative;
@@ -5143,14 +5135,14 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  width: 24px;
-  height: 60px;
-  padding: 11px 0 0;
+  width: 30px;
+  height: 76px;
+  padding: 13px 0 0;
   box-sizing: border-box;
   background: transparent;
   border: 0;
   border-radius: 9px;
-  font: 500 12.5px var(--font-sans);
+  font: 500 14px var(--font-sans);
   color: var(--text-3);
   text-align: center;
   cursor: pointer;
@@ -5161,16 +5153,16 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   content: '';
   position: absolute;
   z-index: 0;
-  inset: 5px 2px 4px;
+  inset: 6px 1px 5px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015) 34%, rgba(0, 0, 0, 0.2) 100%),
-    linear-gradient(180deg, color-mix(in srgb, var(--color-panel) 84%, #8b6a4f 6%), var(--color-app));
+    linear-gradient(90deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02) 34%, rgba(0, 0, 0, 0.2) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--color-panel) 88%, #8b6a4f 8%), color-mix(in srgb, var(--color-panel) 45%, var(--color-app)));
   box-shadow:
-    inset 1px 0 0 rgba(255, 255, 255, 0.035),
+    inset 1px 0 0 rgba(255, 255, 255, 0.045),
     inset -1px 0 0 rgba(0, 0, 0, 0.18),
-    0 10px 18px rgba(0, 0, 0, 0.16);
+    0 10px 18px rgba(0, 0, 0, 0.2);
   transition: inset var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
     background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease),
     transform var(--t-fast) var(--ease), filter var(--t-fast) var(--ease);
@@ -5179,8 +5171,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   content: '';
   position: absolute;
   z-index: 1;
-  top: 11px;
-  bottom: 8px;
+  top: 13px;
+  bottom: 10px;
   left: 50%;
   width: 1px;
   transform: translateX(-50%);
@@ -5210,52 +5202,55 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
      mixed-height slips all sit exactly on the cord */
   position: absolute;
   left: 50%;
-  top: calc(50% + 4px);
+  top: calc(50% + 7px);
   z-index: 3;
-  width: 6px;
-  height: 6px;
+  width: 9px;
+  height: 9px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  background: color-mix(in srgb, var(--text-4) 82%, #c9a782);
+  background:
+    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.2), transparent 55%),
+    #54423a;
   box-shadow:
-    0 0 0 3px color-mix(in srgb, var(--color-app) 74%, transparent),
-    0 1px 2px rgba(0, 0, 0, 0.32);
+    inset 0 1px 1px rgba(0, 0, 0, 0.45),
+    0 1px 1px rgba(255, 255, 255, 0.05);
 }
 /* the draft being read: brand-warmed bamboo slip + ink text, grown off the rail */
 .tx-bamboo-slip.is-viewport,
 .tx-bamboo-slip.is-selected {
   color: #2e201d;
   font-weight: 600;
-  font-size: 13.5px;
+  font-size: 15px;
   z-index: 2;
 }
 .tx-bamboo-slip.is-viewport::before,
 .tx-bamboo-slip.is-selected::before {
-  inset: 0 1px 0;
+  inset: 0;
   background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.2), rgba(225, 112, 104, 0.82) 48%, rgba(83, 36, 29, 0.2)),
-    linear-gradient(180deg, color-mix(in srgb, var(--brand) 78%, white 9%), color-mix(in srgb, var(--brand) 88%, black 9%)),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.09), transparent 40%, rgba(60, 24, 18, 0.2)),
+    linear-gradient(180deg, color-mix(in srgb, var(--brand) 88%, white 3%), color-mix(in srgb, var(--brand) 80%, black 16%)),
     var(--brand);
-  border-color: var(--brand);
-  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--brand) 68%, black 18%);
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--brand) 72%, white 12%),
-    0 14px 26px rgba(225, 112, 104, 0.24),
-    0 0 24px rgba(225, 112, 104, 0.08),
-    inset 1px 0 0 rgba(255, 255, 255, 0.16),
-    inset -1px 0 0 rgba(80, 28, 24, 0.28);
+    0 10px 22px rgba(0, 0, 0, 0.3),
+    0 0 18px rgba(225, 112, 104, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset -1px 0 0 rgba(80, 28, 24, 0.24);
   animation: tx-bamboo-select-pop 180ms var(--ease);
 }
 .tx-bamboo-slip.is-selected::after,
 .tx-bamboo-slip.is-viewport::after {
-  transform: translate(-50%, -2px);
-  background: rgba(255, 255, 255, 0.16);
-  opacity: 0.78;
+  background: rgba(255, 255, 255, 0.14);
+  opacity: 0.7;
 }
 .tx-bamboo-slip.is-selected .tx-bamboo-pin,
 .tx-bamboo-slip.is-viewport .tx-bamboo-pin {
-  background: currentColor;
-  box-shadow: 0 0 0 3px var(--brand-soft-hover);
+  background:
+    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.45), transparent 55%),
+    color-mix(in srgb, var(--brand) 60%, white 24%);
+  box-shadow:
+    inset 0 1px 1px rgba(0, 0, 0, 0.22),
+    0 0 8px rgba(255, 200, 190, 0.35);
 }
 .tx-bamboo-slip.is-working {
   color: var(--brand);
@@ -5281,15 +5276,15 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 @keyframes tx-bamboo-select-pop {
   0% {
-    transform: translateY(0) scale(0.96);
+    transform: scale(0.96);
     filter: brightness(1);
   }
   52% {
-    transform: translateY(-4px) scale(1.03);
-    filter: brightness(1.12);
+    transform: scale(1.04);
+    filter: brightness(1.1);
   }
   100% {
-    transform: translateY(-2px) scale(1);
+    transform: scale(1);
     filter: brightness(1);
   }
 }
@@ -5303,8 +5298,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 38px;
+  width: 36px;
+  height: 44px;
   background: color-mix(in srgb, var(--color-panel) 88%, transparent);
   border: 1px solid var(--border-subtle);
   border-radius: 9px;
