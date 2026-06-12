@@ -40,8 +40,10 @@ describe('pipeline host full chapter run', () => {
     await resolveReviseGate({ runId, action: 'skip' })
     const completed = await waitForRunCompleted(runId)
 
-    // Audit Token Economy v1 audit-first order: audit straight after the
-    // draft; extract/reconcile run once in the approve path after accept.
+    // Component 5 v4 streaming-watchdog order (normal chapters): the
+    // extraction chain runs OFF the phase machine in parallel with the
+    // audit, so no extract/reconcile transitions appear; accept applies
+    // the chain-built proposal directly and the chapter ends.
     expect(phaseEvents()).toEqual([
       'awaiting_plan',
       'planning',
@@ -53,12 +55,6 @@ describe('pipeline host full chapter run', () => {
       'awaiting_review',
       'awaiting_audit',
       'auditing',
-      'awaiting_decisions',
-      'awaiting_extract',
-      'extracting',
-      'awaiting_reconcile',
-      'reconciling',
-      'awaiting_audit',
       'awaiting_decisions',
       'applying',
       'completed',

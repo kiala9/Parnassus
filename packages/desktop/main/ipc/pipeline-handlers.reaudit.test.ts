@@ -1122,6 +1122,18 @@ function makeFullChapterPipeline(options: {
     phase: vi.fn(() => phase),
     chapter: vi.fn(() => 12),
     isContinuityAuditDue: vi.fn(() => options.isContinuityAuditDue?.() ?? false),
+    // Component 5 v4 surface. The fake chain stays permanently idle →
+    // chainFresh is never true → these scripted runs exercise the repair
+    // lane (the v3-shaped sequence they were written against). Fresh-path
+    // coverage lives in the real-pipeline host tests.
+    runExtractionChain: vi.fn(async () => {}),
+    extractionChainState: vi.fn(() => ({ status: 'idle' as const, conflicts: 0 })),
+    currentStoryConflictWarnings: vi.fn(() => []),
+    pendingProposalView: vi.fn(() => undefined),
+    latestExtractorCandidatesView: vi.fn(() => undefined),
+    setFeedDogSink: vi.fn(),
+    replacePendingProposal: vi.fn(),
+    dispatchStandalone: vi.fn(async () => ({ ops: [], parseWarnings: [] })),
     requestContinuityReauditForNextCandidate: vi.fn(() => {
       pendingContinuityAudit = undefined
       pendingContinuityFailure = undefined

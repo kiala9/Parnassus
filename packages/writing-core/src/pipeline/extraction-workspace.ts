@@ -106,6 +106,11 @@ export class ExtractionWorkspace {
     return this.scratch !== undefined;
   }
 
+  /** The in-flight scratch proposal (slice rendering for the watchdog). */
+  scratchProposal(): StatePatchProposal | undefined {
+    return this.scratch?.proposal;
+  }
+
   applyEdits(ops: ReadonlyArray<WatchdogEditOp>): WatchdogApplyResult {
     if (this.scratch === undefined) {
       throw new Error("ExtractionWorkspace.applyEdits: no open scratch");

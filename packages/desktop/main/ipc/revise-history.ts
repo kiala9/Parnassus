@@ -11,6 +11,7 @@
  */
 
 import type { AuditReport, AuditIssue, ContinuityAuditReview } from '@muses/writing-contracts'
+import type { ExtractionSnapshot } from '@muses/writing-core'
 
 export interface RoundAuditLike {
   readonly audit: AuditReport
@@ -32,6 +33,11 @@ export interface RoundSnapshot {
    *  archives recorded under the pre-reorder flow still rehydrate. */
   extractorCandidates?: unknown
   proposal?: unknown
+  /** Component 5 v4 (watchdog flow): the extraction canon as of this round —
+   *  回到上一稿 restores extraction state by snapshot swap. In-memory only;
+   *  not rehydrated from archives (a resumed run re-derives via the chain
+   *  or the repair lane). */
+  extraction?: ExtractionSnapshot
   audit: AuditReport
   /** The continuity review (issues + acceptances) live when the author last
    *  left this round's decision point. Absent when no audit ran for the round. */

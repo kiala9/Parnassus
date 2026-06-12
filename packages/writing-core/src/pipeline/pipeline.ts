@@ -227,7 +227,7 @@ export interface PipelineOptions {
    * here (the whole-round ReviserOutput.entityImpacts fallback still
    * applies at the workflow layer).
    */
-  readonly onFeedDog?: (draft: FeedDogMemoDraft) => void;
+  readonly onFeedDog?: (draft: FeedDogMemoDraft, liveText: string) => void;
 }
 
 export type PipelineRouteOverride = Pick<
@@ -280,7 +280,7 @@ export class Pipeline {
   private streamSink: ((d: AgentDelta) => void) | null = null;
   private resumeContinuation: string | undefined = undefined;
   private draftStore: DraftStore | undefined;
-  private onFeedDog: ((draft: FeedDogMemoDraft) => void) | undefined;
+  private onFeedDog: ((draft: FeedDogMemoDraft, liveText: string) => void) | undefined;
   private draftEventSink: PipelineDraftEventSink | null = null;
   private activeRunId: string | null = null;
 
@@ -2050,6 +2050,16 @@ export class Pipeline {
     }
   }
 
+  /** Component 5 v4: read-only views for the workflow layer to seed its
+   *  extraction workspace after the background chain lands. */
+  pendingProposalView(): StatePatchProposal | undefined {
+    return this.pendingProposal;
+  }
+
+  latestExtractorCandidatesView(): unknown {
+    return this.latestExtractorCandidates;
+  }
+
   /** v4 gate-readiness surface. idle → chain never launched this cycle
    *  (大CA chapters / legacy paths). */
   extractionChainState(): {
@@ -2096,7 +2106,9 @@ export class Pipeline {
   /** Component 5 v4: route per-edit feed-dog drafts to the active run's
    *  coalescing queue. Mirrors setDraftEventSink — the Pipeline is
    *  constructed once at boot, the sink swaps per run. */
-  setFeedDogSink(sink: ((draft: FeedDogMemoDraft) => void) | undefined): void {
+  setFeedDogSink(
+    sink: ((draft: FeedDogMemoDraft, liveText: string) => void) | undefined,
+  ): void {
     this.onFeedDog = sink;
   }
 
@@ -2336,7 +2348,9 @@ export class Pipeline {
               name: call.name,
               arguments: call.arguments,
             }));
-            if (draft) this.onFeedDog(draft);
+            // scratch.text is post-edit at this point — the live revising
+            // draft, so the watchdog's clips can locate mid-round anchors.
+            if (draft) this.onFeedDog(draft, scratch.text);
           } catch {
             // allow-silent-fallback: feed-dog is an auxiliary signal; the
             // edit itself succeeded and 小CA re-validation remains the
