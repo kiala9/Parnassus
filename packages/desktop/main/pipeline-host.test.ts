@@ -167,6 +167,31 @@ describe('pipeline host full chapter run', () => {
     })
   })
 
+  // Component 5 v4: the background extraction chain runs OFF the phase
+  // machine, so no pipeline.transition ever closes its stages. Without the
+  // synthesized exits the review board's extractor/reconciler blocks spin
+  // 思考中 forever (ch27 real-machine bug 2026-06-12).
+  it('archives stage-exited for the off-phase extraction chain stages', async () => {
+    const { pipeline } = await createCurrentPipelineBook({
+      initialState: makeRuntimeStateWithSummaries([]),
+    })
+    ;(pipeline as unknown as { runArchiveStore: InMemoryRunArchiveStore }).runArchiveStore =
+      new InMemoryRunArchiveStore()
+
+    const { runId } = await beginFullRun({ chapter: 1, tag: 'opening' })
+    await waitForEvent(
+      'event:revise-gate-pending',
+      (payload) => payload.runId === runId,
+    )
+    await resolveReviseGate({ runId, action: 'skip' })
+    await waitForRunCompleted(runId)
+
+    const { events } = await invokeIpc('runs:read', { runId })
+    const stageExited = events.filter((event) => event.type === 'stage-exited')
+    expect(stageExited.filter((event) => event.stage === 'extracting')).toHaveLength(1)
+    expect(stageExited.filter((event) => event.stage === 'reconciling')).toHaveLength(1)
+  })
+
   it('does not throw when a degraded llm.call is missing route metadata', async () => {
     const { pipeline } = await createCurrentPipelineBook({
       initialState: makeRuntimeStateWithSummaries([]),

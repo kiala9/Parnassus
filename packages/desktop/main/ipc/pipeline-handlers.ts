@@ -2454,8 +2454,17 @@ export async function runFullChapter(
     cost?: number
   }>()
   let activeStage: PipelinePhase | null = null
+  // Component 5 v4: the background extraction chain invokes extractor/
+  // reconciler OFF the phase machine — their llm.calls arrive while
+  // activeStage is e.g. 'auditing'. Let their stage meta accumulate anyway;
+  // the chain settle hook flushes the synthetic stage-exited.
+  const OFF_PHASE_CHAIN_STAGES: ReadonlySet<string> = new Set(['extracting', 'reconciling'])
   const accumulateStageExit = (event: LlmCallEvent): void => {
-    if (activeStage !== null && event.stage !== activeStage) return
+    if (
+      activeStage !== null
+      && event.stage !== activeStage
+      && !OFF_PHASE_CHAIN_STAGES.has(event.stage)
+    ) return
 
     const meta = stageExitMeta.get(event.stage) ?? {}
     const model = event.route?.model
@@ -2812,6 +2821,13 @@ export async function runFullChapter(
           extractionWorkspace.seed(pipeline.latestExtractorCandidatesView(), adopted)
           currentExtractorCandidates = pipeline.latestExtractorCandidatesView()
           currentProposal = adopted
+        }
+        // Off-phase stages get no pipeline.transition — synthesize their
+        // stage-exited (with accumulated llm meta) so the review board's
+        // extractor/reconciler blocks stop spinning 思考中 forever.
+        for (const stage of ['extracting', 'reconciling'] as const) {
+          if (stageExitMeta.has(stage)) flushStageExit(stage)
+          else activeRecorder?.stageExited(stage, {})
         }
       })
     }
