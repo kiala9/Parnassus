@@ -20,7 +20,7 @@ function statusClass(status: string): string {
   return ''
 }
 
-// Codex prototype (UI batch 2026-06-12): rail pills carry 中文数字 visually;
+// Codex prototype (UI batch 2026-06-12): bamboo slips carry 中文数字 visually;
 // the attempt label (稿N) stays the accessible name.
 const ZH_NUMERALS = '一二三四五六七八九十'
 function zhOrdinal(n: number): string {
@@ -135,7 +135,7 @@ export function ProseBoard({
   }, [scrollTarget, lines, resolution.viewportAttemptId, onScrollTargetClear])
 
   // Codex prototype header: card-stack badge + 稿N/共N稿 + chevron-stepped
-  // numbered pill rail + icon diff toggle. Selection behavior unchanged.
+  // bamboo-slip rail + icon diff toggle. Selection behavior unchanged.
   // The badge/stepping index follows the SELECTED attempt, not the resolved
   // viewport: a failed round resolves its viewport to the parent's text, and
   // using that index showed 稿1 while the user stood on 稿3 (ch27 2026-06-12).
@@ -179,18 +179,18 @@ export function ProseBoard({
               <path d="M15 18l-6-6 6-6" />
             </svg>
           </button>
-          <div className="tx-draft-rail" role="group">
+          <div className="tx-bamboo-rail" role="group">
             {prose.attempts.map((node, i) => (
               <button
                 key={node.attemptId}
                 type="button"
-                className={`tx-draft-pill ${statusClass(node.status)}${selectedAttemptId === node.attemptId ? ' is-selected' : ''}${resolution.viewportAttemptId === node.attemptId ? ' is-viewport' : ''}`}
+                className={`tx-bamboo-slip ${statusClass(node.status)}${selectedAttemptId === node.attemptId ? ' is-selected' : ''}${resolution.viewportAttemptId === node.attemptId ? ' is-viewport' : ''}`}
                 aria-label={node.label}
                 title={node.reason ?? node.revision ?? node.label}
                 onClick={() => onSelectAttempt(node.attemptId)}
               >
-                <span className="tx-draft-pill-num" aria-hidden="true">{zhOrdinal(i + 1)}</span>
-                <span className="tx-draft-pill-dot" aria-hidden="true" />
+                <span className="tx-bamboo-mark" aria-hidden="true">{zhOrdinal(i + 1)}</span>
+                <span className="tx-bamboo-pin" aria-hidden="true" />
               </button>
             ))}
           </div>

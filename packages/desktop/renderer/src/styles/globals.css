@@ -4962,8 +4962,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font-weight: 600;
 }
 /* ── draft head (Codex prototype, UI batch 2026-06-12) ───────────
-   card fan peeking behind a raised 稿N chip + chevron-stepped tall
-   numbered pills threaded on a low hairline + icon diff toggle */
+   card fan peeking behind a raised 稿N chip + chevron-stepped bamboo
+   version slips threaded on a low cord + icon diff toggle */
 .tx-draft-head {
   display: flex;
   align-items: center;
@@ -5051,10 +5051,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   opacity: 0.45;
   cursor: default;
 }
-/* rail: slim tall pills threaded on a hairline just below their middles,
-   the line running visibly past both ends (prototype: a clothesline of
-   numbered tags with the live one grown larger) */
-.tx-draft-rail {
+/* bamboo rail: slim vertical slips threaded by a low warm cord. This keeps
+   eight+ drafts visible without reverting to a horizontal tab bar. */
+.tx-bamboo-rail {
   position: relative;
   display: flex;
   align-items: center;
@@ -5068,19 +5067,21 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   padding: 6px 14px;
   scrollbar-width: none;
 }
-.tx-draft-rail::-webkit-scrollbar { display: none; }
-.tx-draft-rail::before {
+.tx-bamboo-rail::-webkit-scrollbar { display: none; }
+.tx-bamboo-rail::before {
   content: '';
   position: absolute;
   left: 4px;
   right: 4px;
-  /* same offset below center as the pill dots */
+  /* same offset below center as the slip pins */
   top: calc(50% + 4px);
-  height: 1px;
-  background: rgba(231, 229, 228, 0.25);
+  height: 2px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--brand) 36%, var(--text-4));
+  opacity: 0.62;
 }
-.tx-draft-rail::after {
-  /* endcap dots where the hairline runs out */
+.tx-bamboo-rail::after {
+  /* endcap beads where the cord runs out */
   content: '';
   position: absolute;
   left: 2px;
@@ -5089,10 +5090,10 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   height: 5px;
   pointer-events: none;
   background:
-    radial-gradient(circle, rgba(231, 229, 228, 0.4) 0 2px, transparent 2.4px) left center / 5px 5px no-repeat,
-    radial-gradient(circle, rgba(231, 229, 228, 0.4) 0 2px, transparent 2.4px) right center / 5px 5px no-repeat;
+    radial-gradient(circle, color-mix(in srgb, var(--brand) 34%, var(--text-4)) 0 2px, transparent 2.4px) left center / 5px 5px no-repeat,
+    radial-gradient(circle, color-mix(in srgb, var(--brand) 34%, var(--text-4)) 0 2px, transparent 2.4px) right center / 5px 5px no-repeat;
 }
-.tx-draft-pill {
+.tx-bamboo-slip {
   position: relative;
   z-index: 1;
   flex-shrink: 0;
@@ -5103,7 +5104,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   width: 19px;
   height: 56px;
   padding: 6px 0 0;
-  background: var(--color-app);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035), transparent 45%, rgba(0, 0, 0, 0.16)),
+    var(--color-app);
   border: 1px solid var(--border);
   border-radius: 7px;
   font: 500 12.5px var(--font-sans);
@@ -5113,18 +5116,19 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
     background-color var(--t-fast) var(--ease), width var(--t-fast) var(--ease),
     height var(--t-fast) var(--ease);
+  box-shadow: var(--inset-highlight);
 }
-.tx-draft-pill:hover {
+.tx-bamboo-slip:hover {
   color: var(--text-1);
   border-color: var(--border-default);
 }
-.tx-draft-pill-num {
+.tx-bamboo-mark {
   display: block;
   line-height: 1;
 }
-.tx-draft-pill-dot {
-  /* fixed offset below the pill's center = below the rail's center: dots of
-     mixed-height pills all sit exactly on the hairline */
+.tx-bamboo-pin {
+  /* fixed offset below the slip's center = below the rail's center: pins of
+     mixed-height slips all sit exactly on the cord */
   position: absolute;
   left: 50%;
   top: calc(50% + 4px);
@@ -5133,12 +5137,15 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   transform: translate(-50%, -50%);
   border-radius: 50%;
   background: var(--text-4);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-app) 80%, transparent);
 }
-/* the draft being read: brand fill + ink text, grown off the rail */
-.tx-draft-pill.is-viewport,
-.tx-draft-pill.is-selected {
+/* the draft being read: brand-warmed bamboo slip + ink text, grown off the rail */
+.tx-bamboo-slip.is-viewport,
+.tx-bamboo-slip.is-selected {
   color: #2e201d;
-  background: var(--brand);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.12), rgba(225, 112, 104, 0.72) 48%, rgba(0, 0, 0, 0.12)),
+    var(--brand);
   border-color: var(--brand);
   font-weight: 600;
   font-size: 13.5px;
@@ -5147,30 +5154,31 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   z-index: 2;
   box-shadow: var(--shadow-sm);
 }
-.tx-draft-pill.is-selected .tx-draft-pill-dot,
-.tx-draft-pill.is-viewport .tx-draft-pill-dot {
+.tx-bamboo-slip.is-selected .tx-bamboo-pin,
+.tx-bamboo-slip.is-viewport .tx-bamboo-pin {
   background: currentColor;
+  box-shadow: 0 0 0 3px var(--brand-soft-hover);
 }
-.tx-draft-pill.is-working {
+.tx-bamboo-slip.is-working {
   color: var(--brand);
   border-color: var(--brand-border);
 }
-.tx-draft-pill.is-working.is-viewport,
-.tx-draft-pill.is-working.is-selected {
+.tx-bamboo-slip.is-working.is-viewport,
+.tx-bamboo-slip.is-working.is-selected {
   color: #2e201d;
   border-color: var(--brand);
 }
-.tx-draft-pill.is-working .tx-draft-pill-dot {
+.tx-bamboo-slip.is-working .tx-bamboo-pin {
   background: currentColor;
   animation: tx-rail-pulse 1.3s ease-in-out infinite;
 }
-.tx-draft-pill.is-failed,
-.tx-draft-pill.is-aborted {
+.tx-bamboo-slip.is-failed,
+.tx-bamboo-slip.is-aborted {
   color: #e57471;
   border-style: dashed;
 }
 @media (prefers-reduced-motion: reduce) {
-  .tx-draft-pill.is-working .tx-draft-pill-dot { animation: none; }
+  .tx-bamboo-slip.is-working .tx-bamboo-pin { animation: none; }
 }
 .tx-draft-diff {
   flex-shrink: 0;

@@ -31,6 +31,40 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('ProseBoard three states', () => {
+  it('renders the version rail as bamboo slips and keeps direct draft selection', () => {
+    const onSelect = vi.fn()
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: Array.from({ length: 8 }, (_, idx) => ({
+            attemptId: `attempt-${String(idx + 1).padStart(6, '0')}`,
+            seq: idx,
+            agent: idx === 0 ? 'writer' : 'reviser',
+            stage: idx === 0 ? 'writing' : 'revising',
+            status: 'committed',
+            label: `稿${idx + 1}`,
+            issueIds: [],
+            revision: `sha256:${idx + 1}`,
+            ...(idx > 0 ? { parentAttemptId: `attempt-${String(idx).padStart(6, '0')}` } : {}),
+          })),
+          headAttemptId: 'attempt-000008',
+          attemptText: { 'attempt-000002': ['第二稿正文'] },
+        })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={onSelect}
+      />,
+    )
+
+    expect(screen.getByText('共 8 稿')).toBeInTheDocument()
+    expect(document.querySelectorAll('.tx-bamboo-slip')).toHaveLength(8)
+    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-selected')
+    fireEvent.click(screen.getByRole('button', { name: '稿7' }))
+    expect(onSelect).toHaveBeenCalledWith('attempt-000007')
+  })
+
   it('writing follow mode streams lines with cursor and does not fetch', () => {
     render(
       <ProseBoard
