@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ProseLines } from '../ProseLines.js'
 import { EditOpCardView, TOOL_LABEL, issueChip } from './EditOpCard'
-import { diffLines } from './attempt-diff'
-import type { BoardsView } from './boards-view'
+import type { BoardsView, EditOpCard } from './boards-view'
 import { resolveOpAnchors } from './op-anchors'
-import { partitionCards, resolveViewport, snapshotAttemptId } from './prose-viewport'
+import { resolveViewport, snapshotAttemptId } from './prose-viewport'
 import { useAttemptSnapshot } from './use-attempt-snapshot'
 
 export type ProseScrollTarget = {
@@ -38,6 +37,7 @@ export function ProseBoard({
   onSelectAttempt,
   scrollTarget,
   onScrollTargetClear,
+  audits,
 }: {
   prose: BoardsView['prose']
   bookId: string
@@ -47,6 +47,7 @@ export function ProseBoard({
   onSelectAttempt: (id: string) => void
   scrollTarget?: ProseScrollTarget | null
   onScrollTargetClear?: () => void
+  audits?: BoardsView['review']['audits']
 }) {
   const boardRef = useRef<HTMLDivElement>(null)
   const resolution = resolveViewport(prose, selectedAttemptId)
@@ -59,33 +60,28 @@ export function ProseBoard({
   const lines = buffered
     ?? (snapshot.state === 'ready' ? snapshot.lines : null)
 
-  // 对比上稿 — the board's core job (boss 2026-06-10): show what THIS
-  // attempt changed versus its parent. Available for committed attempts
-  // with a real parent; renders an inline line diff instead of the text.
-  const [diffMode, setDiffMode] = useState(false)
-  useEffect(() => setDiffMode(false), [selectedAttemptId])
-  const selectedNode = prose.attempts.find((a) => a.attemptId === resolution.viewportAttemptId)
-  const diffEligible = !prose.legacy
-    && selectedNode?.status === 'committed'
-    && selectedNode.parentAttemptId !== undefined
-  // With 返回最优稿 in play the parent is not necessarily attempt N-1, so
-  // name it explicitly everywhere the diff is offered (boss 2026-06-10).
-  const parentNode = diffEligible
-    ? prose.attempts.find((a) => a.attemptId === selectedNode.parentAttemptId)
-    : undefined
-  const parentLabel = parentNode?.label ?? '上一稿'
-  const parentFetchId = diffMode && diffEligible ? selectedNode.parentAttemptId ?? null : null
-  const parentSnapshot = useAttemptSnapshot(bookId, chapter, parentFetchId)
-  const parentLines = parentFetchId !== null
-    ? prose.attemptText[parentFetchId]
-      ?? (parentSnapshot.state === 'ready' ? parentSnapshot.lines : null)
-    : null
-  const diffRows = diffMode && diffEligible && lines && parentLines
-    ? diffLines(parentLines, lines)
-    : null
-
   const cards = resolution.cards ?? []
-  const { byLine, unanchored, finish } = partitionCards(cards)
+  const opAnchors = resolveOpAnchors(cards, lines)
+
+  const byLine = new Map<number, EditOpCard[]>()
+  const unanchored: EditOpCard[] = []
+  const finish: EditOpCard[] = []
+
+  for (const card of cards) {
+    if (card.tool === 'finish_revision') {
+      finish.push(card)
+      continue
+    }
+    const anchor = opAnchors.find((a) => a.card.opId === card.opId)
+    if (anchor && anchor.line !== null) {
+      const bucket = byLine.get(anchor.line) ?? []
+      bucket.push(card)
+      byLine.set(anchor.line, bucket)
+    } else {
+      unanchored.push(card)
+    }
+  }
+
   const cursorOnLast = live && resolution.cursorOnLast && lines !== null
 
   // Persistent quick-locate: a floating button that cycles through every
@@ -105,7 +101,6 @@ export function ProseBoard({
 
   const [locateCursor, setLocateCursor] = useState(0)
   const [locateMenuOpen, setLocateMenuOpen] = useState(false)
-  const opAnchors = resolveOpAnchors(cards, lines)
   const locatable = opAnchors.filter(
     (a): a is typeof a & { line: number } => a.line !== null,
   )
@@ -153,6 +148,14 @@ export function ProseBoard({
     if (next) onSelectAttempt(next.attemptId)
   }
 
+  const effectiveAttemptId = prose.attempts[effectiveIdx]?.attemptId
+  // Find the latest audit report against this attempt
+  const currentAudit = audits && effectiveAttemptId
+    ? [...audits].reverse().find((a) => a.againstAttemptId === effectiveAttemptId)
+    : undefined
+  const score = currentAudit?.report.overallScore
+  const isPassed = currentAudit?.report.passed
+
   return (
     <div className="tx-prose-board" ref={boardRef}>
       {prose.attempts.length > 0 && (
@@ -162,10 +165,14 @@ export function ProseBoard({
               <i /><i /><i /><i />
             </span>
             <span className="tx-draft-card">
-              <span className="tx-draft-current">
-                稿 <b>{effectiveIdx >= 0 ? effectiveIdx + 1 : '—'}</b>
+              <span className={`tx-draft-current${isPassed ? ' is-passed' : ''}`}>
+                {score !== undefined ? (
+                  <b>{score}</b>
+                ) : (
+                  <>稿 <b>{effectiveIdx >= 0 ? effectiveIdx + 1 : '—'}</b></>
+                )}
               </span>
-              <span className="tx-draft-total">共 {prose.attempts.length} 稿</span>
+              <span className="tx-draft-total">稿 {effectiveIdx >= 0 ? effectiveIdx + 1 : '—'}/{prose.attempts.length}</span>
             </span>
           </div>
           <button
@@ -205,55 +212,12 @@ export function ProseBoard({
               <path d="M9 6l6 6-6 6" />
             </svg>
           </button>
-          {diffEligible && (
-            <button
-              type="button"
-              className={`tx-draft-diff${diffMode ? ' is-selected' : ''}`}
-              aria-label={`对比上稿（${parentLabel}）`}
-              title={`对比上稿（${parentLabel}）`}
-              onClick={() => setDiffMode((v) => !v)}
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                <path d="M12 3v18" />
-                <rect x="3" y="7" width="5.5" height="10" rx="1" />
-                <rect x="15.5" y="7" width="5.5" height="10" rx="1" />
-              </svg>
-            </button>
-          )}
         </div>
       )}
       {resolution.banner && (
         <div className="tx-prose-banner" role="status">{resolution.banner}</div>
       )}
-      {!resolution.inline && cards.length > 0 && (
-        <details className="tx-op-collapsed">
-          <summary>本稿改动 {opAnchors.length} 处</summary>
-          <div className="tx-op-collapsed-body">
-            {cards.map((card) => (
-              <EditOpCardView key={card.opId} card={card} />
-            ))}
-          </div>
-        </details>
-      )}
-      {diffRows ? (
-        <div className="tx-diff-view" aria-label="与上一稿对比">
-          <div className="tx-diff-head">
-            {parentLabel} → {selectedNode?.label}
-          </div>
-          {diffRows.map((row, idx) => (
-            <div key={idx} className={`tx-diff-row is-${row.kind}`}>
-              <span className="tx-diff-marker">
-                {row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ''}
-              </span>
-              <span className="tx-diff-text">{row.text || ' '}</span>
-            </div>
-          ))}
-        </div>
-      ) : diffMode && diffEligible ? (
-        <div className="tx-board-placeholder">
-          {parentSnapshot.state === 'error' ? '上一稿快照加载失败' : '加载对比…'}
-        </div>
-      ) : lines ? (
+      {lines ? (
         <ProseLines
           lines={lines}
           cursorOnLast={cursorOnLast}
@@ -287,7 +251,7 @@ export function ProseBoard({
           ))}
         </div>
       )}
-      {!diffMode && locatable.length > 0 && (
+      {locatable.length > 0 && (
         <div
           className="tx-locate-float-wrap"
           onMouseEnter={() => setLocateMenuOpen(true)}

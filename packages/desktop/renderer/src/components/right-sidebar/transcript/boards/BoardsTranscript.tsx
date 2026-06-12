@@ -105,6 +105,7 @@ export function BoardsTranscript({
                 setSelectedAttemptId(id)
                 dispatch({ type: 'user-gesture', board: 'prose' })
               }}
+              audits={view.review.audits}
             />
           ),
           review: <ReviewBoard view={view} live={live} onJumpToProse={handleJumpToProse} />,

@@ -5049,6 +5049,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font: 700 20px/1 var(--font-sans);
   color: var(--brand);
 }
+.tx-draft-current.is-passed b {
+  color: #3aa66f;
+}
 .tx-draft-total {
   font: 400 10.5px var(--font-sans);
   color: var(--text-4);
@@ -5094,7 +5097,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   /* centered when the rail has slack; falls back to start when overflowing
      so horizontal scroll still reaches bamboo slip 一 */
   justify-content: safe center;
-  gap: 4px;
+  gap: 8px;
   flex: 1;
   min-width: 0;
   height: 84px;
@@ -5159,7 +5162,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   background:
     radial-gradient(circle at 65% 20%, rgba(255, 255, 255, 0.05), transparent 35%),
     linear-gradient(180deg, color-mix(in srgb, var(--color-panel-muted) 94%, white 3%), var(--color-panel-muted));
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.35);
   transition: border-color var(--t-fast) var(--ease), filter var(--t-fast) var(--ease);
 }
 .tx-bamboo-slip:hover {
@@ -5187,8 +5190,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   transform: translate(-50%, -50%);
   border-radius: 50%;
   /* flat wooden bead: no glossy highlight, just solid color + shadow */
-  background: #4a3e36;
-  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+  background: var(--color-panel-muted);
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.1);
 }
 /* the draft being read: flat terracotta clay surface with one faint
    top-to-bottom falloff and a thin deeper edge — same shadow family
@@ -5203,7 +5206,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   background: color-mix(in srgb, var(--brand) 40%, #3d2218 60%);
   border-color: color-mix(in srgb, var(--brand) 80%, #ffcda8 40%);
   box-shadow:
-    0 8px 16px rgba(0, 0, 0, 0.35),
+    0 10px 18px rgba(0, 0, 0, 0.4),
     inset 0 1px 0 rgba(255, 255, 255, 0.15);
   animation: tx-bamboo-select-pop 180ms var(--ease);
 }
@@ -5212,7 +5215,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   width: 10px;
   height: 10px;
   background: color-mix(in srgb, var(--brand) 70%, #d47a61 30%);
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 6px 12px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.1);
 }
 .tx-bamboo-slip.is-working {
   color: var(--brand);

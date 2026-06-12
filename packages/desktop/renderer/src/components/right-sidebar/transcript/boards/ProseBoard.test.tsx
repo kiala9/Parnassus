@@ -58,7 +58,7 @@ describe('ProseBoard three states', () => {
       />,
     )
 
-    expect(screen.getByText('共 8 稿')).toBeInTheDocument()
+    expect(screen.getByText('稿 2/8')).toBeInTheDocument()
     expect(document.querySelector('.tx-bamboo-rail')).toHaveClass('is-scrollable')
     expect(document.querySelectorAll('.tx-bamboo-slip')).toHaveLength(8)
     expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-selected')
@@ -216,7 +216,7 @@ describe('ProseBoard three states', () => {
     expect(badge?.textContent).toContain('2')
   })
 
-  it('committed selection fetches own snapshot and collapses cards instead of inline', async () => {
+  it('committed selection fetches own snapshot and renders cards inline', async () => {
     readAttempt.mockResolvedValue({
       attemptId: 'attempt-000002',
       revision: 'sha256:b',
@@ -239,8 +239,9 @@ describe('ProseBoard three states', () => {
       editOps: {
         'attempt-000002': [{
           opId: 'op-1', seq: 2, attemptId: 'attempt-000002', state: 'applied',
-          tool: 'replace_range', issueIds: [], summary: '已折叠改动',
+          tool: 'replace_range', issueIds: [], summary: '已应用改动',
           range: { baselineRevision: 'sha256:a', lineStart: 1, lineEnd: 1, charStart: 0, charEnd: 4 },
+          newSnippet: '成稿A',
         }],
       },
     })
@@ -274,10 +275,10 @@ describe('ProseBoard three states', () => {
       chapter: 21,
       attemptId: 'attempt-000002',
     }))
-    expect(screen.getByText('本稿改动 1 处')).toBeInTheDocument()
-    const collapsedBody = document.querySelector('.tx-op-collapsed-body')
-    expect(collapsedBody?.textContent).toContain('已折叠改动')
-    expect(document.querySelectorAll('.tx-line-group .tx-op-card')).toHaveLength(0)
+    expect(screen.queryByText(/本稿改动/)).not.toBeInTheDocument()
+    expect(document.querySelector('.tx-op-collapsed-body')).not.toBeInTheDocument()
+    expect(screen.getByText('已应用改动')).toBeInTheDocument()
+    expect(document.querySelectorAll('.tx-line-group .tx-op-card')).toHaveLength(1)
   })
 })
 
@@ -374,9 +375,7 @@ describe('ProseBoard locate button', () => {
       />,
     )
 
-    await waitFor(() => expect(screen.getByText('火把光从窑口晃进来')).toBeInTheDocument())
-    // finish_revision 不计入「本稿改动 N 处」，与定位器分母一致
-    expect(screen.getByText('本稿改动 1 处')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByText('火把光从窑口晃进来')[0]).toBeInTheDocument())
     const button = screen.getByRole('button', { name: '定位到改动' })
     expect(button.textContent).toContain('1/1')
     fireEvent.click(button)
@@ -426,7 +425,7 @@ describe('ProseBoard locate button', () => {
       />,
     )
 
-    await waitFor(() => expect(screen.getByText('火把光从窑口晃进来')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getAllByText('火把光从窑口晃进来')[0]).toBeInTheDocument())
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     fireEvent.mouseEnter(document.querySelector('.tx-locate-float-wrap')!)
     const menu = screen.getByRole('menu', { name: '本稿改动清单' })
@@ -439,50 +438,5 @@ describe('ProseBoard locate button', () => {
     expect(document.querySelector('[data-tx-line="2"]')).toHaveClass('tx-line-flash')
     fireEvent.mouseLeave(document.querySelector('.tx-locate-float-wrap')!)
     expect(menu).not.toBeInTheDocument()
-  })
-})
-
-describe('ProseBoard 对比上稿 diff mode', () => {
-  it('toggles an inline line diff against the parent attempt', async () => {
-    readAttempt.mockImplementation(async ({ attemptId }: { attemptId: string }) =>
-      attemptId === 'attempt-000001'
-        ? { attemptId, revision: 'sha256:a', text: '第一段。\n第二段拖沓。\n第三段。' }
-        : { attemptId, revision: 'sha256:b', text: '第一段。\n第二段利落。\n第三段。' })
-    render(
-      <ProseBoard
-        prose={baseProse({
-          attempts: [
-            {
-              attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
-              status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
-            },
-            {
-              attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
-              status: 'committed', label: '稿2', issueIds: [],
-              parentAttemptId: 'attempt-000001', revision: 'sha256:b',
-            },
-          ],
-          headAttemptId: 'attempt-000002',
-        })}
-        bookId="book-1"
-        chapter={21}
-        live={false}
-        selectedAttemptId="attempt-000002"
-        onSelectAttempt={vi.fn()}
-      />,
-    )
-
-    await waitFor(() => expect(screen.getByText('第二段利落。')).toBeInTheDocument())
-    // 按钮点名 parent 稿号——返回最优稿后 parent 不一定是 N-1
-    fireEvent.click(screen.getByRole('button', { name: '对比上稿（稿1）' }))
-
-    await waitFor(() => expect(document.querySelector('.tx-diff-view')).toBeInTheDocument())
-    expect(screen.getByText('稿1 → 稿2')).toBeInTheDocument()
-    expect(screen.getByText('第二段拖沓。').closest('.tx-diff-row')).toHaveClass('is-del')
-    expect(screen.getByText('第二段利落。').closest('.tx-diff-row')).toHaveClass('is-add')
-    expect(screen.getAllByText('第一段。')[0]!.closest('.tx-diff-row')).toHaveClass('is-same')
-
-    fireEvent.click(screen.getByRole('button', { name: '对比上稿（稿1）' }))
-    await waitFor(() => expect(document.querySelector('.tx-diff-view')).not.toBeInTheDocument())
   })
 })
