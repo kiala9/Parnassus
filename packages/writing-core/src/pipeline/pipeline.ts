@@ -2244,9 +2244,17 @@ export class Pipeline {
         this.latestChapterText = text;
       }
     }
-    this.pendingProposal = undefined;
+    // Component 5 v4: on streaming-watchdog chapters the pending proposal is
+    // chain-owned — seeded off-phase by runExtractionChain and incrementally
+    // maintained across revise rounds (watchdog merge → replacePendingProposal).
+    // Clearing it here would strand that merge ("no pending proposal to
+    // replace"). Chain idle/degraded keeps the v3 invalidation: those shapes
+    // rebuild the proposal in the post-accept extract/reconcile segment.
+    if (this.extractionChain.status !== "fresh") {
+      this.pendingProposal = undefined;
+      this.latestExtractorCandidates = undefined;
+    }
     this.pendingAudit = undefined;
-    this.latestExtractorCandidates = undefined;
     this.sm.transitionTo("awaiting_review", "auto");
     return result;
   }

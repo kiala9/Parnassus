@@ -2824,6 +2824,56 @@ describe("Component 5 v4: background extraction chain + smallCa surface", () => 
     expect(() => pipe.replacePendingProposal(makeProposal(7) as never)).toThrow(/no pending proposal/);
   });
 
+  // Chapter-27 field bug (2026-06-12): revise()'s v3 invalidation cleared the
+  // chain-owned pendingProposal, so the handler's post-round watchdog merge
+  // (replacePendingProposal) threw "no pending proposal to replace" on the
+  // first revise of every watchdog chapter.
+  it("revise preserves the chain-owned pendingProposal across the round", async () => {
+    const { h, pipe } = chainHarness({ reconcilerWarnings: 1 });
+    h.registry.register(makeLlmHandler("reviser", {
+      mode: "auto",
+      fixedIssueIds: [],
+      revisedText: "改稿",
+      notes: [],
+      rawResponse: "",
+    }));
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(pipe.pendingProposalView()).toBeDefined();
+    pipe.auditOnly();
+    await pipe.audit({});
+    await pipe.revise({ mode: "auto", chapterText: "草稿" });
+    expect(pipe.pendingProposalView()).toBeDefined();
+    expect(() => pipe.replacePendingProposal({ ...makeProposal(7) })).not.toThrow();
+  });
+
+  it("revise keeps the v3 invalidation when the chain is idle (repair-lane shape)", async () => {
+    const { h, pipe } = chainHarness();
+    h.registry.register(makeLlmHandler("reviser", {
+      mode: "auto",
+      fixedIssueIds: [],
+      revisedText: "改稿",
+      notes: [],
+      rawResponse: "",
+    }));
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    // v3 ordering (大CA / repair-lane shape): in-phase extract + reconcile,
+    // no background chain — chain status stays idle.
+    await pipe.extract({});
+    await pipe.reconcile({});
+    expect(pipe.extractionChainState().status).toBe("idle");
+    expect(pipe.pendingProposalView()).toBeDefined();
+    await pipe.audit({});
+    await pipe.revise({ mode: "auto", chapterText: "草稿" });
+    expect(pipe.pendingProposalView()).toBeUndefined();
+  });
+
   it("beginChapter resets the chain state", async () => {
     const { pipe } = chainHarness();
     await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
