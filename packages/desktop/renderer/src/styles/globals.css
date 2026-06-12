@@ -4965,29 +4965,34 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
    card fan peeking behind a raised 稿N chip + chevron-stepped bamboo
    version slips threaded on a low cord + icon diff toggle */
 .tx-draft-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: 84px 18px minmax(104px, 1fr) 18px 30px;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   margin-bottom: 10px;
-  padding: 10px;
+  padding: 8px;
   background: var(--surface-hover-subtle);
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-lg);
+  overflow: hidden;
 }
 .tx-draft-badge {
   position: relative;
-  flex-shrink: 0;
-  /* room for the card fan peeking out past the chip's left edge */
-  padding-left: 20px;
+  width: 84px;
+  min-width: 0;
+  box-sizing: border-box;
+  /* just a page-edge hint behind the chip; the rail owns the row width */
+  padding-left: 7px;
 }
 /* pure-CSS card fan: rotated dark rects peeking out behind the chip */
 .tx-draft-stack {
   position: absolute;
-  left: 0;
+  left: 2px;
   top: 50%;
-  width: 34px;
-  height: 50px;
-  margin-top: -25px;
+  width: 14px;
+  height: 38px;
+  margin-top: -19px;
+  opacity: 0.78;
 }
 .tx-draft-stack i {
   position: absolute;
@@ -4996,10 +5001,10 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   background: var(--color-app);
   border: 1px solid var(--border);
 }
-.tx-draft-stack i:nth-child(1) { transform: rotate(-16deg) translate(-10px, 1px); }
-.tx-draft-stack i:nth-child(2) { transform: rotate(-10deg) translate(-6px, 1px); }
-.tx-draft-stack i:nth-child(3) { transform: rotate(-4deg) translate(-2px, 0); }
-.tx-draft-stack i:nth-child(4) { transform: rotate(2deg) translate(3px, 0); }
+.tx-draft-stack i:nth-child(1) { transform: rotate(-13deg) translate(-1px, 1px); }
+.tx-draft-stack i:nth-child(2) { transform: rotate(-7deg) translate(1px, 1px); }
+.tx-draft-stack i:nth-child(3) { transform: rotate(-2deg) translate(3px, 0); }
+.tx-draft-stack i:nth-child(4) { display: none; }
 /* raised chip riding the fan */
 .tx-draft-card {
   position: relative;
@@ -5009,33 +5014,36 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   align-items: center;
   gap: 1px;
   line-height: 1.3;
-  padding: 8px 16px;
+  width: 72px;
+  min-width: 72px;
+  padding: 7px 7px;
+  box-sizing: border-box;
   background: var(--color-panel-muted);
   border: 1px solid var(--border);
   border-radius: 10px;
   box-shadow: var(--shadow-sm);
 }
 .tx-draft-current {
-  font: 500 13.5px var(--font-sans);
+  font: 500 12.5px var(--font-sans);
   color: var(--text-2);
   white-space: nowrap;
 }
 .tx-draft-current b {
-  font: 700 22px/1 var(--font-sans);
+  font: 700 20px/1 var(--font-sans);
   color: var(--brand);
 }
 .tx-draft-total {
-  font: 400 11px var(--font-sans);
+  font: 400 10.5px var(--font-sans);
   color: var(--text-4);
   white-space: nowrap;
 }
 .tx-draft-chev {
-  flex-shrink: 0;
+  justify-self: center;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 36px;
+  width: 18px;
+  height: 34px;
   background: transparent;
   border: 0;
   border-radius: var(--r-sm);
@@ -5058,14 +5066,22 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   display: flex;
   align-items: center;
   /* centered when the rail has slack; falls back to start when overflowing
-     so horizontal scroll still reaches pill 一 */
+     so horizontal scroll still reaches bamboo slip 一 */
   justify-content: safe center;
   gap: 5px;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
-  padding: 6px 14px;
+  padding: 6px 8px;
   scrollbar-width: none;
+}
+.tx-bamboo-rail.is-fit {
+  min-width: 82px;
+  overflow: visible;
+  justify-content: center;
+}
+.tx-bamboo-rail.is-scrollable {
+  scroll-padding-inline: 14px;
 }
 .tx-bamboo-rail::-webkit-scrollbar { display: none; }
 .tx-bamboo-rail::before {
@@ -5101,26 +5117,32 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  width: 19px;
+  width: 20px;
   height: 56px;
-  padding: 6px 0 0;
+  padding: 7px 0 0;
+  box-sizing: border-box;
   background:
     linear-gradient(90deg, rgba(255, 255, 255, 0.035), transparent 45%, rgba(0, 0, 0, 0.16)),
     var(--color-app);
   border: 1px solid var(--border);
   border-radius: 7px;
-  font: 500 12.5px var(--font-sans);
+  font: 500 12px var(--font-sans);
   color: var(--text-3);
   text-align: center;
   cursor: pointer;
+  will-change: transform;
   transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
-    background-color var(--t-fast) var(--ease), width var(--t-fast) var(--ease),
-    height var(--t-fast) var(--ease);
+    background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease);
   box-shadow: var(--inset-highlight);
 }
 .tx-bamboo-slip:hover {
   color: var(--text-1);
   border-color: var(--border-default);
+  transform: translateY(-1px);
+}
+.tx-bamboo-slip:active {
+  transform: translateY(0) scale(0.98);
 }
 .tx-bamboo-mark {
   display: block;
@@ -5144,15 +5166,18 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .tx-bamboo-slip.is-selected {
   color: #2e201d;
   background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.12), rgba(225, 112, 104, 0.72) 48%, rgba(0, 0, 0, 0.12)),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.18), rgba(225, 112, 104, 0.82) 48%, rgba(0, 0, 0, 0.14)),
     var(--brand);
   border-color: var(--brand);
   font-weight: 600;
-  font-size: 13.5px;
-  width: 23px;
-  height: 66px;
+  font-size: 13px;
   z-index: 2;
-  box-shadow: var(--shadow-sm);
+  transform: translateY(-3px);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--brand) 72%, white 12%),
+    0 10px 20px rgba(225, 112, 104, 0.22),
+    var(--inset-highlight);
+  animation: tx-bamboo-select-pop 180ms var(--ease);
 }
 .tx-bamboo-slip.is-selected .tx-bamboo-pin,
 .tx-bamboo-slip.is-viewport .tx-bamboo-pin {
@@ -5177,16 +5202,32 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color: #e57471;
   border-style: dashed;
 }
+@keyframes tx-bamboo-select-pop {
+  0% {
+    transform: translateY(0) scale(0.96);
+    filter: brightness(1);
+  }
+  52% {
+    transform: translateY(-5px) scale(1.04);
+    filter: brightness(1.12);
+  }
+  100% {
+    transform: translateY(-3px) scale(1);
+    filter: brightness(1);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  .tx-bamboo-slip.is-selected,
+  .tx-bamboo-slip.is-viewport,
   .tx-bamboo-slip.is-working .tx-bamboo-pin { animation: none; }
 }
 .tx-draft-diff {
-  flex-shrink: 0;
+  justify-self: end;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 32px;
   background: var(--color-panel);
   border: 1px solid var(--border);
   border-radius: var(--r-md);

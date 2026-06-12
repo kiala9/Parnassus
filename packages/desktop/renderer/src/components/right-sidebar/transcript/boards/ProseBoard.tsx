@@ -179,12 +179,12 @@ export function ProseBoard({
               <path d="M15 18l-6-6 6-6" />
             </svg>
           </button>
-          <div className="tx-bamboo-rail" role="group">
+          <div className={`tx-bamboo-rail${prose.attempts.length <= 5 ? ' is-fit' : ' is-scrollable'}`} role="group">
             {prose.attempts.map((node, i) => (
               <button
                 key={node.attemptId}
                 type="button"
-                className={`tx-bamboo-slip ${statusClass(node.status)}${selectedAttemptId === node.attemptId ? ' is-selected' : ''}${resolution.viewportAttemptId === node.attemptId ? ' is-viewport' : ''}`}
+                className={`tx-bamboo-slip ${statusClass(node.status)}${i === 0 ? ' is-edge-start' : ''}${i === prose.attempts.length - 1 ? ' is-edge-end' : ''}${selectedAttemptId === node.attemptId ? ' is-selected' : ''}${resolution.viewportAttemptId === node.attemptId ? ' is-viewport' : ''}`}
                 aria-label={node.label}
                 title={node.reason ?? node.revision ?? node.label}
                 onClick={() => onSelectAttempt(node.attemptId)}

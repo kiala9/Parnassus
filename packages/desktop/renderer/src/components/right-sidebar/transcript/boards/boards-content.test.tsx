@@ -65,9 +65,10 @@ describe('board content (presentational)', () => {
     }
     const { container } = render(<ProseBoard prose={prose} {...proseBoardProps} />)
     // Codex prototype rail: bamboo slips show 中文数字, attempt label is the
-    // accessible name, status classes ride on the pill button.
+    // accessible name, status classes ride on the slip button.
     expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-committed')
-    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-failed')
+    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-failed', 'is-edge-end')
+    expect(container.querySelector('.tx-bamboo-rail')).toHaveClass('is-fit')
     expect(container.querySelectorAll('.tx-bamboo-slip')).toHaveLength(2)
   })
 

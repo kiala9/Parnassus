@@ -59,10 +59,40 @@ describe('ProseBoard three states', () => {
     )
 
     expect(screen.getByText('共 8 稿')).toBeInTheDocument()
+    expect(document.querySelector('.tx-bamboo-rail')).toHaveClass('is-scrollable')
     expect(document.querySelectorAll('.tx-bamboo-slip')).toHaveLength(8)
     expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-selected')
     fireEvent.click(screen.getByRole('button', { name: '稿7' }))
     expect(onSelect).toHaveBeenCalledWith('attempt-000007')
+  })
+
+  it('marks edge drafts so a fitted rail can show the selected last slip', () => {
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: [1, 2, 3].map((n) => ({
+            attemptId: `attempt-00000${n}`,
+            seq: n,
+            agent: n === 1 ? 'writer' : 'reviser',
+            stage: n === 1 ? 'writing' : 'revising',
+            status: 'committed',
+            label: `稿${n}`,
+            issueIds: [],
+            revision: `sha256:${n}`,
+          })),
+          headAttemptId: 'attempt-000003',
+        })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000003"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+
+    expect(document.querySelector('.tx-bamboo-rail')).toHaveClass('is-fit')
+    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-edge-start')
+    expect(screen.getByRole('button', { name: '稿3' })).toHaveClass('is-edge-end', 'is-selected')
   })
 
   it('writing follow mode streams lines with cursor and does not fetch', () => {
