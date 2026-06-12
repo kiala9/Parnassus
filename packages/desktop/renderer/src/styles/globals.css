@@ -4969,9 +4969,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   position: relative;
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin-bottom: 10px;
-  padding: 8px 8px 8px 6px;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 12px 10px 10px;
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--color-panel-muted) 80%, white 2%), color-mix(in srgb, var(--color-panel-muted) 55%, var(--color-app)));
   border: 1px solid var(--border-subtle);
