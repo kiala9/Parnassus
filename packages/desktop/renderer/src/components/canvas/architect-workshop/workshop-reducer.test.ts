@@ -363,4 +363,34 @@ describe('workshopReducer', () => {
       }
     })
   })
+
+  describe('resuming transitions', () => {
+    const viewing: WorkshopState = { mode: 'viewing', activeIndex: 1, error: null }
+
+    it('RESUME_ARCHITECT → resuming', () => {
+      const s = reduce(viewing, { type: 'RESUME_ARCHITECT', draftIndex: 3 })
+      expect(s.mode).toBe('resuming')
+      if (s.mode === 'resuming') expect(s.activeIndex).toBe(3)
+    })
+
+    it('RESUME_OK → viewing', () => {
+      const resuming: WorkshopState = { mode: 'resuming', activeIndex: 3 }
+      const s = reduce(resuming, { type: 'RESUME_OK', draftIndex: 3 })
+      expect(s.mode).toBe('viewing')
+      if (s.mode === 'viewing') expect(s.activeIndex).toBe(3)
+    })
+
+    it('RESUME_FAIL → viewing with error', () => {
+      const resuming: WorkshopState = { mode: 'resuming', activeIndex: 3 }
+      const s = reduce(resuming, { type: 'RESUME_FAIL', error: 'Network error' })
+      expect(s.mode).toBe('viewing')
+      if (s.mode === 'viewing') expect(s.error).toBe('Network error')
+    })
+
+    it('SELECT_DRAFT in resuming → no-op', () => {
+      const resuming: WorkshopState = { mode: 'resuming', activeIndex: 3 }
+      const s = reduce(resuming, { type: 'SELECT_DRAFT', index: 1 })
+      expect(s).toEqual(resuming)
+    })
+  })
 })

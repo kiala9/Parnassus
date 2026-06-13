@@ -15,6 +15,7 @@ export type WorkshopState =
       activeIndex: number;
       label: string;
       editDraft: BookBibleDraftEditableContent | null }
+  | { mode: 'resuming'; activeIndex: number }
 
 export type WorkshopAction =
   | { type: 'DRAFTS_LOADED'; finalIndex: number | null; newestIndex: number | null }
@@ -33,6 +34,11 @@ export type WorkshopAction =
   | { type: 'RUN_FAIL'; error: string }
   | { type: 'RUN_CANCELLED' }
   | { type: 'CLEAR_ERROR' }
+  | { type: 'RESUME_ARCHITECT'; draftIndex: number }
+  | { type: 'SECTION_COMPLETED'; field: EditableField }
+  | { type: 'DISCARD_GENERATING' }
+  | { type: 'RESUME_OK'; draftIndex: number }
+  | { type: 'RESUME_FAIL'; error: string }
 
 export const initialState: WorkshopState = { mode: 'idle', error: null }
 
@@ -70,6 +76,8 @@ export function workshopReducer(state: WorkshopState, action: WorkshopAction): W
           return { ...state, activeIndex: action.index }
         case 'editing':
           return { mode: 'viewing', activeIndex: action.index, error: null }
+        case 'resuming':
+          return state
         default:
           return state
       }
@@ -170,6 +178,25 @@ export function workshopReducer(state: WorkshopState, action: WorkshopAction): W
         return { ...state, error: null }
       }
       return state
+
+    case 'RESUME_ARCHITECT':
+      if (state.mode !== 'viewing') return state
+      return { mode: 'resuming', activeIndex: action.draftIndex }
+
+    case 'RESUME_OK':
+      if (state.mode !== 'resuming') return state
+      return { mode: 'viewing', activeIndex: action.draftIndex, error: null }
+
+    case 'RESUME_FAIL':
+      if (state.mode !== 'resuming') return state
+      return { mode: 'viewing', activeIndex: state.activeIndex, error: action.error }
+
+    case 'SECTION_COMPLETED':
+      return state  // UI updates via event subscription, not reducer
+
+    case 'DISCARD_GENERATING':
+      if (state.mode !== 'viewing') return state
+      return state  // draft list refresh happens via event:bookbible-draft-deleted
 
     default:
       return state
