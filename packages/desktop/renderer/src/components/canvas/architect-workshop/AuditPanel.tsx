@@ -105,13 +105,7 @@ export function AuditPanel({ draft, running, runningLabel }: AuditPanelProps) {
                         )
                       })()}
                     </span>
-                    <span className="aw-dim-bar-track">
-                      <span
-                        className={`aw-dim-bar-fill aw-dim-bar-${scoreBucket(d.score)}`}
-                        style={{ width: `${d.score}%` }}
-                      />
-                    </span>
-                    <span className="aw-dim-score">{d.score}</span>
+                    <span className={`aw-dim-score aw-dim-score-${scoreBucket(d.score)}`}>{d.score}</span>
                   </button>
                   {expanded && (
                     <div className="aw-dim-feedback">{d.feedback}</div>
