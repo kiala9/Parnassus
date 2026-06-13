@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { useBookBibleRun } from '../../../hooks/use-bookbible-run'
-import { IconCheck } from '../../icons'
+import { IconCheck, IconX } from '../../icons'
 
 export interface WorkshopProgressProps {
   fallbackLabel: string | null
@@ -8,11 +9,29 @@ export interface WorkshopProgressProps {
 export function WorkshopProgress({ fallbackLabel }: WorkshopProgressProps) {
   const run = useBookBibleRun()
 
+  const [aborting, setAborting] = useState(false)
+
+  const handleAbort = () => {
+    setAborting(true)
+    void window.muses?.pipeline.abort()
+  }
+
   if (!run) {
     return (
       <div className="aw-progress">
         <span className="aw-spinner" aria-hidden />
         <span>{fallbackLabel ?? '处理中...'}</span>
+        <span className="aw-progress-spacer" />
+        <button
+          className="aw-progress-abort"
+          onClick={handleAbort}
+          disabled={aborting}
+          title="中止当前操作"
+          aria-label="中止"
+        >
+          <IconX size={12} />
+          {aborting ? '中止中…' : '中止'}
+        </button>
       </div>
     )
   }
@@ -46,11 +65,22 @@ export function WorkshopProgress({ fallbackLabel }: WorkshopProgressProps) {
           </span>
         </div>
       </div>
+      <span className="aw-progress-spacer" />
       {run.durationMs > 0 && (
         <span className="aw-progress-time">
           {Math.floor(run.durationMs / 1000)}s
         </span>
       )}
+      <button
+        className="aw-progress-abort"
+        onClick={handleAbort}
+        disabled={aborting || run.status !== 'running'}
+        title="中止当前操作"
+        aria-label="中止"
+      >
+        <IconX size={12} />
+        {aborting ? '中止中…' : '中止'}
+      </button>
     </div>
   )
 }

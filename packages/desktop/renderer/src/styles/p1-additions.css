@@ -543,11 +543,21 @@
   box-shadow:0 0 0 3px var(--brand-soft);
   animation:aw-pulse 1.6s ease infinite;
 }
+.aw-progress-spacer{flex:1}
 .aw-progress-time{
-  margin-left:auto;
   font:400 11px var(--font-mono);color:var(--text-4);
   font-variant-numeric:tabular-nums;
 }
+.aw-progress-abort{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:3px 10px;border-radius:var(--r-sm);
+  background:transparent;border:1px solid var(--border);
+  color:var(--text-3);font:500 11.5px var(--font-sans);
+  cursor:pointer;flex-shrink:0;
+  transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease);
+}
+.aw-progress-abort:hover:not(:disabled){background:rgba(239,68,68,.1);color:#fca5a5;border-color:rgba(239,68,68,.3)}
+.aw-progress-abort:disabled{opacity:.4;cursor:not-allowed}
 
 /* ── Phase 2: Audit panel improvements ── */
 .aw-dim-header{
