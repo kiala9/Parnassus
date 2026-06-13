@@ -10,8 +10,13 @@
  */
 
 import type { AgentName } from "@muses/writing-contracts";
-import type { AgentContext } from "@muses/writing-core";
+import type { AgentContext, AgentMessage } from "@muses/writing-core";
 import { BaseAgent, extractSection } from "./base.js";
+import {
+  SectionBoundaryDetector,
+  type SectionBoundaryDetectorCallbacks,
+  type ResumeState,
+} from "./section-boundary-detector.js";
 
 export interface ArchitectInput {
   readonly bookTitle: string;
@@ -30,6 +35,11 @@ export interface ArchitectOutput {
   readonly bookRules: string;
   readonly pendingHooks: string;
   readonly rawResponse: string;
+}
+
+export interface ArchitectResumeInput {
+  readonly prefill: string;
+  readonly resumeState: ResumeState;
 }
 
 export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
@@ -55,6 +65,55 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       lines.push(``, `## 上一轮审核反馈`, input.reviewFeedback);
     }
     return lines.join("\n");
+  }
+
+  async invokeStreaming(
+    input: ArchitectInput,
+    ctx: AgentContext,
+    callbacks: SectionBoundaryDetectorCallbacks,
+    resume?: ArchitectResumeInput,
+  ): Promise<ArchitectOutput> {
+    const prompt = this.loadOwnPrompt();
+    const userMessage = this.buildUserMessage(input, ctx);
+    const messages: AgentMessage[] = [
+      { role: "system", content: prompt.systemPrompt },
+      { role: "user", content: userMessage },
+    ];
+    if (resume) {
+      messages.push(
+        { role: "assistant", content: resume.prefill },
+        { role: "user", content: this.buildContinuationMessage(input) },
+      );
+    }
+
+    const detector = new SectionBoundaryDetector(callbacks, resume?.resumeState);
+    let fullText = resume?.prefill ?? "";
+
+    try {
+      await ctx.runtime.stream(
+        {
+          agent: this.name,
+          stage: ctx.stage,
+          bookId: ctx.bookId,
+          ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
+          messages,
+          route: ctx.route,
+          ...(ctx.signal ? { signal: ctx.signal } : {}),
+        },
+        {
+          onTextDelta: (delta) => {
+            fullText += delta;
+            detector.feed(delta);
+          },
+        },
+      );
+    } catch (error) {
+      detector.flushPartial();
+      throw error;
+    }
+
+    detector.flush();
+    return this.parseResponse(fullText, input, ctx);
   }
 
   protected override parseResponse(
