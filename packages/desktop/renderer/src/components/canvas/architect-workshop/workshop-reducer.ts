@@ -107,21 +107,27 @@ export function workshopReducer(state: WorkshopState, action: WorkshopAction): W
       return { mode: 'viewing', activeIndex: state.activeIndex, error: null }
 
     case 'START_RUN': {
-      let activeIndex: number
       if (state.mode === 'viewing') {
-        activeIndex = state.activeIndex
-      } else if (state.mode === 'editing') {
-        activeIndex = state.activeIndex
-      } else {
-        return state
+        if (action.submode === 'saveEdit') return state
+        return {
+          mode: 'running',
+          submode: action.submode,
+          activeIndex: state.activeIndex,
+          label: action.label,
+          editDraft: null,
+        }
       }
-      return {
-        mode: 'running',
-        submode: action.submode,
-        activeIndex,
-        label: action.label,
-        editDraft: action.editDraft ?? null,
+      if (state.mode === 'editing') {
+        if (action.submode !== 'saveEdit') return state
+        return {
+          mode: 'running',
+          submode: 'saveEdit',
+          activeIndex: state.activeIndex,
+          label: action.label,
+          editDraft: action.editDraft ?? state.editDraft,
+        }
       }
+      return state
     }
 
     case 'RUN_OK':

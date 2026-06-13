@@ -110,6 +110,66 @@ describe('workshopReducer', () => {
     })
   })
 
+  describe('viewing → running via START_RUN', () => {
+    const viewing: WorkshopState = { mode: 'viewing', activeIndex: 1, error: null }
+
+    it('START_RUN(retry) → running', () => {
+      const s = reduce(viewing, { type: 'START_RUN', submode: 'retry', label: 'test' })
+      expect(s.mode).toBe('running')
+      if (s.mode === 'running') {
+        expect(s.submode).toBe('retry')
+        expect(s.editDraft).toBeNull()
+      }
+    })
+
+    it('START_RUN(reaudit) → running', () => {
+      const s = reduce(viewing, { type: 'START_RUN', submode: 'reaudit', label: 'test' })
+      expect(s.mode).toBe('running')
+      if (s.mode === 'running') expect(s.submode).toBe('reaudit')
+    })
+
+    it('START_RUN(setFinal) → running', () => {
+      const s = reduce(viewing, { type: 'START_RUN', submode: 'setFinal', label: 'test' })
+      expect(s.mode).toBe('running')
+      if (s.mode === 'running') expect(s.submode).toBe('setFinal')
+    })
+  })
+
+  describe('START_RUN guard: illegal submode/source combinations', () => {
+    it('viewing + START_RUN(saveEdit) → no-op', () => {
+      const viewing: WorkshopState = { mode: 'viewing', activeIndex: 1, error: null }
+      const s = reduce(viewing, { type: 'START_RUN', submode: 'saveEdit', label: 'test' })
+      expect(s).toEqual(viewing)
+    })
+
+    it('editing + START_RUN(retry) → no-op', () => {
+      const editing: WorkshopState = {
+        mode: 'editing', activeIndex: 1,
+        editingFields: ['roles'], editDraft: MOCK_EDIT_DRAFT,
+      }
+      const s = reduce(editing, { type: 'START_RUN', submode: 'retry', label: 'test' })
+      expect(s).toEqual(editing)
+    })
+
+    it('editing + START_RUN(reaudit) → no-op', () => {
+      const editing: WorkshopState = {
+        mode: 'editing', activeIndex: 1,
+        editingFields: ['roles'], editDraft: MOCK_EDIT_DRAFT,
+      }
+      const s = reduce(editing, { type: 'START_RUN', submode: 'reaudit', label: 'test' })
+      expect(s).toEqual(editing)
+    })
+
+    it('editing + START_RUN(setFinal) → no-op', () => {
+      const editing: WorkshopState = {
+        mode: 'editing', activeIndex: 1,
+        editingFields: ['roles'], editDraft: MOCK_EDIT_DRAFT,
+      }
+      const s = reduce(editing, { type: 'START_RUN', submode: 'setFinal', label: 'test' })
+      expect(s).toEqual(editing)
+    })
+  })
+
   describe('editing transitions', () => {
     const editing: WorkshopState = {
       mode: 'editing',
