@@ -39,8 +39,8 @@ describe('EditOpCardView', () => {
 
   it('renders old/new snippets with del/ins styling', () => {
     render(<EditOpCardView card={baseCard()} />)
-    expect(screen.getByText('旧片段').closest('.tx-op-old')).toBeInTheDocument()
-    expect(screen.getByText('新片段').closest('.tx-op-new')).toBeInTheDocument()
+    expect(screen.getByText('旧片段').closest('.is-old')).toBeInTheDocument()
+    expect(screen.getByText('新片段').closest('.is-new')).toBeInTheDocument()
     expect(screen.getByText('issue-ps-001')).toBeInTheDocument()
   })
 

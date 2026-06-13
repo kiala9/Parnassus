@@ -11,6 +11,7 @@
  */
 
 import type { AuditReport, AuditIssue, ContinuityAuditReview } from '@muses/writing-contracts'
+import type { ExtractionSnapshot } from '@muses/writing-core'
 
 export interface RoundAuditLike {
   readonly audit: AuditReport
@@ -27,8 +28,16 @@ export interface CheckpointEventLike {
 /** A revise round's full restorable tuple (matches pipeline.loadRevisionSnapshot). */
 export interface RoundSnapshot {
   chapterText: string
-  extractorCandidates: unknown
-  proposal: unknown
+  /** Audit Token Economy v1: rounds no longer carry extract/reconcile
+   *  products (they run once in the approve path). Kept optional so
+   *  archives recorded under the pre-reorder flow still rehydrate. */
+  extractorCandidates?: unknown
+  proposal?: unknown
+  /** Component 5 v4 (watchdog flow): the extraction canon as of this round —
+   *  回到上一稿 restores extraction state by snapshot swap. In-memory only;
+   *  not rehydrated from archives (a resumed run re-derives via the chain
+   *  or the repair lane). */
+  extraction?: ExtractionSnapshot
   audit: AuditReport
   /** The continuity review (issues + acceptances) live when the author last
    *  left this round's decision point. Absent when no audit ran for the round. */
@@ -133,12 +142,17 @@ export function rehydrateRounds(
       case 'audit-report': {
         const audit = readProduct(ev.productRef) as AuditReport | undefined
         const chapterText = latestTextRef ? textOf(readProduct(latestTextRef)) : undefined
+        // Audit Token Economy v1: new-flow rounds have no proposal/extractor
+        // checkpoints before their audits — (text, audit) closes a round.
+        // Pre-reorder archives still pair the latest refs when present.
+        if (!audit || chapterText === undefined) break
         const proposal = latestProposalRef ? readProduct(latestProposalRef) : undefined
-        if (!audit || chapterText === undefined || proposal === undefined) break
         rounds.push({
           chapterText,
-          extractorCandidates: latestExtractorRef ? readProduct(latestExtractorRef) : undefined,
-          proposal,
+          ...(latestExtractorRef
+            ? { extractorCandidates: readProduct(latestExtractorRef) }
+            : {}),
+          ...(proposal !== undefined ? { proposal } : {}),
           audit,
         })
         break

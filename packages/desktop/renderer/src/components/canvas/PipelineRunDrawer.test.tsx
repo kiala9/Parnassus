@@ -383,7 +383,7 @@ describe('PipelineRunDrawer', () => {
     const scrollSpy = vi.fn()
     Element.prototype.scrollIntoView = scrollSpy
     const anchor = document.createElement('div')
-    anchor.id = 'stage-composing-3'
+    anchor.id = 'stage-planning-3'
     document.body.appendChild(anchor)
     render(
       <PipelineRunDrawer
@@ -394,7 +394,7 @@ describe('PipelineRunDrawer', () => {
         onDismiss={noop}
       />,
     )
-    screen.getByRole('button', { name: /跳转到 组装上下文/ }).click()
+    screen.getByRole('button', { name: /跳转到 规划/ }).click()
     expect(scrollSpy).toHaveBeenCalled()
   })
 
@@ -431,10 +431,9 @@ describe('PipelineRunDrawer', () => {
     expect(onDismiss).toHaveBeenCalled()
   })
 
-  // Bug 2: the progress bar must track the reviser. 'revising' lives in
-  // PHASE_LABELS + the phase enum but was missing from the rendered phase
-  // order, so a live revise showed nothing as current.
-  it('shows the reviser phase in the progress bar while revising', () => {
+  // Route-prediction model: the revise loop re-enters the 写作 station in
+  // place (打回) — the station relabels to 修订 instead of appending a row.
+  it('relabels the 写作 station to 修订 while revising', () => {
     render(
       <PipelineRunDrawer
         chapterState={makeChapterState({ phase: 'revising' }) as any}
@@ -444,10 +443,11 @@ describe('PipelineRunDrawer', () => {
         onDismiss={noop}
       />,
     )
-    expect(screen.getByText('修订中')).toBeInTheDocument()
+    expect(screen.getByText('修订')).toBeInTheDocument()
+    expect(screen.queryByText('写作')).not.toBeInTheDocument()
   })
 
-  it('does NOT show the reviser row for a run that never revised', () => {
+  it('keeps the 写作 label for a run that never revised', () => {
     render(
       <PipelineRunDrawer
         chapterState={makeChapterState({ phase: 'composing', costByPhase: {} }) as any}
@@ -457,17 +457,18 @@ describe('PipelineRunDrawer', () => {
         onDismiss={noop}
       />,
     )
-    // No false "修订中" row polluting the linear bar for non-revise runs.
-    expect(screen.queryByText('修订中')).not.toBeInTheDocument()
+    expect(screen.getByText('写作')).toBeInTheDocument()
+    expect(screen.queryByText('修订')).not.toBeInTheDocument()
   })
 
-  it('shows the reviser row on a completed run that revised (cost attributed)', () => {
+  it('shows the 修订 relabel on a completed run that revised (cost attributed)', () => {
     render(
       <PipelineRunDrawer
         chapterState={makeChapterState({
           status: 'completed',
           phase: 'completed',
           costByPhase: { revising: 0.004 },
+        // expects 修订 relabel via the data-known returned hint
         }) as any}
         bookbibleState={null}
         onResolveRevise={noop}
@@ -475,7 +476,7 @@ describe('PipelineRunDrawer', () => {
         onDismiss={noop}
       />,
     )
-    expect(screen.getByText('修订中')).toBeInTheDocument()
+    expect(screen.getByText('修订')).toBeInTheDocument()
   })
 
   // Coexistence flow: both gates live at awaiting_decisions — continuity on top,
@@ -612,7 +613,7 @@ describe('PipelineRunDrawer', () => {
     expect(container.querySelector('.cag-gate-pending')).toBeInTheDocument()
     expect(container.querySelector('.rev-gate')).not.toBeInTheDocument()
     expect(container.querySelector('.cag-gate:not(.cag-gate-pending)')).not.toBeInTheDocument()
-    expect(screen.getByText('审核结果')).toBeInTheDocument()
+    expect(screen.getByText('审计结果')).toBeInTheDocument()
   })
 
   it('surfaces a pending continuity placeholder in the sidecar park gap before payload arrives', () => {

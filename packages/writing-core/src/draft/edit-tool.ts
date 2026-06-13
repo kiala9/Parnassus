@@ -14,6 +14,20 @@ import {
  * oldText / anchorText; numeric offsets are accepted only as an optional
  * disambiguation hint when the text occurs more than once.
  */
+/**
+ * Component 5 v4: per-edit entity-impact self-report. The reviser declares
+ * it on edits that create/destroy/modify entities or relations at the fact
+ * layer; the tool host turns it into a feed-dog memo for the watchdog.
+ * Trust asymmetry (ratified): a declaration dirties, absence never proves
+ * cleanliness — 小CA re-validation stays the backstop.
+ */
+export const DraftEntityImpactSchema = z.object({
+  kind: z.enum(["created", "destroyed", "modified"]),
+  entities: z.array(z.string()).min(1),
+  note: z.string().optional(),
+});
+export type DraftEntityImpact = z.infer<typeof DraftEntityImpactSchema>;
+
 export const DraftReplaceRangeArgsSchema = z.object({
   baselineRevision: z.string(),
   oldText: z.string().min(1),
@@ -22,6 +36,7 @@ export const DraftReplaceRangeArgsSchema = z.object({
   charEnd: z.number().int().nonnegative().optional(),
   issueIds: z.array(z.string()).default([]),
   summary: z.string(),
+  entityImpact: DraftEntityImpactSchema.optional(),
 });
 
 export const DraftInsertArgsSchema = z
@@ -33,6 +48,7 @@ export const DraftInsertArgsSchema = z
     text: z.string(),
     issueIds: z.array(z.string()).default([]),
     summary: z.string(),
+    entityImpact: DraftEntityImpactSchema.optional(),
   })
   .refine((value) => value.anchorText !== undefined || value.charStart !== undefined, {
     message: "insert requires anchorText (preferred) or charStart",
@@ -45,6 +61,7 @@ export const DraftDeleteArgsSchema = z.object({
   charEnd: z.number().int().nonnegative().optional(),
   issueIds: z.array(z.string()).default([]),
   summary: z.string(),
+  entityImpact: DraftEntityImpactSchema.optional(),
 });
 
 export const DraftFinishRevisionArgsSchema = z.object({

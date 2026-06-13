@@ -40,6 +40,10 @@ describe('pipeline host full chapter run', () => {
     await resolveReviseGate({ runId, action: 'skip' })
     const completed = await waitForRunCompleted(runId)
 
+    // Component 5 v4 streaming-watchdog order (normal chapters): the
+    // extraction chain runs OFF the phase machine in parallel with the
+    // audit, so no extract/reconcile transitions appear; accept applies
+    // the chain-built proposal directly and the chapter ends.
     expect(phaseEvents()).toEqual([
       'awaiting_plan',
       'planning',
@@ -49,10 +53,6 @@ describe('pipeline host full chapter run', () => {
       'awaiting_write',
       'writing',
       'awaiting_review',
-      'awaiting_extract',
-      'extracting',
-      'awaiting_reconcile',
-      'reconciling',
       'awaiting_audit',
       'auditing',
       'awaiting_decisions',
@@ -119,6 +119,16 @@ describe('pipeline host full chapter run', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === first.runId,
     )
+    // 小CA conflict-gate alignment (boss 2026-06-12): on the fresh-chain
+    // path the gate payload carries the proposal's conflicts so the
+    // StoryConflictCards surface lights up at the revise gate (改本章 there
+    // routes the conflict into the picker — no auto smallca entries).
+    const gatePayload = eventPayloads('event:revise-gate-pending')
+      .find((payload) => payload.runId === first.runId)
+    expect(gatePayload?.storyConflictWarnings?.length).toBeGreaterThan(0)
+    expect(
+      gatePayload?.reviseIssues.some((issue) => issue.id.startsWith('smallca:')),
+    ).toBe(false)
     await resolveReviseGate({ runId: first.runId, action: 'skip' })
     await waitForRunCompleted(first.runId)
     const warningApproval = eventPayloads('event:gate-auto-approved')
@@ -165,6 +175,31 @@ describe('pipeline host full chapter run', () => {
       tokens: { prompt: 250, completion: 375 },
       cost: 0.005,
     })
+  })
+
+  // Component 5 v4: the background extraction chain runs OFF the phase
+  // machine, so no pipeline.transition ever closes its stages. Without the
+  // synthesized exits the review board's extractor/reconciler blocks spin
+  // 思考中 forever (ch27 real-machine bug 2026-06-12).
+  it('archives stage-exited for the off-phase extraction chain stages', async () => {
+    const { pipeline } = await createCurrentPipelineBook({
+      initialState: makeRuntimeStateWithSummaries([]),
+    })
+    ;(pipeline as unknown as { runArchiveStore: InMemoryRunArchiveStore }).runArchiveStore =
+      new InMemoryRunArchiveStore()
+
+    const { runId } = await beginFullRun({ chapter: 1, tag: 'opening' })
+    await waitForEvent(
+      'event:revise-gate-pending',
+      (payload) => payload.runId === runId,
+    )
+    await resolveReviseGate({ runId, action: 'skip' })
+    await waitForRunCompleted(runId)
+
+    const { events } = await invokeIpc('runs:read', { runId })
+    const stageExited = events.filter((event) => event.type === 'stage-exited')
+    expect(stageExited.filter((event) => event.stage === 'extracting')).toHaveLength(1)
+    expect(stageExited.filter((event) => event.stage === 'reconciling')).toHaveLength(1)
   })
 
   it('does not throw when a degraded llm.call is missing route metadata', async () => {

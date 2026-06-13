@@ -911,8 +911,13 @@ type FullChapterPipeline = {
   applyStagedOutlineDelta: ReturnType<typeof vi.fn>
   compose: ReturnType<typeof vi.fn>
   write: ReturnType<typeof vi.fn>
+  auditOnly: ReturnType<typeof vi.fn>
+  returnToDecisions: ReturnType<typeof vi.fn>
   audit: ReturnType<typeof vi.fn>
   revise: ReturnType<typeof vi.fn>
+  verificationScope: ReturnType<typeof vi.fn>
+  installSynthesizedAudit: ReturnType<typeof vi.fn>
+  loadRevisionSnapshot: ReturnType<typeof vi.fn>
 }
 
 function nonBlankRuntimeState() {
@@ -1042,6 +1047,9 @@ function makeFullChapterPipeline(options: {
   reconcile?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   audit?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   revise?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+  /** Audit Token Economy v1: re-audit scope the handler reads after each
+   *  revise. Default undefined → handler falls back to full_audit. */
+  verificationScope?: () => unknown
   isContinuityAuditDue?: () => boolean
   runContinuityGate?: (
     preflightWarnings: StoryConflictWarning[],
@@ -1114,6 +1122,18 @@ function makeFullChapterPipeline(options: {
     phase: vi.fn(() => phase),
     chapter: vi.fn(() => 12),
     isContinuityAuditDue: vi.fn(() => options.isContinuityAuditDue?.() ?? false),
+    // Component 5 v4 surface. The fake chain stays permanently idle →
+    // chainFresh is never true → these scripted runs exercise the repair
+    // lane (the v3-shaped sequence they were written against). Fresh-path
+    // coverage lives in the real-pipeline host tests.
+    runExtractionChain: vi.fn(async () => {}),
+    extractionChainState: vi.fn(() => ({ status: 'idle' as const, conflicts: 0 })),
+    // (currentStoryConflictWarnings already exists further down in this fake)
+    pendingProposalView: vi.fn(() => undefined),
+    latestExtractorCandidatesView: vi.fn(() => undefined),
+    setFeedDogSink: vi.fn(),
+    replacePendingProposal: vi.fn(),
+    dispatchStandalone: vi.fn(async () => ({ ops: [], parseWarnings: [] })),
     requestContinuityReauditForNextCandidate: vi.fn(() => {
       pendingContinuityAudit = undefined
       pendingContinuityFailure = undefined
@@ -1350,6 +1370,12 @@ function makeFullChapterPipeline(options: {
       transitionTo('awaiting_audit')
       return result
     }),
+    auditOnly: vi.fn(() => {
+      transitionTo('awaiting_audit')
+    }),
+    returnToDecisions: vi.fn(() => {
+      transitionTo('awaiting_decisions')
+    }),
     audit: vi.fn(async (input: unknown, signal?: AbortSignal) => {
       transitionTo('auditing')
       const result = options.audit
@@ -1372,6 +1398,14 @@ function makeFullChapterPipeline(options: {
           }
       transitionTo('awaiting_review')
       return result
+    }),
+    verificationScope: vi.fn(() =>
+      options.verificationScope ? options.verificationScope() : undefined,
+    ),
+    installSynthesizedAudit: vi.fn((report: unknown) => {
+      transitionTo('auditing')
+      transitionTo('awaiting_decisions')
+      return report
     }),
     loadRevisionSnapshot: vi.fn((snapshot: { continuity?: ContinuityAuditReview }) => {
       pendingContinuityAudit = snapshot.continuity
@@ -1641,13 +1675,15 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(store.readMeta(runId).status).toBe("completed");
     const kinds = store.readCheckpoints(runId).map((c) => c.productKind);
+    // Component 5 v3 audit-first order: audit checkpoints before the
+    // post-accept extraction 后处理.
     expect(kinds).toEqual([
       "plan",
       "composer-context",
       "chapter-draft",
+      "audit-report",
       "extractor-output",
       "reconciler-proposal",
-      "audit-report",
     ]);
     const events = store.readEvents(runId).filter((e) => e.type === "checkpoint-written");
     expect(events).toHaveLength(6);
@@ -1668,16 +1704,18 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await resolveReviseGate(null, { runId, action: "skip" })
     await waitForRunEnded()
 
+    // v3: the round-1 大CA launch is candidate-blind — no proposal exists
+    // yet, so the token is text-hash based with the placeholder proposalId.
     expect(pipeline.setCurrentCandidateToken).toHaveBeenCalledWith(
       expect.objectContaining({
         runId,
         chapterIndex: 12,
-        proposalId: "p1",
+        proposalId: "unknown-proposal",
       }),
     )
     expect(pipeline.preselectAuditDecision).toHaveBeenCalledWith(
       "approve",
-      expect.objectContaining({ runId, chapterIndex: 12, proposalId: "p1" }),
+      expect.objectContaining({ runId, chapterIndex: 12, proposalId: "unknown-proposal" }),
     )
     expect(pipeline.runContinuitySidecar).toHaveBeenCalledOnce()
     expect(pipeline.runContinuityGate).not.toHaveBeenCalled()
@@ -1830,7 +1868,8 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
 
     expect(pipeline.confirmPendingAfterCaSettle).toHaveBeenCalledWith(
-      expect.objectContaining({ runId, chapterIndex: 12, proposalId: 'p1' }),
+      // v3 candidate-blind token: no proposal at sidecar launch time
+      expect.objectContaining({ runId, chapterIndex: 12, proposalId: 'unknown-proposal' }),
     )
     expect(store.readMeta(runId).status).toBe("completed")
   })
@@ -1853,19 +1892,16 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await resolveReviseGate(null, { runId, action: "run" })
     await waitForNthReviseGatePending(2)
 
-    const continuityBroadcasts = () =>
-      fakeBroadcast.mock.calls
-        .filter((c) => c[1] === 'event:continuity-audit-gate')
-        .map((c) => c[2] as RendererEvents['event:continuity-audit-gate'])
-    const beforeCount = continuityBroadcasts().length
-
-    // Revert must re-broadcast the (now cleared) continuity gate so the renderer
-    // drops any stale gate instead of leaving a ghost with a dead 接受风险.
+    // Component 5 v3: the 大CA verdict is range-scoped and candidate-blind —
+    // a round revert neither clears nor restores it, so no ghost-clearing
+    // broadcast is needed (or sent). The gate simply re-pends on the
+    // restored round.
     await resolveReviseGate(null, { runId, action: "revert" })
     await waitForNthReviseGatePending(3)
 
-    const afterRevert = continuityBroadcasts().slice(beforeCount)
-    expect(afterRevert.some((p) => p?.pending == null)).toBe(true)
+    expect(pipeline.loadRevisionSnapshot).toHaveBeenCalled()
+    const latestGate = findLastBroadcastPayload('event:revise-gate-pending')
+    expect(latestGate).toMatchObject({ runId, continuitySettled: true })
   })
 
   it("restores the accepted continuity review after revert", async () => {
@@ -1969,15 +2005,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseCall(pipeline)
     await waitForNthReviseGatePending(3)
 
+    // Component 5 v3: continuity reviews are range-scoped — no per-round
+    // continuity-review checkpoints are written anymore.
     const continuityCheckpoint = store.readCheckpoints(runId).find((checkpoint) =>
       checkpoint.productKind === 'continuity-review'
     )
-    expect(continuityCheckpoint).toBeDefined()
-    const archivedReview = store.readCheckpointProduct(
-      runId,
-      continuityCheckpoint!.productRef,
-    ) as ContinuityAuditReview
-    expect(archivedReview.acceptances.some((acceptance) => acceptance.issueId === 'ci-1')).toBe(true)
+    expect(continuityCheckpoint).toBeUndefined()
 
     await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
     await waitForRunEnded()
@@ -2006,9 +2039,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "revert" })
     await waitForNthReviseGatePending(2)
 
+    // v3: revert does not resurrect per-round continuity state — the range
+    // verdict lives outside rounds, and this takeover (CA no longer due)
+    // carries no pending continuity gate at all.
     const gate = findLastBroadcastPayload('event:continuity-audit-gate')
     const pending = gate?.pending as { acceptances?: { issueId: string }[] } | undefined
-    expect(pending?.acceptances?.some((acceptance) => acceptance.issueId === 'ci-1')).toBe(true)
+    expect(pending?.acceptances?.some((acceptance) => acceptance.issueId === 'ci-1') ?? false).toBe(false)
 
     await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
     await waitForRunEnded()
@@ -2211,11 +2247,18 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pipeline.requestContinuityReauditForNextCandidate).toHaveBeenCalledOnce()
 
     await waitForNthReviseGatePending(2)
-    expect(pipeline.consumeContinuityReauditRequest).toHaveBeenCalled()
-    expect(sidecarCalls).toBeGreaterThanOrEqual(2)
+    // Component 5 v3: the forced re-audit is NOT honored mid-loop (fresh
+    // preflight signals only exist post-extraction) — the round-1 sidecar
+    // call is still the only one at gate #2.
+    expect(sidecarCalls).toBe(1)
 
     await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
     await waitForRunEnded()
+
+    // The post-accept verification pass consumes the forced request and
+    // re-runs 大CA against the final candidate.
+    expect(pipeline.consumeContinuityReauditRequest).toHaveBeenCalled()
+    expect(sidecarCalls).toBeGreaterThanOrEqual(2)
   })
 
   it("rejects delegation for info-level continuity issues", async () => {
@@ -2325,6 +2368,23 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       selectedIssueIds: ['ca-revise:ca-sidecar-blocked:ci-sidecar'],
     })
 
+    // Component 5 v3: the forced re-audit runs in the post-accept
+    // verification pass — accept first, then the new review parks the run.
+    await waitForReviseCall(pipeline)
+    expect(sidecarCalls).toBe(1)
+    // gate#2 registration races the broadcast counter — poll the skip until
+    // the fresh resolver exists.
+    let skipped = false
+    for (let i = 0; i < 100 && !skipped; i += 1) {
+      try {
+        await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+        skipped = true
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    }
+    expect(skipped).toBe(true)
+
     await waitForContinuityGateReview('ca-after-revise')
     const pending = findLastBroadcastPayload('event:continuity-audit-gate')
       ?.pending as ContinuityAuditReview
@@ -2337,8 +2397,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       issueId: 'ci-after',
       note: 'accepted new blocker for test cleanup',
     })
-    await waitForReviseGateContinuitySettled()
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
     await waitForRunEnded()
   })
 
@@ -2446,7 +2505,8 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
 
     expect(pipeline.confirmPendingAfterCaSettle).toHaveBeenCalledWith(
-      expect.objectContaining({ runId, chapterIndex: 12, proposalId: 'p1' }),
+      // v3 candidate-blind token: no proposal at sidecar launch time
+      expect.objectContaining({ runId, chapterIndex: 12, proposalId: 'unknown-proposal' }),
     )
     expect(store.readMeta(runId).status).toBe('completed')
   })
@@ -2930,6 +2990,197 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(reviseCalls).toBe(1)
     expect(approveOrder).toEqual(['approve']) // approved only after explicit skip
+  })
+
+  it('TokenEconomy: regression scope re-audits only the implicated module subset', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const auditInputs: any[] = []
+    let auditCalls = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: '正文草稿足够长'.repeat(50) }),
+      audit: async (input) => {
+        auditCalls += 1
+        auditInputs.push(input)
+        return auditCalls === 1 ? auditWithIssues(false) : fullChapterAuditReport
+      },
+      revise: async () => ({
+        mode: 'auto', fixedIssueIds: ['b1', 'w1'],
+        revisedText: '改写后的正文'.repeat(60), notes: [], rawResponse: 'raw',
+      }),
+      verificationScope: () => ({
+        level: 'full_regression_scan',
+        modules: ['continuity', 'structural'],
+      }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForNthReviseGatePending(1)
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(auditCalls).toBe(2)
+    // first audit = full first-audit behavior, no subset
+    expect(auditInputs[0].modules).toBeUndefined()
+    // re-audit carries the regression module subset
+    expect(auditInputs[1].modules).toEqual(['continuity', 'structural'])
+  })
+
+  it('TokenEconomy: targeted scope skips the LLM re-audit and installs a synthesized report', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let auditCalls = 0
+    // the block issue's evidence disappears in the revised text → fixed;
+    // w1 has no evidence → fixed on trust; i1/i2 not selected → carried over.
+    const firstAudit = {
+      ...auditWithIssues(false),
+      issues: auditWithIssues(false).issues.map((issue: any) =>
+        issue.id === 'b1' ? { ...issue, evidence: '他知道这是陷阱' } : issue,
+      ),
+    }
+    // Multi-paragraph fixture: the revision must keep >20% of the old
+    // paragraphs verbatim or the strictness-fix span-guard escalates the
+    // round to a scoped regression (covered by its own test below).
+    const keptParagraphs = ['段二保持不变。', '段三保持不变。', '段四保持不变。', '段五保持不变。']
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({
+        chapterTitle: 'T',
+        chapterText: ['他知道这是陷阱。', ...keptParagraphs].join('\n'),
+      }),
+      audit: async () => {
+        auditCalls += 1
+        return firstAudit
+      },
+      revise: async () => ({
+        mode: 'auto', fixedIssueIds: ['b1', 'w1'],
+        revisedText: ['他看出了埋伏。', ...keptParagraphs].join('\n'), notes: [], rawResponse: 'raw',
+      }),
+      verificationScope: () => ({ level: 'targeted', modules: [] }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForNthReviseGatePending(1)
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    // exactly ONE LLM audit (the first); the re-audit was synthesized
+    expect(auditCalls).toBe(1)
+    const install = (pipeline as any).installSynthesizedAudit
+    expect(install).toHaveBeenCalledTimes(1)
+    const synthesized = install.mock.calls[0][0]
+    const ids = synthesized.issues.map((i: any) => i.id)
+    expect(ids).not.toContain('b1') // evidence gone → 核销
+    expect(ids).not.toContain('w1') // no evidence → fixed on trust
+    expect(ids).toEqual(expect.arrayContaining(['i1', 'i2'])) // untouched info carried
+    expect(synthesized.passed).toBe(true) // no block issue survives
+  })
+
+  it('StrictnessFix: span-guard escalates a targeted round to scoped regression + merge keeps unrun-module issues', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const auditInputs: any[] = []
+    let auditCalls = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: '正文草稿足够长'.repeat(50) }),
+      audit: async (input) => {
+        auditCalls += 1
+        auditInputs.push(input)
+        return auditCalls === 1 ? auditWithIssues(false) : fullChapterAuditReport
+      },
+      // near-total rewrite: zero old paragraphs survive → span-guard fires
+      revise: async () => ({
+        mode: 'auto', fixedIssueIds: ['b1', 'w1'],
+        revisedText: '完全重写的正文'.repeat(60), notes: [], rawResponse: 'raw',
+      }),
+      verificationScope: () => ({ level: 'targeted', modules: [] }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForNthReviseGatePending(1)
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(2)
+    const gate2 = findLastBroadcastPayload('event:revise-gate-pending')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    // targeted resolution was overridden — no synthesized report, a real
+    // subset audit ran with the selected issues' module union
+    expect((pipeline as any).installSynthesizedAudit).not.toHaveBeenCalled()
+    expect(auditCalls).toBe(2)
+    expect([...auditInputs[1].modules].sort()).toEqual(['continuity', 'structural'])
+    // merge semantics: the unrun prose-surface module's info issues carried
+    // into the second gate instead of vanishing with the subset report
+    const gateIds = (gate2.reviseIssues as Array<{ id: string }>).map((issue) => issue.id)
+    expect(gateIds).toEqual(expect.arrayContaining(['i1', 'i2']))
+    expect((gate2.auditReport as { passed: boolean }).passed).toBe(true)
+  })
+
+  it('StrictnessFix: 3rd consecutive targeted round forces a scoped regression; survivors stack verifyFailures', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const auditInputs: any[] = []
+    let auditCalls = 0
+    const paragraphs = ['暗门的铰链没有上油。', '段二不变。', '段三不变。', '段四不变。', '段五不变。']
+    const firstAudit = {
+      ...fullChapterAuditReport,
+      passed: false,
+      issues: [
+        { id: 'b1', severity: 'block', dimension: '性格锁', description: 'x', module: 'continuity', evidence: '暗门的铰链没有上油', anchor: { matchQuality: 'none' } },
+      ],
+    }
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({ chapterTitle: 'T', chapterText: paragraphs.join('\n') }),
+      audit: async (input) => {
+        auditCalls += 1
+        auditInputs.push(input)
+        return auditCalls === 1 ? firstAudit : fullChapterAuditReport
+      },
+      // every revise returns the text unchanged: ratio 0 (no span-guard),
+      // evidence survives → the deterministic 核销 fails round after round
+      revise: async () => ({
+        mode: 'auto', fixedIssueIds: [],
+        revisedText: paragraphs.join('\n'), notes: [], rawResponse: 'raw',
+      }),
+      verificationScope: () => ({ level: 'targeted', modules: [] }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await waitForNthReviseGatePending(1)
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(3)
+    await resolveReviseGate(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(4)
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    const install = (pipeline as any).installSynthesizedAudit
+    // rounds 1-2 synthesized; round 3 hit the fuse and ran a real audit
+    expect(install).toHaveBeenCalledTimes(2)
+    const survivorRound1 = install.mock.calls[0][0].issues.find((i: any) => i.id === 'b1')
+    const survivorRound2 = install.mock.calls[1][0].issues.find((i: any) => i.id === 'b1')
+    expect(survivorRound1.verifyFailures).toBe(1)
+    expect(survivorRound2.verifyFailures).toBe(2)
+    expect(install.mock.calls[0][0].synthesized).toBe(true)
+    expect(auditCalls).toBe(2)
+    expect(auditInputs[1].modules).toEqual(['continuity'])
   })
 
   it('v2 revert: restores the previous round into the pipeline and approves it', async () => {
@@ -4220,7 +4471,24 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     await waitForNthReviseGatePending(2)
+    const continuityBroadcastsBeforeSkip = fakeBroadcast.mock.calls
+      .filter((call) => call[1] === 'event:continuity-audit-gate').length
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    // v3: the delegated patch's forced re-audit runs in the post-accept
+    // verification pass; the mock sidecar re-parks the blocked review —
+    // settle it to release the run.
+    for (let i = 0; i < 100; i += 1) {
+      const count = fakeBroadcast.mock.calls
+        .filter((call) => call[1] === 'event:continuity-audit-gate').length
+      if (count > continuityBroadcastsBeforeSkip) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    await handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'accept-issue',
+      issueId: 'ci-sidecar',
+    })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
     await waitForRunEnded()
   })
 
@@ -4323,7 +4591,22 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(reviseInput.issues?.[0]?.continuityPatchContext).toBeUndefined()
 
     await waitForNthReviseGatePending(2)
+    const continuityBroadcastsBeforeSkip = fakeBroadcast.mock.calls
+      .filter((call) => call[1] === 'event:continuity-audit-gate').length
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    // v3: settle the post-accept verification gate to release the run.
+    for (let i = 0; i < 100; i += 1) {
+      const count = fakeBroadcast.mock.calls
+        .filter((call) => call[1] === 'event:continuity-audit-gate').length
+      if (count > continuityBroadcastsBeforeSkip) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    await handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'accept-issue',
+      issueId: 'ci-sidecar',
+    })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
     await waitForRunEnded()
   })
 

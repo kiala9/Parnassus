@@ -430,3 +430,77 @@ describe("Pipeline draft attempts (Ship 5)", () => {
     }));
   });
 });
+
+describe("Component 5 v4: per-edit feed-dog emission", () => {
+  function impactReviser(withImpact: boolean): AgentHandler {
+    return {
+      name: "reviser",
+      invoke: async (_input: unknown, ctx: AgentContext) => {
+        const host = ctx.toolHost;
+        if (!host) throw new Error("expected toolHost");
+        await host.executeTool({
+          id: "call-1",
+          name: "replace_range",
+          arguments: {
+            baselineRevision: host.draft.revision,
+            oldText: FIXED_SEGMENT,
+            newText: REPLACEMENT,
+            issueIds: ["i1"],
+            summary: "收紧第二段",
+            ...(withImpact
+              ? { entityImpact: { kind: "modified", entities: ["节奏线"], note: "事实层变更" } }
+              : {}),
+          },
+        } as never);
+        return {
+          mode: "polish",
+          fixedIssueIds: ["i1"],
+          revisedText: host.draft.text,
+          notes: [],
+          rawResponse: "",
+          toolLoop: {
+            status: "finished",
+            finish: { fixedIssueIds: ["i1"], summary: "完成" },
+            rounds: 1,
+            rawResponse: "",
+          },
+        };
+      },
+    };
+  }
+
+  it("a successful edit with entityImpact fires onFeedDog with the new-text anchor", async () => {
+    const h = buildHarness();
+    registerChain(h, impactReviser(true));
+    const drafts: Array<{ kind: string; entities: readonly string[]; anchor: string | undefined }> = [];
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-dog",
+      onFeedDog: (d) => drafts.push({ kind: d.kind, entities: d.entities, anchor: d.spans[0]?.anchorText }),
+    });
+    pipe.setActiveRunId("run-dog-1");
+
+    await driveToAwaitingDecisions(pipe);
+    await pipe.revise({ mode: "auto", issues: [buildIssue("i1")] });
+
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toEqual({
+      kind: "modified",
+      entities: ["节奏线"],
+      anchor: REPLACEMENT,
+    });
+  });
+
+  it("an edit without a declaration emits nothing", async () => {
+    const h = buildHarness();
+    registerChain(h, impactReviser(false));
+    const drafts: unknown[] = [];
+    const pipe = new Pipeline({ ...h, bookId: "book-dog-2", onFeedDog: (d) => drafts.push(d) });
+    pipe.setActiveRunId("run-dog-2");
+
+    await driveToAwaitingDecisions(pipe);
+    await pipe.revise({ mode: "auto", issues: [buildIssue("i1")] });
+
+    expect(drafts).toHaveLength(0);
+  });
+});

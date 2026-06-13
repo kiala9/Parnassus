@@ -50,20 +50,29 @@ import type { LlmCallEvent, MusesEventType } from "@muses/writing-contracts";
 import { genId, nowIso } from "../util/id.js";
 
 export interface AgentTotals {
+  /** prompt + completion only — cache classes are separate columns;
+   *  folding them in would double-count the prompt. */
   tokens: number;
   cost: number;
   callCount: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
 }
 
 export interface ChapterTotals {
+  /** prompt + completion only (see AgentTotals.tokens). */
   tokens: number;
   cost: number;
   callCount: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
 }
 
 export interface CostTotals {
   totalPromptTokens: number;
   totalCompletionTokens: number;
+  totalCacheReadTokens: number;
+  totalCacheWriteTokens: number;
   totalCostUsd: number;
   perAgent: Record<string, AgentTotals>;
   perChapter: Record<number, ChapterTotals>;
@@ -146,11 +155,15 @@ export class TokenCumulator {
     const current = this.readOrInit();
     const promptTokens = llm.tokens?.prompt ?? 0;
     const completionTokens = llm.tokens?.completion ?? 0;
+    const cacheReadTokens = llm.tokens?.cacheRead ?? 0;
+    const cacheWriteTokens = llm.tokens?.cacheWrite ?? 0;
     const tokens = promptTokens + completionTokens;
     const cost = llm.cost ?? 0;
 
     current.totalPromptTokens += promptTokens;
     current.totalCompletionTokens += completionTokens;
+    current.totalCacheReadTokens += cacheReadTokens;
+    current.totalCacheWriteTokens += cacheWriteTokens;
     current.totalCostUsd += cost;
 
     const agentKey = llm.agent;
@@ -158,10 +171,14 @@ export class TokenCumulator {
       tokens: 0,
       cost: 0,
       callCount: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
     };
     agent.tokens += tokens;
     agent.cost += cost;
     agent.callCount += 1;
+    agent.cacheReadTokens += cacheReadTokens;
+    agent.cacheWriteTokens += cacheWriteTokens;
     current.perAgent[agentKey] = agent;
 
     if (llm.chapter !== undefined) {
@@ -169,10 +186,14 @@ export class TokenCumulator {
         tokens: 0,
         cost: 0,
         callCount: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
       };
       c.tokens += tokens;
       c.cost += cost;
       c.callCount += 1;
+      c.cacheReadTokens += cacheReadTokens;
+      c.cacheWriteTokens += cacheWriteTokens;
       current.perChapter[llm.chapter] = c;
     }
 
@@ -185,6 +206,8 @@ export class TokenCumulator {
       return {
         totalPromptTokens: 0,
         totalCompletionTokens: 0,
+        totalCacheReadTokens: 0,
+        totalCacheWriteTokens: 0,
         totalCostUsd: 0,
         perAgent: {},
         perChapter: {},
@@ -193,9 +216,20 @@ export class TokenCumulator {
     }
     const parsed = JSON.parse(readFileSync(this.file, "utf-8")) as CostTotals;
     // Defensive: ensure the maps exist so subsequent updates don't crash
-    // if the file was hand-edited.
+    // if the file was hand-edited; zero-fill the four-class columns when
+    // reading a pre-upgrade cost.json.
     parsed.perAgent ??= {};
     parsed.perChapter ??= {};
+    parsed.totalCacheReadTokens ??= 0;
+    parsed.totalCacheWriteTokens ??= 0;
+    for (const entry of Object.values(parsed.perAgent)) {
+      entry.cacheReadTokens ??= 0;
+      entry.cacheWriteTokens ??= 0;
+    }
+    for (const entry of Object.values(parsed.perChapter)) {
+      entry.cacheReadTokens ??= 0;
+      entry.cacheWriteTokens ??= 0;
+    }
     return parsed;
   }
 }

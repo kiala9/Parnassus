@@ -14,6 +14,7 @@ import type { Tool, ToolCall } from '@earendil-works/pi-ai'
 import type { EventBus } from '../events/event-bus.js'
 import type { VerbosePromptRecord } from '../audit-trail/verbose-prompt-logger.js'
 import type { OauthStore, ProviderStoreReadable } from './model-handle.js'
+import { getModelHandle } from './model-handle.js'
 import {
   executeStreamWithInstrumentation,
   executeWithInstrumentation,
@@ -44,6 +45,25 @@ export interface AgentRuntime {
    * same shape as execute() when stream completes naturally; throws AbortError
    * when signal aborted; throws underlying error on LLM failure. */
   stream(req: AgentRuntimeRequest, callbacks: AgentRuntimeStreamCallbacks): Promise<AgentRuntimeResult>
+  /**
+   * Audit Token Economy v1 (spec §4.2): cache pricing for the model a route
+   * resolves to, from the provider's price metadata. undefined → metadata
+   * unavailable (mock/local providers, unknown model) — callers must NOT
+   * stagger for cache warmth in that case. Optional so test runtimes don't
+   * have to implement it.
+   */
+  cachePricing?(route: ResolvedRoute): AgentCachePricing | undefined
+}
+
+/** Per-token prices (USD/MTok) for the cache gate, plus the transport the
+ * route resolves to. The 2026-06-12 regression run showed auto-cache
+ * providers (DeepSeek) build cache entries asynchronously — too slowly to be
+ * hittable within one audit — so staggering only pays on transports with
+ * explicit, synchronously-available cache breakpoints (anthropic-messages). */
+export interface AgentCachePricing {
+  readonly input: number
+  readonly cacheRead: number
+  readonly api: 'openai-completions' | 'openai-responses' | 'openai-codex-responses' | 'anthropic-messages'
 }
 
 /** pi-ai supported thinking levels. Mirror of pi-ai's `ThinkingLevel`.
@@ -66,6 +86,15 @@ export interface AgentRuntimeRequest {
   readonly signal?: AbortSignal
   readonly sessionId?: string
   readonly parentSessionId?: string
+  /**
+   * Audit Token Economy v1 (spec §4.2): index into this request's
+   * NON-system messages whose last content block should carry an explicit
+   * cache breakpoint. Anthropic-only (pi-ai auto-breakpoints cover the
+   * system block and the LAST user message; the shared-bundle/tail
+   * boundary in the middle needs its own). Ignored by other providers —
+   * OpenAI/DeepSeek prefix caching is automatic.
+   */
+  readonly cacheBoundaryMessageIndex?: number
 }
 
 export interface AgentMessage {
@@ -81,7 +110,14 @@ export interface AgentRuntimeResult {
   readonly sessionId: string
   readonly status?: LlmCallStatus
   readonly stopReason?: string
-  readonly tokens?: { readonly prompt: number; readonly completion: number }
+  readonly tokens?: {
+    readonly prompt: number
+    readonly completion: number
+    /** Four-class accounting: present only when the provider reported
+     *  cache traffic (absent ≠ measured zero). */
+    readonly cacheRead?: number
+    readonly cacheWrite?: number
+  }
   readonly cost?: number
 }
 
@@ -152,5 +188,32 @@ export class PiAiAgentRuntime implements AgentRuntime {
       this.options.apiCallLogHandler,
       this.options.oauthStore,
     )
+  }
+
+  cachePricing(route: ResolvedRoute): AgentCachePricing | undefined {
+    try {
+      const profile = this.providerStore.get(route.provider)
+      if (!profile) return undefined
+      const handle = getModelHandle(
+        profile,
+        route.model,
+        (id) => this.providerStore.getPreset(id),
+        this.options.oauthStore,
+      )
+      const cost = (handle.model as {
+        cost?: { input?: number; cacheRead?: number }
+      }).cost
+      if (
+        typeof cost?.input !== 'number'
+        || typeof cost.cacheRead !== 'number'
+      ) {
+        return undefined
+      }
+      return { input: cost.input, cacheRead: cost.cacheRead, api: handle.api }
+    } catch {
+      // allow-silent-fallback: pricing metadata is an optimization input —
+      // "unknown" must degrade to "don't stagger", never break the audit.
+      return undefined
+    }
   }
 }

@@ -88,6 +88,38 @@ export const IssueMajorCategorySchema = z.enum([
 ]);
 export type IssueMajorCategory = z.infer<typeof IssueMajorCategorySchema>;
 
+/**
+ * Re-audit Strictness Fix: authoritative module → category map. The
+ * auditor parse layer stamps majorCategory from this; writing-core's
+ * verification-level counting consumes it as fallback for legacy issues.
+ */
+export const AUDIT_MODULE_TO_CATEGORY: Record<AuditModule, IssueMajorCategory> = {
+  "prose-surface": "prose_surface",
+  "memo-compliance": "memo_compliance",
+  continuity: "continuity",
+  structural: "structural",
+  "fair-play": "fair_play",
+};
+
+/**
+ * Audit Token Economy v1: re-audit scoping (spec §3). Mirrors
+ * writing-core's VerificationLevel — the string values must stay identical
+ * (core re-exports this type as its VerificationLevel).
+ */
+export const AuditVerificationLevelSchema = z.enum([
+  "targeted",
+  "full_regression_scan",
+  "full_audit",
+]);
+export type AuditVerificationLevel = z.infer<typeof AuditVerificationLevelSchema>;
+
+export const AuditScopeSchema = z.object({
+  level: AuditVerificationLevelSchema,
+  /** Modules to re-run. Empty for "targeted" (no LLM re-audit). */
+  modules: z.array(AuditModuleSchema),
+});
+export type AuditScope = z.infer<typeof AuditScopeSchema>;
+
 export const ReplanTriggerSchema = z.enum([
   "chapter_goal_conflict",
   "transition_invalidates_action",
@@ -175,6 +207,10 @@ export const AuditIssueSchema = z.object({
   spanHash: z.string().optional(),
   // Marks issues added freeform by the user; excluded from auditor metrics.
   userAdded: z.boolean().optional(),
+  // Re-audit Strictness Fix: count of targeted-synthesis rounds this issue
+  // survived (selected but evidence still verbatim). Drives the escalation
+  // ladder: >=1 → full_regression_scan, >=2 → full_audit.
+  verifyFailures: z.number().int().nonnegative().optional(),
   continuityPatchContext: ContinuityPatchContextSchema.optional(),
 });
 
@@ -193,6 +229,9 @@ export const AuditReportSchema = z.object({
     model: z.string(),
     provider: z.string(),
   }),
+  // Re-audit Strictness Fix: true ⇔ this report was deterministically
+  // synthesized (targeted 核销, no auditor LLM call). Absent = real audit.
+  synthesized: z.boolean().optional(),
 });
 
 export type Severity = z.infer<typeof SeveritySchema>;

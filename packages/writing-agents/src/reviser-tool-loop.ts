@@ -43,6 +43,9 @@ export interface ReviserToolLoopBounds {
   readonly maxEditOps: number;
   readonly maxToolErrors: number;
   readonly wallClockMs: number;
+  /** Consecutive text-only turns tolerated (nudged back to tools) before
+   *  the round fails with no_tool_calls. A tool turn resets the budget. */
+  readonly maxTextOnlyNudges: number;
 }
 
 export const DEFAULT_REVISER_TOOL_LOOP_BOUNDS: ReviserToolLoopBounds = {
@@ -54,6 +57,10 @@ export const DEFAULT_REVISER_TOOL_LOOP_BOUNDS: ReviserToolLoopBounds = {
   // 2 edits before fail-closed timeout. Still a scoped per-invocation
   // bound, never a transport/stream idle timeout.
   wallClockMs: 600_000,
+  // 2026-06-12 ch27 field bug: opus-4.1 replied with plain text mid-loop
+  // twice in one chapter; the old zero-tolerance fail-closed threw away the
+  // round's applied edits and burned a re-audit on an unchanged draft.
+  maxTextOnlyNudges: 2,
 };
 
 export type ReviserToolLoopFailureCode =
@@ -110,6 +117,7 @@ export async function runReviserToolLoop(
   let rounds = 0;
   let editOps = 0;
   let toolErrors = 0;
+  let textOnlyNudges = 0;
   let raw = "";
   const failed = (
     code: ReviserToolLoopFailureCode,
@@ -144,11 +152,27 @@ export async function runReviserToolLoop(
       raw = result.content;
       const calls = result.toolCalls ?? [];
       if (calls.length === 0) {
-        return failed(
-          "no_tool_calls",
-          "模型未调用任何工具（纯文本回复按畸形输出处理）",
-        );
+        // Bounded nudge instead of instant fail-closed: a stray text-only
+        // turn mid-loop is recoverable model noise; killing the round here
+        // discards every already-applied edit (ch27 field bug 2026-06-12).
+        textOnlyNudges += 1;
+        if (textOnlyNudges > bounds.maxTextOnlyNudges) {
+          return failed(
+            "no_tool_calls",
+            `模型连续 ${textOnlyNudges} 次纯文本回复未调用任何工具（按畸形输出处理）`,
+          );
+        }
+        if (raw.length > 0) {
+          messages.push({ role: "assistant", content: raw });
+        }
+        messages.push({
+          role: "user",
+          content:
+            "你刚才的回复没有调用任何工具，纯文本会被丢弃。请继续用编辑工具（replace_range / insert / delete）修改草稿；如果修改已全部完成，调用 finish_revision 收尾。不要输出说明文字。",
+        });
+        continue;
       }
+      textOnlyNudges = 0;
       // Conversation fidelity: ALWAYS record the full tool calls (name +
       // arguments) in the assistant turn. Reasoning models often emit no
       // text on tool turns; a bare "(tool call)" placeholder makes the

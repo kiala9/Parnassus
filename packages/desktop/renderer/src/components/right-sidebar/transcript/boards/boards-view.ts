@@ -55,7 +55,12 @@ export interface StageBlock {
   stage: string
   agent: string
   anchorId: string
-  /** Run-relative ms of the block's first event — timeline ordering key. */
+  /**
+   * Reduce-position ordinal of the block's first event — timeline ordering
+   * key. NOT wall time: live sessions mix archive-seeded events (t in
+   * run-relative ms) with live-folded events (t = ipc seq counter), so raw
+   * `t` values are mutually incomparable (boss bug 2026-06-12: 审读页乱序).
+   */
   t: number
   textLines: string[]
   hasThinking: boolean
@@ -64,6 +69,7 @@ export interface StageBlock {
 }
 
 export interface ReviewAuditCard {
+  /** Reduce-position ordinal — timeline ordering key + React key (see StageBlock.t). */
   seq: number
   report: AuditReport
   /** Head attempt at the moment the report landed (null in legacy runs). */
@@ -281,6 +287,14 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
     })
     return idx
   }
+  /** Stages are sequential per pipeline: a fresh stage-entered means any
+   *  still-running block of the same stage leaked (resume re-entry never
+   *  records the old block's stage-exited). */
+  const closeRunning = (blocks: StageBlock[], stage: string): void => {
+    for (const b of blocks) {
+      if (b.stage === stage && b.running) b.running = false
+    }
+  }
 
   const openLegacyAttempt = (stage: string, agent: string, t: number): void => {
     legacyStageCounter += 1
@@ -312,7 +326,10 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
     view.prose.attempts.push(synth)
   }
 
+  /** Reduce-position clock for timeline ordering keys (see StageBlock.t). */
+  let ord = 0
   for (const ev of events) {
+    ord += 1
     switch (ev.type) {
       case 'draft-attempt': {
         const existingIdx = attemptIndex.get(ev.attemptId)
@@ -363,9 +380,11 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
           view.camera.liveBoard = board
         }
         if (board === 'plan') {
-          curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent, ev.t)
+          closeRunning(view.plan.blocks, ev.stage)
+          curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent, ord)
         } else if (board === 'review') {
-          curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent, ev.t)
+          closeRunning(view.review.blocks, ev.stage)
+          curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent, ord)
         } else if (legacy && PROSE_STAGES.has(ev.stage)) {
           const activeIdx = activeLegacyAttemptId !== null
             ? attemptIndex.get(activeLegacyAttemptId)
@@ -384,7 +403,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
         if (board === 'plan') {
           const cur = curPlanIdx >= 0 ? view.plan.blocks[curPlanIdx] : undefined
           if (!cur || cur.stage !== ev.stage || cur.agent !== ev.agent) {
-            curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent, ev.t)
+            curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent, ord)
           }
           if (ev.kind === 'text') {
             planTextBuf.set(curPlanIdx, (planTextBuf.get(curPlanIdx) ?? '') + ev.text)
@@ -396,7 +415,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
         } else if (board === 'review') {
           const cur = curReviewIdx >= 0 ? view.review.blocks[curReviewIdx] : undefined
           if (!cur || cur.stage !== ev.stage || cur.agent !== ev.agent) {
-            curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent, ev.t)
+            curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent, ord)
           }
           if (ev.kind === 'text') {
             reviewTextBuf.set(curReviewIdx, (reviewTextBuf.get(curReviewIdx) ?? '') + ev.text)
@@ -423,12 +442,10 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
       }
 
       case 'stage-exited': {
-        const closeBlock = (blocks: StageBlock[]) => {
-          const s = [...blocks].reverse().find((x) => x.stage === ev.stage && x.running)
-          if (s) s.running = false
-        }
-        if (PLAN_STAGES.has(ev.stage)) closeBlock(view.plan.blocks)
-        if (REVIEW_STAGES.has(ev.stage)) closeBlock(view.review.blocks)
+        // Close every running block of the stage: a delta-spawned concurrent
+        // agent block (e.g. auditor-consistency) exits with its stage too.
+        if (PLAN_STAGES.has(ev.stage)) closeRunning(view.plan.blocks, ev.stage)
+        if (REVIEW_STAGES.has(ev.stage)) closeRunning(view.review.blocks, ev.stage)
 
         if (legacy && PROSE_STAGES.has(ev.stage) && activeLegacyAttemptId !== null) {
           const idx = attemptIndex.get(activeLegacyAttemptId)
@@ -448,7 +465,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
 
       case 'audit-report': {
         view.review.audits.push({
-          seq: ev.t,
+          seq: ord,
           report: ev.report,
           againstAttemptId: legacy ? null : headAttemptId,
           stale: false,

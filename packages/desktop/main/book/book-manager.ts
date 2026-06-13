@@ -185,12 +185,9 @@ class DefaultBookManager implements BookManager {
       bookJsonPath,
     )
 
-    const defaultLLM = providerStore.getDefaultLLM()
-    if (!defaultLLM) {
+    if (!providerStore.getDefaultLLM()) {
       throw new Error('BookManager: no active provider')
     }
-    const activeProfile = defaultLLM.provider
-    const chosenModel = defaultLLM.model
 
     if (this.current) {
       this.detachCurrent()
@@ -202,23 +199,15 @@ class DefaultBookManager implements BookManager {
     const runArchiveStore = new FsRunArchiveStore({ rootDir })
     const draftStore = new FsDraftStore({ rootDir })
     // Seed the Router from the persisted routing config so per-agent muse-card
-    // selections (and the class-mixing toggle) take effect on the FIRST run
-    // after open — not only after an in-session routing edit (the
-    // onRoutingChanged listener in the constructor). `defaults` still tracks
-    // the live active-provider selection rather than the persisted defaults.
+    // selections, fallback defaults, and the class-mixing toggle take effect
+    // on the FIRST run after open — not only after an in-session routing edit
+    // (the onRoutingChanged listener in the constructor).
     const routingConfig = providerStore.getRoutingConfig()
     const router = new Router(
       {
         schemaVersion: 2,
         agents: routingConfig.agents,
-        defaults: {
-          provider: activeProfile.id,
-          model: chosenModel.slug,
-          temperature: activeProfile.temperature,
-          ...(activeProfile.maxTokens !== undefined
-            ? { maxTokens: activeProfile.maxTokens }
-            : {}),
-        },
+        defaults: routingConfig.defaults,
         allowStyleClassMixing: routingConfig.allowStyleClassMixing,
       },
       {

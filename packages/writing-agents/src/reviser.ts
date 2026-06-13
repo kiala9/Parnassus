@@ -11,6 +11,7 @@ import type {
   AgentName,
   AuditIssue,
   ContinuityPatchGuardResult,
+  FeedDogMemo,
   Severity,
 } from "@muses/writing-contracts";
 import type { AgentContext, AgentMessage } from "@muses/writing-core";
@@ -115,6 +116,14 @@ export interface ReviserOutput {
    *  this (plus its own scratch) to decide guard/publish/fail; legacy
    *  sentinel responses never set it. */
   readonly toolLoop?: ReviserToolLoopOutcome;
+  /**
+   * Component 5 v4: whole-round entity-impact self-report — the fallback
+   * feed-dog source for the store-less/instruct paths. On the edit-tool
+   * loop path memos stream per edit through the tool host instead, and
+   * this stays unset. Trust asymmetry (ratified): a report dirties; the
+   * absence of one never proves cleanliness.
+   */
+  readonly entityImpacts?: ReadonlyArray<FeedDogMemo>;
 }
 
 const CONTINUITY_PATCH_REVISER_TIMEOUT_MS = 240_000;

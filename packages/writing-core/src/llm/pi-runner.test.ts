@@ -5,6 +5,7 @@ import {
   buildLlmCallOptions,
   executeStreamWithInstrumentation,
   executeWithInstrumentation,
+  injectAnthropicCacheBoundary,
   STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS,
 } from './pi-runner.js'
 import type { AgentRuntimeRequest } from './agent-runtime.js'
@@ -305,6 +306,44 @@ describe('executeWithInstrumentation', () => {
       cost: 0.0042,
       tokens: { prompt: 100, completion: 50 },
     })
+  })
+
+  it('3b. cache token classes thread through to llm.call event and result', async () => {
+    const resp = responseWithText('cached call')
+    resp.usage.cacheRead = 7
+    resp.usage.cacheWrite = 9
+    piAiMocks.complete.mockResolvedValue(resp)
+    const { bus, events } = makeBus()
+
+    const result = await executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq(),
+    )
+
+    const llmCall = events.find((event) => event.type === 'llm.call')
+    expect(llmCall).toMatchObject({
+      status: 'success',
+      tokens: { prompt: 100, completion: 50, cacheRead: 7, cacheWrite: 9 },
+    })
+    expect(result).toMatchObject({
+      tokens: { prompt: 100, completion: 50, cacheRead: 7, cacheWrite: 9 },
+    })
+  })
+
+  it('3c. zero cache traffic omits cache fields (absent ≠ measured zero)', async () => {
+    piAiMocks.complete.mockResolvedValue(responseWithText('uncached call'))
+    const { bus, events } = makeBus()
+
+    await executeWithInstrumentation(providerStore, bus, undefined, baseReq())
+
+    const llmCall = events.find((event) => event.type === 'llm.call')
+    expect(llmCall?.type).toBe('llm.call')
+    if (llmCall?.type === 'llm.call') {
+      expect(llmCall.tokens).toEqual({ prompt: 100, completion: 50 })
+      expect(llmCall.tokens && 'cacheRead' in llmCall.tokens).toBe(false)
+    }
   })
 
   it('marks length stopReason responses as degraded while preserving content', async () => {
@@ -1109,5 +1148,49 @@ describe('tool-use silent-failure guard', () => {
     expect(result.toolCalls).toEqual([
       { type: 'toolCall', id: 'c1', name: 'plan', arguments: {} },
     ])
+  })
+})
+
+describe('Audit Token Economy v1: anthropic cache boundary', () => {
+  it('buildLlmCallOptions attaches onPayload only for anthropic + boundary index', () => {
+    const anthropic = { api: 'anthropic-messages' } as unknown as ModelHandle
+    const openai = { api: 'openai-completions' } as unknown as ModelHandle
+    const withIdx = baseReq({ cacheBoundaryMessageIndex: 0 })
+    expect(typeof buildLlmCallOptions(anthropic, withIdx, 'k').onPayload).toBe('function')
+    expect(buildLlmCallOptions(openai, withIdx, 'k').onPayload).toBeUndefined()
+    expect(buildLlmCallOptions(anthropic, baseReq(), 'k').onPayload).toBeUndefined()
+  })
+
+  it('injectAnthropicCacheBoundary wraps string content into a cached block', () => {
+    const payload = { messages: [{ role: 'user', content: 'bundle text' }] }
+    const out = injectAnthropicCacheBoundary(payload, 0) as typeof payload
+    expect(out).toBe(payload)
+    expect(out.messages[0]!.content).toEqual([
+      { type: 'text', text: 'bundle text', cache_control: { type: 'ephemeral' } },
+    ])
+  })
+
+  it('injectAnthropicCacheBoundary stamps the LAST block of array content', () => {
+    const payload = {
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'a' },
+            { type: 'text', text: 'b' },
+          ],
+        },
+      ],
+    }
+    const out = injectAnthropicCacheBoundary(payload, 0) as typeof payload
+    const blocks = out.messages[0]!.content as Array<Record<string, unknown>>
+    expect(blocks[0]!.cache_control).toBeUndefined()
+    expect(blocks[1]!.cache_control).toEqual({ type: 'ephemeral' })
+  })
+
+  it('injectAnthropicCacheBoundary keeps the payload unchanged on shape mismatch', () => {
+    expect(injectAnthropicCacheBoundary(null, 0)).toBeUndefined()
+    expect(injectAnthropicCacheBoundary({ messages: [] }, 0)).toBeUndefined()
+    expect(injectAnthropicCacheBoundary({ messages: [{ content: [] }] }, 0)).toBeUndefined()
   })
 })

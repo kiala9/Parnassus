@@ -160,12 +160,15 @@ describe('rehydrateRounds', () => {
     expect(view.best?.overallScore).toBe(85) // 回到最优稿 (draft-0)
   })
 
-  it('skips an audit whose round lacks a proposal (incomplete) rather than crashing', () => {
+  it('closes a round from (text, audit) alone — audit-first flow has no per-round proposal', () => {
     const events = [
       cp('chapter-draft', 'writing-1.json'),
-      cp('audit-report', 'auditing-1.json'), // no extractor/reconciler yet
+      cp('audit-report', 'auditing-1.json'), // extract/reconcile run in the approve path now
     ]
-    expect(rehydrateRounds(events, read)).toEqual([])
+    const rs = rehydrateRounds(events, read)
+    expect(rs).toHaveLength(1)
+    expect(rs[0]!.proposal).toBeUndefined()
+    expect(rs[0]!.extractorCandidates).toBeUndefined()
   })
 
   it('attaches a continuity-review checkpoint to the just-closed round', () => {

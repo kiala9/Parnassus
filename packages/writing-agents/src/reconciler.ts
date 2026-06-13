@@ -8,11 +8,10 @@
 
 import {
   type AgentName,
-  type RiskBrief,
   type RuntimeState,
   type RuntimeStateDelta,
   type StatePatchProposal,
-  type StoryConflictWarning,
+  computeRiskBrief,
   RuntimeStateDeltaSchema,
 } from "@muses/writing-contracts";
 import {
@@ -165,38 +164,12 @@ export class ReconcilerAgent extends BaseAgent<
 }
 
 /**
- * P7-2 Ship 3a: roll a list of StoryConflictWarnings up into a single
- * RiskBrief verdict. `block` dominates → high; otherwise any `warn` → medium;
- * otherwise (none, or only `info`) → low. `reasons` lists every conflict so
- * the review UI can show the "why" without re-walking the raw warnings.
+ * P7-2 Ship 3a rollup — implementation moved to @muses/writing-contracts
+ * (Component 5 v4) so the pipeline's 小CA re-check produces the identical
+ * verdict. Re-exported here for existing consumers.
  */
-export function computeRiskBrief(
-  warnings: ReadonlyArray<StoryConflictWarning>,
-): RiskBrief {
-  const reasonCounts = new Map<string, { reason: string; count: number }>();
-  for (const w of warnings) {
-    const chapters = w.chapters.join("/");
-    const key = `${w.subject}\u0000${w.predicateFamily}\u0000${chapters}`;
-    const reason = `${w.subject} 的 ${w.predicateFamily} 有冲突（第 ${chapters} 章）`;
-    const existing = reasonCounts.get(key);
-    if (existing) {
-      existing.count += 1;
-    } else {
-      reasonCounts.set(key, { reason, count: 1 });
-    }
-  }
-  const reasons = [...reasonCounts.values()].map(({ reason, count }) =>
-    count > 1 ? `${reason}（×${count}）` : reason,
-  );
-  const hasBlock = warnings.some((w) => w.severity === "block");
-  const hasWarn = warnings.some((w) => w.severity === "warn");
-  const riskLevel: RiskBrief["riskLevel"] = hasBlock
-    ? "high"
-    : hasWarn
-      ? "medium"
-      : "low";
-  return { riskLevel, reasons };
-}
+export { computeRiskBrief } from "@muses/writing-contracts";
+
 
 /**
  * P7-2 Ship 3b: build the bounded large-ledger packet that replaces the full

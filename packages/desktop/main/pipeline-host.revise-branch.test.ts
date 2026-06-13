@@ -48,6 +48,9 @@ describe('pipeline host full chapter run revise branch', () => {
 
     // No second gate: with no actionable issues the loop accepts immediately.
     expect(eventPayloads('event:revise-gate-pending')).toHaveLength(1)
+    // Component 5 v4 streaming-watchdog order (normal chapters): the
+    // extraction chain runs OFF the phase machine in parallel with the
+    // audit — no extract/reconcile transitions; accept applies directly.
     expect(phaseEvents()).toEqual([
       'awaiting_plan',
       'planning',
@@ -57,10 +60,6 @@ describe('pipeline host full chapter run revise branch', () => {
       'awaiting_write',
       'writing',
       'awaiting_review',
-      'awaiting_extract',
-      'extracting',
-      'awaiting_reconcile',
-      'reconciling',
       'awaiting_audit',
       'auditing',
       'awaiting_decisions',

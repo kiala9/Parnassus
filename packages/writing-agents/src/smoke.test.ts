@@ -288,15 +288,13 @@ function buildBook(): {
     .whenAgent("你是一位专业的中文网文作家", WRITER_CANNED)
     .whenAgent("你是事实抓取专家", EXTRACTOR_CANNED)
     .whenAgent("你是状态对账师", RECONCILER_CANNED)
-    // Subproject F: 5 auditor sub-modules, each matched by its prompt header.
-    .whenAgent("你是中文网文 prose-surface 审稿子模块", AUDITOR_PROSE_SURFACE_CANNED)
-    .whenAgent(
-      "你是中文网文 memo-compliance 审稿子模块",
-      AUDITOR_MEMO_COMPLIANCE_CANNED,
-    )
-    .whenAgent("你是中文网文 continuity 审稿子模块", AUDITOR_CONTINUITY_CANNED)
-    .whenAgent("你是中文网文 structural 审稿子模块", AUDITOR_STRUCTURAL_CANNED)
-    .whenAgent("fair-play 审稿子模块", AUDITOR_FAIR_PLAY_CANNED);
+    // Audit Token Economy v1: the auditor system prompt is the unified
+    // framework (identical across modules) — match on the agent name.
+    .when((req) => req.agent === "auditor-prose-surface", AUDITOR_PROSE_SURFACE_CANNED)
+    .when((req) => req.agent === "auditor-memo-compliance", AUDITOR_MEMO_COMPLIANCE_CANNED)
+    .when((req) => req.agent === "auditor-continuity", AUDITOR_CONTINUITY_CANNED)
+    .when((req) => req.agent === "auditor-structural", AUDITOR_STRUCTURAL_CANNED)
+    .when((req) => req.agent === "auditor-fair-play", AUDITOR_FAIR_PLAY_CANNED);
 
   const registry = new AgentRegistry();
   registry.register(new PlannerAgent());

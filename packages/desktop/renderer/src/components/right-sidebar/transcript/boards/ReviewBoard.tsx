@@ -19,44 +19,53 @@ function agentChipLabel(agent: string): string {
 }
 
 /**
- * Chronological timeline: stage blocks and audit reports interleaved by
- * run-relative time, so consecutive extract→reconcile→audit rounds read
- * top-to-bottom and each report sits right after the round that produced
- * it (boss feedback 2026-06-10: grouped layout made rounds indistinguishable).
+ * Component 5 v4 layout: extraction is a background chain (off the audit
+ * cadence), so its stage chips live in a dedicated 后台抽取 strip below the
+ * audit stream. The audit stream itself groups per auditor pass — keying
+ * rounds on extractor chips (the v3 cycle shape) dumped every audit card
+ * of a v4 run into one giant 第 1 轮 (ch27 feedback 2026-06-12).
  */
 type TimelineItem =
   | { kind: 'block'; t: number; block: StageBlock }
-  | { kind: 'audit'; t: number; card: ReviewAuditCard; round: number }
+  | { kind: 'audit'; t: number; card: ReviewAuditCard }
 
-function buildTimeline(view: BoardsView): TimelineItem[] {
+const EXTRACTION_STAGES: ReadonlySet<string> = new Set(['extracting', 'reconciling'])
+
+function buildAuditTimeline(view: BoardsView): TimelineItem[] {
   const items: TimelineItem[] = [
-    ...view.review.blocks.map((block): TimelineItem => ({ kind: 'block', t: block.t, block })),
-    ...view.review.audits.map((card, index): TimelineItem => ({
-      kind: 'audit',
-      t: card.seq,
-      card,
-      round: index + 1,
-    })),
+    ...view.review.blocks
+      .filter((block) => !EXTRACTION_STAGES.has(block.stage))
+      .map((block): TimelineItem => ({ kind: 'block', t: block.t, block })),
+    ...view.review.audits.map((card): TimelineItem => ({ kind: 'audit', t: card.seq, card })),
   ]
   return items.sort((a, b) => a.t - b.t)
 }
 
 /**
- * Chunk the timeline into visual rounds: each extractor stage opens a new
- * extract→reconcile→audit cycle (boss feedback 2026-06-10: the flat
- * interleaved list still read as one undifferentiated stream).
+ * One round per auditor pass: an 'auditor' block opens a group; its report
+ * (and any concurrent sidecar block) rides along. A report with no auditor
+ * block of its own (legacy / synthesized targeted audits) opens its own
+ * group, so every card always sits under a numbered 第 N 轮审核 header.
  */
-function groupRounds(items: TimelineItem[]): TimelineItem[][] {
+function groupAuditRounds(items: TimelineItem[]): TimelineItem[][] {
   const rounds: TimelineItem[][] = []
   let current: TimelineItem[] = []
-  for (const item of items) {
-    if (item.kind === 'block' && item.block.agent === 'extractor' && current.length > 0) {
-      rounds.push(current)
-      current = []
-    }
-    current.push(item)
+  const close = (): void => {
+    if (current.length > 0) rounds.push(current)
+    current = []
   }
-  if (current.length > 0) rounds.push(current)
+  for (const item of items) {
+    if (item.kind === 'block' && item.block.agent === 'auditor') {
+      close()
+      current.push(item)
+    } else if (item.kind === 'audit') {
+      if (current.some((i) => i.kind === 'audit')) close()
+      current.push(item)
+    } else {
+      current.push(item)
+    }
+  }
+  close()
   return rounds
 }
 
@@ -69,45 +78,39 @@ export function ReviewBoard({
   live?: boolean
   onJumpToProse: (attemptId: string | null, line: number | null) => void
 }) {
-  const timeline = buildTimeline(view)
-  const rounds = groupRounds(timeline)
-  // Number only extractor-led cycles; a legacy/preamble group keeps the
-  // audit card's own 第 N 轮审核 label instead of a group header.
-  let extractorRound = 0
-  const groups = rounds.map((items) => {
-    const led = items[0]?.kind === 'block' && items[0].block.agent === 'extractor'
-    extractorRound += led ? 1 : 0
-    return { items, headerRound: led ? extractorRound : null }
-  })
+  const timeline = buildAuditTimeline(view)
+  const groups = groupAuditRounds(timeline)
+  const extractionBlocks = view.review.blocks
+    .filter((block) => EXTRACTION_STAGES.has(block.stage))
+    .sort((a, b) => a.t - b.t)
+
+  const renderBlock = (block: StageBlock) => (
+    <div key={block.anchorId} className="tx-review-stage">
+      <span className="tx-board-agent-chip">{agentChipLabel(block.agent)}</span>
+      <StageStatusBadge
+        running={block.running}
+        live={live}
+        activitySignal={block.thinkingTokens + block.textLines.length}
+      />
+      {block.hasThinking && (
+        <span className="tx-audit-card-meta">思考 · {block.thinkingTokens} tok</span>
+      )}
+      {block.agent === 'auditor-consistency' && (
+        <span className="tx-continuity-hint">结果见连续性闸门</span>
+      )}
+    </div>
+  )
 
   return (
     <div className="tx-review-board">
-      {groups.map(({ items: roundItems, headerRound }, roundIdx) => (
+      {groups.map((roundItems, roundIdx) => (
       <section className="tx-review-round" key={roundIdx}>
-      {headerRound !== null && (
-        <header className="tx-review-round-head">第 {headerRound} 轮</header>
-      )}
+      <header className="tx-review-round-head">第 {roundIdx + 1} 轮审核</header>
       {roundItems.map((item) => {
         if (item.kind === 'block') {
-          const block = item.block
-          return (
-            <div key={block.anchorId} className="tx-review-stage">
-              <span className="tx-board-agent-chip">{agentChipLabel(block.agent)}</span>
-              <StageStatusBadge
-                running={block.running}
-                live={live}
-                activitySignal={block.thinkingTokens + block.textLines.length}
-              />
-              {block.hasThinking && (
-                <span className="tx-audit-card-meta">思考 · {block.thinkingTokens} tok</span>
-              )}
-              {block.agent === 'auditor-consistency' && (
-                <span className="tx-continuity-hint">结果见连续性闸门</span>
-              )}
-            </div>
-          )
+          return renderBlock(item.block)
         }
-        const { card, round } = item
+        const { card } = item
         const stamp = stampLabel(view, card.againstAttemptId)
         return (
           <div
@@ -115,8 +118,8 @@ export function ReviewBoard({
             className={`tx-audit-report${card.stale ? ' is-stale' : ''}`}
           >
             <div className="tx-audit-card-head">
-              {/* inside a numbered round group the round prefix is redundant */}
-              <span>{headerRound !== null ? '审核' : `第 ${round} 轮审核`}{stamp ? ` · ${stamp}` : ''}</span>
+              {/* the group header carries the round number */}
+              <span>审核{stamp ? ` · ${stamp}` : ''}</span>
               {card.stale && <span className="tx-stale-tag">已过期</span>}
             </div>
             {card.report.issues.length === 0 ? (
@@ -148,7 +151,13 @@ export function ReviewBoard({
       })}
       </section>
       ))}
-      {timeline.length === 0 && (
+      {extractionBlocks.length > 0 && (
+        <section className="tx-review-extraction">
+          <header className="tx-review-extraction-head">事实抽取 · 后台</header>
+          {extractionBlocks.map(renderBlock)}
+        </section>
+      )}
+      {timeline.length === 0 && extractionBlocks.length === 0 && (
         <div className="tx-board-placeholder">尚无审读内容</div>
       )}
     </div>

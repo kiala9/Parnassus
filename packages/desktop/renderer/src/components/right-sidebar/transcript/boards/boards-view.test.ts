@@ -304,6 +304,51 @@ describe('boards-view resume/retry', () => {
   })
 })
 
+describe('boards-view review timeline keys', () => {
+  // boss bug 2026-06-12: 审读页时间流乱序。Live drawer sessions mix two t
+  // units — archive-seeded events carry run-relative ms, live-folded events
+  // carry the IPC seq counter — so sorting the review timeline by raw `t`
+  // shoved the archived round-1 audit below live rounds 2-3. Ordering keys
+  // must come from reduce position, never from `t`.
+  it('stamps blocks and audits with reduce-position keys even when ms and seq t units mix', () => {
+    const view = reduceBoardsView([
+      stage(180_000, 'auditing', 'auditor'), // archive seed: t in ms
+      audit(190_000),
+      stageExited(200_000, 'auditing'),
+      stage(412, 'auditing', 'auditor'), // live tail: t = ipc seq counter
+      audit(413),
+      stageExited(414, 'auditing'),
+    ], META)
+
+    expect(view.review.blocks).toHaveLength(2)
+    expect(view.review.audits).toHaveLength(2)
+    // round-1 audit must sort between round-1 and round-2 blocks
+    expect(view.review.blocks[0]!.t).toBeLessThan(view.review.audits[0]!.seq)
+    expect(view.review.audits[0]!.seq).toBeLessThan(view.review.blocks[1]!.t)
+    expect(view.review.blocks[1]!.t).toBeLessThan(view.review.audits[1]!.seq)
+  })
+
+  it('re-entering a stage closes the previous still-running block (resume replay leak)', () => {
+    const view = reduceBoardsView([
+      stage(0, 'auditing', 'auditor'),
+      stage(1, 'auditing', 'auditor'), // resume re-entry, exit never recorded
+    ], META)
+
+    expect(view.review.blocks.map((b) => b.running)).toEqual([false, true])
+  })
+
+  it('stage-exited closes every running block of that stage, not just the last', () => {
+    const view = reduceBoardsView([
+      stage(0, 'auditing', 'auditor'),
+      delta(1, 'auditing', 'auditor-consistency', 'thinking', 'BB'), // concurrent agent block
+      stageExited(2, 'auditing'),
+    ], META)
+
+    expect(view.review.blocks).toHaveLength(2)
+    expect(view.review.blocks.map((b) => b.running)).toEqual([false, false])
+  })
+})
+
 describe('boards-view ordering contract', () => {
   it('shuffled live events, re-sorted by seq, reduce to an identical view', () => {
     const ordered: RunArchiveEvent[] = [

@@ -3135,15 +3135,53 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color:var(--brand);background:var(--brand-soft);
   padding:1px 7px;border-radius:var(--r-pill);
 }
-/* P5-4 — per-phase cost cell on ProgressSection row */
+/* P5-4 — per-phase cost cell on ProgressSection row.
+   UI batch 2026-06-12: fixed-width right-aligned column so the em-dash
+   placeholders and $ amounts share one straight edge (横杠对齐). */
 .prs-phase-cost{
   margin-left:auto;padding-left:12px;
+  min-width:56px;text-align:right;
   font-size:11px;
   color:var(--text-3);
   font-variant-numeric:tabular-nums;
   font-feature-settings:'tnum';
 }
 .prs-phase-pending .prs-phase-cost{color:var(--text-4)}
+/* ── Route-prediction additions (UI batch 2026-06-12) ────────── */
+/* 后处理 group divider — extraction/reconcile are post-processing */
+.prs-divider{
+  display:flex;align-items:center;gap:8px;
+  padding:6px 6px 2px;
+  user-select:none;
+}
+.prs-divider-label{
+  flex-shrink:0;
+  font:500 10px var(--font-sans);
+  letter-spacing:0.12em;
+  color:var(--text-4);
+}
+.prs-divider::after{
+  content:'';flex:1;height:1px;
+  background:var(--border-subtle);
+}
+/* 打回动画 — the verdict sent the run back to 写作: the re-entered row
+   slides back in from the route ahead with a brand flash. */
+.prs-station-returned{
+  animation:prs-return 420ms var(--ease);
+}
+@keyframes prs-return{
+  0%{transform:translateY(10px);background:var(--brand-soft)}
+  55%{transform:translateY(-2px);background:var(--brand-soft)}
+  100%{transform:none;background:transparent}
+}
+.prs-station-returned .prs-phase-pill{
+  animation:prs-return-pill 420ms var(--ease);
+}
+@keyframes prs-return-pill{
+  0%{opacity:0;transform:scale(0.6)}
+  60%{opacity:1;transform:scale(1.08)}
+  100%{transform:scale(1)}
+}
 
 /* ── Outputs section (P3-2-2) ───────────────────────────────── */
 .outs-section{display:flex;flex-direction:column;gap:4px}
@@ -4864,6 +4902,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   margin-left: auto;
   display: inline-flex;
   align-items: center;
+  gap: 6px;
 }
 .tx-boards-status {
   font: 400 11px var(--font-sans);
@@ -4894,15 +4933,15 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-color: var(--brand);
   background: var(--surface-hover-strong);
 }
+/* lives in the BoardStrip trailing slot (UI batch 2026-06-12) — same row
+   as the board tabs, right-aligned next to the status pill */
 .tx-back-to-live {
-  align-self: flex-start;
-  margin: 6px 10px 0;
   font: 500 11px var(--font-sans);
   color: var(--brand);
   background: var(--surface-hover);
   border: 1px solid var(--border);
   border-radius: var(--r-pill);
-  padding: 4px 10px;
+  padding: 2px 9px;
   cursor: pointer;
 }
 .tx-back-to-live:hover {
@@ -4922,54 +4961,335 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color: var(--text-1);
   font-weight: 600;
 }
-/* attempt rail — reads as a lineage of drafts (tabs on a hairline), not a
-   row of heavyweight pills; the diff toggle is an action, not a sibling
-   draft, so it gets a distinct ghost-button family on the right */
-.tx-rail-row {
+/* ── draft head v2 (Codex prototype, rebuilt 2026-06-13) ───────────
+   Sized for the REAL container: right sidebar is a fixed 320px column,
+   board pane padding leaves ~300px. Card fan + 稿N chip + bamboo slips
+   threaded on a low cord + chevrons + icon diff toggle, all compact. */
+.tx-draft-head {
+  position: relative;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
-  padding-bottom: 7px;
-  border-bottom: 1px solid var(--border-subtle);
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 12px 10px 10px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--color-panel-muted) 80%, white 2%), color-mix(in srgb, var(--color-panel-muted) 55%, var(--color-app)));
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 10px 24px rgba(0, 0, 0, 0.18);
 }
-.tx-rail-node {
+.tx-draft-head > * {
   position: relative;
-  font: 500 11.5px var(--font-sans);
-  color: var(--text-3);
-  background: none;
-  border: 0;
-  border-radius: var(--r-sm);
-  padding: 3px 8px;
-  cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease;
+  z-index: 1;
 }
-button.tx-rail-node {
-  appearance: none;
-  font: inherit;
+.tx-draft-badge {
+  position: relative;
+  flex: none;
+  /* the card fan peeks out left behind the chip */
+  padding-left: 18px;
 }
-/* lineage connector between draft nodes */
-.tx-rail-node:not(.tx-diff-toggle):not(:first-child)::before {
-  content: '';
+/* pure-CSS card fan: a spread of dark page cards fanned out left of the chip */
+.tx-draft-stack {
   position: absolute;
-  left: -8.5px;
+  left: 2px;
   top: 50%;
-  width: 9px;
-  height: 1px;
-  background: var(--border);
+  width: 18px;
+  height: 56px;
+  margin-top: -28px;
 }
-.tx-rail-node:hover {
+.tx-draft-stack i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 18px;
+  border-radius: 6px;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.05), transparent 55%, rgba(0, 0, 0, 0.25)),
+    color-mix(in srgb, var(--color-panel) 50%, var(--color-app));
+  border: 1px solid var(--border);
+  box-shadow: -3px 4px 9px rgba(0, 0, 0, 0.3);
+}
+.tx-draft-stack i:nth-child(1) { left: 0; transform: rotate(-10deg) translateY(3px); }
+.tx-draft-stack i:nth-child(2) { left: 5px; transform: rotate(-6.5deg) translateY(2px); }
+.tx-draft-stack i:nth-child(3) { left: 10px; transform: rotate(-3deg) translateY(1px); }
+.tx-draft-stack i:nth-child(4) { left: 15px; transform: rotate(-0.5deg); }
+/* raised chip riding the fan */
+.tx-draft-card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1.2;
+  width: 62px;
+  height: 66px;
+  box-sizing: border-box;
+  background:
+    radial-gradient(circle at 65% 20%, rgba(255, 255, 255, 0.05), transparent 35%),
+    linear-gradient(180deg, color-mix(in srgb, var(--color-panel-muted) 94%, white 3%), var(--color-panel-muted));
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow:
+    0 10px 18px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.tx-draft-current {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font: 500 13px var(--font-sans);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.tx-draft-current b {
+  font: 700 20px/1 var(--font-sans);
+  color: var(--brand);
+}
+.tx-draft-current.is-passed b {
+  color: #3aa66f;
+}
+.tx-draft-total {
+  font: 400 10.5px var(--font-sans);
+  color: var(--text-4);
+  white-space: nowrap;
+}
+.tx-draft-chev {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 26px;
+  padding: 0;
+  background: color-mix(in srgb, var(--color-panel) 86%, transparent);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  color: var(--text-3);
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    background-color var(--t-fast) var(--ease);
+}
+.tx-draft-chev svg {
+  width: 12px;
+  height: 12px;
+}
+.tx-draft-chev:hover:not(:disabled) {
   color: var(--text-1);
   background: var(--surface-hover);
+  border-color: var(--border-default);
 }
-.tx-rail-node:active {
-  transform: translateY(1px);
+.tx-draft-chev:disabled {
+  color: var(--text-4);
+  opacity: 0.45;
+  cursor: default;
 }
-.tx-rail-node.is-selected {
+/* bamboo rail: slim vertical slips threaded by a low warm cord. This keeps
+   eight+ drafts visible without reverting to a horizontal tab bar. */
+.tx-bamboo-rail {
+  position: relative;
+  display: flex;
+  align-items: center;
+  /* centered when the rail has slack; falls back to start when overflowing
+     so horizontal scroll still reaches bamboo slip 一 */
+  justify-content: safe center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 84px;
+  overflow-x: auto;
+  padding: 0 3px;
+  scrollbar-width: none;
+}
+.tx-bamboo-rail.is-fit {
+  /* shrink to content and center between the chevrons so the cord
+     hugs the slip group instead of running into empty rail space */
+  flex: none;
+  margin-inline: auto;
+  overflow: visible;
+  justify-content: center;
+}
+.tx-bamboo-rail.is-scrollable {
+  scroll-padding-inline: 10px;
+}
+.tx-bamboo-rail::-webkit-scrollbar { display: none; }
+.tx-bamboo-rail::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  left: 2px;
+  right: 2px;
+  /* the cord runs through the middle of the slips, same as the pins */
+  top: 50%;
+  height: 2px;
+  border-radius: var(--r-pill);
+  background:
+    linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 16%, #ab8d5e) 7% 93%, transparent);
+}
+.tx-bamboo-slip {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  width: 20px;
+  height: 76px;
+  padding: 11px 0 0;
+  box-sizing: border-box;
+  background: transparent;
+  border: 0;
+  font: 600 12px/1 system-ui, -apple-system, sans-serif;
+  color: color-mix(in srgb, #c1a06b 70%, var(--text-3));
+  text-align: center;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease);
+}
+/* slip body: slightly shorter than the element for unselected; full
+   height when selected. Soft-flat like the card stack: a near-flat
+   warm surface, one faint top-to-bottom falloff, one soft shadow. */
+.tx-bamboo-slip::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background:
+    radial-gradient(circle at 65% 20%, rgba(255, 255, 255, 0.05), transparent 35%),
+    linear-gradient(180deg, color-mix(in srgb, var(--color-panel-muted) 94%, white 3%), var(--color-panel-muted));
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.35);
+  transition: border-color var(--t-fast) var(--ease), filter var(--t-fast) var(--ease);
+}
+.tx-bamboo-slip:hover {
+  color: color-mix(in srgb, #d9b87f 75%, var(--text-2));
+}
+.tx-bamboo-slip:hover::before {
+  border-color: var(--border-default);
+  filter: brightness(1.06);
+}
+.tx-bamboo-mark {
+  position: relative;
+  z-index: 2;
+  display: block;
+  line-height: 1;
+}
+.tx-bamboo-pin {
+  /* fixed offset below the slip's center = below the rail's center: pins of
+     mixed-height slips all sit exactly on the cord */
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 3;
+  width: 8px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  /* flat wooden bead: no glossy highlight, just solid color + shadow */
+  background: var(--color-panel-muted);
+  box-shadow: 0 4px 10px 1px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+}
+/* the draft being read: flat terracotta clay surface with one faint
+   top-to-bottom falloff and a thin deeper edge — same shadow family
+   as the card stack */
+.tx-bamboo-slip.is-viewport,
+.tx-bamboo-slip.is-selected {
+  color: #f5b682;
+  text-shadow: 0 0 6px rgba(245, 182, 130, 0.3);
+}
+.tx-bamboo-slip.is-viewport::before,
+.tx-bamboo-slip.is-selected::before {
+  background: color-mix(in srgb, var(--brand) 40%, #3d2218 60%);
+  border-color: color-mix(in srgb, var(--brand) 80%, #ffcda8 40%);
+  box-shadow:
+    0 10px 18px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  animation: tx-bamboo-select-pop 180ms var(--ease);
+}
+.tx-bamboo-slip.is-selected .tx-bamboo-pin,
+.tx-bamboo-slip.is-viewport .tx-bamboo-pin {
+  width: 10px;
+  height: 10px;
+  background: color-mix(in srgb, var(--brand) 70%, #d47a61 30%);
+  box-shadow: 0 6px 14px 1px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+}
+.tx-bamboo-slip.is-working {
+  color: var(--brand);
+}
+.tx-bamboo-slip.is-working::before {
+  border-color: var(--brand-border);
+}
+.tx-bamboo-slip.is-working.is-viewport,
+.tx-bamboo-slip.is-working.is-selected {
+  color: #3a221c;
+}
+.tx-bamboo-slip.is-working .tx-bamboo-pin {
+  background: currentColor;
+  animation: tx-rail-pulse 1.3s ease-in-out infinite;
+}
+.tx-bamboo-slip.is-failed,
+.tx-bamboo-slip.is-aborted {
+  color: #e57471;
+}
+/* base slip border is near-invisible, so give the dashed outline an
+   explicit color or failed/aborted slips would lose their marker */
+.tx-bamboo-slip.is-failed::before,
+.tx-bamboo-slip.is-aborted::before {
+  border-style: dashed;
+  border-color: rgba(229, 116, 113, 0.45);
+}
+@keyframes tx-bamboo-select-pop {
+  0% {
+    transform: scale(0.96);
+    filter: brightness(1);
+  }
+  52% {
+    transform: scale(1.04);
+    filter: brightness(1.1);
+  }
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tx-bamboo-slip.is-selected::before,
+  .tx-bamboo-slip.is-viewport::before,
+  .tx-bamboo-slip.is-working .tx-bamboo-pin { animation: none; }
+}
+.tx-draft-diff {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 30px;
+  padding: 0;
+  background: color-mix(in srgb, var(--color-panel) 88%, transparent);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  color: var(--text-3);
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    background-color var(--t-fast) var(--ease);
+}
+.tx-draft-diff svg {
+  width: 14px;
+  height: 14px;
+}
+.tx-draft-diff:hover {
   color: var(--text-1);
-  box-shadow: inset 0 -2px 0 var(--brand);
-  border-radius: var(--r-sm) var(--r-sm) 0 0;
+  border-color: var(--border-default);
+}
+.tx-draft-diff.is-selected {
+  color: var(--brand);
+  border-color: var(--brand);
+  background: var(--brand-soft);
 }
 .tx-prose-banner {
   font: 500 12px var(--font-sans);
@@ -4990,39 +5310,41 @@ button.tx-rail-node {
   color: var(--text-3);
   margin: 0 0 6px;
 }
+/* 本稿改动 N 处 — collapsible change-count header (Codex prototype) */
 .tx-op-collapsed {
   margin-bottom: 8px;
-  font: 500 11px var(--font-sans);
+  font: 500 11.5px var(--font-sans);
   color: var(--text-2);
 }
+.tx-op-collapsed > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-2);
+}
+.tx-op-collapsed > summary::-webkit-details-marker { display: none; }
+.tx-op-collapsed > summary::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 4px solid var(--text-4);
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform var(--t-fast) var(--ease);
+}
+.tx-op-collapsed[open] > summary::before {
+  transform: rotate(90deg);
+}
+.tx-op-collapsed > summary:hover { color: var(--text-1); }
 .tx-op-collapsed-body {
   margin-top: 6px;
-}
-.tx-rail-node.is-working {
-  color: var(--brand);
-}
-/* live indicator — semantic state, not decoration */
-.tx-rail-node.is-working::after {
-  content: '';
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-left: 5px;
-  border-radius: 50%;
-  background: var(--brand);
-  vertical-align: 1px;
-  animation: tx-rail-pulse 1.3s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .tx-rail-node.is-working::after { animation: none; }
 }
 @keyframes tx-rail-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
-}
-.tx-rail-node.is-failed,
-.tx-rail-node.is-aborted {
-  color: #e57471;
 }
 .tx-board-placeholder {
   font: 400 12px var(--font-sans);
@@ -5076,6 +5398,20 @@ button.tx-rail-node {
   border-radius: 50%;
   background: var(--color-panel);
   border: 2px solid var(--brand);
+}
+/* Component 5 v4: background extraction chain strip — same rail language
+   as audit rounds but muted (it's bookkeeping, not review verdicts). */
+.tx-review-extraction {
+  position: relative;
+  border-left: 2px dashed var(--border-subtle);
+  padding: 1px 0 2px 14px;
+  margin-bottom: 18px;
+}
+.tx-review-extraction-head {
+  font: 600 11px var(--font-sans);
+  color: var(--text-4);
+  letter-spacing: 0.02em;
+  margin: 0 0 9px;
 }
 .tx-review-round .tx-review-stage:last-child {
   margin-bottom: 4px;
@@ -5160,12 +5496,12 @@ button.tx-rail-node {
 /* tx-op-card — Ship C edit-op inline cards */
 .tx-op-card {
   position: relative;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 12px 14px;
   margin: 6px 0 6px 28px;
   background: var(--surface-hover);
-  font: 400 12px/1.5 var(--font-sans);
+  font: 400 13px/1.6 var(--font-sans);
   color: var(--text-2);
 }
 /* persistent floating quick-locate: pinned to the prose board's bottom
@@ -5272,31 +5608,8 @@ button.tx-rail-node {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 对比上稿 — attempt-vs-parent inline line diff */
-.tx-diff-toggle {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font: 500 11px var(--font-sans);
-  color: var(--text-3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  padding: 3px 10px;
-  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
-}
-.tx-diff-toggle:hover {
-  color: var(--brand);
-  border-color: var(--brand);
-  background: none;
-}
-.tx-rail-node.tx-diff-toggle.is-selected {
-  color: var(--brand);
-  border-color: var(--brand);
-  background: var(--brand-soft);
-  box-shadow: none;
-  border-radius: var(--r-pill);
-}
+/* 对比上稿 — attempt-vs-parent inline line diff
+   (toggle button styles live with the draft head: .tx-draft-diff) */
 .tx-diff-view {
   font: 400 13px/1.7 var(--font-sans);
 }
@@ -5361,50 +5674,95 @@ button.tx-rail-node {
   animation: tx-line-flash-pulse 1.6s ease-out;
   border-radius: var(--r-sm);
 }
-.tx-op-card.is-applied {
-  border-color: rgba(58, 166, 111, 0.45);
+.tx-op-top {
+  border-left: 2px solid var(--border-subtle);
+  padding-left: 10px;
+  margin-bottom: 12px;
 }
-.tx-op-card.is-failed {
-  border-color: rgba(239, 68, 68, 0.45);
-}
+.tx-op-card.is-applied .tx-op-top { border-color: rgba(58, 166, 111, 0.8); }
+.tx-op-card.is-failed .tx-op-top { border-color: rgba(239, 68, 68, 0.8); }
 .tx-op-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-bottom: 4px;
-  font: 500 11px var(--font-sans);
-  color: var(--text-1);
+  margin-bottom: 8px;
 }
-.tx-op-tool { color: var(--text-1); }
-.tx-op-range {
-  font-family: var(--font-mono);
-  color: var(--text-3);
-}
-.tx-op-state { color: var(--text-4); }
-.tx-op-issue {
-  font: 500 10px var(--font-mono);
-  color: var(--text-3);
-  background: var(--surface-hover-strong);
+.tx-op-tool, .tx-op-range, .tx-op-state {
+  font: 400 11px var(--font-sans);
+  padding: 2px 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-sm);
-  padding: 1px 5px;
-}
-.tx-op-summary { color: var(--text-2); margin-bottom: 4px; }
-.tx-op-old {
+  background: transparent;
   color: var(--text-3);
-  text-decoration: line-through;
-  background: rgba(239, 68, 68, 0.12);
-  border-radius: var(--r-sm);
-  padding: 4px 6px;
-  margin-bottom: 4px;
 }
-.tx-op-new {
-  color: var(--text-1);
-  background: var(--brand-soft);
+.tx-op-tool { color: var(--text-2); }
+.tx-op-range { font-family: var(--font-mono); }
+.tx-op-card.is-applied .tx-op-state { 
+  color: #3aa66f; 
+  border-color: rgba(58, 166, 111, 0.3); 
+  background: rgba(58, 166, 111, 0.1); 
+}
+.tx-op-card.is-failed .tx-op-state { 
+  color: #ef4444; 
+  border-color: rgba(239, 68, 68, 0.3); 
+  background: rgba(239, 68, 68, 0.1); 
+}
+.tx-op-issue-list {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+.tx-op-issue {
+  font: 500 10px var(--font-mono);
+  color: var(--text-4);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--r-sm);
-  padding: 4px 6px;
-  margin-bottom: 4px;
+  padding: 2px 6px;
+}
+.tx-op-summary { font: 400 13px var(--font-sans); color: var(--text-2); }
+.tx-op-diffs {
+  display: flex;
+  flex-direction: column;
+}
+.tx-op-diff {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.tx-op-diff-label {
+  font: 500 11px var(--font-sans);
+  color: var(--text-4);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tx-op-diff-label::before {
+  content: '';
+  width: 3px;
+  height: 10px;
+  border-radius: 2px;
+}
+.tx-op-diff.is-old .tx-op-diff-label::before { background: #ef4444; }
+.tx-op-diff.is-new .tx-op-diff-label::before { background: #3aa66f; }
+.tx-op-diff-text {
+  font: 400 13px/1.6 var(--font-sans);
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.tx-op-diff.is-old .tx-op-diff-text del {
+  color: rgba(239, 68, 68, 0.6);
+  text-decoration: line-through;
+}
+.tx-op-diff-sep {
+  text-align: center;
+  color: var(--text-4);
+  font-size: 14px;
+  line-height: 1;
+  margin: 6px 0;
 }
 .tx-op-error {
   font: 500 11px var(--font-mono);

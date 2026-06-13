@@ -46,6 +46,7 @@ import {
   PipelineAbortError,
   buildComposerSourcesForTest,
 } from "./pipeline.js";
+import { synthesizeTargetedAudit } from "./revise-verification.js";
 
 function buildHarness() {
   const bus = new EventBus();
@@ -2621,5 +2622,263 @@ describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
     });
     pipe.setRouter(newRouter);
     expect(pipe.router).toBe(newRouter);
+  });
+});
+
+describe("Audit Token Economy v1: verificationScope stash + lifecycle", () => {
+  it("revise stashes the re-audit scope; it survives extract/reconcile and a fresh audit clears it", async () => {
+    const h = buildHarness();
+    const auditReport: AuditReport = {
+      ...makeAuditReport(1, false),
+      issues: [
+        {
+          id: "ps-1",
+          severity: "warn",
+          dimension: "AI Tells",
+          description: "套话",
+          module: "prose-surface",
+          majorCategory: "prose_surface",
+        },
+      ],
+    };
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "草稿" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", auditReport));
+    h.registry.register(makeLlmHandler("reviser", {
+      mode: "auto",
+      fixedIssueIds: ["ps-1"],
+      revisedText: "改稿",
+      notes: [],
+      rawResponse: "",
+    }));
+    const pipe = new Pipeline({ ...h, bookId: "book-scope" });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    expect(pipe.verificationScope()).toBeUndefined();
+
+    await pipe.revise({ mode: "auto", chapterText: "草稿" });
+    // single prose_surface issue → targeted, empty module subset
+    expect(pipe.verificationScope()).toEqual({ level: "targeted", modules: [] });
+
+    // scope survives the (current-flow) re-extract/re-reconcile...
+    await pipe.extract({});
+    await pipe.reconcile({});
+    expect(pipe.verificationScope()).toEqual({ level: "targeted", modules: [] });
+
+    // ...and a fresh audit supersedes it
+    await pipe.audit({});
+    expect(pipe.verificationScope()).toBeUndefined();
+  });
+});
+
+describe("Audit Token Economy v1: installSynthesizedAudit", () => {
+  it("walks the audit transitions without an auditor call and satisfies approve()", async () => {
+    const h = buildHarness();
+    const auditReport: AuditReport = {
+      ...makeAuditReport(1, false),
+      issues: [
+        {
+          id: "ps-1",
+          severity: "warn",
+          dimension: "AI Tells",
+          description: "套话",
+          module: "prose-surface",
+          majorCategory: "prose_surface",
+          evidence: "他知道",
+        },
+      ],
+    };
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "他知道这是陷阱。" }));
+    h.registry.register(makeLlmHandler("extractor", {}));
+    h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
+    h.registry.register(makeLlmHandler("auditor", auditReport));
+    h.registry.register(makeLlmHandler("reviser", {
+      mode: "auto",
+      fixedIssueIds: ["ps-1"],
+      revisedText: "他看出这是陷阱。",
+      notes: [],
+      rawResponse: "",
+    }));
+    const pipe = new Pipeline({ ...h, bookId: "book-synth" });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.extract({});
+    await pipe.reconcile({});
+    await pipe.audit({});
+    await pipe.revise({ mode: "auto", chapterText: "他知道这是陷阱。" });
+    // current flow: re-extract + re-reconcile, then install the synthesized
+    // report in place of an LLM re-audit.
+    await pipe.extract({});
+    await pipe.reconcile({});
+    const auditorCallsBefore = h.bus
+      .historyOf("llm.call")
+      .filter((e) => (e as { agent?: string }).agent === "auditor").length;
+    const synthesized = synthesizeTargetedAudit(auditReport, auditReport.issues, "他看出这是陷阱。");
+    const installed = pipe.installSynthesizedAudit(synthesized);
+    expect(installed.passed).toBe(true);
+    expect(pipe.verificationScope()).toBeUndefined();
+    const auditorCallsAfter = h.bus
+      .historyOf("llm.call")
+      .filter((e) => (e as { agent?: string }).agent === "auditor").length;
+    expect(auditorCallsAfter).toBe(auditorCallsBefore); // no LLM call
+    // approve() preconditions hold exactly as after a real audit
+    const state = pipe.approve();
+    expect(state).toBeDefined();
+  });
+});
+
+describe("Component 5 v4: background extraction chain + smallCa surface", () => {
+  function chainHarness(opts: { reconcilerWarnings?: number; failExtractor?: boolean } = {}) {
+    const h = buildHarness();
+    const warnings = Array.from({ length: opts.reconcilerWarnings ?? 0 }, (_, i) => ({
+      id: `scw-${i}`,
+      kind: "missing_transition",
+      severity: "warn",
+      subject: "林秋",
+      predicateFamily: "location",
+      oldFactIds: ["tf-old"],
+      newFactIds: [`tf-new-${i}`],
+      chapters: [6, 7],
+      explanation: "缺过渡",
+      suggestedAction: "补桥段",
+    }));
+    const proposal = {
+      ...makeProposal(7),
+      storyConflictWarnings: warnings,
+      riskBrief: { riskLevel: warnings.length > 0 ? "medium" : "low", reasons: [] },
+    };
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "草稿" }));
+    if (opts.failExtractor) {
+      h.registry.register({
+        name: "extractor",
+        invoke: async () => { throw new Error("extractor exploded"); },
+      });
+    } else {
+      h.registry.register(makeLlmHandler("extractor", { temporalFacts: [] }));
+    }
+    h.registry.register(makeLlmHandler("reconciler", proposal));
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(7, true)));
+    const pipe = new Pipeline({ ...h, bookId: "book-chain" });
+    pipe.beginChapter(7);
+    return { h, pipe };
+  }
+
+  it("fresh chain: seeds pendingProposal off-phase, reports conflicts", async () => {
+    const { pipe } = chainHarness({ reconcilerWarnings: 2 });
+    expect(pipe.extractionChainState().status).toBe("idle");
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    const phaseBefore = pipe.phase();
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(pipe.phase()).toBe(phaseBefore); // off the phase machine
+    const state = pipe.extractionChainState();
+    expect(state.status).toBe("fresh");
+    expect(state.conflicts).toBe(2);
+  });
+
+  it("failed chain: degraded + degradation event, never throws", async () => {
+    const { h, pipe } = chainHarness({ failExtractor: true });
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    const state = pipe.extractionChainState();
+    expect(state.status).toBe("degraded");
+    expect(state.error).toContain("extractor exploded");
+    const degradations = h.bus.historyOf("degradation");
+    expect(degradations.some((e) => e.type === "degradation" && e.source === "extraction-chain")).toBe(true);
+  });
+
+  it("replacePendingProposal re-runs 小CA over chapter-new facts and refreshes the surface", async () => {
+    const { pipe } = chainHarness({ reconcilerWarnings: 1 });
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(pipe.extractionChainState().conflicts).toBe(1);
+    // watchdog-edited proposal: no chapter-new facts left → deterministic
+    // preflight returns zero warnings → surface refreshes to 0.
+    const edited = { ...makeProposal(7) };
+    const refreshed = pipe.replacePendingProposal(edited);
+    expect(refreshed.storyConflictWarnings).toEqual([]);
+    expect(refreshed.riskBrief?.riskLevel).toBe("low");
+    expect(pipe.extractionChainState().conflicts).toBe(0);
+  });
+
+  it("replacePendingProposal without a seeded chain throws", () => {
+    const { pipe } = chainHarness();
+    expect(() => pipe.replacePendingProposal(makeProposal(7) as never)).toThrow(/no pending proposal/);
+  });
+
+  // Chapter-27 field bug (2026-06-12): revise()'s v3 invalidation cleared the
+  // chain-owned pendingProposal, so the handler's post-round watchdog merge
+  // (replacePendingProposal) threw "no pending proposal to replace" on the
+  // first revise of every watchdog chapter.
+  it("revise preserves the chain-owned pendingProposal across the round", async () => {
+    const { h, pipe } = chainHarness({ reconcilerWarnings: 1 });
+    h.registry.register(makeLlmHandler("reviser", {
+      mode: "auto",
+      fixedIssueIds: [],
+      revisedText: "改稿",
+      notes: [],
+      rawResponse: "",
+    }));
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(pipe.pendingProposalView()).toBeDefined();
+    pipe.auditOnly();
+    await pipe.audit({});
+    await pipe.revise({ mode: "auto", chapterText: "草稿" });
+    expect(pipe.pendingProposalView()).toBeDefined();
+    expect(() => pipe.replacePendingProposal({ ...makeProposal(7) })).not.toThrow();
+  });
+
+  it("revise keeps the v3 invalidation when the chain is idle (repair-lane shape)", async () => {
+    const { h, pipe } = chainHarness();
+    h.registry.register(makeLlmHandler("reviser", {
+      mode: "auto",
+      fixedIssueIds: [],
+      revisedText: "改稿",
+      notes: [],
+      rawResponse: "",
+    }));
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+    // v3 ordering (大CA / repair-lane shape): in-phase extract + reconcile,
+    // no background chain — chain status stays idle.
+    await pipe.extract({});
+    await pipe.reconcile({});
+    expect(pipe.extractionChainState().status).toBe("idle");
+    expect(pipe.pendingProposalView()).toBeDefined();
+    await pipe.audit({});
+    await pipe.revise({ mode: "auto", chapterText: "草稿" });
+    expect(pipe.pendingProposalView()).toBeUndefined();
+  });
+
+  it("beginChapter resets the chain state", async () => {
+    const { pipe } = chainHarness();
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(pipe.extractionChainState().status).toBe("fresh");
+    pipe.beginChapter(8);
+    expect(pipe.extractionChainState().status).toBe("idle");
   });
 });

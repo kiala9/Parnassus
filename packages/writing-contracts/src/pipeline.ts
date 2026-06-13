@@ -151,8 +151,19 @@ export const ALLOWED_TRANSITIONS: ReadonlyArray<PhaseTransition> = [
   { from: "idle", to: "awaiting_compose", trigger: "user-invoke" },
   // Import-chapter: user provides full prose, skip plan + compose + write
   { from: "idle", to: "awaiting_review", trigger: "user-invoke" },
-  // Audit-only: skip extract + reconcile, go directly from review to audit
+  // Audit-first (Audit Token Economy v1, formerly the QA-only "audit-only"
+  // edge): the canonical post-write step. Audit runs straight after the
+  // draft; extract/reconcile moved to the approve path.
   { from: "awaiting_review", to: "awaiting_audit", trigger: "user-invoke" },
+
+  // === Audit Token Economy v1: approve-path extract/reconcile ===
+  // The accept decision starts apply prep: extract → reconcile run ONCE on
+  // the final text (state writes happen on the audited final draft).
+  { from: "awaiting_decisions", to: "awaiting_extract", trigger: "user-invoke" },
+  // Approve-path reconcile returns to the decision point with the proposal
+  // in hand, so the CA sidecar/release gate and approve() preconditions run
+  // exactly as before.
+  { from: "awaiting_audit", to: "awaiting_decisions", trigger: "auto" },
 
   // === Subproject D: instruct-mode revise from awaiting_review ===
   // The instruct Reviser mode does NOT require a pendingAudit, so the

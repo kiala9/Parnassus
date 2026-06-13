@@ -323,13 +323,14 @@ describe("Pipeline continuity gate scheduling (Ship 3.2)", () => {
   });
 });
 
-describe("Pipeline.loadRevisionSnapshot continuity restore", () => {
-  it("loadRevisionSnapshot restores a snapshot's continuity review and its acceptances", () => {
+describe("Pipeline.loadRevisionSnapshot continuity handling (Component 5 v3)", () => {
+  it("ignores the snapshot's continuity field — the range-scoped 大CA verdict survives restores", () => {
     const pipeline = buildPipeline({
       initialState: stateAt(3, 0),
       intervalChapters: 1,
     });
     parkAtDecisions(pipeline, 3);
+    expect(pipeline.continuitySettled()).toBe(false); // CA due, unsettled
     const review: ContinuityAuditReview = {
       ...makeContinuityReview({ from: 1, to: 3 }, [makeIssue("ci-1", "block")]),
       reviewId: "rv-1",
@@ -343,6 +344,8 @@ describe("Pipeline.loadRevisionSnapshot continuity restore", () => {
       ],
     };
 
+    // A pre-v3 snapshot may still carry a per-round continuity review —
+    // restoring it must NOT clobber the live range-scoped CA state.
     pipeline.loadRevisionSnapshot({
       chapterText: "t",
       proposal: makeProposal(3),
@@ -350,10 +353,10 @@ describe("Pipeline.loadRevisionSnapshot continuity restore", () => {
       continuity: review,
     });
 
-    expect(pipeline.continuitySettled()).toBe(true);
+    expect(pipeline.continuitySettled()).toBe(false); // untouched
   });
 
-  it("loadRevisionSnapshot clears continuity when the snapshot has none", () => {
+  it("accepts a proposal-less snapshot (audit-first rounds carry text + audit only)", () => {
     const pipeline = buildPipeline({
       initialState: stateAt(3, 0),
       intervalChapters: 1,
@@ -362,11 +365,12 @@ describe("Pipeline.loadRevisionSnapshot continuity restore", () => {
 
     pipeline.loadRevisionSnapshot({
       chapterText: "t",
-      proposal: makeProposal(3),
       audit: makeAuditReport(3),
     });
 
-    expect(pipeline.continuitySettled()).toBe(false);
+    // approve() must now refuse until the post-accept reconcile derives a
+    // fresh proposal — the stale per-round proposal is gone by design.
+    expect(() => pipeline.approve()).toThrow(/no pending proposal/);
   });
 });
 

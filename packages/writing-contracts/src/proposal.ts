@@ -100,6 +100,49 @@ export const RiskBriefSchema = z.object({
 
 export type RiskBrief = z.infer<typeof RiskBriefSchema>;
 
+/** Collision-proof joiner for the rollup dedup key (NUL via fromCharCode —
+ *  kept out of string-literal escape form deliberately; tooling kept
+ *  mangling the escape sequence into a real control byte). */
+const RISK_KEY_SEP = String.fromCharCode(0);
+
+/**
+ * Roll a list of StoryConflictWarnings up into a single RiskBrief verdict.
+ * `block` dominates → high; otherwise any `warn` → medium; otherwise (none,
+ * or only `info`) → low. `reasons` lists every conflict so the review UI
+ * can show the "why" without re-walking the raw warnings.
+ *
+ * Lives in contracts (moved from writing-agents, Component 5 v4) because
+ * both the reconciler (initial proposal build) and the pipeline's 小CA
+ * re-check (after watchdog increments) must produce the identical rollup.
+ */
+export function computeRiskBrief(
+  warnings: ReadonlyArray<StoryConflictWarning>,
+): RiskBrief {
+  const reasonCounts = new Map<string, { reason: string; count: number }>();
+  for (const w of warnings) {
+    const chapters = w.chapters.join("/");
+    const key = [w.subject, w.predicateFamily, chapters].join(RISK_KEY_SEP);
+    const reason = `${w.subject} 的 ${w.predicateFamily} 有冲突（第 ${chapters} 章）`;
+    const existing = reasonCounts.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      reasonCounts.set(key, { reason, count: 1 });
+    }
+  }
+  const reasons = [...reasonCounts.values()].map(({ reason, count }) =>
+    count > 1 ? `${reason}（×${count}）` : reason,
+  );
+  const hasBlock = warnings.some((w) => w.severity === "block");
+  const hasWarn = warnings.some((w) => w.severity === "warn");
+  const riskLevel: RiskBrief["riskLevel"] = hasBlock
+    ? "high"
+    : hasWarn
+      ? "medium"
+      : "low";
+  return { riskLevel, reasons };
+}
+
 export const StatePatchProposalSchema = z.object({
   proposalId: z.string(),
   generatedAt: z.string(), // ISO 8601

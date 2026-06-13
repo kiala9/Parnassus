@@ -16,6 +16,7 @@ import type {
   AgentName,
   AuditIssue,
   AuditReport,
+  AuditScope,
   CandidateToken,
   ContinuityAuditCacheEntry,
   ChapterTag,
@@ -44,6 +45,7 @@ import type {
 } from "@muses/writing-contracts";
 import {
   candidateTokensMatch,
+  computeRiskBrief,
   CONTINUITY_AUDIT_SCHEDULE_BOUNDS,
   continuityBlockingIssues,
   isContinuitySettled,
@@ -72,10 +74,12 @@ import { defaultIssueSelection } from "./issue-picker.js";
 import { classifyRepairLevel } from "./inconsistency-router.js";
 import {
   determineVerificationLevel,
+  resolveAuditScope,
   type VerificationLevel,
 } from "./revise-verification.js";
 import { Curator } from "../curator/curator.js";
 import { applyCpfMasks, expireMasks } from "../narrative/cpf-mask-filter.js";
+import { consistencyPreflight } from "../narrative/consistency-preflight.js";
 import { generateWritebackPatch, registerPatch } from "../narrative/rule-writeback.js";
 import {
   type ArchiveIndexEntry,
@@ -93,8 +97,13 @@ import {
 import {
   createDraftEditScratch,
   executeDraftToolCall,
+  parseDraftToolCall,
   type DraftEditScratch,
 } from "../draft/edit-tool.js";
+import {
+  feedDogDraftFromToolCall,
+  type FeedDogMemoDraft,
+} from "./feed-dog-queue.js";
 import { DRAFT_EDIT_TOOLS } from "../draft/edit-tool-defs.js";
 import { evaluateDraftRevisionGuard } from "../draft/revision-guard.js";
 import type { AgentToolHost, AgentToolResult } from "./agent-registry.js";
@@ -134,14 +143,21 @@ export class PipelineAbortError extends Error {
 export type { ComposerSource, SourceKind } from "@muses/writing-contracts";
 
 /** Execution order of the productive stages, for retry re-entry gating. */
+/**
+ * Audit Token Economy v1: audit-first critical path. Audit follows the
+ * draft directly; extract/reconcile run once in the approve path, after
+ * the revise loop settles. Resume ordinals follow this order — staged
+ * runs recorded under the pre-reorder flow may resume with a different
+ * stage-skip shape than they were staged with.
+ */
 export const STAGE_ORDER: readonly PipelinePhase[] = [
   "planning",
   "composing",
   "writing",
-  "extracting",
-  "reconciling",
   "auditing",
   "revising",
+  "extracting",
+  "reconciling",
 ];
 
 export function stageOrdinal(stage: PipelinePhase): number {
@@ -203,6 +219,15 @@ export interface PipelineOptions {
    * CAS publish or fail-closed). Absent → legacy whole-text behavior.
    */
   readonly draftStore?: DraftStore;
+  /**
+   * Component 5 v4: per-edit feed-dog emission. Fired from the reviser
+   * edit-tool loop when a successful edit carried an entityImpact
+   * declaration. The workflow layer stamps memoId/roundIndex and enqueues
+   * into its coalescing watchdog queue. Absent → declarations are ignored
+   * here (the whole-round ReviserOutput.entityImpacts fallback still
+   * applies at the workflow layer).
+   */
+  readonly onFeedDog?: (draft: FeedDogMemoDraft, liveText: string) => void;
 }
 
 export type PipelineRouteOverride = Pick<
@@ -255,6 +280,7 @@ export class Pipeline {
   private streamSink: ((d: AgentDelta) => void) | null = null;
   private resumeContinuation: string | undefined = undefined;
   private draftStore: DraftStore | undefined;
+  private onFeedDog: ((draft: FeedDogMemoDraft, liveText: string) => void) | undefined;
   private draftEventSink: PipelineDraftEventSink | null = null;
   private activeRunId: string | null = null;
 
@@ -264,6 +290,21 @@ export class Pipeline {
   private currentChapterTag: ChapterTag | undefined = undefined;
   private pendingProposal: StatePatchProposal | undefined = undefined;
   private pendingAudit: AuditReport | undefined = undefined;
+  /**
+   * Audit Token Economy v1: re-audit scope computed from the last
+   * audit-driven revise (verificationLevel + selected issues). Survives
+   * revise() clearing pendingAudit — the workflow reads it AFTER revise
+   * returns to decide the next audit's module subset. Cleared when a fresh
+   * audit lands or the chapter cycle resets.
+   */
+  private lastVerificationScope: AuditScope | undefined = undefined;
+  /** Component 5 v4: round-1 background extraction chain state (normal
+   *  chapters). idle = never launched this cycle. */
+  private extractionChain: {
+    readonly status: "idle" | "running" | "fresh" | "degraded";
+    readonly conflicts: number;
+    readonly error?: string;
+  } = { status: "idle", conflicts: 0 };
   private latestExtractorCandidates: unknown = undefined;
   private latestChapterTitle: string | undefined = undefined;
   private latestChapterText: string | undefined = undefined;
@@ -349,6 +390,7 @@ export class Pipeline {
     this.styleBaselineStore = options.styleBaselineStore;
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
+    this.onFeedDog = options.onFeedDog;
     this.continuityAuditIntervalChapters =
       options.continuityAuditIntervalChapters
       ?? CONTINUITY_AUDIT_SCHEDULE_BOUNDS.defaultIntervalChapters;
@@ -1391,6 +1433,8 @@ export class Pipeline {
     else this.currentChapterTag = undefined;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
+    this.lastVerificationScope = undefined;
+    this.extractionChain = { status: "idle", conflicts: 0 };
     this.pendingPlanMemo = undefined;
     this.clearPendingContinuityGate();
     this.latestChapterTitle = undefined;
@@ -1424,6 +1468,8 @@ export class Pipeline {
     else this.currentChapterTag = undefined;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
+    this.lastVerificationScope = undefined;
+    this.extractionChain = { status: "idle", conflicts: 0 };
     this.pendingPlanMemo = undefined;
     this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
@@ -1460,6 +1506,8 @@ export class Pipeline {
     else this.currentChapterTag = undefined;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
+    this.lastVerificationScope = undefined;
+    this.extractionChain = { status: "idle", conflicts: 0 };
     this.pendingPlanMemo = undefined;
     this.latestChapterTitle = undefined;
     this.latestChapterText = input.text;
@@ -1572,6 +1620,19 @@ export class Pipeline {
    */
   auditOnly(): void {
     this.sm.transitionTo("awaiting_audit", "user-invoke");
+  }
+
+  /**
+   * Audit Token Economy v1: approve-path reconcile parks at awaiting_audit
+   * (reconciling → awaiting_audit is the table's auto edge); this returns
+   * the cycle to the decision point with the proposal in hand so the CA
+   * sidecar/release gate and approve() run with unchanged preconditions.
+   *
+   * Pre: phase === awaiting_audit (right after the approve-path reconcile).
+   * Post: phase === awaiting_decisions.
+   */
+  returnToDecisions(): void {
+    this.sm.transitionTo("awaiting_decisions", "auto");
   }
 
   // -------------------------------------------------------------------------
@@ -1873,9 +1934,19 @@ export class Pipeline {
       input,
       signal,
     )) as StatePatchProposal;
-    // Attach cross-version drift warnings (plan §8). Computed here rather
-    // than inside the agent so the contract stays narrow: the agent owns
-    // delta + rationale; the pipeline owns "is this delta safe to apply?"
+    const result = this.adoptProposal(raw);
+    this.sm.transitionTo("awaiting_audit", "auto");
+    return result;
+  }
+
+  /**
+   * Shared proposal adoption (reconcile() + the v4 background extraction
+   * chain): attach cross-version drift warnings (plan §8) — computed here
+   * rather than inside the agent so the contract stays narrow: the agent
+   * owns delta + rationale; the pipeline owns "is this delta safe to
+   * apply?" — then install as pendingProposal and announce.
+   */
+  private adoptProposal(raw: StatePatchProposal): StatePatchProposal {
     const newProv: SliceProvenance = {
       agent: raw.generatedBy.agent,
       promptVersion: raw.generatedBy.promptVersion,
@@ -1906,8 +1977,139 @@ export class Pipeline {
       action: "created",
       actor: "system",
     });
-    this.sm.transitionTo("awaiting_audit", "auto");
     return result;
+  }
+
+  /**
+   * Component 5 v4 (spec §7.1): the round-1 background extraction chain on
+   * normal chapters — extract → reconcile (initial proposal build) → 小CA
+   * (the proposal carries the preflight verdict) — run OFF the phase
+   * machine, sidecar-style, in parallel with the first audit. The revise
+   * gate waits on `extractionChainState()` before releasing. Failures mark
+   * the chain degraded (escape hatch: gate releases, accept routes through
+   * the checkpoint repair lane) and emit a degradation event — never thrown
+   * into the caller, never silent.
+   */
+  async runExtractionChain(
+    input: {
+      readonly chapterNumber: number;
+      readonly chapterTitle: string;
+      readonly chapterText: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.extractionChain = { status: "running", conflicts: 0 };
+    try {
+      const candidates = await this.invokeAgent(
+        "extractor",
+        "extracting",
+        {
+          chapterNumber: input.chapterNumber,
+          chapterTitle: input.chapterTitle,
+          chapterText: input.chapterText,
+        },
+        signal,
+      );
+      const raw = (await this.invokeAgent(
+        "reconciler",
+        "reconciling",
+        {
+          chapterNumber: input.chapterNumber,
+          candidates,
+          currentTruth: this.state,
+        },
+        signal,
+      )) as StatePatchProposal;
+      this.latestExtractorCandidates = candidates;
+      const adopted = this.adoptProposal(raw);
+      this.extractionChain = {
+        status: "fresh",
+        conflicts: adopted.storyConflictWarnings?.length ?? 0,
+      };
+    } catch (err) {
+      const aborted = err instanceof Error && err.name === "AbortError";
+      this.extractionChain = {
+        status: "degraded",
+        conflicts: 0,
+        error: err instanceof Error ? err.message : String(err),
+      };
+      if (!aborted) {
+        this.bus.emit({
+          type: "degradation",
+          eventId: genId("deg"),
+          timestamp: nowIso(),
+          bookId: this.bookId,
+          chapter: this.chapter(),
+          source: "extraction-chain",
+          reason: err instanceof Error ? err.message : String(err),
+          attemptedAction: "background extract→reconcile→小CA (Component 5 v4)",
+          fallbackAction:
+            "gate releases degraded; accept routes through the checkpoint repair lane",
+        });
+      }
+    }
+  }
+
+  /** Component 5 v4: read-only views for the workflow layer to seed its
+   *  extraction workspace after the background chain lands. */
+  pendingProposalView(): StatePatchProposal | undefined {
+    return this.pendingProposal;
+  }
+
+  latestExtractorCandidatesView(): unknown {
+    return this.latestExtractorCandidates;
+  }
+
+  /** v4 gate-readiness surface. idle → chain never launched this cycle
+   *  (大CA chapters / legacy paths). */
+  extractionChainState(): {
+    readonly status: "idle" | "running" | "fresh" | "degraded";
+    readonly conflicts: number;
+    readonly error?: string;
+  } {
+    return this.extractionChain;
+  }
+
+  /**
+   * Component 5 v4: adopt the watchdog-edited proposal after a round
+   * publishes (workspace merge), then re-run 小CA over the edited delta's
+   * chapter-new facts and rewrite the proposal's conflict surface so the
+   * gate/story-conflict machinery sees the post-edit truth. Pure
+   * deterministic re-check — no LLM.
+   */
+  replacePendingProposal(proposal: StatePatchProposal): StatePatchProposal {
+    if (this.pendingProposal === undefined) {
+      throw new Error(
+        "Pipeline.replacePendingProposal: no pending proposal to replace (chain never seeded)",
+      );
+    }
+    const chapter = proposal.jsonDelta.chapter;
+    const newFacts = (proposal.jsonDelta.temporalFactOps?.upsert ?? []).filter(
+      (fact) => fact.sourceChapter === chapter,
+    );
+    const preflight = consistencyPreflight(newFacts, this.state, chapter);
+    const refreshed: StatePatchProposal = {
+      ...proposal,
+      storyConflictWarnings: preflight.warnings,
+      riskBrief: computeRiskBrief(preflight.warnings),
+    };
+    this.pendingProposal = refreshed;
+    if (this.extractionChain.status === "fresh" || this.extractionChain.status === "degraded") {
+      this.extractionChain = {
+        status: "fresh",
+        conflicts: preflight.warnings.length,
+      };
+    }
+    return refreshed;
+  }
+
+  /** Component 5 v4: route per-edit feed-dog drafts to the active run's
+   *  coalescing queue. Mirrors setDraftEventSink — the Pipeline is
+   *  constructed once at boot, the sink swaps per run. */
+  setFeedDogSink(
+    sink: ((draft: FeedDogMemoDraft, liveText: string) => void) | undefined,
+  ): void {
+    this.onFeedDog = sink;
   }
 
   async audit(input: unknown, signal?: AbortSignal): Promise<AuditReport> {
@@ -1919,6 +2121,38 @@ export class Pipeline {
       signal,
     )) as AuditReport;
     this.pendingAudit = result;
+    // A fresh audit supersedes the scope derived from the previous revise.
+    this.lastVerificationScope = undefined;
+    this.emitAuditLifecycleAndAdvance(result);
+    return result;
+  }
+
+  /**
+   * Audit Token Economy v1: the re-audit scope derived from the last
+   * audit-driven revise. The workflow reads this after revise() returns to
+   * decide whether (and with which module subset) to re-audit. undefined →
+   * no audit-driven revise has run since the last audit / cycle reset.
+   */
+  verificationScope(): AuditScope | undefined {
+    return this.lastVerificationScope;
+  }
+
+  /**
+   * Audit Token Economy v1: install a deterministically synthesized audit
+   * report for a "targeted" round — no auditor LLM call. Walks the same
+   * state transitions and emits the same audit.lifecycle event as audit(),
+   * so the run recorder, transcript and approve() preconditions are
+   * indistinguishable from a real audit.
+   */
+  installSynthesizedAudit(report: AuditReport): AuditReport {
+    this.sm.transitionTo("auditing", "user-invoke");
+    this.pendingAudit = report;
+    this.lastVerificationScope = undefined;
+    this.emitAuditLifecycleAndAdvance(report);
+    return report;
+  }
+
+  private emitAuditLifecycleAndAdvance(result: AuditReport): void {
     this.bus.emit({
       type: "audit.lifecycle",
       eventId: genId("alf"),
@@ -1930,7 +2164,6 @@ export class Pipeline {
       actor: "system",
     });
     this.sm.transitionTo("awaiting_decisions", "auto");
-    return result;
   }
 
   /**
@@ -1973,7 +2206,15 @@ export class Pipeline {
           `Pipeline.revise: audit-driven modes only allowed at awaiting_decisions, current phase is ${phase}`,
         );
       }
-      agentInput = enrichAuditDrivenReviseInput(input, this.pendingAudit, mode);
+      const enriched = enrichAuditDrivenReviseInput(input, this.pendingAudit, mode);
+      agentInput = enriched;
+      // Audit Token Economy v1: stash the next re-audit's scope. Computed
+      // here (not in the workflow) because only the enriched input carries
+      // the authoritative verificationLevel + selected working set.
+      this.lastVerificationScope = resolveAuditScope(
+        enriched.verificationLevel,
+        enriched.selectedIssues,
+      );
     } else {
       // Instruct mode: allow awaiting_review (no audit yet) OR
       // awaiting_decisions (audit ran, user wants a freeform tweak now).
@@ -2003,9 +2244,17 @@ export class Pipeline {
         this.latestChapterText = text;
       }
     }
-    this.pendingProposal = undefined;
+    // Component 5 v4: on streaming-watchdog chapters the pending proposal is
+    // chain-owned — seeded off-phase by runExtractionChain and incrementally
+    // maintained across revise rounds (watchdog merge → replacePendingProposal).
+    // Clearing it here would strand that merge ("no pending proposal to
+    // replace"). Chain idle/degraded keeps the v3 invalidation: those shapes
+    // rebuild the proposal in the post-accept extract/reconcile segment.
+    if (this.extractionChain.status !== "fresh") {
+      this.pendingProposal = undefined;
+      this.latestExtractorCandidates = undefined;
+    }
     this.pendingAudit = undefined;
-    this.latestExtractorCandidates = undefined;
     this.sm.transitionTo("awaiting_review", "auto");
     return result;
   }
@@ -2097,6 +2346,25 @@ export class Pipeline {
       executeTool: async (call) => {
         const result = await executeDraftToolCall(scratch, call);
         this.emitEditOpEvent(workspace.attemptId, call, result, scratch);
+        // Component 5 v4: a successful edit carrying an entityImpact
+        // declaration feeds the dog. Lenient re-parse — a malformed call
+        // already surfaced through `result`, never through this hook.
+        if (result.ok && this.onFeedDog) {
+          try {
+            const draft = feedDogDraftFromToolCall(parseDraftToolCall({
+              id: call.id,
+              name: call.name,
+              arguments: call.arguments,
+            }));
+            // scratch.text is post-edit at this point — the live revising
+            // draft, so the watchdog's clips can locate mid-round anchors.
+            if (draft) this.onFeedDog(draft, scratch.text);
+          } catch {
+            // allow-silent-fallback: feed-dog is an auxiliary signal; the
+            // edit itself succeeded and 小CA re-validation remains the
+            // backstop for undeclared impacts.
+          }
+        }
         return result;
       },
     };
@@ -2681,6 +2949,8 @@ export class Pipeline {
     this.clearPendingContinuityGate();
     this.resumeContinuation = undefined;
     this.latestChapterTitle = undefined;
+    this.lastVerificationScope = undefined;
+    this.extractionChain = { status: "idle", conflicts: 0 };
     this.sm.forceTo("idle", { chapter: this.chapter() });
   }
 
@@ -2771,20 +3041,20 @@ export class Pipeline {
   loadRevisionSnapshot(snapshot: {
     chapterText: string;
     extractorCandidates?: unknown;
-    proposal: unknown;
+    /** Audit Token Economy v1: rounds no longer carry a proposal (extract/
+     * reconcile run once in the approve path); absent → pendingProposal is
+     * cleared and re-derived at approve time. */
+    proposal?: unknown;
     audit: AuditReport;
     continuity?: ContinuityAuditReview;
   }): void {
     this.latestChapterText = snapshot.chapterText;
     this.latestExtractorCandidates = snapshot.extractorCandidates;
-    this.pendingProposal = snapshot.proposal as StatePatchProposal;
+    this.pendingProposal = snapshot.proposal as StatePatchProposal | undefined;
     this.pendingAudit = snapshot.audit;
-    this.clearPendingContinuityGate();
-    // Restore this draft's continuity gate (issues + acceptances) if it had one,
-    // so 回到上一稿/最优稿 brings the gate back instead of dropping it.
-    if (snapshot.continuity !== undefined) {
-      this.pendingContinuityAudit = snapshot.continuity;
-    }
+    // Component 5 v3: the 大CA verdict is range-scoped (candidate-blind) —
+    // it survives round restores untouched. Pre-v3 snapshots carried a
+    // per-round `continuity` review; that field is ignored now.
     this.sm.forceTo("awaiting_decisions", { chapter: this.chapter() });
   }
 

@@ -1,11 +1,36 @@
 import { describe, it, expect } from "vitest";
 import { AgentNameSchema } from "./agent.js";
+import { FeedDogMemoSchema } from "./watchdog.js";
 import {
+  AUDIT_MODULE_TO_CATEGORY,
   AuditIssueSchema,
+  AuditReportSchema,
   AuditModuleSchema,
+  AuditScopeSchema,
+  AuditVerificationLevelSchema,
   IssueMajorCategorySchema,
   RepairLevelSchema,
 } from "./audit.js";
+
+describe("Audit Token Economy v1: verification scope", () => {
+  it("AuditVerificationLevelSchema parses the three levels", () => {
+    expect(AuditVerificationLevelSchema.parse("targeted")).toBe("targeted");
+    expect(AuditVerificationLevelSchema.parse("full_regression_scan")).toBe("full_regression_scan");
+    expect(AuditVerificationLevelSchema.parse("full_audit")).toBe("full_audit");
+    expect(() => AuditVerificationLevelSchema.parse("nope")).toThrow();
+  });
+
+  it("AuditScopeSchema parses level + module subset", () => {
+    const scope = AuditScopeSchema.parse({
+      level: "full_regression_scan",
+      modules: ["continuity"],
+    });
+    expect(scope.modules).toEqual(["continuity"]);
+    expect(AuditScopeSchema.parse({ level: "targeted", modules: [] }).modules).toEqual([]);
+    expect(() => AuditScopeSchema.parse({ level: "nope", modules: [] })).toThrow();
+    expect(() => AuditScopeSchema.parse({ level: "targeted", modules: ["not-a-module"] })).toThrow();
+  });
+});
 
 describe("AuditIssue.anchor", () => {
   it("parses an issue WITHOUT anchor (back-compat)", () => {
@@ -183,5 +208,85 @@ describe("PM-6 fair-play audit contracts", () => {
 
   it("accepts auditor-fair-play as an agent name", () => {
     expect(AgentNameSchema.parse("auditor-fair-play")).toBe("auditor-fair-play");
+  });
+});
+
+describe("Re-audit Strictness Fix: verifyFailures + synthesized + module map", () => {
+  it("AuditIssueSchema accepts optional verifyFailures, rejects negatives", () => {
+    expect(
+      AuditIssueSchema.parse({
+        id: "i1", severity: "warn", dimension: "d", description: "x", verifyFailures: 2,
+      }).verifyFailures,
+    ).toBe(2);
+    expect(
+      AuditIssueSchema.parse({ id: "i1", severity: "warn", dimension: "d", description: "x" })
+        .verifyFailures,
+    ).toBeUndefined();
+    expect(() =>
+      AuditIssueSchema.parse({
+        id: "i1", severity: "warn", dimension: "d", description: "x", verifyFailures: -1,
+      }),
+    ).toThrow();
+  });
+
+  it("AuditReportSchema accepts optional synthesized flag (back-compat)", () => {
+    const base = {
+      reportId: "r1",
+      generatedAt: "2026-06-12T00:00:00Z",
+      chapter: 1,
+      passed: true,
+      issues: [],
+      summary: "s",
+      generatedBy: {
+        agent: { name: "auditor", version: "0.1.0" },
+        promptRef: { agent: "auditor", version: "0.1.0" },
+        model: "m",
+        provider: "p",
+      },
+    };
+    expect(AuditReportSchema.parse(base).synthesized).toBeUndefined();
+    expect(AuditReportSchema.parse({ ...base, synthesized: true }).synthesized).toBe(true);
+  });
+
+  it("AUDIT_MODULE_TO_CATEGORY covers all five modules, inverse of category mapping", () => {
+    expect(AUDIT_MODULE_TO_CATEGORY["prose-surface"]).toBe("prose_surface");
+    expect(AUDIT_MODULE_TO_CATEGORY["memo-compliance"]).toBe("memo_compliance");
+    expect(AUDIT_MODULE_TO_CATEGORY.continuity).toBe("continuity");
+    expect(AUDIT_MODULE_TO_CATEGORY.structural).toBe("structural");
+    expect(AUDIT_MODULE_TO_CATEGORY["fair-play"]).toBe("fair_play");
+  });
+});
+
+describe("Component 5 v4: FeedDogMemo + reconciler-watchdog agent name", () => {
+  it("FeedDogMemoSchema parses a full memo and rejects empty spans/entities", () => {
+    const memo = FeedDogMemoSchema.parse({
+      memoId: "fdm-1",
+      roundIndex: 2,
+      kind: "modified",
+      entities: ["林秋", "曹管事"],
+      spans: [{ anchorText: "他把腰牌塞回了灰袍人手里", note: "腰牌归属反转" }],
+      note: "物证持有人变更",
+    });
+    expect(memo.kind).toBe("modified");
+    expect(memo.spans[0]?.anchorText).toContain("腰牌");
+    expect(() =>
+      FeedDogMemoSchema.parse({
+        memoId: "fdm-2", roundIndex: 0, kind: "created", entities: [], spans: [{ anchorText: "x" }],
+      }),
+    ).toThrow();
+    expect(() =>
+      FeedDogMemoSchema.parse({
+        memoId: "fdm-3", roundIndex: 0, kind: "created", entities: ["a"], spans: [],
+      }),
+    ).toThrow();
+    expect(() =>
+      FeedDogMemoSchema.parse({
+        memoId: "fdm-4", roundIndex: -1, kind: "created", entities: ["a"], spans: [{ anchorText: "x" }],
+      }),
+    ).toThrow();
+  });
+
+  it("AgentNameSchema accepts reconciler-watchdog", () => {
+    expect(AgentNameSchema.parse("reconciler-watchdog")).toBe("reconciler-watchdog");
   });
 });

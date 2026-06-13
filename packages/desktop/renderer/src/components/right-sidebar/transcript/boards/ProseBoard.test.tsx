@@ -31,6 +31,70 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('ProseBoard three states', () => {
+  it('renders the version rail as bamboo slips and keeps direct draft selection', () => {
+    const onSelect = vi.fn()
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: Array.from({ length: 8 }, (_, idx) => ({
+            attemptId: `attempt-${String(idx + 1).padStart(6, '0')}`,
+            seq: idx,
+            agent: idx === 0 ? 'writer' : 'reviser',
+            stage: idx === 0 ? 'writing' : 'revising',
+            status: 'committed',
+            label: `稿${idx + 1}`,
+            issueIds: [],
+            revision: `sha256:${idx + 1}`,
+            ...(idx > 0 ? { parentAttemptId: `attempt-${String(idx).padStart(6, '0')}` } : {}),
+          })),
+          headAttemptId: 'attempt-000008',
+          attemptText: { 'attempt-000002': ['第二稿正文'] },
+        })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={onSelect}
+      />,
+    )
+
+    expect(screen.getByText('稿 2/8')).toBeInTheDocument()
+    expect(document.querySelector('.tx-bamboo-rail')).toHaveClass('is-scrollable')
+    expect(document.querySelectorAll('.tx-bamboo-slip')).toHaveLength(8)
+    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-selected')
+    fireEvent.click(screen.getByRole('button', { name: '稿7' }))
+    expect(onSelect).toHaveBeenCalledWith('attempt-000007')
+  })
+
+  it('marks edge drafts so a fitted rail can show the selected last slip', () => {
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: [1, 2, 3].map((n) => ({
+            attemptId: `attempt-00000${n}`,
+            seq: n,
+            agent: n === 1 ? 'writer' : 'reviser',
+            stage: n === 1 ? 'writing' : 'revising',
+            status: 'committed',
+            label: `稿${n}`,
+            issueIds: [],
+            revision: `sha256:${n}`,
+          })),
+          headAttemptId: 'attempt-000003',
+        })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000003"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+
+    expect(document.querySelector('.tx-bamboo-rail')).toHaveClass('is-fit')
+    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-edge-start')
+    expect(screen.getByRole('button', { name: '稿3' })).toHaveClass('is-edge-end', 'is-selected')
+  })
+
   it('writing follow mode streams lines with cursor and does not fetch', () => {
     render(
       <ProseBoard
@@ -138,13 +202,21 @@ describe('ProseBoard three states', () => {
       />,
     )
 
-    await waitFor(() => expect(screen.getByText('guard_failed')).toBeInTheDocument())
+    // ch27 2026-06-12: dead-round text = parent text, so the banner must say
+    // so explicitly instead of dumping the raw reason.
+    await waitFor(() => expect(
+      screen.getByText(/本稿修订失败 · 正文显示上一稿原文：guard_failed/),
+    ).toBeInTheDocument())
     expect(screen.getByText('失败改动')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '稿2' }))
     expect(onSelect).toHaveBeenCalledWith('attempt-000002')
+    // The badge follows the SELECTED attempt (稿2), not the parent viewport
+    // (稿1) the failed round resolves its text to.
+    const badge = document.querySelector('.tx-draft-current')
+    expect(badge?.textContent).toContain('2')
   })
 
-  it('committed selection fetches own snapshot and collapses cards instead of inline', async () => {
+  it('committed selection fetches own snapshot and renders cards inline', async () => {
     readAttempt.mockResolvedValue({
       attemptId: 'attempt-000002',
       revision: 'sha256:b',
@@ -167,8 +239,9 @@ describe('ProseBoard three states', () => {
       editOps: {
         'attempt-000002': [{
           opId: 'op-1', seq: 2, attemptId: 'attempt-000002', state: 'applied',
-          tool: 'replace_range', issueIds: [], summary: '已折叠改动',
+          tool: 'replace_range', issueIds: [], summary: '已应用改动',
           range: { baselineRevision: 'sha256:a', lineStart: 1, lineEnd: 1, charStart: 0, charEnd: 4 },
+          newSnippet: '成稿A',
         }],
       },
     })
@@ -202,10 +275,10 @@ describe('ProseBoard three states', () => {
       chapter: 21,
       attemptId: 'attempt-000002',
     }))
-    expect(screen.getByText('本稿改动 1 处')).toBeInTheDocument()
-    const collapsedBody = document.querySelector('.tx-op-collapsed-body')
-    expect(collapsedBody?.textContent).toContain('已折叠改动')
-    expect(document.querySelectorAll('.tx-line-group .tx-op-card')).toHaveLength(0)
+    expect(screen.queryByText(/本稿改动/)).not.toBeInTheDocument()
+    expect(document.querySelector('.tx-op-collapsed-body')).not.toBeInTheDocument()
+    expect(screen.getByText('已应用改动')).toBeInTheDocument()
+    expect(document.querySelectorAll('.tx-line-group .tx-op-card')).toHaveLength(1)
   })
 })
 
@@ -302,9 +375,7 @@ describe('ProseBoard locate button', () => {
       />,
     )
 
-    await waitFor(() => expect(screen.getByText('火把光从窑口晃进来')).toBeInTheDocument())
-    // finish_revision 不计入「本稿改动 N 处」，与定位器分母一致
-    expect(screen.getByText('本稿改动 1 处')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByText('火把光从窑口晃进来')[0]).toBeInTheDocument())
     const button = screen.getByRole('button', { name: '定位到改动' })
     expect(button.textContent).toContain('1/1')
     fireEvent.click(button)
@@ -354,7 +425,7 @@ describe('ProseBoard locate button', () => {
       />,
     )
 
-    await waitFor(() => expect(screen.getByText('火把光从窑口晃进来')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getAllByText('火把光从窑口晃进来')[0]).toBeInTheDocument())
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     fireEvent.mouseEnter(document.querySelector('.tx-locate-float-wrap')!)
     const menu = screen.getByRole('menu', { name: '本稿改动清单' })
@@ -367,50 +438,5 @@ describe('ProseBoard locate button', () => {
     expect(document.querySelector('[data-tx-line="2"]')).toHaveClass('tx-line-flash')
     fireEvent.mouseLeave(document.querySelector('.tx-locate-float-wrap')!)
     expect(menu).not.toBeInTheDocument()
-  })
-})
-
-describe('ProseBoard 对比上稿 diff mode', () => {
-  it('toggles an inline line diff against the parent attempt', async () => {
-    readAttempt.mockImplementation(async ({ attemptId }: { attemptId: string }) =>
-      attemptId === 'attempt-000001'
-        ? { attemptId, revision: 'sha256:a', text: '第一段。\n第二段拖沓。\n第三段。' }
-        : { attemptId, revision: 'sha256:b', text: '第一段。\n第二段利落。\n第三段。' })
-    render(
-      <ProseBoard
-        prose={baseProse({
-          attempts: [
-            {
-              attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
-              status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
-            },
-            {
-              attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
-              status: 'committed', label: '稿2', issueIds: [],
-              parentAttemptId: 'attempt-000001', revision: 'sha256:b',
-            },
-          ],
-          headAttemptId: 'attempt-000002',
-        })}
-        bookId="book-1"
-        chapter={21}
-        live={false}
-        selectedAttemptId="attempt-000002"
-        onSelectAttempt={vi.fn()}
-      />,
-    )
-
-    await waitFor(() => expect(screen.getByText('第二段利落。')).toBeInTheDocument())
-    // 按钮点名 parent 稿号——返回最优稿后 parent 不一定是 N-1
-    fireEvent.click(screen.getByRole('button', { name: '对比上稿（稿1）' }))
-
-    await waitFor(() => expect(document.querySelector('.tx-diff-view')).toBeInTheDocument())
-    expect(screen.getByText('稿1 → 稿2')).toBeInTheDocument()
-    expect(screen.getByText('第二段拖沓。').closest('.tx-diff-row')).toHaveClass('is-del')
-    expect(screen.getByText('第二段利落。').closest('.tx-diff-row')).toHaveClass('is-add')
-    expect(screen.getAllByText('第一段。')[0]!.closest('.tx-diff-row')).toHaveClass('is-same')
-
-    fireEvent.click(screen.getByRole('button', { name: '对比上稿（稿1）' }))
-    await waitFor(() => expect(document.querySelector('.tx-diff-view')).not.toBeInTheDocument())
   })
 })

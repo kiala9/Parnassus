@@ -777,8 +777,11 @@ describe('bookManager', () => {
     // call, which is the only thing this test needs to verify.
   })
 
-  // P4-1 T3: BookManager.open uses providerStore.getDefaultLLM (not .getActive)
-  it('uses providerStore.getDefaultLLM to pick provider+model (P4-1 T3)', async () => {
+  // P4-1 T3: BookManager.open still requires an enabled provider/runtime, but
+  // Router defaults come from persisted routing config, not the first enabled
+  // provider. Otherwise unconfigured agents (foundation-reviewer, etc.) route
+  // to a non-routing default and ignore the user's Routing page default.
+  it('uses persisted routing defaults for unconfigured agents on open', async () => {
     const { bookManager } = await loadBookManager()
     const rootDir = await makeTempRoot()
     await writeBookJson(rootDir)
@@ -797,6 +800,17 @@ describe('bookManager', () => {
     expect(chosenModel).toBeDefined()
     testState.activeProfile = null
     testState.defaultLLM = { provider: profile, model: chosenModel! }
+    testState.routingConfig = {
+      schemaVersion: 2,
+      agents: {},
+      defaults: {
+        provider: 'routing-provider',
+        model: 'routing-default-model',
+        temperature: 0.3,
+        maxTokens: 8192,
+      },
+      allowStyleClassMixing: false,
+    }
 
     const summary = await bookManager.open(rootDir)
 
@@ -812,10 +826,11 @@ describe('bookManager', () => {
         }
       }
     }
-    expect(router.config.defaults).toMatchObject({
-      provider: 'p1',
-      model: 'chosen-model',
-      temperature: 0.8,
+    expect(router.config.defaults).toEqual({
+      provider: 'routing-provider',
+      model: 'routing-default-model',
+      temperature: 0.3,
+      maxTokens: 8192,
     })
     expect(testState.buildAgentRuntime).toHaveBeenLastCalledWith(
       pipeline?.options.bus,
@@ -876,7 +891,8 @@ describe('bookManager', () => {
     expect(cfg.agents).toHaveProperty('writer')
     expect(cfg.agents.writer.models[0].model).toBe('claude-opus-4')
     expect(cfg.allowStyleClassMixing).toBe(true)
-    // defaults still derive from the active provider, not the persisted config.
+    // defaults come from persisted routing config, so unconfigured agents
+    // inherit the same default the Routing page shows.
     expect(cfg.defaults).toMatchObject({ provider: 'provider-1', model: 'test-model' })
   })
 })

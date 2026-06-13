@@ -11,14 +11,26 @@ import type {
 import {
   addUserIssue,
   ContractViolationError,
+  ExtractionWorkspace,
+  FeedDogQueue,
   PipelineAbortError,
   STAGE_ORDER,
+  SPAN_PRESERVATION_THRESHOLD,
   applyDelta,
   buildPlannerInput,
+  buildWatchdogClips,
+  changedRegionAnchor,
+  computeReplacementRatio,
   continuityIssueToAuditIssue,
   foldUsageEvents,
   hashString,
+  mergeScopedReaudit,
+  renderExtractionSlice,
+  resolveAuditScope,
+  stampFeedDogMemo,
   stageOrdinal,
+  synthesizeSmallCaMemoDraft,
+  synthesizeTargetedAudit,
   type FactUsageEvent,
 } from '@muses/writing-core'
 import {
@@ -1275,15 +1287,17 @@ export function registerPipelineHandlers(
         productRef: draftCp.productRef,
       })
 
+      // Component 5 v3 audit-first: the stage downstream of writing is the
+      // audit, not extraction (extract/reconcile run post-accept).
       const resume = buildResumeFromCheckpoints(
         internals.runArchiveStore,
         input.runId,
-        'extracting',
+        'auditing',
       )
       const nextAttempt = (
         latestCheckpoint(
           internals.runArchiveStore.readCheckpoints(input.runId),
-          'extractor-output',
+          'audit-report',
         )?.attempt ?? 0
       ) + 1
       const focusedWindow = BrowserWindow.getFocusedWindow()
@@ -1306,7 +1320,7 @@ export function registerPipelineHandlers(
         meta,
         current,
         resume,
-        fromStage: 'extracting',
+        fromStage: 'auditing',
         previousAttempt: nextAttempt - 1,
         nextAttempt,
         preRunEvent: { kind: 'retry' },
@@ -1454,7 +1468,15 @@ export function registerPipelineHandlers(
         if (!payload) {
           throw new Error('pipeline:resolve-story-conflict: missing pending revise gate payload')
         }
-        const issue: AuditIssue = { ...addUserIssue(instruction), dimension: '改本章' }
+        // Deterministic id: the ch28 forced-feed backstop matches selected
+        // issues against `smallca:${warning.id}` to know a fact-level 小CA
+        // conflict was worked on this round (so the dog gets fed even when
+        // the reviser declares no entityImpact).
+        const issue: AuditIssue = {
+          ...addUserIssue(instruction),
+          id: `smallca:${input.warningId}`,
+          dimension: '改本章',
+        }
         setUserIssue(input.runId, input.warningId, issue)
         const auditDigests = payload.reviseIssues.filter((digest) => !digest.userAdded)
         const merged = {
@@ -2365,6 +2387,23 @@ function launchRecoveryRun(args: {
   })
 }
 
+/**
+ * Trailing run of deterministic (zero-LLM) synthesized rounds — input to
+ * the consecutive-targeted fuse (Re-audit Strictness Fix §7): two trailing
+ * synthesized rounds force the 3rd targeted resolution up to a scoped
+ * regression. Counts from rounds[] so it survives resume rehydration.
+ */
+function countTrailingSynthesizedRounds(
+  rounds: ReadonlyArray<{ readonly audit: AuditReport }>,
+): number {
+  let n = 0
+  for (let i = rounds.length - 1; i >= 0; i -= 1) {
+    if (rounds[i]?.audit.synthesized === true) n += 1
+    else break
+  }
+  return n
+}
+
 export async function runFullChapter(
   runId: string,
   input: BeginFullRunInput,
@@ -2425,8 +2464,17 @@ export async function runFullChapter(
     cost?: number
   }>()
   let activeStage: PipelinePhase | null = null
+  // Component 5 v4: the background extraction chain invokes extractor/
+  // reconciler OFF the phase machine — their llm.calls arrive while
+  // activeStage is e.g. 'auditing'. Let their stage meta accumulate anyway;
+  // the chain settle hook flushes the synthetic stage-exited.
+  const OFF_PHASE_CHAIN_STAGES: ReadonlySet<string> = new Set(['extracting', 'reconciling'])
   const accumulateStageExit = (event: LlmCallEvent): void => {
-    if (activeStage !== null && event.stage !== activeStage) return
+    if (
+      activeStage !== null
+      && event.stage !== activeStage
+      && !OFF_PHASE_CHAIN_STAGES.has(event.stage)
+    ) return
 
     const meta = stageExitMeta.get(event.stage) ?? {}
     const model = event.route?.model
@@ -2712,42 +2760,87 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    const extractorOutput: ExtractorOutput = shouldRun('extracting')
-      ? await extractChapter(
-          pipeline,
-          input.chapter,
-          writerOutput.chapterTitle,
-          writerOutput.chapterText,
-          callPipeline,
+    // Audit Token Economy v1 (spec §7): audit-first critical path. The audit
+    // runs straight on the draft; extract/reconcile moved to the approve
+    // path below — state writes happen once, on the audited final text.
+    // currentProposal (hoisted at the top) and the candidates mirror are
+    // seeded from resume products only; fresh runs derive both at approve.
+    let currentExtractorCandidates: unknown = resume?.products.extractorCandidates
+
+    // ── Component 5 v4 (spec §7.1): streaming-watchdog flow on normal
+    // chapters. 大CA-due chapters keep the v3 shape (post-release
+    // extraction; that conflict gate IS 小CA, later placement).
+    const watchdogFlow = !pipeline.isContinuityAuditDue()
+    const extractionWorkspace = new ExtractionWorkspace()
+    let latestRevisingText: string | undefined
+    const watchdogQueue = new FeedDogQueue({
+      ...(signal ? { signal } : {}),
+      processor: async (batch) => {
+        // Degraded chain / stray memos outside a round: nothing to edit —
+        // the repair lane (or post extraction on 大CA chapters) re-derives
+        // everything from scratch anyway.
+        if (!extractionWorkspace.hasOpenScratch()) return
+        const scratchProposal = extractionWorkspace.scratchProposal()
+        if (!scratchProposal) return
+        const clips = buildWatchdogClips(batch, latestRevisingText ?? effectiveChapterText)
+        const out = (await pipeline.dispatchStandalone({
+          agent: 'reconciler-watchdog',
+          stage: 'revising',
+          chapter: input.chapter,
+          input: {
+            chapterNumber: input.chapter,
+            memos: batch,
+            clips,
+            extractionSlice: renderExtractionSlice(scratchProposal, batch),
+          },
+          ...(signal ? { signal } : {}),
+        })) as { ops: never[]; parseWarnings: string[] }
+        const applied = extractionWorkspace.applyEdits(out.ops)
+        if (out.parseWarnings.length > 0 || applied.rejected.length > 0) {
+          console.warn('[watchdog] degraded increments:', {
+            runId,
+            parseWarnings: out.parseWarnings,
+            rejected: applied.rejected.map((r) => r.reason),
+          })
+        }
+      },
+      onError: (err) => {
+        console.warn('[watchdog] batch failed; 小CA re-check remains the backstop:', {
+          runId,
+          error: messageFromUnknown(err),
+        })
+      },
+    })
+    let extractionChainPromise: Promise<void> | undefined
+    if (watchdogFlow && pipeline.extractionChainState().status === 'idle'
+      && pipeline.phase() !== 'applying' && pipeline.phase() !== 'completed') {
+      extractionChainPromise = callPipeline(() =>
+        pipeline.runExtractionChain(
+          {
+            chapterNumber: input.chapter,
+            chapterTitle: writerOutput.chapterTitle,
+            chapterText: writerOutput.chapterText,
+          },
           signal,
-        )
-      : (resume?.products.extractorCandidates as ExtractorOutput)
-    if (shouldRun('extracting')) {
-      recordCheckpoint('extracting', 'extractor', 'extractor-output', extractorOutput)
+        ),
+      ).then(() => {
+        const adopted = pipeline.pendingProposalView()
+        if (pipeline.extractionChainState().status === 'fresh' && adopted !== undefined) {
+          // canonProposal mirrors the chain's adopted pendingProposal so
+          // watchdog rounds edit the same delta the gate validates.
+          extractionWorkspace.seed(pipeline.latestExtractorCandidatesView(), adopted)
+          currentExtractorCandidates = pipeline.latestExtractorCandidatesView()
+          currentProposal = adopted
+        }
+        // Off-phase stages get no pipeline.transition — synthesize their
+        // stage-exited (with accumulated llm meta) so the review board's
+        // extractor/reconciler blocks stop spinning 思考中 forever.
+        for (const stage of ['extracting', 'reconciling'] as const) {
+          if (stageExitMeta.has(stage)) flushStageExit(stage)
+          else activeRecorder?.stageExited(stage, {})
+        }
+      })
     }
-
-    if (emitAbortIfRequested(runId, win, pipeline)) return
-
-    // revise-loop v2: track the round's (draft, candidates, proposal, audit)
-    // so the loop can snapshot a round before revising and let the user revert
-    // to it. currentProposal is hoisted out of the if-block for that reason.
-    let currentExtractorCandidates: unknown = extractorOutput
-    // On a resume that skips reconciling (e.g. retry-from-auditing),
-    // rehydrateForRetry already restored the proposal into the pipeline —
-    // seed our mirror from it so the pre-revise snapshot (and therefore the
-    // "回退上一版" affordance) is still available. (Codex review P2.)
-    if (shouldRun('reconciling')) {
-      currentProposal = await reconcileChapter(
-        pipeline,
-        input.chapter,
-        extractorOutput,
-        callPipeline,
-        signal,
-      )
-      recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', currentProposal)
-    }
-
-    if (emitAbortIfRequested(runId, win, pipeline)) return
 
     let effectiveChapterText = writerOutput.chapterText
     let forcedRunFromResume = resume?.fromStage === 'revising'
@@ -2776,13 +2869,18 @@ export async function runFullChapter(
       rounds.push(...rehydrated.slice(0, -1))
       currentIndex = rounds.length - 1
     }
-    const startContinuitySidecar = (roundIndex: number): ContinuitySidecarJob | undefined => {
-      if (currentProposal === undefined) {
-        return undefined
-      }
+    // Component 5 v3: 大CA is candidate-blind — it reviews the historical
+    // range and needs nothing from extract/reconcile, so it launches at
+    // round 1 in parallel with the first audit and races the gate exactly
+    // like before. The token is text-hash based (no proposal exists yet);
+    // its verdict is range-scoped and survives revisions and reverts.
+    const startContinuitySidecar = (
+      roundIndex: number,
+      opts?: { forcedOnly?: boolean },
+    ): ContinuitySidecarJob | undefined => {
       const continuityPipeline = pipeline as unknown as PipelineWithContinuity
       const forced = continuityPipeline.consumeContinuityReauditRequest()
-      if (!forced && !pipeline.isContinuityAuditDue()) {
+      if (!forced && (opts?.forcedOnly === true || !pipeline.isContinuityAuditDue())) {
         return undefined
       }
       const storyConflicts = proposalStoryConflicts(currentProposal)
@@ -2856,13 +2954,17 @@ export async function runFullChapter(
 
     // ── audit + user-driven revise loop (Bug 3+4 fix) ─────────────────
     // Each audit is followed by a decision gate. Choosing "run" revises
-    // with THIS audit's block+warn issues via an audit-driven mode (not
-    // the old hardcoded `instruct` no-op), then re-extracts / re-reconciles
-    // / re-audits and loops back to the gate — so a still-failing revised
-    // draft can never be silently approved.
+    // with THIS audit's block+warn issues via an audit-driven mode, then
+    // re-audits per the verification scope and loops back to the gate — so
+    // a still-failing revised draft can never be silently approved.
+    // Component 5 v3: 大CA launches HERE, in parallel with the first audit
+    // (candidate-blind, range-scoped) and races the gate exactly as before.
     let continuitySidecar = !forcedRunFromResume && !continuityGateResume
       ? startContinuitySidecar(rounds.length)
       : undefined
+    if (shouldRun('auditing') && pipeline.phase() === 'awaiting_review') {
+      callPipelineSync(() => pipeline.auditOnly())
+    }
     currentAudit = shouldRun('auditing')
       ? await auditChapter(
           pipeline,
@@ -2883,16 +2985,16 @@ export async function runFullChapter(
     }
 
     const seedRound = (): void => {
-      // Only snapshot a full tuple. A resume-into-revising may not have
-      // re-derived the proposal → that round simply isn't revertable.
-      if (currentProposal === undefined) return
+      // Audit Token Economy v1: rounds carry (text, audit) — plus, on the
+      // v4 watchdog flow, the extraction canon snapshot so 回到上一稿
+      // restores extraction state by swap, never by reverse edits.
       const audit = currentAudit
       if (audit === undefined) return
+      const extraction = watchdogFlow ? extractionWorkspace.snapshot() : undefined
       rounds.push({
         chapterText: effectiveChapterText,
-        extractorCandidates: currentExtractorCandidates,
-        proposal: currentProposal,
         audit,
+        ...(extraction !== undefined ? { extraction } : {}),
       })
       currentIndex = rounds.length - 1
     }
@@ -2901,9 +3003,16 @@ export async function runFullChapter(
       if (!snap) return
       callPipelineSync(() => pipeline.loadRevisionSnapshot(snap))
       effectiveChapterText = snap.chapterText
-      currentExtractorCandidates = snap.extractorCandidates
-      currentProposal = snap.proposal
       currentAudit = snap.audit
+      if (watchdogFlow && snap.extraction !== undefined) {
+        extractionWorkspace.restore(snap.extraction)
+        const restored = extractionWorkspace.canonProposal()
+        if (restored !== undefined && pipeline.pendingProposalView() !== undefined) {
+          currentProposal = callPipelineSync(() =>
+            pipeline.replacePendingProposal(restored),
+          )
+        }
+      }
       currentIndex = index
     }
     seedRound() // current round (round 0 on a fresh run; resumed draft on resume)
@@ -2931,11 +3040,70 @@ export async function runFullChapter(
 
     const runRevisionRound = async (reviseInput: ReviserInput): Promise<void> => {
       currentReviseInput = reviseInput
-      const reviserOutput = await callPipeline(
-        () => pipeline.revise(reviseInput, signal) as Promise<ReviserOutput>,
-      )
+      // Component 5 v4: open the round's extraction scratch + arm the
+      // feed-dog sink so per-edit entity-impact memos stream into the
+      // coalescing queue while the reviser is still working. A chain that
+      // never went fresh has no scratch — the sink stays off and the
+      // repair lane re-derives extraction wholesale.
+      const watchdogActive =
+        watchdogFlow && extractionWorkspace.hasCanon() && !extractionWorkspace.hasOpenScratch()
+      // Ch28 backstop bookkeeping: entities the dog actually got fed this
+      // round (declared per-edit or via the whole-round fallback), plus the
+      // round's starting text for the changed-region anchor.
+      const roundStartText = effectiveChapterText
+      const roundFedEntities = new Set<string>()
+      if (watchdogActive) {
+        extractionWorkspace.begin(rounds.length)
+        pipeline.setFeedDogSink((draft, liveText) => {
+          latestRevisingText = liveText
+          for (const entity of draft.entities) roundFedEntities.add(entity)
+          watchdogQueue.enqueue(stampFeedDogMemo(draft, rounds.length))
+        })
+      }
+      let reviserOutput: ReviserOutput
+      try {
+        reviserOutput = await callPipeline(
+          () => pipeline.revise(reviseInput, signal) as Promise<ReviserOutput>,
+        )
+      } catch (error) {
+        if (watchdogActive) {
+          pipeline.setFeedDogSink(undefined)
+          extractionWorkspace.discard() // dead round — scratch edits die with it
+        }
+        // currentReviseInput intentionally stays SET on a throw: the staging
+        // machinery captures it as recoveryReviseInput so a retry replays
+        // the originally selected issue subset (P6-3c Ship 3 contract).
+        throw error
+      }
       currentReviseInput = undefined
+      if (watchdogActive) {
+        pipeline.setFeedDogSink(undefined)
+        // Whole-round fallback (store-less / instruct paths): the reviser
+        // self-report rides the output instead of the tool host.
+        for (const impact of reviserOutput.entityImpacts ?? []) {
+          for (const entity of impact.entities) roundFedEntities.add(entity)
+          watchdogQueue.enqueue({ ...impact, roundIndex: rounds.length })
+        }
+        // Ch28 field bug (2026-06-12): a round that fixes a fact-level 小CA
+        // issue (e.g. inserting the missing transition) may declare no
+        // entityImpact — the dog starves, extraction never updates, and the
+        // deterministic re-check re-flags the same warning forever. Selected
+        // 小CA warnings whose subject got no memo are force-fed from the
+        // warning itself + the round's changed text region.
+        const selectedIssueIds = new Set(
+          (reviseInput.issues ?? []).map((issue) => issue.id),
+        )
+        for (const warning of pipeline.currentStoryConflictWarnings()) {
+          if (!selectedIssueIds.has(`smallca:${warning.id}`)) continue
+          if (roundFedEntities.has(warning.subject)) continue
+          const anchor = changedRegionAnchor(roundStartText, reviserOutput.revisedText)
+          watchdogQueue.enqueue(
+            stampFeedDogMemo(synthesizeSmallCaMemoDraft(warning, anchor), rounds.length),
+          )
+        }
+      }
       effectiveChapterText = reviserOutput.revisedText
+      latestRevisingText = reviserOutput.revisedText
       recordCheckpoint('revising', 'reviser', 'revision-draft', reviserOutput, reviserOutput.revisedText)
       latestContinuityPatchGuard = toReviseGateContinuityPatchGuard(
         reviserOutput.continuityPatchGuard,
@@ -2951,48 +3119,100 @@ export async function runFullChapter(
       }
       if (emitAbortIfRequested(runId, win, pipeline)) return
 
-      currentExtractorCandidates = await extractChapter(
-        pipeline,
-        input.chapter,
-        writerOutput.chapterTitle,
-        effectiveChapterText,
-        callPipeline,
-        signal,
-      )
-      recordCheckpoint('extracting', 'extractor', 'extractor-output', currentExtractorCandidates)
-      if (emitAbortIfRequested(runId, win, pipeline)) return
+      // Component 5 v4: drain the dog before the gate — queue empty ∧ round
+      // published ⇒ scratch merges into canon ⇒ deterministic 小CA re-check
+      // rewrites the proposal's conflict surface for the next gate showing.
+      if (watchdogActive) {
+        await watchdogQueue.idle()
+        if (emitAbortIfRequested(runId, win, pipeline)) return
+        if (extractionWorkspace.hasOpenScratch()) {
+          extractionWorkspace.publish()
+          const merged = extractionWorkspace.canonProposal()
+          if (merged !== undefined) {
+            currentProposal = callPipelineSync(() =>
+              pipeline.replacePendingProposal(merged),
+            )
+          }
+        }
+      }
 
-      currentProposal = await reconcileChapter(
-        pipeline,
-        input.chapter,
-        currentExtractorCandidates as ExtractorOutput,
-        callPipeline,
-        signal,
-      )
-      recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', currentProposal)
-      if (emitAbortIfRequested(runId, win, pipeline)) return
-
-      continuitySidecar = startContinuitySidecar(rounds.length)
-      continuitySidecarMonitor = undefined
-      currentAudit = await auditChapter(
-        pipeline,
-        input,
-        writerOutput.chapterTitle,
-        effectiveChapterText,
-        plannerOutput.body,
-        callPipeline,
-        signal,
-      )
+      // Audit Token Economy v1: revise rounds are revise → scoped re-audit
+      // only. No per-round extract/reconcile (approve path) and no per-round
+      // CA sidecar (runs once against the accepted final candidate).
+      callPipelineSync(() => pipeline.auditOnly())
+      // Spec §3: scope the re-audit by the verification level the revise
+      // derived. targeted → no LLM call, deterministic evidence-verbatim
+      // 核销; regression → module union of the selected issues; full →
+      // unchanged 5-module audit.
+      const scope = pipeline.verificationScope()
+        ?? { level: 'full_audit' as const, modules: [] }
+      const previousAudit = currentAudit
+      let effectiveScope = scope
+      if (scope.level === 'targeted') {
+        // Re-audit Strictness Fix §5.1/§7: two deterministic escalations a
+        // targeted resolution can't opt out of — a near-total rewrite
+        // (span-guard) and a 3rd consecutive zero-LLM round (fuse). Both
+        // re-scope to the selected issues' module union via resolveAuditScope
+        // (which itself escalates unmappable selections to full).
+        const ratio = computeReplacementRatio(reviseInput.chapterText, effectiveChapterText)
+        const consecutiveSynthesized = countTrailingSynthesizedRounds(rounds)
+        if (ratio > SPAN_PRESERVATION_THRESHOLD || consecutiveSynthesized >= 2) {
+          effectiveScope = resolveAuditScope('full_regression_scan', reviseInput.issues ?? [])
+        }
+      }
+      if (effectiveScope.level === 'targeted') {
+        if (previousAudit === undefined) {
+          throw new Error(
+            'pipeline:runRevisionRound: targeted round without a previous audit report',
+          )
+        }
+        const synthesized = synthesizeTargetedAudit(
+          previousAudit,
+          reviseInput.issues ?? [],
+          effectiveChapterText,
+        )
+        currentAudit = callPipelineSync(() =>
+          pipeline.installSynthesizedAudit(synthesized),
+        )
+      } else {
+        const scoped =
+          effectiveScope.level === 'full_regression_scan' && effectiveScope.modules.length > 0
+        const fresh = await auditChapter(
+          pipeline,
+          input,
+          writerOutput.chapterTitle,
+          effectiveChapterText,
+          plannerOutput.body,
+          callPipeline,
+          signal,
+          scoped ? effectiveScope.modules : undefined,
+        )
+        // Re-audit Strictness Fix §4: a subset re-audit merges with the
+        // previous report — modules it didn't run keep their issues.
+        currentAudit = scoped && previousAudit !== undefined
+          ? mergeScopedReaudit(previousAudit, fresh, effectiveScope.modules, effectiveChapterText)
+          : fresh
+      }
       activeRecorder?.auditReport(currentAudit)
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
       seedRound() // append the freshly revised round → currentIndex = end
     }
 
+    // Audit Token Economy v1: a run staged inside the approve path already
+    // carries an accepted draft — skip the revise gate, go straight back to
+    // the approve-path stages below.
+    const resumedIntoApprovePath =
+      resume !== undefined && fromOrdinal > stageOrdinal('revising')
     if (continuityGateResume) {
       const settled = await settleResumedContinuityGate()
       if (!settled) return
-    } else {
+    } else if (!resumedIntoApprovePath) {
       for (;;) {
+      // v3: the range-scoped sidecar persists across revise rounds (its
+      // verdict is candidate-blind). Lazy start covers resume paths that
+      // skipped the round-1 launch; once started it is never restarted —
+      // a forced re-audit request (delegation) stays unconsumed here and
+      // is honored by the post-accept verification pass instead.
       if (!forcedRunFromResume && !continuitySidecar) {
         continuitySidecar = startContinuitySidecar(currentIndex)
       }
@@ -3000,21 +3220,48 @@ export async function runFullChapter(
       if (sidecarForGate && continuityGateIsPending(pipeline)) {
         void ensureContinuitySidecarMonitor(sidecarForGate)
       }
+      // Component 5 v4: the gate waits for the 小CA verdict before showing
+      // (boss design: revise AND accept both wait). The chain raced the
+      // audit, so this await is usually instant; a degraded chain releases
+      // the gate via the escape hatch (repair lane handles accept).
+      if (watchdogFlow && extractionChainPromise) {
+        await extractionChainPromise
+        if (emitAbortIfRequested(runId, win, pipeline)) return
+      }
       const view = reviseGateView(rounds, currentIndex)
       let gateDecision: GateDecision
       if (forcedRunFromResume) {
         gateDecision = 'run'
       } else {
+        // v4: on normal chapters the proposal DOES exist during gate rounds
+        // (background chain) — passing it lights up the StoryConflictCards
+        // conflict gate alongside the picker (boss 2026-06-12: 跟大CA对齐,
+        // 改本章 sends the conflict into the picker instead of auto-listing
+        // smallca entries). 大CA chapters keep the v3 shape: currentProposal
+        // is still undefined at gate time there, cards stay dark, and the
+        // post-release conflict gate remains the authority.
+        const chainState = pipeline.extractionChainState()
         const gatePromise = waitForReviseGate(
             runId,
             win,
             input.chapter,
             pipeline,
             buildAuditGateSummary(currentAudit, view.prev, view.best),
-            toReviseIssueDigests([...currentAudit.issues, ...userIssuesFor(runId)]),
+            toReviseIssueDigests([
+              ...currentAudit.issues,
+              ...userIssuesFor(runId),
+            ]),
             currentProposal,
             pipeline.isContinuityAuditDue(),
             latestContinuityPatchGuard,
+            watchdogFlow
+              ? {
+                  status: chainState.status === 'fresh'
+                    ? 'fresh'
+                    : chainState.status === 'running' ? 'pending' : 'degraded',
+                  conflicts: chainState.conflicts,
+                }
+              : undefined,
           )
         if (sidecarForGate) {
           const first = await Promise.race([
@@ -3033,23 +3280,6 @@ export async function runFullChapter(
       }
       forcedRunFromResume = false
 
-      // Capture this round's continuity review (incl. the author's acceptances)
-      // so a later revert can restore exactly this gate state. The accept/delegate
-      // IPC handlers mutate pendingContinuityAudit in place, so it is the live
-      // source of truth at the moment the author acts.
-      if (currentIndex >= 0 && rounds[currentIndex]) {
-        const p = pipeline as unknown as PipelineWithContinuity
-        const review = p.pendingContinuityAudit as ContinuityAuditReview | undefined
-        if (review !== undefined) {
-          rounds[currentIndex]!.continuity = review
-        } else {
-          delete rounds[currentIndex]!.continuity
-        }
-        if (review !== undefined && shouldRun('auditing')) {
-          recordCheckpoint('auditing', 'auditor', 'continuity-review', review)
-        }
-      }
-
       if (gateDecision === 'abort' || emitAbortIfRequested(runId, win, pipeline)) {
         return
       }
@@ -3060,11 +3290,6 @@ export async function runFullChapter(
         if (currentIndex > 0) restoreRound(currentIndex - 1)
         latestContinuityPatchGuard = undefined
         clearUserIssues(runId)
-        continuitySidecar = undefined
-        // restoreRound cleared the backend continuity gate; tell the renderer so
-        // it drops the now-stale gate instead of leaving a ghost (dead 接受风险).
-        broadcastContinuityGateState(runId, win, pipeline, pipeline.chapter())
-        refreshReviseGateContinuityState(runId, win, pipeline)
         continue
       }
       if (gateDecision === 'revert-best') {
@@ -3073,9 +3298,6 @@ export async function runFullChapter(
         if (best >= 0 && best !== currentIndex) restoreRound(best)
         latestContinuityPatchGuard = undefined
         clearUserIssues(runId)
-        continuitySidecar = undefined
-        broadcastContinuityGateState(runId, win, pipeline, pipeline.chapter())
-        refreshReviseGateContinuityState(runId, win, pipeline)
         continue
       }
       const isRun =
@@ -3096,12 +3318,9 @@ export async function runFullChapter(
           ? gateDecision.selectedIssueIds
           : undefined
 
-      if (sidecarForGate) {
-        restoreRound(currentIndex)
-        continuitySidecar = undefined
-      }
-
       const userIssues = userIssuesFor(runId)
+      // 小CA conflicts enter the pool only via the conflict card's 改本章
+      // (setUserIssue with a smallca:-prefixed id) — userIssues carries them.
       const issuePool = [...currentAudit.issues, ...userIssues]
       const selectedReviseIssues =
         pickedIds && pickedIds.length > 0
@@ -3135,6 +3354,66 @@ export async function runFullChapter(
       clearUserIssues(runId)
       // loop back → show the gate again with the fresh audit (+ trend / best)
       }
+    }
+
+    // ── Approve path ───────────────────────────────────────────────────
+    // Component 5 v4: on the watchdog flow with a fresh chain, the proposal
+    // was built round-1 and incrementally maintained — accept applies it
+    // directly and the chapter ends (no post-processing segment). The block
+    // below remains as (a) the 大CA-chapter v3 shape and (b) the degraded-
+    // chain repair lane: extract → reconcile from checkpoints → conflict
+    // gate (= 小CA, later placement) → apply.
+    if (emitAbortIfRequested(runId, win, pipeline)) return
+    const chainFresh =
+      watchdogFlow && pipeline.extractionChainState().status === 'fresh'
+        && pipeline.pendingProposalView() !== undefined
+    if (chainFresh) {
+      currentProposal = pipeline.pendingProposalView()
+    }
+    if (!chainFresh
+      && pipeline.phase() !== 'applying' && pipeline.phase() !== 'completed') {
+      if (shouldRun('extracting') || currentExtractorCandidates === undefined) {
+        currentExtractorCandidates = await extractChapter(
+          pipeline,
+          input.chapter,
+          writerOutput.chapterTitle,
+          effectiveChapterText,
+          callPipeline,
+          signal,
+        )
+        recordCheckpoint('extracting', 'extractor', 'extractor-output', currentExtractorCandidates)
+      }
+      if (emitAbortIfRequested(runId, win, pipeline)) return
+      if (shouldRun('reconciling') || currentProposal === undefined) {
+        currentProposal = await reconcileChapter(
+          pipeline,
+          input.chapter,
+          currentExtractorCandidates as ExtractorOutput,
+          callPipeline,
+          signal,
+        )
+        recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', currentProposal)
+      }
+      if (emitAbortIfRequested(runId, win, pipeline)) return
+      callPipelineSync(() => pipeline.returnToDecisions())
+
+      // v3 delegation-verify: a forced re-audit request (delegate-to-reviser)
+      // could not be honored mid-loop — fresh preflight signals only exist
+      // after the post-accept extraction. Run the verification 大CA pass
+      // here, with the new proposal's signals; forcedOnly guards against
+      // double-running the round-1 range review.
+      const verifySidecar = startContinuitySidecar(currentIndex, { forcedOnly: true })
+      if (verifySidecar) {
+        await monitorContinuitySidecar(verifySidecar)
+        if (emitAbortIfRequested(runId, win, pipeline)) return
+        // settled-but-present reviews (all block/warn accepted) proceed;
+        // a genuinely unsettled gate stages the run for later takeover.
+        if (!continuitySettledForReviseGate(pipeline, pipeline.isContinuityAuditDue())) {
+          return
+        }
+        confirmSettledSidecarDecisionIfNeeded(pipeline)
+      }
+      if (emitAbortIfRequested(runId, win, pipeline)) return
     }
 
     let approvedState: RuntimeState
@@ -3402,6 +3681,9 @@ async function auditChapter(
   memo: string,
   callPipeline: <T>(operation: () => Promise<T>) => Promise<T>,
   signal?: AbortSignal,
+  // Audit Token Economy v1: explicit re-audit module subset (regression
+  // scan). undefined → first-audit behavior, full profile + auto-upgrade.
+  modules?: ReadonlyArray<AuditModule>,
 ): Promise<AuditReport> {
   const auditorInput: AuditorInput = {
     chapterNumber: input.chapter,
@@ -3411,6 +3693,7 @@ async function auditChapter(
     currentTruth: pipeline.runtimeState(),
     profile: 'full',
     ...(input.tag !== undefined ? { chapterTag: input.tag } : {}),
+    ...(modules !== undefined && modules.length > 0 ? { modules } : {}),
   }
   return callPipeline(
     () => pipeline.audit(auditorInput, signal) as Promise<AuditReport>,
@@ -3427,6 +3710,7 @@ async function waitForReviseGate(
   currentProposal: unknown,
   continuityAuditDue: boolean,
   continuityPatchGuard?: ReviseGateContinuityPatchGuard,
+  smallCa?: { status: 'fresh' | 'pending' | 'degraded'; conflicts: number },
 ): Promise<GateDecision> {
   return new Promise<GateDecision>((resolve) => {
     pendingReviseGates.set(runId, resolve)
@@ -3442,6 +3726,7 @@ async function waitForReviseGate(
       continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
       ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
       continuityAuditDue,
+      ...(smallCa !== undefined ? { smallCa } : {}),
       // NOTE: vestigial renderer hint — the handler now builds the revise
       // input itself (audit-driven 'auto' mode); the renderer no longer
       // picks a mode. Kept at a contract-valid value; not consumed.
@@ -3678,7 +3963,9 @@ function buildLiveReviseGateSurface(
   currentIndex: number,
   continuityPatchGuard?: ReviseGateContinuityPatchGuard,
 ): RendererEvents['event:revise-gate-pending'] | undefined {
-  if (currentAudit === undefined || currentProposal === undefined) return undefined
+  // Component 5 v3: gate rounds carry no proposal (extract/reconcile are
+  // post-accept 后处理) — the audit alone defines the live gate surface.
+  if (currentAudit === undefined) return undefined
   const view = reviseGateView(rounds, currentIndex)
   const storyConflicts = proposalStoryConflicts(currentProposal)
   const continuityAuditDue = pipeline.isContinuityAuditDue()

@@ -142,7 +142,7 @@ describe("isReleasableDraft", () => {
 });
 
 describe("buildResumeFromCheckpoints", () => {
-  it("reconstructs auditing-retry rehydration + inputs", () => {
+  it("reconstructs auditing-retry rehydration + inputs (v3: no proposal rehydration)", () => {
     const store = new InMemoryRunArchiveStore();
     seedRun(store, "r1");
 
@@ -152,33 +152,55 @@ describe("buildResumeFromCheckpoints", () => {
     expect(resume.targetPhase).toBe("awaiting_audit");
     expect(resume.rehydrate.chapterTitle).toBe("T");
     expect(resume.rehydrate.chapterText).toBe("正文草稿");
-    expect(resume.rehydrate.reconcilerProposal).toMatchObject({ proposalId: "p1" });
+    // Component 5 v3: extract/reconcile re-derive in the post-accept 后处理 —
+    // an auditing retry carries no stale proposal back into the pipeline.
+    expect(resume.rehydrate.reconcilerProposal).toBeUndefined();
     expect(resume.products.memo).toBe("memo text");
     expect(resume.products.chapterTitle).toBe("T");
     expect(resume.products.chapterText).toBe("正文草稿");
   });
 
-  it("uses the latest reconciling checkpoint as the auditing resume proposal", () => {
+  it("an auditing retry needs no extract/reconcile checkpoints (v3 audit-first)", () => {
     const store = new InMemoryRunArchiveStore();
-    seedRun(store, "r1");
-    store.writeCheckpoint("r1", {
-      checkpoint: {
-        runId: "r1",
-        chapter: 12,
-        stage: "reconciling",
-        agent: "reconciler",
-        attempt: 2,
-        status: "completed",
-        productKind: "reconciler-proposal",
-        productRef: "checkpoints/reconciling-attempt-2.json",
-        startedAt: 0,
+    // plan + composer + draft only — no extractor/reconciler checkpoints
+    store.beginRun({
+      runId: "r1b",
+      chapter: 12,
+      bookId: "b1",
+      startedAt: 1000,
+      status: "staged",
+      staged: {
+        reason: "stage-error",
+        phase: "auditing",
+        recoverable: true,
+        availableActions: ["purge", "retry"],
       },
-      productJson: { proposalId: "p2", jsonDelta: { chapter: 12 } },
+      recordingComplete: true,
     });
+    const write = (productKind: string, stage: string, product: unknown) =>
+      store.writeCheckpoint("r1b", {
+        checkpoint: {
+          runId: "r1b",
+          chapter: 12,
+          stage: stage as never,
+          agent: stage,
+          attempt: 1,
+          status: "completed",
+          productKind: productKind as never,
+          productRef: `checkpoints/${stage}-attempt-1.json`,
+          startedAt: 0,
+        },
+        productJson: product,
+      });
+    write("plan", "planning", { body: "memo text" });
+    write("composer-context", "composing", { sources: [], assembledContext: "ctx" });
+    write("chapter-draft", "writing", { chapterTitle: "T", chapterText: "正文草稿" });
 
-    const resume = buildResumeFromCheckpoints(store, "r1", "auditing");
+    const resume = buildResumeFromCheckpoints(store, "r1b", "auditing");
 
-    expect(resume.rehydrate.reconcilerProposal).toMatchObject({ proposalId: "p2" });
+    expect(resume.fromStage).toBe("auditing");
+    expect(resume.rehydrate.chapterText).toBe("正文草稿");
+    expect(resume.rehydrate.reconcilerProposal).toBeUndefined();
   });
 
   it("throws when a required upstream checkpoint is missing", () => {
