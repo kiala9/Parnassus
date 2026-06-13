@@ -27,6 +27,7 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
   const [finalIndex, setFinalIndex] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const cacheRef = useRef<Map<number, BookBibleDraftWithDiff>>(new Map())
+  const [cacheVersion, setCacheVersion] = useState(0)
 
   const refresh = useCallback(async () => {
     if (bookId === null) {
@@ -47,6 +48,11 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
     }
   }, [bookId])
 
+  const bustCache = useCallback((index: number) => {
+    cacheRef.current.delete(index)
+    setCacheVersion((v) => v + 1)
+  }, [])
+
   const openDraft = useCallback(
     async (index: number): Promise<BookBibleDraftWithDiff | null> => {
       if (bookId === null) return null
@@ -56,7 +62,8 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
       if (draft) cacheRef.current.set(index, draft)
       return draft ?? null
     },
-    [bookId],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bookId, cacheVersion],
   )
 
   const requestRevisionReaudit = useCallback(
@@ -80,11 +87,12 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
     if (bookId === null) return
     const offCreated = window.muses?.events.onBookBibleDraftCreated((p) => {
       if (p.bookId !== bookId) return
+      bustCache(p.index)
       void refresh()
     })
     const offAudited = window.muses?.events.onBookBibleDraftAudited((p) => {
       if (p.bookId !== bookId) return
-      cacheRef.current.delete(p.index)  // bust cache so reaudit reflects
+      bustCache(p.index)
       void refresh()
     })
     const offFinalSet = window.muses?.events.onBookBibleFinalSet((p) => {
@@ -93,7 +101,7 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
     })
     const offDeleted = window.muses?.events.onBookBibleDraftDeleted((p) => {
       if (p.bookId !== bookId) return
-      cacheRef.current.delete(p.index)
+      bustCache(p.index)
       void refresh()
     })
     return () => {
