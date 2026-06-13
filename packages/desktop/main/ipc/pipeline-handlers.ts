@@ -2056,6 +2056,10 @@ async function runBookBibleCycleWithAbort(
     const current = requireCurrent(bookId)
     const { summary, pipeline } = current
 
+    if (kind === 'bookbible-retry') {
+      pipeline.resetBookBibleForRetry()
+    }
+
     const architectInput: ArchitectInput = {
       bookTitle: summary.bookTitle,
       genre: summary.genre,

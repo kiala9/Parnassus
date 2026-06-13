@@ -50,6 +50,7 @@ import {
   continuityBlockingIssues,
   isContinuitySettled,
   isBlankBook,
+  emptyRuntimeState,
   validateContinuityInterval,
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
@@ -3538,6 +3539,29 @@ export class Pipeline {
     });
 
     return newState;
+  }
+
+  /**
+   * Reset the bookBible to blank so the Architect can be re-run.
+   * Only allowed when chapter === 0 (no writing has started).
+   * Used by the Workshop retry flow: user selected a final, wants
+   * to try again — the pipeline must return to blank-book state
+   * so createBook() accepts the call.
+   */
+  resetBookBibleForRetry(): void {
+    if (this.chapter() > 0) {
+      throw new Error(
+        `Pipeline.resetBookBibleForRetry: bookBible is locked after chapter 1 starts (current chapter: ${this.chapter()})`,
+      );
+    }
+    if (isBlankBook(this.state)) return;
+    const blank = emptyRuntimeState();
+    this.state = {
+      ...this.state,
+      bookBible: blank.bookBible,
+      hooks: [],
+    };
+    this.pendingBookBible = undefined;
   }
 
   /** Reject the pending book bible. State stays blank. */
