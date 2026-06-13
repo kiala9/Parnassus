@@ -83,6 +83,9 @@ declare global {
           input: IpcRequest['pipeline:save-manual-bookbible-edit'],
         ) => Promise<IpcResponse['pipeline:save-manual-bookbible-edit']>
         requestRevisionReaudit: (bookId: string, childDraftIndex: number) => Promise<void>
+        streamArchitectCycle: (bookId: string, reviewFeedback?: string) => Promise<{ draftIndex: number }>
+        resumeArchitect: (bookId: string, draftIndex: number) => Promise<{ draftIndex: number }>
+        discardGeneratingDraft: (bookId: string, draftIndex: number) => Promise<void>
         reauditDraft: (bookId: string, draftIndex: number) => Promise<void>
         setBookBibleFinal: (
           bookId: string,
@@ -354,6 +357,7 @@ declare global {
         onBookBibleDraftDeleted: (
           cb: (p: RendererEvents['event:bookbible-draft-deleted']) => void,
         ) => () => void
+        onBookBibleSectionCompleted: (cb: (p: { bookId: string; index: number; field: string }) => void) => () => void
         onBookFilesChanged: (
           cb: (p: RendererEvents['event:book-files-changed']) => void,
         ) => () => void

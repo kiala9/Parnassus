@@ -104,6 +104,30 @@ const api = {
         bookId,
         childDraftIndex,
       } satisfies IpcRequest['pipeline:request-revision-reaudit']),
+    streamArchitectCycle: (
+      bookId: string,
+      reviewFeedback?: string,
+    ): Promise<IpcResponse['pipeline:stream-architect-cycle']> =>
+      ipcRenderer.invoke('pipeline:stream-architect-cycle', {
+        bookId,
+        reviewFeedback,
+      } satisfies IpcRequest['pipeline:stream-architect-cycle']),
+    resumeArchitect: (
+      bookId: string,
+      draftIndex: number,
+    ): Promise<IpcResponse['pipeline:resume-architect']> =>
+      ipcRenderer.invoke('pipeline:resume-architect', {
+        bookId,
+        draftIndex,
+      } satisfies IpcRequest['pipeline:resume-architect']),
+    discardGeneratingDraft: (
+      bookId: string,
+      draftIndex: number,
+    ): Promise<IpcResponse['pipeline:discard-generating-draft']> =>
+      ipcRenderer.invoke('pipeline:discard-generating-draft', {
+        bookId,
+        draftIndex,
+      } satisfies IpcRequest['pipeline:discard-generating-draft']),
     reauditDraft: (
       bookId: string,
       draftIndex: number,
@@ -597,6 +621,9 @@ const api = {
     onBookBibleDraftDeleted: (
       cb: (p: RendererEvents['event:bookbible-draft-deleted']) => void,
     ): (() => void) => subscribe('event:bookbible-draft-deleted', cb),
+    onBookBibleSectionCompleted: (
+      cb: (p: RendererEvents['event:bookbible-section-completed']) => void,
+    ): (() => void) => subscribe('event:bookbible-section-completed', cb),
     onBookFilesChanged: (
       cb: (p: RendererEvents['event:book-files-changed']) => void,
     ): (() => void) => subscribe('event:book-files-changed', cb),
