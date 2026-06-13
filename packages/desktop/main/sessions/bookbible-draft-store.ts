@@ -118,8 +118,16 @@ export class BookBibleDraftStore {
         for (const field of FIELDS) {
           sectionProgress[field] = progress.sections[field].status
         }
+        const output = { ...draft.architectOutput }
+        for (const field of FIELDS) {
+          const sec = progress.sections[field]
+          if (sec.content) {
+            output[field] = sec.content
+          }
+        }
         return {
           ...draft,
+          architectOutput: output,
           sectionProgress,
           ...(progress.stalled === true ? { stalled: true } : {}),
         }

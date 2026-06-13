@@ -2233,7 +2233,11 @@ interface ArchitectSectionCheckpoint {
 
 interface ArchitectSectionCallbacks {
   readonly onSectionComplete: (checkpoint: ArchitectSectionCheckpoint) => void
-  readonly onPartialUpdate: (field: ArchitectField, buffer: string) => void
+  readonly onPartialUpdate: (
+    field: ArchitectField,
+    buffer: string,
+    options?: { force?: boolean },
+  ) => void
 }
 
 async function runStreamingArchitectCycle(
@@ -2289,16 +2293,25 @@ async function runStreamingArchitectCycle(
       ...(reviewFeedback ? { reviewFeedback } : {}),
     }
 
-    const architectOutput = requireArchitectOutput(
-      await pipeline.streamArchitect(
-        architectInput,
-        callbacks,
-        undefined,
-        signal,
-      ),
-    )
+    let architectOutput: BookBibleDraftContent
+    try {
+      architectOutput = requireArchitectOutput(
+        await pipeline.streamArchitect(
+          architectInput,
+          callbacks,
+          undefined,
+          signal,
+        ),
+      )
+    } catch (error) {
+      if (isPipelineAbortError(error) || abortedRunIds.has(runId)) {
+        markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
+      }
+      throw error
+    }
 
     if (abortedRunIds.has(runId)) {
+      markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
       return { draftIndex }
     }
 
@@ -2375,22 +2388,32 @@ async function runResumingArchitectCycle(
       : ''
 
     const architectOutput = requireArchitectOutput(
-      await pipeline.streamArchitect(
-        architectInput,
-        callbacks,
-        {
-          prefill: buildResumePrefill(progress.sections),
-          resumeState: {
-            alreadyComplete,
-            activeField,
-            activeBuffer,
-          },
-        },
-        signal,
-      ),
+      await (async () => {
+        try {
+          return await pipeline.streamArchitect(
+            architectInput,
+            callbacks,
+            {
+              prefill: buildResumePrefill(progress.sections),
+              resumeState: {
+                alreadyComplete,
+                activeField,
+                activeBuffer,
+              },
+            },
+            signal,
+          )
+        } catch (error) {
+          if (isPipelineAbortError(error) || abortedRunIds.has(runId)) {
+            markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
+          }
+          throw error
+        }
+      })(),
     )
 
     if (abortedRunIds.has(runId)) {
+      markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
       return { draftIndex }
     }
 
@@ -2418,6 +2441,23 @@ async function runResumingArchitectCycle(
 
     return { draftIndex }
   }, options)
+}
+
+function markGeneratingDraftStalledAndRefresh(
+  bookRoot: string,
+  bookId: string,
+  draftIndex: number,
+  broadcaster: typeof broadcast,
+): void {
+  const draft = bookBibleDraftStore.read(bookRoot, draftIndex)
+  if (!draft || draft.status !== 'generating') return
+  const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
+  if (!progress) return
+  bookBibleDraftStore.updateProgress(bookRoot, draftIndex, { stalled: true })
+  broadcaster(null, 'event:bookbible-draft-created', {
+    bookId,
+    index: draftIndex,
+  })
 }
 
 function buildArchitectProgressCallbacks(
@@ -2450,9 +2490,9 @@ function buildArchitectProgressCallbacks(
         field: checkpoint.field,
       })
     },
-    onPartialUpdate: (field, buffer) => {
+    onPartialUpdate: (field, buffer, options) => {
       const now = Date.now()
-      if (now - lastPartialWriteMs <= 5000) return
+      if (!options?.force && now - lastPartialWriteMs <= 5000) return
       lastPartialWriteMs = now
       const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
       if (!progress) return

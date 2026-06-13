@@ -126,11 +126,7 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
   const handleRetry = async () => {
     dispatch({ type: 'START_RUN', submode: 'retry', label: '再次起草中（约 30-60s）' })
     try {
-      const latestAuditedDraft = drafts.find((d) => d.auditTotalScore !== undefined)
-      const r = await window.muses?.pipeline.streamArchitectCycle(
-        bookId,
-        latestAuditedDraft ? `上一轮总分 ${latestAuditedDraft.auditTotalScore}` : undefined,
-      )
+      const r = await window.muses?.pipeline.streamArchitectCycle(bookId)
       if (r && r.draftIndex !== -1) {
         dispatch({ type: 'RUN_OK', newActiveIndex: r.draftIndex })
       } else {

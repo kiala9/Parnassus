@@ -7,7 +7,7 @@ export interface SectionCheckpoint {
 
 export interface SectionBoundaryDetectorCallbacks {
   onSectionComplete: (checkpoint: SectionCheckpoint) => void
-  onPartialUpdate: (field: EditableField, buffer: string) => void
+  onPartialUpdate: (field: EditableField, buffer: string, options?: { force?: boolean }) => void
 }
 
 export interface ResumeState {
@@ -68,7 +68,7 @@ export class SectionBoundaryDetector {
     if (this.activeField !== null) {
       const content = this.sectionBuffer.trim()
       if (!this.skipFields.has(this.activeField)) {
-        this.cb.onPartialUpdate(this.activeField, content)
+        this.cb.onPartialUpdate(this.activeField, content, { force: true })
       }
       this.activeField = null
       this.sectionBuffer = ''

@@ -206,6 +206,9 @@ describe('BookBibleDraftStore', () => {
         bookRules: 'empty',
         pendingHooks: 'empty',
       })
+      expect(draft!.architectOutput.storyFrame).toBe('Full frame')
+      expect(draft!.architectOutput.volumeMap).toBe('Half map')
+      expect(draft!.architectOutput.roles).toBe('roles-1')
     })
 
     it('foldProgress refuses when any section is incomplete', () => {

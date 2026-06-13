@@ -3354,6 +3354,11 @@ export class Pipeline {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const phase = this.sm.phase();
+    if (phase !== "idle" && phase !== "completed") {
+      throw new Error(
+        `pipeline.streamArchitect: only allowed at idle/completed, current phase is ${phase}`,
+      );
+    }
     const handler = this.registry.get("architect") as
       | {
           invokeStreaming(

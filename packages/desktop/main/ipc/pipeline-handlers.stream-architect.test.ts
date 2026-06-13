@@ -14,7 +14,7 @@ type RegisteredHandler = (
 
 type StreamCallbacks = {
   onSectionComplete: (checkpoint: { field: keyof BookBibleDraftContent; content: string }) => void
-  onPartialUpdate: (field: keyof BookBibleDraftContent, buffer: string) => void
+  onPartialUpdate: (field: keyof BookBibleDraftContent, buffer: string, _options?: { force?: boolean }) => void
 }
 
 const electronState = vi.hoisted(() => ({
@@ -192,9 +192,15 @@ describe('pipeline:stream-architect-cycle', () => {
     const draft = bookBibleDraftStore.read(tmp, 1)
     const progress = bookBibleDraftStore.readProgress(tmp, 1)
     expect(draft?.status).toBe('generating')
+    expect(draft?.stalled).toBe(true)
+    expect(draft?.architectOutput.storyFrame).toBe('Frame')
     expect(progress?.sections.storyFrame.status).toBe('complete')
     expect(progress?.sections.volumeMap.status).toBe('partial')
     expect(progress?.rawPartial).toBe('Half map')
+    expect(fakeBroadcast).toHaveBeenCalledWith(null, 'event:bookbible-draft-created', {
+      bookId: 'book-1',
+      index: 1,
+    })
   })
 
   it('refuses when a generating draft already exists', async () => {
