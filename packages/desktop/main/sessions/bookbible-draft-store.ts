@@ -19,6 +19,45 @@ export type DraftStatus =
   | 'final'          // selected as the bookBible
   | 'superseded'     // was final, then user swapped to another draft
 
+export type SectionStatus = 'empty' | 'partial' | 'complete'
+type EditableField = 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+
+export interface DraftProgressSection {
+  status: SectionStatus
+  content: string
+  completedAt?: string
+}
+
+export interface DraftProgress {
+  runId: string
+  draftIndex: number
+  startedAt: string
+  updatedAt: string
+  sections: Record<EditableField, DraftProgressSection>
+  activeField: EditableField | null
+  rawPartial: string
+  trimmedPartial: string
+  stalled?: boolean
+}
+
+function emptyProgressSections(): Record<EditableField, DraftProgressSection> {
+  return {
+    storyFrame: { status: 'empty', content: '' },
+    volumeMap: { status: 'empty', content: '' },
+    roles: { status: 'empty', content: '' },
+    bookRules: { status: 'empty', content: '' },
+    pendingHooks: { status: 'empty', content: '' },
+  }
+}
+
+const FIELDS: readonly EditableField[] = [
+  'storyFrame',
+  'volumeMap',
+  'roles',
+  'bookRules',
+  'pendingHooks',
+]
+
 export interface BookBibleDraft {
   index: number
   architectOutput: BookBibleDraftContent
@@ -26,6 +65,8 @@ export interface BookBibleDraft {
   status: DraftStatus
   createdAt: string  // ISO
   parentIndex?: number  // set iff status was 'manual-edit' at creation
+  sectionProgress?: Record<EditableField, SectionStatus>
+  stalled?: boolean
 }
 
 export interface BookBibleDraftIndex {
@@ -70,7 +111,20 @@ export class BookBibleDraftStore {
     if (!existsSync(path)) return null
     try {
       const raw = readFileSync(path, 'utf-8')
-      return JSON.parse(raw) as BookBibleDraft
+      const draft = JSON.parse(raw) as BookBibleDraft
+      const progress = this.readProgress(bookRoot, index)
+      if (progress && draft.status === 'generating') {
+        const sectionProgress = {} as Record<EditableField, SectionStatus>
+        for (const field of FIELDS) {
+          sectionProgress[field] = progress.sections[field].status
+        }
+        return {
+          ...draft,
+          sectionProgress,
+          ...(progress.stalled === true ? { stalled: true } : {}),
+        }
+      }
+      return draft
     } catch {
       return null
     }
@@ -202,7 +256,98 @@ export class BookBibleDraftStore {
     } satisfies BookBibleDraftIndex)
   }
 
+  // ─── Sidecar (streaming progress) ────────────────────────────────────
+
+  createProgress(bookRoot: string, draftIndex: number, runId: string): DraftProgress {
+    const now = new Date().toISOString()
+    const progress: DraftProgress = {
+      runId,
+      draftIndex,
+      startedAt: now,
+      updatedAt: now,
+      sections: emptyProgressSections(),
+      activeField: null,
+      rawPartial: '',
+      trimmedPartial: '',
+    }
+    this.atomicWriteJson(this.progressPathFor(bookRoot, draftIndex), progress)
+    return progress
+  }
+
+  readProgress(bookRoot: string, draftIndex: number): DraftProgress | null {
+    const path = this.progressPathFor(bookRoot, draftIndex)
+    if (!existsSync(path)) return null
+    try {
+      return JSON.parse(readFileSync(path, 'utf-8')) as DraftProgress
+    } catch {
+      return null
+    }
+  }
+
+  updateProgress(bookRoot: string, draftIndex: number, patch: Partial<DraftProgress>): void {
+    const existing = this.readProgress(bookRoot, draftIndex)
+    if (!existing) return
+    const updated = { ...existing, ...patch, updatedAt: new Date().toISOString() }
+    const path = this.progressPathFor(bookRoot, draftIndex)
+    const tmp = `${path}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(tmp, `${JSON.stringify(updated, null, 2)}\n`, 'utf-8')
+    renameSync(tmp, path)
+  }
+
+  foldProgress(bookRoot: string, draftIndex: number): void {
+    const progress = this.readProgress(bookRoot, draftIndex)
+    if (!progress) return
+    const draft = this.read(bookRoot, draftIndex)
+    if (!draft) return
+
+    const incomplete = FIELDS.filter((field) => progress.sections[field].status !== 'complete')
+    if (incomplete.length > 0) {
+      throw new Error(
+        `foldProgress: refusing to fold - sections not complete: ${incomplete.join(', ')}`,
+      )
+    }
+
+    this.write(bookRoot, {
+      ...draft,
+      architectOutput: {
+        ...draft.architectOutput,
+        storyFrame: progress.sections.storyFrame.content,
+        volumeMap: progress.sections.volumeMap.content,
+        roles: progress.sections.roles.content,
+        bookRules: progress.sections.bookRules.content,
+        pendingHooks: progress.sections.pendingHooks.content,
+      },
+      status: 'pending',
+    })
+
+    this.deleteProgress(bookRoot, draftIndex)
+  }
+
+  reconcileOnStartup(bookRoot: string): number[] {
+    const dir = join(bookRoot, '.swarm', 'bookbible-drafts')
+    if (!existsSync(dir)) return []
+    const stalled: number[] = []
+    for (const file of readdirSync(dir)) {
+      const match = file.match(/^draft-(\d+)\.progress\.json$/)
+      if (!match) continue
+      const index = parseInt(match[1]!, 10)
+      stalled.push(index)
+      this.updateProgress(bookRoot, index, { stalled: true })
+    }
+    return stalled.sort((a, b) => a - b)
+  }
+
+  deleteProgress(bookRoot: string, draftIndex: number): void {
+    const path = this.progressPathFor(bookRoot, draftIndex)
+    if (existsSync(path)) unlinkSync(path)
+  }
+
   // ─── Internals ────────────────────────────────────────────────────────
+
+  private progressPathFor(bookRoot: string, index: number): string {
+    return join(bookRoot, '.swarm', 'bookbible-drafts', `draft-${index}.progress.json`)
+  }
 
   private draftPathFor(bookRoot: string, index: number): string {
     return join(bookRoot, '.swarm', 'bookbible-drafts', `draft-${index}.json`)

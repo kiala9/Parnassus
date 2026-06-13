@@ -160,5 +160,114 @@ describe('BookBibleDraftStore', () => {
       expect(() => store.deletePending(tmp, 1)).toThrow(/non-pending/)
     })
   })
-})
 
+  describe('Sidecar (DraftProgress)', () => {
+    it('createProgress + readProgress round-trip', () => {
+      store.write(tmp, makeDraft(1, { status: 'generating' }))
+      const p = store.createProgress(tmp, 1, 'run-abc')
+      expect(p.runId).toBe('run-abc')
+      expect(p.sections.storyFrame.status).toBe('empty')
+
+      const read = store.readProgress(tmp, 1)
+      expect(read).not.toBeNull()
+      expect(read!.draftIndex).toBe(1)
+    })
+
+    it('updateProgress merges and uses unique tmp', () => {
+      store.write(tmp, makeDraft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'run-abc')
+      store.updateProgress(tmp, 1, {
+        activeField: 'storyFrame',
+        rawPartial: 'half content',
+      })
+      const read = store.readProgress(tmp, 1)
+      expect(read!.activeField).toBe('storyFrame')
+      expect(read!.rawPartial).toBe('half content')
+    })
+
+    it('read hydrates sectionProgress from sidecar', () => {
+      store.write(tmp, makeDraft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'run-abc')
+      store.updateProgress(tmp, 1, {
+        sections: {
+          storyFrame: { status: 'complete', content: 'Full frame' },
+          volumeMap: { status: 'partial', content: 'Half map' },
+          roles: { status: 'empty', content: '' },
+          bookRules: { status: 'empty', content: '' },
+          pendingHooks: { status: 'empty', content: '' },
+        },
+      })
+
+      const draft = store.read(tmp, 1)
+      expect(draft!.sectionProgress).toEqual({
+        storyFrame: 'complete',
+        volumeMap: 'partial',
+        roles: 'empty',
+        bookRules: 'empty',
+        pendingHooks: 'empty',
+      })
+    })
+
+    it('foldProgress refuses when any section is incomplete', () => {
+      store.write(tmp, makeDraft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'run-abc')
+      store.updateProgress(tmp, 1, {
+        sections: {
+          storyFrame: { status: 'complete', content: 'Full frame', completedAt: '2026-06-14T00:00:00Z' },
+          volumeMap: { status: 'complete', content: 'Full map', completedAt: '2026-06-14T00:01:00Z' },
+          roles: { status: 'partial', content: 'Half roles' },
+          bookRules: { status: 'empty', content: '' },
+          pendingHooks: { status: 'empty', content: '' },
+        },
+      })
+
+      expect(() => store.foldProgress(tmp, 1)).toThrow(/sections not complete/)
+      expect(store.read(tmp, 1)!.status).toBe('generating')
+      expect(store.readProgress(tmp, 1)).not.toBeNull()
+    })
+
+    it('foldProgress copies complete sections into draft and deletes sidecar', () => {
+      store.write(tmp, makeDraft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'run-abc')
+      store.updateProgress(tmp, 1, {
+        sections: {
+          storyFrame: { status: 'complete', content: 'Full frame', completedAt: '2026-06-14T00:00:00Z' },
+          volumeMap: { status: 'complete', content: 'Full map', completedAt: '2026-06-14T00:01:00Z' },
+          roles: { status: 'complete', content: 'Full roles', completedAt: '2026-06-14T00:02:00Z' },
+          bookRules: { status: 'complete', content: 'Full rules', completedAt: '2026-06-14T00:03:00Z' },
+          pendingHooks: { status: 'complete', content: 'Full hooks', completedAt: '2026-06-14T00:04:00Z' },
+        },
+      })
+      store.foldProgress(tmp, 1)
+
+      const draft = store.read(tmp, 1)
+      expect(draft!.architectOutput.storyFrame).toBe('Full frame')
+      expect(draft!.architectOutput.volumeMap).toBe('Full map')
+      expect(draft!.architectOutput.roles).toBe('Full roles')
+      expect(draft!.architectOutput.bookRules).toBe('Full rules')
+      expect(draft!.architectOutput.pendingHooks).toBe('Full hooks')
+      expect(draft!.status).toBe('pending')
+      expect(store.readProgress(tmp, 1)).toBeNull()
+    })
+
+    it('reconcileOnStartup finds orphaned progress files and marks drafts stalled', () => {
+      store.write(tmp, makeDraft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'run-abc')
+      store.write(tmp, makeDraft(2, { status: 'generating' }))
+      store.createProgress(tmp, 2, 'run-def')
+
+      const stalled = store.reconcileOnStartup(tmp)
+      expect(stalled).toEqual([1, 2])
+      expect(store.read(tmp, 1)!.stalled).toBe(true)
+      expect(store.read(tmp, 2)!.stalled).toBe(true)
+    })
+
+    it('deleteProgress removes sidecar file', () => {
+      store.write(tmp, makeDraft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'run-abc')
+      expect(store.readProgress(tmp, 1)).not.toBeNull()
+      store.deleteProgress(tmp, 1)
+      expect(store.readProgress(tmp, 1)).toBeNull()
+    })
+  })
+})
