@@ -16,6 +16,7 @@ function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
 
 function statusBadge(status: DraftSummary['status']): ReactNode {
   switch (status) {
+    case 'generating': return <span className="aw-spinner aw-spinner-chip" aria-hidden />
     case 'manual-edit': return <IconEdit size={10} />
     case 'final': return <IconCheck size={10} />
     case 'superseded': return <IconX size={10} />

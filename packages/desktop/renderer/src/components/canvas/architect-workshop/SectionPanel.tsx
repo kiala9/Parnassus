@@ -31,11 +31,12 @@ export interface SectionPanelProps {
   collapsed: boolean
   onToggleCollapse: (field: EditableField) => void
   disabled: boolean
+  sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
 }
 
 export function SectionPanel({
   field, value, isEditing, editValue, onEditChange,
-  onToggleEdit, collapsed, onToggleCollapse, disabled,
+  onToggleEdit, collapsed, onToggleCollapse, disabled, sectionStatus,
 }: SectionPanelProps) {
   return (
     <section className="aw-section">
@@ -71,7 +72,7 @@ export function SectionPanel({
             spellCheck={false}
           />
         ) : (
-          <div className="aw-section-content">
+          <div className={`aw-section-content${sectionStatus === 'partial' ? ' aw-section-partial' : ''}`}>
             {field === 'roles' ? (
               <RolesView raw={value} />
             ) : field === 'bookRules' ? (
@@ -79,6 +80,7 @@ export function SectionPanel({
             ) : (
               <PlainSectionView raw={value} />
             )}
+            {sectionStatus === 'partial' && <span className="aw-section-partial-label">(未完成)</span>}
           </div>
         )
       )}

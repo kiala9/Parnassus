@@ -49,6 +49,10 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
     storyFrame: false, volumeMap: false, roles: false, bookRules: false, pendingHooks: false,
   })
 
+  const [sectionProgress, setSectionProgress] = useState<
+    Record<string, 'empty' | 'partial' | 'complete'> | null
+  >(null)
+
   useEffect(() => {
     if (loading) return
     if (state.mode !== 'idle') return
@@ -59,7 +63,7 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
   useEffect(() => {
     if (state.mode !== 'bootstrapping') return
     let cancelled = false
-    window.muses?.pipeline.bootstrapArchitectCycle(bookId)
+    window.muses?.pipeline.streamArchitectCycle(bookId)
       .then((r) => {
         if (!cancelled && r && r.draftIndex !== -1) {
           dispatch({ type: 'BOOTSTRAP_OK', draftIndex: r.draftIndex })
@@ -109,13 +113,24 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
         dispatch({ type: 'SELECT_DRAFT', index: p.index })
       }
     })
-    return () => { offEnded?.(); offCreated?.() }
+    const offSection = window.muses?.events.onBookBibleSectionCompleted((p) => {
+      if (p.bookId !== bookId) return
+      setSectionProgress((prev) => ({
+        ...(prev ?? {}),
+        [p.field]: 'complete',
+      }))
+    })
+    return () => { offEnded?.(); offCreated?.(); offSection?.() }
   }, [bookId, state.mode])
 
   const handleRetry = async () => {
     dispatch({ type: 'START_RUN', submode: 'retry', label: '再次起草中（约 30-60s）' })
     try {
-      const r = await window.muses?.pipeline.retryArchitect(bookId)
+      const latestAuditedDraft = drafts.find((d) => d.auditTotalScore !== undefined)
+      const r = await window.muses?.pipeline.streamArchitectCycle(
+        bookId,
+        latestAuditedDraft ? `上一轮总分 ${latestAuditedDraft.auditTotalScore}` : undefined,
+      )
       if (r && r.draftIndex !== -1) {
         dispatch({ type: 'RUN_OK', newActiveIndex: r.draftIndex })
       } else {
@@ -205,6 +220,23 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
     }
   }
 
+  const handleResume = async () => {
+    if (!activeIndex) return
+    dispatch({ type: 'RESUME_ARCHITECT', draftIndex: activeIndex })
+    try {
+      const r = await window.muses?.pipeline.resumeArchitect(bookId, activeIndex)
+      if (r) dispatch({ type: 'RESUME_OK', draftIndex: r.draftIndex })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      dispatch({ type: 'RESUME_FAIL', error: msg })
+    }
+  }
+
+  const handleDiscard = async () => {
+    if (!activeIndex) return
+    await window.muses?.pipeline.discardGeneratingDraft(bookId, activeIndex)
+  }
+
   const isRunning = state.mode === 'running' || state.mode === 'bootstrapping'
   const isEditing = state.mode === 'editing'
   const errorMsg = (state.mode === 'viewing' ? state.error : null)
@@ -215,6 +247,15 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
     EDITABLE_FIELDS.some((f) =>
       state.editingFields.includes(f) && state.editDraft[f] !== activeDraft.architectOutput[f]
     )
+
+  const stalledDraft = activeDraft?.status === 'generating' && activeDraft.stalled && state.mode === 'viewing'
+    ? activeDraft
+    : null
+
+  const countCompleteSections = (draft: BookBibleDraftWithDiff) => {
+    if (!draft.sectionProgress) return 0
+    return Object.values(draft.sectionProgress).filter((s) => s === 'complete').length
+  }
 
   return (
     <div className="aw-workshop">
@@ -255,7 +296,10 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
       )}
 
       {(state.mode === 'bootstrapping' || (state.mode === 'running' && (state.submode === 'retry' || state.submode === 'reaudit'))) && (
-        <WorkshopProgress fallbackLabel={state.mode === 'running' ? state.label : 'Architect 起草中（约 30-60s）'} />
+        <WorkshopProgress
+          fallbackLabel={state.mode === 'running' ? state.label : 'Architect 起草中（约 30-60s）'}
+          sectionProgress={sectionProgress ?? undefined}
+        />
       )}
       
       {state.mode === 'running' && state.submode !== 'retry' && state.submode !== 'reaudit' && (
@@ -274,6 +318,20 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
         </div>
       )}
 
+      {stalledDraft && (
+        <div className="aw-stalled-card">
+          <p>草稿 {stalledDraft.index} 生成中断（{countCompleteSections(stalledDraft)}/5 section）</p>
+          <div className="aw-stalled-actions">
+            <button className="aw-btn aw-btn-primary" onClick={handleResume}>
+              继续生成
+            </button>
+            <button className="aw-btn" onClick={handleDiscard}>
+              放弃此稿
+            </button>
+          </div>
+        </div>
+      )}
+
       {activeDraft && (
         <div className="aw-body">
           <div className="aw-draft-viewer">
@@ -282,6 +340,7 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
                 key={field}
                 field={field}
                 value={activeDraft.architectOutput[field]}
+                sectionStatus={activeDraft.status === 'generating' ? activeDraft.sectionProgress?.[field] : undefined}
                 isEditing={state.mode === 'editing' && state.editingFields.includes(field)}
                 editValue={state.mode === 'editing' ? state.editDraft[field] : null}
                 onEditChange={(f, v) => {

@@ -4,9 +4,19 @@ import { IconCheck, IconX } from '../../icons'
 
 export interface WorkshopProgressProps {
   fallbackLabel: string | null
+  sectionProgress?: Record<string, 'empty' | 'partial' | 'complete'> | undefined
 }
 
-export function WorkshopProgress({ fallbackLabel }: WorkshopProgressProps) {
+const SECTION_LABELS: Record<string, string> = {
+  storyFrame: '世界设定',
+  volumeMap: '卷纲',
+  roles: '角色',
+  bookRules: '规则',
+  pendingHooks: '伏笔',
+}
+const SECTION_ORDER = ['storyFrame', 'volumeMap', 'roles', 'bookRules', 'pendingHooks'] as const
+
+export function WorkshopProgress({ fallbackLabel, sectionProgress }: WorkshopProgressProps) {
   const run = useBookBibleRun()
 
   const [aborting, setAborting] = useState(false)
@@ -52,6 +62,24 @@ export function WorkshopProgress({ fallbackLabel }: WorkshopProgressProps) {
             <span className="aw-progress-step-label">
               ① Architect 起草
             </span>
+            {sectionProgress && (
+              <div className="aw-progress-sections">
+                {SECTION_ORDER.map((field) => {
+                  const status = sectionProgress[field] ?? 'empty'
+                  return (
+                    <span
+                      key={field}
+                      className={`aw-progress-section aw-progress-section-${status}`}
+                      title={`${SECTION_LABELS[field]}: ${status === 'complete' ? '完成' : status === 'partial' ? '生成中' : '等待'}`}
+                    >
+                      {status === 'complete' && <IconCheck size={9} />}
+                      {status === 'partial' && <span className="aw-spinner aw-spinner-xs" aria-hidden />}
+                      <span className="aw-progress-section-label">{SECTION_LABELS[field]}</span>
+                    </span>
+                  )
+                })}
+              </div>
+            )}
           </div>
         )}
         <div className={`aw-progress-step ${stage === 'reviewer' ? 'aw-progress-step-active' : ''} ${!isReaudit && stage === 'architect' ? 'aw-progress-step-waiting' : ''}`}>

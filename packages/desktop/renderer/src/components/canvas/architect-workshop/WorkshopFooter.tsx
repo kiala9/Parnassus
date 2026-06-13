@@ -47,6 +47,7 @@ export function WorkshopFooter({
   const isUnauditedManualEdit =
     activeDraft?.status === 'manual-edit' && activeDraft.auditReport === null
   const requiresHold = isUnauditedManualEdit && !isFinal
+  const isGenerating = activeDraft?.status === 'generating'
 
   const [holdProgress, setHoldProgress] = useState(0)
   const holdStartRef = useRef<number | null>(null)
@@ -111,7 +112,7 @@ export function WorkshopFooter({
         <button
           className="aw-btn"
           onClick={onClose}
-          disabled={running}
+          disabled={running || isGenerating}
           title="返回写作（当前最终稿保持不变）"
         >
           <IconX size={13} />
@@ -121,7 +122,7 @@ export function WorkshopFooter({
       <button
         className="aw-btn"
         onClick={onRetry}
-        disabled={running}
+        disabled={running || isGenerating}
         title="重新起草一份新的设定稿"
       >
         <IconRetry size={13} />
@@ -131,7 +132,7 @@ export function WorkshopFooter({
         <button
           className="aw-btn"
           onClick={onRequestReaudit}
-          disabled={running || !(harnessResult?.passed ?? false)}
+          disabled={running || !(harnessResult?.passed ?? false) || isGenerating}
           title={
             harnessResult?.passed
               ? '把修订内容 + 上次反馈送 reviewer 重审（主分盲审 + 修订针对性独立维度）'
@@ -157,7 +158,7 @@ export function WorkshopFooter({
             ? ({ '--hold-progress': `${holdProgress * 100}%` } as React.CSSProperties)
             : undefined
         }
-        disabled={!activeDraft || (running && !requiresHold) || isFinal}
+        disabled={!activeDraft || (running && !requiresHold) || isFinal || isGenerating}
         title={
           requiresHold
             ? '请先申请重审通过；或长按 1.5s 强制 finalize 跳过 audit'

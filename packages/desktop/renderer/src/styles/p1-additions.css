@@ -559,6 +559,40 @@
 .aw-progress-abort:hover:not(:disabled){background:rgba(239,68,68,.1);color:#fca5a5;border-color:rgba(239,68,68,.3)}
 .aw-progress-abort:disabled{opacity:.4;cursor:not-allowed}
 
+/* ── Section-level progress indicators ── */
+.aw-progress-sections{
+  display:flex;gap:10px;margin-top:6px;padding-left:22px;
+  flex-wrap:wrap;
+}
+.aw-progress-section{
+  display:inline-flex;align-items:center;gap:4px;
+  font:400 11px var(--font-sans);color:var(--text-4);
+}
+.aw-progress-section-complete{color:var(--brand)}
+.aw-progress-section-partial{color:var(--text-2)}
+.aw-spinner-xs{width:9px;height:9px;border-width:1.2px}
+.aw-spinner-chip{width:8px;height:8px;border-width:1.2px;border-top-color:var(--brand)}
+.aw-progress-section-label{white-space:nowrap}
+.aw-section-partial{opacity:.7;border-style:dashed}
+.aw-section-partial-label{
+  display:block;margin-top:8px;
+  color:var(--text-4);font:italic 11px var(--font-sans);
+}
+
+/* ── Stalled generating draft ── */
+.aw-stalled-card{
+  margin:16px 28px;padding:18px 20px;
+  border:1px dashed var(--border);border-radius:var(--r-md);
+  background:var(--color-panel-muted);
+  display:flex;flex-direction:column;align-items:center;gap:12px;
+  text-align:center;
+  color:var(--text-3);font:400 13px var(--font-sans);
+}
+.aw-stalled-card p{margin:0}
+.aw-stalled-actions{
+  display:flex;gap:8px;
+}
+
 /* ── Phase 2: Audit panel improvements ── */
 .aw-dim-header{
   display:flex;align-items:flex-start;gap:8px;
