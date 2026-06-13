@@ -94,7 +94,7 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
   }, [activeIndex, activeStatus, activeScore, openDraft])
 
   useEffect(() => {
-    const off = window.muses?.events.onRunEnded((e) => {
+    const offEnded = window.muses?.events.onRunEnded((e) => {
       if (
         e.kind === 'bookbible-bootstrap' ||
         e.kind === 'bookbible-retry' ||
@@ -103,8 +103,14 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
         dispatch({ type: 'BACKEND_RUN_ENDED' })
       }
     })
-    return () => { off?.() }
-  }, [])
+    const offCreated = window.muses?.events.onBookBibleDraftCreated((p) => {
+      if (p.bookId !== bookId) return
+      if (state.mode === 'running' || state.mode === 'bootstrapping') {
+        dispatch({ type: 'SELECT_DRAFT', index: p.index })
+      }
+    })
+    return () => { offEnded?.(); offCreated?.() }
+  }, [bookId, state.mode])
 
   const handleRetry = async () => {
     dispatch({ type: 'START_RUN', submode: 'retry', label: '再次起草中（约 30-60s）' })
