@@ -12,33 +12,33 @@ import {
 const HOLD_DURATION_MS = 1500
 
 export interface WorkshopFooterProps {
-  editing: boolean
+  mode: 'viewing' | 'editing' | 'running'
   running: boolean
   activeDraft: BookBibleDraftWithDiff | null
   activeIndex: number | null
   finalIndex: number | null
   onClose?: () => void
   onRetry: () => void
-  onStartEdit: () => void
   onCancelEdit: () => void
   onSaveEdit: () => void
   onRequestReaudit: () => void
   onSetFinal: () => void
+  hasDirtyFields: boolean
 }
 
 export function WorkshopFooter({
-  editing,
+  mode,
   running,
   activeDraft,
   activeIndex,
   finalIndex,
   onClose,
   onRetry,
-  onStartEdit,
   onCancelEdit,
   onSaveEdit,
   onRequestReaudit,
   onSetFinal,
+  hasDirtyFields,
 }: WorkshopFooterProps) {
   const isFinal = finalIndex !== null && finalIndex === activeIndex
   const isChild = activeDraft?.parentIndex !== undefined
@@ -83,13 +83,13 @@ export function WorkshopFooter({
     rafRef.current = requestAnimationFrame(tick)
   }, [tick])
 
-  if (editing) {
+  if (mode === 'editing') {
     return (
       <footer className="aw-actions">
         <button
           className="aw-btn aw-btn-primary"
           onClick={onSaveEdit}
-          disabled={running}
+          disabled={running || !hasDirtyFields}
         >
           <IconCheck size={13} />
           保存为新稿
@@ -126,15 +126,6 @@ export function WorkshopFooter({
       >
         <IconRetry size={13} />
         Retry
-      </button>
-      <button
-        className="aw-btn"
-        onClick={onStartEdit}
-        disabled={!activeDraft || running}
-        title="基于当前稿手动编辑，保存为新稿"
-      >
-        <IconEdit size={13} />
-        手动编辑
       </button>
       {isUnauditedManualEdit && isChild && (
         <button

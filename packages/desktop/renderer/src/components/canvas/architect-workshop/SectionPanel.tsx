@@ -19,44 +19,65 @@ const SECTION_TITLES: Record<EditableField, string> = {
   pendingHooks: '初始伏笔 (pendingHooks)',
 }
 
+import { IconChevronDown, IconChevronRight, IconEdit, IconX } from '../../icons'
+
 export interface SectionPanelProps {
   field: EditableField
   value: string
-  editing: boolean
+  isEditing: boolean            // this specific section is in edit mode
   editValue: string | null
   onEditChange: (field: EditableField, value: string) => void
+  onToggleEdit: (field: EditableField) => void  // start or cancel edit for this section
+  collapsed: boolean
+  onToggleCollapse: (field: EditableField) => void
   disabled: boolean
 }
 
 export function SectionPanel({
-  field,
-  value,
-  editing,
-  editValue,
-  onEditChange,
-  disabled,
+  field, value, isEditing, editValue, onEditChange,
+  onToggleEdit, collapsed, onToggleCollapse, disabled,
 }: SectionPanelProps) {
   return (
     <section className="aw-section">
-      <h3 className="aw-section-title">{SECTION_TITLES[field]}</h3>
-      {editing && editValue !== null ? (
-        <textarea
-          className="aw-edit-textarea"
-          value={editValue}
-          onChange={(e) => onEditChange(field, e.target.value)}
+      <button
+        className="aw-section-header"
+        onClick={() => onToggleCollapse(field)}
+        aria-expanded={!collapsed}
+      >
+        {collapsed
+          ? <IconChevronRight size={12} />
+          : <IconChevronDown size={12} />}
+        <span className="aw-section-title">{SECTION_TITLES[field]}</span>
+        <button
+          className="aw-section-edit-btn"
+          onClick={(e) => { e.stopPropagation(); onToggleEdit(field) }}
           disabled={disabled}
-          spellCheck={false}
-        />
-      ) : (
-        <div className="aw-section-content">
-          {field === 'roles' ? (
-            <RolesView raw={value} />
-          ) : field === 'bookRules' ? (
-            <BookRulesView raw={value} />
-          ) : (
-            <PlainSectionView raw={value} />
-          )}
-        </div>
+          title={isEditing ? '取消编辑此段' : '编辑此段'}
+          aria-label={isEditing ? `取消编辑 ${field}` : `编辑 ${field}`}
+        >
+          {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
+        </button>
+      </button>
+      {!collapsed && (
+        isEditing && editValue !== null ? (
+          <textarea
+            className="aw-edit-textarea"
+            value={editValue}
+            onChange={(e) => onEditChange(field, e.target.value)}
+            disabled={disabled}
+            spellCheck={false}
+          />
+        ) : (
+          <div className="aw-section-content">
+            {field === 'roles' ? (
+              <RolesView raw={value} />
+            ) : field === 'bookRules' ? (
+              <BookRulesView raw={value} />
+            ) : (
+              <PlainSectionView raw={value} />
+            )}
+          </div>
+        )
       )}
     </section>
   )

@@ -474,6 +474,60 @@
 }
 .aw-btn-primary:hover:not(:disabled){background:var(--brand-hover);border-color:var(--brand-hover)}
 
+/* ── Phase 2: Section header with collapse + per-section edit ── */
+.aw-section-header{
+  display:flex;align-items:center;gap:6px;
+  width:100%;padding:0;margin-bottom:6px;
+  background:transparent;border:none;
+  cursor:pointer;color:var(--text-3);
+  font:600 10.5px var(--font-sans);
+  text-transform:uppercase;letter-spacing:.06em;
+}
+.aw-section-header:hover{color:var(--text-2)}
+.aw-section-edit-btn{
+  margin-left:auto;
+  display:inline-flex;align-items:center;justify-content:center;
+  width:22px;height:22px;
+  background:transparent;border:1px solid transparent;border-radius:var(--r-xs);
+  color:var(--text-4);cursor:pointer;
+  transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease);
+}
+.aw-section-edit-btn:hover:not(:disabled){
+  background:var(--surface-hover);color:var(--text-2);border-color:var(--border);
+}
+.aw-section-edit-btn:disabled{opacity:.3;cursor:not-allowed}
+
+/* ── Phase 2: Staged progress ── */
+.aw-progress{
+  padding:18px 28px;display:flex;align-items:center;gap:14px;
+  color:var(--text-3);font:400 13px var(--font-sans);flex-shrink:0;
+}
+.aw-progress-steps{display:flex;gap:24px;align-items:center}
+.aw-progress-step{
+  display:flex;align-items:center;gap:6px;
+  font:500 12.5px var(--font-sans);color:var(--text-4);
+  transition:color var(--t-fast) var(--ease);
+}
+.aw-progress-step-active{color:var(--text-1)}
+.aw-progress-step-done{color:var(--brand)}
+.aw-progress-step-waiting{color:var(--text-4)}
+.aw-progress-step-icon{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px}
+.aw-spinner-sm{width:12px;height:12px;border-width:1.5px}
+.aw-progress-step-dot{
+  width:6px;height:6px;border-radius:50%;
+  background:var(--text-4);
+}
+.aw-progress-step-active .aw-progress-step-dot{
+  background:var(--brand);
+  box-shadow:0 0 0 3px var(--brand-soft);
+  animation:aw-pulse 1.6s ease infinite;
+}
+.aw-progress-time{
+  margin-left:auto;
+  font:400 11px var(--font-mono);color:var(--text-4);
+  font-variant-numeric:tabular-nums;
+}
+
 /* ─── P2-8: Reaudit harness UI ──────────────────────────────────────── */
 
 .aw-diff-stats-card{

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useReducer } from 'react'
 import type {
   BookBibleDraftEditableContent,
   BookBibleDraftWithDiff,
@@ -7,6 +7,7 @@ import {
   useBookBibleDrafts,
 } from '../../../hooks/use-bookbible-drafts'
 import {
+  IconRetry,
   IconSparkle,
   IconX,
 } from '../../icons'
@@ -15,14 +16,14 @@ import { DraftStrip } from './DraftStrip'
 import { SectionPanel } from './SectionPanel'
 import { AuditPanel } from './AuditPanel'
 import { WorkshopFooter } from './WorkshopFooter'
+import { WorkshopProgress } from './WorkshopProgress'
+import { workshopReducer, initialState, type EditableField } from './workshop-reducer'
 
 export interface ArchitectWorkshopProps {
   onClose?: () => void
   bookId: string
   bookTitle: string
 }
-
-type EditableField = keyof BookBibleDraftEditableContent
 
 const EDITABLE_FIELDS: readonly EditableField[] = [
   'storyFrame',
@@ -40,71 +41,44 @@ function extractEditable(draft: BookBibleDraftWithDiff): BookBibleDraftEditableC
 export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorkshopProps) {
   const { drafts, finalIndex, loading, openDraft, requestRevisionReaudit } =
     useBookBibleDrafts(bookId)
-  const [activeIndex, setActiveIndex] = useState<number | null>(null)
   const [activeDraft, setActiveDraft] = useState<BookBibleDraftWithDiff | null>(null)
-  const [running, setRunning] = useState(false)
-  const [runningLabel, setRunningLabel] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [editing, setEditing] = useState(false)
-  const [editDraft, setEditDraft] = useState<BookBibleDraftEditableContent | null>(null)
-  const [autoBootstrapAttempted, setAutoBootstrapAttempted] = useState(false)
-
-  useEffect(() => {
-    const off = window.muses?.events.onRunEnded((e) => {
-      if (
-        e.kind === 'bookbible-bootstrap' ||
-        e.kind === 'bookbible-retry' ||
-        e.kind === 'bookbible-reaudit'
-      ) {
-        setRunning(false)
-        setRunningLabel(null)
-      }
-    })
-    return () => {
-      off?.()
-    }
-  }, [])
-
-  const guardedRun = useCallback(
-    async (label: string, fn: () => Promise<void>) => {
-      setRunning(true)
-      setRunningLabel(label)
-      setError(null)
-      try {
-        await fn()
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e)
-        if (!msg.toLowerCase().includes('aborted') && !msg.startsWith('PipelineAbortError:')) {
-          setError(msg)
-        }
-      } finally {
-        setRunning(false)
-        setRunningLabel(null)
-      }
-    },
-    [],
-  )
+  
+  const [state, dispatch] = useReducer(workshopReducer, initialState)
+  
+  const [collapsed, setCollapsed] = useState<Record<EditableField, boolean>>({
+    storyFrame: false, volumeMap: false, roles: false, bookRules: false, pendingHooks: false,
+  })
 
   useEffect(() => {
     if (loading) return
-    if (drafts.length > 0) return
-    if (autoBootstrapAttempted) return
-    setAutoBootstrapAttempted(true)
-    void guardedRun('Architect 起草中（约 30-60s）', async () => {
-      const r = await window.muses?.pipeline.bootstrapArchitectCycle(bookId)
-      if (r && r.draftIndex !== -1) setActiveIndex(r.draftIndex)
-    })
-  }, [loading, drafts.length, bookId, autoBootstrapAttempted, guardedRun])
+    if (state.mode !== 'idle') return
+    const newestIndex = drafts.length > 0 ? drafts[drafts.length - 1]!.index : null
+    dispatch({ type: 'DRAFTS_LOADED', finalIndex, newestIndex })
+  }, [loading, drafts, finalIndex, state.mode])
 
   useEffect(() => {
-    if (activeIndex !== null) {
-      if (drafts.some((d) => d.index === activeIndex)) return
-    }
-    if (drafts.length === 0) return
-    const preferred = finalIndex ?? drafts[drafts.length - 1]!.index
-    setActiveIndex(preferred)
-  }, [drafts, finalIndex, activeIndex])
+    if (state.mode !== 'bootstrapping') return
+    let cancelled = false
+    window.muses?.pipeline.bootstrapArchitectCycle(bookId)
+      .then((r) => {
+        if (!cancelled && r && r.draftIndex !== -1) {
+          dispatch({ type: 'BOOTSTRAP_OK', draftIndex: r.draftIndex })
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          const msg = e instanceof Error ? e.message : String(e)
+          if (!msg.toLowerCase().includes('aborted') && !msg.startsWith('PipelineAbortError:')) {
+            dispatch({ type: 'BOOTSTRAP_FAIL', error: msg })
+          } else {
+            dispatch({ type: 'BOOTSTRAP_FAIL', error: '' })
+          }
+        }
+      })
+    return () => { cancelled = true }
+  }, [state.mode, bookId])
 
+  const activeIndex = 'activeIndex' in state ? state.activeIndex : null
   const activeSummary = useMemo(
     () => drafts.find((d) => d.index === activeIndex),
     [drafts, activeIndex],
@@ -113,73 +87,124 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
   const activeScore = activeSummary?.auditTotalScore
 
   useEffect(() => {
-    if (activeIndex === null) {
-      setActiveDraft(null)
-      return
-    }
+    if (activeIndex === null) { setActiveDraft(null); return }
     let cancelled = false
-    void openDraft(activeIndex).then((d) => {
-      if (!cancelled) setActiveDraft(d)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [activeIndex, openDraft, activeStatus, activeScore])
+    void openDraft(activeIndex).then((d) => { if (!cancelled) setActiveDraft(d) })
+    return () => { cancelled = true }
+  }, [activeIndex, activeStatus, activeScore, openDraft])
 
   useEffect(() => {
-    setEditing(false)
-    setEditDraft(null)
-  }, [activeIndex])
-
-  const handleRetry = () =>
-    guardedRun('再次起草中（约 30-60s）', async () => {
-      const r = await window.muses?.pipeline.retryArchitect(bookId)
-      if (r && r.draftIndex !== -1) setActiveIndex(r.draftIndex)
+    const off = window.muses?.events.onRunEnded((e) => {
+      if (
+        e.kind === 'bookbible-bootstrap' ||
+        e.kind === 'bookbible-retry' ||
+        e.kind === 'bookbible-reaudit'
+      ) {
+        dispatch({ type: 'RUN_OK' })
+      }
     })
+    return () => { off?.() }
+  }, [])
 
-  const handleStartEdit = () => {
-    if (!activeDraft) return
-    setEditDraft(extractEditable(activeDraft))
-    setEditing(true)
-    setError(null)
+  const handleRetry = async () => {
+    dispatch({ type: 'START_RUN', submode: 'retry', label: '再次起草中（约 30-60s）' })
+    try {
+      const r = await window.muses?.pipeline.retryArchitect(bookId)
+      if (r && r.draftIndex !== -1) {
+        dispatch({ type: 'RUN_OK', newActiveIndex: r.draftIndex })
+      } else {
+        dispatch({ type: 'RUN_OK' })
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      if (msg.toLowerCase().includes('aborted') || msg.startsWith('PipelineAbortError:')) {
+        dispatch({ type: 'RUN_CANCELLED' })
+      } else {
+        dispatch({ type: 'RUN_FAIL', error: msg })
+      }
+    }
   }
+
+  const handleToggleCollapse = useCallback((field: EditableField) => {
+    setCollapsed((prev) => ({ ...prev, [field]: !prev[field] }))
+  }, [])
+
+  const handleToggleEdit = useCallback((field: EditableField) => {
+    if (state.mode === 'editing') {
+      dispatch({ type: 'TOGGLE_FIELD', field })
+    } else if (state.mode === 'viewing' && activeDraft) {
+      dispatch({
+        type: 'START_EDIT',
+        field,
+        editDraft: extractEditable(activeDraft),
+      })
+      // Auto-expand on edit
+      setCollapsed((prev) => ({ ...prev, [field]: false }))
+    }
+  }, [state.mode, activeDraft])
 
   const handleCancelEdit = () => {
-    setEditing(false)
-    setEditDraft(null)
-    setError(null)
+    dispatch({ type: 'CANCEL_EDIT' })
   }
 
-  const handleSaveEdit = () =>
-    guardedRun('保存为新稿', async () => {
-      if (!editDraft || activeIndex === null) return
+  const handleSaveEdit = async () => {
+    if (state.mode !== 'editing' || activeIndex === null) return
+    const editDraft = state.editDraft
+    dispatch({ type: 'START_RUN', submode: 'saveEdit', label: '保存为新稿' })
+    try {
       const r = await window.muses?.pipeline.saveManualBookBibleEdit({
         bookId,
         fromDraftIndex: activeIndex,
         edited: editDraft,
       })
       if (r) {
-        setActiveIndex(r.draftIndex)
-        setEditing(false)
-        setEditDraft(null)
+        dispatch({ type: 'RUN_OK', newActiveIndex: r.draftIndex })
+      } else {
+        dispatch({ type: 'RUN_OK' })
       }
-    })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      dispatch({ type: 'RUN_FAIL', error: msg })
+    }
+  }
 
-  const handleRequestReaudit = () =>
-    guardedRun('双 reviewer 审核中（主分 fresh + 修订针对性 ~30-60s）', async () => {
-      if (activeIndex === null) return
+  const handleRequestReaudit = async () => {
+    if (activeIndex === null) return
+    dispatch({ type: 'START_RUN', submode: 'reaudit', label: '双 reviewer 审核中（主分 fresh + 修订针对性 ~30-60s）' })
+    try {
       await requestRevisionReaudit(activeIndex)
-    })
+      dispatch({ type: 'RUN_OK' })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      dispatch({ type: 'RUN_FAIL', error: msg })
+    }
+  }
 
-  const handleSetFinal = useCallback(() =>
-    guardedRun('应用设定稿', async () => {
-      if (activeIndex === null) return
-      if (finalIndex !== null && finalIndex !== activeIndex) {
-        if (!window.confirm('确认换稿？bookBible 会被新内容覆盖。')) return
-      }
+  const handleSetFinal = async () => {
+    if (activeIndex === null) return
+    if (finalIndex !== null && finalIndex !== activeIndex) {
+      if (!window.confirm('确认换稿？bookBible 会被新内容覆盖。')) return
+    }
+    dispatch({ type: 'START_RUN', submode: 'setFinal', label: '应用设定稿' })
+    try {
       await window.muses?.pipeline.setBookBibleFinal(bookId, activeIndex)
-    }),
-  [activeIndex, finalIndex, bookId, guardedRun])
+      dispatch({ type: 'RUN_OK' })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      dispatch({ type: 'RUN_FAIL', error: msg })
+    }
+  }
+
+  const isRunning = state.mode === 'running' || state.mode === 'bootstrapping'
+  const isEditing = state.mode === 'editing'
+  const errorMsg = (state.mode === 'viewing' ? state.error : null)
+    ?? (state.mode === 'idle-error' ? state.error : null)
+  const runningLabel = state.mode === 'running' ? state.label : null
+
+  const hasDirtyFields = state.mode === 'editing' && activeDraft !== null &&
+    EDITABLE_FIELDS.some((f) =>
+      state.editingFields.includes(f) && state.editDraft[f] !== activeDraft.architectOutput[f]
+    )
 
   return (
     <div className="aw-workshop">
@@ -198,21 +223,42 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
         <DraftStrip
           drafts={drafts}
           activeIndex={activeIndex}
-          onSelect={setActiveIndex}
+          onSelect={(index) => dispatch({ type: 'SELECT_DRAFT', index })}
         />
       )}
 
-      {running && drafts.length === 0 && (
-        <div className="aw-status">
-          <span className="aw-spinner" aria-hidden />
-          {runningLabel ?? 'Architect 起草中...'}
+      {state.mode === 'idle-error' && (
+        <div className="aw-bootstrap-error">
+          <div className="aw-error" role="alert">
+            {state.error}
+            <button className="aw-error-dismiss" onClick={() => dispatch({ type: 'CLEAR_ERROR' })} aria-label="关闭错误提示">
+              <IconX size={12} />
+            </button>
+          </div>
+          <div className="aw-bootstrap-retry">
+            <p>设定稿生成失败，可以重试</p>
+            <button className="aw-btn aw-btn-primary" onClick={() => dispatch({ type: 'RETRY_BOOTSTRAP' })}>
+              <IconRetry size={13} /> 重新生成
+            </button>
+          </div>
         </div>
       )}
 
-      {error && (
+      {(state.mode === 'bootstrapping' || (state.mode === 'running' && (state.submode === 'retry' || state.submode === 'reaudit'))) && (
+        <WorkshopProgress fallbackLabel={state.mode === 'running' ? state.label : 'Architect 起草中（约 30-60s）'} />
+      )}
+      
+      {state.mode === 'running' && state.submode !== 'retry' && state.submode !== 'reaudit' && (
+        <div className="aw-status">
+          <span className="aw-spinner" aria-hidden />
+          {runningLabel ?? '处理中...'}
+        </div>
+      )}
+
+      {errorMsg && state.mode !== 'idle-error' && (
         <div className="aw-error" role="alert">
-          {error}
-          <button className="aw-error-dismiss" onClick={() => setError(null)} aria-label="关闭错误提示">
+          {errorMsg}
+          <button className="aw-error-dismiss" onClick={() => dispatch({ type: 'CLEAR_ERROR' })} aria-label="关闭错误提示">
             <IconX size={12} />
           </button>
         </div>
@@ -226,20 +272,25 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
                 key={field}
                 field={field}
                 value={activeDraft.architectOutput[field]}
-                editing={editing}
-                editValue={editDraft ? editDraft[field] : null}
+                isEditing={state.mode === 'editing' && state.editingFields.includes(field)}
+                editValue={state.mode === 'editing' ? state.editDraft[field] : null}
                 onEditChange={(f, v) => {
-                  if (editDraft) setEditDraft({ ...editDraft, [f]: v })
+                  if (state.mode === 'editing') {
+                    dispatch({ type: 'UPDATE_EDIT_FIELD', field: f, value: v })
+                  }
                 }}
-                disabled={running}
+                onToggleEdit={handleToggleEdit}
+                collapsed={collapsed[field]}
+                onToggleCollapse={handleToggleCollapse}
+                disabled={isRunning}
               />
             ))}
           </div>
 
-          {!editing && (
+          {!isEditing && (
             <AuditPanel
               draft={activeDraft}
-              running={running}
+              running={isRunning}
               runningLabel={runningLabel}
             />
           )}
@@ -248,18 +299,18 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
 
       {drafts.length > 0 && (
         <WorkshopFooter
-          editing={editing}
-          running={running}
+          mode={state.mode === 'editing' ? 'editing' : (isRunning ? 'running' : 'viewing')}
+          running={isRunning}
           activeDraft={activeDraft}
           activeIndex={activeIndex}
           finalIndex={finalIndex}
           onRetry={handleRetry}
-          onStartEdit={handleStartEdit}
           {...(onClose ? { onClose } : {})}
           onCancelEdit={handleCancelEdit}
           onSaveEdit={handleSaveEdit}
           onRequestReaudit={handleRequestReaudit}
           onSetFinal={handleSetFinal}
+          hasDirtyFields={hasDirtyFields}
         />
       )}
     </div>
