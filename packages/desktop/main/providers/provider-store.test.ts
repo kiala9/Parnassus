@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelEntry, ProviderProfile } from '../../shared/ipc-contract'
 import type { RouterConfig } from '@muses/writing-contracts'
 
@@ -96,6 +96,11 @@ async function loadProviderStore() {
 }
 
 describe('providerStore', () => {
+  beforeAll(async () => {
+    // Warm up the Vite transform cache for heavy dependencies like writing-core
+    try { await import('./provider-store') } catch {}
+  }, 30000)
+
   beforeEach(() => {
     vi.resetModules()
     vi.clearAllMocks()

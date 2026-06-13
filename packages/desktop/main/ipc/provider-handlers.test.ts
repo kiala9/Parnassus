@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, beforeAll } from 'vitest'
 
 // Mock electron + providerStore at module load time
 const mockHandlers = new Map<string, (...args: any[]) => any>()
@@ -72,6 +72,10 @@ vi.mock('../providers/model-fetcher', () => ({
     latencyMs: 100,
   })),
 }))
+
+beforeAll(async () => {
+  try { await import('./provider-handlers') } catch {}
+}, 30000)
 
 beforeEach(() => {
   mockHandlers.clear()
