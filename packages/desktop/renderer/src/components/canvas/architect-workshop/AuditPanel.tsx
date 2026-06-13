@@ -1,7 +1,10 @@
+import { useState } from 'react'
 import type { BookBibleDraftWithDiff, BookBibleReviewResult } from '../../../../../shared/ipc-contract'
 import { checkHarness, type FieldDiffStats } from '../../../../../shared/bookbible-diff'
 import {
   IconCheck,
+  IconChevronDown,
+  IconChevronRight,
   IconEdit,
   IconSparkle,
   IconX,
@@ -27,6 +30,16 @@ export function AuditPanel({ draft, running, runningLabel }: AuditPanelProps) {
     draft.status === 'manual-edit' && draft.auditReport === null
   const revisionRelevance = draft.auditReport?.revisionRelevance
 
+  const [expandedDims, setExpandedDims] = useState<Set<string>>(new Set())
+  const toggleDim = (name: string) => {
+    setExpandedDims((prev) => {
+      const next = new Set(prev)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return next
+    })
+  }
+
   return (
     <aside className="aw-audit-panel">
       {isChild && diffStats && (
@@ -51,26 +64,50 @@ export function AuditPanel({ draft, running, runningLabel }: AuditPanelProps) {
               总分 {draft.auditReport.totalScore}
             </span>
             <span className="aw-audit-overall-verdict">
-              {draft.auditReport.passed && <IconCheck size={12} />}
-              {draft.auditReport.passed ? ' 通过' : '需修改'}
+              {draft.auditReport.passed
+                ? <><IconCheck size={12} /> 通过 — 可以开始写作</>
+                : (() => {
+                    const belowFloor = draft.auditReport.dimensions.find((d) => d.score < 60)
+                    return belowFloor
+                      ? `${belowFloor.name.split('（')[0]} ${belowFloor.score} < 60 及格线`
+                      : `总分 ${draft.auditReport.totalScore} < 80`
+                  })()}
             </span>
           </div>
           <p className="aw-audit-summary">
             {draft.auditReport.overallFeedback}
           </p>
           <div className="aw-audit-dims">
-            {draft.auditReport.dimensions.map((d) => (
-              <div
-                key={d.name}
-                className={`aw-dim aw-dim-${scoreBucket(d.score)}`}
-              >
-                <div className="aw-dim-header">
-                  <span className="aw-dim-name">{d.name}</span>
-                  <span className="aw-dim-score">{d.score}</span>
+            {draft.auditReport.dimensions.map((d) => {
+              const expanded = expandedDims.has(d.name)
+              return (
+                <div
+                  key={d.name}
+                  className={`aw-dim aw-dim-${scoreBucket(d.score)}`}
+                >
+                  <button
+                    className="aw-dim-header"
+                    onClick={() => toggleDim(d.name)}
+                    aria-expanded={expanded}
+                  >
+                    <span className="aw-dim-toggle">
+                      {expanded ? <IconChevronDown size={10} /> : <IconChevronRight size={10} />}
+                    </span>
+                    <span className="aw-dim-name">{d.name}</span>
+                    <span className="aw-dim-bar-track">
+                      <span
+                        className={`aw-dim-bar-fill aw-dim-bar-${scoreBucket(d.score)}`}
+                        style={{ width: `${d.score}%` }}
+                      />
+                    </span>
+                    <span className="aw-dim-score">{d.score}</span>
+                  </button>
+                  {expanded && (
+                    <div className="aw-dim-feedback">{d.feedback}</div>
+                  )}
                 </div>
-                <div className="aw-dim-feedback">{d.feedback}</div>
-              </div>
-            ))}
+              )
+            })}
           </div>
           {revisionRelevance && (
             <section

@@ -320,17 +320,35 @@ describe('workshopReducer', () => {
     })
   })
 
-  describe('BC3 double-dispatch safety', () => {
-    it('RUN_OK when not in running -> no-op', () => {
+  describe('BC3 race: BACKEND_RUN_ENDED + late RUN_OK', () => {
+    const running: WorkshopState = {
+      mode: 'running', submode: 'retry', activeIndex: 1, label: 'test', editDraft: null,
+    }
+
+    it('BACKEND_RUN_ENDED → viewing, then RUN_OK with newActiveIndex updates it', () => {
+      const s1 = reduce(running, { type: 'BACKEND_RUN_ENDED' })
+      expect(s1.mode).toBe('viewing')
+      if (s1.mode === 'viewing') expect(s1.activeIndex).toBe(1)
+
+      const s2 = reduce(s1, { type: 'RUN_OK', newActiveIndex: 3 })
+      if (s2.mode === 'viewing') expect(s2.activeIndex).toBe(3)
+    })
+
+    it('BACKEND_RUN_ENDED → viewing, then RUN_FAIL sets error', () => {
+      const s1 = reduce(running, { type: 'BACKEND_RUN_ENDED' })
+      const s2 = reduce(s1, { type: 'RUN_FAIL', error: 'Timeout' })
+      if (s2.mode === 'viewing') expect(s2.error).toBe('Timeout')
+    })
+
+    it('RUN_OK without newActiveIndex in viewing is no-op', () => {
       const viewing: WorkshopState = { mode: 'viewing', activeIndex: 1, error: null }
       const s = reduce(viewing, { type: 'RUN_OK' })
       expect(s).toEqual(viewing)
     })
 
-    it('RUN_FAIL when not in running -> no-op', () => {
+    it('BACKEND_RUN_ENDED when not running is no-op', () => {
       const viewing: WorkshopState = { mode: 'viewing', activeIndex: 1, error: null }
-      const s = reduce(viewing, { type: 'RUN_FAIL', error: 'stale' })
-      expect(s).toEqual(viewing)
+      expect(reduce(viewing, { type: 'BACKEND_RUN_ENDED' })).toEqual(viewing)
     })
   })
 

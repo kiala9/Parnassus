@@ -477,13 +477,17 @@
 /* ── Phase 2: Section header with collapse + per-section edit ── */
 .aw-section-header{
   display:flex;align-items:center;gap:6px;
-  width:100%;padding:0;margin-bottom:6px;
-  background:transparent;border:none;
+  width:100%;margin-bottom:6px;
+}
+.aw-section-collapse-btn{
+  display:flex;align-items:center;gap:6px;flex:1;
+  padding:0;background:transparent;border:none;
   cursor:pointer;color:var(--text-3);
   font:600 10.5px var(--font-sans);
   text-transform:uppercase;letter-spacing:.06em;
+  text-align:left;
 }
-.aw-section-header:hover{color:var(--text-2)}
+.aw-section-collapse-btn:hover{color:var(--text-2)}
 .aw-section-edit-btn{
   margin-left:auto;
   display:inline-flex;align-items:center;justify-content:center;
@@ -527,6 +531,41 @@
   font:400 11px var(--font-mono);color:var(--text-4);
   font-variant-numeric:tabular-nums;
 }
+
+/* ── Phase 2: Audit panel improvements ── */
+.aw-dim-header{
+  display:flex;align-items:center;gap:8px;
+  width:100%;padding:0;margin-bottom:0;
+  background:transparent;border:none;
+  cursor:pointer;color:inherit;font:inherit;text-align:left;
+}
+.aw-dim-header[aria-expanded="true"]{margin-bottom:6px}
+.aw-dim-toggle{display:inline-flex;align-items:center;color:var(--text-4);flex-shrink:0}
+.aw-dim-bar-track{
+  flex:1;height:4px;
+  background:var(--surface-hover);border-radius:2px;
+  overflow:hidden;min-width:40px;
+}
+.aw-dim-bar-fill{
+  height:100%;border-radius:2px;
+  transition:width .3s var(--ease);
+}
+.aw-dim-bar-red{background:#ef4444}
+.aw-dim-bar-yellow{background:#f97316}
+.aw-dim-bar-green{background:#10b981}
+
+/* ── Phase 2: Bootstrap error recovery ── */
+.aw-bootstrap-error{
+  display:flex;flex-direction:column;gap:16px;
+  padding:24px 28px;flex:1;
+}
+.aw-bootstrap-retry{
+  display:flex;flex-direction:column;align-items:center;gap:12px;
+  padding:32px 24px;
+  text-align:center;
+  color:var(--text-3);font:400 13px var(--font-sans);
+}
+.aw-bootstrap-retry p{margin:0}
 
 /* ─── P2-8: Reaudit harness UI ──────────────────────────────────────── */
 

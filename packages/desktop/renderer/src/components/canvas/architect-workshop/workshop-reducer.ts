@@ -28,6 +28,7 @@ export type WorkshopAction =
   | { type: 'CANCEL_EDIT' }
   | { type: 'START_RUN'; submode: 'retry' | 'reaudit' | 'saveEdit' | 'setFinal'; label: string;
       editDraft?: BookBibleDraftEditableContent | null }
+  | { type: 'BACKEND_RUN_ENDED' }
   | { type: 'RUN_OK'; newActiveIndex?: number }
   | { type: 'RUN_FAIL'; error: string }
   | { type: 'RUN_CANCELLED' }
@@ -130,21 +131,31 @@ export function workshopReducer(state: WorkshopState, action: WorkshopAction): W
       return state
     }
 
-    case 'RUN_OK':
+    case 'BACKEND_RUN_ENDED':
       if (state.mode !== 'running') return state
-      return {
-        mode: 'viewing',
-        activeIndex: action.newActiveIndex ?? state.activeIndex,
-        error: null,
+      return { mode: 'viewing', activeIndex: state.activeIndex, error: null }
+
+    case 'RUN_OK':
+      if (state.mode === 'running') {
+        return {
+          mode: 'viewing',
+          activeIndex: action.newActiveIndex ?? state.activeIndex,
+          error: null,
+        }
       }
+      if (state.mode === 'viewing' && action.newActiveIndex !== undefined) {
+        return { ...state, activeIndex: action.newActiveIndex, error: null }
+      }
+      return state
 
     case 'RUN_FAIL':
-      if (state.mode !== 'running') return state
-      return {
-        mode: 'viewing',
-        activeIndex: state.activeIndex,
-        error: action.error,
+      if (state.mode === 'running') {
+        return { mode: 'viewing', activeIndex: state.activeIndex, error: action.error }
       }
+      if (state.mode === 'viewing') {
+        return { ...state, error: action.error }
+      }
+      return state
 
     case 'RUN_CANCELLED':
       if (state.mode !== 'running') return state

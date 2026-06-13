@@ -39,25 +39,28 @@ export function SectionPanel({
 }: SectionPanelProps) {
   return (
     <section className="aw-section">
-      <button
-        className="aw-section-header"
-        onClick={() => onToggleCollapse(field)}
-        aria-expanded={!collapsed}
-      >
-        {collapsed
-          ? <IconChevronRight size={12} />
-          : <IconChevronDown size={12} />}
-        <span className="aw-section-title">{SECTION_TITLES[field]}</span>
+      <div className="aw-section-header" role="group">
+        <button
+          className="aw-section-collapse-btn"
+          onClick={() => onToggleCollapse(field)}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? `展开 ${field}` : `折叠 ${field}`}
+        >
+          {collapsed
+            ? <IconChevronRight size={12} />
+            : <IconChevronDown size={12} />}
+          <span className="aw-section-title">{SECTION_TITLES[field]}</span>
+        </button>
         <button
           className="aw-section-edit-btn"
-          onClick={(e) => { e.stopPropagation(); onToggleEdit(field) }}
+          onClick={() => onToggleEdit(field)}
           disabled={disabled}
           title={isEditing ? '取消编辑此段' : '编辑此段'}
           aria-label={isEditing ? `取消编辑 ${field}` : `编辑 ${field}`}
         >
           {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
         </button>
-      </button>
+      </div>
       {!collapsed && (
         isEditing && editValue !== null ? (
           <textarea

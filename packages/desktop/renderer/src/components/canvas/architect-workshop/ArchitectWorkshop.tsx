@@ -100,7 +100,7 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
         e.kind === 'bookbible-retry' ||
         e.kind === 'bookbible-reaudit'
       ) {
-        dispatch({ type: 'RUN_OK' })
+        dispatch({ type: 'BACKEND_RUN_ENDED' })
       }
     })
     return () => { off?.() }
@@ -130,6 +130,8 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
   }, [])
 
   const handleToggleEdit = useCallback((field: EditableField) => {
+    setCollapsed((prev) => ({ ...prev, [field]: false }))
+
     if (state.mode === 'editing') {
       dispatch({ type: 'TOGGLE_FIELD', field })
     } else if (state.mode === 'viewing' && activeDraft) {
@@ -138,8 +140,6 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
         field,
         editDraft: extractEditable(activeDraft),
       })
-      // Auto-expand on edit
-      setCollapsed((prev) => ({ ...prev, [field]: false }))
     }
   }, [state.mode, activeDraft])
 
@@ -148,14 +148,18 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
   }
 
   const handleSaveEdit = async () => {
-    if (state.mode !== 'editing' || activeIndex === null) return
-    const editDraft = state.editDraft
-    dispatch({ type: 'START_RUN', submode: 'saveEdit', label: '保存为新稿' })
+    if (state.mode !== 'editing' || !activeDraft) return
+    const base = extractEditable(activeDraft)
+    const payload: BookBibleDraftEditableContent = { ...base }
+    for (const f of state.editingFields) {
+      payload[f] = state.editDraft[f]
+    }
+    dispatch({ type: 'START_RUN', submode: 'saveEdit', label: '保存为新稿', editDraft: payload })
     try {
       const r = await window.muses?.pipeline.saveManualBookBibleEdit({
         bookId,
-        fromDraftIndex: activeIndex,
-        edited: editDraft,
+        fromDraftIndex: state.activeIndex,
+        edited: payload,
       })
       if (r) {
         dispatch({ type: 'RUN_OK', newActiveIndex: r.draftIndex })
