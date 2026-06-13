@@ -1,0 +1,233 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PipelineAbortError } from '@muses/writing-core'
+import { bookBibleDraftStore, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
+import type { BookBibleReviewResult, BookSummary } from '../../shared/ipc-contract'
+import { registerPipelineHandlers } from './pipeline-handlers'
+
+type RegisteredHandler = (
+  event: unknown,
+  input: unknown,
+) => Promise<unknown> | unknown
+
+type StreamCallbacks = {
+  onSectionComplete: (checkpoint: { field: keyof BookBibleDraftContent; content: string }) => void
+  onPartialUpdate: (field: keyof BookBibleDraftContent, buffer: string) => void
+}
+
+const electronState = vi.hoisted(() => ({
+  ipcMain: {
+    handle: vi.fn(),
+  },
+  browserWindow: {
+    getAllWindows: vi.fn((): unknown[] => []),
+    getFocusedWindow: vi.fn((): unknown | null => null),
+  },
+}))
+
+vi.mock('electron', () => ({
+  ipcMain: electronState.ipcMain,
+  BrowserWindow: electronState.browserWindow,
+}))
+
+vi.mock('../book/book-manager', () => ({
+  bookManager: {
+    getCurrent: vi.fn(() => null),
+    markRunInFlight: vi.fn(),
+    isRunInFlight: vi.fn(() => false),
+  },
+}))
+
+vi.mock('../providers/provider-store', () => ({
+  providerStore: {
+    getActive: vi.fn(() => null),
+    listWithKeys: vi.fn(() => []),
+  },
+}))
+
+const handlers = new Map<string, RegisteredHandler>()
+const fakeIpcMain = {
+  handle: vi.fn((channel: string, fn: RegisteredHandler): void => {
+    handlers.set(channel, fn)
+  }),
+}
+
+const fakeBroadcast = vi.fn()
+
+function mockReview(): BookBibleReviewResult {
+  return {
+    passed: true,
+    totalScore: 88,
+    dimensions: [{ name: '核心冲突', score: 88, feedback: 'OK' }],
+    overallFeedback: 'audit ok',
+  }
+}
+
+function makeBookSummary(bookId: string, root: string): BookSummary {
+  return {
+    path: root,
+    bookId,
+    bookTitle: 'Test Book',
+    genre: 'fantasy',
+    platform: 'test',
+    targetChapters: 120,
+    chapterWordCount: 2000,
+    lastOpenedAt: '2026-06-14T00:00:00.000Z',
+    currentChapter: null,
+    currentPhase: 'idle',
+    totalChapters: 0,
+    hasBookBible: false,
+  }
+}
+
+function completeOutput(): BookBibleDraftContent {
+  return {
+    storyFrame: 'Frame',
+    volumeMap: 'Map',
+    roles: 'Roles',
+    bookRules: 'Rules',
+    pendingHooks: 'Hooks',
+    rawResponse: 'raw',
+  }
+}
+
+function makePipeline(
+  streamImpl?: (input: unknown, callbacks: StreamCallbacks) => Promise<BookBibleDraftContent>,
+) {
+  const output = completeOutput()
+  return {
+    streamArchitect: vi.fn(async (input: unknown, callbacks: StreamCallbacks) => {
+      if (streamImpl) return streamImpl(input, callbacks)
+      callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
+      callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
+      callbacks.onSectionComplete({ field: 'roles', content: output.roles })
+      callbacks.onSectionComplete({ field: 'bookRules', content: output.bookRules })
+      callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+      return output
+    }),
+    invokeFoundationReviewer: vi.fn(async () => mockReview()),
+    resetAfterAbort: vi.fn(),
+  }
+}
+
+function registerWithBook(bookId: string, root: string, pipeline: ReturnType<typeof makePipeline>): void {
+  handlers.clear()
+  fakeBroadcast.mockReset()
+  registerPipelineHandlers(fakeIpcMain, {
+    requireActiveBook: () => ({
+      pipeline: pipeline as never,
+      summary: makeBookSummary(bookId, root),
+    }),
+    broadcast: fakeBroadcast,
+  })
+}
+
+describe('pipeline:stream-architect-cycle', () => {
+  let tmp: string
+
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), 'muses-stream-architect-'))
+    handlers.clear()
+    fakeIpcMain.handle.mockClear()
+    fakeBroadcast.mockReset()
+  })
+
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('creates generating draft + sidecar before streaming starts', async () => {
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      expect(bookBibleDraftStore.list(tmp).drafts[0]?.status).toBe('generating')
+      expect(bookBibleDraftStore.readProgress(tmp, 1)).not.toBeNull()
+      const output = completeOutput()
+      callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
+      callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
+      callbacks.onSectionComplete({ field: 'roles', content: output.roles })
+      callbacks.onSectionComplete({ field: 'bookRules', content: output.bookRules })
+      callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+      return output
+    })
+    registerWithBook('book-1', tmp, pipeline)
+
+    const handler = handlers.get('pipeline:stream-architect-cycle')
+    expect(handler).toBeDefined()
+    const result = await handler!(null, { bookId: 'book-1' })
+
+    expect(result).toEqual({ draftIndex: 1 })
+  })
+
+  it('broadcasts section-completed events and audits completed draft', async () => {
+    const pipeline = makePipeline()
+    registerWithBook('book-1', tmp, pipeline)
+
+    await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+
+    expect(fakeBroadcast).toHaveBeenCalledWith(null, 'event:bookbible-section-completed', {
+      bookId: 'book-1',
+      index: 1,
+      field: 'storyFrame',
+    })
+    const draft = bookBibleDraftStore.read(tmp, 1)
+    expect(draft?.status).toBe('audited')
+    expect(draft?.architectOutput.pendingHooks).toBe('Hooks')
+    expect(draft?.auditReport?.totalScore).toBe(88)
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
+  })
+
+  it('preserves generating draft and partial sidecar on abort', async () => {
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      callbacks.onSectionComplete({ field: 'storyFrame', content: 'Frame' })
+      callbacks.onPartialUpdate('volumeMap', 'Half map')
+      throw new PipelineAbortError()
+    })
+    registerWithBook('book-1', tmp, pipeline)
+
+    await expect(
+      handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' }),
+    ).rejects.toThrow(/Pipeline aborted/)
+
+    const draft = bookBibleDraftStore.read(tmp, 1)
+    const progress = bookBibleDraftStore.readProgress(tmp, 1)
+    expect(draft?.status).toBe('generating')
+    expect(progress?.sections.storyFrame.status).toBe('complete')
+    expect(progress?.sections.volumeMap.status).toBe('partial')
+    expect(progress?.rawPartial).toBe('Half map')
+  })
+
+  it('refuses when a generating draft already exists', async () => {
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: completeOutput(),
+      auditReport: null,
+      status: 'generating',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    const pipeline = makePipeline()
+    registerWithBook('book-1', tmp, pipeline)
+
+    await expect(
+      handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' }),
+    ).rejects.toThrow(/generating draft already exists/)
+    expect(pipeline.streamArchitect).not.toHaveBeenCalled()
+  })
+
+  it('passes reviewFeedback into ArchitectInput', async () => {
+    const pipeline = makePipeline()
+    registerWithBook('book-1', tmp, pipeline)
+
+    await handlers.get('pipeline:stream-architect-cycle')!(null, {
+      bookId: 'book-1',
+      reviewFeedback: 'make conflict sharper',
+    })
+
+    expect(pipeline.streamArchitect).toHaveBeenCalledWith(
+      expect.objectContaining({ reviewFeedback: 'make conflict sharper' }),
+      expect.anything(),
+      undefined,
+      expect.any(AbortSignal),
+    )
+  })
+})

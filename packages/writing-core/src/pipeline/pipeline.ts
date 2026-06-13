@@ -3343,6 +3343,57 @@ export class Pipeline {
   }
 
   /**
+   * Stream the Architect agent with section callbacks. Used by the workshop's
+   * incremental checkpoint flow. Does not create a proposal or mutate state;
+   * caller owns draft persistence.
+   */
+  async streamArchitect(
+    input: unknown,
+    callbacks: unknown,
+    resume?: unknown,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const phase = this.sm.phase();
+    const handler = this.registry.get("architect") as
+      | {
+          invokeStreaming(
+            input: unknown,
+            ctx: AgentContext,
+            callbacks: unknown,
+            resume?: unknown,
+          ): Promise<unknown>;
+        }
+      | undefined;
+    if (!handler) throw new Error("ArchitectAgent not registered");
+
+    const queryArgs: Parameters<Router["resolve"]>[0] = { agent: "architect" };
+    if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
+    if (this.currentChapterTag !== undefined) {
+      queryArgs.chapterTag = this.currentChapterTag;
+    }
+    const route = this.resolveRoute(queryArgs);
+    const ctx: AgentContext = {
+      runtime: this.runtime,
+      bus: this.bus,
+      bookId: this.bookId,
+      chapter: this.chapter(),
+      stage: phase,
+      route,
+      ...(signal ? { signal } : {}),
+      ...(this.streamSink ? { onAgentDelta: this.streamSink } : {}),
+    };
+
+    try {
+      return await handler.invokeStreaming(input, ctx, callbacks, resume);
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw new PipelineAbortError(error);
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Run the FoundationReviewerAgent against a draft Architect output and
    * return its audit report. Standalone — does not mutate pipeline state.
    * Used by the renderer's Workshop bootstrap-cycle to attach audit results

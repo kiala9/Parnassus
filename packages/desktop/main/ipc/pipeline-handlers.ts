@@ -79,7 +79,7 @@ import type {
   WriterInput,
   WriterOutput,
 } from '@muses/writing-agents'
-import { isReviseMode } from '@muses/writing-agents'
+import { isReviseMode, trimToCleanBoundary } from '@muses/writing-agents'
 import { bookManager } from '../book/book-manager'
 import { providerStore } from '../providers/provider-store'
 import { computeDiffStats, checkHarness } from '../../shared/bookbible-diff'
@@ -1741,6 +1741,21 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:stream-architect-cycle',
+    async (
+      _event,
+      input: IpcRequest['pipeline:stream-architect-cycle'],
+    ): Promise<IpcResponse['pipeline:stream-architect-cycle']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const reviewFeedback = input.reviewFeedback ?? getMostRecentAuditFeedback(current.summary.path)
+      return runStreamingArchitectCycle(input.bookId, reviewFeedback, {
+        requireActiveBook: requireActiveBookForHandler,
+        broadcast: broadcastForHandler,
+      })
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:retry-architect',
     async (
       _event,
@@ -2166,6 +2181,184 @@ async function runBookBibleCycleWithAbort(
 
     return { draftIndex: draft.index }
   }, options)
+}
+
+type ArchitectField = 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+
+interface ArchitectSectionCheckpoint {
+  readonly field: ArchitectField
+  readonly content: string
+}
+
+interface ArchitectSectionCallbacks {
+  readonly onSectionComplete: (checkpoint: ArchitectSectionCheckpoint) => void
+  readonly onPartialUpdate: (field: ArchitectField, buffer: string) => void
+}
+
+async function runStreamingArchitectCycle(
+  bookId: string,
+  reviewFeedback: string | undefined,
+  options: BookBibleRunOptions = {},
+): Promise<IpcResponse['pipeline:stream-architect-cycle']> {
+  const requireCurrent = options.requireActiveBook ?? requireActiveBook
+  const broadcaster = options.broadcast ?? broadcast
+
+  return runWithActiveRun(bookId, 'bookbible-bootstrap', undefined, async (runId, signal) => {
+    const current = requireCurrent(bookId)
+    const { summary, pipeline } = current
+
+    if (bookBibleDraftStore.list(summary.path).drafts.some((draft) => draft.status === 'generating')) {
+      throw new Error('pipeline:stream-architect-cycle: generating draft already exists')
+    }
+
+    const draftIndex = bookBibleDraftStore.list(summary.path).nextIndex
+    const draft: BookBibleDraft = {
+      index: draftIndex,
+      architectOutput: {
+        storyFrame: '',
+        volumeMap: '',
+        roles: '',
+        bookRules: '',
+        pendingHooks: '',
+      },
+      auditReport: null,
+      status: 'generating',
+      createdAt: nowIso(),
+    }
+    bookBibleDraftStore.write(summary.path, draft)
+    bookBibleDraftStore.createProgress(summary.path, draftIndex, runId)
+    broadcaster(null, 'event:bookbible-draft-created', {
+      bookId,
+      index: draftIndex,
+    })
+
+    const callbacks = buildArchitectProgressCallbacks(
+      summary.path,
+      bookId,
+      draftIndex,
+      broadcaster,
+    )
+    const architectInput: ArchitectInput = {
+      bookTitle: summary.bookTitle,
+      genre: summary.genre,
+      platform: summary.platform,
+      targetChapters: summary.targetChapters,
+      chapterWordCount: summary.chapterWordCount,
+      ...(summary.brief !== undefined ? { brief: summary.brief } : {}),
+      ...(reviewFeedback ? { reviewFeedback } : {}),
+    }
+
+    const architectOutput = requireArchitectOutput(
+      await pipeline.streamArchitect(
+        architectInput,
+        callbacks,
+        undefined,
+        signal,
+      ),
+    )
+
+    if (abortedRunIds.has(runId)) {
+      return { draftIndex }
+    }
+
+    bookBibleDraftStore.foldProgress(summary.path, draftIndex)
+    const auditReport = await invokeFoundationReviewer(
+      pipeline,
+      architectOutput,
+      signal,
+    )
+
+    if (abortedRunIds.has(runId)) {
+      return { draftIndex }
+    }
+
+    bookBibleDraftStore.update(summary.path, draftIndex, {
+      auditReport,
+      status: 'audited',
+    })
+    broadcaster(null, 'event:bookbible-draft-audited', {
+      bookId,
+      index: draftIndex,
+      passed: auditReport.passed,
+      totalScore: auditReport.totalScore,
+    })
+
+    return { draftIndex }
+  }, options)
+}
+
+function buildArchitectProgressCallbacks(
+  bookRoot: string,
+  bookId: string,
+  draftIndex: number,
+  broadcaster: typeof broadcast,
+): ArchitectSectionCallbacks {
+  let lastPartialWriteMs = 0
+  return {
+    onSectionComplete: (checkpoint) => {
+      const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
+      if (!progress) return
+      bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
+        activeField: null,
+        rawPartial: '',
+        trimmedPartial: '',
+        sections: {
+          ...progress.sections,
+          [checkpoint.field]: {
+            status: 'complete',
+            content: checkpoint.content,
+            completedAt: nowIso(),
+          },
+        },
+      })
+      broadcaster(null, 'event:bookbible-section-completed', {
+        bookId,
+        index: draftIndex,
+        field: checkpoint.field,
+      })
+    },
+    onPartialUpdate: (field, buffer) => {
+      const now = Date.now()
+      if (now - lastPartialWriteMs <= 5000) return
+      lastPartialWriteMs = now
+      const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
+      if (!progress) return
+      const trimmedPartial = trimToCleanBoundary(buffer)
+      bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
+        activeField: field,
+        rawPartial: buffer,
+        trimmedPartial,
+        sections: {
+          ...progress.sections,
+          [field]: {
+            status: 'partial',
+            content: buffer,
+          },
+        },
+      })
+    },
+  }
+}
+
+function requireArchitectOutput(value: unknown): BookBibleDraftContent {
+  if (!isRecord(value)) {
+    throw new Error('ArchitectAgent returned invalid output')
+  }
+  return {
+    storyFrame: requireOutputString(value.storyFrame, 'storyFrame'),
+    volumeMap: requireOutputString(value.volumeMap, 'volumeMap'),
+    roles: requireOutputString(value.roles, 'roles'),
+    bookRules: requireOutputString(value.bookRules, 'bookRules'),
+    pendingHooks: requireOutputString(value.pendingHooks, 'pendingHooks'),
+    ...(typeof value.rawResponse === 'string' ? { rawResponse: value.rawResponse } : {}),
+  }
+}
+
+function requireOutputString(value: unknown, field: string): string {
+  if (typeof value !== 'string') {
+    throw new Error(`ArchitectAgent output missing ${field}`)
+  }
+  return value
 }
 
 function requireActiveBook(bookId: string): CurrentBook {

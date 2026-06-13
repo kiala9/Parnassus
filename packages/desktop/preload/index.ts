@@ -110,7 +110,7 @@ const api = {
     ): Promise<IpcResponse['pipeline:stream-architect-cycle']> =>
       ipcRenderer.invoke('pipeline:stream-architect-cycle', {
         bookId,
-        reviewFeedback,
+        ...(reviewFeedback !== undefined ? { reviewFeedback } : {}),
       } satisfies IpcRequest['pipeline:stream-architect-cycle']),
     resumeArchitect: (
       bookId: string,
