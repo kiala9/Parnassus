@@ -12,6 +12,7 @@ export interface BookBibleDraftContent {
 }
 
 export type DraftStatus =
+  | 'generating'     // streaming in progress, sidecar exists
   | 'pending'        // generated, audit not yet attached
   | 'audited'        // has auditReport
   | 'manual-edit'    // human-edited, derived from another draft, awaiting re-audit

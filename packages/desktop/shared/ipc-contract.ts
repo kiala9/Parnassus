@@ -373,11 +373,14 @@ export type BookBibleDraftEditableContent = Pick<
 >
 
 export type DraftStatus =
+  | 'generating'
   | 'pending'
   | 'audited'
   | 'manual-edit'
   | 'final'
   | 'superseded'
+
+export type SectionStatus = 'empty' | 'partial' | 'complete'
 
 export interface BookBibleDraft {
   index: number
@@ -386,6 +389,12 @@ export interface BookBibleDraft {
   status: DraftStatus
   createdAt: string
   parentIndex?: number
+  sectionProgress?: Record<
+    'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks',
+    SectionStatus
+  >
+  /** True when a generating draft has a sidecar but no active run. */
+  stalled?: boolean
 }
 
 // Add near the BookBibleDraft definitions:
@@ -611,6 +620,9 @@ export interface IpcRequest {
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { bookId: string }
+  'pipeline:stream-architect-cycle': { bookId: string; reviewFeedback?: string }
+  'pipeline:resume-architect': { bookId: string; draftIndex: number }
+  'pipeline:discard-generating-draft': { bookId: string; draftIndex: number }
   'pipeline:retry-architect': { bookId: string }
   'pipeline:save-manual-bookbible-edit': {
     bookId: string
@@ -815,6 +827,9 @@ export interface IpcResponse {
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
+  'pipeline:stream-architect-cycle': { draftIndex: number }
+  'pipeline:resume-architect': { draftIndex: number }
+  'pipeline:discard-generating-draft': void
   'pipeline:retry-architect': { draftIndex: number }
   'pipeline:save-manual-bookbible-edit': { draftIndex: number }
   'pipeline:request-revision-reaudit': void
@@ -1056,6 +1071,11 @@ export interface RendererEvents {
   'event:bookbible-draft-deleted': {
     bookId: string
     index: number
+  }
+  'event:bookbible-section-completed': {
+    bookId: string
+    index: number
+    field: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
   }
 
   // Books / providers mutated — empty payload, consumers refetch list+current.
