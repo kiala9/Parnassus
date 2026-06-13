@@ -6,6 +6,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconEdit,
+  IconRetry,
   IconSparkle,
   IconX,
 } from '../../icons'
@@ -20,9 +21,10 @@ export interface AuditPanelProps {
   draft: BookBibleDraftWithDiff
   running: boolean
   runningLabel: string | null
+  onReauditDraft?: (() => void) | undefined
 }
 
-export function AuditPanel({ draft, running, runningLabel }: AuditPanelProps) {
+export function AuditPanel({ draft, running, runningLabel, onReauditDraft }: AuditPanelProps) {
   const isChild = draft.parentIndex !== undefined
   const diffStats = draft.diffAgainstParent
   const harnessResult = diffStats ? checkHarness(diffStats) : null
@@ -144,7 +146,21 @@ export function AuditPanel({ draft, running, runningLabel }: AuditPanelProps) {
         <div className="aw-audit-pending">
           {running
             ? <><span className="aw-spinner" aria-hidden /> {runningLabel ?? '审核中...'}</>
-            : '⌛ 审核未完成 — 此版本无评分'}
+            : (
+              <>
+                <p>⌛ 审核未完成 — 此版本无评分</p>
+                {onReauditDraft && (
+                  <button
+                    className="aw-btn aw-audit-retry-btn"
+                    onClick={onReauditDraft}
+                    title="对此稿重新运行 Reviewer 审核"
+                  >
+                    <IconRetry size={13} />
+                    重新审核
+                  </button>
+                )}
+              </>
+            )}
         </div>
       )}
     </aside>

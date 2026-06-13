@@ -1785,6 +1785,44 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:reaudit-draft',
+    async (
+      _event,
+      input: IpcRequest['pipeline:reaudit-draft'],
+    ): Promise<IpcResponse['pipeline:reaudit-draft']> => {
+      return runWithActiveRun(
+        input.bookId,
+        'bookbible-reaudit',
+        input.draftIndex,
+        async (_runId, signal) => {
+          const current = requireActiveBookForHandler(input.bookId)
+          const draft = bookBibleDraftStore.read(
+            current.summary.path,
+            input.draftIndex,
+          )
+          if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+
+          const auditReport = await invokeFoundationReviewer(
+            current.pipeline,
+            draft.architectOutput,
+            signal,
+          )
+          bookBibleDraftStore.update(current.summary.path, input.draftIndex, {
+            auditReport,
+            status: 'audited',
+          })
+          broadcastForHandler(null, 'event:bookbible-draft-audited', {
+            bookId: input.bookId,
+            index: input.draftIndex,
+            passed: auditReport.passed,
+            totalScore: auditReport.totalScore,
+          })
+        },
+      )
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:request-revision-reaudit',
     async (
       _event,

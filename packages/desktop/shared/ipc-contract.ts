@@ -618,6 +618,7 @@ export interface IpcRequest {
     edited: BookBibleDraftEditableContent
   }
   'pipeline:request-revision-reaudit': { bookId: string; childDraftIndex: number }
+  'pipeline:reaudit-draft': { bookId: string; draftIndex: number }
   'pipeline:set-bookbible-final': { bookId: string; draftIndex: number }
   'pipeline:list-bookbible-drafts': { bookId: string }
   'pipeline:read-bookbible-draft': { bookId: string; draftIndex: number }
@@ -817,6 +818,7 @@ export interface IpcResponse {
   'pipeline:retry-architect': { draftIndex: number }
   'pipeline:save-manual-bookbible-edit': { draftIndex: number }
   'pipeline:request-revision-reaudit': void
+  'pipeline:reaudit-draft': void
   'pipeline:set-bookbible-final': void
   'pipeline:list-bookbible-drafts': BookBibleDraftIndex
   'pipeline:read-bookbible-draft': BookBibleDraftWithDiff | null
