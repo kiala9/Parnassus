@@ -124,6 +124,7 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
   }, [bookId, state.mode])
 
   const handleRetry = async () => {
+    setSectionProgress(null)
     dispatch({ type: 'START_RUN', submode: 'retry', label: '再次起草中（约 30-60s）' })
     try {
       const r = await window.muses?.pipeline.streamArchitectCycle(bookId)
@@ -218,13 +219,20 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
 
   const handleResume = async () => {
     if (!activeIndex) return
+    if (activeDraft?.sectionProgress) {
+      setSectionProgress(activeDraft.sectionProgress as Record<string, 'empty' | 'partial' | 'complete'>)
+    }
     dispatch({ type: 'RESUME_ARCHITECT', draftIndex: activeIndex })
     try {
       const r = await window.muses?.pipeline.resumeArchitect(bookId, activeIndex)
       if (r) dispatch({ type: 'RESUME_OK', draftIndex: r.draftIndex })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      dispatch({ type: 'RESUME_FAIL', error: msg })
+      if (msg.toLowerCase().includes('aborted') || msg.startsWith('PipelineAbortError:')) {
+        dispatch({ type: 'RESUME_FAIL', error: '' })
+      } else {
+        dispatch({ type: 'RESUME_FAIL', error: msg })
+      }
     }
   }
 
@@ -233,7 +241,7 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
     await window.muses?.pipeline.discardGeneratingDraft(bookId, activeIndex)
   }
 
-  const isRunning = state.mode === 'running' || state.mode === 'bootstrapping'
+  const isRunning = state.mode === 'running' || state.mode === 'bootstrapping' || state.mode === 'resuming'
   const isEditing = state.mode === 'editing'
   const errorMsg = (state.mode === 'viewing' ? state.error : null)
     ?? (state.mode === 'idle-error' ? state.error : null)
@@ -291,9 +299,13 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
         </div>
       )}
 
-      {(state.mode === 'bootstrapping' || (state.mode === 'running' && (state.submode === 'retry' || state.submode === 'reaudit'))) && (
+      {(state.mode === 'bootstrapping' || state.mode === 'resuming' || (state.mode === 'running' && (state.submode === 'retry' || state.submode === 'reaudit'))) && (
         <WorkshopProgress
-          fallbackLabel={state.mode === 'running' ? state.label : 'Architect 起草中（约 30-60s）'}
+          fallbackLabel={
+            state.mode === 'running' ? state.label
+            : state.mode === 'resuming' ? 'Architect 续写中（约 30-60s）'
+            : 'Architect 起草中（约 30-60s）'
+          }
           sectionProgress={sectionProgress ?? undefined}
         />
       )}

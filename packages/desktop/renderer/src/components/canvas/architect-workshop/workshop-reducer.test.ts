@@ -392,5 +392,18 @@ describe('workshopReducer', () => {
       const s = reduce(resuming, { type: 'SELECT_DRAFT', index: 1 })
       expect(s).toEqual(resuming)
     })
+
+    it('BACKEND_RUN_ENDED in resuming → no-op (RESUME_OK handles transition)', () => {
+      const resuming: WorkshopState = { mode: 'resuming', activeIndex: 3 }
+      const s = reduce(resuming, { type: 'BACKEND_RUN_ENDED' })
+      expect(s).toEqual(resuming)
+    })
+
+    it('RESUME_FAIL with empty error → viewing without visible error', () => {
+      const resuming: WorkshopState = { mode: 'resuming', activeIndex: 3 }
+      const s = reduce(resuming, { type: 'RESUME_FAIL', error: '' })
+      expect(s.mode).toBe('viewing')
+      if (s.mode === 'viewing') expect(s.error).toBe('')
+    })
   })
 })
