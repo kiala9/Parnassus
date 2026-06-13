@@ -79,7 +79,7 @@ import type {
   WriterInput,
   WriterOutput,
 } from '@muses/writing-agents'
-import { isReviseMode, trimToCleanBoundary } from '@muses/writing-agents'
+import { buildResumePrefill, isReviseMode, trimToCleanBoundary } from '@muses/writing-agents'
 import { bookManager } from '../book/book-manager'
 import { providerStore } from '../providers/provider-store'
 import { computeDiffStats, checkHarness } from '../../shared/bookbible-diff'
@@ -1756,6 +1756,39 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:resume-architect',
+    async (
+      _event,
+      input: IpcRequest['pipeline:resume-architect'],
+    ): Promise<IpcResponse['pipeline:resume-architect']> => {
+      return runResumingArchitectCycle(input.bookId, input.draftIndex, {
+        requireActiveBook: requireActiveBookForHandler,
+        broadcast: broadcastForHandler,
+      })
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:discard-generating-draft',
+    async (
+      _event,
+      input: IpcRequest['pipeline:discard-generating-draft'],
+    ): Promise<IpcResponse['pipeline:discard-generating-draft']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const draft = bookBibleDraftStore.read(current.summary.path, input.draftIndex)
+      if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+      if (draft.status !== 'generating') {
+        throw new Error(`Refuse to discard non-generating draft ${input.draftIndex}`)
+      }
+      bookBibleDraftStore.deleteGenerating(current.summary.path, input.draftIndex)
+      broadcastForHandler(null, 'event:bookbible-draft-deleted', {
+        bookId: input.bookId,
+        index: input.draftIndex,
+      })
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:retry-architect',
     async (
       _event,
@@ -2185,6 +2218,14 @@ async function runBookBibleCycleWithAbort(
 
 type ArchitectField = 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
 
+const ARCHITECT_FIELDS: readonly ArchitectField[] = [
+  'storyFrame',
+  'volumeMap',
+  'roles',
+  'bookRules',
+  'pendingHooks',
+]
+
 interface ArchitectSectionCheckpoint {
   readonly field: ArchitectField
   readonly content: string
@@ -2253,6 +2294,98 @@ async function runStreamingArchitectCycle(
         architectInput,
         callbacks,
         undefined,
+        signal,
+      ),
+    )
+
+    if (abortedRunIds.has(runId)) {
+      return { draftIndex }
+    }
+
+    bookBibleDraftStore.foldProgress(summary.path, draftIndex)
+    const auditReport = await invokeFoundationReviewer(
+      pipeline,
+      architectOutput,
+      signal,
+    )
+
+    if (abortedRunIds.has(runId)) {
+      return { draftIndex }
+    }
+
+    bookBibleDraftStore.update(summary.path, draftIndex, {
+      auditReport,
+      status: 'audited',
+    })
+    broadcaster(null, 'event:bookbible-draft-audited', {
+      bookId,
+      index: draftIndex,
+      passed: auditReport.passed,
+      totalScore: auditReport.totalScore,
+    })
+
+    return { draftIndex }
+  }, options)
+}
+
+async function runResumingArchitectCycle(
+  bookId: string,
+  draftIndex: number,
+  options: BookBibleRunOptions = {},
+): Promise<IpcResponse['pipeline:resume-architect']> {
+  const requireCurrent = options.requireActiveBook ?? requireActiveBook
+  const broadcaster = options.broadcast ?? broadcast
+
+  return runWithActiveRun(bookId, 'bookbible-bootstrap', draftIndex, async (runId, signal) => {
+    const current = requireCurrent(bookId)
+    const { summary, pipeline } = current
+    const draft = bookBibleDraftStore.read(summary.path, draftIndex)
+    if (!draft) throw new Error(`Draft ${draftIndex} not found`)
+    if (draft.status !== 'generating') {
+      throw new Error(`pipeline:resume-architect: draft ${draftIndex} is not generating`)
+    }
+    const progress = bookBibleDraftStore.readProgress(summary.path, draftIndex)
+    if (!progress) {
+      throw new Error(`pipeline:resume-architect: progress for draft ${draftIndex} not found`)
+    }
+
+    const callbacks = buildArchitectProgressCallbacks(
+      summary.path,
+      bookId,
+      draftIndex,
+      broadcaster,
+    )
+    const architectInput: ArchitectInput = {
+      bookTitle: summary.bookTitle,
+      genre: summary.genre,
+      platform: summary.platform,
+      targetChapters: summary.targetChapters,
+      chapterWordCount: summary.chapterWordCount,
+      ...(summary.brief !== undefined ? { brief: summary.brief } : {}),
+    }
+    const alreadyComplete = ARCHITECT_FIELDS.filter(
+      (field) => progress.sections[field].status === 'complete',
+    )
+    const partialField = ARCHITECT_FIELDS.find(
+      (field) => progress.sections[field].status === 'partial',
+    ) ?? null
+    const activeField = progress.activeField ?? partialField
+    const activeBuffer = activeField
+      ? (progress.trimmedPartial || trimToCleanBoundary(progress.sections[activeField].content))
+      : ''
+
+    const architectOutput = requireArchitectOutput(
+      await pipeline.streamArchitect(
+        architectInput,
+        callbacks,
+        {
+          prefill: buildResumePrefill(progress.sections),
+          resumeState: {
+            alreadyComplete,
+            activeField,
+            activeBuffer,
+          },
+        },
         signal,
       ),
     )

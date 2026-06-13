@@ -230,4 +230,90 @@ describe('pipeline:stream-architect-cycle', () => {
       expect.any(AbortSignal),
     )
   })
+
+  it('resume-architect builds explicit resume input and completes the draft', async () => {
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: completeOutput(),
+      auditReport: null,
+      status: 'generating',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    bookBibleDraftStore.createProgress(tmp, 1, 'run-old')
+    bookBibleDraftStore.updateProgress(tmp, 1, {
+      activeField: 'volumeMap',
+      rawPartial: 'Map paragraph one.\n\nMap paragraph two unfinished',
+      trimmedPartial: 'Map paragraph one.',
+      sections: {
+        storyFrame: { status: 'complete', content: 'Frame', completedAt: '2026-06-14T00:00:00Z' },
+        volumeMap: { status: 'partial', content: 'Map paragraph one.\n\nMap paragraph two unfinished' },
+        roles: { status: 'empty', content: '' },
+        bookRules: { status: 'empty', content: '' },
+        pendingHooks: { status: 'empty', content: '' },
+      },
+      stalled: true,
+    })
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      callbacks.onSectionComplete({ field: 'volumeMap', content: 'Map paragraph one. Continued map' })
+      callbacks.onSectionComplete({ field: 'roles', content: 'Roles' })
+      callbacks.onSectionComplete({ field: 'bookRules', content: 'Rules' })
+      callbacks.onSectionComplete({ field: 'pendingHooks', content: 'Hooks' })
+      return {
+        storyFrame: 'Frame',
+        volumeMap: 'Map paragraph one. Continued map',
+        roles: 'Roles',
+        bookRules: 'Rules',
+        pendingHooks: 'Hooks',
+        rawResponse: 'raw',
+      }
+    })
+    registerWithBook('book-1', tmp, pipeline)
+
+    const result = await handlers.get('pipeline:resume-architect')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+    })
+
+    expect(result).toEqual({ draftIndex: 1 })
+    expect(pipeline.streamArchitect).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      {
+        prefill: expect.stringContaining('=== SECTION: story_frame ==='),
+        resumeState: {
+          alreadyComplete: ['storyFrame'],
+          activeField: 'volumeMap',
+          activeBuffer: 'Map paragraph one.',
+        },
+      },
+      expect.any(AbortSignal),
+    )
+    expect(bookBibleDraftStore.read(tmp, 1)?.status).toBe('audited')
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
+  })
+
+  it('discard-generating-draft removes draft + sidecar and broadcasts deletion', async () => {
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: completeOutput(),
+      auditReport: null,
+      status: 'generating',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    bookBibleDraftStore.createProgress(tmp, 1, 'run-old')
+    const pipeline = makePipeline()
+    registerWithBook('book-1', tmp, pipeline)
+
+    await handlers.get('pipeline:discard-generating-draft')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+    })
+
+    expect(bookBibleDraftStore.read(tmp, 1)).toBeNull()
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
+    expect(fakeBroadcast).toHaveBeenCalledWith(null, 'event:bookbible-draft-deleted', {
+      bookId: 'book-1',
+      index: 1,
+    })
+  })
 })

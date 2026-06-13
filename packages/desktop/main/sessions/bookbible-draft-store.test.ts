@@ -269,5 +269,23 @@ describe('BookBibleDraftStore', () => {
       store.deleteProgress(tmp, 1)
       expect(store.readProgress(tmp, 1)).toBeNull()
     })
+
+    it('deleteGenerating removes generating draft and sidecar', () => {
+      store.write(tmp, makeDraft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'run-abc')
+
+      store.deleteGenerating(tmp, 1)
+
+      expect(store.read(tmp, 1)).toBeNull()
+      expect(store.readProgress(tmp, 1)).toBeNull()
+      expect(store.list(tmp)).toEqual({ drafts: [], finalIndex: null, nextIndex: 1 })
+    })
+
+    it('deleteGenerating refuses non-generating drafts', () => {
+      store.write(tmp, makeDraft(1, { status: 'pending' }))
+
+      expect(() => store.deleteGenerating(tmp, 1)).toThrow(/non-generating/)
+      expect(store.read(tmp, 1)).not.toBeNull()
+    })
   })
 })

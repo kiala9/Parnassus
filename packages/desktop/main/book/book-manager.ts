@@ -273,6 +273,15 @@ class DefaultBookManager implements BookManager {
       )
     }
 
+    try {
+      bookBibleDraftStore.reconcileOnStartup(rootDir)
+    } catch (e) {
+      console.warn(
+        '[BookManager.open] failed to reconcile BookBible draft progress:',
+        e,
+      )
+    }
+
     const decisionsLog = new DecisionsLog({ rootDir })
     decisionsLog.attach(bus)
     const busBridge = bus.onAny((event) => {

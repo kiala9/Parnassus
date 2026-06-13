@@ -837,6 +837,35 @@ describe('bookManager', () => {
     )
   })
 
+  it('marks orphaned generating BookBible sidecars stalled on open', async () => {
+    const { bookManager } = await loadBookManager()
+    const { bookBibleDraftStore } = await import('../sessions/bookbible-draft-store')
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+    testState.defaultLLM = {
+      provider: makeProfile({ id: 'p1', label: 'P1', apiKey: 'k' }),
+      model: { slug: 'chosen-model', name: 'Chosen', enabled: true, capabilities: [] },
+    }
+    bookBibleDraftStore.write(rootDir, {
+      index: 1,
+      architectOutput: {
+        storyFrame: 'frame',
+        volumeMap: 'map',
+        roles: 'roles',
+        bookRules: 'rules',
+        pendingHooks: 'hooks',
+      },
+      auditReport: null,
+      status: 'generating',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    bookBibleDraftStore.createProgress(rootDir, 1, 'run-orphaned')
+
+    await bookManager.open(rootDir)
+
+    expect(bookBibleDraftStore.read(rootDir, 1)?.stalled).toBe(true)
+  })
+
   it('hot-reloads the router when ProviderStore.routing changes', async () => {
     const { bookManager } = await loadBookManager()
     const { providerStore } = await import('../providers/provider-store')

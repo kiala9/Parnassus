@@ -343,6 +343,31 @@ export class BookBibleDraftStore {
     if (existsSync(path)) unlinkSync(path)
   }
 
+  deleteGenerating(bookRoot: string, index: number): void {
+    const draft = this.read(bookRoot, index)
+    if (!draft) {
+      throw new Error(`BookBibleDraftStore.deleteGenerating: draft ${index} not found`)
+    }
+    if (draft.status !== 'generating') {
+      throw new Error(
+        `BookBibleDraftStore.deleteGenerating: refuse to delete non-generating draft ${index} (status=${draft.status})`,
+      )
+    }
+
+    this.deleteProgress(bookRoot, index)
+    const draftPath = this.draftPathFor(bookRoot, index)
+    if (existsSync(draftPath)) unlinkSync(draftPath)
+
+    const idx = this.list(bookRoot)
+    const filtered = idx.drafts.filter((d) => d.index !== index)
+    const newNextIndex = (index === idx.nextIndex - 1) ? index : idx.nextIndex
+    this.atomicWriteJson(this.indexPathFor(bookRoot), {
+      drafts: filtered,
+      finalIndex: idx.finalIndex,
+      nextIndex: newNextIndex,
+    } satisfies BookBibleDraftIndex)
+  }
+
   // ─── Internals ────────────────────────────────────────────────────────
 
   private progressPathFor(bookRoot: string, index: number): string {
