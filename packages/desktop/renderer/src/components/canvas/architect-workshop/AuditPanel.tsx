@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { BookBibleDraftWithDiff, BookBibleReviewResult } from '../../../../../shared/ipc-contract'
+import type { BookBibleDraftWithDiff } from '../../../../../shared/ipc-contract'
 import { checkHarness, type FieldDiffStats } from '../../../../../shared/bookbible-diff'
 import {
   IconCheck,
@@ -93,7 +93,18 @@ export function AuditPanel({ draft, running, runningLabel }: AuditPanelProps) {
                     <span className="aw-dim-toggle">
                       {expanded ? <IconChevronDown size={10} /> : <IconChevronRight size={10} />}
                     </span>
-                    <span className="aw-dim-name">{d.name}</span>
+                    <span className="aw-dim-name">
+                      {(() => {
+                        const pi = d.name.indexOf('（')
+                        if (pi === -1) return d.name
+                        return (
+                          <>
+                            {d.name.slice(0, pi)}
+                            <span className="aw-dim-subtitle">{d.name.slice(pi + 1, -1)}</span>
+                          </>
+                        )
+                      })()}
+                    </span>
                     <span className="aw-dim-bar-track">
                       <span
                         className={`aw-dim-bar-fill aw-dim-bar-${scoreBucket(d.score)}`}
