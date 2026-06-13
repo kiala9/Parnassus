@@ -1,0 +1,156 @@
+import type { BookBibleDraftWithDiff, BookBibleReviewResult } from '../../../../../shared/ipc-contract'
+import { checkHarness, type FieldDiffStats } from '../../../../../shared/bookbible-diff'
+import {
+  IconCheck,
+  IconEdit,
+  IconSparkle,
+  IconX,
+} from '../../icons'
+
+function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
+  if (score < 60) return 'red'
+  if (score < 80) return 'yellow'
+  return 'green'
+}
+
+export interface AuditPanelProps {
+  draft: BookBibleDraftWithDiff
+  running: boolean
+  runningLabel: string | null
+}
+
+export function AuditPanel({ draft, running, runningLabel }: AuditPanelProps) {
+  const isChild = draft.parentIndex !== undefined
+  const diffStats = draft.diffAgainstParent
+  const harnessResult = diffStats ? checkHarness(diffStats) : null
+  const isUnauditedManualEdit =
+    draft.status === 'manual-edit' && draft.auditReport === null
+  const revisionRelevance = draft.auditReport?.revisionRelevance
+
+  return (
+    <aside className="aw-audit-panel">
+      {isChild && diffStats && (
+        <section className="aw-diff-stats-card" aria-label="相对原稿的修改统计">
+          <header className="aw-diff-stats-header">
+            <IconEdit size={12} />
+            <span>相对原稿 (#{draft.parentIndex}) 的修改</span>
+          </header>
+          <DiffStatsBody
+            stats={diffStats}
+            harness={harnessResult}
+            showVerdict={isUnauditedManualEdit}
+          />
+        </section>
+      )}
+      {draft.auditReport ? (
+        <>
+          <div
+            className={`aw-audit-overall aw-audit-${draft.auditReport.passed ? 'pass' : 'fail'}`}
+          >
+            <span className="aw-audit-overall-label">
+              总分 {draft.auditReport.totalScore}
+            </span>
+            <span className="aw-audit-overall-verdict">
+              {draft.auditReport.passed && <IconCheck size={12} />}
+              {draft.auditReport.passed ? ' 通过' : '需修改'}
+            </span>
+          </div>
+          <p className="aw-audit-summary">
+            {draft.auditReport.overallFeedback}
+          </p>
+          <div className="aw-audit-dims">
+            {draft.auditReport.dimensions.map((d) => (
+              <div
+                key={d.name}
+                className={`aw-dim aw-dim-${scoreBucket(d.score)}`}
+              >
+                <div className="aw-dim-header">
+                  <span className="aw-dim-name">{d.name}</span>
+                  <span className="aw-dim-score">{d.score}</span>
+                </div>
+                <div className="aw-dim-feedback">{d.feedback}</div>
+              </div>
+            ))}
+          </div>
+          {revisionRelevance && (
+            <section
+              className={
+                revisionRelevance.passed
+                  ? 'aw-relevance-card aw-relevance-pass'
+                  : 'aw-relevance-card aw-relevance-fail'
+              }
+              aria-label="修订针对性"
+            >
+              <header className="aw-relevance-header">
+                <IconSparkle size={12} />
+                <span>修订针对性</span>
+              </header>
+              <div className="aw-relevance-body">
+                <span className="aw-relevance-verdict">
+                  {revisionRelevance.passed
+                    ? <><IconCheck size={11} /> 切中</>
+                    : <><IconX size={11} /> 未对症</>}
+                </span>
+                <span className="aw-relevance-rationale">
+                  — {revisionRelevance.rationale}
+                </span>
+              </div>
+            </section>
+          )}
+        </>
+      ) : (
+        <div className="aw-audit-pending">
+          {running
+            ? <><span className="aw-spinner" aria-hidden /> {runningLabel ?? '审核中...'}</>
+            : '⌛ 审核未完成 — 此版本无评分'}
+        </div>
+      )}
+    </aside>
+  )
+}
+
+function DiffStatsBody({
+  stats,
+  harness,
+  showVerdict,
+}: {
+  stats: ReadonlyArray<FieldDiffStats>
+  harness: { passed: boolean; reason?: string } | null
+  showVerdict: boolean
+}) {
+  const changed = stats.filter((s) => s.added + s.removed > 0)
+  const maxFieldDiff = changed.length > 0
+    ? Math.max(...changed.map((s) => s.added + s.removed))
+    : 0
+  return (
+    <div className="aw-diff-stats-body">
+      <div className="aw-diff-stats-fields">
+        {changed.length === 0 ? (
+          <span className="aw-diff-stats-empty">(无字段改动)</span>
+        ) : (
+          changed.map((s) => (
+            <span key={s.field} className="aw-diff-stats-field-chip">
+              {s.field}{' '}
+              <span className="aw-diff-stats-added">+{s.added}</span>
+              {' / '}
+              <span className="aw-diff-stats-removed">-{s.removed}</span>
+            </span>
+          ))
+        )}
+      </div>
+      {showVerdict && harness && (
+        <div
+          className={
+            harness.passed
+              ? 'aw-diff-stats-verdict-pass'
+              : 'aw-diff-stats-verdict-fail'
+          }
+        >
+          {harness.passed
+            ? `✓ 单字段最大改动 ${maxFieldDiff} ≥ 50 — 可申请重审`
+            : `⚠ ${harness.reason ?? 'harness check pending'}`}
+        </div>
+      )}
+    </div>
+  )
+}
