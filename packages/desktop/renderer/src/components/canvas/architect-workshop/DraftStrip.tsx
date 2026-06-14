@@ -99,38 +99,74 @@ export function DraftStrip({
     [onSelect],
   )
 
-  const handleChipEnter = useCallback(
-    (index: number) => {
+  // Shared open-popover side effect. `delayMs` lets hover wait 300ms (avoid
+  // flashing during scrub) while focus opens immediately (user explicitly
+  // moved keyboard focus to this chip).
+  const openPopoverFor = useCallback(
+    (index: number, delayMs: number) => {
       clearCloseTimer()
       clearOpenTimer()
-      openTimerRef.current = setTimeout(() => {
+      const fire = () => {
         openTimerRef.current = null
         const chip = chipRefs.current.get(index)
         if (!chip) return
         setAnchorRect(chip.getBoundingClientRect())
         setPopoverIndex(index)
-        // Load the hovered chip's draft body so the popover renders its
-        // revision list (B6). Active draft is the fast-path cache; others
-        // round-trip through onLoadDraft (typically cache-hit too).
+        // Load the hovered/focused chip's draft body so the popover renders
+        // its revision list (B6). Active draft is the fast-path cache;
+        // others round-trip through onLoadDraft (typically cache-hit too).
         if (activeDraft && activeDraft.index === index) {
           setHoveredDraft(activeDraft)
         } else if (onLoadDraft) {
-          let cancelled = false
           void onLoadDraft(index).then((d) => {
-            if (cancelled) return
-            // Guard against fast hover-to-another-chip races: only set when
-            // this index is still the focused one.
+            // Guard against fast hover-to-another-chip races: only set
+            // when this index is still the focused one.
             if (d && d.index === index) setHoveredDraft(d)
           })
-          // Return a cleanup hook via the timeout chain is non-trivial; the
-          // race-guard above is sufficient for the hover use case.
-          void cancelled
         } else {
           setHoveredDraft(null)
         }
-      }, 300)
+      }
+      if (delayMs <= 0) fire()
+      else openTimerRef.current = setTimeout(fire, delayMs)
     },
     [clearCloseTimer, clearOpenTimer, activeDraft, onLoadDraft],
+  )
+
+  const handleChipEnter = useCallback(
+    (index: number) => openPopoverFor(index, 300),
+    [openPopoverFor],
+  )
+
+  const handleChipFocus = useCallback(
+    (index: number) => openPopoverFor(index, 0),
+    [openPopoverFor],
+  )
+
+  const handleChipKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+      // Arrow Left/Right move focus between chips. The new chip's onFocus
+      // opens its own popover via the focus path above.
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault()
+        const order = drafts.map((d) => d.index)
+        const cur = order.indexOf(index)
+        if (cur < 0) return
+        const delta = e.key === 'ArrowRight' ? 1 : -1
+        const next = order[(cur + delta + order.length) % order.length]
+        if (next === undefined) return
+        chipRefs.current.get(next)?.focus()
+        return
+      }
+      // ArrowDown / Enter / Space → open popover (Enter/Space already select
+      // via onClick; we also surface the popover so the user can tab into
+      // the revision list).
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        openPopoverFor(index, 0)
+      }
+    },
+    [drafts, openPopoverFor],
   )
 
   const handleChipLeave = useCallback(() => {
@@ -202,6 +238,8 @@ export function DraftStrip({
               onClick={() => handleChipClick(d.index)}
               onMouseEnter={() => handleChipEnter(d.index)}
               onMouseLeave={handleChipLeave}
+              onFocus={() => handleChipFocus(d.index)}
+              onKeyDown={(e) => handleChipKeyDown(e, d.index)}
               title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}`}
             >
               {badge && <span className="aw-chip-badge" aria-hidden>{badge}</span>}

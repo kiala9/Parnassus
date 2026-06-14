@@ -86,6 +86,8 @@ export function VersionPopover({
   disabled,
 }: VersionPopoverProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
+  const previousActiveRef = useRef<HTMLElement | null>(null)
   const [position, setPosition] = useState<Position>(() => computePosition(anchorRect))
 
   useLayoutEffect(() => {
@@ -120,6 +122,32 @@ export function VersionPopover({
     }
   }, [onClose])
 
+  // B8: focus management — capture the chip that opened us, move focus to
+  // the active revision row (or the first row), restore on unmount.
+  useEffect(() => {
+    previousActiveRef.current = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+    // Defer one frame so the portal DOM is mounted before focus().
+    const id = window.setTimeout(() => {
+      const activeRow = rowRefs.current.get(activeRevision)
+      const firstRow = rowRefs.current.values().next().value
+      const target = activeRow ?? firstRow ?? containerRef.current
+      target?.focus()
+    }, 0)
+    return () => {
+      window.clearTimeout(id)
+      // Only restore if focus is still inside the popover; if user
+      // tabbed out by hand we leave their focus alone.
+      const node = containerRef.current
+      if (node && node.contains(document.activeElement)) {
+        previousActiveRef.current?.focus()
+      }
+    }
+    // activeRevision is part of the deps so that re-mounting with a
+    // different selected revision focuses the new active row.
+  }, [activeRevision])
+
   const revisions = draft.revisions ?? []
   const sorted = [...revisions].sort((a, b) => b.version - a.version)
 
@@ -131,6 +159,46 @@ export function VersionPopover({
     if (trimmed.length === 0) return
     onCommitFork(trimmed)
     onClose()
+  }
+
+  const handleContainerKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Tab') {
+      // Trap focus inside the popover so Tab doesn't escape to the
+      // underlying document (the underlying chips are still in tab order).
+      const node = containerRef.current
+      if (!node) return
+      const focusables = Array.from(
+        node.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ),
+      )
+      if (focusables.length === 0) return
+      const first = focusables[0]!
+      const last = focusables[focusables.length - 1]!
+      const active = document.activeElement as HTMLElement | null
+      if (e.shiftKey && active === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+  }
+
+  const handleRowKeyDown = (e: React.KeyboardEvent, version: number) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const versions = sorted.map((r) => r.version)
+      const cur = versions.indexOf(version)
+      if (cur < 0) return
+      const delta = e.key === 'ArrowDown' ? 1 : -1
+      const nextIdx = cur + delta
+      if (nextIdx < 0 || nextIdx >= versions.length) return
+      const next = versions[nextIdx]
+      if (next === undefined) return
+      rowRefs.current.get(next)?.focus()
+    }
   }
 
   return createPortal(
@@ -145,8 +213,10 @@ export function VersionPopover({
       }}
       role="dialog"
       aria-label={`草稿 ${draft.index} 版本`}
+      tabIndex={-1}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      onKeyDown={handleContainerKeyDown}
     >
       <header className="aw-version-popover-head">
         <span className="aw-version-popover-title">
@@ -194,6 +264,10 @@ export function VersionPopover({
               className={`aw-version-row${isActive ? ' is-active' : ''}${isFinal ? ' is-final' : ''}`}
             >
               <button
+                ref={(el) => {
+                  if (el) rowRefs.current.set(rev.version, el)
+                  else rowRefs.current.delete(rev.version)
+                }}
                 type="button"
                 className="aw-version-row-btn"
                 onClick={() => {
@@ -201,6 +275,7 @@ export function VersionPopover({
                   if (!isActive) onSwitchRevision(rev.version)
                   onClose()
                 }}
+                onKeyDown={(e) => handleRowKeyDown(e, rev.version)}
                 disabled={disabled}
               >
                 <span className="aw-version-row-head">
