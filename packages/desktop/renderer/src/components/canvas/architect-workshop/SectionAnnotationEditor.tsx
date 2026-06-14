@@ -25,6 +25,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags as t } from '@lezer/highlight'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+import { livePreviewPlugin } from './live-preview-plugin'
 
 const externalSync = Annotation.define<boolean>()
 
@@ -267,6 +268,8 @@ export interface SectionAnnotationEditorProps {
   scrollRequest?: { issueId: string; nonce: number } | null
   /** Optional active streaming region for cm-ed-region styling. */
   streamRegion?: { from: number; to: number } | null
+  /** Whether to enable live-preview decorations (hide syntax on non-cursor lines). Defaults to false if omitted. */
+  livePreview?: boolean
   /** Render an issue card for a given issue ID. Portaled into block widget. */
   renderIssueCard: (issue: MarkerIssue) => ReactNode
 }
@@ -278,6 +281,7 @@ export function SectionAnnotationEditor({
   issues,
   scrollRequest,
   streamRegion,
+  livePreview,
   renderIssueCard,
 }: SectionAnnotationEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -325,6 +329,7 @@ export function SectionAnnotationEditor({
             EditorState.readOnly.of(!editable),
           ]),
           editorTheme,
+          ...(livePreview ? [livePreviewPlugin] : []),
         ],
       }),
     })

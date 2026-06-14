@@ -3510,3 +3510,13 @@
   background:rgb(76,44,25);border:1px solid rgba(249,115,22,.3);
   font:500 11px var(--font-sans);color:#fdba74;
 }
+
+/* CM6 Live Preview Tokens */
+.aw-cm-host .cm-lp-heading-1 { font-size: 1.4em; font-weight: 700; color: var(--text-1); }
+.aw-cm-host .cm-lp-heading-2 { font-size: 1.2em; font-weight: 600; color: var(--text-1); }
+.aw-cm-host .cm-lp-heading-3 { font-size: 1.05em; font-weight: 600; color: var(--text-1); }
+.aw-cm-host .cm-lp-bold { font-weight: 700; }
+.aw-cm-host .cm-lp-italic { font-style: italic; }
+.aw-cm-host .cm-lp-strike { text-decoration: line-through; color: var(--text-4); }
+.aw-cm-host .cm-lp-hidden { font-size: 0; letter-spacing: -1ch; color: transparent; }
+.aw-cm-host .cm-lp-list-marker { color: var(--text-4); }

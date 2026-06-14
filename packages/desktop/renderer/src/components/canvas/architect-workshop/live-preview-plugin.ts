@@ -1,0 +1,95 @@
+import { ViewPlugin, Decoration, DecorationSet, EditorView, ViewUpdate } from '@codemirror/view'
+import { RangeSetBuilder } from '@codemirror/state'
+
+export const livePreviewPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet
+    constructor(view: EditorView) {
+      this.decorations = buildDecorations(view)
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.selectionSet) {
+        this.decorations = buildDecorations(update.view)
+      }
+    }
+  },
+  { decorations: v => v.decorations }
+)
+
+function buildDecorations(view: EditorView): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>()
+  const head = view.state.selection.main.head
+  const cursorLine = view.state.doc.lineAt(head).number
+
+  // Syntax tokens to process
+  // We apply mark decorations to style the text, and replace decorations to hide syntax tokens
+  const decorations: Array<{from: number, to: number, dec: Decoration}> = []
+
+  for (let { from, to } of view.visibleRanges) {
+    const startLine = view.state.doc.lineAt(from).number
+    const endLine = view.state.doc.lineAt(to).number
+
+    for (let l = startLine; l <= endLine; l++) {
+      if (l === cursorLine) continue
+
+      const line = view.state.doc.line(l)
+      const text = line.text
+
+      // Headings
+      const headingMatch = text.match(/^(#{1,6})\s+(.*)$/)
+      if (headingMatch) {
+        const hashes = headingMatch[1]!
+        const level = Math.min(hashes.length, 3) // We only style 1-3 in CSS for now
+        decorations.push({ from: line.from, to: line.from + hashes.length + 1, dec: Decoration.replace({}) })
+        decorations.push({ from: line.from + hashes.length + 1, to: line.to, dec: Decoration.mark({ class: `cm-lp-heading-${level}` }) })
+        continue
+      }
+
+      // List Items
+      const listMatch = text.match(/^(\s*)([-*+])\s+(.*)$/)
+      if (listMatch) {
+        const marker = listMatch[2]!
+        const markerPos = line.from + listMatch[1]!.length
+        decorations.push({ from: markerPos, to: markerPos + marker.length, dec: Decoration.mark({ class: 'cm-lp-list-marker' }) })
+      }
+
+      // Inline styles (bold, italic, strikethrough)
+      let m
+      const boldRegex = /\*\*(.*?)\*\*/g
+      while ((m = boldRegex.exec(text)) !== null) {
+        const matchStart = line.from + m.index
+        const matchEnd = matchStart + m[0].length
+        decorations.push({ from: matchStart, to: matchStart + 2, dec: Decoration.replace({}) })
+        decorations.push({ from: matchStart + 2, to: matchEnd - 2, dec: Decoration.mark({ class: 'cm-lp-bold' }) })
+        decorations.push({ from: matchEnd - 2, to: matchEnd, dec: Decoration.replace({}) })
+      }
+
+      const italicRegex = /(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)/g
+      while ((m = italicRegex.exec(text)) !== null) {
+        const matchStart = line.from + m.index
+        const matchEnd = matchStart + m[0].length
+        decorations.push({ from: matchStart, to: matchStart + 1, dec: Decoration.replace({}) })
+        decorations.push({ from: matchStart + 1, to: matchEnd - 1, dec: Decoration.mark({ class: 'cm-lp-italic' }) })
+        decorations.push({ from: matchEnd - 1, to: matchEnd, dec: Decoration.replace({}) })
+      }
+
+      const strikeRegex = /~~(.*?)~~/g
+      while ((m = strikeRegex.exec(text)) !== null) {
+        const matchStart = line.from + m.index
+        const matchEnd = matchStart + m[0].length
+        decorations.push({ from: matchStart, to: matchStart + 2, dec: Decoration.replace({}) })
+        decorations.push({ from: matchStart + 2, to: matchEnd - 2, dec: Decoration.mark({ class: 'cm-lp-strike' }) })
+        decorations.push({ from: matchEnd - 2, to: matchEnd, dec: Decoration.replace({}) })
+      }
+    }
+  }
+
+  // Sort by 'from' position as required by RangeSetBuilder
+  decorations.sort((a, b) => a.from - b.from)
+  
+  for (const {from, to, dec} of decorations) {
+    builder.add(from, to, dec)
+  }
+
+  return builder.finish()
+}
