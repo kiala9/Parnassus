@@ -1,13 +1,27 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { BookBibleDraftEditableContent } from '../../../../../shared/ipc-contract'
+import type {
+  BookBibleDraftEditableContent,
+  MarkerIssue,
+  MarkerIssueStates,
+} from '../../../../../shared/ipc-contract'
 import {
   cleanSectionContent,
   parseRolesSection,
   parseBookRulesContent,
-  type BookRuleEntry,
 } from './workshop-parsers'
+import {
+  IconChevronDown,
+  IconChevronRight,
+  IconEdit,
+  IconEye,
+  IconSparkle,
+  IconX,
+} from '../../icons'
+import { SectionAnnotationEditor } from './SectionAnnotationEditor'
+import { MarkerIssueCard } from './MarkerIssueCard'
+import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 
 type EditableField = keyof BookBibleDraftEditableContent
 
@@ -19,25 +33,70 @@ const SECTION_TITLES: Record<EditableField, string> = {
   pendingHooks: '初始伏笔 (pendingHooks)',
 }
 
-import { IconChevronDown, IconChevronRight, IconEdit, IconX } from '../../icons'
-
 export interface SectionPanelProps {
   field: EditableField
   value: string
-  isEditing: boolean            // this specific section is in edit mode
+  isEditing: boolean
   editValue: string | null
   onEditChange: (field: EditableField, value: string) => void
-  onToggleEdit: (field: EditableField) => void  // start or cancel edit for this section
+  onToggleEdit: (field: EditableField) => void
   collapsed: boolean
   onToggleCollapse: (field: EditableField) => void
   disabled: boolean
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
+  /** Optional marker issues scoped to this field. */
+  markerIssues?: readonly MarkerIssue[]
+  markerIssueStates?: MarkerIssueStates
 }
 
 export function SectionPanel({
   field, value, isEditing, editValue, onEditChange,
   onToggleEdit, collapsed, onToggleCollapse, disabled, sectionStatus,
+  markerIssues, markerIssueStates,
 }: SectionPanelProps) {
+  const markerCtx = useOptionalMarkerRevision()
+  const issues = markerIssues ?? []
+  const states = markerIssueStates ?? {}
+  const openIssueCount = useMemo(
+    () => issues.filter((i) => (states[i.id] ?? 'open') === 'open').length,
+    [issues, states],
+  )
+  const hasAnnotatable = issues.length > 0
+
+  // Annotation mode: auto-on when there are open issues, off when none.
+  // User override via toggle button takes precedence until issues change.
+  const [annotationOverride, setAnnotationOverride] = useState<boolean | null>(null)
+  const annotationMode =
+    annotationOverride ?? (openIssueCount > 0)
+
+  const showAnnotationToggle = hasAnnotatable && !isEditing
+
+  // Scroll request scoped to this field (only fire when the requested issue
+  // lives in this section).
+  const scrollRequest = useMemo(() => {
+    const req = markerCtx?.state.mode === 'loaded'
+      ? markerCtx.state.scrollRequest
+      : null
+    if (!req) return null
+    const targets = issues.some((i) => i.id === req.issueId)
+    return targets ? req : null
+  }, [markerCtx, issues])
+
+  // Streaming region (for cm-ed-region styling) — only when current section
+  // is the streamed one.
+  const streamRegion = useMemo(() => {
+    if (markerCtx?.state.mode !== 'loaded') return null
+    const stream = markerCtx.state.streaming
+    if (!stream) return null
+    if (stream.section !== field) return null
+    const issue = issues.find((i) => i.id === stream.issueId)
+    if (!issue) return null
+    if (issue.anchor.charStart === undefined) return null
+    const from = issue.anchor.charStart
+    const to = issue.anchor.charEnd ?? from
+    return { from, to }
+  }, [markerCtx, field, issues])
+
   return (
     <section className="aw-section">
       <div className="aw-section-header" role="group">
@@ -51,7 +110,23 @@ export function SectionPanel({
             ? <IconChevronRight size={12} />
             : <IconChevronDown size={12} />}
           <span className="aw-section-title">{SECTION_TITLES[field]}</span>
+          {openIssueCount > 0 && (
+            <span className="aw-section-issue-count" title={`${openIssueCount} 条待处理建议`}>
+              {openIssueCount}
+            </span>
+          )}
         </button>
+        {showAnnotationToggle && (
+          <button
+            className={`aw-section-annot-btn${annotationMode ? ' is-on' : ''}`}
+            onClick={() => setAnnotationOverride(!annotationMode)}
+            disabled={disabled}
+            title={annotationMode ? '关闭批注模式' : '打开批注模式'}
+            aria-pressed={annotationMode}
+          >
+            {annotationMode ? <IconSparkle size={11} /> : <IconEye size={11} />}
+          </button>
+        )}
         <button
           className="aw-section-edit-btn"
           onClick={() => onToggleEdit(field)}
@@ -71,6 +146,28 @@ export function SectionPanel({
             disabled={disabled}
             spellCheck={false}
           />
+        ) : annotationMode && hasAnnotatable ? (
+          <div className="aw-section-annotation">
+            <SectionAnnotationEditor
+              value={value}
+              editable={false}
+              issues={issues}
+              scrollRequest={scrollRequest}
+              streamRegion={streamRegion}
+              renderIssueCard={(issue) => (
+                <SectionInlineIssueCard
+                  issue={issue}
+                  status={states[issue.id] ?? 'open'}
+                  field={field}
+                  onManualEdit={() => onToggleEdit(field)}
+                  disabled={disabled}
+                />
+              )}
+            />
+            {sectionStatus === 'partial' && (
+              <span className="aw-section-partial-label">(未完成)</span>
+            )}
+          </div>
         ) : (
           <div className={`aw-section-content${sectionStatus === 'partial' ? ' aw-section-partial' : ''}`}>
             {field === 'roles' ? (
@@ -85,6 +182,70 @@ export function SectionPanel({
         )
       )}
     </section>
+  )
+}
+
+function SectionInlineIssueCard({
+  issue,
+  status,
+  field: _field,
+  onManualEdit,
+  disabled,
+}: {
+  issue: MarkerIssue
+  status: 'open' | 'accepted' | 'dismissed'
+  field: EditableField
+  onManualEdit: () => void
+  disabled?: boolean
+}) {
+  const markerCtx = useOptionalMarkerRevision()
+  const streaming = useMemo(() => {
+    if (markerCtx?.state.mode !== 'loaded') return undefined
+    const s = markerCtx.state.streaming
+    if (!s || s.issueId !== issue.id) return undefined
+    const ret: { candidate: string; status: 'streaming' | 'complete' | 'error' | 'aborted'; error?: string } = {
+      candidate: s.candidate,
+      status: s.status,
+    }
+    if (s.error !== undefined) ret.error = s.error
+    return ret
+  }, [markerCtx, issue.id])
+
+  const dispatch = markerCtx?.dispatch
+
+  const optionalProps: Partial<{
+    disabled: boolean
+    onDismiss: () => void
+    onReopen: () => void
+    streaming: { candidate: string; status: 'streaming' | 'complete' | 'error' | 'aborted'; error?: string }
+    onAcceptStream: () => void
+    onRejectStream: () => void
+  }> = {}
+  if (disabled !== undefined) optionalProps.disabled = disabled
+  if (dispatch) {
+    optionalProps.onDismiss = () =>
+      dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'dismissed' })
+    optionalProps.onReopen = () =>
+      dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'open' })
+  }
+  if (streaming) {
+    optionalProps.streaming = streaming
+    if (dispatch) {
+      optionalProps.onAcceptStream = () =>
+        dispatch({ type: 'AI_REVISE_ACCEPT', issueId: issue.id })
+      optionalProps.onRejectStream = () =>
+        dispatch({ type: 'AI_REVISE_REJECT', issueId: issue.id })
+    }
+  }
+
+  return (
+    <MarkerIssueCard
+      issue={issue}
+      status={status}
+      variant="inline"
+      onManualEdit={onManualEdit}
+      {...optionalProps}
+    />
   )
 }
 

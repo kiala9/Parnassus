@@ -19,7 +19,7 @@ import { WorkshopFooter } from './WorkshopFooter'
 import { WorkshopProgress } from './WorkshopProgress'
 import { workshopReducer, initialState, type EditableField } from './workshop-reducer'
 import { DraftEditProvider, useDraftEdit } from './DraftEditContext'
-import { MarkerRevisionProvider } from './MarkerRevisionContext'
+import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
 import { hasDirtyFields as computeHasDirtyFields } from './draft-edit-reducer'
 
 export interface ArchitectWorkshopProps {
@@ -58,6 +58,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
 
   const [state, dispatch] = useReducer(workshopReducer, initialState)
   const { state: editState, dispatch: editDispatch } = useDraftEdit()
+  const { state: markerState, dispatch: markerDispatch } = useMarkerRevision()
 
   const [collapsed, setCollapsed] = useState<Record<EditableField, boolean>>({
     storyFrame: false, volumeMap: false, roles: false, bookRules: false, pendingHooks: false,
@@ -137,6 +138,46 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       original: extractEditable(activeDraft),
     })
   }, [activeDraft, editState, editDispatch])
+
+  // Sync marker context to active draft / revision. Pulls markerResult from
+  // the active revision and merges with persisted issue states; clears when
+  // no markers available.
+  useEffect(() => {
+    if (!activeDraft) {
+      if (markerState.mode !== 'idle') markerDispatch({ type: 'CLEAR' })
+      return
+    }
+    const activeRev = activeDraft.activeRevision ?? 1
+    const revision = activeDraft.revisions?.find((r) => r.version === activeRev)
+    const markerResult = revision?.markerResult
+    if (!markerResult || markerResult.markerStatus === 'failed') {
+      if (markerState.mode !== 'idle') markerDispatch({ type: 'CLEAR' })
+      return
+    }
+    const persistedStates =
+      activeDraft.revisionStates?.[activeRev]?.markerIssueStates ?? {}
+    const merged: Record<string, 'open' | 'accepted' | 'dismissed'> = {}
+    for (const issue of markerResult.issues) {
+      merged[issue.id] = persistedStates[issue.id] ?? 'open'
+    }
+    // Skip dispatch if context already reflects this revision's markers
+    // (prevents re-render storms when activeDraft re-fetches).
+    if (
+      markerState.mode === 'loaded' &&
+      markerState.draftIndex === activeDraft.index &&
+      markerState.revision === activeRev &&
+      markerState.markerResult.runId === markerResult.runId
+    ) {
+      return
+    }
+    markerDispatch({
+      type: 'MARKERS_LOADED',
+      draftIndex: activeDraft.index,
+      revision: activeRev,
+      markerResult,
+      issueStates: merged,
+    })
+  }, [activeDraft, markerState, markerDispatch])
 
   useEffect(() => {
     const offEnded = window.muses?.events.onRunEnded((e) => {
@@ -412,25 +453,35 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         <div className="aw-body">
           <div className="aw-draft-viewer">
             <div className="aw-draft-viewer-scroll">
-              {EDITABLE_FIELDS.map((field) => (
-                <SectionPanel
-                  key={field}
-                  field={field}
-                  value={activeDraft.architectOutput[field]}
-                  sectionStatus={activeDraft.status === 'generating' ? activeDraft.sectionProgress?.[field] : undefined}
-                  isEditing={editState.mode === 'working' && editState.editingFields.includes(field)}
-                  editValue={editState.mode === 'working' ? editState.editDraft[field] : null}
-                  onEditChange={(f, v) => {
-                    if (editState.mode === 'working') {
-                      editDispatch({ type: 'UPDATE_FIELD', field: f, value: v })
-                    }
-                  }}
-                  onToggleEdit={handleToggleEdit}
-                  collapsed={collapsed[field]}
-                  onToggleCollapse={handleToggleCollapse}
-                  disabled={isRunning}
-                />
-              ))}
+              {EDITABLE_FIELDS.map((field) => {
+                const fieldIssues = markerState.mode === 'loaded'
+                  ? markerState.markerResult.issues.filter((i) => i.section === field)
+                  : []
+                const issueStates = markerState.mode === 'loaded'
+                  ? markerState.issueStates
+                  : {}
+                return (
+                  <SectionPanel
+                    key={field}
+                    field={field}
+                    value={activeDraft.architectOutput[field]}
+                    sectionStatus={activeDraft.status === 'generating' ? activeDraft.sectionProgress?.[field] : undefined}
+                    isEditing={editState.mode === 'working' && editState.editingFields.includes(field)}
+                    editValue={editState.mode === 'working' ? editState.editDraft[field] : null}
+                    onEditChange={(f, v) => {
+                      if (editState.mode === 'working') {
+                        editDispatch({ type: 'UPDATE_FIELD', field: f, value: v })
+                      }
+                    }}
+                    onToggleEdit={handleToggleEdit}
+                    collapsed={collapsed[field]}
+                    onToggleCollapse={handleToggleCollapse}
+                    disabled={isRunning}
+                    markerIssues={fieldIssues}
+                    markerIssueStates={issueStates}
+                  />
+                )
+              })}
             </div>
           </div>
 
