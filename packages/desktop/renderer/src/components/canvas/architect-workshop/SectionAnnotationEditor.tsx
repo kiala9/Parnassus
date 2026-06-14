@@ -111,25 +111,68 @@ class IssueCardWidget extends WidgetType {
 
 const setIssueWidgetsEffect = StateEffect.define<MarkerDeco[]>()
 
+function isTableLine(text: string): boolean {
+  return text.trimStart().startsWith('|')
+}
+
+/**
+ * If `anchorLine` falls inside a markdown table (any line that starts with
+ * `|`), walk upward to the first table row and return its line number.
+ * Returns null if the anchor line is not part of a table — caller leaves
+ * placement at the anchor as usual.
+ */
+function findTableFirstRow(
+  doc: { lines: number; line: (n: number) => { text: string } },
+  anchorLine: number,
+): number | null {
+  if (anchorLine < 1 || anchorLine > doc.lines) return null
+  if (!isTableLine(doc.line(anchorLine).text)) return null
+  let cur = anchorLine
+  while (cur > 1 && isTableLine(doc.line(cur - 1).text)) {
+    cur--
+  }
+  return cur
+}
+
 const issueWidgetsField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(deco, tr) {
     for (const e of tr.effects) {
       if (e.is(setIssueWidgetsEffect)) {
         const lines = tr.state.doc.lines
-        const ranges = e.value
-          .map((m) => ({
-            issueId: m.issueId,
-            lineNo: Math.min(Math.max(1, m.line), lines),
-          }))
-          .sort((a, b) => a.lineNo - b.lineNo)
-          .map(({ issueId, lineNo }) =>
-            Decoration.widget({
+        const placements = e.value
+          .map((m) => {
+            const lineNo = Math.min(Math.max(1, m.line), lines)
+            const tableTop = findTableFirstRow(tr.state.doc, lineNo)
+            return {
+              issueId: m.issueId,
+              // Sort by where the widget will actually land so the
+              // Decoration.set call gets ranges in order.
+              sortLine: tableTop ?? lineNo,
+              tableTop,
+              lineNo,
+            }
+          })
+          .sort((a, b) => a.sortLine - b.sortLine)
+        const ranges = placements.map(({ issueId, tableTop, lineNo }) => {
+          if (tableTop !== null) {
+            // Inside a table: park the widget above the table's first row
+            // (side:-1 = before the position). Block widgets inserted into
+            // the middle of a pipe-delimited table destroy the rendered
+            // grid; this keeps the card associated with the right content
+            // without splitting the table.
+            return Decoration.widget({
               widget: new IssueCardWidget(issueId),
               block: true,
-              side: 1,
-            }).range(tr.state.doc.line(lineNo).to),
-          )
+              side: -1,
+            }).range(tr.state.doc.line(tableTop).from)
+          }
+          return Decoration.widget({
+            widget: new IssueCardWidget(issueId),
+            block: true,
+            side: 1,
+          }).range(tr.state.doc.line(lineNo).to)
+        })
         return Decoration.set(ranges, true)
       }
     }
