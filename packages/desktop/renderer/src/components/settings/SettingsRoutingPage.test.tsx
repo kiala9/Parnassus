@@ -63,6 +63,12 @@ describe("SettingsRoutingPage (muse-card read path)", () => {
     expect(screen.queryByText("塔利亚")).toBeNull();
   });
 
+  it("technical agents with empty muse show agent key as card header", async () => {
+    render(<SettingsRoutingPage />);
+    expect(await screen.findByText("marker")).toBeInTheDocument();
+    expect(screen.getByText("foundation-reviewer")).toBeInTheDocument();
+  });
+
   it("no agents carry the 待设计部确认 marker (planner + consolidator promoted)", async () => {
     render(<SettingsRoutingPage />);
     await screen.findByText("厄拉托");

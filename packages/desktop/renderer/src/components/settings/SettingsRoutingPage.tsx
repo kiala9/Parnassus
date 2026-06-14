@@ -43,7 +43,7 @@ export function SettingsRoutingPage() {
       const meta = AGENT_META[agent];
       return {
         agent,
-        muse: meta.muse,
+        muse: meta.muse || agent,
         role: meta.role,
         desc: meta.desc,
         tone: meta.tone,
