@@ -34,6 +34,11 @@ interface MarkerDeco {
   from: number
   to: number
   line: number
+  /** True when the anchor sits inside a markdown table row. Marks are
+   *  skipped for these — the inline highlight breaks the pipe-delimited
+   *  layout; the card widget (placed above the table) still references
+   *  the same evidence via its body. */
+  inTable: boolean
 }
 
 const setMarkerDecosEffect = StateEffect.define<MarkerDeco[]>()
@@ -72,6 +77,11 @@ const markerMarksField = StateField.define<DecorationSet>({
       if (e.is(setMarkerDecosEffect)) {
         const docLen = tr.state.doc.length
         const sorted = [...e.value]
+          // Drop in-table marks entirely. The mark span injects a wrapping
+          // <mark> inside the pipe-delimited row and CodeMirror's markdown
+          // grammar loses the table grid. Card widget (placed above the
+          // table via findTableFirstRow) still surfaces the evidence quote.
+          .filter((m) => !m.inTable)
           .filter((m) => m.to > m.from)
           .map((m) => ({
             ...m,
@@ -420,6 +430,7 @@ function computeMarkerDecos(
   doc: string,
 ): MarkerDeco[] {
   const docLen = doc.length
+  const docLines = doc.split('\n')
   const out: MarkerDeco[] = []
   for (const i of issues) {
     if (i.anchor.matchQuality === 'none') continue
@@ -427,12 +438,16 @@ function computeMarkerDecos(
     const from = clamp(i.anchor.charStart, 0, docLen)
     const to = clamp(i.anchor.charEnd, from, docLen)
     if (to <= from) continue
+    const line = Math.max(1, i.anchor.line ?? 1)
+    // 0-indexed lookup into split text; clamp to last available line.
+    const lineText = docLines[Math.min(line - 1, docLines.length - 1)] ?? ''
     out.push({
       issueId: i.id,
       severity: i.severity,
       from,
       to,
-      line: Math.max(1, i.anchor.line ?? 1),
+      line,
+      inTable: isTableLine(lineText),
     })
   }
   return out
