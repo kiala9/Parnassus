@@ -121,6 +121,17 @@ function makeDraft(overrides: Partial<BookBibleDraft>): BookBibleDraft {
   }
 }
 
+function editedContent(overrides: Partial<BookBibleDraft['architectOutput']> = {}): BookBibleDraft['architectOutput'] {
+  return {
+    storyFrame: '原稿',
+    volumeMap: '原稿',
+    roles: '原稿',
+    bookRules: '原稿',
+    pendingHooks: '原稿',
+    ...overrides,
+  }
+}
+
 function registerWithBook(
   bookId: string,
   root: string,
@@ -690,6 +701,225 @@ describe('pipeline:request-revision-reaudit handler', () => {
     const unchanged = bookBibleDraftStore.read(tmpRoot, 2)!
     expect(unchanged.status).toBe('manual-edit')
     expect(unchanged.auditReport).toBeNull()
+  })
+})
+
+describe('revision-aware BookBible draft IPC handlers', () => {
+  let tmpRoot: string
+  let bookId: string
+
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'revision-draft-test-'))
+    bookId = 'test-book-revision'
+    handlers.clear()
+    fakeIpcMain.handle.mockClear()
+    fakeBroadcast.mockClear()
+  })
+
+  afterEach(() => {
+    rmSync(tmpRoot, { recursive: true, force: true })
+  })
+
+  it('autosaves manual edits to the working sidecar and explicit save commits a new revision', async () => {
+    const baseContent = editedContent({ roles: '初始角色' })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+      }],
+      activeRevision: 1,
+    }))
+
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const handler = handlers.get('pipeline:save-manual-bookbible-edit')!
+
+    const edited = editedContent({ roles: '人工修订角色'.repeat(10) })
+    await handler({}, {
+      bookId,
+      draftIndex: 1,
+      baseRevision: 1,
+      edited,
+      isAutoSave: true,
+      clientSessionId: 'client-1',
+      saveSeq: 1,
+    })
+
+    expect(bookBibleDraftStore.list(tmpRoot).drafts).toHaveLength(1)
+    const sidecar = bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)
+    expect(sidecar).toMatchObject({
+      baseRevision: 1,
+      content: edited,
+      clientSessionId: 'client-1',
+      saveSeq: 1,
+      dirtyFields: ['roles'],
+    })
+
+    const result = await handler({}, {
+      bookId,
+      draftIndex: 1,
+      baseRevision: 1,
+      edited,
+      isAutoSave: false,
+      clientSessionId: 'client-1',
+      saveSeq: 2,
+    })
+
+    expect(result).toEqual({ draftIndex: 1, revision: 2 })
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
+    const updated = bookBibleDraftStore.read(tmpRoot, 1)!
+    expect(updated.activeRevision).toBe(2)
+    expect(updated.revisions?.[1]).toMatchObject({
+      version: 2,
+      baseRevision: 1,
+      source: 'manual',
+      content: edited,
+    })
+  })
+
+  it('reaudits the requested revision content and writes audit report to that revision', async () => {
+    const revisionOne = editedContent({ roles: '旧角色' })
+    const revisionTwo = editedContent({ roles: '新角色'.repeat(30) })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: revisionTwo,
+      revisions: [
+        {
+          version: 1,
+          label: '初稿',
+          content: revisionOne,
+          createdAt: '2026-06-14T00:00:00.000Z',
+          source: 'architect',
+        },
+        {
+          version: 2,
+          label: '人工修改',
+          content: revisionTwo,
+          createdAt: '2026-06-14T00:01:00.000Z',
+          source: 'manual',
+          baseRevision: 1,
+        },
+      ],
+      activeRevision: 2,
+    }))
+
+    const pipeline = makeFakePipeline({})
+    registerWithBook(bookId, tmpRoot, pipeline)
+    const handler = handlers.get('pipeline:reaudit-draft')!
+    await handler({}, { bookId, draftIndex: 1, revision: 2 })
+
+    expect(pipeline.invokeFoundationReviewer).toHaveBeenCalledWith(
+      revisionTwo,
+      'original',
+      expect.any(AbortSignal),
+    )
+    const updated = bookBibleDraftStore.read(tmpRoot, 1)!
+    expect(updated.revisions?.find((revision) => revision.version === 2)?.auditReport?.totalScore).toBe(85)
+  })
+
+  it('rejects finalization while a working sidecar exists, then finalizes the requested revision', async () => {
+    const baseContent = editedContent({ roles: '初始角色' })
+    const revisionTwo = editedContent({ roles: '可终稿角色' })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: revisionTwo,
+      revisions: [
+        {
+          version: 1,
+          label: '初稿',
+          content: baseContent,
+          createdAt: '2026-06-14T00:00:00.000Z',
+          source: 'architect',
+        },
+        {
+          version: 2,
+          label: '人工修改',
+          content: revisionTwo,
+          createdAt: '2026-06-14T00:01:00.000Z',
+          source: 'manual',
+          baseRevision: 1,
+        },
+      ],
+      activeRevision: 2,
+    }))
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 2,
+      content: revisionTwo,
+      dirtyFields: ['roles'],
+      updatedAt: '2026-06-14T00:02:00.000Z',
+      clientSessionId: 'client-1',
+      saveSeq: 1,
+    })
+
+    const pipeline = {
+      ...makeFakePipeline({}),
+      applyBookBibleDraft: vi.fn(),
+    }
+    registerWithBook(bookId, tmpRoot, pipeline)
+    const handler = handlers.get('pipeline:set-bookbible-final')!
+
+    await expect(handler({}, { bookId, draftIndex: 1, revision: 2 }))
+      .rejects.toThrow(/working sidecar/)
+
+    bookBibleDraftStore.deleteWorkingSidecar(tmpRoot, 1)
+    await handler({}, { bookId, draftIndex: 1, revision: 2 })
+
+    expect(pipeline.applyBookBibleDraft).toHaveBeenCalledWith(revisionTwo, 'user')
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.finalRevision).toBe(2)
+  })
+
+  it('revision re-audit compares target revision against its base revision', async () => {
+    const baseAudit = mockMainResult()
+    const revisionOne = editedContent({ roles: '旧角色' })
+    const revisionTwo = editedContent({ roles: '新角色'.repeat(50) })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: revisionTwo,
+      revisions: [
+        {
+          version: 1,
+          label: '初稿',
+          content: revisionOne,
+          createdAt: '2026-06-14T00:00:00.000Z',
+          source: 'architect',
+          auditReport: baseAudit,
+        },
+        {
+          version: 2,
+          label: '人工修改',
+          content: revisionTwo,
+          createdAt: '2026-06-14T00:01:00.000Z',
+          source: 'manual',
+          baseRevision: 1,
+        },
+      ],
+      activeRevision: 2,
+      auditReport: null,
+      status: 'pending',
+    }))
+
+    const pipeline = makeFakePipeline({})
+    registerWithBook(bookId, tmpRoot, pipeline)
+    const handler = handlers.get('pipeline:request-revision-reaudit')!
+    await handler({}, { bookId, draftIndex: 1, revision: 2 })
+
+    expect(pipeline.invokeRevisionRelevanceReviewer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parent: {
+          dimensions: baseAudit.dimensions,
+          overallFeedback: baseAudit.overallFeedback,
+        },
+        child: revisionTwo,
+      }),
+      expect.any(AbortSignal),
+    )
+    const updated = bookBibleDraftStore.read(tmpRoot, 1)!
+    const auditReport = updated.revisions?.find((revision) => revision.version === 2)?.auditReport
+    expect(auditReport?.revisionRelevance?.passed).toBe(true)
   })
 })
 

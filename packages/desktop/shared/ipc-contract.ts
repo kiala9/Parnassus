@@ -690,12 +690,24 @@ export interface IpcRequest {
   'pipeline:retry-architect': { bookId: string }
   'pipeline:save-manual-bookbible-edit': {
     bookId: string
-    fromDraftIndex: number
+    draftIndex?: number
+    /** Legacy child-draft caller; kept during renderer migration. */
+    fromDraftIndex?: number
+    baseRevision?: number
     edited: BookBibleDraftEditableContent
+    isAutoSave?: boolean
+    clientSessionId?: string
+    saveSeq?: number
   }
-  'pipeline:request-revision-reaudit': { bookId: string; childDraftIndex: number }
-  'pipeline:reaudit-draft': { bookId: string; draftIndex: number }
-  'pipeline:set-bookbible-final': { bookId: string; draftIndex: number }
+  'pipeline:request-revision-reaudit': {
+    bookId: string
+    draftIndex?: number
+    revision?: number
+    /** Legacy child-draft caller; kept during renderer migration. */
+    childDraftIndex?: number
+  }
+  'pipeline:reaudit-draft': { bookId: string; draftIndex: number; revision?: number }
+  'pipeline:set-bookbible-final': { bookId: string; draftIndex: number; revision?: number }
   'pipeline:list-bookbible-drafts': { bookId: string }
   'pipeline:read-bookbible-draft': { bookId: string; draftIndex: number }
 
@@ -911,7 +923,7 @@ export interface IpcResponse {
   'pipeline:resume-architect': { draftIndex: number }
   'pipeline:discard-generating-draft': void
   'pipeline:retry-architect': { draftIndex: number }
-  'pipeline:save-manual-bookbible-edit': { draftIndex: number }
+  'pipeline:save-manual-bookbible-edit': { draftIndex: number; revision?: number }
   'pipeline:request-revision-reaudit': void
   'pipeline:reaudit-draft': void
   'pipeline:set-bookbible-final': void
