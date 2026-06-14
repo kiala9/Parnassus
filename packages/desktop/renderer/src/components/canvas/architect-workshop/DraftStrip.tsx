@@ -1,10 +1,14 @@
-import type { ReactNode } from 'react'
-import type { BookBibleDraftIndex } from '../../../../../shared/ipc-contract'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
+import type {
+  BookBibleDraftIndex,
+  BookBibleDraftWithDiff,
+} from '../../../../../shared/ipc-contract'
 import {
   IconCheck,
   IconEdit,
   IconX,
 } from '../../icons'
+import { VersionPopover } from './VersionPopover'
 
 type DraftSummary = BookBibleDraftIndex['drafts'][number]
 
@@ -29,34 +33,115 @@ export interface DraftStripProps {
   drafts: readonly DraftSummary[]
   activeIndex: number | null
   onSelect: (index: number) => void
+  /** Active draft body — used to populate the version popover. */
+  activeDraft?: BookBibleDraftWithDiff | null
+  activeRevision?: number
+  finalRevisionForActive?: number | undefined
+  hasWorkingDraftForActive?: boolean
+  onSwitchRevision?: (version: number) => void
+  onCommitFork?: (label: string) => void
+  /** Whether forking is currently possible (user has working changes). */
+  canFork?: boolean
+  popoverDisabled?: boolean
 }
 
-export function DraftStrip({ drafts, activeIndex, onSelect }: DraftStripProps) {
+export function DraftStrip({
+  drafts,
+  activeIndex,
+  onSelect,
+  activeDraft,
+  activeRevision,
+  finalRevisionForActive,
+  hasWorkingDraftForActive,
+  onSwitchRevision,
+  onCommitFork,
+  canFork,
+  popoverDisabled,
+}: DraftStripProps) {
+  const chipRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
+  const [popoverIndex, setPopoverIndex] = useState<number | null>(null)
+  const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null)
+
+  const handleChipClick = useCallback(
+    (index: number) => {
+      onSelect(index)
+      const chip = chipRefs.current.get(index)
+      if (!chip) {
+        setPopoverIndex(null)
+        return
+      }
+      if (popoverIndex === index) {
+        setPopoverIndex(null)
+        setAnchorRect(null)
+        return
+      }
+      setAnchorRect(chip.getBoundingClientRect())
+      setPopoverIndex(index)
+    },
+    [onSelect, popoverIndex],
+  )
+
+  const handleClosePopover = useCallback(() => {
+    setPopoverIndex(null)
+    setAnchorRect(null)
+  }, [])
+
+  const popoverActive =
+    popoverIndex !== null &&
+    activeDraft !== null && activeDraft !== undefined &&
+    activeDraft.index === popoverIndex &&
+    anchorRect !== null
+
   return (
-    <div className="aw-drafts-strip" role="tablist" aria-label="设定稿草稿">
-      {drafts.map((d) => {
-        const isActive = activeIndex === d.index
-        const isFinalChip = d.status === 'final'
-        const badge = statusBadge(d.status)
-        return (
-          <button
-            key={d.index}
-            role="tab"
-            aria-selected={isActive}
-            className={`aw-draft-chip${isActive ? ' aw-draft-chip-active' : ''}${isFinalChip ? ' aw-draft-chip-final' : ''}`}
-            onClick={() => onSelect(d.index)}
-            title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}`}
-          >
-            {badge && <span className="aw-chip-badge" aria-hidden>{badge}</span>}
-            <span>草稿 {d.index}</span>
-            {d.auditTotalScore !== undefined && (
-              <span className={`aw-score aw-score-${scoreBucket(d.auditTotalScore)}`}>
-                {d.auditTotalScore}
-              </span>
-            )}
-          </button>
-        )
-      })}
-    </div>
+    <>
+      <div className="aw-drafts-strip" role="tablist" aria-label="设定稿草稿">
+        {drafts.map((d) => {
+          const isActive = activeIndex === d.index
+          const isFinalChip = d.status === 'final'
+          const badge = statusBadge(d.status)
+          const isWorking = d.hasWorkingDraft === true
+          return (
+            <button
+              key={d.index}
+              ref={(el) => {
+                if (el) chipRefs.current.set(d.index, el)
+                else chipRefs.current.delete(d.index)
+              }}
+              role="tab"
+              aria-selected={isActive}
+              aria-expanded={isActive && popoverIndex === d.index}
+              className={`aw-draft-chip${isActive ? ' aw-draft-chip-active' : ''}${isFinalChip ? ' aw-draft-chip-final' : ''}${isWorking ? ' aw-draft-chip-working' : ''}`}
+              onClick={() => handleChipClick(d.index)}
+              title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}`}
+            >
+              {badge && <span className="aw-chip-badge" aria-hidden>{badge}</span>}
+              <span>草稿 {d.index}</span>
+              {isWorking && (
+                <span className="aw-chip-working-dot" aria-label="有未保存编辑" />
+              )}
+              {d.auditTotalScore !== undefined && (
+                <span className={`aw-score aw-score-${scoreBucket(d.auditTotalScore)}`}>
+                  {d.auditTotalScore}
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+      {popoverActive && activeDraft && (
+        <VersionPopover
+          draft={activeDraft}
+          activeRevision={activeRevision ?? activeDraft.activeRevision ?? 1}
+          finalRevision={finalRevisionForActive}
+          hasWorkingDraft={hasWorkingDraftForActive ?? false}
+          anchorRect={anchorRect}
+          onSwitchRevision={(v) => onSwitchRevision?.(v)}
+          onCommitFork={(label) => onCommitFork?.(label)}
+          onClose={handleClosePopover}
+          canFork={canFork ?? false}
+          disabled={popoverDisabled ?? false}
+        />
+      )}
+    </>
   )
 }

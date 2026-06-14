@@ -381,6 +381,32 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             if (isEditing) editDispatch({ type: 'CANCEL_EDIT' })
             dispatch({ type: 'SELECT_DRAFT', index })
           }}
+          activeDraft={activeDraft}
+          activeRevision={
+            editState.mode === 'viewing'
+              ? editState.activeRevision
+              : editState.mode === 'working' || editState.mode === 'saving'
+                ? editState.baseRevision
+                : activeDraft?.activeRevision ?? 1
+          }
+          finalRevisionForActive={activeDraft?.finalRevision}
+          hasWorkingDraftForActive={activeSummary?.hasWorkingDraft ?? false}
+          onSwitchRevision={(version) => {
+            if (!activeDraft) return
+            const target = activeDraft.revisions?.find((r) => r.version === version)
+            if (!target) return
+            editDispatch({
+              type: 'SWITCH_REVISION',
+              activeRevision: version,
+              original: target.content,
+            })
+          }}
+          onCommitFork={(_label) => {
+            // Fork shares the commit IPC; backend auto-labels for now.
+            void handleSaveEdit()
+          }}
+          canFork={editState.mode === 'working' && hasDirtyFields}
+          popoverDisabled={isRunning}
         />
       )}
 
