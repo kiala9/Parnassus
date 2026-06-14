@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest'
+import { MarkerAgent } from './marker-agent'
+
+describe('MarkerAgent', () => {
+  const sections = {
+    storyFrame: ['平静开场。', '主角发现星门正在崩塌。', '尾声。'].join('\n'),
+    volumeMap: '第一卷：星门危机。',
+    roles: '主角：林澈。',
+    bookRules: '星门只能在午夜开启。',
+    pendingHooks: '星门钥匙失踪。',
+  }
+
+  it('extracts anchored marker issues and filters unusable evidence', async () => {
+    const agent = new MarkerAgent()
+    const response = JSON.stringify([
+      {
+        dimension: '核心冲突',
+        severity: 'block',
+        section: 'storyFrame',
+        evidence: '主角发现星门正在崩塌。',
+        description: '冲突可见但后续压力不足。',
+        suggestion: '补一条失败倒计时。',
+      },
+      {
+        dimension: '角色区分度',
+        severity: 'warn',
+        section: 'roles',
+        evidence: '',
+        description: '空证据应丢弃。',
+        suggestion: '补证据。',
+      },
+      {
+        dimension: '世界一致性',
+        severity: 'info',
+        section: 'bookRules',
+        evidence: '不存在的原文证据',
+        description: '无法定位应丢弃。',
+        suggestion: '换证据。',
+      },
+    ])
+
+    const issues = await agent.invoke({
+      dimensions: [{ name: '核心冲突', feedback: '冲突压力不足。' }],
+      sections,
+    }, async () => response)
+
+    expect(agent.name).toBe('marker')
+    expect(issues).toHaveLength(1)
+    expect(issues[0]).toMatchObject({
+      dimension: '核心冲突',
+      severity: 'block',
+      section: 'storyFrame',
+      evidence: '主角发现星门正在崩塌。',
+      description: '冲突可见但后续压力不足。',
+      suggestion: '补一条失败倒计时。',
+      anchor: {
+        matchQuality: 'exact',
+        line: 2,
+      },
+    })
+    expect(issues[0]?.id).toMatch(/^mk-[a-f0-9]{12}$/)
+  })
+
+  it('generates stable ids for the same dimension, section, and evidence', async () => {
+    const agent = new MarkerAgent()
+    const response = JSON.stringify([
+      {
+        dimension: '核心冲突',
+        severity: 'warn',
+        section: 'storyFrame',
+        evidence: '主角发现星门正在崩塌。',
+        description: 'first wording',
+        suggestion: 'first suggestion',
+      },
+    ])
+    const input = {
+      dimensions: [{ name: '核心冲突', feedback: '冲突压力不足。' }],
+      sections,
+    }
+
+    const first = await agent.invoke(input, async () => response)
+    const second = await agent.invoke(input, async () => response)
+
+    expect(first[0]?.id).toBe(second[0]?.id)
+  })
+
+  it('parses fenced JSON arrays from model output', async () => {
+    const agent = new MarkerAgent()
+    const response = [
+      '```json',
+      JSON.stringify([{
+        dimension: '伏笔',
+        severity: 'info',
+        section: 'pendingHooks',
+        evidence: '星门钥匙失踪。',
+        description: '伏笔孤立。',
+        suggestion: '补一个回收方向。',
+      }]),
+      '```',
+    ].join('\n')
+
+    const issues = await agent.invoke({
+      dimensions: [{ name: '伏笔', feedback: '伏笔孤立。' }],
+      sections,
+    }, async () => response)
+
+    expect(issues).toHaveLength(1)
+    expect(issues[0]?.section).toBe('pendingHooks')
+  })
+})

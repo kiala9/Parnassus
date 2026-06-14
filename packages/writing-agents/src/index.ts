@@ -30,4 +30,5 @@ export * from "./continuity-auditor.js";
 export * from "./reviser.js";
 export * from "./consolidator.js";
 export * from "./foundation-reviewer.js";
+export * from "./marker-agent.js";
 export * from "./revision-relevance-reviewer.js";
