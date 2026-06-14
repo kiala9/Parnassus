@@ -81,6 +81,7 @@ import type {
 } from '@muses/writing-agents'
 import { buildResumePrefill, isReviseMode, trimToCleanBoundary } from '@muses/writing-agents'
 import { bookManager } from '../book/book-manager'
+import { PipelineHost } from '../pipeline-host'
 import { providerStore } from '../providers/provider-store'
 import { computeDiffStats, checkHarness } from '../../shared/bookbible-diff'
 import {
@@ -128,6 +129,12 @@ import {
   triggerBookBibleMarker,
 } from './bookbible-marker-handler.js'
 import {
+  startBookBibleBatchRevision,
+  startBookBibleRevisionStream,
+  stopBookBibleRevisionStream,
+  type BookBibleRevisionStreamDeps,
+} from './bookbible-revision-stream.js'
+import {
   buildResumeFromCheckpoints,
   extractStagePartial,
   isReleasableDraft,
@@ -170,6 +177,9 @@ interface ContinuityGateResumePlan extends ResumePlan {
 type ChapterResumePlan = ResumePlan | ContinuityGateResumePlan
 
 const EMPTY_RISK_BRIEF: RiskBrief = { riskLevel: 'low', reasons: [] }
+const activeBookBibleRevisionStreams: BookBibleRevisionStreamDeps['activeStreams'] = new Map()
+const activeBookBibleRevisionBatches: BookBibleRevisionStreamDeps['activeBatches'] = new Map()
+let bookBibleRevisionSaveSeq = Date.now()
 
 interface PipelineHandlerDependencies {
   readonly requireActiveBook?: (bookId: string) => CurrentBook
@@ -2134,6 +2144,55 @@ export function registerPipelineHandlers(
       })
     },
   )
+
+  handlerIpcMain.handle(
+    'pipeline:start-bookbible-revision-stream',
+    async (
+      _event,
+      input: IpcRequest['pipeline:start-bookbible-revision-stream'],
+    ): Promise<IpcResponse['pipeline:start-bookbible-revision-stream']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const started = startBookBibleRevisionStream(
+        input,
+        buildBookBibleRevisionStreamDeps(current, broadcastForHandler),
+      )
+      started.done.catch((error) => {
+        console.warn('[bookbible-revision] stream failed:', error)
+      })
+      return { streamId: started.streamId }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:start-bookbible-batch-revision',
+    async (
+      _event,
+      input: IpcRequest['pipeline:start-bookbible-batch-revision'],
+    ): Promise<IpcResponse['pipeline:start-bookbible-batch-revision']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const started = startBookBibleBatchRevision(
+        input,
+        buildBookBibleRevisionStreamDeps(current, broadcastForHandler),
+      )
+      started.done.catch((error) => {
+        console.warn('[bookbible-revision] batch failed:', error)
+      })
+      return { batchId: started.batchId }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:stop-bookbible-revision-stream',
+    async (
+      _event,
+      input: IpcRequest['pipeline:stop-bookbible-revision-stream'],
+    ): Promise<IpcResponse['pipeline:stop-bookbible-revision-stream']> => {
+      stopBookBibleRevisionStream(input, {
+        activeStreams: activeBookBibleRevisionStreams,
+        activeBatches: activeBookBibleRevisionBatches,
+      })
+    },
+  )
 }
 
 type BookBibleActiveRunKind = Extract<
@@ -2144,6 +2203,27 @@ type BookBibleActiveRunKind = Extract<
 interface BookBibleRunOptions {
   readonly requireActiveBook?: (bookId: string) => CurrentBook
   readonly broadcast?: typeof broadcast
+}
+
+function buildBookBibleRevisionStreamDeps(
+  current: CurrentBook,
+  broadcaster: typeof broadcast,
+): BookBibleRevisionStreamDeps {
+  return {
+    bookRoot: current.summary.path,
+    runtime: PipelineHost.get().buildAgentRuntime(),
+    resolveRoute: () => current.pipeline.router.resolve({ agent: 'reviser' }),
+    broadcast: (channel, payload) => {
+      broadcaster(null, channel, payload)
+    },
+    genId: () => randomUUID(),
+    nextSaveSeq: () => {
+      bookBibleRevisionSaveSeq += 1
+      return bookBibleRevisionSaveSeq
+    },
+    activeStreams: activeBookBibleRevisionStreams,
+    activeBatches: activeBookBibleRevisionBatches,
+  }
 }
 
 const EDITABLE_FIELDS: readonly EditableField[] = [
