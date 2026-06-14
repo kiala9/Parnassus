@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
@@ -23,6 +23,8 @@ import { SectionAnnotationEditor } from './SectionAnnotationEditor'
 import { MarkerIssueCard } from './MarkerIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import { isLocked as computeMarkerLocked } from './marker-revision-reducer'
+import { RolesFormEditor } from './RolesFormEditor'
+import { BookRulesFormEditor } from './BookRulesFormEditor'
 
 type EditableField = keyof BookBibleDraftEditableContent
 
@@ -155,53 +157,167 @@ export function SectionPanel({
           {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
         </button>
       </div>
-      {!collapsed && (
-        isEditing && editValue !== null ? (
-          <textarea
-            className="aw-edit-textarea"
-            value={editValue}
-            onChange={(e) => onEditChange(field, e.target.value)}
-            disabled={effDisabled}
-            spellCheck={false}
-          />
-        ) : annotationMode && hasAnnotatable ? (
-          <div className="aw-section-annotation">
-            <SectionAnnotationEditor
-              value={value}
-              editable={false}
-              issues={issues}
-              scrollRequest={scrollRequest}
-              streamRegion={streamRegion}
-              livePreview={field === 'storyFrame' || field === 'volumeMap' || field === 'pendingHooks'}
-              renderIssueCard={(issue) => (
-                <SectionInlineIssueCard
-                  issue={issue}
-                  status={states[issue.id] ?? 'open'}
-                  field={field}
-                  onManualEdit={() => onToggleEdit(field)}
-                  disabled={effDisabled}
-                  {...(bookId !== undefined ? { bookId } : {})}
-                />
-              )}
-            />
-            {sectionStatus === 'partial' && (
-              <span className="aw-section-partial-label">(未完成)</span>
-            )}
-          </div>
-        ) : (
-          <div className={`aw-section-content${sectionStatus === 'partial' ? ' aw-section-partial' : ''}`}>
-            {field === 'roles' ? (
-              <RolesView raw={value} />
-            ) : field === 'bookRules' ? (
-              <BookRulesView raw={value} />
-            ) : (
-              <PlainSectionView raw={value} />
-            )}
-            {sectionStatus === 'partial' && <span className="aw-section-partial-label">(未完成)</span>}
-          </div>
-        )
-      )}
+      {!collapsed && renderBody({
+        field,
+        value,
+        isEditing,
+        editValue,
+        onEditChange,
+        onToggleEdit,
+        effDisabled,
+        annotationMode,
+        hasAnnotatable,
+        issues,
+        states,
+        bookId,
+        scrollRequest,
+        streamRegion,
+        sectionStatus,
+      })}
     </section>
+  )
+}
+
+function renderBody({
+  field,
+  value,
+  isEditing,
+  editValue,
+  onEditChange,
+  onToggleEdit,
+  effDisabled,
+  annotationMode,
+  hasAnnotatable,
+  issues,
+  states,
+  bookId,
+  scrollRequest,
+  streamRegion,
+  sectionStatus,
+}: {
+  field: EditableField
+  value: string
+  isEditing: boolean
+  editValue: string | null
+  onEditChange: (field: EditableField, value: string) => void
+  onToggleEdit: (field: EditableField) => void
+  effDisabled: boolean
+  annotationMode: boolean
+  hasAnnotatable: boolean
+  issues: readonly MarkerIssue[]
+  states: MarkerIssueStates
+  bookId: string | undefined
+  scrollRequest: { issueId: string; nonce: number } | null
+  streamRegion: { from: number; to: number } | null
+  sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
+}) {
+  const isRoles = field === 'roles'
+  const isBookRules = field === 'bookRules'
+  const isMarkdown = !isRoles && !isBookRules
+  // Form editors are the canonical surface for roles/bookRules whenever
+  // the user is in annotation OR edit mode (the form IS the editor for
+  // those sections — no separate textarea path).
+  const useFormEditor =
+    (isRoles || isBookRules) && (annotationMode || isEditing)
+  // Live content under edit: prefer editValue when the section is in
+  // working mode, fall back to the read-mode value. Both form editors
+  // serialize back into onEditChange so a typo in a name input flows
+  // through the same UPDATE_FIELD path the textarea uses.
+  const liveSource = isEditing && editValue !== null ? editValue : value
+
+  const renderIssueCard = (issue: MarkerIssue): ReactNode => (
+    <SectionInlineIssueCard
+      issue={issue}
+      status={states[issue.id] ?? 'open'}
+      field={field}
+      onManualEdit={() => onToggleEdit(field)}
+      disabled={effDisabled}
+      {...(bookId !== undefined ? { bookId } : {})}
+    />
+  )
+
+  if (useFormEditor && isRoles) {
+    return (
+      <div className="aw-section-annotation">
+        <RolesFormEditor
+          raw={liveSource}
+          markerIssues={issues}
+          markerIssueStates={states}
+          onContentChange={(next) => onEditChange(field, next)}
+          disabled={effDisabled}
+          renderIssueCard={renderIssueCard}
+          streamRegion={streamRegion}
+        />
+        {sectionStatus === 'partial' && (
+          <span className="aw-section-partial-label">(未完成)</span>
+        )}
+      </div>
+    )
+  }
+  if (useFormEditor && isBookRules) {
+    return (
+      <div className="aw-section-annotation">
+        <BookRulesFormEditor
+          raw={liveSource}
+          markerIssues={issues}
+          markerIssueStates={states}
+          onContentChange={(next) => onEditChange(field, next)}
+          disabled={effDisabled}
+          renderIssueCard={renderIssueCard}
+          streamRegion={streamRegion}
+        />
+        {sectionStatus === 'partial' && (
+          <span className="aw-section-partial-label">(未完成)</span>
+        )}
+      </div>
+    )
+  }
+  if (isEditing && editValue !== null) {
+    return (
+      <textarea
+        className="aw-edit-textarea"
+        value={editValue}
+        onChange={(e) => onEditChange(field, e.target.value)}
+        disabled={effDisabled}
+        spellCheck={false}
+      />
+    )
+  }
+  if (annotationMode && hasAnnotatable) {
+    return (
+      <div className="aw-section-annotation">
+        <SectionAnnotationEditor
+          value={value}
+          editable={false}
+          issues={issues}
+          scrollRequest={scrollRequest}
+          streamRegion={streamRegion}
+          livePreview={isMarkdown}
+          renderIssueCard={renderIssueCard}
+        />
+        {sectionStatus === 'partial' && (
+          <span className="aw-section-partial-label">(未完成)</span>
+        )}
+      </div>
+    )
+  }
+  return (
+    <div
+      className={`aw-section-content${
+        sectionStatus === 'partial' ? ' aw-section-partial' : ''
+      }`}
+    >
+      {field === 'roles' ? (
+        <RolesView raw={value} />
+      ) : field === 'bookRules' ? (
+        <BookRulesView raw={value} />
+      ) : (
+        <PlainSectionView raw={value} />
+      )}
+      {sectionStatus === 'partial' && (
+        <span className="aw-section-partial-label">(未完成)</span>
+      )}
+    </div>
   )
 }
 
