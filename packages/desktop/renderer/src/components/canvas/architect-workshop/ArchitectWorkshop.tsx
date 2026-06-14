@@ -23,7 +23,12 @@ import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionConte
 import { hasDirtyFields as computeHasDirtyFields } from './draft-edit-reducer'
 import { isLocked as computeMarkerLocked } from './marker-revision-reducer'
 import { useDraftAutoSave } from '../../../hooks/use-draft-autosave'
-import { checkHarness, computeDiffStats, type HarnessResult } from '../../../../../shared/bookbible-diff'
+import {
+  checkHarness,
+  computeDiffStats,
+  type FieldDiffStats,
+  type HarnessResult,
+} from '../../../../../shared/bookbible-diff'
 
 export interface ArchitectWorkshopProps {
   onClose?: () => void
@@ -455,15 +460,18 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const markerLocked = computeMarkerLocked(markerState)
   const hasWorkingSidecar = activeSummary?.hasWorkingDraft ?? false
 
-  // Compute a sidecar-vs-baseRevision harness result so the 申请重审
-  // button gets the same minimum-change gate as the legacy manual-edit
-  // flow. Without this the sidecar path would short-circuit the harness
-  // and let a 5-char tweak through reaudit.
-  const workingHarnessResult: HarnessResult | null = useMemo(() => {
+  // Compute a sidecar-vs-baseRevision diff + harness result. Used in two
+  // places: WorkshopFooter gates 申请重审 by passed/!passed; AuditPanel
+  // surfaces the per-field stats as an "编辑进度" card so the user can see
+  // how close they are to the threshold while editing.
+  const workingDiffStats: ReadonlyArray<FieldDiffStats> | null = useMemo(() => {
     if (editState.mode !== 'working' && editState.mode !== 'saving') return null
-    const stats = computeDiffStats(editState.original, editState.editDraft)
-    return checkHarness(stats)
+    return computeDiffStats(editState.original, editState.editDraft)
   }, [editState])
+  const workingHarnessResult: HarnessResult | null = useMemo(() => {
+    if (!workingDiffStats) return null
+    return checkHarness(workingDiffStats)
+  }, [workingDiffStats])
 
   useDraftAutoSave(bookId, editState, {
     paused: markerLocked || isSaving || isRunning,
@@ -658,6 +666,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             running={isRunning}
             runningLabel={runningLabel}
             bookId={bookId}
+            {...(workingDiffStats ? { workingDiffStats } : {})}
+            {...(workingHarnessResult ? { workingHarnessResult } : {})}
             onReauditDraft={
               activeDraft.auditReport === null && !isRunning && activeIndex !== null
                 ? () => {

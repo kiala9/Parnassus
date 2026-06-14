@@ -3421,3 +3421,63 @@
   background:rgba(59,130,246,.14);
   color:#93c5fd;
 }
+
+/* ── Working-draft progress card (AuditPanel) ──────────────────── */
+.aw-working-diff{
+  display:flex;flex-direction:column;gap:8px;
+  padding:10px 12px;
+  border:1px solid var(--border-subtle);border-radius:var(--r-sm);
+  background:var(--surface-hover);
+}
+.aw-working-diff-pass{
+  border-color:rgba(16,185,129,.25);
+  background:rgba(16,185,129,.06);
+}
+.aw-working-diff-head{
+  display:inline-flex;align-items:center;gap:5px;
+  font:600 11.5px var(--font-sans);
+  color:var(--text-3);
+}
+.aw-working-diff-fields{
+  display:flex;flex-wrap:wrap;gap:4px;
+}
+.aw-working-diff-chip{
+  display:inline-flex;align-items:center;gap:5px;
+  padding:2px 7px;
+  border-radius:var(--r-sm);
+  background:var(--surface-hover-strong);
+  font:500 11px var(--font-sans);color:var(--text-2);
+}
+.aw-working-diff-chip-field{
+  color:var(--text-2);font-weight:500;
+}
+.aw-working-diff-added{
+  color:#10b981;font:600 11px var(--font-mono);
+}
+.aw-working-diff-removed{
+  color:#fda4a4;font:600 11px var(--font-mono);
+}
+.aw-working-diff-verdict{
+  display:flex;align-items:center;gap:8px;
+  font:500 11.5px var(--font-sans);
+  color:var(--text-3);
+}
+.aw-working-diff-pass .aw-working-diff-verdict{
+  color:#10b981;
+}
+.aw-working-diff-bar{
+  position:relative;
+  flex:1;min-width:60px;max-width:120px;
+  height:3px;
+  background:var(--surface-hover-strong);
+  border-radius:2px;overflow:hidden;
+}
+.aw-working-diff-bar-fill{
+  display:block;height:100%;
+  background:var(--brand);
+  border-radius:2px;
+  transition:width .25s var(--ease);
+}
+.aw-working-diff-reason{
+  color:var(--text-4);font:400 11px var(--font-sans);
+}

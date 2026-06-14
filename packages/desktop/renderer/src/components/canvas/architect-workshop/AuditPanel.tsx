@@ -3,7 +3,12 @@ import type {
   BookBibleDraftWithDiff,
   MarkerIssue,
 } from '../../../../../shared/ipc-contract'
-import { checkHarness, type FieldDiffStats } from '../../../../../shared/bookbible-diff'
+import {
+  checkHarness,
+  FIELD_MIN_DIFF_CHARS,
+  type FieldDiffStats,
+  type HarnessResult,
+} from '../../../../../shared/bookbible-diff'
 import {
   IconCheck,
   IconChevronDown,
@@ -32,9 +37,24 @@ export interface AuditPanelProps {
   onReauditDraft?: (() => void) | undefined
   /** Required for AI batch revise IPC. */
   bookId?: string
+  /** Per-field char-level diffs between current working content and the
+   *  baseRevision content. When provided AND any field has changes, the
+   *  panel renders a "working progress" card showing the harness gate
+   *  state. Computed upstream so we share the exact threshold + reason
+   *  string with the WorkshopFooter's 申请重审 gate. */
+  workingDiffStats?: ReadonlyArray<FieldDiffStats>
+  workingHarnessResult?: HarnessResult
 }
 
-export function AuditPanel({ draft, running, runningLabel, onReauditDraft, bookId }: AuditPanelProps) {
+export function AuditPanel({
+  draft,
+  running,
+  runningLabel,
+  onReauditDraft,
+  bookId,
+  workingDiffStats,
+  workingHarnessResult,
+}: AuditPanelProps) {
   const isChild = draft.parentIndex !== undefined
   const diffStats = draft.diffAgainstParent
   const harnessResult = diffStats ? checkHarness(diffStats) : null
@@ -253,6 +273,12 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft, bookI
               )
             })}
           </div>
+          {workingDiffStats && workingHarnessResult && (
+            <WorkingDiffCard
+              stats={workingDiffStats}
+              harness={workingHarnessResult}
+            />
+          )}
           <MarkerControl
             bookId={bookId}
             markerResult={activeRevisionMarker}
@@ -383,6 +409,78 @@ function BatchControls({
         AI 批量修改 ({checkedCount})
       </button>
     </footer>
+  )
+}
+
+const SECTION_LABELS: Record<FieldDiffStats['field'], string> = {
+  storyFrame: '世界设定',
+  volumeMap: '卷纲',
+  roles: '角色',
+  bookRules: '规则',
+  pendingHooks: '初始伏笔',
+}
+
+function WorkingDiffCard({
+  stats,
+  harness,
+}: {
+  stats: ReadonlyArray<FieldDiffStats>
+  harness: HarnessResult
+}) {
+  const changed = stats.filter((s) => s.added + s.removed > 0)
+  // No edits yet → suppress entirely. The marker section + audit dims
+  // already convey "nothing to do here."
+  if (changed.length === 0) return null
+
+  const maxFieldDiff = Math.max(...changed.map((s) => s.added + s.removed))
+  const progressPct = Math.min(100, Math.round((maxFieldDiff / FIELD_MIN_DIFF_CHARS) * 100))
+
+  return (
+    <section
+      className={`aw-working-diff ${harness.passed ? 'aw-working-diff-pass' : 'aw-working-diff-fail'}`}
+      aria-label="编辑进度"
+    >
+      <header className="aw-working-diff-head">
+        <IconEdit size={11} />
+        <span>编辑进度</span>
+      </header>
+      <div className="aw-working-diff-fields">
+        {changed.map((s) => (
+          <span key={s.field} className="aw-working-diff-chip">
+            <span className="aw-working-diff-chip-field">{SECTION_LABELS[s.field]}</span>
+            {s.added > 0 && (
+              <span className="aw-working-diff-added">+{s.added}字</span>
+            )}
+            {s.removed > 0 && (
+              <span className="aw-working-diff-removed">-{s.removed}字</span>
+            )}
+          </span>
+        ))}
+      </div>
+      <div
+        className="aw-working-diff-verdict"
+        title={harness.passed ? undefined : harness.reason}
+      >
+        {harness.passed ? (
+          <>
+            <IconCheck size={11} />
+            <span>达标 — 可申请重审</span>
+          </>
+        ) : (
+          <>
+            <span className="aw-working-diff-bar" aria-hidden>
+              <span
+                className="aw-working-diff-bar-fill"
+                style={{ width: `${progressPct}%` }}
+              />
+            </span>
+            <span className="aw-working-diff-reason">
+              未达标 — 至少修改 {FIELD_MIN_DIFF_CHARS} 字
+            </span>
+          </>
+        )}
+      </div>
+    </section>
   )
 }
 
