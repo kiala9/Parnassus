@@ -74,6 +74,31 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft, bookI
   const isLocked = markerState ? computeIsLocked(markerState) : false
   const checkedCount = checkedIds.length
 
+  // Manual marker trigger — find the marker result on the active revision
+  // and surface a generate / retry / refresh control depending on its
+  // status. Local running state covers the optimistic "标注中..." window
+  // between click and the marker-updated event landing.
+  const activeRevisionNum = draft.activeRevision ?? 1
+  const activeRevisionMarker = draft.revisions?.find(
+    (r) => r.version === activeRevisionNum,
+  )?.markerResult
+  const [markerRunning, setMarkerRunning] = useState(false)
+  const handleRunMarker = async () => {
+    if (!bookId || markerRunning) return
+    setMarkerRunning(true)
+    try {
+      await window.muses?.pipeline.runBookBibleMarker({
+        bookId,
+        draftIndex: draft.index,
+        revision: activeRevisionNum,
+      })
+    } catch (e) {
+      console.warn('runBookBibleMarker failed:', e instanceof Error ? e.message : String(e))
+    } finally {
+      setMarkerRunning(false)
+    }
+  }
+
   const handleToggleChecked = (issueId: string) => {
     if (!markerDispatch) return
     markerDispatch({ type: 'TOGGLE_CHECKED', issueId })
@@ -228,6 +253,12 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft, bookI
               )
             })}
           </div>
+          <MarkerControl
+            bookId={bookId}
+            markerResult={activeRevisionMarker}
+            running={markerRunning}
+            onRun={handleRunMarker}
+          />
           {revisionRelevance && (
             <section
               className={
@@ -352,6 +383,161 @@ function BatchControls({
         AI 批量修改 ({checkedCount})
       </button>
     </footer>
+  )
+}
+
+function MarkerControl({
+  bookId,
+  markerResult,
+  running,
+  onRun,
+}: {
+  bookId: string | undefined
+  markerResult:
+    | {
+        markerStatus: 'complete' | 'failed' | 'retryable'
+        error?: string
+        issues: ReadonlyArray<MarkerIssue>
+      }
+    | undefined
+  running: boolean
+  onRun: () => void
+}) {
+  if (!bookId) return null
+
+  // State B — marker running (takes precedence)
+  if (running) {
+    return (
+      <section className="aw-marker-section" aria-label="问题标注 — 生成中">
+        <header className="aw-marker-section-head">
+          <span className="aw-marker-section-title">问题标注</span>
+          <button
+            type="button"
+            className="aw-btn aw-btn-primary aw-marker-btn-action"
+            disabled
+          >
+            <span className="aw-spinner aw-marker-spinner" aria-hidden />
+            标注中…
+          </button>
+        </header>
+        <div className="aw-marker-status-msg aw-marker-status-running">
+          <span className="aw-spinner aw-marker-spinner" aria-hidden />
+          <span>正在从审核意见中提取问题…</span>
+        </div>
+        <div className="aw-marker-progress-bar" aria-hidden>
+          <div className="aw-marker-progress-indet" />
+        </div>
+      </section>
+    )
+  }
+
+  // State A — has audit, no marker yet
+  if (!markerResult) {
+    return (
+      <section className="aw-marker-section" aria-label="问题标注 — 待生成">
+        <header className="aw-marker-section-head">
+          <span className="aw-marker-section-title">问题标注</span>
+          <button
+            type="button"
+            className="aw-btn aw-btn-primary aw-marker-btn-action"
+            onClick={onRun}
+            title="从审核意见中提取可定位的问题标注"
+          >
+            <IconSparkle size={11} />
+            生成标注
+          </button>
+        </header>
+        <div className="aw-marker-section-subtitle">
+          从审核意见中提取可定位的问题标注
+        </div>
+      </section>
+    )
+  }
+
+  // State D — failed / retryable
+  if (
+    markerResult.markerStatus === 'failed' ||
+    markerResult.markerStatus === 'retryable'
+  ) {
+    return (
+      <section className="aw-marker-section" aria-label="问题标注 — 失败">
+        <header className="aw-marker-section-head">
+          <span className="aw-marker-section-title">问题标注</span>
+          <button
+            type="button"
+            className="aw-btn aw-marker-btn-action aw-marker-btn-danger"
+            onClick={onRun}
+            title="重新尝试生成行内标注"
+          >
+            <IconRetry size={11} />
+            重试标注
+          </button>
+        </header>
+        <div className="aw-marker-status-msg aw-marker-status-failed">
+          <IconX size={12} />
+          <span>
+            标注生成失败
+            {markerResult.error ? ` — ${markerResult.error}` : ''}
+          </span>
+        </div>
+        <div className="aw-marker-section-footnote">
+          审核结果不受影响，可继续使用
+        </div>
+      </section>
+    )
+  }
+
+  // State C — complete. Aggregate counts by severity.
+  let blockN = 0
+  let warnN = 0
+  let infoN = 0
+  for (const issue of markerResult.issues) {
+    if (issue.severity === 'block') blockN++
+    else if (issue.severity === 'warn') warnN++
+    else if (issue.severity === 'info') infoN++
+  }
+  const totalIssues = markerResult.issues.length
+  return (
+    <section className="aw-marker-section" aria-label="问题标注 — 已完成">
+      <header className="aw-marker-section-head">
+        <span className="aw-marker-section-title">问题标注</span>
+        <button
+          type="button"
+          className="aw-btn aw-marker-btn-action aw-marker-btn-subtle"
+          onClick={onRun}
+          title="如内容已变动，重新生成标注以匹配最新文本"
+        >
+          <IconRetry size={11} />
+          刷新标注
+        </button>
+      </header>
+      <div className="aw-marker-status-msg aw-marker-status-done">
+        <IconCheck size={12} />
+        <span>已标注 {totalIssues} 条问题</span>
+      </div>
+      {totalIssues > 0 && (
+        <div className="aw-marker-issue-counts">
+          {blockN > 0 && (
+            <span className="aw-marker-issue-tag aw-marker-issue-tag-block">
+              <span className="aw-marker-issue-dot" aria-hidden />
+              阻塞 {blockN}
+            </span>
+          )}
+          {warnN > 0 && (
+            <span className="aw-marker-issue-tag aw-marker-issue-tag-warn">
+              <span className="aw-marker-issue-dot" aria-hidden />
+              警告 {warnN}
+            </span>
+          )}
+          {infoN > 0 && (
+            <span className="aw-marker-issue-tag aw-marker-issue-tag-info">
+              <span className="aw-marker-issue-dot" aria-hidden />
+              建议 {infoN}
+            </span>
+          )}
+        </div>
+      )}
+    </section>
   )
 }
 

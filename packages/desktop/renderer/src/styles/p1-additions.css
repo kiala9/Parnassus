@@ -3308,3 +3308,116 @@
   margin:0;
   color:var(--text-3);font:500 13px var(--font-sans);
 }
+
+/* ── Manual marker trigger (AuditPanel) ────────────────────────── */
+.aw-marker-section{
+  position:relative;
+  border-top:1px solid var(--border-subtle);
+  padding:12px 0 4px;
+  margin-top:8px;
+  display:flex;flex-direction:column;gap:8px;
+}
+.aw-marker-section-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.aw-marker-section-title{
+  font:600 12.5px var(--font-sans);
+  color:var(--text-3);
+}
+.aw-marker-section-subtitle{
+  font:400 12px var(--font-sans);
+  color:var(--text-4);
+  line-height:1.5;
+}
+.aw-marker-section-footnote{
+  font:400 11.5px var(--font-sans);
+  color:var(--text-4);
+}
+
+.aw-marker-btn-action{
+  font:500 11.5px var(--font-sans);
+  padding:4px 10px;
+}
+.aw-marker-btn-subtle{
+  background:transparent;
+  color:var(--text-3);
+  border:1px solid var(--border);
+}
+.aw-marker-btn-subtle:hover:not(:disabled){
+  background:var(--surface-hover);
+  color:var(--text-2);
+}
+.aw-marker-btn-danger{
+  background:rgba(239,68,68,.10);
+  color:#fda4a4;
+  border:1px solid rgba(239,68,68,.25);
+}
+.aw-marker-btn-danger:hover:not(:disabled){
+  background:rgba(239,68,68,.16);
+  color:#fda4a4;
+  border-color:rgba(239,68,68,.35);
+}
+
+/* Brand-coloured spinner used inside the marker section */
+.aw-marker-spinner{
+  width:12px;height:12px;
+  border:2px solid var(--brand-soft,rgba(225,112,104,.18));
+  border-top-color:var(--brand,#e17068);
+  border-radius:50%;
+  display:inline-block;
+  animation:aw-marker-spin .8s linear infinite;
+}
+@keyframes aw-marker-spin{ to { transform:rotate(360deg); } }
+
+.aw-marker-status-msg{
+  display:inline-flex;align-items:center;gap:6px;
+  font:500 12px var(--font-sans);
+  padding:4px 0;
+}
+.aw-marker-status-running{ color:var(--brand,#e17068); }
+.aw-marker-status-done{ color:#10b981; }
+.aw-marker-status-failed{ color:#fda4a4; }
+
+.aw-marker-progress-bar{
+  height:3px;
+  background:rgba(255,255,255,.06);
+  border-radius:2px;
+  overflow:hidden;
+}
+.aw-marker-progress-indet{
+  height:100%;width:40%;
+  background:linear-gradient(90deg, transparent, var(--brand,#e17068), transparent);
+  animation:aw-marker-shimmer 1.5s ease-in-out infinite;
+}
+@keyframes aw-marker-shimmer{
+  0%{ transform:translateX(-100%); }
+  100%{ transform:translateX(200%); }
+}
+
+.aw-marker-issue-counts{
+  display:flex;flex-wrap:wrap;gap:6px;
+  margin-top:2px;
+}
+.aw-marker-issue-tag{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:2px 7px;
+  border-radius:var(--r-sm);
+  font:500 11px var(--font-sans);
+}
+.aw-marker-issue-dot{
+  width:6px;height:6px;border-radius:50%;
+  display:inline-block;
+  background:currentColor;
+}
+.aw-marker-issue-tag-block{
+  background:rgba(239,68,68,.14);
+  color:#fda4a4;
+}
+.aw-marker-issue-tag-warn{
+  background:rgba(245,158,11,.14);
+  color:#fcd9a8;
+}
+.aw-marker-issue-tag-info{
+  background:rgba(59,130,246,.14);
+  color:#93c5fd;
+}
