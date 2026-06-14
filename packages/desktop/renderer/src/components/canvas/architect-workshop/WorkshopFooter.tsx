@@ -21,9 +21,13 @@ export interface WorkshopFooterProps {
   onRetry: () => void
   onCancelEdit: () => void
   onSaveEdit: () => void
+  /** Save current edits as a forked revision with a user-supplied label. */
+  onForkEdit?: () => void
   onRequestReaudit: () => void
   onSetFinal: () => void
   hasDirtyFields: boolean
+  /** True when an autosaved sidecar exists for the active draft. */
+  hasWorkingSidecar?: boolean
 }
 
 export function WorkshopFooter({
@@ -36,9 +40,11 @@ export function WorkshopFooter({
   onRetry,
   onCancelEdit,
   onSaveEdit,
+  onForkEdit,
   onRequestReaudit,
   onSetFinal,
   hasDirtyFields,
+  hasWorkingSidecar,
 }: WorkshopFooterProps) {
   const isFinal = finalIndex !== null && finalIndex === activeIndex
   const isChild = activeDraft?.parentIndex !== undefined
@@ -48,6 +54,7 @@ export function WorkshopFooter({
     activeDraft?.status === 'manual-edit' && activeDraft.auditReport === null
   const requiresHold = isUnauditedManualEdit && !isFinal
   const isGenerating = activeDraft?.status === 'generating'
+  const setFinalBlockedBySidecar = hasWorkingSidecar === true && !isFinal
 
   const [holdProgress, setHoldProgress] = useState(0)
   const holdStartRef = useRef<number | null>(null)
@@ -84,6 +91,30 @@ export function WorkshopFooter({
     rafRef.current = requestAnimationFrame(tick)
   }, [tick])
 
+  const handleRequestReaudit = () => {
+    // Spec §6 / Task 13: working revision + reaudit → confirm popup, then
+    // auto-commit + audit. Without a sidecar we go straight to audit.
+    if (hasWorkingSidecar) {
+      const ok = window.confirm(
+        '你还在编辑中，确定要先保存再提交审核吗？',
+      )
+      if (!ok) return
+      // Issue save first (commits the sidecar). Audit follows the save chain
+      // upstream via the existing flow.
+      onSaveEdit()
+      return
+    }
+    onRequestReaudit()
+  }
+
+  const handleSetFinal = () => {
+    if (setFinalBlockedBySidecar) {
+      window.alert('请先保存再定稿（当前有未保存编辑）')
+      return
+    }
+    onSetFinal()
+  }
+
   if (mode === 'editing') {
     return (
       <footer className="aw-actions">
@@ -91,10 +122,21 @@ export function WorkshopFooter({
           className="aw-btn aw-btn-primary"
           onClick={onSaveEdit}
           disabled={running || !hasDirtyFields}
+          title="把当前编辑作为新版本保存"
         >
           <IconCheck size={13} />
-          保存为新稿
+          保存
         </button>
+        <button
+          className="aw-btn"
+          onClick={onForkEdit ?? onSaveEdit}
+          disabled={running || !hasDirtyFields}
+          title="保存当前编辑为新版本，并指定版本名称"
+        >
+          <IconSparkle size={13} />
+          保存为新版本
+        </button>
+        <span className="aw-actions-spacer" />
         <button
           className="aw-btn"
           onClick={onCancelEdit}
@@ -128,29 +170,35 @@ export function WorkshopFooter({
         <IconRetry size={13} />
         Retry
       </button>
-      {isUnauditedManualEdit && isChild && (
+      {(isUnauditedManualEdit && isChild) || hasWorkingSidecar ? (
         <button
           className="aw-btn"
-          onClick={onRequestReaudit}
-          disabled={running || !(harnessResult?.passed ?? false) || isGenerating}
+          onClick={handleRequestReaudit}
+          disabled={
+            running ||
+            isGenerating ||
+            (isUnauditedManualEdit && !hasWorkingSidecar && !(harnessResult?.passed ?? false))
+          }
           title={
-            harnessResult?.passed
-              ? '把修订内容 + 上次反馈送 reviewer 重审（主分盲审 + 修订针对性独立维度）'
-              : harnessResult?.reason ?? 'harness check pending'
+            hasWorkingSidecar
+              ? '保存当前编辑并提交重审'
+              : harnessResult?.passed
+                ? '把修订内容 + 上次反馈送 reviewer 重审（主分盲审 + 修订针对性独立维度）'
+                : harnessResult?.reason ?? 'harness check pending'
           }
         >
           <IconSparkle size={13} />
           申请重审
         </button>
-      )}
+      ) : null}
       <span className="aw-actions-spacer" />
       <button
         className={`aw-btn aw-btn-primary${requiresHold ? ' aw-btn-final-hold' : ''}`}
-        onClick={requiresHold ? undefined : onSetFinal}
-        onMouseDown={requiresHold && !running ? startHold : undefined}
+        onClick={requiresHold ? undefined : handleSetFinal}
+        onMouseDown={requiresHold && !running && !setFinalBlockedBySidecar ? startHold : undefined}
         onMouseUp={requiresHold ? cancelHold : undefined}
         onMouseLeave={requiresHold ? cancelHold : undefined}
-        onTouchStart={requiresHold && !running ? startHold : undefined}
+        onTouchStart={requiresHold && !running && !setFinalBlockedBySidecar ? startHold : undefined}
         onTouchEnd={requiresHold ? cancelHold : undefined}
         onTouchCancel={requiresHold ? cancelHold : undefined}
         style={
@@ -158,21 +206,29 @@ export function WorkshopFooter({
             ? ({ '--hold-progress': `${holdProgress * 100}%` } as React.CSSProperties)
             : undefined
         }
-        disabled={!activeDraft || (running && !requiresHold) || isFinal || isGenerating}
+        disabled={
+          !activeDraft ||
+          (running && !requiresHold) ||
+          isFinal ||
+          isGenerating ||
+          setFinalBlockedBySidecar
+        }
         title={
-          requiresHold
-            ? '请先申请重审通过；或长按 1.5s 强制 finalize 跳过 audit'
-            : isFinal
-            ? '已经是最终稿'
-            : '将此稿作为正式 bookBible（写入磁盘 + 关闭工作室）'
+          setFinalBlockedBySidecar
+            ? '请先保存再定稿（有未保存编辑）'
+            : requiresHold
+              ? '请先申请重审通过；或长按 1.5s 强制 finalize 跳过 audit'
+              : isFinal
+                ? '已经是最终稿'
+                : '将此稿作为正式 bookBible（写入磁盘 + 关闭工作室）'
         }
       >
         <IconCheck size={13} />
         {holdProgress > 0
           ? `强制 finalize 中... ${Math.floor(holdProgress * 100)}%`
           : isFinal
-          ? '当前最终稿'
-          : '选为最终稿'}
+            ? '当前最终稿'
+            : '选为最终稿'}
       </button>
     </footer>
   )

@@ -21,6 +21,8 @@ import { workshopReducer, initialState, type EditableField } from './workshop-re
 import { DraftEditProvider, useDraftEdit } from './DraftEditContext'
 import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
 import { hasDirtyFields as computeHasDirtyFields } from './draft-edit-reducer'
+import { isLocked as computeMarkerLocked } from './marker-revision-reducer'
+import { useDraftAutoSave } from '../../../hooks/use-draft-autosave'
 
 export interface ArchitectWorkshopProps {
   onClose?: () => void
@@ -276,6 +278,41 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     }
   }
 
+  const handleForkEdit = async () => {
+    if (editState.mode !== 'working' || !activeDraft) return
+    const label = window.prompt('版本名称', '修改版')
+    if (label === null) return
+    const trimmed = label.trim()
+    if (trimmed.length === 0) return
+    const base = extractEditable(activeDraft)
+    const payload: BookBibleDraftEditableContent = { ...base }
+    for (const f of editState.editingFields) {
+      payload[f] = editState.editDraft[f]
+    }
+    editDispatch({ type: 'START_FORK', label: trimmed })
+    try {
+      // IPC currently doesn't take a label; backend auto-labels. Future
+      // task: extend save-manual-bookbible-edit with a `label` param.
+      const r = await window.muses?.pipeline.saveManualBookBibleEdit({
+        bookId,
+        fromDraftIndex: activeDraft.index,
+        edited: payload,
+      })
+      editDispatch({
+        type: 'SAVE_OK',
+        newActiveRevision: 1,
+        newOriginal: payload,
+      })
+      if (r) {
+        dispatch({ type: 'RUN_OK', newActiveIndex: r.draftIndex })
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      editDispatch({ type: 'SAVE_FAIL', error: msg })
+      dispatch({ type: 'RUN_FAIL', error: msg })
+    }
+  }
+
   const handleRequestReaudit = async () => {
     if (activeIndex === null) return
     dispatch({ type: 'START_RUN', submode: 'reaudit', label: '双 reviewer 审核中（主分 fresh + 修订针对性 ~30-60s）' })
@@ -343,6 +380,12 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       : null
 
   const hasDirtyFields = computeHasDirtyFields(editState)
+  const markerLocked = computeMarkerLocked(markerState)
+  const hasWorkingSidecar = activeSummary?.hasWorkingDraft ?? false
+
+  useDraftAutoSave(bookId, editState, {
+    paused: markerLocked || isSaving || isRunning,
+  })
 
   const stalledDraft = activeDraft?.status === 'generating' && activeDraft.stalled && state.mode === 'viewing'
     ? activeDraft
@@ -549,9 +592,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           {...(onClose ? { onClose } : {})}
           onCancelEdit={handleCancelEdit}
           onSaveEdit={handleSaveEdit}
+          onForkEdit={handleForkEdit}
           onRequestReaudit={handleRequestReaudit}
           onSetFinal={handleSetFinal}
           hasDirtyFields={hasDirtyFields}
+          hasWorkingSidecar={hasWorkingSidecar}
         />
       )}
     </div>
