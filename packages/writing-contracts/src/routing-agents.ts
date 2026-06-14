@@ -25,6 +25,7 @@ export interface AgentMeta {
   role: string;
   desc: string;
   tone: string;
+  defaultTier?: "standard" | "high";
 }
 
 export const AGENT_META: Record<(typeof ROUTABLE_AGENTS)[number], AgentMeta> = {
@@ -82,11 +83,13 @@ export const AGENT_META: Record<(typeof ROUTABLE_AGENTS)[number], AgentMeta> = {
     desc: "整合状态与归并真相",
     tone: "oklch(0.60 0.13 330)",
   },
+  // Flash-tier models miss marker evidence extraction; use a capable default.
   marker: {
     muse: "",
     role: "BookBible issue marker",
-    desc: "Extracts per-issue annotations with evidence quotes from reviewer feedback",
+    desc: "Extracts per-issue annotations with evidence quotes from reviewer feedback; requires a capable model",
     tone: "",
+    defaultTier: "high",
   },
   "foundation-reviewer": {
     muse: "",

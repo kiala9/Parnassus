@@ -124,7 +124,7 @@ describe("reasoningEffort field", () => {
 });
 
 describe("routing agent metadata", () => {
-  it("exports the nine top-level routable agents (composer is deterministic, not routed; auditor-consistency added by p7-2-ad)", () => {
+  it("exports the top-level routable agents (composer is deterministic, not routed)", () => {
     expect(ROUTABLE_AGENTS).toEqual([
       "writer",
       "architect",
@@ -135,6 +135,8 @@ describe("routing agent metadata", () => {
       "auditor-consistency",
       "planner",
       "consolidator",
+      "marker",
+      "foundation-reviewer",
     ]);
   });
 
@@ -149,5 +151,9 @@ describe("routing agent metadata", () => {
       transit: "过渡",
       filler: "日常",
     });
+  });
+
+  it("defaults marker to a capable model tier", () => {
+    expect(AGENT_META.marker.defaultTier).toBe("high");
   });
 });
