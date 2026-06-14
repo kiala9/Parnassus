@@ -529,6 +529,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           }}
           canFork={editState.mode === 'working' && hasDirtyFields}
           popoverDisabled={isRunning}
+          onLoadDraft={openDraft}
         />
       )}
 

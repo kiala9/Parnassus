@@ -34,7 +34,7 @@ export interface DraftStripProps {
   activeIndex: number | null
   finalIndex: number | null
   onSelect: (index: number) => void
-  /** Active draft body — used to populate the version popover. */
+  /** Active draft body — used as a hot fallback for the popover. */
   activeDraft?: BookBibleDraftWithDiff | null
   activeRevision?: number
   finalRevisionForActive?: number | undefined
@@ -44,6 +44,9 @@ export interface DraftStripProps {
   /** Whether forking is currently possible (user has working changes). */
   canFork?: boolean
   popoverDisabled?: boolean
+  /** Fetch any chip's draft body so the popover can preview non-active
+   *  chips on hover (B6). */
+  onLoadDraft?: (index: number) => Promise<BookBibleDraftWithDiff | null>
 }
 
 export function DraftStrip({
@@ -59,7 +62,9 @@ export function DraftStrip({
   onCommitFork,
   canFork,
   popoverDisabled,
+  onLoadDraft,
 }: DraftStripProps) {
+  const [hoveredDraft, setHoveredDraft] = useState<BookBibleDraftWithDiff | null>(null)
   const chipRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
   const [popoverIndex, setPopoverIndex] = useState<number | null>(null)
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null)
@@ -104,9 +109,28 @@ export function DraftStrip({
         if (!chip) return
         setAnchorRect(chip.getBoundingClientRect())
         setPopoverIndex(index)
+        // Load the hovered chip's draft body so the popover renders its
+        // revision list (B6). Active draft is the fast-path cache; others
+        // round-trip through onLoadDraft (typically cache-hit too).
+        if (activeDraft && activeDraft.index === index) {
+          setHoveredDraft(activeDraft)
+        } else if (onLoadDraft) {
+          let cancelled = false
+          void onLoadDraft(index).then((d) => {
+            if (cancelled) return
+            // Guard against fast hover-to-another-chip races: only set when
+            // this index is still the focused one.
+            if (d && d.index === index) setHoveredDraft(d)
+          })
+          // Return a cleanup hook via the timeout chain is non-trivial; the
+          // race-guard above is sufficient for the hover use case.
+          void cancelled
+        } else {
+          setHoveredDraft(null)
+        }
       }, 300)
     },
-    [clearCloseTimer, clearOpenTimer],
+    [clearCloseTimer, clearOpenTimer, activeDraft, onLoadDraft],
   )
 
   const handleChipLeave = useCallback(() => {
@@ -117,6 +141,7 @@ export function DraftStrip({
       closeTimerRef.current = null
       setPopoverIndex(null)
       setAnchorRect(null)
+      setHoveredDraft(null)
     }, 200)
   }, [clearOpenTimer, clearCloseTimer])
 
@@ -131,6 +156,7 @@ export function DraftStrip({
       closeTimerRef.current = null
       setPopoverIndex(null)
       setAnchorRect(null)
+      setHoveredDraft(null)
     }, 200)
   }, [clearOpenTimer, clearCloseTimer])
 
@@ -139,13 +165,20 @@ export function DraftStrip({
     clearCloseTimer()
     setPopoverIndex(null)
     setAnchorRect(null)
+    setHoveredDraft(null)
   }, [clearOpenTimer, clearCloseTimer])
 
+  // B6: popover can preview any chip on hover, not just the active one.
+  const popoverDraft =
+    hoveredDraft && popoverIndex !== null && hoveredDraft.index === popoverIndex
+      ? hoveredDraft
+      : popoverIndex !== null && activeDraft && activeDraft.index === popoverIndex
+        ? activeDraft
+        : null
   const popoverActive =
-    popoverIndex !== null &&
-    activeDraft !== null && activeDraft !== undefined &&
-    activeDraft.index === popoverIndex &&
-    anchorRect !== null
+    popoverIndex !== null && popoverDraft !== null && anchorRect !== null
+  const popoverIsActiveDraft =
+    popoverActive && popoverDraft !== null && popoverDraft.index === activeIndex
 
   return (
     <>
@@ -185,19 +218,33 @@ export function DraftStrip({
           )
         })}
       </div>
-      {popoverActive && activeDraft && (
+      {popoverActive && popoverDraft && anchorRect && (
         <VersionPopover
-          draft={activeDraft}
-          activeRevision={activeRevision ?? activeDraft.activeRevision ?? 1}
-          finalRevision={finalRevisionForActive}
-          hasWorkingDraft={hasWorkingDraftForActive ?? false}
+          draft={popoverDraft}
+          activeRevision={
+            popoverIsActiveDraft
+              ? activeRevision ?? popoverDraft.activeRevision ?? 1
+              : popoverDraft.activeRevision ?? 1
+          }
+          finalRevision={
+            popoverIsActiveDraft
+              ? finalRevisionForActive
+              : popoverDraft.finalRevision
+          }
+          hasWorkingDraft={
+            popoverIsActiveDraft
+              ? (hasWorkingDraftForActive ?? false)
+              : drafts.find((d) => d.index === popoverDraft.index)?.hasWorkingDraft ?? false
+          }
           anchorRect={anchorRect}
           onSwitchRevision={(v) => onSwitchRevision?.(v)}
           onCommitFork={(label) => onCommitFork?.(label)}
           onClose={handleClosePopover}
           onMouseEnter={handlePopoverEnter}
           onMouseLeave={handlePopoverLeave}
-          canFork={canFork ?? false}
+          /* Forking only ever happens on the active draft; preview popovers
+             for inactive chips should not enable the fork button. */
+          canFork={popoverIsActiveDraft ? (canFork ?? false) : false}
           disabled={popoverDisabled ?? false}
         />
       )}
