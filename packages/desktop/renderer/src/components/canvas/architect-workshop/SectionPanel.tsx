@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
@@ -74,6 +74,16 @@ export function SectionPanel({
   // Annotation mode: auto-on when there are open issues, off when none.
   // User override via toggle button takes precedence until issues change.
   const [annotationOverride, setAnnotationOverride] = useState<boolean | null>(null)
+  // U3: reset the manual override whenever a new marker run lands so
+  // freshly-generated annotations show up automatically. runId is stable
+  // across re-renders of the same marker run.
+  const currentMarkerRunId =
+    markerCtx?.state.mode === 'loaded'
+      ? markerCtx.state.markerResult.runId
+      : null
+  useEffect(() => {
+    setAnnotationOverride(null)
+  }, [currentMarkerRunId])
   const annotationMode =
     annotationOverride ?? (openIssueCount > 0)
 
@@ -251,12 +261,41 @@ function SectionInlineIssueCard({
           section: issue.section,
           streamId: r.streamId,
         })
+      } else {
+        // IPC returned undefined (preload missing / silent reject). Same UX
+        // shape as the throw path — surface an error card instead of a dead
+        // click. Reviewers flagged this as a parallel dead-click vector.
+        const localStreamId = `start-fail:${issue.id}`
+        dispatch?.({
+          type: 'START_AI_REVISE',
+          issueId: issue.id,
+          section: issue.section,
+          streamId: localStreamId,
+        })
+        dispatch?.({
+          type: 'AI_REVISE_DONE',
+          streamId: localStreamId,
+          status: 'error',
+          error: '改写未能启动',
+        })
       }
     } catch (e) {
+      // U2: start IPC failed BEFORE the stream registered, so the
+      // reducer has no streaming state to attach an error to. Synthesise
+      // one: open a streaming slot with a deterministic local id, then
+      // immediately mark it errored so the card flips into the
+      // retry/cancel branch instead of looking like a dead click.
       const msg = e instanceof Error ? e.message : String(e)
+      const localStreamId = `start-fail:${issue.id}`
+      dispatch?.({
+        type: 'START_AI_REVISE',
+        issueId: issue.id,
+        section: issue.section,
+        streamId: localStreamId,
+      })
       dispatch?.({
         type: 'AI_REVISE_DONE',
-        streamId: '',
+        streamId: localStreamId,
         status: 'error',
         error: msg,
       })

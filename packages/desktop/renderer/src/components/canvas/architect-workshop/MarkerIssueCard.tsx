@@ -140,10 +140,6 @@ function InlineCard({
 
   const isInert = status === 'accepted' || status === 'dismissed'
   const showStreaming = streaming !== undefined
-  const streamDone =
-    streaming?.status === 'complete' ||
-    streaming?.status === 'error' ||
-    streaming?.status === 'aborted'
 
   return (
     <div
@@ -195,18 +191,37 @@ function InlineCard({
       )}
 
       {showStreaming && (
-        <div className="aw-marker-stream">
-          <span className="aw-marker-stream-old">{issue.evidence}</span>
-          <span className="aw-marker-stream-new">{streaming!.candidate}</span>
-          {streaming!.status === 'streaming' && (
-            <span className="aw-marker-stream-cursor" aria-hidden />
-          )}
-          {streaming!.status === 'error' && (
-            <span className="aw-marker-stream-error">
-              {streaming!.error ?? '生成失败'}
-            </span>
-          )}
-        </div>
+        <>
+          <div className="aw-marker-stream">
+            <span className="aw-marker-stream-old">{issue.evidence}</span>
+            <span className="aw-marker-stream-new">{streaming!.candidate}</span>
+            {streaming!.status === 'streaming' && (
+              <span className="aw-marker-stream-cursor" aria-hidden />
+            )}
+            {/* Only render the error line for genuine failures. Aborted
+                is user-initiated so it shouldn't read as a system error
+                (the sr-only announcement + retry/cancel bar are enough). */}
+            {streaming!.status === 'error' && (
+              <span className="aw-marker-stream-error">
+                {streaming!.error ?? '生成失败'}
+              </span>
+            )}
+          </div>
+          {/* U5: announce only the streaming status transitions, not the
+              candidate text — broadcasting the streamed text would spam
+              screen readers character-by-character. */}
+          <span className="aw-sr-only" aria-live="polite" aria-atomic="true">
+            {streaming!.status === 'streaming'
+              ? '改写中'
+              : streaming!.status === 'complete'
+                ? '改写完成，请确认是否采纳'
+                : streaming!.status === 'aborted'
+                  ? '改写已取消'
+                  : streaming!.status === 'error'
+                    ? `改写失败${streaming!.error ? '：' + streaming!.error : ''}`
+                    : ''}
+          </span>
+        </>
       )}
 
       {!isInert && !showStreaming && !promptOpen && (
@@ -283,7 +298,10 @@ function InlineCard({
         </div>
       )}
 
-      {showStreaming && streamDone && streaming!.status !== 'error' && (
+      {/* U4: accept is only valid when the stream landed cleanly. Aborted
+          (user cancelled mid-flight) and error (transport / model failed)
+          both get the retry-or-cancel bar instead. */}
+      {showStreaming && streaming!.status === 'complete' && (
         <div className="aw-marker-actions aw-marker-actions-stream">
           <button
             type="button"
@@ -318,7 +336,8 @@ function InlineCard({
         </div>
       )}
 
-      {showStreaming && streaming!.status === 'error' && (
+      {showStreaming &&
+        (streaming!.status === 'error' || streaming!.status === 'aborted') && (
         <div className="aw-marker-actions aw-marker-actions-stream">
           <button
             type="button"

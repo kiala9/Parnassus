@@ -237,16 +237,16 @@ const editorTheme = EditorView.theme({
     transition: 'background-color 120ms ease',
   },
   '.aw-cm-mark-block': {
-    backgroundColor: 'rgba(239,68,68,0.16)',
-    boxShadow: '0 0 0 1px rgba(239,68,68,0.30) inset',
+    backgroundColor: 'color-mix(in srgb, var(--accent-red) 16%, transparent)',
+    boxShadow: '0 0 0 1px color-mix(in srgb, var(--accent-red) 30%, transparent) inset',
   },
   '.aw-cm-mark-warn': {
-    backgroundColor: 'rgba(245,158,11,0.16)',
-    boxShadow: '0 0 0 1px rgba(245,158,11,0.30) inset',
+    backgroundColor: 'color-mix(in srgb, var(--accent-amber) 16%, transparent)',
+    boxShadow: '0 0 0 1px color-mix(in srgb, var(--accent-amber) 30%, transparent) inset',
   },
   '.aw-cm-mark-info': {
-    backgroundColor: 'rgba(59,130,246,0.16)',
-    boxShadow: '0 0 0 1px rgba(59,130,246,0.30) inset',
+    backgroundColor: 'color-mix(in srgb, var(--accent-blue) 16%, transparent)',
+    boxShadow: '0 0 0 1px color-mix(in srgb, var(--accent-blue) 30%, transparent) inset',
   },
   '.aw-cm-stream-region': {
     backgroundColor: 'var(--brand-soft-hover, var(--brand-soft))',

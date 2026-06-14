@@ -66,6 +66,15 @@
   --surface-hover-subtle: rgba(255, 255, 255, 0.04);
   --surface-hover:        rgba(255, 255, 255, 0.06);
   --surface-hover-strong: rgba(255, 255, 255, 0.09);
+
+  /* Severity accents (used by marker cards, annotation editor decorations,
+     batch progress, etc). Picked to read against the warm-stone surfaces.
+     Soft / ring variants share the same hue at fixed alpha so callers can
+     compose tinted backgrounds without hand-rolling rgba. */
+  --accent-red:        #ef4444;
+  --accent-amber:      #f59e0b;
+  --accent-blue:       #3b82f6;
+  --accent-green:      #10b981;
   --tab-bg-active:        rgba(255, 255, 255, 0.115);
   --tab-border-active:    rgba(255, 255, 255, 0.09);
   --tab-close-hover:      rgba(255, 255, 255, 0.14);
@@ -114,6 +123,13 @@
   --surface-hover-subtle: rgba(41, 37, 36, 0.03);
   --surface-hover:        rgba(41, 37, 36, 0.05);
   --surface-hover-strong: rgba(41, 37, 36, 0.07);
+
+  /* Severity accents — slightly darker for adequate contrast against
+     the lighter panel/surface palette. Matches the dark-mode hue mapping. */
+  --accent-red:        #dc2626;
+  --accent-amber:      #d97706;
+  --accent-blue:       #2563eb;
+  --accent-green:      #059669;
   --tab-bg-active:        #ffffff;
   --tab-border-active:    rgba(41, 37, 36, 0.12);
   --tab-close-hover:      rgba(41, 37, 36, 0.10);

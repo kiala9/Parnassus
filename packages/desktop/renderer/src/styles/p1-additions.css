@@ -2846,9 +2846,9 @@
   font:400 12.5px var(--font-sans);color:var(--text-2);
   transition:border-color var(--t-fast) var(--ease),background var(--t-fast) var(--ease);
 }
-.aw-marker-card.aw-marker-sev-block{border-left-color:var(--accent-red,#ef4444)}
-.aw-marker-card.aw-marker-sev-warn{border-left-color:var(--accent-amber,#f59e0b)}
-.aw-marker-card.aw-marker-sev-info{border-left-color:var(--accent-blue,#3b82f6)}
+.aw-marker-card.aw-marker-sev-block{border-left-color:var(--accent-red)}
+.aw-marker-card.aw-marker-sev-warn{border-left-color:var(--accent-amber)}
+.aw-marker-card.aw-marker-sev-info{border-left-color:var(--accent-blue)}
 .aw-marker-card.aw-marker-inert{opacity:.55}
 .aw-marker-card.aw-marker-has-stream{background:var(--surface-hover)}
 
@@ -2861,13 +2861,13 @@
   font:600 10.5px var(--font-sans);letter-spacing:.02em;
 }
 .aw-marker-badge.aw-marker-sev-block{
-  background:rgba(239,68,68,.16);color:var(--accent-red,#ef4444);
+  background:rgba(239,68,68,.16);color:var(--accent-red);
 }
 .aw-marker-badge.aw-marker-sev-warn{
-  background:rgba(245,158,11,.16);color:var(--accent-amber,#f59e0b);
+  background:rgba(245,158,11,.16);color:var(--accent-amber);
 }
 .aw-marker-badge.aw-marker-sev-info{
-  background:rgba(59,130,246,.16);color:var(--accent-blue,#3b82f6);
+  background:rgba(59,130,246,.16);color:var(--accent-blue);
 }
 .aw-marker-dim{
   flex:1;
@@ -2976,7 +2976,7 @@
 }
 .aw-marker-stream-error{
   display:block;margin-top:4px;
-  color:var(--accent-red,#ef4444);
+  color:var(--accent-red);
   font:500 11.5px var(--font-sans);
 }
 
@@ -3003,17 +3003,17 @@
   background:var(--surface-hover);color:var(--text-1);
 }
 .aw-marker-card-compact:disabled{opacity:.5;cursor:not-allowed}
-.aw-marker-card-compact.aw-marker-sev-block{border-left-color:var(--accent-red,#ef4444)}
-.aw-marker-card-compact.aw-marker-sev-warn{border-left-color:var(--accent-amber,#f59e0b)}
-.aw-marker-card-compact.aw-marker-sev-info{border-left-color:var(--accent-blue,#3b82f6)}
+.aw-marker-card-compact.aw-marker-sev-block{border-left-color:var(--accent-red)}
+.aw-marker-card-compact.aw-marker-sev-warn{border-left-color:var(--accent-amber)}
+.aw-marker-card-compact.aw-marker-sev-info{border-left-color:var(--accent-blue)}
 .aw-marker-card-compact.aw-marker-inert{opacity:.55}
 
 .aw-marker-dot{
   display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0;
 }
-.aw-marker-dot.aw-marker-sev-block{background:var(--accent-red,#ef4444)}
-.aw-marker-dot.aw-marker-sev-warn{background:var(--accent-amber,#f59e0b)}
-.aw-marker-dot.aw-marker-sev-info{background:var(--accent-blue,#3b82f6)}
+.aw-marker-dot.aw-marker-sev-block{background:var(--accent-red)}
+.aw-marker-dot.aw-marker-sev-warn{background:var(--accent-amber)}
+.aw-marker-dot.aw-marker-sev-info{background:var(--accent-blue)}
 
 .aw-marker-compact-desc{
   flex:1;
@@ -3102,7 +3102,7 @@
 /* ── DraftStrip working-dot + Version Popover (Task 12) ────────── */
 .aw-chip-working-dot{
   display:inline-block;width:6px;height:6px;border-radius:50%;
-  background:var(--accent-red,#ef4444);
+  background:var(--accent-red);
   margin-left:4px;
   box-shadow:0 0 0 2px var(--surface-1);
 }
@@ -3145,7 +3145,7 @@
   font:600 12.5px var(--font-sans);color:var(--text-1);
 }
 .aw-version-popover-working{
-  color:var(--accent-red,#ef4444);
+  color:var(--accent-red);
   font-size:14px;line-height:1;
 }
 .aw-version-popover-gear,
@@ -3480,4 +3480,16 @@
 }
 .aw-working-diff-reason{
   color:var(--text-4);font:400 11px var(--font-sans);
+}
+
+/* ── U5: screen-reader-only utility for aria-live status announcements ── */
+.aw-sr-only{
+  position:absolute;
+  width:1px;height:1px;
+  padding:0;margin:-1px;
+  overflow:hidden;
+  clip:rect(0,0,0,0);
+  clip-path:inset(50%);
+  white-space:nowrap;
+  border:0;
 }
