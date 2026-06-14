@@ -28,6 +28,23 @@ import { BookRulesFormEditor } from './BookRulesFormEditor'
 
 type EditableField = keyof BookBibleDraftEditableContent
 
+/**
+ * Annotation toggle wears two semantics now:
+ *   - markdown sections: '批注模式' = inline marker cards over CM6
+ *   - roles / bookRules: '结构化视图' = form editor vs. compact read view
+ * Branching the label avoids confusing the user when the same icon flips
+ * fundamentally different surfaces.
+ */
+function annotationToggleTitle(
+  field: EditableField,
+  annotationMode: boolean,
+): string {
+  if (field === 'roles' || field === 'bookRules') {
+    return annotationMode ? '切换为只读视图' : '切换为结构化编辑'
+  }
+  return annotationMode ? '关闭批注模式' : '打开批注模式'
+}
+
 const SECTION_TITLES: Record<EditableField, string> = {
   storyFrame: '世界设定 (storyFrame)',
   volumeMap: '卷纲 (volumeMap)',
@@ -141,7 +158,7 @@ export function SectionPanel({
             className={`aw-section-annot-btn${annotationMode ? ' is-on' : ''}`}
             onClick={() => setAnnotationOverride(!annotationMode)}
             disabled={effDisabled}
-            title={annotationMode ? '关闭批注模式' : '打开批注模式'}
+            title={annotationToggleTitle(field, annotationMode)}
             aria-pressed={annotationMode}
           >
             {annotationMode ? <IconSparkle size={11} /> : <IconEye size={11} />}
@@ -236,6 +253,13 @@ function renderBody({
     />
   )
 
+  // BLOCK fix: ArchitectWorkshop.onEditChange dispatches UPDATE_FIELD only
+  // in working mode. If the form-editor were mounted editable while
+  // annotationMode alone was true (no isEditing), every keystroke would
+  // call onContentChange → no-op dispatch → input bounces back → user
+  // thinks they edited but actually lost the change. Gate editability on
+  // isEditing to match the textarea path's pre-refactor invariant.
+  const formDisabled = effDisabled || !isEditing
   if (useFormEditor && isRoles) {
     return (
       <div className="aw-section-annotation">
@@ -244,9 +268,10 @@ function renderBody({
           markerIssues={issues}
           markerIssueStates={states}
           onContentChange={(next) => onEditChange(field, next)}
-          disabled={effDisabled}
+          disabled={formDisabled}
           renderIssueCard={renderIssueCard}
           streamRegion={streamRegion}
+          scrollRequest={scrollRequest}
         />
         {sectionStatus === 'partial' && (
           <span className="aw-section-partial-label">(未完成)</span>
@@ -262,9 +287,10 @@ function renderBody({
           markerIssues={issues}
           markerIssueStates={states}
           onContentChange={(next) => onEditChange(field, next)}
-          disabled={effDisabled}
+          disabled={formDisabled}
           renderIssueCard={renderIssueCard}
           streamRegion={streamRegion}
+          scrollRequest={scrollRequest}
         />
         {sectionStatus === 'partial' && (
           <span className="aw-section-partial-label">(未完成)</span>

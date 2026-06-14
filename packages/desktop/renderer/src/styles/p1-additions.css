@@ -2918,7 +2918,7 @@
 }
 .aw-marker-btn:disabled{opacity:.5;cursor:not-allowed}
 .aw-marker-btn-primary{
-  background:var(--brand-soft);color:var(--brand);border-color:var(--brand-border,var(--brand));
+  background:var(--brand-soft);color:var(--brand);border-color:var(--brand-border);
 }
 .aw-marker-btn-primary:hover:not(:disabled){
   background:var(--brand-soft-hover,var(--brand-soft));color:var(--brand);
@@ -3054,7 +3054,7 @@
 }
 .aw-section-annot-btn:disabled{opacity:.5;cursor:not-allowed}
 .aw-section-annot-btn.is-on{
-  background:var(--brand-soft);color:var(--brand);border-color:var(--brand-border,var(--brand));
+  background:var(--brand-soft);color:var(--brand);border-color:var(--brand-border);
 }
 
 .aw-section-annotation{
@@ -3091,7 +3091,7 @@
   box-shadow:0 -2px 8px rgba(0,0,0,.18);
 }
 .aw-marker-batch-bar-active{
-  border-color:var(--brand-border,var(--brand));
+  border-color:var(--brand-border);
   background:var(--brand-soft);
 }
 .aw-marker-batch-status{
@@ -3594,7 +3594,7 @@
   transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease);
 }
 .aw-role-form-remove:hover:not(:disabled){
-  background:rgba(239,68,68,.14);color:#fda4a4;
+  background:color-mix(in srgb, var(--accent-red) 14%, transparent);color:var(--accent-red);
 }
 .aw-role-form-remove:disabled{opacity:.4;cursor:not-allowed}
 
@@ -3637,7 +3637,7 @@
   color:var(--text-4);cursor:pointer;
 }
 .aw-role-form-meta-remove:hover:not(:disabled){
-  background:rgba(239,68,68,.14);color:#fda4a4;
+  background:color-mix(in srgb, var(--accent-red) 14%, transparent);color:var(--accent-red);
 }
 .aw-role-form-meta-add{
   align-self:flex-start;
@@ -3713,7 +3713,7 @@
 }
 .aw-bookrules-shape.is-array{
   background:var(--brand-soft);color:var(--brand);
-  border-color:var(--brand-border,var(--brand));
+  border-color:var(--brand-border);
 }
 .aw-bookrules-remove{
   display:inline-flex;align-items:center;justify-content:center;
@@ -3722,7 +3722,7 @@
   color:var(--text-4);cursor:pointer;
 }
 .aw-bookrules-remove:hover:not(:disabled){
-  background:rgba(239,68,68,.14);color:#fda4a4;
+  background:color-mix(in srgb, var(--accent-red) 14%, transparent);color:var(--accent-red);
 }
 
 .aw-bookrules-form-actions{

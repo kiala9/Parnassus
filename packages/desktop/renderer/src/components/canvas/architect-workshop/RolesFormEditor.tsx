@@ -30,6 +30,10 @@ export interface RolesFormEditorProps {
    *  RolesFormEditor maps it to the role whose content contains those
    *  offsets and translates to that role's local coordinates. */
   streamRegion?: { from: number; to: number } | null
+  /** When set, auto-expand the role that owns the issue and forward the
+   *  request to that role's nested editor (with a fresh nonce so the
+   *  nested editor's scroll effect re-fires). */
+  scrollRequest?: { issueId: string; nonce: number } | null
 }
 
 interface RoleBlockInfo {
@@ -51,9 +55,19 @@ interface ResolvedRoleIssues {
  * Walk the raw text once to discover each role block's content offsets.
  * Mirrors parseRolesSection but tracks positions so per-role markers
  * can be re-anchored against the role's local content.
+ *
+ * Returns a sparse array aligned to `roles` indices — entries for
+ * malformed blocks (missing ---CONTENT---) are null, so blocks[idx]
+ * stays in lockstep with parsed.roles[idx]. (Per the correctness review:
+ * a previous version pushed only valid entries, which silently shifted
+ * the index for subsequent roles and could route a healthy role's
+ * markers to the wrong block.)
  */
-function indexRoleBlocks(raw: string, roles: ParsedRole[]): RoleBlockInfo[] {
-  const info: RoleBlockInfo[] = []
+function indexRoleBlocks(
+  raw: string,
+  roles: ParsedRole[],
+): Array<RoleBlockInfo | null> {
+  const info: Array<RoleBlockInfo | null> = []
   const roleDelimiter = /^---\s*ROLE\s*---\s*$/im
   const contentDelimiter = /^---\s*CONTENT\s*---\s*$/im
 
@@ -62,19 +76,36 @@ function indexRoleBlocks(raw: string, roles: ParsedRole[]): RoleBlockInfo[] {
   while (roleIdx < roles.length) {
     const remaining = raw.slice(cursor)
     const roleMatch = remaining.match(roleDelimiter)
-    if (!roleMatch || roleMatch.index === undefined) break
+    if (!roleMatch || roleMatch.index === undefined) {
+      // Out of role headers but parsed.roles still has more — fill the
+      // rest with nulls to keep alignment.
+      while (roleIdx < roles.length) {
+        info.push(null)
+        roleIdx++
+      }
+      break
+    }
     const roleAt = cursor + roleMatch.index + roleMatch[0].length
-    // Locate the corresponding ---CONTENT--- after this role header.
     const afterRoleHead = raw.slice(roleAt)
+    // The content delimiter must come BEFORE the next ---ROLE--- to be
+    // considered "this role's" content. A greedy global match could
+    // otherwise hand a malformed role the next role's content offsets.
+    const nextRoleInBlock = afterRoleHead.match(roleDelimiter)
     const contentMatch = afterRoleHead.match(contentDelimiter)
-    if (!contentMatch || contentMatch.index === undefined) {
-      // Malformed block — skip but keep cursor moving so we don't loop.
+    const contentIdx = contentMatch?.index
+    const malformed =
+      !contentMatch ||
+      contentIdx === undefined ||
+      (nextRoleInBlock !== null &&
+        nextRoleInBlock.index !== undefined &&
+        contentIdx > nextRoleInBlock.index)
+    if (malformed || contentIdx === undefined) {
+      info.push(null)
       cursor = roleAt
       roleIdx++
       continue
     }
-    const contentFrom = roleAt + contentMatch.index + contentMatch[0].length
-    // Content ends at the next role boundary OR end of doc.
+    const contentFrom = roleAt + contentIdx + contentMatch[0].length
     const afterContentHead = raw.slice(contentFrom)
     const nextRole = afterContentHead.match(roleDelimiter)
     const contentTo =
@@ -100,7 +131,7 @@ function indexRoleBlocks(raw: string, roles: ParsedRole[]): RoleBlockInfo[] {
  */
 function resolveRoleMarkers(
   issues: readonly MarkerIssue[],
-  blocks: RoleBlockInfo[],
+  blocks: Array<RoleBlockInfo | null>,
 ): ResolvedRoleIssues {
   const perRole = new Map<number, MarkerIssue[]>()
   const stale: MarkerIssue[] = []
@@ -108,6 +139,7 @@ function resolveRoleMarkers(
     if (issue.section !== 'roles') continue
     const matches: Array<{ block: RoleBlockInfo; localFrom: number; localTo: number }> = []
     for (const block of blocks) {
+      if (block === null) continue
       const localAnchor = computeAnchor(issue.evidence, block.content)
       if (
         localAnchor.matchQuality === 'none' ||
@@ -159,6 +191,7 @@ export function RolesFormEditor({
   disabled,
   renderIssueCard,
   streamRegion,
+  scrollRequest,
 }: RolesFormEditorProps) {
   const parsed = useMemo(() => parseRolesSection(raw), [raw])
   const blocks = useMemo(
@@ -179,7 +212,9 @@ export function RolesFormEditor({
     return init
   })
   // Track the maximum role count seen; re-expand first role when role list
-  // grows (e.g. user adds one) so the new card is visible.
+  // grows (e.g. user adds one) so the new card is visible. Also prune
+  // stale indices on shrink so the Set doesn't accumulate dead refs
+  // across many add/remove cycles.
   const prevRoleCount = useRef(parsed.roles.length)
   useEffect(() => {
     if (parsed.roles.length > prevRoleCount.current) {
@@ -188,9 +223,38 @@ export function RolesFormEditor({
         next.add(parsed.roles.length - 1)
         return next
       })
+    } else if (parsed.roles.length < prevRoleCount.current) {
+      setExpanded((prev) => {
+        const next = new Set<number>()
+        for (const idx of prev) if (idx < parsed.roles.length) next.add(idx)
+        return next
+      })
     }
     prevRoleCount.current = parsed.roles.length
   }, [parsed.roles.length])
+
+  // When the workshop dispatches SCROLL_TO_ISSUE for a marker that lives
+  // in one of these roles, auto-expand that role + forward the request
+  // (with a fresh nonce derived from the original) to its nested editor.
+  // Without this, the request would land while the role's card is
+  // collapsed, the nested editor wouldn't be mounted, and the scroll
+  // would silently no-op.
+  const scrollTargetRoleIdx = useMemo(() => {
+    if (!scrollRequest) return null
+    for (const [roleIdx, list] of resolved.perRole.entries()) {
+      if (list.some((i) => i.id === scrollRequest.issueId)) return roleIdx
+    }
+    return null
+  }, [scrollRequest, resolved.perRole])
+  useEffect(() => {
+    if (scrollTargetRoleIdx === null) return
+    setExpanded((prev) => {
+      if (prev.has(scrollTargetRoleIdx)) return prev
+      const next = new Set(prev)
+      next.add(scrollTargetRoleIdx)
+      return next
+    })
+  }, [scrollTargetRoleIdx])
 
   const emitChange = (
     nextRoles: ParsedRole[],
@@ -215,13 +279,19 @@ export function RolesFormEditor({
 
   const renameRoleMetaKey = (idx: number, oldKey: string, newKey: string) => {
     if (newKey === '' || oldKey === newKey) return
-    updateRole(idx, (role) => {
+    const role = parsed.roles[idx]
+    if (!role) return
+    // Collision guard (W5): a rename to an existing key would silently
+    // overwrite the colliding entry's value during the rebuild loop.
+    // Bail; the row's local draft buffer will snap back on the next render.
+    if (Object.prototype.hasOwnProperty.call(role.meta, newKey)) return
+    updateRole(idx, (r) => {
       const nextMeta: Record<string, string> = {}
-      for (const [k, v] of Object.entries(role.meta)) {
+      for (const [k, v] of Object.entries(r.meta)) {
         if (k === oldKey) nextMeta[newKey] = v
         else nextMeta[k] = v
       }
-      return { ...role, meta: nextMeta }
+      return { ...r, meta: nextMeta }
     })
   }
 
@@ -363,6 +433,11 @@ export function RolesFormEditor({
                       onChange={(next) => setRoleContent(idx, next)}
                       issues={issues}
                       streamRegion={localStreamRegion}
+                      scrollRequest={
+                        scrollTargetRoleIdx === idx
+                          ? scrollRequest ?? null
+                          : null
+                      }
                       livePreview
                       renderIssueCard={renderIssueCard}
                     />

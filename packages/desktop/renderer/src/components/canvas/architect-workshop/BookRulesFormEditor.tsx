@@ -5,6 +5,7 @@ import type {
   MarkerIssueStates,
 } from '../../../../../shared/ipc-contract'
 import {
+  cleanSectionContent,
   parseBookRulesContent,
   serializeBookRules,
   type BookRuleEntry,
@@ -23,6 +24,10 @@ export interface BookRulesFormEditorProps {
    *  If it falls inside the md body, it's translated to body-local
    *  coordinates for the nested editor. */
   streamRegion?: { from: number; to: number } | null
+  /** Forwarded to the nested editor when the requested issue lives in
+   *  the body. Stale (kv-anchored) requests are silently no-op since
+   *  v1 doesn't anchor kv-value markers. */
+  scrollRequest?: { issueId: string; nonce: number } | null
 }
 
 interface ResolvedBookRulesIssues {
@@ -33,21 +38,34 @@ interface ResolvedBookRulesIssues {
 }
 
 /**
- * Locate where the md-body region starts inside the raw text. parser
- * trims, so we walk the same "first markdown-flavoured line" heuristic
- * as parseBookRulesContent to keep them in sync.
+ * Locate where the md-body region starts inside the raw text. Parser
+ * runs cleanSectionContent first (strips trailing `--- END OF OUTPUT ---`
+ * markers), so we mirror that to keep the offsets in sync with the
+ * parser's mdBody output. Returns offsets in CLEANED-string coordinates;
+ * callers should re-clean when intersecting with section-level
+ * stream-region coordinates (also cleaned by the pipeline upstream).
+ *
+ * Per the correctness review: the previous version scanned raw directly
+ * and returned `to: raw.length`, which let trailer offsets leak into the
+ * stream-region translation when END-OF-OUTPUT was still attached.
  */
-function findMdBodyOffsets(raw: string): { from: number; to: number } | null {
-  const lines = raw.split('\n')
+function findMdBodyOffsets(
+  raw: string,
+): { cleaned: string; from: number; to: number } | null {
+  const cleaned = cleanSectionContent(raw)
+  const lines = cleaned.split('\n')
   let cursor = 0
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!
     const trimmed = line.trim()
     if (trimmed && /^(?:[-*+]\s|#{1,6}\s|>\s|\d+\.\s)/.test(trimmed)) {
-      // Body starts at the beginning of this line.
-      return { from: cursor, to: raw.length }
+      // Advance past leading whitespace so the offset matches the
+      // parser's trim()-derived body start when the first line is
+      // indented.
+      const leading = line.length - line.trimStart().length
+      return { cleaned, from: cursor + leading, to: cleaned.length }
     }
-    cursor += line.length + 1 // +1 for the '\n' we split on
+    cursor += line.length + 1
   }
   return null
 }
@@ -102,6 +120,7 @@ export function BookRulesFormEditor({
   disabled,
   renderIssueCard,
   streamRegion,
+  scrollRequest,
 }: BookRulesFormEditorProps) {
   const parsed = useMemo(() => parseBookRulesContent(raw), [raw])
   const bodyOffsets = useMemo(() => findMdBodyOffsets(raw), [raw])
@@ -127,6 +146,9 @@ export function BookRulesFormEditor({
 
   const renameKey = (idx: number, nextKey: string) => {
     if (nextKey === '') return
+    // Collision guard (W5): refuse renames that would create duplicate
+    // keys — parseBookRulesContent would fold them on the next parse.
+    if (parsed.entries.some((e, i) => i !== idx && e.key === nextKey)) return
     updateEntry(idx, (e) => ({ ...e, key: nextKey }))
   }
 
@@ -218,6 +240,12 @@ export function BookRulesFormEditor({
           onChange={setBody}
           issues={resolved.body}
           streamRegion={localStreamRegion}
+          scrollRequest={
+            scrollRequest &&
+            resolved.body.some((i) => i.id === scrollRequest.issueId)
+              ? scrollRequest
+              : null
+          }
           livePreview
           renderIssueCard={renderIssueCard}
         />
