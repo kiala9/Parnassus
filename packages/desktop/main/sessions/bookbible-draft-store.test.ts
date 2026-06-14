@@ -40,7 +40,10 @@ describe('BookBibleDraftStore', () => {
   it('write + read round-trip', () => {
     const d = makeDraft(1)
     store.write(tmp, d)
-    expect(store.read(tmp, 1)).toEqual(d)
+    const read = store.read(tmp, 1)
+    expect(read).toMatchObject(d)
+    expect(read?.revisions).toHaveLength(1)
+    expect(read?.activeRevision).toBe(1)
     const idx = store.list(tmp)
     expect(idx.drafts).toHaveLength(1)
     expect(idx.drafts[0]!.index).toBe(1)
