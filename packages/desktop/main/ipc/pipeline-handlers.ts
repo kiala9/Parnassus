@@ -121,6 +121,10 @@ import {
   handleRunsRead,
 } from './runs-handlers.js'
 import {
+  handleRunBookBibleMarker,
+  triggerBookBibleMarker,
+} from './bookbible-marker-handler.js'
+import {
   buildResumeFromCheckpoints,
   extractStagePartial,
   isReleasableDraft,
@@ -1865,6 +1869,15 @@ export function registerPipelineHandlers(
             passed: auditReport.passed,
             totalScore: auditReport.totalScore,
           })
+          triggerMarkerAfterAudit(
+            input.bookId,
+            current.summary.path,
+            input.draftIndex,
+            {
+              requireActiveBook: requireActiveBookForHandler,
+              broadcast: broadcastForHandler,
+            },
+          )
         },
       )
     },
@@ -1977,6 +1990,15 @@ export function registerPipelineHandlers(
             totalScore: merged.totalScore,
             revisionRelevancePassed: relevance.passed,
           })
+          triggerMarkerAfterAudit(
+            input.bookId,
+            current.summary.path,
+            input.childDraftIndex,
+            {
+              requireActiveBook: requireActiveBookForHandler,
+              broadcast: broadcastForHandler,
+            },
+          )
         },
         {
           requireActiveBook: requireActiveBookForHandler,
@@ -2048,6 +2070,19 @@ export function registerPipelineHandlers(
       return draft
     },
   )
+
+  handlerIpcMain.handle(
+    'pipeline:run-bookbible-marker',
+    async (
+      _event,
+      input: IpcRequest['pipeline:run-bookbible-marker'],
+    ): Promise<IpcResponse['pipeline:run-bookbible-marker']> => {
+      return handleRunBookBibleMarker(input, {
+        requireActiveBook: requireActiveBookForHandler,
+        broadcast: broadcastForHandler,
+      })
+    },
+  )
 }
 
 type BookBibleActiveRunKind = Extract<
@@ -2058,6 +2093,23 @@ type BookBibleActiveRunKind = Extract<
 interface BookBibleRunOptions {
   readonly requireActiveBook?: (bookId: string) => CurrentBook
   readonly broadcast?: typeof broadcast
+}
+
+function triggerMarkerAfterAudit(
+  bookId: string,
+  bookRoot: string,
+  draftIndex: number,
+  options: BookBibleRunOptions = {},
+): void {
+  const draft = bookBibleDraftStore.read(bookRoot, draftIndex)
+  const revision = draft?.activeRevision ?? 1
+  triggerBookBibleMarker(
+    { bookId, draftIndex, revision },
+    {
+      requireActiveBook: options.requireActiveBook ?? requireActiveBook,
+      broadcast: options.broadcast ?? broadcast,
+    },
+  )
 }
 
 async function runWithActiveRun<T>(
@@ -2211,6 +2263,7 @@ async function runBookBibleCycleWithAbort(
       passed: auditReport.passed,
       totalScore: auditReport.totalScore,
     })
+    triggerMarkerAfterAudit(bookId, summary.path, draft.index, options)
 
     return { draftIndex: draft.index }
   }, options)
@@ -2336,6 +2389,7 @@ async function runStreamingArchitectCycle(
       passed: auditReport.passed,
       totalScore: auditReport.totalScore,
     })
+    triggerMarkerAfterAudit(bookId, summary.path, draftIndex, options)
 
     return { draftIndex }
   }, options)
@@ -2438,6 +2492,7 @@ async function runResumingArchitectCycle(
       passed: auditReport.passed,
       totalScore: auditReport.totalScore,
     })
+    triggerMarkerAfterAudit(bookId, summary.path, draftIndex, options)
 
     return { draftIndex }
   }, options)

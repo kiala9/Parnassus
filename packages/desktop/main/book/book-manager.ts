@@ -24,6 +24,7 @@ import {
   ComposerAgent,
   ConsolidatorAgent,
   ExtractorAgent,
+  MarkerAgent,
   PlannerAgent,
   ReconcilerAgent,
   ReviserAgent,
@@ -81,6 +82,7 @@ const agentConstructors: readonly AgentConstructor[] = [
   ...continuityAuditorAgentConstructors(),
   ReviserAgent,
   ConsolidatorAgent,
+  MarkerAgent,
   ...foundationReviewerAgentConstructors(),
   ...revisionRelevanceReviewerAgentConstructors(),
 ]

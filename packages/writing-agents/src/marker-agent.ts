@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { computeAnchor, type AuditAnchor } from '@muses/writing-contracts'
+import type { AgentContext } from '@muses/writing-core'
 
 export type MarkerEditableField =
   | 'storyFrame'
@@ -45,13 +46,16 @@ export class MarkerAgent {
   readonly name = 'marker' as const
 
   async invoke(
-    input: MarkerAgentInput,
-    callLLM: (prompt: string) => Promise<string>,
+    input: unknown,
+    callLLMOrCtx: ((prompt: string) => Promise<string>) | AgentContext,
   ): Promise<MarkerIssue[]> {
-    const prompt = this.buildPrompt(input)
-    const response = await callLLM(prompt)
+    const markerInput = requireMarkerInput(input)
+    const prompt = this.buildPrompt(markerInput)
+    const response = typeof callLLMOrCtx === 'function'
+      ? await callLLMOrCtx(prompt)
+      : await this.invokeRuntime(prompt, callLLMOrCtx)
     const rawIssues = this.parseResponse(response)
-    return this.processIssues(rawIssues, input.sections)
+    return this.processIssues(rawIssues, markerInput.sections)
   }
 
   private buildPrompt(input: MarkerAgentInput): string {
@@ -118,6 +122,25 @@ export class MarkerAgent {
       .slice(0, 12)
     return `mk-${hash}`
   }
+
+  private async invokeRuntime(prompt: string, ctx: AgentContext): Promise<string> {
+    const result = await ctx.runtime.execute({
+      agent: this.name,
+      stage: ctx.stage,
+      bookId: ctx.bookId,
+      ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
+      messages: [
+        {
+          role: 'system',
+          content: '你是 BookBible 审核标注代理。只输出 JSON 数组，不要解释。',
+        },
+        { role: 'user', content: prompt },
+      ],
+      route: ctx.route,
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
+    })
+    return result.content
+  }
 }
 
 function stripJsonFence(raw: string): string {
@@ -134,4 +157,22 @@ function isMarkerIssueRaw(value: unknown): value is MarkerIssueRaw {
     && typeof candidate.evidence === 'string'
     && typeof candidate.description === 'string'
     && typeof candidate.suggestion === 'string'
+}
+
+function requireMarkerInput(input: unknown): MarkerAgentInput {
+  if (typeof input !== 'object' || input === null) {
+    throw new Error('MarkerAgent input must be an object')
+  }
+  const candidate = input as Record<string, unknown>
+  if (!Array.isArray(candidate.dimensions)) {
+    throw new Error('MarkerAgent input missing dimensions')
+  }
+  if (
+    typeof candidate.sections !== 'object'
+    || candidate.sections === null
+    || Array.isArray(candidate.sections)
+  ) {
+    throw new Error('MarkerAgent input missing sections')
+  }
+  return input as MarkerAgentInput
 }

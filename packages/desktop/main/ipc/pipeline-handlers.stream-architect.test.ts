@@ -108,6 +108,15 @@ function makePipeline(
       return output
     }),
     invokeFoundationReviewer: vi.fn(async () => mockReview()),
+    router: {
+      resolve: vi.fn(() => ({
+        matched: false,
+        provider: 'test-provider',
+        model: 'test-model',
+        temperature: 0.2,
+      })),
+    },
+    dispatchStandalone: vi.fn(async () => []),
     resetAfterAbort: vi.fn(),
   }
 }
@@ -174,6 +183,12 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(draft?.status).toBe('audited')
     expect(draft?.architectOutput.pendingHooks).toBe('Hooks')
     expect(draft?.auditReport?.totalScore).toBe(88)
+    expect(pipeline.dispatchStandalone).toHaveBeenCalledWith(expect.objectContaining({
+      agent: 'marker',
+      input: expect.objectContaining({
+        dimensions: [{ name: '核心冲突', feedback: 'OK' }],
+      }),
+    }))
     expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
   })
 
