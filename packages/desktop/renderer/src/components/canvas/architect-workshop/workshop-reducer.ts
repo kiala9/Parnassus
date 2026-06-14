@@ -7,14 +7,12 @@ export type WorkshopState =
   | { mode: 'idle-error'; error: string }
   | { mode: 'bootstrapping' }
   | { mode: 'viewing'; activeIndex: number; error: string | null }
-  | { mode: 'editing'; activeIndex: number;
-      editingFields: readonly EditableField[];
-      editDraft: BookBibleDraftEditableContent }
-  | { mode: 'running';
-      submode: 'retry' | 'reaudit' | 'saveEdit' | 'setFinal';
-      activeIndex: number;
-      label: string;
-      editDraft: BookBibleDraftEditableContent | null }
+  | {
+      mode: 'running'
+      submode: 'retry' | 'reaudit' | 'setFinal'
+      activeIndex: number
+      label: string
+    }
   | { mode: 'resuming'; activeIndex: number }
 
 export type WorkshopAction =
@@ -23,12 +21,11 @@ export type WorkshopAction =
   | { type: 'BOOTSTRAP_FAIL'; error: string }
   | { type: 'RETRY_BOOTSTRAP' }
   | { type: 'SELECT_DRAFT'; index: number }
-  | { type: 'START_EDIT'; field: EditableField; editDraft: BookBibleDraftEditableContent }
-  | { type: 'TOGGLE_FIELD'; field: EditableField }
-  | { type: 'UPDATE_EDIT_FIELD'; field: EditableField; value: string }
-  | { type: 'CANCEL_EDIT' }
-  | { type: 'START_RUN'; submode: 'retry' | 'reaudit' | 'saveEdit' | 'setFinal'; label: string;
-      editDraft?: BookBibleDraftEditableContent | null }
+  | {
+      type: 'START_RUN'
+      submode: 'retry' | 'reaudit' | 'setFinal'
+      label: string
+    }
   | { type: 'BACKEND_RUN_ENDED' }
   | { type: 'RUN_OK'; newActiveIndex?: number }
   | { type: 'RUN_FAIL'; error: string }
@@ -74,8 +71,6 @@ export function workshopReducer(state: WorkshopState, action: WorkshopAction): W
           return { ...state, activeIndex: action.index }
         case 'running':
           return { ...state, activeIndex: action.index }
-        case 'editing':
-          return { mode: 'viewing', activeIndex: action.index, error: null }
         case 'resuming':
           return state
         default:
@@ -83,60 +78,14 @@ export function workshopReducer(state: WorkshopState, action: WorkshopAction): W
       }
     }
 
-    case 'START_EDIT':
+    case 'START_RUN': {
       if (state.mode !== 'viewing') return state
       return {
-        mode: 'editing',
+        mode: 'running',
+        submode: action.submode,
         activeIndex: state.activeIndex,
-        editingFields: [action.field],
-        editDraft: action.editDraft,
+        label: action.label,
       }
-
-    case 'TOGGLE_FIELD': {
-      if (state.mode !== 'editing') return state
-      const has = state.editingFields.includes(action.field)
-      const next = has
-        ? state.editingFields.filter((f) => f !== action.field)
-        : [...state.editingFields, action.field]
-      if (next.length === 0) {
-        return { mode: 'viewing', activeIndex: state.activeIndex, error: null }
-      }
-      return { ...state, editingFields: next }
-    }
-
-    case 'UPDATE_EDIT_FIELD':
-      if (state.mode !== 'editing') return state
-      return {
-        ...state,
-        editDraft: { ...state.editDraft, [action.field]: action.value },
-      }
-
-    case 'CANCEL_EDIT':
-      if (state.mode !== 'editing') return state
-      return { mode: 'viewing', activeIndex: state.activeIndex, error: null }
-
-    case 'START_RUN': {
-      if (state.mode === 'viewing') {
-        if (action.submode === 'saveEdit') return state
-        return {
-          mode: 'running',
-          submode: action.submode,
-          activeIndex: state.activeIndex,
-          label: action.label,
-          editDraft: null,
-        }
-      }
-      if (state.mode === 'editing') {
-        if (action.submode !== 'saveEdit') return state
-        return {
-          mode: 'running',
-          submode: 'saveEdit',
-          activeIndex: state.activeIndex,
-          label: action.label,
-          editDraft: action.editDraft ?? state.editDraft,
-        }
-      }
-      return state
     }
 
     case 'BACKEND_RUN_ENDED':
@@ -192,11 +141,11 @@ export function workshopReducer(state: WorkshopState, action: WorkshopAction): W
       return { mode: 'viewing', activeIndex: state.activeIndex, error: action.error }
 
     case 'SECTION_COMPLETED':
-      return state  // UI updates via event subscription, not reducer
+      return state
 
     case 'DISCARD_GENERATING':
       if (state.mode !== 'viewing') return state
-      return state  // draft list refresh happens via event:bookbible-draft-deleted
+      return state
 
     default:
       return state

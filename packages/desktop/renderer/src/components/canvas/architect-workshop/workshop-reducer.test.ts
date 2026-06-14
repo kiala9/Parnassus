@@ -4,17 +4,7 @@ import {
   initialState,
   type WorkshopState,
   type WorkshopAction,
-  type EditableField,
 } from './workshop-reducer'
-import type { BookBibleDraftEditableContent } from '../../../../../shared/ipc-contract'
-
-const MOCK_EDIT_DRAFT: BookBibleDraftEditableContent = {
-  storyFrame: 'frame',
-  volumeMap: 'map',
-  roles: 'roles',
-  bookRules: 'rules',
-  pendingHooks: 'hooks',
-}
 
 function reduce(state: WorkshopState, action: WorkshopAction): WorkshopState {
   return workshopReducer(state, action)
@@ -92,24 +82,6 @@ describe('workshopReducer', () => {
     })
   })
 
-  describe('viewing -> editing', () => {
-    const viewing: WorkshopState = { mode: 'viewing', activeIndex: 1, error: null }
-
-    it('START_EDIT -> editing with field in editingFields', () => {
-      const s = reduce(viewing, {
-        type: 'START_EDIT',
-        field: 'roles',
-        editDraft: MOCK_EDIT_DRAFT,
-      })
-      expect(s.mode).toBe('editing')
-      if (s.mode === 'editing') {
-        expect(s.editingFields).toEqual(['roles'])
-        expect(s.editDraft).toEqual(MOCK_EDIT_DRAFT)
-        expect(s.activeIndex).toBe(1)
-      }
-    })
-  })
-
   describe('viewing → running via START_RUN', () => {
     const viewing: WorkshopState = { mode: 'viewing', activeIndex: 1, error: null }
 
@@ -118,7 +90,6 @@ describe('workshopReducer', () => {
       expect(s.mode).toBe('running')
       if (s.mode === 'running') {
         expect(s.submode).toBe('retry')
-        expect(s.editDraft).toBeNull()
       }
     })
 
@@ -135,115 +106,12 @@ describe('workshopReducer', () => {
     })
   })
 
-  describe('START_RUN guard: illegal submode/source combinations', () => {
-    it('viewing + START_RUN(saveEdit) → no-op', () => {
-      const viewing: WorkshopState = { mode: 'viewing', activeIndex: 1, error: null }
-      const s = reduce(viewing, { type: 'START_RUN', submode: 'saveEdit', label: 'test' })
-      expect(s).toEqual(viewing)
-    })
-
-    it('editing + START_RUN(retry) → no-op', () => {
-      const editing: WorkshopState = {
-        mode: 'editing', activeIndex: 1,
-        editingFields: ['roles'], editDraft: MOCK_EDIT_DRAFT,
-      }
-      const s = reduce(editing, { type: 'START_RUN', submode: 'retry', label: 'test' })
-      expect(s).toEqual(editing)
-    })
-
-    it('editing + START_RUN(reaudit) → no-op', () => {
-      const editing: WorkshopState = {
-        mode: 'editing', activeIndex: 1,
-        editingFields: ['roles'], editDraft: MOCK_EDIT_DRAFT,
-      }
-      const s = reduce(editing, { type: 'START_RUN', submode: 'reaudit', label: 'test' })
-      expect(s).toEqual(editing)
-    })
-
-    it('editing + START_RUN(setFinal) → no-op', () => {
-      const editing: WorkshopState = {
-        mode: 'editing', activeIndex: 1,
-        editingFields: ['roles'], editDraft: MOCK_EDIT_DRAFT,
-      }
-      const s = reduce(editing, { type: 'START_RUN', submode: 'setFinal', label: 'test' })
-      expect(s).toEqual(editing)
-    })
-  })
-
-  describe('editing transitions', () => {
-    const editing: WorkshopState = {
-      mode: 'editing',
-      activeIndex: 1,
-      editingFields: ['roles'],
-      editDraft: MOCK_EDIT_DRAFT,
-    }
-
-    it('TOGGLE_FIELD adds a new field', () => {
-      const s = reduce(editing, { type: 'TOGGLE_FIELD', field: 'volumeMap' })
-      if (s.mode === 'editing') {
-        expect(s.editingFields).toEqual(['roles', 'volumeMap'])
-      }
-    })
-
-    it('TOGGLE_FIELD removes existing field', () => {
-      const s = reduce(editing, { type: 'TOGGLE_FIELD', field: 'roles' })
-      // editingFields becomes empty -> auto-transition to viewing
-      expect(s.mode).toBe('viewing')
-    })
-
-    it('TOGGLE_FIELD on multi-field editing removes one, stays editing', () => {
-      const multiEdit: WorkshopState = {
-        ...editing,
-        editingFields: ['roles', 'volumeMap'],
-      }
-      const s = reduce(multiEdit, { type: 'TOGGLE_FIELD', field: 'roles' })
-      expect(s.mode).toBe('editing')
-      if (s.mode === 'editing') {
-        expect(s.editingFields).toEqual(['volumeMap'])
-      }
-    })
-
-    it('CANCEL_EDIT -> viewing', () => {
-      const s = reduce(editing, { type: 'CANCEL_EDIT' })
-      expect(s.mode).toBe('viewing')
-      if (s.mode === 'viewing') {
-        expect(s.activeIndex).toBe(1)
-      }
-    })
-
-    it('UPDATE_EDIT_FIELD updates editDraft value', () => {
-      const s = reduce(editing, {
-        type: 'UPDATE_EDIT_FIELD',
-        field: 'roles',
-        value: 'new roles content',
-      })
-      if (s.mode === 'editing') {
-        expect(s.editDraft.roles).toBe('new roles content')
-      }
-    })
-
-    it('START_RUN(saveEdit) -> running with editDraft carried', () => {
-      const s = reduce(editing, {
-        type: 'START_RUN',
-        submode: 'saveEdit',
-        label: '保存为新稿',
-        editDraft: MOCK_EDIT_DRAFT,
-      })
-      expect(s.mode).toBe('running')
-      if (s.mode === 'running') {
-        expect(s.submode).toBe('saveEdit')
-        expect(s.editDraft).toEqual(MOCK_EDIT_DRAFT)
-      }
-    })
-  })
-
   describe('running transitions', () => {
     const running: WorkshopState = {
       mode: 'running',
       submode: 'retry',
       activeIndex: 1,
       label: '再次起草中',
-      editDraft: null,
     }
 
     it('RUN_OK -> viewing', () => {
@@ -291,26 +159,11 @@ describe('workshopReducer', () => {
         submode: 'retry',
         activeIndex: 1,
         label: 'test',
-        editDraft: null,
       }
       const s = reduce(running, { type: 'SELECT_DRAFT', index: 2 })
       expect(s.mode).toBe('running')
       if (s.mode === 'running') {
         expect(s.activeIndex).toBe(2)
-      }
-    })
-
-    it('editing: updates activeIndex + exits to viewing (discard edits)', () => {
-      const editing: WorkshopState = {
-        mode: 'editing',
-        activeIndex: 1,
-        editingFields: ['roles'],
-        editDraft: MOCK_EDIT_DRAFT,
-      }
-      const s = reduce(editing, { type: 'SELECT_DRAFT', index: 3 })
-      expect(s.mode).toBe('viewing')
-      if (s.mode === 'viewing') {
-        expect(s.activeIndex).toBe(3)
       }
     })
 
@@ -322,7 +175,7 @@ describe('workshopReducer', () => {
 
   describe('BC3 race: BACKEND_RUN_ENDED + late RUN_OK', () => {
     const running: WorkshopState = {
-      mode: 'running', submode: 'retry', activeIndex: 1, label: 'test', editDraft: null,
+      mode: 'running', submode: 'retry', activeIndex: 1, label: 'test',
     }
 
     it('BACKEND_RUN_ENDED → viewing, then RUN_OK with newActiveIndex updates it', () => {

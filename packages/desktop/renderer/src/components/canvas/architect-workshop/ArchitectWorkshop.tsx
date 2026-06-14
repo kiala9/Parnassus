@@ -18,6 +18,9 @@ import { AuditPanel } from './AuditPanel'
 import { WorkshopFooter } from './WorkshopFooter'
 import { WorkshopProgress } from './WorkshopProgress'
 import { workshopReducer, initialState, type EditableField } from './workshop-reducer'
+import { DraftEditProvider, useDraftEdit } from './DraftEditContext'
+import { MarkerRevisionProvider } from './MarkerRevisionContext'
+import { hasDirtyFields as computeHasDirtyFields } from './draft-edit-reducer'
 
 export interface ArchitectWorkshopProps {
   onClose?: () => void
@@ -38,13 +41,24 @@ function extractEditable(draft: BookBibleDraftWithDiff): BookBibleDraftEditableC
   return { storyFrame, volumeMap, roles, bookRules, pendingHooks }
 }
 
-export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorkshopProps) {
+export function ArchitectWorkshop(props: ArchitectWorkshopProps) {
+  return (
+    <DraftEditProvider>
+      <MarkerRevisionProvider>
+        <ArchitectWorkshopBody {...props} />
+      </MarkerRevisionProvider>
+    </DraftEditProvider>
+  )
+}
+
+function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshopProps) {
   const { drafts, finalIndex, loading, openDraft, requestRevisionReaudit } =
     useBookBibleDrafts(bookId)
   const [activeDraft, setActiveDraft] = useState<BookBibleDraftWithDiff | null>(null)
-  
+
   const [state, dispatch] = useReducer(workshopReducer, initialState)
-  
+  const { state: editState, dispatch: editDispatch } = useDraftEdit()
+
   const [collapsed, setCollapsed] = useState<Record<EditableField, boolean>>({
     storyFrame: false, volumeMap: false, roles: false, bookRules: false, pendingHooks: false,
   })
@@ -96,6 +110,33 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
     void openDraft(activeIndex).then((d) => { if (!cancelled) setActiveDraft(d) })
     return () => { cancelled = true }
   }, [activeIndex, activeStatus, activeScore, openDraft])
+
+  // Sync editState scope to active draft. When the active draft or its
+  // active revision changes, re-INIT edit state so START_EDIT picks up
+  // fresh original content. Skips re-init while user is mid-edit on the
+  // same draft + revision.
+  useEffect(() => {
+    if (!activeDraft) {
+      if (editState.mode !== 'idle') editDispatch({ type: 'CLEAR' })
+      return
+    }
+    const activeRev = activeDraft.activeRevision ?? 1
+    const sameDraft =
+      editState.mode !== 'idle' &&
+      'draftIndex' in editState &&
+      editState.draftIndex === activeDraft.index
+    const sameRevision =
+      sameDraft &&
+      (('activeRevision' in editState && editState.activeRevision === activeRev) ||
+       ('baseRevision' in editState && editState.baseRevision === activeRev))
+    if (sameDraft && sameRevision) return
+    editDispatch({
+      type: 'INIT',
+      draftIndex: activeDraft.index,
+      activeRevision: activeRev,
+      original: extractEditable(activeDraft),
+    })
+  }, [activeDraft, editState, editDispatch])
 
   useEffect(() => {
     const offEnded = window.muses?.events.onRunEnded((e) => {
@@ -150,42 +191,46 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
   const handleToggleEdit = useCallback((field: EditableField) => {
     setCollapsed((prev) => ({ ...prev, [field]: false }))
 
-    if (state.mode === 'editing') {
-      dispatch({ type: 'TOGGLE_FIELD', field })
-    } else if (state.mode === 'viewing' && activeDraft) {
-      dispatch({
+    if (editState.mode === 'working') {
+      editDispatch({ type: 'TOGGLE_FIELD', field })
+    } else if (editState.mode === 'viewing' && activeDraft) {
+      editDispatch({
         type: 'START_EDIT',
         field,
-        editDraft: extractEditable(activeDraft),
+        original: extractEditable(activeDraft),
       })
     }
-  }, [state.mode, activeDraft])
+  }, [editState.mode, activeDraft, editDispatch])
 
   const handleCancelEdit = () => {
-    dispatch({ type: 'CANCEL_EDIT' })
+    editDispatch({ type: 'CANCEL_EDIT' })
   }
 
   const handleSaveEdit = async () => {
-    if (state.mode !== 'editing' || !activeDraft) return
+    if (editState.mode !== 'working' || !activeDraft) return
     const base = extractEditable(activeDraft)
     const payload: BookBibleDraftEditableContent = { ...base }
-    for (const f of state.editingFields) {
-      payload[f] = state.editDraft[f]
+    for (const f of editState.editingFields) {
+      payload[f] = editState.editDraft[f]
     }
-    dispatch({ type: 'START_RUN', submode: 'saveEdit', label: '保存为新稿', editDraft: payload })
+    editDispatch({ type: 'START_COMMIT', label: '修改版' })
     try {
       const r = await window.muses?.pipeline.saveManualBookBibleEdit({
         bookId,
-        fromDraftIndex: state.activeIndex,
+        fromDraftIndex: activeDraft.index,
         edited: payload,
+      })
+      editDispatch({
+        type: 'SAVE_OK',
+        newActiveRevision: 1,
+        newOriginal: payload,
       })
       if (r) {
         dispatch({ type: 'RUN_OK', newActiveIndex: r.draftIndex })
-      } else {
-        dispatch({ type: 'RUN_OK' })
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
+      editDispatch({ type: 'SAVE_FAIL', error: msg })
       dispatch({ type: 'RUN_FAIL', error: msg })
     }
   }
@@ -241,16 +286,22 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
     await window.muses?.pipeline.discardGeneratingDraft(bookId, activeIndex)
   }
 
-  const isRunning = state.mode === 'running' || state.mode === 'bootstrapping' || state.mode === 'resuming'
-  const isEditing = state.mode === 'editing'
+  const isSaving = editState.mode === 'saving'
+  const isRunning =
+    state.mode === 'running' ||
+    state.mode === 'bootstrapping' ||
+    state.mode === 'resuming' ||
+    isSaving
+  const isEditing = editState.mode === 'working'
   const errorMsg = (state.mode === 'viewing' ? state.error : null)
     ?? (state.mode === 'idle-error' ? state.error : null)
-  const runningLabel = state.mode === 'running' ? state.label : null
+  const runningLabel = state.mode === 'running'
+    ? state.label
+    : isSaving
+      ? '保存为新稿'
+      : null
 
-  const hasDirtyFields = state.mode === 'editing' && activeDraft !== null &&
-    EDITABLE_FIELDS.some((f) =>
-      state.editingFields.includes(f) && state.editDraft[f] !== activeDraft.architectOutput[f]
-    )
+  const hasDirtyFields = computeHasDirtyFields(editState)
 
   const stalledDraft = activeDraft?.status === 'generating' && activeDraft.stalled && state.mode === 'viewing'
     ? activeDraft
@@ -261,16 +312,23 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
     return Object.values(draft.sectionProgress).filter((s) => s === 'complete').length
   }
 
+  const footerMode: 'editing' | 'viewing' | 'running' =
+    isEditing ? 'editing' : isRunning ? 'running' : 'viewing'
+
   return (
     <div className="aw-workshop">
       <header className="aw-header">
         <span className="aw-icon" aria-hidden><IconSparkle size={16} /></span>
         <span className="aw-title">设定稿工作室 · 《{bookTitle}》</span>
         {drafts.length > 0 && (
-          <span className="aw-retry-hint">
-            已 {drafts.length} 次起草
-            {drafts.length > 2 && ' · 推荐 ≤ 2 · 成稿越多越贵'}
-          </span>
+          <div className="aw-retry-hints">
+            <span className="aw-retry-hint aw-retry-hint-count">
+              已起草 <span className="aw-retry-hint-num">{drafts.length}</span> 次
+            </span>
+            <span className={`aw-retry-hint ${drafts.length > 2 ? 'aw-retry-hint-warn' : ''}`}>
+              推荐 ≤ 2
+            </span>
+          </div>
         )}
       </header>
 
@@ -278,7 +336,10 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
         <DraftStrip
           drafts={drafts}
           activeIndex={activeIndex}
-          onSelect={(index) => dispatch({ type: 'SELECT_DRAFT', index })}
+          onSelect={(index) => {
+            if (isEditing) editDispatch({ type: 'CANCEL_EDIT' })
+            dispatch({ type: 'SELECT_DRAFT', index })
+          }}
         />
       )}
 
@@ -309,11 +370,18 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
           sectionProgress={sectionProgress ?? undefined}
         />
       )}
-      
+
       {state.mode === 'running' && state.submode !== 'retry' && state.submode !== 'reaudit' && (
         <div className="aw-status">
           <span className="aw-spinner" aria-hidden />
           {runningLabel ?? '处理中...'}
+        </div>
+      )}
+
+      {isSaving && state.mode !== 'running' && (
+        <div className="aw-status">
+          <span className="aw-spinner" aria-hidden />
+          {runningLabel ?? '保存中...'}
         </div>
       )}
 
@@ -343,25 +411,27 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
       {activeDraft && (
         <div className="aw-body">
           <div className="aw-draft-viewer">
-            {EDITABLE_FIELDS.map((field) => (
-              <SectionPanel
-                key={field}
-                field={field}
-                value={activeDraft.architectOutput[field]}
-                sectionStatus={activeDraft.status === 'generating' ? activeDraft.sectionProgress?.[field] : undefined}
-                isEditing={state.mode === 'editing' && state.editingFields.includes(field)}
-                editValue={state.mode === 'editing' ? state.editDraft[field] : null}
-                onEditChange={(f, v) => {
-                  if (state.mode === 'editing') {
-                    dispatch({ type: 'UPDATE_EDIT_FIELD', field: f, value: v })
-                  }
-                }}
-                onToggleEdit={handleToggleEdit}
-                collapsed={collapsed[field]}
-                onToggleCollapse={handleToggleCollapse}
-                disabled={isRunning}
-              />
-            ))}
+            <div className="aw-draft-viewer-scroll">
+              {EDITABLE_FIELDS.map((field) => (
+                <SectionPanel
+                  key={field}
+                  field={field}
+                  value={activeDraft.architectOutput[field]}
+                  sectionStatus={activeDraft.status === 'generating' ? activeDraft.sectionProgress?.[field] : undefined}
+                  isEditing={editState.mode === 'working' && editState.editingFields.includes(field)}
+                  editValue={editState.mode === 'working' ? editState.editDraft[field] : null}
+                  onEditChange={(f, v) => {
+                    if (editState.mode === 'working') {
+                      editDispatch({ type: 'UPDATE_FIELD', field: f, value: v })
+                    }
+                  }}
+                  onToggleEdit={handleToggleEdit}
+                  collapsed={collapsed[field]}
+                  onToggleCollapse={handleToggleCollapse}
+                  disabled={isRunning}
+                />
+              ))}
+            </div>
           </div>
 
           {!isEditing && (
@@ -393,7 +463,7 @@ export function ArchitectWorkshop({ bookId, bookTitle, onClose }: ArchitectWorks
 
       {drafts.length > 0 && (
         <WorkshopFooter
-          mode={state.mode === 'editing' ? 'editing' : (isRunning ? 'running' : 'viewing')}
+          mode={footerMode}
           running={isRunning}
           activeDraft={activeDraft}
           activeIndex={activeIndex}

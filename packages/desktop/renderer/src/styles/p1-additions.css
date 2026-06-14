@@ -2834,3 +2834,202 @@
 .rt-modal-footer button{white-space:nowrap;flex-shrink:0}
 .rt-modal-delete{margin-right:auto}
 .rt-modal-footer-right{display:flex;gap:8px}
+
+/* ── MarkerIssueCard (P-AW marker annotations) ──────────────────── */
+.aw-marker-card{
+  position:relative;
+  display:flex;flex-direction:column;gap:8px;
+  margin:8px 0;padding:10px 12px;
+  background:var(--surface-1);
+  border:1px solid var(--border);border-left-width:3px;
+  border-radius:var(--r-md);
+  font:400 12.5px var(--font-sans);color:var(--text-2);
+  transition:border-color var(--t-fast) var(--ease),background var(--t-fast) var(--ease);
+}
+.aw-marker-card.aw-marker-sev-block{border-left-color:var(--accent-red,#ef4444)}
+.aw-marker-card.aw-marker-sev-warn{border-left-color:var(--accent-amber,#f59e0b)}
+.aw-marker-card.aw-marker-sev-info{border-left-color:var(--accent-blue,#3b82f6)}
+.aw-marker-card.aw-marker-inert{opacity:.55}
+.aw-marker-card.aw-marker-has-stream{background:var(--surface-hover)}
+
+.aw-marker-head{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+}
+.aw-marker-badge{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:2px 7px;border-radius:var(--r-pill);
+  font:600 10.5px var(--font-sans);letter-spacing:.02em;
+}
+.aw-marker-badge.aw-marker-sev-block{
+  background:rgba(239,68,68,.16);color:var(--accent-red,#ef4444);
+}
+.aw-marker-badge.aw-marker-sev-warn{
+  background:rgba(245,158,11,.16);color:var(--accent-amber,#f59e0b);
+}
+.aw-marker-badge.aw-marker-sev-info{
+  background:rgba(59,130,246,.16);color:var(--accent-blue,#3b82f6);
+}
+.aw-marker-dim{
+  flex:1;
+  font:500 11.5px var(--font-sans);color:var(--text-3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.aw-marker-section-tag{
+  padding:1px 6px;border-radius:var(--r-sm);
+  background:var(--surface-hover-strong);color:var(--text-3);
+  font:500 10.5px var(--font-mono);
+}
+
+.aw-marker-desc{
+  margin:0;
+  font:400 12.5px var(--font-sans);color:var(--text-2);line-height:1.5;
+}
+
+.aw-marker-sugg-toggle{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:0;background:transparent;border:0;cursor:pointer;
+  font:500 11.5px var(--font-sans);color:var(--text-3);
+}
+.aw-marker-sugg-toggle:hover{color:var(--brand)}
+.aw-marker-sugg{
+  margin:0;padding:6px 10px;
+  background:var(--surface-hover);border-radius:var(--r-sm);
+  font:400 12px var(--font-sans);color:var(--text-2);line-height:1.5;
+}
+
+.aw-marker-actions{
+  display:flex;gap:6px;flex-wrap:wrap;
+}
+.aw-marker-actions-stream{
+  border-top:1px dashed var(--border);
+  padding-top:8px;
+}
+.aw-marker-btn{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:4px 10px;
+  background:var(--surface-1);
+  border:1px solid var(--border);border-radius:var(--r-sm);
+  font:500 11.5px var(--font-sans);color:var(--text-2);
+  cursor:pointer;
+  transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease);
+}
+.aw-marker-btn:hover:not(:disabled){
+  background:var(--surface-hover);color:var(--text-1);border-color:var(--border-default);
+}
+.aw-marker-btn:disabled{opacity:.5;cursor:not-allowed}
+.aw-marker-btn-primary{
+  background:var(--brand-soft);color:var(--brand);border-color:var(--brand-border,var(--brand));
+}
+.aw-marker-btn-primary:hover:not(:disabled){
+  background:var(--brand-soft-hover,var(--brand-soft));color:var(--brand);
+}
+.aw-marker-btn-accept{
+  background:rgba(16,185,129,.16);color:#10b981;border-color:rgba(16,185,129,.3);
+}
+.aw-marker-btn-accept:hover:not(:disabled){
+  background:rgba(16,185,129,.24);color:#10b981;
+}
+
+.aw-marker-prompt{
+  display:flex;flex-direction:column;gap:6px;
+  padding:8px;background:var(--surface-hover);
+  border-radius:var(--r-sm);
+}
+.aw-marker-prompt-input{
+  width:100%;resize:vertical;min-height:48px;
+  padding:6px 8px;
+  background:var(--surface-1);
+  border:1px solid var(--border);border-radius:var(--r-sm);
+  font:400 12.5px var(--font-sans);color:var(--text-1);
+  outline:none;
+}
+.aw-marker-prompt-input:focus{border-color:var(--brand)}
+.aw-marker-prompt-actions{
+  display:flex;justify-content:flex-end;gap:6px;
+}
+
+.aw-marker-stream{
+  padding:8px 10px;
+  background:var(--surface-1);
+  border:1px solid var(--border);border-radius:var(--r-sm);
+  font:400 12.5px var(--font-mono);line-height:1.55;
+  word-wrap:break-word;
+}
+.aw-marker-stream-old{
+  text-decoration:line-through;
+  color:var(--text-4);
+  opacity:.7;
+}
+.aw-marker-stream-old::after{content:' '}
+.aw-marker-stream-new{
+  color:var(--text-1);
+  background:linear-gradient(180deg,transparent 60%,rgba(99,102,241,.18) 60%);
+}
+.aw-marker-stream-cursor{
+  display:inline-block;width:2px;height:1em;
+  background:var(--brand);
+  vertical-align:text-bottom;margin-left:2px;
+  animation:aw-marker-cursor-blink 1s steps(2,start) infinite;
+}
+@keyframes aw-marker-cursor-blink{
+  to{visibility:hidden}
+}
+.aw-marker-stream-error{
+  display:block;margin-top:4px;
+  color:var(--accent-red,#ef4444);
+  font:500 11.5px var(--font-sans);
+}
+
+.aw-marker-status{
+  display:inline-flex;align-items:center;gap:3px;
+  font:500 11px var(--font-sans);
+}
+.aw-marker-status-accepted{color:#10b981}
+.aw-marker-status-dismissed{color:var(--text-4)}
+
+/* ── Compact variant (used in AuditPanel) ──────────────────────── */
+.aw-marker-card-compact{
+  display:flex;align-items:center;gap:8px;
+  width:100%;
+  padding:6px 10px;
+  background:var(--surface-1);
+  border:1px solid var(--border);border-left-width:3px;
+  border-radius:var(--r-sm);
+  font:400 12px var(--font-sans);color:var(--text-2);
+  cursor:pointer;text-align:left;
+  transition:background var(--t-fast) var(--ease);
+}
+.aw-marker-card-compact:hover:not(:disabled){
+  background:var(--surface-hover);color:var(--text-1);
+}
+.aw-marker-card-compact:disabled{opacity:.5;cursor:not-allowed}
+.aw-marker-card-compact.aw-marker-sev-block{border-left-color:var(--accent-red,#ef4444)}
+.aw-marker-card-compact.aw-marker-sev-warn{border-left-color:var(--accent-amber,#f59e0b)}
+.aw-marker-card-compact.aw-marker-sev-info{border-left-color:var(--accent-blue,#3b82f6)}
+.aw-marker-card-compact.aw-marker-inert{opacity:.55}
+
+.aw-marker-dot{
+  display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0;
+}
+.aw-marker-dot.aw-marker-sev-block{background:var(--accent-red,#ef4444)}
+.aw-marker-dot.aw-marker-sev-warn{background:var(--accent-amber,#f59e0b)}
+.aw-marker-dot.aw-marker-sev-info{background:var(--accent-blue,#3b82f6)}
+
+.aw-marker-compact-desc{
+  flex:1;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+
+.aw-marker-check{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:14px;height:14px;flex-shrink:0;
+  background:var(--surface-1);
+  border:1px solid var(--border-default);border-radius:3px;
+  color:var(--brand);
+  cursor:pointer;
+}
+.aw-marker-check.is-checked{
+  background:var(--brand);
+  border-color:var(--brand);
+  color:#fff;
+}
