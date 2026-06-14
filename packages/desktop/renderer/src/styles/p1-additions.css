@@ -3265,3 +3265,46 @@
 .aw-version-popover-foot{
   background:rgba(40,34,32,.85);
 }
+
+/* ── BATCH 1 fixes (zulu deep review) ──────────────────────────── */
+/* B2: panel is a flex column; need min-height:0 so .aw-audit-body
+   (the new wrapper that owns the scroll) can actually shrink + scroll. */
+.aw-audit-panel{
+  min-height:0;
+}
+
+/* B3: .aw-audit-overall family — component classes renamed but CSS was
+   never ported from the orphaned .aw-audit-header-* rules. Port now. */
+.aw-audit-overall{
+  position:relative;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:14px 18px;
+  border-radius:var(--r-md);
+  font:600 14px var(--font-sans);
+  border:1px solid transparent;
+}
+.aw-audit-overall.aw-audit-pass{
+  background:rgba(16,185,129,.14);
+  border-color:rgba(16,185,129,.3);
+  color:#86efac;
+}
+.aw-audit-overall.aw-audit-fail{
+  background:rgba(249,115,22,.14);
+  border-color:rgba(249,115,22,.32);
+  color:#fdba74;
+}
+.aw-audit-overall-label{
+  font:700 15px var(--font-sans);
+  color:var(--text-1);
+}
+.aw-audit-overall-verdict{
+  display:inline-flex;align-items:center;gap:5px;
+  font:600 12.5px var(--font-sans);
+}
+
+/* UX1: pending state — readable text colour + sane row layout */
+.aw-audit-pending p{
+  display:inline-flex;align-items:center;gap:6px;
+  margin:0;
+  color:var(--text-3);font:500 13px var(--font-sans);
+}

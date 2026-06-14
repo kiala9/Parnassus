@@ -8,6 +8,7 @@ import {
   IconCheck,
   IconChevronDown,
   IconChevronRight,
+  IconClock,
   IconEdit,
   IconRetry,
   IconSparkle,
@@ -119,6 +120,7 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft, bookI
 
   return (
     <aside className="aw-audit-panel">
+      <div className="aw-audit-body">
       {isChild && diffStats && (
         <section className="aw-diff-stats-card" aria-label="相对原稿的修改统计">
           <header className="aw-diff-stats-header">
@@ -268,7 +270,10 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft, bookI
             ? <><span className="aw-spinner" aria-hidden /> {runningLabel ?? '审核中...'}</>
             : (
               <>
-                <p>⌛ 审核未完成 — 此版本无评分</p>
+                <p>
+                  <IconClock size={13} aria-hidden />
+                  <span>审核未完成 — 此版本无评分</span>
+                </p>
                 {onReauditDraft && (
                   <button
                     className="aw-btn aw-audit-retry-btn"
@@ -283,6 +288,7 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft, bookI
             )}
         </div>
       )}
+      </div>
     </aside>
   )
 }
