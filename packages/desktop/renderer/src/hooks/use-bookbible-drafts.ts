@@ -104,11 +104,20 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
       bustCache(p.index)
       void refresh()
     })
+    // F6 fix: marker completes AFTER the audited event, so the audited-event
+    // bust misses the markerResult. Bust again on the marker-updated event so
+    // the next openDraft picks up the markers, regardless of status.
+    const offMarker = window.muses?.events.onBookBibleMarkerUpdated((p) => {
+      if (p.bookId !== bookId) return
+      bustCache(p.draftIndex)
+      void refresh()
+    })
     return () => {
       offCreated?.()
       offAudited?.()
       offFinalSet?.()
       offDeleted?.()
+      offMarker?.()
     }
   }, [bookId, refresh])
 

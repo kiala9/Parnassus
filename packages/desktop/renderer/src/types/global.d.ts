@@ -86,10 +86,11 @@ declare global {
         streamArchitectCycle: (bookId: string, reviewFeedback?: string) => Promise<{ draftIndex: number }>
         resumeArchitect: (bookId: string, draftIndex: number) => Promise<{ draftIndex: number }>
         discardGeneratingDraft: (bookId: string, draftIndex: number) => Promise<void>
-        reauditDraft: (bookId: string, draftIndex: number) => Promise<void>
+        reauditDraft: (bookId: string, draftIndex: number, revision?: number) => Promise<void>
         setBookBibleFinal: (
           bookId: string,
           draftIndex: number,
+          revision?: number,
         ) => Promise<void>
         listBookBibleDrafts: (
           bookId: string,
@@ -377,6 +378,9 @@ declare global {
           cb: (p: RendererEvents['event:bookbible-draft-deleted']) => void,
         ) => () => void
         onBookBibleSectionCompleted: (cb: (p: { bookId: string; index: number; field: string }) => void) => () => void
+        onBookBibleMarkerUpdated: (
+          cb: (p: RendererEvents['event:bookbible-marker-updated']) => void,
+        ) => () => void
         onBookFilesChanged: (
           cb: (p: RendererEvents['event:book-files-changed']) => void,
         ) => () => void

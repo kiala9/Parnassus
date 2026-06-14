@@ -131,18 +131,22 @@ const api = {
     reauditDraft: (
       bookId: string,
       draftIndex: number,
+      revision?: number,
     ): Promise<IpcResponse['pipeline:reaudit-draft']> =>
       ipcRenderer.invoke('pipeline:reaudit-draft', {
         bookId,
         draftIndex,
+        ...(revision !== undefined ? { revision } : {}),
       } satisfies IpcRequest['pipeline:reaudit-draft']),
     setBookBibleFinal: (
       bookId: string,
       draftIndex: number,
+      revision?: number,
     ): Promise<void> =>
       ipcRenderer.invoke('pipeline:set-bookbible-final', {
         bookId,
         draftIndex,
+        ...(revision !== undefined ? { revision } : {}),
       } satisfies IpcRequest['pipeline:set-bookbible-final']),
     listBookBibleDrafts: (
       bookId: string,
@@ -652,6 +656,9 @@ const api = {
     onBookBibleSectionCompleted: (
       cb: (p: RendererEvents['event:bookbible-section-completed']) => void,
     ): (() => void) => subscribe('event:bookbible-section-completed', cb),
+    onBookBibleMarkerUpdated: (
+      cb: (p: RendererEvents['event:bookbible-marker-updated']) => void,
+    ): (() => void) => subscribe('event:bookbible-marker-updated', cb),
     onBookFilesChanged: (
       cb: (p: RendererEvents['event:book-files-changed']) => void,
     ): (() => void) => subscribe('event:book-files-changed', cb),
