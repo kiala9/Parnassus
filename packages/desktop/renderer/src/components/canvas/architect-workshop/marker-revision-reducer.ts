@@ -311,6 +311,21 @@ export function markerRevisionReducer(
         if (sec.section !== action.section) return sec
         return { ...sec, status: action.status }
       })
+      // B4: when every section is in a terminal state (complete / error /
+      // aborted), release the batch lock so the UI can return to idle.
+      const allDone = sections.every(
+        (sec) =>
+          sec.status === 'complete' ||
+          sec.status === 'error' ||
+          sec.status === 'aborted',
+      )
+      if (allDone) {
+        return {
+          ...state,
+          batch: null,
+          checked: { ids: [] },
+        }
+      }
       return {
         ...state,
         batch: { ...state.batch, sections },
@@ -326,14 +341,14 @@ export function markerRevisionReducer(
     case 'BATCH_ABORT': {
       if (state.mode !== 'loaded' || !state.batch) return state
       if (state.batch.batchId !== action.batchId) return state
-      const sections = state.batch.sections.map((sec) =>
-        sec.status === 'in-flight'
-          ? { ...sec, status: 'aborted' as const }
-          : sec,
-      )
+      // B5: abort releases the lock immediately. Sections that were
+      // mid-flight are conceptually rolled back upstream; the reducer
+      // doesn't need to keep them around. checked is also cleared so
+      // the BatchControls bar disappears.
       return {
         ...state,
-        batch: { ...state.batch, sections, currentIssueId: null },
+        batch: null,
+        checked: { ids: [] },
       }
     }
 
