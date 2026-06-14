@@ -148,6 +148,12 @@ function resolveRoleMarkers(
       ) {
         continue
       }
+      // Same-block ambiguity guard: if the evidence quote appears 2+
+      // times inside this role's content, computeAnchor's first-hit
+      // semantics would arbitrarily pick one — treat as ambiguous.
+      if (countOccurrences(block.content, issue.evidence) !== 1) {
+        continue
+      }
       matches.push({
         block,
         localFrom: localAnchor.charStart,
@@ -174,6 +180,31 @@ function resolveRoleMarkers(
     }
   }
   return { perRole, stale }
+}
+
+/**
+ * Cheap exact-substring occurrence count. Used as a same-block
+ * ambiguity guard: computeAnchor returns the FIRST hit, so if the
+ * evidence appears 2+ times inside a single role's content, the inline
+ * highlight lands on one occurrence with no way for the user to tell
+ * which one is being referenced. Treat that as ambiguous and surface
+ * via AuditPanel only (same routing as zero / multi-block matches —
+ * sumi final review).
+ *
+ * Trims the evidence to match computeAnchor's exact-substring step;
+ * idx advances by 1 so overlapping matches (e.g. evidence = '...' in
+ * '...........') still count separately.
+ */
+function countOccurrences(text: string, evidence: string): number {
+  const needle = evidence.trim()
+  if (needle.length === 0) return 0
+  let count = 0
+  let idx = 0
+  while ((idx = text.indexOf(needle, idx)) !== -1) {
+    count++
+    idx += 1
+  }
+  return count
 }
 
 function lineOfOffset(text: string, offset: number): number {

@@ -92,6 +92,13 @@ function resolveBookRulesMarkers(
       stale.push(issue)
       continue
     }
+    // Same-block ambiguity guard: duplicate evidence inside the body
+    // means computeAnchor's first-hit pick is arbitrary — route to
+    // AuditPanel only instead.
+    if (countOccurrences(mdBody, issue.evidence) !== 1) {
+      stale.push(issue)
+      continue
+    }
     body.push({
       ...issue,
       anchor: {
@@ -103,6 +110,24 @@ function resolveBookRulesMarkers(
     })
   }
   return { body, stale }
+}
+
+/**
+ * Cheap exact-substring occurrence count — same ambiguity guard used by
+ * RolesFormEditor. If the evidence quote appears 2+ times in the body,
+ * computeAnchor's first-hit pick is arbitrary; route to AuditPanel
+ * instead (sumi final review).
+ */
+function countOccurrences(text: string, evidence: string): number {
+  const needle = evidence.trim()
+  if (needle.length === 0) return 0
+  let count = 0
+  let idx = 0
+  while ((idx = text.indexOf(needle, idx)) !== -1) {
+    count++
+    idx += 1
+  }
+  return count
 }
 
 function lineOfOffset(text: string, offset: number): number {
