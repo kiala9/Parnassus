@@ -61,6 +61,7 @@ export async function handleRunBookBibleMarker(
       input: {
         dimensions: revision.auditReport.dimensions.map((dimension) => ({
           name: dimension.name,
+          score: dimension.score,
           feedback: dimension.feedback,
         })),
         sections: revision.content,

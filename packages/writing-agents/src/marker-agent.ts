@@ -18,7 +18,7 @@ const EDITABLE_FIELDS = new Set<string>([
 ])
 
 export interface MarkerAgentInput {
-  readonly dimensions: ReadonlyArray<{ readonly name: string; readonly feedback: string }>
+  readonly dimensions: ReadonlyArray<{ readonly name: string; readonly score: number; readonly feedback: string }>
   readonly sections: Record<string, string>
 }
 
@@ -60,7 +60,7 @@ export class MarkerAgent {
 
   private buildPrompt(input: MarkerAgentInput): string {
     const dimensions = input.dimensions
-      .map((dimension) => `- ${dimension.name}: ${dimension.feedback}`)
+      .map((dimension) => `- ${dimension.name}（${dimension.score}分）: ${dimension.feedback}`)
       .join('\n')
     const sections = Object.entries(input.sections)
       .map(([field, text]) => `## ${field}\n${text}`)
@@ -68,6 +68,10 @@ export class MarkerAgent {
 
     return [
       '你是 BookBible 审核标注代理。请从审核意见中抽取可定位到原文的逐条问题标注。',
+      '',
+      '重要：优先标注低分维度（<80分）的问题。低分维度的问题 severity 应该更高（block 或 warn）。',
+      '高分维度（≥80分）的问题仍然可以标注，但 severity 通常为 info。',
+      '每个维度的分数已标注在维度名称后面的括号里。',
       '',
       '只输出 JSON 数组。每个元素必须包含：dimension, severity, section, evidence, description, suggestion。',
       'severity 只能是 block、warn、info。section 只能是 storyFrame、volumeMap、roles、bookRules、pendingHooks。',
