@@ -32,6 +32,7 @@ function statusBadge(status: DraftSummary['status']): ReactNode {
 export interface DraftStripProps {
   drafts: readonly DraftSummary[]
   activeIndex: number | null
+  finalIndex: number | null
   onSelect: (index: number) => void
   /** Active draft body — used to populate the version popover. */
   activeDraft?: BookBibleDraftWithDiff | null
@@ -48,6 +49,7 @@ export interface DraftStripProps {
 export function DraftStrip({
   drafts,
   activeIndex,
+  finalIndex,
   onSelect,
   activeDraft,
   activeRevision,
@@ -97,7 +99,7 @@ export function DraftStrip({
       <div className="aw-drafts-strip" role="tablist" aria-label="设定稿草稿">
         {drafts.map((d) => {
           const isActive = activeIndex === d.index
-          const isFinalChip = d.status === 'final'
+          const isFinalChip = finalIndex !== null && finalIndex === d.index
           const badge = statusBadge(d.status)
           const isWorking = d.hasWorkingDraft === true
           return (

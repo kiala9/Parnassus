@@ -16,6 +16,7 @@ export interface WorkshopFooterProps {
   running: boolean
   activeDraft: BookBibleDraftWithDiff | null
   activeIndex: number | null
+  activeRevision: number
   finalIndex: number | null
   onClose?: () => void
   onRetry: () => void
@@ -35,6 +36,7 @@ export function WorkshopFooter({
   running,
   activeDraft,
   activeIndex,
+  activeRevision,
   finalIndex,
   onClose,
   onRetry,
@@ -46,7 +48,10 @@ export function WorkshopFooter({
   hasDirtyFields,
   hasWorkingSidecar,
 }: WorkshopFooterProps) {
-  const isFinal = finalIndex !== null && finalIndex === activeIndex
+  const isFinal =
+    finalIndex !== null &&
+    finalIndex === activeIndex &&
+    (activeDraft?.finalRevision ?? activeDraft?.activeRevision ?? 1) === activeRevision
   const isChild = activeDraft?.parentIndex !== undefined
   const diffStats = activeDraft?.diffAgainstParent
   const harnessResult = diffStats ? checkHarness(diffStats) : null

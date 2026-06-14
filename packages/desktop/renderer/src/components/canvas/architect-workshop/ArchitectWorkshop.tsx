@@ -298,7 +298,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       })
       editDispatch({
         type: 'SAVE_OK',
-        newActiveRevision: 1,
+        newActiveRevision: r?.revision ?? 1,
         newOriginal: payload,
       })
       if (r) {
@@ -333,7 +333,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       })
       editDispatch({
         type: 'SAVE_OK',
-        newActiveRevision: 1,
+        newActiveRevision: r?.revision ?? 1,
         newOriginal: payload,
       })
       if (r) {
@@ -360,12 +360,18 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
 
   const handleSetFinal = async () => {
     if (activeIndex === null) return
+    const revision =
+      editState.mode === 'viewing'
+        ? editState.activeRevision
+        : editState.mode === 'working' || editState.mode === 'saving'
+          ? editState.baseRevision
+          : activeDraft?.activeRevision ?? 1
     if (finalIndex !== null && finalIndex !== activeIndex) {
       if (!window.confirm('确认换稿？bookBible 会被新内容覆盖。')) return
     }
     dispatch({ type: 'START_RUN', submode: 'setFinal', label: '应用设定稿' })
     try {
-      await window.muses?.pipeline.setBookBibleFinal(bookId, activeIndex)
+      await window.muses?.pipeline.setBookBibleFinal(bookId, activeIndex, revision)
       dispatch({ type: 'RUN_OK' })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -432,6 +438,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const footerMode: 'editing' | 'viewing' | 'running' =
     isEditing ? 'editing' : isRunning ? 'running' : 'viewing'
 
+  const uiActiveRevision =
+    editState.mode === 'viewing'
+      ? editState.activeRevision
+      : editState.mode === 'working' || editState.mode === 'saving'
+        ? editState.baseRevision
+        : activeDraft?.activeRevision ?? 1
+
   return (
     <div className="aw-workshop">
       <header className="aw-header">
@@ -459,18 +472,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         <DraftStrip
           drafts={drafts}
           activeIndex={activeIndex}
+          finalIndex={finalIndex}
           onSelect={(index) => {
             if (isEditing) editDispatch({ type: 'CANCEL_EDIT' })
             dispatch({ type: 'SELECT_DRAFT', index })
           }}
           activeDraft={activeDraft}
-          activeRevision={
-            editState.mode === 'viewing'
-              ? editState.activeRevision
-              : editState.mode === 'working' || editState.mode === 'saving'
-                ? editState.baseRevision
-                : activeDraft?.activeRevision ?? 1
-          }
+          activeRevision={uiActiveRevision}
           finalRevisionForActive={activeDraft?.finalRevision}
           hasWorkingDraftForActive={activeSummary?.hasWorkingDraft ?? false}
           onSwitchRevision={(version) => {
@@ -568,11 +576,18 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                 const issueStates = markerState.mode === 'loaded'
                   ? markerState.issueStates
                   : {}
+                // F8 fix: viewed content is the selected revision's content,
+                // not the legacy projection. SWITCH_REVISION carries the
+                // target revision's content into editState.original.
+                const viewedValue =
+                  editState.mode === 'viewing' || editState.mode === 'working' || editState.mode === 'saving'
+                    ? editState.original[field]
+                    : activeDraft.architectOutput[field]
                 return (
                   <SectionPanel
                     key={field}
                     field={field}
-                    value={activeDraft.architectOutput[field]}
+                    value={viewedValue}
                     sectionStatus={activeDraft.status === 'generating' ? activeDraft.sectionProgress?.[field] : undefined}
                     isEditing={editState.mode === 'working' && editState.editingFields.includes(field)}
                     editValue={editState.mode === 'working' ? editState.editDraft[field] : null}
@@ -626,6 +641,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           running={isRunning}
           activeDraft={activeDraft}
           activeIndex={activeIndex}
+          activeRevision={uiActiveRevision}
           finalIndex={finalIndex}
           onRetry={handleRetry}
           {...(onClose ? { onClose } : {})}

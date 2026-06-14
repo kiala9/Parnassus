@@ -13,6 +13,8 @@ export type DraftEditState =
       mode: 'viewing'
       draftIndex: number
       activeRevision: number
+      /** Content of the currently viewed revision. Drives SectionPanel.value. */
+      original: BookBibleDraftEditableContent
       error: string | null
     }
   | {
@@ -102,6 +104,7 @@ export function draftEditReducer(
         mode: 'viewing',
         draftIndex: action.draftIndex,
         activeRevision: action.activeRevision,
+        original: action.original,
         error: null,
       }
     }
@@ -135,6 +138,7 @@ export function draftEditReducer(
           mode: 'viewing',
           draftIndex: state.draftIndex,
           activeRevision: state.baseRevision,
+          original: state.original,
           error: null,
         }
       }
@@ -155,6 +159,7 @@ export function draftEditReducer(
         mode: 'viewing',
         draftIndex: state.draftIndex,
         activeRevision: state.baseRevision,
+        original: state.original,
         error: null,
       }
     }
@@ -195,6 +200,7 @@ export function draftEditReducer(
         mode: 'viewing',
         draftIndex: state.draftIndex,
         activeRevision: action.newActiveRevision,
+        original: action.newOriginal,
         error: null,
       }
     }
@@ -233,6 +239,7 @@ export function draftEditReducer(
         return {
           ...state,
           activeRevision: action.activeRevision,
+          original: action.original,
           error: null,
         }
       }
