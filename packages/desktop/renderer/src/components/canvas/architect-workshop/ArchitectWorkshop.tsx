@@ -237,8 +237,40 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         [p.field]: 'complete',
       }))
     })
-    return () => { offEnded?.(); offCreated?.(); offSection?.() }
-  }, [bookId, state.mode])
+    // Task 14: stream-delta / stream-done fan-in to markerRevisionReducer.
+    const offDelta = window.muses?.events.onBookBibleRevisionDelta((p) => {
+      markerDispatch({
+        type: 'AI_REVISE_DELTA',
+        streamId: p.streamId,
+        delta: p.delta,
+      })
+      if (p.batchId !== undefined) {
+        markerDispatch({
+          type: 'BATCH_PROGRESS',
+          batchId: p.batchId,
+          section: p.section,
+          issueId: p.issueId,
+          delta: p.delta,
+        })
+      }
+    })
+    const offDone = window.muses?.events.onBookBibleRevisionDone((p) => {
+      markerDispatch({
+        type: 'AI_REVISE_DONE',
+        streamId: p.streamId,
+        status: p.status,
+      })
+      if (p.batchId !== undefined) {
+        markerDispatch({
+          type: 'BATCH_SECTION_DONE',
+          batchId: p.batchId,
+          section: p.section,
+          status: p.status,
+        })
+      }
+    })
+    return () => { offEnded?.(); offCreated?.(); offSection?.(); offDelta?.(); offDone?.() }
+  }, [bookId, state.mode, markerDispatch])
 
   const handleRetry = async () => {
     setSectionProgress(null)
@@ -602,6 +634,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                     disabled={isRunning}
                     markerIssues={fieldIssues}
                     markerIssueStates={issueStates}
+                    bookId={bookId}
                   />
                 )
               })}
@@ -613,6 +646,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
               draft={activeDraft}
               running={isRunning}
               runningLabel={runningLabel}
+              bookId={bookId}
               onReauditDraft={
                 activeDraft.auditReport === null && !isRunning && activeIndex !== null
                   ? () => {

@@ -659,6 +659,12 @@ const api = {
     onBookBibleMarkerUpdated: (
       cb: (p: RendererEvents['event:bookbible-marker-updated']) => void,
     ): (() => void) => subscribe('event:bookbible-marker-updated', cb),
+    onBookBibleRevisionDelta: (
+      cb: (p: RendererEvents['event:bookbible-revision-delta']) => void,
+    ): (() => void) => subscribe('event:bookbible-revision-delta', cb),
+    onBookBibleRevisionDone: (
+      cb: (p: RendererEvents['event:bookbible-revision-done']) => void,
+    ): (() => void) => subscribe('event:bookbible-revision-done', cb),
     onBookFilesChanged: (
       cb: (p: RendererEvents['event:book-files-changed']) => void,
     ): (() => void) => subscribe('event:book-files-changed', cb),

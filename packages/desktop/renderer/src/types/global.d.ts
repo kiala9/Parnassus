@@ -381,6 +381,12 @@ declare global {
         onBookBibleMarkerUpdated: (
           cb: (p: RendererEvents['event:bookbible-marker-updated']) => void,
         ) => () => void
+        onBookBibleRevisionDelta: (
+          cb: (p: RendererEvents['event:bookbible-revision-delta']) => void,
+        ) => () => void
+        onBookBibleRevisionDone: (
+          cb: (p: RendererEvents['event:bookbible-revision-done']) => void,
+        ) => () => void
         onBookFilesChanged: (
           cb: (p: RendererEvents['event:book-files-changed']) => void,
         ) => () => void

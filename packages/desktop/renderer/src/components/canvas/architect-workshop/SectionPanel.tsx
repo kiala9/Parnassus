@@ -22,6 +22,7 @@ import {
 import { SectionAnnotationEditor } from './SectionAnnotationEditor'
 import { MarkerIssueCard } from './MarkerIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
+import { isLocked as computeMarkerLocked } from './marker-revision-reducer'
 
 type EditableField = keyof BookBibleDraftEditableContent
 
@@ -47,14 +48,21 @@ export interface SectionPanelProps {
   /** Optional marker issues scoped to this field. */
   markerIssues?: readonly MarkerIssue[]
   markerIssueStates?: MarkerIssueStates
+  /** Required when marker AI-revise IPC needs to be triggered. */
+  bookId?: string
 }
 
 export function SectionPanel({
   field, value, isEditing, editValue, onEditChange,
   onToggleEdit, collapsed, onToggleCollapse, disabled, sectionStatus,
-  markerIssues, markerIssueStates,
+  markerIssues, markerIssueStates, bookId,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
+  const markerLocked = markerCtx ? computeMarkerLocked(markerCtx.state) : false
+  // Effective disable: workshop running OR batch/AI-revise lock from
+  // markerRevisionReducer. Propagates to edit toggle, textarea, annotation
+  // controls, and inline issue card actions.
+  const effDisabled = disabled || markerLocked
   const issues = markerIssues ?? []
   const states = markerIssueStates ?? {}
   const openIssueCount = useMemo(
@@ -120,7 +128,7 @@ export function SectionPanel({
           <button
             className={`aw-section-annot-btn${annotationMode ? ' is-on' : ''}`}
             onClick={() => setAnnotationOverride(!annotationMode)}
-            disabled={disabled}
+            disabled={effDisabled}
             title={annotationMode ? '关闭批注模式' : '打开批注模式'}
             aria-pressed={annotationMode}
           >
@@ -130,7 +138,7 @@ export function SectionPanel({
         <button
           className="aw-section-edit-btn"
           onClick={() => onToggleEdit(field)}
-          disabled={disabled}
+          disabled={effDisabled}
           title={isEditing ? '取消编辑此段' : '编辑此段'}
           aria-label={isEditing ? `取消编辑 ${field}` : `编辑 ${field}`}
         >
@@ -143,7 +151,7 @@ export function SectionPanel({
             className="aw-edit-textarea"
             value={editValue}
             onChange={(e) => onEditChange(field, e.target.value)}
-            disabled={disabled}
+            disabled={effDisabled}
             spellCheck={false}
           />
         ) : annotationMode && hasAnnotatable ? (
@@ -160,7 +168,8 @@ export function SectionPanel({
                   status={states[issue.id] ?? 'open'}
                   field={field}
                   onManualEdit={() => onToggleEdit(field)}
-                  disabled={disabled}
+                  disabled={effDisabled}
+                  {...(bookId !== undefined ? { bookId } : {})}
                 />
               )}
             />
@@ -191,12 +200,14 @@ function SectionInlineIssueCard({
   field: _field,
   onManualEdit,
   disabled,
+  bookId,
 }: {
   issue: MarkerIssue
   status: 'open' | 'accepted' | 'dismissed'
   field: EditableField
   onManualEdit: () => void
   disabled?: boolean
+  bookId?: string
 }) {
   const markerCtx = useOptionalMarkerRevision()
   const streaming = useMemo(() => {
@@ -212,14 +223,89 @@ function SectionInlineIssueCard({
   }, [markerCtx, issue.id])
 
   const dispatch = markerCtx?.dispatch
+  const markerState = markerCtx?.state
+  const draftIndex = markerState?.mode === 'loaded' ? markerState.draftIndex : null
+  const baseRevision = markerState?.mode === 'loaded' ? markerState.revision : null
+
+  const canDriveStream =
+    bookId !== undefined &&
+    draftIndex !== null &&
+    baseRevision !== null &&
+    dispatch !== undefined
+
+  const startStream = async (prompt: string) => {
+    if (!canDriveStream || !bookId || draftIndex === null || baseRevision === null) return
+    try {
+      const r = await window.muses?.pipeline.startBookBibleRevisionStream({
+        bookId,
+        draftIndex,
+        baseRevision,
+        section: issue.section,
+        issueId: issue.id,
+        prompt,
+      })
+      if (r) {
+        dispatch?.({
+          type: 'START_AI_REVISE',
+          issueId: issue.id,
+          section: issue.section,
+          streamId: r.streamId,
+        })
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      dispatch?.({
+        type: 'AI_REVISE_DONE',
+        streamId: '',
+        status: 'error',
+        error: msg,
+      })
+    }
+  }
+
+  const acceptStream = async () => {
+    if (!canDriveStream || !bookId || draftIndex === null || !streaming) return
+    const streamId = markerState?.mode === 'loaded' ? markerState.streaming?.streamId : null
+    if (!streamId) return
+    try {
+      await window.muses?.pipeline.acceptBookBibleRevision({
+        bookId,
+        draftIndex,
+        streamId,
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      console.warn('acceptBookBibleRevision failed:', msg)
+    } finally {
+      dispatch?.({ type: 'AI_REVISE_ACCEPT', issueId: issue.id })
+    }
+  }
+
+  const rejectStream = async () => {
+    if (!dispatch) return
+    const streamId = markerState?.mode === 'loaded' ? markerState.streaming?.streamId : null
+    if (streamId && bookId) {
+      // Best-effort tell backend to stop / discard; ignore errors.
+      void window.muses?.pipeline.stopBookBibleRevisionStream({ bookId, streamId })
+    }
+    dispatch({ type: 'AI_REVISE_REJECT', issueId: issue.id })
+  }
+
+  const retryStream = async (prompt: string) => {
+    if (!dispatch) return
+    dispatch({ type: 'AI_REVISE_RETRY', issueId: issue.id })
+    await startStream(prompt)
+  }
 
   const optionalProps: Partial<{
     disabled: boolean
     onDismiss: () => void
     onReopen: () => void
+    onAIRevise: (prompt: string) => void
     streaming: { candidate: string; status: 'streaming' | 'complete' | 'error' | 'aborted'; error?: string }
     onAcceptStream: () => void
     onRejectStream: () => void
+    onRetryStream: (prompt: string) => void
   }> = {}
   if (disabled !== undefined) optionalProps.disabled = disabled
   if (dispatch) {
@@ -228,14 +314,14 @@ function SectionInlineIssueCard({
     optionalProps.onReopen = () =>
       dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'open' })
   }
+  if (canDriveStream) {
+    optionalProps.onAIRevise = (prompt) => { void startStream(prompt) }
+  }
   if (streaming) {
     optionalProps.streaming = streaming
-    if (dispatch) {
-      optionalProps.onAcceptStream = () =>
-        dispatch({ type: 'AI_REVISE_ACCEPT', issueId: issue.id })
-      optionalProps.onRejectStream = () =>
-        dispatch({ type: 'AI_REVISE_REJECT', issueId: issue.id })
-    }
+    optionalProps.onAcceptStream = () => { void acceptStream() }
+    optionalProps.onRejectStream = () => { void rejectStream() }
+    optionalProps.onRetryStream = (prompt) => { void retryStream(prompt) }
   }
 
   return (

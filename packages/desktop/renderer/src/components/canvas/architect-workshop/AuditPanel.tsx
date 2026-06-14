@@ -29,9 +29,11 @@ export interface AuditPanelProps {
   running: boolean
   runningLabel: string | null
   onReauditDraft?: (() => void) | undefined
+  /** Required for AI batch revise IPC. */
+  bookId?: string
 }
 
-export function AuditPanel({ draft, running, runningLabel, onReauditDraft }: AuditPanelProps) {
+export function AuditPanel({ draft, running, runningLabel, onReauditDraft, bookId }: AuditPanelProps) {
   const isChild = draft.parentIndex !== undefined
   const diffStats = draft.diffAgainstParent
   const harnessResult = diffStats ? checkHarness(diffStats) : null
@@ -79,22 +81,39 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft }: Aud
     if (!markerDispatch) return
     markerDispatch({ type: 'SCROLL_TO_ISSUE', issueId })
   }
-  const handleStartBatch = () => {
+  const handleStartBatch = async () => {
     if (!markerDispatch || markerState?.mode !== 'loaded') return
     if (checkedIds.length === 0) return
+    if (!bookId) return
     const issues = markerState.markerResult.issues.filter((i) => checkedSet.has(i.id))
     const sections = Array.from(new Set(issues.map((i) => i.section)))
-    // Backend generates real batchId; placeholder pending Task 14 IPC wiring.
-    const batchId = `pending-${checkedIds[0]}-${checkedIds.length}`
-    markerDispatch({
-      type: 'START_BATCH',
-      batchId,
-      issueIds: checkedIds,
-      sections,
-    })
+    try {
+      const r = await window.muses?.pipeline.startBookBibleBatchRevision({
+        bookId,
+        draftIndex: markerState.draftIndex,
+        baseRevision: markerState.revision,
+        issueIds: [...checkedIds],
+      })
+      if (r) {
+        markerDispatch({
+          type: 'START_BATCH',
+          batchId: r.batchId,
+          issueIds: checkedIds,
+          sections,
+        })
+      }
+    } catch (e) {
+      console.warn('startBookBibleBatchRevision failed:', e instanceof Error ? e.message : String(e))
+    }
   }
-  const handleAbortBatch = () => {
+  const handleAbortBatch = async () => {
     if (!markerDispatch || !batch) return
+    if (bookId) {
+      void window.muses?.pipeline.stopBookBibleRevisionStream({
+        bookId,
+        batchId: batch.batchId,
+      })
+    }
     markerDispatch({ type: 'BATCH_ABORT', batchId: batch.batchId })
   }
 
