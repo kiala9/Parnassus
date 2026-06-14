@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BookBibleDraftWithDiff } from '../../../../../shared/ipc-contract'
-import { checkHarness } from '../../../../../shared/bookbible-diff'
+import { checkHarness, type HarnessResult } from '../../../../../shared/bookbible-diff'
 import {
   IconCheck,
   IconEdit,
@@ -29,6 +29,10 @@ export interface WorkshopFooterProps {
   hasDirtyFields: boolean
   /** True when an autosaved sidecar exists for the active draft. */
   hasWorkingSidecar?: boolean
+  /** Harness result computed from working content vs baseRevision
+   *  content. Required to gate 申请重审 when a sidecar exists — without
+   *  it the sidecar path skipped the harness entirely. */
+  workingHarnessResult?: HarnessResult
 }
 
 export function WorkshopFooter({
@@ -47,6 +51,7 @@ export function WorkshopFooter({
   onSetFinal,
   hasDirtyFields,
   hasWorkingSidecar,
+  workingHarnessResult,
 }: WorkshopFooterProps) {
   const isFinal =
     finalIndex !== null &&
@@ -175,27 +180,35 @@ export function WorkshopFooter({
         <IconRetry size={13} />
         Retry
       </button>
-      {(isUnauditedManualEdit && isChild) || hasWorkingSidecar ? (
-        <button
-          className="aw-btn"
-          onClick={handleRequestReaudit}
-          disabled={
-            running ||
-            isGenerating ||
-            (isUnauditedManualEdit && !hasWorkingSidecar && !(harnessResult?.passed ?? false))
-          }
-          title={
-            hasWorkingSidecar
-              ? '保存当前编辑并提交重审'
-              : harnessResult?.passed
-                ? '把修订内容 + 上次反馈送 reviewer 重审（主分盲审 + 修订针对性独立维度）'
-                : harnessResult?.reason ?? 'harness check pending'
-          }
-        >
-          <IconSparkle size={13} />
-          申请重审
-        </button>
-      ) : null}
+      {(isUnauditedManualEdit && isChild) || hasWorkingSidecar ? (() => {
+        // Pick the harness result that applies to the current entry path:
+        // sidecar takes precedence (modern revision flow), legacy
+        // manual-edit child falls back to the parent-vs-child diff harness.
+        const activeHarness: HarnessResult | null =
+          hasWorkingSidecar
+            ? workingHarnessResult ?? null
+            : harnessResult
+        const harnessPassed = activeHarness?.passed ?? false
+        const harnessReason =
+          activeHarness?.reason ?? 'harness check pending'
+        return (
+          <button
+            className="aw-btn"
+            onClick={handleRequestReaudit}
+            disabled={running || isGenerating || !harnessPassed}
+            title={
+              harnessPassed
+                ? hasWorkingSidecar
+                  ? '保存当前编辑并提交重审'
+                  : '把修订内容 + 上次反馈送 reviewer 重审（主分盲审 + 修订针对性独立维度）'
+                : harnessReason
+            }
+          >
+            <IconSparkle size={13} />
+            申请重审
+          </button>
+        )
+      })() : null}
       <span className="aw-actions-spacer" />
       <button
         className={`aw-btn aw-btn-primary${requiresHold ? ' aw-btn-final-hold' : ''}`}

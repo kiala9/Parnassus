@@ -23,6 +23,7 @@ import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionConte
 import { hasDirtyFields as computeHasDirtyFields } from './draft-edit-reducer'
 import { isLocked as computeMarkerLocked } from './marker-revision-reducer'
 import { useDraftAutoSave } from '../../../hooks/use-draft-autosave'
+import { checkHarness, computeDiffStats, type HarnessResult } from '../../../../../shared/bookbible-diff'
 
 export interface ArchitectWorkshopProps {
   onClose?: () => void
@@ -454,6 +455,16 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const markerLocked = computeMarkerLocked(markerState)
   const hasWorkingSidecar = activeSummary?.hasWorkingDraft ?? false
 
+  // Compute a sidecar-vs-baseRevision harness result so the 申请重审
+  // button gets the same minimum-change gate as the legacy manual-edit
+  // flow. Without this the sidecar path would short-circuit the harness
+  // and let a 5-char tweak through reaudit.
+  const workingHarnessResult: HarnessResult | null = useMemo(() => {
+    if (editState.mode !== 'working' && editState.mode !== 'saving') return null
+    const stats = computeDiffStats(editState.original, editState.editDraft)
+    return checkHarness(stats)
+  }, [editState])
+
   useDraftAutoSave(bookId, editState, {
     paused: markerLocked || isSaving || isRunning,
   })
@@ -685,6 +696,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           onSetFinal={handleSetFinal}
           hasDirtyFields={hasDirtyFields}
           hasWorkingSidecar={hasWorkingSidecar}
+          {...(workingHarnessResult ? { workingHarnessResult } : {})}
         />
       )}
     </div>
