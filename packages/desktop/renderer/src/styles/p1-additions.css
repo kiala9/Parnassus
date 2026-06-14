@@ -3493,3 +3493,20 @@
   white-space:nowrap;
   border:0;
 }
+
+/* ── Restore retry-hints variants (lost in U2-U6 working-tree sync) ──── */
+.aw-retry-hints{display:inline-flex;align-items:center;gap:6px}
+.aw-retry-hint-count{
+  display:inline-flex;align-items:center;gap:2px;
+  padding:3px 10px;
+  background:var(--surface-hover);
+  border:1px solid var(--border);border-radius:var(--r-pill);
+  font:500 11px var(--font-sans);color:var(--text-3);
+}
+.aw-retry-hint-num{font:600 12px var(--font-mono);color:#f97316}
+.aw-retry-hint-warn{
+  display:inline-flex;align-items:center;gap:2px;
+  padding:3px 10px;border-radius:var(--r-pill);
+  background:rgb(76,44,25);border:1px solid rgba(249,115,22,.3);
+  font:500 11px var(--font-sans);color:#fdba74;
+}
