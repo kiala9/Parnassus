@@ -172,6 +172,7 @@ export function SectionPanel({
               issues={issues}
               scrollRequest={scrollRequest}
               streamRegion={streamRegion}
+              livePreview={field === 'storyFrame' || field === 'volumeMap' || field === 'pendingHooks'}
               renderIssueCard={(issue) => (
                 <SectionInlineIssueCard
                   issue={issue}
