@@ -158,6 +158,34 @@ const api = {
         bookId,
         draftIndex,
       } satisfies IpcRequest['pipeline:read-bookbible-draft']),
+    readWorkingSidecar: (
+      bookId: string,
+      draftIndex: number,
+    ): Promise<IpcResponse['pipeline:read-working-sidecar']> =>
+      ipcRenderer.invoke('pipeline:read-working-sidecar', {
+        bookId,
+        draftIndex,
+      } satisfies IpcRequest['pipeline:read-working-sidecar']),
+    runBookBibleMarker: (
+      input: IpcRequest['pipeline:run-bookbible-marker'],
+    ): Promise<IpcResponse['pipeline:run-bookbible-marker']> =>
+      ipcRenderer.invoke('pipeline:run-bookbible-marker', input),
+    startBookBibleRevisionStream: (
+      input: IpcRequest['pipeline:start-bookbible-revision-stream'],
+    ): Promise<IpcResponse['pipeline:start-bookbible-revision-stream']> =>
+      ipcRenderer.invoke('pipeline:start-bookbible-revision-stream', input),
+    startBookBibleBatchRevision: (
+      input: IpcRequest['pipeline:start-bookbible-batch-revision'],
+    ): Promise<IpcResponse['pipeline:start-bookbible-batch-revision']> =>
+      ipcRenderer.invoke('pipeline:start-bookbible-batch-revision', input),
+    stopBookBibleRevisionStream: (
+      input: IpcRequest['pipeline:stop-bookbible-revision-stream'],
+    ): Promise<IpcResponse['pipeline:stop-bookbible-revision-stream']> =>
+      ipcRenderer.invoke('pipeline:stop-bookbible-revision-stream', input),
+    acceptBookBibleRevision: (
+      input: IpcRequest['pipeline:accept-bookbible-revision'],
+    ): Promise<IpcResponse['pipeline:accept-bookbible-revision']> =>
+      ipcRenderer.invoke('pipeline:accept-bookbible-revision', input),
   },
   orchestrator: {
     dispatchAgent: (

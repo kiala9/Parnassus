@@ -69,6 +69,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const [sectionProgress, setSectionProgress] = useState<
     Record<string, 'empty' | 'partial' | 'complete'> | null
   >(null)
+  const [sidecarToast, setSidecarToast] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (sidecarToast === null) return
+    const timer = setTimeout(() => setSidecarToast(null), 4000)
+    return () => clearTimeout(timer)
+  }, [sidecarToast])
 
   useEffect(() => {
     if (loading) return
@@ -116,8 +123,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
 
   // Sync editState scope to active draft. When the active draft or its
   // active revision changes, re-INIT edit state so START_EDIT picks up
-  // fresh original content. Skips re-init while user is mid-edit on the
-  // same draft + revision.
+  // fresh original content — or restore a working sidecar if one exists.
+  // Skips re-init while user is mid-edit on the same draft + revision.
   useEffect(() => {
     if (!activeDraft) {
       if (editState.mode !== 'idle') editDispatch({ type: 'CLEAR' })
@@ -133,13 +140,39 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       (('activeRevision' in editState && editState.activeRevision === activeRev) ||
        ('baseRevision' in editState && editState.baseRevision === activeRev))
     if (sameDraft && sameRevision) return
-    editDispatch({
-      type: 'INIT',
-      draftIndex: activeDraft.index,
-      activeRevision: activeRev,
-      original: extractEditable(activeDraft),
-    })
-  }, [activeDraft, editState, editDispatch])
+
+    let cancelled = false
+    void (async () => {
+      const sidecar = await window.muses?.pipeline.readWorkingSidecar(
+        bookId,
+        activeDraft.index,
+      )
+      if (cancelled) return
+
+      if (sidecar) {
+        const revision = activeDraft.revisions?.find(
+          (r) => r.version === sidecar.baseRevision,
+        )
+        editDispatch({
+          type: 'SIDECAR_RESTORED',
+          sidecar,
+          original: revision?.content ?? extractEditable(activeDraft),
+          draftIndex: activeDraft.index,
+        })
+        setSidecarToast('恢复未保存的编辑')
+        return
+      }
+
+      editDispatch({
+        type: 'INIT',
+        draftIndex: activeDraft.index,
+        activeRevision: activeRev,
+        original: extractEditable(activeDraft),
+      })
+    })()
+
+    return () => { cancelled = true }
+  }, [activeDraft, bookId, editDispatch, editState])
 
   // Sync marker context to active draft / revision. Pulls markerResult from
   // the active revision and merges with persisted issue states; clears when
@@ -376,7 +409,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const runningLabel = state.mode === 'running'
     ? state.label
     : isSaving
-      ? '保存为新稿'
+      ? '保存'
       : null
 
   const hasDirtyFields = computeHasDirtyFields(editState)
@@ -415,6 +448,12 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           </div>
         )}
       </header>
+
+      {sidecarToast && (
+        <div className="cag-toast success" role="status" aria-live="polite">
+          {sidecarToast}
+        </div>
+      )}
 
       {drafts.length > 0 && (
         <DraftStrip

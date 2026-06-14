@@ -98,6 +98,25 @@ declare global {
           bookId: string,
           draftIndex: number,
         ) => Promise<IpcResponse['pipeline:read-bookbible-draft']>
+        readWorkingSidecar: (
+          bookId: string,
+          draftIndex: number,
+        ) => Promise<IpcResponse['pipeline:read-working-sidecar']>
+        runBookBibleMarker: (
+          input: IpcRequest['pipeline:run-bookbible-marker'],
+        ) => Promise<IpcResponse['pipeline:run-bookbible-marker']>
+        startBookBibleRevisionStream: (
+          input: IpcRequest['pipeline:start-bookbible-revision-stream'],
+        ) => Promise<IpcResponse['pipeline:start-bookbible-revision-stream']>
+        startBookBibleBatchRevision: (
+          input: IpcRequest['pipeline:start-bookbible-batch-revision'],
+        ) => Promise<IpcResponse['pipeline:start-bookbible-batch-revision']>
+        stopBookBibleRevisionStream: (
+          input: IpcRequest['pipeline:stop-bookbible-revision-stream'],
+        ) => Promise<IpcResponse['pipeline:stop-bookbible-revision-stream']>
+        acceptBookBibleRevision: (
+          input: IpcRequest['pipeline:accept-bookbible-revision'],
+        ) => Promise<IpcResponse['pipeline:accept-bookbible-revision']>
       }
       provider: {
         list: () => Promise<ProviderProfile[]>

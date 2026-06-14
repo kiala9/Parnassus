@@ -440,6 +440,7 @@ export interface BookBibleDraft {
   revisions?: DraftRevision[]
   activeRevision?: number
   finalRevision?: number
+  committedSeq?: number
   revisionStates?: Record<number, RevisionMutableState>
 
   // Legacy projection — READ PROJECTIONS of active revision
@@ -710,6 +711,7 @@ export interface IpcRequest {
   'pipeline:set-bookbible-final': { bookId: string; draftIndex: number; revision?: number }
   'pipeline:list-bookbible-drafts': { bookId: string }
   'pipeline:read-bookbible-draft': { bookId: string; draftIndex: number }
+  'pipeline:read-working-sidecar': { bookId: string; draftIndex: number }
 
   'pipeline:run-bookbible-marker': {
     bookId: string; draftIndex: number; revision: number
@@ -725,6 +727,10 @@ export interface IpcRequest {
 
   'pipeline:stop-bookbible-revision-stream': {
     bookId: string; streamId?: string; batchId?: string
+  }
+
+  'pipeline:accept-bookbible-revision': {
+    bookId: string; draftIndex: number; streamId: string
   }
 
   // P1: native folder picker (used by NewBookWizard)
@@ -929,6 +935,7 @@ export interface IpcResponse {
   'pipeline:set-bookbible-final': void
   'pipeline:list-bookbible-drafts': BookBibleDraftIndex
   'pipeline:read-bookbible-draft': BookBibleDraftWithDiff | null
+  'pipeline:read-working-sidecar': WorkingSidecar | null
 
   'pipeline:run-bookbible-marker': {
     issueCount: number
@@ -937,6 +944,7 @@ export interface IpcResponse {
   'pipeline:start-bookbible-revision-stream': { streamId: string }
   'pipeline:start-bookbible-batch-revision': { batchId: string }
   'pipeline:stop-bookbible-revision-stream': void
+  'pipeline:accept-bookbible-revision': void
 
   // P1: native folder picker
   'dialog:pick-folder': { path: string | null }
