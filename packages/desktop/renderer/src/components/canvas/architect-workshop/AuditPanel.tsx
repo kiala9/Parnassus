@@ -1,5 +1,8 @@
-import { useState } from 'react'
-import type { BookBibleDraftWithDiff } from '../../../../../shared/ipc-contract'
+import { useMemo, useState } from 'react'
+import type {
+  BookBibleDraftWithDiff,
+  MarkerIssue,
+} from '../../../../../shared/ipc-contract'
 import { checkHarness, type FieldDiffStats } from '../../../../../shared/bookbible-diff'
 import {
   IconCheck,
@@ -8,8 +11,12 @@ import {
   IconEdit,
   IconRetry,
   IconSparkle,
+  IconWand,
   IconX,
 } from '../../icons'
+import { MarkerIssueCard } from './MarkerIssueCard'
+import { useOptionalMarkerRevision } from './MarkerRevisionContext'
+import { isLocked as computeIsLocked } from './marker-revision-reducer'
 
 function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   if (score < 60) return 'red'
@@ -40,6 +47,55 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft }: Aud
       else next.add(name)
       return next
     })
+  }
+
+  const markerCtx = useOptionalMarkerRevision()
+  const markerState = markerCtx?.state
+  const markerDispatch = markerCtx?.dispatch
+
+  const issuesByDim = useMemo(() => {
+    const map: Record<string, MarkerIssue[]> = {}
+    if (markerState?.mode !== 'loaded') return map
+    for (const issue of markerState.markerResult.issues) {
+      const key = issue.dimension
+      if (!map[key]) map[key] = []
+      map[key].push(issue)
+    }
+    return map
+  }, [markerState])
+
+  const issueStates = markerState?.mode === 'loaded' ? markerState.issueStates : {}
+  const checkedIds = markerState?.mode === 'loaded' ? markerState.checked.ids : []
+  const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds])
+  const batch = markerState?.mode === 'loaded' ? markerState.batch : null
+  const isLocked = markerState ? computeIsLocked(markerState) : false
+  const checkedCount = checkedIds.length
+
+  const handleToggleChecked = (issueId: string) => {
+    if (!markerDispatch) return
+    markerDispatch({ type: 'TOGGLE_CHECKED', issueId })
+  }
+  const handleSelect = (issueId: string) => {
+    if (!markerDispatch) return
+    markerDispatch({ type: 'SCROLL_TO_ISSUE', issueId })
+  }
+  const handleStartBatch = () => {
+    if (!markerDispatch || markerState?.mode !== 'loaded') return
+    if (checkedIds.length === 0) return
+    const issues = markerState.markerResult.issues.filter((i) => checkedSet.has(i.id))
+    const sections = Array.from(new Set(issues.map((i) => i.section)))
+    // Backend generates real batchId; placeholder pending Task 14 IPC wiring.
+    const batchId = `pending-${checkedIds[0]}-${checkedIds.length}`
+    markerDispatch({
+      type: 'START_BATCH',
+      batchId,
+      issueIds: checkedIds,
+      sections,
+    })
+  }
+  const handleAbortBatch = () => {
+    if (!markerDispatch || !batch) return
+    markerDispatch({ type: 'BATCH_ABORT', batchId: batch.batchId })
   }
 
   return (
@@ -82,6 +138,7 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft }: Aud
           <div className="aw-audit-dims">
             {draft.auditReport.dimensions.map((d) => {
               const expanded = expandedDims.has(d.name)
+              const dimIssues = issuesByDim[d.name] ?? []
               return (
                 <div
                   key={d.name}
@@ -107,10 +164,44 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft }: Aud
                         )
                       })()}
                     </span>
+                    {dimIssues.length > 0 && (
+                      <span className="aw-dim-issue-count" aria-label={`${dimIssues.length} 条建议`}>
+                        {dimIssues.length}
+                      </span>
+                    )}
                     <span className={`aw-dim-score aw-dim-score-${scoreBucket(d.score)}`}>{d.score}</span>
                   </button>
                   {expanded && (
                     <div className="aw-dim-feedback">{d.feedback}</div>
+                  )}
+                  {expanded && dimIssues.length > 0 && (
+                    <div className="aw-dim-issues">
+                      {dimIssues.map((issue) => {
+                        const status = issueStates[issue.id] ?? 'open'
+                        const checked = checkedSet.has(issue.id)
+                        const optionalProps: {
+                          checked?: boolean
+                          onToggleChecked?: () => void
+                          onSelect?: () => void
+                          disabled?: boolean
+                        } = {}
+                        if (markerDispatch && status === 'open') {
+                          optionalProps.checked = checked
+                          optionalProps.onToggleChecked = () => handleToggleChecked(issue.id)
+                        }
+                        optionalProps.onSelect = () => handleSelect(issue.id)
+                        if (isLocked) optionalProps.disabled = true
+                        return (
+                          <MarkerIssueCard
+                            key={issue.id}
+                            issue={issue}
+                            status={status}
+                            variant="compact"
+                            {...optionalProps}
+                          />
+                        )
+                      })}
+                    </div>
                   )}
                 </div>
               )
@@ -141,6 +232,16 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft }: Aud
               </div>
             </section>
           )}
+          {markerState?.mode === 'loaded' && (
+            <BatchControls
+              checkedCount={checkedCount}
+              batch={batch}
+              isLocked={isLocked}
+              onStartBatch={handleStartBatch}
+              onAbort={handleAbortBatch}
+              onClearChecked={() => markerDispatch?.({ type: 'CLEAR_CHECKED' })}
+            />
+          )}
         </>
       ) : (
         <div className="aw-audit-pending">
@@ -164,6 +265,68 @@ export function AuditPanel({ draft, running, runningLabel, onReauditDraft }: Aud
         </div>
       )}
     </aside>
+  )
+}
+
+function BatchControls({
+  checkedCount,
+  batch,
+  isLocked,
+  onStartBatch,
+  onAbort,
+  onClearChecked,
+}: {
+  checkedCount: number
+  batch: { batchId: string; sections: readonly { section: string; status: string; completedIssueIds: readonly string[] }[]; currentIssueId: string | null } | null
+  isLocked: boolean
+  onStartBatch: () => void
+  onAbort: () => void
+  onClearChecked: () => void
+}) {
+  if (batch) {
+    const total = batch.sections.length
+    const done = batch.sections.filter((s) => s.status === 'complete').length
+    return (
+      <footer className="aw-marker-batch-bar aw-marker-batch-bar-active">
+        <span className="aw-marker-batch-status">
+          <span className="aw-spinner" aria-hidden />
+          修改中 ({done}/{total} sections)
+        </span>
+        <button
+          type="button"
+          className="aw-btn"
+          onClick={onAbort}
+        >
+          <IconX size={11} />
+          中止
+        </button>
+      </footer>
+    )
+  }
+  if (checkedCount === 0) return null
+  return (
+    <footer className="aw-marker-batch-bar">
+      <span className="aw-marker-batch-status">
+        已选 {checkedCount} 条
+      </span>
+      <button
+        type="button"
+        className="aw-btn"
+        onClick={onClearChecked}
+        disabled={isLocked}
+      >
+        取消选择
+      </button>
+      <button
+        type="button"
+        className="aw-btn aw-btn-primary"
+        onClick={onStartBatch}
+        disabled={isLocked || checkedCount === 0}
+      >
+        <IconWand size={11} />
+        AI 批量修改 ({checkedCount})
+      </button>
+    </footer>
   )
 }
 
