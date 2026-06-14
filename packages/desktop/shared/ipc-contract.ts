@@ -23,6 +23,7 @@ import type {
   RunMeta,
   RunStagedInfo,
   StoryConflictWarning,
+  AuditAnchor,
 } from '@muses/writing-contracts'
 import type {
   ChatMessage,
@@ -69,6 +70,7 @@ export type ActiveRunKind =
   | 'bookbible-bootstrap'
   | 'bookbible-retry'
   | 'bookbible-reaudit'
+  | 'bookbible-revise'
 
 export interface DraftAttemptReadResult {
   attemptId: string
@@ -372,6 +374,57 @@ export type BookBibleDraftEditableContent = Pick<
   'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
 >
 
+export type EditableField = keyof BookBibleDraftEditableContent
+
+export interface MarkerIssue {
+  id: string
+  dimension: string
+  severity: 'block' | 'warn' | 'info'
+  section: EditableField
+  evidence: string
+  description: string
+  suggestion: string
+  anchor: AuditAnchor
+}
+
+export interface MarkerResult {
+  issues: MarkerIssue[]
+  runId: string
+  generatedAt: string
+  model: string
+  provider: string
+  promptRef: string
+  markerStatus: 'complete' | 'failed' | 'retryable'
+  error?: string
+}
+
+export type MarkerIssueStates = Record<string, 'open' | 'accepted' | 'dismissed'>
+
+export interface RevisionMutableState {
+  markerIssueStates: MarkerIssueStates
+}
+
+export interface DraftRevision {
+  version: number
+  label: string
+  content: BookBibleDraftEditableContent
+  createdAt: string
+  source: 'architect' | 'manual' | 'ai-revise'
+  baseRevision?: number
+  auditReport?: BookBibleReviewResult
+  markerResult?: MarkerResult
+  diffStats?: { added: number; removed: number }
+}
+
+export interface WorkingSidecar {
+  baseRevision: number
+  content: BookBibleDraftEditableContent
+  dirtyFields: EditableField[]
+  updatedAt: string
+  clientSessionId: string
+  saveSeq: number
+}
+
 export type DraftStatus =
   | 'generating'
   | 'pending'
@@ -384,6 +437,12 @@ export type SectionStatus = 'empty' | 'partial' | 'complete'
 
 export interface BookBibleDraft {
   index: number
+  revisions?: DraftRevision[]
+  activeRevision?: number
+  finalRevision?: number
+  revisionStates?: Record<number, RevisionMutableState>
+
+  // Legacy projection — READ PROJECTIONS of active revision
   architectOutput: BookBibleDraftContent
   auditReport: BookBibleReviewResult | null
   status: DraftStatus
@@ -417,6 +476,11 @@ export interface BookBibleDraftIndex {
     createdAt: string
     auditPassed?: boolean
     auditTotalScore?: number
+    activeRevision?: number
+    revisionCount?: number
+    finalRevision?: number
+    hasWorkingDraft?: boolean
+    openMarkerCount?: number
   }>
   finalIndex: number | null
   nextIndex: number
@@ -635,6 +699,22 @@ export interface IpcRequest {
   'pipeline:list-bookbible-drafts': { bookId: string }
   'pipeline:read-bookbible-draft': { bookId: string; draftIndex: number }
 
+  'pipeline:run-bookbible-marker': {
+    bookId: string; draftIndex: number; revision: number
+  }
+
+  'pipeline:start-bookbible-revision-stream': {
+    bookId: string; draftIndex: number; baseRevision: number; section: EditableField; issueId: string; prompt: string
+  }
+
+  'pipeline:start-bookbible-batch-revision': {
+    bookId: string; draftIndex: number; baseRevision: number; issueIds: string[]
+  }
+
+  'pipeline:stop-bookbible-revision-stream': {
+    bookId: string; streamId?: string; batchId?: string
+  }
+
   // P1: native folder picker (used by NewBookWizard)
   'dialog:pick-folder': void
   'dialog:save-text-file': {
@@ -837,6 +917,14 @@ export interface IpcResponse {
   'pipeline:set-bookbible-final': void
   'pipeline:list-bookbible-drafts': BookBibleDraftIndex
   'pipeline:read-bookbible-draft': BookBibleDraftWithDiff | null
+
+  'pipeline:run-bookbible-marker': {
+    issueCount: number
+    markerStatus: 'complete' | 'failed' | 'retryable'
+  }
+  'pipeline:start-bookbible-revision-stream': { streamId: string }
+  'pipeline:start-bookbible-batch-revision': { batchId: string }
+  'pipeline:stop-bookbible-revision-stream': void
 
   // P1: native folder picker
   'dialog:pick-folder': { path: string | null }
@@ -1076,6 +1164,28 @@ export interface RendererEvents {
     bookId: string
     index: number
     field: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+  }
+  'event:bookbible-marker-updated': {
+    bookId: string
+    draftIndex: number
+    revision: number
+    issueCount: number
+    status: 'complete' | 'failed' | 'retryable'
+  }
+  'event:bookbible-revision-delta': {
+    streamId: string
+    batchId?: string
+    issueId: string
+    section: EditableField
+    delta: string
+    charIndex: number
+  }
+  'event:bookbible-revision-done': {
+    streamId: string
+    batchId?: string
+    issueId: string
+    section: EditableField
+    status: 'complete' | 'aborted' | 'error'
   }
 
   // Books / providers mutated — empty payload, consumers refetch list+current.

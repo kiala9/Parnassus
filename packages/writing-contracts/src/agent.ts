@@ -38,6 +38,7 @@ export const AgentNameSchema = z.enum([
   "reconciler-watchdog",
   "consolidator",
   "foundation-reviewer",
+  "marker",
   "revision-relevance-reviewer",
 ]);
 
