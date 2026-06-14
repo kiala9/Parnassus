@@ -3520,3 +3520,145 @@
 .aw-cm-host .cm-lp-strike { text-decoration: line-through; color: var(--text-4); }
 .aw-cm-host .cm-lp-hidden { font-size: 0; letter-spacing: -1ch; color: transparent; }
 .aw-cm-host .cm-lp-list-marker { color: var(--text-4); }
+
+/* ── RolesFormEditor (Task 3) ──────────────────────────────────── */
+.aw-roles-form{
+  display:flex;flex-direction:column;gap:10px;
+}
+.aw-roles-form-preamble{
+  padding:8px 12px;
+  background:var(--surface-hover);
+  border:1px solid var(--border-subtle);border-radius:var(--r-sm);
+  font:400 12.5px var(--font-sans);color:var(--text-3);line-height:1.55;
+  white-space:pre-wrap;
+}
+.aw-roles-form-list{
+  list-style:none;margin:0;padding:0;
+  display:flex;flex-direction:column;gap:8px;
+}
+
+.aw-role-form-card{
+  display:flex;flex-direction:column;
+  background:var(--surface-1);
+  border:1px solid var(--border);border-radius:var(--r-md);
+  overflow:hidden;
+}
+.aw-role-form-head{
+  display:flex;align-items:center;gap:6px;
+  padding:6px 8px 6px 6px;
+  background:var(--surface-hover);
+  border-bottom:1px solid var(--border-subtle);
+}
+.aw-role-form-toggle{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:22px;height:22px;
+  background:transparent;border:0;border-radius:var(--r-sm);
+  color:var(--text-3);cursor:pointer;
+  transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease);
+}
+.aw-role-form-toggle:hover{background:var(--surface-hover-strong);color:var(--text-1)}
+
+.aw-role-form-name{
+  flex:1;min-width:0;
+  padding:4px 8px;
+  background:var(--surface-1);border:1px solid var(--border-subtle);
+  border-radius:var(--r-sm);
+  font:600 13px var(--font-sans);color:var(--text-1);
+  outline:none;
+  transition:border-color var(--t-fast) var(--ease);
+}
+.aw-role-form-name:focus{border-color:var(--brand)}
+
+.aw-role-form-tier{
+  width:120px;flex-shrink:0;
+  padding:4px 8px;
+  background:var(--surface-1);border:1px solid var(--border-subtle);
+  border-radius:var(--r-sm);
+  font:500 11.5px var(--font-mono);color:var(--text-2);
+  outline:none;
+}
+.aw-role-form-tier:focus{border-color:var(--brand)}
+
+.aw-role-form-issue-count{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:20px;height:20px;padding:0 7px;
+  background:var(--brand-soft);color:var(--brand);
+  border-radius:var(--r-pill);
+  font:600 10.5px var(--font-sans);
+}
+.aw-role-form-remove{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:22px;height:22px;
+  background:transparent;border:0;border-radius:var(--r-sm);
+  color:var(--text-4);cursor:pointer;
+  transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease);
+}
+.aw-role-form-remove:hover:not(:disabled){
+  background:rgba(239,68,68,.14);color:#fda4a4;
+}
+.aw-role-form-remove:disabled{opacity:.4;cursor:not-allowed}
+
+.aw-role-form-body{
+  display:flex;flex-direction:column;gap:10px;
+  padding:10px 12px 12px;
+}
+
+.aw-role-form-meta{
+  display:flex;flex-direction:column;gap:4px;
+}
+.aw-role-form-meta-row{
+  display:grid;grid-template-columns:140px 1fr auto;gap:6px;
+  align-items:center;
+}
+.aw-role-form-meta-key{
+  padding:3px 7px;
+  background:var(--surface-hover);border:1px solid transparent;
+  border-radius:var(--r-sm);
+  font:500 11.5px var(--font-mono);color:var(--text-2);
+  outline:none;
+}
+.aw-role-form-meta-key:focus{
+  background:var(--surface-1);border-color:var(--border-subtle);
+}
+.aw-role-form-meta-value{
+  padding:3px 7px;
+  background:var(--surface-hover);border:1px solid transparent;
+  border-radius:var(--r-sm);
+  font:400 12px var(--font-sans);color:var(--text-2);
+  outline:none;
+}
+.aw-role-form-meta-value:focus{
+  background:var(--surface-1);border-color:var(--border-subtle);
+}
+.aw-role-form-meta-remove{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:20px;height:20px;
+  background:transparent;border:0;border-radius:var(--r-sm);
+  color:var(--text-4);cursor:pointer;
+}
+.aw-role-form-meta-remove:hover:not(:disabled){
+  background:rgba(239,68,68,.14);color:#fda4a4;
+}
+.aw-role-form-meta-add{
+  align-self:flex-start;
+  display:inline-flex;align-items:center;gap:4px;
+  margin-top:2px;padding:3px 8px;
+  background:transparent;border:1px dashed var(--border);border-radius:var(--r-sm);
+  color:var(--text-4);font:500 11px var(--font-sans);cursor:pointer;
+  transition:color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease);
+}
+.aw-role-form-meta-add:hover:not(:disabled){
+  color:var(--text-2);border-color:var(--border-default);
+}
+
+.aw-role-form-content{
+  margin-top:4px;
+}
+
+.aw-roles-form-actions{
+  display:flex;align-items:center;gap:10px;
+  padding-top:4px;
+}
+.aw-roles-form-stale-hint{
+  font:400 11.5px var(--font-sans);color:var(--text-4);
+}
