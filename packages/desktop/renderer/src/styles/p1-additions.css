@@ -3662,3 +3662,82 @@
 .aw-roles-form-stale-hint{
   font:400 11.5px var(--font-sans);color:var(--text-4);
 }
+
+/* ── BookRulesFormEditor (Task 4) ──────────────────────────────── */
+.aw-bookrules-form{
+  display:flex;flex-direction:column;gap:10px;
+}
+.aw-bookrules-form-kv{
+  display:flex;flex-direction:column;gap:4px;
+  padding:8px 10px;
+  background:var(--surface-1);
+  border:1px solid var(--border-subtle);border-radius:var(--r-md);
+}
+.aw-bookrules-row{
+  display:grid;
+  grid-template-columns:150px 1fr auto auto;
+  gap:6px;align-items:center;
+}
+.aw-bookrules-key{
+  padding:3px 7px;
+  background:var(--surface-hover);border:1px solid transparent;
+  border-radius:var(--r-sm);
+  font:500 11.5px var(--font-mono);color:var(--text-2);
+  outline:none;
+}
+.aw-bookrules-key:focus{
+  background:var(--surface-1);border-color:var(--border-subtle);
+}
+.aw-bookrules-value{
+  padding:3px 7px;
+  background:var(--surface-hover);border:1px solid transparent;
+  border-radius:var(--r-sm);
+  font:400 12px var(--font-sans);color:var(--text-2);
+  outline:none;min-width:0;
+}
+.aw-bookrules-value:focus{
+  background:var(--surface-1);border-color:var(--border-subtle);
+}
+.aw-bookrules-shape{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:24px;height:22px;
+  background:var(--surface-hover);border:1px solid var(--border-subtle);
+  border-radius:var(--r-sm);
+  color:var(--text-3);font:600 10.5px var(--font-mono);
+  cursor:pointer;
+  transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease);
+}
+.aw-bookrules-shape:hover:not(:disabled){
+  background:var(--surface-hover-strong);color:var(--text-1);
+  border-color:var(--border-default);
+}
+.aw-bookrules-shape.is-array{
+  background:var(--brand-soft);color:var(--brand);
+  border-color:var(--brand-border,var(--brand));
+}
+.aw-bookrules-remove{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:20px;height:20px;
+  background:transparent;border:0;border-radius:var(--r-sm);
+  color:var(--text-4);cursor:pointer;
+}
+.aw-bookrules-remove:hover:not(:disabled){
+  background:rgba(239,68,68,.14);color:#fda4a4;
+}
+
+.aw-bookrules-form-actions{
+  display:flex;align-items:center;gap:10px;
+}
+.aw-bookrules-form-body{
+  display:flex;flex-direction:column;gap:6px;
+  padding:8px 10px 12px;
+  background:var(--surface-1);
+  border:1px solid var(--border-subtle);border-radius:var(--r-md);
+}
+.aw-bookrules-form-body-label{
+  font:600 11.5px var(--font-sans);color:var(--text-3);
+  letter-spacing:.02em;
+}
+.aw-bookrules-form-stale-hint{
+  font:400 11.5px var(--font-sans);color:var(--text-4);
+}
