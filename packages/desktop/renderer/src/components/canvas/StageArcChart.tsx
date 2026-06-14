@@ -13,6 +13,7 @@ const SEGMENT_LABELS: Record<ActiveRunKind, string[]> = {
   'bookbible-bootstrap': ['起草', '审核'],
   'bookbible-retry': ['起草', '审核'],
   'bookbible-reaudit': ['审核'],
+  'bookbible-revise': ['修订'],
 }
 
 // SVG viewbox dimensions

@@ -2695,6 +2695,7 @@ function activeRunKindToPhase(
     case 'bookbible-bootstrap': return 'bookbible:drafting'
     case 'bookbible-retry':     return 'bookbible:redrafting'
     case 'bookbible-reaudit':   return 'bookbible:reviewing'
+    case 'bookbible-revise':    return 'bookbible:revising'
   }
 }
 
