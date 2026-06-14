@@ -13,9 +13,19 @@ interface ActiveRevisionStream {
   readonly batchId?: string
 }
 
+interface RevisionCandidate {
+  readonly draftIndex: number
+  readonly baseRevision: number
+  readonly issueId: string
+  readonly section: EditableField
+  readonly content: string
+  readonly batchId?: string
+}
+
 export interface BookBibleRevisionStreamDeps {
   readonly bookRoot: string
   readonly runtime: AgentRuntime
+  readonly parentSignal?: AbortSignal
   readonly resolveRoute: () => ResolvedRoute
   readonly broadcast: <K extends keyof RendererEvents>(
     channel: K,
@@ -23,6 +33,7 @@ export interface BookBibleRevisionStreamDeps {
   ) => void
   readonly genId: () => string
   readonly nextSaveSeq: () => number
+  readonly revisionCandidates: Map<string, RevisionCandidate>
   readonly activeStreams: Map<string, ActiveRevisionStream>
   readonly activeBatches: Map<string, AbortController>
 }
@@ -43,6 +54,7 @@ export function startBookBibleRevisionStream(
 ): StartedBookBibleRevisionStream {
   const streamId = deps.genId()
   const controller = new AbortController()
+  linkParentAbort(controller, deps.parentSignal)
   deps.activeStreams.set(streamId, { controller })
   const done = runOneIssue(input, deps, { streamId, controller })
   return { streamId, done }
@@ -54,6 +66,7 @@ export function startBookBibleBatchRevision(
 ): StartedBookBibleBatchRevision {
   const batchId = deps.genId()
   const controller = new AbortController()
+  linkParentAbort(controller, deps.parentSignal)
   deps.activeBatches.set(batchId, controller)
 
   const done = (async (): Promise<void> => {
@@ -84,12 +97,49 @@ export function startBookBibleBatchRevision(
   return { batchId, done }
 }
 
+function linkParentAbort(controller: AbortController, parentSignal: AbortSignal | undefined): void {
+  if (!parentSignal) return
+  if (parentSignal.aborted) {
+    controller.abort()
+    return
+  }
+  parentSignal.addEventListener('abort', () => controller.abort(), { once: true })
+}
+
 export function stopBookBibleRevisionStream(
   input: IpcRequest['pipeline:stop-bookbible-revision-stream'],
   deps: Pick<BookBibleRevisionStreamDeps, 'activeStreams' | 'activeBatches'>,
 ): void {
   if (input.streamId) deps.activeStreams.get(input.streamId)?.controller.abort()
   if (input.batchId) deps.activeBatches.get(input.batchId)?.abort()
+}
+
+export function acceptBookBibleRevision(
+  input: IpcRequest['pipeline:accept-bookbible-revision'],
+  deps: Pick<BookBibleRevisionStreamDeps, 'bookRoot' | 'nextSaveSeq' | 'revisionCandidates'>,
+): void {
+  const candidate = deps.revisionCandidates.get(input.streamId)
+  if (!candidate) throw new Error(`Revision candidate ${input.streamId} not found`)
+  if (candidate.draftIndex !== input.draftIndex) {
+    throw new Error('Revision candidate draftIndex mismatch')
+  }
+
+  const draft = bookBibleDraftStore.read(deps.bookRoot, input.draftIndex)
+  if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+  const revision = findRevision(draft, candidate.baseRevision)
+  const existing = bookBibleDraftStore.readWorkingSidecar(deps.bookRoot, input.draftIndex)?.content
+    ?? revision.content
+  bookBibleDraftStore.writeWorkingSidecar(deps.bookRoot, input.draftIndex, {
+    baseRevision: candidate.baseRevision,
+    content: {
+      ...existing,
+      [candidate.section]: candidate.content,
+    },
+    dirtyFields: [candidate.section],
+    updatedAt: new Date().toISOString(),
+    clientSessionId: 'bookbible-reviser',
+    saveSeq: deps.nextSaveSeq(),
+  })
 }
 
 async function runOneIssue(
@@ -150,7 +200,14 @@ async function runOneIssue(
     }
 
     const revisedSection = turn.result.content.length > 0 ? turn.result.content : accumulated
-    writeWorkingSection(input.draftIndex, input.baseRevision, section, revisedSection, deps)
+    deps.revisionCandidates.set(context.streamId, {
+      draftIndex: input.draftIndex,
+      baseRevision: input.baseRevision,
+      issueId,
+      section,
+      content: revisedSection,
+      ...(context.batchId ? { batchId: context.batchId } : {}),
+    })
     deps.broadcast('event:bookbible-revision-done', {
       streamId: context.streamId,
       ...(context.batchId ? { batchId: context.batchId } : {}),
@@ -230,28 +287,13 @@ function currentEditableContent(
   revisionContent: WorkingSidecar['content'],
   deps: BookBibleRevisionStreamDeps,
 ): WorkingSidecar['content'] {
-  return bookBibleDraftStore.readWorkingSidecar(deps.bookRoot, draftIndex)?.content ?? revisionContent
-}
-
-function writeWorkingSection(
-  draftIndex: number,
-  baseRevision: number,
-  section: EditableField,
-  revisedSection: string,
-  deps: BookBibleRevisionStreamDeps,
-): void {
-  const draft = readDraft(draftIndex, deps)
-  const revision = findRevision(draft, baseRevision)
-  const existing = currentEditableContent(draftIndex, revision.content, deps)
-  bookBibleDraftStore.writeWorkingSidecar(deps.bookRoot, draftIndex, {
-    baseRevision,
-    content: {
-      ...existing,
-      [section]: revisedSection,
-    },
-    dirtyFields: [section],
-    updatedAt: new Date().toISOString(),
-    clientSessionId: 'bookbible-reviser',
-    saveSeq: deps.nextSaveSeq(),
-  })
+  const content = {
+    ...revisionContent,
+    ...(bookBibleDraftStore.readWorkingSidecar(deps.bookRoot, draftIndex)?.content ?? {}),
+  }
+  for (const candidate of deps.revisionCandidates.values()) {
+    if (candidate.draftIndex !== draftIndex) continue
+    content[candidate.section] = candidate.content
+  }
+  return content
 }

@@ -11,6 +11,7 @@ import type {
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type { BookBibleDraft, MarkerIssue, RendererEvents } from '../../shared/ipc-contract'
 import {
+  acceptBookBibleRevision,
   startBookBibleBatchRevision,
   startBookBibleRevisionStream,
   stopBookBibleRevisionStream,
@@ -110,6 +111,7 @@ function makeDeps(root: string, runtime: AgentRuntime): TestRevisionStreamDeps {
       .mockReturnValueOnce(10)
       .mockReturnValueOnce(11)
       .mockReturnValueOnce(12),
+    revisionCandidates: new Map(),
     activeStreams: new Map(),
     activeBatches: new Map(),
     calls,
@@ -127,7 +129,7 @@ describe('bookbible revision stream runner', () => {
     rmSync(tmpRoot, { recursive: true, force: true })
   })
 
-  it('streams a single issue through the reviser route and writes completed text to sidecar', async () => {
+  it('streams a single issue through the reviser route and buffers the completed candidate', async () => {
     bookBibleDraftStore.write(tmpRoot, makeDraft([issue({ id: 'issue-1' })]))
     const capturedRequests: AgentRuntimeRequest[] = []
     const runtime = runtimeWithStream(async (req, callbacks) => {
@@ -179,10 +181,18 @@ describe('bookbible revision stream runner', () => {
         status: 'complete',
       },
     ])
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
+    expect(deps.revisionCandidates.get('stream-1')?.content).toBe('新角色')
+
+    acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      streamId: 'stream-1',
+    }, deps)
     expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.roles).toBe('新角色')
   })
 
-  it('runs batch issues sequentially and reuses the updated section for the next issue', async () => {
+  it('runs batch issues sequentially and reuses the buffered section candidate for the next issue', async () => {
     bookBibleDraftStore.write(tmpRoot, makeDraft([
       issue({ id: 'issue-1', description: '第一处' }),
       issue({ id: 'issue-2', description: '第二处' }),
@@ -209,6 +219,15 @@ describe('bookbible revision stream runner', () => {
     expect(seenPrompts[1]).toContain('第一轮文本')
     const doneCalls = deps.calls.filter(([channel]) => channel === 'event:bookbible-revision-done')
     expect(doneCalls).toHaveLength(2)
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
+    expect(deps.revisionCandidates.get('stream-2')?.content).toBe('第一轮文本')
+    expect(deps.revisionCandidates.get('stream-3')?.content).toBe('第二轮文本')
+
+    acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      streamId: 'stream-3',
+    }, deps)
     expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.roles).toBe('第二轮文本')
   })
 

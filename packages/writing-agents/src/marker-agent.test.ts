@@ -107,4 +107,25 @@ describe('MarkerAgent', () => {
     expect(issues).toHaveLength(1)
     expect(issues[0]?.section).toBe('pendingHooks')
   })
+
+  it('prompts for locatable evidence constraints and examples', async () => {
+    const agent = new MarkerAgent()
+    let prompt = ''
+    await agent.invoke({
+      dimensions: [{ name: '核心冲突', feedback: '冲突压力不足。' }],
+      sections,
+    }, async (receivedPrompt) => {
+      prompt = receivedPrompt
+      return '[]'
+    })
+
+    expect(prompt).toContain('8-60')
+    expect(prompt).toContain('连续原文')
+    expect(prompt).toContain('不要把 === SECTION ===')
+    expect(prompt).toContain('不要把 ## 标题')
+    expect(prompt).toContain('保留原文全角/半角标点')
+    expect(prompt).toContain('没有可定位问题的维度不要输出')
+    expect(prompt).toContain('示例 1')
+    expect(prompt).toContain('示例 2')
+  })
 })

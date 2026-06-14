@@ -8,6 +8,7 @@ import type {
   DraftRevision,
   DraftStatus,
   EditableField,
+  MarkerIssueStates,
   MarkerResult,
   SectionStatus,
   WorkingSidecar,
@@ -22,6 +23,7 @@ export type {
   DraftStatus,
   EditableField,
   MarkerResult,
+  MarkerIssueStates,
   SectionStatus,
   WorkingSidecar,
 } from '../../shared/ipc-contract.js'
@@ -61,6 +63,18 @@ const FIELDS: readonly EditableField[] = [
   'bookRules',
   'pendingHooks',
 ]
+
+function computeCharDiffStats(
+  base: BookBibleDraftContent,
+  next: BookBibleDraftContent,
+): { added: number; removed: number } {
+  const baseLength = FIELDS.reduce((sum, field) => sum + base[field].length, 0)
+  const nextLength = FIELDS.reduce((sum, field) => sum + next[field].length, 0)
+  return {
+    added: Math.max(0, nextLength - baseLength),
+    removed: Math.max(0, baseLength - nextLength),
+  }
+}
 
 const EMPTY_INDEX: BookBibleDraftIndex = {
   drafts: [],
@@ -274,6 +288,9 @@ export class BookBibleDraftStore {
     if (sidecar.baseRevision !== draft.activeRevision) {
       throw new Error('Stale write: baseRevision mismatch')
     }
+    if (draft.committedSeq !== undefined && sidecar.saveSeq <= draft.committedSeq) {
+      throw new Error('Stale write: saveSeq must exceed committedSeq')
+    }
     const existing = this.readWorkingSidecar(bookRoot, index)
     if (existing && sidecar.saveSeq <= existing.saveSeq) {
       throw new Error('Stale write: saveSeq must increase')
@@ -297,6 +314,10 @@ export class BookBibleDraftStore {
     const draft = this.read(bookRoot, index)
     if (!draft) throw new Error(`BookBibleDraftStore: draft ${index} not found`)
     const newVersion = Math.max(0, ...(draft.revisions ?? []).map((revision) => revision.version)) + 1
+    const baseRevision = draft.revisions?.find((revision) => revision.version === sidecar.baseRevision)
+    const diffStats = baseRevision
+      ? computeCharDiffStats(baseRevision.content, sidecar.content)
+      : undefined
     this.appendRevision(bookRoot, index, {
       version: newVersion,
       label,
@@ -304,7 +325,9 @@ export class BookBibleDraftStore {
       createdAt: new Date().toISOString(),
       source,
       baseRevision: sidecar.baseRevision,
+      ...(diffStats ? { diffStats } : {}),
     })
+    this.update(bookRoot, index, { committedSeq: sidecar.saveSeq })
     this.deleteWorkingSidecar(bookRoot, index)
     return newVersion
   }
@@ -317,11 +340,7 @@ export class BookBibleDraftStore {
     if (!draft.revisions?.some((candidate) => candidate.version === revision)) {
       throw new Error(`Revision ${revision} not found`)
     }
-    this.write(bookRoot, {
-      ...draft,
-      finalRevision: revision,
-      status: 'final',
-    })
+    this.promoteFinalRevision(bookRoot, index, revision)
   }
 
   updateRevisionMarkerResult(
@@ -330,7 +349,20 @@ export class BookBibleDraftStore {
     revision: number,
     markerResult: MarkerResult,
   ): void {
+    const issueIds = new Set(markerResult.issues.map((issue) => issue.id))
+    const draft = this.read(bookRoot, index)
+    const existingStates = draft?.revisionStates?.[revision]?.markerIssueStates ?? {}
+    const markerIssueStates: MarkerIssueStates = {}
+    for (const [issueId, state] of Object.entries(existingStates)) {
+      if (issueIds.has(issueId)) markerIssueStates[issueId] = state
+    }
     this.updateRevision(bookRoot, index, revision, (current) => ({ ...current, markerResult }))
+    this.update(bookRoot, index, {
+      revisionStates: {
+        ...(this.read(bookRoot, index)?.revisionStates ?? {}),
+        [revision]: { markerIssueStates },
+      },
+    })
   }
 
   updateRevisionAuditReport(
@@ -347,47 +379,9 @@ export class BookBibleDraftStore {
    * 'superseded'. Both writes update their JSON files + the tracker.
    */
   markFinal(bookRoot: string, index: number): void {
-    const idx = this.list(bookRoot)
-    if (!idx.drafts.some((d) => d.index === index)) {
-      throw new Error(`BookBibleDraftStore: cannot markFinal — draft ${index} does not exist`)
-    }
-
-    // Demote prior final → 'superseded'
-    if (idx.finalIndex !== null && idx.finalIndex !== index) {
-      const prior = this.read(bookRoot, idx.finalIndex)
-      if (prior) {
-        const superseded = { ...prior }
-        delete superseded.finalRevision
-        this.atomicWriteJson(
-          this.draftPathFor(bookRoot, idx.finalIndex),
-          { ...superseded, status: 'superseded' as DraftStatus },
-        )
-      }
-    }
-
-    // Promote new final
     const target = this.read(bookRoot, index)
     if (!target) throw new Error(`BookBibleDraftStore: draft ${index} not readable`)
-    this.atomicWriteJson(
-      this.draftPathFor(bookRoot, index),
-      { ...target, finalRevision: target.activeRevision ?? 1, status: 'final' as DraftStatus },
-    )
-
-    // Update tracker
-    const updatedDrafts = idx.drafts.map((d) => ({
-      ...d,
-      status:
-        d.index === index
-          ? ('final' as DraftStatus)
-          : d.index === idx.finalIndex && idx.finalIndex !== index
-            ? ('superseded' as DraftStatus)
-            : d.status,
-    }))
-    this.atomicWriteJson(this.indexPathFor(bookRoot), {
-      drafts: updatedDrafts,
-      finalIndex: index,
-      nextIndex: idx.nextIndex,
-    } satisfies BookBibleDraftIndex)
+    this.markRevisionFinal(bookRoot, index, target.activeRevision ?? 1)
   }
 
   /**
@@ -540,6 +534,47 @@ export class BookBibleDraftStore {
   }
 
   // ─── Internals ────────────────────────────────────────────────────────
+
+  private promoteFinalRevision(bookRoot: string, index: number, revision: number): void {
+    const idx = this.list(bookRoot)
+    if (!idx.drafts.some((d) => d.index === index)) {
+      throw new Error(`BookBibleDraftStore: cannot markFinal - draft ${index} does not exist`)
+    }
+
+    if (idx.finalIndex !== null && idx.finalIndex !== index) {
+      const prior = this.read(bookRoot, idx.finalIndex)
+      if (prior) {
+        const superseded = { ...prior }
+        delete superseded.finalRevision
+        this.atomicWriteJson(
+          this.draftPathFor(bookRoot, idx.finalIndex),
+          { ...superseded, status: 'superseded' as DraftStatus },
+        )
+      }
+    }
+
+    const target = this.read(bookRoot, index)
+    if (!target) throw new Error(`BookBibleDraftStore: draft ${index} not readable`)
+    this.atomicWriteJson(
+      this.draftPathFor(bookRoot, index),
+      { ...target, finalRevision: revision, status: 'final' as DraftStatus },
+    )
+
+    const updatedDrafts = idx.drafts.map((d) => ({
+      ...d,
+      status:
+        d.index === index
+          ? ('final' as DraftStatus)
+          : d.index === idx.finalIndex && idx.finalIndex !== index
+            ? ('superseded' as DraftStatus)
+            : d.status,
+    }))
+    this.atomicWriteJson(this.indexPathFor(bookRoot), {
+      drafts: updatedDrafts,
+      finalIndex: index,
+      nextIndex: idx.nextIndex,
+    } satisfies BookBibleDraftIndex)
+  }
 
   private progressPathFor(bookRoot: string, index: number): string {
     return join(bookRoot, '.swarm', 'bookbible-drafts', `draft-${index}.progress.json`)

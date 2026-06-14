@@ -2167,6 +2167,9 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:start-bookbible-revision-stream'],
     ): Promise<IpcResponse['pipeline:start-bookbible-revision-stream']> => {
+      if (bookManager.isRunInFlight()) {
+        throw new Error('pipeline: run in flight')
+      }
       let streamId = ''
       const run = runWithActiveRun(input.bookId, 'bookbible-revise', input.draftIndex, async (_runId, signal) => {
         const current = requireActiveBookForHandler(input.bookId)
@@ -2193,6 +2196,9 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:start-bookbible-batch-revision'],
     ): Promise<IpcResponse['pipeline:start-bookbible-batch-revision']> => {
+      if (bookManager.isRunInFlight()) {
+        throw new Error('pipeline: run in flight')
+      }
       let batchId = ''
       const run = runWithActiveRun(input.bookId, 'bookbible-revise', input.draftIndex, async (_runId, signal) => {
         const current = requireActiveBookForHandler(input.bookId)

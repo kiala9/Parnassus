@@ -89,6 +89,14 @@ describe('BookBibleDraftStore revision operations', () => {
       .toThrow(/saveSeq/)
   })
 
+  it('writeWorkingSidecar rejects saveSeq that is not newer than the committed sidecar seq', () => {
+    store.writeWorkingSidecar(tmp, 1, makeSidecar({ saveSeq: 5 }))
+    store.commitSidecar(tmp, 1, '手动修改', 'manual')
+
+    expect(() => store.writeWorkingSidecar(tmp, 1, makeSidecar({ baseRevision: 2, saveSeq: 5 })))
+      .toThrow(/committedSeq/)
+  })
+
   it('deleteWorkingSidecar removes the sidecar file', () => {
     store.writeWorkingSidecar(tmp, 1, makeSidecar())
 
@@ -107,10 +115,12 @@ describe('BookBibleDraftStore revision operations', () => {
     expect(draft?.activeRevision).toBe(2)
     expect(draft?.architectOutput.storyFrame).toBe('working story')
     expect(draft?.revisions?.[1]?.source).toBe('manual')
+    expect(draft?.revisions?.[1]?.diffStats).toEqual({ added: 8, removed: 0 })
+    expect(draft?.committedSeq).toBe(1)
     expect(store.readWorkingSidecar(tmp, 1)).toBeNull()
   })
 
-  it('markRevisionFinal sets finalRevision and rejects while sidecar exists', () => {
+  it('markRevisionFinal sets finalRevision, updates index finalIndex, and demotes prior final draft', () => {
     store.appendRevision(tmp, 1, {
       version: 2,
       label: 'AI 修改',
@@ -119,6 +129,10 @@ describe('BookBibleDraftStore revision operations', () => {
       source: 'ai-revise',
       baseRevision: 1,
     })
+    store.write(tmp, makeDraft(2, { status: 'final', finalRevision: 1 }))
+    store.markRevisionFinal(tmp, 2, 1)
+    expect(store.list(tmp).finalIndex).toBe(2)
+
     store.writeWorkingSidecar(tmp, 1, makeSidecar({ baseRevision: 2 }))
 
     expect(() => store.markRevisionFinal(tmp, 1, 2)).toThrow(/working sidecar/)
@@ -127,6 +141,9 @@ describe('BookBibleDraftStore revision operations', () => {
     store.markRevisionFinal(tmp, 1, 2)
     expect(store.read(tmp, 1)?.finalRevision).toBe(2)
     expect(store.read(tmp, 1)?.status).toBe('final')
+    expect(store.list(tmp).finalIndex).toBe(1)
+    expect(store.read(tmp, 2)?.finalRevision).toBeUndefined()
+    expect(store.read(tmp, 2)?.status).toBe('superseded')
   })
 
   it('updateRevisionMarkerResult writes markerResult to the target revision', () => {
@@ -152,6 +169,42 @@ describe('BookBibleDraftStore revision operations', () => {
     store.updateRevisionMarkerResult(tmp, 1, 1, markerResult)
 
     expect(store.read(tmp, 1)?.revisions?.[0]?.markerResult?.issues).toHaveLength(1)
+  })
+
+  it('updateRevisionMarkerResult preserves existing marker issue states by stable issue id', () => {
+    store.update(tmp, 1, {
+      revisionStates: {
+        1: {
+          markerIssueStates: {
+            'issue-keep': 'accepted',
+            'issue-drop': 'dismissed',
+          },
+        },
+      },
+    })
+
+    store.updateRevisionMarkerResult(tmp, 1, 1, {
+      issues: [{
+        id: 'issue-keep',
+        dimension: '核心冲突',
+        severity: 'warn',
+        section: 'storyFrame',
+        evidence: 'story',
+        description: 'still valid',
+        suggestion: 'keep',
+        anchor: { matchQuality: 'exact', line: 1 },
+      }],
+      runId: 'marker-run-state',
+      generatedAt: '2026-06-14T01:00:00Z',
+      model: 'flash',
+      provider: 'test',
+      promptRef: 'marker-v1',
+      markerStatus: 'complete',
+    })
+
+    expect(store.read(tmp, 1)?.revisionStates?.[1]?.markerIssueStates).toEqual({
+      'issue-keep': 'accepted',
+    })
   })
 
   it('updateRevisionAuditReport writes auditReport to the target revision', () => {

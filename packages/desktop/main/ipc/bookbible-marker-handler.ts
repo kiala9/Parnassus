@@ -127,24 +127,5 @@ function parseMarkerIssues(output: unknown): MarkerIssue[] {
   if (!Array.isArray(output)) {
     throw new Error('MarkerAgent returned non-array output')
   }
-  return output.filter(isMarkerIssue)
-}
-
-function isMarkerIssue(value: unknown): value is MarkerIssue {
-  if (typeof value !== 'object' || value === null) return false
-  const candidate = value as Record<string, unknown>
-  const anchor = candidate.anchor
-  return typeof candidate.id === 'string'
-    && typeof candidate.dimension === 'string'
-    && (candidate.severity === 'block' || candidate.severity === 'warn' || candidate.severity === 'info')
-    && (candidate.section === 'storyFrame'
-      || candidate.section === 'volumeMap'
-      || candidate.section === 'roles'
-      || candidate.section === 'bookRules'
-      || candidate.section === 'pendingHooks')
-    && typeof candidate.evidence === 'string'
-    && typeof candidate.description === 'string'
-    && typeof candidate.suggestion === 'string'
-    && typeof anchor === 'object'
-    && anchor !== null
+  return output as MarkerIssue[]
 }
