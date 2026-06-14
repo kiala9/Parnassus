@@ -1,26 +1,24 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
-import type { BookBibleReviewResult } from '@muses/writing-agents'
+import type {
+  BookBibleDraft,
+  BookBibleDraftContent,
+  BookBibleDraftIndex,
+  DraftRevision,
+  DraftStatus,
+  EditableField,
+  SectionStatus,
+} from '../../shared/ipc-contract.js'
 
-export interface BookBibleDraftContent {
-  storyFrame: string
-  volumeMap: string
-  roles: string
-  bookRules: string
-  pendingHooks: string
-  rawResponse?: string
-}
-
-export type DraftStatus =
-  | 'generating'     // streaming in progress, sidecar exists
-  | 'pending'        // generated, audit not yet attached
-  | 'audited'        // has auditReport
-  | 'manual-edit'    // human-edited, derived from another draft, awaiting re-audit
-  | 'final'          // selected as the bookBible
-  | 'superseded'     // was final, then user swapped to another draft
-
-export type SectionStatus = 'empty' | 'partial' | 'complete'
-type EditableField = 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+export type {
+  BookBibleDraft,
+  BookBibleDraftContent,
+  BookBibleDraftIndex,
+  DraftRevision,
+  DraftStatus,
+  EditableField,
+  SectionStatus,
+} from '../../shared/ipc-contract.js'
 
 export interface DraftProgressSection {
   status: SectionStatus
@@ -58,33 +56,57 @@ const FIELDS: readonly EditableField[] = [
   'pendingHooks',
 ]
 
-export interface BookBibleDraft {
-  index: number
-  architectOutput: BookBibleDraftContent
-  auditReport: BookBibleReviewResult | null
-  status: DraftStatus
-  createdAt: string  // ISO
-  parentIndex?: number  // set iff status was 'manual-edit' at creation
-  sectionProgress?: Record<EditableField, SectionStatus>
-  stalled?: boolean
-}
-
-export interface BookBibleDraftIndex {
-  drafts: Array<{
-    index: number
-    status: DraftStatus
-    createdAt: string
-    auditPassed?: boolean
-    auditTotalScore?: number
-  }>
-  finalIndex: number | null
-  nextIndex: number
-}
-
 const EMPTY_INDEX: BookBibleDraftIndex = {
   drafts: [],
   finalIndex: null,
   nextIndex: 1,
+}
+
+export function normalizeBookBibleDraft(raw: BookBibleDraft): BookBibleDraft {
+  if (Array.isArray(raw.revisions) && raw.revisions.length > 0) {
+    const requestedVersion = raw.activeRevision ?? raw.revisions[0]!.version
+    const activeRev = raw.revisions.find((revision) => revision.version === requestedVersion)
+      ?? raw.revisions[raw.revisions.length - 1]!
+
+    return {
+      ...raw,
+      activeRevision: activeRev.version,
+      architectOutput: {
+        ...raw.architectOutput,
+        ...activeRev.content,
+      },
+      auditReport: activeRev.auditReport ?? null,
+      status: deriveStatus({
+        revisions: raw.revisions,
+        activeRevision: activeRev.version,
+        finalRevision: raw.finalRevision,
+      }),
+    }
+  }
+
+  const source = raw.status === 'manual-edit' ? 'manual' : 'architect'
+  const revision: DraftRevision = {
+    version: 1,
+    label: '初稿',
+    content: raw.architectOutput,
+    createdAt: raw.createdAt,
+    source,
+    ...(raw.auditReport ? { auditReport: raw.auditReport } : {}),
+  }
+
+  return {
+    ...raw,
+    revisions: [revision],
+    activeRevision: 1,
+  }
+}
+
+function deriveStatus(draft: Pick<BookBibleDraft, 'revisions' | 'activeRevision' | 'finalRevision'>): DraftStatus {
+  if (draft.finalRevision != null) return 'final'
+  const activeRevision = draft.activeRevision ?? 1
+  const activeRev = draft.revisions?.find((revision) => revision.version === activeRevision)
+  if (activeRev?.auditReport) return 'audited'
+  return 'pending'
 }
 
 export class BookBibleDraftStore {
@@ -95,9 +117,24 @@ export class BookBibleDraftStore {
     try {
       const raw = readFileSync(indexPath, 'utf-8')
       const parsed = JSON.parse(raw) as BookBibleDraftIndex
+      const drafts = Array.isArray(parsed.drafts) ? parsed.drafts : []
       // Defensive: ensure shape even if file hand-edited
       return {
-        drafts: Array.isArray(parsed.drafts) ? parsed.drafts : [],
+        drafts: drafts.map((entry) => {
+          const draft = this.read(bookRoot, entry.index)
+          if (!draft) return entry
+          return {
+            ...entry,
+            status: draft.status,
+            ...(draft.auditReport ? {
+              auditPassed: draft.auditReport.passed,
+              auditTotalScore: draft.auditReport.totalScore,
+            } : {}),
+            activeRevision: draft.activeRevision,
+            revisionCount: draft.revisions?.length ?? 0,
+            finalRevision: draft.finalRevision,
+          }
+        }),
         finalIndex: typeof parsed.finalIndex === 'number' ? parsed.finalIndex : null,
         nextIndex: typeof parsed.nextIndex === 'number' && parsed.nextIndex > 0 ? parsed.nextIndex : 1,
       }
@@ -111,7 +148,7 @@ export class BookBibleDraftStore {
     if (!existsSync(path)) return null
     try {
       const raw = readFileSync(path, 'utf-8')
-      const draft = JSON.parse(raw) as BookBibleDraft
+      const draft = normalizeBookBibleDraft(JSON.parse(raw) as BookBibleDraft)
       const progress = this.readProgress(bookRoot, index)
       if (progress && draft.status === 'generating') {
         const sectionProgress = {} as Record<EditableField, SectionStatus>
