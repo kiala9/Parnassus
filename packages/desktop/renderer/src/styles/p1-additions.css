@@ -3253,3 +3253,15 @@
 .aw-version-fork-btn{
   width:100%;justify-content:center;
 }
+
+/* ── VersionPopover opacity bump (BUG 3 fix) ──────────────────── */
+.aw-version-popover{
+  background:rgba(28,24,22,.96);
+  -webkit-backdrop-filter:blur(20px) saturate(1.6);
+  backdrop-filter:blur(20px) saturate(1.6);
+  box-shadow:0 16px 40px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.3);
+}
+.aw-version-popover-head,
+.aw-version-popover-foot{
+  background:rgba(40,34,32,.85);
+}

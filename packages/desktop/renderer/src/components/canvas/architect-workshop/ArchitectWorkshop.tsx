@@ -641,31 +641,29 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             </div>
           </div>
 
-          {!isEditing && (
-            <AuditPanel
-              draft={activeDraft}
-              running={isRunning}
-              runningLabel={runningLabel}
-              bookId={bookId}
-              onReauditDraft={
-                activeDraft.auditReport === null && !isRunning && activeIndex !== null
-                  ? () => {
-                      dispatch({ type: 'START_RUN', submode: 'reaudit', label: 'Reviewer 审核中（约 30-60s）' })
-                      window.muses?.pipeline.reauditDraft(bookId, activeIndex)
-                        .then(() => dispatch({ type: 'RUN_OK' }))
-                        .catch((e) => {
-                          const msg = e instanceof Error ? e.message : String(e)
-                          if (msg.toLowerCase().includes('aborted') || msg.startsWith('PipelineAbortError:')) {
-                            dispatch({ type: 'RUN_CANCELLED' })
-                          } else {
-                            dispatch({ type: 'RUN_FAIL', error: msg })
-                          }
-                        })
-                    }
-                  : undefined
-              }
-            />
-          )}
+          <AuditPanel
+            draft={activeDraft}
+            running={isRunning}
+            runningLabel={runningLabel}
+            bookId={bookId}
+            onReauditDraft={
+              activeDraft.auditReport === null && !isRunning && activeIndex !== null
+                ? () => {
+                    dispatch({ type: 'START_RUN', submode: 'reaudit', label: 'Reviewer 审核中（约 30-60s）' })
+                    window.muses?.pipeline.reauditDraft(bookId, activeIndex)
+                      .then(() => dispatch({ type: 'RUN_OK' }))
+                      .catch((e) => {
+                        const msg = e instanceof Error ? e.message : String(e)
+                        if (msg.toLowerCase().includes('aborted') || msg.startsWith('PipelineAbortError:')) {
+                          dispatch({ type: 'RUN_CANCELLED' })
+                        } else {
+                          dispatch({ type: 'RUN_FAIL', error: msg })
+                        }
+                      })
+                  }
+                : undefined
+            }
+          />
         </div>
       )}
 

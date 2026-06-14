@@ -35,6 +35,10 @@ export interface VersionPopoverProps {
   onSwitchRevision: (version: number) => void
   onCommitFork: (label: string) => void
   onClose: () => void
+  /** Hover-bridge so DraftStrip can keep the popover open while the
+   *  cursor moves between the chip and the popover. */
+  onMouseEnter?: () => void
+  onMouseLeave?: () => void
   /** True when user has unsaved working changes for the current revision. */
   canFork: boolean
   disabled?: boolean
@@ -76,6 +80,8 @@ export function VersionPopover({
   onSwitchRevision,
   onCommitFork,
   onClose,
+  onMouseEnter,
+  onMouseLeave,
   canFork,
   disabled,
 }: VersionPopoverProps) {
@@ -139,6 +145,8 @@ export function VersionPopover({
       }}
       role="dialog"
       aria-label={`草稿 ${draft.index} 版本`}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
     >
       <header className="aw-version-popover-head">
         <span className="aw-version-popover-title">

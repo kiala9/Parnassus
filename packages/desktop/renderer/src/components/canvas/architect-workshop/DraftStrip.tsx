@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   BookBibleDraftIndex,
   BookBibleDraftWithDiff,
@@ -63,30 +63,83 @@ export function DraftStrip({
   const chipRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
   const [popoverIndex, setPopoverIndex] = useState<number | null>(null)
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null)
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearOpenTimer = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      clearTimeout(openTimerRef.current)
+      openTimerRef.current = null
+    }
+  }, [])
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      clearOpenTimer()
+      clearCloseTimer()
+    }
+  }, [clearOpenTimer, clearCloseTimer])
 
   const handleChipClick = useCallback(
     (index: number) => {
+      // Click only selects; popover is hover-driven.
       onSelect(index)
-      const chip = chipRefs.current.get(index)
-      if (!chip) {
-        setPopoverIndex(null)
-        return
-      }
-      if (popoverIndex === index) {
-        setPopoverIndex(null)
-        setAnchorRect(null)
-        return
-      }
-      setAnchorRect(chip.getBoundingClientRect())
-      setPopoverIndex(index)
     },
-    [onSelect, popoverIndex],
+    [onSelect],
   )
 
+  const handleChipEnter = useCallback(
+    (index: number) => {
+      clearCloseTimer()
+      clearOpenTimer()
+      openTimerRef.current = setTimeout(() => {
+        openTimerRef.current = null
+        const chip = chipRefs.current.get(index)
+        if (!chip) return
+        setAnchorRect(chip.getBoundingClientRect())
+        setPopoverIndex(index)
+      }, 300)
+    },
+    [clearCloseTimer, clearOpenTimer],
+  )
+
+  const handleChipLeave = useCallback(() => {
+    clearOpenTimer()
+    // Delay close so user can move into the popover without flicker.
+    clearCloseTimer()
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null
+      setPopoverIndex(null)
+      setAnchorRect(null)
+    }, 200)
+  }, [clearOpenTimer, clearCloseTimer])
+
+  const handlePopoverEnter = useCallback(() => {
+    clearCloseTimer()
+  }, [clearCloseTimer])
+
+  const handlePopoverLeave = useCallback(() => {
+    clearOpenTimer()
+    clearCloseTimer()
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null
+      setPopoverIndex(null)
+      setAnchorRect(null)
+    }, 200)
+  }, [clearOpenTimer, clearCloseTimer])
+
   const handleClosePopover = useCallback(() => {
+    clearOpenTimer()
+    clearCloseTimer()
     setPopoverIndex(null)
     setAnchorRect(null)
-  }, [])
+  }, [clearOpenTimer, clearCloseTimer])
 
   const popoverActive =
     popoverIndex !== null &&
@@ -114,6 +167,8 @@ export function DraftStrip({
               aria-expanded={isActive && popoverIndex === d.index}
               className={`aw-draft-chip${isActive ? ' aw-draft-chip-active' : ''}${isFinalChip ? ' aw-draft-chip-final' : ''}${isWorking ? ' aw-draft-chip-working' : ''}`}
               onClick={() => handleChipClick(d.index)}
+              onMouseEnter={() => handleChipEnter(d.index)}
+              onMouseLeave={handleChipLeave}
               title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}`}
             >
               {badge && <span className="aw-chip-badge" aria-hidden>{badge}</span>}
@@ -140,6 +195,8 @@ export function DraftStrip({
           onSwitchRevision={(v) => onSwitchRevision?.(v)}
           onCommitFork={(label) => onCommitFork?.(label)}
           onClose={handleClosePopover}
+          onMouseEnter={handlePopoverEnter}
+          onMouseLeave={handlePopoverLeave}
           canFork={canFork ?? false}
           disabled={popoverDisabled ?? false}
         />
