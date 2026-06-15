@@ -455,11 +455,13 @@ describe('ProseBoard rail auto-scroll (A3)', () => {
       ...(idx > 0 ? { parentAttemptId: `attempt-${String(idx).padStart(6, '0')}` } : {}),
     }))
 
-  it('scrolls the selected bamboo slip into the rail view', () => {
-    const scrolled: Element[] = []
-    Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
-      scrolled.push(this)
-    })
+  it('scrolls only the rail (never the page) to center the selected slip', () => {
+    const railScrolls: Element[] = []
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement) {
+      railScrolls.push(this)
+    } as typeof HTMLElement.prototype.scrollTo
+    const intoView = vi.fn()
+    Element.prototype.scrollIntoView = intoView
     render(
       <ProseBoard
         prose={baseProse({
@@ -474,16 +476,19 @@ describe('ProseBoard rail auto-scroll (A3)', () => {
         onSelectAttempt={vi.fn()}
       />,
     )
-    const selected = document.querySelector('.tx-bamboo-slip.is-selected')
-    expect(selected).not.toBeNull()
-    expect(scrolled).toContain(selected)
+    // The rail's own scroll is driven...
+    expect(railScrolls).toContain(document.querySelector('.tx-bamboo-rail'))
+    // ...and scrollIntoView is NOT used (it would drag the prose pane / page).
+    expect(intoView).not.toHaveBeenCalled()
   })
 
-  it('scrolls the streaming (viewport) slip into view when there is no manual selection', () => {
-    const scrolled: Element[] = []
-    Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
-      scrolled.push(this)
-    })
+  it('scrolls the rail to the streaming (viewport) slip with no manual selection', () => {
+    const railScrolls: Element[] = []
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement) {
+      railScrolls.push(this)
+    } as typeof HTMLElement.prototype.scrollTo
+    const intoView = vi.fn()
+    Element.prototype.scrollIntoView = intoView
     const attempts = committedAttempts(8)
     attempts[7] = { ...attempts[7]!, status: 'working' as unknown as 'committed' }
     render(
@@ -501,8 +506,7 @@ describe('ProseBoard rail auto-scroll (A3)', () => {
         onSelectAttempt={vi.fn()}
       />,
     )
-    const viewport = document.querySelector('.tx-bamboo-slip.is-viewport')
-    expect(viewport).not.toBeNull()
-    expect(scrolled).toContain(viewport)
+    expect(railScrolls).toContain(document.querySelector('.tx-bamboo-rail'))
+    expect(intoView).not.toHaveBeenCalled()
   })
 })

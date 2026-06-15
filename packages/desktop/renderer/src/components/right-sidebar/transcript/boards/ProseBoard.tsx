@@ -50,6 +50,7 @@ export function ProseBoard({
   audits?: BoardsView['review']['audits']
 }) {
   const boardRef = useRef<HTMLDivElement>(null)
+  const railRef = useRef<HTMLDivElement>(null)
   const resolution = resolveViewport(prose, selectedAttemptId)
   const fetchId = snapshotAttemptId(prose, resolution.viewportAttemptId)
   const snapshot = useAttemptSnapshot(bookId, chapter, fetchId)
@@ -129,19 +130,26 @@ export function ProseBoard({
     }
   }, [scrollTarget, lines, resolution.viewportAttemptId, onScrollTargetClear])
 
-  // A3 (boss feedback 2026-06-15): keep the active bamboo slip in view. The rail
-  // is overflow-x:auto; when the selected/streaming attempt changes, scroll its
-  // slip into the rail's horizontal center so it isn't stranded off-screen
-  // (same class of bug as the DraftStrip active chip scrolling out of view).
-  // block:'nearest' avoids yanking the prose pane vertically.
+  // A3 (boss feedback 2026-06-15): keep the active bamboo slip in view WITHOUT
+  // dragging the page. scrollIntoView walks every scroll ancestor and yanks the
+  // prose pane vertically, so instead drive ONLY the rail's own horizontal
+  // scrollLeft to center the active slip. Runs when the selected/streaming
+  // attempt changes; the slip's offsetParent is the position:relative rail, so
+  // offsetLeft is already in the rail's scroll coordinate space.
   useEffect(() => {
-    const target = selectedAttemptId ?? resolution.viewportAttemptId
-    if (!target) return
-    const slip = boardRef.current?.querySelector<HTMLElement>(
+    const activeId = selectedAttemptId ?? resolution.viewportAttemptId
+    const rail = railRef.current
+    if (!activeId || !rail) return
+    const slip = rail.querySelector<HTMLElement>(
       selectedAttemptId ? '.tx-bamboo-slip.is-selected' : '.tx-bamboo-slip.is-viewport',
     )
-    if (slip && 'scrollIntoView' in slip && typeof slip.scrollIntoView === 'function') {
-      slip.scrollIntoView({ inline: 'center', block: 'nearest' })
+    if (!slip) return
+    const desired = slip.offsetLeft - (rail.clientWidth - slip.offsetWidth) / 2
+    const left = Math.max(0, Math.min(desired, rail.scrollWidth - rail.clientWidth))
+    if (typeof rail.scrollTo === 'function') {
+      rail.scrollTo({ left, behavior: 'smooth' })
+    } else {
+      rail.scrollLeft = left
     }
   }, [selectedAttemptId, resolution.viewportAttemptId])
 
@@ -202,7 +210,11 @@ export function ProseBoard({
               <path d="M15 18l-6-6 6-6" />
             </svg>
           </button>
-          <div className={`tx-bamboo-rail${prose.attempts.length <= 5 ? ' is-fit' : ' is-scrollable'}`} role="group">
+          <div
+            ref={railRef}
+            className={`tx-bamboo-rail${prose.attempts.length <= 5 ? ' is-fit' : ' is-scrollable'}`}
+            role="group"
+          >
             {prose.attempts.map((node, i) => (
               <button
                 key={node.attemptId}
