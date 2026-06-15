@@ -8,60 +8,10 @@ import {
 } from '@codemirror/view'
 import {
   RangeSetBuilder,
-  StateEffect,
   StateField,
   type EditorState,
   type Text,
 } from '@codemirror/state'
-
-/**
- * Focus-tracking effect + field. We need to know whether the editor is
- * focused so the table-widget cursor-skip rule doesn't fire on a cold
- * mount (default cursor at offset 0 = line 1, which is the table's first
- * row for sections whose payload IS the table — e.g. pendingHooks). The
- * effect is dispatched by focusTrackerPlugin which listens for raw DOM
- * focus/blur events on contentDOM — going through CM6's own focus path
- * (EditorView.focusChangeEffect) silently no-ops under jsdom, so the
- * direct listener gives us deterministic behavior in tests too.
- */
-const setEditorFocusEffect = StateEffect.define<boolean>()
-
-const editorFocusField = StateField.define<boolean>({
-  create: () => false,
-  update(value, tr) {
-    for (const e of tr.effects) {
-      if (e.is(setEditorFocusEffect)) return e.value
-    }
-    return value
-  },
-})
-
-const focusTrackerPlugin = ViewPlugin.fromClass(
-  class {
-    view: EditorView
-    onFocus: () => void
-    onBlur: () => void
-    constructor(view: EditorView) {
-      this.view = view
-      this.onFocus = () => {
-        if (!view.state.field(editorFocusField, false)) {
-          view.dispatch({ effects: setEditorFocusEffect.of(true) })
-        }
-      }
-      this.onBlur = () => {
-        if (view.state.field(editorFocusField, false)) {
-          view.dispatch({ effects: setEditorFocusEffect.of(false) })
-        }
-      }
-      view.contentDOM.addEventListener('focus', this.onFocus)
-      view.contentDOM.addEventListener('blur', this.onBlur)
-    }
-    destroy() {
-      this.view.contentDOM.removeEventListener('focus', this.onFocus)
-      this.view.contentDOM.removeEventListener('blur', this.onBlur)
-    }
-  },
-)
 
 type CellAlignment = 'left' | 'center' | 'right' | null
 
@@ -73,6 +23,10 @@ interface ParsedTable {
   header: string[]
   alignments: CellAlignment[]
   body: string[][]
+  /** True when the source had a real GFM separator row. When we
+   *  serialize back after an edit we honor this so streaming-style
+   *  no-sep tables don't suddenly grow one. */
+  hasSeparator: boolean
   /** Used by TableWidget.eq() to skip toDOM() when the table is
    *  byte-identical between updates. */
   signature: string
@@ -130,8 +84,6 @@ function findTableBlocks(doc: Text): ParsedTable[] {
     }
     const secondText = doc.line(l + 1).text
     const hasSeparator = isSeparatorRow(secondText)
-    // Require >=2 consecutive pipe rows. The second row counts whether
-    // it's a true GFM separator or just another pipe-cell row.
     if (!hasSeparator && !isPipeRow(secondText)) {
       l++
       continue
@@ -144,12 +96,9 @@ function findTableBlocks(doc: Text): ParsedTable[] {
       alignments = sepCells.map(parseAlignment)
       bodyStart = l + 2
     } else {
-      // No GFM separator: infer columns from the header row and let CSS
-      // pick the default text alignment for every column.
       alignments = header.map(() => null)
       bodyStart = l + 1
     }
-    // Collect contiguous body rows starting from bodyStart.
     let endLine = bodyStart - 1
     for (let m = bodyStart; m <= lineCount; m++) {
       const t = doc.line(m).text
@@ -169,6 +118,7 @@ function findTableBlocks(doc: Text): ParsedTable[] {
       header,
       alignments,
       body,
+      hasSeparator,
       signature: JSON.stringify([header, alignments, body]),
     })
     l = endLine + 1
@@ -176,47 +126,281 @@ function findTableBlocks(doc: Text): ParsedTable[] {
   return out
 }
 
+function alignmentToken(a: CellAlignment): string {
+  if (a === 'center') return ':---:'
+  if (a === 'right') return '---:'
+  if (a === 'left') return ':---'
+  return '---'
+}
+
+/**
+ * Reconstruct canonical pipe-table source from header + body cells. The
+ * separator row is included only if the original ParsedTable had one,
+ * so a streaming-style no-sep table doesn't get rewritten into a
+ * canonical form on the user's first cell edit.
+ */
+function serializeTable(
+  header: string[],
+  alignments: CellAlignment[],
+  body: string[][],
+  hasSeparator: boolean,
+): string {
+  const colCount = Math.max(header.length, ...body.map((r) => r.length))
+  const padHeader = [...header]
+  while (padHeader.length < colCount) padHeader.push('')
+  const lines: string[] = []
+  lines.push('| ' + padHeader.map((c) => c.trim()).join(' | ') + ' |')
+  if (hasSeparator) {
+    const padAlign = [...alignments]
+    while (padAlign.length < colCount) padAlign.push(null)
+    lines.push('| ' + padAlign.map(alignmentToken).join(' | ') + ' |')
+  }
+  for (const row of body) {
+    const padded = [...row]
+    while (padded.length < colCount) padded.push('')
+    lines.push('| ' + padded.map((c) => c.trim()).join(' | ') + ' |')
+  }
+  return lines.join('\n')
+}
+
+/**
+ * Collect the current cell values out of a rendered TableWidget DOM
+ * sub-tree. Each <th>/<td> we emit has data-row / data-col attrs, so we
+ * can rebuild the header + body matrices irrespective of how the user
+ * rearranged focus. Returns null when the DOM no longer looks like one
+ * of our widgets (defensive — shouldn't happen, but cheap).
+ */
+function readCellsFromDom(tableEl: HTMLElement): { header: string[]; body: string[][] } | null {
+  const headerCells = Array.from(
+    tableEl.querySelectorAll<HTMLElement>('thead [data-row="0"]'),
+  )
+  if (headerCells.length === 0) return null
+  const header = headerCells
+    .slice()
+    .sort((a, b) => Number(a.dataset.col) - Number(b.dataset.col))
+    .map((c) => c.textContent ?? '')
+  const bodyByRow = new Map<number, HTMLElement[]>()
+  for (const td of Array.from(
+    tableEl.querySelectorAll<HTMLElement>('tbody [data-row]'),
+  )) {
+    const r = Number(td.dataset.row)
+    const arr = bodyByRow.get(r) ?? []
+    arr.push(td)
+    bodyByRow.set(r, arr)
+  }
+  const body: string[][] = []
+  for (const [, cells] of Array.from(bodyByRow.entries()).sort(
+    ([a], [b]) => a - b,
+  )) {
+    body.push(
+      cells
+        .sort((a, b) => Number(a.dataset.col) - Number(b.dataset.col))
+        .map((c) => c.textContent ?? ''),
+    )
+  }
+  return { header, body }
+}
+
+/**
+ * Editable pipe-table widget. Cells are contentEditable; the keydown
+ * handler manages Tab / Shift+Tab / Enter / Escape navigation; a
+ * commit pass collects every cell's text and dispatches a single
+ * change against the table's source range whenever the user has
+ * actually changed something. The commit lookup re-runs findTableBlocks
+ * against the CURRENT doc so it survives position shifts (other edits
+ * elsewhere in the doc).
+ */
 class TableWidget extends WidgetType {
   constructor(readonly table: ParsedTable) {
     super()
   }
+
   override eq(other: TableWidget): boolean {
     return other.table.signature === this.table.signature
   }
-  override toDOM(): HTMLElement {
+
+  override ignoreEvent(): boolean {
+    // Let mouse + key events reach the contentEditable cells. The
+    // table-level keydown handler that follows calls stopPropagation
+    // on the keys it owns so CM6 doesn't double-handle Tab / Enter.
+    return false
+  }
+
+  override toDOM(view: EditorView): HTMLElement {
     const wrap = document.createElement('div')
     wrap.className = 'cm-lp-table-wrap'
+    const table = this.buildTableEl(view)
+    wrap.appendChild(table)
+    return wrap
+  }
+
+  private buildTableEl(view: EditorView): HTMLTableElement {
     const table = document.createElement('table')
-    table.className = 'cm-lp-table'
+    table.className = 'cm-lp-table cm-lp-table-editable'
     const thead = document.createElement('thead')
     const trh = document.createElement('tr')
     for (let i = 0; i < this.table.header.length; i++) {
       const th = document.createElement('th')
-      th.textContent = this.table.header[i] ?? ''
-      const align = this.table.alignments[i]
-      if (align) th.style.textAlign = align
+      this.prepareCell(th, 0, i, this.table.header[i] ?? '')
       trh.appendChild(th)
     }
     thead.appendChild(trh)
     table.appendChild(thead)
     const tbody = document.createElement('tbody')
-    for (const row of this.table.body) {
+    for (let r = 0; r < this.table.body.length; r++) {
       const tr = document.createElement('tr')
+      const row = this.table.body[r]!
       const cols = Math.max(row.length, this.table.header.length)
       for (let i = 0; i < cols; i++) {
         const td = document.createElement('td')
-        td.textContent = row[i] ?? ''
-        const align = this.table.alignments[i]
-        if (align) td.style.textAlign = align
+        this.prepareCell(td, r + 1, i, row[i] ?? '')
         tr.appendChild(td)
       }
       tbody.appendChild(tr)
     }
     table.appendChild(tbody)
-    wrap.appendChild(table)
-    return wrap
+
+    table.addEventListener('focusin', (e) => {
+      const cell = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        '[data-row]',
+      )
+      if (!cell) return
+      cell.dataset.originalText = cell.textContent ?? ''
+      cell.classList.add('cm-lp-table-cell-active')
+    })
+
+    table.addEventListener('focusout', (e) => {
+      const cell = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        '[data-row]',
+      )
+      if (!cell) return
+      cell.classList.remove('cm-lp-table-cell-active')
+      const next = (e as FocusEvent).relatedTarget as Element | null
+      // Focus moved to another cell in the same widget — let the
+      // keydown handler decide whether to commit so we don't dispatch
+      // mid-navigation.
+      if (next && table.contains(next)) return
+      this.commit(view, table)
+    })
+
+    table.addEventListener('keydown', (e) =>
+      this.handleKeydown(e as KeyboardEvent, view, table),
+    )
+
+    return table
   }
-  override ignoreEvent(): boolean {
+
+  private prepareCell(
+    el: HTMLTableCellElement,
+    row: number,
+    col: number,
+    text: string,
+  ): void {
+    // Use setAttribute so the underlying HTML reflects `contenteditable="true"`
+    // even under jsdom (where the IDL setter doesn't always project onto
+    // the attribute). Real browsers behave identically either way.
+    el.setAttribute('contenteditable', 'true')
+    el.spellcheck = false
+    // tabindex=-1 keeps the cell out of the natural Tab order (we own
+    // Tab navigation via the keydown handler) but makes it
+    // programmatically focusable — necessary in jsdom, which won't
+    // focus a bare contentEditable element on .focus().
+    el.tabIndex = -1
+    el.dataset.row = String(row)
+    el.dataset.col = String(col)
+    el.textContent = text
+    const align = this.table.alignments[col]
+    if (align) el.style.textAlign = align
+  }
+
+  private handleKeydown(
+    e: KeyboardEvent,
+    view: EditorView,
+    tableEl: HTMLTableElement,
+  ): void {
+    const cell = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+      '[data-row]',
+    )
+    if (!cell) return
+    const row = Number(cell.dataset.row)
+    const col = Number(cell.dataset.col)
+
+    if (e.key === 'Tab') {
+      e.preventDefault()
+      e.stopPropagation()
+      const dir = e.shiftKey ? -1 : 1
+      this.commitAndMoveFocus(view, tableEl, row, col + dir)
+      return
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      e.stopPropagation()
+      this.commitAndMoveFocus(view, tableEl, row + 1, col)
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      cell.blur()
+      view.focus()
+      return
+    }
+  }
+
+  private commitAndMoveFocus(
+    view: EditorView,
+    tableEl: HTMLTableElement,
+    nextRow: number,
+    nextCol: number,
+  ): void {
+    // Commit current cell DOM to doc. If dispatch landed, the widget
+    // DOM is rebuilt synchronously and our tableEl reference goes stale.
+    const dispatched = this.commit(view, tableEl)
+    if (!dispatched) {
+      const next = tableEl.querySelector<HTMLElement>(
+        `[data-row="${nextRow}"][data-col="${nextCol}"]`,
+      )
+      next?.focus()
+      return
+    }
+    // Find the freshly-rendered widget DOM and focus the equivalent cell.
+    const wraps = view.dom.querySelectorAll<HTMLElement>('.cm-lp-table-wrap')
+    for (const w of Array.from(wraps)) {
+      const next = w.querySelector<HTMLElement>(
+        `[data-row="${nextRow}"][data-col="${nextCol}"]`,
+      )
+      if (next) {
+        next.focus()
+        return
+      }
+    }
+  }
+
+  /**
+   * Capture every cell's current text out of the rendered DOM, rebuild
+   * pipe-source text, and dispatch a single replacement over the
+   * table's CURRENT source range. Returns true when a transaction was
+   * actually dispatched (i.e. content changed). Re-parsing the doc to
+   * find the table by signature avoids stale-offset bugs if anything
+   * earlier in the doc has shifted since this widget instance was built.
+   */
+  private commit(view: EditorView, tableEl: HTMLElement): boolean {
+    const tables = findTableBlocks(view.state.doc)
+    const match = tables.find((t) => t.signature === this.table.signature)
+    if (!match) return false
+    const cells = readCellsFromDom(tableEl)
+    if (!cells) return false
+    const newText = serializeTable(
+      cells.header,
+      match.alignments,
+      cells.body,
+      match.hasSeparator,
+    )
+    const currentText = view.state.doc.sliceString(match.startPos, match.endPos)
+    if (newText === currentText) return false
+    view.dispatch({
+      changes: { from: match.startPos, to: match.endPos, insert: newText },
+    })
     return true
   }
 }
@@ -231,10 +415,7 @@ export const livePreviewViewPlugin = ViewPlugin.fromClass(
       this.decorations = buildDecorations(view)
     }
     update(update: ViewUpdate) {
-      // Focus changes need to recompute too — per-line table-row classes
-      // get suppressed under an active widget, so flipping focus changes
-      // which lines fall under linesInActiveTables.
-      if (update.docChanged || update.selectionSet || update.focusChanged) {
+      if (update.docChanged || update.selectionSet) {
         this.decorations = buildDecorations(update.view)
       }
     }
@@ -245,27 +426,15 @@ export const livePreviewViewPlugin = ViewPlugin.fromClass(
 /**
  * Block decorations (e.g. the pipe-table widget) cannot be provided by
  * a ViewPlugin in CM6 — the view throws on render. They must come from
- * a StateField. This field rebuilds on every selection or doc change
- * and emits a Decoration.replace({block:true, widget:TableWidget}) for
- * each table whose line range doesn't contain the cursor; tables under
- * the cursor fall through to the raw cm-lp-table-row line styling so
- * the user can edit cells in place.
+ * a StateField. The widget is rendered for every detected table
+ * unconditionally; cell-level editing now happens inside the rendered
+ * <table> via contentEditable, so we no longer need a cursor-position
+ * "drop the widget to expose raw pipes" escape hatch.
  */
 function buildBlockDecorations(state: EditorState): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>()
-  const focused = state.field(editorFocusField, false)
-  const head = state.selection.main.head
-  const cursorLine = state.doc.lineAt(head).number
   const tables = findTableBlocks(state.doc)
   for (const t of tables) {
-    // Only suppress the widget while the user is actively editing the
-    // table — that is, the editor must hold focus AND the cursor must
-    // sit on a row of this table. Without the focus guard, a freshly
-    // mounted editor whose payload begins with a table (pendingHooks,
-    // volumeMap, …) lands cursor=0 → line 1 → "inside the table" → the
-    // widget never gets a chance to render until the user clicks
-    // elsewhere first.
-    if (focused && cursorLine >= t.startLine && cursorLine <= t.endLine) continue
     builder.add(
       t.startPos,
       t.endPos,
@@ -278,14 +447,7 @@ function buildBlockDecorations(state: EditorState): DecorationSet {
 const livePreviewBlocksField = StateField.define<DecorationSet>({
   create: (state) => buildBlockDecorations(state),
   update(deco, tr) {
-    const focusToggled = tr.effects.some((e) => e.is(setEditorFocusEffect))
-    if (
-      !tr.docChanged &&
-      tr.startState.selection.eq(tr.state.selection) &&
-      !focusToggled
-    ) {
-      return deco
-    }
+    if (!tr.docChanged) return deco
     return buildBlockDecorations(tr.state)
   },
   provide: (f) => EditorView.decorations.from(f),
@@ -293,40 +455,25 @@ const livePreviewBlocksField = StateField.define<DecorationSet>({
 
 /**
  * Bundle the ViewPlugin (inline/line decorations: headings, bold,
- * italic, strike, list-marker, paragraph, table-row) with the
- * StateField (block decorations: pipe-table widget) so SectionAnnotation-
- * Editor can just add `livePreviewPlugin` to its extensions array.
+ * italic, strike, list-marker, paragraph) with the StateField (block
+ * decorations: editable pipe-table widget) so SectionAnnotationEditor
+ * can just add `livePreviewPlugin` to its extensions array.
  */
-export const livePreviewPlugin = [
-  livePreviewViewPlugin,
-  livePreviewBlocksField,
-  editorFocusField,
-  focusTrackerPlugin,
-]
+export const livePreviewPlugin = [livePreviewViewPlugin, livePreviewBlocksField]
 
 function buildDecorations(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>()
   const head = view.state.selection.main.head
   const cursorLine = view.state.doc.lineAt(head).number
-  const focused = view.hasFocus
 
-  // Syntax tokens to process
-  // We apply mark decorations to style the text, and replace decorations to hide syntax tokens
   const decorations: Array<{from: number, to: number, dec: Decoration}> = []
 
-  // Pre-pass: discover pipe-table blocks that the BlocksField is
-  // currently replacing with a real <table> widget. ViewPlugin can't
-  // emit block decorations directly (CM6 throws "Block decorations may
-  // not be specified via plugins"), so the block-replace lives in the
-  // separate livePreviewBlocksField StateField below. We still need the
-  // line set here so we can skip per-line decoration on rows the widget
-  // already hides. The focus guard must match buildBlockDecorations —
-  // otherwise the per-line styling drops while the block widget still
-  // hasn't rendered, and the user sees raw pipes for a tick.
+  // Every detected table is widget-replaced unconditionally now — its
+  // rows must be skipped here so we don't try to layer per-line classes
+  // on top of a block-replace (CM6 would throw on overlapping ranges).
   const tableBlocks = findTableBlocks(view.state.doc)
   const linesInActiveTables = new Set<number>()
   for (const t of tableBlocks) {
-    if (focused && cursorLine >= t.startLine && cursorLine <= t.endLine) continue
     for (let m = t.startLine; m <= t.endLine; m++) {
       linesInActiveTables.add(m)
     }
@@ -337,26 +484,20 @@ function buildDecorations(view: EditorView): DecorationSet {
     const endLine = view.state.doc.lineAt(to).number
 
     for (let l = startLine; l <= endLine; l++) {
-      // Skip per-line work for lines that an active table-widget already
-      // replaces — adding decorations under a block replace would just
-      // be wasted work (and RangeSetBuilder doesn't allow ranges that
-      // straddle a block-replace boundary).
       if (linesInActiveTables.has(l)) continue
 
       const line = view.state.doc.line(l)
       const text = line.text
 
-      // Pipe-table styling — applied independent of the cursor-skip
-      // rule because a font shift on the cursor line would knock the
-      // column alignment out of sync with the surrounding rows. A line
-      // counts as a table row when it starts with `|` (after leading
-      // whitespace) AND contains at least one more `|`. The separator
-      // row gets an extra class so CSS can fade or under-line it.
       const trimmed = text.trimStart()
       const isPipeRow =
         trimmed.startsWith('|') &&
         trimmed.indexOf('|', 1) !== -1
       if (isPipeRow) {
+        // Stray pipe row that didn't make it into a multi-row table
+        // (single isolated row, prose containing a `|`, etc.) — still
+        // tag it with cm-lp-table-row so the user has some visual cue
+        // that it would parse as a row if extended.
         const isSeparator = /^\s*\|\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/.test(
           text,
         )
@@ -368,20 +509,16 @@ function buildDecorations(view: EditorView): DecorationSet {
           to: line.from,
           dec: Decoration.line({ class: cls }),
         })
-        // Don't run any of the inline-token logic on table rows — bold/
-        // italic regexes don't naturally appear in cell text and we don't
-        // want to mangle column widths.
         continue
       }
 
       // Paragraph detection: a "paragraph line" is anything that isn't a
-      // heading / list item / quote / horizontal rule (and isn't empty
-      // or a pipe row — handled above). CSS scoped to .aw-section-
-      // annotation applies a 2em first-line indent matching Chinese
-      // prose conventions; nested CM6 instances inside form editors
-      // don't host this CSS, so the same class on those lines is inert.
-      // Applied regardless of cursor-line so the layout doesn't bounce
-      // when the user moves the caret onto a paragraph.
+      // heading / list item / quote / horizontal rule. CSS scoped to
+      // .aw-section-annotation applies a 2em first-line indent matching
+      // Chinese prose conventions; nested CM6 instances inside form
+      // editors don't host this CSS, so the same class on those lines
+      // is inert. Applied regardless of cursor-line so the layout doesn't
+      // bounce when the user moves the caret onto a paragraph.
       if (trimmed.length > 0) {
         const isHeading = /^#{1,6}\s+/.test(trimmed)
         const isList =
@@ -450,7 +587,7 @@ function buildDecorations(view: EditorView): DecorationSet {
 
   // Sort by 'from' position as required by RangeSetBuilder
   decorations.sort((a, b) => a.from - b.from)
-  
+
   for (const {from, to, dec} of decorations) {
     builder.add(from, to, dec)
   }

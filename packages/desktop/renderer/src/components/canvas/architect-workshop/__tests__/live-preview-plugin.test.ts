@@ -128,32 +128,25 @@ describe('livePreviewPlugin', () => {
     ])
   })
 
-  it('drops the table widget when cursor moves into the table source AND the editor is focused', () => {
+  it('keeps the table widget rendered even when the cursor sits on a table row', () => {
+    // Obsidian-style: the widget is the editor. We don't drop back to raw
+    // pipe source when the cursor lands inside the table — cells are
+    // contentEditable and edits flow through the widget DOM directly.
     const doc = [
       'leading prose',
       '| 字段 | 含义 |',
       '|------|------|',
       '| 林述 | 主角 |',
     ].join('\n')
-    // Cursor INSIDE the header row → user is editing → widget should drop —
-    // but only once the editor has focus. Without focus, default-cursor
-    // placement would otherwise nuke the widget on cold mount.
     const m = mount(doc, doc.indexOf('字段'))
     mounted.push(m)
     m.view.focus()
-    expect(m.view.hasFocus).toBe(true)
-    expect(m.host.querySelector('.cm-lp-table')).toBeNull()
-    // And the raw cm-lp-table-row line class should still apply to the
-    // non-cursor rows so the user has some visual cue.
-    const classes = collectClasses(m.view)
-    expect(classes).toContain('cm-lp-table-row')
+    expect(m.host.querySelector('.cm-lp-table')).toBeTruthy()
   })
 
-  it('renders the table widget on cold mount even when the table sits on line 1 (cursor at offset 0, no focus)', () => {
+  it('renders the table widget on cold mount when the table sits on line 1 (cursor at offset 0)', () => {
     // pendingHooks-style payload — the section IS the table, no prose
-    // preamble. Default cursor lands at offset 0 = line 1 = inside the
-    // table. Pre-fix, the cursor-skip rule dropped the widget forever
-    // until the user clicked another section.
+    // preamble. Widget renders regardless of cursor position.
     const doc = [
       '| 字段 | 含义 |',
       '|------|------|',
@@ -162,25 +155,150 @@ describe('livePreviewPlugin', () => {
     ].join('\n')
     const m = mount(doc, 0)
     mounted.push(m)
-    expect(m.view.hasFocus).toBe(false)
     expect(m.host.querySelector('.cm-lp-table')).toBeTruthy()
   })
 
-  it('keeps the widget visible when cursor is in the table but the editor has been blurred', () => {
+  it('makes every header/body cell contentEditable with data-row / data-col attrs', () => {
     const doc = [
-      'leading prose',
-      '| 字段 | 含义 |',
-      '|------|------|',
-      '| 林述 | 主角 |',
+      '| h1 | h2 |',
+      '|----|----|',
+      '| a | b |',
+      '| c | d |',
     ].join('\n')
-    const m = mount(doc, doc.indexOf('字段'))
+    const m = mount(doc, 0)
     mounted.push(m)
-    m.view.focus()
-    expect(m.host.querySelector('.cm-lp-table')).toBeNull()
-    // Blur (e.g. user clicks a button outside the editor).
-    m.view.contentDOM.blur()
-    expect(m.view.hasFocus).toBe(false)
-    expect(m.host.querySelector('.cm-lp-table')).toBeTruthy()
+    const cells = Array.from(
+      m.host.querySelectorAll<HTMLElement>('.cm-lp-table [data-row]'),
+    )
+    expect(cells.length).toBe(6) // 2 header + 4 body
+    for (const c of cells) {
+      // jsdom's HTMLElement.isContentEditable isn't reliable; check the
+      // attribute directly.
+      expect(c.getAttribute('contenteditable')).toBe('true')
+      expect(c.getAttribute('data-row')).toMatch(/^\d+$/)
+      expect(c.getAttribute('data-col')).toMatch(/^\d+$/)
+    }
+  })
+
+  it('commits a cell edit back into the CM6 doc when focus leaves the table', () => {
+    const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const cellA = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="0"]',
+    )!
+    cellA.focus()
+    cellA.textContent = 'AAA'
+    // Focus leaves the widget entirely — relatedTarget is null → commit fires.
+    cellA.blur()
+    expect(m.view.state.doc.toString()).toContain('| AAA | b |')
+  })
+
+  it('Tab moves focus to the next cell in the same row', () => {
+    const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const cellA = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="0"]',
+    )!
+    cellA.focus()
+    cellA.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }),
+    )
+    const cellB = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="1"]',
+    )!
+    expect(document.activeElement).toBe(cellB)
+  })
+
+  it('Shift+Tab moves focus to the previous cell', () => {
+    const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const cellB = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="1"]',
+    )!
+    cellB.focus()
+    cellB.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey: true,
+        bubbles: true,
+      }),
+    )
+    const cellA = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="0"]',
+    )!
+    expect(document.activeElement).toBe(cellA)
+  })
+
+  it('Enter moves focus to the same column on the next row', () => {
+    const doc = [
+      '| h1 | h2 |',
+      '|----|----|',
+      '| a | b |',
+      '| c | d |',
+    ].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const cellA = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="0"]',
+    )!
+    cellA.focus()
+    cellA.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    )
+    const cellC = m.host.querySelector<HTMLElement>(
+      '[data-row="2"][data-col="0"]',
+    )!
+    expect(document.activeElement).toBe(cellC)
+  })
+
+  it('Escape blurs the active cell and returns focus to the editor contentDOM', () => {
+    const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const cellA = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="0"]',
+    )!
+    cellA.focus()
+    cellA.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    )
+    expect(document.activeElement).toBe(m.view.contentDOM)
+  })
+
+  it('preserves the no-separator format when round-tripping an edit', () => {
+    // Streaming-style table with no GFM separator — committing an edit
+    // shouldn't suddenly grow a separator row.
+    const doc = ['| h1 | h2 |', '| a | b |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const cellA = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="0"]',
+    )!
+    cellA.focus()
+    cellA.textContent = 'AAA'
+    cellA.blur()
+    const out = m.view.state.doc.toString()
+    expect(out).toContain('| AAA | b |')
+    // No separator row in the output either.
+    expect(out).not.toMatch(/^\|\s*---/m)
+  })
+
+  it('keeps the GFM separator format when round-tripping an edit', () => {
+    const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const cellA = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="0"]',
+    )!
+    cellA.focus()
+    cellA.textContent = 'AAA'
+    cellA.blur()
+    const out = m.view.state.doc.toString()
+    expect(out).toContain('| AAA | b |')
+    expect(out).toMatch(/\|\s*---\s*\|\s*---\s*\|/)
   })
 
   it('renders a pipe table widget even when the GFM separator row is missing', () => {
@@ -223,20 +341,6 @@ describe('livePreviewPlugin', () => {
     const m = mount(doc, 0)
     mounted.push(m)
     expect(m.host.querySelector('.cm-lp-table')).toBeNull()
-  })
-
-  it('drops the no-separator table widget when cursor moves into the source AND the editor is focused', () => {
-    const doc = [
-      'leading prose',
-      '| 字段 | 含义 |',
-      '| 林述 | 主角 |',
-    ].join('\n')
-    const m = mount(doc, doc.indexOf('字段'))
-    mounted.push(m)
-    m.view.focus()
-    expect(m.host.querySelector('.cm-lp-table')).toBeNull()
-    const classes = collectClasses(m.view)
-    expect(classes).toContain('cm-lp-table-row')
   })
 
   it('does NOT mark headings, list items, quotes, or hr lines as paragraphs', () => {

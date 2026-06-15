@@ -3806,3 +3806,22 @@
 .aw-cm-host .cm-lp-table tbody tr:hover{
   background:var(--surface-hover);
 }
+/* ── Editable cells (Obsidian-style in-place editing) ──────────── */
+.aw-cm-host .cm-lp-table-editable th,
+.aw-cm-host .cm-lp-table-editable td{
+  cursor:text;
+  outline:none;
+  /* The native browser caret is hard to see against the surface tint;
+     a soft hover ring tells the user the cell is interactive without
+     flashing a focus outline on every cursor move. */
+  transition:background-color 100ms ease, box-shadow 100ms ease;
+}
+.aw-cm-host .cm-lp-table-editable th:hover,
+.aw-cm-host .cm-lp-table-editable td:hover{
+  background:color-mix(in srgb, var(--brand) 6%, transparent);
+}
+.aw-cm-host .cm-lp-table-editable th.cm-lp-table-cell-active,
+.aw-cm-host .cm-lp-table-editable td.cm-lp-table-cell-active{
+  background:color-mix(in srgb, var(--brand) 12%, transparent);
+  box-shadow:inset 0 0 0 1px var(--brand);
+}
