@@ -207,8 +207,9 @@ function readCellsFromDom(tableEl: HTMLElement): { header: string[]; body: strin
 /**
  * Pipe-table widget. Two visual modes share one class so eq() can fall
  * back to "same logical table" identity (content-independent) across
- * commits — that way CM6 reuses the existing DOM via updateDOM() and
- * focus / hover ring / edit border survive every keystroke commit.
+ * commits — that way eq() returns true for a same-shape commit and CM6
+ * reuses the existing DOM (without ever calling updateDOM), so focus /
+ * hover ring / edit border survive every keystroke commit.
  *
  * - editable=true: cells are contentEditable, keydown owns Tab /
  *   Shift+Tab / Enter / Escape navigation, focusout-out-of-table
@@ -226,9 +227,9 @@ class TableWidget extends WidgetType {
   override eq(other: TableWidget): boolean {
     // Content-independent identity: same ordinal position in the doc,
     // same editability, same shape. Cell text differences are NOT a
-    // rebuild trigger — that's the whole point. CM6 will call updateDOM
-    // for matching widgets; we return true there because contentEditable
-    // cells already hold the user's typed text in the DOM.
+    // rebuild trigger — that's the whole point. For matching widgets eq()
+    // returns true, so CM6 reuses the DOM as-is (it never calls updateDOM)
+    // and the contentEditable cells keep the user's typed text.
     return (
       this.cellsEditable === other.cellsEditable &&
       this.table.index === other.table.index &&
@@ -237,12 +238,21 @@ class TableWidget extends WidgetType {
     )
   }
 
-  override updateDOM(_dom: HTMLElement, _view: EditorView): boolean {
-    // Same logical table — the DOM already reflects the user's edits
-    // (commits flow DOM→doc, not the other way). Returning true tells
-    // CM6 to reuse the previous element so focus + edit border don't
-    // flicker on every cell commit.
-    return true
+  override updateDOM(): boolean {
+    // updateDOM is only ever called when eq() returned false — i.e. the
+    // table's editability, ordinal index, or shape genuinely changed (e.g.
+    // the user hits the edit pencil and cellsEditable flips false→true). In
+    // every such case the DOM MUST be rebuilt so cells gain/lose their
+    // contentEditable attribute + edit listeners, so we decline the in-place
+    // update and let CM6 redraw via toDOM().
+    //
+    // Returning true here was the dead-cell bug: CM6 kept the stale
+    // read-only DOM after the edit toggle, so cells never became editable.
+    // The no-flicker DOM reuse during plain cell commits is handled entirely
+    // by eq() (same shape + same editability → eq() true → CM6 reuses the
+    // element WITHOUT calling updateDOM), so returning false costs nothing
+    // during editing.
+    return false
   }
 
   override ignoreEvent(): boolean {

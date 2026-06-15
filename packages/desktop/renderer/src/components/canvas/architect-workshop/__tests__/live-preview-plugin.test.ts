@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { EditorState } from '@codemirror/state'
+import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it } from 'vitest'
 import { livePreviewPlugin, livePreviewViewPlugin } from '../live-preview-plugin'
@@ -387,6 +387,62 @@ describe('livePreviewPlugin', () => {
     }
   })
 
+  // ── Editability toggle (annotation → edit) ────────────────────
+  it('makes cells editable when the editor flips from read-only to editable', () => {
+    // Mirrors SectionAnnotationEditor's edit pencil: a compartment holding
+    // both EditorView.editable + EditorState.readOnly is reconfigured when
+    // the user enters edit mode. Regression guard: TableWidget.updateDOM
+    // used to return true unconditionally, so when eq() reported the
+    // editability change CM6 kept the stale read-only DOM and the cells
+    // never gained contenteditable — the table looked right but was inert.
+    const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const editComp = new Compartment()
+    const state = EditorState.create({
+      doc,
+      extensions: [
+        EditorView.lineWrapping,
+        editComp.of([
+          EditorView.editable.of(false),
+          EditorState.readOnly.of(true),
+        ]),
+        livePreviewPlugin,
+      ],
+    })
+    const view = new EditorView({ state, parent: host })
+    mounted.push({ view, host })
+
+    // Annotation mode: cells are inert.
+    let cells = Array.from(
+      host.querySelectorAll<HTMLElement>('.cm-lp-table [data-row]'),
+    )
+    expect(cells.length).toBe(4)
+    for (const c of cells) expect(c.getAttribute('contenteditable')).toBeNull()
+
+    // Flip to edit mode (compartment reconfigure, exactly as the pencil does).
+    view.dispatch({
+      effects: editComp.reconfigure([
+        EditorView.editable.of(true),
+        EditorState.readOnly.of(false),
+      ]),
+    })
+
+    // Edit mode: every cell must now be contentEditable + the affordance class present.
+    cells = Array.from(
+      host.querySelectorAll<HTMLElement>('.cm-lp-table [data-row]'),
+    )
+    expect(cells.length).toBe(4)
+    for (const c of cells) {
+      expect(c.getAttribute('contenteditable')).toBe('true')
+    }
+    expect(
+      host.querySelector('.cm-lp-table')!.classList.contains(
+        'cm-lp-table-editable',
+      ),
+    ).toBe(true)
+  })
+
   // ── DOM identity preserved across commit (no edit-border flicker) ──
   it('preserves the table DOM element across a commit so focus + edit border survive', () => {
     const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
@@ -401,7 +457,8 @@ describe('livePreviewPlugin', () => {
     cellA.textContent = 'AAA'
     cellA.blur() // focusout-out-of-table → commit() dispatches
     // BUG B: same <table> element after the state-field rebuild.
-    // eq() ignores content; updateDOM returns true → CM6 reuses the DOM.
+    // eq() ignores cell text, so a same-shape commit makes eq() return true
+    // → CM6 reuses the DOM without ever calling updateDOM.
     const tableAfter = m.host.querySelector('.cm-lp-table')
     expect(tableAfter).toBe(tableBefore)
     // Commit still landed in the doc — DOM reuse doesn't mean a no-op.
