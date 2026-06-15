@@ -256,10 +256,23 @@ class TableWidget extends WidgetType {
   }
 
   override ignoreEvent(): boolean {
-    // Let mouse + key events reach the contentEditable cells. The
-    // table-level keydown handler that follows calls stopPropagation
-    // on the keys it owns so CM6 doesn't double-handle Tab / Enter.
-    return false
+    // Return true (the WidgetType default) so CM6 treats events inside the
+    // table as NOT belonging to the editor. CM6 walks from event.target up to
+    // contentDOM and, the moment it finds a widget whose ignoreEvent() is true,
+    // skips its OWN handler for that event (see @codemirror/view, the
+    // "eventBelongsToEditor" guard). Our cells are contentEditable and fully
+    // self-managed — the browser owns caret placement / typing and we commit on
+    // focusout — so CM6 must NOT also act on those events.
+    //
+    // Returning false was the focus-fight bug: CM6 handled mousedown inside a
+    // cell, moved its own selection, and stole focus from the cell (cursor
+    // flashed then vanished on click); arrow keys leaked to CM6 and jumped
+    // focus. This stayed hidden until cells became editable at all.
+    //
+    // DOM events still reach the cells regardless — ignoreEvent only gates
+    // CM6's handlers, never DOM delivery — so the table's own keydown / focusin
+    // / focusout listeners (Tab/Enter/Escape nav, commit) keep working.
+    return true
   }
 
   override toDOM(view: EditorView): HTMLElement {

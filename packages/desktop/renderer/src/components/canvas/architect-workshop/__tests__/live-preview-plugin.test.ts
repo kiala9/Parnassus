@@ -465,6 +465,21 @@ describe('livePreviewPlugin', () => {
     expect(m.view.state.doc.toString()).toContain('| AAA | b |')
   })
 
+  // ── Editor selection change must not rebuild the table (focus guard) ──
+  it('reuses the table DOM across an editor selection change (no rebuild on click)', () => {
+    // Clicking a cell moves the CM6 selection. That must NOT rebuild the
+    // table: a rebuild replaces the DOM and kills the cell's focus (the
+    // "cursor flashes then vanishes" symptom). The StateField only rebuilds
+    // on doc / readOnly change, so a pure selection change reuses the DOM.
+    const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const tableBefore = m.host.querySelector('.cm-lp-table')
+    expect(tableBefore).toBeTruthy()
+    m.view.dispatch({ selection: { anchor: 1 } })
+    expect(m.host.querySelector('.cm-lp-table')).toBe(tableBefore)
+  })
+
   // ── Header backspace guard ────────────────────────────────────
   it('prevents Backspace from emptying a length-1 header cell', () => {
     const doc = ['| h | h2 |', '|----|----|', '| a | b |'].join('\n')
