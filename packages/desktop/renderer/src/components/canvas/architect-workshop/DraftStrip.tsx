@@ -65,7 +65,9 @@ export function DraftStrip({
   onLoadDraft,
 }: DraftStripProps) {
   const [hoveredDraft, setHoveredDraft] = useState<BookBibleDraftWithDiff | null>(null)
+  const stripRef = useRef<HTMLDivElement>(null)
   const chipRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
+  const [anchor, setAnchor] = useState<'left' | 'right' | null>(null)
   const [popoverIndex, setPopoverIndex] = useState<number | null>(null)
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null)
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -90,6 +92,35 @@ export function DraftStrip({
       clearCloseTimer()
     }
   }, [clearOpenTimer, clearCloseTimer])
+
+  const onWheel = useCallback((e: React.WheelEvent) => {
+    if (!stripRef.current || e.deltaY === 0) return
+    e.preventDefault()
+    stripRef.current.scrollLeft += e.deltaY
+  }, [])
+
+  const scrollToActive = useCallback(() => {
+    if (activeIndex === null) return
+    chipRefs.current.get(activeIndex)?.scrollIntoView({ inline: 'center', behavior: 'smooth', block: 'nearest' })
+  }, [activeIndex])
+
+  useEffect(() => {
+    const strip = stripRef.current
+    if (activeIndex === null || !strip) { setAnchor(null); return }
+    const chip = chipRefs.current.get(activeIndex)
+    if (!chip) { setAnchor(null); return }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry || entry.isIntersecting) { setAnchor(null); return }
+        const chipRect = chip.getBoundingClientRect()
+        const stripRect = strip.getBoundingClientRect()
+        setAnchor(chipRect.right < stripRect.left + stripRect.width / 2 ? 'left' : 'right')
+      },
+      { root: strip, threshold: 0 },
+    )
+    observer.observe(chip)
+    return () => observer.disconnect()
+  }, [activeIndex, drafts])
 
   const handleChipClick = useCallback(
     (index: number) => {
@@ -218,7 +249,16 @@ export function DraftStrip({
 
   return (
     <>
-      <div className="aw-drafts-strip" role="tablist" aria-label="设定稿草稿">
+      <div className="aw-drafts-wrap">
+      <button
+        className={`aw-drafts-anchor aw-drafts-anchor-left${anchor === 'left' ? ' is-visible' : ''}`}
+        onClick={scrollToActive}
+        tabIndex={anchor === 'left' ? 0 : -1}
+      >
+        <span className="aw-drafts-anchor-arrow" aria-hidden>&lsaquo;</span>
+        <span>草稿 {activeIndex}</span>
+      </button>
+      <div className="aw-drafts-strip" role="tablist" aria-label="设定稿草稿" ref={stripRef} onWheel={onWheel}>
         {drafts.map((d) => {
           const isActive = activeIndex === d.index
           const isFinalChip = finalIndex !== null && finalIndex === d.index
@@ -255,6 +295,15 @@ export function DraftStrip({
             </button>
           )
         })}
+      </div>
+      <button
+        className={`aw-drafts-anchor aw-drafts-anchor-right${anchor === 'right' ? ' is-visible' : ''}`}
+        onClick={scrollToActive}
+        tabIndex={anchor === 'right' ? 0 : -1}
+      >
+        <span>草稿 {activeIndex}</span>
+        <span className="aw-drafts-anchor-arrow" aria-hidden>&rsaquo;</span>
+      </button>
       </div>
       {popoverActive && popoverDraft && anchorRect && (
         <VersionPopover
