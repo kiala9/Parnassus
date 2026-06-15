@@ -17,10 +17,13 @@ import { SectionPanel } from './SectionPanel'
 import { AuditPanel } from './AuditPanel'
 import { WorkshopFooter } from './WorkshopFooter'
 import { WorkshopProgress } from './WorkshopProgress'
-import { workshopReducer, initialState, type EditableField } from './workshop-reducer'
+import { workshopReducer, initialState } from './workshop-reducer'
 import { DraftEditProvider, useDraftEdit } from './DraftEditContext'
 import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
-import { hasDirtyFields as computeHasDirtyFields } from './draft-edit-reducer'
+import {
+  hasDirtyFields as computeHasDirtyFields,
+  type EditableField,
+} from './draft-edit-reducer'
 import { isLocked as computeMarkerLocked } from './marker-revision-reducer'
 import { useDraftAutoSave } from '../../../hooks/use-draft-autosave'
 import {
@@ -315,6 +318,10 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       })
     }
   }, [editState.mode, activeDraft, editDispatch])
+
+  const handleAcceptRevision = useCallback((field: EditableField, mergedContent: string) => {
+    editDispatch({ type: 'APPLY_AI_REVISION', field, value: mergedContent })
+  }, [editDispatch])
 
   const handleCancelEdit = () => {
     editDispatch({ type: 'CANCEL_EDIT' })
@@ -650,6 +657,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                     markerIssues={fieldIssues}
                     markerIssueStates={issueStates}
                     bookId={bookId}
+                    onAcceptRevision={handleAcceptRevision}
                   />
                 )
               })}

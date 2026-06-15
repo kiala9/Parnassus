@@ -69,12 +69,13 @@ export interface SectionPanelProps {
   markerIssueStates?: MarkerIssueStates
   /** Required when marker AI-revise IPC needs to be triggered. */
   bookId?: string
+  onAcceptRevision?: (field: EditableField, mergedContent: string) => void
 }
 
 export function SectionPanel({
   field, value, isEditing, editValue, onEditChange,
   onToggleEdit, collapsed, onToggleCollapse, disabled, sectionStatus,
-  markerIssues, markerIssueStates, bookId,
+  markerIssues, markerIssueStates, bookId, onAcceptRevision,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
   const markerLocked = markerCtx ? isLockedForSection(markerCtx.state, field) : false
@@ -186,6 +187,7 @@ export function SectionPanel({
         issues,
         states,
         bookId,
+        onAcceptRevision,
         scrollRequest,
         streamRegion,
         sectionStatus,
@@ -206,6 +208,7 @@ function renderBody(props: {
   issues: readonly MarkerIssue[]
   states: MarkerIssueStates
   bookId: string | undefined
+  onAcceptRevision: ((field: EditableField, mergedContent: string) => void) | undefined
   scrollRequest: { issueId: string; nonce: number } | null
   streamRegion: { from: number; to: number } | null
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
@@ -220,6 +223,7 @@ function renderBody(props: {
     issues,
     states,
     bookId,
+    onAcceptRevision,
     scrollRequest,
     streamRegion,
     sectionStatus,
@@ -257,6 +261,10 @@ function renderBody(props: {
       field={field}
       onManualEdit={() => onToggleEdit(field)}
       disabled={effDisabled}
+      sectionText={liveSource}
+      {...(onAcceptRevision
+        ? { onContentAccepted: (mergedContent: string) => onAcceptRevision(field, mergedContent) }
+        : {})}
       {...(bookId !== undefined ? { bookId } : {})}
     />
   )
@@ -359,6 +367,8 @@ function SectionInlineIssueCard({
   onManualEdit,
   disabled,
   bookId,
+  sectionText,
+  onContentAccepted,
 }: {
   issue: MarkerIssue
   status: 'open' | 'accepted' | 'dismissed'
@@ -366,6 +376,8 @@ function SectionInlineIssueCard({
   onManualEdit: () => void
   disabled?: boolean
   bookId?: string
+  sectionText?: string
+  onContentAccepted?: (mergedContent: string) => void
 }) {
   const markerCtx = useOptionalMarkerRevision()
   const streaming = useMemo(() => {
@@ -460,6 +472,16 @@ function SectionInlineIssueCard({
         draftIndex,
         streamId,
       })
+      if (sectionText !== undefined && onContentAccepted) {
+        const { charStart, charEnd } = issue.anchor
+        if (charStart !== undefined && charEnd !== undefined) {
+          const merged =
+            sectionText.slice(0, charStart) +
+            streaming.candidate +
+            sectionText.slice(charEnd)
+          onContentAccepted(merged)
+        }
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       console.warn('acceptBookBibleRevision failed:', msg)

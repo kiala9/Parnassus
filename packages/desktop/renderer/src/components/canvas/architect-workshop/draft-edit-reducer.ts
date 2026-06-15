@@ -55,6 +55,7 @@ export type DraftEditAction =
     }
   | { type: 'TOGGLE_FIELD'; field: EditableField }
   | { type: 'UPDATE_FIELD'; field: EditableField; value: string }
+  | { type: 'APPLY_AI_REVISION'; field: EditableField; value: string }
   | { type: 'CANCEL_EDIT' }
   | { type: 'START_COMMIT'; label?: string }
   | { type: 'START_FORK'; label: string }
@@ -151,6 +152,23 @@ export function draftEditReducer(
         ...state,
         editDraft: { ...state.editDraft, [action.field]: action.value },
       }
+    }
+
+    case 'APPLY_AI_REVISION': {
+      if (state.mode === 'viewing') {
+        return {
+          ...state,
+          original: { ...state.original, [action.field]: action.value },
+        }
+      }
+      if (state.mode === 'working') {
+        return {
+          ...state,
+          editDraft: { ...state.editDraft, [action.field]: action.value },
+          original: { ...state.original, [action.field]: action.value },
+        }
+      }
+      return state
     }
 
     case 'CANCEL_EDIT': {
@@ -256,4 +274,3 @@ export function draftEditReducer(
       return state
   }
 }
-
