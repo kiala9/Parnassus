@@ -835,6 +835,60 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     expect(auditReport?.revisionRelevance?.passed).toBe(true)
   })
 
+  it('manual draft re-audit skips the harness minimum diff gate', async () => {
+    const revisionOne = editedContent({ roles: '旧角色' })
+    const revisionTwo = editedContent({ roles: '新角色改' })
+    const baseAudit = mockMainResult()
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: revisionTwo,
+      revisions: [
+        {
+          version: 1,
+          label: '初稿',
+          content: revisionOne,
+          createdAt: '2026-06-14T00:00:00.000Z',
+          source: 'architect',
+          auditReport: baseAudit,
+        },
+        {
+          version: 2,
+          label: '人工修改',
+          content: revisionTwo,
+          createdAt: '2026-06-14T00:01:00.000Z',
+          source: 'manual',
+          baseRevision: 1,
+        },
+      ],
+      activeRevision: 2,
+    }))
+
+    const pipeline = makeFakePipeline({})
+    registerWithBook(bookId, tmpRoot, pipeline)
+    const handler = handlers.get('pipeline:reaudit-draft')!
+    await handler({}, { bookId, draftIndex: 1, revision: 2 })
+
+    expect(pipeline.invokeFoundationReviewer).toHaveBeenCalledWith(
+      revisionTwo,
+      'original',
+      expect.any(AbortSignal),
+    )
+    expect(pipeline.invokeRevisionRelevanceReviewer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parent: {
+          dimensions: baseAudit.dimensions,
+          overallFeedback: baseAudit.overallFeedback,
+        },
+        child: revisionTwo,
+      }),
+      expect.any(AbortSignal),
+    )
+    const updated = bookBibleDraftStore.read(tmpRoot, 1)!
+    const auditReport = updated.revisions?.find((revision) => revision.version === 2)?.auditReport
+    expect(auditReport?.totalScore).toBe(85)
+    expect(auditReport?.revisionRelevance?.passed).toBe(true)
+  })
+
   it('rejects finalization while a working sidecar exists, then finalizes the requested revision', async () => {
     const baseContent = editedContent({ roles: '初始角色' })
     const revisionTwo = editedContent({ roles: '可终稿角色' })
@@ -934,6 +988,44 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     const updated = bookBibleDraftStore.read(tmpRoot, 1)!
     const auditReport = updated.revisions?.find((revision) => revision.version === 2)?.auditReport
     expect(auditReport?.revisionRelevance?.passed).toBe(true)
+  })
+
+  it('request revision re-audit still enforces the harness minimum diff gate', async () => {
+    const baseAudit = mockMainResult()
+    const revisionOne = editedContent({ roles: '旧角色' })
+    const revisionTwo = editedContent({ roles: '新角色改' })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: revisionTwo,
+      revisions: [
+        {
+          version: 1,
+          label: '初稿',
+          content: revisionOne,
+          createdAt: '2026-06-14T00:00:00.000Z',
+          source: 'architect',
+          auditReport: baseAudit,
+        },
+        {
+          version: 2,
+          label: '人工修改',
+          content: revisionTwo,
+          createdAt: '2026-06-14T00:01:00.000Z',
+          source: 'manual',
+          baseRevision: 1,
+        },
+      ],
+      activeRevision: 2,
+      auditReport: null,
+      status: 'pending',
+    }))
+
+    const pipeline = makeFakePipeline({})
+    registerWithBook(bookId, tmpRoot, pipeline)
+    const handler = handlers.get('pipeline:request-revision-reaudit')!
+    await expect(
+      handler({}, { bookId, draftIndex: 1, revision: 2 }),
+    ).rejects.toThrow(/单字段最大改动/)
   })
 })
 

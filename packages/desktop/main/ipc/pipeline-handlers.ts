@@ -1898,6 +1898,7 @@ export function registerPipelineHandlers(
               signal,
               requireActiveBook: requireActiveBookForHandler,
               broadcast: broadcastForHandler,
+              skipHarness: true,
             })
             return
           }
@@ -2337,6 +2338,7 @@ async function reAuditBookBibleRevision(input: {
   readonly signal: AbortSignal
   readonly requireActiveBook: (bookId: string) => CurrentBook
   readonly broadcast: typeof broadcast
+  readonly skipHarness?: boolean
 }): Promise<void> {
   const draft = bookBibleDraftStore.read(input.bookRoot, input.draftIndex)
   if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
@@ -2351,9 +2353,11 @@ async function reAuditBookBibleRevision(input: {
   }
 
   const diffStats = computeDiffStats(parent.content, child.content)
-  const harness = checkHarness(diffStats)
-  if (!harness.passed) {
-    throw new HarnessViolationError(harness.reason ?? 'harness failed')
+  if (!input.skipHarness) {
+    const harness = checkHarness(diffStats)
+    if (!harness.passed) {
+      throw new HarnessViolationError(harness.reason ?? 'harness failed')
+    }
   }
 
   const reviewerSettled = Promise.allSettled([
