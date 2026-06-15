@@ -2,14 +2,14 @@
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it } from 'vitest'
-import { livePreviewPlugin } from '../live-preview-plugin'
+import { livePreviewPlugin, livePreviewViewPlugin } from '../live-preview-plugin'
 
 interface ClassSpec {
   spec?: { class?: string }
 }
 
 function collectClasses(view: EditorView): string[] {
-  const plugin = view.plugin(livePreviewPlugin)
+  const plugin = view.plugin(livePreviewViewPlugin)
   if (!plugin) return []
   const out: string[] = []
   const iter = plugin.decorations.iter()
@@ -99,6 +99,50 @@ describe('livePreviewPlugin', () => {
     mounted.push(m)
     const classes = collectClasses(m.view)
     expect(classes.filter((c) => c === 'cm-lp-paragraph').length).toBe(2)
+  })
+
+  it('replaces a pipe table with a block widget when cursor is outside', () => {
+    const doc = [
+      'leading prose',
+      '| 字段 | 含义 |',
+      '|------|------|',
+      '| 林述 | 主角 |',
+      '| 沈砚舟 | 反派 |',
+      'trailing prose',
+    ].join('\n')
+    // Cursor on the leading prose so the table is "active" (widget-rendered).
+    const m = mount(doc, 0)
+    mounted.push(m)
+    // Find the widget block inside the editor DOM and verify it renders a
+    // <table> with the expected header + body cells.
+    const tableEl = m.host.querySelector('.cm-lp-table')
+    expect(tableEl).toBeTruthy()
+    const ths = Array.from(tableEl!.querySelectorAll('th')).map((n) => n.textContent)
+    expect(ths).toEqual(['字段', '含义'])
+    const rows = Array.from(tableEl!.querySelectorAll('tbody tr')).map((tr) =>
+      Array.from(tr.querySelectorAll('td')).map((td) => td.textContent),
+    )
+    expect(rows).toEqual([
+      ['林述', '主角'],
+      ['沈砚舟', '反派'],
+    ])
+  })
+
+  it('drops the table widget when cursor moves into the table source', () => {
+    const doc = [
+      'leading prose',
+      '| 字段 | 含义 |',
+      '|------|------|',
+      '| 林述 | 主角 |',
+    ].join('\n')
+    // Cursor INSIDE the header row → user is editing → widget should drop.
+    const m = mount(doc, doc.indexOf('字段'))
+    mounted.push(m)
+    expect(m.host.querySelector('.cm-lp-table')).toBeNull()
+    // And the raw cm-lp-table-row line class should still apply to the
+    // non-cursor rows so the user has some visual cue.
+    const classes = collectClasses(m.view)
+    expect(classes).toContain('cm-lp-table-row')
   })
 
   it('does NOT mark headings, list items, quotes, or hr lines as paragraphs', () => {

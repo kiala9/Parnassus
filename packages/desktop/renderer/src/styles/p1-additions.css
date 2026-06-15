@@ -3767,3 +3767,42 @@
 .aw-section-annotation .cm-lp-paragraph{
   text-indent:2em;
 }
+
+/* ── Live-preview pipe-table block widget ──────────────────────── */
+.aw-cm-host .cm-lp-table-wrap{
+  margin:8px 0;
+  overflow-x:auto;
+}
+.aw-cm-host .cm-lp-table{
+  width:100%;
+  border-collapse:collapse;
+  border:1px solid var(--border-subtle);
+  border-radius:var(--r-sm);
+  font:400 13px/1.55 var(--font-sans);
+  background:var(--surface-1);
+  /* CJK content + ASCII labels mix freely; allow soft-wrap inside cells
+     but stop hyphenation/mid-glyph breaks for the CJK side. */
+  word-break:normal;
+  overflow-wrap:anywhere;
+}
+.aw-cm-host .cm-lp-table thead th{
+  padding:6px 10px;
+  background:var(--surface-hover);
+  border-bottom:1px solid var(--border);
+  text-align:left;
+  font-weight:600;
+  color:var(--text-1);
+  white-space:nowrap;
+}
+.aw-cm-host .cm-lp-table tbody td{
+  padding:6px 10px;
+  border-bottom:1px solid var(--border-subtle);
+  vertical-align:top;
+  color:var(--text-2);
+}
+.aw-cm-host .cm-lp-table tbody tr:last-child td{
+  border-bottom:0;
+}
+.aw-cm-host .cm-lp-table tbody tr:hover{
+  background:var(--surface-hover);
+}

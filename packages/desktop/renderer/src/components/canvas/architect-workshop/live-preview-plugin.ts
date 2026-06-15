@@ -1,7 +1,159 @@
-import { ViewPlugin, Decoration, DecorationSet, EditorView, ViewUpdate } from '@codemirror/view'
-import { RangeSetBuilder } from '@codemirror/state'
+import {
+  ViewPlugin,
+  Decoration,
+  DecorationSet,
+  EditorView,
+  ViewUpdate,
+  WidgetType,
+} from '@codemirror/view'
+import {
+  RangeSetBuilder,
+  StateField,
+  type EditorState,
+  type Text,
+} from '@codemirror/state'
 
-export const livePreviewPlugin = ViewPlugin.fromClass(
+type CellAlignment = 'left' | 'center' | 'right' | null
+
+interface ParsedTable {
+  startLine: number
+  endLine: number
+  startPos: number
+  endPos: number
+  header: string[]
+  alignments: CellAlignment[]
+  body: string[][]
+  /** Used by TableWidget.eq() to skip toDOM() when the table is
+   *  byte-identical between updates. */
+  signature: string
+}
+
+function isPipeRow(text: string): boolean {
+  const t = text.trimStart()
+  return t.startsWith('|') && t.indexOf('|', 1) !== -1
+}
+
+function isSeparatorRow(text: string): boolean {
+  return /^\s*\|\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/.test(text)
+}
+
+function splitPipeCells(text: string): string[] {
+  let t = text.trim()
+  if (t.startsWith('|')) t = t.slice(1)
+  if (t.endsWith('|')) t = t.slice(0, -1)
+  return t.split('|').map((c) => c.trim())
+}
+
+function parseAlignment(sepCell: string): CellAlignment {
+  const c = sepCell.trim()
+  const startsColon = c.startsWith(':')
+  const endsColon = c.endsWith(':')
+  if (startsColon && endsColon) return 'center'
+  if (endsColon) return 'right'
+  if (startsColon) return 'left'
+  return null
+}
+
+/**
+ * Pre-pass over the doc to discover contiguous pipe-table blocks. A
+ * block is header + GFM separator + N body rows, all starting with `|`.
+ * Returns offsets so callers can drop a single block-replace widget over
+ * the entire range and skip per-line decoration on the rows inside it.
+ */
+function findTableBlocks(doc: Text): ParsedTable[] {
+  const out: ParsedTable[] = []
+  const lineCount = doc.lines
+  let l = 1
+  while (l <= lineCount) {
+    const headerLine = doc.line(l)
+    if (!isPipeRow(headerLine.text) || l + 1 > lineCount) {
+      l++
+      continue
+    }
+    const sepLine = doc.line(l + 1)
+    if (!isSeparatorRow(sepLine.text)) {
+      l++
+      continue
+    }
+    // Found a table. Collect contiguous body rows.
+    let endLine = l + 1
+    for (let m = l + 2; m <= lineCount; m++) {
+      const t = doc.line(m).text
+      if (!isPipeRow(t)) break
+      endLine = m
+    }
+    const header = splitPipeCells(headerLine.text)
+    const sepCells = splitPipeCells(sepLine.text)
+    const alignments: CellAlignment[] = sepCells.map(parseAlignment)
+    const body: string[][] = []
+    for (let m = l + 2; m <= endLine; m++) {
+      body.push(splitPipeCells(doc.line(m).text))
+    }
+    const endPos = doc.line(endLine).to
+    out.push({
+      startLine: l,
+      endLine,
+      startPos: headerLine.from,
+      endPos,
+      header,
+      alignments,
+      body,
+      signature: JSON.stringify([header, alignments, body]),
+    })
+    l = endLine + 1
+  }
+  return out
+}
+
+class TableWidget extends WidgetType {
+  constructor(readonly table: ParsedTable) {
+    super()
+  }
+  override eq(other: TableWidget): boolean {
+    return other.table.signature === this.table.signature
+  }
+  override toDOM(): HTMLElement {
+    const wrap = document.createElement('div')
+    wrap.className = 'cm-lp-table-wrap'
+    const table = document.createElement('table')
+    table.className = 'cm-lp-table'
+    const thead = document.createElement('thead')
+    const trh = document.createElement('tr')
+    for (let i = 0; i < this.table.header.length; i++) {
+      const th = document.createElement('th')
+      th.textContent = this.table.header[i] ?? ''
+      const align = this.table.alignments[i]
+      if (align) th.style.textAlign = align
+      trh.appendChild(th)
+    }
+    thead.appendChild(trh)
+    table.appendChild(thead)
+    const tbody = document.createElement('tbody')
+    for (const row of this.table.body) {
+      const tr = document.createElement('tr')
+      const cols = Math.max(row.length, this.table.header.length)
+      for (let i = 0; i < cols; i++) {
+        const td = document.createElement('td')
+        td.textContent = row[i] ?? ''
+        const align = this.table.alignments[i]
+        if (align) td.style.textAlign = align
+        tr.appendChild(td)
+      }
+      tbody.appendChild(tr)
+    }
+    table.appendChild(tbody)
+    wrap.appendChild(table)
+    return wrap
+  }
+  override ignoreEvent(): boolean {
+    return true
+  }
+}
+
+// Exported for direct test access (view.plugin(livePreviewViewPlugin)).
+// Production callers should use the bundled `livePreviewPlugin` below
+// which also wires the StateField for block decorations.
+export const livePreviewViewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet
     constructor(view: EditorView) {
@@ -16,6 +168,50 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
   { decorations: v => v.decorations }
 )
 
+/**
+ * Block decorations (e.g. the pipe-table widget) cannot be provided by
+ * a ViewPlugin in CM6 — the view throws on render. They must come from
+ * a StateField. This field rebuilds on every selection or doc change
+ * and emits a Decoration.replace({block:true, widget:TableWidget}) for
+ * each table whose line range doesn't contain the cursor; tables under
+ * the cursor fall through to the raw cm-lp-table-row line styling so
+ * the user can edit cells in place.
+ */
+function buildBlockDecorations(state: EditorState): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>()
+  const head = state.selection.main.head
+  const cursorLine = state.doc.lineAt(head).number
+  const tables = findTableBlocks(state.doc)
+  for (const t of tables) {
+    if (cursorLine >= t.startLine && cursorLine <= t.endLine) continue
+    builder.add(
+      t.startPos,
+      t.endPos,
+      Decoration.replace({ widget: new TableWidget(t), block: true }),
+    )
+  }
+  return builder.finish()
+}
+
+const livePreviewBlocksField = StateField.define<DecorationSet>({
+  create: (state) => buildBlockDecorations(state),
+  update(deco, tr) {
+    if (!tr.docChanged && tr.startState.selection.eq(tr.state.selection)) {
+      return deco
+    }
+    return buildBlockDecorations(tr.state)
+  },
+  provide: (f) => EditorView.decorations.from(f),
+})
+
+/**
+ * Bundle the ViewPlugin (inline/line decorations: headings, bold,
+ * italic, strike, list-marker, paragraph, table-row) with the
+ * StateField (block decorations: pipe-table widget) so SectionAnnotation-
+ * Editor can just add `livePreviewPlugin` to its extensions array.
+ */
+export const livePreviewPlugin = [livePreviewViewPlugin, livePreviewBlocksField]
+
 function buildDecorations(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>()
   const head = view.state.selection.main.head
@@ -25,11 +221,33 @@ function buildDecorations(view: EditorView): DecorationSet {
   // We apply mark decorations to style the text, and replace decorations to hide syntax tokens
   const decorations: Array<{from: number, to: number, dec: Decoration}> = []
 
+  // Pre-pass: discover pipe-table blocks that the BlocksField is
+  // currently replacing with a real <table> widget. ViewPlugin can't
+  // emit block decorations directly (CM6 throws "Block decorations may
+  // not be specified via plugins"), so the block-replace lives in the
+  // separate livePreviewBlocksField StateField below. We still need the
+  // line set here so we can skip per-line decoration on rows the widget
+  // already hides.
+  const tableBlocks = findTableBlocks(view.state.doc)
+  const linesInActiveTables = new Set<number>()
+  for (const t of tableBlocks) {
+    if (cursorLine >= t.startLine && cursorLine <= t.endLine) continue
+    for (let m = t.startLine; m <= t.endLine; m++) {
+      linesInActiveTables.add(m)
+    }
+  }
+
   for (let { from, to } of view.visibleRanges) {
     const startLine = view.state.doc.lineAt(from).number
     const endLine = view.state.doc.lineAt(to).number
 
     for (let l = startLine; l <= endLine; l++) {
+      // Skip per-line work for lines that an active table-widget already
+      // replaces — adding decorations under a block replace would just
+      // be wasted work (and RangeSetBuilder doesn't allow ranges that
+      // straddle a block-replace boundary).
+      if (linesInActiveTables.has(l)) continue
+
       const line = view.state.doc.line(l)
       const text = line.text
 
