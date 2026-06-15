@@ -8,10 +8,60 @@ import {
 } from '@codemirror/view'
 import {
   RangeSetBuilder,
+  StateEffect,
   StateField,
   type EditorState,
   type Text,
 } from '@codemirror/state'
+
+/**
+ * Focus-tracking effect + field. We need to know whether the editor is
+ * focused so the table-widget cursor-skip rule doesn't fire on a cold
+ * mount (default cursor at offset 0 = line 1, which is the table's first
+ * row for sections whose payload IS the table — e.g. pendingHooks). The
+ * effect is dispatched by focusTrackerPlugin which listens for raw DOM
+ * focus/blur events on contentDOM — going through CM6's own focus path
+ * (EditorView.focusChangeEffect) silently no-ops under jsdom, so the
+ * direct listener gives us deterministic behavior in tests too.
+ */
+const setEditorFocusEffect = StateEffect.define<boolean>()
+
+const editorFocusField = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setEditorFocusEffect)) return e.value
+    }
+    return value
+  },
+})
+
+const focusTrackerPlugin = ViewPlugin.fromClass(
+  class {
+    view: EditorView
+    onFocus: () => void
+    onBlur: () => void
+    constructor(view: EditorView) {
+      this.view = view
+      this.onFocus = () => {
+        if (!view.state.field(editorFocusField, false)) {
+          view.dispatch({ effects: setEditorFocusEffect.of(true) })
+        }
+      }
+      this.onBlur = () => {
+        if (view.state.field(editorFocusField, false)) {
+          view.dispatch({ effects: setEditorFocusEffect.of(false) })
+        }
+      }
+      view.contentDOM.addEventListener('focus', this.onFocus)
+      view.contentDOM.addEventListener('blur', this.onBlur)
+    }
+    destroy() {
+      this.view.contentDOM.removeEventListener('focus', this.onFocus)
+      this.view.contentDOM.removeEventListener('blur', this.onBlur)
+    }
+  },
+)
 
 type CellAlignment = 'left' | 'center' | 'right' | null
 
@@ -181,7 +231,10 @@ export const livePreviewViewPlugin = ViewPlugin.fromClass(
       this.decorations = buildDecorations(view)
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet) {
+      // Focus changes need to recompute too — per-line table-row classes
+      // get suppressed under an active widget, so flipping focus changes
+      // which lines fall under linesInActiveTables.
+      if (update.docChanged || update.selectionSet || update.focusChanged) {
         this.decorations = buildDecorations(update.view)
       }
     }
@@ -200,11 +253,19 @@ export const livePreviewViewPlugin = ViewPlugin.fromClass(
  */
 function buildBlockDecorations(state: EditorState): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>()
+  const focused = state.field(editorFocusField, false)
   const head = state.selection.main.head
   const cursorLine = state.doc.lineAt(head).number
   const tables = findTableBlocks(state.doc)
   for (const t of tables) {
-    if (cursorLine >= t.startLine && cursorLine <= t.endLine) continue
+    // Only suppress the widget while the user is actively editing the
+    // table — that is, the editor must hold focus AND the cursor must
+    // sit on a row of this table. Without the focus guard, a freshly
+    // mounted editor whose payload begins with a table (pendingHooks,
+    // volumeMap, …) lands cursor=0 → line 1 → "inside the table" → the
+    // widget never gets a chance to render until the user clicks
+    // elsewhere first.
+    if (focused && cursorLine >= t.startLine && cursorLine <= t.endLine) continue
     builder.add(
       t.startPos,
       t.endPos,
@@ -217,7 +278,12 @@ function buildBlockDecorations(state: EditorState): DecorationSet {
 const livePreviewBlocksField = StateField.define<DecorationSet>({
   create: (state) => buildBlockDecorations(state),
   update(deco, tr) {
-    if (!tr.docChanged && tr.startState.selection.eq(tr.state.selection)) {
+    const focusToggled = tr.effects.some((e) => e.is(setEditorFocusEffect))
+    if (
+      !tr.docChanged &&
+      tr.startState.selection.eq(tr.state.selection) &&
+      !focusToggled
+    ) {
       return deco
     }
     return buildBlockDecorations(tr.state)
@@ -231,12 +297,18 @@ const livePreviewBlocksField = StateField.define<DecorationSet>({
  * StateField (block decorations: pipe-table widget) so SectionAnnotation-
  * Editor can just add `livePreviewPlugin` to its extensions array.
  */
-export const livePreviewPlugin = [livePreviewViewPlugin, livePreviewBlocksField]
+export const livePreviewPlugin = [
+  livePreviewViewPlugin,
+  livePreviewBlocksField,
+  editorFocusField,
+  focusTrackerPlugin,
+]
 
 function buildDecorations(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>()
   const head = view.state.selection.main.head
   const cursorLine = view.state.doc.lineAt(head).number
+  const focused = view.hasFocus
 
   // Syntax tokens to process
   // We apply mark decorations to style the text, and replace decorations to hide syntax tokens
@@ -248,11 +320,13 @@ function buildDecorations(view: EditorView): DecorationSet {
   // not be specified via plugins"), so the block-replace lives in the
   // separate livePreviewBlocksField StateField below. We still need the
   // line set here so we can skip per-line decoration on rows the widget
-  // already hides.
+  // already hides. The focus guard must match buildBlockDecorations —
+  // otherwise the per-line styling drops while the block widget still
+  // hasn't rendered, and the user sees raw pipes for a tick.
   const tableBlocks = findTableBlocks(view.state.doc)
   const linesInActiveTables = new Set<number>()
   for (const t of tableBlocks) {
-    if (cursorLine >= t.startLine && cursorLine <= t.endLine) continue
+    if (focused && cursorLine >= t.startLine && cursorLine <= t.endLine) continue
     for (let m = t.startLine; m <= t.endLine; m++) {
       linesInActiveTables.add(m)
     }

@@ -128,21 +128,59 @@ describe('livePreviewPlugin', () => {
     ])
   })
 
-  it('drops the table widget when cursor moves into the table source', () => {
+  it('drops the table widget when cursor moves into the table source AND the editor is focused', () => {
     const doc = [
       'leading prose',
       '| 字段 | 含义 |',
       '|------|------|',
       '| 林述 | 主角 |',
     ].join('\n')
-    // Cursor INSIDE the header row → user is editing → widget should drop.
+    // Cursor INSIDE the header row → user is editing → widget should drop —
+    // but only once the editor has focus. Without focus, default-cursor
+    // placement would otherwise nuke the widget on cold mount.
     const m = mount(doc, doc.indexOf('字段'))
     mounted.push(m)
+    m.view.focus()
+    expect(m.view.hasFocus).toBe(true)
     expect(m.host.querySelector('.cm-lp-table')).toBeNull()
     // And the raw cm-lp-table-row line class should still apply to the
     // non-cursor rows so the user has some visual cue.
     const classes = collectClasses(m.view)
     expect(classes).toContain('cm-lp-table-row')
+  })
+
+  it('renders the table widget on cold mount even when the table sits on line 1 (cursor at offset 0, no focus)', () => {
+    // pendingHooks-style payload — the section IS the table, no prose
+    // preamble. Default cursor lands at offset 0 = line 1 = inside the
+    // table. Pre-fix, the cursor-skip rule dropped the widget forever
+    // until the user clicked another section.
+    const doc = [
+      '| 字段 | 含义 |',
+      '|------|------|',
+      '| 林述 | 主角 |',
+      '| 沈砚舟 | 反派 |',
+    ].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    expect(m.view.hasFocus).toBe(false)
+    expect(m.host.querySelector('.cm-lp-table')).toBeTruthy()
+  })
+
+  it('keeps the widget visible when cursor is in the table but the editor has been blurred', () => {
+    const doc = [
+      'leading prose',
+      '| 字段 | 含义 |',
+      '|------|------|',
+      '| 林述 | 主角 |',
+    ].join('\n')
+    const m = mount(doc, doc.indexOf('字段'))
+    mounted.push(m)
+    m.view.focus()
+    expect(m.host.querySelector('.cm-lp-table')).toBeNull()
+    // Blur (e.g. user clicks a button outside the editor).
+    m.view.contentDOM.blur()
+    expect(m.view.hasFocus).toBe(false)
+    expect(m.host.querySelector('.cm-lp-table')).toBeTruthy()
   })
 
   it('renders a pipe table widget even when the GFM separator row is missing', () => {
@@ -187,7 +225,7 @@ describe('livePreviewPlugin', () => {
     expect(m.host.querySelector('.cm-lp-table')).toBeNull()
   })
 
-  it('drops the no-separator table widget when cursor moves into the source', () => {
+  it('drops the no-separator table widget when cursor moves into the source AND the editor is focused', () => {
     const doc = [
       'leading prose',
       '| 字段 | 含义 |',
@@ -195,6 +233,7 @@ describe('livePreviewPlugin', () => {
     ].join('\n')
     const m = mount(doc, doc.indexOf('字段'))
     mounted.push(m)
+    m.view.focus()
     expect(m.host.querySelector('.cm-lp-table')).toBeNull()
     const classes = collectClasses(m.view)
     expect(classes).toContain('cm-lp-table-row')
