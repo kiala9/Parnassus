@@ -362,11 +362,15 @@ export function SectionAnnotationEditor({
 
   // Sync external value into doc with a minimal diff so caret/selection
   // survives parent round-trips (form re-parse, revision switch, etc.).
+  // Guard against undefined value: a legacy draft missing a field would
+  // otherwise let `computeReplaceRange` deref undefined.length and crash
+  // the whole renderer (manifested as the blank-workshop regression).
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
+    const incoming = typeof value === 'string' ? value : ''
     const current = view.state.doc.toString()
-    const repl = computeReplaceRange(current, value)
+    const repl = computeReplaceRange(current, incoming)
     if (!repl) return
     const changeSet = ChangeSet.of([repl], current.length)
     view.dispatch({

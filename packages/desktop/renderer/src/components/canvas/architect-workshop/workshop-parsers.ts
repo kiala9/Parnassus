@@ -17,7 +17,16 @@ export function parseRolesSection(raw: string): { roles: ParsedRole[]; preamble:
   const roles: ParsedRole[] = roleBlocks.map((block) => {
     const parts = block.split(/^---\s*CONTENT\s*---\s*$/im)
     const metaPart = parts[0] ?? ''
-    const contentPart = parts.slice(1).join('---CONTENT---')
+    // Strip a SINGLE leading + trailing newline — both are artifacts of
+    // the boundary syntax (split leaves one before content; the
+    // serializer's join adds one after). All other whitespace is
+    // preserved so B9's "user types 'hello '" case survives, and
+    // multi-line content with internal blank lines round-trips cleanly.
+    const contentPart = parts
+      .slice(1)
+      .join('---CONTENT---')
+      .replace(/^\n/, '')
+      .replace(/\n$/, '')
     const meta: Record<string, string> = {}
     for (const line of metaPart.split('\n')) {
       const m = line.match(/^([A-Za-z_][\w-]*)\s*[:：]\s*(.+)$/)

@@ -17,6 +17,15 @@ import type {
 import type { ChatMessageMetadata, Session, SessionRef, UiState } from '../shared/session'
 import type { CandidateToken, MusesEvent, RouterConfig } from '@muses/writing-contracts'
 
+// Per-channel listener cap. Node's EventEmitter defaults to 10, which we
+// blow past with even a modest tab/hook count (use-session subscribes
+// per session, plus 4 sidebar hooks all share the same renderer
+// EventEmitter). Hitting the cap emits noisy MaxListenersExceeded
+// warnings even when every subscriber cleans up correctly — the warning
+// fires on the high-water mark, not on leaks. Raise the ceiling so the
+// console stays useful; a real leak would still grow unbounded.
+ipcRenderer.setMaxListeners(64)
+
 function subscribe<K extends keyof RendererEvents>(
   channel: K,
   cb: (payload: RendererEvents[K]) => void,

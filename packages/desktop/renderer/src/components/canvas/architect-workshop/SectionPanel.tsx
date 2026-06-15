@@ -194,22 +194,7 @@ export function SectionPanel({
   )
 }
 
-function renderBody({
-  field,
-  value,
-  isEditing,
-  editValue,
-  onEditChange,
-  onToggleEdit,
-  effDisabled,
-  annotationMode,
-  issues,
-  states,
-  bookId,
-  scrollRequest,
-  streamRegion,
-  sectionStatus,
-}: {
+function renderBody(props: {
   field: EditableField
   value: string
   isEditing: boolean
@@ -225,6 +210,32 @@ function renderBody({
   streamRegion: { from: number; to: number } | null
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
 }) {
+  const {
+    field,
+    isEditing,
+    onEditChange,
+    onToggleEdit,
+    effDisabled,
+    annotationMode,
+    issues,
+    states,
+    bookId,
+    scrollRequest,
+    streamRegion,
+    sectionStatus,
+  } = props
+  // Coerce nullable inputs to strings up-front. The type signature
+  // promises non-null, but a legacy draft whose architectOutput lacks
+  // one of the editable fields surfaces as undefined here. Any
+  // downstream code that called `.replace` / `.length` / etc on
+  // undefined would blank the whole workshop via React error
+  // propagation — guard once at the top so all paths are safe.
+  const value = typeof props.value === 'string' ? props.value : ''
+  const editValue =
+    props.editValue === null || typeof props.editValue === 'string'
+      ? props.editValue
+      : ''
+
   const isRoles = field === 'roles'
   const isBookRules = field === 'bookRules'
   const isMarkdown = !isRoles && !isBookRules
