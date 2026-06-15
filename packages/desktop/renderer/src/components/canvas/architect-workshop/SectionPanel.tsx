@@ -22,7 +22,7 @@ import {
 import { SectionAnnotationEditor } from './SectionAnnotationEditor'
 import { MarkerIssueCard } from './MarkerIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
-import { isLocked as computeMarkerLocked } from './marker-revision-reducer'
+import { isLockedForSection } from './marker-revision-reducer'
 import { RolesFormEditor } from './RolesFormEditor'
 import { BookRulesFormEditor } from './BookRulesFormEditor'
 
@@ -77,7 +77,7 @@ export function SectionPanel({
   markerIssues, markerIssueStates, bookId,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
-  const markerLocked = markerCtx ? computeMarkerLocked(markerCtx.state) : false
+  const markerLocked = markerCtx ? isLockedForSection(markerCtx.state, field) : false
   // Effective disable: workshop running OR batch/AI-revise lock from
   // markerRevisionReducer. Propagates to edit toggle, textarea, annotation
   // controls, and inline issue card actions.

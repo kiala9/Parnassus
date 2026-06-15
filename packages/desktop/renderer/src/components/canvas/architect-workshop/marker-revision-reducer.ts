@@ -122,7 +122,18 @@ export const initialMarkerRevisionState: MarkerRevisionState = { mode: 'idle' }
 
 export function isLocked(state: MarkerRevisionState): boolean {
   if (state.mode !== 'loaded') return false
-  return state.batch !== null || state.streaming !== null
+  return state.batch !== null || state.streaming?.status === 'streaming'
+}
+
+export function isLockedForSection(
+  state: MarkerRevisionState,
+  section: EditableField,
+): boolean {
+  if (state.mode !== 'loaded') return false
+  if (state.streaming?.status === 'streaming' && state.streaming.section === section) {
+    return true
+  }
+  return state.batch?.sections.some((sec) => sec.section === section) ?? false
 }
 
 export function mergeIssueStates(
