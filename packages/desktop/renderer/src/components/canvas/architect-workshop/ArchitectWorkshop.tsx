@@ -691,6 +691,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           onRequestReaudit={handleRequestReaudit}
           onSetFinal={handleSetFinal}
           hasDirtyFields={hasDirtyFields}
+          isSaving={isSaving}
           hasWorkingSidecar={hasWorkingSidecar}
           {...(workingHarnessResult ? { workingHarnessResult } : {})}
         />

@@ -27,6 +27,8 @@ export interface WorkshopFooterProps {
   onRequestReaudit: () => void
   onSetFinal: () => void
   hasDirtyFields: boolean
+  /** True while a manual save/fork commit is in flight. */
+  isSaving?: boolean
   /** True when an autosaved sidecar exists for the active draft. */
   hasWorkingSidecar?: boolean
   /** Harness result computed from working content vs baseRevision
@@ -50,6 +52,7 @@ export function WorkshopFooter({
   onRequestReaudit,
   onSetFinal,
   hasDirtyFields,
+  isSaving,
   hasWorkingSidecar,
   workingHarnessResult,
 }: WorkshopFooterProps) {
@@ -131,16 +134,20 @@ export function WorkshopFooter({
         <button
           className="aw-btn aw-btn-primary"
           onClick={onSaveEdit}
-          disabled={running || !hasDirtyFields}
+          disabled={running || isSaving || !hasDirtyFields}
           title="把当前编辑作为新版本保存"
         >
-          <IconCheck size={13} />
+          {isSaving ? (
+            <span className="aw-spinner aw-spinner-chip" aria-hidden />
+          ) : (
+            <IconCheck size={13} />
+          )}
           保存
         </button>
         <button
           className="aw-btn"
           onClick={onForkEdit ?? onSaveEdit}
-          disabled={running || !hasDirtyFields}
+          disabled={running || isSaving || !hasDirtyFields}
           title="保存当前编辑为新版本，并指定版本名称"
         >
           <IconSparkle size={13} />
