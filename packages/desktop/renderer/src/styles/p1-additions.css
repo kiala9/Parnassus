@@ -450,8 +450,19 @@
 .aw-rules-md em{color:var(--text-2)}
 .aw-rules-md code{font:500 11.5px var(--font-mono);background:var(--surface-hover);padding:1px 5px;border-radius:var(--r-xs)}
 .aw-audit-panel{
-  overflow-y:auto;padding:18px 22px 18px 18px;background:var(--color-panel-muted);
-  display:flex;flex-direction:column;gap:10px;
+  position:relative;
+  background:transparent;
+  border:1px solid var(--glass-border);border-radius:var(--r-lg);
+  overflow:hidden;
+  display:flex;flex-direction:column;
+  margin:0 20px 16px;
+  box-shadow:var(--glass-shadow),
+    inset 0 1px 0 var(--glass-hi),inset 0 -1px 0 var(--glass-lo);
+}
+.aw-audit-panel::before{
+  content:'';position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;
+  background:var(--glass-bg);
+  -webkit-backdrop-filter:blur(28px) saturate(1.8);backdrop-filter:blur(28px) saturate(1.8);
 }
 .aw-audit-pending{
   padding:14px 16px;color:var(--text-4);font:400 12.5px var(--font-sans);
@@ -470,31 +481,30 @@
 .aw-audit-fail{background:rgba(249,115,22,0.16);color:#fdba74;border:1px solid rgba(249,115,22,0.32)}
 .aw-audit-overall-verdict{display:inline-flex;align-items:center;gap:4px;font:600 12.5px var(--font-sans)}
 .aw-audit-summary{
-  font:400 12.5px/1.6 var(--font-sans);color:var(--text-2);
-  margin:0;padding:10px 14px;
-  background:var(--color-app);border:1px solid var(--border);border-radius:var(--r-sm);
+  font:400 13px/1.7 var(--font-sans);color:var(--text-2);
+  margin:0;
 }
-.aw-audit-dims{display:flex;flex-direction:column;gap:8px}
+.aw-audit-dims{display:flex;flex-direction:column;gap:10px}
 .aw-dim{
-  padding:10px 14px;border-radius:var(--r-sm);
-  border:1px solid var(--border);border-left:3px solid var(--border);
-  background:var(--color-app);
+  padding:14px 18px;border-radius:var(--r-md);
+  border:1px solid var(--glass-border-dim);border-left:3px solid var(--glass-border-dim);
+  background:var(--glass-bg-inset);
 }
 .aw-dim-red{border-left-color:#ef4444}
 .aw-dim-yellow{border-left-color:#f97316}
 .aw-dim-green{border-left-color:#10b981}
 .aw-dim-header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;gap:8px}
-.aw-dim-name{font:600 12px var(--font-sans);color:var(--text-1);min-width:0;flex:1}
-.aw-dim-subtitle{display:block;font:400 11px/1.4 var(--font-sans);color:var(--text-4);margin-top:1px;font-weight:400}
+.aw-dim-name{font:600 14px var(--font-sans);color:var(--text-1);min-width:0;flex:1}
+.aw-dim-subtitle{display:block;font:400 12px/1.5 var(--font-sans);color:var(--text-4);margin-top:2px;font-weight:400}
 .aw-dim-score{
-  font:600 13px var(--font-mono);flex-shrink:0;
-  min-width:28px;text-align:center;
+  font:600 22px var(--font-mono);flex-shrink:0;
+  min-width:32px;text-align:right;
   color:var(--text-3);
 }
 .aw-dim-score-red{color:#ef4444}
 .aw-dim-score-yellow{color:#f97316}
 .aw-dim-score-green{color:#10b981}
-.aw-dim-feedback{font:400 11.5px/1.55 var(--font-sans);color:var(--text-2)}
+.aw-dim-feedback{font:400 12px/1.6 var(--font-sans);color:var(--text-2)}
 
 .aw-actions{
   display:flex;gap:8px;align-items:center;
@@ -3294,41 +3304,32 @@
   background:rgba(40,34,32,.85);
 }
 
-/* ── BATCH 1 fixes (zulu deep review) ──────────────────────────── */
-/* B2: panel is a flex column; need min-height:0 so .aw-audit-body
-   (the new wrapper that owns the scroll) can actually shrink + scroll. */
+/* ── BATCH 1 fixes (zulu deep review) — glass card overrides ─── */
 .aw-audit-panel{
   min-height:0;
 }
-/* The scroll-owning wrapper itself: fills the panel, owns the scroll, and
-   stacks the audit content (diff stats, overall verdict, summary, dims) with
-   the same rhythm as the panel gap. (Referenced by the B2 comment above but
-   the rule never landed — restored.) */
 .aw-audit-body{
+  position:relative;z-index:1;
   flex:1;min-height:0;
   overflow-y:auto;
-  display:flex;flex-direction:column;gap:10px;
+  display:flex;flex-direction:column;gap:14px;
+  padding:16px 24px 20px;
 }
-
-/* B3: .aw-audit-overall family — component classes renamed but CSS was
-   never ported from the orphaned .aw-audit-header-* rules. Port now. */
 .aw-audit-overall{
-  position:relative;
+  position:relative;z-index:2;
   display:flex;align-items:center;justify-content:space-between;gap:8px;
-  padding:14px 18px;
-  border-radius:var(--r-md);
+  padding:16px 24px;
   font:600 14px var(--font-sans);
-  border:1px solid transparent;
+  border:none;border-radius:0;
+  background:var(--glass-bg-head);
+  -webkit-backdrop-filter:blur(22px) saturate(1.6);backdrop-filter:blur(22px) saturate(1.6);
+  border-bottom:1px solid var(--glass-border);
 }
 .aw-audit-overall.aw-audit-pass{
-  background:rgba(16,185,129,.14);
-  border-color:rgba(16,185,129,.3);
-  color:#86efac;
+  background:var(--glass-bg-head);color:#86efac;
 }
 .aw-audit-overall.aw-audit-fail{
-  background:rgba(249,115,22,.14);
-  border-color:rgba(249,115,22,.32);
-  color:#fdba74;
+  background:var(--glass-bg-head);color:#fdba74;
 }
 .aw-audit-overall-label{
   font:700 15px var(--font-sans);
