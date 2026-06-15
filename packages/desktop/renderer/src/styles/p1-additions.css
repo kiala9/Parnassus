@@ -259,29 +259,43 @@
 .aw-body{
   flex:1;display:grid;
   grid-template-columns:1.4fr 1fr;
+  gap:0 8px;
   min-height:0;overflow:hidden;
+  padding:8px 0;
 }
 @media (max-width:1100px){
   .aw-body{grid-template-columns:1fr;grid-template-rows:1fr auto}
 }
 
 .aw-draft-viewer{
-  overflow-y:auto;padding:18px 28px;
-  border-right:1px solid var(--border-subtle);
+  position:relative;
+  overflow:hidden;
+  background:transparent;
+  border:1px solid var(--glass-border);border-radius:var(--r-lg);
+  margin:0 0 16px 20px;
+  box-shadow:var(--glass-shadow),
+    inset 0 1px 0 var(--glass-hi),inset 0 -1px 0 var(--glass-lo);
 }
-/* Inner flow container for the section list. The .aw-draft-viewer parent
-   already owns the scroll + padding, so this only stacks the SectionPanels
-   (which self-space via .aw-section margins) — no nested scroll/padding. */
-.aw-draft-viewer-scroll{display:flex;flex-direction:column}
-.aw-section{margin-bottom:18px}
+.aw-draft-viewer::before{
+  content:'';position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;
+  background:var(--glass-bg);
+  -webkit-backdrop-filter:blur(28px) saturate(1.8);backdrop-filter:blur(28px) saturate(1.8);
+}
+.aw-draft-viewer-scroll{
+  position:relative;z-index:1;
+  display:flex;flex-direction:column;
+  overflow-y:auto;padding:18px 24px;
+  height:100%;
+}
+.aw-section{margin-bottom:24px}
 .aw-section:last-child{margin-bottom:8px}
 .aw-section-title{
   font:600 10.5px var(--font-sans);color:var(--text-3);
   text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;
 }
 .aw-section-content{
-  background:var(--color-panel);border:1px solid var(--border);border-radius:var(--r-sm);
-  padding:12px 14px;font:400 13px/1.65 var(--font-sans);color:var(--text-1);
+  background:var(--glass-bg-inset);border:1px solid var(--glass-border-dim);border-radius:var(--r-md);
+  padding:16px 20px;font:400 13.5px/1.85 var(--font-sans);color:var(--text-1);
   overflow-x:auto;
 }
 .aw-section-content > *:first-child{margin-top:0}
@@ -294,9 +308,9 @@
 .aw-section-content h2{font-size:14px}
 .aw-section-content h3{font-size:13px;color:var(--brand);letter-spacing:.02em}
 .aw-section-content h4{font-size:12.5px;color:var(--text-2)}
-.aw-section-content p{margin:6px 0;color:var(--text-1)}
+.aw-section-content p{margin:12px 0;color:var(--text-1);text-indent:2em}
 .aw-section-content ul,
-.aw-section-content ol{margin:6px 0;padding-left:22px;color:var(--text-1)}
+.aw-section-content ol{margin:12px 0;padding-left:22px;color:var(--text-1)}
 .aw-section-content li{margin:2px 0}
 .aw-section-content strong{color:var(--text-1);font-weight:600}
 .aw-section-content em{color:var(--text-2);font-style:italic}
