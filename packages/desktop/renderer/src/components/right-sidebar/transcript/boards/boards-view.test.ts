@@ -181,14 +181,14 @@ describe('boards-view routing + stale + camera', () => {
     expect(view.review.audits[0]).toMatchObject({ againstAttemptId: 'attempt-000001', stale: true })
   })
 
-  it('keeps legacy audits without attemptId detached', () => {
+  it('binds legacy audits without attemptId to the latest committed attempt by event order', () => {
     const view = reduceBoardsView([
       stage(0, 'writing', 'writer'),
       stageExited(1, 'writing'),
       audit(2),
     ], META)
 
-    expect(view.review.audits[0]).toMatchObject({ againstAttemptId: null, stale: false })
+    expect(view.review.audits[0]).toMatchObject({ againstAttemptId: 'legacy-stage-1', stale: false })
   })
 
   it('camera hint follows the owning board of the latest content stage', () => {

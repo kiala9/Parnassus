@@ -72,7 +72,7 @@ export interface ReviewAuditCard {
   /** Reduce-position ordinal — timeline ordering key + React key (see StageBlock.t). */
   seq: number
   report: AuditReport
-  /** Head attempt at the moment the report landed (null in legacy runs). */
+  /** Audited attempt if explicit or inferable from event order; null when unknown. */
   againstAttemptId: string | null
   /** True when a newer head exists than the one this report was made against. */
   stale: boolean
@@ -249,13 +249,24 @@ function failLegacyAttempt(
   attempts[idx] = { ...prev, status: 'failed', reason }
 }
 
+function isMaxRoundsNoFinishReason(reason: string): boolean {
+  return /(?:max[_ -]?rounds|轮内).*finish_revision/i.test(reason)
+    || /finish_revision.*(?:max[_ -]?rounds|轮内)/i.test(reason)
+}
+
 export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMeta): BoardsView {
   const view = emptyView(meta)
   const legacy = !events.some((e) => e.type === 'draft-attempt')
   view.prose.legacy = legacy
+  const attemptsWithEditOps = new Set<string>()
+  for (const ev of events) {
+    if (ev.type === 'edit-op') attemptsWithEditOps.add(ev.attemptId)
+  }
 
   const attemptIndex = new Map<string, number>()
+  const fallbackParentByAttemptId = new Map<string, string>()
   let headAttemptId: string | null = null
+  let lastCommittedAttemptId: string | null = null
   let streamingAttemptId: string | null = null
 
   let curPlanIdx = -1
@@ -263,6 +274,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
   const planTextBuf = new Map<number, string>()
   const reviewTextBuf = new Map<number, string>()
   const proseAttemptTextBuf = new Map<string, string>()
+  let pendingWriterTextBuf = ''
 
   let legacyStageCounter = 0
   let activeLegacyAttemptId: string | null = null
@@ -332,12 +344,24 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
     ord += 1
     switch (ev.type) {
       case 'draft-attempt': {
+        const shouldCommitFailedEditAttempt =
+          ev.status === 'failed'
+          && attemptsWithEditOps.has(ev.attemptId)
+          && isMaxRoundsNoFinishReason(ev.reason)
+        const effectiveStatus = shouldCommitFailedEditAttempt ? 'committed' : ev.status
         const existingIdx = attemptIndex.get(ev.attemptId)
         const label =
           existingIdx !== undefined
             ? view.prose.attempts[existingIdx]!.label
             : `稿${view.prose.attempts.length + 1}`
-        const node = draftAttemptNode(ev, label)
+        let node = draftAttemptNode(ev, label)
+        if (shouldCommitFailedEditAttempt) {
+          const { reason: _reason, ...committedNode } = node
+          node = { ...committedNode, status: 'committed' }
+          if (ev.parentAttemptId !== undefined) {
+            fallbackParentByAttemptId.set(ev.attemptId, ev.parentAttemptId)
+          }
+        }
 
         if (existingIdx !== undefined) {
           view.prose.attempts[existingIdx] = node
@@ -346,14 +370,25 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
           view.prose.attempts.push(node)
         }
 
-        if (ev.status === 'working' && ev.stage === 'writing') {
+        if (effectiveStatus === 'working' && ev.stage === 'writing') {
           streamingAttemptId = ev.attemptId
-        } else if (ev.attemptId === streamingAttemptId && ev.status !== 'working') {
+        } else if (ev.attemptId === streamingAttemptId && effectiveStatus !== 'working') {
           streamingAttemptId = null
         }
 
-        if (ev.status === 'committed') {
+        if (
+          effectiveStatus === 'committed'
+          && ev.agent === 'writer'
+          && ev.stage === 'writing'
+          && pendingWriterTextBuf.length > 0
+        ) {
+          proseAttemptTextBuf.set(ev.attemptId, pendingWriterTextBuf + (proseAttemptTextBuf.get(ev.attemptId) ?? ''))
+          pendingWriterTextBuf = ''
+        }
+
+        if (effectiveStatus === 'committed') {
           headAttemptId = ev.attemptId
+          lastCommittedAttemptId = ev.attemptId
         }
         break
       }
@@ -436,6 +471,11 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
               streamingAttemptId,
               (proseAttemptTextBuf.get(streamingAttemptId) ?? '') + ev.text,
             )
+          } else if (!legacy && ev.stage === 'writing') {
+            // Some pre-fix DraftStore archives streamed the writer text before
+            // the writer draft-attempt lifecycle event. Keep that text so old
+            // rescued attempts can safely fall back to their parent prose.
+            pendingWriterTextBuf += ev.text
           }
         }
         break
@@ -453,6 +493,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
             const prev = view.prose.attempts[idx]!
             view.prose.attempts[idx] = { ...prev, status: 'committed' }
             headAttemptId = activeLegacyAttemptId
+            lastCommittedAttemptId = activeLegacyAttemptId
           }
           appendAttemptText(view.prose.attemptText, activeLegacyAttemptId, legacyTextBuf.get(activeLegacyAttemptId) ?? '')
           lastClosedLegacyAttemptId = activeLegacyAttemptId
@@ -468,7 +509,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
         view.review.audits.push({
           seq: ord,
           report: ev.report,
-          againstAttemptId: auditAttemptId ?? (legacy ? null : headAttemptId),
+          againstAttemptId: auditAttemptId ?? lastCommittedAttemptId,
           stale: false,
         })
         break
@@ -542,6 +583,13 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
   }
   for (const [attemptId, buf] of proseAttemptTextBuf) {
     appendAttemptText(view.prose.attemptText, attemptId, buf)
+  }
+  for (const [attemptId, parentAttemptId] of fallbackParentByAttemptId) {
+    if (view.prose.attemptText[attemptId] !== undefined) continue
+    const parentLines = view.prose.attemptText[parentAttemptId]
+    if (parentLines !== undefined) {
+      view.prose.attemptText[attemptId] = [...parentLines]
+    }
   }
   if (legacy && activeLegacyAttemptId !== null) {
     appendAttemptText(view.prose.attemptText, activeLegacyAttemptId, legacyTextBuf.get(activeLegacyAttemptId) ?? '')

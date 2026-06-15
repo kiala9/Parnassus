@@ -14,12 +14,22 @@ const RUN_DIR = path.resolve(
   HERE,
   '../../../../../../../../test-fixtures/.swarm/runs/a87b56af-f6ef-450d-91a1-d3fa3ce8802b',
 )
+const LEGACY_ATTEMPT_RUN_DIR = path.resolve(
+  HERE,
+  '../../../../../../../../test-fixtures/1/.swarm/runs/9b91a94d-a821-41f8-9804-0e56fe7202dd',
+)
+
+function readRun(runDir: string): { events: RunArchiveEvent[]; meta: RunMeta } {
+  return {
+    events: readFileSync(path.join(runDir, 'events.jsonl'), 'utf-8')
+      .split('\n').filter(Boolean).map((l) => JSON.parse(l) as RunArchiveEvent),
+    meta: JSON.parse(readFileSync(path.join(runDir, 'meta.json'), 'utf-8')) as RunMeta,
+  }
+}
 
 describe.skipIf(!existsSync(RUN_DIR))('boards-view legacy replay (real archive)', () => {
   it('synthesizes one rail node per content writing/revising stage, no edit cards', () => {
-    const events = readFileSync(path.join(RUN_DIR, 'events.jsonl'), 'utf-8')
-      .split('\n').filter(Boolean).map((l) => JSON.parse(l) as RunArchiveEvent)
-    const meta = JSON.parse(readFileSync(path.join(RUN_DIR, 'meta.json'), 'utf-8')) as RunMeta
+    const { events, meta } = readRun(RUN_DIR)
 
     const view = reduceBoardsView(events, meta)
 
@@ -42,6 +52,39 @@ describe.skipIf(!existsSync(RUN_DIR))('boards-view legacy replay (real archive)'
       expect(view.prose.attemptText[a.attemptId]?.length ?? 0).toBeGreaterThanOrEqual(0)
     }
     expect(view.review.audits.length).toBeGreaterThanOrEqual(8)
-    expect(view.review.audits.every((c) => c.againstAttemptId === null && c.stale === false)).toBe(true)
+    expect(view.review.audits[0]).toMatchObject({
+      againstAttemptId: 'legacy-stage-1',
+      report: { overallScore: 80 },
+      stale: true,
+    })
+  })
+})
+
+describe.skipIf(!existsSync(LEGACY_ATTEMPT_RUN_DIR))('boards-view legacy attempt fallback (real archive)', () => {
+  it('treats max-rounds edit-op failures as committed and binds implicit audits by event order', () => {
+    const { events, meta } = readRun(LEGACY_ATTEMPT_RUN_DIR)
+
+    const view = reduceBoardsView(events, meta)
+
+    const attempt2 = view.prose.attempts.find((a) => a.attemptId === 'attempt-000002')
+    expect(attempt2).toMatchObject({
+      attemptId: 'attempt-000002',
+      status: 'committed',
+      parentAttemptId: 'attempt-000001',
+    })
+    expect(attempt2?.reason).toBeUndefined()
+    expect(view.prose.editOps['attempt-000002']).toHaveLength(8)
+    expect(view.prose.attemptText['attempt-000002']).toEqual(view.prose.attemptText['attempt-000001'])
+    expect(view.prose.attemptText['attempt-000002']?.length ?? 0).toBeGreaterThan(0)
+
+    expect(view.review.audits.map((a) => a.report.overallScore)).toEqual([87, 93, 93, 88, 90, 90])
+    expect(view.review.audits[0]).toMatchObject({
+      againstAttemptId: 'attempt-000001',
+      report: { overallScore: 87 },
+    })
+    expect(view.review.audits[1]).toMatchObject({
+      againstAttemptId: 'attempt-000002',
+      report: { overallScore: 93 },
+    })
   })
 })
