@@ -53,6 +53,7 @@ type DraftAttemptEvent = Extract<RunArchiveEvent, { type: 'draft-attempt' }>
 type EditOpInput = Omit<EditOpEvent, 'type' | 't' | 'runId' | 'seq'>
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never
 type DraftAttemptInput = DistributiveOmit<DraftAttemptEvent, 'type' | 't' | 'runId' | 'seq'>
+type AuditReportInput = { readonly attemptId?: string }
 
 function buildDraftAttemptEvent(
   input: DraftAttemptInput,
@@ -97,6 +98,7 @@ export class RunRecorder {
   private recordingComplete = true
   private store: RunArchiveStore
   private pendingPhaseMirror: { phase: string; seq: number } | null = null
+  private latestCommittedDraftAttemptId: string | undefined
 
   constructor(options: RunRecorderOptions) {
     this.o = {
@@ -181,13 +183,20 @@ export class RunRecorder {
     })
   }
 
-  auditReport(report: AuditReport): void {
+  auditReport(report: AuditReport, input: AuditReportInput = {}): void {
     this.flush()
-    const event = this.appendSequenced({ type: 'audit-report', t: this.rel(), report })
+    const attemptId = input.attemptId ?? this.latestCommittedDraftAttemptId
+    const event = this.appendSequenced({
+      type: 'audit-report',
+      t: this.rel(),
+      report,
+      ...(attemptId !== undefined ? { attemptId } : {}),
+    })
     this.safeBroadcast('event:pipeline-audit-report', {
       runId: this.o.runId,
       report,
       seq: event.seq,
+      ...(event.attemptId !== undefined ? { attemptId: event.attemptId } : {}),
     })
   }
 
@@ -284,6 +293,9 @@ export class RunRecorder {
       seq,
     })
     this.append(event)
+    if (event.status === 'committed') {
+      this.latestCommittedDraftAttemptId = event.attemptId
+    }
     this.safeBroadcast('event:pipeline-draft-attempt', {
       runId: this.o.runId,
       chapter: event.chapter,

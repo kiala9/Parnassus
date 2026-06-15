@@ -93,6 +93,7 @@ import {
 import {
   DraftCasError,
   type DraftStore,
+  type DraftRevisionWorkspace,
   type PinnedDraft,
 } from "../draft/draft-store.js";
 import {
@@ -2416,13 +2417,52 @@ export class Pipeline {
         reason,
       },
     });
+    const issueIdsWithAppliedEdits = (): string[] => {
+      const seen = new Set<string>();
+      for (const edit of scratch.applied) {
+        for (const issueId of edit.operation.issueIds) {
+          if (issueIds.includes(issueId)) seen.add(issueId);
+        }
+      }
+      return [...seen];
+    };
 
     if (toolLoop === undefined || toolLoop.status !== "finished") {
       const reason = typeof toolLoop?.reason === "string"
         ? toolLoop.reason
         : "reviser tool loop did not finish";
-      failClosed(reason, "failed");
-      return unresolvedOutput(reason);
+      const evidencedIssueIds = issueIdsWithAppliedEdits();
+      if (evidencedIssueIds.length === 0) {
+        failClosed(reason, "failed");
+        return unresolvedOutput(reason);
+      }
+      const guard = evaluateDraftRevisionGuard({
+        parent: head,
+        finalText: scratch.text,
+        selectedIssues: issues,
+        fixedIssueIds: evidencedIssueIds,
+        appliedEdits: scratch.applied,
+        mode: isBroaderRewriteMode(mode) ? "broad-rewrite" : "issue-bundle",
+      });
+      if (guard.status === "failed") {
+        const guardReason = guard.errors
+          .map((entry) => `${entry.code}: ${entry.detail}`)
+          .join("; ");
+        failClosed(guardReason, "failed");
+        return unresolvedOutput(guardReason);
+      }
+      return this.publishDraftStoreRevision({
+        store,
+        workspace,
+        head,
+        scratch,
+        chapter,
+        issueIds,
+        acceptedIssueIds: guard.acceptedIssueIds,
+        resultRecord,
+        unresolvedOutput,
+        failClosed,
+      });
     }
 
     // 4. Deterministic guard before publish (spec §9).
@@ -2447,6 +2487,44 @@ export class Pipeline {
     }
 
     // 5. Atomic CAS publish.
+    return this.publishDraftStoreRevision({
+      store,
+      workspace,
+      head,
+      scratch,
+      chapter,
+      issueIds,
+      acceptedIssueIds: guard.acceptedIssueIds,
+      resultRecord,
+      unresolvedOutput,
+      failClosed,
+    });
+  }
+
+  private publishDraftStoreRevision(args: {
+    readonly store: DraftStore;
+    readonly workspace: DraftRevisionWorkspace;
+    readonly head: PinnedDraft;
+    readonly scratch: DraftEditScratch;
+    readonly chapter: number;
+    readonly issueIds: readonly string[];
+    readonly acceptedIssueIds: readonly string[];
+    readonly resultRecord: Record<string, unknown>;
+    readonly unresolvedOutput: (reason: string) => unknown;
+    readonly failClosed: (reason: string, status: "failed" | "aborted") => void;
+  }): unknown {
+    const {
+      store,
+      workspace,
+      head,
+      scratch,
+      chapter,
+      issueIds,
+      acceptedIssueIds,
+      resultRecord,
+      unresolvedOutput,
+      failClosed,
+    } = args;
     let published: PinnedDraft;
     try {
       published = store.publishRevisionAttempt({
@@ -2490,7 +2568,7 @@ export class Pipeline {
     return {
       ...resultRecord,
       revisedText: published.text,
-      fixedIssueIds: guard.acceptedIssueIds,
+      fixedIssueIds: acceptedIssueIds,
     };
   }
 

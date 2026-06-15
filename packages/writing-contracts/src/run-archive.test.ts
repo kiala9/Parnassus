@@ -74,6 +74,37 @@ describe("RunArchiveEvent", () => {
     expect((editOp as { seq?: number }).seq).toBeUndefined();
   });
 
+  it("preserves audited draft attempt id on audit-report events while accepting legacy reports", () => {
+    const report = {
+      reportId: "audit-1",
+      generatedAt: "2026-06-10T00:00:00Z",
+      chapter: 12,
+      passed: true,
+      issues: [],
+      summary: "ok",
+      generatedBy: {
+        agent: { name: "auditor", version: "0.0.1" },
+        promptRef: { agent: "auditor", version: "0.0.1", language: "zh", domain: "webnovel" },
+        model: "mock-model",
+        provider: "mock",
+      },
+    };
+    const withAttemptId = RunArchiveEventSchema.parse({
+      type: "audit-report",
+      t: 500,
+      attemptId: "attempt-reviser-1",
+      report,
+    });
+    expect((withAttemptId as { attemptId?: string }).attemptId).toBe("attempt-reviser-1");
+
+    const legacy = RunArchiveEventSchema.parse({
+      type: "audit-report",
+      t: 501,
+      report,
+    });
+    expect((legacy as { attemptId?: string }).attemptId).toBeUndefined();
+  });
+
   it("rejects an unknown event type", () => {
     expect(() => RunArchiveEventSchema.parse({ type: "bogus", t: 0 })).toThrow();
   });

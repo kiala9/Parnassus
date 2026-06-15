@@ -116,7 +116,9 @@ function makeProposal(chapter: number) {
 }
 
 /** Reviser stub: applies one valid edit + finish through ctx.toolHost. */
-function toolLoopReviser(behavior: "success" | "guard-violation" | "loop-failed" | "abort"): AgentHandler {
+function toolLoopReviser(
+  behavior: "success" | "guard-violation" | "loop-failed" | "edit-without-finish" | "abort",
+): AgentHandler {
   return {
     name: "reviser",
     invoke: async (_input: unknown, ctx: AgentContext) => {
@@ -135,6 +137,37 @@ function toolLoopReviser(behavior: "success" | "guard-violation" | "loop-failed"
           notes: [],
           rawResponse: "我直接给你整章正文……",
           toolLoop: { status: "failed", code: "no_tool_calls", reason: "纯文本回复", rounds: 1, rawResponse: "" },
+        };
+      }
+      if (behavior === "edit-without-finish") {
+        const start = host.draft.text.indexOf(FIXED_SEGMENT);
+        const result = await host.executeTool({
+          id: "call-1",
+          name: "replace_range",
+          arguments: {
+            baselineRevision: host.draft.revision,
+            charStart: start,
+            charEnd: start + FIXED_SEGMENT.length,
+            oldText: FIXED_SEGMENT,
+            newText: REPLACEMENT,
+            issueIds: ["i1"],
+            summary: "收紧第二段",
+          },
+        } as never);
+        if (!result.ok) throw new Error(`test edit failed: ${result.content}`);
+        return {
+          mode: "polish",
+          fixedIssueIds: [],
+          revisedText: host.draft.text,
+          notes: [],
+          rawResponse: "",
+          toolLoop: {
+            status: "failed",
+            code: "max_rounds",
+            reason: "模型在 5 轮内未调用 finish_revision",
+            rounds: 5,
+            rawResponse: "",
+          },
         };
       }
       const newText = behavior === "guard-violation" ? "" : REPLACEMENT;
@@ -359,6 +392,38 @@ describe("Pipeline draft attempts (Ship 5)", () => {
     const failedAttempt = h.draftStore.listAttempts(1).find((a) => a.status === "failed");
     expect(failedAttempt?.failureReason).toContain("纯文本回复");
     expect(events).toContainEqual(expect.objectContaining({ kind: "draft-attempt", status: "failed" }));
+  });
+
+  it("revise(tool path) max rounds after evidenced edits → publishes committed attempt", async () => {
+    const h = buildHarness();
+    registerChain(h, toolLoopReviser("edit-without-finish"));
+    const { pipe, events } = buildPipeline(h);
+    await driveToAwaitingDecisions(pipe);
+
+    const out = (await pipe.revise({
+      mode: "polish",
+      issues: [buildIssue("i1")],
+      chapterText: WRITER_TEXT,
+    })) as { revisedText: string; fixedIssueIds: readonly string[] };
+
+    const expectedText = WRITER_TEXT.replace(FIXED_SEGMENT, REPLACEMENT);
+    expect(out.revisedText).toBe(expectedText);
+    expect(out.fixedIssueIds).toEqual(["i1"]);
+    expect(h.draftStore.pinHead(1).text).toBe(expectedText);
+    expect(events).toContainEqual(expect.objectContaining({
+      kind: "draft-attempt",
+      agent: "reviser",
+      stage: "revising",
+      status: "committed",
+      issueIds: ["i1"],
+    }));
+    expect(events).not.toContainEqual(expect.objectContaining({
+      kind: "draft-attempt",
+      agent: "reviser",
+      stage: "revising",
+      status: "failed",
+      reason: expect.stringContaining("finish_revision"),
+    }));
   });
 
   it("revise(tool path) user abort → attempt aborted + PipelineAbortError rethrown", async () => {

@@ -1324,6 +1324,7 @@ export interface RendererEvents {
   'event:pipeline-audit-report': {
     runId: string
     report: AuditReport
+    attemptId?: string
     seq?: number
   }
 

@@ -107,6 +107,7 @@ describe('P6-3a IPC contract', () => {
     expectTypeOf<RendererEvents['event:pipeline-audit-report']>().toMatchTypeOf<{
       runId: string
       report: unknown
+      attemptId?: string
       seq?: number
     }>()
     expectTypeOf<RendererEvents['event:stage-released']>().toMatchTypeOf<{

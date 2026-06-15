@@ -223,9 +223,37 @@ describe('RunRecorder', () => {
   it('auditReport writes archive event and broadcasts live audit report', () => {
     const { store, broadcasts, rec } = setup()
     rec.begin()
+    rec.auditReport(auditReport, { attemptId: 'attempt-reviser-1' })
+    expect(store.readEvents('r1').find((e) => e.type === 'audit-report')).toMatchObject({
+      attemptId: 'attempt-reviser-1',
+    })
+    expect(broadcasts.find((b) => b.channel === 'event:pipeline-audit-report')).toMatchObject({
+      payload: expect.objectContaining({ attemptId: 'attempt-reviser-1' }),
+    })
+  })
+
+  it('auditReport defaults to latest committed draft attempt id', () => {
+    const { store, broadcasts, rec } = setup()
+    rec.begin()
+    rec.draftAttempt({
+      chapter: 12,
+      attemptId: 'attempt-writer-1',
+      revision: 'sha256:writer',
+      agent: 'writer',
+      stage: 'writing',
+      status: 'committed',
+      issueIds: [],
+    })
+
     rec.auditReport(auditReport)
-    expect(store.readEvents('r1').some((e) => e.type === 'audit-report')).toBe(true)
-    expect(broadcasts.some((b) => b.channel === 'event:pipeline-audit-report')).toBe(true)
+
+    expect(store.readEvents('r1').find((e) => e.type === 'audit-report')).toMatchObject({
+      attemptId: 'attempt-writer-1',
+    })
+    const auditBroadcasts = broadcasts.filter((b) => b.channel === 'event:pipeline-audit-report')
+    expect(auditBroadcasts[auditBroadcasts.length - 1]).toMatchObject({
+      payload: expect.objectContaining({ attemptId: 'attempt-writer-1' }),
+    })
   })
 
   it("checkpoint writes a checkpoint-written event and persists the product", () => {

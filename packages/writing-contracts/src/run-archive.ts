@@ -224,6 +224,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     ...ArchiveSeqField,
     type: z.literal("audit-report"),
     t: z.number().int().nonnegative(),
+    attemptId: z.string().optional(),
     report: AuditReportSchema,
   }),
   z.object({
