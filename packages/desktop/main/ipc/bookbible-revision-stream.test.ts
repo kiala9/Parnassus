@@ -12,6 +12,8 @@ import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type { BookBibleDraft, MarkerIssue, RendererEvents } from '../../shared/ipc-contract'
 import {
   acceptBookBibleRevision,
+  executeRevisionReadTool,
+  extractAnchorContext,
   startBookBibleBatchRevision,
   startBookBibleRevisionStream,
   stopBookBibleRevisionStream,
@@ -118,6 +120,69 @@ function makeDeps(root: string, runtime: AgentRuntime): TestRevisionStreamDeps {
   }
 }
 
+describe('bookbible revision targeted context helpers', () => {
+  it('extracts anchor context at section start and end', () => {
+    const startText = '锚点文本。后文第一句。后文第二句。'
+    const start = extractAnchorContext(startText, 0, '锚点文本'.length, 300)
+    expect(start.before).toBe('')
+    expect(start.anchor).toBe('锚点文本')
+    expect(start.after).toContain('后文第一句')
+    expect(start.contextStart).toBe(0)
+
+    const endText = '前文第一句。前文第二句。锚点文本'
+    const anchorStart = endText.indexOf('锚点文本')
+    const end = extractAnchorContext(endText, anchorStart, endText.length, 300)
+    expect(end.before).toContain('前文第二句')
+    expect(end.anchor).toBe('锚点文本')
+    expect(end.after).toBe('')
+    expect(end.contextEnd).toBe(endText.length)
+  })
+
+  it('keeps short sections whole when the context window exceeds the section', () => {
+    const text = '前文。锚点文本。后文。'
+    const anchorStart = text.indexOf('锚点文本')
+    const anchorEnd = anchorStart + '锚点文本'.length
+    const context = extractAnchorContext(text, anchorStart, anchorEnd, 300)
+
+    expect(context.contextStart).toBe(0)
+    expect(context.contextEnd).toBe(text.length)
+    expect(context.before).toBe('前文。')
+    expect(context.after).toBe('。后文。')
+  })
+
+  it('clips context on sentence boundaries inside the requested window', () => {
+    const farBefore = '前'.repeat(80)
+    const farAfter = '后'.repeat(80)
+    const text = `${farBefore}。近前句。锚点文本。近后句。${farAfter}`
+    const anchorStart = text.indexOf('锚点文本')
+    const anchorEnd = anchorStart + '锚点文本'.length
+    const context = extractAnchorContext(text, anchorStart, anchorEnd, 30)
+
+    expect(context.before).toBe('近前句。')
+    expect(context.anchor).toBe('锚点文本')
+    expect(context.after).toBe('。近后句。')
+  })
+
+  it('read_full_section returns the full short section with a single anchored region', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const text = '前文。锚点文本。后文。'
+    const anchorStart = text.indexOf('锚点文本')
+    const anchorEnd = anchorStart + '锚点文本'.length
+
+    const result = executeRevisionReadTool('read_full_section', {}, {
+      sectionText: text,
+      anchorRange: { start: anchorStart, end: anchorEnd },
+    })
+
+    expect(result).toContain('前文。')
+    expect(result).toContain('锚点文本')
+    expect(result).toContain('。后文。')
+    expect((result.match(/<<<ANCHOR_START>>>/g) ?? [])).toHaveLength(1)
+    expect(warn).toHaveBeenCalledOnce()
+    warn.mockRestore()
+  })
+})
+
 describe('bookbible revision stream runner', () => {
   let tmpRoot: string
 
@@ -130,7 +195,25 @@ describe('bookbible revision stream runner', () => {
   })
 
   it('streams a single issue through the reviser route and buffers the completed candidate', async () => {
-    bookBibleDraftStore.write(tmpRoot, makeDraft([issue({ id: 'issue-1' })]))
+    const roles = '开头文本。角色旧文本。结尾文本。'
+    bookBibleDraftStore.write(tmpRoot, makeDraft([
+      issue({
+        id: 'issue-1',
+        evidence: '角色旧文本',
+        anchor: {
+          matchQuality: 'exact',
+          charStart: roles.indexOf('角色旧文本'),
+          charEnd: roles.indexOf('角色旧文本') + '角色旧文本'.length,
+        },
+      }),
+    ]))
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)
+    if (!draft?.revisions?.[0]) throw new Error('draft setup failed')
+    bookBibleDraftStore.write(tmpRoot, {
+      ...draft,
+      architectOutput: content({ roles }),
+      revisions: [{ ...draft.revisions[0], content: content({ roles }) }],
+    })
     const capturedRequests: AgentRuntimeRequest[] = []
     const runtime = runtimeWithStream(async (req, callbacks) => {
       capturedRequests.push(req)
@@ -160,8 +243,9 @@ describe('bookbible revision stream runner', () => {
       route: expect.objectContaining({ model: 'reviser-model' }),
     })
     expect(capturedRequest!.messages[1]?.content).toContain(
-      'Fix this issue in following text:',
+      '<<<ANCHOR_START>>>',
     )
+    expect(capturedRequest!.messages[1]?.content).not.toContain('Fix this issue in following text:')
     expect(deps.calls).toContainEqual([
       'event:bookbible-revision-delta',
       {
@@ -182,14 +266,98 @@ describe('bookbible revision stream runner', () => {
       },
     ])
     expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
-    expect(deps.revisionCandidates.get('stream-1')?.content).toBe('新角色')
+    expect(deps.revisionCandidates.get('stream-1')?.content).toBe('开头文本。新角色。结尾文本。')
 
     acceptBookBibleRevision({
       bookId: 'book-1',
       draftIndex: 1,
       streamId: 'stream-1',
     }, deps)
-    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.roles).toBe('新角色')
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.roles).toBe('开头文本。新角色。结尾文本。')
+  })
+
+  it('lets the model read surrounding context before streaming the final replacement', async () => {
+    const farBefore = '前'.repeat(420)
+    const farAfter = '后'.repeat(420)
+    const roles = `${farBefore}。近前句。角色旧文本。近后句。${farAfter}`
+    const anchorStart = roles.indexOf('角色旧文本')
+    const anchorEnd = anchorStart + '角色旧文本'.length
+    bookBibleDraftStore.write(tmpRoot, makeDraft([
+      issue({
+        id: 'issue-1',
+        evidence: '角色旧文本',
+        anchor: { matchQuality: 'exact', charStart: anchorStart, charEnd: anchorEnd },
+      }),
+    ]))
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)
+    if (!draft?.revisions?.[0]) throw new Error('draft setup failed')
+    bookBibleDraftStore.write(tmpRoot, {
+      ...draft,
+      architectOutput: content({ roles }),
+      revisions: [{ ...draft.revisions[0], content: content({ roles }) }],
+    })
+    const capturedRequests: AgentRuntimeRequest[] = []
+    let calls = 0
+    const runtime = runtimeWithStream(async (req, callbacks) => {
+      calls += 1
+      capturedRequests.push(req)
+      if (calls === 1) {
+        callbacks.onTextDelta?.('需要更多上下文')
+        return {
+          content: '',
+          sessionId: 's1',
+          toolCalls: [{
+            type: 'toolCall',
+            id: 'tool-1',
+            name: 'read_surrounding',
+            arguments: { direction: 'both', chars: 40 },
+          }],
+        }
+      }
+      callbacks.onTextDelta?.('新角色')
+      return { content: '新角色', sessionId: 's2' }
+    })
+    const deps = makeDeps(tmpRoot, runtime)
+
+    const result = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await result.done
+
+    expect(capturedRequests).toHaveLength(2)
+    expect(capturedRequests[0]!.tools?.map((tool) => tool.name)).toEqual([
+      'read_surrounding',
+      'read_full_section',
+    ])
+    const initialPrompt = capturedRequests[0]!.messages[1]?.content ?? ''
+    expect(initialPrompt).toContain('<<<ANCHOR_START>>>')
+    expect(initialPrompt).toContain('近前句')
+    expect(initialPrompt).toContain('近后句')
+    expect(initialPrompt).not.toContain(farBefore)
+    expect(initialPrompt).not.toContain(farAfter)
+    const secondPrompt = capturedRequests[1]!.messages.at(-1)?.content ?? ''
+    expect(secondPrompt).toContain('[tool read_surrounding result]')
+    expect(secondPrompt).toContain('<<<ANCHOR_START>>>')
+    expect(deps.calls.filter(([channel]) => channel === 'event:bookbible-revision-delta')).toEqual([
+      [
+        'event:bookbible-revision-delta',
+        {
+          streamId: 'stream-1',
+          issueId: 'issue-1',
+          section: 'roles',
+          delta: '新角色',
+          charIndex: 0,
+        },
+      ],
+    ])
+    expect(deps.revisionCandidates.get('stream-1')?.content).toBe(
+      `${farBefore}。近前句。新角色。近后句。${farAfter}`,
+    )
   })
 
   it('runs batch issues sequentially and reuses the buffered section candidate for the next issue', async () => {
