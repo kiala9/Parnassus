@@ -298,6 +298,34 @@ function renderBody({
       </div>
     )
   }
+  // Markdown sections with markers stay on the annotation CM6 even while
+  // editing — bug from user testing: textarea path dropped the marker
+  // highlights + cards the moment the user clicked the edit pencil,
+  // defeating the "see the issue, fix it in place" UX. Editable CM6 keeps
+  // decorations live; livePreview reveals the syntax on the cursor line
+  // so typing markdown still feels normal.
+  if (isMarkdown && hasAnnotatable && (annotationMode || isEditing)) {
+    const liveValue = isEditing && editValue !== null ? editValue : value
+    return (
+      <div className="aw-section-annotation">
+        <SectionAnnotationEditor
+          value={liveValue}
+          editable={isEditing && !effDisabled}
+          {...(isEditing
+            ? { onChange: (next: string) => onEditChange(field, next) }
+            : {})}
+          issues={issues}
+          scrollRequest={scrollRequest}
+          streamRegion={streamRegion}
+          livePreview
+          renderIssueCard={renderIssueCard}
+        />
+        {sectionStatus === 'partial' && (
+          <span className="aw-section-partial-label">(未完成)</span>
+        )}
+      </div>
+    )
+  }
   if (isEditing && editValue !== null) {
     return (
       <textarea

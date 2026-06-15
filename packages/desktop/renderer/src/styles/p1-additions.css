@@ -3741,3 +3741,19 @@
 .aw-bookrules-form-stale-hint{
   font:400 11.5px var(--font-sans);color:var(--text-4);
 }
+
+/* ── Live-preview pipe-table styling ──────────────────────────── */
+.aw-cm-host .cm-lp-table-row{
+  font-family:var(--font-mono, ui-monospace, monospace);
+  font-size:13px;
+  letter-spacing:0;
+  white-space:pre;
+}
+.aw-cm-host .cm-lp-table-row::first-letter,
+.aw-cm-host .cm-lp-table-row{
+  background:rgba(255,255,255,.02);
+}
+.aw-cm-host .cm-lp-table-separator{
+  color:var(--text-4);
+  border-bottom:1px solid var(--border-subtle);
+}

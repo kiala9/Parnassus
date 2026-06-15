@@ -30,10 +30,38 @@ function buildDecorations(view: EditorView): DecorationSet {
     const endLine = view.state.doc.lineAt(to).number
 
     for (let l = startLine; l <= endLine; l++) {
-      if (l === cursorLine) continue
-
       const line = view.state.doc.line(l)
       const text = line.text
+
+      // Pipe-table styling — applied independent of the cursor-skip
+      // rule because a font shift on the cursor line would knock the
+      // column alignment out of sync with the surrounding rows. A line
+      // counts as a table row when it starts with `|` (after leading
+      // whitespace) AND contains at least one more `|`. The separator
+      // row gets an extra class so CSS can fade or under-line it.
+      const trimmed = text.trimStart()
+      const isPipeRow =
+        trimmed.startsWith('|') &&
+        trimmed.indexOf('|', 1) !== -1
+      if (isPipeRow) {
+        const isSeparator = /^\s*\|\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/.test(
+          text,
+        )
+        const cls = isSeparator
+          ? 'cm-lp-table-row cm-lp-table-separator'
+          : 'cm-lp-table-row'
+        decorations.push({
+          from: line.from,
+          to: line.from,
+          dec: Decoration.line({ class: cls }),
+        })
+        // Don't run any of the inline-token logic on table rows — bold/
+        // italic regexes don't naturally appear in cell text and we don't
+        // want to mangle column widths.
+        continue
+      }
+
+      if (l === cursorLine) continue
 
       // Headings
       const headingMatch = text.match(/^(#{1,6})\s+(.*)$/)
