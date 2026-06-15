@@ -32,6 +32,8 @@ function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
 
 export interface AuditPanelProps {
   draft: BookBibleDraftWithDiff
+  /** UI-selected revision; audit/marker state reads from this revision. */
+  activeRevision?: number
   running: boolean
   runningLabel: string | null
   onReauditDraft?: (() => void) | undefined
@@ -48,6 +50,7 @@ export interface AuditPanelProps {
 
 export function AuditPanel({
   draft,
+  activeRevision: activeRevisionProp,
   running,
   runningLabel,
   onReauditDraft,
@@ -55,12 +58,17 @@ export function AuditPanel({
   workingDiffStats,
   workingHarnessResult,
 }: AuditPanelProps) {
+  const activeRevisionNum = activeRevisionProp ?? draft.activeRevision ?? 1
+  const viewedRevision = draft.revisions?.find(
+    (revision) => revision.version === activeRevisionNum,
+  )
+  const auditReport = viewedRevision?.auditReport ?? draft.auditReport
   const isChild = draft.parentIndex !== undefined
   const diffStats = draft.diffAgainstParent
   const harnessResult = diffStats ? checkHarness(diffStats) : null
   const isUnauditedManualEdit =
-    draft.status === 'manual-edit' && draft.auditReport === null
-  const revisionRelevance = draft.auditReport?.revisionRelevance
+    draft.status === 'manual-edit' && auditReport === null
+  const revisionRelevance = auditReport?.revisionRelevance
 
   const [expandedDims, setExpandedDims] = useState<Set<string>>(new Set())
   const toggleDim = (name: string) => {
@@ -98,10 +106,7 @@ export function AuditPanel({
   // and surface a generate / retry / refresh control depending on its
   // status. Local running state covers the optimistic "标注中..." window
   // between click and the marker-updated event landing.
-  const activeRevisionNum = draft.activeRevision ?? 1
-  const activeRevisionMarker = draft.revisions?.find(
-    (r) => r.version === activeRevisionNum,
-  )?.markerResult
+  const activeRevisionMarker = viewedRevision?.markerResult
   const [markerRunning, setMarkerRunning] = useState(false)
   const handleRunMarker = async () => {
     if (!bookId || markerRunning) return
@@ -179,30 +184,30 @@ export function AuditPanel({
           />
         </section>
       )}
-      {draft.auditReport ? (
+      {auditReport ? (
         <>
           <div
-            className={`aw-audit-overall aw-audit-${draft.auditReport.passed ? 'pass' : 'fail'}`}
+            className={`aw-audit-overall aw-audit-${auditReport.passed ? 'pass' : 'fail'}`}
           >
             <span className="aw-audit-overall-label">
-              总分 {draft.auditReport.totalScore}
+              总分 {auditReport.totalScore}
             </span>
             <span className="aw-audit-overall-verdict">
-              {draft.auditReport.passed
+              {auditReport.passed
                 ? <><IconCheck size={12} /> 通过 — 可以开始写作</>
                 : (() => {
-                    const belowFloor = draft.auditReport.dimensions.find((d) => d.score < 60)
+                    const belowFloor = auditReport.dimensions.find((d) => d.score < 60)
                     return belowFloor
                       ? `${belowFloor.name.split('（')[0]} ${belowFloor.score} < 60 及格线`
-                      : `总分 ${draft.auditReport.totalScore} < 80`
+                      : `总分 ${auditReport.totalScore} < 80`
                   })()}
             </span>
           </div>
           <p className="aw-audit-summary">
-            {draft.auditReport.overallFeedback}
+            {auditReport.overallFeedback}
           </p>
           <div className="aw-audit-dims">
-            {draft.auditReport.dimensions.map((d) => {
+            {auditReport.dimensions.map((d) => {
               const expanded = expandedDims.has(d.name)
               const dimIssues = issuesByDim[d.name] ?? []
               return (

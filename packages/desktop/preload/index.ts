@@ -107,11 +107,14 @@ const api = {
       ipcRenderer.invoke('pipeline:save-manual-bookbible-edit', input),
     requestRevisionReaudit: (
       bookId: string,
-      childDraftIndex: number,
+      draftIndex: number,
+      revision?: number,
     ): Promise<IpcResponse['pipeline:request-revision-reaudit']> =>
       ipcRenderer.invoke('pipeline:request-revision-reaudit', {
         bookId,
-        childDraftIndex,
+        ...(revision !== undefined
+          ? { draftIndex, revision }
+          : { childDraftIndex: draftIndex }),
       } satisfies IpcRequest['pipeline:request-revision-reaudit']),
     streamArchitectCycle: (
       bookId: string,

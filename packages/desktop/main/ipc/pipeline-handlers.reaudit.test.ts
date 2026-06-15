@@ -784,6 +784,7 @@ describe('revision-aware BookBible draft IPC handlers', () => {
   it('reaudits the requested revision content and writes audit report to that revision', async () => {
     const revisionOne = editedContent({ roles: '旧角色' })
     const revisionTwo = editedContent({ roles: '新角色'.repeat(30) })
+    const baseAudit = mockMainResult()
     bookBibleDraftStore.write(tmpRoot, makeDraft({
       index: 1,
       architectOutput: revisionTwo,
@@ -794,6 +795,7 @@ describe('revision-aware BookBible draft IPC handlers', () => {
           content: revisionOne,
           createdAt: '2026-06-14T00:00:00.000Z',
           source: 'architect',
+          auditReport: baseAudit,
         },
         {
           version: 2,
@@ -817,8 +819,20 @@ describe('revision-aware BookBible draft IPC handlers', () => {
       'original',
       expect.any(AbortSignal),
     )
+    expect(pipeline.invokeRevisionRelevanceReviewer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parent: {
+          dimensions: baseAudit.dimensions,
+          overallFeedback: baseAudit.overallFeedback,
+        },
+        child: revisionTwo,
+      }),
+      expect.any(AbortSignal),
+    )
     const updated = bookBibleDraftStore.read(tmpRoot, 1)!
-    expect(updated.revisions?.find((revision) => revision.version === 2)?.auditReport?.totalScore).toBe(85)
+    const auditReport = updated.revisions?.find((revision) => revision.version === 2)?.auditReport
+    expect(auditReport?.totalScore).toBe(85)
+    expect(auditReport?.revisionRelevance?.passed).toBe(true)
   })
 
   it('rejects finalization while a working sidecar exists, then finalizes the requested revision', async () => {

@@ -82,7 +82,11 @@ declare global {
         saveManualBookBibleEdit: (
           input: IpcRequest['pipeline:save-manual-bookbible-edit'],
         ) => Promise<IpcResponse['pipeline:save-manual-bookbible-edit']>
-        requestRevisionReaudit: (bookId: string, childDraftIndex: number) => Promise<void>
+        requestRevisionReaudit: (
+          bookId: string,
+          draftIndex: number,
+          revision?: number,
+        ) => Promise<void>
         streamArchitectCycle: (bookId: string, reviewFeedback?: string) => Promise<{ draftIndex: number }>
         resumeArchitect: (bookId: string, draftIndex: number) => Promise<{ draftIndex: number }>
         discardGeneratingDraft: (bookId: string, draftIndex: number) => Promise<void>

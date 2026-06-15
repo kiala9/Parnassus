@@ -14,12 +14,10 @@ export interface UseBookBibleDraftsResult {
   openDraft: (index: number) => Promise<BookBibleDraftWithDiff | null>
   refresh: () => Promise<void>
   /**
-   * P2-8: trigger dual-reviewer reaudit on a manual-edit child draft.
-   * Main verifies harness server-side; throw on harness violation or
-   * Call A failure. Call B failure is silently absorbed by main and
-   * reflected in revisionRelevance.passed=false.
+   * Trigger dual-reviewer reaudit. Pass revision for modern in-draft
+   * revisions; omit revision for legacy manual-edit child drafts.
    */
-  requestRevisionReaudit: (childDraftIndex: number) => Promise<void>
+  requestRevisionReaudit: (draftIndex: number, revision?: number) => Promise<void>
 }
 
 export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsResult {
@@ -67,9 +65,9 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
   )
 
   const requestRevisionReaudit = useCallback(
-    async (childDraftIndex: number): Promise<void> => {
+    async (draftIndex: number, revision?: number): Promise<void> => {
       if (bookId === null) throw new Error('No active book')
-      await window.muses?.pipeline.requestRevisionReaudit(bookId, childDraftIndex)
+      await window.muses?.pipeline.requestRevisionReaudit(bookId, draftIndex, revision)
       // Local cache busts via event:bookbible-draft-audited handler below.
     },
     [bookId],

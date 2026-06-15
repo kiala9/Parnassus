@@ -22,6 +22,7 @@ import { DraftEditProvider, useDraftEdit } from './DraftEditContext'
 import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
 import {
   hasDirtyFields as computeHasDirtyFields,
+  type DraftEditState,
   type EditableField,
 } from './draft-edit-reducer'
 import { isLocked as computeMarkerLocked } from './marker-revision-reducer'
@@ -50,6 +51,17 @@ const EDITABLE_FIELDS: readonly EditableField[] = [
 function extractEditable(draft: BookBibleDraftWithDiff): BookBibleDraftEditableContent {
   const { storyFrame, volumeMap, roles, bookRules, pendingHooks } = draft.architectOutput
   return { storyFrame, volumeMap, roles, bookRules, pendingHooks }
+}
+
+function resolveUiActiveRevision(
+  editState: DraftEditState,
+  activeDraft: BookBibleDraftWithDiff | null,
+): number {
+  if (editState.mode === 'viewing') return editState.activeRevision
+  if (editState.mode === 'working' || editState.mode === 'saving') {
+    return editState.baseRevision
+  }
+  return activeDraft?.activeRevision ?? 1
 }
 
 export function ArchitectWorkshop(props: ArchitectWorkshopProps) {
@@ -379,14 +391,36 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   }
 
   const handleRequestReaudit = async () => {
-    if (activeIndex === null) return
+    if (activeIndex === null || !activeDraft) return
+    const revision = resolveUiActiveRevision(editState, activeDraft)
     dispatch({ type: 'START_RUN', submode: 'reaudit', label: '双 reviewer 审核中（主分 fresh + 修订针对性 ~30-60s）' })
     try {
-      await requestRevisionReaudit(activeIndex)
+      if (activeDraft.parentIndex !== undefined) {
+        await requestRevisionReaudit(activeIndex)
+      } else {
+        await window.muses?.pipeline.reauditDraft(bookId, activeIndex, revision)
+      }
       dispatch({ type: 'RUN_OK' })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       dispatch({ type: 'RUN_FAIL', error: msg })
+    }
+  }
+
+  const handleReauditDraft = async () => {
+    if (activeIndex === null || !activeDraft) return
+    const revision = resolveUiActiveRevision(editState, activeDraft)
+    dispatch({ type: 'START_RUN', submode: 'reaudit', label: 'Reviewer 审核中（约 30-60s）' })
+    try {
+      await window.muses?.pipeline.reauditDraft(bookId, activeIndex, revision)
+      dispatch({ type: 'RUN_OK' })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      if (msg.toLowerCase().includes('aborted') || msg.startsWith('PipelineAbortError:')) {
+        dispatch({ type: 'RUN_CANCELLED' })
+      } else {
+        dispatch({ type: 'RUN_FAIL', error: msg })
+      }
     }
   }
 
@@ -483,12 +517,10 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const footerMode: 'editing' | 'viewing' | 'running' =
     isEditing ? 'editing' : isRunning ? 'running' : 'viewing'
 
-  const uiActiveRevision =
-    editState.mode === 'viewing'
-      ? editState.activeRevision
-      : editState.mode === 'working' || editState.mode === 'saving'
-        ? editState.baseRevision
-        : activeDraft?.activeRevision ?? 1
+  const uiActiveRevision = resolveUiActiveRevision(editState, activeDraft)
+  const viewedRevisionAudit =
+    activeDraft?.revisions?.find((revision) => revision.version === uiActiveRevision)
+      ?.auditReport ?? activeDraft?.auditReport ?? null
 
   return (
     <div className="aw-workshop">
@@ -666,26 +698,15 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
 
           <AuditPanel
             draft={activeDraft}
+            activeRevision={uiActiveRevision}
             running={isRunning}
             runningLabel={runningLabel}
             bookId={bookId}
             {...(workingDiffStats ? { workingDiffStats } : {})}
             {...(workingHarnessResult ? { workingHarnessResult } : {})}
             onReauditDraft={
-              activeDraft.auditReport === null && !isRunning && activeIndex !== null
-                ? () => {
-                    dispatch({ type: 'START_RUN', submode: 'reaudit', label: 'Reviewer 审核中（约 30-60s）' })
-                    window.muses?.pipeline.reauditDraft(bookId, activeIndex)
-                      .then(() => dispatch({ type: 'RUN_OK' }))
-                      .catch((e) => {
-                        const msg = e instanceof Error ? e.message : String(e)
-                        if (msg.toLowerCase().includes('aborted') || msg.startsWith('PipelineAbortError:')) {
-                          dispatch({ type: 'RUN_CANCELLED' })
-                        } else {
-                          dispatch({ type: 'RUN_FAIL', error: msg })
-                        }
-                      })
-                  }
+              viewedRevisionAudit === null && !isRunning && activeIndex !== null
+                ? () => { void handleReauditDraft() }
                 : undefined
             }
           />

@@ -1878,7 +1878,7 @@ export function registerPipelineHandlers(
         input.bookId,
         'bookbible-reaudit',
         input.draftIndex,
-        async (_runId, signal) => {
+        async (runId, signal) => {
           const current = requireActiveBookForHandler(input.bookId)
           const draft = bookBibleDraftStore.read(
             current.summary.path,
@@ -1886,7 +1886,23 @@ export function registerPipelineHandlers(
           )
           if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
           const revision = input.revision ?? draft.activeRevision ?? 1
-          const revisionContent = findDraftRevision(draft, revision).content
+          const targetRevision = findDraftRevision(draft, revision)
+          if (targetRevision.baseRevision !== undefined) {
+            await reAuditBookBibleRevision({
+              bookId: input.bookId,
+              bookRoot: current.summary.path,
+              pipeline: current.pipeline,
+              draftIndex: input.draftIndex,
+              revision,
+              runId,
+              signal,
+              requireActiveBook: requireActiveBookForHandler,
+              broadcast: broadcastForHandler,
+            })
+            return
+          }
+
+          const revisionContent = targetRevision.content
 
           const auditReport = await invokeFoundationReviewer(
             current.pipeline,
