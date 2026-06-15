@@ -3757,3 +3757,13 @@
   color:var(--text-4);
   border-bottom:1px solid var(--border-subtle);
 }
+
+/* ── Live-preview paragraph first-line indent (Chinese prose) ────
+ * Scoped to the SECTION-LEVEL annotation editor only. The form
+ * editors mount their nested SectionAnnotationEditor inside
+ * .aw-role-form-content / .aw-bookrules-form-body, not under
+ * .aw-section-annotation, so this selector intentionally misses them.
+ */
+.aw-section-annotation .cm-lp-paragraph{
+  text-indent:2em;
+}

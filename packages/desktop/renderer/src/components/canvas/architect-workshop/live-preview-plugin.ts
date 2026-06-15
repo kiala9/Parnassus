@@ -61,6 +61,29 @@ function buildDecorations(view: EditorView): DecorationSet {
         continue
       }
 
+      // Paragraph detection: a "paragraph line" is anything that isn't a
+      // heading / list item / quote / horizontal rule (and isn't empty
+      // or a pipe row — handled above). CSS scoped to .aw-section-
+      // annotation applies a 2em first-line indent matching Chinese
+      // prose conventions; nested CM6 instances inside form editors
+      // don't host this CSS, so the same class on those lines is inert.
+      // Applied regardless of cursor-line so the layout doesn't bounce
+      // when the user moves the caret onto a paragraph.
+      if (trimmed.length > 0) {
+        const isHeading = /^#{1,6}\s+/.test(trimmed)
+        const isList =
+          /^[-*+]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed)
+        const isQuote = /^>\s?/.test(trimmed)
+        const isHr = /^[-*_]{3,}\s*$/.test(trimmed)
+        if (!isHeading && !isList && !isQuote && !isHr) {
+          decorations.push({
+            from: line.from,
+            to: line.from,
+            dec: Decoration.line({ class: 'cm-lp-paragraph' }),
+          })
+        }
+      }
+
       if (l === cursorLine) continue
 
       // Headings
