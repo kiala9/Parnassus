@@ -145,6 +145,61 @@ describe('livePreviewPlugin', () => {
     expect(classes).toContain('cm-lp-table-row')
   })
 
+  it('renders a pipe table widget even when the GFM separator row is missing', () => {
+    // Streaming model output sometimes omits the |---|---| separator;
+    // the table widget should still fire as long as there are >=2
+    // consecutive pipe rows.
+    const doc = [
+      'leading prose',
+      '| 字段 | 含义 |',
+      '| 林述 | 主角 |',
+      '| 沈砚舟 | 反派 |',
+      'trailing prose',
+    ].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const tableEl = m.host.querySelector('.cm-lp-table')
+    expect(tableEl).toBeTruthy()
+    const ths = Array.from(tableEl!.querySelectorAll('th')).map((n) => n.textContent)
+    expect(ths).toEqual(['字段', '含义'])
+    const rows = Array.from(tableEl!.querySelectorAll('tbody tr')).map((tr) =>
+      Array.from(tr.querySelectorAll('td')).map((td) => td.textContent),
+    )
+    expect(rows).toEqual([
+      ['林述', '主角'],
+      ['沈砚舟', '反派'],
+    ])
+    // No separator → no explicit textAlign should be set on any cell.
+    const ths2 = Array.from(tableEl!.querySelectorAll('th')) as HTMLElement[]
+    expect(ths2.every((th) => th.style.textAlign === '')).toBe(true)
+  })
+
+  it('does NOT widget-render an isolated single pipe row surrounded by prose', () => {
+    // One pipe row alone shouldn't be promoted to a table — that would
+    // mangle prose that happens to contain a pipe-style aside.
+    const doc = [
+      'first prose',
+      '| solitary | row |',
+      'next prose',
+    ].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    expect(m.host.querySelector('.cm-lp-table')).toBeNull()
+  })
+
+  it('drops the no-separator table widget when cursor moves into the source', () => {
+    const doc = [
+      'leading prose',
+      '| 字段 | 含义 |',
+      '| 林述 | 主角 |',
+    ].join('\n')
+    const m = mount(doc, doc.indexOf('字段'))
+    mounted.push(m)
+    expect(m.host.querySelector('.cm-lp-table')).toBeNull()
+    const classes = collectClasses(m.view)
+    expect(classes).toContain('cm-lp-table-row')
+  })
+
   it('does NOT mark headings, list items, quotes, or hr lines as paragraphs', () => {
     const doc = [
       '## Heading 2',

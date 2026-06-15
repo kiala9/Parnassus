@@ -56,9 +56,17 @@ function parseAlignment(sepCell: string): CellAlignment {
 
 /**
  * Pre-pass over the doc to discover contiguous pipe-table blocks. A
- * block is header + GFM separator + N body rows, all starting with `|`.
- * Returns offsets so callers can drop a single block-replace widget over
- * the entire range and skip per-line decoration on the rows inside it.
+ * block is >=2 consecutive lines that all start with `|`. The second
+ * line is treated as a GFM separator when it matches the separator
+ * regex (then column alignments are read from it); otherwise it's a
+ * regular body row and alignments default to null (left). Returns
+ * offsets so callers can drop a single block-replace widget over the
+ * entire range and skip per-line decoration on the rows inside it.
+ *
+ * Streaming model output sometimes omits the separator row entirely
+ * (or emits it late), so requiring it would leave those tables as raw
+ * pipe rows until the user reloads. We accept either shape and only
+ * gate on "two or more consecutive pipe rows".
  */
 function findTableBlocks(doc: Text): ParsedTable[] {
   const out: ParsedTable[] = []
@@ -70,23 +78,36 @@ function findTableBlocks(doc: Text): ParsedTable[] {
       l++
       continue
     }
-    const sepLine = doc.line(l + 1)
-    if (!isSeparatorRow(sepLine.text)) {
+    const secondText = doc.line(l + 1).text
+    const hasSeparator = isSeparatorRow(secondText)
+    // Require >=2 consecutive pipe rows. The second row counts whether
+    // it's a true GFM separator or just another pipe-cell row.
+    if (!hasSeparator && !isPipeRow(secondText)) {
       l++
       continue
     }
-    // Found a table. Collect contiguous body rows.
-    let endLine = l + 1
-    for (let m = l + 2; m <= lineCount; m++) {
+    const header = splitPipeCells(headerLine.text)
+    let alignments: CellAlignment[]
+    let bodyStart: number
+    if (hasSeparator) {
+      const sepCells = splitPipeCells(secondText)
+      alignments = sepCells.map(parseAlignment)
+      bodyStart = l + 2
+    } else {
+      // No GFM separator: infer columns from the header row and let CSS
+      // pick the default text alignment for every column.
+      alignments = header.map(() => null)
+      bodyStart = l + 1
+    }
+    // Collect contiguous body rows starting from bodyStart.
+    let endLine = bodyStart - 1
+    for (let m = bodyStart; m <= lineCount; m++) {
       const t = doc.line(m).text
       if (!isPipeRow(t)) break
       endLine = m
     }
-    const header = splitPipeCells(headerLine.text)
-    const sepCells = splitPipeCells(sepLine.text)
-    const alignments: CellAlignment[] = sepCells.map(parseAlignment)
     const body: string[][] = []
-    for (let m = l + 2; m <= endLine; m++) {
+    for (let m = bodyStart; m <= endLine; m++) {
       body.push(splitPipeCells(doc.line(m).text))
     }
     const endPos = doc.line(endLine).to
