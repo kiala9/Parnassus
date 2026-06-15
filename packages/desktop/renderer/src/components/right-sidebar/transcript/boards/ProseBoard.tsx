@@ -215,6 +215,7 @@ export function ProseBoard({
             className={`tx-bamboo-rail${prose.attempts.length <= 5 ? ' is-fit' : ' is-scrollable'}`}
             role="group"
           >
+            <div className="tx-bamboo-track">
             {prose.attempts.map((node, i) => (
               <button
                 key={node.attemptId}
@@ -228,6 +229,7 @@ export function ProseBoard({
                 <span className="tx-bamboo-pin" aria-hidden="true" />
               </button>
             ))}
+            </div>
           </div>
           <button
             type="button"

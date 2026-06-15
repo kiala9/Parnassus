@@ -510,3 +510,43 @@ describe('ProseBoard rail auto-scroll (A3)', () => {
     expect(intoView).not.toHaveBeenCalled()
   })
 })
+
+describe('ProseBoard bamboo cord track (A1)', () => {
+  it('wraps every slip in a content-sized track so the cord can thread them', () => {
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: Array.from({ length: 6 }, (_, idx) => ({
+            attemptId: `attempt-${String(idx + 1).padStart(6, '0')}`,
+            seq: idx,
+            agent: (idx === 0 ? 'writer' : 'reviser') as 'writer' | 'reviser',
+            stage: (idx === 0 ? 'writing' : 'revising') as 'writing' | 'revising',
+            status: 'committed' as const,
+            label: `稿${idx + 1}`,
+            issueIds: [] as string[],
+            revision: `sha256:${idx + 1}`,
+            ...(idx > 0 ? { parentAttemptId: `attempt-${String(idx).padStart(6, '0')}` } : {}),
+          })),
+          headAttemptId: 'attempt-000006',
+          attemptText: { 'attempt-000006': ['第六稿正文'] },
+        })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000006"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    const rail = document.querySelector('.tx-bamboo-rail')!
+    const track = document.querySelector('.tx-bamboo-track')
+    // The cord (::before) rides the track, which is sized to the SLIPS — not the
+    // rail, which is sized to the viewport. Before the fix the rail-level cord
+    // scrolled out from under the later slips at 6+ drafts (线没穿好).
+    expect(track).not.toBeNull()
+    expect(track!.parentElement).toBe(rail)
+    const slips = document.querySelectorAll('.tx-bamboo-slip')
+    expect(slips).toHaveLength(6)
+    // every slip must live inside the track, or the cord can't thread them
+    slips.forEach((slip) => expect(track!.contains(slip)).toBe(true))
+  })
+})

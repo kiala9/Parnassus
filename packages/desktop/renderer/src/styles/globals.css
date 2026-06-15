@@ -5091,37 +5091,56 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 /* bamboo rail: slim vertical slips threaded by a low warm cord. This keeps
    eight+ drafts visible without reverting to a horizontal tab bar. */
 .tx-bamboo-rail {
+  /* the rail is the scrollport only; the slip group + cord live on an inner
+     track sized to the SLIPS (below), so the cord spans every draft and scrolls
+     with them. */
   position: relative;
   display: flex;
-  align-items: center;
-  /* centered when the rail has slack; falls back to start when overflowing
-     so horizontal scroll still reaches bamboo slip 一 */
-  justify-content: safe center;
-  gap: 8px;
   flex: 1;
   min-width: 0;
   height: 84px;
-  /* A1 defensive (boss feedback 2026-06-15): lock the rail's cross-axis so a
-     runtime flex squeeze can never collapse it below the slip height and clip
-     the 竹简 cards into the "flat line + dots" (cord + pins) state. */
+  /* A1 defensive (boss feedback 2026-06-15): lock the cross-axis so a runtime
+     flex squeeze can never collapse the rail below the slip height and clip the
+     竹简 cards into the "flat line + dots" (cord + pins) state. */
   min-height: 84px;
   overflow-x: auto;
-  padding: 0 3px;
   scrollbar-width: none;
 }
+/* A1 root cause (boss feedback 2026-06-15: 线没穿好): the cord used to live on
+   .tx-bamboo-rail::before with left/right, so it sized to the rail's VIEWPORT
+   (padding box) and scrolled out from under the later slips. Once 6+ drafts
+   turned the rail into is-scrollable AND the A3 auto-scroll centered the active
+   slip, the threaded cord broke right before the streaming/selected slip. The
+   cord now rides this content-sized track instead, so it always threads every
+   slip regardless of scroll. */
+.tx-bamboo-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 84px;
+  min-height: 84px;
+  padding: 0 3px;
+  box-sizing: border-box;
+}
+.tx-bamboo-rail.is-scrollable .tx-bamboo-track {
+  /* fill the scrollport (cord spans the full width, group stays centered) while
+     the drafts still fit; grow past it to scroll once they don't */
+  min-width: 100%;
+  justify-content: center;
+}
 .tx-bamboo-rail.is-fit {
-  /* shrink to content and center between the chevrons so the cord
-     hugs the slip group instead of running into empty rail space */
+  /* shrink to the track and center between the chevrons so the cord hugs the
+     slip group instead of running into empty rail space */
   flex: none;
   margin-inline: auto;
   overflow: visible;
-  justify-content: center;
 }
 .tx-bamboo-rail.is-scrollable {
   scroll-padding-inline: 10px;
 }
 .tx-bamboo-rail::-webkit-scrollbar { display: none; }
-.tx-bamboo-rail::before {
+.tx-bamboo-track::before {
   content: '';
   position: absolute;
   z-index: 1;
