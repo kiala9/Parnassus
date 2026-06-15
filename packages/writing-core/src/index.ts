@@ -138,6 +138,38 @@ export {
   PiAiAgentRuntime,
 } from "./llm/agent-runtime.js";
 export type { Tool, ToolCall } from "@earendil-works/pi-ai";
+export {
+  runToolLoop,
+  describeToolCalls,
+  type AgentToolLoopConfig,
+  type AgentToolLoopResult,
+  type AgentToolLoopToolResult,
+} from "./llm/agent-tool-loop.js";
+export {
+  createBibleReadTools,
+  DEFAULT_PAGE_CHARS,
+  MIN_PAGE_CHARS,
+  MAX_PAGE_CHARS,
+  type BibleReadTools,
+} from "./bible/bible-read-tools.js";
+export {
+  buildBibleSummary,
+  type BibleSummaryStageHint,
+} from "./bible/bible-summary.js";
+export {
+  BIBLE_FIELDS,
+  type BibleContent,
+  type BibleField,
+  type ToolExecutionResult,
+  type ReadResultMeta,
+  type ToolTrace,
+  type ToolTraceRound,
+  type ReadRecord,
+  type FieldCoverage,
+  type ToolTraceError,
+  type ValidationResult,
+  type CoveragePolicy,
+} from "./bible/bible-types.js";
 export { type AgentStreamResponder } from "./llm/pi-mock.js";
 export {
   type ProviderConfig,
