@@ -107,6 +107,10 @@ declare global {
           bookId: string,
           draftIndex: number,
         ) => Promise<IpcResponse['pipeline:read-working-sidecar']>
+        discardWorkingSidecar: (
+          bookId: string,
+          draftIndex: number,
+        ) => Promise<void>
         runBookBibleMarker: (
           input: IpcRequest['pipeline:run-bookbible-marker'],
         ) => Promise<IpcResponse['pipeline:run-bookbible-marker']>

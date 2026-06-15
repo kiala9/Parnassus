@@ -182,6 +182,14 @@ const api = {
         bookId,
         draftIndex,
       } satisfies IpcRequest['pipeline:read-working-sidecar']),
+    discardWorkingSidecar: (
+      bookId: string,
+      draftIndex: number,
+    ): Promise<IpcResponse['pipeline:discard-working-sidecar']> =>
+      ipcRenderer.invoke('pipeline:discard-working-sidecar', {
+        bookId,
+        draftIndex,
+      } satisfies IpcRequest['pipeline:discard-working-sidecar']),
     runBookBibleMarker: (
       input: IpcRequest['pipeline:run-bookbible-marker'],
     ): Promise<IpcResponse['pipeline:run-bookbible-marker']> =>

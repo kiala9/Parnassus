@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useReducer } from 'react'
 import type {
   BookBibleDraftEditableContent,
   BookBibleDraftWithDiff,
+  WorkingSidecar,
 } from '../../../../../shared/ipc-contract'
 import {
   useBookBibleDrafts,
@@ -65,6 +66,23 @@ function resolveUiActiveRevision(
   return activeDraft?.activeRevision ?? 1
 }
 
+interface SidecarPrompt {
+  draftIndex: number
+  sidecar: WorkingSidecar
+  original: BookBibleDraftEditableContent
+}
+
+function formatSidecarAge(updatedAt: string): string {
+  const elapsedMs = Date.now() - new Date(updatedAt).getTime()
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 60_000) return '刚刚'
+  const minutes = Math.floor(elapsedMs / 60_000)
+  if (minutes < 60) return `${minutes}分钟前`
+  const hours = Math.floor(elapsedMs / 3_600_000)
+  if (hours < 24) return `${hours}小时前`
+  const days = Math.floor(elapsedMs / 86_400_000)
+  return `${days}天前`
+}
+
 export function ArchitectWorkshop(props: ArchitectWorkshopProps) {
   return (
     <DraftEditProvider>
@@ -76,7 +94,7 @@ export function ArchitectWorkshop(props: ArchitectWorkshopProps) {
 }
 
 function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshopProps) {
-  const { drafts, finalIndex, loading, openDraft, requestRevisionReaudit } =
+  const { drafts, finalIndex, loading, openDraft, refresh, requestRevisionReaudit } =
     useBookBibleDrafts(bookId)
   const [activeDraft, setActiveDraft] = useState<BookBibleDraftWithDiff | null>(null)
 
@@ -91,13 +109,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const [sectionProgress, setSectionProgress] = useState<
     Record<string, 'empty' | 'partial' | 'complete'> | null
   >(null)
-  const [sidecarToast, setSidecarToast] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (sidecarToast === null) return
-    const timer = setTimeout(() => setSidecarToast(null), 4000)
-    return () => clearTimeout(timer)
-  }, [sidecarToast])
+  const [sidecarPending, setSidecarPending] = useState<SidecarPrompt | null>(null)
 
   useEffect(() => {
     if (loading) return
@@ -145,11 +157,12 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
 
   // Sync editState scope to active draft. When the active draft or its
   // active revision changes, re-INIT edit state so START_EDIT picks up
-  // fresh original content — or restore a working sidecar if one exists.
+  // fresh original content — or prompt to restore a working sidecar.
   // Skips re-init while user is mid-edit on the same draft + revision.
   useEffect(() => {
     if (!activeDraft) {
       if (editState.mode !== 'idle') editDispatch({ type: 'CLEAR' })
+      setSidecarPending(null)
       return
     }
     const activeRev = activeDraft.activeRevision ?? 1
@@ -162,6 +175,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       (('activeRevision' in editState && editState.activeRevision === activeRev) ||
        ('baseRevision' in editState && editState.baseRevision === activeRev))
     if (sameDraft && sameRevision) return
+    if (sidecarPending?.draftIndex === activeDraft.index) return
 
     let cancelled = false
     void (async () => {
@@ -175,16 +189,15 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         const revision = activeDraft.revisions?.find(
           (r) => r.version === sidecar.baseRevision,
         )
-        editDispatch({
-          type: 'SIDECAR_RESTORED',
+        setSidecarPending({
+          draftIndex: activeDraft.index,
           sidecar,
           original: revision?.content ?? extractEditable(activeDraft),
-          draftIndex: activeDraft.index,
         })
-        setSidecarToast('恢复未保存的编辑')
         return
       }
 
+      setSidecarPending(null)
       editDispatch({
         type: 'INIT',
         draftIndex: activeDraft.index,
@@ -194,7 +207,32 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     })()
 
     return () => { cancelled = true }
-  }, [activeDraft, bookId, editDispatch, editState])
+  }, [activeDraft, bookId, editDispatch, editState, sidecarPending?.draftIndex])
+
+  const handleRestoreSidecar = useCallback(() => {
+    if (!sidecarPending) return
+    editDispatch({
+      type: 'SIDECAR_RESTORED',
+      sidecar: sidecarPending.sidecar,
+      original: sidecarPending.original,
+      draftIndex: sidecarPending.draftIndex,
+    })
+    setSidecarPending(null)
+  }, [sidecarPending, editDispatch])
+
+  const handleDiscardSidecar = useCallback(async () => {
+    if (!sidecarPending || !activeDraft) return
+    const { draftIndex } = sidecarPending
+    await window.muses?.pipeline.discardWorkingSidecar(bookId, draftIndex)
+    setSidecarPending(null)
+    editDispatch({
+      type: 'INIT',
+      draftIndex,
+      activeRevision: activeDraft.activeRevision ?? 1,
+      original: extractEditable(activeDraft),
+    })
+    void refresh()
+  }, [sidecarPending, activeDraft, bookId, editDispatch, refresh])
 
   // Sync marker context to active draft / revision. Pulls markerResult from
   // the active revision and merges with persisted issue states; clears when
@@ -571,18 +609,31 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           popoverDisabled={isRunning}
           onLoadDraft={openDraft}
         />
-          {sidecarToast && (
-            <div className="aw-restore-overlay" role="status" aria-live="polite">
-              <IconCheck size={13} />
-              <span>{sidecarToast}</span>
-              <button
-                type="button"
-                className="aw-restore-overlay-dismiss"
-                onClick={() => setSidecarToast(null)}
-                aria-label="关闭"
-              >
-                <IconX size={12} />
-              </button>
+          {sidecarPending && sidecarPending.draftIndex === activeIndex && (
+            <div
+              className="aw-restore-overlay aw-restore-overlay-prompt"
+              role="dialog"
+              aria-labelledby="aw-restore-prompt-title"
+            >
+              <p id="aw-restore-prompt-title" className="aw-restore-overlay-text">
+                发现 {formatSidecarAge(sidecarPending.sidecar.updatedAt)} 的未保存编辑
+              </p>
+              <div className="aw-restore-overlay-actions">
+                <button
+                  type="button"
+                  className="aw-btn"
+                  onClick={() => { void handleDiscardSidecar() }}
+                >
+                  丢弃
+                </button>
+                <button
+                  type="button"
+                  className="aw-btn aw-btn-primary"
+                  onClick={handleRestoreSidecar}
+                >
+                  恢复编辑
+                </button>
+              </div>
             </div>
           )}
         </div>

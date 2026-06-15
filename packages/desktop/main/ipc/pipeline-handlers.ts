@@ -2166,6 +2166,20 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:discard-working-sidecar',
+    async (
+      _event,
+      input: IpcRequest['pipeline:discard-working-sidecar'],
+    ): Promise<IpcResponse['pipeline:discard-working-sidecar']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      bookBibleDraftStore.deleteWorkingSidecar(
+        current.summary.path,
+        input.draftIndex,
+      )
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:run-bookbible-marker',
     async (
       _event,

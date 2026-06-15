@@ -714,6 +714,7 @@ export interface IpcRequest {
   'pipeline:list-bookbible-drafts': { bookId: string }
   'pipeline:read-bookbible-draft': { bookId: string; draftIndex: number }
   'pipeline:read-working-sidecar': { bookId: string; draftIndex: number }
+  'pipeline:discard-working-sidecar': { bookId: string; draftIndex: number }
 
   'pipeline:run-bookbible-marker': {
     bookId: string; draftIndex: number; revision: number
@@ -938,6 +939,7 @@ export interface IpcResponse {
   'pipeline:list-bookbible-drafts': BookBibleDraftIndex
   'pipeline:read-bookbible-draft': BookBibleDraftWithDiff | null
   'pipeline:read-working-sidecar': WorkingSidecar | null
+  'pipeline:discard-working-sidecar': void
 
   'pipeline:run-bookbible-marker': {
     issueCount: number
