@@ -4,6 +4,7 @@ import { BrowserWindow, ipcMain } from 'electron'
 import type {
   EventBus,
   Pipeline,
+  PipelineDraftEvent,
   PipelineRouteOverride,
   RunArchiveStore,
   SnapshotStore,
@@ -671,6 +672,7 @@ interface PipelineWithStoryConflictDecisions {
 const abortedRunIds = new Set<string>()
 let activeRun: ActiveRunInfo | null = null
 let activeRecorder: RunRecorder | null = null
+let activeAuditedDraftAttemptId: string | undefined
 const RESUMABLE_STAGES: readonly PipelinePhase[] = ['writing', 'revising']
 const TAKEOVER_GATE_PHASES = [
   'awaiting_decisions',
@@ -1390,7 +1392,8 @@ export function registerPipelineHandlers(
       recorder.begin()
       current.pipeline.setStreamSink((delta) => recorder.record(delta))
       current.pipeline.setActiveRunId(runId)
-      current.pipeline.setDraftEventSink(bridgeDraftEventsToRecorder(recorder))
+      activeAuditedDraftAttemptId = undefined
+      current.pipeline.setDraftEventSink(bridgeDraftEventsWithAuditAttemptTracking(recorder))
       activeRecorder = recorder
       void runFullChapter(
         runId,
@@ -1400,6 +1403,7 @@ export function registerPipelineHandlers(
       ).finally(() => {
         bookManager.markRunInFlight(false)
         if (activeRun?.runId === runId) activeRun = null
+        activeAuditedDraftAttemptId = undefined
       })
 
       return { runId }
@@ -3066,6 +3070,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function bridgeDraftEventsWithAuditAttemptTracking(
+  recorder: RunRecorder,
+): (event: PipelineDraftEvent) => void {
+  const bridge = bridgeDraftEventsToRecorder(recorder)
+  return (event) => {
+    if (event.kind === 'draft-attempt' && event.status === 'committed') {
+      activeAuditedDraftAttemptId = event.attemptId
+    }
+    bridge(event)
+  }
+}
+
+function auditReportAttemptInput(): { attemptId?: string } {
+  return activeAuditedDraftAttemptId !== undefined
+    ? { attemptId: activeAuditedDraftAttemptId }
+    : {}
+}
+
 function nowIso(): string {
   return new Date().toISOString()
 }
@@ -3152,7 +3174,8 @@ function launchRecoveryRun(args: {
     })
     args.current.pipeline.setStreamSink((delta) => recorder.record(delta))
     args.current.pipeline.setActiveRunId(runId)
-    args.current.pipeline.setDraftEventSink(bridgeDraftEventsToRecorder(recorder))
+    activeAuditedDraftAttemptId = undefined
+    args.current.pipeline.setDraftEventSink(bridgeDraftEventsWithAuditAttemptTracking(recorder))
     activeRecorder = recorder
     if (args.preRunEvent.kind === 'retry') {
       recorder.reopenForRetry({
@@ -3171,6 +3194,7 @@ function launchRecoveryRun(args: {
     bookManager.markRunInFlight(false)
     if (activeRun?.runId === runId) activeRun = null
     if (activeRecorder) activeRecorder = null
+    activeAuditedDraftAttemptId = undefined
     try {
       args.current.pipeline.setStreamSink(null)
       args.current.pipeline.setActiveRunId(null)
@@ -3798,7 +3822,7 @@ export async function runFullChapter(
       throw new Error('pipeline:runFullChapter: missing audit report for revise gate')
     }
     if (shouldRun('auditing')) {
-      activeRecorder?.auditReport(currentAudit)
+      activeRecorder?.auditReport(currentAudit, auditReportAttemptInput())
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
     }
 
@@ -4011,7 +4035,7 @@ export async function runFullChapter(
           ? mergeScopedReaudit(previousAudit, fresh, effectiveScope.modules, effectiveChapterText)
           : fresh
       }
-      activeRecorder?.auditReport(currentAudit)
+      activeRecorder?.auditReport(currentAudit, auditReportAttemptInput())
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
       seedRound() // append the freshly revised round → currentIndex = end
     }
@@ -4342,6 +4366,7 @@ export async function runFullChapter(
     pipeline.setStreamSink(null)
     pipeline.setActiveRunId(null)
     pipeline.setDraftEventSink(null)
+    activeAuditedDraftAttemptId = undefined
     if (terminated === 'staged' && releasableProduct) {
       const attempt = (
         latestCheckpoint(

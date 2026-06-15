@@ -14,6 +14,12 @@ let streamCb: ((p: {
 }) => void) | null = null
 let phaseCb: ((p: { runId: string; phase: string; chapter: number | null; seq?: number }) => void) | null = null
 let stageExitedCb: ((p: { runId: string; stage: string; seq: number }) => void) | null = null
+let auditReportCb: ((p: {
+  runId: string
+  seq?: number
+  attemptId?: string
+  report: Extract<RunArchiveEvent, { type: 'audit-report' }>['report']
+}) => void) | null = null
 let stagedCb: ((p: {
   runId: string
   chapter: number
@@ -39,6 +45,7 @@ beforeEach(() => {
   streamCb = null
   phaseCb = null
   stageExitedCb = null
+  auditReportCb = null
   stagedCb = null
   resumeCb = null
   resolveRead = null
@@ -55,7 +62,7 @@ beforeEach(() => {
       onPipelineStreamDone: () => () => {},
       onPipelineEditOp: () => () => {},
       onPipelineDraftAttempt: () => () => {},
-      onPipelineAuditReport: () => () => {},
+      onPipelineAuditReport: (cb: typeof auditReportCb) => { auditReportCb = cb; return () => {} },
       onRunStaged: (cb: typeof stagedCb) => { stagedCb = cb; return () => {} },
       onStageResumeStarted: (cb: typeof resumeCb) => { resumeCb = cb; return () => {} },
       onStageRetryStarted: () => () => {},
@@ -204,7 +211,57 @@ describe('useBoardsEvents live catch-up', () => {
 
     await waitFor(() => expect(result.current?.review.blocks[0]?.running).toBe(false))
   })
+
+  it('preserves attemptId from live audit report mirrors', async () => {
+    const { result } = renderHook(() => useBoardsEvents('rL', { live: true }))
+
+    seedArchive([
+      {
+        type: 'draft-attempt', t: 0, runId: 'rL', chapter: 21, attemptId: 'attempt-000001', seq: 0,
+        agent: 'writer', stage: 'writing', status: 'committed', revision: 'sha256:a', issueIds: [],
+      } as RunArchiveEvent,
+      {
+        type: 'draft-attempt', t: 1, runId: 'rL', chapter: 21, attemptId: 'attempt-000002', seq: 1,
+        agent: 'reviser', stage: 'revising', status: 'committed', revision: 'sha256:b', issueIds: [],
+      } as RunArchiveEvent,
+    ])
+
+    await waitFor(() => expect(result.current?.prose.headAttemptId).toBe('attempt-000002'))
+
+    act(() => {
+      auditReportCb?.({
+        runId: 'rL',
+        seq: 2,
+        attemptId: 'attempt-000001',
+        report: auditReport('live-audit'),
+      })
+    })
+
+    await waitFor(() => {
+      expect(result.current?.review.audits[0]).toMatchObject({
+        againstAttemptId: 'attempt-000001',
+        stale: true,
+      })
+    })
+  })
 })
+
+function auditReport(reportId: string): Extract<RunArchiveEvent, { type: 'audit-report' }>['report'] {
+  return {
+    reportId,
+    generatedAt: '',
+    chapter: 21,
+    passed: false,
+    issues: [],
+    summary: '',
+    generatedBy: {
+      agent: { name: 'auditor', version: '1' },
+      promptRef: { agent: 'auditor', version: '1', language: 'zh', domain: 'webnovel' },
+      model: 'm',
+      provider: 'p',
+    },
+  }
+}
 
 describe('useBoardsEvents resume/retry mirrors', () => {
   it('flips status back to running and clears staged after stage-resume-started', async () => {

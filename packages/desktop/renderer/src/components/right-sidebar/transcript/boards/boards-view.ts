@@ -464,10 +464,11 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
       }
 
       case 'audit-report': {
+        const auditAttemptId = (ev as { attemptId?: string }).attemptId
         view.review.audits.push({
           seq: ord,
           report: ev.report,
-          againstAttemptId: legacy ? null : headAttemptId,
+          againstAttemptId: auditAttemptId ?? (legacy ? null : headAttemptId),
           stale: false,
         })
         break

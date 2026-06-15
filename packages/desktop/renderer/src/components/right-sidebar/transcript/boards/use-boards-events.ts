@@ -91,7 +91,12 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
       }),
       window.muses?.events.onPipelineAuditReport?.((p) => {
         if (p.runId !== runId) return
-        push(p.seq, { type: 'audit-report', t: p.seq ?? 0, report: p.report })
+        push(p.seq, {
+          type: 'audit-report',
+          t: p.seq ?? 0,
+          report: p.report,
+          ...(p.attemptId !== undefined ? { attemptId: p.attemptId } : {}),
+        })
       }),
       window.muses?.events.onRunStaged?.((p) => {
         if (p.runId !== runId) return

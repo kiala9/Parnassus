@@ -128,6 +128,8 @@ const audit = (t: number): RunArchiveEvent =>
       },
     },
   } as unknown as RunArchiveEvent)
+const auditForAttempt = (t: number, attemptId: string): RunArchiveEvent =>
+  ({ ...audit(t), attemptId } as RunArchiveEvent)
 
 describe('boards-view routing + stale + camera', () => {
   it('routes plan/review stages to their boards and keeps concurrent same-phase agents separate', () => {
@@ -167,6 +169,26 @@ describe('boards-view routing + stale + camera', () => {
 
     expect(view.review.audits[0]).toMatchObject({ againstAttemptId: 'attempt-000001', stale: true })
     expect(view.review.audits[1]).toMatchObject({ againstAttemptId: 'attempt-000002', stale: false })
+  })
+
+  it('prefers explicit audit attemptId over the current head', () => {
+    const view = reduceBoardsView([
+      ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
+      ev.attemptCommitted(1, 'attempt-000002', 'sha256:b', { agent: 'reviser', stage: 'revising', parentRevision: 'sha256:a' }),
+      auditForAttempt(2, 'attempt-000001'),
+    ], META)
+
+    expect(view.review.audits[0]).toMatchObject({ againstAttemptId: 'attempt-000001', stale: true })
+  })
+
+  it('keeps legacy audits without attemptId detached', () => {
+    const view = reduceBoardsView([
+      stage(0, 'writing', 'writer'),
+      stageExited(1, 'writing'),
+      audit(2),
+    ], META)
+
+    expect(view.review.audits[0]).toMatchObject({ againstAttemptId: null, stale: false })
   })
 
   it('camera hint follows the owning board of the latest content stage', () => {
