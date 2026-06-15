@@ -183,7 +183,6 @@ export function SectionPanel({
         onToggleEdit,
         effDisabled,
         annotationMode,
-        hasAnnotatable,
         issues,
         states,
         bookId,
@@ -204,7 +203,6 @@ function renderBody({
   onToggleEdit,
   effDisabled,
   annotationMode,
-  hasAnnotatable,
   issues,
   states,
   bookId,
@@ -220,7 +218,6 @@ function renderBody({
   onToggleEdit: (field: EditableField) => void
   effDisabled: boolean
   annotationMode: boolean
-  hasAnnotatable: boolean
   issues: readonly MarkerIssue[]
   states: MarkerIssueStates
   bookId: string | undefined
@@ -239,7 +236,7 @@ function renderBody({
   // Live content under edit: prefer editValue when the section is in
   // working mode, fall back to the read-mode value. Both form editors
   // serialize back into onEditChange so a typo in a name input flows
-  // through the same UPDATE_FIELD path the textarea uses.
+  // through the same UPDATE_FIELD path the CM6 surface uses.
   const liveSource = isEditing && editValue !== null ? editValue : value
 
   const renderIssueCard = (issue: MarkerIssue): ReactNode => (
@@ -253,12 +250,11 @@ function renderBody({
     />
   )
 
-  // BLOCK fix: ArchitectWorkshop.onEditChange dispatches UPDATE_FIELD only
-  // in working mode. If the form-editor were mounted editable while
-  // annotationMode alone was true (no isEditing), every keystroke would
-  // call onContentChange → no-op dispatch → input bounces back → user
-  // thinks they edited but actually lost the change. Gate editability on
-  // isEditing to match the textarea path's pre-refactor invariant.
+  // ArchitectWorkshop.onEditChange dispatches UPDATE_FIELD only in
+  // working mode. Mounting the form-editor editable while annotationMode
+  // alone is true (no isEditing) makes every keystroke hit a no-op
+  // dispatch → input bounces back → silent data loss. Gate editability
+  // on isEditing so the form follows the same invariant as the CM6 path.
   const formDisabled = effDisabled || !isEditing
   if (useFormEditor && isRoles) {
     return (
@@ -298,13 +294,12 @@ function renderBody({
       </div>
     )
   }
-  // Markdown sections with markers stay on the annotation CM6 even while
-  // editing — bug from user testing: textarea path dropped the marker
-  // highlights + cards the moment the user clicked the edit pencil,
-  // defeating the "see the issue, fix it in place" UX. Editable CM6 keeps
-  // decorations live; livePreview reveals the syntax on the cursor line
-  // so typing markdown still feels normal.
-  if (isMarkdown && hasAnnotatable && (annotationMode || isEditing)) {
+  // All markdown sections in edit OR annotation mode go through the CM6
+  // live-preview surface — unified path so the editor identity doesn't
+  // change based on marker presence (kula audit: the textarea/CM6 swap
+  // mid-session is the source of the "chaotic" feel). Read mode still
+  // falls through to ReactMarkdown below for best read-only fidelity.
+  if (isMarkdown && (annotationMode || isEditing)) {
     const liveValue = isEditing && editValue !== null ? editValue : value
     return (
       <div className="aw-section-annotation">
@@ -318,35 +313,6 @@ function renderBody({
           scrollRequest={scrollRequest}
           streamRegion={streamRegion}
           livePreview
-          renderIssueCard={renderIssueCard}
-        />
-        {sectionStatus === 'partial' && (
-          <span className="aw-section-partial-label">(未完成)</span>
-        )}
-      </div>
-    )
-  }
-  if (isEditing && editValue !== null) {
-    return (
-      <textarea
-        className="aw-edit-textarea"
-        value={editValue}
-        onChange={(e) => onEditChange(field, e.target.value)}
-        disabled={effDisabled}
-        spellCheck={false}
-      />
-    )
-  }
-  if (annotationMode && hasAnnotatable) {
-    return (
-      <div className="aw-section-annotation">
-        <SectionAnnotationEditor
-          value={value}
-          editable={false}
-          issues={issues}
-          scrollRequest={scrollRequest}
-          streamRegion={streamRegion}
-          livePreview={isMarkdown}
           renderIssueCard={renderIssueCard}
         />
         {sectionStatus === 'partial' && (

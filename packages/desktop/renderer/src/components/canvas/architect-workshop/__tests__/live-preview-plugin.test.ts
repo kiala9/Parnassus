@@ -358,4 +358,108 @@ describe('livePreviewPlugin', () => {
     // Only one paragraph class — the real-paragraph line.
     expect(classes.filter((c) => c === 'cm-lp-paragraph').length).toBe(1)
   })
+
+  // ── Read-only / editable surface ──────────────────────────────
+  it('renders cells as non-editable when the editor state is read-only', () => {
+    const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const state = EditorState.create({
+      doc,
+      extensions: [
+        EditorView.lineWrapping,
+        EditorState.readOnly.of(true),
+        livePreviewPlugin,
+      ],
+    })
+    const view = new EditorView({ state, parent: host })
+    mounted.push({ view, host })
+    const tableEl = host.querySelector('.cm-lp-table')!
+    // BUG D: editable affordance class only when the editor is editable.
+    expect(tableEl.classList.contains('cm-lp-table-editable')).toBe(false)
+    const cells = Array.from(
+      host.querySelectorAll<HTMLElement>('.cm-lp-table [data-row]'),
+    )
+    expect(cells.length).toBe(4)
+    // BUG A: cells never become contentEditable when read-only.
+    for (const c of cells) {
+      expect(c.getAttribute('contenteditable')).toBeNull()
+    }
+  })
+
+  // ── DOM identity preserved across commit (no edit-border flicker) ──
+  it('preserves the table DOM element across a commit so focus + edit border survive', () => {
+    const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const tableBefore = m.host.querySelector('.cm-lp-table')
+    expect(tableBefore).toBeTruthy()
+    const cellA = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="0"]',
+    )!
+    cellA.focus()
+    cellA.textContent = 'AAA'
+    cellA.blur() // focusout-out-of-table → commit() dispatches
+    // BUG B: same <table> element after the state-field rebuild.
+    // eq() ignores content; updateDOM returns true → CM6 reuses the DOM.
+    const tableAfter = m.host.querySelector('.cm-lp-table')
+    expect(tableAfter).toBe(tableBefore)
+    // Commit still landed in the doc — DOM reuse doesn't mean a no-op.
+    expect(m.view.state.doc.toString()).toContain('| AAA | b |')
+  })
+
+  // ── Header backspace guard ────────────────────────────────────
+  it('prevents Backspace from emptying a length-1 header cell', () => {
+    const doc = ['| h | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const headerCell = m.host.querySelector<HTMLElement>(
+      '[data-row="0"][data-col="0"]',
+    )!
+    headerCell.focus()
+    const ev = new KeyboardEvent('keydown', {
+      key: 'Backspace',
+      bubbles: true,
+      cancelable: true,
+    })
+    headerCell.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+  })
+
+  it('allows Backspace inside body cells (empty body cells are legal markdown)', () => {
+    const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const bodyCell = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="0"]',
+    )!
+    bodyCell.focus()
+    const ev = new KeyboardEvent('keydown', {
+      key: 'Backspace',
+      bubbles: true,
+      cancelable: true,
+    })
+    bodyCell.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(false)
+  })
+
+  // ── Escape reverts ─────────────────────────────────────────────
+  it('Escape reverts an in-progress cell edit instead of committing it', () => {
+    const doc = ['| h1 | h2 |', '|----|----|', '| a | b |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const cellA = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="0"]',
+    )!
+    cellA.focus() // focusin captures originalText='a'
+    cellA.textContent = 'XYZ'
+    cellA.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    )
+    // Escape resets cell to 'a' then blurs → focusout commit sees no
+    // diff → no dispatch. The doc never gains 'XYZ'.
+    const out = m.view.state.doc.toString()
+    expect(out).not.toContain('XYZ')
+    expect(out).toContain('| a | b |')
+  })
 })

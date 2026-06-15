@@ -27,9 +27,10 @@ interface ParsedTable {
    *  serialize back after an edit we honor this so streaming-style
    *  no-sep tables don't suddenly grow one. */
   hasSeparator: boolean
-  /** Used by TableWidget.eq() to skip toDOM() when the table is
-   *  byte-identical between updates. */
-  signature: string
+  /** 0-based ordinal of this table in the doc. Used by TableWidget.eq()
+   *  as a content-independent identity, so commits (which mutate cell
+   *  text) don't force CM6 to rebuild the table DOM and lose focus. */
+  index: number
 }
 
 function isPipeRow(text: string): boolean {
@@ -76,6 +77,7 @@ function findTableBlocks(doc: Text): ParsedTable[] {
   const out: ParsedTable[] = []
   const lineCount = doc.lines
   let l = 1
+  let tableIndex = 0
   while (l <= lineCount) {
     const headerLine = doc.line(l)
     if (!isPipeRow(headerLine.text) || l + 1 > lineCount) {
@@ -119,8 +121,9 @@ function findTableBlocks(doc: Text): ParsedTable[] {
       alignments,
       body,
       hasSeparator,
-      signature: JSON.stringify([header, alignments, body]),
+      index: tableIndex,
     })
+    tableIndex++
     l = endLine + 1
   }
   return out
@@ -202,21 +205,44 @@ function readCellsFromDom(tableEl: HTMLElement): { header: string[]; body: strin
 }
 
 /**
- * Editable pipe-table widget. Cells are contentEditable; the keydown
- * handler manages Tab / Shift+Tab / Enter / Escape navigation; a
- * commit pass collects every cell's text and dispatches a single
- * change against the table's source range whenever the user has
- * actually changed something. The commit lookup re-runs findTableBlocks
- * against the CURRENT doc so it survives position shifts (other edits
- * elsewhere in the doc).
+ * Pipe-table widget. Two visual modes share one class so eq() can fall
+ * back to "same logical table" identity (content-independent) across
+ * commits — that way CM6 reuses the existing DOM via updateDOM() and
+ * focus / hover ring / edit border survive every keystroke commit.
+ *
+ * - editable=true: cells are contentEditable, keydown owns Tab /
+ *   Shift+Tab / Enter / Escape navigation, focusout-out-of-table
+ *   commits cell text back into the CM6 doc. Tab/Enter navigate
+ *   WITHOUT committing so the doc only mutates when the user actually
+ *   leaves the table, eliminating mid-edit widget rebuilds.
+ * - editable=false: plain rendered table, no editing affordances. The
+ *   read-only/annotation-only render path goes here.
  */
 class TableWidget extends WidgetType {
-  constructor(readonly table: ParsedTable) {
+  constructor(readonly table: ParsedTable, readonly editable: boolean) {
     super()
   }
 
   override eq(other: TableWidget): boolean {
-    return other.table.signature === this.table.signature
+    // Content-independent identity: same ordinal position in the doc,
+    // same editability, same shape. Cell text differences are NOT a
+    // rebuild trigger — that's the whole point. CM6 will call updateDOM
+    // for matching widgets; we return true there because contentEditable
+    // cells already hold the user's typed text in the DOM.
+    return (
+      this.editable === other.editable &&
+      this.table.index === other.table.index &&
+      this.table.header.length === other.table.header.length &&
+      this.table.body.length === other.table.body.length
+    )
+  }
+
+  override updateDOM(_dom: HTMLElement, _view: EditorView): boolean {
+    // Same logical table — the DOM already reflects the user's edits
+    // (commits flow DOM→doc, not the other way). Returning true tells
+    // CM6 to reuse the previous element so focus + edit border don't
+    // flicker on every cell commit.
+    return true
   }
 
   override ignoreEvent(): boolean {
@@ -236,7 +262,9 @@ class TableWidget extends WidgetType {
 
   private buildTableEl(view: EditorView): HTMLTableElement {
     const table = document.createElement('table')
-    table.className = 'cm-lp-table cm-lp-table-editable'
+    table.className = this.editable
+      ? 'cm-lp-table cm-lp-table-editable'
+      : 'cm-lp-table'
     const thead = document.createElement('thead')
     const trh = document.createElement('tr')
     for (let i = 0; i < this.table.header.length; i++) {
@@ -260,6 +288,8 @@ class TableWidget extends WidgetType {
     }
     table.appendChild(tbody)
 
+    if (!this.editable) return table
+
     table.addEventListener('focusin', (e) => {
       const cell = (e.target as HTMLElement | null)?.closest<HTMLElement>(
         '[data-row]',
@@ -276,9 +306,10 @@ class TableWidget extends WidgetType {
       if (!cell) return
       cell.classList.remove('cm-lp-table-cell-active')
       const next = (e as FocusEvent).relatedTarget as Element | null
-      // Focus moved to another cell in the same widget — let the
-      // keydown handler decide whether to commit so we don't dispatch
-      // mid-navigation.
+      // Focus moved to another cell in the same widget — Tab/Enter
+      // navigation owns this case and intentionally does NOT commit,
+      // so the doc only mutates when the user actually leaves the
+      // table (eliminating BUG B: mid-edit widget rebuild flicker).
       if (next && table.contains(next)) return
       this.commit(view, table)
     })
@@ -296,6 +327,12 @@ class TableWidget extends WidgetType {
     col: number,
     text: string,
   ): void {
+    el.dataset.row = String(row)
+    el.dataset.col = String(col)
+    el.textContent = text
+    const align = this.table.alignments[col]
+    if (align) el.style.textAlign = align
+    if (!this.editable) return
     // Use setAttribute so the underlying HTML reflects `contenteditable="true"`
     // even under jsdom (where the IDL setter doesn't always project onto
     // the attribute). Real browsers behave identically either way.
@@ -306,11 +343,6 @@ class TableWidget extends WidgetType {
     // programmatically focusable — necessary in jsdom, which won't
     // focus a bare contentEditable element on .focus().
     el.tabIndex = -1
-    el.dataset.row = String(row)
-    el.dataset.col = String(col)
-    el.textContent = text
-    const align = this.table.alignments[col]
-    if (align) el.style.textAlign = align
   }
 
   private handleKeydown(
@@ -329,64 +361,67 @@ class TableWidget extends WidgetType {
       e.preventDefault()
       e.stopPropagation()
       const dir = e.shiftKey ? -1 : 1
-      this.commitAndMoveFocus(view, tableEl, row, col + dir)
+      this.focusCell(tableEl, row, col + dir)
       return
     }
     if (e.key === 'Enter') {
       e.preventDefault()
       e.stopPropagation()
-      this.commitAndMoveFocus(view, tableEl, row + 1, col)
+      this.focusCell(tableEl, row + 1, col)
       return
     }
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
+      // Revert in-progress edit so focusout's commit sees no diff and
+      // no-ops. Without this, Escape would commit whatever was typed,
+      // contradicting the "cancel" user model.
+      const original = cell.dataset.originalText ?? ''
+      if (cell.textContent !== original) cell.textContent = original
       cell.blur()
       view.focus()
       return
     }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      // Header row guard — never let column headers empty out via
+      // raw keystrokes (contentEditable would happily wipe them). Body
+      // cells are unconstrained: an empty body cell is legal markdown.
+      if (row !== 0) return
+      const text = cell.textContent ?? ''
+      const sel = cell.ownerDocument.defaultView?.getSelection?.()
+      const selText = sel ? sel.toString() : ''
+      const wholeCellSelected = selText.length > 0 && selText.length >= text.length
+      const wouldEmpty = text.length <= 1 || wholeCellSelected
+      if (wouldEmpty) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
   }
 
-  private commitAndMoveFocus(
-    view: EditorView,
+  private focusCell(
     tableEl: HTMLTableElement,
     nextRow: number,
     nextCol: number,
   ): void {
-    // Commit current cell DOM to doc. If dispatch landed, the widget
-    // DOM is rebuilt synchronously and our tableEl reference goes stale.
-    const dispatched = this.commit(view, tableEl)
-    if (!dispatched) {
-      const next = tableEl.querySelector<HTMLElement>(
-        `[data-row="${nextRow}"][data-col="${nextCol}"]`,
-      )
-      next?.focus()
-      return
-    }
-    // Find the freshly-rendered widget DOM and focus the equivalent cell.
-    const wraps = view.dom.querySelectorAll<HTMLElement>('.cm-lp-table-wrap')
-    for (const w of Array.from(wraps)) {
-      const next = w.querySelector<HTMLElement>(
-        `[data-row="${nextRow}"][data-col="${nextCol}"]`,
-      )
-      if (next) {
-        next.focus()
-        return
-      }
-    }
+    const next = tableEl.querySelector<HTMLElement>(
+      `[data-row="${nextRow}"][data-col="${nextCol}"]`,
+    )
+    next?.focus()
   }
 
   /**
    * Capture every cell's current text out of the rendered DOM, rebuild
    * pipe-source text, and dispatch a single replacement over the
    * table's CURRENT source range. Returns true when a transaction was
-   * actually dispatched (i.e. content changed). Re-parsing the doc to
-   * find the table by signature avoids stale-offset bugs if anything
-   * earlier in the doc has shifted since this widget instance was built.
+   * actually dispatched. Re-parses the doc and locates the table by
+   * `index` so the commit survives any offset shift from edits
+   * elsewhere in the doc, without depending on cell content (which has
+   * by definition just changed).
    */
   private commit(view: EditorView, tableEl: HTMLElement): boolean {
     const tables = findTableBlocks(view.state.doc)
-    const match = tables.find((t) => t.signature === this.table.signature)
+    const match = tables.find((t) => t.index === this.table.index)
     if (!match) return false
     const cells = readCellsFromDom(tableEl)
     if (!cells) return false
@@ -426,19 +461,23 @@ export const livePreviewViewPlugin = ViewPlugin.fromClass(
 /**
  * Block decorations (e.g. the pipe-table widget) cannot be provided by
  * a ViewPlugin in CM6 — the view throws on render. They must come from
- * a StateField. The widget is rendered for every detected table
- * unconditionally; cell-level editing now happens inside the rendered
- * <table> via contentEditable, so we no longer need a cursor-position
- * "drop the widget to expose raw pipes" escape hatch.
+ * a StateField. Each detected table is unconditionally widget-replaced;
+ * the widget itself adapts to the editor's read-only flag so the same
+ * StateField serves both the annotation-only render and the editable
+ * surface.
  */
 function buildBlockDecorations(state: EditorState): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>()
+  const editable = !state.readOnly
   const tables = findTableBlocks(state.doc)
   for (const t of tables) {
     builder.add(
       t.startPos,
       t.endPos,
-      Decoration.replace({ widget: new TableWidget(t), block: true }),
+      Decoration.replace({
+        widget: new TableWidget(t, editable),
+        block: true,
+      }),
     )
   }
   return builder.finish()
@@ -447,7 +486,12 @@ function buildBlockDecorations(state: EditorState): DecorationSet {
 const livePreviewBlocksField = StateField.define<DecorationSet>({
   create: (state) => buildBlockDecorations(state),
   update(deco, tr) {
-    if (!tr.docChanged) return deco
+    // Rebuild on doc change OR when the editor's read-only flag flips
+    // (e.g. user clicks the edit pencil — widgets need new editable
+    // affordances). Other transactions leave the decoration set alone.
+    if (!tr.docChanged && tr.startState.readOnly === tr.state.readOnly) {
+      return deco
+    }
     return buildBlockDecorations(tr.state)
   },
   provide: (f) => EditorView.decorations.from(f),
