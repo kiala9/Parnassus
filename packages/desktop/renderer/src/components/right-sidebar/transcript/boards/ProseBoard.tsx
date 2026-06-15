@@ -129,6 +129,22 @@ export function ProseBoard({
     }
   }, [scrollTarget, lines, resolution.viewportAttemptId, onScrollTargetClear])
 
+  // A3 (boss feedback 2026-06-15): keep the active bamboo slip in view. The rail
+  // is overflow-x:auto; when the selected/streaming attempt changes, scroll its
+  // slip into the rail's horizontal center so it isn't stranded off-screen
+  // (same class of bug as the DraftStrip active chip scrolling out of view).
+  // block:'nearest' avoids yanking the prose pane vertically.
+  useEffect(() => {
+    const target = selectedAttemptId ?? resolution.viewportAttemptId
+    if (!target) return
+    const slip = boardRef.current?.querySelector<HTMLElement>(
+      selectedAttemptId ? '.tx-bamboo-slip.is-selected' : '.tx-bamboo-slip.is-viewport',
+    )
+    if (slip && 'scrollIntoView' in slip && typeof slip.scrollIntoView === 'function') {
+      slip.scrollIntoView({ inline: 'center', block: 'nearest' })
+    }
+  }, [selectedAttemptId, resolution.viewportAttemptId])
+
   // Codex prototype header: card-stack badge + 稿N/共N稿 + chevron-stepped
   // bamboo-slip rail + icon diff toggle. Selection behavior unchanged.
   // The badge/stepping index follows the SELECTED attempt, not the resolved

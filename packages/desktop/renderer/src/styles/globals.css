@@ -5101,6 +5101,10 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   flex: 1;
   min-width: 0;
   height: 84px;
+  /* A1 defensive (boss feedback 2026-06-15): lock the rail's cross-axis so a
+     runtime flex squeeze can never collapse it below the slip height and clip
+     the 竹简 cards into the "flat line + dots" (cord + pins) state. */
+  min-height: 84px;
   overflow-x: auto;
   padding: 0 3px;
   scrollbar-width: none;
@@ -5139,6 +5143,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   justify-content: flex-start;
   width: 20px;
   height: 76px;
+  /* A1 defensive: keep the slip card at full size regardless of any flex /
+     overflow cross-axis pressure from ancestors (min == current size, so no
+     visual change to the healthy state — only prevents the collapse). */
+  flex-shrink: 0;
+  min-width: 20px;
+  min-height: 76px;
   padding: 11px 0 0;
   box-sizing: border-box;
   background: transparent;

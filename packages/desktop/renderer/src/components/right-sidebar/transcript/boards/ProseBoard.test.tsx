@@ -440,3 +440,69 @@ describe('ProseBoard locate button', () => {
     expect(menu).not.toBeInTheDocument()
   })
 })
+
+describe('ProseBoard rail auto-scroll (A3)', () => {
+  const committedAttempts = (count: number) =>
+    Array.from({ length: count }, (_, idx) => ({
+      attemptId: `attempt-${String(idx + 1).padStart(6, '0')}`,
+      seq: idx,
+      agent: (idx === 0 ? 'writer' : 'reviser') as 'writer' | 'reviser',
+      stage: (idx === 0 ? 'writing' : 'revising') as 'writing' | 'revising',
+      status: 'committed' as const,
+      label: `稿${idx + 1}`,
+      issueIds: [] as string[],
+      revision: `sha256:${idx + 1}`,
+      ...(idx > 0 ? { parentAttemptId: `attempt-${String(idx).padStart(6, '0')}` } : {}),
+    }))
+
+  it('scrolls the selected bamboo slip into the rail view', () => {
+    const scrolled: Element[] = []
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+      scrolled.push(this)
+    })
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: committedAttempts(8),
+          headAttemptId: 'attempt-000008',
+          attemptText: { 'attempt-000007': ['第七稿正文'] },
+        })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000007"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    const selected = document.querySelector('.tx-bamboo-slip.is-selected')
+    expect(selected).not.toBeNull()
+    expect(scrolled).toContain(selected)
+  })
+
+  it('scrolls the streaming (viewport) slip into view when there is no manual selection', () => {
+    const scrolled: Element[] = []
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+      scrolled.push(this)
+    })
+    const attempts = committedAttempts(8)
+    attempts[7] = { ...attempts[7]!, status: 'working' as unknown as 'committed' }
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts,
+          headAttemptId: 'attempt-000007',
+          streamingAttemptId: 'attempt-000008',
+          attemptText: { 'attempt-000008': ['流式正文'] },
+        })}
+        bookId="book-1"
+        chapter={21}
+        live
+        selectedAttemptId={null}
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    const viewport = document.querySelector('.tx-bamboo-slip.is-viewport')
+    expect(viewport).not.toBeNull()
+    expect(scrolled).toContain(viewport)
+  })
+})
