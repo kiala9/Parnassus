@@ -219,7 +219,7 @@ function readCellsFromDom(tableEl: HTMLElement): { header: string[]; body: strin
  *   read-only/annotation-only render path goes here.
  */
 class TableWidget extends WidgetType {
-  constructor(readonly table: ParsedTable, readonly editable: boolean) {
+  constructor(readonly table: ParsedTable, readonly cellsEditable: boolean) {
     super()
   }
 
@@ -230,7 +230,7 @@ class TableWidget extends WidgetType {
     // for matching widgets; we return true there because contentEditable
     // cells already hold the user's typed text in the DOM.
     return (
-      this.editable === other.editable &&
+      this.cellsEditable === other.cellsEditable &&
       this.table.index === other.table.index &&
       this.table.header.length === other.table.header.length &&
       this.table.body.length === other.table.body.length
@@ -262,7 +262,7 @@ class TableWidget extends WidgetType {
 
   private buildTableEl(view: EditorView): HTMLTableElement {
     const table = document.createElement('table')
-    table.className = this.editable
+    table.className = this.cellsEditable
       ? 'cm-lp-table cm-lp-table-editable'
       : 'cm-lp-table'
     const thead = document.createElement('thead')
@@ -288,7 +288,7 @@ class TableWidget extends WidgetType {
     }
     table.appendChild(tbody)
 
-    if (!this.editable) return table
+    if (!this.cellsEditable) return table
 
     table.addEventListener('focusin', (e) => {
       const cell = (e.target as HTMLElement | null)?.closest<HTMLElement>(
@@ -332,7 +332,7 @@ class TableWidget extends WidgetType {
     el.textContent = text
     const align = this.table.alignments[col]
     if (align) el.style.textAlign = align
-    if (!this.editable) return
+    if (!this.cellsEditable) return
     // Use setAttribute so the underlying HTML reflects `contenteditable="true"`
     // even under jsdom (where the IDL setter doesn't always project onto
     // the attribute). Real browsers behave identically either way.
