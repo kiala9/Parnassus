@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   draftEditReducer,
+  hasDirtyFields,
   initialDraftEditState,
   type DraftEditAction,
   type DraftEditState,
@@ -23,7 +24,7 @@ function content(overrides: Partial<BookBibleDraftEditableContent> = {}): BookBi
 }
 
 describe('draftEditReducer AI revision application', () => {
-  it('applies an accepted AI revision to viewed original content', () => {
+  it('applies an accepted AI revision to viewed content as a dirty working draft', () => {
     const viewing = reduce(initialDraftEditState, {
       type: 'INIT',
       draftIndex: 1,
@@ -37,14 +38,21 @@ describe('draftEditReducer AI revision application', () => {
       value: 'roles merged',
     })
 
-    expect(next.mode).toBe('viewing')
-    if (next.mode === 'viewing') {
-      expect(next.original.roles).toBe('roles merged')
+    expect(next.mode).toBe('working')
+    if (next.mode === 'working') {
+      expect(next.draftIndex).toBe(1)
+      expect(next.baseRevision).toBe(2)
+      expect(next.original.roles).toBe('roles original')
       expect(next.original.storyFrame).toBe('story original')
+      expect(next.editDraft.roles).toBe('roles merged')
+      expect(next.editDraft.storyFrame).toBe('story original')
+      expect(next.editingFields).toEqual(['roles'])
+      expect(next.restoredFromSidecar).toBe(false)
+      expect(hasDirtyFields(next)).toBe(true)
     }
   })
 
-  it('applies an accepted AI revision to both working draft and original content', () => {
+  it('applies an accepted AI revision to working draft without mutating original', () => {
     const viewing = reduce(initialDraftEditState, {
       type: 'INIT',
       draftIndex: 1,
@@ -53,7 +61,7 @@ describe('draftEditReducer AI revision application', () => {
     })
     const working = reduce(viewing, {
       type: 'START_EDIT',
-      field: 'roles',
+      field: 'storyFrame',
       original: content(),
     })
     const edited = reduce(working, {
@@ -70,9 +78,12 @@ describe('draftEditReducer AI revision application', () => {
 
     expect(next.mode).toBe('working')
     if (next.mode === 'working') {
-      expect(next.original.roles).toBe('roles merged')
+      expect(next.original.roles).toBe('roles original')
+      expect(next.original.storyFrame).toBe('story original')
       expect(next.editDraft.roles).toBe('roles merged')
       expect(next.editDraft.storyFrame).toBe('story edited')
+      expect(next.editingFields).toEqual(['storyFrame', 'roles'])
+      expect(hasDirtyFields(next)).toBe(true)
     }
   })
 

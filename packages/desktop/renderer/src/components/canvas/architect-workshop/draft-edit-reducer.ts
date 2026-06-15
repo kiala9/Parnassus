@@ -95,6 +95,13 @@ export function hasDirtyFields(state: DraftEditState): boolean {
   return computeDirtyFields(state.editDraft, state.original).length > 0
 }
 
+function addEditingField(
+  fields: readonly EditableField[],
+  field: EditableField,
+): readonly EditableField[] {
+  return fields.includes(field) ? fields : [...fields, field]
+}
+
 export function draftEditReducer(
   state: DraftEditState,
   action: DraftEditAction,
@@ -157,15 +164,22 @@ export function draftEditReducer(
     case 'APPLY_AI_REVISION': {
       if (state.mode === 'viewing') {
         return {
-          ...state,
-          original: { ...state.original, [action.field]: action.value },
+          mode: 'working',
+          draftIndex: state.draftIndex,
+          baseRevision: state.activeRevision,
+          editDraft: { ...state.original, [action.field]: action.value },
+          original: state.original,
+          editingFields: [action.field],
+          saveSeq: 0,
+          restoredFromSidecar: false,
+          error: null,
         }
       }
       if (state.mode === 'working') {
         return {
           ...state,
           editDraft: { ...state.editDraft, [action.field]: action.value },
-          original: { ...state.original, [action.field]: action.value },
+          editingFields: addEditingField(state.editingFields, action.field),
         }
       }
       return state
