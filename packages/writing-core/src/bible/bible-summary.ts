@@ -1,5 +1,5 @@
-import { BIBLE_FIELDS } from './bible-types'
-import type { BibleContent, BibleField } from './bible-types'
+import { BIBLE_FIELDS } from './bible-types.js'
+import type { BibleContent, BibleField } from './bible-types.js'
 
 export type BibleSummaryStageHint =
   | 'foundation-review'

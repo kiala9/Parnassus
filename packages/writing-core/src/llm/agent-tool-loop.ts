@@ -5,7 +5,7 @@ import type {
   AgentRuntimeRequest,
   AgentRuntimeResult,
   AgentRuntimeStreamCallbacks,
-} from './agent-runtime'
+} from './agent-runtime.js'
 import type {
   FieldCoverage,
   ReadRecord,
@@ -14,7 +14,7 @@ import type {
   ToolTraceError,
   ToolTraceRound,
   ValidationResult,
-} from '../bible/bible-types'
+} from '../bible/bible-types.js'
 
 export interface AgentToolLoopToolResult {
   readonly content: string

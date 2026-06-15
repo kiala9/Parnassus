@@ -1,6 +1,6 @@
 import type { Tool } from '@earendil-works/pi-ai'
-import { BIBLE_FIELDS } from './bible-types'
-import type { BibleContent, BibleField, ToolExecutionResult } from './bible-types'
+import { BIBLE_FIELDS } from './bible-types.js'
+import type { BibleContent, BibleField, ToolExecutionResult } from './bible-types.js'
 
 export const DEFAULT_PAGE_CHARS = 4000
 export const MIN_PAGE_CHARS = 100
