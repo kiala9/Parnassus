@@ -412,23 +412,21 @@ export function RolesFormEditor({
                 >
                   {isExpanded ? <IconChevronDown size={11} /> : <IconChevronRight size={11} />}
                 </button>
-                <input
-                  type="text"
+                <RoleTextField
                   className="aw-role-form-name"
                   value={role.name}
-                  onChange={(e) => updateRoleMeta(idx, 'name', e.target.value)}
+                  onCommit={(next) => updateRoleMeta(idx, 'name', next)}
                   disabled={disabled}
                   placeholder="角色名"
-                  aria-label={`角色 ${idx + 1} 名称`}
+                  ariaLabel={`角色 ${idx + 1} 名称`}
                 />
-                <input
-                  type="text"
+                <RoleTextField
                   className="aw-role-form-tier"
                   value={role.tier}
-                  onChange={(e) => updateRoleMeta(idx, 'tier', e.target.value)}
+                  onCommit={(next) => updateRoleMeta(idx, 'tier', next)}
                   disabled={disabled}
                   placeholder="tier"
-                  aria-label={`角色 ${idx + 1} tier`}
+                  ariaLabel={`角色 ${idx + 1} tier`}
                 />
                 {issues.length > 0 && (
                   <span className="aw-role-form-issue-count" title={`${issues.length} 条标注`}>
@@ -501,6 +499,46 @@ export function RolesFormEditor({
 
 const RESERVED_META_KEYS = new Set(['name', 'tier'])
 
+function RoleTextField({
+  className,
+  value,
+  onCommit,
+  disabled,
+  placeholder,
+  ariaLabel,
+}: {
+  className: string
+  value: string
+  onCommit: (next: string) => void
+  disabled: boolean | undefined
+  placeholder: string
+  ariaLabel: string
+}) {
+  const [draft, setDraft] = useState(value)
+  const editingRef = useRef(false)
+
+  useEffect(() => {
+    if (!editingRef.current) setDraft(value)
+  }, [value])
+
+  return (
+    <input
+      type="text"
+      className={className}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onFocus={() => { editingRef.current = true }}
+      onBlur={() => {
+        editingRef.current = false
+        if (draft !== value) onCommit(draft)
+      }}
+      disabled={disabled}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+    />
+  )
+}
+
 function RoleMetaList({
   role,
   onUpdateValue,
@@ -564,9 +602,17 @@ function RoleMetaRow({
   // per keystroke (avoids re-rendering the row mid-typing — the key is
   // also the map identity, so a per-keystroke rename would lose focus).
   const [keyDraft, setKeyDraft] = useState(metaKey)
+  const [valueDraft, setValueDraft] = useState(value)
+  const editingKeyRef = useRef(false)
+  const editingValueRef = useRef(false)
+
   useEffect(() => {
-    setKeyDraft(metaKey)
+    if (!editingKeyRef.current) setKeyDraft(metaKey)
   }, [metaKey])
+
+  useEffect(() => {
+    if (!editingValueRef.current) setValueDraft(value)
+  }, [value])
 
   return (
     <div className="aw-role-form-meta-row">
@@ -575,7 +621,9 @@ function RoleMetaRow({
         className="aw-role-form-meta-key"
         value={keyDraft}
         onChange={(e) => setKeyDraft(e.target.value)}
+        onFocus={() => { editingKeyRef.current = true }}
         onBlur={() => {
+          editingKeyRef.current = false
           if (keyDraft !== metaKey) onKeyChange(keyDraft)
         }}
         disabled={disabled}
@@ -584,8 +632,13 @@ function RoleMetaRow({
       <input
         type="text"
         className="aw-role-form-meta-value"
-        value={value}
-        onChange={(e) => onValueChange(e.target.value)}
+        value={valueDraft}
+        onChange={(e) => setValueDraft(e.target.value)}
+        onFocus={() => { editingValueRef.current = true }}
+        onBlur={() => {
+          editingValueRef.current = false
+          if (valueDraft !== value) onValueChange(valueDraft)
+        }}
         disabled={disabled}
         aria-label={`${metaKey} 值`}
       />

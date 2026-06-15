@@ -17,7 +17,7 @@ export function parseRolesSection(raw: string): { roles: ParsedRole[]; preamble:
   const roles: ParsedRole[] = roleBlocks.map((block) => {
     const parts = block.split(/^---\s*CONTENT\s*---\s*$/im)
     const metaPart = parts[0] ?? ''
-    const contentPart = parts.slice(1).join('---CONTENT---').trim()
+    const contentPart = parts.slice(1).join('---CONTENT---')
     const meta: Record<string, string> = {}
     for (const line of metaPart.split('\n')) {
       const m = line.match(/^([A-Za-z_][\w-]*)\s*[:：]\s*(.+)$/)
@@ -98,6 +98,17 @@ export interface BookRuleEntry {
   value: string | string[]
 }
 
+function isInsideQuotedSpan(text: string, index: number): boolean {
+  let inDouble = false
+  let inSingle = false
+  for (let i = 0; i < index; i++) {
+    const ch = text[i]
+    if (ch === '"' && !inSingle) inDouble = !inDouble
+    else if (ch === "'" && !inDouble) inSingle = !inSingle
+  }
+  return inDouble || inSingle
+}
+
 export function parseBookRulesContent(raw: string): {
   entries: BookRuleEntry[]
   mdBody: string
@@ -124,6 +135,7 @@ export function parseBookRulesContent(raw: string): {
     const matches: Array<{ key: string; start: number; valueStart: number }> = []
     let m: RegExpExecArray | null
     while ((m = KEY_RE.exec(yamlPart)) !== null) {
+      if (isInsideQuotedSpan(yamlPart, m.index)) continue
       matches.push({
         key: m[1]!,
         start: m.index,

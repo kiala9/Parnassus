@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Annotation,
+  ChangeSet,
   Compartment,
   EditorState,
   StateEffect,
@@ -28,6 +29,23 @@ import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import { livePreviewPlugin } from './live-preview-plugin'
 
 const externalSync = Annotation.define<boolean>()
+
+function computeReplaceRange(
+  oldText: string,
+  newText: string,
+): { from: number; to: number; insert: string } | null {
+  if (oldText === newText) return null
+  let start = 0
+  const minLen = Math.min(oldText.length, newText.length)
+  while (start < minLen && oldText[start] === newText[start]) start++
+  let oldEnd = oldText.length
+  let newEnd = newText.length
+  while (oldEnd > start && newEnd > start && oldText[oldEnd - 1] === newText[newEnd - 1]) {
+    oldEnd--
+    newEnd--
+  }
+  return { from: start, to: oldEnd, insert: newText.slice(start, newEnd) }
+}
 
 interface MarkerDeco {
   issueId: string
@@ -342,17 +360,20 @@ export function SectionAnnotationEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Sync external value into doc.
+  // Sync external value into doc with a minimal diff so caret/selection
+  // survives parent round-trips (form re-parse, revision switch, etc.).
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
     const current = view.state.doc.toString()
-    if (value !== current) {
-      view.dispatch({
-        changes: { from: 0, to: current.length, insert: value },
-        annotations: [externalSync.of(true), Transaction.addToHistory.of(false)],
-      })
-    }
+    const repl = computeReplaceRange(current, value)
+    if (!repl) return
+    const changeSet = ChangeSet.of([repl], current.length)
+    view.dispatch({
+      changes: repl,
+      selection: view.state.selection.map(changeSet),
+      annotations: [externalSync.of(true), Transaction.addToHistory.of(false)],
+    })
   }, [value])
 
   // Sync editable toggle.

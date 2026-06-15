@@ -302,15 +302,34 @@ function BookRulesRow({
   onRemove: () => void
 }) {
   const [keyDraft, setKeyDraft] = useState(entry.key)
+  const isArray = Array.isArray(entry.value)
+  const [scalarDraft, setScalarDraft] = useState(isArray ? '' : String(entry.value))
+  const [arrayDraft, setArrayDraft] = useState(
+    isArray ? (entry.value as string[]).join(', ') : '',
+  )
+  const editingFieldRef = useRef<'key' | 'scalar' | 'array' | null>(null)
+
   useEffect(() => {
-    setKeyDraft(entry.key)
+    if (editingFieldRef.current !== 'key') setKeyDraft(entry.key)
   }, [entry.key])
 
-  const isArray = Array.isArray(entry.value)
-  // For array values use a comma-separated text input. Items round-trip
-  // through onArrayChange split-on-comma below; users can also flip to
-  // scalar shape via the shape toggle.
-  const arrayText = isArray ? (entry.value as string[]).join(', ') : ''
+  useEffect(() => {
+    if (editingFieldRef.current === 'scalar' || isArray) return
+    setScalarDraft(String(entry.value))
+  }, [entry.value, isArray])
+
+  useEffect(() => {
+    if (editingFieldRef.current === 'array' || !isArray) return
+    setArrayDraft((entry.value as string[]).join(', '))
+  }, [entry.value, isArray])
+
+  const commitArrayDraft = () => {
+    const items = arrayDraft
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    onArrayChange(items)
+  }
 
   return (
     <div className="aw-bookrules-row">
@@ -319,7 +338,9 @@ function BookRulesRow({
         className="aw-bookrules-key"
         value={keyDraft}
         onChange={(e) => setKeyDraft(e.target.value)}
+        onFocus={() => { editingFieldRef.current = 'key' }}
         onBlur={() => {
+          editingFieldRef.current = null
           if (keyDraft !== entry.key) onKeyChange(keyDraft)
         }}
         disabled={disabled}
@@ -329,15 +350,13 @@ function BookRulesRow({
         <input
           type="text"
           className="aw-bookrules-value"
-          value={arrayText}
-          onChange={(e) =>
-            onArrayChange(
-              e.target.value
-                .split(/[,，]/)
-                .map((s) => s.trim())
-                .filter(Boolean),
-            )
-          }
+          value={arrayDraft}
+          onChange={(e) => setArrayDraft(e.target.value)}
+          onFocus={() => { editingFieldRef.current = 'array' }}
+          onBlur={() => {
+            editingFieldRef.current = null
+            commitArrayDraft()
+          }}
           disabled={disabled}
           placeholder="逗号分隔"
           aria-label={`${entry.key} 值（数组）`}
@@ -346,8 +365,13 @@ function BookRulesRow({
         <input
           type="text"
           className="aw-bookrules-value"
-          value={entry.value as string}
-          onChange={(e) => onScalarChange(e.target.value)}
+          value={scalarDraft}
+          onChange={(e) => setScalarDraft(e.target.value)}
+          onFocus={() => { editingFieldRef.current = 'scalar' }}
+          onBlur={() => {
+            editingFieldRef.current = null
+            if (scalarDraft !== entry.value) onScalarChange(scalarDraft)
+          }}
           disabled={disabled}
           aria-label={`${entry.key} 值`}
         />

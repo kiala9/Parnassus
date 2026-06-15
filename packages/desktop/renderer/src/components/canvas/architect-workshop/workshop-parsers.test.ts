@@ -113,4 +113,13 @@ genre: 仙侠`
     expect(entries[0]).toEqual({ key: 'metadata', value: '' })
     expect(entries[1]).toEqual({ key: 'genre', value: '仙侠' })
   })
+
+  it('does not split on colons inside quoted scalar values', () => {
+    const raw = `note: "formal: casual"
+genre: 仙侠`
+    const { entries } = parseBookRulesContent(raw)
+    expect(entries).toHaveLength(2)
+    expect(entries[0]).toEqual({ key: 'note', value: 'formal: casual' })
+    expect(entries[1]).toEqual({ key: 'genre', value: '仙侠' })
+  })
 })
