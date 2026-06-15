@@ -184,7 +184,7 @@ describe("FoundationReviewerAgent — signal threading (P3-2-1.5)", () => {
       route: {
         matched: true,
         provider: "test",
-        model: "m",
+        model: "legacy-no-tools",
         temperature: 0,
         retries: { on: "never" },
       },
@@ -483,6 +483,70 @@ describe("FoundationReviewerAgent — progressive disclosure via read tools", ()
       "[tool read_section result]",
     )
   })
+
+  it("nudges the reviewer if it tries to score without reading all fields", async () => {
+    const fieldsRead: string[] = []
+    const requests: AgentRuntimeRequest[] = []
+    let round = 0
+    const responder = vi.fn(async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      requests.push(req)
+      round += 1
+      if (round === 1) {
+        return {
+          content: reviewText(70, "看起来不错，但这是摘要判断。"),
+          sessionId: "s1",
+        }
+      }
+      if (round <= BIBLE_FIELDS.length + 1) {
+        const field = BIBLE_FIELDS[round - 2]!
+        fieldsRead.push(field)
+        return {
+          content: "",
+          sessionId: "s1",
+          toolCalls: [readSectionCall(`coverage-${round}`, field)],
+        }
+      }
+      return {
+        content: reviewText(85, "已读取全部 section 后评分。"),
+        sessionId: "s1",
+      }
+    })
+    const runtime = new MockAgentRuntime().setDefault(responder)
+    const agent = new FoundationReviewerAgent({ language: "zh" })
+
+    const result = await agent.invoke(
+      {
+        foundation: {
+          storyFrame: "世界设定完整。",
+          volumeMap: "## 第1卷 开端\nObjective: 建立悬念",
+          roles: "### 林述\n主角。",
+          bookRules: "推理规则: 线索公平。",
+          pendingHooks: "- 匿名短信",
+        },
+        mode: "original",
+      },
+      {
+        runtime,
+        bus: {} as EventBus,
+        bookId: "bk1",
+        chapter: 0,
+        stage: "writing",
+        route: {
+          matched: true,
+          provider: "test",
+          model: "m",
+          temperature: 0,
+          retries: { on: "never" },
+        },
+      } as unknown as AgentContext,
+    )
+
+    expect(round).toBeGreaterThan(1)
+    expect(fieldsRead).toEqual([...BIBLE_FIELDS])
+    expect(requests[1]?.messages.at(-1)?.content).toContain("你还没有读取以下 section")
+    expect(result.passed).toBe(true)
+    expect(result.dimensions).toHaveLength(5)
+  })
 })
 
 function readSectionCall(id: string, field: string): ToolCall {
@@ -491,4 +555,28 @@ function readSectionCall(id: string, field: string): ToolCall {
     name: "read_section",
     arguments: { field },
   } as ToolCall
+}
+
+function reviewText(score: number, feedback: string): string {
+  return [
+    "=== DIMENSION: 1 ===",
+    `分数：${score}`,
+    `意见：${feedback}`,
+    "=== DIMENSION: 2 ===",
+    `分数：${score}`,
+    `意见：${feedback}`,
+    "=== DIMENSION: 3 ===",
+    `分数：${score}`,
+    `意见：${feedback}`,
+    "=== DIMENSION: 4 ===",
+    `分数：${score}`,
+    `意见：${feedback}`,
+    "=== DIMENSION: 5 ===",
+    `分数：${score}`,
+    `意见：${feedback}`,
+    "=== OVERALL ===",
+    `总分：${score}`,
+    `通过：${score >= 80 ? "是" : "否"}`,
+    `总评：${feedback}`,
+  ].join("\n")
 }

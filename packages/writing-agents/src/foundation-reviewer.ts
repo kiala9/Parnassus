@@ -18,8 +18,9 @@
  */
 
 import type { AgentName } from '@muses/writing-contracts'
-import type { AgentContext } from '@muses/writing-core'
+import type { AgentContext, ToolTrace, ValidationResult } from '@muses/writing-core'
 import {
+  BIBLE_FIELDS,
   buildBibleSummary,
   createBibleReadTools,
   runToolLoop,
@@ -115,6 +116,8 @@ export class FoundationReviewerAgent extends BaseAgent<
         },
         executeTool: (call) => readTools.execute(call.name, call.arguments),
         termination: 'text-when-idle',
+        validateFinal: foundationCoverageValidator,
+        maxValidationNudges: 2,
         maxRounds: 12,
       })
 
@@ -499,6 +502,30 @@ function parseProtectedBlock(
 function shouldUseBibleReadTools(ctx: AgentContext): boolean {
   const model = ctx.route.model.toLowerCase()
   return !model.includes('no-tools') && !model.includes('legacy')
+}
+
+const FOUNDATION_FIELD_LABELS: Record<(typeof BIBLE_FIELDS)[number], string> = {
+  storyFrame: '世界设定',
+  volumeMap: '卷纲',
+  roles: '角色',
+  bookRules: '规则',
+  pendingHooks: '初始伏笔',
+}
+
+function foundationCoverageValidator(_content: string, trace: ToolTrace): ValidationResult {
+  const unread = BIBLE_FIELDS.filter((field) => {
+    const coverage = trace.coverage[field]
+    return !coverage || coverage.charsRead === 0
+  })
+
+  if (unread.length === 0) {
+    return { status: 'pass' }
+  }
+
+  return {
+    status: 'nudge',
+    message: `你还没有读取以下 section 的内容：${unread.map((field) => FOUNDATION_FIELD_LABELS[field]).join('、')}。请调用 read_section 读取后再评分。`,
+  }
 }
 
 function splitHeaderBlocks(
