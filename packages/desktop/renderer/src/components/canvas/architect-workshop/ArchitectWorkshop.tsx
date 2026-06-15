@@ -7,6 +7,7 @@ import {
   useBookBibleDrafts,
 } from '../../../hooks/use-bookbible-drafts'
 import {
+  IconCheck,
   IconRetry,
   IconSparkle,
   IconX,
@@ -572,6 +573,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         />
           {sidecarToast && (
             <div className="aw-restore-overlay" role="status" aria-live="polite">
+              <IconCheck size={13} />
               <span>{sidecarToast}</span>
               <button
                 type="button"
