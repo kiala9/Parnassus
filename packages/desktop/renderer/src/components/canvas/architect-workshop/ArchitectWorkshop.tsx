@@ -500,14 +500,9 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         )}
       </header>
 
-      {sidecarToast && (
-        <div className="cag-toast success" role="status" aria-live="polite">
-          {sidecarToast}
-        </div>
-      )}
-
       {drafts.length > 0 && (
-        <DraftStrip
+        <div className="aw-drafts-restore-anchor">
+          <DraftStrip
           drafts={drafts}
           activeIndex={activeIndex}
           finalIndex={finalIndex}
@@ -536,6 +531,20 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           popoverDisabled={isRunning}
           onLoadDraft={openDraft}
         />
+          {sidecarToast && (
+            <div className="aw-restore-overlay" role="status" aria-live="polite">
+              <span>{sidecarToast}</span>
+              <button
+                type="button"
+                className="aw-restore-overlay-dismiss"
+                onClick={() => setSidecarToast(null)}
+                aria-label="关闭"
+              >
+                <IconX size={12} />
+              </button>
+            </div>
+          )}
+        </div>
       )}
 
       {state.mode === 'idle-error' && (

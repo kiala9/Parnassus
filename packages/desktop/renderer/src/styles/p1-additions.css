@@ -158,6 +158,43 @@
   position:relative;flex-shrink:0;
   border-bottom:1px solid var(--border-subtle);
 }
+.aw-drafts-restore-anchor{
+  position:relative;flex-shrink:0;
+}
+.aw-restore-overlay{
+  position:absolute;
+  top:100%;
+  left:50%;
+  transform:translateX(-50%);
+  z-index:20;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:6px 14px;
+  border-radius:0 0 8px 8px;
+  background:var(--surface-hover);
+  border:1px solid var(--brand);
+  border-top:none;
+  font-size:13px;
+  color:var(--text-1);
+  box-shadow:0 4px 12px rgba(0,0,0,0.25);
+  animation:aw-restore-drop .2s ease-out;
+}
+.aw-restore-overlay-dismiss{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  background:none;
+  border:none;
+  color:var(--text-4);
+  cursor:pointer;
+  padding:2px 4px;
+}
+.aw-restore-overlay-dismiss:hover{color:var(--text-2)}
+@keyframes aw-restore-drop{
+  from{opacity:0;transform:translateX(-50%) translateY(-4px)}
+  to{opacity:1;transform:translateX(-50%) translateY(0)}
+}
 .aw-drafts-strip{
   display:flex;gap:6px;
   padding:10px 28px;overflow-x:auto;
