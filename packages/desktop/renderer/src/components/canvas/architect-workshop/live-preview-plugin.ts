@@ -33,6 +33,19 @@ interface ParsedTable {
   index: number
 }
 
+/**
+ * Effective column count = the widest of the header and any body row.
+ * TableWidget.eq() keys on THIS rather than raw header.length: a commit on a
+ * ragged table pads the header out to this width (serializeTable), so keying on
+ * header.length alone would read a same-table commit as a shape change and
+ * force a focus-dropping rebuild. findTableBlocks normalizes parsed tables to
+ * this width up front (so the two are equal there); computing it defensively
+ * keeps eq() correct for any transient/unnormalized widget too.
+ */
+function effectiveColCount(t: ParsedTable): number {
+  return Math.max(t.header.length, ...t.body.map((r) => r.length))
+}
+
 function isPipeRow(text: string): boolean {
   const t = text.trimStart()
   return t.startsWith('|') && t.indexOf('|', 1) !== -1
@@ -112,6 +125,22 @@ function findTableBlocks(doc: Text): ParsedTable[] {
       body.push(splitPipeCells(doc.line(m).text))
     }
     const endPos = doc.line(endLine).to
+    // Normalize to a rectangular shape: pad the header, the alignment row, and
+    // every body row out to the widest column count. Streaming model output
+    // often emits a body row with more columns than the header; leaving it
+    // ragged makes the first cell commit grow header.length (serializeTable
+    // pads it), which would make eq() see a phantom shape change and rebuild
+    // the table mid-edit, dropping focus.
+    const width = Math.max(
+      header.length,
+      alignments.length,
+      ...body.map((r) => r.length),
+    )
+    while (header.length < width) header.push('')
+    while (alignments.length < width) alignments.push(null)
+    for (const row of body) {
+      while (row.length < width) row.push('')
+    }
     out.push({
       startLine: l,
       endLine,
@@ -225,15 +254,17 @@ class TableWidget extends WidgetType {
   }
 
   override eq(other: TableWidget): boolean {
-    // Content-independent identity: same ordinal position in the doc,
-    // same editability, same shape. Cell text differences are NOT a
-    // rebuild trigger — that's the whole point. For matching widgets eq()
-    // returns true, so CM6 reuses the DOM as-is (it never calls updateDOM)
-    // and the contentEditable cells keep the user's typed text.
+    // Content-independent identity: same ordinal position in the doc, same
+    // editability, same effective shape (column width + row count). Cell text
+    // differences are NOT a rebuild trigger — that's the whole point. For
+    // matching widgets eq() returns true, so CM6 reuses the DOM as-is (it never
+    // calls updateDOM) and the contentEditable cells keep the user's typed
+    // text. Width is the EFFECTIVE column count (see effectiveColCount) so a
+    // commit that pads a ragged header doesn't read as a shape change.
     return (
       this.cellsEditable === other.cellsEditable &&
       this.table.index === other.table.index &&
-      this.table.header.length === other.table.header.length &&
+      effectiveColCount(this.table) === effectiveColCount(other.table) &&
       this.table.body.length === other.table.body.length
     )
   }

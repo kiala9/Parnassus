@@ -480,6 +480,28 @@ describe('livePreviewPlugin', () => {
     expect(m.host.querySelector('.cm-lp-table')).toBe(tableBefore)
   })
 
+  // ── Ragged table (body wider than header) must not rebuild on commit ──
+  it('reuses the table DOM across a commit on a ragged table (body row wider than header)', () => {
+    // Streaming model output can emit a body row with more columns than the
+    // header. serializeTable pads the header to the widest column count on the
+    // first commit; without rectangular normalization + an effective-colCount
+    // eq(), that header growth reads as a shape change → toDOM → DOM replaced →
+    // focus lost mid-edit. Regression guard.
+    const doc = ['| a | b |', '|---|---|', '| 1 | 2 | 3 |'].join('\n')
+    const m = mount(doc, 0)
+    mounted.push(m)
+    const tableBefore = m.host.querySelector('.cm-lp-table')
+    expect(tableBefore).toBeTruthy()
+    const cellA = m.host.querySelector<HTMLElement>(
+      '[data-row="1"][data-col="0"]',
+    )!
+    cellA.focus()
+    cellA.textContent = 'X'
+    cellA.blur() // focusout-out-of-table → commit dispatches a doc change
+    expect(m.host.querySelector('.cm-lp-table')).toBe(tableBefore) // DOM reused
+    expect(m.view.state.doc.toString()).toContain('| X | 2 | 3 |')
+  })
+
   // ── Header backspace guard ────────────────────────────────────
   it('prevents Backspace from emptying a length-1 header cell', () => {
     const doc = ['| h | h2 |', '|----|----|', '| a | b |'].join('\n')
