@@ -19,6 +19,11 @@
 
 import type { AgentName } from '@muses/writing-contracts'
 import type { AgentContext } from '@muses/writing-core'
+import {
+  buildBibleSummary,
+  createBibleReadTools,
+  runToolLoop,
+} from '@muses/writing-core'
 import { BaseAgent, type BaseAgentOptions } from './base.js'
 import type { ArchitectOutput } from './architect.js'
 
@@ -84,17 +89,44 @@ export class FoundationReviewerAgent extends BaseAgent<
         ? buildEnglishReviewPrompt(dimensions, canonBlock, styleBlock)
         : buildChineseReviewPrompt(dimensions, canonBlock, styleBlock)
 
-    const userMessage = buildFoundationExcerpt(input.foundation, this.language)
+    const messages = [
+      { role: 'system' as const, content: systemPrompt },
+      {
+        role: 'user' as const,
+        content: shouldUseBibleReadTools(ctx)
+          ? buildBibleSummary(input.foundation, { stageHint: 'foundation-review' })
+          : buildFoundationExcerpt(input.foundation, this.language),
+      },
+    ]
+
+    if (shouldUseBibleReadTools(ctx)) {
+      const readTools = createBibleReadTools(input.foundation)
+      const loopResult = await runToolLoop({
+        runtime: ctx.runtime,
+        request: {
+          agent: this.name,
+          stage: ctx.stage,
+          bookId: ctx.bookId,
+          ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
+          messages,
+          route: ctx.route,
+          tools: readTools.tools,
+          ...(ctx.signal ? { signal: ctx.signal } : {}),
+        },
+        executeTool: (call) => readTools.execute(call.name, call.arguments),
+        termination: 'text-when-idle',
+        maxRounds: 12,
+      })
+
+      return parseReviewResult(loopResult.content, dimensions)
+    }
 
     const result = await ctx.runtime.execute({
       agent: this.name,
       stage: ctx.stage,
       bookId: ctx.bookId,
       ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userMessage },
-      ],
+      messages,
       route: ctx.route,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     })
@@ -462,6 +494,11 @@ function parseProtectedBlock(
     protectedText: protectedLines.join('\n').trim(),
     detail: detailLines.join('\n').trim(),
   }
+}
+
+function shouldUseBibleReadTools(ctx: AgentContext): boolean {
+  const model = ctx.route.model.toLowerCase()
+  return !model.includes('no-tools') && !model.includes('legacy')
 }
 
 function splitHeaderBlocks(

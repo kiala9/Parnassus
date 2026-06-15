@@ -1,17 +1,28 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type {
   AgentContext,
   EventBus,
   AgentRuntimeRequest,
   AgentRuntimeResult,
+  ToolCall,
 } from '@muses/writing-core'
-import { MockAgentRuntime } from '@muses/writing-core'
+import { BIBLE_FIELDS, MockAgentRuntime } from '@muses/writing-core'
 import {
   FoundationReviewerAgent,
   parseReviewResult,
   originalDimensions,
   derivativeDimensions,
 } from './foundation-reviewer'
+
+const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+
+afterEach(() => {
+  warnSpy.mockClear()
+})
+
+afterAll(() => {
+  warnSpy.mockRestore()
+})
 
 describe('parseReviewResult', () => {
   const dims = originalDimensions('zh')
@@ -132,7 +143,7 @@ describe('parseReviewResult', () => {
 })
 
 describe("FoundationReviewerAgent — signal threading (P3-2-1.5)", () => {
-  it("forwards ctx.signal to runtime.execute", async () => {
+  it("threads ctx.signal into the runtime request", async () => {
     let observedSignal: AbortSignal | undefined
     const responder = vi.fn(async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
       observedSignal = req.signal
@@ -193,7 +204,10 @@ describe("FoundationReviewerAgent — signal threading (P3-2-1.5)", () => {
       ctx,
     )
     expect(responder).toHaveBeenCalled()
-    expect(observedSignal).toBe(controller.signal)
+    expect(observedSignal).toBeDefined()
+    expect(observedSignal?.aborted).toBe(false)
+    controller.abort()
+    expect(observedSignal?.aborted).toBe(true)
   })
 })
 
@@ -267,7 +281,7 @@ describe("FoundationReviewerAgent — structured excerpt truncation", () => {
         route: {
           matched: true,
           provider: "test",
-          model: "m",
+          model: "legacy-no-tools",
           temperature: 0,
           retries: { on: "never" },
         },
@@ -352,7 +366,7 @@ describe("FoundationReviewerAgent — structured excerpt truncation", () => {
         route: {
           matched: true,
           provider: "test",
-          model: "m",
+          model: "legacy-no-tools",
           temperature: 0,
           retries: { on: "never" },
         },
@@ -369,3 +383,112 @@ describe("FoundationReviewerAgent — structured excerpt truncation", () => {
     expect(observedUserMessage).toContain("[...此处省略约")
   })
 })
+
+describe("FoundationReviewerAgent — progressive disclosure via read tools", () => {
+  it("reads all 5 sections via tools and scores without silent truncation", async () => {
+    const fieldsRead: string[] = []
+    const requests: AgentRuntimeRequest[] = []
+    const longDetail = (volume: number) =>
+      Array.from({ length: 12 }, (_, i) => `第${volume}卷推进${i + 1}：${"铺".repeat(48)}`).join("\n")
+    const volumeMap = [
+      ...Array.from({ length: 5 }, (_, i) => {
+        const volume = i + 1
+        return [
+          `## 第${volume}卷 标题${volume}`,
+          `Objective: 第${volume}卷核心目标`,
+          `Key Results: KR${volume}-1 / KR${volume}-2`,
+          longDetail(volume),
+          `卷尾不可逆事件：第${volume}卷不可逆事件`,
+        ].join("\n")
+      }),
+      "## 节奏规则",
+      "每卷结尾必须产生不可逆变化。",
+    ].join("\n\n")
+    expect(volumeMap.length).toBeGreaterThan(3000)
+    let round = 0
+    const responder = vi.fn(async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      requests.push(req)
+      if (round < BIBLE_FIELDS.length) {
+        const field = BIBLE_FIELDS[round]!
+        fieldsRead.push(field)
+        round += 1
+        return {
+          content: "",
+          sessionId: "s1",
+          toolCalls: [readSectionCall(`call-${round}`, field)],
+        }
+      }
+      return {
+        content: [
+          "=== DIMENSION: 1 ===",
+          "分数：85",
+          "意见：核心冲突清晰。",
+          "=== DIMENSION: 2 ===",
+          "分数：84",
+          "意见：开篇节奏足够。",
+          "=== DIMENSION: 3 ===",
+          "分数：86",
+          "意见：世界一致性良好。",
+          "=== DIMENSION: 4 ===",
+          "分数：83",
+          "意见：角色可区分。",
+          "=== DIMENSION: 5 ===",
+          "分数：88",
+          "意见：已看到第5卷不可逆事件，不存在后半缺失。",
+          "=== OVERALL ===",
+          "总分：85",
+          "通过：是",
+          "总评：五卷结构完整。",
+        ].join("\n"),
+        sessionId: "s1",
+      }
+    })
+    const runtime = new MockAgentRuntime().setDefault(responder)
+    const agent = new FoundationReviewerAgent({ language: "zh" })
+
+    const result = await agent.invoke(
+      {
+        foundation: {
+          storyFrame: "世界设定完整。",
+          volumeMap,
+          roles: "### 林述\n主角。",
+          bookRules: "推理规则: 线索公平。",
+          pendingHooks: "- 匿名短信",
+        },
+        mode: "original",
+      },
+      {
+        runtime,
+        bus: {} as EventBus,
+        bookId: "bk1",
+        chapter: 0,
+        stage: "writing",
+        route: {
+          matched: true,
+          provider: "test",
+          model: "m",
+          temperature: 0,
+          retries: { on: "never" },
+        },
+      } as unknown as AgentContext,
+    )
+
+    expect(result.passed).toBe(true)
+    expect(fieldsRead).toEqual([...BIBLE_FIELDS])
+    expect(requests[0]?.tools?.map((tool) => tool.name)).toEqual(["read_section"])
+    expect(requests.at(-1)?.messages.map((message) => message.content).join("\n")).toContain(
+      "卷尾不可逆事件：第5卷不可逆事件",
+    )
+    expect(requests.at(-1)?.messages.map((message) => message.content).join("\n")).toContain(
+      "[tool read_section result]",
+    )
+  })
+})
+
+function readSectionCall(id: string, field: string): ToolCall {
+  return {
+    id,
+    name: "read_section",
+    arguments: { field },
+  } as ToolCall
+}
