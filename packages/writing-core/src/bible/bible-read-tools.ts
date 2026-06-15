@@ -35,7 +35,10 @@ export function createBibleReadTools(bible: BibleContent): BibleReadTools {
 
       const cursorStart = cursor
       const requestedEnd = Math.min(section.length, cursorStart + maxChars)
-      const cursorEnd = snapToNaturalBoundary(section, requestedEnd)
+      let cursorEnd = snapToNaturalBoundary(section, requestedEnd)
+      if (cursorStart < section.length && cursorEnd <= cursorStart) {
+        cursorEnd = requestedEnd
+      }
       const content = section.slice(cursorStart, cursorEnd)
       const complete = cursorEnd >= section.length
       const meta = {

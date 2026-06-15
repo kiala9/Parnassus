@@ -515,7 +515,7 @@ const FOUNDATION_FIELD_LABELS: Record<(typeof BIBLE_FIELDS)[number], string> = {
 export function foundationCoverageValidator(_content: string, trace: ToolTrace): ValidationResult {
   const unread = BIBLE_FIELDS.filter((field) => {
     const coverage = trace.coverage[field]
-    return !coverage || coverage.charsRead === 0
+    return !coverage || !coverage.complete
   })
 
   if (unread.length === 0) {
@@ -524,7 +524,7 @@ export function foundationCoverageValidator(_content: string, trace: ToolTrace):
 
   return {
     status: 'nudge',
-    message: `你还没有读取以下 section 的内容：${unread.map((field) => FOUNDATION_FIELD_LABELS[field]).join('、')}。请调用 read_section 读取后再评分。`,
+    message: `你还没有读取以下 section 的完整内容：${unread.map((field) => FOUNDATION_FIELD_LABELS[field]).join('、')}。请调用 read_section 读取后再评分。`,
   }
 }
 

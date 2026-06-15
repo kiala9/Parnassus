@@ -35,7 +35,7 @@ export interface AgentToolLoopConfig {
     readonly bookId: string
     readonly chapter?: number
   }
-  readonly executeTool: (call: ToolCall) => AgentToolLoopToolResult
+  readonly executeTool: (call: ToolCall) => AgentToolLoopToolResult | Promise<AgentToolLoopToolResult>
   readonly renderToolResult?: (result: AgentToolLoopToolResult) => string
   readonly termination: 'text-when-idle' | 'finish-tool'
   readonly finishToolName?: string
@@ -163,7 +163,7 @@ export async function runToolLoop(
             continue
           }
 
-          const toolResult = executeToolSafely(config, call)
+          const toolResult = await executeToolSafely(config, call)
           const ok = toolResult.ok !== false && !toolResult.content.startsWith('ERROR')
           toolResults.push({
             name: call.name,
@@ -286,12 +286,12 @@ function buildRuntimeRequest(
   }
 }
 
-function executeToolSafely(
+async function executeToolSafely(
   config: AgentToolLoopConfig,
   call: ToolCall,
-): AgentToolLoopToolResult {
+): Promise<AgentToolLoopToolResult> {
   try {
-    return config.executeTool(call)
+    return await config.executeTool(call)
   } catch (error) {
     return {
       ok: false,
@@ -343,14 +343,69 @@ function recordRead(trace: MutableToolTrace, meta: ReadResultMeta): void {
   trace.cumulativeCharsRead += meta.returnedChars
   const previous = trace.coverage[meta.field]
   const pagesRead = (previous?.pagesRead ?? 0) + 1
+  const coverage = mergeReadCoverage(trace.reads, meta.field, meta.originalChars)
   const next: FieldCoverage = {
-    charsRead: (previous?.charsRead ?? 0) + meta.returnedChars,
+    charsRead: coverage.charsRead,
     totalChars: meta.originalChars,
     pagesRead,
-    totalPages: Math.max(previous?.totalPages ?? 0, meta.complete ? pagesRead : pagesRead + 1),
-    complete: previous?.complete === true || meta.complete,
+    totalPages: Math.max(previous?.totalPages ?? 0, coverage.complete ? pagesRead : pagesRead + 1),
+    complete: coverage.complete,
   }
   trace.coverage[meta.field] = next
+}
+
+function mergeReadCoverage(
+  reads: readonly ReadRecord[],
+  field: ReadResultMeta['field'],
+  totalChars: number,
+): { readonly charsRead: number; readonly complete: boolean } {
+  if (totalChars <= 0) {
+    return { charsRead: 0, complete: true }
+  }
+
+  const ranges: Array<{ readonly start: number; readonly end: number }> = []
+  for (const read of reads) {
+    if (read.field !== field) {
+      continue
+    }
+    const start = clampCursor(read.cursorStart, totalChars)
+    const end = clampCursor(read.cursorEnd, totalChars)
+    if (end > start) {
+      ranges.push({ start, end })
+    }
+  }
+
+  ranges.sort((a, b) => a.start - b.start || a.end - b.end)
+
+  const merged: Array<{ readonly start: number; readonly end: number }> = []
+  for (const range of ranges) {
+    const previous = merged.at(-1)
+    if (!previous || range.start > previous.end) {
+      merged.push(range)
+      continue
+    }
+    if (range.end > previous.end) {
+      merged[merged.length - 1] = { start: previous.start, end: range.end }
+    }
+  }
+
+  const charsRead = merged.reduce((sum, range) => sum + range.end - range.start, 0)
+  let contiguousEnd = 0
+  for (const range of merged) {
+    if (range.start > contiguousEnd) {
+      break
+    }
+    contiguousEnd = Math.max(contiguousEnd, range.end)
+    if (contiguousEnd >= totalChars) {
+      break
+    }
+  }
+
+  return { charsRead, complete: contiguousEnd >= totalChars }
+}
+
+function clampCursor(value: number, totalChars: number): number {
+  return Math.max(0, Math.min(totalChars, value))
 }
 
 function countToolRounds(trace: MutableToolTrace): number {

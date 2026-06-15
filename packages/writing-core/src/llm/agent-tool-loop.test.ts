@@ -190,6 +190,93 @@ describe('runToolLoop text-when-idle termination', () => {
     )
   })
 
+  it('awaits async tool execution before replaying results', async () => {
+    const { runtime } = mockRuntime([
+      { toolCalls: [readCall('call-1')] },
+      { content: 'final after async read' },
+    ])
+
+    const result = await runToolLoop({
+      ...baseConfig(runtime),
+      executeTool: async (call) => okToolResult(call),
+    })
+
+    expect(result.content).toBe('final after async read')
+    expect(result.trace.reads).toHaveLength(1)
+    expect(result.trace.coverage.roles?.complete).toBe(true)
+  })
+
+  it('does not mark coverage complete when a read skips the prefix', async () => {
+    const { runtime } = mockRuntime([
+      { toolCalls: [readCall('tail', { field: 'roles', cursor: 80 })] },
+      { content: 'final after tail read' },
+    ])
+
+    const result = await runToolLoop({
+      ...baseConfig(runtime),
+      executeTool: () => ({
+        ok: true,
+        content: 'tail page',
+        meta: {
+          field: 'roles',
+          cursorStart: 80,
+          cursorEnd: 100,
+          originalChars: 100,
+          returnedChars: 20,
+          complete: true,
+        },
+      }),
+    })
+
+    expect(result.trace.coverage.roles).toMatchObject({
+      charsRead: 20,
+      totalChars: 100,
+      complete: false,
+    })
+  })
+
+  it('deduplicates overlapping read ranges when calculating coverage', async () => {
+    const { runtime } = mockRuntime([
+      { toolCalls: [readCall('page-1'), readCall('page-2')] },
+      { content: 'final after overlap read' },
+    ])
+    const metas: ReadResultMeta[] = [
+      {
+        field: 'roles',
+        cursorStart: 0,
+        cursorEnd: 70,
+        originalChars: 100,
+        returnedChars: 70,
+        complete: false,
+        nextCursor: 70,
+      },
+      {
+        field: 'roles',
+        cursorStart: 50,
+        cursorEnd: 100,
+        originalChars: 100,
+        returnedChars: 50,
+        complete: true,
+      },
+    ]
+
+    const result = await runToolLoop({
+      ...baseConfig(runtime),
+      executeTool: () => ({
+        ok: true,
+        content: 'read page',
+        meta: metas.shift()!,
+      }),
+    })
+
+    expect(result.trace.coverage.roles).toMatchObject({
+      charsRead: 100,
+      totalChars: 100,
+      pagesRead: 2,
+      complete: true,
+    })
+  })
+
   it('nudges empty rounds before accepting terminal text', async () => {
     const { runtime, requests } = mockRuntime([{ content: '' }, { content: 'final' }])
 
