@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { computeStructuredSectionAnchor } from '@muses/writing-contracts'
 import type {
   BookBibleDraftEditableContent,
   MarkerIssue,
@@ -27,6 +28,37 @@ import { RolesFormEditor } from './RolesFormEditor'
 import { BookRulesFormEditor } from './BookRulesFormEditor'
 
 type EditableField = keyof BookBibleDraftEditableContent
+
+export function mergeAcceptedStreamCandidate(args: {
+  readonly field: EditableField
+  readonly sectionText: string
+  readonly issue: MarkerIssue
+  readonly candidate: string
+}): string | null {
+  const anchor = args.field === 'roles' || args.field === 'bookRules'
+    ? computeStructuredSectionAnchor(
+        args.issue.evidence,
+        args.sectionText,
+        args.field,
+        args.issue.anchor,
+      )
+    : args.issue.anchor
+  const { charStart, charEnd } = anchor
+  if (
+    typeof charStart !== 'number' ||
+    typeof charEnd !== 'number' ||
+    charStart < 0 ||
+    charEnd < charStart ||
+    charEnd > args.sectionText.length
+  ) {
+    return null
+  }
+  return (
+    args.sectionText.slice(0, charStart) +
+    args.candidate +
+    args.sectionText.slice(charEnd)
+  )
+}
 
 /**
  * Annotation toggle wears two semantics now:
@@ -363,7 +395,7 @@ function renderBody(props: {
 function SectionInlineIssueCard({
   issue,
   status,
-  field: _field,
+  field,
   onManualEdit,
   disabled,
   bookId,
@@ -473,12 +505,13 @@ function SectionInlineIssueCard({
         streamId,
       })
       if (sectionText !== undefined && onContentAccepted) {
-        const { charStart, charEnd } = issue.anchor
-        if (charStart !== undefined && charEnd !== undefined) {
-          const merged =
-            sectionText.slice(0, charStart) +
-            streaming.candidate +
-            sectionText.slice(charEnd)
+        const merged = mergeAcceptedStreamCandidate({
+          field,
+          sectionText,
+          issue,
+          candidate: streaming.candidate,
+        })
+        if (merged !== null) {
           onContentAccepted(merged)
         }
       }

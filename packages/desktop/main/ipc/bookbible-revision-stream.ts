@@ -1,5 +1,5 @@
 import type { AgentMessage, AgentRuntime, Tool, ToolCall } from '@muses/writing-core'
-import type { ResolvedRoute } from '@muses/writing-contracts'
+import { computeStructuredSectionAnchor, type ResolvedRoute } from '@muses/writing-contracts'
 import {
   bookBibleDraftStore,
   type BookBibleDraft,
@@ -411,8 +411,11 @@ function describeToolCalls(calls: readonly ToolCall[]): string {
 }
 
 function resolveAnchorRange(sectionText: string, issue: MarkerIssue): AnchorRange {
-  const start = issue.anchor.charStart
-  const end = issue.anchor.charEnd
+  const sectionAnchor = issue.section === 'roles' || issue.section === 'bookRules'
+    ? computeStructuredSectionAnchor(issue.evidence, sectionText, issue.section, issue.anchor)
+    : issue.anchor
+  const start = sectionAnchor.charStart
+  const end = sectionAnchor.charEnd
   if (
     typeof start === 'number' &&
     typeof end === 'number' &&

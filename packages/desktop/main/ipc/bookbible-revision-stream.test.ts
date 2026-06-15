@@ -276,6 +276,63 @@ describe('bookbible revision stream runner', () => {
     expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.roles).toBe('开头文本。新角色。结尾文本。')
   })
 
+  it('anchors roles revisions inside CONTENT when the same evidence appears in metadata', async () => {
+    const evidence = '低信任，观察癖，证据洁癖，冷幽默，抗压型善意'
+    const roles = [
+      '---ROLE---',
+      'name: 米可',
+      `traits: ${evidence}`,
+      '---CONTENT---',
+      `核心标签：${evidence}。`,
+    ].join('\n')
+    const metaStart = roles.indexOf(evidence)
+    bookBibleDraftStore.write(tmpRoot, makeDraft([
+      issue({
+        id: 'issue-1',
+        evidence,
+        anchor: {
+          matchQuality: 'exact',
+          charStart: metaStart,
+          charEnd: metaStart + evidence.length,
+        },
+      }),
+    ]))
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)
+    if (!draft?.revisions?.[0]) throw new Error('draft setup failed')
+    bookBibleDraftStore.write(tmpRoot, {
+      ...draft,
+      architectOutput: content({ roles }),
+      revisions: [{ ...draft.revisions[0], content: content({ roles }) }],
+    })
+    const capturedRequests: AgentRuntimeRequest[] = []
+    const runtime = runtimeWithStream(async (req, callbacks) => {
+      capturedRequests.push(req)
+      callbacks.onTextDelta?.('低信任但愿意校准证据链')
+      return { content: '低信任但愿意校准证据链', sessionId: 's1' }
+    })
+    const deps = makeDeps(tmpRoot, runtime)
+
+    const result = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '改写正文标签',
+    }, deps)
+    await result.done
+
+    const prompt = capturedRequests[0]?.messages[1]?.content ?? ''
+    const anchored = prompt.match(/<<<ANCHOR_START>>>\n([\s\S]*?)\n<<<ANCHOR_END>>>/)?.[1]
+    expect(anchored).toBe(evidence)
+    const candidate = deps.revisionCandidates.get('stream-1')?.content ?? ''
+    expect(candidate).toContain(`traits: ${evidence}`)
+    expect(candidate).toContain('---ROLE---\nname: 米可')
+    expect(candidate).toContain('---CONTENT---')
+    expect(candidate).toContain('核心标签：低信任但愿意校准证据链。')
+    expect(candidate).not.toContain(`核心标签：${evidence}。`)
+  })
+
   it('lets the model read surrounding context before streaming the final replacement', async () => {
     const farBefore = '前'.repeat(420)
     const farAfter = '后'.repeat(420)
