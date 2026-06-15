@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useReducer } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useReducer } from 'react'
 import type {
   BookBibleDraftEditableContent,
   BookBibleDraftWithDiff,
@@ -53,6 +53,28 @@ const EDITABLE_FIELDS: readonly EditableField[] = [
 function extractEditable(draft: BookBibleDraftWithDiff): BookBibleDraftEditableContent {
   const { storyFrame, volumeMap, roles, bookRules, pendingHooks } = draft.architectOutput
   return { storyFrame, volumeMap, roles, bookRules, pendingHooks }
+}
+
+interface DraftSyncSnapshot {
+  draftIndex: number
+  activeRevision: number
+  revisionCount: number
+  contentFingerprint: string
+}
+
+function editableFingerprint(content: BookBibleDraftEditableContent): string {
+  return EDITABLE_FIELDS.map((field) => `${field}:${content[field]}`).join('\u001f')
+}
+
+function sameDraftSyncSnapshot(
+  a: DraftSyncSnapshot | null,
+  b: DraftSyncSnapshot,
+): boolean {
+  return a !== null &&
+    a.draftIndex === b.draftIndex &&
+    a.activeRevision === b.activeRevision &&
+    a.revisionCount === b.revisionCount &&
+    a.contentFingerprint === b.contentFingerprint
 }
 
 function resolveUiActiveRevision(
@@ -110,6 +132,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     Record<string, 'empty' | 'partial' | 'complete'> | null
   >(null)
   const [sidecarPending, setSidecarPending] = useState<SidecarPrompt | null>(null)
+  const draftSyncSnapshotRef = useRef<DraftSyncSnapshot | null>(null)
 
   useEffect(() => {
     if (loading) return
@@ -155,26 +178,32 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     return () => { cancelled = true }
   }, [activeIndex, activeStatus, activeScore, openDraft])
 
-  // Sync editState scope to active draft. When the active draft or its
-  // active revision changes, re-INIT edit state so START_EDIT picks up
-  // fresh original content — or prompt to restore a working sidecar.
-  // Skips re-init while user is mid-edit on the same draft + revision.
+  // Sync editState scope to externally changed draft data. Revision
+  // navigation inside an already-synced draft is handled by SWITCH_REVISION;
+  // this effect should not re-INIT just because editState changed.
   useEffect(() => {
     if (!activeDraft) {
       if (editState.mode !== 'idle') editDispatch({ type: 'CLEAR' })
       setSidecarPending(null)
+      draftSyncSnapshotRef.current = null
       return
     }
     const activeRev = activeDraft.activeRevision ?? 1
-    const sameDraft =
+    const activeRevisionContent =
+      activeDraft.revisions?.find((revision) => revision.version === activeRev)?.content
+        ?? extractEditable(activeDraft)
+    const nextSnapshot: DraftSyncSnapshot = {
+      draftIndex: activeDraft.index,
+      activeRevision: activeRev,
+      revisionCount: activeDraft.revisions?.length ?? 0,
+      contentFingerprint: editableFingerprint(activeRevisionContent),
+    }
+    if (
       editState.mode !== 'idle' &&
-      'draftIndex' in editState &&
-      editState.draftIndex === activeDraft.index
-    const sameRevision =
-      sameDraft &&
-      (('activeRevision' in editState && editState.activeRevision === activeRev) ||
-       ('baseRevision' in editState && editState.baseRevision === activeRev))
-    if (sameDraft && sameRevision) return
+      sameDraftSyncSnapshot(draftSyncSnapshotRef.current, nextSnapshot)
+    ) {
+      return
+    }
     if (sidecarPending?.draftIndex === activeDraft.index) return
 
     let cancelled = false
@@ -194,6 +223,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           sidecar,
           original: revision?.content ?? extractEditable(activeDraft),
         })
+        draftSyncSnapshotRef.current = nextSnapshot
         return
       }
 
@@ -202,12 +232,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         type: 'INIT',
         draftIndex: activeDraft.index,
         activeRevision: activeRev,
-        original: extractEditable(activeDraft),
+        original: activeRevisionContent,
       })
+      draftSyncSnapshotRef.current = nextSnapshot
     })()
 
     return () => { cancelled = true }
-  }, [activeDraft, bookId, editDispatch, editState, sidecarPending?.draftIndex])
+  }, [activeDraft, bookId, editDispatch, editState.mode, sidecarPending?.draftIndex])
 
   const handleRestoreSidecar = useCallback(() => {
     if (!sidecarPending) return
