@@ -696,6 +696,8 @@ export interface IpcRequest {
     fromDraftIndex?: number
     baseRevision?: number
     edited: BookBibleDraftEditableContent
+    /** Revision label when committing (fork / manual save). */
+    label?: string
     isAutoSave?: boolean
     clientSessionId?: string
     saveSeq?: number

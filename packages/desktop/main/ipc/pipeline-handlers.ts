@@ -1857,7 +1857,7 @@ export function registerPipelineHandlers(
       const revision = bookBibleDraftStore.commitSidecar(
         current.summary.path,
         draftIndex,
-        '手动修改',
+        input.label?.trim() || '手动修改',
         'manual',
       )
       broadcastForHandler(null, 'event:bookbible-draft-created', {

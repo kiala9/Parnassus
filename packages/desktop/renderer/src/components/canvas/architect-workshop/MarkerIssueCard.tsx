@@ -129,6 +129,9 @@ function InlineCard({
   const [promptOpen, setPromptOpen] = useState(false)
   const [promptValue, setPromptValue] = useState(issue.suggestion)
   const promptRef = useRef<HTMLTextAreaElement>(null)
+  const reopenRef = useRef<HTMLButtonElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
+  const prevStatusRef = useRef(status)
 
   useEffect(() => {
     if (promptOpen) promptRef.current?.focus()
@@ -137,6 +140,18 @@ function InlineCard({
   useEffect(() => {
     if (streaming) setPromptOpen(false)
   }, [streaming?.status])
+
+  useEffect(() => {
+    const prev = prevStatusRef.current
+    prevStatusRef.current = status
+    if (prev === status) return
+    if (status === 'dismissed' && onReopen) {
+      reopenRef.current?.focus({ preventScroll: true })
+    } else if (prev === 'dismissed' && status === 'open') {
+      const btn = actionsRef.current?.querySelector('button')
+      btn?.focus({ preventScroll: true })
+    }
+  }, [status, onReopen])
 
   const isInert = status === 'accepted' || status === 'dismissed'
   const showStreaming = streaming !== undefined
@@ -225,7 +240,7 @@ function InlineCard({
       )}
 
       {!isInert && !showStreaming && !promptOpen && (
-        <div className="aw-marker-actions">
+        <div className="aw-marker-actions" ref={actionsRef}>
           <button
             type="button"
             className="aw-marker-btn"
@@ -365,6 +380,7 @@ function InlineCard({
       {isInert && onReopen && (
         <div className="aw-marker-actions">
           <button
+            ref={reopenRef}
             type="button"
             className="aw-marker-btn"
             onClick={onReopen}

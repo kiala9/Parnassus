@@ -320,19 +320,27 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     editDispatch({ type: 'CANCEL_EDIT' })
   }
 
-  const handleSaveEdit = async () => {
+  const commitManualEdit = async (
+    label: string,
+    kind: 'commit' | 'fork',
+  ) => {
     if (editState.mode !== 'working' || !activeDraft) return
     const base = extractEditable(activeDraft)
     const payload: BookBibleDraftEditableContent = { ...base }
     for (const f of editState.editingFields) {
       payload[f] = editState.editDraft[f]
     }
-    editDispatch({ type: 'START_COMMIT', label: '修改版' })
+    editDispatch(
+      kind === 'fork'
+        ? { type: 'START_FORK', label }
+        : { type: 'START_COMMIT', label },
+    )
     try {
       const r = await window.muses?.pipeline.saveManualBookBibleEdit({
         bookId,
         fromDraftIndex: activeDraft.index,
         edited: payload,
+        label,
       })
       editDispatch({
         type: 'SAVE_OK',
@@ -349,39 +357,18 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     }
   }
 
+  const handleSaveEdit = async () => {
+    if (editState.mode !== 'working' || !activeDraft) return
+    await commitManualEdit('修改版', 'commit')
+  }
+
   const handleForkEdit = async () => {
     if (editState.mode !== 'working' || !activeDraft) return
     const label = window.prompt('版本名称', '修改版')
     if (label === null) return
     const trimmed = label.trim()
     if (trimmed.length === 0) return
-    const base = extractEditable(activeDraft)
-    const payload: BookBibleDraftEditableContent = { ...base }
-    for (const f of editState.editingFields) {
-      payload[f] = editState.editDraft[f]
-    }
-    editDispatch({ type: 'START_FORK', label: trimmed })
-    try {
-      // IPC currently doesn't take a label; backend auto-labels. Future
-      // task: extend save-manual-bookbible-edit with a `label` param.
-      const r = await window.muses?.pipeline.saveManualBookBibleEdit({
-        bookId,
-        fromDraftIndex: activeDraft.index,
-        edited: payload,
-      })
-      editDispatch({
-        type: 'SAVE_OK',
-        newActiveRevision: r?.revision ?? 1,
-        newOriginal: payload,
-      })
-      if (r) {
-        dispatch({ type: 'RUN_OK', newActiveIndex: r.draftIndex })
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      editDispatch({ type: 'SAVE_FAIL', error: msg })
-      dispatch({ type: 'RUN_FAIL', error: msg })
-    }
+    await commitManualEdit(trimmed, 'fork')
   }
 
   const handleRequestReaudit = async () => {
@@ -542,9 +529,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
               original: target.content,
             })
           }}
-          onCommitFork={(_label) => {
-            // Fork shares the commit IPC; backend auto-labels for now.
-            void handleSaveEdit()
+          onCommitFork={(label) => {
+            void commitManualEdit(label, 'fork')
           }}
           canFork={editState.mode === 'working' && hasDirtyFields}
           popoverDisabled={isRunning}
