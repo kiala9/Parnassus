@@ -5,10 +5,13 @@ import type {
   AgentRuntimeRequest,
   AgentRuntimeResult,
   ToolCall,
+  FieldCoverage,
+  ToolTrace,
 } from '@muses/writing-core'
 import { BIBLE_FIELDS, MockAgentRuntime } from '@muses/writing-core'
 import {
   FoundationReviewerAgent,
+  foundationCoverageValidator,
   parseReviewResult,
   originalDimensions,
   derivativeDimensions,
@@ -546,6 +549,93 @@ describe("FoundationReviewerAgent — progressive disclosure via read tools", ()
     expect(requests[1]?.messages.at(-1)?.content).toContain("你还没有读取以下 section")
     expect(result.passed).toBe(true)
     expect(result.dimensions).toHaveLength(5)
+  })
+})
+
+describe('foundationCoverageValidator — coverage completeness', () => {
+  // RED PINS (deepreviewer-tori review 2026-06-15, PD Phase 1).
+  // The validator currently gates ONLY on `coverage.charsRead === 0`
+  // (foundation-reviewer.ts ~518) and ignores `complete` / `totalChars`. So a
+  // 30,000-char volumeMap read for one 4000-char page (complete=false, 13%)
+  // PASSES validation — relocating the inkos silent-truncation disaster from
+  // "slice at 8000 chars" to "model reads page 1 and stops". These tests pin
+  // the contract; they turn GREEN once the validator requires coverage.complete
+  // for required fields. NOTE: gate on `complete`, not charsRead/totalChars —
+  // charsRead is corruptible by overlapping re-reads (can exceed totalChars),
+  // while `complete` (cursorEnd >= section.length) is range-accurate.
+
+  function coverageOf(charsRead: number, totalChars: number, complete: boolean): FieldCoverage {
+    return {
+      charsRead,
+      totalChars,
+      pagesRead: 1,
+      totalPages: complete ? 1 : 2,
+      complete,
+    }
+  }
+
+  function traceWith(
+    cov: Partial<Record<(typeof BIBLE_FIELDS)[number], FieldCoverage>>,
+  ): ToolTrace {
+    return {
+      rounds: [],
+      reads: [],
+      coverage: cov,
+      cumulativeCharsRead: Object.values(cov).reduce(
+        (sum, c) => sum + (c?.charsRead ?? 0),
+        0,
+      ),
+      errors: [],
+      validations: [],
+    }
+  }
+
+  it('RED: does not pass when a required section was only partially read (page 1 of a 30k section)', () => {
+    const trace = traceWith({
+      storyFrame: coverageOf(200, 200, true),
+      volumeMap: coverageOf(4000, 30_000, false), // only page 1 of a large section
+      roles: coverageOf(120, 120, true),
+      bookRules: coverageOf(80, 80, true),
+      pendingHooks: coverageOf(60, 60, true),
+    })
+
+    const result = foundationCoverageValidator(
+      '=== DIMENSION: 1 ===\n分数：85\n意见：基于已读内容评分。',
+      trace,
+    )
+
+    // Must NOT accept a 5-dimension score built on a partially-read required
+    // section — that is the exact silent-truncation failure mode this feature
+    // is supposed to eliminate.
+    expect(result.status).not.toBe('pass')
+  })
+
+  it('passes only when every required section was read to completion', () => {
+    const trace = traceWith({
+      storyFrame: coverageOf(200, 200, true),
+      volumeMap: coverageOf(30_000, 30_000, true),
+      roles: coverageOf(120, 120, true),
+      bookRules: coverageOf(80, 80, true),
+      pendingHooks: coverageOf(60, 60, true),
+    })
+
+    const result = foundationCoverageValidator('review', trace)
+
+    expect(result.status).toBe('pass')
+  })
+
+  it('nudges (does not pass) when a required section was never read at all', () => {
+    const trace = traceWith({
+      storyFrame: coverageOf(200, 200, true),
+      // volumeMap omitted entirely — never read
+      roles: coverageOf(120, 120, true),
+      bookRules: coverageOf(80, 80, true),
+      pendingHooks: coverageOf(60, 60, true),
+    })
+
+    const result = foundationCoverageValidator('review', trace)
+
+    expect(result.status).toBe('nudge')
   })
 })
 

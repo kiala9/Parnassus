@@ -512,7 +512,7 @@ const FOUNDATION_FIELD_LABELS: Record<(typeof BIBLE_FIELDS)[number], string> = {
   pendingHooks: '初始伏笔',
 }
 
-function foundationCoverageValidator(_content: string, trace: ToolTrace): ValidationResult {
+export function foundationCoverageValidator(_content: string, trace: ToolTrace): ValidationResult {
   const unread = BIBLE_FIELDS.filter((field) => {
     const coverage = trace.coverage[field]
     return !coverage || coverage.charsRead === 0

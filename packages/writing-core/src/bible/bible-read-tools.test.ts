@@ -130,4 +130,41 @@ describe('read_section tool', () => {
     expect(result.content).toContain('ERROR')
     expect(result.meta.complete).toBe(false)
   })
+
+  it('RED: paginates an early-newline + long no-boundary section without zero-progress livelock', () => {
+    // Bug pin (deepreviewer-tori review 2026-06-15, PD Phase 1).
+    // snapToNaturalBoundary(text, targetEnd) does not receive cursorStart, and
+    // its backward-snap branch can return cursorEnd <= cursorStart, yielding an
+    // empty page whose nextCursor == cursor -> pagination livelock until the
+    // surrounding tool-loop fail-closes on maxRounds. Trigger: a header line
+    // then a long run with no newline/sentence boundary, model requests
+    // maxChars=100 (MIN_PAGE_CHARS=100 < BOUNDARY_SCAN_CHARS=200, so minBackward
+    // reaches before cursorStart and snaps onto the early '\n'). This is a
+    // common Chinese web-novel shape ("标题\n" + a long paragraph). Turns GREEN
+    // once read_section guarantees strictly-forward progress (cursorEnd >
+    // cursorStart, falling back to a hard cut at requestedEnd).
+    const section = `标题\n${'字'.repeat(5000)}`
+    const { execute } = createBibleReadTools(bible({ storyFrame: section }))
+
+    let cursor = 0
+    let pages = 0
+    let reachedComplete = false
+    while (pages < 500) {
+      const result = execute('read_section', { field: 'storyFrame', cursor, maxChars: 100 })
+      expect(result.content).not.toContain('ERROR')
+      // every page must make strictly-forward progress (no empty / zero-progress page)
+      expect(result.meta.cursorEnd).toBeGreaterThan(cursor)
+      expect(result.meta.returnedChars).toBeGreaterThan(0)
+      pages += 1
+      if (result.meta.complete) {
+        reachedComplete = true
+        break
+      }
+      expect(result.meta.nextCursor).toBeDefined()
+      cursor = result.meta.nextCursor!
+    }
+
+    // Must terminate by reading to the end, not livelock until the 500-page cap.
+    expect(reachedComplete).toBe(true)
+  })
 })
