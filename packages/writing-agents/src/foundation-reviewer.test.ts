@@ -196,3 +196,176 @@ describe("FoundationReviewerAgent — signal threading (P3-2-1.5)", () => {
     expect(observedSignal).toBe(controller.signal)
   })
 })
+
+describe("FoundationReviewerAgent — structured excerpt truncation", () => {
+  it("preserves every volume header, OKR, irreversible event, and pacing rules when volumeMap is over budget", async () => {
+    let observedUserMessage = ""
+    const responder = vi.fn(async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      observedUserMessage = req.messages.find((message) => message.role === "user")?.content ?? ""
+      return {
+        content: [
+          "=== DIMENSION: 1 ===",
+          "分数：85",
+          "意见：ok",
+          "=== DIMENSION: 2 ===",
+          "分数：80",
+          "意见：ok",
+          "=== DIMENSION: 3 ===",
+          "分数：80",
+          "意见：ok",
+          "=== DIMENSION: 4 ===",
+          "分数：85",
+          "意见：ok",
+          "=== DIMENSION: 5 ===",
+          "分数：85",
+          "意见：ok",
+          "=== OVERALL ===",
+          "总分：83",
+          "通过：是",
+          "总评：ok",
+        ].join("\n"),
+        sessionId: "s1",
+      }
+    })
+    const runtime = new MockAgentRuntime().setDefault(responder)
+    const agent = new FoundationReviewerAgent({ language: "zh" })
+    const longDetail = (volume: number) =>
+      Array.from({ length: 12 }, (_, i) => `第${volume}卷内部推进细节${i + 1}：`.padEnd(48, "铺")).join("\n")
+    const volumeMap = [
+      ...Array.from({ length: 5 }, (_, i) => {
+        const volume = i + 1
+        return [
+          `## 第${volume}卷 标题${volume}`,
+          `Objective: 第${volume}卷核心目标必须保留`,
+          `Key Results: KR${volume}-1 / KR${volume}-2 / KR${volume}-3`,
+          longDetail(volume),
+          `卷尾不可逆事件：第${volume}卷不可逆转折必须保留`,
+        ].join("\n")
+      }),
+      "## 节奏规则",
+      "每卷开端必须给出强钩子，中段升级冲突，结尾产生不可逆变化。",
+    ].join("\n\n")
+    expect(volumeMap.length).toBeGreaterThan(3000)
+
+    await agent.invoke(
+      {
+        foundation: {
+          storyFrame: "世界设定",
+          volumeMap,
+          roles: "角色",
+          bookRules: "规则",
+          pendingHooks: "伏笔",
+        },
+        mode: "original",
+      },
+      {
+        runtime,
+        bus: {} as EventBus,
+        bookId: "bk1",
+        chapter: 0,
+        stage: "writing",
+        route: {
+          matched: true,
+          provider: "test",
+          model: "m",
+          temperature: 0,
+          retries: { on: "never" },
+        },
+      } as unknown as AgentContext,
+    )
+
+    for (const volume of [1, 2, 3, 4, 5]) {
+      expect(observedUserMessage).toContain(`## 第${volume}卷 标题${volume}`)
+      expect(observedUserMessage).toContain(`Objective: 第${volume}卷核心目标必须保留`)
+      expect(observedUserMessage).toContain(`Key Results: KR${volume}-1`)
+      expect(observedUserMessage).toContain(`卷尾不可逆事件：第${volume}卷不可逆转折必须保留`)
+    }
+    expect(observedUserMessage).toContain("## 节奏规则")
+    expect(observedUserMessage).toContain("每卷开端必须给出强钩子")
+    expect(observedUserMessage).toContain("[...此处省略约")
+  })
+
+  it("preserves every role header and book rule key when those fields are over budget", async () => {
+    let observedUserMessage = ""
+    const responder = vi.fn(async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      observedUserMessage = req.messages.find((message) => message.role === "user")?.content ?? ""
+      return {
+        content: [
+          "=== DIMENSION: 1 ===",
+          "分数：85",
+          "意见：ok",
+          "=== DIMENSION: 2 ===",
+          "分数：80",
+          "意见：ok",
+          "=== DIMENSION: 3 ===",
+          "分数：80",
+          "意见：ok",
+          "=== DIMENSION: 4 ===",
+          "分数：85",
+          "意见：ok",
+          "=== DIMENSION: 5 ===",
+          "分数：85",
+          "意见：ok",
+          "=== OVERALL ===",
+          "总分：83",
+          "通过：是",
+          "总评：ok",
+        ].join("\n"),
+        sessionId: "s1",
+      }
+    })
+    const runtime = new MockAgentRuntime().setDefault(responder)
+    const agent = new FoundationReviewerAgent({ language: "zh" })
+    const roles = Array.from({ length: 6 }, (_, i) => {
+      const role = i + 1
+      return [
+        `### 角色${role}`,
+        `tier: 第${role}梯队`,
+        `动机：${"复杂动机".repeat(45)}`,
+        `人物弧线：${"成长转折".repeat(45)}`,
+      ].join("\n")
+    }).join("\n\n")
+    const bookRules = Array.from(
+      { length: 8 },
+      (_, i) => `规则${i + 1}: ${"这条规则的具体约束不能整体吞掉。".repeat(20)}`,
+    ).join("\n")
+    expect(roles.length).toBeGreaterThan(1500)
+    expect(bookRules.length).toBeGreaterThan(1500)
+
+    await agent.invoke(
+      {
+        foundation: {
+          storyFrame: "世界设定",
+          volumeMap: "卷纲",
+          roles,
+          bookRules,
+          pendingHooks: "伏笔",
+        },
+        mode: "original",
+      },
+      {
+        runtime,
+        bus: {} as EventBus,
+        bookId: "bk1",
+        chapter: 0,
+        stage: "writing",
+        route: {
+          matched: true,
+          provider: "test",
+          model: "m",
+          temperature: 0,
+          retries: { on: "never" },
+        },
+      } as unknown as AgentContext,
+    )
+
+    for (const role of [1, 2, 3, 4, 5, 6]) {
+      expect(observedUserMessage).toContain(`### 角色${role}`)
+      expect(observedUserMessage).toContain(`tier: 第${role}梯队`)
+    }
+    for (const rule of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      expect(observedUserMessage).toContain(`规则${rule}:`)
+    }
+    expect(observedUserMessage).toContain("[...此处省略约")
+  })
+})

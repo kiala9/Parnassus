@@ -246,8 +246,287 @@ function buildFoundationExcerpt(
   language: 'zh' | 'en',
 ): string {
   return language === 'en'
-    ? `## Story Frame\n${foundation.storyFrame.slice(0, 3000)}\n\n## Volume Map\n${foundation.volumeMap.slice(0, 3000)}\n\n## Roles\n${foundation.roles.slice(0, 1500)}\n\n## Book Rules\n${foundation.bookRules.slice(0, 1500)}\n\n## Initial Hooks\n${foundation.pendingHooks.slice(0, 1000)}`
-    : `## 世界设定\n${foundation.storyFrame.slice(0, 3000)}\n\n## 卷纲\n${foundation.volumeMap.slice(0, 3000)}\n\n## 角色\n${foundation.roles.slice(0, 1500)}\n\n## 规则\n${foundation.bookRules.slice(0, 1500)}\n\n## 初始伏笔\n${foundation.pendingHooks.slice(0, 1000)}`
+    ? `## Story Frame\n${truncatePlainText(foundation.storyFrame, 3000, language)}\n\n## Volume Map\n${truncateVolumeMap(foundation.volumeMap, 3000, language)}\n\n## Roles\n${truncateRoleBlocks(foundation.roles, 1500, language)}\n\n## Book Rules\n${truncateBookRules(foundation.bookRules, 1500, language)}\n\n## Initial Hooks\n${truncatePlainText(foundation.pendingHooks, 1000, language)}`
+    : `## 世界设定\n${truncatePlainText(foundation.storyFrame, 3000, language)}\n\n## 卷纲\n${truncateVolumeMap(foundation.volumeMap, 3000, language)}\n\n## 角色\n${truncateRoleBlocks(foundation.roles, 1500, language)}\n\n## 规则\n${truncateBookRules(foundation.bookRules, 1500, language)}\n\n## 初始伏笔\n${truncatePlainText(foundation.pendingHooks, 1000, language)}`
+}
+
+interface RenderableBlock {
+  readonly protectedText: string
+  readonly detail: string
+}
+
+const CHINESE_VOLUME_NUMERAL = '[一二三四五六七八九十百千万零〇两\\d]+'
+const VOLUME_HEADER_RE = new RegExp(
+  `^#{1,6}\\s*(?:第\\s*${CHINESE_VOLUME_NUMERAL}\\s*卷|卷\\s*${CHINESE_VOLUME_NUMERAL}|Volume\\s+\\d+|Vol\\.?\\s*\\d+).*$`,
+  'imu',
+)
+const ROLE_HEADER_RE = /^#{2,6}\s+\S.*$/mu
+const PACING_HEADER_RE = /^#{1,6}\s*(?:节奏规则|节奏|Pacing Rules?|Pacing).*$/imu
+
+function truncatePlainText(
+  text: string,
+  limit: number,
+  language: 'zh' | 'en',
+): string {
+  if (text.length <= limit) {
+    return text
+  }
+
+  const marker = truncationMarker(text.length - limit, language)
+  const keepLength = Math.max(0, limit - marker.length - 1)
+  return `${text.slice(0, keepLength).trimEnd()}\n${marker}`
+}
+
+function truncateVolumeMap(
+  text: string,
+  limit: number,
+  language: 'zh' | 'en',
+): string {
+  if (text.length <= limit) {
+    return text
+  }
+
+  const pacingStart = findHeaderStart(text, PACING_HEADER_RE)
+  const outlineText = pacingStart >= 0 ? text.slice(0, pacingStart).trimEnd() : text
+  const pacingText = pacingStart >= 0 ? text.slice(pacingStart).trim() : ''
+  const volumeBlocks = splitHeaderBlocks(outlineText, VOLUME_HEADER_RE)
+
+  if (volumeBlocks.length === 0) {
+    return truncatePlainText(text, limit, language)
+  }
+
+  const renderableBlocks = volumeBlocks.map((block) =>
+    parseProtectedBlock(block, isProtectedVolumeLine),
+  )
+  const leadingText = outlineText.slice(0, volumeBlocks[0]!.start).trim()
+  const protectedSegments = [
+    ...(leadingText ? [leadingText] : []),
+    ...renderableBlocks.map((block) => block.protectedText),
+    ...(pacingText ? [pacingText] : []),
+  ]
+
+  return renderStructuredBlocks({
+    blocks: renderableBlocks,
+    protectedSegments,
+    leadingText,
+    trailingText: pacingText,
+    limit,
+    language,
+    fallbackText: text,
+  })
+}
+
+function truncateRoleBlocks(
+  text: string,
+  limit: number,
+  language: 'zh' | 'en',
+): string {
+  if (text.length <= limit) {
+    return text
+  }
+
+  const roleBlocks = splitHeaderBlocks(text, ROLE_HEADER_RE)
+  if (roleBlocks.length === 0) {
+    return truncatePlainText(text, limit, language)
+  }
+
+  const renderableBlocks = roleBlocks.map((block) =>
+    parseProtectedBlock(block, isProtectedRoleLine),
+  )
+  const leadingText = text.slice(0, roleBlocks[0]!.start).trim()
+  const trailingText = text.slice(roleBlocks[roleBlocks.length - 1]!.end).trim()
+  const protectedSegments = [
+    ...(leadingText ? [leadingText] : []),
+    ...renderableBlocks.map((block) => block.protectedText),
+    ...(trailingText ? [trailingText] : []),
+  ]
+
+  return renderStructuredBlocks({
+    blocks: renderableBlocks,
+    protectedSegments,
+    leadingText,
+    trailingText,
+    limit,
+    language,
+    fallbackText: text,
+  })
+}
+
+function truncateBookRules(
+  text: string,
+  limit: number,
+  language: 'zh' | 'en',
+): string {
+  if (text.length <= limit) {
+    return text
+  }
+
+  const entries = text
+    .split(/\r?\n/u)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0)
+    .map((line) => splitKeyValueLine(line))
+
+  if (entries.length === 0 || entries.every((entry) => entry.value.length === 0)) {
+    return truncatePlainText(text, limit, language)
+  }
+
+  const baseLength = entries.reduce((sum, entry) => sum + entry.key.length + 1, 0)
+  const markers = entries.map((entry) =>
+    entry.value.length > 0 ? truncationMarker(entry.value.length, language) : '',
+  )
+  const markerLength = markers.reduce(
+    (sum, marker) => sum + (marker.length > 0 ? marker.length + 1 : 0),
+    0,
+  )
+  const valueBudget = Math.max(0, limit - baseLength - markerLength)
+  const valueLimit = Math.floor(valueBudget / entries.length)
+
+  return entries
+    .map((entry) => {
+      if (entry.value.length <= valueLimit) {
+        return `${entry.key}${entry.value}`
+      }
+      const keptValue = entry.value.slice(0, valueLimit).trimEnd()
+      const omitted = entry.value.length - keptValue.length
+      return `${entry.key}${keptValue}${keptValue ? ' ' : ''}${truncationMarker(omitted, language)}`
+    })
+    .join('\n')
+}
+
+function renderStructuredBlocks(input: {
+  readonly blocks: readonly RenderableBlock[]
+  readonly protectedSegments: readonly string[]
+  readonly leadingText: string
+  readonly trailingText: string
+  readonly limit: number
+  readonly language: 'zh' | 'en'
+  readonly fallbackText: string
+}): string {
+  const protectedLength = input.protectedSegments.join('\n\n').length
+  const markerLength = input.blocks.reduce(
+    (sum, block) =>
+      sum +
+      (block.detail.length > 0
+        ? truncationMarker(block.detail.length, input.language).length + 2
+        : 0),
+    0,
+  )
+  const detailBudget = Math.max(0, input.limit - protectedLength - markerLength)
+  const detailLimit = input.blocks.length > 0
+    ? Math.floor(detailBudget / input.blocks.length)
+    : 0
+
+  const renderedBlocks = input.blocks.map((block) => {
+    if (block.detail.length === 0) {
+      return block.protectedText
+    }
+    if (block.detail.length <= detailLimit) {
+      return [block.protectedText, block.detail].filter(Boolean).join('\n')
+    }
+    const keptDetail = block.detail.slice(0, detailLimit).trimEnd()
+    const omitted = block.detail.length - keptDetail.length
+    return [
+      block.protectedText,
+      ...(keptDetail ? [keptDetail] : []),
+      truncationMarker(omitted, input.language),
+    ].join('\n')
+  })
+
+  const rendered = [
+    ...(input.leadingText ? [input.leadingText] : []),
+    ...renderedBlocks,
+    ...(input.trailingText ? [input.trailingText] : []),
+  ].join('\n\n')
+
+  return rendered.length > 0 ? rendered : truncatePlainText(input.fallbackText, input.limit, input.language)
+}
+
+function parseProtectedBlock(
+  block: { readonly text: string },
+  isProtectedLine: (line: string, index: number) => boolean,
+): RenderableBlock {
+  const lines = block.text.split(/\r?\n/u)
+  const protectedLines: string[] = []
+  const detailLines: string[] = []
+
+  lines.forEach((line, index) => {
+    if (index === 0 || isProtectedLine(line, index)) {
+      protectedLines.push(line)
+    } else {
+      detailLines.push(line)
+    }
+  })
+
+  return {
+    protectedText: protectedLines.join('\n').trim(),
+    detail: detailLines.join('\n').trim(),
+  }
+}
+
+function splitHeaderBlocks(
+  text: string,
+  headerRe: RegExp,
+): ReadonlyArray<{ readonly start: number; readonly end: number; readonly text: string }> {
+  const flags = headerRe.flags.includes('g') ? headerRe.flags : `${headerRe.flags}g`
+  const matcher = new RegExp(headerRe.source, flags)
+  const matches = Array.from(text.matchAll(matcher))
+
+  return matches.map((match, index) => {
+    const start = match.index ?? 0
+    const next = matches[index + 1]
+    const end = next?.index ?? text.length
+    return {
+      start,
+      end,
+      text: text.slice(start, end).trim(),
+    }
+  })
+}
+
+function findHeaderStart(text: string, headerRe: RegExp): number {
+  const matcher = new RegExp(headerRe.source, headerRe.flags)
+  const match = matcher.exec(text)
+  return match?.index ?? -1
+}
+
+function isProtectedVolumeLine(line: string): boolean {
+  return /(?:^|\s)(?:Objective|Key Results?|OKR|KRs?|目标|核心目标|关键结果|卷尾不可逆事件|不可逆事件|不可逆转折)[：:：\s]/iu.test(line)
+}
+
+function isProtectedRoleLine(line: string): boolean {
+  return /^\s*(?:tier|层级|级别|梯队|定位)[：:]/iu.test(line) || /梯队/u.test(line)
+}
+
+function splitKeyValueLine(line: string): { readonly key: string; readonly value: string } {
+  const separatorIndex = findFirstSeparator(line)
+  if (separatorIndex < 0) {
+    return { key: `${line}\n`, value: '' }
+  }
+
+  return {
+    key: `${line.slice(0, separatorIndex + 1)} `,
+    value: line.slice(separatorIndex + 1).trimStart(),
+  }
+}
+
+function findFirstSeparator(line: string): number {
+  const colon = line.indexOf(':')
+  const fullWidthColon = line.indexOf('：')
+  if (colon < 0) {
+    return fullWidthColon
+  }
+  if (fullWidthColon < 0) {
+    return colon
+  }
+  return Math.min(colon, fullWidthColon)
+}
+
+function truncationMarker(omittedChars: number, language: 'zh' | 'en'): string {
+  const count = Math.max(1, omittedChars)
+  return language === 'en'
+    ? `[...omitted approximately ${count} chars of detail...]`
+    : `[...此处省略约${count}字详细内容...]`
 }
 
 export function parseReviewResult(
