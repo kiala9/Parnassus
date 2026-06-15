@@ -1,4 +1,4 @@
-import type { AgentMessage, AgentRuntime, Tool, ToolCall } from '@muses/writing-core'
+import type { AgentMessage, AgentRuntime, AgentRuntimeResult, Tool, ToolCall } from '@muses/writing-core'
 import { computeStructuredSectionAnchor, type ResolvedRoute } from '@muses/writing-contracts'
 import {
   bookBibleDraftStore,
@@ -337,6 +337,7 @@ async function runTargetedRevisionLoop(args: {
   readonly onFinalTextDelta: (delta: string) => void
 }): Promise<string> {
   const messages: AgentMessage[] = [...args.request.messages]
+  let partialReplacement = ''
   for (let round = 0; round < MAX_REVISION_TOOL_ROUNDS; round += 1) {
     const textDeltas: string[] = []
     const result = await streamWithStallGuard(
@@ -355,9 +356,32 @@ async function runTargetedRevisionLoop(args: {
     )
     const toolCalls = result.toolCalls ?? []
     const replacement = result.content.length > 0 ? result.content : textDeltas.join('')
+    if (isLengthResult(result)) {
+      if (toolCalls.length === 0 && replacement.length > 0) {
+        partialReplacement += replacement
+      }
+      const assistantContent = toolCalls.length > 0
+        ? replacement.length > 0
+          ? `${replacement}\n\n${describeToolCalls(toolCalls)}`
+          : describeToolCalls(toolCalls)
+        : replacement
+      if (assistantContent.length > 0) {
+        messages.push({ role: 'assistant', content: assistantContent })
+      }
+      messages.push({
+        role: 'user',
+        content: '你的输出被截断了，请从截断处继续输出替换文本。',
+      })
+      continue
+    }
     if (toolCalls.length === 0 && replacement.length > 0) {
-      emitFinalTextDeltas(replacement, textDeltas, args.onFinalTextDelta)
-      return replacement
+      const finalReplacement = partialReplacement + replacement
+      emitFinalTextDeltas(
+        finalReplacement,
+        partialReplacement.length > 0 ? [finalReplacement] : textDeltas,
+        args.onFinalTextDelta,
+      )
+      return finalReplacement
     }
 
     if (toolCalls.length === 0) {
@@ -385,6 +409,10 @@ async function runTargetedRevisionLoop(args: {
     }
   }
   throw new Error(`模型在 ${MAX_REVISION_TOOL_ROUNDS} 轮内未输出替换文本`)
+}
+
+function isLengthResult(result: AgentRuntimeResult): boolean {
+  return result.stopReason === 'length'
 }
 
 function emitFinalTextDeltas(

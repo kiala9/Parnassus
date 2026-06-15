@@ -333,6 +333,128 @@ describe('bookbible revision stream runner', () => {
     expect(candidate).not.toContain(`核心标签：${evidence}。`)
   })
 
+  it('continues length-truncated replacement text before buffering the candidate', async () => {
+    const roles = '开头文本。角色旧文本。结尾文本。'
+    bookBibleDraftStore.write(tmpRoot, makeDraft([
+      issue({
+        id: 'issue-1',
+        evidence: '角色旧文本',
+        anchor: {
+          matchQuality: 'exact',
+          charStart: roles.indexOf('角色旧文本'),
+          charEnd: roles.indexOf('角色旧文本') + '角色旧文本'.length,
+        },
+      }),
+    ]))
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)
+    if (!draft?.revisions?.[0]) throw new Error('draft setup failed')
+    bookBibleDraftStore.write(tmpRoot, {
+      ...draft,
+      architectOutput: content({ roles }),
+      revisions: [{ ...draft.revisions[0], content: content({ roles }) }],
+    })
+    const capturedRequests: AgentRuntimeRequest[] = []
+    let calls = 0
+    const runtime = runtimeWithStream(async (req, callbacks) => {
+      calls += 1
+      capturedRequests.push(req)
+      if (calls === 1) {
+        callbacks.onTextDelta?.('新')
+        return { content: '新', sessionId: 's1', stopReason: 'length' }
+      }
+      callbacks.onTextDelta?.('角色')
+      return { content: '角色', sessionId: 's2' }
+    })
+    const deps = makeDeps(tmpRoot, runtime)
+
+    const result = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '更清晰',
+    }, deps)
+    await result.done
+
+    expect(capturedRequests).toHaveLength(2)
+    expect(capturedRequests[1]?.messages.at(-1)?.content).toContain(
+      '你的输出被截断了，请从截断处继续输出替换文本。',
+    )
+    expect(deps.revisionCandidates.get('stream-1')?.content).toBe('开头文本。新角色。结尾文本。')
+    expect(deps.calls.filter(([channel]) => channel === 'event:bookbible-revision-delta')).toEqual([
+      [
+        'event:bookbible-revision-delta',
+        {
+          streamId: 'stream-1',
+          issueId: 'issue-1',
+          section: 'roles',
+          delta: '新角色',
+          charIndex: 0,
+        },
+      ],
+    ])
+  })
+
+  it('continues length-truncated tool-call rounds without executing partial tool calls', async () => {
+    const roles = '开头文本。角色旧文本。结尾文本。'
+    const anchorStart = roles.indexOf('角色旧文本')
+    const anchorEnd = anchorStart + '角色旧文本'.length
+    bookBibleDraftStore.write(tmpRoot, makeDraft([
+      issue({
+        id: 'issue-1',
+        evidence: '角色旧文本',
+        anchor: { matchQuality: 'exact', charStart: anchorStart, charEnd: anchorEnd },
+      }),
+    ]))
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)
+    if (!draft?.revisions?.[0]) throw new Error('draft setup failed')
+    bookBibleDraftStore.write(tmpRoot, {
+      ...draft,
+      architectOutput: content({ roles }),
+      revisions: [{ ...draft.revisions[0], content: content({ roles }) }],
+    })
+    const capturedRequests: AgentRuntimeRequest[] = []
+    let calls = 0
+    const runtime = runtimeWithStream(async (req, callbacks) => {
+      calls += 1
+      capturedRequests.push(req)
+      if (calls === 1) {
+        callbacks.onTextDelta?.('我需要')
+        return {
+          content: '我需要',
+          sessionId: 's1',
+          stopReason: 'length',
+          toolCalls: [{
+            type: 'toolCall',
+            id: 'tool-1',
+            name: 'read_surrounding',
+            arguments: { direction: 'both', chars: 40 },
+          }],
+        }
+      }
+      callbacks.onTextDelta?.('新角色')
+      return { content: '新角色', sessionId: 's2' }
+    })
+    const deps = makeDeps(tmpRoot, runtime)
+
+    const result = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await result.done
+
+    expect(capturedRequests).toHaveLength(2)
+    const continuationMessage = capturedRequests[1]?.messages.at(-1)?.content ?? ''
+    expect(continuationMessage).toContain('你的输出被截断了，请从截断处继续输出替换文本。')
+    expect(continuationMessage).not.toContain('[tool read_surrounding result]')
+    expect(deps.revisionCandidates.get('stream-1')?.content).toBe('开头文本。新角色。结尾文本。')
+  })
+
   it('lets the model read surrounding context before streaming the final replacement', async () => {
     const farBefore = '前'.repeat(420)
     const farAfter = '后'.repeat(420)
