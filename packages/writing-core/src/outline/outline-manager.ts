@@ -217,16 +217,36 @@ export function deleteNode(document: OutlineDocument, nodeId: string): OutlineDo
 
   const deletedIds = collectSubtreeIds(document, nodeId);
   const now = timestampAfter(document.updatedAt);
+  const removedPlanIds = new Set(
+    Object.entries(document.plans)
+      .filter(([, plan]) => deletedIds.has(plan.nodeId))
+      .map(([planId]) => planId),
+  );
+  const removedCertificationIds = new Set(
+    Object.entries(document.certifications)
+      .filter(([, certification]) => deletedIds.has(certification.nodeId))
+      .map(([certificationId]) => certificationId),
+  );
   const nodes = Object.fromEntries(
     Object.entries(document.nodes)
       .filter(([id]) => !deletedIds.has(id))
-      .map(([id, node]) => [
-        id,
-        {
+      .map(([id, node]) => {
+        const nextNode: OutlineNode = {
           ...node,
           children: node.children.filter((childId) => !deletedIds.has(childId)),
-        },
-      ]),
+        };
+        if (nextNode.activePlanId && removedPlanIds.has(nextNode.activePlanId)) {
+          delete nextNode.activePlanId;
+        }
+        if (
+          nextNode.latestCertificationId &&
+          removedCertificationIds.has(nextNode.latestCertificationId)
+        ) {
+          delete nextNode.latestCertificationId;
+        }
+
+        return [id, nextNode];
+      }),
   );
   const plans = Object.fromEntries(
     Object.entries(document.plans).filter(([, plan]) => !deletedIds.has(plan.nodeId)),

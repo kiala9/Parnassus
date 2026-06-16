@@ -148,6 +148,73 @@ describe("OutlineManager CRUD", () => {
     expectValidDocument(updated);
   });
 
+  it("deleteNode clears remaining node pointers to removed plans and certifications", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withDeletedChapter = createNode(doc, doc.rootId, makeChapterInput("Deleted Chapter"));
+    const deletedChapter = getChildren(withDeletedChapter, withDeletedChapter.rootId)[0];
+    const withRemainingChapter = createNode(
+      withDeletedChapter,
+      withDeletedChapter.rootId,
+      makeChapterInput("Remaining Chapter"),
+    );
+    const remainingChapter = getChildren(withRemainingChapter, withRemainingChapter.rootId)[1];
+    const withCrossReferences: OutlineDocument = {
+      ...withRemainingChapter,
+      nodes: {
+        ...withRemainingChapter.nodes,
+        [remainingChapter.id]: {
+          ...remainingChapter,
+          activePlanId: "deleted-plan",
+          latestCertificationId: "deleted-cert",
+        },
+      },
+      plans: {
+        "deleted-plan": {
+          id: "deleted-plan",
+          nodeId: deletedChapter.id,
+          memo: "memo",
+          goal: "goal",
+          threadRefs: [],
+          status: "draft",
+          derivedFromNodeVersion: deletedChapter.version,
+          resolvedCodexSnapshot: {},
+          usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+          source: "planner",
+          createdAt: deletedChapter.createdAt,
+          updatedAt: deletedChapter.updatedAt,
+        },
+      },
+      certifications: {
+        "deleted-cert": {
+          id: "deleted-cert",
+          scope: "chapter",
+          nodeId: deletedChapter.id,
+          outlineVersion: withRemainingChapter.version,
+          nodeVersion: deletedChapter.version,
+          certifiedBy: "human",
+          certifiedAt: deletedChapter.updatedAt,
+        },
+      },
+    };
+    expectValidDocument(withCrossReferences);
+
+    const updated = deleteNode(withCrossReferences, deletedChapter.id);
+    const remaining = getNode(updated, remainingChapter.id);
+
+    expect(updated.plans).toEqual({});
+    expect(updated.certifications).toEqual({});
+    expect(remaining?.activePlanId).toBeUndefined();
+    expect(remaining?.latestCertificationId).toBeUndefined();
+    expectValidDocument(updated);
+  });
+
+  it("deleteNode rejects root and missing nodes", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+
+    expect(() => deleteNode(doc, doc.rootId)).toThrow(/Cannot delete root node/);
+    expect(() => deleteNode(doc, "missing-node")).toThrow(/Node not found: missing-node/);
+  });
+
   it("updateNode changes fields and bumps node version", () => {
     const doc = createEmptyOutlineDocument("book-1", "Test Book");
     const withChapter = createNode(doc, doc.rootId, makeChapterInput("Chapter 1"));
@@ -189,6 +256,18 @@ describe("OutlineManager CRUD", () => {
     expectValidDocument(updated);
   });
 
+  it("moveNode rejects moving a node into its descendant without mutating input", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withVolume = createNode(doc, doc.rootId, makeNodeInput("volume", "Volume 1"));
+    const volume = getChildren(withVolume, withVolume.rootId)[0];
+    const withChapter = createNode(withVolume, volume.id, makeChapterInput("Chapter 1"));
+    const chapter = getChildren(withChapter, volume.id)[0];
+
+    expect(() => moveNode(withChapter, volume.id, chapter.id)).toThrow(/cycle detected/);
+    expect(getChildren(withChapter, withChapter.rootId).map((node) => node.id)).toEqual([volume.id]);
+    expect(getChildren(withChapter, volume.id).map((node) => node.id)).toEqual([chapter.id]);
+  });
+
   it("reorderChildren changes order", () => {
     const doc = createEmptyOutlineDocument("book-1", "Test Book");
     const withFirst = createNode(doc, doc.rootId, makeChapterInput("Chapter 1"));
@@ -199,6 +278,23 @@ describe("OutlineManager CRUD", () => {
 
     expect(getChildren(updated, updated.rootId).map((node) => node.title)).toEqual(["Chapter 2", "Chapter 1"]);
     expectValidDocument(updated);
+  });
+
+  it("reorderChildren rejects duplicate, missing, and extra child IDs", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withFirst = createNode(doc, doc.rootId, makeChapterInput("Chapter 1"));
+    const withSecond = createNode(withFirst, withFirst.rootId, makeChapterInput("Chapter 2"));
+    const children = getChildren(withSecond, withSecond.rootId);
+
+    expect(() => reorderChildren(withSecond, withSecond.rootId, [children[0].id, children[0].id])).toThrow(
+      /newOrder must contain each child/,
+    );
+    expect(() => reorderChildren(withSecond, withSecond.rootId, [children[0].id])).toThrow(
+      /newOrder must contain each child/,
+    );
+    expect(() =>
+      reorderChildren(withSecond, withSecond.rootId, [children[0].id, children[1].id, "extra-child"]),
+    ).toThrow(/newOrder must contain each child/);
   });
 
   it("findByPipelineChapter returns the matching node", () => {
