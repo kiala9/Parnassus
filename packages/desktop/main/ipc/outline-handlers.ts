@@ -117,6 +117,13 @@ export class OutlineHandlers {
   getLoadedDoc(bookId: string): OutlineDocument | undefined {
     return this.docs.get(bookId)
   }
+
+  async persistBridgeUpdate(bookId: string, doc: OutlineDocument, sender?: Electron.WebContents): Promise<void> {
+    const bookRoot = this.deps.getBookRoot(bookId)
+    await saveOutline(bookRoot, doc)
+    this.docs.set(bookId, doc)
+    sender?.send('outline:changed', doc)
+  }
 }
 
 export function wireOutlineHandlers(deps: OutlineHandlersDeps): OutlineHandlers {

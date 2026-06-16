@@ -228,7 +228,39 @@ void app.whenReady().then(async () => {
   wireWindowControls()
   const pipelineHost = PipelineHost.get()
   wireEventBridge()
-  wirePipelineHandlers()
+  // Shared bookId → bookRoot lookup: consults bookManager.current AND
+  // persisted bookStore.recent. Used by both ui-state handlers (cross-book
+  // pre-write during sidebar switch) and session handlers (multi-book
+  // sidebar listByBook / createInBook for non-current books). Without it,
+  // operations targeting any non-current book throw "No active book matching X".
+  const resolveBookRoot = (bookId: string): string | null => {
+    const current = bookManager.getCurrent()
+    if (current?.summary.bookId === bookId) return current.summary.path
+    const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
+    return fromRecent?.path ?? null
+  }
+  const resolveBookTitle = (bookId: string): string => {
+    const current = bookManager.getCurrent()
+    if (current?.summary.bookId === bookId) return current.summary.bookTitle
+    const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
+    return fromRecent?.bookTitle ?? 'Untitled Book'
+  }
+  const outlineHandlers = wireOutlineHandlers({
+    getBookRoot: (bookId) => {
+      const root = resolveBookRoot(bookId)
+      if (!root) throw new Error(`Cannot resolve book root for ${bookId}`)
+      return root
+    },
+    getBookTitle: resolveBookTitle,
+    getStagedOutlines: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) {
+        return (current.pipeline.runtimeState() as any)?.stagedOutlines ?? []
+      }
+      return []
+    }
+  })
+  wirePipelineHandlers({ outlineHandlers })
   wireOrchestratorHandlers()
   wireSettingsHandlers()
   wireFsHandlers()
@@ -278,38 +310,6 @@ void app.whenReady().then(async () => {
     builtinDir: resolveBuiltinSkillsDir(),
   })
   wireBookHandlers({ bookWatcher })
-  // Shared bookId → bookRoot lookup: consults bookManager.current AND
-  // persisted bookStore.recent. Used by both ui-state handlers (cross-book
-  // pre-write during sidebar switch) and session handlers (multi-book
-  // sidebar listByBook / createInBook for non-current books). Without it,
-  // operations targeting any non-current book throw "No active book matching X".
-  const resolveBookRoot = (bookId: string): string | null => {
-    const current = bookManager.getCurrent()
-    if (current?.summary.bookId === bookId) return current.summary.path
-    const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
-    return fromRecent?.path ?? null
-  }
-  const resolveBookTitle = (bookId: string): string => {
-    const current = bookManager.getCurrent()
-    if (current?.summary.bookId === bookId) return current.summary.bookTitle
-    const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
-    return fromRecent?.bookTitle ?? 'Untitled Book'
-  }
-  wireOutlineHandlers({
-    getBookRoot: (bookId) => {
-      const root = resolveBookRoot(bookId)
-      if (!root) throw new Error(`Cannot resolve book root for ${bookId}`)
-      return root
-    },
-    getBookTitle: resolveBookTitle,
-    getStagedOutlines: (bookId) => {
-      const current = bookManager.getCurrent()
-      if (current?.summary.bookId === bookId) {
-        return (current.pipeline.runtimeState() as any)?.stagedOutlines ?? []
-      }
-      return []
-    }
-  })
   wireSessionHandlers({
     store: sessionStore,
     bookManager,

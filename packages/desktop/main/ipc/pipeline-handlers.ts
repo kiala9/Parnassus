@@ -934,8 +934,8 @@ type PipelineWithResumeContinuation = Pipeline & {
   setResumeContinuation(partial: string | null): void
 }
 
-export function wirePipelineHandlers(): void {
-  registerPipelineHandlers(ipcMain)
+export function wirePipelineHandlers(dependencies: PipelineHandlerDependencies = {}): void {
+  registerPipelineHandlers(ipcMain, dependencies)
 }
 
 export function registerPipelineHandlers(
