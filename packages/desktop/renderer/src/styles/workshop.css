@@ -328,6 +328,78 @@
 
 .ow-tl-backdrop { cursor: default; }
 
+/* ── Edit mode cards ── */
+.ow-ch-card.ow-edit-mode {
+  padding: 10px 12px;
+}
+.ow-ch-edit-beats {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.ow-ch-beat-chip {
+  font: 400 9px/1 var(--font-mono);
+  padding: 2px 5px;
+  border-radius: var(--r-xs);
+  background: var(--surface-hover-subtle);
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.ow-ch-beat-chip.required {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+/* reviewState badge (right chip) */
+.ow-ch-review-badge {
+  font: 500 9px/1 var(--font-sans);
+  padding: 2px 6px;
+  border-radius: var(--r-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.ow-ch-review-badge.ai_draft {
+  background: var(--surface-hover-subtle);
+  color: var(--text-4);
+  border: 1px dashed var(--border);
+}
+.ow-ch-review-badge.human_draft {
+  background: rgba(79, 183, 214, 0.08);
+  color: #4fb7d6;
+  border: 1px dashed rgba(79, 183, 214, 0.3);
+}
+.ow-ch-review-badge.edited {
+  background: rgba(79, 183, 214, 0.12);
+  color: #4fb7d6;
+  border: 1px solid rgba(79, 183, 214, 0.3);
+}
+.ow-ch-review-badge.certified {
+  background: rgba(60, 180, 100, 0.12);
+  color: #3cb464;
+  border: 1px solid rgba(60, 180, 100, 0.3);
+}
+.ow-ch-review-badge.stale {
+  background: rgba(232, 154, 60, 0.12);
+  color: #e89a3c;
+  border: 1px solid rgba(232, 154, 60, 0.3);
+}
+
+/* Provenance bar */
+.ow-ch-provenance {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+}
+.ow-ch-provenance.human { background: #4fb7d6; }
+.ow-ch-provenance.outliner { background: #3cb464; }
+.ow-ch-provenance.outliner-edited { background: #3cb464; opacity: 0.6; }
+
 /* ── Peek Card ── */
 .ow-peek {
   position: absolute;

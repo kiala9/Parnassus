@@ -111,10 +111,11 @@ export function TimelineView({ doc }: TimelineViewProps) {
           if (!node) return null
           const visual = deriveNodeVisualState(node, state.pinnedNodeId)
           const dimmed = state.pinnedNodeId != null && state.pinnedNodeId !== card.nodeId
+          const isEdit = state.mode === 'edit'
           return (
             <div
               key={card.nodeId}
-              className={`ow-ch-card ow-ch-${visual.contentVisual}${visual.isPinned ? ' ow-ch-pinned' : ''}${dimmed ? ' ow-ch-dimmed' : ''}`}
+              className={`ow-ch-card ow-ch-${visual.contentVisual}${isEdit ? ' ow-edit-mode' : ''}${visual.isPinned ? ' ow-ch-pinned' : ''}${dimmed ? ' ow-ch-dimmed' : ''}`}
               style={{
                 position: 'absolute',
                 left: card.x - viewport.cardWidth / 2,
@@ -133,7 +134,42 @@ export function TimelineView({ doc }: TimelineViewProps) {
                 if (!state.pinnedNodeId) setHoverNodeId(null)
               }}
             >
-              {visual.contentVisual === 'planned' ? (
+              {isEdit && (
+                <span
+                  className={`ow-ch-provenance ${node.provenance.source}`}
+                  aria-hidden="true"
+                />
+              )}
+              {isEdit ? (
+                <>
+                  <div className="ow-ch-head-row">
+                    <span className="ow-ch-num">CH.{node.pipelineChapter ?? '?'}</span>
+                    <span className="ow-ch-title" style={{ flex: 1 }}>
+                      {node.title || '未命名'}
+                    </span>
+                    <span className={`ow-ch-review-badge ${node.synopsis.reviewState}`}>
+                      {node.synopsis.reviewState === 'certified' ? '✓' : node.synopsis.reviewState}
+                    </span>
+                  </div>
+                  {node.synopsis.beats.length > 0 && (
+                    <div className="ow-ch-edit-beats">
+                      {node.synopsis.beats.slice(0, 4).map((b) => (
+                        <span
+                          key={b.id}
+                          className={`ow-ch-beat-chip${b.requiredForPlan ? ' required' : ''}`}
+                        >
+                          {b.kind}
+                        </span>
+                      ))}
+                      {node.synopsis.beats.length > 4 && (
+                        <span className="ow-ch-beat-chip">
+                          +{node.synopsis.beats.length - 4}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : visual.contentVisual === 'planned' ? (
                 <>
                   <div className="ow-ch-num-big">
                     {String(node.pipelineChapter ?? '').padStart(2, '0')}
