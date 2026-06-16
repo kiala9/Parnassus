@@ -15,6 +15,13 @@ interface ChapterPanelProps {
   readonly cardHeight: number
   readonly stageWidth: number
   readonly onClose: () => void
+  /**
+   * Re-fetch the outline document from disk. The version-mismatch
+   * conflict path calls this so "丢弃我的修改" lands on a fresh doc
+   * — without it the same stale doc would loop a conflict on every
+   * subsequent save/certify attempt (guardrail #20).
+   */
+  readonly onReload?: () => Promise<void>
   readonly onOpenEditor?: () => void
   readonly onStartPipeline?: () => void
 }
@@ -49,15 +56,18 @@ export function ChapterPanel({
   cardHeight,
   stageWidth,
   onClose,
+  onReload,
   onOpenEditor,
   onStartPipeline,
 }: ChapterPanelProps) {
   const { state, dispatch } = useWorkshop()
   const [tab, setTab] = useState<PanelTab>('outline')
-  const [editBuffer, setEditBuffer] = useState<readonly Beat[] | null>(null)
   const [saving, setSaving] = useState(false)
   const [conflict, setConflict] = useState<string | null>(null)
   const closeBtnRef = useRef<HTMLButtonElement | null>(null)
+
+  const editBuffer = state.editBuffers.get(node.id) ?? null
+  const dirty = state.dirtyNodeIds.has(node.id)
 
   // Move keyboard focus into the dialog when it opens so screen-reader
   // and keyboard-only users land on a known anchor (the close button).
@@ -68,27 +78,35 @@ export function ChapterPanel({
     closeBtnRef.current?.focus()
   }, [node.id])
 
-  // When the upstream node version moves on, drop the local edit buffer
-  // so we re-pick up the latest beats. The Save handler is the only
-  // place that should be holding a "we asked to overwrite" intent; once
-  // the IPC round-trips, the doc version bumps and we want to discard
-  // the buffer so we don't show stale edits over fresh state.
+  // Buffer-persistence rules:
+  // - close/reopen the SAME node → keep the buffer (it lives in the
+  //   reducer, ChapterPanel re-mounts and just reads it back).
+  // - upstream actually bumps node.version (after the buffer was
+  //   captured) → drop the buffer + dirty atomically; the local edit
+  //   is now built on a stale base and continuing would re-save it
+  //   over a write we just lost.
+  // - first time we see this node.id → never auto-drop; the user may
+  //   have edits from a previous session that survived through the
+  //   reducer.
+  const seenVersionRef = useRef<{ id: string; version: number } | null>(null)
   useEffect(() => {
-    setEditBuffer(null)
+    const seen = seenVersionRef.current
+    if (seen && seen.id === node.id && seen.version !== node.version) {
+      dispatch({ type: 'CLEAR_DIRTY', nodeId: node.id })
+    }
+    seenVersionRef.current = { id: node.id, version: node.version }
     setConflict(null)
-  }, [node.id, node.version])
+  }, [node.id, node.version, dispatch])
 
   const panelWidth = 336
   const left = Math.min(Math.max(x - panelWidth / 2, 12), stageWidth - panelWidth - 12)
 
   const beatsForEditor: readonly Beat[] = editBuffer ?? node.synopsis.beats
-  const dirty = state.dirtyNodeIds.has(node.id)
   const isCertified = node.synopsis.reviewState === 'certified'
   const bridge = getOutlineBridge()
 
   const handleBeatsChange = (next: Beat[]) => {
-    setEditBuffer(next)
-    dispatch({ type: 'MARK_DIRTY', nodeId: node.id })
+    dispatch({ type: 'SET_EDIT_BUFFER', nodeId: node.id, beats: next })
   }
 
   const handleSave = async () => {
@@ -102,7 +120,6 @@ export function ChapterPanel({
         synopsisPatch: { beats: editBuffer },
         expectedVersion: doc.version,
       })
-      setEditBuffer(null)
       dispatch({ type: 'CLEAR_DIRTY', nodeId: node.id })
     } catch (err) {
       if (isVersionMismatch(err)) {
@@ -149,10 +166,21 @@ export function ChapterPanel({
     }
   }
 
-  const handleReloadConflict = () => {
-    setEditBuffer(null)
-    setConflict(null)
+  const handleReloadConflict = async () => {
+    // Drop our buffered edits AND re-fetch the document so the next
+    // save / certify lands on the doc that already includes the
+    // upstream change we missed. Without the reload the panel would
+    // happily keep firing IPC at the same stale doc.version and loop
+    // version-mismatch (guardrail #20).
     dispatch({ type: 'CLEAR_DIRTY', nodeId: node.id })
+    setConflict(null)
+    if (onReload) {
+      try {
+        await onReload()
+      } catch {
+        // Reload errors surface through useOutline; ignore here.
+      }
+    }
   }
 
   const activePlan = node.activePlanId ? doc.plans[node.activePlanId] : undefined
@@ -204,9 +232,11 @@ export function ChapterPanel({
               <button
                 type="button"
                 className="ow-cert-conflict-reload"
-                onClick={handleReloadConflict}
+                onClick={() => {
+                  void handleReloadConflict()
+                }}
               >
-                丢弃我的修改
+                丢弃并重新加载
               </button>
             </div>
           )}

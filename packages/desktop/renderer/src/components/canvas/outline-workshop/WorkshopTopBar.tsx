@@ -37,9 +37,12 @@ export function WorkshopTopBar({
   const guardDirty = useCallback((): boolean => {
     if (state.dirtyNodeIds.size === 0) return true
     if (!confirmFn(DEFAULT_DISCARD_MESSAGE)) return false
-    for (const nodeId of state.dirtyNodeIds) {
-      dispatch({ type: 'CLEAR_DIRTY', nodeId })
-    }
+    // Drop every in-flight edit buffer alongside the dirty markers so
+    // the prompt's "discard" promise actually flushes the visible beat
+    // text in ChapterPanel.BeatEditor — previously CLEAR_DIRTY only
+    // cleared the marker and the buffer kept rendering its stale
+    // contents.
+    dispatch({ type: 'CLEAR_ALL_DIRTY' })
     return true
   }, [state.dirtyNodeIds, dispatch, confirmFn])
 

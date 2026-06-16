@@ -69,7 +69,9 @@ function WorkshopContent({
       <WorkshopTopBar {...topBarProps} />
       <AdvisoryChips chips={chips} />
       <div className="ow-view-deck">
-        {state.view === 'timeline' && <TimelineView doc={doc} bookId={bookId} />}
+        {state.view === 'timeline' && (
+          <TimelineView doc={doc} bookId={bookId} onReload={reload} />
+        )}
         {state.view === 'kanban' && <KanbanView doc={doc} />}
       </div>
     </div>

@@ -30,10 +30,25 @@ const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
 interface TimelineViewProps {
   readonly doc: OutlineDocument
   readonly bookId: string
+  readonly onReload?: () => Promise<void>
   readonly onAddChapter?: () => void
   readonly onAddChapterAI?: () => void
   readonly onExpandVolumeWithAI?: (volumeId: string) => void
   readonly onCertifyVolume?: (volumeId: string) => void
+  /**
+   * Confirmation prompt used by the dirty guard on backdrop / close /
+   * mode-switch paths. Defaults to window.confirm; tests inject a stub.
+   */
+  readonly confirmDiscard?: (message: string) => boolean
+}
+
+const UNPIN_DISCARD_MESSAGE = '本节大纲有未保存的编辑，关闭面板将丢弃更改。继续？'
+
+function defaultConfirm(message: string): boolean {
+  if (typeof window === 'undefined' || typeof window.confirm !== 'function') {
+    return true
+  }
+  return window.confirm(message)
 }
 
 function buildTimelineInput(doc: OutlineDocument): TimelineInput {
@@ -79,11 +94,14 @@ function buildTimelineInput(doc: OutlineDocument): TimelineInput {
 export function TimelineView({
   doc,
   bookId,
+  onReload,
   onAddChapter,
   onAddChapterAI,
   onExpandVolumeWithAI,
   onCertifyVolume,
+  confirmDiscard,
 }: TimelineViewProps) {
+  const confirmFn = confirmDiscard ?? defaultConfirm
   const scrollRef = useRef<HTMLDivElement>(null)
   const [scrollX, setScrollX] = useState(0)
   const [viewportWidth, setViewportWidth] = useState(1200)
@@ -95,6 +113,19 @@ export function TimelineView({
       setScrollX(scrollRef.current.scrollLeft)
     }
   }, [])
+
+  const handleUnpinAttempt = useCallback(() => {
+    // Closing the panel via × or backdrop has to clear the buffered
+    // edits, otherwise reopening the same node would show a stale
+    // dirty marker with no buffer to save. Reducer-owned buffers let
+    // CLEAR_DIRTY drop both halves in a single dispatch.
+    const pinnedId = state.pinnedNodeId
+    if (pinnedId && state.dirtyNodeIds.has(pinnedId)) {
+      if (!confirmFn(UNPIN_DISCARD_MESSAGE)) return
+      dispatch({ type: 'CLEAR_DIRTY', nodeId: pinnedId })
+    }
+    dispatch({ type: 'UNPIN' })
+  }, [state.pinnedNodeId, state.dirtyNodeIds, dispatch, confirmFn])
 
   useEffect(() => {
     const el = scrollRef.current
@@ -276,7 +307,8 @@ export function TimelineView({
               top={pinnedCard.top}
               cardHeight={viewport.cardHeight}
               stageWidth={layout.stageWidth}
-              onClose={() => dispatch({ type: 'UNPIN' })}
+              onClose={handleUnpinAttempt}
+              {...(onReload ? { onReload } : {})}
             />
           )
         })()}
@@ -285,7 +317,7 @@ export function TimelineView({
           <div
             className="ow-tl-backdrop"
             style={{ position: 'absolute', inset: 0, zIndex: 0 }}
-            onClick={() => dispatch({ type: 'UNPIN' })}
+            onClick={handleUnpinAttempt}
           />
         )}
       </div>
