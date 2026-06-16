@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import type { TimelineLayout, TimelineCardLayout, ViewportConfig } from '../layout-timeline.js'
 
 interface TimelineSpineProps {
@@ -13,29 +13,63 @@ export const TimelineSpine = memo(function TimelineSpine({
   visibleCards,
 }: TimelineSpineProps) {
   const { spineStartX, spineEndX, progressX, volumes } = layout
-  const { spineY, cardHeight } = viewport
-  const svgWidth = layout.stageWidth
+  const { spineY, cardHeight, scrollX, viewportWidth, cardSpacing, buffer } = viewport
   const svgHeight = spineY * 2
+
+  // Viewport clip: the SVG only spans the visible scroll window plus a
+  // small buffer. viewBox keeps child coordinates in absolute stage
+  // space so connectors / cards align without offset math. Without this,
+  // a 300-chapter book would render a stageWidth-wide SVG element even
+  // though only ~10 cards are on screen (guardrail #8).
+  const clipBuffer = cardSpacing * buffer
+  const clipMin = Math.max(0, scrollX - clipBuffer)
+  const clipMax = scrollX + viewportWidth + clipBuffer
+  const clipWidth = Math.max(1, clipMax - clipMin)
+
+  // Cull spine segments to viewport range. Single <line> elements are
+  // cheap, but trimming x bounds also lets us short-circuit the future
+  // segment when the progress cursor is already past the visible area.
+  const doneEnd = Math.min(progressX, clipMax)
+  const doneStart = Math.max(spineStartX, clipMin)
+  const renderDoneSpine = doneEnd > doneStart
+  const futureStart = Math.max(progressX, clipMin)
+  const futureEnd = Math.min(spineEndX, clipMax)
+  const renderFutureSpine = futureEnd > futureStart
+
+  // Cull dividers (excluding the last "trailing" volume per layout
+  // contract) to viewport range. Without this, 50-volume books emit 49
+  // <line> elements regardless of scroll.
+  const visibleDividers = useMemo(() => {
+    return volumes
+      .slice(0, -1)
+      .filter((v) => v.dividerX >= clipMin && v.dividerX <= clipMax)
+  }, [volumes, clipMin, clipMax])
+
+  const showProgressCursor = progressX >= clipMin && progressX <= clipMax
 
   return (
     <svg
       className="ow-tl-spine-svg"
-      width={svgWidth}
+      width={clipWidth}
       height={svgHeight}
-      viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-      style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none' }}
+      viewBox={`${clipMin} 0 ${clipWidth} ${svgHeight}`}
+      style={{ position: 'absolute', top: 0, left: clipMin, pointerEvents: 'none' }}
       aria-hidden="true"
     >
-      <line
-        x1={spineStartX} y1={spineY}
-        x2={progressX} y2={spineY}
-        className="ow-tl-spine-done"
-      />
-      <line
-        x1={progressX} y1={spineY}
-        x2={spineEndX} y2={spineY}
-        className="ow-tl-spine-future"
-      />
+      {renderDoneSpine && (
+        <line
+          x1={doneStart} y1={spineY}
+          x2={doneEnd} y2={spineY}
+          className="ow-tl-spine-done"
+        />
+      )}
+      {renderFutureSpine && (
+        <line
+          x1={futureStart} y1={spineY}
+          x2={futureEnd} y2={spineY}
+          className="ow-tl-spine-future"
+        />
+      )}
 
       {visibleCards.map((card) => {
         const isReached = card.x <= progressX
@@ -51,17 +85,21 @@ export const TimelineSpine = memo(function TimelineSpine({
         )
       })}
 
-      {volumes.slice(0, -1).map((vol) => (
+      {visibleDividers.map((vol) => (
         <line
           key={`div-${vol.volumeId}`}
           x1={vol.dividerX} y1={36}
-          x2={vol.dividerX} y2={spineY * 2 - 100}
+          x2={vol.dividerX} y2={svgHeight - 100}
           className="ow-tl-divider"
         />
       ))}
 
-      <circle cx={progressX} cy={spineY} r={9} className="ow-tl-progress-ring" />
-      <circle cx={progressX} cy={spineY} r={4.5} className="ow-tl-progress-dot" />
+      {showProgressCursor && (
+        <>
+          <circle cx={progressX} cy={spineY} r={9} className="ow-tl-progress-ring" />
+          <circle cx={progressX} cy={spineY} r={4.5} className="ow-tl-progress-dot" />
+        </>
+      )}
     </svg>
   )
 })
