@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, fireEvent, act, cleanup } from '@testing-library/react'
 import { TimelineView } from './TimelineView.js'
 import { WorkshopProvider } from '../workshop-context.js'
 import type { OutlineDocument, OutlineNode } from '@muses/writing-contracts'
@@ -35,6 +35,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   globalThis.ResizeObserver = originalResizeObserver
   delete (HTMLElement.prototype as unknown as { clientWidth?: number }).clientWidth
 })
@@ -202,6 +203,42 @@ describe('TimelineView viewport culling (guardrail #8)', () => {
     // 2 spine line segments + ≤ 50 connectors + ≤ 9 dividers + 2 cursor
     // circles = upper bound ~ 65 SVG elements regardless of book size.
     // 200 is a comfortable ceiling that still fails loud on regression.
+    expect(lines.length + circles.length).toBeLessThan(200)
+  })
+
+  it('stays bounded after scrolling deep into the timeline', () => {
+    // Guards against a "first-screen-only" regression: e.g. if the
+    // viewport-clip math accidentally referenced 0 instead of the live
+    // scrollX, a future change might pass the initial-state assertions
+    // above while exploding the SVG once the user pans. Drive a scroll
+    // event into .ow-tl-scroll mid-book and re-check the bounds.
+    const doc = makeStressDoc()
+    const { container } = render(
+      <WorkshopProvider>
+        <TimelineView doc={doc} />
+      </WorkshopProvider>,
+    )
+
+    const scrollEl = container.querySelector<HTMLDivElement>('.ow-tl-scroll')
+    if (!scrollEl) throw new Error('scroll container missing')
+
+    // ~ chapter 150 area: 150 * 185px card spacing = 27,750px scrollX.
+    act(() => {
+      Object.defineProperty(scrollEl, 'scrollLeft', { configurable: true, value: 27750 })
+      fireEvent.scroll(scrollEl)
+    })
+
+    const cards = container.querySelectorAll('.ow-ch-card')
+    const connectors = container.querySelectorAll(
+      '.ow-tl-connector-done, .ow-tl-connector-future',
+    )
+    const dividers = container.querySelectorAll('.ow-tl-divider')
+    const lines = container.querySelectorAll('svg line')
+    const circles = container.querySelectorAll('svg circle')
+
+    expect(cards.length).toBeLessThan(50)
+    expect(connectors.length).toBeLessThan(50)
+    expect(dividers.length).toBeLessThan(VOLUME_COUNT)
     expect(lines.length + circles.length).toBeLessThan(200)
   })
 })

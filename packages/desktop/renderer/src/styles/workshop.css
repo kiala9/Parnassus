@@ -38,6 +38,24 @@
 
 .ow-topbar-spacer { flex: 1; }
 
+.ow-topbar-back {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  font: 500 11.5px/1 var(--font-sans);
+  cursor: pointer;
+}
+.ow-topbar-back:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+  border-color: var(--border-default);
+}
+
 .ow-topbar-btn-primary {
   height: 28px;
   padding: 0 12px;
@@ -394,6 +412,17 @@
 }
 .ow-advisory-chip.done:hover {
   background: var(--brand-soft-hover);
+}
+.ow-advisory-chip.is-static {
+  cursor: default;
+}
+.ow-advisory-chip.is-static:hover {
+  background: transparent;
+  color: var(--text-4);
+}
+.ow-advisory-chip.is-static.done:hover {
+  background: var(--brand-soft);
+  color: var(--brand);
 }
 .ow-advisory-done {
   font: 500 11px/1 var(--font-sans);

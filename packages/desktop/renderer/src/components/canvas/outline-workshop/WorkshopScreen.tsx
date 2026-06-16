@@ -14,14 +14,27 @@ interface WorkshopScreenProps {
   readonly onBeginNextChapter?: () => void
 }
 
-function WorkshopContent({ bookId, bookTitle, genre, hasStoryFrame, onBeginNextChapter }: WorkshopScreenProps) {
+function WorkshopContent({
+  bookId,
+  bookTitle,
+  genre,
+  hasStoryFrame,
+  onBeginNextChapter,
+  onClose,
+}: WorkshopScreenProps) {
   const { state } = useWorkshop()
   const { doc, loading, error, reload } = useOutline(bookId)
+  const topBarProps = {
+    bookTitle,
+    ...(genre ? { genre } : {}),
+    ...(onBeginNextChapter ? { onBeginNextChapter } : {}),
+    ...(onClose ? { onClose } : {}),
+  }
 
   if (loading) {
     return (
       <div className="ow-screen">
-        <WorkshopTopBar bookTitle={bookTitle} {...(genre ? { genre } : {})} {...(onBeginNextChapter ? { onBeginNextChapter } : {})} />
+        <WorkshopTopBar {...topBarProps} />
         <div className="ow-loading">加载大纲中...</div>
       </div>
     )
@@ -30,7 +43,7 @@ function WorkshopContent({ bookId, bookTitle, genre, hasStoryFrame, onBeginNextC
   if (error) {
     return (
       <div className="ow-screen">
-        <WorkshopTopBar bookTitle={bookTitle} {...(genre ? { genre } : {})} {...(onBeginNextChapter ? { onBeginNextChapter } : {})} />
+        <WorkshopTopBar {...topBarProps} />
         <div className="ow-error">
           加载失败：{error.message}
           <button className="ow-error-reload" onClick={() => void reload()}>重试</button>
@@ -42,7 +55,7 @@ function WorkshopContent({ bookId, bookTitle, genre, hasStoryFrame, onBeginNextC
   if (!doc) {
     return (
       <div className="ow-screen">
-        <WorkshopTopBar bookTitle={bookTitle} {...(genre ? { genre } : {})} {...(onBeginNextChapter ? { onBeginNextChapter } : {})} />
+        <WorkshopTopBar {...topBarProps} />
         <div className="ow-empty">大纲为空</div>
       </div>
     )
@@ -52,7 +65,7 @@ function WorkshopContent({ bookId, bookTitle, genre, hasStoryFrame, onBeginNextC
 
   return (
     <div className="ow-screen">
-      <WorkshopTopBar bookTitle={bookTitle} {...(genre ? { genre } : {})} {...(onBeginNextChapter ? { onBeginNextChapter } : {})} />
+      <WorkshopTopBar {...topBarProps} />
       <AdvisoryChips chips={chips} />
       <div className="ow-view-deck">
         {state.view === 'timeline' && <TimelineView doc={doc} />}

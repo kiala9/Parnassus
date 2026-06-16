@@ -10,9 +10,18 @@ interface ChapterPanelProps {
   readonly cardHeight: number
   readonly stageWidth: number
   readonly onClose: () => void
+  readonly onOpenEditor?: () => void
 }
 
-export function ChapterPanel({ node, x, top, cardHeight, stageWidth, onClose }: ChapterPanelProps) {
+export function ChapterPanel({
+  node,
+  x,
+  top,
+  cardHeight,
+  stageWidth,
+  onClose,
+  onOpenEditor,
+}: ChapterPanelProps) {
   const [tab, setTab] = useState<PanelTab>('outline')
   const panelWidth = 336
   const left = Math.min(Math.max(x - panelWidth / 2, 12), stageWidth - panelWidth - 12)
@@ -78,9 +87,13 @@ export function ChapterPanel({ node, x, top, cardHeight, stageWidth, onClose }: 
         )}
       </div>
 
-      <div className="ow-panel-footer">
-        <button className="ow-panel-open-btn">打开编辑器</button>
-      </div>
+      {onOpenEditor && (
+        <div className="ow-panel-footer">
+          <button type="button" className="ow-panel-open-btn" onClick={onOpenEditor}>
+            打开编辑器
+          </button>
+        </div>
+      )}
     </div>
   )
 }

@@ -17,19 +17,41 @@ export function AdvisoryChips({ chips, onChipClick }: AdvisoryChipsProps) {
     )
   }
 
+  // Without a click handler the chip is a static status indicator, not
+  // an actionable target — render as a span so it doesn't suggest a
+  // jump-to-fill flow that isn't wired yet (Batch 5 will pass
+  // onChipClick).
   return (
     <div className="ow-advisory">
-      {chips.map((chip) => (
-        <button
-          key={chip.id}
-          className={`ow-advisory-chip${chip.done ? ' done' : ''}`}
-          onClick={() => onChipClick?.(chip)}
-          title={chip.label}
-        >
-          <span aria-hidden="true">{chip.done ? '✓' : '○'}</span>
-          <span>{chip.label}</span>
-        </button>
-      ))}
+      {chips.map((chip) => {
+        const content = (
+          <>
+            <span aria-hidden="true">{chip.done ? '✓' : '○'}</span>
+            <span>{chip.label}</span>
+          </>
+        )
+        const className = `ow-advisory-chip${chip.done ? ' done' : ''}${onChipClick ? '' : ' is-static'}`
+        return onChipClick ? (
+          <button
+            key={chip.id}
+            type="button"
+            className={className}
+            onClick={() => onChipClick(chip)}
+            title={chip.label}
+          >
+            {content}
+          </button>
+        ) : (
+          <span
+            key={chip.id}
+            className={className}
+            title={chip.label}
+            role="status"
+          >
+            {content}
+          </span>
+        )
+      })}
     </div>
   )
 }
