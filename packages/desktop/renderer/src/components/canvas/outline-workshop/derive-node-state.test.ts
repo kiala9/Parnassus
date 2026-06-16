@@ -18,7 +18,7 @@ function makeNode(
       synopsisTemplate: 'chapter-default',
       summary: '',
       beats: [],
-      constraints: {},
+      constraints: { mustInclude: [], mustAvoid: [] },
       reviewState: overrides.reviewState ?? 'human_draft',
     },
     contentStatus: overrides.contentStatus ?? 'planned',
