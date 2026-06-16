@@ -5,9 +5,19 @@ import type { OutlineDocument } from '@muses/writing-contracts'
 
 interface KanbanViewProps {
   readonly doc: OutlineDocument
+  readonly onStartPlanning?: (nodeId: string) => void
+  readonly onOpenEditor?: (nodeId: string) => void
+  readonly onSendToChat?: (nodeId: string) => void
+  readonly onAddChapter?: () => void
 }
 
-export function KanbanView({ doc }: KanbanViewProps) {
+export function KanbanView({
+  doc,
+  onStartPlanning,
+  onOpenEditor,
+  onSendToChat,
+  onAddChapter,
+}: KanbanViewProps) {
   const chapters = useMemo(() => {
     const root = doc.nodes[doc.rootId]
     if (!root) return []
@@ -33,12 +43,25 @@ export function KanbanView({ doc }: KanbanViewProps) {
         {chapters.map((chId) => {
           const node = doc.nodes[chId]
           if (!node) return null
-          return <KanbanCard key={chId} node={node} />
+          const cardProps = {
+            node,
+            ...(onStartPlanning ? { onStartPlanning } : {}),
+            ...(onOpenEditor ? { onOpenEditor } : {}),
+            ...(onSendToChat ? { onSendToChat } : {}),
+          }
+          return <KanbanCard key={chId} {...cardProps} />
         })}
-        <button type="button" className="ow-kb-add" aria-label="新章节">
-          <span style={{ fontSize: 24 }}>+</span>
-          <span>新章节</span>
-        </button>
+        {onAddChapter && (
+          <button
+            type="button"
+            className="ow-kb-add"
+            aria-label="新章节"
+            onClick={onAddChapter}
+          >
+            <span style={{ fontSize: 24 }} aria-hidden="true">+</span>
+            <span>新章节</span>
+          </button>
+        )}
       </div>
     </div>
   )

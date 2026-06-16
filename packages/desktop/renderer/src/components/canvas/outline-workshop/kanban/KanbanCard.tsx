@@ -4,9 +4,17 @@ import type { OutlineNode } from '@muses/writing-contracts'
 
 interface KanbanCardProps {
   readonly node: OutlineNode
+  readonly onStartPlanning?: (nodeId: string) => void
+  readonly onOpenEditor?: (nodeId: string) => void
+  readonly onSendToChat?: (nodeId: string) => void
 }
 
-export const KanbanCard = memo(function KanbanCard({ node }: KanbanCardProps) {
+export const KanbanCard = memo(function KanbanCard({
+  node,
+  onStartPlanning,
+  onOpenEditor,
+  onSendToChat,
+}: KanbanCardProps) {
   const visual = deriveNodeVisualState(node)
   const isPlanned = visual.contentVisual === 'planned'
   const isOutlined = visual.contentVisual === 'certifiedOutline'
@@ -15,6 +23,9 @@ export const KanbanCard = memo(function KanbanCard({ node }: KanbanCardProps) {
     : isOutlined
     ? '已起纲'
     : `${node.wordCount.toLocaleString()} 字`
+
+  const primaryHandler = isPlanned ? onStartPlanning : onOpenEditor
+  const primaryLabel = isPlanned ? '开始计划' : '打开编辑器'
 
   return (
     <div className="ow-kb-card">
@@ -29,24 +40,23 @@ export const KanbanCard = memo(function KanbanCard({ node }: KanbanCardProps) {
             {node.title && <span className="ow-kb-title">{node.title}</span>}
           </div>
           <div className="ow-kb-actions">
-            {isPlanned ? (
-              <>
-                <button type="button" className="ow-kb-act ow-kb-act-primary">
-                  开始计划
-                </button>
-                <button type="button" className="ow-kb-act">
-                  发送聊天
-                </button>
-              </>
-            ) : (
-              <>
-                <button type="button" className="ow-kb-act ow-kb-act-primary">
-                  打开编辑器
-                </button>
-                <button type="button" className="ow-kb-act">
-                  发送聊天
-                </button>
-              </>
+            {primaryHandler && (
+              <button
+                type="button"
+                className="ow-kb-act ow-kb-act-primary"
+                onClick={() => primaryHandler(node.id)}
+              >
+                {primaryLabel}
+              </button>
+            )}
+            {onSendToChat && (
+              <button
+                type="button"
+                className="ow-kb-act"
+                onClick={() => onSendToChat(node.id)}
+              >
+                发送聊天
+              </button>
             )}
             <span className="ow-kb-meta">{meta}</span>
           </div>
