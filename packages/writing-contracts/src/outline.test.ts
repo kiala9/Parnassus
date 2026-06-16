@@ -249,6 +249,29 @@ describe("OutlineDocument graph invariants", () => {
     );
   });
 
+  it("rejects disconnected cycles outside the root traversal", () => {
+    expectInvalid(
+      makeDoc({
+        nodes: {
+          root: makeNode(),
+          "note-1": makeNode({
+            id: "note-1",
+            type: "note",
+            title: "Note 1",
+            children: ["note-2"],
+          }),
+          "note-2": makeNode({
+            id: "note-2",
+            type: "note",
+            title: "Note 2",
+            children: ["note-1"],
+          }),
+        },
+      }),
+      "cycle detected at node note-1",
+    );
+  });
+
   it("rejects child nodes with multiple parents", () => {
     expectInvalid(
       makeDoc({
@@ -331,6 +354,41 @@ describe("OutlineDocument graph invariants", () => {
       }),
       "node chapter-2 of type chapter cannot be a child of chapter-1 type chapter",
     );
+  });
+
+  it("rejects structural children under notes while allowing note children", () => {
+    expectInvalid(
+      makeDoc({
+        nodes: {
+          root: makeNode({ children: ["note-1"] }),
+          "note-1": makeNode({
+            id: "note-1",
+            type: "note",
+            title: "Note 1",
+            children: ["chapter-1"],
+          }),
+          "chapter-1": makeNode({ id: "chapter-1", type: "chapter", title: "Chapter 1" }),
+        },
+      }),
+      "node chapter-1 of type chapter cannot be a child of note-1 type note",
+    );
+
+    const result = OutlineDocumentSchema.safeParse(
+      makeDoc({
+        nodes: {
+          root: makeNode({ children: ["note-1"] }),
+          "note-1": makeNode({
+            id: "note-1",
+            type: "note",
+            title: "Note 1",
+            children: ["note-2"],
+          }),
+          "note-2": makeNode({ id: "note-2", type: "note", title: "Note 2" }),
+        },
+      }),
+    );
+
+    expect(result.success).toBe(true);
   });
 
   it("rejects activePlanId and latestCertificationId references that do not exist", () => {

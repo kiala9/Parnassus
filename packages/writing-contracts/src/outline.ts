@@ -356,6 +356,8 @@ export const OutlineDocumentSchema = OutlineDocumentBaseSchema.superRefine((docu
     visited.add(nodeId);
   };
 
-  visit(document.rootId);
+  for (const nodeId of Object.keys(document.nodes)) {
+    visit(nodeId);
+  }
 });
 export type OutlineDocument = z.infer<typeof OutlineDocumentSchema>;
