@@ -55,11 +55,13 @@ describe("migrateFromLegacy", () => {
       join(chaptersDir, "0047", "meta.json"),
       JSON.stringify({ title: "Forty Seven", wordCount: 4700 }),
     );
+    await writeFile(join(chaptersDir, "0047", "text.md"), "Completed chapter 47.");
     await mkdir(join(chaptersDir, "0001"), { recursive: true });
     await writeFile(
       join(chaptersDir, "0001", "meta.json"),
       JSON.stringify({ title: "First Chapter", wordCount: 1200 }),
     );
+    await writeFile(join(chaptersDir, "0001", "text.md"), "Completed chapter 1.");
 
     const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", []);
 
@@ -78,10 +80,10 @@ describe("migrateFromLegacy", () => {
     expect(getChapters(document).every((node) => node.synopsis.reviewState === "certified")).toBe(true);
   });
 
-  it("marks a chapter completed only when text.md exists", async () => {
+  it("marks a chapter completed and preserves wordCount only when text.md exists", async () => {
     const chaptersDir = join(tempDir, ".swarm", "chapters");
     await mkdir(join(chaptersDir, "0001"), { recursive: true });
-    await writeFile(join(chaptersDir, "0001", "meta.json"), JSON.stringify({ wordCount: 5000 }));
+    await writeFile(join(chaptersDir, "0001", "meta.json"), JSON.stringify({ wordCount: 1200 }));
     await mkdir(join(chaptersDir, "0002"), { recursive: true });
     await writeFile(join(chaptersDir, "0002", "meta.json"), JSON.stringify({ wordCount: 3000 }));
     await writeFile(join(chaptersDir, "0002", "text.md"), "Some completed chapter content.");
@@ -90,8 +92,16 @@ describe("migrateFromLegacy", () => {
     const [chapterWithoutText, chapterWithText] = getChapters(document);
 
     expect(chapterWithoutText.contentStatus).toBe("planned");
-    expect(chapterWithoutText.wordCount).toBe(5000);
+    expect(chapterWithoutText.wordCount).toBe(0);
     expect(chapterWithText.contentStatus).toBe("completed");
+    expect(chapterWithText.wordCount).toBe(3000);
+  });
+
+  it("rejects when the chapters path exists but is not a directory", async () => {
+    await mkdir(join(tempDir, ".swarm"), { recursive: true });
+    await writeFile(join(tempDir, ".swarm", "chapters"), "not a directory");
+
+    await expect(migrateFromLegacy(tempDir, "book-1", "Test Book", [])).rejects.toThrow();
   });
 
   it("ignores invalid chapter entries and numeric files", async () => {

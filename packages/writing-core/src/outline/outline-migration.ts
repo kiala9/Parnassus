@@ -153,7 +153,7 @@ function makeChapterNode(input: {
     provenance: { source: "human" },
     children: [],
     pipelineChapter: input.chapter,
-    wordCount: input.wordCount,
+    wordCount: input.hasText ? input.wordCount : 0,
     ...(input.activePlanId ? { activePlanId: input.activePlanId } : {}),
     ...(input.staged?.chapterTag ? { label: input.staged.chapterTag } : {}),
     createdAt: input.createdAt,
@@ -195,8 +195,12 @@ async function readLegacyChapters(bookRoot: string): Promise<LegacyChapterEntry[
   let entries: DirectoryEntry[];
   try {
     entries = await readdir(chaptersDir, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (error) {
+    if (isRecord(error) && error.code === "ENOENT") {
+      return [];
+    }
+
+    throw error;
   }
 
   const chapterEntries: LegacyChapterEntry[] = [];
