@@ -7,7 +7,15 @@ import { ChapterPeekCard } from './ChapterPeekCard.js'
 import { ChapterPanel } from './ChapterPanel.js'
 import { VolumeHeader } from './VolumeHeader.js'
 import { AddChapterNode } from './AddChapterNode.js'
-import type { OutlineDocument } from '@muses/writing-contracts'
+import type { OutlineDocument, ReviewState } from '@muses/writing-contracts'
+
+const REVIEW_STATE_LABELS: Record<ReviewState, string> = {
+  ai_draft: 'AI 初稿',
+  human_draft: '人工初稿',
+  edited: '已编辑',
+  certified: '✓',
+  stale: '已过期',
+}
 
 const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
   cardWidth: 174,
@@ -162,7 +170,7 @@ export function TimelineView({
                       {node.title || '未命名'}
                     </span>
                     <span className={`ow-ch-review-badge ${node.synopsis.reviewState}`}>
-                      {node.synopsis.reviewState === 'certified' ? '✓' : node.synopsis.reviewState}
+                      {REVIEW_STATE_LABELS[node.synopsis.reviewState] ?? node.synopsis.reviewState}
                     </span>
                   </div>
                   {node.synopsis.beats.length > 0 && (

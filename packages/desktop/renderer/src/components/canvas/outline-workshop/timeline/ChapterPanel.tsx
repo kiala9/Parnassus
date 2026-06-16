@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Beat, OutlineDocument, OutlineNode } from '@muses/writing-contracts'
 import { useWorkshop } from '../workshop-context.js'
 import { BeatEditor } from './BeatEditor.js'
@@ -57,6 +57,16 @@ export function ChapterPanel({
   const [editBuffer, setEditBuffer] = useState<readonly Beat[] | null>(null)
   const [saving, setSaving] = useState(false)
   const [conflict, setConflict] = useState<string | null>(null)
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null)
+
+  // Move keyboard focus into the dialog when it opens so screen-reader
+  // and keyboard-only users land on a known anchor (the close button).
+  // The default behavior of leaving focus on the chapter card behind
+  // the panel leaves keyboard users with no clear hint that the panel
+  // has appeared.
+  useEffect(() => {
+    closeBtnRef.current?.focus()
+  }, [node.id])
 
   // When the upstream node version moves on, drop the local edit buffer
   // so we re-pick up the latest beats. The Save handler is the only
@@ -165,6 +175,7 @@ export function ChapterPanel({
           className="ow-panel-close"
           onClick={onClose}
           aria-label="关闭"
+          ref={closeBtnRef}
         >
           ×
         </button>

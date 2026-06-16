@@ -29,7 +29,13 @@ export function CertificationBar({
       </span>
       {isCertified ? (
         onMarkStale && (
-          <button type="button" className="ow-cert-btn" onClick={onMarkStale}>
+          <button
+            type="button"
+            className="ow-cert-btn"
+            onClick={onMarkStale}
+            disabled={hasDirtyEdits}
+            title={hasDirtyEdits ? '先保存或丢弃当前编辑再重开' : undefined}
+          >
             重开编辑
           </button>
         )
