@@ -1,0 +1,186 @@
+import { useRef, useState, useCallback, useMemo, useEffect } from 'react'
+import { useWorkshop } from '../workshop-context.js'
+import { layoutTimeline, type ViewportConfig, type TimelineInput } from '../layout-timeline.js'
+import { deriveNodeVisualState } from '../derive-node-state.js'
+import { TimelineSpine } from './TimelineSpine.js'
+import type { OutlineDocument } from '@muses/writing-contracts'
+
+const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
+  cardWidth: 174,
+  cardSpacing: 185,
+  connectorLength: 30,
+  cardHeight: 110,
+  spineY: 256,
+  startOffset: 150,
+  buffer: 2,
+}
+
+interface TimelineViewProps {
+  readonly doc: OutlineDocument
+}
+
+function buildTimelineInput(doc: OutlineDocument): TimelineInput {
+  const root = doc.nodes[doc.rootId]
+  if (!root) return { chapters: [], volumes: [] }
+
+  const chapters: Array<{ nodeId: string; contentStatus: import('@muses/writing-contracts').ContentStatus; reviewState: import('@muses/writing-contracts').ReviewState }> = []
+  const volumes: Array<{ volumeId: string; startChapterIndex: number }> = []
+
+  for (const volId of root.children) {
+    const vol = doc.nodes[volId]
+    if (!vol || vol.type !== 'volume') continue
+    volumes.push({ volumeId: volId, startChapterIndex: chapters.length })
+    for (const chId of vol.children) {
+      const ch = doc.nodes[chId]
+      if (!ch || ch.type !== 'chapter') continue
+      chapters.push({
+        nodeId: chId,
+        contentStatus: ch.contentStatus,
+        reviewState: ch.synopsis.reviewState,
+      })
+    }
+  }
+
+  if (volumes.length === 0) {
+    for (const chId of root.children) {
+      const ch = doc.nodes[chId]
+      if (!ch || ch.type !== 'chapter') continue
+      chapters.push({
+        nodeId: chId,
+        contentStatus: ch.contentStatus,
+        reviewState: ch.synopsis.reviewState,
+      })
+    }
+    if (chapters.length > 0) {
+      volumes.push({ volumeId: 'implicit', startChapterIndex: 0 })
+    }
+  }
+
+  return { chapters, volumes }
+}
+
+export function TimelineView({ doc }: TimelineViewProps) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [scrollX, setScrollX] = useState(0)
+  const [viewportWidth, setViewportWidth] = useState(1200)
+  const { state, dispatch } = useWorkshop()
+
+  const handleScroll = useCallback(() => {
+    if (scrollRef.current) {
+      setScrollX(scrollRef.current.scrollLeft)
+    }
+  }, [])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setViewportWidth(entry.contentRect.width)
+      }
+    })
+    observer.observe(el)
+    setViewportWidth(el.clientWidth)
+    return () => observer.disconnect()
+  }, [])
+
+  const viewport: ViewportConfig = useMemo(() => ({
+    ...DEFAULT_VIEWPORT,
+    scrollX,
+    viewportWidth,
+  }), [scrollX, viewportWidth])
+
+  const input = useMemo(() => buildTimelineInput(doc), [doc])
+  const layout = useMemo(() => layoutTimeline(input, viewport), [input, viewport])
+
+  const visibleCards = useMemo(() => {
+    const { startIndex, endIndex } = layout.visibleRange
+    return layout.cards.slice(startIndex, endIndex)
+  }, [layout])
+
+  return (
+    <div className="ow-tl-scroll" ref={scrollRef} onScroll={handleScroll}>
+      <div className="ow-tl-stage" style={{ width: layout.stageWidth, minHeight: 580 }}>
+        <TimelineSpine layout={layout} viewport={viewport} visibleCards={visibleCards} />
+
+        {visibleCards.map((card) => {
+          const node = doc.nodes[card.nodeId]
+          if (!node) return null
+          const visual = deriveNodeVisualState(node, state.pinnedNodeId)
+          const dimmed = state.pinnedNodeId != null && state.pinnedNodeId !== card.nodeId
+          return (
+            <div
+              key={card.nodeId}
+              className={`ow-ch-card ow-ch-${visual.contentVisual}${visual.isPinned ? ' ow-ch-pinned' : ''}${dimmed ? ' ow-ch-dimmed' : ''}`}
+              style={{
+                position: 'absolute',
+                left: card.x - viewport.cardWidth / 2,
+                top: card.top,
+                width: viewport.cardWidth,
+                height: viewport.cardHeight,
+              }}
+              onClick={(e) => {
+                e.stopPropagation()
+                dispatch({ type: 'PIN_NODE', nodeId: card.nodeId })
+              }}
+            >
+              {visual.contentVisual === 'planned' ? (
+                <>
+                  <div className="ow-ch-num-big">
+                    {String(node.pipelineChapter ?? '').padStart(2, '0')}
+                  </div>
+                  <div className="ow-ch-hint">待规划</div>
+                </>
+              ) : (
+                <>
+                  <div className="ow-ch-head-row">
+                    <span className="ow-ch-num">第 {node.pipelineChapter ?? '?'} 章</span>
+                    <span className={`ow-ch-status-dot ow-ch-${visual.contentVisual}`} />
+                  </div>
+                  <div className="ow-ch-title">{node.title}</div>
+                  <div className="ow-ch-meta">
+                    {visual.contentVisual === 'written' ? (
+                      <span className="ow-ch-words">{node.wordCount.toLocaleString()} 字</span>
+                    ) : (
+                      <span className="ow-ch-tag">已起纲</span>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )
+        })}
+
+        {layout.volumes.map((vol) => (
+          <div
+            key={vol.volumeId}
+            className="ow-tl-vol-label"
+            style={{ left: vol.labelX - 110, top: viewport.spineY + 200, width: 220 }}
+          >
+            <span className="ow-tl-vol-name">
+              {doc.nodes[vol.volumeId]?.title ?? vol.volumeId}
+            </span>
+            <span className="ow-tl-vol-count">
+              {doc.nodes[vol.volumeId]?.children.length ?? 0} 章
+            </span>
+          </div>
+        ))}
+
+        <div
+          className="ow-tl-add"
+          style={{ position: 'absolute', left: layout.addButtonX - 17, top: viewport.spineY - 17 }}
+        >
+          <button className="ow-tl-add-btn" title="追加章节" aria-label="追加章节">+</button>
+        </div>
+
+        {state.pinnedNodeId && (
+          <div
+            className="ow-tl-backdrop"
+            style={{ position: 'absolute', inset: 0, zIndex: 0 }}
+            onClick={() => dispatch({ type: 'UNPIN' })}
+          />
+        )}
+      </div>
+    </div>
+  )
+}

@@ -1,5 +1,6 @@
 import { WorkshopProvider, useWorkshop } from './workshop-context.js'
 import { WorkshopTopBar } from './WorkshopTopBar.js'
+import { TimelineView } from './timeline/TimelineView.js'
 import { useOutline } from './hooks/useOutline.js'
 
 interface WorkshopScreenProps {
@@ -49,9 +50,7 @@ function WorkshopContent({ bookId, bookTitle, genre, onBeginNextChapter }: Works
     <div className="ow-screen">
       <WorkshopTopBar bookTitle={bookTitle} {...(genre ? { genre } : {})} {...(onBeginNextChapter ? { onBeginNextChapter } : {})} />
       <div className="ow-view-deck">
-        {state.view === 'timeline' && (
-          <div className="ow-empty">Timeline 占位 — Task 3 替换</div>
-        )}
+        {state.view === 'timeline' && <TimelineView doc={doc} />}
         {state.view === 'kanban' && (
           <div className="ow-empty">Kanban — Batch 2</div>
         )}

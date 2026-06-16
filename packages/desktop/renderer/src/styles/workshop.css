@@ -110,3 +110,202 @@
   font: 500 12px/1 var(--font-sans);
 }
 .ow-error-reload:hover { background: var(--surface-hover); }
+
+/* ── Timeline ── */
+.ow-tl-scroll {
+  flex: 1;
+  overflow-x: auto;
+  overflow-y: hidden;
+  position: relative;
+}
+
+.ow-tl-stage {
+  position: relative;
+  min-height: 580px;
+}
+
+/* Spine */
+.ow-tl-spine-done {
+  stroke: var(--brand);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 6px var(--brand));
+}
+.ow-tl-spine-future {
+  stroke: var(--text-4);
+  stroke-width: 1;
+  stroke-dasharray: 6 4;
+  opacity: 0.5;
+}
+.ow-tl-connector-done {
+  stroke: var(--brand);
+  stroke-width: 1.5;
+  opacity: 0.6;
+}
+.ow-tl-connector-future {
+  stroke: var(--text-4);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  opacity: 0.4;
+}
+
+/* Progress cursor */
+.ow-tl-progress-ring {
+  fill: none;
+  stroke: var(--brand);
+  stroke-width: 1.5;
+  opacity: 0.5;
+}
+.ow-tl-progress-dot {
+  fill: var(--brand);
+}
+@keyframes ow-pulse {
+  0%, 100% { opacity: 0.4; transform: scale(1); }
+  50% { opacity: 0.8; transform: scale(1.3); }
+}
+.ow-tl-progress-ring {
+  animation: ow-pulse 2s ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ow-tl-progress-ring { animation: none; opacity: 0.5; }
+}
+
+/* Volume divider + label */
+.ow-tl-divider {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  opacity: 0.5;
+}
+.ow-tl-vol-label {
+  position: absolute;
+  text-align: center;
+  pointer-events: none;
+}
+.ow-tl-vol-name {
+  font: 400 12px/1 var(--font-sans);
+  color: var(--text-3);
+  letter-spacing: 0.04em;
+}
+.ow-tl-vol-count {
+  font: 400 10px/1 var(--font-mono);
+  color: var(--text-4);
+  margin-left: 6px;
+}
+
+/* ── Chapter Cards ── */
+.ow-ch-card {
+  border-radius: var(--r-md);
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: opacity var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+  z-index: 1;
+  box-shadow: var(--shadow-sm);
+}
+.ow-ch-card:hover { border-color: var(--border-default); }
+
+/* Glow states */
+.ow-ch-planned {
+  box-shadow: var(--shadow-sm), 0 0 12px rgba(168,162,158,0.15);
+  animation: ow-silver-pulse 3s ease-in-out infinite;
+}
+.ow-ch-certifiedOutline {
+  box-shadow: var(--shadow-sm), 0 0 14px rgba(225,112,104,0.2);
+  animation: ow-orange-pulse 3s ease-in-out infinite;
+}
+.ow-ch-written {
+  box-shadow: var(--shadow-sm);
+}
+.ow-ch-pinned {
+  border-color: var(--brand) !important;
+  box-shadow: var(--shadow-sm), 0 0 16px rgba(225,112,104,0.25) !important;
+  z-index: 2;
+}
+.ow-ch-dimmed { opacity: 0.35; pointer-events: none; }
+
+@keyframes ow-silver-pulse {
+  0%, 100% { box-shadow: var(--shadow-sm), 0 0 12px rgba(168,162,158,0.1); }
+  50% { box-shadow: var(--shadow-sm), 0 0 18px rgba(168,162,158,0.25); }
+}
+@keyframes ow-orange-pulse {
+  0%, 100% { box-shadow: var(--shadow-sm), 0 0 14px rgba(225,112,104,0.15); }
+  50% { box-shadow: var(--shadow-sm), 0 0 22px rgba(225,112,104,0.35); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ow-ch-planned, .ow-ch-certifiedOutline { animation: none; }
+}
+
+/* Card content */
+.ow-ch-num-big {
+  font: 700 32px/1 var(--font-mono);
+  color: var(--text-4);
+  text-align: center;
+  margin-top: 12px;
+}
+.ow-ch-hint {
+  font: 400 12px/1 var(--font-sans);
+  color: var(--text-4);
+  text-align: center;
+  margin-top: 8px;
+}
+.ow-ch-head-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ow-ch-num {
+  font: 500 11px/1 var(--font-mono);
+  color: var(--text-4);
+}
+.ow-ch-status-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+}
+.ow-ch-status-dot.ow-ch-certifiedOutline { background: var(--brand); }
+.ow-ch-status-dot.ow-ch-written { background: var(--text-4); }
+.ow-ch-title {
+  font: 500 13px/1.3 var(--font-sans);
+  color: var(--text-1);
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ow-ch-meta {
+  margin-top: 6px;
+}
+.ow-ch-words {
+  font: 400 10.5px/1 var(--font-mono);
+  color: var(--text-4);
+}
+.ow-ch-tag {
+  font: 500 10px/1 var(--font-sans);
+  color: var(--brand);
+  background: var(--brand-soft);
+  padding: 2px 6px;
+  border-radius: var(--r-xs);
+}
+
+/* Add chapter */
+.ow-tl-add { z-index: 1; }
+.ow-tl-add-btn {
+  width: 34px; height: 34px;
+  border-radius: 50%;
+  border: 1px dashed var(--border-default);
+  background: transparent;
+  color: var(--text-4);
+  font-size: 18px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color var(--t-fast), color var(--t-fast);
+}
+.ow-tl-add-btn:hover {
+  border-color: var(--text-3);
+  color: var(--text-2);
+}
+
+.ow-tl-backdrop { cursor: default; }
