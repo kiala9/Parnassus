@@ -205,6 +205,14 @@ export function CanvasView({
           genre={current.genre}
           hasStoryFrame={hasBookBible}
           onClose={() => setOutlineWorkshopOpen(false)}
+          onNavigateArchitect={() => {
+            // The "参考积累" advisory chip takes the author back into
+            // the Architect Workshop so they can finish (or revise)
+            // the bookBible. Close the outline overlay first so the
+            // CanvasView ArchitectWorkshop conditional takes over.
+            setOutlineWorkshopOpen(false)
+            setWorkshopReopened(true)
+          }}
         />
       </main>
     )

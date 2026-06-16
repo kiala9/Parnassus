@@ -17,3 +17,8 @@ export { useScratchpad } from './hooks/useScratchpad.js'
 export type { UseScratchpadResult } from './hooks/useScratchpad.js'
 export { useWorkshop, WorkshopProvider } from './workshop-context.js'
 export type { WorkshopState, WorkshopAction, WorkshopView, WorkshopMode } from './workshop-reducer.js'
+export { ScratchpadDrawer } from './scratchpad/ScratchpadDrawer.js'
+export {
+  registerWorkshopDirtyGuard,
+  runWorkshopDirtyGuard,
+} from './workshop-dirty-registry.js'

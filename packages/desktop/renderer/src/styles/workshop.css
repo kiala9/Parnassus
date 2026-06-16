@@ -737,6 +737,104 @@ button.ow-ai-spinner:hover {
   }
 }
 
+/* ── Scratchpad ── */
+.ow-scratch {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  background: var(--kb-glass-head);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transition: height var(--t-base) var(--ease);
+  overflow: hidden;
+}
+.ow-scratch.closed { height: 36px; }
+.ow-scratch.open { height: 216px; }
+@media (prefers-reduced-motion: reduce) {
+  .ow-scratch { transition: none; }
+}
+
+.ow-scratch-bar {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 16px;
+  cursor: pointer;
+  gap: 10px;
+}
+.ow-scratch-grip {
+  color: var(--text-4);
+  transition: transform var(--t-fast);
+}
+.ow-scratch.open .ow-scratch-grip { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .ow-scratch-grip { transition: none; }
+}
+
+.ow-scratch-tabs {
+  display: flex;
+  gap: 4px;
+}
+.ow-scratch-tab {
+  font: 500 11px/1 var(--font-sans);
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  border: none;
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+}
+.ow-scratch-tab.active {
+  color: var(--text-1);
+  background: var(--surface-hover-strong);
+}
+
+.ow-scratch-hint {
+  font: 400 10.5px/1 var(--font-sans);
+  color: var(--text-4);
+  margin-left: auto;
+}
+
+.ow-scratch-body {
+  height: 180px;
+  overflow-y: auto;
+  padding: 10px 16px;
+}
+
+/* Notes tab */
+.ow-scratch-notes {
+  font: 400 13px/1.65 var(--font-sans);
+  color: var(--text-2);
+}
+.ow-scratch-notes p {
+  margin-bottom: 6px;
+}
+.ow-scratch-textarea {
+  width: 100%;
+  min-height: 80px;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font: 400 13px/1.65 var(--font-sans);
+  font-family: inherit;
+  padding: 8px 10px;
+  resize: vertical;
+  outline: none;
+}
+.ow-scratch-textarea:focus {
+  border-color: var(--border-default);
+  color: var(--text-1);
+}
+.ow-scratch-textarea::placeholder { color: var(--text-4); }
+
+/* Codex tab placeholder */
+.ow-scratch-codex-placeholder {
+  font: 400 12px/1.5 var(--font-sans);
+  color: var(--text-4);
+  text-align: center;
+  padding: 24px 0;
+}
+
 /* ── Peek Card ── */
 .ow-peek {
   position: absolute;
