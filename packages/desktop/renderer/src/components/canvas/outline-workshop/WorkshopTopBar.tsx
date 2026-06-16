@@ -49,6 +49,26 @@ export function WorkshopTopBar({
           </button>
         ))}
       </div>
+      {state.view === 'timeline' && (
+        <div
+          className="ow-segment"
+          role="tablist"
+          aria-label="Timeline 编辑模式"
+          style={{ marginLeft: 8 }}
+        >
+          {(['browse', 'edit'] as const).map((m) => (
+            <button
+              key={m}
+              role="tab"
+              aria-selected={state.mode === m}
+              className={`ow-seg-btn${state.mode === m ? ' active' : ''}`}
+              onClick={() => dispatch({ type: 'SET_MODE', mode: m })}
+            >
+              {m === 'browse' ? 'Browse' : 'Edit'}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
