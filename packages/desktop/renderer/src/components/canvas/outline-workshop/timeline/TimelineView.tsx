@@ -7,6 +7,8 @@ import { ChapterPeekCard } from './ChapterPeekCard.js'
 import { ChapterPanel } from './ChapterPanel.js'
 import { VolumeHeader } from './VolumeHeader.js'
 import { AddChapterNode } from './AddChapterNode.js'
+import { GhostOverlay } from './GhostOverlay.js'
+import { MOCK_PROPOSALS } from './__fixtures__/mock-proposals.js'
 import type { OutlineDocument, ReviewState } from '@muses/writing-contracts'
 
 const REVIEW_STATE_LABELS: Record<ReviewState, string> = {
@@ -40,6 +42,14 @@ interface TimelineViewProps {
    * mode-switch paths. Defaults to window.confirm; tests inject a stub.
    */
   readonly confirmDiscard?: (message: string) => boolean
+  /**
+   * When set, render the Batch 4 mock proposal fixtures alongside any
+   * real proposals from doc.proposals. Defaults to import.meta.env.DEV
+   * so production renders only real Outliner output (Ship 3) while
+   * dev work has something to show; tests can flip this off
+   * explicitly when they want a clean stage.
+   */
+  readonly useMockProposals?: boolean
 }
 
 const UNPIN_DISCARD_MESSAGE = '本节大纲有未保存的编辑，关闭面板将丢弃更改。继续？'
@@ -100,12 +110,20 @@ export function TimelineView({
   onExpandVolumeWithAI,
   onCertifyVolume,
   confirmDiscard,
+  useMockProposals = import.meta.env.DEV,
 }: TimelineViewProps) {
   const confirmFn = confirmDiscard ?? defaultConfirm
   const scrollRef = useRef<HTMLDivElement>(null)
   const [scrollX, setScrollX] = useState(0)
   const [viewportWidth, setViewportWidth] = useState(1200)
   const [hoverNodeId, setHoverNodeId] = useState<string | null>(null)
+  // Local "dismissed proposals" set — Batch 4 ships the accept/reject
+  // affordance as a UI-only dismiss; real persistence lands when the
+  // Outliner IPC arrives in Ship 3. Reset implicitly by component
+  // unmount on book switch.
+  const [dismissedProposals, setDismissedProposals] = useState<ReadonlySet<string>>(
+    new Set(),
+  )
   const { state, dispatch } = useWorkshop()
 
   const handleScroll = useCallback(() => {
@@ -113,6 +131,23 @@ export function TimelineView({
       setScrollX(scrollRef.current.scrollLeft)
     }
   }, [])
+
+  const dismissProposal = useCallback((proposalId: string) => {
+    setDismissedProposals((prev) => {
+      if (prev.has(proposalId)) return prev
+      const next = new Set(prev)
+      next.add(proposalId)
+      return next
+    })
+  }, [])
+
+  const activeProposals = useMemo(() => {
+    const real = Object.values(doc.proposals).filter((p) => p.status === 'pending')
+    const mocks = useMockProposals
+      ? MOCK_PROPOSALS.filter((p) => p.status === 'pending')
+      : []
+    return [...real, ...mocks].filter((p) => !dismissedProposals.has(p.id))
+  }, [doc.proposals, dismissedProposals, useMockProposals])
 
   const handleUnpinAttempt = useCallback(() => {
     // Closing the panel via × or backdrop has to clear the buffered
@@ -274,6 +309,30 @@ export function TimelineView({
           {...(onAddChapter ? { onAddManual: onAddChapter } : {})}
           {...(onAddChapterAI ? { onAddAI: onAddChapterAI } : {})}
         />
+
+        {state.mode === 'edit' &&
+          activeProposals.map((proposal) => {
+            const item = proposal.items[0]
+            if (!item) return null
+            const targetCard = item.targetNodeId
+              ? layout.cards.find((c) => c.nodeId === item.targetNodeId)
+              : null
+            const ghostX = targetCard?.x ?? layout.addButtonX
+            const ghostTop = targetCard?.top ?? viewport.spineY - viewport.cardHeight / 2
+            return (
+              <GhostOverlay
+                key={proposal.id}
+                proposalId={proposal.id}
+                item={item}
+                x={ghostX}
+                top={Math.max(8, ghostTop - viewport.cardHeight - 20)}
+                width={viewport.cardWidth}
+                height={viewport.cardHeight}
+                onAccept={dismissProposal}
+                onReject={dismissProposal}
+              />
+            )
+          })}
 
         {(() => {
           if (state.pinnedNodeId || !hoverNodeId) return null
