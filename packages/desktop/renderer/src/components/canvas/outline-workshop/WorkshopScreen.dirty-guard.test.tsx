@@ -3,7 +3,14 @@ import { expect, test, vi, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { WorkshopScreen } from './WorkshopScreen.js'
-import { setWorkshopDirtyGuardForTesting, clearWorkshopDirtyGuardForTesting } from './workshop-dirty-registry.js'
+import { runWorkshopDirtyGuard } from './workshop-dirty-registry.js'
+
+vi.mock('./workshop-dirty-registry.js', () => ({
+  runWorkshopDirtyGuard: vi.fn(),
+  registerWorkshopDirtyGuard: vi.fn(() => vi.fn()),
+  setWorkshopDirtyGuardForTesting: vi.fn(),
+  clearWorkshopDirtyGuardForTesting: vi.fn(),
+}))
 
 // Mock useOutline and useScratchpad to return a valid document so chips render
 vi.mock('./hooks/useOutline.js', () => ({
@@ -46,16 +53,15 @@ vi.mock('./derive-node-state.js', () => ({
 }))
 
 afterEach(() => {
-  clearWorkshopDirtyGuardForTesting()
+  vi.clearAllMocks()
 })
 
 test('reference chip navigation is blocked if dirty guard declines', async () => {
   const user = userEvent.setup()
   const onNavigateArchitect = vi.fn()
 
-  // Force the registry to simulate a declined discard prompt.
-  // We simulate a dirty state by having the guard return false.
-  setWorkshopDirtyGuardForTesting(() => false)
+  // Simulate a dirty state by having the guard return false.
+  vi.mocked(runWorkshopDirtyGuard).mockResolvedValue(false)
 
   render(
     <WorkshopScreen
@@ -73,7 +79,7 @@ test('reference chip navigation is blocked if dirty guard declines', async () =>
   expect(onNavigateArchitect).not.toHaveBeenCalled()
 
   // Now simulate an approved discard
-  setWorkshopDirtyGuardForTesting(() => true)
+  vi.mocked(runWorkshopDirtyGuard).mockResolvedValue(true)
 
   await user.click(referenceChip)
   expect(onNavigateArchitect).toHaveBeenCalledTimes(1)
