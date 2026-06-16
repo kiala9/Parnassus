@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 
 import { OutlineDocumentSchema } from "@muses/writing-contracts";
-import type { OutlineDocument, OutlineNode } from "@muses/writing-contracts";
+import type {
+  CertificationRecord,
+  OutlineDocument,
+  OutlineNode,
+  OutlineNodePlan,
+  OutlineNodeSynopsis,
+  PlanStatus,
+} from "@muses/writing-contracts";
 
 export type OutlineNodePatch = Partial<
   Pick<
@@ -373,4 +380,280 @@ export function reorderChildren(
       now,
     ),
   );
+}
+
+export type OutlineSynopsisPatch = Partial<OutlineNodeSynopsis>;
+export type OutlineNodePlanInput = Omit<OutlineNodePlan, "id" | "nodeId" | "createdAt" | "updatedAt">;
+
+function certificationScopeFor(node: OutlineNode): CertificationRecord["scope"] {
+  if (node.type === "book" || node.type === "volume") {
+    return node.type;
+  }
+
+  return "chapter";
+}
+
+export function updateSynopsis(
+  document: OutlineDocument,
+  nodeId: string,
+  synopsisPatch: OutlineSynopsisPatch,
+): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const updatedNode: OutlineNode = {
+    ...node,
+    synopsis: {
+      ...node.synopsis,
+      ...synopsisPatch,
+      constraints: synopsisPatch.constraints
+        ? { ...node.synopsis.constraints, ...synopsisPatch.constraints }
+        : node.synopsis.constraints,
+    },
+    version: node.version + 1,
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [nodeId]: updatedNode,
+        },
+      },
+      now,
+    ),
+  );
+}
+
+export function certifySynopsis(
+  document: OutlineDocument,
+  nodeId: string,
+  certifiedBy: string,
+  notes?: string,
+): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const certificationId = randomUUID();
+  const certification: CertificationRecord = {
+    id: certificationId,
+    scope: certificationScopeFor(node),
+    nodeId,
+    outlineVersion: document.version,
+    nodeVersion: node.version,
+    certifiedBy,
+    certifiedAt: now,
+    ...(notes !== undefined ? { notes } : {}),
+  };
+  const updatedNode: OutlineNode = {
+    ...node,
+    synopsis: {
+      ...node.synopsis,
+      reviewState: "certified",
+    },
+    latestCertificationId: certificationId,
+    version: node.version + 1,
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [nodeId]: updatedNode,
+        },
+        certifications: {
+          ...document.certifications,
+          [certificationId]: certification,
+        },
+      },
+      now,
+    ),
+  );
+}
+
+export function markStale(document: OutlineDocument, nodeId: string): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const latestCertification = node.latestCertificationId
+    ? document.certifications[node.latestCertificationId]
+    : undefined;
+  const certifications = latestCertification
+    ? {
+        ...document.certifications,
+        [latestCertification.id]: {
+          ...latestCertification,
+          supersededByEditId: latestCertification.supersededByEditId ?? randomUUID(),
+        },
+      }
+    : document.certifications;
+  const updatedNode: OutlineNode = {
+    ...node,
+    synopsis: {
+      ...node.synopsis,
+      reviewState: "stale",
+    },
+    version: node.version + 1,
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [nodeId]: updatedNode,
+        },
+        certifications,
+      },
+      now,
+    ),
+  );
+}
+
+export function addPlan(
+  document: OutlineDocument,
+  nodeId: string,
+  input: OutlineNodePlanInput,
+): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const planId = randomUUID();
+  const plan: OutlineNodePlan = {
+    ...input,
+    id: planId,
+    nodeId,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        plans: {
+          ...document.plans,
+          [planId]: plan,
+        },
+      },
+      now,
+    ),
+  );
+}
+
+export function updatePlanStatus(
+  document: OutlineDocument,
+  planId: string,
+  status: PlanStatus,
+): OutlineDocument {
+  const plan = document.plans[planId];
+  if (!plan) {
+    throw new Error(`Plan not found: ${planId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt, plan.updatedAt);
+  const updatedPlan: OutlineNodePlan = {
+    ...plan,
+    status,
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        plans: {
+          ...document.plans,
+          [planId]: updatedPlan,
+        },
+      },
+      now,
+    ),
+  );
+}
+
+export function setActivePlan(
+  document: OutlineDocument,
+  nodeId: string,
+  planId: string,
+): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const plan = document.plans[planId];
+  if (!plan) {
+    throw new Error(`Plan not found: ${planId}`);
+  }
+  if (plan.nodeId !== nodeId) {
+    throw new Error(`Plan ${planId} does not belong to node ${nodeId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt, plan.updatedAt);
+  const updatedNode: OutlineNode = {
+    ...node,
+    activePlanId: planId,
+    version: node.version + 1,
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [nodeId]: updatedNode,
+        },
+      },
+      now,
+    ),
+  );
+}
+
+export function getActivePlan(
+  document: OutlineDocument,
+  nodeId: string,
+): OutlineNodePlan | undefined {
+  const activePlanId = document.nodes[nodeId]?.activePlanId;
+  if (!activePlanId) {
+    return undefined;
+  }
+
+  const plan = document.plans[activePlanId];
+  return plan?.nodeId === nodeId ? plan : undefined;
+}
+
+export function getLatestCertification(
+  document: OutlineDocument,
+  nodeId: string,
+): CertificationRecord | undefined {
+  const latestCertificationId = document.nodes[nodeId]?.latestCertificationId;
+  if (!latestCertificationId) {
+    return undefined;
+  }
+
+  const certification = document.certifications[latestCertificationId];
+  return certification?.nodeId === nodeId ? certification : undefined;
 }
