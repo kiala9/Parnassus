@@ -11,4 +11,29 @@ describe('pipeline handler wiring', () => {
     expect(source).toContain("'drafts:read-attempt'")
     expect(source).toContain('handleDraftsReadAttempt(current.summary.path, current.summary.bookId, input)')
   })
+
+  it('carries handler dependencies through recovery run launches', () => {
+    const registrationSource = source.slice(
+      source.indexOf('export function registerPipelineHandlers'),
+      source.indexOf('function launchRecoveryRun'),
+    )
+    const recoverySource = source.slice(
+      source.indexOf('function launchRecoveryRun'),
+      source.indexOf('/**\n * Trailing run of deterministic'),
+    )
+
+    const recoveryLaunches = [
+      ...registrationSource.matchAll(/launchRecoveryRun\(\{[\s\S]*?^\s+\}\)/gm),
+    ].map((match) => match[0])
+
+    expect(recoveryLaunches).toHaveLength(4)
+    for (const launch of recoveryLaunches) {
+      expect(launch).toMatch(/\n\s+dependencies,\r?\n/)
+    }
+    expect(recoverySource).toContain('readonly dependencies: PipelineHandlerDependencies')
+    expect(recoverySource).toContain('args.dependencies')
+    expect(recoverySource).toMatch(
+      /runFullChapter\([\s\S]*meta\.staged\?\.gateSurface,\s*args\.dependencies,\s*\)/,
+    )
+  })
 })

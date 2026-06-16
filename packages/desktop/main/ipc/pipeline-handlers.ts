@@ -1105,6 +1105,7 @@ export function registerPipelineHandlers(
         runId: input.runId,
         meta,
         current,
+        dependencies,
         resume,
         fromStage,
         previousAttempt: nextAttempt - 1,
@@ -1166,6 +1167,7 @@ export function registerPipelineHandlers(
         runId: input.runId,
         meta,
         current,
+        dependencies,
         resume,
         fromStage,
         previousAttempt: nextAttempt - 1,
@@ -1243,6 +1245,7 @@ export function registerPipelineHandlers(
           runId: candidate.meta.runId,
           meta: candidate.meta,
           current,
+          dependencies,
           resume: candidate.resume,
           fromStage: candidate.fromStage,
           previousAttempt: candidate.previousAttempt,
@@ -1350,6 +1353,7 @@ export function registerPipelineHandlers(
         runId: input.runId,
         meta,
         current,
+        dependencies,
         resume,
         fromStage: 'auditing',
         previousAttempt: nextAttempt - 1,
@@ -3147,6 +3151,7 @@ function launchRecoveryRun(args: {
   readonly runId: string
   readonly meta: RunMeta
   readonly current: CurrentBook
+  readonly dependencies: PipelineHandlerDependencies
   readonly resume: ChapterResumePlan
   readonly fromStage: PipelinePhase
   readonly previousAttempt: number
@@ -3236,6 +3241,7 @@ function launchRecoveryRun(args: {
     controller.signal,
     args.resume,
     meta.staged?.gateSurface,
+    args.dependencies,
   ).finally(() => {
     bookManager.markRunInFlight(false)
     if (activeRun?.runId === runId) activeRun = null
