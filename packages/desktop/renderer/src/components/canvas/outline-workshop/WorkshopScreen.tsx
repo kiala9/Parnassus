@@ -9,6 +9,7 @@ import { ScratchpadDrawer } from './scratchpad/ScratchpadDrawer.js'
 import { deriveAdvisoryChips, type AdvisoryChip } from './derive-node-state.js'
 import { useOutline } from './hooks/useOutline.js'
 import { useScratchpad } from './hooks/useScratchpad.js'
+import { runWorkshopDirtyGuard } from './workshop-dirty-registry.js'
 
 interface WorkshopScreenProps {
   readonly bookId: string
@@ -52,11 +53,13 @@ function WorkshopContent({
   // isn't loaded yet so spurious clicks during the loading state
   // don't dispatch with stale data.
   const handleChipNavigate = useCallback(
-    (chipId: AdvisoryChip['id']) => {
+    async (chipId: AdvisoryChip['id']) => {
       if (!doc) return
       switch (chipId) {
         case 'reference':
-          onNavigateArchitect?.()
+          if (await runWorkshopDirtyGuard()) {
+            onNavigateArchitect?.()
+          }
           return
         case 'premise':
           dispatch({ type: 'PIN_NODE', nodeId: doc.rootId })
@@ -92,9 +95,9 @@ function WorkshopContent({
         case 'reference':
           return onNavigateArchitect != null
         case 'premise':
-          return doc != null
+          return false
         case 'setting':
-          return navTargets.firstVolumeId != null
+          return false
         case 'outline':
           return navTargets.firstCertifiedChapterId != null
         case 'firstChapter':

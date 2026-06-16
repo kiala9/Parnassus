@@ -19,34 +19,23 @@ export function ScratchpadDrawer({
 
   const toggleOpen = useCallback(() => setOpen((o) => !o), [])
 
-  // The outer bar reads as a button (click toggles open state) but
-  // it can't be a real <button> because the tab strip lives inside it
-  // and HTML forbids nested buttons. Render the bar as a div with
-  // role=button + keyboard handling and let the tabs and toggle grip
-  // be proper <button>s.
-  const handleBarKey = useCallback(
-    (e: KeyboardEvent<HTMLDivElement>) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault()
-        toggleOpen()
-      }
-    },
-    [toggleOpen],
-  )
 
   return (
     <div className={`ow-scratch${open ? ' open' : ' closed'}`}>
       <div
         className="ow-scratch-bar"
-        role="button"
-        tabIndex={0}
         onClick={toggleOpen}
-        onKeyDown={handleBarKey}
-        aria-expanded={open}
-        aria-controls="ow-scratch-body"
-        aria-label={open ? '收起 Scratchpad' : '展开 Scratchpad'}
       >
-        <span className="ow-scratch-grip" aria-hidden="true">▾</span>
+        <button
+          type="button"
+          className="ow-scratch-grip"
+          aria-expanded={open}
+          aria-controls="ow-scratch-body"
+          aria-label={open ? '收起 Scratchpad' : '展开 Scratchpad'}
+          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+        >
+          ▾
+        </button>
         <div
           className="ow-scratch-tabs"
           onClick={(e) => e.stopPropagation()}
