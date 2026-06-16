@@ -24,6 +24,7 @@ import type {
   CandidateToken,
   MusesEvent,
   RouterConfig,
+  OutlineDocument,
 } from '@muses/writing-contracts'
 
 export type ContinuitySidecarResolvePayload = {
@@ -324,6 +325,21 @@ declare global {
       }
       shell: {
         openExternal: (url: string) => Promise<void>
+      }
+      outline: {
+        load: (bookId: string) => Promise<OutlineDocument>
+        createNode: (input: { bookId: string; parentId: string; node: unknown; position?: number; expectedVersion: number }) => Promise<OutlineDocument>
+        updateNode: (input: { bookId: string; nodeId: string; patch: unknown; expectedVersion: number }) => Promise<OutlineDocument>
+        deleteNode: (input: { bookId: string; nodeId: string; expectedVersion: number }) => Promise<OutlineDocument>
+        moveNode: (input: { bookId: string; nodeId: string; newParentId: string; position?: number; expectedVersion: number }) => Promise<OutlineDocument>
+        reorderChildren: (input: { bookId: string; parentId: string; newOrder: string[]; expectedVersion: number }) => Promise<OutlineDocument>
+        updateSynopsis: (input: { bookId: string; nodeId: string; synopsisPatch: unknown; expectedVersion: number }) => Promise<OutlineDocument>
+        certify: (input: { bookId: string; nodeId: string; notes?: string; expectedVersion: number }) => Promise<OutlineDocument>
+        addPlan: (input: { bookId: string; nodeId: string; plan: unknown; expectedVersion: number }) => Promise<OutlineDocument>
+        setActivePlan: (input: { bookId: string; nodeId: string; planId: string; expectedVersion: number }) => Promise<OutlineDocument>
+        updatePlanStatus: (input: { bookId: string; planId: string; status: string; expectedVersion: number }) => Promise<OutlineDocument>
+        markStale: (input: { bookId: string; nodeId: string; expectedVersion: number }) => Promise<OutlineDocument>
+        onChange: (cb: (doc: OutlineDocument) => void) => () => void
       }
       events: {
         onMusesEvent: (cb: (event: MusesEvent) => void) => () => void

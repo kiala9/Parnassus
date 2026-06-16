@@ -611,6 +611,36 @@ const api = {
         url,
       } satisfies IpcRequest['shell:open-external']),
   },
+  outline: {
+    load: (bookId: string) => ipcRenderer.invoke('outline:load', { bookId }),
+    createNode: (input: { bookId: string; parentId: string; node: unknown; position?: number; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:create-node', input),
+    updateNode: (input: { bookId: string; nodeId: string; patch: unknown; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:update-node', input),
+    deleteNode: (input: { bookId: string; nodeId: string; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:delete-node', input),
+    moveNode: (input: { bookId: string; nodeId: string; newParentId: string; position?: number; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:move-node', input),
+    reorderChildren: (input: { bookId: string; parentId: string; newOrder: string[]; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:reorder-children', input),
+    updateSynopsis: (input: { bookId: string; nodeId: string; synopsisPatch: unknown; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:update-synopsis', input),
+    certify: (input: { bookId: string; nodeId: string; notes?: string; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:certify', input),
+    addPlan: (input: { bookId: string; nodeId: string; plan: unknown; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:add-plan', input),
+    setActivePlan: (input: { bookId: string; nodeId: string; planId: string; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:set-active-plan', input),
+    updatePlanStatus: (input: { bookId: string; planId: string; status: string; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:update-plan-status', input),
+    markStale: (input: { bookId: string; nodeId: string; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:mark-stale', input),
+    onChange: (cb: (doc: unknown) => void): (() => void) => {
+      const handler = (_e: unknown, doc: unknown) => cb(doc)
+      ipcRenderer.on('outline:changed', handler)
+      return () => ipcRenderer.removeListener('outline:changed', handler)
+    },
+  },
   events: {
     onMusesEvent: (cb: (event: MusesEvent) => void): (() => void) =>
       subscribe('event:muses', cb),

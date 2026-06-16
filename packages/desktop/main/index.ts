@@ -12,6 +12,7 @@ import { wireOrchestratorHandlers } from './ipc/orchestrator-handlers'
 import { wireSettingsHandlers } from './ipc/settings-handlers'
 import { wireFsHandlers } from './ipc/fs-handlers'
 import { wireProviderHandlers } from './ipc/provider-handlers'
+import { wireOutlineHandlers } from './ipc/outline-handlers'
 import { registerRoutingHandlers } from './ipc/routing-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
 import { wireShellHandlers } from './ipc/shell-handlers'
@@ -288,6 +289,27 @@ void app.whenReady().then(async () => {
     const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
     return fromRecent?.path ?? null
   }
+  const resolveBookTitle = (bookId: string): string => {
+    const current = bookManager.getCurrent()
+    if (current?.summary.bookId === bookId) return current.summary.bookTitle
+    const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
+    return fromRecent?.bookTitle ?? 'Untitled Book'
+  }
+  wireOutlineHandlers({
+    getBookRoot: (bookId) => {
+      const root = resolveBookRoot(bookId)
+      if (!root) throw new Error(`Cannot resolve book root for ${bookId}`)
+      return root
+    },
+    getBookTitle: resolveBookTitle,
+    getStagedOutlines: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) {
+        return (current.pipeline.runtimeState() as any)?.stagedOutlines ?? []
+      }
+      return []
+    }
+  })
   wireSessionHandlers({
     store: sessionStore,
     bookManager,
