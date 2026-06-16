@@ -14,6 +14,7 @@ vi.mock('./hooks/useOutline.js', () => ({
         root: { id: 'root', type: 'book', children: ['vol1'] },
         vol1: { id: 'vol1', type: 'volume', children: [] },
       },
+      proposals: {},
     },
     loading: false,
     error: null,
