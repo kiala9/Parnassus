@@ -26,6 +26,19 @@ export const BUILTIN_TEMPLATES: Record<string, SynopsisTemplate> = {
   },
 };
 
+function cloneBuiltinTemplates(): Record<string, SynopsisTemplate> {
+  return Object.fromEntries(
+    Object.entries(BUILTIN_TEMPLATES).map(([id, template]) => [
+      id,
+      {
+        ...template,
+        requiredBeats: [...template.requiredBeats],
+        optionalBeats: [...template.optionalBeats],
+      },
+    ]),
+  );
+}
+
 export function createEmptyOutlineDocument(bookId: string, bookTitle: string): OutlineDocument {
   const now = new Date().toISOString();
   const rootId = randomUUID();
@@ -60,7 +73,7 @@ export function createEmptyOutlineDocument(bookId: string, bookTitle: string): O
     certifications: {},
     proposals: {},
     codexLinks: {},
-    synopsisTemplates: { ...BUILTIN_TEMPLATES },
+    synopsisTemplates: cloneBuiltinTemplates(),
     createdAt: now,
     updatedAt: now,
   };

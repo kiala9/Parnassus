@@ -53,4 +53,24 @@ describe("createEmptyOutlineDocument", () => {
     const doc = createEmptyOutlineDocument("test-book", "Test");
     expect(doc.synopsisTemplates).toEqual(BUILTIN_TEMPLATES);
   });
+
+  it("does not share template instances with built-ins or later documents", () => {
+    const doc = createEmptyOutlineDocument("test-book", "Test");
+    doc.synopsisTemplates["chapter-default"].requiredBeats.push("custom");
+
+    expect(BUILTIN_TEMPLATES["chapter-default"].requiredBeats).toEqual([
+      "premise",
+      "conflict",
+      "turn",
+      "payoff",
+    ]);
+
+    const nextDoc = createEmptyOutlineDocument("test-book", "Test");
+    expect(nextDoc.synopsisTemplates["chapter-default"].requiredBeats).toEqual([
+      "premise",
+      "conflict",
+      "turn",
+      "payoff",
+    ]);
+  });
 });
