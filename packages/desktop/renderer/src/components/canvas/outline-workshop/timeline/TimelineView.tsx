@@ -19,6 +19,7 @@ const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
 
 interface TimelineViewProps {
   readonly doc: OutlineDocument
+  readonly bookId: string
 }
 
 function buildTimelineInput(doc: OutlineDocument): TimelineInput {
@@ -61,7 +62,7 @@ function buildTimelineInput(doc: OutlineDocument): TimelineInput {
   return { chapters, volumes }
 }
 
-export function TimelineView({ doc }: TimelineViewProps) {
+export function TimelineView({ doc, bookId }: TimelineViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [scrollX, setScrollX] = useState(0)
   const [viewportWidth, setViewportWidth] = useState(1200)
@@ -244,6 +245,8 @@ export function TimelineView({ doc }: TimelineViewProps) {
           return (
             <ChapterPanel
               node={pinnedNode}
+              doc={doc}
+              bookId={bookId}
               x={pinnedCard.x}
               top={pinnedCard.top}
               cardHeight={viewport.cardHeight}

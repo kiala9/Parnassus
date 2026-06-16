@@ -400,6 +400,152 @@
 .ow-ch-provenance.outliner { background: #3cb464; }
 .ow-ch-provenance.outliner-edited { background: #3cb464; opacity: 0.6; }
 
+/* ── BeatEditor ── */
+.ow-beat-list {
+  display: grid;
+  gap: 6px;
+}
+.ow-beat-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-hover-subtle);
+  border: 1px solid transparent;
+  transition: border-color var(--t-fast);
+}
+.ow-beat-row:hover { border-color: var(--border); }
+
+.ow-beat-kind {
+  font: 600 9px/1 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 3px 6px;
+  border-radius: var(--r-xs);
+  background: var(--surface-hover-strong);
+  color: var(--text-3);
+  white-space: nowrap;
+  margin-top: 2px;
+  cursor: pointer;
+  border: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.ow-beat-kind.required {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.ow-beat-text {
+  flex: 1;
+  min-width: 0;
+  font: 400 13px/1.6 var(--font-sans);
+  color: var(--text-2);
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  padding: 0;
+  font-family: inherit;
+}
+.ow-beat-text:focus { color: var(--text-1); }
+.ow-beat-text::placeholder { color: var(--text-4); }
+
+.ow-beat-required-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 400 10px/1 var(--font-sans);
+  color: var(--text-4);
+  cursor: pointer;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+.ow-beat-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-4);
+  font: 400 11px/1 var(--font-sans);
+  cursor: pointer;
+  background: transparent;
+  width: 100%;
+}
+.ow-beat-add:hover { border-color: var(--text-4); color: var(--text-3); }
+
+/* ── CertificationBar ── */
+.ow-cert-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+.ow-cert-bar.certified { color: #3cb464; }
+.ow-cert-icon { flex-shrink: 0; }
+.ow-cert-text {
+  font: 400 12px/1 var(--font-sans);
+  color: var(--text-3);
+  flex: 1;
+}
+.ow-cert-text.certified { color: #3cb464; }
+.ow-cert-btn {
+  font: 500 11px/1 var(--font-sans);
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.ow-cert-btn:hover { background: var(--surface-hover); color: var(--text-1); }
+.ow-cert-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ow-cert-btn.primary {
+  background: #3cb464;
+  border-color: #3cb464;
+  color: #fff;
+}
+.ow-cert-btn.primary:hover { background: #2d9e50; }
+.ow-cert-gate {
+  font: 400 10.5px/1.4 var(--font-sans);
+  color: var(--text-4);
+  padding: 6px 0;
+  width: 100%;
+}
+.ow-cert-conflict {
+  font: 500 11px/1.4 var(--font-sans);
+  color: var(--accent-amber, #e89a3c);
+  padding: 8px 10px;
+  border: 1px solid rgba(232, 154, 60, 0.3);
+  background: rgba(232, 154, 60, 0.08);
+  border-radius: var(--r-sm);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ow-cert-conflict-reload {
+  margin-left: auto;
+  font: 500 11px/1 var(--font-sans);
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent-amber, #e89a3c);
+  background: transparent;
+  color: var(--accent-amber, #e89a3c);
+  cursor: pointer;
+}
+
 /* ── Peek Card ── */
 .ow-peek {
   position: absolute;

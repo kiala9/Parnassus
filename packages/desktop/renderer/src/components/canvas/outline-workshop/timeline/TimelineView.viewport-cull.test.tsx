@@ -146,7 +146,7 @@ describe('TimelineView viewport culling (guardrail #8)', () => {
     const doc = makeStressDoc()
     const { container } = render(
       <WorkshopProvider>
-        <TimelineView doc={doc} />
+        <TimelineView doc={doc} bookId="stress-book" />
       </WorkshopProvider>,
     )
 
@@ -162,7 +162,7 @@ describe('TimelineView viewport culling (guardrail #8)', () => {
     const doc = makeStressDoc()
     const { container } = render(
       <WorkshopProvider>
-        <TimelineView doc={doc} />
+        <TimelineView doc={doc} bookId="stress-book" />
       </WorkshopProvider>,
     )
 
@@ -178,7 +178,7 @@ describe('TimelineView viewport culling (guardrail #8)', () => {
     const doc = makeStressDoc()
     const { container } = render(
       <WorkshopProvider>
-        <TimelineView doc={doc} />
+        <TimelineView doc={doc} bookId="stress-book" />
       </WorkshopProvider>,
     )
 
@@ -194,7 +194,7 @@ describe('TimelineView viewport culling (guardrail #8)', () => {
     const doc = makeStressDoc()
     const { container } = render(
       <WorkshopProvider>
-        <TimelineView doc={doc} />
+        <TimelineView doc={doc} bookId="stress-book" />
       </WorkshopProvider>,
     )
 
@@ -215,7 +215,7 @@ describe('TimelineView viewport culling (guardrail #8)', () => {
     const doc = makeStressDoc()
     const { container } = render(
       <WorkshopProvider>
-        <TimelineView doc={doc} />
+        <TimelineView doc={doc} bookId="stress-book" />
       </WorkshopProvider>,
     )
 
