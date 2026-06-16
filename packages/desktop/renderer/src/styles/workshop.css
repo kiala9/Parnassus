@@ -309,3 +309,94 @@
 }
 
 .ow-tl-backdrop { cursor: default; }
+
+/* ── Peek Card ── */
+.ow-peek {
+  position: absolute;
+  width: 276px;
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-md);
+  padding: 14px 16px;
+  z-index: 10;
+  pointer-events: auto;
+}
+.ow-peek-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ow-peek-num {
+  font: 500 11px/1 var(--font-mono);
+  color: var(--text-4);
+}
+.ow-peek-name {
+  font: 500 13px/1 var(--font-sans);
+  color: var(--text-1);
+}
+.ow-peek-summary {
+  font: 400 12px/1.6 var(--font-sans);
+  color: var(--text-3);
+  margin: 8px 0 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ow-peek-action {
+  margin-top: 10px;
+  font: 500 11px/1 var(--font-sans);
+  color: var(--text-3);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 4px 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ow-peek-action:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+/* ── Advisory Chips ── */
+.ow-advisory {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.ow-advisory-chip {
+  font: 400 11px/1 var(--font-sans);
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  color: var(--text-4);
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ow-advisory-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text-2);
+}
+.ow-advisory-chip.done {
+  color: var(--brand);
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+.ow-advisory-chip.done:hover {
+  background: var(--brand-soft-hover);
+}
+.ow-advisory-done {
+  font: 500 11px/1 var(--font-sans);
+  color: var(--brand);
+  padding: 3px 10px;
+}

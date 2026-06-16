@@ -1,6 +1,8 @@
 import { WorkshopProvider, useWorkshop } from './workshop-context.js'
 import { WorkshopTopBar } from './WorkshopTopBar.js'
 import { TimelineView } from './timeline/TimelineView.js'
+import { AdvisoryChips } from './AdvisoryChips.js'
+import { deriveAdvisoryChips } from './derive-node-state.js'
 import { useOutline } from './hooks/useOutline.js'
 
 interface WorkshopScreenProps {
@@ -12,7 +14,7 @@ interface WorkshopScreenProps {
   readonly onBeginNextChapter?: () => void
 }
 
-function WorkshopContent({ bookId, bookTitle, genre, onBeginNextChapter }: WorkshopScreenProps) {
+function WorkshopContent({ bookId, bookTitle, genre, hasStoryFrame, onBeginNextChapter }: WorkshopScreenProps) {
   const { state } = useWorkshop()
   const { doc, loading, error, reload } = useOutline(bookId)
 
@@ -46,9 +48,12 @@ function WorkshopContent({ bookId, bookTitle, genre, onBeginNextChapter }: Works
     )
   }
 
+  const chips = deriveAdvisoryChips(doc, hasStoryFrame)
+
   return (
     <div className="ow-screen">
       <WorkshopTopBar bookTitle={bookTitle} {...(genre ? { genre } : {})} {...(onBeginNextChapter ? { onBeginNextChapter } : {})} />
+      <AdvisoryChips chips={chips} />
       <div className="ow-view-deck">
         {state.view === 'timeline' && <TimelineView doc={doc} />}
         {state.view === 'kanban' && (

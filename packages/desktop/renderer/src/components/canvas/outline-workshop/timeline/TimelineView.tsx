@@ -3,6 +3,7 @@ import { useWorkshop } from '../workshop-context.js'
 import { layoutTimeline, type ViewportConfig, type TimelineInput } from '../layout-timeline.js'
 import { deriveNodeVisualState } from '../derive-node-state.js'
 import { TimelineSpine } from './TimelineSpine.js'
+import { ChapterPeekCard } from './ChapterPeekCard.js'
 import type { OutlineDocument } from '@muses/writing-contracts'
 
 const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
@@ -63,6 +64,7 @@ export function TimelineView({ doc }: TimelineViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [scrollX, setScrollX] = useState(0)
   const [viewportWidth, setViewportWidth] = useState(1200)
+  const [hoverNodeId, setHoverNodeId] = useState<string | null>(null)
   const { state, dispatch } = useWorkshop()
 
   const handleScroll = useCallback(() => {
@@ -123,6 +125,12 @@ export function TimelineView({ doc }: TimelineViewProps) {
                 e.stopPropagation()
                 dispatch({ type: 'PIN_NODE', nodeId: card.nodeId })
               }}
+              onMouseEnter={() => {
+                if (!state.pinnedNodeId) setHoverNodeId(card.nodeId)
+              }}
+              onMouseLeave={() => {
+                if (!state.pinnedNodeId) setHoverNodeId(null)
+              }}
             >
               {visual.contentVisual === 'planned' ? (
                 <>
@@ -172,6 +180,20 @@ export function TimelineView({ doc }: TimelineViewProps) {
         >
           <button className="ow-tl-add-btn" title="追加章节" aria-label="追加章节">+</button>
         </div>
+
+        {!state.pinnedNodeId && hoverNodeId && doc.nodes[hoverNodeId] && (() => {
+          const hoverCard = layout.cards.find((c) => c.nodeId === hoverNodeId)
+          if (!hoverCard) return null
+          return (
+            <ChapterPeekCard
+              node={doc.nodes[hoverNodeId]}
+              x={hoverCard.x}
+              top={hoverCard.top}
+              cardHeight={viewport.cardHeight}
+              onGoKanban={() => dispatch({ type: 'SET_VIEW', view: 'kanban' })}
+            />
+          )
+        })()}
 
         {state.pinnedNodeId && (
           <div
