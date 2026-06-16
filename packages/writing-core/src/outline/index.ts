@@ -1,4 +1,5 @@
 export { BUILTIN_TEMPLATES, createEmptyOutlineDocument } from "./outline-defaults.js";
+export { applyChapterApproval, convertPlanToStagedOutline, discoverOutlinePlan } from "./outline-bridge.js";
 export { convertStagedOutlineToPlan, migrateFromLegacy } from "./outline-migration.js";
 export { loadOutline, saveOutline } from "./outline-store.js";
 export {

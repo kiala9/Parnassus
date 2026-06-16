@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { BrowserWindow, ipcMain } from 'electron'
+import type { WebContents } from 'electron'
 import type {
   EventBus,
   Pipeline,
@@ -18,11 +19,13 @@ import {
   STAGE_ORDER,
   SPAN_PRESERVATION_THRESHOLD,
   applyDelta,
+  applyChapterApproval,
   buildPlannerInput,
   buildWatchdogClips,
   changedRegionAnchor,
   computeReplacementRatio,
   continuityIssueToAuditIssue,
+  discoverOutlinePlan,
   foldUsageEvents,
   hashString,
   mergeScopedReaudit,
@@ -52,6 +55,7 @@ import type {
   CheckpointProductKind,
   CpfSuppressionMask,
   LlmCallEvent,
+  OutlineDocument,
   PipelinePhase,
   RuleWritebackPatch,
   RunArchiveEvent,
@@ -187,6 +191,12 @@ let bookBibleRevisionSaveSeq = Date.now()
 interface PipelineHandlerDependencies {
   readonly requireActiveBook?: (bookId: string) => CurrentBook
   readonly broadcast?: typeof broadcast
+  readonly outlineHandlers?: PipelineOutlineBridge
+}
+
+type PipelineOutlineBridge = {
+  getLoadedDoc(bookId: string): OutlineDocument | undefined
+  persistBridgeUpdate(bookId: string, doc: OutlineDocument, sender?: WebContents): Promise<void>
 }
 
 interface PipelineInternals {
@@ -1400,6 +1410,9 @@ export function registerPipelineHandlers(
         input,
         focusedWindow,
         controller.signal,
+        undefined,
+        undefined,
+        dependencies,
       ).finally(() => {
         bookManager.markRunInFlight(false)
         if (activeRun?.runId === runId) activeRun = null
@@ -3253,6 +3266,7 @@ export async function runFullChapter(
   signal?: AbortSignal,
   resume?: ChapterResumePlan,
   stagedGateSurface?: unknown,
+  dependencies: PipelineHandlerDependencies = {},
 ): Promise<void> {
   const startedAt = Date.now()
   const totalTokens: TokenTotals = { prompt: 0, completion: 0 }
@@ -3472,10 +3486,17 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    const staged = !resume
+    let staged = !resume
       ? pipeline.runtimeState().stagedOutlines?.find((outline) =>
           outline.chapter === input.chapter && outline.status === 'staged')
       : undefined
+    const outlineDoc = dependencies.outlineHandlers?.getLoadedDoc(summary.bookId)
+    const outlinePlan = !resume && !staged && outlineDoc
+      ? discoverOutlinePlan(outlineDoc, input.chapter)
+      : undefined
+    if (!staged && outlinePlan) {
+      staged = outlinePlan.staged
+    }
 
     if (resume) {
       callPipelineSync(() => {
@@ -3506,9 +3527,18 @@ export async function runFullChapter(
         }
       })
     } else if (staged) {
-      callPipelineSync(() =>
-        pipeline.skipPlanning(input.chapter, input.tag as ChapterTag | undefined),
-      )
+      callPipelineSync(() => {
+        pipeline.skipPlanning(input.chapter, input.tag as ChapterTag | undefined)
+        if (outlinePlan) {
+          pipeline.applyStagedOutlineDelta({
+            chapter: input.chapter,
+            summaryAppends: [],
+            summaryConsolidations: [],
+            notes: [],
+            stagedOutlineOps: { upsert: [outlinePlan.staged], setStatus: [] },
+          })
+        }
+      })
     } else {
       callPipelineSync(() =>
         pipeline.beginChapter(input.chapter, input.tag as ChapterTag | undefined),
@@ -4322,6 +4352,18 @@ export async function runFullChapter(
       chapter: input.chapter,
       path: chapterPath,
     })
+    const approveOutlineDoc = dependencies.outlineHandlers?.getLoadedDoc(summary.bookId)
+    if (approveOutlineDoc) {
+      const wordCount = Array.from(effectiveChapterText).length
+      const updatedOutlineDoc = applyChapterApproval(approveOutlineDoc, input.chapter, wordCount)
+      if (updatedOutlineDoc !== approveOutlineDoc) {
+        await dependencies.outlineHandlers?.persistBridgeUpdate(
+          summary.bookId,
+          updatedOutlineDoc,
+          win?.webContents,
+        )
+      }
+    }
     const completedTotals = makeRunTotals(startedAt, totalTokens, totalCostUsd)
     terminalTotals = completedTotals
     broadcast(win, 'event:run-completed', {
