@@ -177,7 +177,7 @@ export const SynopsisTemplateSchema = z.object({
 });
 export type SynopsisTemplate = z.infer<typeof SynopsisTemplateSchema>;
 
-export const OutlineDocumentSchema = z.object({
+const OutlineDocumentBaseSchema = z.object({
   schemaVersion: z.literal(1),
   bookId: z.string(),
   version: z.number().int().nonnegative().default(0),
@@ -190,5 +190,172 @@ export const OutlineDocumentSchema = z.object({
   synopsisTemplates: z.record(z.string(), SynopsisTemplateSchema).default({}),
   createdAt: z.string(),
   updatedAt: z.string(),
+});
+
+const addCustomIssue = (ctx: z.RefinementCtx, message: string): void => {
+  ctx.addIssue({
+    code: z.ZodIssueCode.custom,
+    message,
+  });
+};
+
+const nodeTypeRank: Record<Exclude<NodeType, "note">, number> = {
+  book: 0,
+  volume: 1,
+  chapter: 2,
+  scene: 3,
+};
+
+const isValidChildType = (parentType: NodeType, childType: NodeType): boolean => {
+  if (childType === "note") {
+    return true;
+  }
+  if (parentType === "note") {
+    return false;
+  }
+
+  return nodeTypeRank[childType] === nodeTypeRank[parentType] + 1;
+};
+
+export const OutlineDocumentSchema = OutlineDocumentBaseSchema.superRefine((document, ctx) => {
+  const root = document.nodes[document.rootId];
+  if (!root) {
+    addCustomIssue(ctx, `rootId must reference an existing node: ${document.rootId}`);
+  } else if (root.type !== "book") {
+    addCustomIssue(ctx, "root node must be type book");
+  }
+
+  const parentByChildId = new Map<string, string>();
+  const chapterByPipelineChapter = new Map<number, string>();
+
+  for (const [nodeId, node] of Object.entries(document.nodes)) {
+    const seenChildren = new Set<string>();
+
+    for (const childId of node.children) {
+      if (seenChildren.has(childId)) {
+        addCustomIssue(ctx, `node ${nodeId} children must not contain duplicate child ${childId}`);
+      }
+      seenChildren.add(childId);
+
+      const child = document.nodes[childId];
+      if (!child) {
+        addCustomIssue(ctx, `child ${childId} referenced by ${nodeId} must exist`);
+        continue;
+      }
+
+      const existingParentId = parentByChildId.get(childId);
+      if (existingParentId && existingParentId !== nodeId) {
+        addCustomIssue(ctx, `node ${childId} must have at most one parent`);
+      } else {
+        parentByChildId.set(childId, nodeId);
+      }
+
+      if (!isValidChildType(node.type, child.type)) {
+        addCustomIssue(
+          ctx,
+          `node ${childId} of type ${child.type} cannot be a child of ${nodeId} type ${node.type}`,
+        );
+      }
+    }
+
+    if (node.type === "chapter" && node.pipelineChapter !== undefined) {
+      const existingChapterId = chapterByPipelineChapter.get(node.pipelineChapter);
+      if (existingChapterId && existingChapterId !== nodeId) {
+        addCustomIssue(
+          ctx,
+          `pipelineChapter ${node.pipelineChapter} must be unique across chapter nodes`,
+        );
+      } else {
+        chapterByPipelineChapter.set(node.pipelineChapter, nodeId);
+      }
+    }
+
+    if (node.activePlanId && !document.plans[node.activePlanId]) {
+      addCustomIssue(
+        ctx,
+        `activePlanId ${node.activePlanId} on node ${nodeId} must reference an existing plan`,
+      );
+    }
+
+    if (node.latestCertificationId && !document.certifications[node.latestCertificationId]) {
+      addCustomIssue(
+        ctx,
+        `latestCertificationId ${node.latestCertificationId} on node ${nodeId} must reference an existing certification`,
+      );
+    }
+  }
+
+  for (const [linkId, link] of Object.entries(document.codexLinks)) {
+    const node = document.nodes[link.nodeId];
+    if (!node) {
+      addCustomIssue(ctx, `codexLink ${linkId} must reference an existing node ${link.nodeId}`);
+      continue;
+    }
+
+    if (link.beatId) {
+      const hasBeat = node.synopsis.beats.some((beat) => beat.id === link.beatId);
+      if (!hasBeat) {
+        addCustomIssue(ctx, `codexLink ${linkId} beatId ${link.beatId} must exist on node ${link.nodeId}`);
+      }
+    }
+  }
+
+  for (const [nodeId, node] of Object.entries(document.nodes)) {
+    for (const beat of node.synopsis.beats) {
+      for (const linkId of beat.codexLinkIds) {
+        const link = document.codexLinks[linkId];
+        if (!link) {
+          addCustomIssue(ctx, `beat ${beat.id} on node ${nodeId} references missing codexLink ${linkId}`);
+          continue;
+        }
+
+        if (link.nodeId !== nodeId) {
+          addCustomIssue(
+            ctx,
+            `beat ${beat.id} on node ${nodeId} codexLink ${linkId} must reference the same node`,
+          );
+        }
+
+        if (link.beatId && link.beatId !== beat.id) {
+          addCustomIssue(
+            ctx,
+            `beat ${beat.id} on node ${nodeId} codexLink ${linkId} beatId must match when set`,
+          );
+        }
+      }
+    }
+  }
+
+  if (!root) {
+    return;
+  }
+
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+
+  const visit = (nodeId: string): void => {
+    if (visiting.has(nodeId)) {
+      addCustomIssue(ctx, `cycle detected at node ${nodeId}`);
+      return;
+    }
+
+    if (visited.has(nodeId)) {
+      return;
+    }
+
+    const node = document.nodes[nodeId];
+    if (!node) {
+      return;
+    }
+
+    visiting.add(nodeId);
+    for (const childId of node.children) {
+      visit(childId);
+    }
+    visiting.delete(nodeId);
+    visited.add(nodeId);
+  };
+
+  visit(document.rootId);
 });
 export type OutlineDocument = z.infer<typeof OutlineDocumentSchema>;
