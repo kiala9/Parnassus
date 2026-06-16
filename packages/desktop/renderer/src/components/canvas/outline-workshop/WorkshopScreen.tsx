@@ -69,8 +69,11 @@ function WorkshopContent({
       <WorkshopTopBar {...topBarProps} />
       <AdvisoryChips chips={chips} />
       <div className="ow-view-deck">
+        {/* key={bookId} forces unmount on book switch so per-book local
+            state (dismissedProposals, hover/scroll position) resets
+            cleanly instead of bleeding between books. */}
         {state.view === 'timeline' && (
-          <TimelineView doc={doc} bookId={bookId} onReload={reload} />
+          <TimelineView key={bookId} doc={doc} bookId={bookId} onReload={reload} />
         )}
         {state.view === 'kanban' && <KanbanView doc={doc} />}
       </div>

@@ -180,4 +180,47 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
     })
     expect(container.querySelectorAll('.ow-ghost').length).toBe(3)
   })
+
+  it('real doc.proposals win over a mock with the same id (dedup)', () => {
+    // Real proposals are inserted before mocks in the merge order, so
+    // a colliding id renders the real one and drops the fixture.
+    const doc = makeDoc()
+    const collisionReal = {
+      ...doc,
+      proposals: {
+        'prop-create': {
+          id: 'prop-create',
+          status: 'pending' as const,
+          items: [
+            {
+              kind: 'create' as const,
+              patch: {},
+              reason: 'REAL proposal',
+              destructive: false,
+              canApply: true,
+            },
+          ],
+          usedContext: {
+            bibleSections: [],
+            codexEntryIds: [],
+            neighborNodes: [],
+            chapterSummaries: [],
+          },
+          createdAt: now,
+        },
+      },
+    }
+    const { container, getByTestId } = render(
+      <WorkshopProvider>
+        <ModeSwitch to="edit" />
+        <TimelineView doc={collisionReal} bookId="b1" useMockProposals={true} />
+      </WorkshopProvider>,
+    )
+    act(() => {
+      fireEvent.click(getByTestId('set-mode-edit'))
+    })
+    // 3 surviving mock (update, delete, move) + 1 real = 4 total.
+    expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
+    expect(container.textContent).toContain('REAL proposal')
+  })
 })

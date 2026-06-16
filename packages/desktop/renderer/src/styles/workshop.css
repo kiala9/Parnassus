@@ -618,19 +618,19 @@
   position: absolute;
   border: 2px dashed var(--ow-status-info);
   border-radius: var(--r-md);
-  background: rgba(79, 183, 214, 0.06);
+  background: color-mix(in srgb, var(--ow-status-info) 6%, transparent);
   padding: 10px 12px;
   z-index: 5;
   pointer-events: auto;
 }
 .ow-ghost.destructive {
   border-color: var(--accent-red);
-  background: rgba(225, 112, 104, 0.06);
+  background: color-mix(in srgb, var(--accent-red) 6%, transparent);
 }
 .ow-ghost-label {
   font: 500 10px/1 var(--font-sans);
   color: var(--ow-status-info);
-  background: rgba(79, 183, 214, 0.12);
+  background: color-mix(in srgb, var(--ow-status-info) 12%, transparent);
   padding: 2px 8px;
   border-radius: var(--r-xs);
   position: absolute;
@@ -639,7 +639,7 @@
 }
 .ow-ghost.destructive .ow-ghost-label {
   color: var(--accent-red);
-  background: rgba(225, 112, 104, 0.12);
+  background: color-mix(in srgb, var(--accent-red) 12%, transparent);
 }
 .ow-ghost-reason {
   font: 400 11px/1.4 var(--font-sans);
@@ -680,7 +680,7 @@
 .ow-ghost-delete-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(225, 112, 104, 0.08);
+  background: color-mix(in srgb, var(--accent-red) 8%, transparent);
   border-radius: var(--r-md);
   z-index: 4;
   display: flex;
@@ -712,9 +712,15 @@
   background: transparent;
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
-  cursor: pointer;
 }
-.ow-ai-spinner:hover { color: var(--text-2); border-color: var(--border-default); }
+/* Only the button variant is interactive — the role=status span
+ * (rendered when no onCancel is wired) must not advertise itself as
+ * clickable, otherwise it ships as a dead control. */
+button.ow-ai-spinner { cursor: pointer; }
+button.ow-ai-spinner:hover {
+  color: var(--text-2);
+  border-color: var(--border-default);
+}
 .ow-ai-spinner-dot {
   width: 8px; height: 8px;
   border: 1.5px solid var(--brand);

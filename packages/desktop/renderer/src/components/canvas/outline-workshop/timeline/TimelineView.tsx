@@ -146,7 +146,18 @@ export function TimelineView({
     const mocks = useMockProposals
       ? MOCK_PROPOSALS.filter((p) => p.status === 'pending')
       : []
-    return [...real, ...mocks].filter((p) => !dismissedProposals.has(p.id))
+    // Real proposals win over mocks on id collision: when an Outliner
+    // run produces a proposal that happens to share an id with one of
+    // the dev fixtures, render the real one and drop the fixture.
+    const seen = new Set<string>()
+    const merged: typeof real = []
+    for (const p of [...real, ...mocks]) {
+      if (seen.has(p.id)) continue
+      if (dismissedProposals.has(p.id)) continue
+      seen.add(p.id)
+      merged.push(p)
+    }
+    return merged
   }, [doc.proposals, dismissedProposals, useMockProposals])
 
   const handleUnpinAttempt = useCallback(() => {
@@ -317,15 +328,36 @@ export function TimelineView({
             const targetCard = item.targetNodeId
               ? layout.cards.find((c) => c.nodeId === item.targetNodeId)
               : null
+            // Fallback for create kinds (no targetNodeId): anchor at the
+            // add-button slot. spineY - cardHeight/2 lifts the anchor to
+            // roughly card-row center; the same final formula then
+            // floats the ghost above the spine like target-bound ghosts.
             const ghostX = targetCard?.x ?? layout.addButtonX
             const ghostTop = targetCard?.top ?? viewport.spineY - viewport.cardHeight / 2
+
+            // Viewport-cull ghosts the same way visible cards are
+            // culled. Without this a 30-proposal book inflates the DOM
+            // with ghosts at scrollX-distant addresses; matches the
+            // TimelineSpine guardrail #8 contract for cards.
+            const buffer = viewport.cardSpacing * viewport.buffer
+            const inViewport =
+              ghostX + viewport.cardWidth / 2 >= scrollX - buffer &&
+              ghostX - viewport.cardWidth / 2 <= scrollX + viewportWidth + buffer
+            if (!inViewport) return null
+
+            // Clamp negative tops: above-row cards (top close to 0)
+            // would compute to a negative final top once we subtract
+            // cardHeight + 20 to float the ghost above. 8px keeps the
+            // ghost peeking inside the stage edge instead of clipping.
+            const finalTop = Math.max(8, ghostTop - viewport.cardHeight - 20)
+
             return (
               <GhostOverlay
                 key={proposal.id}
                 proposalId={proposal.id}
                 item={item}
                 x={ghostX}
-                top={Math.max(8, ghostTop - viewport.cardHeight - 20)}
+                top={finalTop}
                 width={viewport.cardWidth}
                 height={viewport.cardHeight}
                 onAccept={dismissProposal}
