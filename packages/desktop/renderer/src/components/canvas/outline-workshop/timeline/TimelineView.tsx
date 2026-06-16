@@ -4,6 +4,7 @@ import { layoutTimeline, type ViewportConfig, type TimelineInput } from '../layo
 import { deriveNodeVisualState } from '../derive-node-state.js'
 import { TimelineSpine } from './TimelineSpine.js'
 import { ChapterPeekCard } from './ChapterPeekCard.js'
+import { ChapterPanel } from './ChapterPanel.js'
 import type { OutlineDocument } from '@muses/writing-contracts'
 
 const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
@@ -181,16 +182,37 @@ export function TimelineView({ doc }: TimelineViewProps) {
           <button className="ow-tl-add-btn" title="追加章节" aria-label="追加章节">+</button>
         </div>
 
-        {!state.pinnedNodeId && hoverNodeId && doc.nodes[hoverNodeId] && (() => {
+        {(() => {
+          if (state.pinnedNodeId || !hoverNodeId) return null
+          const hoverNode = doc.nodes[hoverNodeId]
+          if (!hoverNode) return null
           const hoverCard = layout.cards.find((c) => c.nodeId === hoverNodeId)
           if (!hoverCard) return null
           return (
             <ChapterPeekCard
-              node={doc.nodes[hoverNodeId]}
+              node={hoverNode}
               x={hoverCard.x}
               top={hoverCard.top}
               cardHeight={viewport.cardHeight}
               onGoKanban={() => dispatch({ type: 'SET_VIEW', view: 'kanban' })}
+            />
+          )
+        })()}
+
+        {(() => {
+          if (!state.pinnedNodeId) return null
+          const pinnedNode = doc.nodes[state.pinnedNodeId]
+          if (!pinnedNode) return null
+          const pinnedCard = layout.cards.find((c) => c.nodeId === state.pinnedNodeId)
+          if (!pinnedCard) return null
+          return (
+            <ChapterPanel
+              node={pinnedNode}
+              x={pinnedCard.x}
+              top={pinnedCard.top}
+              cardHeight={viewport.cardHeight}
+              stageWidth={layout.stageWidth}
+              onClose={() => dispatch({ type: 'UNPIN' })}
             />
           )
         })()}
