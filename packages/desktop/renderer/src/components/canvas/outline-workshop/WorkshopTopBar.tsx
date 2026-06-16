@@ -1,10 +1,27 @@
+import { useCallback } from 'react'
 import { useWorkshop } from './workshop-context.js'
+import type { WorkshopMode, WorkshopView } from './workshop-reducer.js'
 
 interface WorkshopTopBarProps {
   readonly bookTitle: string
   readonly genre?: string
   readonly onBeginNextChapter?: () => void
   readonly onClose?: () => void
+  /**
+   * Optional confirmation prompt invoked when the user is about to lose
+   * unsaved edits. Defaults to window.confirm; tests can inject a stub
+   * so the assertion path stays deterministic.
+   */
+  readonly confirmDiscard?: (message: string) => boolean
+}
+
+const DEFAULT_DISCARD_MESSAGE = '有未保存的大纲编辑，切换将丢弃更改。继续？'
+
+function defaultConfirm(message: string): boolean {
+  if (typeof window === 'undefined' || typeof window.confirm !== 'function') {
+    return true
+  }
+  return window.confirm(message)
 }
 
 export function WorkshopTopBar({
@@ -12,8 +29,43 @@ export function WorkshopTopBar({
   genre,
   onBeginNextChapter,
   onClose,
+  confirmDiscard,
 }: WorkshopTopBarProps) {
   const { state, dispatch } = useWorkshop()
+  const confirmFn = confirmDiscard ?? defaultConfirm
+
+  const guardDirty = useCallback((): boolean => {
+    if (state.dirtyNodeIds.size === 0) return true
+    if (!confirmFn(DEFAULT_DISCARD_MESSAGE)) return false
+    for (const nodeId of state.dirtyNodeIds) {
+      dispatch({ type: 'CLEAR_DIRTY', nodeId })
+    }
+    return true
+  }, [state.dirtyNodeIds, dispatch, confirmFn])
+
+  const handleViewSwitch = useCallback(
+    (view: WorkshopView) => {
+      if (view === state.view) return
+      if (!guardDirty()) return
+      dispatch({ type: 'SET_VIEW', view })
+    },
+    [state.view, guardDirty, dispatch],
+  )
+
+  const handleModeSwitch = useCallback(
+    (mode: WorkshopMode) => {
+      if (mode === state.mode) return
+      if (!guardDirty()) return
+      dispatch({ type: 'SET_MODE', mode })
+    },
+    [state.mode, guardDirty, dispatch],
+  )
+
+  const handleClose = useCallback(() => {
+    if (!onClose) return
+    if (!guardDirty()) return
+    onClose()
+  }, [onClose, guardDirty])
 
   return (
     <div className="ow-topbar">
@@ -21,7 +73,7 @@ export function WorkshopTopBar({
         <button
           type="button"
           className="ow-topbar-back"
-          onClick={onClose}
+          onClick={handleClose}
           title="返回写作"
           aria-label="返回写作"
         >
@@ -32,7 +84,11 @@ export function WorkshopTopBar({
       {genre && <span className="ow-topbar-genre">{genre}</span>}
       <span className="ow-topbar-spacer" />
       {onBeginNextChapter && (
-        <button className="ow-topbar-btn-primary" onClick={onBeginNextChapter}>
+        <button
+          type="button"
+          className="ow-topbar-btn-primary"
+          onClick={onBeginNextChapter}
+        >
           开始下一章
         </button>
       )}
@@ -40,10 +96,11 @@ export function WorkshopTopBar({
         {(['timeline', 'kanban'] as const).map((v) => (
           <button
             key={v}
+            type="button"
             role="tab"
             aria-selected={state.view === v}
             className={`ow-seg-btn${state.view === v ? ' active' : ''}`}
-            onClick={() => dispatch({ type: 'SET_VIEW', view: v })}
+            onClick={() => handleViewSwitch(v)}
           >
             {v === 'timeline' ? 'Timeline' : 'Kanban'}
           </button>
@@ -59,10 +116,11 @@ export function WorkshopTopBar({
           {(['browse', 'edit'] as const).map((m) => (
             <button
               key={m}
+              type="button"
               role="tab"
               aria-selected={state.mode === m}
               className={`ow-seg-btn${state.mode === m ? ' active' : ''}`}
-              onClick={() => dispatch({ type: 'SET_MODE', mode: m })}
+              onClick={() => handleModeSwitch(m)}
             >
               {m === 'browse' ? 'Browse' : 'Edit'}
             </button>
