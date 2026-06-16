@@ -195,6 +195,7 @@ interface PipelineHandlerDependencies {
 }
 
 type PipelineOutlineBridge = {
+  load(bookId: string): Promise<OutlineDocument>
   getLoadedDoc(bookId: string): OutlineDocument | undefined
   persistBridgeUpdate(bookId: string, doc: OutlineDocument, sender?: WebContents): Promise<void>
 }
@@ -283,6 +284,27 @@ function storyConflictDecisionsFromGateSurface(surface: unknown): StoryConflictD
       return typeof record.warningId === 'string' && record.action === 'accept-new'
     })
     .map((decision) => ({ ...decision }))
+}
+
+async function loadOutlineBridgeDocument(
+  bridge: PipelineOutlineBridge | undefined,
+  bookId: string,
+  context: string,
+): Promise<OutlineDocument | undefined> {
+  if (!bridge) return undefined
+  try {
+    return bridge.getLoadedDoc(bookId) ?? await bridge.load(bookId)
+  } catch (error) {
+    console.warn('[pipeline] outline bridge load failed:', { bookId, context, error })
+    return undefined
+  }
+}
+
+function countChapterTextCharacters(content: string): number {
+  const text = content
+    .replace(/^#+\s+/gm, '')
+    .replace(/[\s　]+/gu, '')
+  return Array.from(text).length
 }
 
 function rehydrateStoryConflictDecisionsFromGateSurface(
@@ -3496,7 +3518,13 @@ export async function runFullChapter(
       ? pipeline.runtimeState().stagedOutlines?.find((outline) =>
           outline.chapter === input.chapter && outline.status === 'staged')
       : undefined
-    const outlineDoc = dependencies.outlineHandlers?.getLoadedDoc(summary.bookId)
+    const outlineDoc = !resume && !staged
+      ? await loadOutlineBridgeDocument(
+          dependencies.outlineHandlers,
+          summary.bookId,
+          'begin-chapter',
+        )
+      : undefined
     const outlinePlan = !resume && !staged && outlineDoc
       ? discoverOutlinePlan(outlineDoc, input.chapter)
       : undefined
@@ -4358,16 +4386,28 @@ export async function runFullChapter(
       chapter: input.chapter,
       path: chapterPath,
     })
-    const approveOutlineDoc = dependencies.outlineHandlers?.getLoadedDoc(summary.bookId)
-    if (approveOutlineDoc) {
-      const wordCount = Array.from(effectiveChapterText).length
+    const approveOutlineDoc = await loadOutlineBridgeDocument(
+      dependencies.outlineHandlers,
+      summary.bookId,
+      'chapter-approve',
+    )
+    if (approveOutlineDoc && dependencies.outlineHandlers) {
+      const wordCount = countChapterTextCharacters(effectiveChapterText)
       const updatedOutlineDoc = applyChapterApproval(approveOutlineDoc, input.chapter, wordCount)
       if (updatedOutlineDoc !== approveOutlineDoc) {
-        await dependencies.outlineHandlers?.persistBridgeUpdate(
-          summary.bookId,
-          updatedOutlineDoc,
-          win?.webContents,
-        )
+        try {
+          await dependencies.outlineHandlers.persistBridgeUpdate(
+            summary.bookId,
+            updatedOutlineDoc,
+            win?.webContents,
+          )
+        } catch (error) {
+          console.warn('[pipeline] outline bridge persist failed:', {
+            bookId: summary.bookId,
+            chapter: input.chapter,
+            error,
+          })
+        }
       }
     }
     const completedTotals = makeRunTotals(startedAt, totalTokens, totalCostUsd)

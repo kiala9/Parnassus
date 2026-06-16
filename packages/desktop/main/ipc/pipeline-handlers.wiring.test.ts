@@ -36,4 +36,15 @@ describe('pipeline handler wiring', () => {
       /runFullChapter\([\s\S]*meta\.staged\?\.gateSurface,\s*args\.dependencies,\s*\)/,
     )
   })
+
+  it('loads outline docs and keeps approve-side outline persistence non-fatal', () => {
+    expect(source).toContain('load(bookId: string): Promise<OutlineDocument>')
+    expect(source).toContain('async function loadOutlineBridgeDocument')
+    expect(source).toContain("'begin-chapter'")
+    expect(source).toContain("'chapter-approve'")
+    expect(source).toContain('countChapterTextCharacters(effectiveChapterText)')
+    expect(source).toContain(".replace(/^#+\\s+/gm, '')")
+    expect(source).toContain(".replace(/[\\s　]+/gu, '')")
+    expect(source).toContain("console.warn('[pipeline] outline bridge persist failed:'")
+  })
 })
