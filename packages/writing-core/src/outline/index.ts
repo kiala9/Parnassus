@@ -1,4 +1,5 @@
 export { BUILTIN_TEMPLATES, createEmptyOutlineDocument } from "./outline-defaults.js";
+export { loadOutline, saveOutline } from "./outline-store.js";
 export {
   addPlan,
   certifySynopsis,
