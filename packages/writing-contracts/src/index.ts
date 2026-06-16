@@ -23,3 +23,4 @@ export * from "./style.js";
 export * from "./run-archive.js";
 export * from "./watchdog.js";
 export * from "./outline.js";
+export * from "./scratchpad.js";

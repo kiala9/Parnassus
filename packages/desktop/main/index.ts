@@ -13,6 +13,7 @@ import { wireSettingsHandlers } from './ipc/settings-handlers'
 import { wireFsHandlers } from './ipc/fs-handlers'
 import { wireProviderHandlers } from './ipc/provider-handlers'
 import { wireOutlineHandlers } from './ipc/outline-handlers'
+import { wireScratchpadHandlers } from './ipc/scratchpad-handlers'
 import { registerRoutingHandlers } from './ipc/routing-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
 import { wireShellHandlers } from './ipc/shell-handlers'
@@ -259,6 +260,13 @@ void app.whenReady().then(async () => {
       }
       return []
     }
+  })
+  wireScratchpadHandlers({
+    getBookRoot: (bookId) => {
+      const root = resolveBookRoot(bookId)
+      if (!root) throw new Error(`Cannot resolve book root for ${bookId}`)
+      return root
+    },
   })
   wirePipelineHandlers({ outlineHandlers })
   wireOrchestratorHandlers()

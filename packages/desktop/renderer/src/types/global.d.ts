@@ -25,6 +25,7 @@ import type {
   MusesEvent,
   RouterConfig,
   OutlineDocument,
+  ScratchpadDocument,
 } from '@muses/writing-contracts'
 
 export type ContinuitySidecarResolvePayload = {
@@ -340,6 +341,11 @@ declare global {
         updatePlanStatus: (input: { bookId: string; planId: string; status: string; expectedVersion: number }) => Promise<OutlineDocument>
         markStale: (input: { bookId: string; nodeId: string; expectedVersion: number }) => Promise<OutlineDocument>
         onChange: (cb: (doc: OutlineDocument) => void) => () => void
+      }
+      scratchpad: {
+        load: (bookId: string) => Promise<ScratchpadDocument>
+        save: (bookId: string, notes: string) => Promise<ScratchpadDocument>
+        onChange: (cb: (bookId: string, doc: ScratchpadDocument) => void) => () => void
       }
       events: {
         onMusesEvent: (cb: (event: MusesEvent) => void) => () => void

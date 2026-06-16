@@ -15,7 +15,7 @@ import type {
   Theme,
 } from '../shared/ipc-contract'
 import type { ChatMessageMetadata, Session, SessionRef, UiState } from '../shared/session'
-import type { CandidateToken, MusesEvent, RouterConfig } from '@muses/writing-contracts'
+import type { CandidateToken, MusesEvent, RouterConfig, ScratchpadDocument } from '@muses/writing-contracts'
 
 // Per-channel listener cap. Node's EventEmitter defaults to 10, which we
 // blow past with even a modest tab/hook count (use-session subscribes
@@ -33,6 +33,11 @@ function subscribe<K extends keyof RendererEvents>(
   const handler = (_: unknown, payload: RendererEvents[K]) => cb(payload)
   ipcRenderer.on(channel, handler)
   return () => ipcRenderer.removeListener(channel, handler)
+}
+
+type ScratchpadChangedPayload = {
+  bookId: string
+  doc: ScratchpadDocument
 }
 
 const api = {
@@ -639,6 +644,17 @@ const api = {
       const handler = (_e: unknown, doc: unknown) => cb(doc)
       ipcRenderer.on('outline:changed', handler)
       return () => ipcRenderer.removeListener('outline:changed', handler)
+    },
+  },
+  scratchpad: {
+    load: (bookId: string): Promise<ScratchpadDocument> =>
+      ipcRenderer.invoke('scratchpad:load', { bookId }),
+    save: (bookId: string, notes: string): Promise<ScratchpadDocument> =>
+      ipcRenderer.invoke('scratchpad:save', { bookId, notes }),
+    onChange: (cb: (bookId: string, doc: ScratchpadDocument) => void): (() => void) => {
+      const handler = (_e: unknown, payload: ScratchpadChangedPayload) => cb(payload.bookId, payload.doc)
+      ipcRenderer.on('scratchpad:changed', handler)
+      return () => ipcRenderer.removeListener('scratchpad:changed', handler)
     },
   },
   events: {
