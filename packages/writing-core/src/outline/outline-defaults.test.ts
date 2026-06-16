@@ -4,20 +4,34 @@ import { describe, expect, it } from "vitest";
 import { BUILTIN_TEMPLATES, createEmptyOutlineDocument } from "./outline-defaults.js";
 
 describe("BUILTIN_TEMPLATES", () => {
-  it("has chapter-default with conflict as required beat", () => {
-    const tmpl = BUILTIN_TEMPLATES["chapter-default"];
-    expect(tmpl).toBeDefined();
-    expect(tmpl.requiredBeats).toContain("conflict");
-    expect(tmpl.requiredBeats).toContain("premise");
-    expect(tmpl.requiredBeats).toContain("turn");
-    expect(tmpl.requiredBeats).toContain("payoff");
+  it("defines the full chapter-default contract", () => {
+    expect(BUILTIN_TEMPLATES["chapter-default"]).toEqual({
+      id: "chapter-default",
+      label: "章节（默认）",
+      nodeType: "chapter",
+      requiredBeats: ["premise", "conflict", "turn", "payoff"],
+      optionalBeats: ["hook", "reveal"],
+    });
   });
 
-  it("has volume-default with premise and escalation", () => {
-    const tmpl = BUILTIN_TEMPLATES["volume-default"];
-    expect(tmpl).toBeDefined();
-    expect(tmpl.requiredBeats).toContain("premise");
-    expect(tmpl.requiredBeats).toContain("escalation");
+  it("defines the full volume-default contract", () => {
+    expect(BUILTIN_TEMPLATES["volume-default"]).toEqual({
+      id: "volume-default",
+      label: "卷（默认）",
+      nodeType: "volume",
+      requiredBeats: ["premise", "escalation"],
+      optionalBeats: ["climax", "payoff"],
+    });
+  });
+
+  it("defines the full scene-default contract", () => {
+    expect(BUILTIN_TEMPLATES["scene-default"]).toEqual({
+      id: "scene-default",
+      label: "场景（默认）",
+      nodeType: "scene",
+      requiredBeats: ["conflict"],
+      optionalBeats: ["turn"],
+    });
   });
 });
 
@@ -35,8 +49,8 @@ describe("createEmptyOutlineDocument", () => {
     expect(root.title).toBe("Test Book");
   });
 
-  it("includes built-in templates", () => {
+  it("includes all built-in templates", () => {
     const doc = createEmptyOutlineDocument("test-book", "Test");
-    expect(doc.synopsisTemplates["chapter-default"]).toBeDefined();
+    expect(doc.synopsisTemplates).toEqual(BUILTIN_TEMPLATES);
   });
 });
