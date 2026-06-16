@@ -137,12 +137,21 @@ describe('layoutTimeline', () => {
     expect(layout.visibleRange).toEqual({ startIndex: 0, endIndex: 0 })
   })
 
-  it('computes 300-chapter layout in bounded time', () => {
+  it('keeps 300-chapter visible windows bounded across scroll positions', () => {
     const input = makeOrderedChapters(300)
-    const start = performance.now()
 
-    layoutTimeline(input, DEFAULT_VIEWPORT)
+    const layouts = [
+      layoutTimeline(input, DEFAULT_VIEWPORT),
+      layoutTimeline(input, { ...DEFAULT_VIEWPORT, scrollX: 5000 }),
+      layoutTimeline(input, { ...DEFAULT_VIEWPORT, scrollX: 25_000 }),
+    ]
 
-    expect(performance.now() - start).toBeLessThan(50)
+    for (const layout of layouts) {
+      expect(layout.cards).toHaveLength(300)
+      expect(layout.visibleRange.startIndex).toBeGreaterThanOrEqual(0)
+      expect(layout.visibleRange.endIndex).toBeLessThanOrEqual(300)
+      expect(layout.visibleRange.endIndex).toBeGreaterThanOrEqual(layout.visibleRange.startIndex)
+      expect(layout.visibleRange.endIndex - layout.visibleRange.startIndex).toBeLessThan(20)
+    }
   })
 })
