@@ -1,0 +1,356 @@
+import { randomUUID } from "node:crypto";
+
+import { OutlineDocumentSchema } from "@muses/writing-contracts";
+import type { OutlineDocument, OutlineNode } from "@muses/writing-contracts";
+
+export type OutlineNodePatch = Partial<
+  Pick<
+    OutlineNode,
+    | "title"
+    | "contentStatus"
+    | "wordCount"
+    | "label"
+    | "pipelineChapter"
+    | "activePlanId"
+    | "latestCertificationId"
+  >
+>;
+
+function timestampAfter(...references: Array<string | undefined>): string {
+  const now = new Date();
+  const latestReference = references.reduce<number>((latest, reference) => {
+    if (!reference) {
+      return latest;
+    }
+
+    const time = Date.parse(reference);
+    return Number.isNaN(time) ? latest : Math.max(latest, time);
+  }, 0);
+
+  if (now.getTime() <= latestReference) {
+    return new Date(latestReference + 1).toISOString();
+  }
+
+  return now.toISOString();
+}
+
+function validate(document: OutlineDocument): OutlineDocument {
+  return OutlineDocumentSchema.parse(document);
+}
+
+function stamp(document: OutlineDocument, updatedAt?: string): OutlineDocument {
+  return {
+    ...document,
+    version: document.version + 1,
+    updatedAt: updatedAt ?? timestampAfter(document.updatedAt),
+  };
+}
+
+function insertChild(children: string[], childId: string, position?: number): string[] {
+  if (position === undefined || !Number.isInteger(position) || position < 0 || position > children.length) {
+    return [...children, childId];
+  }
+
+  return [...children.slice(0, position), childId, ...children.slice(position)];
+}
+
+function collectSubtreeIds(document: OutlineDocument, nodeId: string): Set<string> {
+  const ids = new Set<string>();
+  const visit = (currentId: string): void => {
+    if (ids.has(currentId)) {
+      return;
+    }
+
+    ids.add(currentId);
+    for (const childId of document.nodes[currentId]?.children ?? []) {
+      visit(childId);
+    }
+  };
+
+  visit(nodeId);
+  return ids;
+}
+
+function findParentId(document: OutlineDocument, nodeId: string): string | undefined {
+  return Object.values(document.nodes).find((node) => node.children.includes(nodeId))?.id;
+}
+
+export function getNode(document: OutlineDocument, nodeId: string): OutlineNode | undefined {
+  return document.nodes[nodeId];
+}
+
+export function getChildren(document: OutlineDocument, nodeId: string): OutlineNode[] {
+  return (document.nodes[nodeId]?.children ?? [])
+    .map((childId) => document.nodes[childId])
+    .filter((node): node is OutlineNode => node !== undefined);
+}
+
+export function getAncestors(document: OutlineDocument, nodeId: string): OutlineNode[] {
+  const ancestors: OutlineNode[] = [];
+  let currentId: string | undefined = nodeId;
+
+  while (currentId) {
+    const parentId = findParentId(document, currentId);
+    if (!parentId) {
+      break;
+    }
+
+    const parent = document.nodes[parentId];
+    if (!parent) {
+      break;
+    }
+
+    ancestors.push(parent);
+    currentId = parentId;
+  }
+
+  return ancestors;
+}
+
+export function findByPipelineChapter(document: OutlineDocument, chapter: number): OutlineNode | undefined {
+  return Object.values(document.nodes).find(
+    (node) => node.type === "chapter" && node.pipelineChapter === chapter,
+  );
+}
+
+export function createNode(
+  document: OutlineDocument,
+  parentId: string,
+  input: Omit<OutlineNode, "id" | "createdAt" | "updatedAt">,
+  position?: number,
+): OutlineDocument {
+  const parent = document.nodes[parentId];
+  if (!parent) {
+    throw new Error(`Parent node not found: ${parentId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt);
+  const nodeId = randomUUID();
+  const node: OutlineNode = {
+    ...input,
+    id: nodeId,
+    children: [...input.children],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const updatedParent: OutlineNode = {
+    ...parent,
+    children: insertChild(parent.children, nodeId, position),
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [parentId]: updatedParent,
+          [nodeId]: node,
+        },
+      },
+      now,
+    ),
+  );
+}
+
+export function updateNode(
+  document: OutlineDocument,
+  nodeId: string,
+  patch: OutlineNodePatch,
+): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const updatedNode: OutlineNode = {
+    ...node,
+    version: node.version + 1,
+    updatedAt: now,
+  };
+  if (patch.title !== undefined) {
+    updatedNode.title = patch.title;
+  }
+  if (patch.contentStatus !== undefined) {
+    updatedNode.contentStatus = patch.contentStatus;
+  }
+  if (patch.wordCount !== undefined) {
+    updatedNode.wordCount = patch.wordCount;
+  }
+  if ("label" in patch) {
+    updatedNode.label = patch.label;
+  }
+  if ("pipelineChapter" in patch) {
+    updatedNode.pipelineChapter = patch.pipelineChapter;
+  }
+  if ("activePlanId" in patch) {
+    updatedNode.activePlanId = patch.activePlanId;
+  }
+  if ("latestCertificationId" in patch) {
+    updatedNode.latestCertificationId = patch.latestCertificationId;
+  }
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [nodeId]: updatedNode,
+        },
+      },
+      now,
+    ),
+  );
+}
+
+export function deleteNode(document: OutlineDocument, nodeId: string): OutlineDocument {
+  if (nodeId === document.rootId) {
+    throw new Error("Cannot delete root node");
+  }
+
+  if (!document.nodes[nodeId]) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const deletedIds = collectSubtreeIds(document, nodeId);
+  const now = timestampAfter(document.updatedAt);
+  const nodes = Object.fromEntries(
+    Object.entries(document.nodes)
+      .filter(([id]) => !deletedIds.has(id))
+      .map(([id, node]) => [
+        id,
+        {
+          ...node,
+          children: node.children.filter((childId) => !deletedIds.has(childId)),
+        },
+      ]),
+  );
+  const plans = Object.fromEntries(
+    Object.entries(document.plans).filter(([, plan]) => !deletedIds.has(plan.nodeId)),
+  );
+  const certifications = Object.fromEntries(
+    Object.entries(document.certifications).filter(([, certification]) => !deletedIds.has(certification.nodeId)),
+  );
+  const codexLinks = Object.fromEntries(
+    Object.entries(document.codexLinks).filter(([, link]) => !deletedIds.has(link.nodeId)),
+  );
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes,
+        plans,
+        certifications,
+        codexLinks,
+      },
+      now,
+    ),
+  );
+}
+
+export function moveNode(
+  document: OutlineDocument,
+  nodeId: string,
+  newParentId: string,
+  position?: number,
+): OutlineDocument {
+  if (nodeId === document.rootId) {
+    throw new Error("Cannot move root node");
+  }
+
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const newParent = document.nodes[newParentId];
+  if (!newParent) {
+    throw new Error(`Parent node not found: ${newParentId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt);
+  const nodes: Record<string, OutlineNode> = Object.fromEntries(
+    Object.entries(document.nodes).map(([id, currentNode]) => [
+      id,
+      {
+        ...currentNode,
+        children: currentNode.children.filter((childId) => childId !== nodeId),
+      },
+    ]),
+  );
+  const parentAfterRemoval = nodes[newParentId];
+  if (!parentAfterRemoval) {
+    throw new Error(`Parent node not found: ${newParentId}`);
+  }
+
+  nodes[newParentId] = {
+    ...parentAfterRemoval,
+    children: insertChild(parentAfterRemoval.children, nodeId, position),
+    updatedAt: now,
+  };
+  nodes[nodeId] = {
+    ...node,
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes,
+      },
+      now,
+    ),
+  );
+}
+
+export function reorderChildren(
+  document: OutlineDocument,
+  parentId: string,
+  newOrder: string[],
+): OutlineDocument {
+  const parent = document.nodes[parentId];
+  if (!parent) {
+    throw new Error(`Parent node not found: ${parentId}`);
+  }
+
+  const currentSet = new Set(parent.children);
+  const nextSet = new Set(newOrder);
+  if (newOrder.length !== parent.children.length || nextSet.size !== newOrder.length) {
+    throw new Error(`newOrder must contain each child of ${parentId} exactly once`);
+  }
+
+  for (const childId of newOrder) {
+    if (!currentSet.has(childId)) {
+      throw new Error(`newOrder must contain each child of ${parentId} exactly once`);
+    }
+  }
+
+  if (nextSet.size !== currentSet.size) {
+    throw new Error(`newOrder must contain each child of ${parentId} exactly once`);
+  }
+
+  const now = timestampAfter(document.updatedAt, parent.updatedAt);
+  const updatedParent: OutlineNode = {
+    ...parent,
+    children: [...newOrder],
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [parentId]: updatedParent,
+        },
+      },
+      now,
+    ),
+  );
+}
