@@ -5,6 +5,8 @@ import { deriveNodeVisualState } from '../derive-node-state.js'
 import { TimelineSpine } from './TimelineSpine.js'
 import { ChapterPeekCard } from './ChapterPeekCard.js'
 import { ChapterPanel } from './ChapterPanel.js'
+import { VolumeHeader } from './VolumeHeader.js'
+import { AddChapterNode } from './AddChapterNode.js'
 import type { OutlineDocument } from '@muses/writing-contracts'
 
 const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
@@ -20,6 +22,10 @@ const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
 interface TimelineViewProps {
   readonly doc: OutlineDocument
   readonly bookId: string
+  readonly onAddChapter?: () => void
+  readonly onAddChapterAI?: () => void
+  readonly onExpandVolumeWithAI?: (volumeId: string) => void
+  readonly onCertifyVolume?: (volumeId: string) => void
 }
 
 function buildTimelineInput(doc: OutlineDocument): TimelineInput {
@@ -62,7 +68,14 @@ function buildTimelineInput(doc: OutlineDocument): TimelineInput {
   return { chapters, volumes }
 }
 
-export function TimelineView({ doc, bookId }: TimelineViewProps) {
+export function TimelineView({
+  doc,
+  bookId,
+  onAddChapter,
+  onAddChapterAI,
+  onExpandVolumeWithAI,
+  onCertifyVolume,
+}: TimelineViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [scrollX, setScrollX] = useState(0)
   const [viewportWidth, setViewportWidth] = useState(1200)
@@ -197,27 +210,31 @@ export function TimelineView({ doc, bookId }: TimelineViewProps) {
           )
         })}
 
-        {layout.volumes.map((vol) => (
-          <div
-            key={vol.volumeId}
-            className="ow-tl-vol-label"
-            style={{ left: vol.labelX - 110, top: viewport.spineY + 200, width: 220 }}
-          >
-            <span className="ow-tl-vol-name">
-              {doc.nodes[vol.volumeId]?.title ?? vol.volumeId}
-            </span>
-            <span className="ow-tl-vol-count">
-              {doc.nodes[vol.volumeId]?.children.length ?? 0} 章
-            </span>
-          </div>
-        ))}
+        {layout.volumes.map((vol) => {
+          const volumeNode = doc.nodes[vol.volumeId]
+          if (!volumeNode) return null
+          return (
+            <VolumeHeader
+              key={vol.volumeId}
+              volume={volumeNode}
+              chapterCount={volumeNode.children.length}
+              x={vol.labelX}
+              y={viewport.spineY + 200}
+              width={220}
+              mode={state.mode}
+              {...(onExpandVolumeWithAI ? { onExpandWithAI: onExpandVolumeWithAI } : {})}
+              {...(onCertifyVolume ? { onCertifyVolume } : {})}
+            />
+          )
+        })}
 
-        <div
-          className="ow-tl-add"
-          style={{ position: 'absolute', left: layout.addButtonX - 17, top: viewport.spineY - 17 }}
-        >
-          <button className="ow-tl-add-btn" title="追加章节" aria-label="追加章节">+</button>
-        </div>
+        <AddChapterNode
+          x={layout.addButtonX}
+          y={viewport.spineY}
+          mode={state.mode}
+          {...(onAddChapter ? { onAddManual: onAddChapter } : {})}
+          {...(onAddChapterAI ? { onAddAI: onAddChapterAI } : {})}
+        />
 
         {(() => {
           if (state.pinnedNodeId || !hoverNodeId) return null

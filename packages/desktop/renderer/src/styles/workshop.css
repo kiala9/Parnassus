@@ -546,6 +546,70 @@
   cursor: pointer;
 }
 
+/* ── VolumeHeader (Edit active) ── */
+.ow-vol-header {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 1;
+  pointer-events: auto;
+}
+.ow-vol-header-title {
+  font: 400 12px/1 var(--font-sans);
+  color: var(--text-3);
+}
+.ow-vol-header-count {
+  font: 400 10px/1 var(--font-mono);
+  color: var(--text-4);
+}
+.ow-vol-header-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.ow-vol-action {
+  font: 500 10px/1 var(--font-sans);
+  padding: 3px 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+}
+.ow-vol-action:hover { background: var(--surface-hover); color: var(--text-2); }
+.ow-vol-action.ai {
+  border-color: var(--brand-border);
+  color: var(--brand);
+}
+.ow-vol-action.ai:hover { background: var(--brand-soft); }
+
+/* ── AddChapterNode (split) ── */
+.ow-add-split {
+  display: flex;
+  gap: 4px;
+  position: absolute;
+  z-index: 1;
+}
+.ow-add-split-btn {
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  font: 500 10.5px/1 var(--font-sans);
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ow-add-split-btn:hover { border-color: var(--text-3); color: var(--text-3); }
+.ow-add-split-btn.ai {
+  border-color: var(--brand-border);
+  color: var(--brand);
+}
+.ow-add-split-btn.ai:hover { background: var(--brand-soft); }
+
 /* ── Peek Card ── */
 .ow-peek {
   position: absolute;
