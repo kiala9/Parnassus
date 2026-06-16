@@ -1,6 +1,7 @@
 import { WorkshopProvider, useWorkshop } from './workshop-context.js'
 import { WorkshopTopBar } from './WorkshopTopBar.js'
 import { TimelineView } from './timeline/TimelineView.js'
+import { KanbanView } from './kanban/KanbanView.js'
 import { AdvisoryChips } from './AdvisoryChips.js'
 import { deriveAdvisoryChips } from './derive-node-state.js'
 import { useOutline } from './hooks/useOutline.js'
@@ -69,9 +70,7 @@ function WorkshopContent({
       <AdvisoryChips chips={chips} />
       <div className="ow-view-deck">
         {state.view === 'timeline' && <TimelineView doc={doc} />}
-        {state.view === 'kanban' && (
-          <div className="ow-empty">Kanban — Batch 2</div>
-        )}
+        {state.view === 'kanban' && <KanbanView doc={doc} />}
       </div>
     </div>
   )
