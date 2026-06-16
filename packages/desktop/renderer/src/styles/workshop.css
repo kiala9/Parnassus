@@ -613,6 +613,124 @@
 }
 .ow-add-split-btn.ai:hover { background: var(--brand-soft); }
 
+/* ── Ghost Overlays ── */
+.ow-ghost {
+  position: absolute;
+  border: 2px dashed var(--ow-status-info);
+  border-radius: var(--r-md);
+  background: rgba(79, 183, 214, 0.06);
+  padding: 10px 12px;
+  z-index: 5;
+  pointer-events: auto;
+}
+.ow-ghost.destructive {
+  border-color: var(--accent-red);
+  background: rgba(225, 112, 104, 0.06);
+}
+.ow-ghost-label {
+  font: 500 10px/1 var(--font-sans);
+  color: var(--ow-status-info);
+  background: rgba(79, 183, 214, 0.12);
+  padding: 2px 8px;
+  border-radius: var(--r-xs);
+  position: absolute;
+  top: -10px;
+  left: 12px;
+}
+.ow-ghost.destructive .ow-ghost-label {
+  color: var(--accent-red);
+  background: rgba(225, 112, 104, 0.12);
+}
+.ow-ghost-reason {
+  font: 400 11px/1.4 var(--font-sans);
+  color: var(--text-3);
+  margin-top: 8px;
+}
+.ow-ghost-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ow-ghost-btn {
+  font: 500 10.5px/1 var(--font-sans);
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.ow-ghost-btn:hover { background: var(--surface-hover); color: var(--text-1); }
+.ow-ghost-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ow-ghost-btn.accept {
+  background: var(--ow-status-success);
+  border-color: var(--ow-status-success);
+  color: #fff;
+}
+.ow-ghost-btn.accept:hover { background: var(--ow-status-success-hover); }
+.ow-ghost-btn.accept:disabled:hover {
+  background: var(--ow-status-success);
+}
+.ow-ghost-btn.reject { color: var(--text-4); }
+
+/* Delete kind */
+.ow-ghost-delete-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(225, 112, 104, 0.08);
+  border-radius: var(--r-md);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+.ow-ghost-delete-text {
+  font: 500 12px/1 var(--font-sans);
+  color: var(--accent-red);
+  text-decoration: line-through;
+}
+
+/* Destructive confirm */
+.ow-ghost-confirm {
+  font: 400 11px/1.4 var(--font-sans);
+  color: var(--accent-red);
+  margin-top: 4px;
+}
+
+/* Mini AI spinner */
+.ow-ai-spinner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 11px/1 var(--font-sans);
+  color: var(--text-4);
+  padding: 4px 10px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.ow-ai-spinner:hover { color: var(--text-2); border-color: var(--border-default); }
+.ow-ai-spinner-dot {
+  width: 8px; height: 8px;
+  border: 1.5px solid var(--brand);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: ow-spin 0.8s linear infinite;
+}
+@keyframes ow-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .ow-ai-spinner-dot {
+    animation: none;
+    border-top-color: var(--brand);
+    opacity: 0.5;
+  }
+}
+
 /* ── Peek Card ── */
 .ow-peek {
   position: absolute;
