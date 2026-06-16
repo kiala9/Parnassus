@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { WorkshopScreen } from './WorkshopScreen.js'
-import { setWorkshopDirtyGuardForTesting } from './workshop-dirty-registry.js'
+import { setWorkshopDirtyGuardForTesting, clearWorkshopDirtyGuardForTesting } from './workshop-dirty-registry.js'
 
 // Mock useOutline and useScratchpad to return a valid document so chips render
 vi.mock('./hooks/useOutline.js', () => ({
@@ -30,6 +30,14 @@ vi.mock('./hooks/useScratchpad.js', () => ({
   }),
 }))
 
+// Mock views so they don't break in jsdom (e.g. ResizeObserver missing in TimelineView)
+vi.mock('./timeline/TimelineView.js', () => ({
+  TimelineView: () => <div data-testid="timeline-view" />
+}))
+vi.mock('./kanban/KanbanView.js', () => ({
+  KanbanView: () => <div data-testid="kanban-view" />
+}))
+
 // We're focusing purely on the chip click guard behavior.
 vi.mock('./derive-node-state.js', () => ({
   deriveAdvisoryChips: () => [
@@ -37,10 +45,14 @@ vi.mock('./derive-node-state.js', () => ({
   ]
 }))
 
+afterEach(() => {
+  clearWorkshopDirtyGuardForTesting()
+})
+
 test('reference chip navigation is blocked if dirty guard declines', async () => {
   const user = userEvent.setup()
   const onNavigateArchitect = vi.fn()
-  
+
   // Force the registry to simulate a declined discard prompt.
   // We simulate a dirty state by having the guard return false.
   setWorkshopDirtyGuardForTesting(() => false)
@@ -59,10 +71,10 @@ test('reference chip navigation is blocked if dirty guard declines', async () =>
 
   // Should NOT call the navigate callback because guard returned false
   expect(onNavigateArchitect).not.toHaveBeenCalled()
-  
+
   // Now simulate an approved discard
   setWorkshopDirtyGuardForTesting(() => true)
-  
+
   await user.click(referenceChip)
   expect(onNavigateArchitect).toHaveBeenCalledTimes(1)
 })
