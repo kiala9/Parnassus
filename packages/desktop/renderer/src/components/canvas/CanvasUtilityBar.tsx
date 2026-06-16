@@ -1,6 +1,6 @@
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
-import { IconExternalLink, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
+import { IconExternalLink, IconFileText, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
 import { PipelinePhaseChip } from '../status/PipelinePhaseChip'
 import {
   BeginChapterButton,
@@ -25,6 +25,11 @@ export interface CanvasUtilityBarProps {
    * bookBible once chapter > 0). Pass undefined to hide.
    */
   onReopenWorkshop?: () => void
+  /**
+   * P8-1: Open the outline-workshop (Timeline / Kanban surfaces for
+   * outline-driven authoring). Shown after bookBible is final.
+   */
+  onOpenOutlineWorkshop?: () => void
   stagedRuns?: ReadonlyArray<StagedChapterRun>
   onResumeStagedRun?: (chapter: number) => void
 }
@@ -40,6 +45,7 @@ export function CanvasUtilityBar({
   runInFlight,
   hasBookBible,
   onReopenWorkshop,
+  onOpenOutlineWorkshop,
   stagedRuns,
   onResumeStagedRun,
 }: CanvasUtilityBarProps) {
@@ -72,6 +78,16 @@ export function CanvasUtilityBar({
           >
             <IconSparkle size={13} />
             <span>重审设定稿</span>
+          </button>
+        )}
+        {onOpenOutlineWorkshop && hasBookBible && (
+          <button
+            className="util-btn"
+            onClick={onOpenOutlineWorkshop}
+            title="大纲工坊 — Timeline / Kanban"
+          >
+            <IconFileText size={13} />
+            <span>大纲工坊</span>
           </button>
         )}
         <BeginChapterButton

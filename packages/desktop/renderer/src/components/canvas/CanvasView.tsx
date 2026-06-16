@@ -9,6 +9,7 @@ import { useSession } from '../../hooks/use-session'
 import { useProviders } from '../../hooks/use-providers'
 import { AdoptToBookBanner } from './AdoptToBookBanner'
 import { ArchitectWorkshop } from './architect-workshop'
+import { WorkshopScreen } from './outline-workshop/WorkshopScreen'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
 import type { StagedChapterRun } from './BeginChapterButton'
 import { Composer } from './Composer'
@@ -74,6 +75,10 @@ export function CanvasView({
   // button flips this to true; ArchitectWorkshop's "返回写作" button (via
   // onClose) flips it back to false.
   const [workshopReopened, setWorkshopReopened] = useState(false)
+  // P8-1: outline-workshop overlay. Decoupled from ArchitectWorkshop —
+  // opens only when bookBible is already final. Resets on book switch
+  // so a stale "open" state from book A doesn't bleed into book B.
+  const [outlineWorkshopOpen, setOutlineWorkshopOpen] = useState(false)
   const chapter1Started = (current?.currentChapter ?? null) !== null
 
   // If chapter starts (e.g. user begins Ch 1 from another path), force-close
@@ -86,6 +91,7 @@ export function CanvasView({
   }, [workshopReopened, chapter1Started])
   useEffect(() => {
     setWorkshopReopened(false)
+    setOutlineWorkshopOpen(false)
   }, [current?.bookId])
 
   const handleRewind = async (messageId: string) => {
@@ -168,6 +174,42 @@ export function CanvasView({
     )
   }
 
+  // P8-1: outline-workshop takeover when the user explicitly opens it.
+  // Sits after ArchitectWorkshop (which gates on missing bookBible) and
+  // before the default composer view. Remount on bookId so per-book
+  // state in the Workshop tree never bleeds across switches.
+  if (current && hasBookBible && outlineWorkshopOpen) {
+    return (
+      <main className="canvas" aria-label="Writing canvas">
+        <CanvasUtilityBar
+          onToggleRightSidebar={onToggleRightSidebar}
+          isRightSidebarVisible={isRightSidebarVisible}
+          onTogglePipeline={onTogglePipeline}
+          isPipelineOpen={isPipelineOpen}
+          isRoutingOpen={isRoutingOpen}
+          onToggleRouting={onToggleRouting}
+          onBeginChapter={handleBeginChapter}
+          runInFlight={runInFlight}
+          hasBookBible={hasBookBible}
+          onReopenWorkshop={() => setWorkshopReopened(true)}
+          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          {...(stagedRuns !== undefined ? { stagedRuns } : {})}
+          {...(onTakeoverStagedRun !== undefined
+            ? { onResumeStagedRun: onTakeoverStagedRun }
+            : {})}
+        />
+        <WorkshopScreen
+          key={current.bookId}
+          bookId={current.bookId}
+          bookTitle={current.bookTitle}
+          genre={current.genre}
+          hasStoryFrame={hasBookBible}
+          onClose={() => setOutlineWorkshopOpen(false)}
+        />
+      </main>
+    )
+  }
+
   if (activeSessionId === null) {
     return (
       <main className="canvas" aria-label="Writing canvas">
@@ -182,6 +224,7 @@ export function CanvasView({
           runInFlight={runInFlight}
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
+          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
             ? { onResumeStagedRun: onTakeoverStagedRun }

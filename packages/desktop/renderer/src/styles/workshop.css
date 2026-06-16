@@ -1,0 +1,112 @@
+/* packages/desktop/renderer/src/styles/workshop.css */
+/* Workshop — outline-workshop styles. Uses tokens.css variables. */
+
+.ow-screen {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
+  background: var(--color-app);
+}
+
+.ow-topbar {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 20px;
+  gap: 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--color-app);
+  flex-shrink: 0;
+}
+
+.ow-topbar-title {
+  font-family: var(--font-serif, 'Noto Serif SC', serif);
+  font-weight: 600;
+  font-size: 17px;
+  color: var(--text-1);
+}
+
+.ow-topbar-genre {
+  font: 500 10.5px/1 var(--font-sans);
+  color: var(--brand);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-pill);
+  padding: 3px 9px;
+}
+
+.ow-topbar-spacer { flex: 1; }
+
+.ow-topbar-btn-primary {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  font: 600 12px/28px var(--font-sans);
+  border: none;
+  cursor: pointer;
+  color: #fff;
+  background: var(--brand);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.18);
+  transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.ow-topbar-btn-primary:hover {
+  background: var(--brand-hover);
+  transform: translateY(-1px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ow-topbar-btn-primary:hover { transform: none; }
+}
+
+/* Segment control (reusable) */
+.ow-segment {
+  display: inline-flex;
+  background: var(--surface-hover-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+.ow-seg-btn {
+  padding: 3px 10px;
+  font: 500 10.5px/1 var(--font-sans);
+  color: var(--text-4);
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.ow-seg-btn.active {
+  background: var(--color-panel);
+  color: var(--brand);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.12);
+}
+
+/* View deck */
+.ow-view-deck {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Empty / loading / error states */
+.ow-loading, .ow-error, .ow-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  color: var(--text-3);
+  font: 400 14px/1.5 var(--font-sans);
+}
+.ow-error { color: var(--accent-red); }
+.ow-error-reload {
+  margin-left: 12px;
+  padding: 4px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font: 500 12px/1 var(--font-sans);
+}
+.ow-error-reload:hover { background: var(--surface-hover); }
