@@ -211,3 +211,4 @@ export * from "./audit-trail/verbose-prompt-logger.js";
 export * from "./audit-trail/token-cumulator.js";
 export * from "./architect/pending-hooks-parser.js";
 export * from "./archive/index.js";
+export * from "./outline/index.js";
