@@ -5092,10 +5092,15 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
    eight+ drafts visible without reverting to a horizontal tab bar. */
 .tx-bamboo-rail {
   /* the rail is the scrollport only; the slip group + cord live on an inner
-     track sized to the SLIPS (below), so the cord spans every draft and scrolls
-     with them. */
+     content-sized track (below). */
   position: relative;
   display: flex;
+  /* center the content-sized track when it has slack; safe-center falls back to
+     flex-start when the track overflows, so horizontal scroll can still reach
+     bamboo slip 一 (boss feedback 2026-06-16: 稿1 was off-screen / focus stuck at
+     稿2 because the old min-width:100% track shrank to the viewport and the slips
+     overflowed it centered). */
+  justify-content: safe center;
   flex: 1;
   min-width: 0;
   height: 84px;
@@ -5106,15 +5111,14 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   overflow-x: auto;
   scrollbar-width: none;
 }
-/* A1 root cause (boss feedback 2026-06-15: 线没穿好): the cord used to live on
-   .tx-bamboo-rail::before with left/right, so it sized to the rail's VIEWPORT
-   (padding box) and scrolled out from under the later slips. Once 6+ drafts
-   turned the rail into is-scrollable AND the A3 auto-scroll centered the active
-   slip, the threaded cord broke right before the streaming/selected slip. The
-   cord now rides this content-sized track instead, so it always threads every
-   slip regardless of scroll. */
+/* A1 (boss feedback 2026-06-15 线没穿好 / 2026-06-16 线没连到末稿 + 稿1 off-screen):
+   the cord + slips ride this inner track. It must stay sized to the SLIPS — NOT
+   stretched to the viewport — or flex-shrink collapses it to the rail width, the
+   slips overflow it centered (middle slips show, 一/末稿 clip), and the cord can't
+   reach the ends. flex:none keeps it content-sized for any draft count. */
 .tx-bamboo-track {
   position: relative;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -5122,12 +5126,6 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   min-height: 84px;
   padding: 0 3px;
   box-sizing: border-box;
-}
-.tx-bamboo-rail.is-scrollable .tx-bamboo-track {
-  /* fill the scrollport (cord spans the full width, group stays centered) while
-     the drafts still fit; grow past it to scroll once they don't */
-  min-width: 100%;
-  justify-content: center;
 }
 .tx-bamboo-rail.is-fit {
   /* shrink to the track and center between the chevrons so the cord hugs the
@@ -5144,14 +5142,17 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   content: '';
   position: absolute;
   z-index: 1;
-  left: 2px;
-  right: 2px;
+  /* span first pin → last pin so the cord connects EVERY slip for any draft
+     count (boss feedback 2026-06-16: 线没连到末稿, 稿7/8/9 也得连上). Each end pin
+     sits 13px from the track edge = 3px track padding + 10px half-slip(20px).
+     A solid cord (not the old viewport-tuned %-gradient fade) reaches the ends. */
+  left: 13px;
+  right: 13px;
   /* the cord runs through the middle of the slips, same as the pins */
   top: 50%;
   height: 2px;
   border-radius: var(--r-pill);
-  background:
-    linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 16%, #ab8d5e) 7% 93%, transparent);
+  background: color-mix(in srgb, var(--brand) 16%, #ab8d5e);
 }
 .tx-bamboo-slip {
   position: relative;
