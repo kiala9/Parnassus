@@ -383,7 +383,7 @@ export function reorderChildren(
 }
 
 export type OutlineSynopsisPatch = Partial<OutlineNodeSynopsis>;
-export type OutlineNodePlanInput = Omit<OutlineNodePlan, "id" | "nodeId" | "createdAt" | "updatedAt">;
+export type OutlineNodePlanInput = Omit<OutlineNodePlan, "id" | "createdAt" | "updatedAt">;
 
 function certificationScopeFor(node: OutlineNode): CertificationRecord["scope"] {
   if (node.type === "book" || node.type === "volume") {
@@ -391,6 +391,26 @@ function certificationScopeFor(node: OutlineNode): CertificationRecord["scope"] 
   }
 
   return "chapter";
+}
+
+function supersedeLatestCertification(
+  document: OutlineDocument,
+  node: OutlineNode,
+): OutlineDocument["certifications"] {
+  const latestCertification = node.latestCertificationId
+    ? document.certifications[node.latestCertificationId]
+    : undefined;
+  if (!latestCertification) {
+    return document.certifications;
+  }
+
+  return {
+    ...document.certifications,
+    [latestCertification.id]: {
+      ...latestCertification,
+      supersededByEditId: latestCertification.supersededByEditId ?? randomUUID(),
+    },
+  };
 }
 
 export function updateSynopsis(
@@ -404,18 +424,28 @@ export function updateSynopsis(
   }
 
   const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const nextSynopsis = {
+    ...node.synopsis,
+    ...synopsisPatch,
+    constraints: synopsisPatch.constraints
+      ? { ...node.synopsis.constraints, ...synopsisPatch.constraints }
+      : node.synopsis.constraints,
+  };
+  const hasLatestCertification = node.latestCertificationId
+    ? document.certifications[node.latestCertificationId] !== undefined
+    : false;
   const updatedNode: OutlineNode = {
     ...node,
     synopsis: {
-      ...node.synopsis,
-      ...synopsisPatch,
-      constraints: synopsisPatch.constraints
-        ? { ...node.synopsis.constraints, ...synopsisPatch.constraints }
-        : node.synopsis.constraints,
+      ...nextSynopsis,
+      reviewState: hasLatestCertification ? "stale" : nextSynopsis.reviewState,
     },
     version: node.version + 1,
     updatedAt: now,
   };
+  const certifications = hasLatestCertification
+    ? supersedeLatestCertification(document, node)
+    : document.certifications;
 
   return validate(
     stamp(
@@ -425,6 +455,7 @@ export function updateSynopsis(
           ...document.nodes,
           [nodeId]: updatedNode,
         },
+        certifications,
       },
       now,
     ),
@@ -461,7 +492,6 @@ export function certifySynopsis(
       reviewState: "certified",
     },
     latestCertificationId: certificationId,
-    version: node.version + 1,
     updatedAt: now,
   };
 
@@ -490,18 +520,7 @@ export function markStale(document: OutlineDocument, nodeId: string): OutlineDoc
   }
 
   const now = timestampAfter(document.updatedAt, node.updatedAt);
-  const latestCertification = node.latestCertificationId
-    ? document.certifications[node.latestCertificationId]
-    : undefined;
-  const certifications = latestCertification
-    ? {
-        ...document.certifications,
-        [latestCertification.id]: {
-          ...latestCertification,
-          supersededByEditId: latestCertification.supersededByEditId ?? randomUUID(),
-        },
-      }
-    : document.certifications;
+  const certifications = supersedeLatestCertification(document, node);
   const updatedNode: OutlineNode = {
     ...node,
     synopsis: {
@@ -536,13 +555,15 @@ export function addPlan(
   if (!node) {
     throw new Error(`Node not found: ${nodeId}`);
   }
+  if (input.nodeId !== nodeId) {
+    throw new Error(`Plan input nodeId ${input.nodeId} does not match node ${nodeId}`);
+  }
 
   const now = timestampAfter(document.updatedAt, node.updatedAt);
   const planId = randomUUID();
   const plan: OutlineNodePlan = {
     ...input,
     id: planId,
-    nodeId,
     createdAt: now,
     updatedAt: now,
   };

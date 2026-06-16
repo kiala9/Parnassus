@@ -55,8 +55,9 @@ function makeChapter(title: string, pipelineChapter: number): Omit<OutlineNode, 
 
 function makePlanInput(
   node: OutlineNode,
-): Omit<OutlineNodePlan, "id" | "nodeId" | "createdAt" | "updatedAt"> {
+): Omit<OutlineNodePlan, "id" | "createdAt" | "updatedAt"> {
   return {
+    nodeId: node.id,
     memo: `memo for ${node.title}`,
     goal: `goal for ${node.title}`,
     threadRefs: [],
@@ -104,6 +105,59 @@ describe("synopsis operations", () => {
     expectValidDocument(updated);
   });
 
+  it("updateSynopsis merges nested constraints", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withChapter = createNode(doc, doc.rootId, makeChapter("Chapter 1", 1));
+    const chapter = getChildren(withChapter, withChapter.rootId)[0];
+
+    const withConstraints = updateSynopsis(withChapter, chapter.id, {
+      constraints: { mustInclude: ["mentor"], mustAvoid: ["dream"], targetWords: 1200 },
+    });
+    const updated = updateSynopsis(withConstraints, chapter.id, {
+      constraints: { pov: "first person" },
+    });
+    const changed = getNode(updated, chapter.id);
+
+    expect(changed?.synopsis.constraints).toMatchObject({
+      mustInclude: ["mentor"],
+      mustAvoid: ["dream"],
+      targetWords: 1200,
+      pov: "first person",
+    });
+    expectValidDocument(updated);
+  });
+
+  it("updateSynopsis marks certified synopsis stale and supersedes latest certification", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withChapter = createNode(doc, doc.rootId, makeChapter("Chapter 1", 1));
+    const chapter = getChildren(withChapter, withChapter.rootId)[0];
+    const certified = certifySynopsis(withChapter, chapter.id, "editor");
+    const certification = getLatestCertification(certified, chapter.id);
+    expect(certification).toBeDefined();
+
+    const updated = updateSynopsis(certified, chapter.id, {
+      summary: "post-certification edit",
+      beats: [
+        {
+          id: "b3",
+          kind: "turn",
+          text: "changed turn",
+          provenance: { source: "human" },
+          codexLinkIds: [],
+        },
+      ],
+    });
+    const changed = getNode(updated, chapter.id);
+    const superseded = getLatestCertification(updated, chapter.id);
+
+    expect(changed?.synopsis.summary).toBe("post-certification edit");
+    expect(changed?.synopsis.reviewState).toBe("stale");
+    expect(changed?.latestCertificationId).toBe(certification?.id);
+    expect(superseded?.id).toBe(certification?.id);
+    expect(superseded?.supersededByEditId).toBeDefined();
+    expectValidDocument(updated);
+  });
+
   it("certifySynopsis creates CertificationRecord and sets reviewState to certified", () => {
     const doc = createEmptyOutlineDocument("book-1", "Test Book");
     const withChapter = createNode(doc, doc.rootId, makeChapter("Chapter 1", 1));
@@ -126,6 +180,21 @@ describe("synopsis operations", () => {
     expectValidDocument(updated);
   });
 
+  it("certifySynopsis records the returned node version", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withChapter = createNode(doc, doc.rootId, makeChapter("Chapter 1", 1));
+    const chapter = getChildren(withChapter, withChapter.rootId)[0];
+
+    const updated = certifySynopsis(withChapter, chapter.id, "editor");
+    const changed = getNode(updated, chapter.id);
+    const certification = getLatestCertification(updated, chapter.id);
+
+    expect(changed?.version).toBe(chapter.version);
+    expect(certification?.nodeVersion).toBe(changed?.version);
+    expect(certification?.outlineVersion).toBe(withChapter.version);
+    expectValidDocument(updated);
+  });
+
   it("markStale sets reviewState to stale and supersedes latest certification", () => {
     const doc = createEmptyOutlineDocument("book-1", "Test Book");
     const withChapter = createNode(doc, doc.rootId, makeChapter("Chapter 1", 1));
@@ -141,6 +210,22 @@ describe("synopsis operations", () => {
     expect(changed?.synopsis.reviewState).toBe("stale");
     expect(superseded?.id).toBe(certification?.id);
     expect(superseded?.supersededByEditId).toBeDefined();
+    expectValidDocument(updated);
+  });
+
+  it("markStale preserves an existing superseded edit marker", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withChapter = createNode(doc, doc.rootId, makeChapter("Chapter 1", 1));
+    const chapter = getChildren(withChapter, withChapter.rootId)[0];
+    const certified = certifySynopsis(withChapter, chapter.id, "editor");
+    const stale = markStale(certified, chapter.id);
+    const firstMarker = getLatestCertification(stale, chapter.id)?.supersededByEditId;
+    expect(firstMarker).toBeDefined();
+
+    const updated = markStale(stale, chapter.id);
+
+    expect(getLatestCertification(updated, chapter.id)?.supersededByEditId).toBe(firstMarker);
+    expect(getNode(updated, chapter.id)?.synopsis.reviewState).toBe("stale");
     expectValidDocument(updated);
   });
 
@@ -213,6 +298,20 @@ describe("plan operations", () => {
     expect(() => setActivePlan(withPlan, second.id, plan.id)).toThrow(/does not belong/);
     expect(getActivePlan(withPlan, second.id)).toBeUndefined();
     expectValidDocument(withPlan);
+  });
+
+  it("addPlan rejects input for a different node", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withFirst = createNode(doc, doc.rootId, makeChapter("Chapter 1", 1));
+    const first = getChildren(withFirst, withFirst.rootId)[0];
+    const withSecond = createNode(withFirst, withFirst.rootId, makeChapter("Chapter 2", 2));
+    const second = getChildren(withSecond, withSecond.rootId)[1];
+
+    expect(() => addPlan(withSecond, first.id, { ...makePlanInput(first), nodeId: second.id })).toThrow(
+      /does not match/,
+    );
+    expect(Object.values(withSecond.plans)).toEqual([]);
+    expectValidDocument(withSecond);
   });
 
   it("updatePlanStatus changes plan status", () => {
