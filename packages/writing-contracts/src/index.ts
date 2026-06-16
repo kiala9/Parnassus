@@ -22,3 +22,4 @@ export * from "./pipeline.js";
 export * from "./style.js";
 export * from "./run-archive.js";
 export * from "./watchdog.js";
+export * from "./outline.js";
