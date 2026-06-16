@@ -285,28 +285,52 @@ describe("OutlineDocument graph invariants", () => {
     );
   });
 
-  it("rejects invalid type hierarchy while allowing note under any node", () => {
-    expectInvalid(
-      makeDoc({
-        nodes: {
-          root: makeNode({ children: ["scene-1", "note-1"] }),
-          "scene-1": makeNode({ id: "scene-1", type: "scene", title: "Scene 1" }),
-          "note-1": makeNode({ id: "note-1", type: "note", title: "Note 1" }),
-        },
-      }),
-      "node scene-1 of type scene cannot be a child of root type book",
-    );
-
+  it("accepts skipped lower-ranked descendants and note under any node", () => {
     const result = OutlineDocumentSchema.safeParse(
       makeDoc({
         nodes: {
-          root: makeNode({ children: ["note-1"] }),
+          root: makeNode({ children: ["chapter-1", "note-1"] }),
+          "chapter-1": makeNode({ id: "chapter-1", type: "chapter", title: "Chapter 1" }),
           "note-1": makeNode({ id: "note-1", type: "note", title: "Note 1" }),
         },
       }),
     );
 
     expect(result.success).toBe(true);
+  });
+
+  it("rejects upward or same-level structural hierarchy violations", () => {
+    expectInvalid(
+      makeDoc({
+        nodes: {
+          root: makeNode({ children: ["chapter-1"] }),
+          "chapter-1": makeNode({
+            id: "chapter-1",
+            type: "chapter",
+            title: "Chapter 1",
+            children: ["volume-1"],
+          }),
+          "volume-1": makeNode({ id: "volume-1", type: "volume", title: "Volume 1" }),
+        },
+      }),
+      "node volume-1 of type volume cannot be a child of chapter-1 type chapter",
+    );
+
+    expectInvalid(
+      makeDoc({
+        nodes: {
+          root: makeNode({ children: ["chapter-1"] }),
+          "chapter-1": makeNode({
+            id: "chapter-1",
+            type: "chapter",
+            title: "Chapter 1",
+            children: ["chapter-2"],
+          }),
+          "chapter-2": makeNode({ id: "chapter-2", type: "chapter", title: "Chapter 2" }),
+        },
+      }),
+      "node chapter-2 of type chapter cannot be a child of chapter-1 type chapter",
+    );
   });
 
   it("rejects activePlanId and latestCertificationId references that do not exist", () => {

@@ -214,7 +214,7 @@ const isValidChildType = (parentType: NodeType, childType: NodeType): boolean =>
     return false;
   }
 
-  return nodeTypeRank[childType] === nodeTypeRank[parentType] + 1;
+  return nodeTypeRank[childType] > nodeTypeRank[parentType];
 };
 
 export const OutlineDocumentSchema = OutlineDocumentBaseSchema.superRefine((document, ctx) => {
