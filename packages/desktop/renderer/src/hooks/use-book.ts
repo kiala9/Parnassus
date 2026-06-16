@@ -3,6 +3,7 @@ import type {
   BookSummary,
   IpcRequest,
 } from '../../../shared/ipc-contract'
+import { runWorkshopDirtyGuard } from '../components/canvas/outline-workshop/workshop-dirty-registry'
 
 export function useBook() {
   const [current, setCurrent] = useState<BookSummary | null>(null)
@@ -68,6 +69,12 @@ export function useBook() {
 
   const open = useCallback(
     async (path: string) => {
+      // P8-1 guardrail #21: prompt before tearing down a Workshop with
+      // unsaved beat edits. The Workshop mounts inside WorkshopScreen,
+      // which CanvasView re-keys on bookId — switching books unmounts
+      // the reducer and would silently lose the buffers without this
+      // guard. Returns false only on explicit user decline.
+      if (!(await runWorkshopDirtyGuard())) return null
       const summary = await window.muses?.book.open(path)
       if (summary) setCurrent(summary)
       await refresh()
@@ -78,6 +85,7 @@ export function useBook() {
 
   const create = useCallback(
     async (input: IpcRequest['book:create']) => {
+      if (!(await runWorkshopDirtyGuard())) return null
       const summary = await window.muses?.book.create(input)
       if (summary) setCurrent(summary)
       await refresh()
@@ -87,6 +95,7 @@ export function useBook() {
   )
 
   const close = useCallback(async () => {
+    if (!(await runWorkshopDirtyGuard())) return
     await window.muses?.book.close()
     setCurrent(null)
     await refresh()
