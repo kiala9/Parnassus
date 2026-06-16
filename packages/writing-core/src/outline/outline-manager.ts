@@ -434,11 +434,14 @@ export function updateSynopsis(
   const hasLatestCertification = node.latestCertificationId
     ? document.certifications[node.latestCertificationId] !== undefined
     : false;
+  const shouldMarkStale =
+    hasLatestCertification ||
+    (node.synopsis.reviewState === "certified" && synopsisPatch.reviewState === undefined);
   const updatedNode: OutlineNode = {
     ...node,
     synopsis: {
       ...nextSynopsis,
-      reviewState: hasLatestCertification ? "stale" : nextSynopsis.reviewState,
+      reviewState: shouldMarkStale ? "stale" : nextSynopsis.reviewState,
     },
     version: node.version + 1,
     updatedAt: now,

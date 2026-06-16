@@ -158,6 +158,37 @@ describe("synopsis operations", () => {
     expectValidDocument(updated);
   });
 
+  it("updateSynopsis marks legacy certified synopsis stale without requiring certification record", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withChapter = createNode(doc, doc.rootId, makeChapter("Chapter 1", 1));
+    const chapter = getChildren(withChapter, withChapter.rootId)[0];
+    const legacyCertified: OutlineDocument = {
+      ...withChapter,
+      nodes: {
+        ...withChapter.nodes,
+        [chapter.id]: {
+          ...chapter,
+          synopsis: {
+            ...chapter.synopsis,
+            reviewState: "certified",
+          },
+        },
+      },
+    };
+    expectValidDocument(legacyCertified);
+
+    const updated = updateSynopsis(legacyCertified, chapter.id, {
+      summary: "legacy-certified edit",
+    });
+    const changed = getNode(updated, chapter.id);
+
+    expect(changed?.synopsis.summary).toBe("legacy-certified edit");
+    expect(changed?.synopsis.reviewState).toBe("stale");
+    expect(changed?.latestCertificationId).toBeUndefined();
+    expect(updated.certifications).toEqual({});
+    expectValidDocument(updated);
+  });
+
   it("certifySynopsis creates CertificationRecord and sets reviewState to certified", () => {
     const doc = createEmptyOutlineDocument("book-1", "Test Book");
     const withChapter = createNode(doc, doc.rootId, makeChapter("Chapter 1", 1));
