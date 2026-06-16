@@ -1,4 +1,5 @@
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
+import type { OutlineDocument, OutlineNode } from '@muses/writing-contracts'
 import { WorkshopProvider, useWorkshop } from './workshop-context.js'
 import { WorkshopTopBar } from './WorkshopTopBar.js'
 import { TimelineView } from './timeline/TimelineView.js'
@@ -39,9 +40,16 @@ function WorkshopContent({
   const { doc, loading, error, reload } = useOutline(bookId)
   const { notes, loading: scratchpadLoading, setNotes } = useScratchpad(bookId)
 
+  // Navigation targets are derived from the OutlineDocument tree
+  // structure (root.children → volumes → chapters), not from
+  // Object.values(doc.nodes) iteration which falls back to insertion
+  // order. Walking root.children gives the author the leftmost
+  // volume / leftmost chapter they actually see on Timeline.
+  const navTargets = useMemo(() => computeNavTargets(doc), [doc])
+
   // Advisory chip navigation: each chip pins (or routes to) the
-  // node the author should fill in next. handler is a no-op when
-  // doc isn't loaded yet so spurious clicks during the loading state
+  // node the author should fill in next. Stays a no-op when doc
+  // isn't loaded yet so spurious clicks during the loading state
   // don't dispatch with stale data.
   const handleChipNavigate = useCallback(
     (chipId: AdvisoryChip['id']) => {
@@ -53,31 +61,49 @@ function WorkshopContent({
         case 'premise':
           dispatch({ type: 'PIN_NODE', nodeId: doc.rootId })
           return
-        case 'setting': {
-          const firstVol = Object.values(doc.nodes).find((n) => n.type === 'volume')
-          if (firstVol) dispatch({ type: 'PIN_NODE', nodeId: firstVol.id })
+        case 'setting':
+          if (navTargets.firstVolumeId) {
+            dispatch({ type: 'PIN_NODE', nodeId: navTargets.firstVolumeId })
+          }
           return
-        }
-        case 'outline': {
-          const firstCertified = Object.values(doc.nodes).find(
-            (n) => n.type === 'chapter' && n.synopsis.reviewState === 'certified',
-          )
-          if (firstCertified) dispatch({ type: 'PIN_NODE', nodeId: firstCertified.id })
+        case 'outline':
+          if (navTargets.firstCertifiedChapterId) {
+            dispatch({ type: 'PIN_NODE', nodeId: navTargets.firstCertifiedChapterId })
+          }
           return
-        }
-        case 'firstChapter': {
-          const chapters = Object.values(doc.nodes)
-            .filter((n) => n.type === 'chapter')
-            .sort(
-              (a, b) =>
-                (a.pipelineChapter ?? Infinity) - (b.pipelineChapter ?? Infinity),
-            )
-          if (chapters[0]) dispatch({ type: 'PIN_NODE', nodeId: chapters[0].id })
+        case 'firstChapter':
+          if (navTargets.firstChapterId) {
+            dispatch({ type: 'PIN_NODE', nodeId: navTargets.firstChapterId })
+          }
           return
-        }
       }
     },
-    [doc, dispatch, onNavigateArchitect],
+    [doc, dispatch, onNavigateArchitect, navTargets],
+  )
+
+  // Per-chip clickability — keeps "todo" chips visible as advisory
+  // status but renders them static when their target doesn't exist
+  // yet, so the user never clicks a chip that would silently no-op.
+  // Closes the dead-control gap miko + sumi flagged on every prior
+  // batch.
+  const isChipClickable = useCallback(
+    (chip: AdvisoryChip): boolean => {
+      switch (chip.id) {
+        case 'reference':
+          return onNavigateArchitect != null
+        case 'premise':
+          return doc != null
+        case 'setting':
+          return navTargets.firstVolumeId != null
+        case 'outline':
+          return navTargets.firstCertifiedChapterId != null
+        case 'firstChapter':
+          return navTargets.firstChapterId != null
+        default:
+          return false
+      }
+    },
+    [doc, onNavigateArchitect, navTargets],
   )
 
   // "开始下一章" is navigation-only: pin the first chapter that is
@@ -86,19 +112,7 @@ function WorkshopContent({
   // ChapterPanel.Pipeline (Batch 3); this button never starts a
   // long-running task on its own. Hidden when no eligible chapter
   // exists so it doesn't ship as a clickable no-op.
-  const nextChapterId = doc
-    ? Object.values(doc.nodes)
-        .filter(
-          (n) =>
-            n.type === 'chapter' &&
-            n.synopsis.reviewState === 'certified' &&
-            n.contentStatus === 'planned',
-        )
-        .sort(
-          (a, b) =>
-            (a.pipelineChapter ?? Infinity) - (b.pipelineChapter ?? Infinity),
-        )[0]?.id ?? null
-    : null
+  const nextChapterId = navTargets.nextEligibleChapterId
   const handleStartNextChapter = useCallback(() => {
     if (nextChapterId) {
       dispatch({ type: 'PIN_NODE', nodeId: nextChapterId })
@@ -150,7 +164,11 @@ function WorkshopContent({
   return (
     <div className="ow-screen">
       <WorkshopTopBar {...topBarProps} />
-      <AdvisoryChips chips={chips} onChipClick={(chip) => handleChipNavigate(chip.id)} />
+      <AdvisoryChips
+        chips={chips}
+        onChipClick={(chip) => handleChipNavigate(chip.id)}
+        isClickable={isChipClickable}
+      />
       <div className="ow-view-deck">
         {/* key={bookId} forces unmount on book switch so per-book local
             state (dismissedProposals, hover/scroll position) resets
@@ -172,3 +190,80 @@ export function WorkshopScreen(props: WorkshopScreenProps) {
     </WorkshopProvider>
   )
 }
+
+interface NavTargets {
+  readonly firstVolumeId: string | null
+  readonly firstChapterId: string | null
+  readonly firstCertifiedChapterId: string | null
+  readonly nextEligibleChapterId: string | null
+}
+
+const EMPTY_NAV_TARGETS: NavTargets = {
+  firstVolumeId: null,
+  firstChapterId: null,
+  firstCertifiedChapterId: null,
+  nextEligibleChapterId: null,
+}
+
+/**
+ * Walk the OutlineDocument tree via root.children → volume.children
+ * to derive nav anchors. Falls back to root.children for books whose
+ * chapters hang directly off root (volumes optional in P8-1).
+ *
+ * "Next eligible chapter" is the first chapter (by pipelineChapter
+ * ascending) whose synopsis is certified but contentStatus is still
+ * planned — that's the natural "what comes next" target the top-bar
+ * "开始下一章" button pins.
+ */
+function computeNavTargets(doc: OutlineDocument | null): NavTargets {
+  if (!doc) return EMPTY_NAV_TARGETS
+  const root = doc.nodes[doc.rootId]
+  if (!root) return EMPTY_NAV_TARGETS
+
+  let firstVolumeId: string | null = null
+  const chapters: OutlineNode[] = []
+
+  for (const childId of root.children) {
+    const child = doc.nodes[childId]
+    if (!child) continue
+    if (child.type === 'volume') {
+      if (!firstVolumeId) firstVolumeId = child.id
+      for (const grandId of child.children) {
+        const grand = doc.nodes[grandId]
+        if (grand?.type === 'chapter') chapters.push(grand)
+      }
+    } else if (child.type === 'chapter') {
+      chapters.push(child)
+    }
+  }
+
+  // pipelineChapter is the canonical ordering; undefined sorts last
+  // so newly-created chapters without an assignment don't accidentally
+  // out-rank existing ones.
+  const sortedChapters = chapters
+    .slice()
+    .sort(
+      (a, b) =>
+        (a.pipelineChapter ?? Number.POSITIVE_INFINITY) -
+        (b.pipelineChapter ?? Number.POSITIVE_INFINITY),
+    )
+
+  const firstChapterId = sortedChapters[0]?.id ?? null
+  const firstCertifiedChapterId =
+    sortedChapters.find((c) => c.synopsis.reviewState === 'certified')?.id ?? null
+  const nextEligibleChapterId =
+    sortedChapters.find(
+      (c) =>
+        c.synopsis.reviewState === 'certified' &&
+        c.contentStatus === 'planned',
+    )?.id ?? null
+
+  return {
+    firstVolumeId,
+    firstChapterId,
+    firstCertifiedChapterId,
+    nextEligibleChapterId,
+  }
+}
+
+export const __testing = { computeNavTargets }
