@@ -35,7 +35,19 @@ import { PRESET_CATALOG } from './providers/preset-catalog'
 import { getModels } from '@earendil-works/pi-ai'
 import type { ModelEntry } from '../shared/ipc-contract'
 import { PipelineHost } from './pipeline-host'
+import { AgentRegistry, type AgentContext } from '@muses/writing-core'
+import { OutlinerAgent } from '@muses/writing-agents'
+import type { DraftProposal } from '@muses/writing-contracts'
 import { maybeSeedTestProvider } from './dev-seed'
+
+/**
+ * Ship 3: standalone agent registry for the outliner workshop tool. Kept
+ * separate from the chapter-pipeline registry in book-manager — the outliner
+ * is invoked on demand from the outline workshop, not as a pipeline stage,
+ * so it gets its own registry + a synthetic 'idle' AgentContext stage.
+ */
+const outlineAgentRegistry = new AgentRegistry()
+outlineAgentRegistry.register(new OutlinerAgent({}))
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -259,7 +271,34 @@ void app.whenReady().then(async () => {
         return (current.pipeline.runtimeState() as any)?.stagedOutlines ?? []
       }
       return []
-    }
+    },
+    runAgent: async (name, bookId, input, signal) => {
+      const def = providerStore.getDefaultLLM()
+      if (!def) {
+        throw new Error('outline:run-outliner: no active provider configured')
+      }
+      const runtime = pipelineHost.buildAgentRuntime(pipelineHost.bus)
+      const ctx: AgentContext = {
+        runtime,
+        bus: pipelineHost.bus,
+        bookId,
+        chapter: 0,
+        stage: 'idle',
+        route: {
+          matched: false,
+          provider: def.provider.id,
+          model: def.model.slug,
+          temperature: def.provider.temperature,
+          ...(def.provider.maxTokens !== undefined
+            ? { maxTokens: def.provider.maxTokens }
+            : {}),
+        },
+        ...(signal ? { signal } : {}),
+      }
+      const handler = outlineAgentRegistry.require(name)
+      const output = await handler.invoke(input, ctx)
+      return output as DraftProposal
+    },
   })
   wireScratchpadHandlers({
     getBookRoot: (bookId) => {
