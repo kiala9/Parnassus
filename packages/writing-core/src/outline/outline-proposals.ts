@@ -294,3 +294,48 @@ export function addProposal(
     ),
   );
 }
+
+export function resolveProposal(
+  document: OutlineDocument,
+  proposalId: string,
+  resolution: "rejected" | "cancelled",
+  expectedVersion: number,
+): OutlineDocument {
+  if (document.version !== expectedVersion) {
+    throw new Error(`Version mismatch: expected ${expectedVersion}, got ${document.version}`);
+  }
+
+  const proposal = document.proposals[proposalId];
+  if (!proposal) {
+    throw new Error(`Proposal not found: ${proposalId}`);
+  }
+
+  if (proposal.status !== "pending") {
+    throw new Error(`Proposal ${proposalId} is already ${proposal.status}`);
+  }
+
+  const now = timestampAfter(document.updatedAt);
+  const updatedProposal: OutlinerProposal = {
+    ...proposal,
+    status: "resolved",
+    resolution,
+    resolvedAt: now,
+    items: proposal.items.map((item) => ({
+      ...item,
+      status: item.status === "pending" ? "skipped" : item.status,
+    })),
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        proposals: {
+          ...document.proposals,
+          [proposalId]: updatedProposal,
+        },
+      },
+      now,
+    ),
+  );
+}

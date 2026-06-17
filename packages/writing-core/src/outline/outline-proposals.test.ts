@@ -4,7 +4,7 @@ import type { DraftProposal, OutlineDocument } from "@muses/writing-contracts";
 
 import { createEmptyOutlineDocument } from "./outline-defaults.js";
 import { createNode } from "./outline-manager.js";
-import { addProposal } from "./outline-proposals.js";
+import { addProposal, resolveProposal } from "./outline-proposals.js";
 
 function makeChapterInput(title: string, pipelineChapter?: number) {
   return {
@@ -291,5 +291,49 @@ describe("addProposal", () => {
 
     addProposal(doc, draft, "cold-start", doc.version);
     expect(Object.keys(doc.proposals).length).toBe(originalProposalCount);
+  });
+});
+
+describe("resolveProposal", () => {
+  function docWithProposal() {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [
+        { agentItemId: "a1", kind: "create", patch: {}, reason: "r", destructive: false, dependsOn: [] },
+        { agentItemId: "a2", kind: "create", patch: {}, reason: "r", destructive: false, dependsOn: [] },
+      ],
+    };
+    return addProposal(doc, draft, "cold-start", doc.version);
+  }
+
+  it("sets status to resolved and resolution to rejected", () => {
+    const doc = docWithProposal();
+    const proposalId = Object.keys(doc.proposals)[0];
+    const updated = resolveProposal(doc, proposalId, "rejected", doc.version);
+    const proposal = updated.proposals[proposalId];
+
+    expect(proposal.status).toBe("resolved");
+    expect(proposal.resolution).toBe("rejected");
+    expect(proposal.resolvedAt).toBeTruthy();
+    expect(proposal.items.every((item) => item.status === "skipped")).toBe(true);
+    expectValidDocument(updated);
+  });
+
+  it("rejects with wrong expectedVersion", () => {
+    const doc = docWithProposal();
+    const proposalId = Object.keys(doc.proposals)[0];
+    expect(() => resolveProposal(doc, proposalId, "rejected", doc.version - 1)).toThrow();
+  });
+
+  it("throws for non-existent proposal", () => {
+    const doc = docWithProposal();
+    expect(() => resolveProposal(doc, "nonexistent", "rejected", doc.version)).toThrow();
+  });
+
+  it("throws for already-resolved proposal", () => {
+    const doc = docWithProposal();
+    const proposalId = Object.keys(doc.proposals)[0];
+    const resolved = resolveProposal(doc, proposalId, "rejected", doc.version);
+    expect(() => resolveProposal(resolved, proposalId, "cancelled", resolved.version)).toThrow();
   });
 });
