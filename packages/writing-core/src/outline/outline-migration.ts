@@ -182,16 +182,28 @@ async function readLegacyChapterMetadata(chapterPath: string): Promise<LegacyCha
   }
 }
 
-async function readChapterText(chapterPath: string): Promise<string | null> {
+type ChapterTextRead = { exists: boolean; body: string | null };
+
+// Existence and readability are separated on purpose: pre-Fix-A legacy
+// migration treated stat().isFile() === true as the completion signal,
+// so a chapter whose text.md exists but cannot be read at this moment
+// (permission, lock, race) must still migrate as completed even though
+// no derived wordCount is possible. The body=null branch encodes that.
+async function readChapterText(chapterPath: string): Promise<ChapterTextRead> {
+  const textPath = join(chapterPath, "text.md");
+  let info;
   try {
-    const textPath = join(chapterPath, "text.md");
-    const info = await stat(textPath);
-    if (!info.isFile()) {
-      return null;
-    }
-    return await readFile(textPath, "utf-8");
+    info = await stat(textPath);
   } catch {
-    return null;
+    return { exists: false, body: null };
+  }
+  if (!info.isFile()) {
+    return { exists: false, body: null };
+  }
+  try {
+    return { exists: true, body: await readFile(textPath, "utf-8") };
+  } catch {
+    return { exists: true, body: null };
   }
 }
 
@@ -241,12 +253,15 @@ async function readLegacyChapters(bookRoot: string): Promise<LegacyChapterEntry[
     const absPath = join(chaptersDir, entry.name);
     const metadata = await readLegacyChapterMetadata(absPath);
     const text = await readChapterText(absPath);
-    const hasText = text !== null;
+    const hasText = text.exists;
     // Authoritative source: a valid meta.json wordCount. If meta lacks
-    // one (legacy/corrupt shape) but text.md exists, derive the count
-    // from the prose body. If neither is present the downstream node
-    // builder zeroes wordCount via the !hasText branch.
-    const derivedWordCount = text !== null ? countLegacyChapterWords(text) : undefined;
+    // one (legacy/corrupt shape) and text.md was actually read, derive
+    // the count from the prose body. If the file exists but couldn't
+    // be read, hasText stays true (legacy completion signal) and the
+    // downstream node builder falls back to wordCount 0 because
+    // metadata.wordCount is undefined and no derivation is possible.
+    const derivedWordCount =
+      text.body !== null ? countLegacyChapterWords(text.body) : undefined;
     const effectiveWordCount = metadata.wordCount ?? derivedWordCount;
     chapterEntries.push({
       chapter,

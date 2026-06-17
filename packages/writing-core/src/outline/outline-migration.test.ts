@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -269,6 +269,45 @@ describe("migrateFromLegacy", () => {
 
     expect(chapter.wordCount).toBe(4);
   });
+
+  // bela #448/#452 review finding: keep stat-based existence and
+  // read-success separate. When text.md exists per stat but cannot be
+  // read at this moment (permission, lock, race), preserve the legacy
+  // "file exists => completed" signal and just skip derivation. Old
+  // hasChapterText only statted, so the prior behavior was completed
+  // with whatever meta.wordCount or 0 — we must not regress that.
+  // Skipped if running as root because chmod 000 doesn't restrict
+  // root reads, which would defeat the simulation.
+  const skipAsRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  it.skipIf(skipAsRoot)(
+    "preserves completed status with wordCount 0 when text.md exists but is unreadable",
+    async () => {
+      const chaptersDir = join(tempDir, ".swarm", "chapters");
+      await mkdir(join(chaptersDir, "0001"), { recursive: true });
+      await writeFile(
+        join(chaptersDir, "0001", "meta.json"),
+        JSON.stringify({ title: "Locked chapter" }),
+      );
+      const textPath = join(chaptersDir, "0001", "text.md");
+      await writeFile(textPath, "some completed prose 一二三");
+      // Strip all read permission so readFile EACCES while stat still
+      // succeeds. WSL /tmp (ext4) honors this for non-root users.
+      await chmod(textPath, 0);
+
+      try {
+        const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", []);
+        const [chapter] = getChapters(document);
+        // File existed per stat → preserve legacy completion signal.
+        expect(chapter.contentStatus).toBe("completed");
+        // Couldn't read body → derivation skipped, meta lacks
+        // wordCount → 0. Matches pre-Fix-A behavior for this edge.
+        expect(chapter.wordCount).toBe(0);
+      } finally {
+        // Restore perms so afterEach rm can clean up cleanly.
+        await chmod(textPath, 0o644);
+      }
+    },
+  );
 
   it("rejects when the chapters path exists but is not a directory", async () => {
     await mkdir(join(tempDir, ".swarm"), { recursive: true });
