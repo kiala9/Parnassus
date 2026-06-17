@@ -218,7 +218,14 @@ export function TimelineView({
         {visibleCards.map((card) => {
           const node = doc.nodes[card.nodeId]
           if (!node) return null
-          const visual = deriveNodeVisualState(node, state.pinnedNodeId)
+          // Pass the full impacts record so deriveNodeVisualState can
+          // compute the cascade badge (guardrail #10). The function
+          // filters by affectedNodeId + reviewedAt==null internally.
+          const visual = deriveNodeVisualState(
+            node,
+            state.pinnedNodeId,
+            Object.values(doc.proposalImpacts),
+          )
           const dimmed = state.pinnedNodeId != null && state.pinnedNodeId !== card.nodeId
           const isEdit = state.mode === 'edit'
           return (
@@ -243,6 +250,36 @@ export function TimelineView({
                 if (!state.pinnedNodeId) setHoverNodeId(null)
               }}
             >
+              {visual.cascadeAffected && (
+                <button
+                  type="button"
+                  className="ow-cascade-badge"
+                  data-testid={`ow-cascade-badge-${card.nodeId}`}
+                  title={`本节点受 ${visual.impactCount} 个级联影响 — 点击确认`}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    // Acknowledge all un-acked impacts targeting this
+                    // node (tuna N1: batch operation). The IPC is per-
+                    // impact-id; we fire one call per impact. A real
+                    // batch endpoint could fold these, but the current
+                    // contract is per-id so we iterate.
+                    const impacts = Object.values(doc.proposalImpacts).filter(
+                      (imp) =>
+                        imp.affectedNodeId === card.nodeId &&
+                        imp.reviewedAt == null,
+                    )
+                    for (const imp of impacts) {
+                      void window.muses?.outline.acknowledgeImpact({
+                        bookId,
+                        impactId: imp.id,
+                        expectedVersion: doc.version,
+                      })
+                    }
+                  }}
+                >
+                  ⚠
+                </button>
+              )}
               {isEdit && (
                 <span
                   className={`ow-ch-provenance ${node.provenance.source}`}
@@ -332,48 +369,93 @@ export function TimelineView({
         />
 
         {state.mode === 'edit' &&
-          activeProposals.map((proposal) => {
-            const item = proposal.items[0]
-            if (!item) return null
-            const targetCard = item.targetNodeId
-              ? layout.cards.find((c) => c.nodeId === item.targetNodeId)
-              : null
-            // Fallback for create kinds (no targetNodeId): anchor at the
-            // add-button slot. spineY - cardHeight/2 lifts the anchor to
-            // roughly card-row center; the same final formula then
-            // floats the ghost above the spine like target-bound ghosts.
-            const ghostX = targetCard?.x ?? layout.addButtonX
-            const ghostTop = targetCard?.top ?? viewport.spineY - viewport.cardHeight / 2
+          // Guardrail #5 (tuna): render ALL proposal items, not just
+          // items[0]. A proposal can carry multiple create/update/delete
+          // ops and each needs its own ghost so the author sees the full
+          // intent. Old items[0] render silently dropped ops 2..N, which
+          // mismatched the StagedReviewPanel's per-item consent surface.
+          activeProposals.flatMap((proposal) =>
+            proposal.items.map((item) => {
+              const targetCard = item.targetNodeId
+                ? layout.cards.find((c) => c.nodeId === item.targetNodeId)
+                : null
 
-            // Viewport-cull ghosts the same way visible cards are
-            // culled. Without this a 30-proposal book inflates the DOM
-            // with ghosts at scrollX-distant addresses; matches the
-            // TimelineSpine guardrail #8 contract for cards.
-            const buffer = viewport.cardSpacing * viewport.buffer
-            const inViewport =
-              ghostX + viewport.cardWidth / 2 >= scrollX - buffer &&
-              ghostX - viewport.cardWidth / 2 <= scrollX + viewportWidth + buffer
-            if (!inViewport) return null
+              // A2 fix (tuna): create-kind items have no targetNodeId —
+              // anchor them at their parent's add-slot, not the global
+              // addButtonX. patch.parentId tells us which volume the new
+              // node lands under; cold-start (parentId=root/undefined)
+              // uses the root add-slot, volume-expand uses that volume's
+              // last-chapter position so the ghost floats above where
+              // the new chapter will appear.
+              let ghostX: number
+              let ghostTop: number
+              if (targetCard) {
+                ghostX = targetCard.x
+                ghostTop = targetCard.top
+              } else if (item.kind === 'create') {
+                const rawParentId =
+                  typeof (item.patch as { parentId?: unknown }).parentId === 'string'
+                    ? ((item.patch as { parentId: string }).parentId)
+                    : undefined
+                // Resolve a temp: parent ref — but at render time we
+                // only have real node ids (temp refs are resolved during
+                // apply, not before). If the parent is a temp ref we
+                // fall back to root; the ghost is approximate anyway.
+                const parentId =
+                  rawParentId && !rawParentId.startsWith('temp:')
+                    ? rawParentId
+                    : doc.rootId
+                const parentVolume = doc.nodes[parentId]
+                // Find the volume's layout slot to anchor at its add
+                // position. If the parent is root or unknown, use the
+                // global add-button slot (cold-start default).
+                const volLayout = layout.volumes.find(
+                  (v) => v.volumeId === parentId,
+                )
+                if (parentVolume?.type === 'volume' && volLayout) {
+                  // Anchor near the volume's label x — the add-slot for
+                  // chapters under this volume sits around there.
+                  ghostX = volLayout.labelX
+                  ghostTop = viewport.spineY - viewport.cardHeight / 2
+                } else {
+                  ghostX = layout.addButtonX
+                  ghostTop = viewport.spineY - viewport.cardHeight / 2
+                }
+              } else {
+                ghostX = layout.addButtonX
+                ghostTop = viewport.spineY - viewport.cardHeight / 2
+              }
 
-            // Clamp negative tops: above-row cards (top close to 0)
-            // would compute to a negative final top once we subtract
-            // cardHeight + 20 to float the ghost above. 8px keeps the
-            // ghost peeking inside the stage edge instead of clipping.
-            const finalTop = Math.max(8, ghostTop - viewport.cardHeight - 20)
+              // Viewport-cull ghosts the same way visible cards are
+              // culled. Without this a 30-proposal book inflates the DOM
+              // with ghosts at scrollX-distant addresses; matches the
+              // TimelineSpine guardrail #8 contract for cards.
+              const buffer = viewport.cardSpacing * viewport.buffer
+              const inViewport =
+                ghostX + viewport.cardWidth / 2 >= scrollX - buffer &&
+                ghostX - viewport.cardWidth / 2 <= scrollX + viewportWidth + buffer
+              if (!inViewport) return null
 
-            return (
-              <GhostOverlay
-                key={proposal.id}
-                proposalId={proposal.id}
-                item={item}
-                x={ghostX}
-                top={finalTop}
-                width={viewport.cardWidth}
-                height={viewport.cardHeight}
-                onOpenReview={(pid) => onOpenReview?.(pid)}
-              />
-            )
-          })}
+              // Clamp negative tops: above-row cards (top close to 0)
+              // would compute to a negative final top once we subtract
+              // cardHeight + 20 to float the ghost above. 8px keeps the
+              // ghost peeking inside the stage edge instead of clipping.
+              const finalTop = Math.max(8, ghostTop - viewport.cardHeight - 20)
+
+              return (
+                <GhostOverlay
+                  key={`${proposal.id}:${item.id}`}
+                  proposalId={proposal.id}
+                  item={item}
+                  x={ghostX}
+                  top={finalTop}
+                  width={viewport.cardWidth}
+                  height={viewport.cardHeight}
+                  onOpenReview={onOpenReview}
+                />
+              )
+            }),
+          )}
 
         {(() => {
           if (state.pinnedNodeId || !hoverNodeId) return null

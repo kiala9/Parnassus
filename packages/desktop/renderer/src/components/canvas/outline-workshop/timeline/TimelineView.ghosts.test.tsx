@@ -175,7 +175,7 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
     expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
   })
 
-  it('ghost click is a no-op (no throw) when onOpenReview is not wired', () => {
+  it('ghost degrades to non-interactive indicator when onOpenReview is not wired (dead-control guard)', () => {
     const { container, getByTestId } = render(
       <WorkshopProvider>
         <ModeSwitch to="edit" />
@@ -186,11 +186,13 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
       fireEvent.click(getByTestId('set-mode-edit'))
     })
     const firstGhost = container.querySelector('.ow-ghost') as HTMLElement
-    expect(() => {
-      act(() => {
-        fireEvent.click(firstGhost)
-      })
-    }).not.toThrow()
+    // No onOpenReview prop -> ghost is a non-interactive indicator:
+    // role=region (not button), no tabIndex, no 点击审查 hint.
+    expect(firstGhost.getAttribute('role')).toBe('region')
+    expect(firstGhost.tabIndex).toBe(-1)
+    expect(firstGhost.querySelector('.ow-ghost-open-hint')).toBeNull()
+    expect(firstGhost.className).toContain('static')
+    // Ghost count unchanged — indicator still shows the AI intent.
     expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
   })
 

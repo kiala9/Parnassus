@@ -126,7 +126,7 @@ describe('GhostOverlay (degraded — opens StagedReviewPanel)', () => {
     }
   })
 
-  it('shows a click-to-review hint affordance', () => {
+  it('shows a click-to-review hint affordance when interactive', () => {
     render(
       <GhostOverlay
         {...baseProps}
@@ -135,5 +135,24 @@ describe('GhostOverlay (degraded — opens StagedReviewPanel)', () => {
       />,
     )
     expect(screen.getByText('点击审查')).toBeTruthy()
+  })
+
+  it('degrades to non-interactive indicator when onOpenReview is omitted (dead-control guard)', () => {
+    const { container } = render(
+      <GhostOverlay
+        {...baseProps}
+        item={makeItem('create')}
+      />,
+    )
+    const ghost = container.querySelector('.ow-ghost') as HTMLElement
+    // Non-interactive: role=region, no tabIndex, no click hint.
+    expect(ghost.getAttribute('role')).toBe('region')
+    expect(ghost.tabIndex).toBe(-1)
+    expect(screen.queryByText('点击审查')).toBeNull()
+    expect(ghost.className).toContain('static')
+    // Click does nothing (no handler wired).
+    expect(() => {
+      fireEvent.click(ghost)
+    }).not.toThrow()
   })
 })
