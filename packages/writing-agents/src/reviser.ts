@@ -204,6 +204,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
         chapterNumber: input.chapterNumber,
         chapterTitle: input.chapterTitle,
         ...(input.chapterMemo !== undefined ? { chapterMemo: input.chapterMemo } : {}),
+        ...(input.tasteSpec !== undefined ? { tasteSpec: input.tasteSpec } : {}),
       },
       stripContinuationFromContext(ctx),
     );

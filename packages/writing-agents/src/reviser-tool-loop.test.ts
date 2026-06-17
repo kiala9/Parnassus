@@ -312,6 +312,26 @@ describe("runReviserToolLoop", () => {
     expect(requests[0]!.messages).toHaveLength(2);
     expect(requests[0]!.messages.some((m) => m.content.includes("上次中断"))).toBe(false);
   });
+
+  it("renders tasteSpec into the tool-loop user message without changing the system prompt", async () => {
+    const { ctx, requests } = buildHarness([{ toolCalls: [finishCall("c1")] }]);
+    const tasteSpec = "[taste·必须] 禁用塑料热血词（禁用：燃爆、炸裂）";
+
+    await runReviserToolLoop({ ...buildInput(), tasteSpec }, ctx);
+
+    expect(requests[0]!.messages[0]!.content).not.toContain(tasteSpec);
+    expect(requests[0]!.messages[1]!.content).toContain("## 用户口味规则（去AI味，改稿时必须遵守）");
+    expect(requests[0]!.messages[1]!.content).toContain(tasteSpec);
+  });
+
+  it("keeps the tool-loop user message unchanged when tasteSpec is omitted", async () => {
+    const { ctx, requests } = buildHarness([{ toolCalls: [finishCall("c1")] }]);
+
+    await runReviserToolLoop(buildInput(), ctx);
+
+    expect(requests[0]!.messages[1]!.content).not.toContain("用户口味规则");
+    expect(requests[0]!.messages[1]!.content).not.toContain("taste·必须");
+  });
 });
 
 describe("runReviserToolLoop — conversation fidelity (anti duplicate-insert)", () => {

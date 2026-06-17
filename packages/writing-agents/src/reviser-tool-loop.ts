@@ -36,6 +36,7 @@ export interface ReviserToolLoopInput {
   readonly chapterNumber: number;
   readonly chapterTitle: string;
   readonly chapterMemo?: string;
+  readonly tasteSpec?: string;
 }
 
 export interface ReviserToolLoopBounds {
@@ -336,6 +337,7 @@ function buildToolLoopUserMessage(
   if (input.chapterMemo) {
     lines.push("", "## 章节备忘（参考，不得改写它）", input.chapterMemo);
   }
+  appendTasteSpec(lines, input.tasteSpec);
   lines.push(
     "",
     "## 草稿初始 revision（第一次编辑的 baselineRevision）",
@@ -347,6 +349,16 @@ function buildToolLoopUserMessage(
     "通过工具完成修改，最后调用 finish_revision。不要输出任何正文或解释。",
   );
   return lines.join("\n");
+}
+
+function appendTasteSpec(lines: string[], tasteSpec: string | undefined): void {
+  const spec = tasteSpec?.trim();
+  if (!spec) return;
+  lines.push(
+    "",
+    "## 用户口味规则（去AI味，改稿时必须遵守）",
+    spec,
+  );
 }
 
 function formatIssues(issues: ReadonlyArray<AuditIssue>): string {
