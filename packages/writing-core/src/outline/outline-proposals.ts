@@ -12,7 +12,7 @@ import type {
   ReviewState,
 } from "@muses/writing-contracts";
 
-import { stamp, timestampAfter, validate } from "./outline-manager.js";
+import { collectSubtreeIds, stamp, timestampAfter, validate } from "./outline-manager.js";
 
 export type ApplyItemResult = {
   itemId: string;
@@ -321,4 +321,141 @@ export function resolveProposal(
       now,
     ),
   );
+}
+
+function buildImpact(
+  sourceProposalId: string | undefined,
+  sourceNodeId: string | undefined,
+  affectedNodeId: string,
+  now: string,
+) {
+  const impactId = randomUUID();
+  return {
+    impactId,
+    impact: {
+      id: impactId,
+      sourceProposalId: sourceProposalId ?? "",
+      sourceNodeId: sourceNodeId ?? "",
+      affectedNodeId,
+      severity: "needs-review" as const,
+      reason: "Upstream outline changed",
+      createdAt: now,
+    },
+  };
+}
+
+export function cascadeMarkStaleRaw(
+  document: OutlineDocument,
+  changedNodeIds: string[],
+  sourceProposalId?: string,
+): CascadeResult {
+  const changedSet = new Set(changedNodeIds);
+  const downstreamIds = new Set<string>();
+
+  for (const changedId of changedNodeIds) {
+    const subtreeIds = collectSubtreeIds(document, changedId);
+    for (const id of subtreeIds) {
+      if (id !== changedId) {
+        downstreamIds.add(id);
+      }
+    }
+  }
+
+  const now = timestampAfter(document.updatedAt);
+  const staledPlans: CascadeResult["cascadeDelta"]["staledPlans"] = [];
+  let plans = { ...document.plans };
+  for (const [planId, plan] of Object.entries(plans)) {
+    if (changedSet.has(plan.nodeId) && (plan.status === "draft" || plan.status === "approved")) {
+      staledPlans.push({ planId, priorStatus: plan.status });
+      plans[planId] = { ...plan, status: "stale", updatedAt: now };
+    }
+  }
+
+  if (downstreamIds.size === 0 && staledPlans.length === 0) {
+    return {
+      document,
+      impactSet: [],
+      cascadeDelta: { staledNodes: [], staledPlans: [], addedImpactIds: [] },
+    };
+  }
+
+  if (downstreamIds.size === 0) {
+    return {
+      document: { ...document, plans },
+      impactSet: [],
+      cascadeDelta: { staledNodes: [], staledPlans, addedImpactIds: [] },
+    };
+  }
+
+  const staledNodes: CascadeResult["cascadeDelta"]["staledNodes"] = [];
+  const addedImpactIds: string[] = [];
+  let nodes = { ...document.nodes };
+  let proposalImpacts = { ...document.proposalImpacts };
+
+  for (const nodeId of downstreamIds) {
+    const node = nodes[nodeId];
+    if (!node) {
+      continue;
+    }
+
+    const { reviewState } = node.synopsis;
+    const { contentStatus } = node;
+
+    if (contentStatus === "drafted" || contentStatus === "revised" || contentStatus === "completed") {
+      const { impactId, impact } = buildImpact(sourceProposalId, changedNodeIds[0], nodeId, now);
+      proposalImpacts = { ...proposalImpacts, [impactId]: impact };
+      addedImpactIds.push(impactId);
+      continue;
+    }
+
+    if (reviewState === "certified") {
+      const { impactId, impact } = buildImpact(sourceProposalId, changedNodeIds[0], nodeId, now);
+      proposalImpacts = { ...proposalImpacts, [impactId]: impact };
+      addedImpactIds.push(impactId);
+      continue;
+    }
+
+    if (reviewState === "ai_draft") {
+      staledNodes.push({ nodeId, priorReviewState: reviewState, priorVersion: node.version });
+      nodes = {
+        ...nodes,
+        [nodeId]: {
+          ...node,
+          synopsis: { ...node.synopsis, reviewState: "stale" },
+          version: node.version + 1,
+          updatedAt: now,
+        },
+      };
+      continue;
+    }
+
+    if (reviewState === "human_draft" || reviewState === "edited") {
+      const { impactId, impact } = buildImpact(sourceProposalId, changedNodeIds[0], nodeId, now);
+      proposalImpacts = { ...proposalImpacts, [impactId]: impact };
+      addedImpactIds.push(impactId);
+    }
+  }
+
+  return {
+    document: { ...document, nodes, plans, proposalImpacts },
+    impactSet: addedImpactIds,
+    cascadeDelta: { staledNodes, staledPlans, addedImpactIds },
+  };
+}
+
+export function cascadeMarkStale(
+  document: OutlineDocument,
+  changedNodeIds: string[],
+  sourceProposalId?: string,
+): CascadeResult {
+  const result = cascadeMarkStaleRaw(document, changedNodeIds, sourceProposalId);
+  if (result.document === document) {
+    return result;
+  }
+
+  const now = timestampAfter(document.updatedAt);
+  return {
+    ...result,
+    document: validate(stamp(result.document, now)),
+  };
 }

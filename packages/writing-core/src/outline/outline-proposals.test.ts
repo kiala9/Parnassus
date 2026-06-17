@@ -3,8 +3,8 @@ import { OutlineDocumentSchema } from "@muses/writing-contracts";
 import type { DraftProposal, OutlineDocument } from "@muses/writing-contracts";
 
 import { createEmptyOutlineDocument } from "./outline-defaults.js";
-import { createNode } from "./outline-manager.js";
-import { addProposal, resolveProposal } from "./outline-proposals.js";
+import { addPlan, createNode } from "./outline-manager.js";
+import { addProposal, cascadeMarkStale, resolveProposal } from "./outline-proposals.js";
 
 function makeChapterInput(title: string, pipelineChapter?: number) {
   return {
@@ -442,5 +442,164 @@ describe("resolveProposal", () => {
     const proposalId = Object.keys(doc.proposals)[0];
     const resolved = resolveProposal(doc, proposalId, "rejected", doc.version);
     expect(() => resolveProposal(resolved, proposalId, "cancelled", resolved.version)).toThrow();
+  });
+});
+
+describe("cascadeMarkStale", () => {
+  function makeDocWithTree() {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+    doc = createNode(doc, doc.rootId, {
+      type: "volume",
+      version: 0,
+      title: "Vol 1",
+      synopsis: {
+        synopsisTemplate: "volume-default",
+        summary: "",
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: "human_draft",
+      },
+      contentStatus: "planned",
+      provenance: { source: "human" },
+      children: [],
+      wordCount: 0,
+    });
+    const volId = Object.values(doc.nodes).find((node) => node.type === "volume")?.id;
+    if (!volId) {
+      throw new Error("Expected volume");
+    }
+
+    doc = createNode(doc, volId, makeChapterInput("Ch1", 1));
+    const ch1Id = getOnlyChapterId(doc);
+    doc = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        [ch1Id]: {
+          ...doc.nodes[ch1Id],
+          synopsis: { ...doc.nodes[ch1Id].synopsis, reviewState: "ai_draft" },
+        },
+      },
+    };
+    return { doc, volId, ch1Id };
+  }
+
+  function addTestPlan(doc: OutlineDocument, nodeId: string, status: "draft" | "approved" | "consumed") {
+    return addPlan(doc, nodeId, {
+      nodeId,
+      memo: "test",
+      goal: "test",
+      threadRefs: [],
+      status,
+      derivedFromNodeVersion: 0,
+      resolvedCodexSnapshot: {},
+      usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+      source: "planner",
+    });
+  }
+
+  function getPlanIdForNode(doc: OutlineDocument, nodeId: string): string {
+    const planId = Object.keys(doc.plans).find((id) => doc.plans[id].nodeId === nodeId);
+    if (!planId) {
+      throw new Error(`Expected plan for node ${nodeId}`);
+    }
+    return planId;
+  }
+
+  it("auto-stales ai_draft descendants", () => {
+    const { doc, volId, ch1Id } = makeDocWithTree();
+    const result = cascadeMarkStale(doc, [volId]);
+
+    const ch1 = result.document.nodes[ch1Id];
+    expect(ch1.synopsis.reviewState).toBe("stale");
+    expect(result.cascadeDelta.staledNodes).toContainEqual(
+      expect.objectContaining({ nodeId: ch1Id, priorReviewState: "ai_draft" }),
+    );
+  });
+
+  it("does NOT auto-stale certified descendants, badge only", () => {
+    let { doc, volId, ch1Id } = makeDocWithTree();
+    doc = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        [ch1Id]: {
+          ...doc.nodes[ch1Id],
+          synopsis: { ...doc.nodes[ch1Id].synopsis, reviewState: "certified" },
+        },
+      },
+    };
+
+    const result = cascadeMarkStale(doc, [volId]);
+
+    expect(result.document.nodes[ch1Id].synopsis.reviewState).toBe("certified");
+    expect(result.impactSet).toEqual(expect.arrayContaining([expect.any(String)]));
+    const impacts = Object.values(result.document.proposalImpacts);
+    expect(impacts.some((impact) => impact.affectedNodeId === ch1Id && impact.severity === "needs-review")).toBe(true);
+  });
+
+  it("does NOT auto-stale nodes with written content, badge only", () => {
+    let { doc, volId, ch1Id } = makeDocWithTree();
+    doc = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        [ch1Id]: {
+          ...doc.nodes[ch1Id],
+          contentStatus: "drafted",
+          synopsis: { ...doc.nodes[ch1Id].synopsis, reviewState: "ai_draft" },
+        },
+      },
+    };
+
+    const result = cascadeMarkStale(doc, [volId]);
+
+    expect(result.document.nodes[ch1Id].synopsis.reviewState).toBe("ai_draft");
+    const impacts = Object.values(result.document.proposalImpacts);
+    expect(impacts.some((impact) => impact.affectedNodeId === ch1Id && impact.severity === "needs-review")).toBe(true);
+  });
+
+  it("single version bump for batch cascade", () => {
+    const { doc, volId } = makeDocWithTree();
+    const result = cascadeMarkStale(doc, [volId]);
+    expect(result.document.version).toBe(doc.version + 1);
+  });
+
+  it("returns empty delta when no downstream nodes and no plans", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const result = cascadeMarkStale(doc, [doc.rootId]);
+    expect(result.cascadeDelta.staledNodes).toHaveLength(0);
+    expect(result.cascadeDelta.staledPlans).toHaveLength(0);
+    expect(result.impactSet).toHaveLength(0);
+  });
+
+  it("stales draft plan on changed leaf node with no descendants", () => {
+    let { doc, ch1Id } = makeDocWithTree();
+    doc = addTestPlan(doc, ch1Id, "draft");
+    const planId = getPlanIdForNode(doc, ch1Id);
+
+    const result = cascadeMarkStale(doc, [ch1Id]);
+
+    expect(result.cascadeDelta.staledPlans).toContainEqual(expect.objectContaining({ planId, priorStatus: "draft" }));
+    expect(result.document.plans[planId].status).toBe("stale");
+  });
+
+  it("stales approved plan on changed leaf node", () => {
+    let { doc, ch1Id } = makeDocWithTree();
+    doc = addTestPlan(doc, ch1Id, "approved");
+    const planId = getPlanIdForNode(doc, ch1Id);
+
+    const result = cascadeMarkStale(doc, [ch1Id]);
+    expect(result.document.plans[planId].status).toBe("stale");
+  });
+
+  it("does NOT stale consumed plan", () => {
+    let { doc, ch1Id } = makeDocWithTree();
+    doc = addTestPlan(doc, ch1Id, "consumed");
+    const planId = getPlanIdForNode(doc, ch1Id);
+
+    const result = cascadeMarkStale(doc, [ch1Id]);
+    expect(result.document.plans[planId].status).toBe("consumed");
+    expect(result.cascadeDelta.staledPlans).toHaveLength(0);
   });
 });
