@@ -1,0 +1,345 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { render, fireEvent, screen, cleanup, act, waitFor } from '@testing-library/react'
+import { WorkshopScreen, __testing } from './WorkshopScreen.js'
+import type {
+  OutlineDocument,
+  OutlineNode,
+  OutlinerProposal,
+} from '@muses/writing-contracts'
+
+const { isRootEmpty } = __testing
+
+const now = '2026-01-01T00:00:00Z'
+
+// Mock the hooks so we control doc + running state without spinning up
+// the real useOutline/useScratchpad/useOutlinerRun IPC chains.
+const mockUseOutline = vi.fn()
+const mockUseScratchpad = vi.fn()
+const mockUseOutlinerRun = vi.fn()
+
+vi.mock('./hooks/useOutline.js', () => ({
+  useOutline: (bookId: string) => mockUseOutline(bookId),
+}))
+vi.mock('./hooks/useScratchpad.js', () => ({
+  useScratchpad: () => mockUseScratchpad(),
+}))
+vi.mock('./hooks/useOutlinerRun.js', () => ({
+  useOutlinerRun: (bookId: string, version: number) => mockUseOutlinerRun(bookId, version),
+}))
+
+// Mock TimelineView + KanbanView to keep jsdom happy (ResizeObserver etc.)
+// and to let us assert what props WorkshopScreen threads through.
+// Typing mockTimelineView with a props arg so mock.calls[N][0] is typed.
+type TimelineViewProps = {
+  onOpenReview?: (id: string) => void
+  onExpandVolumeWithAI?: (volumeId: string) => void
+  onAddChapterAI?: () => void
+}
+const mockTimelineView = vi.fn<(props: TimelineViewProps) => null>(() => null)
+vi.mock('./timeline/TimelineView.js', () => ({
+  TimelineView: (props: TimelineViewProps) => mockTimelineView(props),
+}))
+vi.mock('./kanban/KanbanView.js', () => ({
+  KanbanView: () => <div data-testid="kanban-view" />,
+}))
+vi.mock('./scratchpad/ScratchpadDrawer.js', () => ({
+  ScratchpadDrawer: () => null,
+}))
+vi.mock('./workshop-dirty-registry.js', () => ({
+  runWorkshopDirtyGuard: vi.fn(async () => true),
+  registerWorkshopDirtyGuard: vi.fn(() => vi.fn()),
+}))
+
+function makeRoot(overrides: Partial<OutlineNode> = {}): OutlineNode {
+  return {
+    id: 'root',
+    type: 'book',
+    version: 0,
+    title: 'Book',
+    synopsis: {
+      synopsisTemplate: 'book-default',
+      summary: '',
+      beats: [],
+      constraints: { mustInclude: [], mustAvoid: [] },
+      reviewState: 'human_draft',
+    },
+    contentStatus: 'planned',
+    provenance: { source: 'human' },
+    children: [],
+    wordCount: 0,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  } as OutlineNode
+}
+
+function makeDoc(
+  rootChildren: string[] = [],
+  rest: { nodes?: Record<string, OutlineNode>; proposals?: Record<string, OutlinerProposal> } = {},
+): OutlineDocument {
+  return {
+    schemaVersion: 1,
+    bookId: 'b1',
+    version: 0,
+    rootId: 'root',
+    nodes: {
+      root: makeRoot({ children: rootChildren }),
+      ...rest.nodes,
+    },
+    plans: {},
+    certifications: {},
+    proposals: rest.proposals ?? {},
+    transactionJournals: {},
+    proposalImpacts: {},
+    codexLinks: {},
+    synopsisTemplates: {},
+    createdAt: now,
+    updatedAt: now,
+  } as OutlineDocument
+}
+
+function makeRunHandlers(overrides: { isRunning?: boolean; error?: string | null } = {}) {
+  return {
+    isRunning: overrides.isRunning ?? false,
+    runId: overrides.isRunning ? 'run-1' : null,
+    error: overrides.error ?? null,
+    startRun: vi.fn(),
+    cancelRun: vi.fn(),
+  }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mockUseOutline.mockReturnValue({
+    doc: makeDoc(),
+    loading: false,
+    error: null,
+    reload: vi.fn(),
+  })
+  mockUseScratchpad.mockReturnValue({
+    notes: '',
+    loading: false,
+    setNotes: vi.fn(),
+  })
+  mockUseOutlinerRun.mockReturnValue(makeRunHandlers())
+})
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('WorkshopScreen T6 — wiring', () => {
+  it('empty outline (root.children.length === 0) renders SeedPanel, not 大纲为空', () => {
+    mockUseOutline.mockReturnValue({
+      doc: makeDoc([]), // root has no children
+      loading: false,
+      error: null,
+      reload: vi.fn(),
+    })
+    render(
+      <WorkshopScreen
+        bookId="b1"
+        bookTitle="Test"
+        genre="玄幻"
+        hasStoryFrame={false}
+      />,
+    )
+    expect(screen.getByTestId('ow-seed-panel')).toBeTruthy()
+    // Old dead-end message is gone.
+    expect(screen.queryByText('大纲为空')).toBeNull()
+  })
+
+  it('non-empty outline does NOT render SeedPanel (B2 fix — cold-start produces volumes)', () => {
+    // A doc with a volume but no chapters is NOT empty — SeedPanel
+    // must hide once the first volume lands, or it re-shows after
+    // cold-start completes.
+    const doc = makeDoc(['vol1'], {
+      nodes: {
+        vol1: {
+          id: 'vol1',
+          type: 'volume',
+          version: 0,
+          title: 'Vol 1',
+          synopsis: {
+            synopsisTemplate: 'volume-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: [],
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+      },
+    })
+    mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
+    render(
+      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+    )
+    expect(screen.queryByTestId('ow-seed-panel')).toBeNull()
+  })
+
+  it('pending proposal in doc -> TimelineView receives onOpenReview prop (ghost click opens panel)', () => {
+    const proposal: OutlinerProposal = {
+      id: 'prop-1',
+      status: 'pending',
+      mode: 'restructure',
+      baseDocumentVersion: 0,
+      items: [
+        {
+          id: 'i1',
+          kind: 'update',
+          targetNodeId: 'ch1',
+          patch: {},
+          reason: 'r',
+          destructive: false,
+          canApply: true,
+          status: 'pending',
+          dependsOn: [],
+        },
+      ],
+      usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+      createdAt: now,
+    } as OutlinerProposal
+    const doc = makeDoc(['ch1'], {
+      nodes: {
+        ch1: {
+          id: 'ch1',
+          type: 'chapter',
+          version: 0,
+          title: 'Ch 1',
+          synopsis: {
+            synopsisTemplate: 'chapter-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: [],
+          pipelineChapter: 1,
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+      },
+      proposals: { 'prop-1': proposal },
+    })
+    mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
+    render(
+      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+    )
+    // TimelineView was rendered with onOpenReview wired (not undefined).
+    const lastCall = mockTimelineView.mock.calls.at(-1)?.[0]
+    expect(typeof lastCall?.onOpenReview).toBe('function')
+    // Simulate a ghost click -> activeProposalId set -> StagedReviewPanel opens.
+    act(() => {
+      lastCall?.onOpenReview?.('prop-1')
+    })
+    expect(screen.getByTestId('ow-staged-review')).toBeTruthy()
+  })
+
+  it('AI restructure button calls useOutlinerRun.startRun with restructure mode', () => {
+    const startRun = vi.fn()
+    mockUseOutlinerRun.mockReturnValue(makeRunHandlers({ isRunning: false }))
+    mockUseOutlinerRun.mockReturnValue({
+      ...makeRunHandlers(),
+      startRun,
+    })
+    const doc = makeDoc(['ch1'], {
+      nodes: {
+        ch1: {
+          id: 'ch1',
+          type: 'chapter',
+          version: 0,
+          title: 'Ch 1',
+          synopsis: {
+            synopsisTemplate: 'chapter-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: [],
+          pipelineChapter: 1,
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+      },
+    })
+    mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
+    render(
+      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+    )
+    const restructureBtn = screen.getByText('AI 建议重组')
+    fireEvent.click(restructureBtn)
+    expect(startRun).toHaveBeenCalledTimes(1)
+    const [mode] = startRun.mock.calls[0] as [string, unknown]
+    expect(mode).toBe('restructure')
+  })
+
+  it('running state disables AI buttons (N2) and shows spinner with cancel', () => {
+    mockUseOutlinerRun.mockReturnValue(makeRunHandlers({ isRunning: true }))
+    const doc = makeDoc(['ch1'], {
+      nodes: {
+        ch1: {
+          id: 'ch1',
+          type: 'chapter',
+          version: 0,
+          title: 'Ch 1',
+          synopsis: {
+            synopsisTemplate: 'chapter-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: [],
+          pipelineChapter: 1,
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+      },
+    })
+    mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
+    render(
+      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+    )
+    // TopBar AI restructure button disabled + shows spinner label.
+    const restructureBtn = screen.getByText('AI 思考中...') as HTMLButtonElement
+    expect(restructureBtn.disabled).toBe(true)
+    // A running spinner is surfaced (non-cold-start mode).
+    expect(screen.getByText('AI 正在生成提案...')).toBeTruthy()
+    // TimelineView should NOT receive AI trigger props while running
+    // (they're stripped to hide the buttons).
+    const lastCall = mockTimelineView.mock.calls.at(-1)?.[0]
+    expect(lastCall?.onExpandVolumeWithAI).toBeUndefined()
+    expect(lastCall?.onAddChapterAI).toBeUndefined()
+  })
+})
+
+describe('isRootEmpty (B2 fix)', () => {
+  it('returns true when root.children is empty', () => {
+    expect(isRootEmpty(makeDoc([]))).toBe(true)
+  })
+  it('returns false when root has children (volumes or chapters)', () => {
+    expect(isRootEmpty(makeDoc(['vol1']))).toBe(false)
+  })
+  it('returns true when root node is missing (defensive)', () => {
+    const doc = makeDoc([])
+    delete doc.nodes.root
+    expect(isRootEmpty(doc)).toBe(true)
+  })
+})

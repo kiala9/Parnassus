@@ -8,6 +8,19 @@ interface WorkshopTopBarProps {
   readonly onBeginNextChapter?: () => void
   readonly onClose?: () => void
   /**
+   * Optional "AI 建议重组" trigger (restructure mode). Hide-on-undef
+   * (guardrail #7): absent -> no button rendered. The handler comes
+   * from WorkshopScreen's single useOutlinerRun instance.
+   */
+  readonly onRestructureAI?: () => void
+  /**
+   * When true, the AI restructure button shows a disabled+spinner
+   * state instead of hiding (running state, N2). Capability-missing
+   * (no handler) hides; running disables. Passed from WorkshopScreen's
+   * useOutlinerRun.isRunning.
+   */
+  readonly aiRunning?: boolean
+  /**
    * Optional confirmation prompt invoked when the user is about to lose
    * unsaved edits. Defaults to window.confirm; tests can inject a stub
    * so the assertion path stays deterministic.
@@ -29,6 +42,8 @@ export function WorkshopTopBar({
   genre,
   onBeginNextChapter,
   onClose,
+  onRestructureAI,
+  aiRunning,
   confirmDiscard,
 }: WorkshopTopBarProps) {
   const { state, dispatch } = useWorkshop()
@@ -93,6 +108,18 @@ export function WorkshopTopBar({
           onClick={onBeginNextChapter}
         >
           开始下一章
+        </button>
+      )}
+      {/* AI restructure: hide-on-undef (guardrail #7). When running,
+          disable + show spinner label (N2). */}
+      {onRestructureAI && (
+        <button
+          type="button"
+          className="ow-topbar-btn-ai"
+          onClick={onRestructureAI}
+          disabled={aiRunning}
+        >
+          {aiRunning ? 'AI 思考中...' : 'AI 建议重组'}
         </button>
       )}
       <div className="ow-segment" role="tablist" aria-label="Workshop 视图切换">
