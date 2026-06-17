@@ -327,4 +327,258 @@ describe('KanbanView — Kanban prose preview batch IPC (bela #586 Fix C)', () =
     expect(container.querySelectorAll('.ow-kb-card').length).toBe(4)
     expect(container.querySelectorAll('.ow-kb-prose-preview').length).toBe(0)
   })
+
+  // bela #738 regression: two books with the same chapter nodeId and
+  // same writtenKey must not surface book A's prose preview on book
+  // B's card during the gap between bookId change and the new IPC
+  // landing — neither while pending nor after rejection. Render reads
+  // previews dict by chId; the bug is that the dict carries no scope
+  // and a reused nodeId would inherit the old book's text.
+  function makeSingleChapterDoc(bookId: string): OutlineDocument {
+    return {
+      schemaVersion: 1,
+      bookId,
+      version: 0,
+      rootId: 'root',
+      nodes: {
+        root: {
+          id: 'root',
+          type: 'book',
+          version: 0,
+          title: `Book ${bookId}`,
+          synopsis: {
+            synopsisTemplate: 'volume-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: ['ch-1'],
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+        'ch-1': makeChapter('ch-1', 1, {
+          contentStatus: 'completed',
+          wordCount: 2400,
+        }),
+      },
+      plans: {},
+      certifications: {},
+      proposals: {},
+      codexLinks: {},
+      synopsisTemplates: {},
+      createdAt: now,
+      updatedAt: now,
+    } as OutlineDocument
+  }
+
+  type PreviewRes = { previews: Record<string, unknown> }
+
+  it('does not leak preview from book A onto book B while the new request is pending', async () => {
+    const deferreds: Array<{
+      promise: Promise<PreviewRes>
+      resolve: (v: PreviewRes) => void
+      reject: (e: Error) => void
+    }> = []
+    const chapterPreviews = vi.fn().mockImplementation(() => {
+      let resolve!: (v: PreviewRes) => void
+      let reject!: (e: Error) => void
+      const promise = new Promise<PreviewRes>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      deferreds.push({ promise, resolve, reject })
+      return promise
+    })
+    ;(window as unknown as { muses: unknown }).muses = {
+      outline: { chapterPreviews },
+    }
+
+    const docA = makeSingleChapterDoc('book-A')
+    const docB = makeSingleChapterDoc('book-B')
+
+    const { container, rerender } = render(<KanbanView doc={docA} />)
+    await waitFor(() => expect(chapterPreviews).toHaveBeenCalledTimes(1))
+    // Resolve book A's response — preview lands on the card.
+    await act(async () => {
+      deferreds[0]!.resolve({
+        previews: {
+          'ch-1': {
+            text: 'BOOK A prose',
+            source: 'chapter-text' as const,
+            truncated: false,
+          },
+        },
+      })
+      await deferreds[0]!.promise
+    })
+    expect(container.querySelector('.ow-kb-prose-preview')?.textContent).toBe(
+      'BOOK A prose',
+    )
+
+    // Now switch to book B with the same chapter id. The IPC fires
+    // but stays pending. During this gap the card MUST fall back to
+    // the outline cascade — never render book A's prose.
+    rerender(<KanbanView doc={docB} />)
+    await waitFor(() => expect(chapterPreviews).toHaveBeenCalledTimes(2))
+    expect(container.querySelector('.ow-kb-prose-preview')).toBeNull()
+    expect(container.textContent).not.toContain('BOOK A prose')
+    expect(container.querySelectorAll('.ow-kb-card').length).toBe(1)
+
+    // Resolving book B's response lands B's prose on the card cleanly.
+    await act(async () => {
+      deferreds[1]!.resolve({
+        previews: {
+          'ch-1': {
+            text: 'BOOK B prose',
+            source: 'chapter-text' as const,
+            truncated: false,
+          },
+        },
+      })
+      await deferreds[1]!.promise
+    })
+    expect(container.querySelector('.ow-kb-prose-preview')?.textContent).toBe(
+      'BOOK B prose',
+    )
+  })
+
+  it('does not leak preview from book A onto book B when book B request rejects', async () => {
+    const deferreds: Array<{
+      promise: Promise<PreviewRes>
+      resolve: (v: PreviewRes) => void
+      reject: (e: Error) => void
+    }> = []
+    const chapterPreviews = vi.fn().mockImplementation(() => {
+      let resolve!: (v: PreviewRes) => void
+      let reject!: (e: Error) => void
+      const promise = new Promise<PreviewRes>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      deferreds.push({ promise, resolve, reject })
+      return promise
+    })
+    ;(window as unknown as { muses: unknown }).muses = {
+      outline: { chapterPreviews },
+    }
+
+    const docA = makeSingleChapterDoc('book-A')
+    const docB = makeSingleChapterDoc('book-B')
+
+    const { container, rerender } = render(<KanbanView doc={docA} />)
+    await waitFor(() => expect(chapterPreviews).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      deferreds[0]!.resolve({
+        previews: {
+          'ch-1': {
+            text: 'BOOK A prose',
+            source: 'chapter-text' as const,
+            truncated: false,
+          },
+        },
+      })
+      await deferreds[0]!.promise
+    })
+    expect(container.querySelector('.ow-kb-prose-preview')?.textContent).toBe(
+      'BOOK A prose',
+    )
+
+    // Switch to book B; the new IPC rejects.
+    rerender(<KanbanView doc={docB} />)
+    await waitFor(() => expect(chapterPreviews).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      deferreds[1]!.reject(new Error('B rejected'))
+      try {
+        await deferreds[1]!.promise
+      } catch {
+        // expected
+      }
+    })
+
+    // Even after rejection, book A's prose MUST NOT render against
+    // book B's card. The cross-book leak must close even on the
+    // failure path — without state scoping it would leak indefinitely.
+    expect(container.querySelector('.ow-kb-prose-preview')).toBeNull()
+    expect(container.textContent).not.toContain('BOOK A prose')
+  })
+
+  it('retains the previously good preview when a same-book request rejects', async () => {
+    // Complement to the cross-book tests: same-scope rejection must
+    // NOT throw away a previously good preview. This is the
+    // documented "transient blip" behavior the user explicitly opted
+    // to keep.
+    const deferreds: Array<{
+      promise: Promise<PreviewRes>
+      resolve: (v: PreviewRes) => void
+      reject: (e: Error) => void
+    }> = []
+    const chapterPreviews = vi.fn().mockImplementation(() => {
+      let resolve!: (v: PreviewRes) => void
+      let reject!: (e: Error) => void
+      const promise = new Promise<PreviewRes>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      deferreds.push({ promise, resolve, reject })
+      return promise
+    })
+    ;(window as unknown as { muses: unknown }).muses = {
+      outline: { chapterPreviews },
+    }
+
+    const initial = makeSingleChapterDoc('book-X')
+    const { container, rerender } = render(<KanbanView doc={initial} />)
+    await waitFor(() => expect(chapterPreviews).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      deferreds[0]!.resolve({
+        previews: {
+          'ch-1': {
+            text: 'good prose preview',
+            source: 'chapter-text' as const,
+            truncated: false,
+          },
+        },
+      })
+      await deferreds[0]!.promise
+    })
+    expect(container.querySelector('.ow-kb-prose-preview')?.textContent).toBe(
+      'good prose preview',
+    )
+
+    // Trigger a re-fetch within the same book by mutating writtenKey:
+    // add another written chapter to the same doc.
+    const next: OutlineDocument = {
+      ...initial,
+      nodes: {
+        ...initial.nodes,
+        root: {
+          ...(initial.nodes.root as OutlineNode),
+          children: [...(initial.nodes.root as OutlineNode).children, 'ch-2'],
+        } as OutlineNode,
+        'ch-2': makeChapter('ch-2', 2, {
+          contentStatus: 'drafted',
+          wordCount: 1500,
+        }),
+      },
+    }
+    rerender(<KanbanView doc={next} />)
+    await waitFor(() => expect(chapterPreviews).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      deferreds[1]!.reject(new Error('same-book retry blip'))
+      try {
+        await deferreds[1]!.promise
+      } catch {
+        // expected
+      }
+    })
+
+    // Same-scope rejection: previous good preview for ch-1 must remain.
+    expect(container.querySelector('.ow-kb-prose-preview')?.textContent).toBe(
+      'good prose preview',
+    )
+  })
 })

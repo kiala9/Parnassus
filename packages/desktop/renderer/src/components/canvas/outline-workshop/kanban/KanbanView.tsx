@@ -3,6 +3,10 @@ import { KanbanAmbient } from './KanbanAmbient.js'
 import { KanbanCard, type KanbanProsePreview } from './KanbanCard.js'
 import type { OutlineDocument } from '@muses/writing-contracts'
 
+// Module-level constant so the render-time scope-mismatch fallback
+// doesn't allocate a fresh literal each render.
+const EMPTY_PREVIEWS: Record<string, KanbanProsePreview> = {}
+
 interface KanbanViewProps {
   readonly doc: OutlineDocument
   readonly onStartPlanning?: (nodeId: string) => void
@@ -54,20 +58,27 @@ export function KanbanView({
     return out
   }, [chapters, doc])
 
-  const [previews, setPreviews] = useState<Record<string, KanbanProsePreview>>({})
+  // bela #738 fix: previews state carries the bookId it was fetched
+  // for. Rendering only consumes previews when the stored bookId
+  // matches the doc currently being shown — so when the user navigates
+  // between books that share chapter node ids (very common in this
+  // schema), book A's prose never paints onto book B's card while
+  // B's request is pending or after B's request rejects.
+  type PreviewsForBook = {
+    readonly bookId: string
+    readonly previews: Record<string, KanbanProsePreview>
+  }
+  const [previewsState, setPreviewsState] = useState<PreviewsForBook>({
+    bookId: '',
+    previews: {},
+  })
 
   // Stable string fingerprint so the effect dep array doesn't re-fire
   // every time the parent re-renders (useMemo's identity churns with doc).
   const writtenKey = writtenChapterIds.join('|')
 
   useEffect(() => {
-    if (writtenChapterIds.length === 0) {
-      // Functional setter so the empty-mount common case doesn't enqueue
-      // a no-op re-render (Object.is({}, {}) is false → fresh empty
-      // literal would defeat React's bail-out).
-      setPreviews((prev) => (Object.keys(prev).length === 0 ? prev : {}))
-      return
-    }
+    if (writtenChapterIds.length === 0) return
     const api = window.muses?.outline?.chapterPreviews
     // Hide-on-undef: in browser-only dev (Vite 5173 without Electron) or
     // very-early renders the preload bridge isn't there. Skip silently
@@ -78,17 +89,23 @@ export function KanbanView({
     // runs BEFORE the next effect invocation, so on every dep change
     // the prior closure flips cancelled=true and its pending IPC's
     // settlement is dropped. That's the entire stale-response guard.
+    const requestBookId = doc.bookId
     let cancelled = false
-    void api({ bookId: doc.bookId, nodeIds: writtenChapterIds })
+    void api({ bookId: requestBookId, nodeIds: writtenChapterIds })
       .then((res) => {
         if (cancelled) return
-        setPreviews(res.previews ?? {})
+        setPreviewsState({ bookId: requestBookId, previews: res.previews ?? {} })
       })
       .catch(() => {
         if (cancelled) return
-        // Failure path: keep cards on the outline cascade. Don't
-        // clear previews — a previous success for the same set of
-        // chapters is still a better display than the fallback.
+        // Failure path: if the previous successful state belongs to
+        // THIS book, keep showing it (better than the outline cascade
+        // for a transient blip). If it belongs to a previous book,
+        // flush it so the cross-book leak window closes even on a
+        // failed new request.
+        setPreviewsState((prev) =>
+          prev.bookId === requestBookId ? prev : { bookId: requestBookId, previews: {} },
+        )
       })
     return () => {
       cancelled = true
@@ -98,6 +115,14 @@ export function KanbanView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.bookId, writtenKey])
 
+  // Render-time scope gate: only consume previews when they were
+  // fetched for the doc currently being rendered. This is the
+  // load-bearing line — without it a chapter id reused across books
+  // would surface book A's prose on book B's card during the gap
+  // between bookId change and the new response landing.
+  const visiblePreviews =
+    previewsState.bookId === doc.bookId ? previewsState.previews : EMPTY_PREVIEWS
+
   return (
     <div className="ow-kb-scroll">
       <div className="ow-kb-track">
@@ -105,7 +130,7 @@ export function KanbanView({
         {chapters.map((chId) => {
           const node = doc.nodes[chId]
           if (!node) return null
-          const preview = previews[chId]
+          const preview = visiblePreviews[chId]
           const cardProps = {
             node,
             ...(preview ? { prosePreview: preview } : {}),
