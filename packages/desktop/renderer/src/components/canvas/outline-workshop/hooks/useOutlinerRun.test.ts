@@ -81,7 +81,7 @@ describe('useOutlinerRun', () => {
       bookId: 'b1',
       mode,
       context: ctx,
-      expectedVersion: 3,
+      baseDocumentVersion: 3,
     })
 
     await waitFor(() => {
@@ -188,6 +188,29 @@ describe('useOutlinerRun', () => {
       result.current.startRun('volume-expand', { volumeId: 'v1' })
     })
     expect(mockRunOutliner.mock.calls.length).toBe(callsBefore)
+  })
+
+  it('synchronous double startRun (pre-resolve race) fires IPC only once (tuna R-race)', async () => {
+    setup()
+    const { result } = renderHook(() => useOutlinerRun('b1', 0))
+    // Two startRun calls in the same synchronous tick — the IPC
+    // (mockResolvedValue) hasn't resolved yet, so runIdRef is still
+    // PENDING_SENTINEL when the second call hits the guard. Without the
+    // sentinel fix, both would pass the null check and fire twice.
+    act(() => {
+      result.current.startRun('cold-start', { premise: 'x' })
+      result.current.startRun('volume-expand', { volumeId: 'v1' })
+    })
+    expect(mockRunOutliner).toHaveBeenCalledTimes(1)
+    // First call wins; second was blocked by the pending sentinel.
+    expect(mockRunOutliner.mock.calls[0]?.[0]).toMatchObject({ mode: 'cold-start' })
+
+    // After resolve, runId is set and a third startRun is still blocked.
+    await waitFor(() => expect(result.current.runId).toBe('run-1'))
+    act(() => {
+      result.current.startRun('restructure', { selectedNodeIds: [] })
+    })
+    expect(mockRunOutliner).toHaveBeenCalledTimes(1)
   })
 
   it('unsubscribes complete/failed listeners on unmount', async () => {

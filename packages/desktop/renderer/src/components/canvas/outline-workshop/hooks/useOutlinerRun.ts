@@ -13,8 +13,11 @@ export interface UseOutlinerRunResult {
 // run is already in flight for this hook instance so a double-click on
 // an AI trigger can't spawn a second Outliner run against the same
 // book. The IPC layer also enforces this, but the renderer-side guard
-// gives immediate UI feedback (no race window).
+// gives immediate UI feedback. A synchronous in-flight sentinel
+// (PENDING_SENTINEL) closes the pre-resolve race window where a double
+// click would pass the guard because runIdRef hadn't been set yet.
 const CANCEL_REASON = 'cancelled'
+const PENDING_SENTINEL = '__pending__'
 
 export function useOutlinerRun(bookId: string, docVersion: number): UseOutlinerRunResult {
   const [isRunning, setIsRunning] = useState(false)
@@ -25,6 +28,8 @@ export function useOutlinerRun(bookId: string, docVersion: number): UseOutlinerR
   // (which capture closures once on mount). Without these, the
   // onOutlinerComplete / onOutlinerFailed handlers would see a stale
   // runId and ignore the very run they're meant to terminate.
+  // runIdRef holds either null, PENDING_SENTINEL (IPC in flight, runId
+  // not yet known), or the real runId string.
   const runIdRef = useRef<string | null>(null)
   const bookIdRef = useRef(bookId)
   bookIdRef.current = bookId
@@ -32,14 +37,14 @@ export function useOutlinerRun(bookId: string, docVersion: number): UseOutlinerR
   const startRun = useCallback(
     (mode: ProposalMode, context: unknown) => {
       // Guardrail #14 — refuse to start a second run while one is in
-      // flight. The IPC layer enforces this too, but checking here
-      // avoids a pointless round-trip and keeps isRunning truthful.
+      // flight OR being started. PENDING_SENTINEL covers the window
+      // between the IPC call and its resolve, so a synchronous double
+      // click can't slip through (tuna R-race fix).
       if (runIdRef.current != null) return
       const currentBookId = bookIdRef.current
-      // Optimistic: flip running immediately so AI buttons disable
-      // before the IPC resolves with the runId. The runId itself is
-      // filled in on resolve; events use the ref, not state, so the
-      // gap between "running" and "runId known" is safe.
+      // Set the sentinel synchronously BEFORE the IPC call so the
+      // guard above blocks any re-entrant startRun in the same tick.
+      runIdRef.current = PENDING_SENTINEL
       setIsRunning(true)
       setError(null)
       void window.muses?.outline
@@ -47,7 +52,7 @@ export function useOutlinerRun(bookId: string, docVersion: number): UseOutlinerR
           bookId: currentBookId,
           mode,
           context,
-          expectedVersion: docVersion,
+          baseDocumentVersion: docVersion,
         })
         .then(
           (res) => {
@@ -57,7 +62,7 @@ export function useOutlinerRun(bookId: string, docVersion: number): UseOutlinerR
           (err: unknown) => {
             // IPC rejection before we even got a runId — most likely a
             // capability/config error. Surface it and drop running so
-            // the UI can retry.
+            // the UI can retry. Clearing the sentinel unblocks startRun.
             runIdRef.current = null
             setRunId(null)
             setIsRunning(false)
@@ -70,7 +75,10 @@ export function useOutlinerRun(bookId: string, docVersion: number): UseOutlinerR
 
   const cancelRun = useCallback(() => {
     const id = runIdRef.current
-    if (!id) return
+    // Can't cancel a run whose ID we don't know yet (pending) or that
+    // isn't running. The IPC layer will still emit onOutlinerFailed
+    // with reason='cancelled' once the run resolves and is cancelled.
+    if (!id || id === PENDING_SENTINEL) return
     void window.muses?.outline.cancelOutliner({ runId: id, bookId: bookIdRef.current })
     // Don't clear running here: the onOutlinerFailed event with
     // reason='cancelled' is the canonical terminator. Clearing early
@@ -82,7 +90,10 @@ export function useOutlinerRun(bookId: string, docVersion: number): UseOutlinerR
 
   // Subscribe to completion / failure events for the lifetime of the
   // hook. Listeners filter by runId so a stale event from a previous
-  // run (or a different book) can't flip this hook's state.
+  // run (or a different book) can't flip this hook's state. During the
+  // pending window (runIdRef === PENDING_SENTINEL) no event can match
+  // — the main side doesn't know the runId until the IPC resolves, so
+  // it can't emit yet — which is correct: there's nothing to match.
   useEffect(() => {
     const outline = window.muses?.outline
     if (!outline?.onOutlinerComplete || !outline?.onOutlinerFailed) return

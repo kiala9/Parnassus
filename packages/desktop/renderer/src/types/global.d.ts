@@ -352,11 +352,19 @@ declare global {
         // main handlers to these signatures (or replace inline types with
         // IpcRequest/IpcResponse refs). Guardrail #11/#17: renderer never
         // imports writing-core; all proposal ops go through preload IPC.
+        //
+        // Field naming aligned to Batch 3 Key Contracts (tuna review D1):
+        // runOutliner uses baseDocumentVersion (not expectedVersion) since
+        // the run is async and stamps its own base version at produce time.
+        // applyItems result carries impactSet (D3) for cascade badge flow.
+        // resolveProposal resolution narrowed to rejected|cancelled (D4):
+        // accepted/reverted are set internally by apply/revert, never by
+        // the renderer.
         runOutliner: (input: {
           bookId: string
           mode: ProposalMode
           context: unknown
-          expectedVersion: number
+          baseDocumentVersion: number
         }) => Promise<{ runId: string }>
         cancelOutliner: (input: { runId: string; bookId: string }) => Promise<void>
         applyItems: (input: {
@@ -372,6 +380,7 @@ declare global {
             status: 'applied' | 'skipped' | 'conflict' | 'failed'
             reason?: string
           }>
+          impactSet: string[]
         }>
         revertProposal: (input: {
           bookId: string
@@ -381,7 +390,7 @@ declare global {
         resolveProposal: (input: {
           bookId: string
           proposalId: string
-          resolution: 'accepted' | 'rejected' | 'cancelled' | 'reverted'
+          resolution: 'rejected' | 'cancelled'
           expectedVersion: number
         }) => Promise<void>
         acknowledgeImpact: (input: {
