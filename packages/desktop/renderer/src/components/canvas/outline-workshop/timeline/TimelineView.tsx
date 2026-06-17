@@ -259,22 +259,25 @@ export function TimelineView({
                   onClick={(e) => {
                     e.stopPropagation()
                     // Acknowledge all un-acked impacts targeting this
-                    // node (tuna N1: batch operation). The IPC is per-
-                    // impact-id; we fire one call per impact. A real
-                    // batch endpoint could fold these, but the current
-                    // contract is per-id so we iterate.
-                    const impacts = Object.values(doc.proposalImpacts).filter(
-                      (imp) =>
-                        imp.affectedNodeId === card.nodeId &&
-                        imp.reviewedAt == null,
-                    )
-                    for (const imp of impacts) {
-                      void window.muses?.outline.acknowledgeImpact({
-                        bookId,
-                        impactId: imp.id,
-                        expectedVersion: doc.version,
-                      })
-                    }
+                    // node in a single batch call (tuna N1 + bela
+                    // review: acknowledgeImpact bumps doc.version, so
+                    // a per-impact for-loop with the same expectedVersion
+                    // would mismatch on the 2nd..Nth call and silently
+                    // fail. acknowledgeImpacts is one version-guarded
+                    // transaction that stamps the doc once for all ids.
+                    const impactIds = Object.values(doc.proposalImpacts)
+                      .filter(
+                        (imp) =>
+                          imp.affectedNodeId === card.nodeId &&
+                          imp.reviewedAt == null,
+                      )
+                      .map((imp) => imp.id)
+                    if (impactIds.length === 0) return
+                    void window.muses?.outline.acknowledgeImpacts({
+                      bookId,
+                      impactIds,
+                      expectedVersion: doc.version,
+                    })
                   }}
                 >
                   ⚠

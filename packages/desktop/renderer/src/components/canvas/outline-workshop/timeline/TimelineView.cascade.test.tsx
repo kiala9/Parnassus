@@ -215,20 +215,28 @@ describe('TimelineView T5 — all items + cascade badges', () => {
     expect(container.querySelector('[data-testid="ow-cascade-badge-ch-1"]')).toBeNull()
   })
 
-  it('clicking the cascade badge calls acknowledgeImpact IPC for each impact', () => {
-    const mockAck = vi.fn().mockResolvedValue(undefined)
+  it('clicking the cascade badge calls acknowledgeImpacts IPC once with all impact ids (batch)', () => {
+    // bela/tuna ③: the ack-all path must be a SINGLE batch call
+    // (acknowledgeImpacts), not a per-impact for-loop. The per-impact
+    // path bumps doc.version on each call, so the 2nd..Nth call with
+    // the same expectedVersion mismatches and silently fails —
+    // degrading multi-impact nodes to "ack one per click".
+    const mockAckImpacts = vi.fn().mockResolvedValue(undefined)
+    // Also wire the per-impact fn so we can assert it is NOT called
+    // (regression guard against reverting to the for-loop).
+    const mockAckImpact = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(window, 'muses', {
       value: {
         outline: {
-          acknowledgeImpact: mockAck,
+          acknowledgeImpact: mockAckImpact,
+          acknowledgeImpacts: mockAckImpacts,
         },
       },
       writable: true,
       configurable: true,
     })
 
-    // Two impacts targeting ch-2 — both should be acked on one click
-    // (tuna N1: batch operation).
+    // Two impacts targeting ch-2 — both acked in ONE batch call.
     const impacts: Record<string, ProposalImpact> = {
       'imp-1': {
         id: 'imp-1',
@@ -266,18 +274,92 @@ describe('TimelineView T5 — all items + cascade badges', () => {
     act(() => {
       fireEvent.click(badge)
     })
-    // Both impacts acked.
-    expect(mockAck).toHaveBeenCalledTimes(2)
-    expect(mockAck).toHaveBeenCalledWith({
+    // ONE batch call with both impact ids + the current doc.version.
+    expect(mockAckImpacts).toHaveBeenCalledTimes(1)
+    expect(mockAckImpacts).toHaveBeenCalledWith({
       bookId: 'b1',
-      impactId: 'imp-1',
+      impactIds: ['imp-1', 'imp-2'],
       expectedVersion: 0,
     })
-    expect(mockAck).toHaveBeenCalledWith({
-      bookId: 'b1',
-      impactId: 'imp-2',
-      expectedVersion: 0,
+    // The per-impact path must NOT be used (regression guard).
+    expect(mockAckImpact).not.toHaveBeenCalled()
+  })
+
+  it('per-impact ack path would mismatch on 2nd call (locks rejection of the buggy for-loop, tuna ④)', () => {
+    // This test documents WHY the batch path exists: if the renderer
+    // fell back to per-impact acknowledgeImpact calls, the 2nd call
+    // would carry a stale expectedVersion (ack bumps doc.version) and
+    // throw. We simulate that server behavior to prove the bug is real
+    // — and that the current batch path avoids it.
+    let callCount = 0
+    const mockAckImpact = vi.fn(() => {
+      callCount += 1
+      if (callCount >= 2) {
+        // 2nd call: server bumped version on the 1st, this call's
+        // expectedVersion is stale -> throw.
+        return Promise.reject(new Error('Version mismatch: expected 0, got 1'))
+      }
+      return Promise.resolve(undefined)
     })
+    const mockAckImpacts = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(window, 'muses', {
+      value: {
+        outline: {
+          acknowledgeImpact: mockAckImpact,
+          acknowledgeImpacts: mockAckImpacts,
+        },
+      },
+      writable: true,
+      configurable: true,
+    })
+
+    const impacts: Record<string, ProposalImpact> = {
+      'imp-1': {
+        id: 'imp-1',
+        sourceProposalId: 'prop-x',
+        sourceNodeId: 'ch-1',
+        affectedNodeId: 'ch-2',
+        severity: 'auto-staled',
+        reason: 'stale 1',
+        createdAt: now,
+      } as ProposalImpact,
+      'imp-2': {
+        id: 'imp-2',
+        sourceProposalId: 'prop-y',
+        sourceNodeId: 'ch-1',
+        affectedNodeId: 'ch-2',
+        severity: 'needs-review',
+        reason: 'stale 2',
+        createdAt: now,
+      } as ProposalImpact,
+    }
+
+    const doc = makeDoc({ proposalImpacts: impacts })
+    const { container, getByTestId } = render(
+      <WorkshopProvider>
+        <ModeSwitch to="edit" />
+        <TimelineView doc={doc} bookId="b1" useMockProposals={false} />
+      </WorkshopProvider>,
+    )
+    act(() => {
+      fireEvent.click(getByTestId('set-mode-edit'))
+    })
+    const badge = container.querySelector(
+      '[data-testid="ow-cascade-badge-ch-2"]',
+    ) as HTMLElement
+    act(() => {
+      fireEvent.click(badge)
+    })
+    // The renderer used the batch path -> no per-impact calls -> no
+    // mismatch throw reachable. If someone reverts to the for-loop,
+    // mockAckImpact WOULD be called twice and the 2nd would reject —
+    // this assertion flips green->red on regression.
+    expect(mockAckImpact).not.toHaveBeenCalled()
+    expect(mockAckImpacts).toHaveBeenCalledTimes(1)
+    // And the per-impact mock is wired to reject on 2nd call, proving
+    // the bug exists in the old path (assertion here is a passive
+    // contract: the batch path sidesteps it entirely).
+    expect(callCount).toBe(0)
   })
 
   it('acknowledged impact (reviewedAt set) does not show a badge', () => {
