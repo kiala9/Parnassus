@@ -325,14 +325,14 @@ async function readLegacyChapterMetadata(chapterPath: string): Promise<LegacyCha
   }
 }
 
-type ChapterTextRead = { exists: boolean; body: string | null };
+export type ChapterTextRead = { exists: boolean; body: string | null };
 
 // Existence and readability are separated on purpose: pre-Fix-A legacy
 // migration treated stat().isFile() === true as the completion signal,
 // so a chapter whose text.md exists but cannot be read at this moment
 // (permission, lock, race) must still migrate as completed even though
 // no derived wordCount is possible. The body=null branch encodes that.
-async function readChapterText(chapterPath: string): Promise<ChapterTextRead> {
+export async function readChapterText(chapterPath: string): Promise<ChapterTextRead> {
   const textPath = join(chapterPath, "text.md");
   let info;
   try {
@@ -360,7 +360,7 @@ async function readChapterText(chapterPath: string): Promise<ChapterTextRead> {
 // punctuation/symbols" because they're invisible by definition — a BOM,
 // ZWJ in an emoji sequence, or stray control byte should not inflate a
 // human-facing word count.
-function countLegacyChapterWords(text: string): number {
+export function countLegacyChapterWords(text: string): number {
   const skip = /[\s\p{P}\p{S}\p{Cf}\p{Cc}]/u;
   let count = 0;
   for (const ch of text) {

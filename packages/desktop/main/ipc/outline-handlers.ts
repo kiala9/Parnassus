@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { ipcMain } from 'electron'
 import {
   loadOutline, saveOutline, createEmptyOutlineDocument, migrateFromLegacy,
+  repairChapterWordCounts,
   createNode, updateNode, deleteNode, moveNode, reorderChildren,
   updateSynopsis, certifySynopsis, markStale,
   addPlan, updatePlanStatus, setActivePlan,
@@ -31,6 +32,14 @@ export class OutlineHandlers {
       const staged = this.deps.getStagedOutlines(bookId)
       doc = await migrateFromLegacy(bookRoot, bookId, title, staged)
       await saveOutline(bookRoot, doc)
+    } else {
+      // Post-load repair: outlines migrated before Fix A (422eada4)
+      // have completed chapters with wordCount=0. Derive from text.md.
+      const result = await repairChapterWordCounts(bookRoot, doc)
+      if (result.repaired > 0) {
+        doc = result.document
+        await saveOutline(bookRoot, doc)
+      }
     }
     this.docs.set(bookId, doc)
     return doc
