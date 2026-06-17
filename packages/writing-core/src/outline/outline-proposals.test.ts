@@ -282,6 +282,113 @@ describe("addProposal", () => {
     expect(beat.id).toBeTruthy();
   });
 
+  it("overrides agent-supplied server-owned beat fields during normalization", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [{
+        agentItemId: "a1",
+        kind: "create",
+        patch: {
+          synopsis: {
+            beats: [{
+              id: "agent-owned-id",
+              kind: "premise",
+              text: "A beat with spoofed fields",
+              codexLinkIds: ["agent-link"],
+              requiredForPlan: true,
+              provenance: { source: "human" },
+            }],
+          },
+        },
+        reason: "r",
+        destructive: false,
+        dependsOn: [],
+      }],
+    };
+
+    const updated = addProposal(doc, draft, "cold-start", doc.version);
+    const patch = Object.values(updated.proposals)[0].items[0].patch;
+    const beat = (patch as {
+      synopsis: {
+        beats: Array<{
+          id: string;
+          codexLinkIds: string[];
+          requiredForPlan?: boolean;
+          provenance: { source: string };
+        }>;
+      };
+    }).synopsis.beats[0];
+
+    expect(beat.id).not.toBe("agent-owned-id");
+    expect(beat.codexLinkIds).toEqual([]);
+    expect(beat.requiredForPlan).toBe(false);
+    expect(beat.provenance).toEqual({ source: "outliner" });
+  });
+
+  it("does not treat temp-looking prose as structural temp references", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [{
+        agentItemId: "a1",
+        kind: "create",
+        patch: {
+          synopsis: {
+            summary: "temp:legend is just prose",
+            beats: [{ kind: "premise", text: "temp:signal is dialogue text" }],
+          },
+        },
+        reason: "r",
+        destructive: false,
+        dependsOn: [],
+      }],
+    };
+
+    const updated = addProposal(doc, draft, "cold-start", doc.version);
+    const item = Object.values(updated.proposals)[0].items[0];
+    expect(item.canApply).toBe(true);
+    expect(item.dependsOn).toEqual([]);
+  });
+
+  it("auto-depends on known structural parentId temp refs and blocks unknown ones", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [
+        {
+          agentItemId: "a1",
+          tempId: "temp:vol1",
+          kind: "create",
+          patch: { type: "volume", title: "V1", parentId: doc.rootId },
+          reason: "r",
+          destructive: false,
+          dependsOn: [],
+        },
+        {
+          agentItemId: "a2",
+          kind: "create",
+          patch: { type: "chapter", title: "Ch1", parentId: "temp:vol1" },
+          reason: "r",
+          destructive: false,
+          dependsOn: [],
+        },
+        {
+          agentItemId: "a3",
+          kind: "create",
+          patch: { type: "chapter", title: "Ch2", parentId: "temp:missing" },
+          reason: "r",
+          destructive: false,
+          dependsOn: [],
+        },
+      ],
+    };
+
+    const updated = addProposal(doc, draft, "cold-start", doc.version);
+    const items = Object.values(updated.proposals)[0].items;
+    expect(items[1].canApply).toBe(true);
+    expect(items[1].dependsOn).toContain(items[0].id);
+    expect(items[2].canApply).toBe(false);
+    expect(items[2].notes).toContain("temp:missing");
+  });
+
   it("preserves immutability of input document", () => {
     const doc = createEmptyOutlineDocument("book-1", "Test Book");
     const originalProposalCount = Object.keys(doc.proposals).length;

@@ -48,16 +48,12 @@ function normalizeSlimBeat(beat: unknown): unknown {
     return beat;
   }
 
-  const provenance = isRecord(beat.provenance)
-    ? { source: "outliner" as const, ...beat.provenance }
-    : { source: "outliner" as const };
-
   return {
     ...beat,
-    id: typeof beat.id === "string" ? beat.id : randomUUID(),
-    codexLinkIds: Array.isArray(beat.codexLinkIds) ? [...beat.codexLinkIds] : [],
-    requiredForPlan: typeof beat.requiredForPlan === "boolean" ? beat.requiredForPlan : false,
-    provenance,
+    id: randomUUID(),
+    codexLinkIds: [],
+    requiredForPlan: false,
+    provenance: { source: "outliner" as const },
   };
 }
 
@@ -80,32 +76,19 @@ function normalizeProposalPatch(patch: unknown): unknown {
   };
 }
 
-function collectTempRefs(value: unknown): string[] {
+function collectStructuralTempRefs(patch: unknown): string[] {
   const refs: string[] = [];
+  if (!isRecord(patch)) {
+    return refs;
+  }
 
-  const visit = (current: unknown): void => {
-    if (typeof current === "string") {
-      if (current.startsWith("temp:")) {
-        refs.push(current);
-      }
-      return;
+  for (const key of ["parentId", "newParentId"]) {
+    const value = patch[key];
+    if (typeof value === "string" && value.startsWith("temp:")) {
+      refs.push(value);
     }
+  }
 
-    if (Array.isArray(current)) {
-      for (const item of current) {
-        visit(item);
-      }
-      return;
-    }
-
-    if (isRecord(current)) {
-      for (const item of Object.values(current)) {
-        visit(item);
-      }
-    }
-  };
-
-  visit(value);
   return refs;
 }
 
@@ -221,7 +204,7 @@ export function addProposal(
     }
 
     const normalizedPatch = normalizeProposalPatch(draftItem.patch);
-    const tempRefs = new Set(collectTempRefs(normalizedPatch));
+    const tempRefs = new Set(collectStructuralTempRefs(normalizedPatch));
     if (draftItem.targetNodeId?.startsWith("temp:")) {
       tempRefs.add(draftItem.targetNodeId);
     }
