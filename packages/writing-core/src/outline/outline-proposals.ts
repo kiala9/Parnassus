@@ -1,10 +1,18 @@
+import { randomUUID } from "node:crypto";
+
 import type {
+  DraftProposal,
+  DraftProposalItem,
+  OutlinerProposal,
+  OutlinerProposalItem,
   OutlineDocument,
+  OutlineNode,
   PlanStatus,
+  ProposalMode,
   ReviewState,
 } from "@muses/writing-contracts";
 
-// Implementations are added task-by-task in this batch.
+import { stamp, timestampAfter, validate } from "./outline-manager.js";
 
 export type ApplyItemResult = {
   itemId: string;
@@ -28,3 +36,261 @@ export type CascadeResult = {
     addedImpactIds: string[];
   };
 };
+
+type ProposalItemKind = "create" | "update" | "delete" | "move";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeSlimBeat(beat: unknown): unknown {
+  if (!isRecord(beat)) {
+    return beat;
+  }
+
+  const provenance = isRecord(beat.provenance)
+    ? { source: "outliner" as const, ...beat.provenance }
+    : { source: "outliner" as const };
+
+  return {
+    ...beat,
+    id: typeof beat.id === "string" ? beat.id : randomUUID(),
+    codexLinkIds: Array.isArray(beat.codexLinkIds) ? [...beat.codexLinkIds] : [],
+    requiredForPlan: typeof beat.requiredForPlan === "boolean" ? beat.requiredForPlan : false,
+    provenance,
+  };
+}
+
+function normalizeProposalPatch(patch: unknown): unknown {
+  if (!isRecord(patch)) {
+    return patch;
+  }
+
+  const synopsis = patch.synopsis;
+  if (!isRecord(synopsis) || !Array.isArray(synopsis.beats)) {
+    return { ...patch };
+  }
+
+  return {
+    ...patch,
+    synopsis: {
+      ...synopsis,
+      beats: synopsis.beats.map((beat) => normalizeSlimBeat(beat)),
+    },
+  };
+}
+
+function collectTempRefs(value: unknown): string[] {
+  const refs: string[] = [];
+
+  const visit = (current: unknown): void => {
+    if (typeof current === "string") {
+      if (current.startsWith("temp:")) {
+        refs.push(current);
+      }
+      return;
+    }
+
+    if (Array.isArray(current)) {
+      for (const item of current) {
+        visit(item);
+      }
+      return;
+    }
+
+    if (isRecord(current)) {
+      for (const item of Object.values(current)) {
+        visit(item);
+      }
+    }
+  };
+
+  visit(value);
+  return refs;
+}
+
+// Shared validation matrix helper used by addProposal and apply-time validation.
+export function computeCanApply(
+  kind: ProposalItemKind,
+  destructive: boolean,
+  targetNodeId: string | undefined,
+  doc: OutlineDocument,
+): { canApply: boolean; notes?: string } {
+  if (kind === "create") {
+    return { canApply: true };
+  }
+
+  if (!targetNodeId) {
+    return { canApply: false, notes: "targetNodeId required for non-create items" };
+  }
+
+  const node = doc.nodes[targetNodeId];
+  if (!node) {
+    return { canApply: false, notes: `Target node not found: ${targetNodeId}` };
+  }
+
+  const { reviewState } = node.synopsis;
+  const { source } = node.provenance;
+  const { contentStatus } = node;
+
+  if (kind === "delete") {
+    if (reviewState === "certified" && !destructive) {
+      return { canApply: false, notes: "Certified node requires destructive flag for delete" };
+    }
+    if (reviewState === "ai_draft" && source === "human" && !destructive) {
+      return { canApply: false, notes: "Human-owned ai_draft node requires destructive flag for delete" };
+    }
+    if ((reviewState === "human_draft" || reviewState === "edited") && !destructive) {
+      return { canApply: false, notes: "Human-owned node requires destructive flag for delete" };
+    }
+    return { canApply: true };
+  }
+
+  if (kind === "move") {
+    if (reviewState === "certified" && !destructive) {
+      return { canApply: false, notes: "Certified node requires destructive flag for move" };
+    }
+    return { canApply: true };
+  }
+
+  if (reviewState === "certified") {
+    return { canApply: false, notes: "Cannot update certified node; re-open editing first" };
+  }
+  if (
+    (reviewState === "human_draft" || reviewState === "edited") &&
+    contentStatus !== "planned"
+  ) {
+    return { canApply: false, notes: "Cannot update human-edited node that already has written content" };
+  }
+
+  return { canApply: true };
+}
+
+function computeDiffPreview(
+  item: DraftProposalItem,
+  doc: OutlineDocument,
+): OutlinerProposalItem["diffPreview"] {
+  const target = item.targetNodeId ? doc.nodes[item.targetNodeId] : undefined;
+  const targetName = target?.title ?? item.targetNodeId ?? "(new node)";
+
+  switch (item.kind) {
+    case "create":
+      return { summary: "Create outline node", affectedNodeIds: [] };
+    case "update":
+      return { summary: `Update "${targetName}" outline`, affectedNodeIds: item.targetNodeId ? [item.targetNodeId] : [] };
+    case "delete":
+      return { summary: `Delete "${targetName}"`, affectedNodeIds: item.targetNodeId ? [item.targetNodeId] : [] };
+    case "move": {
+      const fromParent = target
+        ? Object.values(doc.nodes).find((node) => node.children.includes(target.id))
+        : undefined;
+      return {
+        summary: `Move "${targetName}"`,
+        affectedNodeIds: item.targetNodeId ? [item.targetNodeId] : [],
+        fromPath: fromParent?.title,
+      };
+    }
+  }
+}
+
+export function addProposal(
+  document: OutlineDocument,
+  draft: DraftProposal,
+  mode: ProposalMode,
+  baseDocumentVersion: number,
+): OutlineDocument {
+  const now = timestampAfter(document.updatedAt);
+  const proposalId = randomUUID();
+
+  const agentIdToStableId = new Map<string, string>();
+  for (const item of draft.items) {
+    agentIdToStableId.set(item.agentItemId, randomUUID());
+  }
+
+  const agentIdByTempId = new Map<string, string>();
+  for (const item of draft.items) {
+    if (item.tempId) {
+      agentIdByTempId.set(item.tempId, item.agentItemId);
+    }
+  }
+
+  const items: OutlinerProposalItem[] = draft.items.map((draftItem) => {
+    const stableId = agentIdToStableId.get(draftItem.agentItemId);
+    if (!stableId) {
+      throw new Error(`Missing stable ID for proposal item ${draftItem.agentItemId}`);
+    }
+
+    const normalizedPatch = normalizeProposalPatch(draftItem.patch);
+    const tempRefs = new Set(collectTempRefs(normalizedPatch));
+    if (draftItem.targetNodeId?.startsWith("temp:")) {
+      tempRefs.add(draftItem.targetNodeId);
+    }
+
+    const explicitDeps = draftItem.dependsOn
+      .map((agentId) => agentIdToStableId.get(agentId))
+      .filter((id): id is string => id !== undefined);
+
+    const autoDeps = new Set<string>();
+    for (const tempRef of tempRefs) {
+      const sourceAgentId = agentIdByTempId.get(tempRef);
+      const stableDep = sourceAgentId ? agentIdToStableId.get(sourceAgentId) : undefined;
+      if (stableDep && stableDep !== stableId) {
+        autoDeps.add(stableDep);
+      }
+    }
+
+    const unknownTempRef = [...tempRefs].find((tempRef) => !agentIdByTempId.has(tempRef));
+    const isKnownTempTarget = draftItem.targetNodeId?.startsWith("temp:") &&
+      agentIdByTempId.has(draftItem.targetNodeId);
+    const { canApply, notes } = isKnownTempTarget
+      ? { canApply: true, notes: undefined }
+      : computeCanApply(draftItem.kind, draftItem.destructive, draftItem.targetNodeId, document);
+
+    const finalCanApply = unknownTempRef ? false : canApply;
+    const finalNotes = unknownTempRef ? `Unknown temp reference: ${unknownTempRef}` : notes;
+
+    return {
+      id: stableId,
+      kind: draftItem.kind,
+      ...(draftItem.targetNodeId ? { targetNodeId: draftItem.targetNodeId } : {}),
+      ...(draftItem.tempId ? { tempRef: draftItem.tempId } : {}),
+      patch: normalizedPatch,
+      reason: draftItem.reason,
+      destructive: draftItem.destructive,
+      canApply: finalCanApply,
+      ...(finalNotes ? { notes: finalNotes } : {}),
+      status: "pending",
+      dependsOn: [...new Set([...explicitDeps, ...autoDeps])],
+      diffPreview: computeDiffPreview(draftItem, document),
+    };
+  });
+
+  const proposal: OutlinerProposal = {
+    id: proposalId,
+    status: "pending",
+    mode,
+    baseDocumentVersion,
+    items,
+    usedContext: draft.usedContext ?? {
+      bibleSections: [],
+      codexEntryIds: [],
+      neighborNodes: [],
+      chapterSummaries: [],
+    },
+    ...(draft.sourceModel ? { sourceModel: draft.sourceModel } : {}),
+    createdAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        proposals: {
+          ...document.proposals,
+          [proposalId]: proposal,
+        },
+      },
+      now,
+    ),
+  );
+}
