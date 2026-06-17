@@ -196,6 +196,20 @@ export function ChapterPanel({
     node.contentStatus === 'revised' ||
     node.contentStatus === 'completed'
 
+  // sumi merge-gate fix #1: when synopsis.beats is empty but the node
+  // still points at a planner / legacy-staged-outline plan, surface
+  // the planner memo + goal as a read-only fallback so the author can
+  // migrate the prior planning record into proper beats. We deliberately
+  // do NOT mutate `synopsis` during migration (sumi #133) — the plan
+  // stays the source of truth for "what was planned before the
+  // outline contract existed".
+  const legacyPlanLabel =
+    activePlan?.source === 'legacy-staged-outline' ? 'Legacy Plan' : 'Planner 记录'
+  const hasLegacyPlanFallback =
+    node.synopsis.beats.length === 0 &&
+    !!activePlan &&
+    (!!activePlan.memo || !!activePlan.goal)
+
   return (
     <div
       className="ow-panel"
@@ -275,6 +289,17 @@ export function ChapterPanel({
             >
               {saving ? '保存中...' : '保存大纲'}
             </button>
+          )}
+          {hasLegacyPlanFallback && activePlan && (
+            <div className="ow-panel-legacy-plan" role="note">
+              <div className="ow-panel-legacy-plan-label">{legacyPlanLabel}</div>
+              {activePlan.goal && (
+                <div className="ow-panel-legacy-plan-goal">{activePlan.goal}</div>
+              )}
+              {activePlan.memo && (
+                <div className="ow-panel-legacy-plan-memo">{activePlan.memo}</div>
+              )}
+            </div>
           )}
         </div>
       )}

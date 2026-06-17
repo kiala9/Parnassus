@@ -1018,6 +1018,35 @@ button.ow-ai-spinner:hover {
   border-radius: var(--r-sm);
 }
 
+/* Read-only legacy plan / planner memo fallback shown below the
+   BeatEditor when synopsis.beats is empty but node.activePlanId
+   still points at planning data. Visually distinct from author-edited
+   beats: dashed left rule + label badge. */
+.ow-panel-legacy-plan {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--surface-hover);
+  border-left: 2px dashed var(--border-default, var(--border));
+  border-radius: var(--r-sm);
+}
+.ow-panel-legacy-plan-label {
+  font: 500 10px/1 var(--font-sans);
+  color: var(--text-4);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
+}
+.ow-panel-legacy-plan-goal {
+  font: 500 12px/1.55 var(--font-sans);
+  color: var(--text-2);
+  margin-bottom: 4px;
+}
+.ow-panel-legacy-plan-memo {
+  font: 400 11.5px/1.65 var(--font-sans);
+  color: var(--text-3);
+  white-space: pre-wrap;
+}
+
 .ow-panel-footer {
   padding: 10px 16px;
   border-top: 1px solid var(--border-subtle);
