@@ -264,6 +264,73 @@ describe("ReviserAgent — happy path", () => {
     expect(capturedSystemMessage).not.toContain("info → 仅追加 NOTES 不改稿");
     expect(capturedSystemMessage).toContain("不能因为 severity=info 拒绝改正文");
   });
+
+  it("renders tasteSpec into the legacy user message without changing the system prompt", async () => {
+    const { ctx, provider } = buildHarness();
+    const tasteSpec = "[taste·必须] 禁用廉价赛博比喻（禁用：霓虹、像潮水）";
+    let capturedSystemMessage = "";
+    let capturedUserMessage = "";
+    provider.when(
+      (req) => {
+        capturedSystemMessage =
+          req.messages.find((message) => message.role === "system")?.content ?? "";
+        capturedUserMessage =
+          req.messages.find((message) => message.role === "user")?.content ?? "";
+        return capturedSystemMessage.includes("你是一位严谨的中文网文改稿编辑");
+      },
+      cannedResponse({
+        revisedText: "按口味规则改写后的正文。",
+      }),
+    );
+
+    await new ReviserAgent().invoke(
+      {
+        mode: "polish",
+        issues: [buildIssue("taste-1")],
+        chapterText: "霓虹像潮水一样涌来。",
+        chapterNumber: 1,
+        chapterTitle: "测试章",
+        tasteSpec,
+      },
+      ctx,
+    );
+
+    expect(capturedUserMessage).toContain("## 用户口味规则（去AI味，改稿时必须遵守）");
+    expect(capturedUserMessage).toContain(tasteSpec);
+    expect(capturedSystemMessage).not.toContain(tasteSpec);
+  });
+
+  it("keeps the legacy user message unchanged when tasteSpec is omitted", async () => {
+    const { ctx, provider } = buildHarness();
+    let capturedUserMessage = "";
+    provider.when(
+      (req) => {
+        capturedUserMessage =
+          req.messages.find((message) => message.role === "user")?.content ?? "";
+        return req.messages.some((message) =>
+          message.role === "system"
+          && message.content.includes("你是一位严谨的中文网文改稿编辑")
+        );
+      },
+      cannedResponse({
+        revisedText: "没有 tasteSpec 的改稿正文。",
+      }),
+    );
+
+    await new ReviserAgent().invoke(
+      {
+        mode: "rewrite",
+        issues: [buildIssue("plain-1")],
+        chapterText: "原文。",
+        chapterNumber: 1,
+        chapterTitle: "测试章",
+      },
+      ctx,
+    );
+
+    expect(capturedUserMessage).not.toContain("用户口味规则");
+    expect(capturedUserMessage).not.toContain("taste·必须");
+  });
 });
 
 describe("ReviserAgent — continuity patch micro-loop", () => {

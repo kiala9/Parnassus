@@ -254,6 +254,8 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       lines.push(``, `## 章节备忘（参考，不得改写它）`, input.chapterMemo);
     }
 
+    appendTasteSpec(lines, input.tasteSpec);
+
     lines.push(
       ``,
       `## 原文`,
@@ -338,6 +340,8 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     if (input.chapterMemo) {
       lines.push(`## 章节备忘（参考，不得改写它）`, input.chapterMemo, ``);
     }
+
+    appendTasteSpec(lines, input.tasteSpec);
 
     lines.push(
       `## 原文（完整章节）`,
@@ -591,6 +595,16 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       rawResponse: raw,
     };
   }
+}
+
+function appendTasteSpec(lines: string[], tasteSpec: string | undefined): void {
+  const spec = tasteSpec?.trim();
+  if (!spec) return;
+  lines.push(
+    "",
+    "## 用户口味规则（去AI味，改稿时必须遵守）",
+    spec,
+  );
 }
 
 function isContinuityPatchIssue(issue: AuditIssue): boolean {
