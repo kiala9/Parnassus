@@ -8,6 +8,7 @@ import { ChapterPanel } from './ChapterPanel.js'
 import { VolumeHeader } from './VolumeHeader.js'
 import { AddChapterNode } from './AddChapterNode.js'
 import { GhostOverlay } from './GhostOverlay.js'
+import { IconAlertTriangle } from '../../../icons.js'
 import { MOCK_PROPOSALS } from './__fixtures__/mock-proposals.js'
 import type { OutlineDocument, ReviewState } from '@muses/writing-contracts'
 
@@ -280,7 +281,7 @@ export function TimelineView({
                     })
                   }}
                 >
-                  ⚠
+                  <IconAlertTriangle size={12} aria-hidden="true" />
                 </button>
               )}
               {isEdit && (
