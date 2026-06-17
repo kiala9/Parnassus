@@ -213,11 +213,39 @@ function WorkshopContent({
 
   const handleAddChapterAI = useCallback(() => {
     if (!doc) return
-    // Anchor the single-chapter run at the last chapter (or root if
-    // none). The IPC layer resolves the full neighbor context.
+    // Three-layer book fix (tuna MED): root.children is volumes, not
+    // chapters — naive root.children[last].pipelineChapter is always
+    // undefined on a three-layer book. Walk the tree (root → volumes →
+    // volume.children, or root → chapters for two-layer books) to
+    // collect real chapter nodes, then take the max pipelineChapter.
+    // Same traversal shape as computeNavTargets above.
     const root = doc.nodes[doc.rootId]
-    const lastChapterId = root?.children[root.children.length - 1]
-    const lastChapter = lastChapterId ? doc.nodes[lastChapterId] : null
+    const chapters: OutlineNode[] = []
+    if (root) {
+      for (const childId of root.children) {
+        const child = doc.nodes[childId]
+        if (!child) continue
+        if (child.type === 'volume') {
+          for (const grandId of child.children) {
+            const grand = doc.nodes[grandId]
+            if (grand?.type === 'chapter') chapters.push(grand)
+          }
+        } else if (child.type === 'chapter') {
+          chapters.push(child)
+        }
+      }
+    }
+    // Last chapter = highest pipelineChapter (undefined sorts last, so
+    // a seeded chapter wins over an unseeded one). Fall back to empty
+    // anchor when no chapters exist yet (first-chapter case).
+    const lastChapter = chapters.length > 0
+      ? chapters.reduce((a, b) =>
+          (a.pipelineChapter ?? Number.POSITIVE_INFINITY) >
+          (b.pipelineChapter ?? Number.POSITIVE_INFINITY)
+            ? a
+            : b,
+        )
+      : null
     outlinerRun.startRun('single-chapter', {
       nodeId: lastChapter?.id ?? '',
       chapterNumber: (lastChapter?.pipelineChapter ?? 0) + 1,

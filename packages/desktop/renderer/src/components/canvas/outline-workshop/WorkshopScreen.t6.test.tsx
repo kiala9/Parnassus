@@ -287,6 +287,101 @@ describe('WorkshopScreen T6 — wiring', () => {
     expect(mode).toBe('restructure')
   })
 
+  it('handleAddChapterAI walks three-layer tree for correct chapterNumber (tuna MED fix)', () => {
+    const startRun = vi.fn()
+    mockUseOutlinerRun.mockReturnValue({
+      ...makeRunHandlers(),
+      startRun,
+    })
+    // Three-layer book: root → volume → chapters. The old naive code
+    // read root.children[last] (= the volume) and got pipelineChapter
+    // undefined → always produced chapterNumber 1. The fix walks into
+    // volumes to find real chapters and takes max pipelineChapter.
+    const doc = makeDoc(['vol1'], {
+      nodes: {
+        vol1: {
+          id: 'vol1',
+          type: 'volume',
+          version: 0,
+          title: '第一卷',
+          synopsis: {
+            synopsisTemplate: 'volume-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: ['ch3', 'ch7'],
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+        ch3: {
+          id: 'ch3',
+          type: 'chapter',
+          version: 0,
+          title: 'Ch 3',
+          synopsis: {
+            synopsisTemplate: 'chapter-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: [],
+          pipelineChapter: 3,
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+        ch7: {
+          id: 'ch7',
+          type: 'chapter',
+          version: 0,
+          title: 'Ch 7',
+          synopsis: {
+            synopsisTemplate: 'chapter-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: [],
+          pipelineChapter: 7,
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+      },
+    })
+    mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
+    render(
+      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+    )
+    // TimelineView received onAddChapterAI (not running, so props present).
+    const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as {
+      onAddChapterAI?: () => void
+    }
+    expect(typeof lastCall?.onAddChapterAI).toBe('function')
+    act(() => {
+      lastCall?.onAddChapterAI?.()
+    })
+    expect(startRun).toHaveBeenCalledTimes(1)
+    const call = startRun.mock.calls[0] as [string, { chapterNumber: number; nodeId: string }]
+    const [callMode, callCtx] = call
+    expect(callMode).toBe('single-chapter')
+    // Max pipelineChapter is 7 → next chapter = 8 (not 1).
+    expect(callCtx.chapterNumber).toBe(8)
+    // nodeId anchors at the real last chapter (ch7), not the volume.
+    expect(callCtx.nodeId).toBe('ch7')
+  })
+
   it('running state disables AI buttons (N2) and shows spinner with cancel', () => {
     mockUseOutlinerRun.mockReturnValue(makeRunHandlers({ isRunning: true }))
     const doc = makeDoc(['ch1'], {
