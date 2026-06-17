@@ -209,6 +209,7 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       "",
       "**必须遵守：**",
       "- 每个 `delete` 必须标记 `destructive: true`（硬性安全门）",
+      "- 每个 `move` 的 patch 必须使用 `patch.newParentId` 表示新父节点（不要使用 parentId）",
       "- 声明操作间的 `dependsOn` 依赖关系（如：先 move 腾位再 create、先 create 父再 create 子）",
       "- 依赖项应放在 items 数组中**位置更靠前**的 item",
       "- **绝对禁止**删除卷的最后一个章节",

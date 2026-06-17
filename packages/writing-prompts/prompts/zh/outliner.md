@@ -34,7 +34,7 @@ lineage: P8-1 Ship 3 Batch 2 single-prompt outliner contract; v0.2 — 增加叙
 - `create` 类型 item **必须**提供 `tempId`（格式 `temp:<语义 slug>`，如 `temp:vol-1`、`temp:ch-1-3`），供后续 item 的 dependsOn 引用
 - `create` 类型 patch **必须**含 `type` 字段（`"volume"` 或 `"chapter"`），以及对应类型的标识字段（卷：`title` + `parentId`；章：`title` + `parentId`）
 - `update` 类型 patch **必须**含 `synopsis` 对象（可只含 `summary` / 只含 `beats` / 都含）
-- `move` 类型 patch **必须**含 `parentId`（新父节点 ID）和 `position`（新位置）
+- `move` 类型 patch **必须**含 `newParentId`（新父节点 ID）和 `position`（新位置）
 - `delete` 类型 item **必须**设 `destructive: true`（这是默认的硬性安全门）
 - `dependsOn` 中的 ID 必须在同提案 items 数组里能找到
 

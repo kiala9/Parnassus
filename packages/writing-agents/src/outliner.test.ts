@@ -240,6 +240,8 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(msg).toContain("ch-1");
     expect(msg).toContain("ch-2");
     expect(msg).toContain("Vol1 > Ch1, Ch2, Ch3");
+    expect(msg).toContain("patch.newParentId");
+    expect(msg).not.toContain("move.patch.parentId");
   });
 });
 
