@@ -382,6 +382,78 @@ describe('WorkshopScreen T6 — wiring', () => {
     expect(callCtx.nodeId).toBe('ch7')
   })
 
+  it('handleAddChapterAI mixed seeded+unseeded chapters: unseeded does not win max (tuna sentinel fix)', () => {
+    const startRun = vi.fn()
+    mockUseOutlinerRun.mockReturnValue({
+      ...makeRunHandlers(),
+      startRun,
+    })
+    // Three chapters: ch3(pc=3), ch7(pc=7), chNew(pc=undefined).
+    // The old +Infinity sentinel let chNew win the max → chapterNumber 1.
+    // The -Infinity fix keeps ch7 as the max → chapterNumber 8.
+    const chapter = (id: string, pc: number | undefined): OutlineNode => ({
+      id,
+      type: 'chapter',
+      version: 0,
+      title: id,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'human_draft',
+      },
+      contentStatus: 'planned',
+      provenance: { source: 'human' },
+      children: [],
+      ...(pc !== undefined ? { pipelineChapter: pc } : {}),
+      wordCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    } as OutlineNode)
+    const doc = makeDoc(['vol1'], {
+      nodes: {
+        vol1: {
+          id: 'vol1',
+          type: 'volume',
+          version: 0,
+          title: '第一卷',
+          synopsis: {
+            synopsisTemplate: 'volume-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: ['ch3', 'ch7', 'chNew'],
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+        ch3: chapter('ch3', 3),
+        ch7: chapter('ch7', 7),
+        chNew: chapter('chNew', undefined),
+      },
+    })
+    mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
+    render(
+      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+    )
+    const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as {
+      onAddChapterAI?: () => void
+    }
+    act(() => {
+      lastCall?.onAddChapterAI?.()
+    })
+    const call = startRun.mock.calls[0] as [string, { chapterNumber: number; nodeId: string }]
+    const [, callCtx] = call
+    // ch7 (pc=7) wins, not chNew (pc=undefined). chapterNumber = 8.
+    expect(callCtx.chapterNumber).toBe(8)
+    expect(callCtx.nodeId).toBe('ch7')
+  })
+
   it('running state disables AI buttons (N2) and shows spinner with cancel', () => {
     mockUseOutlinerRun.mockReturnValue(makeRunHandlers({ isRunning: true }))
     const doc = makeDoc(['ch1'], {

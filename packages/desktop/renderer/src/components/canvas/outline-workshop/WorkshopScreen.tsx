@@ -235,13 +235,15 @@ function WorkshopContent({
         }
       }
     }
-    // Last chapter = highest pipelineChapter (undefined sorts last, so
-    // a seeded chapter wins over an unseeded one). Fall back to empty
-    // anchor when no chapters exist yet (first-chapter case).
+    // Last chapter = highest pipelineChapter. Unseeded chapters
+    // (pipelineChapter undefined) map to -Infinity so they never
+    // out-rank a seeded one (tuna fix: +Infinity was backwards — it
+    // let unseeded chapters win the max and produce chapterNumber 1).
+    // Fall back to empty anchor when no chapters exist yet.
     const lastChapter = chapters.length > 0
       ? chapters.reduce((a, b) =>
-          (a.pipelineChapter ?? Number.POSITIVE_INFINITY) >
-          (b.pipelineChapter ?? Number.POSITIVE_INFINITY)
+          (a.pipelineChapter ?? Number.NEGATIVE_INFINITY) >
+          (b.pipelineChapter ?? Number.NEGATIVE_INFINITY)
             ? a
             : b,
         )
