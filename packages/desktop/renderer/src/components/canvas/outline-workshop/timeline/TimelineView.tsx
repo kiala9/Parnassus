@@ -38,6 +38,15 @@ interface TimelineViewProps {
   readonly onExpandVolumeWithAI?: (volumeId: string) => void
   readonly onCertifyVolume?: (volumeId: string) => void
   /**
+   * Click on a ghost opens the StagedReviewPanel for that proposal.
+   * The parent (WorkshopScreen) owns the panel open state via
+   * activeProposalId; TimelineView just forwards which proposal was
+   * clicked. Optional so the ghosts test can render without a panel
+   * harness (T4 degradation keeps the ghost clickable even when the
+   * panel isn't wired yet — the click is a no-op then).
+   */
+  readonly onOpenReview?: (proposalId: string) => void
+  /**
    * Confirmation prompt used by the dirty guard on backdrop / close /
    * mode-switch paths. Defaults to window.confirm; tests inject a stub.
    */
@@ -109,6 +118,7 @@ export function TimelineView({
   onAddChapterAI,
   onExpandVolumeWithAI,
   onCertifyVolume,
+  onOpenReview,
   confirmDiscard,
   useMockProposals = import.meta.env.DEV,
 }: TimelineViewProps) {
@@ -360,8 +370,7 @@ export function TimelineView({
                 top={finalTop}
                 width={viewport.cardWidth}
                 height={viewport.cardHeight}
-                onAccept={dismissProposal}
-                onReject={dismissProposal}
+                onOpenReview={(pid) => onOpenReview?.(pid)}
               />
             )
           })}

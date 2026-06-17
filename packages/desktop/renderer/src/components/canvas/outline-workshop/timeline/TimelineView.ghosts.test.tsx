@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, fireEvent, act, cleanup } from '@testing-library/react'
 import { TimelineView } from './TimelineView.js'
 import { WorkshopProvider, useWorkshop } from '../workshop-context.js'
@@ -145,26 +145,37 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
     expect(container.querySelectorAll('.ow-ghost').length).toBe(0)
   })
 
-  it('clicking 拒绝 dismisses one ghost from the stage', () => {
+  it('clicking a ghost fires onOpenReview with its proposalId (T4 degradation)', () => {
+    const onOpenReview = vi.fn()
     const { container, getByTestId } = render(
       <WorkshopProvider>
         <ModeSwitch to="edit" />
-        <TimelineView doc={makeDoc()} bookId="b1" useMockProposals={true} />
+        <TimelineView
+          doc={makeDoc()}
+          bookId="b1"
+          useMockProposals={true}
+          onOpenReview={onOpenReview}
+        />
       </WorkshopProvider>,
     )
     act(() => {
       fireEvent.click(getByTestId('set-mode-edit'))
     })
     expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
-    const firstReject = container.querySelector('.ow-ghost-btn.reject')
-    expect(firstReject).not.toBeNull()
+    const firstGhost = container.querySelector('.ow-ghost') as HTMLElement
     act(() => {
-      fireEvent.click(firstReject!)
+      fireEvent.click(firstGhost)
     })
-    expect(container.querySelectorAll('.ow-ghost').length).toBe(3)
+    expect(onOpenReview).toHaveBeenCalledTimes(1)
+    // MOCK_PROPOSALS first entry is 'prop-create' (see __fixtures__).
+    expect(onOpenReview.mock.calls[0]?.[0]).toBe('prop-create')
+    // T4 contract: the ghost STAYS on stage after click — dismissal now
+    // happens via StagedReviewPanel's resolve IPC (server-side), not a
+    // client-side dismiss. So count remains 4.
+    expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
   })
 
-  it('clicking 接受 on a non-destructive ghost dismisses it', () => {
+  it('ghost click is a no-op (no throw) when onOpenReview is not wired', () => {
     const { container, getByTestId } = render(
       <WorkshopProvider>
         <ModeSwitch to="edit" />
@@ -174,13 +185,13 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
     act(() => {
       fireEvent.click(getByTestId('set-mode-edit'))
     })
-    // First ghost in MOCK_PROPOSALS is "prop-create" which is non-destructive.
-    const firstAccept = container.querySelector('.ow-ghost .ow-ghost-btn.accept')
-    expect(firstAccept).not.toBeNull()
-    act(() => {
-      fireEvent.click(firstAccept!)
-    })
-    expect(container.querySelectorAll('.ow-ghost').length).toBe(3)
+    const firstGhost = container.querySelector('.ow-ghost') as HTMLElement
+    expect(() => {
+      act(() => {
+        fireEvent.click(firstGhost)
+      })
+    }).not.toThrow()
+    expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
   })
 
   it('real doc.proposals win over a mock with the same id (dedup)', () => {

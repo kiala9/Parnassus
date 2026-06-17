@@ -1,6 +1,11 @@
-import { useState, useCallback } from 'react'
 import type { OutlinerProposalItem } from '@muses/writing-contracts'
 
+// GhostOverlay degrades from an action surface (accept/reject/adjust)
+// to an indicator that opens the unified StagedReviewPanel on click.
+// The panel (Task 3) owns the apply/reject/revert flow; the ghost now
+// just shows the AI's intent visually and routes the author to the
+// review surface. Keeping the destructive + canApply=false visual
+// styling so the author sees severity at a glance before clicking in.
 interface GhostOverlayProps {
   readonly proposalId: string
   readonly item: OutlinerProposalItem
@@ -8,15 +13,12 @@ interface GhostOverlayProps {
   readonly top: number
   readonly width: number
   readonly height: number
-  readonly onAccept: (proposalId: string) => void
-  readonly onReject: (proposalId: string) => void
   /**
-   * Optional "调整" affordance for re-prompting the Outliner with a
-   * tweaked instruction. Hidden when the parent has no handler so the
-   * ghost never ships a clickable no-op (Batch 1+2+3 hide-on-undef
-   * contract).
+   * Click anywhere on the ghost card opens the StagedReviewPanel for
+   * this proposal. The parent (WorkshopScreen) owns the panel open
+   * state; the ghost just signals which proposal to review.
    */
-  readonly onAdjust?: (proposalId: string) => void
+  readonly onOpenReview: (proposalId: string) => void
 }
 
 const KIND_LABELS: Record<OutlinerProposalItem['kind'], string> = {
@@ -33,32 +35,32 @@ export function GhostOverlay({
   top,
   width,
   height,
-  onAccept,
-  onReject,
-  onAdjust,
+  onOpenReview,
 }: GhostOverlayProps) {
-  const [confirmingDestructive, setConfirmingDestructive] = useState(false)
   const isDestructive = item.destructive
-
-  const handleAccept = useCallback(() => {
-    if (!item.canApply) return
-    if (isDestructive && !confirmingDestructive) {
-      setConfirmingDestructive(true)
-      return
-    }
-    onAccept(proposalId)
-  }, [isDestructive, confirmingDestructive, item.canApply, proposalId, onAccept])
-
-  const acceptLabel = confirmingDestructive ? '确认接受' : '接受'
+  // canApply=false is a UI hint (guardrail #3): the ghost still shows
+  // (so the author sees the AI's intent) but carries a muted/disabled
+  // visual so it's clear the item can't be applied as-is. The actual
+  // apply-time validation lives in the core; this is a pre-glance hint.
   const cannotApplyTitle = item.canApply ? undefined : item.notes ?? '不可应用'
 
   return (
     <div
-      className={`ow-ghost${isDestructive ? ' destructive' : ''}`}
+      className={`ow-ghost${isDestructive ? ' destructive' : ''}${!item.canApply ? ' cannot-apply' : ''}`}
       style={{ left: x - width / 2, top, width, minHeight: height }}
-      onClick={(e) => e.stopPropagation()}
-      role="region"
-      aria-label={KIND_LABELS[item.kind]}
+      onClick={() => {
+        onOpenReview(proposalId)
+      }}
+      role="button"
+      tabIndex={0}
+      aria-label={`${KIND_LABELS[item.kind] ?? item.kind} — 点击审查`}
+      title={cannotApplyTitle ?? '点击审查 AI 提案'}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onOpenReview(proposalId)
+        }
+      }}
     >
       <span className="ow-ghost-label">{KIND_LABELS[item.kind] ?? item.kind}</span>
 
@@ -68,39 +70,7 @@ export function GhostOverlay({
 
       <div className="ow-ghost-reason">{item.reason}</div>
 
-      {confirmingDestructive && (
-        <div className="ow-ghost-confirm" role="alert">
-          确认执行此破坏性操作？
-        </div>
-      )}
-
-      <div className="ow-ghost-actions">
-        <button
-          type="button"
-          className="ow-ghost-btn accept"
-          onClick={handleAccept}
-          disabled={!item.canApply}
-          title={cannotApplyTitle}
-        >
-          {acceptLabel}
-        </button>
-        <button
-          type="button"
-          className="ow-ghost-btn reject"
-          onClick={() => onReject(proposalId)}
-        >
-          拒绝
-        </button>
-        {onAdjust && (
-          <button
-            type="button"
-            className="ow-ghost-btn"
-            onClick={() => onAdjust(proposalId)}
-          >
-            调整
-          </button>
-        )}
-      </div>
+      <div className="ow-ghost-open-hint">点击审查</div>
     </div>
   )
 }

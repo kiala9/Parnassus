@@ -30,142 +30,110 @@ afterEach(() => {
   cleanup()
 })
 
-describe('GhostOverlay', () => {
-  it('renders create kind with label', () => {
-    render(
+describe('GhostOverlay (degraded — opens StagedReviewPanel)', () => {
+  it('does not render accept/reject/adjust buttons (degradation regression)', () => {
+    const { container } = render(
       <GhostOverlay
         {...baseProps}
         item={makeItem('create')}
-        onAccept={vi.fn()}
-        onReject={vi.fn()}
+        onOpenReview={vi.fn()}
       />,
     )
-    expect(screen.getByText('AI 建议新章')).toBeTruthy()
+    // No action buttons remain — the ghost is now an indicator only.
+    expect(container.querySelector('.ow-ghost-actions')).toBeNull()
+    expect(container.querySelector('.ow-ghost-btn')).toBeNull()
+    expect(screen.queryByText('接受')).toBeNull()
+    expect(screen.queryByText('拒绝')).toBeNull()
+    expect(screen.queryByText('调整')).toBeNull()
+    expect(screen.queryByText('确认接受')).toBeNull()
   })
 
-  it('renders update kind with label', () => {
-    render(
+  it('click anywhere on the ghost fires onOpenReview with proposalId', () => {
+    const onOpenReview = vi.fn()
+    const { container } = render(
       <GhostOverlay
         {...baseProps}
         item={makeItem('update')}
-        onAccept={vi.fn()}
-        onReject={vi.fn()}
+        onOpenReview={onOpenReview}
       />,
     )
-    expect(screen.getByText('AI 建议修改')).toBeTruthy()
+    const ghost = container.querySelector('.ow-ghost') as HTMLElement
+    fireEvent.click(ghost)
+    expect(onOpenReview).toHaveBeenCalledWith('p1')
+    expect(onOpenReview).toHaveBeenCalledTimes(1)
   })
 
-  it('renders delete kind with strikethrough text and destructive class', () => {
+  it('Enter/Space key also fires onOpenReview (a11y)', () => {
+    const onOpenReview = vi.fn()
+    const { container } = render(
+      <GhostOverlay
+        {...baseProps}
+        item={makeItem('create')}
+        onOpenReview={onOpenReview}
+      />,
+    )
+    const ghost = container.querySelector('.ow-ghost') as HTMLElement
+    fireEvent.keyDown(ghost, { key: 'Enter' })
+    expect(onOpenReview).toHaveBeenCalledWith('p1')
+    fireEvent.keyDown(ghost, { key: ' ' })
+    expect(onOpenReview).toHaveBeenCalledTimes(2)
+  })
+
+  it('destructive item preserves red-border indicator styling', () => {
     const { container } = render(
       <GhostOverlay
         {...baseProps}
         item={makeItem('delete', { destructive: true })}
-        onAccept={vi.fn()}
-        onReject={vi.fn()}
+        onOpenReview={vi.fn()}
       />,
     )
-    expect(screen.getByText('建议删除此章')).toBeTruthy()
     expect(container.querySelector('.ow-ghost.destructive')).not.toBeNull()
+    // Delete kind still shows the strikethrough text indicator.
+    expect(screen.getByText('建议删除此章')).toBeTruthy()
   })
 
-  it('renders move kind with label', () => {
-    render(
-      <GhostOverlay
-        {...baseProps}
-        item={makeItem('move')}
-        onAccept={vi.fn()}
-        onReject={vi.fn()}
-      />,
-    )
-    expect(screen.getByText('AI 建议移动')).toBeTruthy()
-  })
-
-  it('accept calls onAccept for non-destructive', () => {
-    const onAccept = vi.fn()
-    render(
-      <GhostOverlay
-        {...baseProps}
-        item={makeItem('create')}
-        onAccept={onAccept}
-        onReject={vi.fn()}
-      />,
-    )
-    fireEvent.click(screen.getByText('接受'))
-    expect(onAccept).toHaveBeenCalledWith('p1')
-  })
-
-  it('destructive requires two-click confirmation', () => {
-    const onAccept = vi.fn()
-    render(
-      <GhostOverlay
-        {...baseProps}
-        item={makeItem('delete', { destructive: true })}
-        onAccept={onAccept}
-        onReject={vi.fn()}
-      />,
-    )
-    fireEvent.click(screen.getByText('接受'))
-    expect(onAccept).not.toHaveBeenCalled()
-    expect(screen.getByText('确认执行此破坏性操作？')).toBeTruthy()
-    fireEvent.click(screen.getByText('确认接受'))
-    expect(onAccept).toHaveBeenCalledWith('p1')
-  })
-
-  it('reject calls onReject without requiring confirmation', () => {
-    const onReject = vi.fn()
-    render(
-      <GhostOverlay
-        {...baseProps}
-        item={makeItem('update')}
-        onAccept={vi.fn()}
-        onReject={onReject}
-      />,
-    )
-    fireEvent.click(screen.getByText('拒绝'))
-    expect(onReject).toHaveBeenCalledWith('p1')
-  })
-
-  it('disables accept when canApply is false and surfaces notes via title', () => {
-    const onAccept = vi.fn()
-    render(
+  it('canApply=false item preserves cannot-apply visual styling + notes tooltip', () => {
+    const { container } = render(
       <GhostOverlay
         {...baseProps}
         item={makeItem('create', { canApply: false, notes: '上下文过期' })}
-        onAccept={onAccept}
-        onReject={vi.fn()}
+        onOpenReview={vi.fn()}
       />,
     )
-    const btn = screen.getByText('接受') as HTMLButtonElement
-    expect(btn.disabled).toBe(true)
-    expect(btn.title).toBe('上下文过期')
-    fireEvent.click(btn)
-    expect(onAccept).not.toHaveBeenCalled()
+    const ghost = container.querySelector('.ow-ghost.cannot-apply') as HTMLElement
+    expect(ghost).not.toBeNull()
+    // Notes surfaced as title tooltip for the pre-glance hint.
+    expect(ghost.title).toBe('上下文过期')
   })
 
-  it('hides 调整 when no onAdjust handler is provided', () => {
+  it('renders the kind label for all four kinds', () => {
+    for (const kind of ['create', 'update', 'delete', 'move'] as const) {
+      cleanup()
+      render(
+        <GhostOverlay
+          {...baseProps}
+          item={makeItem(kind)}
+          onOpenReview={vi.fn()}
+        />,
+      )
+      const labels: Record<typeof kind, string> = {
+        create: 'AI 建议新章',
+        update: 'AI 建议修改',
+        delete: 'AI 建议删除',
+        move: 'AI 建议移动',
+      }
+      expect(screen.getByText(labels[kind])).toBeTruthy()
+    }
+  })
+
+  it('shows a click-to-review hint affordance', () => {
     render(
       <GhostOverlay
         {...baseProps}
         item={makeItem('create')}
-        onAccept={vi.fn()}
-        onReject={vi.fn()}
+        onOpenReview={vi.fn()}
       />,
     )
-    expect(screen.queryByText('调整')).toBeNull()
-  })
-
-  it('renders 调整 when onAdjust is provided and fires the handler', () => {
-    const onAdjust = vi.fn()
-    render(
-      <GhostOverlay
-        {...baseProps}
-        item={makeItem('update')}
-        onAccept={vi.fn()}
-        onReject={vi.fn()}
-        onAdjust={onAdjust}
-      />,
-    )
-    fireEvent.click(screen.getByText('调整'))
-    expect(onAdjust).toHaveBeenCalledWith('p1')
+    expect(screen.getByText('点击审查')).toBeTruthy()
   })
 })
