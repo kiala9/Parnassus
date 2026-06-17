@@ -13,6 +13,17 @@ import type {
   ProviderTestResult,
   RendererEvents,
   Theme,
+  // ── P8-1 Ship 3: outline proposal lifecycle (renderer-safe; no writing-core)
+  AcknowledgeImpactInput,
+  ApplyItemsInput,
+  ApplyItemsResult,
+  CancelOutlinerInput,
+  OutlinerCompletePayload,
+  OutlinerFailedPayload,
+  OutlinerRunInput,
+  OutlinerRunResult,
+  RevertProposalInput,
+  ResolveProposalInput,
 } from '../../../shared/ipc-contract'
 import type {
   ChatMessageMetadata,
@@ -25,7 +36,6 @@ import type {
   MusesEvent,
   RouterConfig,
   OutlineDocument,
-  ProposalMode,
   ScratchpadDocument,
 } from '@muses/writing-contracts'
 
@@ -346,63 +356,31 @@ declare global {
         ) => Promise<IpcResponse['outline:chapter-previews']>
         onChange: (cb: (doc: OutlineDocument) => void) => () => void
         // -- Ship 3 Outliner IPC surface (renderer-facing contract) --
-        // DEVIATION (P8-1 Ship3 Batch4): declared inline here so Batch 4
-        // renderer code typechecks before Batch 3 preload impl lands.
-        // Batch 3 must align preload/index.ts + shared/ipc-contract.ts +
-        // main handlers to these signatures (or replace inline types with
-        // IpcRequest/IpcResponse refs). Guardrail #11/#17: renderer never
-        // imports writing-core; all proposal ops go through preload IPC.
+        // Single source of truth: the named ipc-contract types below (tuna
+        // D1/D2/D3/D4/D5). preload/index.ts + main/ipc/outline-handlers.ts
+        // reference the same types, so tsc enforces alignment across all
+        // three layers. Guardrail #11/#17: renderer never imports writing-core;
+        // all proposal ops go through preload IPC.
         //
-        // Field naming aligned to Batch 3 Key Contracts (tuna review D1):
-        // runOutliner uses baseDocumentVersion (not expectedVersion) since
-        // the run is async and stamps its own base version at produce time.
-        // applyItems result carries impactSet (D3) for cascade badge flow.
-        // resolveProposal resolution narrowed to rejected|cancelled (D4):
-        // accepted/reverted are set internally by apply/revert, never by
-        // the renderer.
-        runOutliner: (input: {
-          bookId: string
-          mode: ProposalMode
-          context: unknown
-          baseDocumentVersion: number
-        }) => Promise<{ runId: string }>
-        cancelOutliner: (input: { runId: string; bookId: string }) => Promise<void>
-        applyItems: (input: {
-          bookId: string
-          proposalId: string
-          itemIds: string[]
-          expectedVersion: number
-        }) => Promise<{
-          newVersion: number
-          applyId: string
-          results: Array<{
-            itemId: string
-            status: 'applied' | 'skipped' | 'conflict' | 'failed'
-            reason?: string
-          }>
-          impactSet: string[]
-        }>
-        revertProposal: (input: {
-          bookId: string
-          proposalId: string
-          expectedVersion: number
-        }) => Promise<void>
-        resolveProposal: (input: {
-          bookId: string
-          proposalId: string
-          resolution: 'rejected' | 'cancelled'
-          expectedVersion: number
-        }) => Promise<void>
-        acknowledgeImpact: (input: {
-          bookId: string
-          impactId: string
-          expectedVersion: number
-        }) => Promise<void>
+        // D1: runOutliner uses baseDocumentVersion (async run stamps its own
+        // base version at produce time — not a version guard).
+        // D2: both run events carry bookId for the per-book useOutlinerRun filter.
+        // D3: applyItems returns impactSet (cascade badge flow) + newVersion.
+        // D4: resolveProposal resolution is rejected|cancelled (accepted/reverted
+        // are set internally by apply/revert, never by the renderer).
+        // D5: cancelOutliner returns {cancelled}; revert/resolve/acknowledge
+        // return the updated OutlineDocument.
+        runOutliner: (input: OutlinerRunInput) => Promise<OutlinerRunResult>
+        cancelOutliner: (input: CancelOutlinerInput) => Promise<{ cancelled: boolean }>
+        applyItems: (input: ApplyItemsInput) => Promise<ApplyItemsResult>
+        revertProposal: (input: RevertProposalInput) => Promise<OutlineDocument>
+        resolveProposal: (input: ResolveProposalInput) => Promise<OutlineDocument>
+        acknowledgeImpact: (input: AcknowledgeImpactInput) => Promise<OutlineDocument>
         onOutlinerComplete: (
-          cb: (e: { runId: string; bookId: string; proposalId: string }) => void,
+          cb: (payload: OutlinerCompletePayload) => void,
         ) => () => void
         onOutlinerFailed: (
-          cb: (e: { runId: string; bookId: string; reason: string }) => void,
+          cb: (payload: OutlinerFailedPayload) => void,
         ) => () => void
       }
       scratchpad: {

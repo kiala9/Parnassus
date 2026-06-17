@@ -13,9 +13,26 @@ import type {
   ProviderTestResult,
   RendererEvents,
   Theme,
+  // ── P8-1 Ship 3: outline proposal lifecycle (renderer-safe; no writing-core)
+  AcknowledgeImpactInput,
+  ApplyItemsInput,
+  ApplyItemsResult,
+  CancelOutlinerInput,
+  OutlinerCompletePayload,
+  OutlinerFailedPayload,
+  OutlinerRunInput,
+  OutlinerRunResult,
+  RevertProposalInput,
+  ResolveProposalInput,
 } from '../shared/ipc-contract'
 import type { ChatMessageMetadata, Session, SessionRef, UiState } from '../shared/session'
-import type { CandidateToken, MusesEvent, RouterConfig, ScratchpadDocument } from '@muses/writing-contracts'
+import type {
+  CandidateToken,
+  MusesEvent,
+  OutlineDocument,
+  RouterConfig,
+  ScratchpadDocument,
+} from '@muses/writing-contracts'
 
 // Per-channel listener cap. Node's EventEmitter defaults to 10, which we
 // blow past with even a modest tab/hook count (use-session subscribes
@@ -648,6 +665,40 @@ const api = {
       const handler = (_e: unknown, doc: unknown) => cb(doc)
       ipcRenderer.on('outline:changed', handler)
       return () => ipcRenderer.removeListener('outline:changed', handler)
+    },
+    // ── Ship 3: outliner proposal lifecycle ──────────────────────────────
+    // Named ipc-contract types are the single source of truth (tuna D1/D2/D3/
+    // D4/D5). runOutliner is async: returns {runId} immediately; the result
+    // lands via onOutlinerComplete/onOutlinerFailed. cancelOutliner returns
+    // {cancelled}; revert/resolve/acknowledge return the updated OutlineDocument
+    // (the renderer re-reads via the new version). Both run events carry
+    // bookId so the per-book useOutlinerRun hook can filter. Guardrail #11/#17:
+    // the renderer never imports writing-core; all proposal ops go via IPC.
+    runOutliner: (input: OutlinerRunInput): Promise<OutlinerRunResult> =>
+      ipcRenderer.invoke('outline:run-outliner', input),
+    cancelOutliner: (input: CancelOutlinerInput): Promise<{ cancelled: boolean }> =>
+      ipcRenderer.invoke('outline:cancel-outliner', input),
+    applyItems: (input: ApplyItemsInput): Promise<ApplyItemsResult> =>
+      ipcRenderer.invoke('outline:apply-items', input),
+    revertProposal: (input: RevertProposalInput): Promise<OutlineDocument> =>
+      ipcRenderer.invoke('outline:revert-proposal', input),
+    resolveProposal: (input: ResolveProposalInput): Promise<OutlineDocument> =>
+      ipcRenderer.invoke('outline:resolve-proposal', input),
+    acknowledgeImpact: (input: AcknowledgeImpactInput): Promise<OutlineDocument> =>
+      ipcRenderer.invoke('outline:acknowledge-impact', input),
+    onOutlinerComplete: (
+      cb: (payload: OutlinerCompletePayload) => void,
+    ): (() => void) => {
+      const handler = (_e: unknown, payload: OutlinerCompletePayload) => cb(payload)
+      ipcRenderer.on('event:outliner-complete', handler)
+      return () => ipcRenderer.removeListener('event:outliner-complete', handler)
+    },
+    onOutlinerFailed: (
+      cb: (payload: OutlinerFailedPayload) => void,
+    ): (() => void) => {
+      const handler = (_e: unknown, payload: OutlinerFailedPayload) => cb(payload)
+      ipcRenderer.on('event:outliner-failed', handler)
+      return () => ipcRenderer.removeListener('event:outliner-failed', handler)
     },
   },
   scratchpad: {
