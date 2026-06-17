@@ -119,6 +119,8 @@ describe("outline contracts", () => {
     });
     const proposal = OutlinerProposalSchema.parse({
       id: "proposal-1",
+      mode: "single-chapter",
+      baseDocumentVersion: 0,
       createdAt: "2026-06-16T00:00:00.000Z",
     });
 

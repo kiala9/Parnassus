@@ -14,8 +14,11 @@ export const MOCK_PROPOSALS: readonly OutlinerProposal[] = [
   {
     id: 'prop-create',
     status: 'pending',
+    mode: 'cold-start',
+    baseDocumentVersion: 0,
     items: [
       {
+        id: 'mock-item-create-1',
         kind: 'create',
         patch: {
           title: 'AI 建议新章',
@@ -24,6 +27,9 @@ export const MOCK_PROPOSALS: readonly OutlinerProposal[] = [
         reason: '伏笔需要在此展开',
         destructive: false,
         canApply: true,
+        status: 'pending',
+        dependsOn: [],
+        diffPreview: { summary: 'Create mock chapter', affectedNodeIds: [] },
       },
     ],
     usedContext: {
@@ -37,15 +43,20 @@ export const MOCK_PROPOSALS: readonly OutlinerProposal[] = [
   {
     id: 'prop-update',
     status: 'pending',
+    mode: 'restructure',
+    baseDocumentVersion: 0,
     items: [
       {
+        id: 'mock-item-update-1',
         kind: 'update',
         targetNodeId: 'ch3',
-        oldSnapshot: { summary: '旧摘要' },
         patch: { summary: '新摘要 — AI 建议调整' },
         reason: '与前章衔接不够',
         destructive: false,
         canApply: true,
+        status: 'pending',
+        dependsOn: [],
+        diffPreview: { summary: 'Update mock chapter summary', affectedNodeIds: ['ch3'] },
       },
     ],
     usedContext: {
@@ -59,14 +70,20 @@ export const MOCK_PROPOSALS: readonly OutlinerProposal[] = [
   {
     id: 'prop-delete',
     status: 'pending',
+    mode: 'restructure',
+    baseDocumentVersion: 0,
     items: [
       {
+        id: 'mock-item-delete-1',
         kind: 'delete',
         targetNodeId: 'ch5',
         patch: {},
         reason: '本章内容与第 4 章重复',
         destructive: true,
         canApply: true,
+        status: 'pending',
+        dependsOn: [],
+        diffPreview: { summary: 'Delete duplicate mock chapter', affectedNodeIds: ['ch5'] },
       },
     ],
     usedContext: {
@@ -80,14 +97,20 @@ export const MOCK_PROPOSALS: readonly OutlinerProposal[] = [
   {
     id: 'prop-move',
     status: 'pending',
+    mode: 'restructure',
+    baseDocumentVersion: 0,
     items: [
       {
+        id: 'mock-item-move-1',
         kind: 'move',
         targetNodeId: 'ch4',
         patch: { newParentId: 'vol2', position: 0 },
         reason: '该章属于第二卷',
         destructive: false,
         canApply: true,
+        status: 'pending',
+        dependsOn: [],
+        diffPreview: { summary: 'Move mock chapter to volume 2', affectedNodeIds: ['ch4'] },
       },
     ],
     usedContext: {

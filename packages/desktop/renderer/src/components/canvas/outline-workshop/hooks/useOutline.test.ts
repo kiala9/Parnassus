@@ -35,6 +35,8 @@ function makeMockDoc(version = 0): OutlineDocument {
     plans: {},
     certifications: {},
     proposals: {},
+    transactionJournals: {},
+    proposalImpacts: {},
     codexLinks: {},
     synopsisTemplates: {},
     createdAt: now,

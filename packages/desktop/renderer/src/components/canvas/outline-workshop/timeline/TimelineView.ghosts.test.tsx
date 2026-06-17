@@ -87,6 +87,8 @@ function makeDoc(): OutlineDocument {
     plans: {},
     certifications: {},
     proposals: {},
+    transactionJournals: {},
+    proposalImpacts: {},
     codexLinks: {},
     synopsisTemplates: {},
     createdAt: now,
@@ -191,13 +193,19 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
         'prop-create': {
           id: 'prop-create',
           status: 'pending' as const,
+          mode: 'cold-start' as const,
+          baseDocumentVersion: 0,
           items: [
             {
+              id: 'real-item-create-1',
               kind: 'create' as const,
               patch: {},
               reason: 'REAL proposal',
               destructive: false,
               canApply: true,
+              status: 'pending' as const,
+              dependsOn: [],
+              diffPreview: { summary: 'Real proposal', affectedNodeIds: [] },
             },
           ],
           usedContext: {

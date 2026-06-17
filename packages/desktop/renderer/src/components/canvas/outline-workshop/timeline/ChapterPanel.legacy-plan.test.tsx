@@ -96,6 +96,8 @@ function makeDoc(node: OutlineNode, plans: Record<string, OutlineNodePlan>): Out
     plans,
     certifications: {},
     proposals: {},
+    transactionJournals: {},
+    proposalImpacts: {},
     codexLinks: {},
     synopsisTemplates: {},
     createdAt: now,

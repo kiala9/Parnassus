@@ -77,6 +77,8 @@ function makeDoc(node: OutlineNode): OutlineDocument {
     plans: {},
     certifications: {},
     proposals: {},
+    transactionJournals: {},
+    proposalImpacts: {},
     codexLinks: {},
     synopsisTemplates: {},
     createdAt: now,
