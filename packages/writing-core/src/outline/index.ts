@@ -5,6 +5,7 @@ export { loadOutline, saveOutline, repairChapterWordCounts } from "./outline-sto
 export { createEmptyScratchpad, loadScratchpad, saveScratchpad } from "./scratchpad-store.js";
 export {
   acknowledgeImpact,
+  acknowledgeImpacts,
   addProposal,
   applyProposalItems,
   cascadeMarkStale,

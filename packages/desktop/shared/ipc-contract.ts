@@ -15,6 +15,7 @@ import type {
   ContinuityAuditReview,
   CpfSuppressionMask,
   MusesEvent,
+  OutlineDocument,
   ProposalMode,
   RiskBrief,
   RouterConfig,
@@ -627,6 +628,12 @@ export interface AcknowledgeImpactInput {
   expectedVersion: number
 }
 
+export interface AcknowledgeImpactsInput {
+  bookId: string
+  impactIds: string[]
+  expectedVersion: number
+}
+
 /** `event:outliner-complete` payload. `bookId` lets the renderer's per-book
  *  useOutlinerRun hook filter events from a different book's run. */
 export interface OutlinerCompletePayload {
@@ -941,6 +948,7 @@ export interface IpcRequest {
      */
     maxChars?: number
   }
+  'outline:acknowledge-impacts': AcknowledgeImpactsInput
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -1067,6 +1075,7 @@ export interface IpcResponse {
 
   // Shell open external — fire-and-forget; resolves once the OS has been asked to open.
   'shell:open-external': void
+  'outline:acknowledge-impacts': OutlineDocument
 
   // === NEW in P2-1 — Session lifecycle ===
   'session:list-scratch':     SessionRef[]

@@ -15,6 +15,7 @@ import type {
   Theme,
   // ── P8-1 Ship 3: outline proposal lifecycle (renderer-safe; no writing-core)
   AcknowledgeImpactInput,
+  AcknowledgeImpactsInput,
   ApplyItemsInput,
   ApplyItemsResult,
   CancelOutlinerInput,
@@ -376,6 +377,7 @@ declare global {
         revertProposal: (input: RevertProposalInput) => Promise<OutlineDocument>
         resolveProposal: (input: ResolveProposalInput) => Promise<OutlineDocument>
         acknowledgeImpact: (input: AcknowledgeImpactInput) => Promise<OutlineDocument>
+        acknowledgeImpacts: (input: AcknowledgeImpactsInput) => Promise<OutlineDocument>
         onOutlinerComplete: (
           cb: (payload: OutlinerCompletePayload) => void,
         ) => () => void

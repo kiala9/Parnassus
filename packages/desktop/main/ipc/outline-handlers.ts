@@ -7,7 +7,7 @@ import {
   createNode, updateNode, deleteNode, moveNode, reorderChildren,
   updateSynopsis, certifySynopsis, markStale,
   addPlan, updatePlanStatus, setActivePlan,
-  addProposal, applyProposalItems, revertProposal, resolveProposal, acknowledgeImpact,
+  addProposal, applyProposalItems, revertProposal, resolveProposal, acknowledgeImpact, acknowledgeImpacts,
 } from '@muses/writing-core'
 import type { OutlineDocument, DraftProposal, AgentName } from '@muses/writing-contracts'
 import type {
@@ -20,6 +20,7 @@ import type {
   ResolveProposalInput,
   RevertProposalInput,
   AcknowledgeImpactInput,
+  AcknowledgeImpactsInput,
 } from '../../shared/ipc-contract.js'
 import { buildChapterPreview, resolveChapterTextSource } from './chapter-preview.js'
 
@@ -393,6 +394,16 @@ export class OutlineHandlers {
     const updated = acknowledgeImpact(doc, input.impactId, input.expectedVersion)
     return this.persist(input.bookId, updated, event)
   }
+
+  /** Mark multiple cascade impacts as reviewed with one document version bump. */
+  async acknowledgeImpacts(
+    event: Electron.IpcMainInvokeEvent,
+    input: AcknowledgeImpactsInput,
+  ): Promise<OutlineDocument> {
+    const doc = this.getDoc(input.bookId, input.expectedVersion)
+    const updated = acknowledgeImpacts(doc, input.impactIds, input.expectedVersion)
+    return this.persist(input.bookId, updated, event)
+  }
 }
 
 export function wireOutlineHandlers(deps: OutlineHandlersDeps): OutlineHandlers {
@@ -417,5 +428,6 @@ export function wireOutlineHandlers(deps: OutlineHandlersDeps): OutlineHandlers 
   ipcMain.handle('outline:revert-proposal', (e, input) => h.revertProposal(e, input))
   ipcMain.handle('outline:resolve-proposal', (e, input) => h.resolveProposal(e, input))
   ipcMain.handle('outline:acknowledge-impact', (e, input) => h.acknowledgeImpact(e, input))
+  ipcMain.handle('outline:acknowledge-impacts', (e, input) => h.acknowledgeImpacts(e, input))
   return h
 }

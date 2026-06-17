@@ -1051,28 +1051,42 @@ export function acknowledgeImpact(
   impactId: string,
   expectedVersion: number,
 ): OutlineDocument {
+  return acknowledgeImpacts(document, [impactId], expectedVersion);
+}
+
+export function acknowledgeImpacts(
+  document: OutlineDocument,
+  impactIds: string[],
+  expectedVersion: number,
+): OutlineDocument {
   if (document.version !== expectedVersion) {
     throw new Error(`Version mismatch: expected ${expectedVersion}, got ${document.version}`);
   }
 
-  const impact = document.proposalImpacts[impactId];
-  if (!impact) {
-    throw new Error(`Proposal impact not found: ${impactId}`);
+  for (const impactId of impactIds) {
+    if (!document.proposalImpacts[impactId]) {
+      throw new Error(`Proposal impact not found: ${impactId}`);
+    }
   }
 
   const now = timestampAfter(document.updatedAt);
+  const proposalImpacts = { ...document.proposalImpacts };
+  for (const impactId of impactIds) {
+    const impact = document.proposalImpacts[impactId];
+    if (!impact) {
+      throw new Error(`Proposal impact not found: ${impactId}`);
+    }
+    proposalImpacts[impactId] = {
+      ...impact,
+      reviewedAt: now,
+    };
+  }
 
   return validate(
     stamp(
       {
         ...document,
-        proposalImpacts: {
-          ...document.proposalImpacts,
-          [impactId]: {
-            ...impact,
-            reviewedAt: now,
-          },
-        },
+        proposalImpacts,
       },
       now,
     ),

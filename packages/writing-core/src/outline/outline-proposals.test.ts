@@ -6,6 +6,7 @@ import { createEmptyOutlineDocument } from "./outline-defaults.js";
 import { addPlan, certifySynopsis, createNode } from "./outline-manager.js";
 import {
   acknowledgeImpact,
+  acknowledgeImpacts,
   addProposal,
   applyProposalItems,
   cascadeMarkStale,
@@ -1165,6 +1166,41 @@ describe("pruneResolvedProposals", () => {
 
     expect(pruned.proposals.p1).toBeUndefined();
     expect(pruned.proposalImpacts.imp1).toBeUndefined();
+  });
+
+  it("acknowledges multiple impacts with a single version bump", () => {
+    const now = new Date().toISOString();
+    const doc = {
+      ...createEmptyOutlineDocument("book-1", "Test Book"),
+      proposalImpacts: {
+        imp1: {
+          id: "imp1",
+          sourceProposalId: "p1",
+          sourceNodeId: "s1",
+          affectedNodeId: "a1",
+          severity: "needs-review" as const,
+          reason: "test 1",
+          createdAt: now,
+        },
+        imp2: {
+          id: "imp2",
+          sourceProposalId: "p1",
+          sourceNodeId: "s2",
+          affectedNodeId: "a2",
+          severity: "auto-staled" as const,
+          reason: "test 2",
+          createdAt: now,
+        },
+      },
+    } satisfies OutlineDocument;
+
+    const updated = acknowledgeImpacts(doc, ["imp1", "imp2"], doc.version);
+
+    expect(updated.version).toBe(doc.version + 1);
+    expect(updated.proposalImpacts.imp1.reviewedAt).toBeDefined();
+    expect(updated.proposalImpacts.imp2.reviewedAt).toBeDefined();
+    expect(updated.proposalImpacts.imp1.reviewedAt).toBe(updated.updatedAt);
+    expect(updated.proposalImpacts.imp2.reviewedAt).toBe(updated.updatedAt);
   });
 });
 
