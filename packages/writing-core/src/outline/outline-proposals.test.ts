@@ -602,4 +602,82 @@ describe("cascadeMarkStale", () => {
     expect(result.document.plans[planId].status).toBe("consumed");
     expect(result.cascadeDelta.staledPlans).toHaveLength(0);
   });
+
+  it("stales approved plan attached to an auto-staled descendant", () => {
+    let { doc, volId, ch1Id } = makeDocWithTree();
+    doc = addTestPlan(doc, ch1Id, "approved");
+    const planId = getPlanIdForNode(doc, ch1Id);
+    doc = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        [ch1Id]: { ...doc.nodes[ch1Id], activePlanId: planId },
+      },
+    };
+
+    const result = cascadeMarkStale(doc, [volId]);
+
+    expect(result.document.nodes[ch1Id].synopsis.reviewState).toBe("stale");
+    expect(result.document.plans[planId].status).toBe("stale");
+    expect(result.cascadeDelta.staledPlans).toContainEqual(expect.objectContaining({ planId, priorStatus: "approved" }));
+  });
+
+  it("preserves sourceNodeId per changed root in batch impacts", () => {
+    let { doc, volId: vol1Id, ch1Id } = makeDocWithTree();
+    doc = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        [ch1Id]: {
+          ...doc.nodes[ch1Id],
+          synopsis: { ...doc.nodes[ch1Id].synopsis, reviewState: "certified" },
+        },
+      },
+    };
+
+    doc = createNode(doc, doc.rootId, {
+      type: "volume",
+      version: 0,
+      title: "Vol 2",
+      synopsis: {
+        synopsisTemplate: "volume-default",
+        summary: "",
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: "human_draft",
+      },
+      contentStatus: "planned",
+      provenance: { source: "human" },
+      children: [],
+      wordCount: 0,
+    });
+    const volumes = Object.values(doc.nodes).filter((node) => node.type === "volume");
+    const vol2Id = volumes.find((node) => node.id !== vol1Id)?.id;
+    if (!vol2Id) {
+      throw new Error("Expected second volume");
+    }
+    doc = createNode(doc, vol2Id, makeChapterInput("Ch2", 2));
+    const ch2Id = Object.values(doc.nodes).find((node) => node.type === "chapter" && node.id !== ch1Id)?.id;
+    if (!ch2Id) {
+      throw new Error("Expected second chapter");
+    }
+    doc = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        [ch2Id]: {
+          ...doc.nodes[ch2Id],
+          synopsis: { ...doc.nodes[ch2Id].synopsis, reviewState: "certified" },
+        },
+      },
+    };
+
+    const result = cascadeMarkStale(doc, [vol1Id, vol2Id]);
+    const impacts = Object.values(result.document.proposalImpacts);
+
+    expect(impacts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ affectedNodeId: ch1Id, sourceNodeId: vol1Id }),
+      expect.objectContaining({ affectedNodeId: ch2Id, sourceNodeId: vol2Id }),
+    ]));
+  });
 });

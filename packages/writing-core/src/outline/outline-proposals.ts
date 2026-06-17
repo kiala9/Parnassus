@@ -349,48 +349,52 @@ export function cascadeMarkStaleRaw(
   changedNodeIds: string[],
   sourceProposalId?: string,
 ): CascadeResult {
-  const changedSet = new Set(changedNodeIds);
   const downstreamIds = new Set<string>();
+  const sourceByDownstreamId = new Map<string, string>();
+  const sourceDistanceByDownstreamId = new Map<string, number>();
+  const parentByChildId = new Map<string, string>();
+
+  for (const node of Object.values(document.nodes)) {
+    for (const childId of node.children) {
+      parentByChildId.set(childId, node.id);
+    }
+  }
+
+  const distanceFromChangedNode = (changedId: string, nodeId: string): number | undefined => {
+    let currentId: string | undefined = nodeId;
+    let distance = 0;
+    while (currentId) {
+      if (currentId === changedId) {
+        return distance;
+      }
+      currentId = parentByChildId.get(currentId);
+      distance += 1;
+    }
+    return undefined;
+  };
 
   for (const changedId of changedNodeIds) {
     const subtreeIds = collectSubtreeIds(document, changedId);
     for (const id of subtreeIds) {
       if (id !== changedId) {
         downstreamIds.add(id);
+        const distance = distanceFromChangedNode(changedId, id);
+        const existingDistance = sourceDistanceByDownstreamId.get(id);
+        if (distance !== undefined && (existingDistance === undefined || distance < existingDistance)) {
+          sourceDistanceByDownstreamId.set(id, distance);
+          sourceByDownstreamId.set(id, changedId);
+        }
       }
     }
   }
 
   const now = timestampAfter(document.updatedAt);
-  const staledPlans: CascadeResult["cascadeDelta"]["staledPlans"] = [];
   let plans = { ...document.plans };
-  for (const [planId, plan] of Object.entries(plans)) {
-    if (changedSet.has(plan.nodeId) && (plan.status === "draft" || plan.status === "approved")) {
-      staledPlans.push({ planId, priorStatus: plan.status });
-      plans[planId] = { ...plan, status: "stale", updatedAt: now };
-    }
-  }
-
-  if (downstreamIds.size === 0 && staledPlans.length === 0) {
-    return {
-      document,
-      impactSet: [],
-      cascadeDelta: { staledNodes: [], staledPlans: [], addedImpactIds: [] },
-    };
-  }
-
-  if (downstreamIds.size === 0) {
-    return {
-      document: { ...document, plans },
-      impactSet: [],
-      cascadeDelta: { staledNodes: [], staledPlans, addedImpactIds: [] },
-    };
-  }
-
   const staledNodes: CascadeResult["cascadeDelta"]["staledNodes"] = [];
   const addedImpactIds: string[] = [];
   let nodes = { ...document.nodes };
   let proposalImpacts = { ...document.proposalImpacts };
+  const mutatedNodeIds = new Set(changedNodeIds);
 
   for (const nodeId of downstreamIds) {
     const node = nodes[nodeId];
@@ -402,20 +406,21 @@ export function cascadeMarkStaleRaw(
     const { contentStatus } = node;
 
     if (contentStatus === "drafted" || contentStatus === "revised" || contentStatus === "completed") {
-      const { impactId, impact } = buildImpact(sourceProposalId, changedNodeIds[0], nodeId, now);
+      const { impactId, impact } = buildImpact(sourceProposalId, sourceByDownstreamId.get(nodeId), nodeId, now);
       proposalImpacts = { ...proposalImpacts, [impactId]: impact };
       addedImpactIds.push(impactId);
       continue;
     }
 
     if (reviewState === "certified") {
-      const { impactId, impact } = buildImpact(sourceProposalId, changedNodeIds[0], nodeId, now);
+      const { impactId, impact } = buildImpact(sourceProposalId, sourceByDownstreamId.get(nodeId), nodeId, now);
       proposalImpacts = { ...proposalImpacts, [impactId]: impact };
       addedImpactIds.push(impactId);
       continue;
     }
 
     if (reviewState === "ai_draft") {
+      mutatedNodeIds.add(nodeId);
       staledNodes.push({ nodeId, priorReviewState: reviewState, priorVersion: node.version });
       nodes = {
         ...nodes,
@@ -430,14 +435,32 @@ export function cascadeMarkStaleRaw(
     }
 
     if (reviewState === "human_draft" || reviewState === "edited") {
-      const { impactId, impact } = buildImpact(sourceProposalId, changedNodeIds[0], nodeId, now);
+      const { impactId, impact } = buildImpact(sourceProposalId, sourceByDownstreamId.get(nodeId), nodeId, now);
       proposalImpacts = { ...proposalImpacts, [impactId]: impact };
       addedImpactIds.push(impactId);
     }
   }
 
+  const staledPlans: CascadeResult["cascadeDelta"]["staledPlans"] = [];
+  for (const [planId, plan] of Object.entries(plans)) {
+    if (mutatedNodeIds.has(plan.nodeId) && (plan.status === "draft" || plan.status === "approved")) {
+      staledPlans.push({ planId, priorStatus: plan.status });
+      plans[planId] = { ...plan, status: "stale", updatedAt: now };
+    }
+  }
+
+  if (downstreamIds.size === 0 && staledPlans.length === 0) {
+    return {
+      document,
+      impactSet: [],
+      cascadeDelta: { staledNodes: [], staledPlans, addedImpactIds: [] },
+    };
+  }
+
   return {
-    document: { ...document, nodes, plans, proposalImpacts },
+    document: downstreamIds.size === 0
+      ? { ...document, plans }
+      : { ...document, nodes, plans, proposalImpacts },
     impactSet: addedImpactIds,
     cascadeDelta: { staledNodes, staledPlans, addedImpactIds },
   };
