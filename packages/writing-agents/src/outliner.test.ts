@@ -1,15 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { DraftProposalSchema } from "@muses/writing-contracts";
 import type { DraftProposal } from "@muses/writing-contracts";
+import { createEmptyOutlineDocument } from "@muses/writing-core";
+import type { AgentContext } from "@muses/writing-core";
 
 import { OutlinerAgent } from "./outliner.js";
+import type { OutlinerInput } from "./outliner.js";
 
 type ParserHarness = {
   parseDraftProposal(raw: string): DraftProposal;
 };
 
+type MessageHarness = {
+  buildUserMessage(input: OutlinerInput, ctx: AgentContext): string;
+};
+
 const agent = new OutlinerAgent();
 const parser = agent as unknown as ParserHarness;
+const messageBuilder = agent as unknown as MessageHarness;
+const stubCtx = {} as unknown as AgentContext;
 
 function wrapResponse(json: unknown): string {
   return `
@@ -133,5 +142,81 @@ describe("OutlinerAgent.parseDraftProposal", () => {
     expect(parsed.items).toHaveLength(3);
     expect(parsed.items[1]?.destructive).toBe(true);
     expect(parsed.items[2]?.dependsOn).toEqual(["r2"]);
+  });
+});
+
+describe("OutlinerAgent.buildUserMessage", () => {
+  it("cold-start message includes premise, tone, genre, targetWords, rootId", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const input: OutlinerInput = {
+      mode: "cold-start",
+      context: { premise: "修仙世界", tone: "热血", genre: "玄幻", targetWords: 200000 },
+      outlineSnapshot: doc,
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).toContain("修仙世界");
+    expect(msg).toContain("热血");
+    expect(msg).toContain("玄幻");
+    expect(msg).toContain("200000");
+    expect(msg).toContain(doc.rootId);
+  });
+
+  it("volume-expand message includes volumeId, siblings, bookBible", () => {
+    const input: OutlinerInput = {
+      mode: "volume-expand",
+      context: {
+        volumeId: "vol-1",
+        volumeTitle: "第一卷",
+        existingSiblingTitles: ["第二卷"],
+        bookBibleSummary: "一个少年的成长",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).toContain("vol-1");
+    expect(msg).toContain("第一卷");
+    expect(msg).toContain("第二卷");
+    expect(msg).toContain("一个少年的成长");
+  });
+
+  it("single-chapter message includes nodeId, neighbors, bookBible", () => {
+    const input: OutlinerInput = {
+      mode: "single-chapter",
+      context: {
+        nodeId: "ch-5",
+        chapterNumber: 5,
+        chapterTitle: "夜探",
+        neighborSummaries: [{ chapter: 4, title: "伏笔", summary: "发现线索" }],
+        bookBibleSummary: "悬疑推理",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).toContain("ch-5");
+    expect(msg).toContain("夜探");
+    expect(msg).toContain("发现线索");
+  });
+
+  it("restructure message includes selectedNodeIds and tree snapshot", () => {
+    const input: OutlinerInput = {
+      mode: "restructure",
+      context: {
+        selectedNodeIds: ["ch-1", "ch-2", "ch-3"],
+        treeSnapshot: "Vol1 > Ch1, Ch2, Ch3",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).toContain("ch-1");
+    expect(msg).toContain("ch-2");
+    expect(msg).toContain("Vol1 > Ch1, Ch2, Ch3");
   });
 });

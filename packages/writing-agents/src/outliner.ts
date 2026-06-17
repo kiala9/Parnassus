@@ -96,27 +96,87 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
   }
 
   private buildColdStartMessage(ctx: ColdStartContext, doc: OutlineDocument): string {
-    void ctx;
-    void doc;
-    throw new Error("Not implemented");
+    const lines: string[] = [
+      "## 冷启动：从种子生成卷骨架",
+      "",
+      "### 种子信息",
+      `- 前提：${ctx.premise}`,
+      `- 基调：${ctx.tone}`,
+      `- 类型：${ctx.genre}`,
+      `- 目标字数：${ctx.targetWords}`,
+      "",
+      "### 根节点 ID",
+      `所有卷的 parentId 应设为：\`${doc.rootId}\``,
+      "",
+      "请生成 3-5 个卷的骨架（create 类型），每卷包含 title + synopsis.summary + synopsis.beats。",
+    ];
+    return lines.join("\n");
   }
 
   private buildVolumeExpandMessage(ctx: VolumeExpandContext, doc: OutlineDocument): string {
-    void ctx;
     void doc;
-    throw new Error("Not implemented");
+    const lines: string[] = [
+      `## 卷展开：为「${ctx.volumeTitle}」生成章节`,
+      "",
+      "### 目标卷",
+      `- 卷 ID：\`${ctx.volumeId}\``,
+      `- 卷标题：${ctx.volumeTitle}`,
+      "",
+      "### 同级卷（上下文）",
+      ctx.existingSiblingTitles.length > 0
+        ? ctx.existingSiblingTitles.map((title) => `- ${title}`).join("\n")
+        : "- （无其他卷）",
+      "",
+      "### 书籍设定摘要",
+      ctx.bookBibleSummary,
+      "",
+      `所有章节的 parentId 应设为：\`${ctx.volumeId}\``,
+      "请生成合理数量的章节节点（create 类型），每章包含 title + synopsis + beats。",
+    ];
+    return lines.join("\n");
   }
 
   private buildSingleChapterMessage(ctx: SingleChapterContext, doc: OutlineDocument): string {
-    void ctx;
     void doc;
-    throw new Error("Not implemented");
+    const neighborLines = ctx.neighborSummaries.length > 0
+      ? ctx.neighborSummaries.map((neighbor) => `- 第 ${neighbor.chapter} 章「${neighbor.title}」：${neighbor.summary}`)
+      : ["- （无邻章摘要）"];
+    const lines: string[] = [
+      `## 单章 Synopsis：为第 ${ctx.chapterNumber} 章生成 beats`,
+      "",
+      "### 目标章节",
+      `- 节点 ID：\`${ctx.nodeId}\``,
+      `- 章节号：${ctx.chapterNumber}`,
+      `- 标题：${ctx.chapterTitle || "（无标题）"}`,
+      "",
+      "### 邻章摘要",
+      ...neighborLines,
+      "",
+      "### 书籍设定摘要",
+      ctx.bookBibleSummary,
+      "",
+      `请生成 1 个 update 类型的 item，targetNodeId 为 \`${ctx.nodeId}\`，`,
+      "patch 中包含 synopsis.beats（4-6 个）和 synopsis.summary。",
+    ];
+    return lines.join("\n");
   }
 
   private buildRestructureMessage(ctx: RestructureContext, doc: OutlineDocument): string {
-    void ctx;
     void doc;
-    throw new Error("Not implemented");
+    const lines: string[] = [
+      "## 重构建议：分析并优化章节结构",
+      "",
+      "### 选中的节点",
+      ...ctx.selectedNodeIds.map((id) => `- \`${id}\``),
+      "",
+      "### 当前大纲结构",
+      ctx.treeSnapshot,
+      "",
+      "请分析以上结构，提出重组建议（move/delete/update/create）。",
+      "每个 delete 必须标记 destructive: true。",
+      "声明操作间的 dependsOn 依赖关系。",
+    ];
+    return lines.join("\n");
   }
 
   private parseDraftProposal(raw: string): DraftProposal {
