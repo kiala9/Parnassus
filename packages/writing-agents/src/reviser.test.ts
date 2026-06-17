@@ -1167,4 +1167,25 @@ describe("ReviserAgent — edit-tool loop path (Ship 4)", () => {
     expect(requests[0]!.messages[1]!.content).toContain("i1");
     expect(requests[0]!.messages[1]!.content).toContain("ca-revise:cr-1:ci-1");
   });
+
+  it("tool path passes tasteSpec into the user message only", async () => {
+    const { ctx, requests } = buildToolCtx([{ toolCalls: [finishToolCall] }]);
+    const tasteSpec = "[taste·必须] 禁用油滑转折（禁用：然而、殊不知）";
+
+    await new ReviserAgent().invoke(
+      {
+        mode: "polish",
+        issues: [buildIssue("i1")],
+        chapterText: DRAFT,
+        chapterNumber: 7,
+        chapterTitle: "第七章",
+        tasteSpec,
+      },
+      ctx,
+    );
+
+    expect(requests[0]!.messages[0]!.content).not.toContain(tasteSpec);
+    expect(requests[0]!.messages[1]!.content).toContain("## 用户口味规则（去AI味，改稿时必须遵守）");
+    expect(requests[0]!.messages[1]!.content).toContain(tasteSpec);
+  });
 });
