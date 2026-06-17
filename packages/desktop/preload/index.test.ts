@@ -21,6 +21,7 @@ vi.mock('electron', () => ({
     send: vi.fn(),
     on: vi.fn(),
     removeListener: vi.fn(),
+    setMaxListeners: vi.fn(),
   },
 }))
 
