@@ -4,9 +4,10 @@ import type {
   OutlineDocument,
   ProposalMode,
 } from "@muses/writing-contracts";
+import { DraftProposalSchema } from "@muses/writing-contracts";
 import type { AgentContext } from "@muses/writing-core";
 
-import { BaseAgent } from "./base.js";
+import { BaseAgent, extractJsonObject } from "./base.js";
 
 export type OutlinerMode = ProposalMode;
 
@@ -119,7 +120,43 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
   }
 
   private parseDraftProposal(raw: string): DraftProposal {
-    void raw;
-    throw new Error("Not implemented");
+    const parsed = extractJsonObject(raw);
+    const result = DraftProposalSchema.safeParse(parsed);
+    if (!result.success) {
+      throw new Error(
+        `OutlinerAgent: invalid json - DraftProposal validation failed: ${result.error.message}`,
+      );
+    }
+
+    const draft = result.data;
+    const agentIds = new Set<string>();
+    const tempIds = new Set<string>();
+
+    for (const item of draft.items) {
+      if (agentIds.has(item.agentItemId)) {
+        throw new Error(`OutlinerAgent: duplicate agentItemId: ${item.agentItemId}`);
+      }
+      agentIds.add(item.agentItemId);
+
+      if (item.tempId !== undefined) {
+        if (tempIds.has(item.tempId)) {
+          throw new Error(`OutlinerAgent: duplicate tempId: ${item.tempId}`);
+        }
+        tempIds.add(item.tempId);
+      }
+    }
+
+    for (const item of draft.items) {
+      for (const dep of item.dependsOn) {
+        if (dep === item.agentItemId) {
+          throw new Error(`OutlinerAgent: self-dependency in item ${item.agentItemId}`);
+        }
+        if (!agentIds.has(dep)) {
+          throw new Error(`OutlinerAgent: unknown dependsOn ref ${dep} in item ${item.agentItemId}`);
+        }
+      }
+    }
+
+    return draft;
   }
 }
