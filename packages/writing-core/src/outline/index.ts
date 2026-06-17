@@ -3,7 +3,7 @@ export { applyChapterApproval, convertPlanToStagedOutline, discoverOutlinePlan }
 export { convertStagedOutlineToPlan, migrateFromLegacy } from "./outline-migration.js";
 export { loadOutline, saveOutline, repairChapterWordCounts } from "./outline-store.js";
 export { createEmptyScratchpad, loadScratchpad, saveScratchpad } from "./scratchpad-store.js";
-export { addProposal, cascadeMarkStale, resolveProposal } from "./outline-proposals.js";
+export { addProposal, applyProposalItems, cascadeMarkStale, resolveProposal } from "./outline-proposals.js";
 export type { ApplyItemResult, ApplyResult, CascadeResult } from "./outline-proposals.js";
 export {
   addPlan,

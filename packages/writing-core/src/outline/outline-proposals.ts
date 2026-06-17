@@ -3,16 +3,28 @@ import { randomUUID } from "node:crypto";
 import type {
   DraftProposal,
   DraftProposalItem,
+  DeletedBundle,
   OutlinerProposal,
   OutlinerProposalItem,
   OutlineDocument,
   OutlineNode,
+  OutlineNodeSynopsis,
   PlanStatus,
   ProposalMode,
   ReviewState,
+  TransactionJournal,
+  UndoRecord,
 } from "@muses/writing-contracts";
 
-import { collectSubtreeIds, stamp, timestampAfter, validate } from "./outline-manager.js";
+import {
+  collectSubtreeIds,
+  createNodeRaw,
+  deleteNodeRaw,
+  moveNodeRaw,
+  stamp,
+  timestampAfter,
+  validate,
+} from "./outline-manager.js";
 
 export type ApplyItemResult = {
   itemId: string;
@@ -480,5 +492,393 @@ export function cascadeMarkStale(
   return {
     ...result,
     document: validate(stamp(result.document, now)),
+  };
+}
+
+function topoSort(items: OutlinerProposalItem[]): OutlinerProposalItem[] {
+  const itemMap = new Map(items.map((item) => [item.id, item]));
+  const result: OutlinerProposalItem[] = [];
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+
+  const visit = (id: string): void => {
+    if (visited.has(id)) {
+      return;
+    }
+    if (visiting.has(id)) {
+      throw new Error(`Dependency cycle detected involving item ${id}`);
+    }
+
+    const item = itemMap.get(id);
+    if (!item) {
+      return;
+    }
+
+    visiting.add(id);
+    for (const depId of item.dependsOn) {
+      visit(depId);
+    }
+    visiting.delete(id);
+    visited.add(id);
+    result.push(item);
+  };
+
+  for (const item of items) {
+    visit(item.id);
+  }
+
+  return result;
+}
+
+function patchRecord(patch: unknown): Record<string, unknown> {
+  return isRecord(patch) ? patch : {};
+}
+
+function defaultSynopsisFor(type: OutlineNode["type"]): OutlineNodeSynopsis {
+  return {
+    synopsisTemplate: type === "volume" ? "volume-default" : "chapter-default",
+    summary: "",
+    beats: [],
+    constraints: { mustInclude: [], mustAvoid: [] },
+    reviewState: "ai_draft",
+  };
+}
+
+function createInputFromPatch(patch: Record<string, unknown>): Omit<OutlineNode, "id" | "createdAt" | "updatedAt"> {
+  const type = (
+    patch.type === "book" ||
+    patch.type === "volume" ||
+    patch.type === "chapter" ||
+    patch.type === "scene" ||
+    patch.type === "note"
+  )
+    ? patch.type
+    : "chapter";
+  const synopsis = isRecord(patch.synopsis)
+    ? patch.synopsis as OutlineNodeSynopsis
+    : defaultSynopsisFor(type);
+
+  return {
+    type,
+    version: 0,
+    title: typeof patch.title === "string" ? patch.title : "",
+    synopsis,
+    contentStatus: "planned",
+    provenance: { source: "outliner" },
+    children: [],
+    wordCount: Number.isInteger(patch.wordCount) && Number(patch.wordCount) >= 0
+      ? Number(patch.wordCount)
+      : 0,
+    ...(Number.isInteger(patch.pipelineChapter) && Number(patch.pipelineChapter) > 0
+      ? { pipelineChapter: Number(patch.pipelineChapter) }
+      : {}),
+  };
+}
+
+function clonePreviousNode(node: OutlineNode): OutlineNode {
+  return {
+    ...node,
+    synopsis: {
+      ...node.synopsis,
+      beats: node.synopsis.beats.map((beat) => ({
+        ...beat,
+        codexLinkIds: [...beat.codexLinkIds],
+        provenance: { ...beat.provenance },
+      })),
+      constraints: {
+        ...node.synopsis.constraints,
+        mustInclude: [...node.synopsis.constraints.mustInclude],
+        mustAvoid: [...node.synopsis.constraints.mustAvoid],
+      },
+    },
+    children: [...node.children],
+    provenance: { ...node.provenance },
+  };
+}
+
+function mergeSynopsisPatch(node: OutlineNode, patch: Record<string, unknown>): OutlineNodeSynopsis {
+  if (!isRecord(patch.synopsis)) {
+    return { ...node.synopsis, reviewState: "ai_draft" };
+  }
+
+  const synopsisPatch = patch.synopsis;
+  const constraints = isRecord(synopsisPatch.constraints)
+    ? { ...node.synopsis.constraints, ...synopsisPatch.constraints }
+    : node.synopsis.constraints;
+
+  return {
+    ...node.synopsis,
+    ...synopsisPatch,
+    constraints,
+    beats: Array.isArray(synopsisPatch.beats)
+      ? synopsisPatch.beats as OutlineNodeSynopsis["beats"]
+      : node.synopsis.beats,
+    reviewState: "ai_draft",
+  };
+}
+
+function findParent(document: OutlineDocument, nodeId: string): OutlineNode | undefined {
+  return Object.values(document.nodes).find((node) => node.children.includes(nodeId));
+}
+
+function captureDeletedBundle(document: OutlineDocument, targetId: string): DeletedBundle {
+  const subtreeIds = collectSubtreeIds(document, targetId);
+  const subtree = [...subtreeIds].map((id) => document.nodes[id]).filter((node): node is OutlineNode => node !== undefined);
+  const plans = Object.values(document.plans).filter((plan) => subtreeIds.has(plan.nodeId));
+  const certifications = Object.values(document.certifications).filter((certification) => subtreeIds.has(certification.nodeId));
+  const codexLinks = Object.values(document.codexLinks).filter((link) => subtreeIds.has(link.nodeId));
+  const parent = findParent(document, targetId);
+  const removedPlanIds = new Set(plans.map((plan) => plan.id));
+  const removedCertificationIds = new Set(certifications.map((certification) => certification.id));
+  const clearedRefs: DeletedBundle["clearedRefs"] = [];
+
+  for (const [nodeId, node] of Object.entries(document.nodes)) {
+    if (subtreeIds.has(nodeId)) {
+      continue;
+    }
+    if (node.activePlanId && removedPlanIds.has(node.activePlanId)) {
+      clearedRefs.push({ nodeId, field: "activePlanId", value: node.activePlanId });
+    }
+    if (node.latestCertificationId && removedCertificationIds.has(node.latestCertificationId)) {
+      clearedRefs.push({ nodeId, field: "latestCertificationId", value: node.latestCertificationId });
+    }
+  }
+
+  return {
+    deletedRootId: targetId,
+    subtree,
+    plans,
+    certifications,
+    codexLinks,
+    parentId: parent?.id ?? "",
+    positionInParent: parent ? parent.children.indexOf(targetId) : 0,
+    clearedRefs,
+  };
+}
+
+export function applyProposalItems(
+  document: OutlineDocument,
+  proposalId: string,
+  itemIds: string[],
+  expectedVersion: number,
+): ApplyResult {
+  if (document.version !== expectedVersion) {
+    throw new Error(`Version mismatch: expected ${expectedVersion}, got ${document.version}`);
+  }
+
+  const proposal = document.proposals[proposalId];
+  if (!proposal) {
+    throw new Error(`Proposal not found: ${proposalId}`);
+  }
+  if (proposal.status !== "pending") {
+    throw new Error(`Proposal ${proposalId} is already ${proposal.status}`);
+  }
+
+  const now = timestampAfter(document.updatedAt);
+  const applyId = randomUUID();
+  const selectedIds = new Set(itemIds);
+  const skippedIds = new Set(proposal.items.filter((item) => !selectedIds.has(item.id)).map((item) => item.id));
+  const sortedItems = topoSort(proposal.items.filter((item) => selectedIds.has(item.id)));
+  const results: ApplyItemResult[] = [];
+  const itemRecords: UndoRecord[] = [];
+  const priorItemStatuses: TransactionJournal["priorItemStatuses"] = {};
+  const tempIdMap: Record<string, string> = {};
+  const changedNodeIds: string[] = [];
+  let doc = document;
+
+  for (const item of proposal.items) {
+    priorItemStatuses[item.id] = item.status;
+  }
+
+  for (const item of sortedItems) {
+    const blockedBy = item.dependsOn.find((depId) => skippedIds.has(depId));
+    if (blockedBy) {
+      skippedIds.add(item.id);
+      results.push({ itemId: item.id, status: "skipped", reason: `dependency ${blockedBy} was skipped` });
+      continue;
+    }
+
+    const targetId = item.targetNodeId?.startsWith("temp:")
+      ? tempIdMap[item.targetNodeId]
+      : item.targetNodeId;
+    const { canApply, notes } = computeCanApply(item.kind, item.destructive, targetId, doc);
+    if (!canApply) {
+      skippedIds.add(item.id);
+      results.push({ itemId: item.id, status: "conflict", reason: notes ?? "Validation matrix conflict" });
+      continue;
+    }
+
+    try {
+      const patch = patchRecord(item.patch);
+      switch (item.kind) {
+        case "create": {
+          const rawParentId = typeof patch.parentId === "string" ? patch.parentId : doc.rootId;
+          const parentId = rawParentId.startsWith("temp:") ? tempIdMap[rawParentId] : rawParentId;
+          if (!parentId) {
+            skippedIds.add(item.id);
+            results.push({ itemId: item.id, status: "conflict", reason: `Unknown temp parent ref: ${rawParentId}` });
+            continue;
+          }
+
+          const createResult = createNodeRaw(doc, parentId, createInputFromPatch(patch), now);
+          doc = createResult.document;
+          if (item.tempRef) {
+            tempIdMap[item.tempRef] = createResult.nodeId;
+          }
+          changedNodeIds.push(createResult.nodeId);
+          itemRecords.push({ itemId: item.id, kind: "create", createdNodeId: createResult.nodeId });
+          results.push({ itemId: item.id, status: "applied" });
+          break;
+        }
+
+        case "update": {
+          if (!targetId || !doc.nodes[targetId]) {
+            skippedIds.add(item.id);
+            results.push({ itemId: item.id, status: "failed", reason: `Target node not found: ${targetId}` });
+            break;
+          }
+
+          const node = doc.nodes[targetId];
+          const previousNode = clonePreviousNode(node);
+          const updatedNode: OutlineNode = {
+            ...node,
+            ...(typeof patch.title === "string" ? { title: patch.title } : {}),
+            synopsis: mergeSynopsisPatch(node, patch),
+            provenance: node.provenance.source === "human"
+              ? { ...node.provenance, source: "outliner-edited" }
+              : node.provenance,
+            version: node.version + 1,
+            updatedAt: now,
+          };
+          doc = { ...doc, nodes: { ...doc.nodes, [targetId]: updatedNode } };
+          changedNodeIds.push(targetId);
+          itemRecords.push({ itemId: item.id, kind: "update", resolvedTargetNodeId: targetId, previousNode });
+          results.push({ itemId: item.id, status: "applied" });
+          break;
+        }
+
+        case "delete": {
+          if (!targetId || !doc.nodes[targetId]) {
+            skippedIds.add(item.id);
+            results.push({ itemId: item.id, status: "failed", reason: `Target node not found: ${targetId}` });
+            break;
+          }
+
+          const deletedBundle = captureDeletedBundle(doc, targetId);
+          doc = deleteNodeRaw(doc, targetId, now);
+          changedNodeIds.push(targetId);
+          itemRecords.push({ itemId: item.id, kind: "delete", resolvedTargetNodeId: targetId, deletedBundle });
+          results.push({ itemId: item.id, status: "applied" });
+          break;
+        }
+
+        case "move": {
+          if (!targetId || !doc.nodes[targetId]) {
+            skippedIds.add(item.id);
+            results.push({ itemId: item.id, status: "failed", reason: `Target node not found: ${targetId}` });
+            break;
+          }
+
+          const rawNewParentId = typeof patch.newParentId === "string" ? patch.newParentId : undefined;
+          const newParentId = rawNewParentId?.startsWith("temp:")
+            ? tempIdMap[rawNewParentId]
+            : rawNewParentId;
+          const position = typeof patch.position === "number" ? patch.position : undefined;
+          if (!newParentId || !doc.nodes[newParentId]) {
+            skippedIds.add(item.id);
+            results.push({ itemId: item.id, status: "conflict", reason: `Move target parent not found: ${newParentId ?? rawNewParentId}` });
+            break;
+          }
+
+          const previousParent = findParent(doc, targetId);
+          const previousPosition = previousParent ? previousParent.children.indexOf(targetId) : 0;
+          doc = moveNodeRaw(doc, targetId, newParentId, now, position);
+          changedNodeIds.push(targetId);
+          itemRecords.push({
+            itemId: item.id,
+            kind: "move",
+            resolvedTargetNodeId: targetId,
+            previousParentId: previousParent?.id,
+            previousPosition,
+          });
+          results.push({ itemId: item.id, status: "applied" });
+          break;
+        }
+      }
+    } catch (error) {
+      skippedIds.add(item.id);
+      results.push({
+        itemId: item.id,
+        status: "failed",
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  let cascadeUndo: TransactionJournal["cascadeUndo"] = { staledNodes: [], staledPlans: [], addedImpactIds: [] };
+  if (changedNodeIds.length > 0) {
+    const cascadeResult = cascadeMarkStaleRaw(doc, changedNodeIds, proposalId);
+    doc = cascadeResult.document;
+    cascadeUndo = cascadeResult.cascadeDelta;
+  }
+
+  const journal: TransactionJournal = {
+    proposalId,
+    applyId,
+    appliedAtVersion: 0,
+    expiresAt: new Date(Date.now() + 8000).toISOString(),
+    itemRecords,
+    cascadeUndo,
+    priorItemStatuses,
+    tempIdMap,
+  };
+
+  const updatedItems: OutlinerProposalItem[] = proposal.items.map((item) => {
+    const result = results.find((candidate) => candidate.itemId === item.id);
+    if (result) {
+      return {
+        ...item,
+        status: result.status,
+        ...(result.status === "applied" ? { appliedAt: now } : {}),
+      };
+    }
+    return selectedIds.has(item.id) ? item : { ...item, status: "skipped" };
+  });
+  const updatedProposal: OutlinerProposal = {
+    ...proposal,
+    status: "resolved",
+    resolution: "accepted",
+    resolvedAt: now,
+    items: updatedItems,
+  };
+
+  doc = validate(
+    stamp(
+      {
+        ...doc,
+        proposals: { ...doc.proposals, [proposalId]: updatedProposal },
+        transactionJournals: { ...doc.transactionJournals, [applyId]: journal },
+      },
+      now,
+    ),
+  );
+
+  const finalJournal: TransactionJournal = {
+    ...journal,
+    appliedAtVersion: doc.version,
+  };
+  doc = {
+    ...doc,
+    transactionJournals: {
+      ...doc.transactionJournals,
+      [applyId]: finalJournal,
+    },
+  };
+
+  return {
+    document: doc,
+    results,
+    applyId,
+    impactSet: cascadeUndo.addedImpactIds,
   };
 }

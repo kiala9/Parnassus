@@ -4,7 +4,7 @@ import type { DraftProposal, OutlineDocument } from "@muses/writing-contracts";
 
 import { createEmptyOutlineDocument } from "./outline-defaults.js";
 import { addPlan, createNode } from "./outline-manager.js";
-import { addProposal, cascadeMarkStale, resolveProposal } from "./outline-proposals.js";
+import { addProposal, applyProposalItems, cascadeMarkStale, resolveProposal } from "./outline-proposals.js";
 
 function makeChapterInput(title: string, pipelineChapter?: number) {
   return {
@@ -679,5 +679,271 @@ describe("cascadeMarkStale", () => {
       expect.objectContaining({ affectedNodeId: ch1Id, sourceNodeId: vol1Id }),
       expect.objectContaining({ affectedNodeId: ch2Id, sourceNodeId: vol2Id }),
     ]));
+  });
+});
+
+describe("applyProposalItems", () => {
+  function volumePatch(title: string) {
+    return {
+      type: "volume",
+      title,
+      synopsis: {
+        synopsisTemplate: "volume-default",
+        summary: "",
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: "ai_draft",
+      },
+      contentStatus: "planned",
+      provenance: { source: "outliner" },
+      children: [],
+      wordCount: 0,
+    };
+  }
+
+  function chapterPatch(title: string, pipelineChapter?: number) {
+    return {
+      type: "chapter",
+      title,
+      synopsis: {
+        synopsisTemplate: "chapter-default",
+        summary: "",
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: "ai_draft",
+      },
+      contentStatus: "planned",
+      provenance: { source: "outliner" },
+      children: [],
+      wordCount: 0,
+      ...(pipelineChapter !== undefined ? { pipelineChapter } : {}),
+    };
+  }
+
+  function docWithCreateProposal() {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [{
+        agentItemId: "a1",
+        kind: "create",
+        patch: volumePatch("Vol 1"),
+        reason: "cold start",
+        destructive: false,
+        dependsOn: [],
+      }],
+    };
+    return addProposal(doc, draft, "cold-start", doc.version);
+  }
+
+  it("applies a single create item and returns applied status", () => {
+    const doc = docWithCreateProposal();
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+
+    const result = applyProposalItems(doc, proposalId, [itemId], doc.version);
+
+    expect(result.results).toHaveLength(1);
+    expect(result.results[0].status).toBe("applied");
+    expect(result.results[0].itemId).toBe(itemId);
+
+    const proposal = result.document.proposals[proposalId];
+    expect(proposal.status).toBe("resolved");
+    expect(proposal.resolution).toBe("accepted");
+    expect(proposal.items[0].status).toBe("applied");
+    expectValidDocument(result.document);
+  });
+
+  it("skips unchecked items", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [
+        { agentItemId: "a1", kind: "create", patch: volumePatch("Vol 1"), reason: "r", destructive: false, dependsOn: [] },
+        { agentItemId: "a2", kind: "create", patch: volumePatch("Vol 2"), reason: "r", destructive: false, dependsOn: [] },
+      ],
+    };
+    const withProposal = addProposal(doc, draft, "cold-start", doc.version);
+    const proposalId = Object.keys(withProposal.proposals)[0];
+    const items = withProposal.proposals[proposalId].items;
+
+    const result = applyProposalItems(withProposal, proposalId, [items[0].id], withProposal.version);
+
+    expect(result.document.proposals[proposalId].items[0].status).toBe("applied");
+    expect(result.document.proposals[proposalId].items[1].status).toBe("skipped");
+  });
+
+  it("rejects with wrong expectedVersion", () => {
+    const doc = docWithCreateProposal();
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+
+    expect(() => applyProposalItems(doc, proposalId, [itemId], doc.version - 1)).toThrow("Version mismatch");
+  });
+
+  it("creates TransactionJournal on successful apply", () => {
+    const doc = docWithCreateProposal();
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+
+    const result = applyProposalItems(doc, proposalId, [itemId], doc.version);
+
+    const journals = Object.values(result.document.transactionJournals);
+    expect(journals).toHaveLength(1);
+    expect(journals[0].proposalId).toBe(proposalId);
+    expect(journals[0].itemRecords).toHaveLength(1);
+    expect(journals[0].itemRecords[0].kind).toBe("create");
+    expect(journals[0].itemRecords[0].createdNodeId).toBeTruthy();
+  });
+
+  it("auto-skips items whose dependsOn was skipped", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [
+        { agentItemId: "a1", kind: "create", patch: volumePatch("V1"), reason: "r", destructive: false, dependsOn: [] },
+        { agentItemId: "a2", kind: "create", patch: chapterPatch("Ch1"), reason: "r", destructive: false, dependsOn: ["a1"] },
+      ],
+    };
+    const withProposal = addProposal(doc, draft, "cold-start", doc.version);
+    const proposalId = Object.keys(withProposal.proposals)[0];
+    const items = withProposal.proposals[proposalId].items;
+
+    const result = applyProposalItems(withProposal, proposalId, [items[1].id], withProposal.version);
+
+    expect(result.results.find((item) => item.itemId === items[1].id)?.status).toBe("skipped");
+    expect(result.results.find((item) => item.itemId === items[1].id)?.reason).toContain("depend");
+  });
+
+  it("detects dependency cycles and rejects entire apply", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withProposal = {
+      ...doc,
+      proposals: {
+        p1: {
+          id: "p1",
+          status: "pending" as const,
+          mode: "restructure" as const,
+          baseDocumentVersion: 0,
+          items: [
+            { id: "i1", kind: "update" as const, patch: {}, reason: "r", destructive: false, canApply: true, status: "pending" as const, dependsOn: ["i2"], diffPreview: { summary: "s", affectedNodeIds: [] } },
+            { id: "i2", kind: "update" as const, patch: {}, reason: "r", destructive: false, canApply: true, status: "pending" as const, dependsOn: ["i1"], diffPreview: { summary: "s", affectedNodeIds: [] } },
+          ],
+          usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+          createdAt: new Date().toISOString(),
+        },
+      },
+    } satisfies OutlineDocument;
+
+    expect(() => applyProposalItems(withProposal, "p1", ["i1", "i2"], withProposal.version)).toThrow("cycle");
+  });
+
+  it("bumps document version exactly once for multi-item apply", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [
+        { agentItemId: "a1", kind: "create", patch: volumePatch("V1"), reason: "r", destructive: false, dependsOn: [] },
+        { agentItemId: "a2", kind: "create", patch: volumePatch("V2"), reason: "r", destructive: false, dependsOn: [] },
+        { agentItemId: "a3", kind: "create", patch: volumePatch("V3"), reason: "r", destructive: false, dependsOn: [] },
+      ],
+    };
+    const withProposal = addProposal(doc, draft, "cold-start", doc.version);
+    const proposalId = Object.keys(withProposal.proposals)[0];
+    const allItemIds = withProposal.proposals[proposalId].items.map((item) => item.id);
+
+    const result = applyProposalItems(withProposal, proposalId, allItemIds, withProposal.version);
+
+    expect(result.document.version).toBe(withProposal.version + 1);
+  });
+
+  it("resolves tempRef create parent correctly, not root fallback", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [
+        { agentItemId: "a1", tempId: "temp:vol1", kind: "create", patch: { ...volumePatch("V1"), parentId: doc.rootId }, reason: "r", destructive: false, dependsOn: [] },
+        { agentItemId: "a2", kind: "create", patch: { ...chapterPatch("Ch1", 1), parentId: "temp:vol1" }, reason: "r", destructive: false, dependsOn: ["a1"] },
+      ],
+    };
+    const withProposal = addProposal(doc, draft, "cold-start", doc.version);
+    const proposalId = Object.keys(withProposal.proposals)[0];
+    const allItemIds = withProposal.proposals[proposalId].items.map((item) => item.id);
+
+    const result = applyProposalItems(withProposal, proposalId, allItemIds, withProposal.version);
+
+    expect(result.results.every((item) => item.status === "applied")).toBe(true);
+    const journal = Object.values(result.document.transactionJournals)[0];
+    const volNodeId = journal.itemRecords[0].createdNodeId;
+    const chNodeId = journal.itemRecords[1].createdNodeId;
+    if (!volNodeId || !chNodeId) {
+      throw new Error("Expected created volume and chapter IDs in journal");
+    }
+    expect(result.document.nodes[volNodeId].children).toContain(chNodeId);
+    expect(result.document.nodes[result.document.rootId].children).not.toContain(chNodeId);
+  });
+
+  it("bumps version exactly once even when cascade triggers", () => {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+    doc = createNode(doc, doc.rootId, {
+      type: "volume",
+      version: 0,
+      title: "Vol",
+      synopsis: { synopsisTemplate: "volume-default", summary: "", beats: [], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: "human_draft" },
+      contentStatus: "planned",
+      provenance: { source: "human" },
+      children: [],
+      wordCount: 0,
+    });
+    const volId = Object.values(doc.nodes).find((node) => node.type === "volume")?.id;
+    if (!volId) {
+      throw new Error("Expected volume");
+    }
+    doc = createNode(doc, volId, makeChapterInput("Ch1", 1));
+    const ch1Id = getOnlyChapterId(doc);
+    doc = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        [ch1Id]: {
+          ...doc.nodes[ch1Id],
+          synopsis: { ...doc.nodes[ch1Id].synopsis, reviewState: "ai_draft" },
+        },
+      },
+    };
+
+    const draft: DraftProposal = {
+      items: [{ agentItemId: "a1", kind: "update", targetNodeId: volId, patch: { synopsis: { summary: "changed" } }, reason: "r", destructive: false, dependsOn: [] }],
+    };
+    doc = addProposal(doc, draft, "restructure", doc.version);
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+
+    const result = applyProposalItems(doc, proposalId, [itemId], doc.version);
+
+    expect(result.document.version).toBe(doc.version + 1);
+    expect(result.document.nodes[ch1Id].synopsis.reviewState).toBe("stale");
+  });
+
+  it("conflicts on ai_draft+human delete without destructive", () => {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+    doc = createNode(doc, doc.rootId, makeChapterInput("Ch1", 1));
+    const chId = getOnlyChapterId(doc);
+    doc = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        [chId]: {
+          ...doc.nodes[chId],
+          synopsis: { ...doc.nodes[chId].synopsis, reviewState: "ai_draft" },
+          provenance: { source: "human" },
+        },
+      },
+    };
+
+    const draft: DraftProposal = {
+      items: [{ agentItemId: "a1", kind: "delete", targetNodeId: chId, patch: {}, reason: "remove", destructive: false, dependsOn: [] }],
+    };
+    doc = addProposal(doc, draft, "restructure", doc.version);
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+
+    const result = applyProposalItems(doc, proposalId, [itemId], doc.version);
+    expect(result.results[0].status).toBe("conflict");
   });
 });
