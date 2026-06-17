@@ -25,6 +25,7 @@ import type {
   MusesEvent,
   RouterConfig,
   OutlineDocument,
+  ProposalMode,
   ScratchpadDocument,
 } from '@muses/writing-contracts'
 
@@ -344,6 +345,56 @@ declare global {
           input: IpcRequest['outline:chapter-previews'],
         ) => Promise<IpcResponse['outline:chapter-previews']>
         onChange: (cb: (doc: OutlineDocument) => void) => () => void
+        // -- Ship 3 Outliner IPC surface (renderer-facing contract) --
+        // DEVIATION (P8-1 Ship3 Batch4): declared inline here so Batch 4
+        // renderer code typechecks before Batch 3 preload impl lands.
+        // Batch 3 must align preload/index.ts + shared/ipc-contract.ts +
+        // main handlers to these signatures (or replace inline types with
+        // IpcRequest/IpcResponse refs). Guardrail #11/#17: renderer never
+        // imports writing-core; all proposal ops go through preload IPC.
+        runOutliner: (input: {
+          bookId: string
+          mode: ProposalMode
+          context: unknown
+          expectedVersion: number
+        }) => Promise<{ runId: string }>
+        cancelOutliner: (input: { runId: string; bookId: string }) => Promise<void>
+        applyItems: (input: {
+          bookId: string
+          proposalId: string
+          itemIds: string[]
+          expectedVersion: number
+        }) => Promise<{
+          newVersion: number
+          applyId: string
+          results: Array<{
+            itemId: string
+            status: 'applied' | 'skipped' | 'conflict' | 'failed'
+            reason?: string
+          }>
+        }>
+        revertProposal: (input: {
+          bookId: string
+          proposalId: string
+          expectedVersion: number
+        }) => Promise<void>
+        resolveProposal: (input: {
+          bookId: string
+          proposalId: string
+          resolution: 'accepted' | 'rejected' | 'cancelled' | 'reverted'
+          expectedVersion: number
+        }) => Promise<void>
+        acknowledgeImpact: (input: {
+          bookId: string
+          impactId: string
+          expectedVersion: number
+        }) => Promise<void>
+        onOutlinerComplete: (
+          cb: (e: { runId: string; bookId: string; proposalId: string }) => void,
+        ) => () => void
+        onOutlinerFailed: (
+          cb: (e: { runId: string; bookId: string; reason: string }) => void,
+        ) => () => void
       }
       scratchpad: {
         load: (bookId: string) => Promise<ScratchpadDocument>
