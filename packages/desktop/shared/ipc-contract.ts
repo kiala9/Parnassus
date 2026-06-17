@@ -15,6 +15,7 @@ import type {
   ContinuityAuditReview,
   CpfSuppressionMask,
   MusesEvent,
+  ProposalMode,
   RiskBrief,
   RouterConfig,
   RuleWritebackPatch,
@@ -560,6 +561,86 @@ export interface ChapterPreview {
   readonly text: string
   readonly source: ChapterPreviewSource
   readonly truncated: boolean
+}
+
+// ── P8-1 Ship 3 — outline proposal lifecycle IPC types ───────────────────────
+// Renderer-safe shapes (no @muses/writing-core import — the renderer consumes
+// this file). status is left as `string` (not the writing-core union) for the
+// same reason. The main handler is the single source of truth for behavior.
+
+/** Kick off an async outliner run. Returns {runId} immediately; the result
+ *  arrives via `event:outliner-complete` / `event:outliner-failed`. */
+export interface OutlinerRunInput {
+  mode: ProposalMode
+  /** Serialized mode-specific context (ColdStartContext | VolumeExpandContext
+   *  | SingleChapterContext | RestructureContext). The renderer assembles the
+   *  full context — including bookBibleSummary where the mode needs it — and
+   *  the handler forwards it verbatim, attaching the loaded outline snapshot. */
+  context: unknown
+  bookId: string
+  /** doc.version the renderer acted on; stamped onto the proposal as
+   *  baseDocumentVersion for stale-detection. Not a version guard (async run). */
+  baseDocumentVersion: number
+}
+
+export interface OutlinerRunResult {
+  runId: string
+}
+
+export interface CancelOutlinerInput {
+  runId: string
+  bookId: string
+}
+
+export interface ApplyItemsInput {
+  bookId: string
+  proposalId: string
+  itemIds: string[]
+  expectedVersion: number
+}
+
+export interface ApplyItemsResult {
+  results: Array<{ itemId: string; status: string; reason?: string }>
+  applyId: string
+  impactSet: string[]
+  /** doc.version after apply — revert needs this as its expectedVersion. */
+  newVersion: number
+}
+
+export interface ResolveProposalInput {
+  bookId: string
+  proposalId: string
+  resolution: 'rejected' | 'cancelled'
+  expectedVersion: number
+}
+
+export interface RevertProposalInput {
+  bookId: string
+  proposalId: string
+  expectedVersion: number
+}
+
+export interface AcknowledgeImpactInput {
+  bookId: string
+  impactId: string
+  expectedVersion: number
+}
+
+/** `event:outliner-complete` payload. `bookId` lets the renderer's per-book
+ *  useOutlinerRun hook filter events from a different book's run. */
+export interface OutlinerCompletePayload {
+  runId: string
+  bookId: string
+  proposalId: string
+}
+
+/** `event:outliner-failed` payload. `reason` is 'cancelled' when a cancel
+ *  triggered the try/finally termination path. `bookId` mirrors the complete
+ *  payload so the per-book hook can filter identically. */
+export interface OutlinerFailedPayload {
+  runId: string
+  bookId: string
+  reason: string
 }
 
 // ── Request channels (renderer → main, await for reply) ────────────────────
