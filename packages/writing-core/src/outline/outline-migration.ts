@@ -64,6 +64,140 @@ function makeUsedContext(staged: StagedOutline): UsedContext {
   };
 }
 
+const CN_DIGIT_TO_NUM: Record<string, number> = {
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+  "〇": 0,
+  零: 0,
+};
+
+// Conservative Chinese numeral parser scoped to chapter numbers 1-99.
+// 百/千/万 deliberately NOT supported: at >100 the ambiguity around
+// 一百零一 vs 一百一十 etc. opens up parser drift the spec doesn't ask
+// for. Web-novel chapters that reach those scales are virtually always
+// written with Arabic digits already.
+//
+// Known limitation: a brief whose ONLY chapter markers use unparseable
+// numerals (Chinese ≥100, e.g. 第一百章) falls through the
+// no-markers branch in extractBriefForChapter and returns the full
+// brief verbatim — which would then map identically to every chapter
+// asked for it. Mixing any parseable marker with the unparseable ones
+// avoids the leak (the parseable marker becomes the only registered
+// scope). If this becomes a real failure mode, extend to 百/千 here.
+function parseChineseChapterNumber(s: string): number | null {
+  if (s.length === 1) {
+    if (s === "十") return 10;
+    const d = CN_DIGIT_TO_NUM[s];
+    return d !== undefined && d > 0 ? d : null;
+  }
+  if (s.length === 2) {
+    const c0 = s.charAt(0);
+    const c1 = s.charAt(1);
+    if (c0 === "十") {
+      const ones = CN_DIGIT_TO_NUM[c1];
+      return ones !== undefined && ones > 0 ? 10 + ones : null;
+    }
+    if (c1 === "十") {
+      // Accept the formal/positional form 一十 (= 10) alongside 二十–九十.
+      // 〇/零 still drop to null because their CN_DIGIT value is 0.
+      const tens = CN_DIGIT_TO_NUM[c0];
+      return tens !== undefined && tens > 0 ? tens * 10 : null;
+    }
+  }
+  if (s.length === 3 && s.charAt(1) === "十") {
+    const tens = CN_DIGIT_TO_NUM[s.charAt(0)];
+    const ones = CN_DIGIT_TO_NUM[s.charAt(2)];
+    if (tens !== undefined && tens > 0 && ones !== undefined && ones > 0) {
+      return tens * 10 + ones;
+    }
+  }
+  return null;
+}
+
+function parseChapterNumber(raw: string): number | null {
+  // Normalize fullwidth Arabic digits (U+FF10–U+FF19) to ASCII first.
+  const arabic = raw.replace(/[０-９]/gu, (c) =>
+    String.fromCharCode(c.charCodeAt(0) - 0xff10 + 0x30),
+  );
+  if (/^\d+$/.test(arabic)) {
+    const n = Number.parseInt(arabic, 10);
+    return n > 0 ? n : null;
+  }
+  return parseChineseChapterNumber(raw);
+}
+
+// Scope a possibly multi-chapter staged.brief to a single chapter's
+// section. Recognizes 第N章-style markers at the start of any line,
+// tolerating optional markdown heading prefixes (#…), bracket wrappers
+// (【】 / []), inline whitespace (including fullwidth U+3000), and a
+// trailing title tail on the same line. Numbering accepts ASCII digits,
+// fullwidth Arabic digits, and simple Chinese numerals 1-99 (see
+// parseChineseChapterNumber for scope limits).
+//
+// Policy:
+//   - No markers in the brief → return the full brief verbatim
+//     (preserves the pre-Fix-B behavior of emitting one beat per legacy
+//     staged outline).
+//   - Markers exist, requested chapter has at least one non-empty
+//     section → return those sections' bodies, trimmed, in encounter
+//     order, joined by a blank line. The marker line itself is dropped
+//     so post-marker title text never bleeds into the beat.
+//   - Markers exist, requested chapter absent (or all its sections are
+//     whitespace) → return undefined so the caller emits no beat. This
+//     is the load-bearing contract: chapter N must never receive
+//     another chapter's brief masquerading as its own outline.
+//
+// The OutlineNodePlan record itself keeps the unmodified legacy brief
+// elsewhere (convertStagedOutlineToPlan reads staged.brief directly).
+export function extractBriefForChapter(brief: string, chapter: number): string | undefined {
+  const markerRe =
+    /^[ \t　]*(?:#{1,6}[ \t　]+)?[【\[]?[ \t　]*第[ \t　]*([0-9０-９一二三四五六七八九十〇零]+)[ \t　]*章[】\]]?[^\n]*$/gmu;
+
+  type Marker = { chapter: number; headingStart: number; headingEnd: number };
+  const markers: Marker[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = markerRe.exec(brief)) !== null) {
+    const captured = m[1];
+    if (captured === undefined) continue;
+    const ch = parseChapterNumber(captured);
+    if (ch !== null) {
+      markers.push({
+        chapter: ch,
+        headingStart: m.index,
+        headingEnd: m.index + m[0].length,
+      });
+    }
+  }
+
+  if (markers.length === 0) {
+    return brief;
+  }
+
+  const sections: string[] = [];
+  for (const [i, marker] of markers.entries()) {
+    if (marker.chapter !== chapter) continue;
+    const bodyStart = marker.headingEnd;
+    const next = markers[i + 1];
+    const bodyEnd = next !== undefined ? next.headingStart : brief.length;
+    const section = brief.slice(bodyStart, bodyEnd).trim();
+    if (section.length > 0) {
+      sections.push(section);
+    }
+  }
+
+  if (sections.length === 0) {
+    return undefined;
+  }
+  return sections.join("\n\n");
+}
+
 function makeBriefBeat(brief: string | undefined): Beat[] {
   if (brief === undefined || brief.trim().length === 0) {
     return [];
@@ -137,6 +271,15 @@ function makeChapterNode(input: {
   createdAt: string;
   updatedAt: string;
 }): OutlineNode {
+  // Scope a possibly multi-chapter staged.brief down to this chapter's
+  // section before turning it into a synopsis beat. The OutlineNodePlan
+  // record continues to receive the full unmodified brief via
+  // convertStagedOutlineToPlan, so nothing of the legacy provenance is
+  // lost — only the visible chapter beat is narrowed.
+  const scopedBrief =
+    input.staged?.brief !== undefined
+      ? extractBriefForChapter(input.staged.brief, input.chapter)
+      : undefined;
   return {
     id: input.id,
     type: "chapter",
@@ -145,7 +288,7 @@ function makeChapterNode(input: {
     synopsis: {
       synopsisTemplate: "chapter-default",
       summary: input.staged?.goal ?? "",
-      beats: makeBriefBeat(input.staged?.brief),
+      beats: makeBriefBeat(scopedBrief),
       constraints: { mustInclude: [], mustAvoid: [] },
       reviewState: "certified",
     },

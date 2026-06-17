@@ -6,7 +6,11 @@ import { OutlineDocumentSchema } from "@muses/writing-contracts";
 import type { OutlineDocument, OutlineNode, StagedOutline } from "@muses/writing-contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { convertStagedOutlineToPlan, migrateFromLegacy } from "./outline-migration.js";
+import {
+  convertStagedOutlineToPlan,
+  extractBriefForChapter,
+  migrateFromLegacy,
+} from "./outline-migration.js";
 
 function getVolume(document: OutlineDocument): OutlineNode {
   const root = document.nodes[document.rootId];
@@ -366,6 +370,181 @@ describe("migrateFromLegacy", () => {
       updatedAt: stagedAt,
     });
     expect(OutlineDocumentSchema.safeParse(document).success).toBe(true);
+  });
+
+  // bela #488 / Fix B: a shared staged.brief that contains multiple
+  // chapter sections (very common in legacy data) must be scoped to
+  // each chapter when populating the synopsis beat. The OutlineNodePlan
+  // record keeps the unmodified legacy brief — only the visible beat is
+  // narrowed, so nothing of the historical payload is lost.
+  it("scopes a multi-chapter staged.brief to each chapter's own section in the synopsis beat", async () => {
+    const sharedBrief = [
+      "第2章",
+      "ch2 brief body",
+      "第3章",
+      "ch3 brief body",
+    ].join("\n");
+    const stagedAt = "2026-02-03T04:05:06.000Z";
+
+    const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", [
+      makeStagedOutline({ chapter: 2, brief: sharedBrief, stagedAt }),
+      makeStagedOutline({ chapter: 3, brief: sharedBrief, stagedAt }),
+    ]);
+    const chapters = getChapters(document);
+
+    expect(chapters.map((c) => c.pipelineChapter)).toEqual([2, 3]);
+    expect(chapters[0].synopsis.beats[0]?.text).toBe("ch2 brief body");
+    expect(chapters[1].synopsis.beats[0]?.text).toBe("ch3 brief body");
+
+    // The plan record retains the ORIGINAL full brief (legacy provenance
+    // — historical payloads are never mutated).
+    const plan2 = chapters[0].activePlanId
+      ? document.plans[chapters[0].activePlanId]
+      : undefined;
+    const plan3 = chapters[1].activePlanId
+      ? document.plans[chapters[1].activePlanId]
+      : undefined;
+    expect(plan2?.brief).toBe(sharedBrief);
+    expect(plan3?.brief).toBe(sharedBrief);
+  });
+
+  it("omits the synopsis beat when markers exist but exclude the staged chapter", async () => {
+    const stagedAt = "2026-02-03T04:05:06.000Z";
+    // Brief talks about chapter 5 only; this staged outline targets ch 2.
+    const sharedBrief = "第5章\nch5 brief body";
+
+    const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", [
+      makeStagedOutline({ chapter: 2, brief: sharedBrief, stagedAt }),
+    ]);
+    const [chapter] = getChapters(document);
+
+    // No beat — otherwise ch5's brief would leak into ch2's synopsis.
+    expect(chapter.synopsis.beats).toEqual([]);
+    // Plan record still keeps the original brief intact.
+    const plan = chapter.activePlanId ? document.plans[chapter.activePlanId] : undefined;
+    expect(plan?.brief).toBe(sharedBrief);
+  });
+
+  it("uses the full brief verbatim when no chapter markers are present (existing behavior)", async () => {
+    const stagedAt = "2026-02-03T04:05:06.000Z";
+    const brief = "A brief without any chapter markers, just narrative.";
+
+    const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", [
+      makeStagedOutline({ chapter: 2, brief, stagedAt }),
+    ]);
+    const [chapter] = getChapters(document);
+
+    expect(chapter.synopsis.beats[0]?.text).toBe(brief);
+  });
+});
+
+describe("extractBriefForChapter", () => {
+  it("returns the full brief when no chapter markers are present", () => {
+    const brief = "Some legacy brief without any chapter markers.";
+    expect(extractBriefForChapter(brief, 1)).toBe(brief);
+    expect(extractBriefForChapter(brief, 99)).toBe(brief);
+  });
+
+  it("splits a brief with multiple chapter sections and returns only the requested chapter body", () => {
+    const brief = [
+      "第2章",
+      "chapter two body line 1",
+      "chapter two body line 2",
+      "第3章",
+      "chapter three body",
+    ].join("\n");
+
+    expect(extractBriefForChapter(brief, 2)).toBe(
+      "chapter two body line 1\nchapter two body line 2",
+    );
+    expect(extractBriefForChapter(brief, 3)).toBe("chapter three body");
+  });
+
+  it("returns undefined when markers exist but the requested chapter is absent", () => {
+    const brief = "第2章\nbody2\n第3章\nbody3";
+    expect(extractBriefForChapter(brief, 1)).toBeUndefined();
+    expect(extractBriefForChapter(brief, 4)).toBeUndefined();
+  });
+
+  it("recognizes markdown heading prefix (## 第N章)", () => {
+    const brief = "## 第2章\nch2 body\n### 第3章\nch3 body";
+    expect(extractBriefForChapter(brief, 2)).toBe("ch2 body");
+    expect(extractBriefForChapter(brief, 3)).toBe("ch3 body");
+  });
+
+  it("recognizes bracket-wrapped markers (【第N章】 and [第N章])", () => {
+    const brief = "【第2章】\nbody2\n[第3章]\nbody3";
+    expect(extractBriefForChapter(brief, 2)).toBe("body2");
+    expect(extractBriefForChapter(brief, 3)).toBe("body3");
+  });
+
+  it("drops post-marker title text on the same line", () => {
+    const brief = "第2章 章节标题：起点\nactual ch2 body";
+    expect(extractBriefForChapter(brief, 2)).toBe("actual ch2 body");
+  });
+
+  it("handles multi-digit Arabic chapter numbers", () => {
+    const brief = "第12章\nch12 body\n第123章\nch123 body";
+    expect(extractBriefForChapter(brief, 12)).toBe("ch12 body");
+    expect(extractBriefForChapter(brief, 123)).toBe("ch123 body");
+  });
+
+  it("handles full-width Arabic digit chapter numbers", () => {
+    const brief = "第２章\nch2 body\n第１２章\nch12 body";
+    expect(extractBriefForChapter(brief, 2)).toBe("ch2 body");
+    expect(extractBriefForChapter(brief, 12)).toBe("ch12 body");
+  });
+
+  it.each([
+    ["一", 1],
+    ["二", 2],
+    ["九", 9],
+    ["十", 10],
+    ["一十", 10], // formal/positional ten — accepted alongside 十
+    ["十一", 11],
+    ["一十一", 11], // formal eleven — symmetric with 二十一
+    ["十九", 19],
+    ["二十", 20],
+    ["二十五", 25],
+    ["九十九", 99],
+  ])("handles simple Chinese numeral chapter marker 第%s章 (= %i)", (numeral, expected) => {
+    const brief = `第${numeral}章\nbody for chapter ${expected}`;
+    expect(extractBriefForChapter(brief, expected)).toBe(`body for chapter ${expected}`);
+  });
+
+  it("does not recognize 百+ Chinese numerals (safety against broad parser drift)", () => {
+    // Per the "safely without broad parser risk" stance, 百/千/万 stay
+    // unparsed. A "第一百章 …" line is treated as body content, not a
+    // marker. Asking for chapter 100 yields undefined; the body of the
+    // enclosing chapter (2 here) keeps going through the unparsed line.
+    const brief = "第2章\n第一百章 some title\nbody continues";
+    expect(extractBriefForChapter(brief, 2)).toBe("第一百章 some title\nbody continues");
+    expect(extractBriefForChapter(brief, 100)).toBeUndefined();
+  });
+
+  it("concatenates duplicate same-chapter sections in encounter order", () => {
+    const brief = [
+      "第2章",
+      "first ch2 section",
+      "第3章",
+      "ch3 section",
+      "第2章",
+      "second ch2 section",
+    ].join("\n");
+    expect(extractBriefForChapter(brief, 2)).toBe(
+      "first ch2 section\n\nsecond ch2 section",
+    );
+  });
+
+  it("returns undefined when the only section for the requested chapter is whitespace-only", () => {
+    const brief = "第2章\n   \n\t\n第3章\nbody3";
+    expect(extractBriefForChapter(brief, 2)).toBeUndefined();
+  });
+
+  it("tolerates leading whitespace, fullwidth space, and trailing tail text on the marker line", () => {
+    const brief = "   第2章 title:\nbody2\n　第3章\nbody3"; // U+3000 fullwidth space
+    expect(extractBriefForChapter(brief, 2)).toBe("body2");
+    expect(extractBriefForChapter(brief, 3)).toBe("body3");
   });
 });
 
