@@ -412,6 +412,25 @@ describe("Pipeline", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-revise-p7-3" });
 
     pipe.beginChapter(1);
+    pipe.applyTasteDelta({
+      chapter: 1,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      tasteRuleOps: {
+        upsert: [{
+          id: "taste-ban-neon",
+          text: "禁用廉价赛博比喻",
+          category: "ai-tell",
+          severity: "hard",
+          bannedTokens: ["霓虹", "像潮水"],
+          source: "user_declared",
+          status: "active",
+          createdAt: "2026-06-18T00:00:00.000Z",
+        }],
+        setStatus: [],
+      },
+    });
     await pipe.plan({});
     pipe.approvePlanMemo();
     await pipe.compose({});
@@ -419,6 +438,7 @@ describe("Pipeline", () => {
     await pipe.extract({});
     await pipe.reconcile({});
     await pipe.audit({});
+    expect(pipe.runtimeState().tasteRules.map((rule) => rule.text)).toContain("禁用廉价赛博比喻");
 
     await pipe.revise({
       mode: "auto",
@@ -432,6 +452,7 @@ describe("Pipeline", () => {
       repairPlan?: ReadonlyArray<{ issueId: string; repairLevel: string }>;
       revisionConstraints?: ReadonlyArray<{ id: string; continuityPatchContext?: unknown }>;
       verificationLevel?: string;
+      tasteSpec?: string;
     };
     expect(enriched.issues?.map((issue) => issue.id)).toEqual([
       "continuity-block",
@@ -464,6 +485,7 @@ describe("Pipeline", () => {
       "continuity_patch",
     ]);
     expect(enriched.verificationLevel).toBe("full_audit");
+    expect(enriched.tasteSpec).toContain("[taste·必须] 禁用廉价赛博比喻（禁用：霓虹、像潮水）");
     expect(
       enriched.issues?.find((issue) => issue.id === "user-added")?.continuityPatchContext,
     ).toMatchObject({

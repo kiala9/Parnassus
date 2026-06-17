@@ -65,6 +65,7 @@ import { genId, nowIso } from "../util/id.js";
 import type { StyleBaselineStore } from "../style/style-baseline-store.js";
 import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
 import { generateDiffView } from "../diff/diff-generator.js";
+import { effectiveTasteRules, renderTasteSpec } from "../memory/taste.js";
 import {
   buildClosedContinuityCacheEntry,
   buildContinuityAuditorInput,
@@ -2227,6 +2228,11 @@ export class Pipeline {
       }
     }
 
+    const tasteSpec = renderTasteSpec(effectiveTasteRules(this.state)).join("\n");
+    if (tasteSpec) {
+      agentInput = withTasteSpec(agentInput, tasteSpec);
+    }
+
     this.sm.transitionTo("awaiting_revise", "user-invoke");
     this.sm.transitionTo("revising", "user-invoke");
     // Ship 4/5: audit-driven modes run through the transactional edit-tool
@@ -4293,6 +4299,14 @@ function extractMode(input: unknown): string | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const m = (input as { mode?: unknown }).mode;
   return typeof m === "string" ? m : undefined;
+}
+
+function withTasteSpec(input: unknown, tasteSpec: string): Record<string, unknown> {
+  const base = isRecord(input) ? input : { rawInput: input };
+  return {
+    ...base,
+    tasteSpec,
+  };
 }
 
 type ClassifiedAuditIssue = AuditIssue & { repairLevel: RepairLevel };
