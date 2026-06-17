@@ -93,7 +93,12 @@ export function KanbanView({
     // settlement is dropped. That's the entire stale-response guard.
     const requestBookId = doc.bookId
     let cancelled = false
-    void api({ bookId: requestBookId, nodeIds: writtenChapterIds })
+    // maxChars: 0 = unlimited. The Kanban card renders the full chapter
+    // body in its own scroll region (see .ow-kb-card-scroll in
+    // workshop.css), so we ask main for the whole text instead of the
+    // 140-char preview summary. buildChapterPreview treats <= 0 as
+    // "no truncation" and returns the text with truncated=false.
+    void api({ bookId: requestBookId, nodeIds: writtenChapterIds, maxChars: 0 })
       .then((res) => {
         if (cancelled) return
         setPreviewsState({ bookId: requestBookId, previews: res.previews ?? {} })

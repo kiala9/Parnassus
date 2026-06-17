@@ -176,4 +176,28 @@ describe('buildChapterPreview', () => {
     expect(result.text).toBe('abcd…')
     expect(result.truncated).toBe(true)
   })
+
+  // P8-1 Kanban full-text: the Kanban card shows the whole chapter body
+  // in a scroll region, not a 140-char preview summary. The renderer
+  // requests unlimited mode with maxChars = 0; buildChapterPreview must
+  // return the full normalized text and never append an ellipsis.
+  it('returns the full text without ellipsis when maxChars is 0 (unlimited mode)', () => {
+    const long = '段落一。'.repeat(200) // 1000 code points, far over any cap
+    const result = buildChapterPreview(long, 0)
+    expect(result.truncated).toBe(false)
+    expect(result.text).toBe(long)
+    expect(result.text.endsWith('…')).toBe(false)
+  })
+
+  it('treats negative maxChars as unlimited too (defensive sentinel)', () => {
+    const result = buildChapterPreview('主角抵达山门', -1)
+    expect(result.truncated).toBe(false)
+    expect(result.text).toBe('主角抵达山门')
+  })
+
+  it('still returns empty text when unlimited mode gets all-whitespace input', () => {
+    const result = buildChapterPreview('   \n\t\n  ', 0)
+    expect(result.text).toBe('')
+    expect(result.truncated).toBe(false)
+  })
 })

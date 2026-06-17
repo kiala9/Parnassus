@@ -200,10 +200,14 @@ describe('KanbanView — Kanban prose preview batch IPC (bela #586 Fix C)', () =
     const call = chapterPreviews.mock.calls[0]?.[0] as {
       bookId: string
       nodeIds: string[]
+      maxChars?: number
     }
     expect(call.bookId).toBe('b-mix')
     // Drafted + completed + revised → in. Planned → out.
     expect(call.nodeIds.sort()).toEqual(['ch-completed', 'ch-drafted', 'ch-revised'])
+    // Full-text mode: the card scrolls the whole chapter body, so the
+    // batch request asks main for unlimited text (no 140-char preview).
+    expect(call.maxChars).toBe(0)
   })
 
   it('maps the returned previews onto the matching cards and leaves un-mapped cards on the cascade', async () => {

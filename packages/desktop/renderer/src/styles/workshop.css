@@ -1143,6 +1143,16 @@ button.ow-ai-spinner:hover {
 .ow-kb-card-scroll {
   flex: 1;
   overflow-y: auto;
+  /* min-height:0 lets this flex item shrink below its content's
+     min-content size so overflow-y:auto actually scrolls. Without it
+     the item grows to fit the whole chapter, the card's max-height +
+     overflow:hidden clips the bottom and no scrollbar ever appears.
+     Same flex-scroll pattern as .thread in globals.css.
+     scrollbar-gutter:stable reserves the 4px global scrollbar track
+     up front so the prose doesn't shift left the moment the thumb
+     appears on a long chapter. */
+  min-height: 0;
+  scrollbar-gutter: stable;
 }
 
 /* Card header */

@@ -80,6 +80,11 @@ export interface ChapterPreviewBody {
 // each paragraph as a separate <p>. The truncation cut may land
 // mid-paragraph; the ellipsis is appended to the final rendered
 // paragraph regardless.
+//
+// maxChars <= 0 is the "unlimited" sentinel: return the full normalized
+// text with truncated=false and no ellipsis. The Kanban card renders
+// the whole chapter body inside its own scroll region, so the renderer
+// requests unlimited mode rather than a fixed-char preview summary.
 export function buildChapterPreview(rawText: string, maxChars: number): ChapterPreviewBody {
   const paragraphs = rawText
     .split(/\n{2,}/u)
@@ -91,6 +96,12 @@ export function buildChapterPreview(rawText: string, maxChars: number): ChapterP
   }
 
   const normalized = paragraphs.join('\n\n')
+  // Unlimited mode short-circuits before the code-point array is
+  // built, so a 100k-char chapter doesn't allocate a 100k-element array
+  // just to measure a cap it's going to ignore.
+  if (maxChars <= 0) {
+    return { text: normalized, truncated: false }
+  }
   const codePoints = Array.from(normalized)
   if (codePoints.length <= maxChars) {
     return { text: normalized, truncated: false }

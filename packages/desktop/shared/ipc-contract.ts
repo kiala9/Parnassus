@@ -853,7 +853,10 @@ export interface IpcRequest {
   'outline:chapter-previews': {
     bookId: string
     nodeIds: string[]
-    /** Default 140. Counted by Unicode code point, not bytes. */
+    /**
+     * Default 140. 0 = no truncation (full chapter body, for the Kanban
+     * card's scroll region). Counted by Unicode code point, not bytes.
+     */
     maxChars?: number
   }
 }
