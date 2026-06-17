@@ -203,6 +203,11 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(msg).toContain("第一卷");
     expect(msg).toContain("第二卷");
     expect(msg).toContain("一个少年的成长");
+    expect(msg).toContain("卷内四要素");
+    expect(msg).toContain("叙事诉求");
+    expect(msg).toContain("核心阻碍");
+    expect(msg).toContain("破局方法");
+    expect(msg).toContain("情感锚点");
   });
 
   it("single-chapter message includes nodeId, neighbors, bookBible", () => {
@@ -223,6 +228,11 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(msg).toContain("ch-5");
     expect(msg).toContain("夜探");
     expect(msg).toContain("发现线索");
+    expect(msg).toContain("章纲自检");
+    expect(msg).toContain("极简概括");
+    expect(msg).toContain("有效信息点");
+    expect(msg).toContain("伏笔管理");
+    expect(msg).toContain("不得凭空编造");
   });
 
   it("restructure message includes selectedNodeIds and tree snapshot", () => {
@@ -242,6 +252,37 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(msg).toContain("Vol1 > Ch1, Ch2, Ch3");
     expect(msg).toContain("patch.newParentId");
     expect(msg).not.toContain("move.patch.parentId");
+  });
+});
+
+describe("OutlinerAgent system prompt (v0.3)", () => {
+  const agent = new OutlinerAgent();
+  const loader = agent as unknown as { loadOwnPrompt(): { systemPrompt: string } };
+
+  it("includes 刚性穹顶 section with 4回证 points", () => {
+    const prompt = loader.loadOwnPrompt();
+    expect(prompt.systemPrompt).toContain("刚性穹顶");
+    expect(prompt.systemPrompt).toContain("题材/类型/流派");
+    expect(prompt.systemPrompt).toContain("核心情绪底色");
+    expect(prompt.systemPrompt).toContain("主角初始匮乏");
+    expect(prompt.systemPrompt).toContain("终极目标");
+    expect(prompt.systemPrompt).toContain("cold-start 例外");
+  });
+
+  it("self-check includes 3-layer-outline skill's 5 dimensions", () => {
+    const prompt = loader.loadOwnPrompt();
+    expect(prompt.systemPrompt).toContain("刚性穹顶");
+    expect(prompt.systemPrompt).toContain("机械降神");
+    expect(prompt.systemPrompt).toContain("阶段性推动");
+    expect(prompt.systemPrompt).toContain("水章");
+    expect(prompt.systemPrompt).toContain("情感连接");
+  });
+
+  it("self-check retains v0.2 tempId/dependsOn/rationale guards", () => {
+    const prompt = loader.loadOwnPrompt();
+    expect(prompt.systemPrompt).toContain("tempId");
+    expect(prompt.systemPrompt).toContain("dependsOn");
+    expect(prompt.systemPrompt).toContain("rationale");
   });
 });
 
