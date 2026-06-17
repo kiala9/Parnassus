@@ -439,6 +439,41 @@ describe("ReviserAgent — continuity patch micro-loop", () => {
     expect(output.fixedIssueIds).toEqual(["ca-revise:cr-1:ci-1"]);
   });
 
+  it("renders tasteSpec into continuity first and retry prompts without changing the system prompt", async () => {
+    const { ctx, provider } = buildHarness();
+    const tasteSpec = "[taste·必须] 禁用廉价沉默句（禁用：沉默了片刻、没说话）";
+    const systemPrompts: string[] = [];
+    const userPrompts: string[] = [];
+    const responses = [
+      cannedResponse({ revisedText: "原文被乱改。\n\n林秋从桥头绕到灶膛后，屏住气。" }),
+      cannedResponse({ revisedText: "原文。\n\n林秋从桥头绕到灶膛后，屏住气。" }),
+    ];
+    provider.whenAgent("你是一位严谨的中文网文改稿编辑", (req) => {
+      systemPrompts.push(req.messages.find((m) => m.role === "system")?.content ?? "");
+      userPrompts.push(req.messages.find((m) => m.role === "user")?.content ?? "");
+      return responses[userPrompts.length - 1] ?? responses.at(-1)!;
+    });
+
+    await new ReviserAgent().invoke({
+      mode: "auto",
+      chapterText: "原文。\n\n她已蹲在灶膛后，屏住气。",
+      chapterNumber: 22,
+      chapterTitle: "灰口藏符",
+      issues: [continuityPatchIssue()],
+      tasteSpec,
+    }, ctx);
+
+    expect(userPrompts).toHaveLength(2);
+    expect(userPrompts[0]).toContain("## continuity_patch bundle");
+    expect(userPrompts[0]).toContain("## 用户口味规则（去AI味，改稿时必须遵守）");
+    expect(userPrompts[0]).toContain(tasteSpec);
+    expect(userPrompts[1]).toContain("上一次 continuity_patch 未通过确定性 guard");
+    expect(userPrompts[1]).toContain("## 用户口味规则（去AI味，改稿时必须遵守）");
+    expect(userPrompts[1]).toContain(tasteSpec);
+    expect(systemPrompts).toHaveLength(2);
+    expect(systemPrompts.every((prompt) => !prompt.includes(tasteSpec))).toBe(true);
+  });
+
   it("does not convert user abort into continuity timeout metadata", async () => {
     const { ctx, provider } = buildHarness();
     let handlerCalls = 0;

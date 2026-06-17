@@ -476,7 +476,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     input: Extract<ReviserInput, { mode: Exclude<ReviseMode, "instruct"> }>,
     located: ReturnType<typeof locateContinuityPatchWindows>,
   ): string {
-    return [
+    const lines = [
       "## continuity_patch bundle",
       "只处理这些 continuity_patch issue。",
       "你要补桥接事实 / 信息流 / 状态变化。",
@@ -487,6 +487,9 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       "",
       "## frozen continuity context",
       formatContinuityPatchIssues(input.issues),
+    ];
+    appendTasteSpec(lines, input.tasteSpec);
+    lines.push(
       "",
       "## baseline chapter",
       input.chapterText,
@@ -496,7 +499,8 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       "=== REVISED_CONTENT ===",
       "<完整改后正文；必须包含全章，不是 diff>",
       "=== REVISION_END ===",
-    ].join("\n");
+    );
+    return lines.join("\n");
   }
 
   private buildContinuityPatchRetryMessage(
@@ -507,7 +511,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     const failures = previousGuard?.unresolved.map((entry) =>
       `- ${entry.issueId} / ${entry.reason}: ${entry.detail}`
     ) ?? ["- unknown: guard failed without detail"];
-    return [
+    const lines = [
       "上一次 continuity_patch 未通过确定性 guard。",
       "失败原因：",
       ...failures,
@@ -521,6 +525,9 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       "",
       "## frozen continuity context",
       formatContinuityPatchIssues(input.issues),
+    ];
+    appendTasteSpec(lines, input.tasteSpec);
+    lines.push(
       "",
       "## baseline chapter",
       input.chapterText,
@@ -530,7 +537,8 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       "=== REVISED_CONTENT ===",
       "<完整改后正文；必须包含全章，不是 diff>",
       "=== REVISION_END ===",
-    ].join("\n");
+    );
+    return lines.join("\n");
   }
 
   protected override parseResponse(
