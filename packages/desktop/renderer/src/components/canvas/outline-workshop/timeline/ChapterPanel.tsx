@@ -186,6 +186,16 @@ export function ChapterPanel({
   const activePlan = node.activePlanId ? doc.plans[node.activePlanId] : undefined
   const planReady = activePlan && activePlan.status === 'approved' && isCertified
 
+  // sumi merge-gate fix #2: when the chapter already has prose
+  // (drafted/revised/completed), make it explicit that editing
+  // happens on the OUTLINE record, not on the finished draft. Without
+  // this hint authors can reasonably assume changing beats rewrites
+  // the body — it does not.
+  const hasProseBody =
+    node.contentStatus === 'drafted' ||
+    node.contentStatus === 'revised' ||
+    node.contentStatus === 'completed'
+
   return (
     <div
       className="ow-panel"
@@ -245,6 +255,11 @@ export function ChapterPanel({
             hasDirtyEdits={dirty}
             {...(bridge ? { onCertify: handleCertify, onMarkStale: handleMarkStale } : {})}
           />
+          {hasProseBody && (
+            <div className="ow-panel-edit-note" role="note">
+              本章已有正文。这里修改的是大纲记录，不会改动已写正文。
+            </div>
+          )}
           <BeatEditor
             beats={beatsForEditor}
             {...(bridge && !isCertified ? { onChange: handleBeatsChange } : {})}

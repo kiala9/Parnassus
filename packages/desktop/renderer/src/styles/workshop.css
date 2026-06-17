@@ -1005,6 +1005,19 @@ button.ow-ai-spinner:hover {
   color: var(--text-3);
 }
 
+/* Low-key advisory note shown above BeatEditor when the chapter
+   already has prose (drafted/revised/completed). Keeps a quiet tone
+   via text-4 + dashed accent so it reads as guidance, not error. */
+.ow-panel-edit-note {
+  margin: 8px 0;
+  padding: 8px 10px;
+  font: 400 11.5px/1.55 var(--font-sans);
+  color: var(--text-4);
+  background: var(--surface-hover);
+  border-left: 2px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
 .ow-panel-footer {
   padding: 10px 16px;
   border-top: 1px solid var(--border-subtle);
