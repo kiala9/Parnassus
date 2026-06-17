@@ -183,4 +183,15 @@ describe('ChapterPanel — completed-prose edit warning (sumi merge-gate fix #2)
     const editorIdx = Array.from(container.querySelectorAll('*')).indexOf(editor as Element)
     expect(noteIdx).toBeLessThan(editorIdx)
   })
+
+  // adversarial pre-review finding (edge-cases): warning should be
+  // role="status" aria-live="polite" so screen readers announce it
+  // when the panel switches between chapters of different status
+  // (the panel itself doesn't unmount on chapter switch).
+  it('warning uses role="status" aria-live="polite" for SR announcement', () => {
+    const { container } = renderPanel(makeNode('drafted'))
+    const note = container.querySelector('.ow-panel-edit-note')
+    expect(note?.getAttribute('role')).toBe('status')
+    expect(note?.getAttribute('aria-live')).toBe('polite')
+  })
 })

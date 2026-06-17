@@ -71,7 +71,7 @@ export const KanbanCard = memo(function KanbanCard({
                 node.synopsis.beats.map((b) => (
                   <div key={b.id} className="ow-kb-outline-item">
                     <span className="ow-kb-outline-dot" aria-hidden="true" />
-                    <span>{b.text || `[${b.label ?? b.kind}]`}</span>
+                    <span>{b.text || `[${b.label || b.kind}]`}</span>
                   </div>
                 ))
               ) : (
@@ -84,21 +84,28 @@ export const KanbanCard = memo(function KanbanCard({
             // bare word count. Word count stays in the meta line; the
             // body shows what the author actually planned for the
             // chapter even after the draft has landed. sumi merge-gate
-            // fix #3.
-            <div>
-              {node.synopsis.beats.length > 0 ? (
-                node.synopsis.beats.map((b) => (
-                  <div key={b.id} className="ow-kb-outline-item">
-                    <span className="ow-kb-outline-dot" aria-hidden="true" />
-                    <span>{b.text || `[${b.label ?? b.kind}]`}</span>
-                  </div>
-                ))
-              ) : node.synopsis.summary ? (
-                <div className="ow-kb-para">{node.synopsis.summary}</div>
-              ) : (
-                <div className="ow-kb-empty">暂无大纲</div>
-              )}
-            </div>
+            // fix #3. Summary is trimmed before the truthy check so
+            // legacy/imported whitespace-only summaries collapse to the
+            // "暂无大纲" fallback instead of rendering an empty paragraph.
+            (() => {
+              const trimmedSummary = node.synopsis.summary.trim()
+              return (
+                <div>
+                  {node.synopsis.beats.length > 0 ? (
+                    node.synopsis.beats.map((b) => (
+                      <div key={b.id} className="ow-kb-outline-item">
+                        <span className="ow-kb-outline-dot" aria-hidden="true" />
+                        <span>{b.text || `[${b.label || b.kind}]`}</span>
+                      </div>
+                    ))
+                  ) : trimmedSummary ? (
+                    <div className="ow-kb-para">{trimmedSummary}</div>
+                  ) : (
+                    <div className="ow-kb-empty">暂无大纲</div>
+                  )}
+                </div>
+              )
+            })()
           )}
         </div>
       </div>

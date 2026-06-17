@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup } from '@testing-library/react'
+import { render, cleanup, fireEvent, act } from '@testing-library/react'
 import { ChapterPanel } from './ChapterPanel.js'
 import { WorkshopProvider } from '../workshop-context.js'
 import type {
@@ -237,6 +237,52 @@ describe('ChapterPanel — legacy plan fallback (sumi merge-gate fix #1)', () =>
     // race), we shouldn't crash; we just hide the section.
     const node = makeChapter({ activePlanId: 'plan-missing' })
     const { container } = renderPanel(node, {})
+    expect(container.querySelector('.ow-panel-legacy-plan')).toBeNull()
+  })
+
+  // adversarial pre-review finding (edge-cases): whitespace-only
+  // memo + goal would otherwise render a labeled empty box.
+  it('does NOT render the fallback when memo + goal are whitespace-only', () => {
+    const node = makeChapter({ activePlanId: 'plan-1' })
+    const plans = {
+      'plan-1': makePlan({ memo: '   \n  ', goal: '\t' }),
+    }
+    const { container } = renderPanel(node, plans)
+    expect(container.querySelector('.ow-panel-legacy-plan')).toBeNull()
+  })
+
+  // adversarial pre-review finding (edge-cases): once the author has
+  // typed beats into the BeatEditor (editBuffer non-empty), the
+  // legacy block should hide — even though synopsis.beats on disk is
+  // still empty. Otherwise mid-edit users see both their fresh beats
+  // AND the old planner record stacked.
+  it('hides the fallback once the author has typed any beat into the editor', () => {
+    const node = makeChapter({ activePlanId: 'plan-1' })
+    const plans = {
+      'plan-1': makePlan({ memo: 'legacy memo', goal: 'legacy goal' }),
+    }
+    const { container } = renderPanel(node, plans)
+    // Block visible before any edit.
+    expect(container.querySelector('.ow-panel-legacy-plan')).not.toBeNull()
+
+    // Click "+ 添加 beat" to seed an entry in the buffer, then type into
+    // the resulting textarea. Both must exist for the test to be
+    // meaningful — assert their presence so a future refactor of the
+    // BeatEditor markup fails this test loudly instead of skipping it.
+    const addBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('添加 beat'),
+    )
+    expect(addBtn).toBeDefined()
+    act(() => {
+      fireEvent.click(addBtn!)
+    })
+    const textarea = container.querySelector<HTMLTextAreaElement>('.ow-beat-text')
+    expect(textarea).not.toBeNull()
+    act(() => {
+      fireEvent.change(textarea!, { target: { value: 'fresh beat from author' } })
+    })
+    // After buffer becomes non-empty the fallback hides — even though
+    // synopsis.beats on disk is still empty.
     expect(container.querySelector('.ow-panel-legacy-plan')).toBeNull()
   })
 })

@@ -177,4 +177,80 @@ describe('KanbanCard — written branch surfaces planning signal', () => {
     // The word count still goes to meta — not the body.
     expect(container.querySelector('.ow-kb-meta')?.textContent).toContain('3,000')
   })
+
+  // adversarial pre-review finding (edge-cases): whitespace-only
+  // summary (legacy data shape) should collapse to 暂无大纲, not
+  // render an empty paragraph.
+  it('treats whitespace-only synopsis.summary as empty (falls back to 暂无大纲)', () => {
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 2400,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '   \n  ',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    } as Partial<OutlineNode>)
+    const { container } = render(<KanbanCard node={written} />)
+    // No paragraph rendered for whitespace-only.
+    expect(container.querySelector('.ow-kb-para')).toBeNull()
+    expect(container.querySelector('.ow-kb-empty')?.textContent).toBe('暂无大纲')
+  })
+
+  // adversarial pre-review finding (edge-cases): empty-string label
+  // on a beat with empty text shouldn't render literal `[]`. Falls
+  // through to the canonical kind enum.
+  it('beat with empty text + empty-string label falls through to [kind]', () => {
+    const outlined = makeNode({
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [
+          {
+            id: 'b-x',
+            kind: 'turn' as const,
+            text: '',
+            label: '',
+            codexLinkIds: [],
+            provenance: { source: 'human' as const },
+          },
+        ],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    } as unknown as Partial<OutlineNode>)
+    const { container } = render(<KanbanCard node={outlined} />)
+    const item = container.querySelector('.ow-kb-outline-item')
+    expect(item?.textContent).toContain('[turn]')
+    expect(item?.textContent).not.toContain('[]')
+  })
+
+  it('beat with empty text + empty-string label falls through to [kind] in written branch too', () => {
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 1800,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [
+          {
+            id: 'b-x',
+            kind: 'climax' as const,
+            text: '',
+            label: '',
+            codexLinkIds: [],
+            provenance: { source: 'human' as const },
+          },
+        ],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    } as unknown as Partial<OutlineNode>)
+    const { container } = render(<KanbanCard node={written} />)
+    const item = container.querySelector('.ow-kb-outline-item')
+    expect(item?.textContent).toContain('[climax]')
+    expect(item?.textContent).not.toContain('[]')
+  })
 })

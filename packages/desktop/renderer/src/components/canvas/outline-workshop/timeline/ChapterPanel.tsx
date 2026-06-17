@@ -196,19 +196,29 @@ export function ChapterPanel({
     node.contentStatus === 'revised' ||
     node.contentStatus === 'completed'
 
-  // sumi merge-gate fix #1: when synopsis.beats is empty but the node
-  // still points at a planner / legacy-staged-outline plan, surface
-  // the planner memo + goal as a read-only fallback so the author can
-  // migrate the prior planning record into proper beats. We deliberately
-  // do NOT mutate `synopsis` during migration (sumi #133) — the plan
-  // stays the source of truth for "what was planned before the
-  // outline contract existed".
+  // sumi merge-gate fix #1: when the current outline edit (buffer if
+  // dirty, else synopsis) is empty but the node still points at a
+  // planner / legacy-staged-outline plan, surface the planner memo +
+  // goal as a read-only fallback so the author can migrate the prior
+  // planning record into proper beats. We deliberately do NOT mutate
+  // `synopsis` during migration (sumi #133) — the plan stays the
+  // source of truth for "what was planned before the outline contract
+  // existed".
+  //
+  // The gate keys off `beatsForEditor`, NOT `synopsis.beats`, so that
+  // once the author has typed beats into the BeatEditor (even before
+  // pressing 保存大纲) the legacy block hides immediately. Discarding
+  // the buffer or version-bump-clearing it re-surfaces the block
+  // automatically. memo + goal are trimmed so whitespace-only legacy
+  // data doesn't render a labeled empty box.
   const legacyPlanLabel =
     activePlan?.source === 'legacy-staged-outline' ? 'Legacy Plan' : 'Planner 记录'
+  const trimmedPlanGoal = activePlan?.goal.trim() ?? ''
+  const trimmedPlanMemo = activePlan?.memo.trim() ?? ''
   const hasLegacyPlanFallback =
-    node.synopsis.beats.length === 0 &&
+    beatsForEditor.length === 0 &&
     !!activePlan &&
-    (!!activePlan.memo || !!activePlan.goal)
+    (trimmedPlanGoal !== '' || trimmedPlanMemo !== '')
 
   return (
     <div
@@ -270,7 +280,17 @@ export function ChapterPanel({
             {...(bridge ? { onCertify: handleCertify, onMarkStale: handleMarkStale } : {})}
           />
           {hasProseBody && (
-            <div className="ow-panel-edit-note" role="note">
+            // role="status" + aria-live="polite" so screen readers
+            // announce the advisory when the panel switches between
+            // chapters of different contentStatus (the panel itself
+            // doesn't unmount on chapter switch — see useEffect on
+            // node.id below for focus handling). role="note" would
+            // leave the announcement to discovery-by-reading-order.
+            <div
+              className="ow-panel-edit-note"
+              role="status"
+              aria-live="polite"
+            >
               本章已有正文。这里修改的是大纲记录，不会改动已写正文。
             </div>
           )}
@@ -290,14 +310,16 @@ export function ChapterPanel({
               {saving ? '保存中...' : '保存大纲'}
             </button>
           )}
-          {hasLegacyPlanFallback && activePlan && (
+          {hasLegacyPlanFallback && (
+            // Reference content, not transient advisory → role="note"
+            // is correct here (vs role="status" on the edit-note above).
             <div className="ow-panel-legacy-plan" role="note">
               <div className="ow-panel-legacy-plan-label">{legacyPlanLabel}</div>
-              {activePlan.goal && (
-                <div className="ow-panel-legacy-plan-goal">{activePlan.goal}</div>
+              {trimmedPlanGoal && (
+                <div className="ow-panel-legacy-plan-goal">{trimmedPlanGoal}</div>
               )}
-              {activePlan.memo && (
-                <div className="ow-panel-legacy-plan-memo">{activePlan.memo}</div>
+              {trimmedPlanMemo && (
+                <div className="ow-panel-legacy-plan-memo">{trimmedPlanMemo}</div>
               )}
             </div>
           )}

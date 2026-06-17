@@ -1026,7 +1026,7 @@ button.ow-ai-spinner:hover {
   margin-top: 12px;
   padding: 10px 12px;
   background: var(--surface-hover);
-  border-left: 2px dashed var(--border-default, var(--border));
+  border-left: 2px dashed var(--border-default);
   border-radius: var(--r-sm);
 }
 .ow-panel-legacy-plan-label {
