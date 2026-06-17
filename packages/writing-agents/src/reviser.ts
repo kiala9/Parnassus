@@ -82,6 +82,7 @@ export type ReviserInput =
       readonly chapterNumber: number;
       readonly chapterTitle: string;
       readonly chapterMemo?: string;
+      readonly tasteSpec?: string;
       readonly instruction?: never;
       readonly scope?: never;
     }
@@ -98,6 +99,7 @@ export type ReviserInput =
       readonly chapterNumber: number;
       readonly chapterTitle: string;
       readonly chapterMemo?: string;
+      readonly tasteSpec?: string;
     };
 
 export interface ReviserOutput {
