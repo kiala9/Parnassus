@@ -105,10 +105,21 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       `- 类型：${ctx.genre}`,
       `- 目标字数：${ctx.targetWords}`,
       "",
-      "### 根节点 ID",
+      "### 卷数与结构",
+      `基于目标字数推算卷数（按每章 3000 字、每卷 20-40 章）：建议 3-5 卷。`,
       `所有卷的 parentId 应设为：\`${doc.rootId}\``,
       "",
-      "请生成 3-5 个卷的骨架（create 类型），每卷包含 title + synopsis.summary + synopsis.beats。",
+      "### 卷设计要求",
+      "- 卷顺序对应叙事递进：第一卷定调世界观 → 中卷升级冲突 → 末卷收束结局",
+      "- 每卷含 3-5 个引导章节（后续可由 volume-expand 模式扩展）",
+      "- 每章必须含 4-6 个 beats，至少包含 premise + conflict",
+      "- 卷与卷之间的首尾章需有情节衔接",
+      "",
+      "### 输出要求",
+      "请输出一组 create 类型的卷 item，patch.type 设为 \"volume\"。",
+      "每卷 patch 包含：title、parentId（= 上述 rootId）、synopsis.summary（1-2 句）、synopsis.beats（4-6 个）。",
+      "卷下引导章以同模式 create 类型章 item 给出，patch.type 设为 \"chapter\"，parentId 设为对应卷的 tempId。",
+      "在 rationale 中说明：卷间递进逻辑、为什么选这个卷数。",
     ];
     return lines.join("\n");
   }
@@ -122,7 +133,7 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       `- 卷 ID：\`${ctx.volumeId}\``,
       `- 卷标题：${ctx.volumeTitle}`,
       "",
-      "### 同级卷（上下文）",
+      "### 同级卷（叙事上下文）",
       ctx.existingSiblingTitles.length > 0
         ? ctx.existingSiblingTitles.map((title) => `- ${title}`).join("\n")
         : "- （无其他卷）",
@@ -130,8 +141,19 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       "### 书籍设定摘要",
       ctx.bookBibleSummary,
       "",
+      "### 章节设计要求",
       `所有章节的 parentId 应设为：\`${ctx.volumeId}\``,
-      "请生成合理数量的章节节点（create 类型），每章包含 title + synopsis + beats。",
+      "",
+      "- 本章节序列应构成卷内完整叙事弧（建立 → 升级 → 转折 → 高潮 → 回落），不是随机章节列表",
+      "- 数量：建议 10-30 章（首尾卷可偏短，中卷可偏长）",
+      "- 首章必须承接上一卷尾章的情节线；尾章必须埋入下一卷的钩子",
+      "- 每章 synopsis.summary 1-2 句，synopsis.beats 4-6 个（必须含 conflict）",
+      "- 最后 3 章保留弹性：可只给 premise，无详细 beats（标注为占位章）",
+      "",
+      "### 输出要求",
+      "请输出一组 create 类型的章 item，patch.type 设为 \"chapter\"。",
+      "每章 patch 包含：title、parentId（= 上述 volumeId）、synopsis.summary、synopsis.beats。",
+      "在 rationale 中说明：本卷的叙事节奏（哪几章是高潮、哪几章是过渡）。",
     ];
     return lines.join("\n");
   }
@@ -140,23 +162,31 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
     void doc;
     const neighborLines = ctx.neighborSummaries.length > 0
       ? ctx.neighborSummaries.map((neighbor) => `- 第 ${neighbor.chapter} 章「${neighbor.title}」：${neighbor.summary}`)
-      : ["- （无邻章摘要）"];
+      : ["- （无邻章摘要 —— 本章可能是独立章节）"];
     const lines: string[] = [
-      `## 单章 Synopsis：为第 ${ctx.chapterNumber} 章生成 beats`,
+      `## 单章 Synopsis：为第 ${ctx.chapterNumber} 章「${ctx.chapterTitle || "无标题"}」生成 beats`,
       "",
       "### 目标章节",
       `- 节点 ID：\`${ctx.nodeId}\``,
       `- 章节号：${ctx.chapterNumber}`,
-      `- 标题：${ctx.chapterTitle || "（无标题）"}`,
+      `- 标题：${ctx.chapterTitle || "（无标题，需根据上下文推断）"}`,
       "",
-      "### 邻章摘要",
+      "### 邻章上下文（参考前后章衔接）",
       ...neighborLines,
       "",
       "### 书籍设定摘要",
       ctx.bookBibleSummary,
       "",
-      `请生成 1 个 update 类型的 item，targetNodeId 为 \`${ctx.nodeId}\`，`,
-      "patch 中包含 synopsis.beats（4-6 个）和 synopsis.summary。",
+      "### 输出要求",
+      "请生成 1 个 update 类型的 item：",
+      `- targetNodeId: \`${ctx.nodeId}\``,
+      "- kind: update",
+      "- patch 包含：",
+      "  - synopsis.summary（1-2 句章节概要）",
+      "  - synopsis.beats（4-6 个，**必须**包含 premise + conflict；推荐 premise → conflict → turn → payoff 四拍结构）",
+      "  - 若章节需调整标题：patch 中同时更新 title（不要凭空改一个好标题）",
+      "- reason：简述本章在卷内叙事中的位置（铺垫章 / 高潮章 / 过渡章 / 收束章）",
+      "- destructive: false（update 默认不破坏现有结构）",
     ];
     return lines.join("\n");
   }
@@ -166,15 +196,35 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
     const lines: string[] = [
       "## 重构建议：分析并优化章节结构",
       "",
-      "### 选中的节点",
+      "**约束：每次最多提出 5-8 个操作 item。** 超过此量应拆成多次重构调用。",
+      "",
+      "### 选中的节点（优化范围）",
       ...ctx.selectedNodeIds.map((id) => `- \`${id}\``),
       "",
       "### 当前大纲结构",
       ctx.treeSnapshot,
       "",
-      "请分析以上结构，提出重组建议（move/delete/update/create）。",
-      "每个 delete 必须标记 destructive: true。",
-      "声明操作间的 dependsOn 依赖关系。",
+      "### 操作要求",
+      "请分析以上结构，提出重组建议（move / delete / update / create）。",
+      "",
+      "**必须遵守：**",
+      "- 每个 `delete` 必须标记 `destructive: true`（硬性安全门）",
+      "- 声明操作间的 `dependsOn` 依赖关系（如：先 move 腾位再 create、先 create 父再 create 子）",
+      "- 依赖项应放在 items 数组中**位置更靠前**的 item",
+      "- **绝对禁止**删除卷的最后一个章节",
+      "- 合并章节：标记旧章 delete（destructive: true）+ 新建合并后章 create，旧→新用 dependsOn",
+      "- 拆分章节：标记旧章 update（缩小 scope）+ 新建拆分章 create",
+      "",
+      "### 示例：合并第 3、4 章",
+      "```",
+      "1. delete(ch3)            agentItemId=op1, destructive: true,  dependsOn: []",
+      "2. delete(ch4)            agentItemId=op2, destructive: true,  dependsOn: []",
+      "3. create(merged_ch3_4)   agentItemId=op3,                       dependsOn: [op1, op2]",
+      "```",
+      "",
+      "### 输出要求",
+      "在 rationale 中说明：每项操作的原因 + 对叙事结构的影响。",
+      "如果选中节点无需调整，items 数组留空，但 rationale 必须说明判断依据。",
     ];
     return lines.join("\n");
   }
