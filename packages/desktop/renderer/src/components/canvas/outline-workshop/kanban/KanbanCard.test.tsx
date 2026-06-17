@@ -254,3 +254,150 @@ describe('KanbanCard — written branch surfaces planning signal', () => {
     expect(item?.textContent).not.toContain('[]')
   })
 })
+
+describe('KanbanCard — written branch prose preview priority (bela #586 Fix C)', () => {
+  // Written branch priority: prosePreview > beats > summary > "暂无大纲".
+  // Prose preview is the most direct signal of what's on disk; the
+  // outline cascade is the fallback while the IPC round-trip is in
+  // flight and when resolution fails.
+
+  it('renders the prose preview body when prosePreview is provided', () => {
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 2400,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: 'fallback summary text',
+        beats: [
+          {
+            id: 'b1',
+            kind: 'premise',
+            text: 'fallback beat one',
+            codexLinkIds: [],
+            provenance: { source: 'human' },
+          },
+        ],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    })
+    const { container } = render(
+      <KanbanCard
+        node={written}
+        prosePreview={{
+          text: '主角抵达山门，举目四望。',
+          source: 'chapter-text',
+          truncated: false,
+        }}
+      />,
+    )
+    const preview = container.querySelector('.ow-kb-prose-preview')
+    expect(preview).not.toBeNull()
+    expect(preview?.textContent).toBe('主角抵达山门，举目四望。')
+    expect(preview?.getAttribute('data-prose-source')).toBe('chapter-text')
+    // The fallback beat / summary must NOT render alongside the preview.
+    expect(container.querySelector('.ow-kb-outline-item')).toBeNull()
+    expect(container.querySelectorAll('.ow-kb-para').length).toBe(1)
+  })
+
+  it('prose preview takes priority over the outline summary fallback', () => {
+    const written = makeNode({
+      contentStatus: 'drafted',
+      wordCount: 1500,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: 'summary should NOT show when preview is present',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    })
+    const { container } = render(
+      <KanbanCard
+        node={written}
+        prosePreview={{ text: 'prose wins', source: 'draft', truncated: true }}
+      />,
+    )
+    const preview = container.querySelector('.ow-kb-prose-preview')
+    expect(preview?.textContent).toBe('prose wins')
+    expect(preview?.getAttribute('data-prose-source')).toBe('draft')
+    expect(container.textContent).not.toContain('summary should NOT show')
+  })
+
+  it('prose preview takes priority over the "暂无大纲" empty-fallback', () => {
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 3000,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    })
+    const { container } = render(
+      <KanbanCard
+        node={written}
+        prosePreview={{ text: 'committed prose', source: 'chapter-text', truncated: false }}
+      />,
+    )
+    expect(container.querySelector('.ow-kb-empty')).toBeNull()
+    expect(container.querySelector('.ow-kb-prose-preview')?.textContent).toBe(
+      'committed prose',
+    )
+  })
+
+  it('absent prosePreview falls through to the existing beats > summary > 暂无大纲 cascade', () => {
+    // No prosePreview → outline cascade governs. Sanity check that the
+    // fallback path stays intact and the new prop is genuinely optional.
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 2400,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [
+          {
+            id: 'b1',
+            kind: 'premise',
+            text: 'beat one',
+            codexLinkIds: [],
+            provenance: { source: 'human' },
+          },
+        ],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    })
+    const { container } = render(<KanbanCard node={written} />)
+    expect(container.querySelector('.ow-kb-prose-preview')).toBeNull()
+    expect(container.querySelector('.ow-kb-outline-item')?.textContent).toContain(
+      'beat one',
+    )
+  })
+
+  it('whitespace-only prosePreview text falls through to the fallback cascade', () => {
+    // Defensive: if main returns whitespace-only text (legacy / edge),
+    // don't render an empty preview box.
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 2400,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: 'summary fallback',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    })
+    const { container } = render(
+      <KanbanCard
+        node={written}
+        prosePreview={{ text: '   \n\t  ', source: 'chapter-text', truncated: false }}
+      />,
+    )
+    expect(container.querySelector('.ow-kb-prose-preview')).toBeNull()
+    expect(container.querySelector('.ow-kb-para')?.textContent).toBe('summary fallback')
+  })
+})

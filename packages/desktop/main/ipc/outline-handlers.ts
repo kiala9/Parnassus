@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { ipcMain } from 'electron'
 import {
   loadOutline, saveOutline, createEmptyOutlineDocument, migrateFromLegacy,
@@ -6,6 +7,10 @@ import {
   addPlan, updatePlanStatus, setActivePlan,
 } from '@muses/writing-core'
 import type { OutlineDocument } from '@muses/writing-contracts'
+import type { ChapterPreview } from '../../shared/ipc-contract.js'
+import { buildChapterPreview, resolveChapterTextSource } from './chapter-preview.js'
+
+const DEFAULT_PREVIEW_MAX_CHARS = 140
 
 export interface OutlineHandlersDeps {
   getBookRoot: (bookId: string) => string
@@ -114,6 +119,66 @@ export class OutlineHandlers {
     return this.persist(input.bookId, updated, event)
   }
 
+  /**
+   * P8-1 Fix C — batch fetch of Kanban prose previews. Runs server-side
+   * filesystem resolution per chapter (padded → unpadded → draft
+   * fallback) so the renderer never constructs paths or reads files.
+   * Nodes the renderer asks about that don't resolve to a real
+   * chapter / readable source are omitted from the response dict —
+   * the Kanban then falls back to the outline beat/summary cascade
+   * for those cards.
+   */
+  async getChapterPreviews(input: {
+    bookId: string
+    nodeIds: string[]
+    maxChars?: number
+  }): Promise<{ previews: Record<string, ChapterPreview> }> {
+    const maxChars = input.maxChars ?? DEFAULT_PREVIEW_MAX_CHARS
+    if (!Array.isArray(input.nodeIds) || input.nodeIds.length === 0) {
+      return { previews: {} }
+    }
+    let doc = this.docs.get(input.bookId)
+    if (!doc) {
+      // Tolerate a request that arrives before load completes (renderer
+      // can race the first kanban render against the outline:load
+      // round-trip on startup). Read once, fall through to empty if the
+      // book has no outline at all.
+      const bookRoot = this.deps.getBookRoot(input.bookId)
+      const loaded = await loadOutline(bookRoot)
+      if (!loaded) return { previews: {} }
+      doc = loaded
+    }
+    const bookRoot = this.deps.getBookRoot(input.bookId)
+    // Dedup so a caller that hands the same nodeId twice doesn't force
+    // a redundant stat + readFile. Order is preserved for deterministic
+    // iteration but doesn't matter on the wire (the response is a dict).
+    const uniqueIds = Array.from(new Set(input.nodeIds))
+    const entries = await Promise.all(
+      uniqueIds.map(async (nodeId): Promise<[string, ChapterPreview] | null> => {
+        const node = doc!.nodes[nodeId]
+        if (!node || node.type !== 'chapter') return null
+        const chapter = node.pipelineChapter
+        if (chapter === undefined) return null
+        const source = await resolveChapterTextSource(bookRoot, chapter)
+        if (!source) return null
+        let raw: string
+        try {
+          raw = await readFile(source.absPath, 'utf-8')
+        } catch {
+          return null
+        }
+        const { text, truncated } = buildChapterPreview(raw, maxChars)
+        if (text.length === 0) return null
+        return [nodeId, { text, source: source.source, truncated }]
+      }),
+    )
+    const previews: Record<string, ChapterPreview> = {}
+    for (const entry of entries) {
+      if (entry !== null) previews[entry[0]] = entry[1]
+    }
+    return { previews }
+  }
+
   getLoadedDoc(bookId: string): OutlineDocument | undefined {
     return this.docs.get(bookId)
   }
@@ -140,5 +205,6 @@ export function wireOutlineHandlers(deps: OutlineHandlersDeps): OutlineHandlers 
   ipcMain.handle('outline:set-active-plan', (e, input) => h.setActivePlan(e, input))
   ipcMain.handle('outline:update-plan-status', (e, input) => h.updatePlanStatus(e, input))
   ipcMain.handle('outline:mark-stale', (e, input) => h.markStale(e, input))
+  ipcMain.handle('outline:chapter-previews', (_e, input) => h.getChapterPreviews(input))
   return h
 }

@@ -1,9 +1,25 @@
 import { memo } from 'react'
 import { deriveNodeVisualState } from '../derive-node-state.js'
 import type { OutlineNode } from '@muses/writing-contracts'
+import type { ChapterPreview } from '../../../../../../shared/ipc-contract'
+
+/**
+ * P8-1 Fix C — written chapter prose preview, fetched by KanbanView via
+ * batch IPC and forwarded one node at a time. KanbanCard itself never
+ * reads files or knows about disk layout: when this prop is present the
+ * written branch renders prose; when absent it falls back to the
+ * outline beat/summary cascade so the card stays usable during the
+ * fetch round-trip (and on failure).
+ *
+ * Aliased from the shared IpcContract.ChapterPreview so adding a new
+ * source variant (e.g. 'snapshot') only needs one edit instead of two
+ * silently-diverging hand-typed unions.
+ */
+export type KanbanProsePreview = ChapterPreview
 
 interface KanbanCardProps {
   readonly node: OutlineNode
+  readonly prosePreview?: KanbanProsePreview
   readonly onStartPlanning?: (nodeId: string) => void
   readonly onOpenEditor?: (nodeId: string) => void
   readonly onSendToChat?: (nodeId: string) => void
@@ -11,6 +27,7 @@ interface KanbanCardProps {
 
 export const KanbanCard = memo(function KanbanCard({
   node,
+  prosePreview,
   onStartPlanning,
   onOpenEditor,
   onSendToChat,
@@ -79,16 +96,26 @@ export const KanbanCard = memo(function KanbanCard({
               )}
             </div>
           ) : (
-            // Written branch — surface the planning signal (beats >
-            // summary) so the Kanban overview never collapses into a
-            // bare word count. Word count stays in the meta line; the
-            // body shows what the author actually planned for the
-            // chapter even after the draft has landed. sumi merge-gate
-            // fix #3. Summary is trimmed before the truthy check so
-            // legacy/imported whitespace-only summaries collapse to the
-            // "暂无大纲" fallback instead of rendering an empty paragraph.
+            // Written branch — priority (bela #586 Fix C):
+            //   prosePreview  →  beats  →  summary  →  "暂无大纲"
+            // The prose preview, when present, is the most direct view
+            // of what's actually on disk for this chapter. Outline
+            // fallbacks (beats/summary/empty) keep the card readable
+            // during the IPC round-trip and when prose resolution
+            // fails (drafts missing, file unreadable, etc.).
             (() => {
+              const previewText = prosePreview?.text.trim() ?? ''
               const trimmedSummary = node.synopsis.summary.trim()
+              if (previewText.length > 0) {
+                return (
+                  <div
+                    className="ow-kb-para ow-kb-prose-preview"
+                    data-prose-source={prosePreview?.source}
+                  >
+                    {previewText}
+                  </div>
+                )
+              }
               return (
                 <div>
                   {node.synopsis.beats.length > 0 ? (

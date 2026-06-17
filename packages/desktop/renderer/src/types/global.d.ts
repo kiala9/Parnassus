@@ -340,6 +340,9 @@ declare global {
         setActivePlan: (input: { bookId: string; nodeId: string; planId: string; expectedVersion: number }) => Promise<OutlineDocument>
         updatePlanStatus: (input: { bookId: string; planId: string; status: string; expectedVersion: number }) => Promise<OutlineDocument>
         markStale: (input: { bookId: string; nodeId: string; expectedVersion: number }) => Promise<OutlineDocument>
+        chapterPreviews: (
+          input: IpcRequest['outline:chapter-previews'],
+        ) => Promise<IpcResponse['outline:chapter-previews']>
         onChange: (cb: (doc: OutlineDocument) => void) => () => void
       }
       scratchpad: {

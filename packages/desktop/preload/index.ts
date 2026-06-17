@@ -640,6 +640,10 @@ const api = {
       ipcRenderer.invoke('outline:update-plan-status', input),
     markStale: (input: { bookId: string; nodeId: string; expectedVersion: number }) =>
       ipcRenderer.invoke('outline:mark-stale', input),
+    chapterPreviews: (input: IpcRequest['outline:chapter-previews']) =>
+      ipcRenderer.invoke('outline:chapter-previews', input) as Promise<
+        IpcResponse['outline:chapter-previews']
+      >,
     onChange: (cb: (doc: unknown) => void): (() => void) => {
       const handler = (_e: unknown, doc: unknown) => cb(doc)
       ipcRenderer.on('outline:changed', handler)

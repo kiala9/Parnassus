@@ -548,6 +548,20 @@ export interface GateDraftPayload {
   continuityNoteInputs: Record<string, string>
 }
 
+/**
+ * P8-1 Fix C — Kanban prose preview source.
+ * 'chapter-text' = committed prose at .swarm/chapters/<NNNN>/text.md
+ * 'draft' = in-progress draft at .swarm/drafts/<NNNN>/draft.md, used
+ * when committed text is missing.
+ */
+export type ChapterPreviewSource = 'chapter-text' | 'draft'
+
+export interface ChapterPreview {
+  readonly text: string
+  readonly source: ChapterPreviewSource
+  readonly truncated: boolean
+}
+
 // ── Request channels (renderer → main, await for reply) ────────────────────
 
 export interface IpcRequest {
@@ -830,6 +844,18 @@ export interface IpcRequest {
   }
   'continuity:apply-rule-patch': { patchId: string }
   'continuity:reject-rule-patch': { patchId: string }
+
+  // P8-1 Fix C — batch fetch of Kanban prose previews. Renderer sends
+  // every written chapter nodeId in one call; main resolves bookRoot
+  // server-side and reads text.md/draft.md, returning a dict keyed by
+  // nodeId. Nodes with no resolvable source / non-chapter type are
+  // simply omitted from the response.
+  'outline:chapter-previews': {
+    bookId: string
+    nodeIds: string[]
+    /** Default 140. Counted by Unicode code point, not bytes. */
+    maxChars?: number
+  }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -1012,6 +1038,11 @@ export interface IpcResponse {
   'continuity:resolve-sidecar': ContinuityAuditRuntimeOverview
   'continuity:apply-rule-patch': ContinuityAuditRuntimeOverview
   'continuity:reject-rule-patch': ContinuityAuditRuntimeOverview
+
+  // P8-1 Fix C — Kanban prose preview batch fetch response.
+  'outline:chapter-previews': {
+    previews: Record<string, ChapterPreview>
+  }
 }
 
 export type IpcChannel = keyof IpcRequest
