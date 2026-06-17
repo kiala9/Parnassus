@@ -140,25 +140,74 @@ export const CertificationRecordSchema = z.object({
 });
 export type CertificationRecord = z.infer<typeof CertificationRecordSchema>;
 
-export const ProposalStatusSchema = z.enum(["pending", "accepted", "rejected", "expired"]);
+// -- Proposal Status --
+export const ProposalStatusSchema = z.enum(["pending", "resolved", "expired"]);
 export type ProposalStatus = z.infer<typeof ProposalStatusSchema>;
 
+export const ProposalResolutionSchema = z.enum(["accepted", "rejected", "cancelled", "reverted"]);
+export type ProposalResolution = z.infer<typeof ProposalResolutionSchema>;
+
+export const ProposalModeSchema = z.enum(["cold-start", "volume-expand", "single-chapter", "restructure"]);
+export type ProposalMode = z.infer<typeof ProposalModeSchema>;
+
+export const ItemStatusSchema = z.enum(["pending", "applied", "skipped", "conflict", "failed", "reverted"]);
+export type ItemStatus = z.infer<typeof ItemStatusSchema>;
+
+// -- DiffPreview (server-derived) --
+export const DiffPreviewSchema = z.object({
+  summary: z.string(),
+  affectedNodeIds: z.array(z.string()).default([]),
+  fromPath: z.string().optional(),
+  toPath: z.string().optional(),
+});
+export type DiffPreview = z.infer<typeof DiffPreviewSchema>;
+
+// -- DraftProposal (agent output, normalized by addProposal) --
+export const DraftProposalItemSchema = z.object({
+  agentItemId: z.string(),
+  tempId: z.string().optional(),
+  kind: z.enum(["create", "update", "delete", "move"]),
+  targetNodeId: z.string().optional(),
+  patch: z.unknown(),
+  reason: z.string(),
+  destructive: z.boolean().default(false),
+  dependsOn: z.array(z.string()).default([]),
+});
+export type DraftProposalItem = z.infer<typeof DraftProposalItemSchema>;
+
+export const DraftProposalSchema = z.object({
+  items: z.array(DraftProposalItemSchema),
+  usedContext: UsedContextSchema.optional(),
+  sourceModel: z.string().optional(),
+  rationale: z.string().optional(),
+});
+export type DraftProposal = z.infer<typeof DraftProposalSchema>;
+
+// -- OutlinerProposal (canonical, server-owned) --
 export const OutlinerProposalItemSchema = z.object({
+  id: z.string(),
   kind: z.enum(["create", "update", "delete", "move"]),
   targetNodeId: z.string().optional(),
   targetBeatId: z.string().optional(),
-  oldSnapshot: z.unknown().optional(),
+  tempRef: z.string().optional(),
   patch: z.unknown(),
   reason: z.string(),
   destructive: z.boolean(),
   canApply: z.boolean(),
   notes: z.string().optional(),
+  status: ItemStatusSchema.default("pending"),
+  appliedAt: z.string().optional(),
+  dependsOn: z.array(z.string()).default([]),
+  diffPreview: DiffPreviewSchema.optional(),
 });
 export type OutlinerProposalItem = z.infer<typeof OutlinerProposalItemSchema>;
 
 export const OutlinerProposalSchema = z.object({
   id: z.string(),
   status: ProposalStatusSchema.default("pending"),
+  resolution: ProposalResolutionSchema.optional(),
+  mode: ProposalModeSchema,
+  baseDocumentVersion: z.number().int().nonnegative(),
   items: z.array(OutlinerProposalItemSchema).default([]),
   usedContext: UsedContextSchema.prefault({}),
   sourceModel: z.string().optional(),
@@ -167,6 +216,78 @@ export const OutlinerProposalSchema = z.object({
   resolvedAt: z.string().optional(),
 });
 export type OutlinerProposal = z.infer<typeof OutlinerProposalSchema>;
+
+// -- UndoRecord (per-item state capture at apply time) --
+export const ClearedRefSchema = z.object({
+  nodeId: z.string(),
+  field: z.enum(["activePlanId", "latestCertificationId"]),
+  value: z.string(),
+});
+
+export const DeletedBundleSchema = z.object({
+  deletedRootId: z.string(),
+  subtree: z.array(OutlineNodeSchema),
+  plans: z.array(OutlineNodePlanSchema),
+  certifications: z.array(CertificationRecordSchema),
+  codexLinks: z.array(OutlineCodexLinkSchema),
+  parentId: z.string(),
+  positionInParent: z.number().int().nonnegative(),
+  clearedRefs: z.array(ClearedRefSchema),
+});
+export type DeletedBundle = z.infer<typeof DeletedBundleSchema>;
+
+export const UndoRecordSchema = z.object({
+  itemId: z.string(),
+  kind: z.enum(["create", "update", "delete", "move"]),
+  resolvedTargetNodeId: z.string().optional(),
+  createdNodeId: z.string().optional(),
+  deletedBundle: DeletedBundleSchema.optional(),
+  previousNode: OutlineNodeSchema.optional(),
+  previousParentId: z.string().optional(),
+  previousPosition: z.number().int().nonnegative().optional(),
+});
+export type UndoRecord = z.infer<typeof UndoRecordSchema>;
+
+export const CascadeUndoSchema = z.object({
+  staledNodes: z.array(z.object({
+    nodeId: z.string(),
+    priorReviewState: ReviewStateSchema,
+    priorVersion: z.number().int(),
+  })),
+  staledPlans: z.array(z.object({
+    planId: z.string(),
+    priorStatus: PlanStatusSchema,
+  })),
+  addedImpactIds: z.array(z.string()),
+});
+export type CascadeUndo = z.infer<typeof CascadeUndoSchema>;
+
+export const TransactionJournalSchema = z.object({
+  proposalId: z.string(),
+  applyId: z.string(),
+  appliedAtVersion: z.number().int().nonnegative(),
+  expiresAt: z.string(),
+  itemRecords: z.array(UndoRecordSchema),
+  cascadeUndo: CascadeUndoSchema,
+  priorItemStatuses: z.record(z.string(), ItemStatusSchema),
+  tempIdMap: z.record(z.string(), z.string()).default({}),
+});
+export type TransactionJournal = z.infer<typeof TransactionJournalSchema>;
+
+// -- ProposalImpact (cascade badge) --
+export const ProposalImpactSeveritySchema = z.enum(["auto-staled", "needs-review"]);
+
+export const ProposalImpactSchema = z.object({
+  id: z.string(),
+  sourceProposalId: z.string(),
+  sourceNodeId: z.string(),
+  affectedNodeId: z.string(),
+  severity: ProposalImpactSeveritySchema,
+  reason: z.string(),
+  createdAt: z.string(),
+  reviewedAt: z.string().optional(),
+});
+export type ProposalImpact = z.infer<typeof ProposalImpactSchema>;
 
 export const SynopsisTemplateSchema = z.object({
   id: z.string(),
@@ -186,6 +307,8 @@ const OutlineDocumentBaseSchema = z.object({
   plans: z.record(z.string(), OutlineNodePlanSchema).default({}),
   certifications: z.record(z.string(), CertificationRecordSchema).default({}),
   proposals: z.record(z.string(), OutlinerProposalSchema).default({}),
+  transactionJournals: z.record(z.string(), TransactionJournalSchema).default({}),
+  proposalImpacts: z.record(z.string(), ProposalImpactSchema).default({}),
   codexLinks: z.record(z.string(), OutlineCodexLinkSchema).default({}),
   synopsisTemplates: z.record(z.string(), SynopsisTemplateSchema).default({}),
   createdAt: z.string(),
