@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { DraftProposalSchema } from "@muses/writing-contracts";
+import type { RouteSpec } from "@muses/writing-contracts";
 import type { DraftProposal } from "@muses/writing-contracts";
-import { createEmptyOutlineDocument } from "@muses/writing-core";
+import { AgentRegistry, EventBus, createEmptyOutlineDocument } from "@muses/writing-core";
 import type { AgentContext } from "@muses/writing-core";
 
 import { OutlinerAgent } from "./outliner.js";
 import type { OutlinerInput } from "./outliner.js";
+import { ScriptedRuntime } from "./test-runtime.js";
 
 type ParserHarness = {
   parseDraftProposal(raw: string): DraftProposal;
@@ -30,6 +32,26 @@ ${JSON.stringify(json, null, 2)}
 
 以上方案基于您提供的前提和风格要求。
 `;
+}
+
+function buildHarness(): { ctx: AgentContext; provider: ScriptedRuntime } {
+  const bus = new EventBus();
+  const provider = new ScriptedRuntime(bus);
+  const route: RouteSpec = {
+    provider: "mock",
+    model: "mock-model",
+    temperature: 0.3,
+    matched: true,
+  };
+  const ctx: AgentContext = {
+    runtime: provider.runtime,
+    bus,
+    bookId: "book-test",
+    chapter: 5,
+    stage: "planning",
+    route,
+  };
+  return { ctx, provider };
 }
 
 describe("OutlinerAgent.parseDraftProposal", () => {
@@ -218,5 +240,86 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(msg).toContain("ch-1");
     expect(msg).toContain("ch-2");
     expect(msg).toContain("Vol1 > Ch1, Ch2, Ch3");
+  });
+});
+
+describe("OutlinerAgent integration", () => {
+  it("cold-start invoke returns valid DraftProposal", async () => {
+    const cannedResponse = wrapResponse({
+      items: [
+        { agentItemId: "v1", tempId: "temp:vol1", kind: "create", patch: { type: "volume", title: "第一卷·起源" }, reason: "开篇", destructive: false, dependsOn: [] },
+        { agentItemId: "v2", tempId: "temp:vol2", kind: "create", patch: { type: "volume", title: "第二卷·崛起" }, reason: "发展", destructive: false, dependsOn: [] },
+        { agentItemId: "v3", tempId: "temp:vol3", kind: "create", patch: { type: "volume", title: "第三卷·风暴" }, reason: "高潮", destructive: false, dependsOn: [] },
+      ],
+      rationale: "三卷结构：起承转合",
+    });
+
+    const { ctx, provider } = buildHarness();
+    provider.when((req) => req.agent === "outliner", cannedResponse);
+
+    const registry = new AgentRegistry();
+    const invokeAgent = new OutlinerAgent();
+    registry.register(invokeAgent);
+    expect(registry.has("outliner")).toBe(true);
+
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const input: OutlinerInput = {
+      mode: "cold-start",
+      context: { premise: "修仙", tone: "热血", genre: "玄幻", targetWords: 200000 },
+      outlineSnapshot: doc,
+    };
+
+    const result = await invokeAgent.invoke(input, ctx);
+
+    expect(result.items).toHaveLength(3);
+    expect(result.items[0]?.tempId).toBe("temp:vol1");
+    expect(result.items[0]?.kind).toBe("create");
+    expect(DraftProposalSchema.safeParse(result).success).toBe(true);
+  });
+
+  it("single-chapter invoke returns update item with beats", async () => {
+    const cannedResponse = wrapResponse({
+      items: [{
+        agentItemId: "ch5-update",
+        kind: "update",
+        targetNodeId: "node-ch5",
+        patch: {
+          synopsis: {
+            summary: "主角潜入敌营",
+            beats: [
+              { kind: "premise", text: "接到潜入任务" },
+              { kind: "hook", text: "发现内鬼线索" },
+              { kind: "conflict", text: "身份暴露" },
+              { kind: "turn", text: "意外获得盟友" },
+            ],
+          },
+        },
+        reason: "为第五章生成完整 beats",
+        destructive: false,
+        dependsOn: [],
+      }],
+    });
+
+    const { ctx, provider } = buildHarness();
+    provider.when((req) => req.agent === "outliner", cannedResponse);
+
+    const doc = createEmptyOutlineDocument("book-1", "Test");
+    const input: OutlinerInput = {
+      mode: "single-chapter",
+      context: {
+        nodeId: "node-ch5",
+        chapterNumber: 5,
+        chapterTitle: "夜探",
+        neighborSummaries: [{ chapter: 4, title: "前章", summary: "铺垫" }],
+        bookBibleSummary: "悬疑武侠",
+      },
+      outlineSnapshot: doc,
+    };
+
+    const result = await new OutlinerAgent().invoke(input, ctx);
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.kind).toBe("update");
+    expect(result.items[0]?.targetNodeId).toBe("node-ch5");
   });
 });
