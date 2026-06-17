@@ -284,6 +284,14 @@ describe("OutlinerAgent system prompt (v0.3)", () => {
     expect(prompt.systemPrompt).toContain("dependsOn");
     expect(prompt.systemPrompt).toContain("rationale");
   });
+
+  it("self-check includes beat anti-AI wording constraint (C4)", () => {
+    const prompt = loader.loadOwnPrompt();
+    expect(prompt.systemPrompt).toContain("去 AI 味");
+    expect(prompt.systemPrompt).toContain("明白/领悟/释然/升华");
+    expect(prompt.systemPrompt).toContain("心里一沉");
+    expect(prompt.systemPrompt).toContain("触发事件");
+  });
 });
 
 describe("OutlinerAgent integration", () => {

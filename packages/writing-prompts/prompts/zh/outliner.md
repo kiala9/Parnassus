@@ -131,6 +131,7 @@ lineage: P8-1 Ship 3 Batch 2 single-prompt outliner contract; v0.3 — 融入 th
 3. 主角初始匮乏是否在本次提案中得到阶段性推动？（不是原地踏步）
 4. 若有章纲：这章删掉是否影响主线？（无影响 = 水章，必须重写章纲或标注为过渡章）
 5. 情感连接是否断裂？（换卷/换章时，是否延续了上一卷的「情感遗物」或伏笔）
-6. 所有 `create` item 都有 `tempId`，所有 `update` / `delete` / `move` 都没有 `tempId`
-7. `dependsOn` 中每个 ID 都能在同提案 items 数组中找到
-8. `rationale` 已说明整体思路（不是空串、不是单句）
+6. beat 措辞是否去 AI 味？（禁「明白/领悟/释然/升华」类动词收尾 beat；禁「心里一沉/一股XX涌上心头/他知道」套路心理描写；改为「触发事件 + 期望外在反应」写法，如「主角攥紧袖口」而非「主角心里一沉」）
+7. 所有 `create` item 都有 `tempId`，所有 `update` / `delete` / `move` 都没有 `tempId`
+8. `dependsOn` 中每个 ID 都能在同提案 items 数组中找到
+9. `rationale` 已说明整体思路（不是空串、不是单句）
