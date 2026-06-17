@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionStore } from '../sessions/session-store'
-import { SessionHandlers, wireSessionHandlers } from './session-handlers'
+import { SessionHandlers, wireSessionHandlers, dispatchStandalone } from './session-handlers'
 import {
   EventBus,
   type AgentRuntime,
@@ -1109,5 +1109,97 @@ describe('SessionHandlers (basic 6 channels)', () => {
       const done = broadcast.mock.calls.find((c) => c[0] === 'event:chat-streaming-done')
       expect(done?.[1]).toMatchObject({ ok: false, error: 'aborted' })
     })
+  })
+})
+
+describe('dispatchStandalone planner wiring (C3 v2)', () => {
+  it('forwards summary.chapterWordCount as planner input.wordBudget (non-3000 reaches planner)', async () => {
+    const planSpy = vi.fn().mockResolvedValue({
+      body: '## 当前任务\n推进。',
+      frontmatter: {
+        chapter: 5,
+        goal: 'g',
+        isGoldenOpening: false,
+        threadRefs: [],
+        wordBudget: 2500,
+      },
+      rawResponse: 'raw',
+    })
+    const bookManager = {
+      getCurrent: () => ({
+        summary: { path: '/tmp/book', bookId: 'b1', chapterWordCount: 2500 },
+        pipeline: {
+          runtimeState: () => ({
+            worldClock: { currentChapter: 0 },
+            characters: [],
+            hooks: [],
+            summaries: [],
+            stagedOutlines: [],
+            bookBible: { storyFrame: '', volumeMap: '', roles: '', bookRules: '', rawPendingHooks: '' },
+          }),
+          applyStagedOutlineDelta: vi.fn((delta) => delta),
+          dispatchStandalone: planSpy,
+        },
+      }),
+    }
+
+    const result = await dispatchStandalone(
+      bookManager as never,
+      'planner',
+      { chapterRange: '5' },
+      'session-id',
+    )
+
+    expect(result.ok).toBe(true)
+    expect(planSpy).toHaveBeenCalledTimes(1)
+    const dispatchArg = planSpy.mock.calls[0]?.[0] as
+      | { agent: string; input: { wordBudget?: number } }
+      | undefined
+    expect(dispatchArg?.agent).toBe('planner')
+    expect(dispatchArg?.input.wordBudget).toBe(2500)
+  })
+
+  it('omits wordBudget when summary.chapterWordCount is missing or invalid', async () => {
+    const planSpy = vi.fn().mockResolvedValue({
+      body: '## 当前任务\n推进。',
+      frontmatter: {
+        chapter: 5,
+        goal: 'g',
+        isGoldenOpening: false,
+        threadRefs: [],
+        wordBudget: 3000,
+      },
+      rawResponse: 'raw',
+    })
+    const bookManager = {
+      getCurrent: () => ({
+        summary: { path: '/tmp/book', bookId: 'b1' },
+        pipeline: {
+          runtimeState: () => ({
+            worldClock: { currentChapter: 0 },
+            characters: [],
+            hooks: [],
+            summaries: [],
+            stagedOutlines: [],
+            bookBible: { storyFrame: '', volumeMap: '', roles: '', bookRules: '', rawPendingHooks: '' },
+          }),
+          applyStagedOutlineDelta: vi.fn((delta) => delta),
+          dispatchStandalone: planSpy,
+        },
+      }),
+    }
+
+    const result = await dispatchStandalone(
+      bookManager as never,
+      'planner',
+      { chapterRange: '5' },
+      'session-id',
+    )
+
+    expect(result.ok).toBe(true)
+    const dispatchArg = planSpy.mock.calls[0]?.[0] as
+      | { input: { wordBudget?: number } }
+      | undefined
+    expect(dispatchArg?.input.wordBudget).toBeUndefined()
   })
 })

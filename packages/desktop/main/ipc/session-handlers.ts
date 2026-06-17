@@ -130,7 +130,10 @@ interface PlannerFailure {
 
 // Type-only interfaces matching the shapes we need from existing stores.
 interface BookManagerLike {
-  getCurrent(): { summary: { path: string; bookId: string }; pipeline?: StandalonePipelineLike } | null
+  getCurrent(): {
+    summary: { path: string; bookId: string; chapterWordCount?: number };
+    pipeline?: StandalonePipelineLike;
+  } | null;
 }
 interface ProviderLike {
   id: string
@@ -1175,7 +1178,15 @@ export async function dispatchStandalone(
         progressItems[i] = { label: progressItems[i]!.label, state: 'doing' }
         emitProgress()
         const state = pipeline.runtimeState()
-        const plannerInput = buildPlannerInput(state, chapter, brief ? { brief } : {})
+        const wordBudget = bookManager.getCurrent()?.summary.chapterWordCount
+        const plannerInput = buildPlannerInput(
+          state,
+          chapter,
+          {
+            ...(brief ? { brief } : {}),
+            ...(typeof wordBudget === 'number' && wordBudget > 0 ? { wordBudget } : {}),
+          },
+        )
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), PLAN_PER_CHAPTER_TIMEOUT_MS)
         const signal = chatSignal

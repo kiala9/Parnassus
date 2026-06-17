@@ -3592,6 +3592,9 @@ export async function runFullChapter(
                 ...(input.chapter > 1
                   ? previousChapterExcerpt(internals.snapshotStore, input.chapter)
                   : {}),
+                ...(typeof summary.chapterWordCount === 'number' && summary.chapterWordCount > 0
+                  ? { wordBudget: summary.chapterWordCount }
+                  : {}),
               },
             )
             return pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>

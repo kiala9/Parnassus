@@ -47,4 +47,17 @@ describe('pipeline handler wiring', () => {
     expect(source).toContain(".replace(/[\\s　]+/gu, '')")
     expect(source).toContain("console.warn('[pipeline] outline bridge persist failed:'")
   })
+
+  it('forwards summary.chapterWordCount as buildPlannerInput wordBudget in the planner dispatch (C3 v2)', () => {
+    // The planner dispatch lives between `const runPlanning = shouldRun` and
+    // the next `if (runPlanning) {` block. Slice that range and assert the
+    // wordBudget wiring reaches buildPlannerInput.
+    const start = source.indexOf('const runPlanning = shouldRun')
+    const end = source.indexOf('if (runPlanning) {', start)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    const plannerDispatch = source.slice(start, end)
+    expect(plannerDispatch).toContain('wordBudget: summary.chapterWordCount')
+    expect(plannerDispatch).toContain('buildPlannerInput(')
+  })
 })
