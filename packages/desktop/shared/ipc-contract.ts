@@ -565,8 +565,9 @@ export interface ChapterPreview {
 
 // ── P8-1 Ship 3 — outline proposal lifecycle IPC types ───────────────────────
 // Renderer-safe shapes (no @muses/writing-core import — the renderer consumes
-// this file). status is left as `string` (not the writing-core union) for the
-// same reason. The main handler is the single source of truth for behavior.
+// this file). The apply-status literal union mirrors writing-core's
+// ApplyItemResult.status without importing it (plain strings stay
+// renderer-safe). The main handler is the single source of truth for behavior.
 
 /** Kick off an async outliner run. Returns {runId} immediately; the result
  *  arrives via `event:outliner-complete` / `event:outliner-failed`. */
@@ -600,7 +601,7 @@ export interface ApplyItemsInput {
 }
 
 export interface ApplyItemsResult {
-  results: Array<{ itemId: string; status: string; reason?: string }>
+  results: Array<{ itemId: string; status: 'applied' | 'skipped' | 'conflict' | 'failed'; reason?: string }>
   applyId: string
   impactSet: string[]
   /** doc.version after apply — revert needs this as its expectedVersion. */

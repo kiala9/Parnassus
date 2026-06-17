@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { ipcMain } from 'electron'
 import {
   loadOutline, saveOutline, createEmptyOutlineDocument, migrateFromLegacy,
@@ -6,9 +7,20 @@ import {
   createNode, updateNode, deleteNode, moveNode, reorderChildren,
   updateSynopsis, certifySynopsis, markStale,
   addPlan, updatePlanStatus, setActivePlan,
+  addProposal, applyProposalItems, revertProposal, resolveProposal, acknowledgeImpact,
 } from '@muses/writing-core'
-import type { OutlineDocument } from '@muses/writing-contracts'
-import type { ChapterPreview } from '../../shared/ipc-contract.js'
+import type { OutlineDocument, DraftProposal, AgentName } from '@muses/writing-contracts'
+import type {
+  ChapterPreview,
+  OutlinerRunInput,
+  OutlinerRunResult,
+  CancelOutlinerInput,
+  ApplyItemsInput,
+  ApplyItemsResult,
+  ResolveProposalInput,
+  RevertProposalInput,
+  AcknowledgeImpactInput,
+} from '../../shared/ipc-contract.js'
 import { buildChapterPreview, resolveChapterTextSource } from './chapter-preview.js'
 
 const DEFAULT_PREVIEW_MAX_CHARS = 140
@@ -17,10 +29,29 @@ export interface OutlineHandlersDeps {
   getBookRoot: (bookId: string) => string
   getBookTitle: (bookId: string) => string
   getStagedOutlines: (bookId: string) => readonly import('@muses/writing-contracts').StagedOutline[]
+  /**
+   * Invoke a registered agent once. Ship 3 wires this to the OutlinerAgent
+   * via a main-process AgentContext (runtime + route + bookId + signal).
+   * `bookId` is threaded separately because OutlinerInput doesn't carry it
+   * but AgentContext requires it. Returns the agent's typed output.
+   */
+  runAgent: (
+    name: AgentName,
+    bookId: string,
+    input: unknown,
+    signal: AbortSignal,
+  ) => Promise<DraftProposal>
 }
 
 export class OutlineHandlers {
   private docs = new Map<string, OutlineDocument>()
+  /**
+   * Ship 3 one-run-per-book guardrail. Maps runId → { bookId, abort }.
+   * runOutliner refuses to spawn if a run is already in flight for the same
+   * bookId; cancelOutliner aborts + releases here. try/finally in runOutliner
+   * also deletes (idempotent) so a crashed/aborted run can never leak a lock.
+   */
+  private inFlightRuns = new Map<string, { bookId: string; abort: AbortController }>()
 
   constructor(private readonly deps: OutlineHandlersDeps) {}
 
@@ -198,6 +229,170 @@ export class OutlineHandlers {
     this.docs.set(bookId, doc)
     sender?.send('outline:changed', doc)
   }
+
+  // ── Ship 3: outliner proposal lifecycle ─────────────────────────────────
+
+  /**
+   * Build the OutlinerAgent input from the renderer's run request + the
+   * loaded outline. `context` is forwarded verbatim (the renderer assembles
+   * the full mode-specific context); we attach the live outline snapshot.
+   * Returned as `unknown` because the handler stays decoupled from
+   * @muses/writing-agents — the runAgent dep casts to OutlinerInput at the
+   * invocation boundary (main/index.ts).
+   */
+  private assembleOutlinerInput(input: OutlinerRunInput, doc: OutlineDocument): unknown {
+    return {
+      mode: input.mode,
+      context: input.context,
+      outlineSnapshot: doc,
+    }
+  }
+
+  /**
+   * Async outliner run. Returns {runId} immediately; the DraftProposal lands
+   * via `event:outliner-complete` (with the new proposalId) or
+   * `event:outliner-failed`. try/finally guarantees the in-flight lock is
+   * released and a failed event is emitted even on crash/abort/timeout.
+   *
+   * One-run-per-book: refuses if a run is already in flight for `bookId`.
+   * `baseDocumentVersion` is stamped onto the proposal (NOT a version guard —
+   * the run is async and stamps its own base at produce time, per tuna D1).
+   */
+  async runOutliner(
+    event: Electron.IpcMainInvokeEvent,
+    input: OutlinerRunInput,
+  ): Promise<OutlinerRunResult> {
+    for (const run of this.inFlightRuns.values()) {
+      if (run.bookId === input.bookId) {
+        throw new Error('Outliner already running for this book')
+      }
+    }
+    const runId = randomUUID()
+    const abort = new AbortController()
+    this.inFlightRuns.set(runId, { bookId: input.bookId, abort })
+
+    // A long-running agent run can outlive the renderer. Guard every send so
+    // a destroyed WebContents doesn't throw inside the async IIFE and swallow
+    // the real error. The synchronous existing handlers don't need this.
+    const send = (channel: string, payload: unknown): void => {
+      if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
+    }
+
+    void (async () => {
+      try {
+        const doc = this.docs.get(input.bookId)
+        if (!doc) throw new Error(`outline for '${input.bookId}' not loaded`)
+        const agentInput = this.assembleOutlinerInput(input, doc)
+        const draftProposal = await this.deps.runAgent(
+          'outliner',
+          input.bookId,
+          agentInput,
+          abort.signal,
+        )
+        const beforeIds = new Set(Object.keys(doc.proposals))
+        const updated = addProposal(
+          doc,
+          draftProposal,
+          input.mode,
+          input.baseDocumentVersion,
+        )
+        const proposalId = Object.keys(updated.proposals).find((id) => !beforeIds.has(id))
+        if (!proposalId) throw new Error('addProposal did not add a proposal')
+        await this.persistBridgeUpdate(input.bookId, updated, event.sender)
+        send('event:outliner-complete', { runId, bookId: input.bookId, proposalId })
+      } catch (err) {
+        // A cancel sets abort.signal.aborted → emit the canonical 'cancelled'
+        // reason so the per-book useOutlinerRun hook treats it as an expected
+        // termination (no error toast). Any other failure surfaces the real
+        // message. (tuna D2: bookId on both events for per-book filtering.)
+        const reason = abort.signal.aborted
+          ? 'cancelled'
+          : err instanceof Error
+            ? err.message
+            : String(err)
+        send('event:outliner-failed', { runId, bookId: input.bookId, reason })
+      } finally {
+        this.inFlightRuns.delete(runId)
+      }
+    })().catch((fatal) => {
+      // Safety net: try/finally should make this unreachable. If the catch
+      // body itself threw (e.g. a send racing window destroy), surface it so
+      // it isn't a silent unhandled rejection.
+      console.error('[outline:run-outliner] unhandled termination', fatal)
+    })
+
+    return { runId }
+  }
+
+  /**
+   * Cancel an in-flight run. Aborts the agent call + releases the lock. The
+   * `event:outliner-failed { reason: 'cancelled' }` terminator is emitted by
+   * runOutliner's catch (abort.signal.aborted), not here — so there is a
+   * single canonical termination path. Returns {cancelled:false} if the run
+   * is unknown or belongs to a different book (no-op).
+   */
+  async cancelOutliner(
+    _event: Electron.IpcMainInvokeEvent,
+    input: CancelOutlinerInput,
+  ): Promise<{ cancelled: boolean }> {
+    const run = this.inFlightRuns.get(input.runId)
+    if (!run || run.bookId !== input.bookId) return { cancelled: false }
+    run.abort.abort()
+    this.inFlightRuns.delete(input.runId)
+    return { cancelled: true }
+  }
+
+  /**
+   * Apply selected proposal items (topo-sorted, with cascade + transaction
+   * journal). Returns per-item results, the applyId, the cascade impactSet
+   * (for the impact-badge flow, tuna D3), and newVersion (the doc.version
+   * after apply — revert needs this as its expectedVersion).
+   */
+  async applyItems(
+    event: Electron.IpcMainInvokeEvent,
+    input: ApplyItemsInput,
+  ): Promise<ApplyItemsResult> {
+    const doc = this.getDoc(input.bookId, input.expectedVersion)
+    const result = applyProposalItems(doc, input.proposalId, input.itemIds, input.expectedVersion)
+    await this.persist(input.bookId, result.document, event)
+    return {
+      results: result.results,
+      applyId: result.applyId,
+      impactSet: result.impactSet,
+      newVersion: result.document.version,
+    }
+  }
+
+  /** Revert an applied proposal by replaying its transaction journal. */
+  async revertProposal(
+    event: Electron.IpcMainInvokeEvent,
+    input: RevertProposalInput,
+  ): Promise<OutlineDocument> {
+    const doc = this.getDoc(input.bookId, input.expectedVersion)
+    const updated = revertProposal(doc, input.proposalId, input.expectedVersion)
+    return this.persist(input.bookId, updated, event)
+  }
+
+  /** Resolve a pending proposal as rejected|cancelled (tuna D4: accepted/
+   *  reverted are set internally by apply/revert, never by the renderer). */
+  async resolveProposal(
+    event: Electron.IpcMainInvokeEvent,
+    input: ResolveProposalInput,
+  ): Promise<OutlineDocument> {
+    const doc = this.getDoc(input.bookId, input.expectedVersion)
+    const updated = resolveProposal(doc, input.proposalId, input.resolution, input.expectedVersion)
+    return this.persist(input.bookId, updated, event)
+  }
+
+  /** Mark a cascade impact as reviewed (sets reviewedAt). */
+  async acknowledgeImpact(
+    event: Electron.IpcMainInvokeEvent,
+    input: AcknowledgeImpactInput,
+  ): Promise<OutlineDocument> {
+    const doc = this.getDoc(input.bookId, input.expectedVersion)
+    const updated = acknowledgeImpact(doc, input.impactId, input.expectedVersion)
+    return this.persist(input.bookId, updated, event)
+  }
 }
 
 export function wireOutlineHandlers(deps: OutlineHandlersDeps): OutlineHandlers {
@@ -215,5 +410,12 @@ export function wireOutlineHandlers(deps: OutlineHandlersDeps): OutlineHandlers 
   ipcMain.handle('outline:update-plan-status', (e, input) => h.updatePlanStatus(e, input))
   ipcMain.handle('outline:mark-stale', (e, input) => h.markStale(e, input))
   ipcMain.handle('outline:chapter-previews', (_e, input) => h.getChapterPreviews(input))
+  // ── Ship 3: outliner proposal lifecycle ─────────────────────────────────
+  ipcMain.handle('outline:run-outliner', (e, input) => h.runOutliner(e, input))
+  ipcMain.handle('outline:cancel-outliner', (e, input) => h.cancelOutliner(e, input))
+  ipcMain.handle('outline:apply-items', (e, input) => h.applyItems(e, input))
+  ipcMain.handle('outline:revert-proposal', (e, input) => h.revertProposal(e, input))
+  ipcMain.handle('outline:resolve-proposal', (e, input) => h.resolveProposal(e, input))
+  ipcMain.handle('outline:acknowledge-impact', (e, input) => h.acknowledgeImpact(e, input))
   return h
 }
