@@ -119,6 +119,7 @@ interface PlannerOutputLike {
     readonly isGoldenOpening?: unknown
     readonly chapterTag?: unknown
     readonly threadRefs?: unknown
+    readonly wordBudget?: unknown
   }
 }
 
@@ -1046,6 +1047,10 @@ function buildStagedOutlineDelta(
     isGoldenOpening:
       typeof frontmatter.isGoldenOpening === 'boolean' ? frontmatter.isGoldenOpening : false,
     threadRefs,
+    wordBudget:
+      typeof frontmatter.wordBudget === 'number' && frontmatter.wordBudget > 0
+        ? frontmatter.wordBudget
+        : 3000,
     status: 'staged',
     stagedAtChapter: state.worldClock.currentChapter,
     stagedAt: new Date().toISOString(),

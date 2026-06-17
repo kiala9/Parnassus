@@ -3606,6 +3606,7 @@ export async function runFullChapter(
               isGoldenOpening: staged.isGoldenOpening,
               ...(staged.chapterTag ? { chapterTag: staged.chapterTag } : {}),
               threadRefs: staged.threadRefs,
+              wordBudget: staged.wordBudget,
             },
             rawResponse: staged.memo,
           } as PlannerOutput)

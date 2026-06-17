@@ -34,4 +34,25 @@ describe("buildPlannerInput", () => {
     expect(input.userContext).toBe("do X");
     expect(input.arcFocus).toBeDefined();
   });
+
+  it("passes wordBudget through when provided", () => {
+    const state = fixtureStateWithBible();
+    const input = buildPlannerInput(state, 2, { wordBudget: 2800 });
+
+    expect(input.wordBudget).toBe(2800);
+  });
+
+  it("omits wordBudget when not provided", () => {
+    const state = fixtureStateWithBible();
+    const input = buildPlannerInput(state, 2);
+
+    expect(input.wordBudget).toBeUndefined();
+  });
+
+  it("drops non-positive wordBudget", () => {
+    const state = fixtureStateWithBible();
+    const input = buildPlannerInput(state, 2, { wordBudget: 0 });
+
+    expect(input.wordBudget).toBeUndefined();
+  });
 });

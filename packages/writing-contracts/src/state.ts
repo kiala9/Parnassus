@@ -303,6 +303,7 @@ export const StagedOutlineSchema = z.object({
   chapterTag: z.string().optional(),
   threadRefs: z.array(z.string()).default([]),
   brief: z.string().optional(),
+  wordBudget: z.number().int().positive().default(3000),
   status: StagedOutlineStatusSchema.default("staged"),
   stagedAtChapter: ChapterNumberSchema,
   stagedAt: z.string(),

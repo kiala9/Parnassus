@@ -16,6 +16,7 @@ export interface PlannerInput {
   readonly relevantThreads?: string;
   readonly recyclableHooks?: string;
   readonly isGoldenOpening?: boolean;
+  readonly wordBudget?: number;
   readonly userContext?: string;
 }
 
@@ -26,6 +27,7 @@ export interface PlannerOutput {
     readonly isGoldenOpening: boolean;
     readonly chapterTag?: string;
     readonly threadRefs: ReadonlyArray<string>;
+    readonly wordBudget: number;
   };
   readonly body: string;
   readonly rawResponse: string;
@@ -75,7 +77,21 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
     lines.push(
       `## 本章卷外约束`,
       `- 是否黄金三章：${input.isGoldenOpening ? "是" : "否"}`,
+      `- 字数预算：${input.wordBudget ?? "未指定（默认 3000，建议 2300-4000 范围）"}`,
       ``,
+    );
+    if (input.isGoldenOpening) {
+      lines.push(
+        `## 黄金三章特殊约束`,
+        `本章是黄金三章之一，**前 200 字必须有悬念/冲突/情绪冲击之一作为开场**。`,
+        `- 悬念：抛出未解之谜、信息差、未来威胁`,
+        `- 冲突：人物对峙、目标受阻、关系破裂`,
+        `- 情绪冲击：震惊消息、意外揭露、强烈情绪转折`,
+        `禁止：背景介绍/世界观陈述/时间过渡作为开场。`,
+        ``,
+      );
+    }
+    lines.push(
       `请为第 ${input.chapterNumber} 章产生 memo。严格按 YAML frontmatter + markdown 格式输出。`,
     );
     return lines.join("\n");
@@ -107,6 +123,13 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
     const chapterTagRaw = frontmatter["chapterTag"];
     const chapterTag =
       typeof chapterTagRaw === "string" ? chapterTagRaw : undefined;
+    const rawWordBudget = frontmatter["wordBudget"];
+    const wordBudget =
+      typeof rawWordBudget === "number" && rawWordBudget > 0
+        ? rawWordBudget
+        : typeof input.wordBudget === "number" && input.wordBudget > 0
+          ? input.wordBudget
+          : 3000;
 
     return {
       frontmatter: {
@@ -115,6 +138,7 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
         isGoldenOpening,
         ...(chapterTag !== undefined ? { chapterTag } : {}),
         threadRefs,
+        wordBudget,
       },
       body,
       rawResponse: raw,

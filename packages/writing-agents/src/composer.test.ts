@@ -57,6 +57,7 @@ function buildPlan(threadRefs: string[] = []): PlannerOutput {
       goal: "推进主线",
       isGoldenOpening: false,
       threadRefs,
+      wordBudget: 3000,
     },
     body: "## 当前任务\n推进主线。",
     rawResponse: "raw",
