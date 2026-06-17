@@ -137,12 +137,17 @@ describe("routing agent metadata", () => {
       "consolidator",
       "marker",
       "foundation-reviewer",
+      "outliner",
     ]);
   });
 
   it("exports metadata and labels for routing UI consumers", () => {
     expect(AGENT_META.writer.role).toBe("Writer");
     expect(AGENT_META.consolidator.muse).toBe("乌拉尼亚");
+    expect(AGENT_META.outliner).toMatchObject({
+      role: "Outliner",
+      desc: "Proposes outline changes for human review",
+    });
     expect(CHAPTER_TAG_LABELS).toMatchObject({
       opening: "开场",
       buildup: "铺垫",
