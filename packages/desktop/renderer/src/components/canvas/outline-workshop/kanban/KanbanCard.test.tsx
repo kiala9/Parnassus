@@ -96,3 +96,85 @@ describe('KanbanCard — dead-control hide-on-undef contract', () => {
     expect(container.querySelector('.ow-kb-num')?.textContent).toContain('CH.1')
   })
 })
+
+describe('KanbanCard — written branch surfaces planning signal', () => {
+  // sumi merge-gate fix #3: Kanban written branch must show the
+  // chapter's planning signal (beats > summary), not just word count.
+  // Word count stays in the meta line; the body never collapses to
+  // "暂无正文" while beats/summary exist on the node.
+  it('renders beats when the chapter is written and synopsis has beats', () => {
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 2400,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [
+          {
+            id: 'b-1',
+            kind: 'premise',
+            text: '主角抵达山门',
+            codexLinkIds: [],
+            provenance: { source: 'human' },
+          },
+          {
+            id: 'b-2',
+            kind: 'twist',
+            text: '宗门长老揭示真相',
+            codexLinkIds: [],
+            provenance: { source: 'human' },
+          },
+        ],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    } as Partial<OutlineNode>)
+    const { container } = render(<KanbanCard node={written} />)
+    const items = container.querySelectorAll('.ow-kb-outline-item')
+    expect(items.length).toBe(2)
+    expect(items[0]?.textContent).toContain('主角抵达山门')
+    expect(items[1]?.textContent).toContain('宗门长老揭示真相')
+    // Word count still appears in the meta line, not the body.
+    expect(container.querySelector('.ow-kb-meta')?.textContent).toContain('2,400')
+  })
+
+  it('falls back to synopsis.summary when written + beats empty', () => {
+    const written = makeNode({
+      contentStatus: 'drafted',
+      wordCount: 1200,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '主角与对手在剑冢初次交锋。',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    } as Partial<OutlineNode>)
+    const { container } = render(<KanbanCard node={written} />)
+    expect(container.querySelectorAll('.ow-kb-outline-item').length).toBe(0)
+    const summary = container.querySelector('.ow-kb-para')
+    expect(summary).not.toBeNull()
+    expect(summary?.textContent).toContain('主角与对手在剑冢初次交锋。')
+    expect(container.querySelector('.ow-kb-meta')?.textContent).toContain('1,200')
+  })
+
+  it('renders 暂无大纲 only when both beats AND summary are empty', () => {
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 3000,
+      // beats:[] + summary:'' by default makeNode shape — re-assert here
+      // so the intent is explicit.
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    } as Partial<OutlineNode>)
+    const { container } = render(<KanbanCard node={written} />)
+    expect(container.querySelector('.ow-kb-empty')?.textContent).toBe('暂无大纲')
+    // The word count still goes to meta — not the body.
+    expect(container.querySelector('.ow-kb-meta')?.textContent).toContain('3,000')
+  })
+})

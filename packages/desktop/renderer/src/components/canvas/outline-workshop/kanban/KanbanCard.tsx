@@ -79,10 +79,25 @@ export const KanbanCard = memo(function KanbanCard({
               )}
             </div>
           ) : (
-            <div className="ow-kb-empty">
-              {node.wordCount > 0
-                ? `${node.wordCount.toLocaleString()} 字 · 打开编辑器查看`
-                : '暂无正文'}
+            // Written branch — surface the planning signal (beats >
+            // summary) so the Kanban overview never collapses into a
+            // bare word count. Word count stays in the meta line; the
+            // body shows what the author actually planned for the
+            // chapter even after the draft has landed. sumi merge-gate
+            // fix #3.
+            <div>
+              {node.synopsis.beats.length > 0 ? (
+                node.synopsis.beats.map((b) => (
+                  <div key={b.id} className="ow-kb-outline-item">
+                    <span className="ow-kb-outline-dot" aria-hidden="true" />
+                    <span>{b.text || `[${b.label ?? b.kind}]`}</span>
+                  </div>
+                ))
+              ) : node.synopsis.summary ? (
+                <div className="ow-kb-para">{node.synopsis.summary}</div>
+              ) : (
+                <div className="ow-kb-empty">暂无大纲</div>
+              )}
             </div>
           )}
         </div>
