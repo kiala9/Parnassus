@@ -1,0 +1,337 @@
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
+import type { OutlinerProposal, OutlinerProposalItem, ProposalMode } from '@muses/writing-contracts'
+
+export interface StagedReviewPanelProps {
+  readonly proposal: OutlinerProposal
+  readonly bookId: string
+  readonly docVersion: number
+  readonly onClose: () => void
+}
+
+const MODE_LABELS: Record<ProposalMode, string> = {
+  'cold-start': '冷启动',
+  'volume-expand': '卷展开',
+  'single-chapter': '单章生成',
+  restructure: '结构重组',
+}
+
+const KIND_ICONS: Record<OutlinerProposalItem['kind'], string> = {
+  create: '[+]',
+  update: '[~]',
+  delete: '[-]',
+  move: '[→]',
+}
+
+const KIND_LABELS: Record<OutlinerProposalItem['kind'], string> = {
+  create: '新建',
+  update: '修改',
+  delete: '删除',
+  move: '移动',
+}
+
+const REVERT_WINDOW_SECONDS = 8
+
+type ItemBubbleStatus = 'applied' | 'skipped' | 'conflict' | 'failed'
+
+interface ApplyState {
+  readonly results: ReadonlyArray<{ itemId: string; status: ItemBubbleStatus; reason?: string }>
+  readonly newVersion: number
+  readonly anyApplied: boolean
+}
+
+// StagedReviewPanel is the single apply surface for all proposal modes.
+// GhostOverlay degrades to an indicator that opens this panel (Task 4).
+// The panel owns the checkbox selection, apply IPC call, per-item result
+// bubbles, and the 8s revert countdown window. Revert uses
+// applyResult.newVersion — NOT the panel-open-time docVersion — because
+// apply bumps the document version; reverting against the stale version
+// would throw a version-mismatch (tuna S2 fix).
+export function StagedReviewPanel({
+  proposal,
+  bookId,
+  docVersion,
+  onClose,
+}: StagedReviewPanelProps) {
+  // Default: canApply non-destructive items start checked (author likely
+  // wants the AI's suggestions). Destructive items start unchecked and
+  // must be explicitly opted into (plan: "must be explicitly checked").
+  // canApply=false items can't be checked at all.
+  const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(() => {
+    const initial = new Set<string>()
+    for (const item of proposal.items) {
+      if (item.canApply && !item.destructive) {
+        initial.add(item.id)
+      }
+    }
+    return initial
+  })
+
+  const [applying, setApplying] = useState(false)
+  const [applyState, setApplyState] = useState<ApplyState | null>(null)
+  const [revertCountdown, setRevertCountdown] = useState<number | null>(null)
+  const [reverting, setReverting] = useState(false)
+  const [reverted, setReverted] = useState(false)
+  const [rejecting, setRejecting] = useState(false)
+
+  const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const clearCountdown = useCallback(() => {
+    if (countdownTimerRef.current != null) {
+      clearInterval(countdownTimerRef.current)
+      countdownTimerRef.current = null
+    }
+    setRevertCountdown(null)
+  }, [])
+
+  // Cleanup the countdown timer on unmount so a panel close during the
+  // revert window doesn't leave an orphaned interval firing setState
+  // on an unmounted component.
+  useEffect(() => {
+    return () => {
+      clearCountdown()
+    }
+  }, [clearCountdown])
+
+  const toggleItem = useCallback((itemId: string) => {
+    setCheckedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(itemId)) {
+        next.delete(itemId)
+      } else {
+        next.add(itemId)
+      }
+      return next
+    })
+  }, [])
+
+  const checkedCount = checkedIds.size
+
+  // Build a lookup for dependency display: "依赖: itemA" on item B if
+  // B.dependsOn includes A's id. We show the short label of the dep.
+  const itemLabelById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const item of proposal.items) {
+      map.set(item.id, KIND_LABELS[item.kind])
+    }
+    return map
+  }, [proposal.items])
+
+  const handleApply = useCallback(async () => {
+    if (checkedCount === 0 || applying) return
+    setApplying(true)
+    try {
+      const result = await window.muses?.outline.applyItems({
+        bookId,
+        proposalId: proposal.id,
+        itemIds: [...checkedIds],
+        expectedVersion: docVersion,
+      })
+      if (!result) return
+      const anyApplied = result.results.some((r) => r.status === 'applied')
+      setApplyState({
+        results: result.results,
+        newVersion: result.newVersion,
+        anyApplied,
+      })
+      // Start the revert countdown only if at least one item was
+      // actually applied. Skipped/conflict/failed-only runs have
+      // nothing to revert.
+      if (anyApplied) {
+        setRevertCountdown(REVERT_WINDOW_SECONDS)
+        countdownTimerRef.current = setInterval(() => {
+          setRevertCountdown((prev) => {
+            if (prev == null) return null
+            if (prev <= 1) {
+              // Timer expired — revert window closes. Don't auto-revert:
+              // the user had 8s to click "撤销"; expiry means they
+              // accepted the apply.
+              if (countdownTimerRef.current != null) {
+                clearInterval(countdownTimerRef.current)
+                countdownTimerRef.current = null
+              }
+              return null
+            }
+            return prev - 1
+          })
+        }, 1000)
+      }
+    } catch {
+      // IPC failure — leave the panel in its pre-apply state so the
+      // author can retry. We don't set an error bubble here because
+      // applyItems returns per-item results rather than throwing for
+      // item-level failures; a throw means a transport/config error.
+    } finally {
+      setApplying(false)
+    }
+  }, [bookId, checkedIds, checkedCount, applying, docVersion, proposal.id])
+
+  const handleRevert = useCallback(async () => {
+    if (reverting || !applyState) return
+    // S2 fix: revert uses applyState.newVersion (the post-apply version),
+    // NOT the panel-open-time docVersion. The apply bumped the doc
+    // version; reverting against docVersion would mismatch and throw.
+    setReverting(true)
+    clearCountdown()
+    try {
+      await window.muses?.outline.revertProposal({
+        bookId,
+        proposalId: proposal.id,
+        expectedVersion: applyState.newVersion,
+      })
+      setReverted(true)
+    } catch {
+      // Revert failed — leave the panel open so the author sees the
+      // apply held. They can try again or close manually.
+    } finally {
+      setReverting(false)
+    }
+  }, [reverting, applyState, bookId, proposal.id, clearCountdown])
+
+  const handleReject = useCallback(async () => {
+    if (rejecting) return
+    setRejecting(true)
+    try {
+      await window.muses?.outline.resolveProposal({
+        bookId,
+        proposalId: proposal.id,
+        resolution: 'rejected',
+        expectedVersion: docVersion,
+      })
+      onClose()
+    } catch {
+      setRejecting(false)
+    }
+  }, [rejecting, bookId, proposal.id, docVersion, onClose])
+
+  const handleClose = useCallback(() => {
+    clearCountdown()
+    onClose()
+  }, [clearCountdown, onClose])
+
+  const resultByItemId = useMemo(() => {
+    if (!applyState) return null
+    const map = new Map<string, ItemBubbleStatus>()
+    for (const r of applyState.results) {
+      map.set(r.itemId, r.status)
+    }
+    return map
+  }, [applyState])
+
+  return (
+    <div className="ow-staged-review" data-testid="ow-staged-review" role="dialog" aria-label="AI 提案审查">
+      <div className="ow-staged-header">
+        <span className="ow-staged-mode">{MODE_LABELS[proposal.mode]}</span>
+        <button
+          type="button"
+          className="ow-staged-reject-all"
+          onClick={() => void handleReject()}
+          disabled={rejecting || applying}
+        >
+          {rejecting ? '拒绝中...' : '全部拒绝'}
+        </button>
+        <button
+          type="button"
+          className="ow-staged-close"
+          onClick={handleClose}
+          aria-label="关闭"
+        >
+          ×
+        </button>
+      </div>
+
+      <ul className="ow-staged-items">
+        {proposal.items.map((item) => {
+          const isChecked = checkedIds.has(item.id)
+          const isDisabled = !item.canApply
+          const isDestructive = item.destructive
+          const resultStatus = resultByItemId?.get(item.id)
+          const depLabels = item.dependsOn
+            .map((depId) => itemLabelById.get(depId))
+            .filter((label): label is string => label != null)
+
+          return (
+            <li
+              key={item.id}
+              className={`ow-staged-item${isDisabled ? ' disabled' : ''}${isDestructive ? ' destructive' : ''}${
+                resultStatus ? ` ow-staged-result-${resultStatus}` : ''
+              }`}
+            >
+              <label className="ow-staged-item-row" title={isDisabled ? item.notes ?? '不可应用' : undefined}>
+                <input
+                  type="checkbox"
+                  className="ow-staged-checkbox"
+                  checked={isChecked}
+                  disabled={isDisabled}
+                  onChange={() => toggleItem(item.id)}
+                />
+                <span className="ow-staged-kind-icon" aria-hidden="true">
+                  {KIND_ICONS[item.kind]}
+                </span>
+                <span className="ow-staged-kind-label">{KIND_LABELS[item.kind]}</span>
+                <span className="ow-staged-target">
+                  {item.targetNodeId ?? '新建节点'}
+                </span>
+              </label>
+
+              {item.diffPreview?.summary && (
+                <div className="ow-staged-diff-summary">{item.diffPreview.summary}</div>
+              )}
+
+              <div className="ow-staged-reason">{item.reason}</div>
+
+              {depLabels.length > 0 && (
+                <div className="ow-staged-deps">依赖: {depLabels.join(', ')}</div>
+              )}
+
+              {resultStatus && (
+                <span
+                  className={`ow-staged-result ow-staged-result-${resultStatus}`}
+                  data-testid={`ow-staged-result-${item.id}`}
+                >
+                  {resultStatus === 'applied' ? '已应用' : resultStatus === 'skipped' ? '已跳过' : resultStatus === 'conflict' ? '冲突' : '失败'}
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+
+      <div className="ow-staged-footer">
+        {!applyState && (
+          <button
+            type="button"
+            className="ow-staged-apply"
+            onClick={() => void handleApply()}
+            disabled={checkedCount === 0 || applying}
+          >
+            {applying ? '应用中...' : `应用所选 (${checkedCount})`}
+          </button>
+        )}
+
+        {applyState && applyState.anyApplied && !reverted && revertCountdown != null && (
+          <div className="ow-revert-toast" data-testid="ow-revert-toast">
+            <span className="ow-revert-countdown">{revertCountdown}s</span>
+            <button
+              type="button"
+              className="ow-revert-btn"
+              onClick={() => void handleRevert()}
+              disabled={reverting}
+            >
+              {reverting ? '撤销中...' : '撤销应用'}
+            </button>
+          </div>
+        )}
+
+        {reverted && (
+          <div className="ow-revert-done" data-testid="ow-revert-done">
+            已撤销
+          </div>
+        )}
+
+        {applyState && !applyState.anyApplied && (
+          <div className="ow-staged-no-applied">没有项目被应用</div>
+        )}
+      </div>
+    </div>
+  )
+}
