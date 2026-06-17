@@ -115,11 +115,18 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       "- 每章必须含 4-6 个 beats，至少包含 premise + conflict",
       "- 卷与卷之间的首尾章需有情节衔接",
       "",
+      "### 开篇硬约束（冷启动 = 开篇场景）",
+      "冷启动的第一卷引导章即是全书开篇，必须遵守以下开篇纪律：",
+      "- **禁全景大场景 / 设定介绍开局**：不要用「话说天下」「大陆分三国」式上帝视角铺陈世界设定",
+      "- **指定折射切点**：开篇必须从一个具象的「折射切点」切入 —— 一道具、一动作、一对话，以小见大引出世界",
+      "- **有名字角色 ≤ 3**：开篇场景中同时出场的具名角色不超过 3 个，避免角色洪流",
+      "- **主角首次出场即具象**：主角不能延迟出场或以「一个少年」式模糊代称登场 —— 首次出现即给名字 + 一个可见的动作或状态",
+      "",
       "### 输出要求",
       "请输出一组 create 类型的卷 item，patch.type 设为 \"volume\"。",
       "每卷 patch 包含：title、parentId（= 上述 rootId）、synopsis.summary（1-2 句）、synopsis.beats（4-6 个）。",
       "卷下引导章以同模式 create 类型章 item 给出，patch.type 设为 \"chapter\"，parentId 设为对应卷的 tempId。",
-      "在 rationale 中说明：卷间递进逻辑、为什么选这个卷数。",
+      "在 rationale 中说明：卷间递进逻辑、为什么选这个卷数、开篇折射切点的设计。",
     ];
     return lines.join("\n");
   }
@@ -169,6 +176,10 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
     const neighborLines = ctx.neighborSummaries.length > 0
       ? ctx.neighborSummaries.map((neighbor) => `- 第 ${neighbor.chapter} 章「${neighbor.title}」：${neighbor.summary}`)
       : ["- （无邻章摘要 —— 本章可能是独立章节）"];
+    // 开篇章节判定：第 1 章 = 全书开篇。cold-start 产出的引导章
+    // 可能是第 1-5 章，但只有第 1 章是读者真正读到的第一个场景，
+    // 适用开篇硬约束。后续章节即使在前 5 章内也按常规章纲处理。
+    const isOpeningChapter = ctx.chapterNumber === 1;
     const lines: string[] = [
       `## 单章 Synopsis：为第 ${ctx.chapterNumber} 章「${ctx.chapterTitle || "无标题"}」生成 beats`,
       "",
@@ -183,6 +194,19 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       "### 书籍设定摘要",
       ctx.bookBibleSummary,
       "",
+    ];
+    if (isOpeningChapter) {
+      lines.push(
+        "### 开篇硬约束（本章是全书第 1 章）",
+        "作为读者最先读到的场景，本章必须遵守开篇纪律：",
+        "- **禁全景大场景 / 设定介绍开局**：不要用上帝视角铺陈世界设定",
+        "- **指定折射切点**：从一个具象的「折射切点」切入 —— 一道具、一动作、一对话，以小见大",
+        "- **有名字角色 ≤ 3**：同时出场的具名角色不超过 3 个",
+        "- **主角首次出场即具象**：首次出现即给名字 + 一个可见的动作或状态，不以模糊代称延迟出场",
+        "",
+      );
+    }
+    lines.push(
       "### 章纲自检（生成前先在心里过一遍）",
       "1. **极简概括**：本章能用 1-3 句话说清楚要写什么吗？如果做不到，说明这章「水」了 —— 收紧 scope 或合并到邻章",
       "2. **有效信息点**：读者读完后必须 get 到的 2-3 个信息点是什么？（如：暴露角色缺陷、埋下悬念、为战斗做情绪铺垫）",
@@ -201,7 +225,7 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       "  - 若章节需调整标题：patch 中同时更新 title（**不得凭空编造标题** —— 只能根据邻章摘要和书籍设定中的已有元素推断；实在推断不出的，patch 中不设 title）",
       "- reason：简述本章在卷内叙事中的位置（铺垫章 / 高潮章 / 过渡章 / 收束章）",
       "- destructive: false（update 默认不破坏现有结构）",
-    ];
+    );
     return lines.join("\n");
   }
 

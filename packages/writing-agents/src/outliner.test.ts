@@ -185,6 +185,23 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(msg).toContain(doc.rootId);
   });
 
+  it("cold-start message includes opening constraints (C2)", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const input: OutlinerInput = {
+      mode: "cold-start",
+      context: { premise: "修仙世界", tone: "热血", genre: "玄幻", targetWords: 200000 },
+      outlineSnapshot: doc,
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).toContain("开篇硬约束");
+    expect(msg).toContain("折射切点");
+    expect(msg).toContain("有名字角色 ≤ 3");
+    expect(msg).toContain("主角首次出场即具象");
+    expect(msg).toContain("禁全景大场景");
+  });
+
   it("volume-expand message includes volumeId, siblings, bookBible", () => {
     const input: OutlinerInput = {
       mode: "volume-expand",
@@ -233,6 +250,46 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(msg).toContain("有效信息点");
     expect(msg).toContain("伏笔管理");
     expect(msg).toContain("不得凭空编造");
+  });
+
+  it("single-chapter message for chapter 1 includes opening constraints (C2)", () => {
+    const input: OutlinerInput = {
+      mode: "single-chapter",
+      context: {
+        nodeId: "ch-1",
+        chapterNumber: 1,
+        chapterTitle: "开端",
+        neighborSummaries: [],
+        bookBibleSummary: "悬疑推理",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).toContain("开篇硬约束");
+    expect(msg).toContain("折射切点");
+    expect(msg).toContain("有名字角色 ≤ 3");
+    expect(msg).toContain("主角首次出场即具象");
+  });
+
+  it("single-chapter message for chapter > 1 does NOT include opening constraints (C2)", () => {
+    const input: OutlinerInput = {
+      mode: "single-chapter",
+      context: {
+        nodeId: "ch-5",
+        chapterNumber: 5,
+        chapterTitle: "夜探",
+        neighborSummaries: [{ chapter: 4, title: "伏笔", summary: "发现线索" }],
+        bookBibleSummary: "悬疑推理",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).not.toContain("开篇硬约束");
+    expect(msg).not.toContain("折射切点");
   });
 
   it("restructure message includes selectedNodeIds and tree snapshot", () => {
