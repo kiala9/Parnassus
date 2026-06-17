@@ -18,6 +18,7 @@ export const ROUTABLE_AGENTS = [
   "consolidator",
   "marker",
   "foundation-reviewer",
+  "outliner",
 ] as const satisfies readonly AgentName[];
 
 export interface AgentMeta {
@@ -95,6 +96,12 @@ export const AGENT_META: Record<(typeof ROUTABLE_AGENTS)[number], AgentMeta> = {
     muse: "",
     role: "BookBible reviewer",
     desc: "Scores BookBible drafts across quality dimensions",
+    tone: "",
+  },
+  outliner: {
+    muse: "",
+    role: "Outliner",
+    desc: "Proposes outline changes for human review",
     tone: "",
   },
 };
