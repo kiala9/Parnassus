@@ -67,20 +67,30 @@ export interface ChapterPreviewBody {
   readonly truncated: boolean
 }
 
-// Normalize a raw chapter body into a short, single-line preview:
-// trim outer whitespace, collapse interior whitespace runs to a single
-// space, then slice by Unicode code point (so CJK ideographs and
-// supplementary-plane characters each count as 1, not by UTF-16 units
-// or bytes). Append a single ellipsis when truncation actually drops
-// content — never when the input already fits.
+// Normalize a raw chapter body into a short preview that preserves
+// paragraph structure for the renderer: split on blank-line boundaries
+// (\n\n+), collapse interior whitespace within each paragraph to a
+// single space, trim, drop empty paragraphs, then re-join with \n\n.
+// Slice by Unicode code point across the whole joined text (so CJK
+// ideographs and supplementary-plane characters each count as 1, not
+// by UTF-16 units or bytes). Append a single ellipsis when truncation
+// actually drops content — never when the input already fits.
+//
+// Paragraph boundaries are preserved so the Kanban card can render
+// each paragraph as a separate <p>. The truncation cut may land
+// mid-paragraph; the ellipsis is appended to the final rendered
+// paragraph regardless.
 export function buildChapterPreview(rawText: string, maxChars: number): ChapterPreviewBody {
-  const normalized = rawText.replace(/\s+/gu, ' ').trim()
-  if (normalized.length === 0) {
+  const paragraphs = rawText
+    .split(/\n{2,}/u)
+    .map((p) => p.replace(/\s+/gu, ' ').trim())
+    .filter((p) => p.length > 0)
+
+  if (paragraphs.length === 0) {
     return { text: '', truncated: false }
   }
-  // Iterate by code point. Array.from(string) yields code points on a
-  // u-flagged regex-aware runtime; both Node 18+ and Electron's V8
-  // implement this contract.
+
+  const normalized = paragraphs.join('\n\n')
   const codePoints = Array.from(normalized)
   if (codePoints.length <= maxChars) {
     return { text: normalized, truncated: false }

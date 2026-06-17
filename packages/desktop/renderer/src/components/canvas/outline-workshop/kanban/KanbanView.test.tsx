@@ -215,7 +215,7 @@ describe('KanbanView — Kanban prose preview batch IPC (bela #586 Fix C)', () =
           truncated: false,
         },
         'ch-completed': {
-          text: 'committed text preview',
+          text: 'committed text preview…',
           source: 'chapter-text' as const,
           truncated: true,
         },

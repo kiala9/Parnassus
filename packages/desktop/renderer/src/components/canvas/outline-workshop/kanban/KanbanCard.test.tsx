@@ -315,7 +315,10 @@ describe('KanbanCard — written branch prose preview priority (bela #586 Fix C)
     const { container } = render(
       <KanbanCard
         node={written}
-        prosePreview={{ text: 'prose wins', source: 'draft', truncated: true }}
+        // main's buildChapterPreview already appended the ellipsis when
+        // truncated=true; the renderer renders the text verbatim and
+        // must NOT append a second one.
+        prosePreview={{ text: 'prose wins…', source: 'draft', truncated: true }}
       />,
     )
     const preview = container.querySelector('.ow-kb-prose-preview')
@@ -432,7 +435,7 @@ describe('KanbanCard — prose paragraph splitting', () => {
     expect(paras[2]?.textContent).toBe('第三段落文字。')
   })
 
-  it('appends ellipsis to the last paragraph when truncated=true', () => {
+  it('renders the ellipsis from main verbatim and does NOT append a second one', () => {
     const written = makeNode({
       contentStatus: 'completed',
       wordCount: 5000,
@@ -447,8 +450,11 @@ describe('KanbanCard — prose paragraph splitting', () => {
     const { container } = render(
       <KanbanCard
         node={written}
+        // main's buildChapterPreview already appended '…' to the last
+        // paragraph when truncated. The renderer must render it verbatim
+        // — appending a second one would produce '……'.
         prosePreview={{
-          text: '第一段。\n第二段。',
+          text: '第一段。\n\n第二段。…',
           source: 'chapter-text',
           truncated: true,
         }}
@@ -458,6 +464,8 @@ describe('KanbanCard — prose paragraph splitting', () => {
     expect(paras.length).toBe(2)
     expect(paras[0]?.textContent).toBe('第一段。')
     expect(paras[1]?.textContent).toBe('第二段。…')
+    // No double ellipsis anywhere.
+    expect(container.textContent).not.toContain('……')
   })
 
   it('does not append ellipsis when truncated=false', () => {

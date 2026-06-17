@@ -108,10 +108,32 @@ describe('buildChapterPreview', () => {
     expect(result.truncated).toBe(false)
   })
 
-  it('collapses interior whitespace runs to single spaces', () => {
+  it('preserves paragraph structure (blank-line boundaries) while collapsing in-paragraph whitespace', () => {
     const result = buildChapterPreview('first\n\n  second   third\n\nfourth', 140)
-    expect(result.text).toBe('first second third fourth')
+    // \n\n separates paragraphs; interior whitespace runs collapse to
+    // a single space within each paragraph.
+    expect(result.text).toBe('first\n\nsecond third\n\nfourth')
     expect(result.truncated).toBe(false)
+  })
+
+  it('drops empty paragraphs and preserves non-empty ones', () => {
+    const result = buildChapterPreview('\n\nfirst\n\n\n   \n\nsecond\n\n', 140)
+    expect(result.text).toBe('first\n\nsecond')
+    expect(result.truncated).toBe(false)
+  })
+
+  it('collapses to a single paragraph when no blank-line break exists', () => {
+    const result = buildChapterPreview('first\nsecond\nthird', 140)
+    expect(result.text).toBe('first second third')
+    expect(result.truncated).toBe(false)
+  })
+
+  it('appends ellipsis after the truncation cut which may land mid-paragraph', () => {
+    // Two paragraphs, maxChars cuts inside the second one.
+    const result = buildChapterPreview('第一段。\n\n第二段长文本', 8)
+    expect(result.truncated).toBe(true)
+    // codePoints: 第(1)一(2)段(3)。(4)\n(5)\n(6)第(7)二(8) → slice 8 + '…'
+    expect(result.text).toBe('第一段。\n\n第二…')
   })
 
   it('slices by Unicode code point and appends ellipsis when truncated', () => {

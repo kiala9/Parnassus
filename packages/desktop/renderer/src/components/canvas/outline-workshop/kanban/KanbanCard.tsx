@@ -140,9 +140,9 @@ export const KanbanCard = memo(function KanbanCard({
                     <div className="ow-kb-empty">暂无大纲</div>
                   )
                 }
-                if (prosePreview?.truncated) {
-                  paras[paras.length - 1] = `${paras[paras.length - 1]}…`
-                }
+                // Ellipsis on truncation is owned by buildChapterPreview
+                // in main (chapter-preview.ts). The renderer must NOT
+                // append a second one — that would double-write '……'.
                 return (
                   <div
                     className="ow-kb-prose-preview"
