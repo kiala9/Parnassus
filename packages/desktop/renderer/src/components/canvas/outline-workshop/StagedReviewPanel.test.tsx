@@ -224,4 +224,56 @@ describe('StagedReviewPanel', () => {
     expect(call.itemIds).toContain('i3')
     expect(call.itemIds).not.toContain('i2')
   })
+
+  it('MED-1: 全部拒绝 hidden after apply (post-apply reject would mismatch)', async () => {
+    const proposal = makeProposal({ items: [makeItem('i1'), makeItem('i2')] })
+    render(<StagedReviewPanel proposal={proposal} {...baseProps} />)
+    // Pre-apply: reject button present.
+    expect(screen.getByText('全部拒绝')).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByText('应用所选 (2)'))
+    })
+    // Post-apply: reject button gone (flow is now revert/close, not reject).
+    expect(screen.queryByText('全部拒绝')).toBeNull()
+    // resolveProposal must NOT be called post-apply.
+    expect(mockResolveProposal).not.toHaveBeenCalled()
+  })
+
+  it('MED-2: apply IPC throw surfaces a panel error (not silent)', async () => {
+    mockApplyItems.mockRejectedValueOnce(new Error('IPC transport down'))
+    const proposal = makeProposal({ items: [makeItem('i1')] })
+    render(<StagedReviewPanel proposal={proposal} {...baseProps} />)
+    await act(async () => {
+      fireEvent.click(screen.getByText('应用所选 (1)'))
+    })
+    expect(screen.getByTestId('ow-staged-panel-error')).toBeTruthy()
+    expect(screen.getByText('IPC transport down')).toBeTruthy()
+  })
+
+  it('MED-2: revert IPC throw surfaces a panel error (not silent)', async () => {
+    mockRevertProposal.mockRejectedValueOnce(new Error('revert version mismatch'))
+    const proposal = makeProposal({ items: [makeItem('i1')] })
+    render(<StagedReviewPanel proposal={proposal} {...baseProps} />)
+    await act(async () => {
+      fireEvent.click(screen.getByText('应用所选 (1)'))
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByText('撤销应用'))
+    })
+    expect(screen.getByTestId('ow-staged-panel-error')).toBeTruthy()
+    expect(screen.getByText('revert version mismatch')).toBeTruthy()
+  })
+
+  it('MED-2: reject IPC throw surfaces a panel error and does not close', async () => {
+    mockResolveProposal.mockRejectedValueOnce(new Error('resolve failed'))
+    const proposal = makeProposal({ items: [makeItem('i1')] })
+    render(<StagedReviewPanel proposal={proposal} {...baseProps} />)
+    await act(async () => {
+      fireEvent.click(screen.getByText('全部拒绝'))
+    })
+    expect(screen.getByTestId('ow-staged-panel-error')).toBeTruthy()
+    expect(screen.getByText('resolve failed')).toBeTruthy()
+    // onClose must NOT fire on reject failure (panel stays open).
+    expect(baseProps.onClose).not.toHaveBeenCalled()
+  })
 })

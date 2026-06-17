@@ -72,6 +72,11 @@ export function StagedReviewPanel({
   const [reverting, setReverting] = useState(false)
   const [reverted, setReverted] = useState(false)
   const [rejecting, setRejecting] = useState(false)
+  // Surface IPC failures so the single apply surface isn't silently
+  // broken (tuna MED-2): apply/revert/reject all set panelError on
+  // throw, cleared on the next attempt. Empty catch blocks would let
+  // transport/version errors vanish with zero user feedback.
+  const [panelError, setPanelError] = useState<string | null>(null)
 
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -119,6 +124,7 @@ export function StagedReviewPanel({
   const handleApply = useCallback(async () => {
     if (checkedCount === 0 || applying) return
     setApplying(true)
+    setPanelError(null)
     try {
       const result = await window.muses?.outline.applyItems({
         bookId,
@@ -155,11 +161,11 @@ export function StagedReviewPanel({
           })
         }, 1000)
       }
-    } catch {
-      // IPC failure — leave the panel in its pre-apply state so the
-      // author can retry. We don't set an error bubble here because
-      // applyItems returns per-item results rather than throwing for
-      // item-level failures; a throw means a transport/config error.
+    } catch (err: unknown) {
+      // Transport/config error — surface it so the author isn't left
+      // staring at a silent panel. Per-item failures come back as
+      // result bubbles, not throws; a throw here is a real error.
+      setPanelError(err instanceof Error ? err.message : String(err))
     } finally {
       setApplying(false)
     }
@@ -171,6 +177,7 @@ export function StagedReviewPanel({
     // NOT the panel-open-time docVersion. The apply bumped the doc
     // version; reverting against docVersion would mismatch and throw.
     setReverting(true)
+    setPanelError(null)
     clearCountdown()
     try {
       await window.muses?.outline.revertProposal({
@@ -179,9 +186,10 @@ export function StagedReviewPanel({
         expectedVersion: applyState.newVersion,
       })
       setReverted(true)
-    } catch {
-      // Revert failed — leave the panel open so the author sees the
-      // apply held. They can try again or close manually.
+    } catch (err: unknown) {
+      // Revert failed — surface the error; the apply is still held so
+      // the author can retry revert or close manually.
+      setPanelError(err instanceof Error ? err.message : String(err))
     } finally {
       setReverting(false)
     }
@@ -189,7 +197,14 @@ export function StagedReviewPanel({
 
   const handleReject = useCallback(async () => {
     if (rejecting) return
+    // MED-1 (tuna): once items have been applied, the proposal is no
+    // longer in a rejectable state — the flow is revert-then-close, or
+    // just close. resolveProposal against the now-stale docVersion
+    // would throw a version mismatch and silently fail. Hide the
+    // reject button entirely post-apply instead of letting it no-op.
+    if (applyState) return
     setRejecting(true)
+    setPanelError(null)
     try {
       await window.muses?.outline.resolveProposal({
         bookId,
@@ -198,10 +213,11 @@ export function StagedReviewPanel({
         expectedVersion: docVersion,
       })
       onClose()
-    } catch {
+    } catch (err: unknown) {
       setRejecting(false)
+      setPanelError(err instanceof Error ? err.message : String(err))
     }
-  }, [rejecting, bookId, proposal.id, docVersion, onClose])
+  }, [rejecting, applyState, bookId, proposal.id, docVersion, onClose])
 
   const handleClose = useCallback(() => {
     clearCountdown()
@@ -221,14 +237,20 @@ export function StagedReviewPanel({
     <div className="ow-staged-review" data-testid="ow-staged-review" role="dialog" aria-label="AI 提案审查">
       <div className="ow-staged-header">
         <span className="ow-staged-mode">{MODE_LABELS[proposal.mode]}</span>
-        <button
-          type="button"
-          className="ow-staged-reject-all"
-          onClick={() => void handleReject()}
-          disabled={rejecting || applying}
-        >
-          {rejecting ? '拒绝中...' : '全部拒绝'}
-        </button>
+        {/* MED-1 (tuna): hide 全部拒绝 once items have been applied.
+            Post-apply the proposal isn't rejectable — the flow becomes
+            revert-then-close. resolveProposal against the stale
+            docVersion would mismatch and silently fail. */}
+        {!applyState && (
+          <button
+            type="button"
+            className="ow-staged-reject-all"
+            onClick={() => void handleReject()}
+            disabled={rejecting || applying}
+          >
+            {rejecting ? '拒绝中...' : '全部拒绝'}
+          </button>
+        )}
         <button
           type="button"
           className="ow-staged-close"
@@ -238,6 +260,12 @@ export function StagedReviewPanel({
           ×
         </button>
       </div>
+
+      {panelError && (
+        <div className="ow-staged-panel-error" role="alert" data-testid="ow-staged-panel-error">
+          {panelError}
+        </div>
+      )}
 
       <ul className="ow-staged-items">
         {proposal.items.map((item) => {
