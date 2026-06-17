@@ -37,13 +37,13 @@ afterEach(() => {
 describe('KanbanCard — dead-control hide-on-undef contract', () => {
   it('renders no action buttons when all handlers are absent (planned)', () => {
     const { container } = render(<KanbanCard node={makeNode()} />)
-    expect(container.querySelectorAll('button').length).toBe(0)
+    expect(container.querySelectorAll('.ow-kb-act').length).toBe(0)
   })
 
   it('renders no action buttons when all handlers are absent (drafted)', () => {
     const drafted = makeNode({ contentStatus: 'drafted', wordCount: 2400 })
     const { container } = render(<KanbanCard node={drafted} />)
-    expect(container.querySelectorAll('button').length).toBe(0)
+    expect(container.querySelectorAll('.ow-kb-act').length).toBe(0)
   })
 
   it('renders 开始计划 only when onStartPlanning is provided and node is planned', () => {
@@ -319,7 +319,7 @@ describe('KanbanCard — written branch prose preview priority (bela #586 Fix C)
       />,
     )
     const preview = container.querySelector('.ow-kb-prose-preview')
-    expect(preview?.textContent).toBe('prose wins')
+    expect(preview?.textContent).toBe('prose wins…')
     expect(preview?.getAttribute('data-prose-source')).toBe('draft')
     expect(container.textContent).not.toContain('summary should NOT show')
   })
@@ -399,5 +399,188 @@ describe('KanbanCard — written branch prose preview priority (bela #586 Fix C)
     )
     expect(container.querySelector('.ow-kb-prose-preview')).toBeNull()
     expect(container.querySelector('.ow-kb-para')?.textContent).toBe('summary fallback')
+  })
+})
+
+describe('KanbanCard — prose paragraph splitting', () => {
+  it('splits multi-line prose preview into separate <p> paragraphs', () => {
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 2400,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    })
+    const { container } = render(
+      <KanbanCard
+        node={written}
+        prosePreview={{
+          text: '第一段落文字。\n\n第二段落文字。\n第三段落文字。',
+          source: 'chapter-text',
+          truncated: false,
+        }}
+      />,
+    )
+    const paras = container.querySelectorAll('.ow-kb-prose-preview .ow-kb-para')
+    expect(paras.length).toBe(3)
+    expect(paras[0]?.textContent).toBe('第一段落文字。')
+    expect(paras[1]?.textContent).toBe('第二段落文字。')
+    expect(paras[2]?.textContent).toBe('第三段落文字。')
+  })
+
+  it('appends ellipsis to the last paragraph when truncated=true', () => {
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 5000,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    })
+    const { container } = render(
+      <KanbanCard
+        node={written}
+        prosePreview={{
+          text: '第一段。\n第二段。',
+          source: 'chapter-text',
+          truncated: true,
+        }}
+      />,
+    )
+    const paras = container.querySelectorAll('.ow-kb-prose-preview .ow-kb-para')
+    expect(paras.length).toBe(2)
+    expect(paras[0]?.textContent).toBe('第一段。')
+    expect(paras[1]?.textContent).toBe('第二段。…')
+  })
+
+  it('does not append ellipsis when truncated=false', () => {
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 100,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    })
+    const { container } = render(
+      <KanbanCard
+        node={written}
+        prosePreview={{
+          text: '短文本。',
+          source: 'chapter-text',
+          truncated: false,
+        }}
+      />,
+    )
+    const paras = container.querySelectorAll('.ow-kb-prose-preview .ow-kb-para')
+    expect(paras.length).toBe(1)
+    expect(paras[0]?.textContent).toBe('短文本。')
+  })
+
+  it('collapses whitespace-only lines from multi-line prose', () => {
+    const written = makeNode({
+      contentStatus: 'completed',
+      wordCount: 200,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'certified',
+      },
+    })
+    const { container } = render(
+      <KanbanCard
+        node={written}
+        prosePreview={{
+          text: '实际内容。\n   \n\t\n另一段。',
+          source: 'chapter-text',
+          truncated: false,
+        }}
+      />,
+    )
+    const paras = container.querySelectorAll('.ow-kb-prose-preview .ow-kb-para')
+    expect(paras.length).toBe(2)
+    expect(paras[0]?.textContent).toBe('实际内容。')
+    expect(paras[1]?.textContent).toBe('另一段。')
+  })
+})
+
+describe('KanbanCard — Writer agent dropdown placeholder', () => {
+  it('always renders a disabled Writer dropdown button', () => {
+    const { container } = render(<KanbanCard node={makeNode()} />)
+    const agent = container.querySelector('.ow-kb-agent')
+    expect(agent).not.toBeNull()
+    expect((agent as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('renders the Writer dropdown even when no handlers are provided', () => {
+    const { container } = render(<KanbanCard node={makeNode()} />)
+    expect(container.querySelector('.ow-kb-agent')).not.toBeNull()
+    expect(container.querySelectorAll('.ow-kb-act').length).toBe(0)
+  })
+})
+
+describe('KanbanCard — icon-only action buttons', () => {
+  it('primary button renders icon + text label', () => {
+    const onStart = vi.fn()
+    const { container } = render(
+      <KanbanCard node={makeNode()} onStartPlanning={onStart} />,
+    )
+    const primary = container.querySelector('.ow-kb-act-primary')
+    expect(primary).not.toBeNull()
+    expect(primary?.querySelector('svg')).not.toBeNull()
+    expect(primary?.textContent).toContain('开始计划')
+  })
+
+  it('non-primary 发送聊天 button is icon-only with title tooltip', () => {
+    const onSend = vi.fn()
+    const { container } = render(
+      <KanbanCard node={makeNode()} onSendToChat={onSend} />,
+    )
+    const chatBtn = container.querySelector('.ow-kb-act-icon[title="发送聊天"]')
+    expect(chatBtn).not.toBeNull()
+    expect(chatBtn?.querySelector('svg')).not.toBeNull()
+    // Icon-only: no text content beyond the icon
+    expect(chatBtn?.textContent?.trim()).toBe('')
+  })
+})
+
+describe('KanbanCard — replan action (hide-on-undef, non-planned only)', () => {
+  it('renders 重新计划 icon-only button for non-planned chapters when onReplan is provided', () => {
+    const drafted = makeNode({ contentStatus: 'drafted', wordCount: 2400 })
+    const onReplan = vi.fn()
+    const { container, getByRole } = render(
+      <KanbanCard node={drafted} onReplan={onReplan} />,
+    )
+    const btn = getByRole('button', { name: '重新计划' })
+    fireEvent.click(btn)
+    expect(onReplan).toHaveBeenCalledWith('ch-1')
+    expect(btn.classList.contains('ow-kb-act-icon')).toBe(true)
+    expect(btn.querySelector('svg')).not.toBeNull()
+  })
+
+  it('does NOT render 重新计划 for planned chapters even when onReplan is provided', () => {
+    const onReplan = vi.fn()
+    const { queryByRole } = render(
+      <KanbanCard node={makeNode()} onReplan={onReplan} />,
+    )
+    expect(queryByRole('button', { name: '重新计划' })).toBeNull()
+  })
+
+  it('does NOT render 重新计划 for non-planned chapters when onReplan is absent', () => {
+    const drafted = makeNode({ contentStatus: 'drafted', wordCount: 2400 })
+    const { queryByRole } = render(<KanbanCard node={drafted} />)
+    expect(queryByRole('button', { name: '重新计划' })).toBeNull()
   })
 })

@@ -1199,6 +1199,27 @@ button.ow-ai-spinner:hover {
   color: #fff;
 }
 .ow-kb-act-primary:hover { background: var(--brand-hover); }
+.ow-kb-act-icon {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  justify-content: center;
+}
+.ow-kb-agent {
+  margin-left: auto;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  font: 500 10.5px/22px var(--font-sans);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-4);
+  cursor: not-allowed;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.6;
+}
 .ow-kb-meta {
   margin-left: auto;
   font: 400 10.5px/1 var(--font-mono);

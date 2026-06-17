@@ -78,10 +78,10 @@ afterEach(() => {
 })
 
 describe('KanbanView — dead-control hide-on-undef contract', () => {
-  it('renders zero buttons when no handlers are provided', () => {
+  it('renders zero action buttons when no handlers are provided', () => {
     const { container } = render(<KanbanView doc={makeDoc()} />)
     // Two chapter cards render but expose no action buttons; no 新章节 either.
-    expect(container.querySelectorAll('button').length).toBe(0)
+    expect(container.querySelectorAll('.ow-kb-act').length).toBe(0)
     expect(container.querySelector('.ow-kb-add')).toBeNull()
   })
 
@@ -233,7 +233,7 @@ describe('KanbanView — Kanban prose preview batch IPC (bela #586 Fix C)', () =
     const previews = container.querySelectorAll<HTMLElement>('.ow-kb-prose-preview')
     const texts = Array.from(previews).map((el) => el.textContent)
     expect(texts).toContain('drafted prose preview')
-    expect(texts).toContain('committed text preview')
+    expect(texts).toContain('committed text preview…')
     // ch-revised had no preview in the response — its card falls back
     // to the outline cascade (no prose preview node rendered for it).
     expect(texts).not.toContain(undefined)

@@ -12,6 +12,7 @@ interface KanbanViewProps {
   readonly onStartPlanning?: (nodeId: string) => void
   readonly onOpenEditor?: (nodeId: string) => void
   readonly onSendToChat?: (nodeId: string) => void
+  readonly onReplan?: (nodeId: string) => void
   readonly onAddChapter?: () => void
 }
 
@@ -20,6 +21,7 @@ export function KanbanView({
   onStartPlanning,
   onOpenEditor,
   onSendToChat,
+  onReplan,
   onAddChapter,
 }: KanbanViewProps) {
   const chapters = useMemo(() => {
@@ -137,6 +139,7 @@ export function KanbanView({
             ...(onStartPlanning ? { onStartPlanning } : {}),
             ...(onOpenEditor ? { onOpenEditor } : {}),
             ...(onSendToChat ? { onSendToChat } : {}),
+            ...(onReplan ? { onReplan } : {}),
           }
           return <KanbanCard key={chId} {...cardProps} />
         })}

@@ -1,4 +1,11 @@
 import { memo } from 'react'
+import {
+  IconChevronDown,
+  IconExternalLink,
+  IconRetry,
+  IconSideChat,
+  IconSparkle,
+} from '../../../icons.js'
 import { deriveNodeVisualState } from '../derive-node-state.js'
 import type { OutlineNode } from '@muses/writing-contracts'
 import type { ChapterPreview } from '../../../../../../shared/ipc-contract'
@@ -23,6 +30,7 @@ interface KanbanCardProps {
   readonly onStartPlanning?: (nodeId: string) => void
   readonly onOpenEditor?: (nodeId: string) => void
   readonly onSendToChat?: (nodeId: string) => void
+  readonly onReplan?: (nodeId: string) => void
 }
 
 export const KanbanCard = memo(function KanbanCard({
@@ -31,6 +39,7 @@ export const KanbanCard = memo(function KanbanCard({
   onStartPlanning,
   onOpenEditor,
   onSendToChat,
+  onReplan,
 }: KanbanCardProps) {
   const visual = deriveNodeVisualState(node)
   const isPlanned = visual.contentVisual === 'planned'
@@ -43,6 +52,7 @@ export const KanbanCard = memo(function KanbanCard({
 
   const primaryHandler = isPlanned ? onStartPlanning : onOpenEditor
   const primaryLabel = isPlanned ? '开始计划' : '打开编辑器'
+  const PrimaryIcon = isPlanned ? IconSparkle : IconExternalLink
 
   return (
     <div className="ow-kb-card">
@@ -55,6 +65,15 @@ export const KanbanCard = memo(function KanbanCard({
             />
             <span className="ow-kb-num">CH.{node.pipelineChapter ?? '?'}</span>
             {node.title && <span className="ow-kb-title">{node.title}</span>}
+            <button
+              type="button"
+              className="ow-kb-agent"
+              disabled
+              title="Writer agent — Ship 3"
+            >
+              <span>Writer</span>
+              <IconChevronDown size={10} />
+            </button>
           </div>
           <div className="ow-kb-actions">
             {primaryHandler && (
@@ -63,16 +82,28 @@ export const KanbanCard = memo(function KanbanCard({
                 className="ow-kb-act ow-kb-act-primary"
                 onClick={() => primaryHandler(node.id)}
               >
-                {primaryLabel}
+                <PrimaryIcon size={13} />
+                <span>{primaryLabel}</span>
               </button>
             )}
             {onSendToChat && (
               <button
                 type="button"
-                className="ow-kb-act"
+                className="ow-kb-act ow-kb-act-icon"
+                title="发送聊天"
                 onClick={() => onSendToChat(node.id)}
               >
-                发送聊天
+                <IconSideChat size={13} />
+              </button>
+            )}
+            {!isPlanned && onReplan && (
+              <button
+                type="button"
+                className="ow-kb-act ow-kb-act-icon"
+                title="重新计划"
+                onClick={() => onReplan(node.id)}
+              >
+                <IconRetry size={13} />
               </button>
             )}
             <span className="ow-kb-meta">{meta}</span>
@@ -96,23 +127,32 @@ export const KanbanCard = memo(function KanbanCard({
               )}
             </div>
           ) : (
-            // Written branch — priority (bela #586 Fix C):
-            //   prosePreview  →  beats  →  summary  →  "暂无大纲"
-            // The prose preview, when present, is the most direct view
-            // of what's actually on disk for this chapter. Outline
-            // fallbacks (beats/summary/empty) keep the card readable
-            // during the IPC round-trip and when prose resolution
-            // fails (drafts missing, file unreadable, etc.).
             (() => {
               const previewText = prosePreview?.text.trim() ?? ''
               const trimmedSummary = node.synopsis.summary.trim()
               if (previewText.length > 0) {
+                const paras = previewText
+                  .split(/\n+/)
+                  .map((p) => p.trim())
+                  .filter((p) => p.length > 0)
+                if (paras.length === 0) {
+                  return (
+                    <div className="ow-kb-empty">暂无大纲</div>
+                  )
+                }
+                if (prosePreview?.truncated) {
+                  paras[paras.length - 1] = `${paras[paras.length - 1]}…`
+                }
                 return (
                   <div
-                    className="ow-kb-para ow-kb-prose-preview"
+                    className="ow-kb-prose-preview"
                     data-prose-source={prosePreview?.source}
                   >
-                    {previewText}
+                    {paras.map((p, i) => (
+                      <p key={i} className="ow-kb-para">
+                        {p}
+                      </p>
+                    ))}
                   </div>
                 )
               }
