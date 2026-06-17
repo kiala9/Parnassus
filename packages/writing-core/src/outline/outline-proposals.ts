@@ -882,3 +882,166 @@ export function applyProposalItems(
     impactSet: cascadeUndo.addedImpactIds,
   };
 }
+
+export function revertProposal(
+  document: OutlineDocument,
+  proposalId: string,
+  expectedVersion: number,
+): OutlineDocument {
+  if (document.version !== expectedVersion) {
+    throw new Error(`Version mismatch: expected ${expectedVersion}, got ${document.version}`);
+  }
+
+  const journalEntry = Object.entries(document.transactionJournals)
+    .find(([, journal]) => journal.proposalId === proposalId);
+  if (!journalEntry) {
+    throw new Error(`No transaction journal found for proposal ${proposalId}`);
+  }
+
+  const [journalId, journal] = journalEntry;
+  if (document.version !== journal.appliedAtVersion) {
+    throw new Error("已有后续改动，无法一键撤销");
+  }
+
+  const proposal = document.proposals[proposalId];
+  if (!proposal) {
+    throw new Error(`Proposal not found: ${proposalId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt);
+  let nodes = { ...document.nodes };
+  let plans = { ...document.plans };
+  let certifications = { ...document.certifications };
+  let codexLinks = { ...document.codexLinks };
+  let proposalImpacts = { ...document.proposalImpacts };
+
+  for (const record of [...journal.itemRecords].reverse()) {
+    switch (record.kind) {
+      case "create": {
+        if (record.createdNodeId) {
+          for (const [nodeId, node] of Object.entries(nodes)) {
+            if (node.children.includes(record.createdNodeId)) {
+              nodes[nodeId] = {
+                ...node,
+                children: node.children.filter((childId) => childId !== record.createdNodeId),
+              };
+            }
+          }
+          delete nodes[record.createdNodeId];
+        }
+        break;
+      }
+
+      case "update": {
+        if (record.previousNode) {
+          nodes[record.previousNode.id] = record.previousNode;
+        }
+        break;
+      }
+
+      case "delete": {
+        const bundle = record.deletedBundle;
+        if (bundle) {
+          for (const node of bundle.subtree) {
+            nodes[node.id] = node;
+          }
+          const parent = bundle.parentId ? nodes[bundle.parentId] : undefined;
+          if (parent) {
+            const children = parent.children.filter((childId) => childId !== bundle.deletedRootId);
+            children.splice(bundle.positionInParent, 0, bundle.deletedRootId);
+            nodes[bundle.parentId] = { ...parent, children };
+          }
+          for (const plan of bundle.plans) {
+            plans[plan.id] = plan;
+          }
+          for (const certification of bundle.certifications) {
+            certifications[certification.id] = certification;
+          }
+          for (const link of bundle.codexLinks) {
+            codexLinks[link.id] = link;
+          }
+          for (const ref of bundle.clearedRefs) {
+            const refNode = nodes[ref.nodeId];
+            if (refNode) {
+              nodes[ref.nodeId] = { ...refNode, [ref.field]: ref.value };
+            }
+          }
+        }
+        break;
+      }
+
+      case "move": {
+        const nodeId = record.resolvedTargetNodeId;
+        if (nodeId && record.previousParentId !== undefined && record.previousPosition !== undefined) {
+          for (const [currentId, node] of Object.entries(nodes)) {
+            if (node.children.includes(nodeId)) {
+              nodes[currentId] = {
+                ...node,
+                children: node.children.filter((childId) => childId !== nodeId),
+              };
+            }
+          }
+          const parent = nodes[record.previousParentId];
+          if (parent) {
+            const children = [...parent.children];
+            children.splice(record.previousPosition, 0, nodeId);
+            nodes[record.previousParentId] = { ...parent, children };
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  for (const staled of journal.cascadeUndo.staledNodes) {
+    const staledNode = nodes[staled.nodeId];
+    if (staledNode) {
+      nodes[staled.nodeId] = {
+        ...staledNode,
+        synopsis: { ...staledNode.synopsis, reviewState: staled.priorReviewState },
+        version: staled.priorVersion,
+      };
+    }
+  }
+  for (const staled of journal.cascadeUndo.staledPlans) {
+    const plan = plans[staled.planId];
+    if (plan) {
+      plans[staled.planId] = { ...plan, status: staled.priorStatus };
+    }
+  }
+  for (const impactId of journal.cascadeUndo.addedImpactIds) {
+    delete proposalImpacts[impactId];
+  }
+
+  const restoredItems: OutlinerProposalItem[] = proposal.items.map((item) => {
+    const priorStatus = journal.priorItemStatuses[item.id] ?? item.status;
+    const nextItem: OutlinerProposalItem = { ...item, status: priorStatus };
+    delete nextItem.appliedAt;
+    return nextItem;
+  });
+
+  const remainingJournals = Object.fromEntries(
+    Object.entries(document.transactionJournals).filter(([id]) => id !== journalId),
+  );
+  const updatedProposal: OutlinerProposal = {
+    ...proposal,
+    resolution: "reverted",
+    items: restoredItems,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes,
+        plans,
+        certifications,
+        codexLinks,
+        proposalImpacts,
+        proposals: { ...document.proposals, [proposalId]: updatedProposal },
+        transactionJournals: remainingJournals,
+      },
+      now,
+    ),
+  );
+}

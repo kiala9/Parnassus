@@ -4,7 +4,7 @@ import type { DraftProposal, OutlineDocument } from "@muses/writing-contracts";
 
 import { createEmptyOutlineDocument } from "./outline-defaults.js";
 import { addPlan, createNode } from "./outline-manager.js";
-import { addProposal, applyProposalItems, cascadeMarkStale, resolveProposal } from "./outline-proposals.js";
+import { addProposal, applyProposalItems, cascadeMarkStale, resolveProposal, revertProposal } from "./outline-proposals.js";
 
 function makeChapterInput(title: string, pipelineChapter?: number) {
   return {
@@ -945,5 +945,100 @@ describe("applyProposalItems", () => {
 
     const result = applyProposalItems(doc, proposalId, [itemId], doc.version);
     expect(result.results[0].status).toBe("conflict");
+  });
+});
+
+describe("revertProposal", () => {
+  it("restores document outline content after create apply", () => {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [{
+        agentItemId: "a1",
+        kind: "create",
+        patch: {
+          type: "volume",
+          title: "Vol 1",
+          synopsis: { synopsisTemplate: "volume-default", summary: "", beats: [], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: "ai_draft" },
+          contentStatus: "planned",
+          provenance: { source: "outliner" },
+          children: [],
+          wordCount: 0,
+        },
+        reason: "r",
+        destructive: false,
+        dependsOn: [],
+      }],
+    };
+    doc = addProposal(doc, draft, "cold-start", doc.version);
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+    const applied = applyProposalItems(doc, proposalId, [itemId], doc.version);
+    const nodeCountAfterApply = Object.keys(applied.document.nodes).length;
+
+    const reverted = revertProposal(applied.document, proposalId, applied.document.version);
+
+    expect(Object.keys(reverted.nodes).length).toBe(nodeCountAfterApply - 1);
+    expect(reverted.proposals[proposalId].resolution).toBe("reverted");
+    expect(Object.keys(reverted.transactionJournals)).toHaveLength(0);
+    expectValidDocument(reverted);
+  });
+
+  it("refuses revert when version has advanced", () => {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [{ agentItemId: "a1", kind: "create", patch: { type: "volume", title: "V", synopsis: { synopsisTemplate: "volume-default", summary: "", beats: [], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: "ai_draft" }, contentStatus: "planned", provenance: { source: "outliner" }, children: [], wordCount: 0 }, reason: "r", destructive: false, dependsOn: [] }],
+    };
+    doc = addProposal(doc, draft, "cold-start", doc.version);
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+    const applied = applyProposalItems(doc, proposalId, [itemId], doc.version);
+
+    const mutated = { ...applied.document, version: applied.document.version + 1 };
+
+    expect(() => revertProposal(mutated, proposalId, mutated.version)).toThrow("后续改动");
+  });
+
+  it("reverts cascade side effects", () => {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+    doc = createNode(doc, doc.rootId, {
+      type: "volume",
+      version: 0,
+      title: "Vol",
+      synopsis: { synopsisTemplate: "volume-default", summary: "", beats: [], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: "human_draft" },
+      contentStatus: "planned",
+      provenance: { source: "human" },
+      children: [],
+      wordCount: 0,
+    });
+    const volId = Object.values(doc.nodes).find((node) => node.type === "volume")?.id;
+    if (!volId) {
+      throw new Error("Expected volume");
+    }
+    doc = createNode(doc, volId, makeChapterInput("Ch1", 1));
+    const ch1Id = getOnlyChapterId(doc);
+    doc = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        [ch1Id]: {
+          ...doc.nodes[ch1Id],
+          synopsis: { ...doc.nodes[ch1Id].synopsis, reviewState: "ai_draft" },
+        },
+      },
+    };
+
+    const draft: DraftProposal = {
+      items: [{ agentItemId: "a1", kind: "update", targetNodeId: volId, patch: { synopsis: { summary: "updated" } }, reason: "r", destructive: false, dependsOn: [] }],
+    };
+    doc = addProposal(doc, draft, "restructure", doc.version);
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+
+    const applied = applyProposalItems(doc, proposalId, [itemId], doc.version);
+    expect(applied.document.nodes[ch1Id].synopsis.reviewState).toBe("stale");
+
+    const reverted = revertProposal(applied.document, proposalId, applied.document.version);
+    expect(reverted.nodes[ch1Id].synopsis.reviewState).toBe("ai_draft");
+    expect(Object.keys(reverted.proposalImpacts)).toHaveLength(0);
   });
 });
