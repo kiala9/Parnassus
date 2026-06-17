@@ -3,7 +3,7 @@ import { OutlineDocumentSchema } from "@muses/writing-contracts";
 import type { DraftProposal, OutlineDocument } from "@muses/writing-contracts";
 
 import { createEmptyOutlineDocument } from "./outline-defaults.js";
-import { addPlan, createNode } from "./outline-manager.js";
+import { addPlan, certifySynopsis, createNode } from "./outline-manager.js";
 import {
   acknowledgeImpact,
   addProposal,
@@ -1165,5 +1165,97 @@ describe("pruneResolvedProposals", () => {
 
     expect(pruned.proposals.p1).toBeUndefined();
     expect(pruned.proposalImpacts.imp1).toBeUndefined();
+  });
+});
+
+describe("E2E proposal lifecycle", () => {
+  it("cold-start -> apply -> revert -> re-apply -> certify -> verify Pipeline gate", () => {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+
+    const draft: DraftProposal = {
+      items: [{
+        agentItemId: "a1",
+        kind: "create",
+        patch: {
+          type: "volume",
+          title: "Vol 1",
+          synopsis: {
+            synopsisTemplate: "volume-default",
+            summary: "First volume",
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: "ai_draft",
+          },
+          contentStatus: "planned",
+          provenance: { source: "outliner" },
+          children: [],
+          wordCount: 0,
+        },
+        reason: "cold start",
+        destructive: false,
+        dependsOn: [],
+      }],
+    };
+    doc = addProposal(doc, draft, "cold-start", doc.version);
+    expectValidDocument(doc);
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+
+    const applied = applyProposalItems(doc, proposalId, [itemId], doc.version);
+    expect(applied.results[0].status).toBe("applied");
+    const createdNodeId = Object.values(applied.document.transactionJournals)[0].itemRecords[0].createdNodeId;
+    if (!createdNodeId) {
+      throw new Error("Expected created node id in transaction journal");
+    }
+    expect(applied.document.nodes[createdNodeId]).toBeDefined();
+    expectValidDocument(applied.document);
+
+    const reverted = revertProposal(applied.document, proposalId, applied.document.version);
+    expect(reverted.nodes[createdNodeId]).toBeUndefined();
+    expect(reverted.proposals[proposalId].resolution).toBe("reverted");
+    expectValidDocument(reverted);
+
+    const draft2: DraftProposal = {
+      items: [{
+        agentItemId: "b1",
+        kind: "create",
+        patch: {
+          type: "volume",
+          title: "Vol 1 v2",
+          synopsis: {
+            synopsisTemplate: "volume-default",
+            summary: "Revised",
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: "ai_draft",
+          },
+          contentStatus: "planned",
+          provenance: { source: "outliner" },
+          children: [],
+          wordCount: 0,
+        },
+        reason: "retry",
+        destructive: false,
+        dependsOn: [],
+      }],
+    };
+    let doc2 = addProposal(reverted, draft2, "cold-start", reverted.version);
+    expectValidDocument(doc2);
+    const p2Id = Object.keys(doc2.proposals).find((id) => id !== proposalId);
+    if (!p2Id) {
+      throw new Error("Expected second proposal");
+    }
+    const i2Id = doc2.proposals[p2Id].items[0].id;
+    const applied2 = applyProposalItems(doc2, p2Id, [i2Id], doc2.version);
+    const newVolId = Object.values(applied2.document.transactionJournals)
+      .find((journal) => journal.proposalId === p2Id)?.itemRecords[0].createdNodeId;
+    if (!newVolId) {
+      throw new Error("Expected second created node id in transaction journal");
+    }
+    expectValidDocument(applied2.document);
+
+    const certified = certifySynopsis(applied2.document, newVolId, "user");
+    expect(certified.nodes[newVolId].synopsis.reviewState).toBe("certified");
+    expectValidDocument(certified);
   });
 });
