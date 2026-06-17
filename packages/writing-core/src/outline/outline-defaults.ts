@@ -72,6 +72,8 @@ export function createEmptyOutlineDocument(bookId: string, bookTitle: string): O
     plans: {},
     certifications: {},
     proposals: {},
+    transactionJournals: {},
+    proposalImpacts: {},
     codexLinks: {},
     synopsisTemplates: cloneBuiltinTemplates(),
     createdAt: now,

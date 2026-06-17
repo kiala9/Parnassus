@@ -23,7 +23,7 @@ export type OutlineNodePatch = Partial<
   >
 >;
 
-function timestampAfter(...references: Array<string | undefined>): string {
+export function timestampAfter(...references: Array<string | undefined>): string {
   const now = new Date();
   const latestReference = references.reduce<number>((latest, reference) => {
     if (!reference) {
@@ -41,11 +41,11 @@ function timestampAfter(...references: Array<string | undefined>): string {
   return now.toISOString();
 }
 
-function validate(document: OutlineDocument): OutlineDocument {
+export function validate(document: OutlineDocument): OutlineDocument {
   return OutlineDocumentSchema.parse(document);
 }
 
-function stamp(document: OutlineDocument, updatedAt?: string): OutlineDocument {
+export function stamp(document: OutlineDocument, updatedAt?: string): OutlineDocument {
   return {
     ...document,
     version: document.version + 1,
@@ -61,7 +61,7 @@ function insertChild(children: string[], childId: string, position?: number): st
   return [...children.slice(0, position), childId, ...children.slice(position)];
 }
 
-function collectSubtreeIds(document: OutlineDocument, nodeId: string): Set<string> {
+export function collectSubtreeIds(document: OutlineDocument, nodeId: string): Set<string> {
   const ids = new Set<string>();
   const visit = (currentId: string): void => {
     if (ids.has(currentId)) {
@@ -161,6 +161,46 @@ export function createNode(
   );
 }
 
+/** @internal Used by outline-proposals.ts applyProposalItems for in-memory folds. */
+export function createNodeRaw(
+  document: OutlineDocument,
+  parentId: string,
+  input: Omit<OutlineNode, "id" | "createdAt" | "updatedAt">,
+  now: string,
+  position?: number,
+): { document: OutlineDocument; nodeId: string } {
+  const parent = document.nodes[parentId];
+  if (!parent) {
+    throw new Error(`Parent node not found: ${parentId}`);
+  }
+
+  const nodeId = randomUUID();
+  const node: OutlineNode = {
+    ...input,
+    id: nodeId,
+    children: [...input.children],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const updatedParent: OutlineNode = {
+    ...parent,
+    children: insertChild(parent.children, nodeId, position),
+    updatedAt: now,
+  };
+
+  return {
+    document: {
+      ...document,
+      nodes: {
+        ...document.nodes,
+        [parentId]: updatedParent,
+        [nodeId]: node,
+      },
+    },
+    nodeId,
+  };
+}
+
 export function updateNode(
   document: OutlineDocument,
   nodeId: string,
@@ -211,6 +251,54 @@ export function updateNode(
       now,
     ),
   );
+}
+
+/** @internal Used by outline-proposals.ts applyProposalItems for in-memory folds. */
+export function updateNodeRaw(
+  document: OutlineDocument,
+  nodeId: string,
+  patch: OutlineNodePatch,
+  now: string,
+): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const updatedNode: OutlineNode = {
+    ...node,
+    version: node.version + 1,
+    updatedAt: now,
+  };
+  if (patch.title !== undefined) {
+    updatedNode.title = patch.title;
+  }
+  if (patch.contentStatus !== undefined) {
+    updatedNode.contentStatus = patch.contentStatus;
+  }
+  if (patch.wordCount !== undefined) {
+    updatedNode.wordCount = patch.wordCount;
+  }
+  if ("label" in patch) {
+    updatedNode.label = patch.label;
+  }
+  if ("pipelineChapter" in patch) {
+    updatedNode.pipelineChapter = patch.pipelineChapter;
+  }
+  if ("activePlanId" in patch) {
+    updatedNode.activePlanId = patch.activePlanId;
+  }
+  if ("latestCertificationId" in patch) {
+    updatedNode.latestCertificationId = patch.latestCertificationId;
+  }
+
+  return {
+    ...document,
+    nodes: {
+      ...document.nodes,
+      [nodeId]: updatedNode,
+    },
+  };
 }
 
 export function deleteNode(document: OutlineDocument, nodeId: string): OutlineDocument {
@@ -279,6 +367,69 @@ export function deleteNode(document: OutlineDocument, nodeId: string): OutlineDo
   );
 }
 
+/** @internal Used by outline-proposals.ts applyProposalItems for in-memory folds. */
+export function deleteNodeRaw(document: OutlineDocument, nodeId: string, now: string): OutlineDocument {
+  if (nodeId === document.rootId) {
+    throw new Error("Cannot delete root node");
+  }
+
+  if (!document.nodes[nodeId]) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const deletedIds = collectSubtreeIds(document, nodeId);
+  const removedPlanIds = new Set(
+    Object.entries(document.plans)
+      .filter(([, plan]) => deletedIds.has(plan.nodeId))
+      .map(([planId]) => planId),
+  );
+  const removedCertificationIds = new Set(
+    Object.entries(document.certifications)
+      .filter(([, certification]) => deletedIds.has(certification.nodeId))
+      .map(([certificationId]) => certificationId),
+  );
+  const nodes = Object.fromEntries(
+    Object.entries(document.nodes)
+      .filter(([id]) => !deletedIds.has(id))
+      .map(([id, node]) => {
+        const nextChildren = node.children.filter((childId) => !deletedIds.has(childId));
+        const nextNode: OutlineNode = {
+          ...node,
+          children: nextChildren,
+          ...(nextChildren.length !== node.children.length ? { updatedAt: now } : {}),
+        };
+        if (nextNode.activePlanId && removedPlanIds.has(nextNode.activePlanId)) {
+          delete nextNode.activePlanId;
+        }
+        if (
+          nextNode.latestCertificationId &&
+          removedCertificationIds.has(nextNode.latestCertificationId)
+        ) {
+          delete nextNode.latestCertificationId;
+        }
+
+        return [id, nextNode];
+      }),
+  );
+  const plans = Object.fromEntries(
+    Object.entries(document.plans).filter(([, plan]) => !deletedIds.has(plan.nodeId)),
+  );
+  const certifications = Object.fromEntries(
+    Object.entries(document.certifications).filter(([, certification]) => !deletedIds.has(certification.nodeId)),
+  );
+  const codexLinks = Object.fromEntries(
+    Object.entries(document.codexLinks).filter(([, link]) => !deletedIds.has(link.nodeId)),
+  );
+
+  return {
+    ...document,
+    nodes,
+    plans,
+    certifications,
+    codexLinks,
+  };
+}
+
 export function moveNode(
   document: OutlineDocument,
   nodeId: string,
@@ -333,6 +484,62 @@ export function moveNode(
       now,
     ),
   );
+}
+
+/** @internal Used by outline-proposals.ts applyProposalItems for in-memory folds. */
+export function moveNodeRaw(
+  document: OutlineDocument,
+  nodeId: string,
+  newParentId: string,
+  now: string,
+  position?: number,
+): OutlineDocument {
+  if (nodeId === document.rootId) {
+    throw new Error("Cannot move root node");
+  }
+
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const newParent = document.nodes[newParentId];
+  if (!newParent) {
+    throw new Error(`Parent node not found: ${newParentId}`);
+  }
+
+  const nodes: Record<string, OutlineNode> = Object.fromEntries(
+    Object.entries(document.nodes).map(([id, currentNode]) => {
+      const nextChildren = currentNode.children.filter((childId) => childId !== nodeId);
+      return [
+        id,
+        {
+          ...currentNode,
+          children: nextChildren,
+          ...(nextChildren.length !== currentNode.children.length ? { updatedAt: now } : {}),
+        },
+      ];
+    }),
+  );
+  const parentAfterRemoval = nodes[newParentId];
+  if (!parentAfterRemoval) {
+    throw new Error(`Parent node not found: ${newParentId}`);
+  }
+
+  nodes[newParentId] = {
+    ...parentAfterRemoval,
+    children: insertChild(parentAfterRemoval.children, nodeId, position),
+    updatedAt: now,
+  };
+  nodes[nodeId] = {
+    ...node,
+    updatedAt: now,
+  };
+
+  return {
+    ...document,
+    nodes,
+  };
 }
 
 export function reorderChildren(
