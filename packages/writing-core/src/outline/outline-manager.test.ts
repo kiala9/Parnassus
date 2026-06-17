@@ -10,6 +10,7 @@ import {
   getNode,
   moveNode,
   reorderChildren,
+  certifySynopsis,
   updateNode,
 } from "./outline-manager.js";
 import type { OutlineDocument, OutlineNode } from "@muses/writing-contracts";
@@ -314,5 +315,46 @@ describe("OutlineManager CRUD", () => {
     expect(() => updateNode(withSecond, second.id, { pipelineChapter: 1 })).toThrow(
       /pipelineChapter 1 must be unique/,
     );
+  });
+});
+
+describe("certifySynopsis impact clearing", () => {
+  it("clears proposalImpacts for the certified node", () => {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+    doc = createNode(doc, doc.rootId, makeChapterInput("Ch1", 1));
+    const chapter = getChildren(doc, doc.rootId).find((node) => node.type === "chapter");
+    if (!chapter) {
+      throw new Error("Expected chapter");
+    }
+
+    doc = {
+      ...doc,
+      proposalImpacts: {
+        "impact-1": {
+          id: "impact-1",
+          sourceProposalId: "p1",
+          sourceNodeId: "src1",
+          affectedNodeId: chapter.id,
+          severity: "needs-review",
+          reason: "test",
+          createdAt: new Date().toISOString(),
+        },
+        "impact-2": {
+          id: "impact-2",
+          sourceProposalId: "p1",
+          sourceNodeId: "src1",
+          affectedNodeId: "other-node",
+          severity: "needs-review",
+          reason: "test",
+          createdAt: new Date().toISOString(),
+        },
+      },
+    };
+
+    const updated = certifySynopsis(doc, chapter.id, "user");
+
+    expect(updated.proposalImpacts["impact-1"]).toBeUndefined();
+    expect(updated.proposalImpacts["impact-2"]).toBeDefined();
+    expectValidDocument(updated);
   });
 });

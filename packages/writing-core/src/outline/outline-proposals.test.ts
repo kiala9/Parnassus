@@ -4,7 +4,15 @@ import type { DraftProposal, OutlineDocument } from "@muses/writing-contracts";
 
 import { createEmptyOutlineDocument } from "./outline-defaults.js";
 import { addPlan, createNode } from "./outline-manager.js";
-import { addProposal, applyProposalItems, cascadeMarkStale, resolveProposal, revertProposal } from "./outline-proposals.js";
+import {
+  acknowledgeImpact,
+  addProposal,
+  applyProposalItems,
+  cascadeMarkStale,
+  pruneResolvedProposals,
+  resolveProposal,
+  revertProposal,
+} from "./outline-proposals.js";
 
 function makeChapterInput(title: string, pipelineChapter?: number) {
   return {
@@ -1040,5 +1048,122 @@ describe("revertProposal", () => {
     const reverted = revertProposal(applied.document, proposalId, applied.document.version);
     expect(reverted.nodes[ch1Id].synopsis.reviewState).toBe("ai_draft");
     expect(Object.keys(reverted.proposalImpacts)).toHaveLength(0);
+  });
+});
+
+describe("pruneResolvedProposals", () => {
+  it("prunes rejected proposals immediately", () => {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [{ agentItemId: "a1", kind: "create", patch: {}, reason: "r", destructive: false, dependsOn: [] }],
+    };
+    doc = addProposal(doc, draft, "cold-start", doc.version);
+    const proposalId = Object.keys(doc.proposals)[0];
+    doc = resolveProposal(doc, proposalId, "rejected", doc.version);
+
+    const pruned = pruneResolvedProposals(doc);
+
+    expect(pruned.proposals[proposalId]).toBeUndefined();
+  });
+
+  it("does NOT prune proposals with active transaction journals", () => {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [{
+        agentItemId: "a1",
+        kind: "create",
+        patch: {
+          type: "volume",
+          title: "V",
+          synopsis: { synopsisTemplate: "volume-default", summary: "", beats: [], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: "ai_draft" },
+          contentStatus: "planned",
+          provenance: { source: "outliner" },
+          children: [],
+          wordCount: 0,
+        },
+        reason: "r",
+        destructive: false,
+        dependsOn: [],
+      }],
+    };
+    doc = addProposal(doc, draft, "cold-start", doc.version);
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+    const applied = applyProposalItems(doc, proposalId, [itemId], doc.version);
+
+    const pruned = pruneResolvedProposals(applied.document);
+
+    expect(pruned.proposals[proposalId]).toBeDefined();
+  });
+
+  it("does NOT prune proposals with unreviewed impacts", () => {
+    const now = new Date().toISOString();
+    const doc = {
+      ...createEmptyOutlineDocument("book-1", "Test Book"),
+      proposals: {
+        p1: {
+          id: "p1",
+          status: "resolved" as const,
+          resolution: "accepted" as const,
+          mode: "cold-start" as const,
+          baseDocumentVersion: 0,
+          items: [],
+          usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+          createdAt: now,
+          resolvedAt: now,
+        },
+      },
+      proposalImpacts: {
+        imp1: {
+          id: "imp1",
+          sourceProposalId: "p1",
+          sourceNodeId: "s1",
+          affectedNodeId: "a1",
+          severity: "needs-review" as const,
+          reason: "test",
+          createdAt: now,
+        },
+      },
+    } satisfies OutlineDocument;
+
+    const pruned = pruneResolvedProposals(doc);
+    expect(pruned.proposals.p1).toBeDefined();
+  });
+
+  it("acknowledges an impact and then prunes accepted proposal", () => {
+    const now = new Date().toISOString();
+    let doc = {
+      ...createEmptyOutlineDocument("book-1", "Test Book"),
+      proposals: {
+        p1: {
+          id: "p1",
+          status: "resolved" as const,
+          resolution: "accepted" as const,
+          mode: "cold-start" as const,
+          baseDocumentVersion: 0,
+          items: [],
+          usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+          createdAt: now,
+          resolvedAt: now,
+        },
+      },
+      proposalImpacts: {
+        imp1: {
+          id: "imp1",
+          sourceProposalId: "p1",
+          sourceNodeId: "s1",
+          affectedNodeId: "a1",
+          severity: "needs-review" as const,
+          reason: "test",
+          createdAt: now,
+        },
+      },
+    } satisfies OutlineDocument;
+
+    doc = acknowledgeImpact(doc, "imp1", doc.version);
+    const pruned = pruneResolvedProposals(doc);
+
+    expect(pruned.proposals.p1).toBeUndefined();
+    expect(pruned.proposalImpacts.imp1).toBeUndefined();
   });
 });

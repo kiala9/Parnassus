@@ -1045,3 +1045,83 @@ export function revertProposal(
     ),
   );
 }
+
+export function acknowledgeImpact(
+  document: OutlineDocument,
+  impactId: string,
+  expectedVersion: number,
+): OutlineDocument {
+  if (document.version !== expectedVersion) {
+    throw new Error(`Version mismatch: expected ${expectedVersion}, got ${document.version}`);
+  }
+
+  const impact = document.proposalImpacts[impactId];
+  if (!impact) {
+    throw new Error(`Proposal impact not found: ${impactId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt);
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        proposalImpacts: {
+          ...document.proposalImpacts,
+          [impactId]: {
+            ...impact,
+            reviewedAt: now,
+          },
+        },
+      },
+      now,
+    ),
+  );
+}
+
+export function pruneResolvedProposals(document: OutlineDocument): OutlineDocument {
+  const activeJournalProposalIds = new Set(
+    Object.values(document.transactionJournals).map((journal) => journal.proposalId),
+  );
+  const proposalsWithUnreviewedImpacts = new Set(
+    Object.values(document.proposalImpacts)
+      .filter((impact) => impact.reviewedAt === undefined)
+      .map((impact) => impact.sourceProposalId),
+  );
+  const prunedProposalIds = new Set<string>();
+
+  for (const [proposalId, proposal] of Object.entries(document.proposals)) {
+    if (proposal.status !== "resolved" || activeJournalProposalIds.has(proposalId)) {
+      continue;
+    }
+
+    if (proposal.resolution === "accepted" && proposalsWithUnreviewedImpacts.has(proposalId)) {
+      continue;
+    }
+
+    prunedProposalIds.add(proposalId);
+  }
+
+  if (prunedProposalIds.size === 0) {
+    return document;
+  }
+
+  const proposals = Object.fromEntries(
+    Object.entries(document.proposals).filter(([proposalId]) => !prunedProposalIds.has(proposalId)),
+  );
+  const proposalImpacts = Object.fromEntries(
+    Object.entries(document.proposalImpacts).filter(([, impact]) => !prunedProposalIds.has(impact.sourceProposalId)),
+  );
+  const now = timestampAfter(document.updatedAt);
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        proposals,
+        proposalImpacts,
+      },
+      now,
+    ),
+  );
+}

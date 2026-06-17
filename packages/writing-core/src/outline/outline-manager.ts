@@ -704,6 +704,9 @@ export function certifySynopsis(
     latestCertificationId: certificationId,
     updatedAt: now,
   };
+  const proposalImpacts = Object.fromEntries(
+    Object.entries(document.proposalImpacts).filter(([, impact]) => impact.affectedNodeId !== nodeId),
+  );
 
   return validate(
     stamp(
@@ -717,6 +720,7 @@ export function certifySynopsis(
           ...document.certifications,
           [certificationId]: certification,
         },
+        proposalImpacts,
       },
       now,
     ),

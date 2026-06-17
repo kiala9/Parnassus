@@ -4,9 +4,11 @@ export { convertStagedOutlineToPlan, migrateFromLegacy } from "./outline-migrati
 export { loadOutline, saveOutline, repairChapterWordCounts } from "./outline-store.js";
 export { createEmptyScratchpad, loadScratchpad, saveScratchpad } from "./scratchpad-store.js";
 export {
+  acknowledgeImpact,
   addProposal,
   applyProposalItems,
   cascadeMarkStale,
+  pruneResolvedProposals,
   resolveProposal,
   revertProposal,
 } from "./outline-proposals.js";
