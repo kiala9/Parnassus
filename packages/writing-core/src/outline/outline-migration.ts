@@ -182,12 +182,36 @@ async function readLegacyChapterMetadata(chapterPath: string): Promise<LegacyCha
   }
 }
 
-async function hasChapterText(chapterPath: string): Promise<boolean> {
+async function readChapterText(chapterPath: string): Promise<string | null> {
   try {
-    return (await stat(join(chapterPath, "text.md"))).isFile();
+    const textPath = join(chapterPath, "text.md");
+    const info = await stat(textPath);
+    if (!info.isFile()) {
+      return null;
+    }
+    return await readFile(textPath, "utf-8");
   } catch {
-    return false;
+    return null;
   }
+}
+
+// Legacy chapters predate the typed wordCount field, so meta.json may
+// omit it entirely or carry a corrupt value (negative, string, float).
+// When that happens and text.md is present, derive the count from the
+// prose body: iterate by Unicode code point, drop whitespace +
+// punctuation + symbols + format/control chars, count what remains.
+// CJK ideographs, Latin letters, and digits all count once each.
+// \p{Cf} / \p{Cc} are added beyond the spec's literal "whitespace and
+// punctuation/symbols" because they're invisible by definition — a BOM,
+// ZWJ in an emoji sequence, or stray control byte should not inflate a
+// human-facing word count.
+function countLegacyChapterWords(text: string): number {
+  const skip = /[\s\p{P}\p{S}\p{Cf}\p{Cc}]/u;
+  let count = 0;
+  for (const ch of text) {
+    if (!skip.test(ch)) count++;
+  }
+  return count;
 }
 
 async function readLegacyChapters(bookRoot: string): Promise<LegacyChapterEntry[]> {
@@ -216,12 +240,23 @@ async function readLegacyChapters(bookRoot: string): Promise<LegacyChapterEntry[
 
     const absPath = join(chaptersDir, entry.name);
     const metadata = await readLegacyChapterMetadata(absPath);
+    const text = await readChapterText(absPath);
+    const hasText = text !== null;
+    // Authoritative source: a valid meta.json wordCount. If meta lacks
+    // one (legacy/corrupt shape) but text.md exists, derive the count
+    // from the prose body. If neither is present the downstream node
+    // builder zeroes wordCount via the !hasText branch.
+    const derivedWordCount = text !== null ? countLegacyChapterWords(text) : undefined;
+    const effectiveWordCount = metadata.wordCount ?? derivedWordCount;
     chapterEntries.push({
       chapter,
       dirName: entry.name,
       absPath,
-      metadata,
-      hasText: await hasChapterText(absPath),
+      metadata: {
+        ...metadata,
+        ...(effectiveWordCount !== undefined ? { wordCount: effectiveWordCount } : {}),
+      },
+      hasText,
     });
   }
 

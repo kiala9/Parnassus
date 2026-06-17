@@ -97,6 +97,179 @@ describe("migrateFromLegacy", () => {
     expect(chapterWithText.wordCount).toBe(3000);
   });
 
+  // bela #368 / Fix A: legacy chapters where meta.json lacks a valid
+  // wordCount used to migrate as "completed" but wordCount 0. Repair
+  // path: when text.md exists, derive wordCount as the Unicode
+  // code-point count of the body after stripping whitespace and
+  // punctuation/symbols. Chinese characters count as chars; Latin
+  // letters and digits also count.
+  it("derives wordCount from text.md when meta.json wordCount is missing (Chinese + ASCII)", async () => {
+    const chaptersDir = join(tempDir, ".swarm", "chapters");
+    await mkdir(join(chaptersDir, "0001"), { recursive: true });
+    await writeFile(
+      join(chaptersDir, "0001", "meta.json"),
+      JSON.stringify({ title: "Legacy Chapter" }),
+    );
+    // 「他笑了。」 Hello, 世界！\n42
+    // After stripping whitespace + CJK/ASCII punctuation:
+    //   他 笑 了 H e l l o 世 界 4 2  → 12 code points
+    await writeFile(
+      join(chaptersDir, "0001", "text.md"),
+      "「他笑了。」 Hello, 世界！\n42",
+    );
+
+    const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", []);
+    const [chapter] = getChapters(document);
+
+    expect(chapter.contentStatus).toBe("completed");
+    expect(chapter.wordCount).toBe(12);
+  });
+
+  it("prefers a valid meta.json wordCount over the derived count from text.md", async () => {
+    const chaptersDir = join(tempDir, ".swarm", "chapters");
+    await mkdir(join(chaptersDir, "0001"), { recursive: true });
+    await writeFile(
+      join(chaptersDir, "0001", "meta.json"),
+      JSON.stringify({ wordCount: 9999 }),
+    );
+    // text.md body has only 12 countable code points, but meta wins.
+    await writeFile(
+      join(chaptersDir, "0001", "text.md"),
+      "「他笑了。」 Hello, 世界！\n42",
+    );
+
+    const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", []);
+    const [chapter] = getChapters(document);
+
+    expect(chapter.contentStatus).toBe("completed");
+    expect(chapter.wordCount).toBe(9999);
+  });
+
+  it("falls back to the derived wordCount when meta.json wordCount is invalid", async () => {
+    const chaptersDir = join(tempDir, ".swarm", "chapters");
+    await mkdir(join(chaptersDir, "0001"), { recursive: true });
+    // Existing meta loader rejects non-integer / negative wordCount and
+    // drops it; derivation should kick in for these corrupt legacy
+    // shapes when text.md is present.
+    await writeFile(
+      join(chaptersDir, "0001", "meta.json"),
+      JSON.stringify({ wordCount: "not a number" }),
+    );
+    await writeFile(
+      join(chaptersDir, "0001", "text.md"),
+      "「他笑了。」 Hello, 世界！\n42",
+    );
+
+    const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", []);
+    const [chapter] = getChapters(document);
+
+    expect(chapter.contentStatus).toBe("completed");
+    expect(chapter.wordCount).toBe(12);
+  });
+
+  it("stays planned with wordCount 0 when text.md is absent even if meta lacks wordCount", async () => {
+    const chaptersDir = join(tempDir, ".swarm", "chapters");
+    await mkdir(join(chaptersDir, "0001"), { recursive: true });
+    await writeFile(
+      join(chaptersDir, "0001", "meta.json"),
+      JSON.stringify({ title: "Planned only" }),
+    );
+
+    const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", []);
+    const [chapter] = getChapters(document);
+
+    expect(chapter.contentStatus).toBe("planned");
+    expect(chapter.wordCount).toBe(0);
+  });
+
+  // pre-review finding: meta.wordCount rejection branches beyond the
+  // "string" shape (negative ints, floats) also need to fall back to
+  // the derived count. Pin both so future relaxation of the gate
+  // doesn't silently break the fallback.
+  it("falls back to derived wordCount when meta.json wordCount is a negative integer", async () => {
+    const chaptersDir = join(tempDir, ".swarm", "chapters");
+    await mkdir(join(chaptersDir, "0001"), { recursive: true });
+    await writeFile(
+      join(chaptersDir, "0001", "meta.json"),
+      JSON.stringify({ wordCount: -5 }),
+    );
+    await writeFile(
+      join(chaptersDir, "0001", "text.md"),
+      "「他笑了。」 Hello, 世界！\n42",
+    );
+
+    const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", []);
+    const [chapter] = getChapters(document);
+
+    expect(chapter.wordCount).toBe(12);
+  });
+
+  it("falls back to derived wordCount when meta.json wordCount is a non-integer float", async () => {
+    const chaptersDir = join(tempDir, ".swarm", "chapters");
+    await mkdir(join(chaptersDir, "0001"), { recursive: true });
+    await writeFile(
+      join(chaptersDir, "0001", "meta.json"),
+      JSON.stringify({ wordCount: 1.5 }),
+    );
+    await writeFile(
+      join(chaptersDir, "0001", "text.md"),
+      "「他笑了。」 Hello, 世界！\n42",
+    );
+
+    const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", []);
+    const [chapter] = getChapters(document);
+
+    expect(chapter.wordCount).toBe(12);
+  });
+
+  // pre-review finding: pin behavior for whitespace/punctuation-only
+  // text.md (legacy artifact files). hasText is true so the chapter
+  // migrates as "completed", but the derived count is 0. Both facts
+  // are intentional.
+  it("derives wordCount 0 and marks completed for a whitespace-and-punctuation-only text.md", async () => {
+    const chaptersDir = join(tempDir, ".swarm", "chapters");
+    await mkdir(join(chaptersDir, "0001"), { recursive: true });
+    await writeFile(
+      join(chaptersDir, "0001", "meta.json"),
+      JSON.stringify({ title: "Whitespace only" }),
+    );
+    await writeFile(
+      join(chaptersDir, "0001", "text.md"),
+      "   \n\t——「」。！　  ",
+    );
+
+    const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", []);
+    const [chapter] = getChapters(document);
+
+    expect(chapter.contentStatus).toBe("completed");
+    expect(chapter.wordCount).toBe(0);
+  });
+
+  // pre-review finding: format chars (BOM, ZWJ) and stray control
+  // bytes are invisible by definition. The strip set covers them so
+  // they don't inflate a human-facing word count. (Variation
+  // selectors live in Mark Nonspacing per Unicode, not Format, so
+  // they are intentionally NOT stripped — the spec counts code
+  // points after removing only whitespace and punctuation/symbols.)
+  it("does not inflate derived wordCount with BOM / ZWJ / control chars", async () => {
+    const chaptersDir = join(tempDir, ".swarm", "chapters");
+    await mkdir(join(chaptersDir, "0001"), { recursive: true });
+    await writeFile(
+      join(chaptersDir, "0001", "meta.json"),
+      JSON.stringify({ title: "Mixed invisibles" }),
+    );
+    // BOM | 主 | 角 | ZWJ | 抵 | 达 | BEL. Visible CJK = 4.
+    await writeFile(
+      join(chaptersDir, "0001", "text.md"),
+      "﻿主角‍抵达",
+    );
+
+    const document = await migrateFromLegacy(tempDir, "book-1", "Test Book", []);
+    const [chapter] = getChapters(document);
+
+    expect(chapter.wordCount).toBe(4);
+  });
+
   it("rejects when the chapters path exists but is not a directory", async () => {
     await mkdir(join(tempDir, ".swarm"), { recursive: true });
     await writeFile(join(tempDir, ".swarm", "chapters"), "not a directory");
