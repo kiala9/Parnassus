@@ -112,6 +112,8 @@ describe('EditProposalHandlers', () => {
   let outlineSnapshotStore: OutlineSnapshotStore
   let doc: OutlineDocument
   let broadcasts: Array<{ channel: string; payload: unknown }>
+  let pipeline: { applyLiveBibleEdit: ReturnType<typeof vi.fn> }
+  let saveSeq: number
 
   beforeEach(() => {
     tmp = mkdtempSync(path.join(tmpdir(), 'muses-edit-proposal-ipc-'))
@@ -120,6 +122,8 @@ describe('EditProposalHandlers', () => {
     chapterSeam = new ChapterContentVersionStore({ rootDir: tmp })
     outlineSnapshotStore = OutlineSnapshotStore.load(tmp)
     doc = outlineDoc()
+    pipeline = { applyLiveBibleEdit: vi.fn() }
+    saveSeq = 100
     broadcasts = []
     wireEditProposalHandlers({
       ipcMain: ipcMain as never,
@@ -137,11 +141,16 @@ describe('EditProposalHandlers', () => {
         editProposalStore: store,
         chapterContentVersionStore: chapterSeam,
         outlineSnapshotStore,
+        pipeline,
       }),
       broadcast: (channel, payload) => broadcasts.push({ channel, payload }),
       now: () => '2026-06-19T00:02:00.000Z',
       createId: () => `proposal-${store.list().length + 1}`,
       createSegmentId: () => `segment-${store.list().length + 1}`,
+      nextSaveSeq: () => {
+        saveSeq += 1
+        return saveSeq
+      },
     })
   })
 
@@ -423,5 +432,166 @@ describe('EditProposalHandlers', () => {
 
     expect(store.read(proposal.id)?.segments[0]?.status).toBe('applied')
     expect(chapterSeam.currentVersion(1)).toBe(3)
+  })
+
+  it('applies a bible proposal to one section and preserves other fields', () => {
+    bookBibleDraftStore.write(tmp, finalBibleDraft(bibleContent({ roles: '旧角色', storyFrame: '原故事' })))
+    bookBibleDraftStore.markRevisionFinal(tmp, 1, 2)
+    const proposal = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'bible', section: 'roles' },
+      segments: [
+        { id: 'role-a', anchor: { before: '旧', oldText: '角色', after: '' }, newText: '人物' },
+        { id: 'role-b', anchor: { before: '', oldText: '旧', after: '角色' }, newText: '新' },
+      ],
+    }) as EditProposal
+
+    const applied = ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemIds: ['role-a'],
+    }) as EditProposal
+
+    const draft = bookBibleDraftStore.read(tmp, 1)!
+    const active = draft.revisions?.find((revision) => revision.version === 3)!
+    expect(active.content).toMatchObject({
+      storyFrame: '原故事',
+      volumeMap: '卷纲',
+      roles: '旧人物',
+      bookRules: '规则',
+      pendingHooks: '伏笔',
+    })
+    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledOnce()
+    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(active.content)
+    expect(applied).toMatchObject({
+      latestBibleRevision: 3,
+      lastAppliedHash: hashString('旧人物'),
+      segments: [
+        { id: 'role-a', status: 'applied', undo: { bibleRevision: 3 } },
+        { id: 'role-b', status: 'pending' },
+      ],
+    })
+    expect(broadcasts).toContainEqual({
+      channel: 'event:bookbible-live-edited',
+      payload: { bookId: 'book-1', revision: 3 },
+    })
+  })
+
+  it('rejects bible apply after an external live bible revision', () => {
+    bookBibleDraftStore.write(tmp, finalBibleDraft(bibleContent({ roles: '旧角色' })))
+    bookBibleDraftStore.markRevisionFinal(tmp, 1, 2)
+    const proposal = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'bible', section: 'roles' },
+      segments: [{ id: 'role-a', anchor: { before: '旧', oldText: '角色', after: '' }, newText: '人物' }],
+    }) as EditProposal
+    bookBibleDraftStore.writeWorkingSidecar(tmp, 1, {
+      baseRevision: 2,
+      content: bibleContent({ roles: '外部角色' }),
+      dirtyFields: ['roles'],
+      updatedAt: '2026-06-19T00:03:00.000Z',
+      clientSessionId: 'external',
+      saveSeq: 101,
+    })
+    bookBibleDraftStore.commitSidecar(tmp, 1, 'external', 'user-live-edit')
+
+    expect(() => ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemIds: ['role-a'],
+    })).toThrow(/bible revision changed/i)
+
+    expect(store.read(proposal.id)?.segments[0]?.status).toBe('pending')
+    expect(pipeline.applyLiveBibleEdit).not.toHaveBeenCalled()
+  })
+
+  it('persists bible conflicts while applying an independent selected segment', () => {
+    bookBibleDraftStore.write(tmp, finalBibleDraft(bibleContent({ roles: '甲旧乙甲旧乙丙旧二丁' })))
+    bookBibleDraftStore.markRevisionFinal(tmp, 1, 2)
+    const proposal = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'bible', section: 'roles' },
+      segments: [
+        { id: 'ambiguous', anchor: { before: '甲', oldText: '旧', after: '乙' }, newText: '新' },
+        { id: 'unique', anchor: { before: '丙', oldText: '旧二', after: '丁' }, newText: '新二' },
+      ],
+    }) as EditProposal
+
+    const applied = ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemIds: ['ambiguous', 'unique'],
+    }) as EditProposal
+
+    const draft = bookBibleDraftStore.read(tmp, 1)!
+    expect(draft.revisions?.find((revision) => revision.version === 3)?.content.roles).toBe('甲旧乙甲旧乙丙新二丁')
+    expect(applied.segments).toEqual([
+      expect.objectContaining({ id: 'ambiguous', status: 'conflict', reason: 'ambiguous-anchor' }),
+      expect.objectContaining({ id: 'unique', status: 'applied', undo: expect.any(Object) }),
+    ])
+  })
+
+  it('reverts one applied bible segment and preserves the other applied segment', () => {
+    bookBibleDraftStore.write(tmp, finalBibleDraft(bibleContent({ roles: '甲旧句乙旧句二丙' })))
+    bookBibleDraftStore.markRevisionFinal(tmp, 1, 2)
+    const proposal = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'bible', section: 'roles' },
+      segments: [
+        { id: 'role-a', anchor: { before: '甲', oldText: '旧句', after: '乙' }, newText: '新句' },
+        { id: 'role-b', anchor: { before: '乙', oldText: '旧句二', after: '丙' }, newText: '新句二' },
+      ],
+    }) as EditProposal
+    ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemIds: ['role-a', 'role-b'],
+    })
+
+    const reverted = ipcMain.invoke('edit-proposal:revert-item', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemId: 'role-a',
+    }) as EditProposal
+
+    const draft = bookBibleDraftStore.read(tmp, 1)!
+    expect(draft.revisions?.find((revision) => revision.version === 4)?.content.roles).toBe('甲旧句乙新句二丙')
+    expect(reverted.segments).toEqual([
+      expect.objectContaining({ id: 'role-a', status: 'reverted' }),
+      expect.objectContaining({ id: 'role-b', status: 'applied' }),
+    ])
+  })
+
+  it('rejects bible revert after any external live bible revision', () => {
+    bookBibleDraftStore.write(tmp, finalBibleDraft(bibleContent({ roles: '甲旧句乙' })))
+    bookBibleDraftStore.markRevisionFinal(tmp, 1, 2)
+    const proposal = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'bible', section: 'roles' },
+      segments: [{ id: 'role-a', anchor: { before: '甲', oldText: '旧句', after: '乙' }, newText: '新句' }],
+    }) as EditProposal
+    ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemIds: ['role-a'],
+    })
+    bookBibleDraftStore.writeWorkingSidecar(tmp, 1, {
+      baseRevision: 3,
+      content: bibleContent({ roles: '外部角色' }),
+      dirtyFields: ['roles'],
+      updatedAt: '2026-06-19T00:04:00.000Z',
+      clientSessionId: 'external',
+      saveSeq: 102,
+    })
+    bookBibleDraftStore.commitSidecar(tmp, 1, 'external', 'user-live-edit')
+
+    expect(() => ipcMain.invoke('edit-proposal:revert-item', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemId: 'role-a',
+    })).toThrow(/bible revision changed/i)
+
+    expect(store.read(proposal.id)?.segments[0]?.status).toBe('applied')
+    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledTimes(1)
   })
 })

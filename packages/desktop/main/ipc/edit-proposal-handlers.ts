@@ -20,7 +20,8 @@ import type {
   RendererEvents,
 } from '../../shared/ipc-contract.js'
 import type { ChapterContentVersionStore, OutlineSnapshotStore } from '@muses/writing-core'
-import { findDraftRevision, requireFinalBibleDraft } from '../sessions/live-bible-edit.js'
+import type { Pipeline } from '@muses/writing-core'
+import { commitLiveBibleEdit, findDraftRevision, requireFinalBibleDraft } from '../sessions/live-bible-edit.js'
 
 type Broadcast = <K extends keyof RendererEvents>(
   channel: K,
@@ -37,6 +38,7 @@ type CurrentBook = {
   editProposalStore: EditProposalStore
   chapterContentVersionStore: ChapterContentVersionStore
   outlineSnapshotStore: OutlineSnapshotStore
+  pipeline: Pick<Pipeline, 'applyLiveBibleEdit'>
 }
 
 type OutlineReadSeam = {
@@ -52,6 +54,7 @@ export interface EditProposalHandlersDeps {
   now?: () => string
   createId?: () => string
   createSegmentId?: () => string
+  nextSaveSeq?: () => number
 }
 
 export class EditProposalHandlers {
@@ -120,6 +123,12 @@ export class EditProposalHandlers {
   applyItems(input: IpcRequest['edit-proposal:apply-items']): IpcResponse['edit-proposal:apply-items'] {
     const current = this.currentBook(input.bookId)
     const existing = this.requireProposal(current, input.proposalId)
+    if (existing.target.kind === 'bible' && existing.baseRef.kind === 'bible') {
+      return this.applyBibleItems(current, input, existing as EditProposal & {
+        target: Extract<EditProposalTarget, { kind: 'bible' }>
+        baseRef: Extract<EditBaseRef, { kind: 'bible' }>
+      })
+    }
     if (existing.target.kind !== 'node' || existing.baseRef.kind !== 'node') {
       throw new Error('edit-proposal: apply-items node branch requires a node proposal')
     }
@@ -235,6 +244,12 @@ export class EditProposalHandlers {
   revertItem(input: IpcRequest['edit-proposal:revert-item']): IpcResponse['edit-proposal:revert-item'] {
     const current = this.currentBook(input.bookId)
     const existing = this.requireProposal(current, input.proposalId)
+    if (existing.target.kind === 'bible' && existing.baseRef.kind === 'bible') {
+      return this.revertBibleItem(current, input, existing as EditProposal & {
+        target: Extract<EditProposalTarget, { kind: 'bible' }>
+        baseRef: Extract<EditBaseRef, { kind: 'bible' }>
+      })
+    }
     if (existing.target.kind !== 'node' || existing.baseRef.kind !== 'node') {
       throw new Error('edit-proposal: revert-item node branch requires a node proposal')
     }
@@ -366,6 +381,178 @@ export class EditProposalHandlers {
     return segments.some((segment) => segment.status === 'reverted') ? 'resolved' : 'pending'
   }
 
+  private applyBibleItems(
+    current: CurrentBook,
+    input: IpcRequest['edit-proposal:apply-items'],
+    existing: EditProposal & {
+      target: Extract<EditProposalTarget, { kind: 'bible' }>
+      baseRef: Extract<EditBaseRef, { kind: 'bible' }>
+    },
+  ): EditProposal {
+    const { draft } = requireFinalBibleDraft(current.summary.path)
+    const expectedRevision = existing.latestBibleRevision ?? existing.baseRef.revision
+    if (draft.activeRevision !== expectedRevision) {
+      throw new Error(`edit-proposal: bible revision changed: expected ${expectedRevision}, current ${draft.activeRevision}`)
+    }
+    const frozen = findDraftRevision(draft, existing.baseRef.revision)
+    const active = findDraftRevision(draft, draft.activeRevision ?? existing.baseRef.revision)
+    const baseText = frozen.content[existing.target.section]
+    const currentText = active.content[existing.target.section]
+    const currentHash = hashString(currentText)
+    const allowedHash = existing.lastAppliedHash ?? existing.baseOwnerHash ?? hashString(baseText)
+    if (currentHash !== allowedHash) {
+      throw new Error('edit-proposal: bible section text changed since proposal was captured')
+    }
+
+    const selected = new Set(input.itemIds)
+    const activeIds = [
+      ...existing.segments
+        .filter((segment) => segment.status === 'applied')
+        .map((segment) => segment.id),
+      ...existing.segments
+        .filter((segment) => segment.status === 'pending' && selected.has(segment.id))
+        .map((segment) => segment.id),
+    ]
+    const composed = composeAnchoredSegments({
+      baseText,
+      segments: existing.segments,
+      activeIds,
+      now: this.deps.now,
+    })
+    const resultById = new Map(composed.items.map((item) => [item.id, item]))
+    const finalHash = hashString(composed.finalText)
+    let latestRevision = existing.latestBibleRevision
+    if (finalHash !== currentHash) {
+      const edited = { ...active.content, [existing.target.section]: composed.finalText }
+      const committed = commitLiveBibleEdit({
+        bookRoot: current.summary.path,
+        pipeline: current.pipeline,
+        edited,
+        label: `编辑提案 ${existing.id}`,
+        baseRevision: draft.activeRevision,
+        clientSessionId: `edit-proposal:${existing.id}`,
+        nextSaveSeq: this.deps.nextSaveSeq,
+      })
+      latestRevision = committed.revision
+      this.deps.broadcast('event:bookbible-live-edited', {
+        bookId: input.bookId,
+        revision: committed.revision,
+      })
+    }
+
+    const appliedAt = this.deps.now()
+    const segments = existing.segments.map((segment) => {
+      const result = resultById.get(segment.id)
+      if (!selected.has(segment.id) || segment.status !== 'pending' || !result) return segment
+      if (result.status === 'conflict') {
+        return { ...segment, status: 'conflict' as const, reason: result.reason }
+      }
+      if (result.status !== 'applied' || !result.rangeBefore || !result.rangeAfter || latestRevision === undefined) {
+        return segment
+      }
+      return {
+        ...segment,
+        status: 'applied' as const,
+        appliedAt,
+        undo: {
+          appliedAt,
+          ownerHashBefore: currentHash,
+          ownerHashAfter: finalHash,
+          rangeBefore: result.rangeBefore,
+          rangeAfter: result.rangeAfter,
+          oldText: segment.anchor.oldText,
+          newText: segment.newText,
+          bibleRevision: latestRevision,
+        },
+      }
+    })
+    const updated = current.editProposalStore.update({
+      ...existing,
+      status: this.statusAfterNodeMutation(segments),
+      segments,
+      updatedAt: this.deps.now(),
+      lastAppliedHash: finalHash,
+      latestBibleRevision: latestRevision,
+      lastAppliedAt: this.deps.now(),
+    })
+    this.emit(input.bookId, updated.id, updated, 'apply')
+    return updated
+  }
+
+  private revertBibleItem(
+    current: CurrentBook,
+    input: IpcRequest['edit-proposal:revert-item'],
+    existing: EditProposal & {
+      target: Extract<EditProposalTarget, { kind: 'bible' }>
+      baseRef: Extract<EditBaseRef, { kind: 'bible' }>
+    },
+  ): EditProposal {
+    const { draft } = requireFinalBibleDraft(current.summary.path)
+    if (existing.latestBibleRevision === undefined || draft.activeRevision !== existing.latestBibleRevision) {
+      throw new Error(`edit-proposal: bible revision changed: expected ${existing.latestBibleRevision}, current ${draft.activeRevision}`)
+    }
+    const target = existing.segments.find((segment) => segment.id === input.itemId)
+    if (!target || target.status !== 'applied' || !target.undo) {
+      throw new Error(`edit-proposal: segment ${input.itemId} is not applied`)
+    }
+    const active = findDraftRevision(draft, draft.activeRevision)
+    const currentText = active.content[existing.target.section]
+    const currentHash = hashString(currentText)
+    if (!existing.lastAppliedHash || currentHash !== existing.lastAppliedHash) {
+      throw new Error('edit-proposal: bible section text changed since proposal was applied')
+    }
+    const frozen = findDraftRevision(draft, existing.baseRef.revision)
+    const baseText = frozen.content[existing.target.section]
+    const activeIds = existing.segments
+      .filter((segment) => segment.status === 'applied' && segment.id !== input.itemId)
+      .map((segment) => segment.id)
+    const composed = composeAnchoredSegments({
+      baseText,
+      segments: existing.segments,
+      activeIds,
+      now: this.deps.now,
+    })
+    const activeConflict = composed.items.find((item) => activeIds.includes(item.id) && item.status === 'conflict')
+    if (activeConflict) {
+      throw new Error(`edit-proposal: cannot recompose active segment ${activeConflict.id}: ${activeConflict.reason}`)
+    }
+
+    const finalHash = hashString(composed.finalText)
+    let latestRevision = existing.latestBibleRevision
+    if (finalHash !== currentHash) {
+      const edited = { ...active.content, [existing.target.section]: composed.finalText }
+      const committed = commitLiveBibleEdit({
+        bookRoot: current.summary.path,
+        pipeline: current.pipeline,
+        edited,
+        label: `撤销编辑提案 ${input.itemId}`,
+        baseRevision: draft.activeRevision,
+        clientSessionId: `edit-proposal:${existing.id}`,
+        nextSaveSeq: this.deps.nextSaveSeq,
+      })
+      latestRevision = committed.revision
+      this.deps.broadcast('event:bookbible-live-edited', {
+        bookId: input.bookId,
+        revision: committed.revision,
+      })
+    }
+
+    const segments = existing.segments.map((segment) =>
+      segment.id === input.itemId ? { ...segment, status: 'reverted' as const } : segment,
+    )
+    const updated = current.editProposalStore.update({
+      ...existing,
+      status: this.statusAfterNodeMutation(segments),
+      segments,
+      updatedAt: this.deps.now(),
+      lastAppliedHash: finalHash,
+      latestBibleRevision: latestRevision,
+      lastAppliedAt: this.deps.now(),
+    })
+    this.emit(input.bookId, updated.id, updated, 'revert')
+    return updated
+  }
+
   private materializeBaseRef(current: CurrentBook, target: EditProposalTarget): EditBaseRef {
     if (target.kind === 'bible') {
       const { draft } = requireFinalBibleDraft(current.summary.path)
@@ -442,6 +629,7 @@ export function wireEditProposalHandlers(deps: EditProposalHandlersDeps): EditPr
     now: deps.now ?? (() => new Date().toISOString()),
     createId: deps.createId ?? (() => randomUUID()),
     createSegmentId: deps.createSegmentId ?? (() => randomUUID()),
+    nextSaveSeq: deps.nextSaveSeq ?? (() => Date.now()),
   })
 
   handlerIpcMain.handle('edit-proposal:create', (_e: IpcMainInvokeEvent, input: IpcRequest['edit-proposal:create']) =>
