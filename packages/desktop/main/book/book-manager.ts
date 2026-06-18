@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   AgentRegistry,
+  CodexStore,
   DecisionsLog,
   EventBus,
   FileSystemArchiveStore,
@@ -41,7 +42,7 @@ import { PipelineHost } from '../pipeline-host'
 export type BookCreateInput = IpcRequest['book:create']
 
 export interface BookManager {
-  getCurrent(): { summary: BookSummary; pipeline: Pipeline } | null
+  getCurrent(): { summary: BookSummary; pipeline: Pipeline; codexStore: CodexStore } | null
   open(path: string): Promise<BookSummary>
   create(input: BookCreateInput): Promise<BookSummary>
   close(): void
@@ -137,6 +138,7 @@ class DefaultBookManager implements BookManager {
         rootDir: string
         metadata: BookMetadata
         pipeline: Pipeline
+        codexStore: CodexStore
         snapshotStore: FileSystemSnapshotStore
         runArchiveStore: RunArchiveStore
         decisionsLog: DecisionsLog
@@ -158,7 +160,7 @@ class DefaultBookManager implements BookManager {
     })
   }
 
-  getCurrent(): { summary: BookSummary; pipeline: Pipeline } | null {
+  getCurrent(): { summary: BookSummary; pipeline: Pipeline; codexStore: CodexStore } | null {
     if (!this.current) return null
     const summary = buildSummary({
       rootDir: this.current.rootDir,
@@ -167,7 +169,11 @@ class DefaultBookManager implements BookManager {
       snapshotStore: this.current.snapshotStore,
       lastOpenedAt: this.current.lastOpenedAt,
     })
-    return { summary, pipeline: this.current.pipeline }
+    return {
+      summary,
+      pipeline: this.current.pipeline,
+      codexStore: this.current.codexStore,
+    }
   }
 
   async open(rawPath: string): Promise<BookSummary> {
@@ -200,6 +206,7 @@ class DefaultBookManager implements BookManager {
     const archiveStore = new FileSystemArchiveStore({ rootDir })
     const runArchiveStore = new FsRunArchiveStore({ rootDir })
     const draftStore = new FsDraftStore({ rootDir })
+    const codexStore = CodexStore.load(rootDir)
     // Seed the Router from the persisted routing config so per-agent muse-card
     // selections, fallback defaults, and the class-mixing toggle take effect
     // on the FIRST run after open — not only after an in-session routing edit
@@ -231,6 +238,7 @@ class DefaultBookManager implements BookManager {
       archiveStore,
       runtime,
       draftStore,
+      codexStore,
       continuityAuditIntervalChapters: continuityConfig.intervalChapters,
       ...(latestSnapshot
         ? {
@@ -295,6 +303,7 @@ class DefaultBookManager implements BookManager {
       rootDir,
       metadata,
       pipeline,
+      codexStore,
       snapshotStore,
       runArchiveStore,
       decisionsLog,

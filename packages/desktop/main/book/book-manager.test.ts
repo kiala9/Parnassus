@@ -50,6 +50,7 @@ interface MockPipelineOptions {
   bookId: string
   archiveStore: unknown
   runtime: unknown
+  codexStore?: unknown
   initialState?: MockRuntimeState
   initialChapter?: number
 }
@@ -102,6 +103,7 @@ const testState = vi.hoisted(() => ({
     options: Record<string, never> | undefined
   }>,
   snapshotsByRoot: new Map<string, readonly MockSnapshot[]>(),
+  codexStoresByRoot: new Map<string, unknown>(),
   decisionsLogInstances: [] as MockDecisionsLogInstance[],
   setLogsTailRoot: vi.fn(),
   buildAgentRuntime: vi.fn((bus: unknown): { kind: 'runtime'; bus: unknown } => ({
@@ -184,6 +186,26 @@ vi.mock('@muses/writing-core', () => {
     }
   }
 
+  class CodexStore {
+    readonly rootDir: string
+
+    private constructor(rootDir: string) {
+      this.rootDir = rootDir
+    }
+
+    static load(rootDir: string): CodexStore {
+      const existing = testState.codexStoresByRoot.get(rootDir)
+      if (existing) return existing as CodexStore
+      const store = new CodexStore(rootDir)
+      testState.codexStoresByRoot.set(rootDir, store)
+      return store
+    }
+
+    list(): unknown[] {
+      return []
+    }
+  }
+
   class Router {
     readonly config: unknown
 
@@ -256,6 +278,7 @@ vi.mock('@muses/writing-core', () => {
 
   return {
     AgentRegistry,
+    CodexStore,
     DecisionsLog,
     EventBus,
     FileSystemArchiveStore,
@@ -290,6 +313,7 @@ vi.mock('@muses/writing-agents', () => {
     ContinuityAuditorAgent: makeAgent('auditor-consistency'),
     ReviserAgent: makeAgent('reviser'),
     ConsolidatorAgent: makeAgent('consolidator'),
+    MarkerAgent: makeAgent('marker'),
   }
 })
 
@@ -419,6 +443,7 @@ describe('bookManager', () => {
     testState.registryInstances.length = 0
     testState.agentConstructions.length = 0
     testState.snapshotsByRoot.clear()
+    testState.codexStoresByRoot.clear()
     testState.decisionsLogInstances.length = 0
     testState.setLogsTailRoot.mockClear()
     testState.buildAgentRuntime.mockClear()
@@ -499,6 +524,7 @@ describe('bookManager', () => {
       'auditor-consistency',
       'reviser',
       'consolidator',
+      'marker',
     ])
   })
 
@@ -599,6 +625,19 @@ describe('bookManager', () => {
     expect(current?.summary.bookId).toBe('book-2')
     expect(current?.summary.path).toBe(path.resolve(secondRoot))
     expect(current?.pipeline).not.toBe(firstPipeline)
+  })
+
+  it('open injects the same CodexStore into Pipeline and getCurrent()', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+
+    await bookManager.open(rootDir)
+
+    const current = bookManager.getCurrent()
+    const constructed = testState.pipelineInstances.at(-1)?.options.codexStore
+    expect(current?.codexStore).toBeDefined()
+    expect(constructed).toBe(current?.codexStore)
   })
 
   it('attaches DecisionsLog after open and detaches it after replacement and close (P4-2 BC1)', async () => {

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ContractViolationError,
+  type CodexStore,
   EventBus,
   InMemoryRunArchiveStore,
   Pipeline,
@@ -33,6 +34,8 @@ type RegisteredHandler = (
   event: unknown,
   input: unknown,
 ) => Promise<unknown> | unknown
+
+const fakeCodexStore = {} as CodexStore
 
 const electronState = vi.hoisted(() => ({
   ipcMain: {
@@ -141,6 +144,7 @@ function registerWithBook(
     requireActiveBook: () => ({
       pipeline: pipeline as unknown as Pipeline,
       summary: makeBookSummary(bookId, root),
+      codexStore: fakeCodexStore,
     }),
     broadcast: fakeBroadcast,
   })
@@ -6216,6 +6220,7 @@ describe('bookbible cycle abort + rollback (B5-B9, B12, B13)', () => {
     vi.mocked(bookManager.getCurrent).mockReturnValue({
       summary: makeBookSummary(bookId, tmpRoot),
       pipeline: pipeline as unknown as Pipeline,
+      codexStore: fakeCodexStore,
     })
     vi.mocked(bookManager.isRunInFlight).mockReset()
     vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)
