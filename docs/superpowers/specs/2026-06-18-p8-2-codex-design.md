@@ -1,6 +1,6 @@
 # P8-2 Codex — 正式设计 Spec
 
-> 状态：design（sumi 已拍板 5 决策 + 7 条 hard requirements 已纳入）
+> 状态：design（sumi 已拍板 5 决策 + 7 条 hard requirements 已纳入；2026-06-18 r2 纳入 bela 数据层审 #5270 的 9 条合同闭合修正）
 > 日期：2026-06-18
 > 来源：tuna（架构）+ bela（数据迁移）+ meme（B 桶映射）三方探索，sumi 决策
 > 上游：`docs/superpowers/specs/2026-06-18-p8-2-codex-brainstorm-draft.md`、umbrella `2026-06-08-p8-book-2.0-design.md` §2.2/§4
@@ -101,6 +101,8 @@ export interface BaseCodexEntry {
   updatedAt: string;         // ISO 8601
 }
 ```
+
+> **entryVersion 边界（bela-B1）**：`version: number` 是 Codex 权威类型。outline 既有 `OutlineCodexLinkSchema.entryVersion` 是 `z.string().optional()`（`packages/writing-contracts/src/outline.ts:62-70`）。v1 **不迁 outline schema**（属 P8-1 域 + 需迁移既有 OutlineDocument），改由**链接写入层**做 `entryVersion = String(entry.version)`、读取层 `Number(link.entryVersion)`。验收：链接层显式 String/Number 转换,outline 合约不动。
 
 ### 2.2 判别联合（per-kind typed data）
 
@@ -218,10 +220,22 @@ export interface GlossaryCodexEntry extends BaseCodexEntry {
 ### 2.3 输入类型（CRUD 用，省略服务端生成字段）
 
 ```typescript
-// upsert 入参：id/version/createdAt/updatedAt/links 由 store 生成或合并
+// upsert 入参：id/version/createdAt/updatedAt/links 由 store 生成或合并。
+// bela-B5：必须用 distributive Omit（保判别联合），并显式放开默认字段，
+// 否则交叉类型不会把 required id/links 变 optional。
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
 export type CodexEntryInput =
-  Omit<CodexEntry, 'version' | 'createdAt' | 'updatedAt'>
-  & { id?: string };          // 缺省时 store 按 §4.1 生成
+  DistributiveOmit<CodexEntry, 'id' | 'version' | 'createdAt' | 'updatedAt' | 'links'>
+  & {
+    id?: string;              // 缺省时 store 按 §4.1 生成
+    links?: CodexLink[];
+    aliases?: string[];
+    tags?: string[];
+    legacyKeys?: string[];
+    status?: CodexEntryStatus;
+    source?: CodexEntrySource;
+  };
 ```
 
 ---
@@ -276,33 +290,54 @@ export interface CheatProgress {
 }
 ```
 
-`CheatProgress[]` 作为 `RuntimeState` 新分片 `cheatProgress`（state.ts 加 `CheatProgressSchema`），由 pipeline/reconciler 写，不进 Codex。
+`CheatProgress[]` 作为 `RuntimeState` 新分片 `cheatProgress`（`state.ts` 加 `CheatProgressSchema`，同步 `RuntimeStateSchema` + `emptyRuntimeState` 默认 `[]`），由 pipeline/reconciler 写，不进 Codex。
 
 ### 3.3 Delta 路由器
 
 ```typescript
 // packages/writing-core/src/codex/route-delta.ts
 export interface RoutedDelta {
-  codexOps: CodexOp[];            // 写 CodexStore（身份+深度增量）
-  runtimeDelta: RuntimeStateDelta; // 收窄后仍走 applyDelta（动态增量）
+  codexOps: CodexOp[];             // approve 后写 CodexStore（身份+深度增量）
+  runtimeDelta: RuntimeStateDelta; // 仍走现有 applyDelta（见下「完整投影」约束）
 }
+
+// bela-B3：patch 必须能写 base 字段（name/aliases/tags/status/reveal*），
+// 不能只 Partial<...Data>（CharacterCodexData 无 name/aliases/tags）。
+export type CodexEntryPatch =
+  | { kind: 'character';
+      base?: Partial<Pick<BaseCodexEntry,
+        'name' | 'aliases' | 'tags' | 'status' | 'revealChapter' | 'visibilityRange'>>;
+      data?: Partial<CharacterCodexData> }
+  | { kind: 'hook';
+      base?: Partial<Pick<BaseCodexEntry,
+        'name' | 'aliases' | 'tags' | 'status' | 'revealChapter' | 'visibilityRange'>>;
+      data?: Partial<HookCodexData> };
+
 export type CodexOp =
   | { type: 'upsert'; entry: CodexEntryInput }
-  | { type: 'patch'; id: string; patch: Partial<CharacterCodexData | HookCodexData> }
+  | { type: 'patch'; id: string; patch: CodexEntryPatch }
   | { type: 'archive'; id: string };
 
 export function routeDelta(
   delta: RuntimeStateDelta,
-  index: CodexIndex,             // 用 legacyKeys/确定性 id 把 characters/<id> 映射到 codex id
+  store: CodexStore,               // 需读当前 Codex 以合成完整投影（见下）
 ): RoutedDelta;
 ```
 
+**runtimeDelta 完整投影约束（bela-B2）**：现有 `CharacterOpsSchema.upsert = z.array(CharacterSchema)`（`state.ts:518-521`）、`HookOpsSchema.upsert = z.array(HookSchema)`（`state.ts:511-516`）要求**完整** Character/Hook（id/name/role；id/description/status/startChapter/lastAdvancedChapter/expectedPayoff/payoffTiming），`applyDelta`（`apply-delta.ts:98-114`）直接整条替换。故「仅动态字段的 upsert」不合法。采纳 bela 方案 B：route 后 `runtimeDelta` 的 upsert 是**完整投影后的 Character/Hook** —— codex-owned 字段取自 Codex（applyOps 后的最新值），runtime-owned 字段取自传入 delta。`applyDelta`/`diffView`/slice-key 全不改。
+
+**characters[]/hooks[] 定位**：是 runtime-owned 字段的**持久家** + codex-owned 字段的**可刷新缓存**（非编辑权威）。codex-owned 字段只能经 Codex 编辑；对 characters[] 里 codex-owned 字段的「权威写」不允许 —— 投影/route 只把它们当缓存刷新。
+
 路由规则：
 
-- `characterOps.upsert[c]` → 按 `CHARACTER_FIELD_OWNERSHIP` 拆：codex 字段（name/role/aliases/tags/contrastDetail）聚成 `CodexOp.patch`（按 `codex:character:<c.id>` 定位），runtime 字段（currentLocation/currentState/knownInfo/unknownInfo）留 `runtimeDelta.characterOps.upsert`（仅含 id + runtime 字段）。
-- `characterOps.remove[id]` → `CodexOp.archive`（status='archived'，**不物理删**，保引用完整性），且 `runtimeDelta` 清该 id 投影。
-- `hookOps.upsert` 同理拆分；`hookOps.resolve/defer/mention` 是纯生命周期 → 全留 `runtimeDelta`。
-- 路由产生的 `codexOps` **不立即落盘**：打包进既有 `StatePatchProposal`（state.ts:638 已说明 agent 在常规 proposal 里携带这些 op）走**用户审批门**，approve 后才 `CodexStore.applyOps` + version bump（source='extracted'）。复用现有审批流，不另造。
+- `characterOps.upsert[c]` → 按 `CHARACTER_FIELD_OWNERSHIP` 拆：codex 字段（name/aliases/tags + data.role/contrastDetail）→ `CodexOp.patch`（`{kind:'character', base, data}`，按 `codex:character:<c.id>` 定位）；完整 runtime upsert 进 `runtimeDelta.characterOps.upsert`（codex 字段取 applyOps 后 Codex 值、runtime 字段取传入值）。
+- `characterOps.remove[id]` → `CodexOp.archive`（status='archived'，**不物理删**，保引用完整性）+ `runtimeDelta.characterOps.remove` 清缓存。
+- `hookOps.upsert` 同理拆；`hookOps.resolve/defer/mention` 纯生命周期 → 全留 `runtimeDelta.hookOps`。
+
+**审批门承载（bela-B4，修正错误引用）**：
+- `StatePatchProposalSchema`（`packages/writing-contracts/src/proposal.ts:146-166`，现仅 `jsonDelta/diffView/rationale/.../editedDelta`）**新增** `codexOps?: CodexOp[]`。
+- `Pipeline.approve()`（`packages/writing-core/src/pipeline/pipeline.ts:2686-2688`，现仅 `applyDelta(this.state, jsonDelta)`）改为：① `CodexStore.applyOps(codexOps)`（version bump，source='extracted'）→ ② 用最新 Codex 合成完整 `runtimeDelta` → ③ `applyDelta` → ④ `projectCodexToRuntimeState` 刷新缓存。
+- 复用同一审批 UI（reconciler 的身份发现仍经用户 approve）。〔原稿误引 `state.ts:638` —— 那是 `SummaryConsolidationSchema` 注释（`state.ts:634-640`），与 codex 无关，已删。〕
 
 ### 3.4 投影
 
@@ -314,9 +349,12 @@ export function projectCodexToRuntimeState(
 ): { characters: Character[]; hooks: Hook[] };
 ```
 
-- 按 id（codex 逻辑 id ↔ runtime 分片 `legacyKeys`/确定性 id）做 join：Codex 提供权威身份+深度字段，RuntimeState 提供动态字段，合成旧 `CharacterSchema`/`HookSchema` 形状供现有消费者（Composer/Writer/Auditor）**无感**读取。
-- **不变量**：`applyDelta` 永不把 codex-owned 字段当权威写进投影；投影每次由 `(Codex ⋈ runtime-dynamic)` 重算。投影触发点：Codex 变更（`event:codex-changed`）、章节加载、pipeline 启动。
-- 等价测试（§11，S2 gate）：迁移前后投影对旧消费者**字节等价**（身份 round-trip + 动态保留）。
+- 按 id（codex 逻辑 id ↔ `legacyKeys`/确定性 id）join：Codex 提供权威身份+深度，`runtime.characters/hooks` 提供 runtime-owned 动态字段，合成旧 `CharacterSchema`/`HookSchema` 形状供现有消费者（Composer/Writer/Auditor）**无感**读取。
+- **投影默认值（bela-M6，hand-authored 条目无 runtime 行时）**：
+  - hook：`status='planted'`、`lastAdvancedChapter = data.startChapter`、`expectedPayoff = data.expectedPayoff ?? ''`、`payoffTiming = data.payoffTiming ?? 'near-term'`（Codex 侧保持 optional，缺失在投影补默认以满足旧 `HookSchema` 必填）。
+  - character：runtime 缺失时 `currentLocation/currentState = undefined`、`knownInfo/unknownInfo = []`。
+- **缓存/权威不变量**：`characters[]/hooks[]` 里 codex-owned 字段是缓存，每次投影由 Codex 刷新；runtime-owned 字段以 RuntimeState 为权威并保留。投影触发：`event:codex-changed`、章节加载、pipeline 启动。
+- 等价测试（§11，S2 gate）：迁移前后投影对旧消费者**等价**（身份 round-trip + 动态保留 + 默认值合法性）。
 
 ---
 
@@ -370,7 +408,7 @@ export function checkCodexIntegrity(
 ): CodexIntegrityReport;
 ```
 
-删除流程参考 `outline-manager.ts` 删节点时 filter `codexLinks` 的先例：`codex:delete` 默认 **archive 不物理删**；物理删前跑 `checkCodexIntegrity`，有 dangling 则在 IPC 返回 `danglingLinks` 让 Renderer 警示，不静默断链。
+删除流程（bela-M8，分层）：`CodexStore.delete` **仅做本体删除 + 返回 Codex 内链 dangling**（不读 outline）；**outline-aware 完整性检查在 IPC/service 层**（`codex-handlers` 同时持 CodexStore + OutlineStore）调 `checkCodexIntegrity(store, outline)`。`codex:delete` 默认 **archive 不物理删**；物理删前由 service 层跑完整性检查，有 dangling 则 IPC 返回 `report` 让 Renderer 警示，不静默断链。参考 `outline-manager.ts` 删节点 filter `codexLinks` 的先例。
 
 ### 4.4 内存索引（HR7）
 
@@ -381,18 +419,20 @@ export interface CodexIndexEntry {
 export interface CodexIndex {
   byId: Map<string, CodexIndexEntry>;
   byKind: Map<CodexKind, string[]>;       // kind → id[]
-  byName: Map<string, string>;            // resolvedName 解析（name/alias → id）
+  byName: Map<string, string[]>;          // name/alias → id[]（bela-M9：一对多，防重名/别名被覆盖）
 }
 export class CodexStore {
   static load(bookRoot: string): CodexStore;          // rebuild-from-dir
   list(): CodexEntry[];
   get(id: string): CodexEntry | null;
   byKind(kind: CodexKind): CodexEntry[];
-  resolveName(nameOrAlias: string): CodexEntry | null;
+  // bela-M9：多命中返回全部；调用方按 kind/active status 排序或报 ambiguous diagnostic
+  resolveName(nameOrAlias: string): CodexEntry[];
   upsert(input: CodexEntryInput): CodexEntry;         // version bump + history snapshot（§5）
   applyOps(ops: CodexOp[]): CodexEntry[];             // routeDelta 审批后调用
   archive(id: string): void;
-  delete(id: string): { deleted: boolean; report: CodexIntegrityReport };
+  // bela-M8：store 层只做本体删除 + 返回 Codex 内链 dangling，不读 outline
+  delete(id: string): { deleted: boolean; internalDangling: string[] };
   history(id: string): CodexEntryVersionRef[];
 }
 ```
@@ -437,7 +477,7 @@ function buildCodexLayer(
 ): ContextItem[];
 ```
 
-- 选择：按 `plan` 实体（planEntityIds）+ outline 链接（`Beat.codexLinkIds` / `UsedContext.codexEntryIds`）命中相关条目。
+- 选择（bela-M7，link-id ≠ entry-id）：`Beat.codexLinkIds[]` 是 **link id** → 经 `OutlineDocument.codexLinks[linkId].entryId` 解析出 entry id → `CodexStore.get(entryId)`；`UsedContext.codexEntryIds[]` **本身即 entry id**，直接 `get`。再并入 `plan` 实体（planEntityIds）命中的条目。
 - **reveal 门控（compile 期统一）**：过滤掉 `revealChapter > atChapter` 或 `visibilityRange` 不含 `atChapter` 的条目 —— 单点过滤，不散落各 agent（sumi 决策⑦同源）。
 - 产出为 `longTerm` 层 `ContextItem`（与 bible/character 同档优先级）。
 
@@ -470,7 +510,7 @@ export function seedCodexFromRuntime(
 ### 7.2 bookBible.roles 归属（HR5）
 
 - 迁移后 `bookBible.roles`（prose）**deprecate-not-delete**：原文保留（rollback 安全），但**不再注入 Writer**。
-- 切换闸：`RuntimeState` 增 `codexSeeded?: boolean`（书级）。`codexSeeded === true` 后，Composer 的 Writer 角色来源**从 `parseRoles(bookBible.roles)` 切到 Codex character 渲染**，避免 roles + codex 双注入。
+- 切换闸：`RuntimeState` 增 `codexSeeded?: boolean`（书级，同步 `RuntimeStateSchema` + `emptyRuntimeState` 默认 falsy）。`codexSeeded === true` 后，Composer 的 Writer 角色来源**从 `parseRoles(bookBible.roles)` 切到 Codex character 渲染**，避免 roles + codex 双注入。
 - 未播种的旧书 `codexSeeded` 缺省 falsy → 维持旧 roles 路径，零行为变化，直到用户首开 Codex。
 
 ### 7.3 投影回桥
