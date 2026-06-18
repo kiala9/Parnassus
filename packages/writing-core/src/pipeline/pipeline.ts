@@ -20,6 +20,7 @@ import type {
   CandidateToken,
   ContinuityAuditCacheEntry,
   ChapterTag,
+  CodexEntry,
   ComposerSource,
   ContinuityAuditFailureClass,
   ContinuityAuditIssue,
@@ -63,9 +64,12 @@ import type { AgentRuntime } from "../llm/agent-runtime.js";
 import { PipelineStateMachine } from "./state-machine.js";
 import { genId, nowIso } from "../util/id.js";
 import type { StyleBaselineStore } from "../style/style-baseline-store.js";
+import type { CodexStore } from "../codex/fs-codex-store.js";
+import { CHARACTER_LEGACY_PREFIX, runtimeIdForEntry } from "../codex/project.js";
 import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
 import { generateDiffView } from "../diff/diff-generator.js";
 import { effectiveTasteRules, renderTasteSpec } from "../memory/taste.js";
+import { buildPlannerContext } from "../memory/planner-context.js";
 import {
   buildClosedContinuityCacheEntry,
   buildContinuityAuditorInput,
@@ -201,6 +205,7 @@ export interface PipelineOptions {
    * chapters get compared and a `style.drift` event is emitted with the diff.
    */
   readonly styleBaselineStore?: StyleBaselineStore;
+  readonly codexStore?: CodexStore;
   /**
    * Optional. When provided, reject() (and future rewind/etc.) archives the
    * proposal payload before clearing it. Defaults to NoopArchiveStore — the
@@ -268,6 +273,28 @@ export function applyRouteOverride(
   return resolved;
 }
 
+export function selectCodexForChapter(
+  codex: readonly CodexEntry[],
+  characters: ReadonlyArray<{ readonly id: string }>,
+  _atChapter: number,
+): { readonly codex: readonly CodexEntry[]; readonly codexSelectIds: string[] } {
+  const liveCharacterIds = new Set(characters.map((c) => c.id));
+  const codexSelectIds: string[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of codex) {
+    if (entry.status === "archived") continue;
+    if (entry.kind !== "character") continue;
+    const runtimeId = runtimeIdForEntry(entry, CHARACTER_LEGACY_PREFIX);
+    if (!liveCharacterIds.has(runtimeId)) continue;
+    if (seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    codexSelectIds.push(entry.id);
+  }
+
+  return { codex, codexSelectIds };
+}
+
 export class Pipeline {
   private readonly bus: EventBus;
   public router: Router;
@@ -277,6 +304,7 @@ export class Pipeline {
   private readonly sm: PipelineStateMachine;
   private readonly bookId: string;
   private readonly styleBaselineStore: StyleBaselineStore | undefined;
+  private readonly codexStore: CodexStore | undefined;
   private readonly archiveStore: ArchiveStore;
   private state: RuntimeState;
   private routeOverride: PipelineRouteOverride | undefined = undefined;
@@ -391,6 +419,7 @@ export class Pipeline {
     this.runtime = options.runtime;
     this.bookId = options.bookId;
     this.styleBaselineStore = options.styleBaselineStore;
+    this.codexStore = options.codexStore;
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
     this.onFeedDog = options.onFeedDog;
@@ -1073,6 +1102,10 @@ export class Pipeline {
     return this.state;
   }
 
+  private codexEntries(): readonly CodexEntry[] {
+    return this.codexStore?.list() ?? [];
+  }
+
   /**
    * PM-5a: apply an out-of-band decision delta (from the orchestrator chat's
    * recordDecision tool) and persist it immediately. Unlike chapter approve,
@@ -1652,13 +1685,23 @@ export class Pipeline {
     // Clear any pre-existing memo so the failure-mode test where invoke
     // throws doesn't leave stale state behind.
     this.pendingPlanMemo = undefined;
-    const result = await this.invokeAgent("planner", "planning", input, signal);
+    const plannerInput = this.enrichPlannerInputWithCodex(input);
+    const result = await this.invokeAgent("planner", "planning", plannerInput, signal);
     // Subproject E: halt at the planner-memo approval gate. The caller
     // must invoke approvePlanMemo()/rejectPlanMemo() before composer/
     // writer can run.
     this.pendingPlanMemo = result;
     this.sm.transitionTo("awaiting_plan_review", "auto");
     return result;
+  }
+
+  private enrichPlannerInputWithCodex(input: unknown): unknown {
+    if (!this.codexStore) return input;
+    if (typeof input !== "object" || input === null) return input;
+    const chapterNumber = (input as { readonly chapterNumber?: unknown }).chapterNumber;
+    const planAtChapter = typeof chapterNumber === "number" ? chapterNumber : this.chapter();
+    const codexSlots = buildPlannerContext(this.state, planAtChapter, this.codexEntries());
+    return { ...(input as object), ...codexSlots };
   }
 
   /**
@@ -1783,7 +1826,7 @@ export class Pipeline {
     // Caller-provided values (already in `input`) win, so a smoke test
     // or a host that wants to override the auto-pulled anchors can do
     // so. We only fill the slots when the caller left them empty.
-    const enriched = this.enrichComposerInput(input);
+    const enriched = this.enrichComposerInputWithCodex(this.enrichComposerInput(input));
     const result = await this.invokeAgent(
       "composer",
       "composing",
@@ -1842,6 +1885,22 @@ export class Pipeline {
     }
 
     return out;
+  }
+
+  private enrichComposerInputWithCodex(input: unknown): unknown {
+    if (!this.codexStore) return input;
+    if (typeof input !== "object" || input === null) return input;
+    const obj = input as {
+      readonly plan?: { readonly frontmatter?: { readonly chapter?: unknown } };
+    };
+    const planChapter = obj.plan?.frontmatter?.chapter;
+    const atChapter = typeof planChapter === "number" ? planChapter : this.chapter();
+    const codexSelection = selectCodexForChapter(
+      this.codexEntries(),
+      this.state.characters,
+      atChapter,
+    );
+    return { ...(input as object), ...codexSelection };
   }
 
   /**
@@ -2117,10 +2176,11 @@ export class Pipeline {
 
   async audit(input: unknown, signal?: AbortSignal): Promise<AuditReport> {
     this.sm.transitionTo("auditing", "user-invoke");
+    const auditorInput = this.enrichAuditorInputWithCodex(input);
     const result = (await this.invokeAgent(
       "auditor",
       "auditing",
-      input,
+      auditorInput,
       signal,
     )) as AuditReport;
     this.pendingAudit = result;
@@ -2128,6 +2188,12 @@ export class Pipeline {
     this.lastVerificationScope = undefined;
     this.emitAuditLifecycleAndAdvance(result);
     return result;
+  }
+
+  private enrichAuditorInputWithCodex(input: unknown): unknown {
+    if (!this.codexStore) return input;
+    if (typeof input !== "object" || input === null) return input;
+    return { ...(input as object), codex: this.codexEntries() };
   }
 
   /**
