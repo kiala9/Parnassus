@@ -72,8 +72,12 @@ export class FileSystemSnapshotStore implements SnapshotStore {
     const dir = this.chapterDir(snapshot.chapter);
     mkdirSync(dir, { recursive: true });
     const textPath = path.join(dir, "text.md");
-    this.snapshotExistingText(textPath, dir);
-    writeFileSync(textPath, snapshot.text, "utf-8");
+    if (this.chapterSeam) {
+      this.chapterSeam.commitVersion(snapshot.chapter, { text: snapshot.text });
+    } else {
+      this.snapshotExistingText(textPath, dir);
+      writeFileSync(textPath, snapshot.text, "utf-8");
+    }
     writeFileSync(
       path.join(dir, "truth.json"),
       JSON.stringify(snapshot.truth, null, 2),
