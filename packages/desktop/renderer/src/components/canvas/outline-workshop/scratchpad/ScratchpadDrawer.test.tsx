@@ -50,13 +50,13 @@ describe('ScratchpadDrawer', () => {
     expect(onNotesChange).toHaveBeenCalledWith('updated')
   })
 
-  it('Codex tab renders the placeholder text', () => {
+  it('Codex tab renders the empty state or codex tab content', () => {
     const { getByLabelText, getByRole, container } = render(
       <ScratchpadDrawer notes="" onNotesChange={vi.fn()} />,
     )
     fireEvent.click(getByLabelText('展开 Scratchpad'))
     fireEvent.click(getByRole('tab', { name: 'Codex' }))
-    expect(container.textContent).toContain('Codex 速览')
+    expect(container.textContent).toContain('暂无 Codex 词条')
   })
 
   it('disables the textarea when loading', () => {

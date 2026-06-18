@@ -1,5 +1,6 @@
 import { useCallback, useState, type KeyboardEvent } from 'react'
 import { NotesTab } from './NotesTab.js'
+import { CodexTab } from './CodexTab.js'
 
 type ScratchpadTab = 'notes' | 'codex'
 
@@ -7,12 +8,14 @@ interface ScratchpadDrawerProps {
   readonly notes: string
   readonly onNotesChange: (notes: string) => void
   readonly loading?: boolean
+  readonly bookId?: string | null
 }
 
 export function ScratchpadDrawer({
   notes,
   onNotesChange,
   loading,
+  bookId = null,
 }: ScratchpadDrawerProps) {
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<ScratchpadTab>('notes')
@@ -70,9 +73,7 @@ export function ScratchpadDrawer({
           {tab === 'notes' ? (
             <NotesTab notes={notes} onChange={onNotesChange} {...(loading ? { loading } : {})} />
           ) : (
-            <div className="ow-scratch-codex-placeholder">
-              Codex 速览 — 敬请期待 P8-2
-            </div>
+            <CodexTab bookId={bookId} />
           )}
         </div>
       )}

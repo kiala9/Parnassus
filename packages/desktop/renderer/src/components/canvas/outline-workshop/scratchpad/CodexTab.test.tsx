@@ -1,0 +1,43 @@
+// @vitest-environment jsdom
+// CodexTab.test.tsx
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import type { CodexEntry } from "@muses/writing-contracts";
+import { CodexTab } from "./CodexTab.js";
+
+function make(kind: CodexEntry["kind"], name: string, data: unknown): CodexEntry {
+  return {
+    id: `codex:${kind}:${name}`, kind, name, version: 1, aliases: [], tags: [],
+    status: "active", links: [], source: "manual", legacyKeys: [],
+    createdAt: "t", updatedAt: "t", data,
+  } as CodexEntry;
+}
+
+beforeEach(() => {
+  (globalThis as any).window.muses = {
+    codex: {
+      list: vi.fn().mockResolvedValue([
+        make("character", "林", { role: "protagonist" }),
+        make("glossary", "暗影", { fields: {} }),
+      ]),
+      onChange: vi.fn().mockReturnValue(() => {}),
+    },
+  };
+});
+
+describe("CodexTab", () => {
+  it("groups entries by kind", async () => {
+    render(<CodexTab bookId="b" />);
+    await waitFor(() => expect(screen.getByText("林")).toBeDefined());
+    expect(screen.getByText("暗影")).toBeDefined();
+    // kind group headers present
+    expect(screen.getByText("角色")).toBeDefined();
+    expect(screen.getByText("词条")).toBeDefined();
+  });
+
+  it("shows an empty state when there are no entries", async () => {
+    (window as any).muses.codex.list = vi.fn().mockResolvedValue([]);
+    render(<CodexTab bookId="b" />);
+    await waitFor(() => expect(screen.getByText(/暂无|empty|空/i)).toBeDefined());
+  });
+});

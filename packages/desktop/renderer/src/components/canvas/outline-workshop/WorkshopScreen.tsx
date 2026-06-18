@@ -338,7 +338,7 @@ function WorkshopContent({
           {...(genre ? { genre } : {})}
           run={outlinerRun}
         />
-        <ScratchpadDrawer notes={notes} onNotesChange={setNotes} loading={scratchpadLoading} />
+        <ScratchpadDrawer notes={notes} onNotesChange={setNotes} loading={scratchpadLoading} bookId={bookId} />
       </div>
     )
   }
@@ -390,7 +390,7 @@ function WorkshopContent({
           onClose={handleCloseReview}
         />
       )}
-      <ScratchpadDrawer notes={notes} onNotesChange={setNotes} loading={scratchpadLoading} />
+      <ScratchpadDrawer notes={notes} onNotesChange={setNotes} loading={scratchpadLoading} bookId={bookId} />
     </div>
   )
 }
