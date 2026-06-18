@@ -2,6 +2,7 @@ export { BUILTIN_TEMPLATES, createEmptyOutlineDocument } from "./outline-default
 export { applyChapterApproval, convertPlanToStagedOutline, discoverOutlinePlan } from "./outline-bridge.js";
 export { convertStagedOutlineToPlan, migrateFromLegacy } from "./outline-migration.js";
 export { loadOutline, saveOutline, repairChapterWordCounts } from "./outline-store.js";
+export { OutlineSnapshotStore, type SnapshotOptions, type SnapshotRef } from "./outline-snapshot-store.js";
 export { createEmptyScratchpad, loadScratchpad, saveScratchpad } from "./scratchpad-store.js";
 export {
   acknowledgeImpact,
