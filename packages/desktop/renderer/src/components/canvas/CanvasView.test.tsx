@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from '../../../../shared/ipc-contract'
 import type { Session } from '../../../../shared/session'
@@ -100,7 +100,14 @@ vi.mock('../../hooks/use-providers', () => ({
   }),
 }))
 
+vi.mock('./LiveBibleEditScreen', () => ({
+  LiveBibleEditScreen: ({ bookTitle }: { bookTitle: string }) => (
+    <section aria-label="Live bible editor">{bookTitle}</section>
+  ),
+}))
+
 afterEach(() => {
+  cleanup()
   vi.clearAllMocks()
 })
 
@@ -178,5 +185,35 @@ describe('CanvasView begin chapter model forwarding', () => {
     fireEvent.click(screen.getByRole('button', { name: /继续第 8 章/ }))
 
     expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
+  })
+
+  it('opens live bible editing even after chapter 1 has started', () => {
+    render(
+      <CanvasView
+        activeSessionId="session-1"
+        onToggleRightSidebar={vi.fn()}
+        isRightSidebarVisible
+        onTogglePipeline={vi.fn()}
+        isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
+        onBeginChapter={vi.fn()}
+        runInFlight={false}
+        onOpenBookPicker={vi.fn()}
+        onOpenNewBookWizard={vi.fn()}
+        onOpenSettings={vi.fn()}
+        noActiveSessionProps={{
+          scope: { kind: 'book', bookId: 'book-1' },
+          refs: [],
+          onOpenSession: vi.fn(),
+          onNewSession: vi.fn(),
+        }}
+        onAdopt={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByTitle('编辑设定集'))
+
+    expect(screen.getByLabelText('Live bible editor')).toHaveTextContent('Test Book')
   })
 })

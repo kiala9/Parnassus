@@ -312,6 +312,50 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .util-btn-icon{padding:0 7px}
 .util-btn-active{background:var(--surface-hover-strong)!important;color:var(--text-1)!important;border-color:var(--border-default)!important}
 
+.live-bible{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--color-app)}
+.live-bible-head{
+  min-height:58px;padding:0 20px;border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;gap:14px;flex-shrink:0
+}
+.live-bible-title{min-width:0;display:flex;flex-direction:column;gap:4px}
+.live-bible-title span{font:400 11px var(--font-mono);color:var(--text-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.live-bible-title strong{font:600 15px var(--font-sans);color:var(--text-1)}
+.live-bible-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.live-bible-error{
+  margin:12px 20px 0;padding:8px 10px;border:1px solid var(--danger-border);
+  color:var(--danger);background:var(--danger-bg);border-radius:var(--r-sm);
+  font:400 12px var(--font-sans)
+}
+.live-bible-body{
+  flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 300px;
+  gap:18px;padding:18px 20px;overflow:hidden
+}
+.live-bible-editor{min-width:0;min-height:0;overflow:auto;display:grid;grid-template-columns:1fr;gap:12px;padding-right:4px}
+.live-bible-field{display:flex;flex-direction:column;gap:6px;min-height:154px}
+.live-bible-field span{font:600 12px var(--font-sans);color:var(--text-2)}
+.live-bible-field textarea{
+  flex:1;min-height:126px;resize:vertical;border:1px solid var(--border);
+  border-radius:var(--r-sm);background:var(--surface);color:var(--text-1);
+  padding:10px 11px;font:400 12px/1.65 var(--font-sans);outline:none
+}
+.live-bible-field textarea:focus{border-color:var(--border-default);background:var(--surface-hover-subtle)}
+.live-bible-revisions{
+  min-width:0;min-height:0;border-left:1px solid var(--border);padding-left:18px;
+  display:flex;flex-direction:column;gap:12px
+}
+.live-bible-revisions-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.live-bible-revisions-head span{font:600 12px var(--font-sans);color:var(--text-2)}
+.live-bible-revisions-head strong{font:500 11px var(--font-mono);color:var(--text-4)}
+.live-bible-revision-list{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.live-bible-revision{
+  display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
+  padding:10px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface)
+}
+.live-bible-revision div{min-width:0;display:flex;flex-direction:column;gap:4px}
+.live-bible-revision strong{font:600 12px var(--font-sans);color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-bible-revision span{font:400 11px var(--font-mono);color:var(--text-4)}
+.live-bible-empty{padding:18px 0;font:400 12px var(--font-sans);color:var(--text-4);text-align:center}
+
 /* ── Thread ─────────────────────────────────────────────────── */
 /* scrollbar-gutter: stable reserves vertical track width even when no scrollbar
  * is showing, so the content does not jump leftward when the thread grows long

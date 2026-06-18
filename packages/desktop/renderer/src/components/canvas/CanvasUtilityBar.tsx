@@ -1,6 +1,6 @@
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
-import { IconExternalLink, IconFileText, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
+import { IconExternalLink, IconFileText, IconRevise, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
 import { PipelinePhaseChip } from '../status/PipelinePhaseChip'
 import {
   BeginChapterButton,
@@ -30,6 +30,11 @@ export interface CanvasUtilityBarProps {
    * outline-driven authoring). Shown after bookBible is final.
    */
   onOpenOutlineWorkshop?: () => void
+  /**
+   * P8-3 S2: edit the finalized BookBible as live runtime state. Unlike
+   * ArchitectWorkshop re-entry, this remains available after chapter 1 starts.
+   */
+  onOpenLiveBibleEdit?: () => void
   stagedRuns?: ReadonlyArray<StagedChapterRun>
   onResumeStagedRun?: (chapter: number) => void
 }
@@ -46,6 +51,7 @@ export function CanvasUtilityBar({
   hasBookBible,
   onReopenWorkshop,
   onOpenOutlineWorkshop,
+  onOpenLiveBibleEdit,
   stagedRuns,
   onResumeStagedRun,
 }: CanvasUtilityBarProps) {
@@ -88,6 +94,16 @@ export function CanvasUtilityBar({
           >
             <IconFileText size={13} />
             <span>大纲工坊</span>
+          </button>
+        )}
+        {onOpenLiveBibleEdit && hasBookBible && (
+          <button
+            className="util-btn"
+            onClick={onOpenLiveBibleEdit}
+            title="编辑设定集"
+          >
+            <IconRevise size={13} />
+            <span>编辑设定集</span>
           </button>
         )}
         <BeginChapterButton

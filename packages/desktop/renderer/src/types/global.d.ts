@@ -102,6 +102,15 @@ declare global {
         saveManualBookBibleEdit: (
           input: IpcRequest['pipeline:save-manual-bookbible-edit'],
         ) => Promise<IpcResponse['pipeline:save-manual-bookbible-edit']>
+        editLiveBible: (
+          input: IpcRequest['pipeline:edit-live-bible'],
+        ) => Promise<IpcResponse['pipeline:edit-live-bible']>
+        listBibleRevisions: (
+          input: IpcRequest['pipeline:list-bible-revisions'],
+        ) => Promise<IpcResponse['pipeline:list-bible-revisions']>
+        restoreBibleRevision: (
+          input: IpcRequest['pipeline:restore-bible-revision'],
+        ) => Promise<IpcResponse['pipeline:restore-bible-revision']>
         requestRevisionReaudit: (
           bookId: string,
           draftIndex: number,
@@ -465,6 +474,9 @@ declare global {
         ) => () => void
         onBookBibleFinalSet: (
           cb: (p: RendererEvents['event:bookbible-final-set']) => void,
+        ) => () => void
+        onBookBibleLiveEdited: (
+          cb: (p: RendererEvents['event:bookbible-live-edited']) => void,
         ) => () => void
         onBookBibleDraftDeleted: (
           cb: (p: RendererEvents['event:bookbible-draft-deleted']) => void,

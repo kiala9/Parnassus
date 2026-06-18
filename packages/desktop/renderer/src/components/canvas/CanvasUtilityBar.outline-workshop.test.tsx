@@ -8,7 +8,7 @@ import { CanvasUtilityBar } from './CanvasUtilityBar.js'
 // wiring, so a minimal stub keeps the test focused.
 vi.mock('../../hooks/use-book', () => ({
   useBook: () => ({
-    current: { bookId: 'b1', bookTitle: 'Test Book', currentChapter: null },
+    current: { bookId: 'b1', bookTitle: 'Test Book', currentChapter: 7 },
   }),
 }))
 vi.mock('../status/PipelinePhaseChip', () => ({
@@ -67,5 +67,33 @@ describe('CanvasUtilityBar — outline-workshop entry', () => {
       />,
     )
     expect(queryByTitle('大纲工坊 — Timeline / Kanban')).toBeNull()
+  })
+})
+
+describe('CanvasUtilityBar — live bible edit entry', () => {
+  it('renders 编辑设定集 button when handler is provided and bookBible is final', () => {
+    const onOpen = vi.fn()
+    const { getByTitle } = render(
+      <CanvasUtilityBar {...baseProps} onOpenLiveBibleEdit={onOpen} />,
+    )
+    const btn = getByTitle('编辑设定集')
+    fireEvent.click(btn)
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides 编辑设定集 button when handler is undefined', () => {
+    const { queryByTitle } = render(<CanvasUtilityBar {...baseProps} />)
+    expect(queryByTitle('编辑设定集')).toBeNull()
+  })
+
+  it('hides 编辑设定集 button when bookBible is not final', () => {
+    const { queryByTitle } = render(
+      <CanvasUtilityBar
+        {...baseProps}
+        hasBookBible={false}
+        onOpenLiveBibleEdit={noop}
+      />,
+    )
+    expect(queryByTitle('编辑设定集')).toBeNull()
   })
 })

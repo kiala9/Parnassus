@@ -11,6 +11,7 @@ import { AdoptToBookBanner } from './AdoptToBookBanner'
 import { ArchitectWorkshop } from './architect-workshop'
 import { WorkshopScreen } from './outline-workshop/WorkshopScreen'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
+import { LiveBibleEditScreen } from './LiveBibleEditScreen'
 import type { StagedChapterRun } from './BeginChapterButton'
 import { Composer } from './Composer'
 import { Thread } from './Thread'
@@ -62,7 +63,7 @@ export function CanvasView({
   onTakeoverStagedRun,
 }: CanvasViewProps) {
   const { current } = useBook()
-  const hasBookBible = current?.hasBookBible ?? true
+  const hasBookBible = current?.hasBookBible === true
   const sessionState = useSession(activeSessionId)
   const composerMetadataRef = useRef<ChatMessageMetadata | undefined>(undefined)
   const { profiles } = useProviders()
@@ -79,6 +80,7 @@ export function CanvasView({
   // opens only when bookBible is already final. Resets on book switch
   // so a stale "open" state from book A doesn't bleed into book B.
   const [outlineWorkshopOpen, setOutlineWorkshopOpen] = useState(false)
+  const [liveBibleEditOpen, setLiveBibleEditOpen] = useState(false)
   const chapter1Started = (current?.currentChapter ?? null) !== null
 
   // If chapter starts (e.g. user begins Ch 1 from another path), force-close
@@ -92,6 +94,7 @@ export function CanvasView({
   useEffect(() => {
     setWorkshopReopened(false)
     setOutlineWorkshopOpen(false)
+    setLiveBibleEditOpen(false)
   }, [current?.bookId])
 
   const handleRewind = async (messageId: string) => {
@@ -174,6 +177,37 @@ export function CanvasView({
     )
   }
 
+  if (current && hasBookBible && liveBibleEditOpen) {
+    return (
+      <main className="canvas" aria-label="Writing canvas">
+        <CanvasUtilityBar
+          onToggleRightSidebar={onToggleRightSidebar}
+          isRightSidebarVisible={isRightSidebarVisible}
+          onTogglePipeline={onTogglePipeline}
+          isPipelineOpen={isPipelineOpen}
+          isRoutingOpen={isRoutingOpen}
+          onToggleRouting={onToggleRouting}
+          onBeginChapter={handleBeginChapter}
+          runInFlight={runInFlight}
+          hasBookBible={hasBookBible}
+          onReopenWorkshop={() => setWorkshopReopened(true)}
+          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          onOpenLiveBibleEdit={() => setLiveBibleEditOpen(true)}
+          {...(stagedRuns !== undefined ? { stagedRuns } : {})}
+          {...(onTakeoverStagedRun !== undefined
+            ? { onResumeStagedRun: onTakeoverStagedRun }
+            : {})}
+        />
+        <LiveBibleEditScreen
+          key={current.bookId}
+          bookId={current.bookId}
+          bookTitle={current.bookTitle}
+          onClose={() => setLiveBibleEditOpen(false)}
+        />
+      </main>
+    )
+  }
+
   // P8-1: outline-workshop takeover when the user explicitly opens it.
   // Sits after ArchitectWorkshop (which gates on missing bookBible) and
   // before the default composer view. Remount on bookId so per-book
@@ -193,6 +227,7 @@ export function CanvasView({
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          onOpenLiveBibleEdit={() => setLiveBibleEditOpen(true)}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
             ? { onResumeStagedRun: onTakeoverStagedRun }
@@ -233,6 +268,7 @@ export function CanvasView({
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          onOpenLiveBibleEdit={() => setLiveBibleEditOpen(true)}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
             ? { onResumeStagedRun: onTakeoverStagedRun }
@@ -257,6 +293,7 @@ export function CanvasView({
         hasBookBible={hasBookBible}
         onReopenWorkshop={() => setWorkshopReopened(true)}
         onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+        onOpenLiveBibleEdit={() => setLiveBibleEditOpen(true)}
         {...(stagedRuns !== undefined ? { stagedRuns } : {})}
         {...(onTakeoverStagedRun !== undefined
           ? { onResumeStagedRun: onTakeoverStagedRun }
