@@ -20,6 +20,9 @@ import {
   generateDiffView,
   genId,
   nowIso,
+  routeDelta,
+  type CodexStore,
+  type RoutedDelta,
 } from "@muses/writing-core";
 import type { AgentContext } from "@muses/writing-core";
 import { BaseAgent, extractJsonObject } from "./base.js";
@@ -29,6 +32,7 @@ export interface ReconcilerInput {
   readonly chapterNumber: number;
   readonly candidates: ExtractorOutput;
   readonly currentTruth: RuntimeState;
+  readonly codexStore?: CodexStore;
 }
 
 /**
@@ -129,6 +133,9 @@ export class ReconcilerAgent extends BaseAgent<
       liftedDelta,
       preflight.conflictingNewFactIds,
     );
+    const routed: RoutedDelta = input.codexStore
+      ? routeDelta(enrichedDelta, input.codexStore)
+      : { codexOps: [], runtimeDelta: enrichedDelta };
     const baseRationale = typeof parsed.rationale === "string"
       ? parsed.rationale
       : "(no rationale supplied)";
@@ -136,7 +143,7 @@ export class ReconcilerAgent extends BaseAgent<
       ? `[reconciler coerced ${coerceWarnings.length} invalid enum value(s) before applying]\n${coerceWarnings.map((w) => `- ${w}`).join("\n")}\n\n${baseRationale}`
       : baseRationale;
 
-    const diffView = generateDiffView(input.currentTruth, enrichedDelta);
+    const diffView = generateDiffView(input.currentTruth, routed.runtimeDelta);
 
     return {
       proposalId: genId("prop"),
@@ -149,7 +156,7 @@ export class ReconcilerAgent extends BaseAgent<
         provider: ctx.route.provider,
       },
       chapter: input.chapterNumber,
-      jsonDelta: enrichedDelta,
+      jsonDelta: routed.runtimeDelta,
       diffView,
       rationale,
       // Empty by default; Pipeline.reconcile() rewrites this after computing
@@ -158,6 +165,7 @@ export class ReconcilerAgent extends BaseAgent<
       storyConflictWarnings: preflight.warnings,
       // P7-2 Ship 3a: one-glance risk rollup derived from the same warnings.
       riskBrief: computeRiskBrief(preflight.warnings),
+      ...(input.codexStore ? { codexOps: routed.codexOps } : {}),
       decision: "pending",
     };
   }
