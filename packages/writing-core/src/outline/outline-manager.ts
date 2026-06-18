@@ -374,6 +374,58 @@ export function setSelfCheck(
   );
 }
 
+export function clearOpeningScore(
+  document: OutlineDocument,
+  nodeId: string,
+): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const { openingScore: _openingScore, ...nodeWithoutOpeningScore } = node;
+  const updatedNode: OutlineNode = { ...nodeWithoutOpeningScore, updatedAt: now };
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [nodeId]: updatedNode,
+        },
+      },
+      now,
+    ),
+  );
+}
+
+export function clearSelfCheck(
+  document: OutlineDocument,
+  nodeId: string,
+): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const { selfCheck: _selfCheck, ...nodeWithoutSelfCheck } = node;
+  const updatedNode: OutlineNode = { ...nodeWithoutSelfCheck, updatedAt: now };
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [nodeId]: updatedNode,
+        },
+      },
+      now,
+    ),
+  );
+}
+
 export function deleteNode(document: OutlineDocument, nodeId: string): OutlineDocument {
   if (nodeId === document.rootId) {
     throw new Error("Cannot delete root node");
@@ -739,6 +791,37 @@ export function updateSynopsis(
           [nodeId]: updatedNode,
         },
         certifications,
+      },
+      now,
+    ),
+  );
+}
+
+export function restoreSynopsis(
+  document: OutlineDocument,
+  nodeId: string,
+  synopsis: OutlineNodeSynopsis,
+): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const updatedNode: OutlineNode = {
+    ...node,
+    synopsis,
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [nodeId]: updatedNode,
+        },
       },
       now,
     ),

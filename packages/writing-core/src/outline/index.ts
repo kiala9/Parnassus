@@ -18,6 +18,9 @@ export type { ApplyItemResult, ApplyResult, CascadeResult } from "./outline-prop
 export {
   addPlan,
   certifySynopsis,
+  clearOpeningScore,
+  clearSelfCheck,
+  collectSubtreeIds,
   createNode,
   deleteNode,
   findByPipelineChapter,
@@ -32,6 +35,7 @@ export {
   setActivePlan,
   setOpeningScore,
   setSelfCheck,
+  restoreSynopsis,
   updatePlanStatus,
   updateNode,
   updateSynopsis,
