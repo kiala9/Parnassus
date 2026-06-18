@@ -110,6 +110,15 @@ export class OutlineHandlers {
     return seam
   }
 
+  private autoSnapshotChapter(bookId: string, doc: OutlineDocument, nodeId: string, label: string): void {
+    const node = doc.nodes[nodeId]
+    if (!node || node.type !== 'chapter') return
+    const store = this.deps.getOutlineSnapshotStore?.(bookId)
+    const seam = this.deps.getChapterSeam?.(bookId)
+    if (!store || !seam) return
+    store.snapshot(nodeId, captureNodeSnapshot(node, seam), { trigger: 'auto', label })
+  }
+
   async createNode(event: Electron.IpcMainInvokeEvent, input: { bookId: string; parentId: string; node: any; position?: number; expectedVersion: number }): Promise<OutlineDocument> {
     const doc = this.getDoc(input.bookId, input.expectedVersion)
     const updated = createNode(doc, input.parentId, input.node, input.position)
@@ -149,6 +158,10 @@ export class OutlineHandlers {
   async certify(event: Electron.IpcMainInvokeEvent, input: { bookId: string; nodeId: string; notes?: string; expectedVersion: number }): Promise<OutlineDocument> {
     const doc = this.getDoc(input.bookId, input.expectedVersion)
     const updated = certifySynopsis(doc, input.nodeId, 'user', input.notes)
+    const node = updated.nodes[input.nodeId]
+    if (node?.type === 'chapter') {
+      this.autoSnapshotChapter(input.bookId, updated, input.nodeId, `认证大纲 v${node.version}`)
+    }
     return this.persist(input.bookId, updated, event)
   }
 
@@ -241,10 +254,19 @@ export class OutlineHandlers {
   }
 
   async persistBridgeUpdate(bookId: string, doc: OutlineDocument, sender?: Electron.WebContents): Promise<void> {
+    const previous = this.docs.get(bookId)
     const bookRoot = this.deps.getBookRoot(bookId)
     await saveOutline(bookRoot, doc)
     this.docs.set(bookId, doc)
     sender?.send('outline:changed', doc)
+    for (const node of Object.values(doc.nodes)) {
+      if (node.type !== 'chapter') continue
+      if (node.contentStatus !== 'completed') continue
+      if (node.pipelineChapter === undefined) continue
+      const previousNode = previous?.nodes[node.id]
+      if (previousNode?.type === 'chapter' && previousNode.contentStatus === 'completed') continue
+      this.autoSnapshotChapter(bookId, doc, node.id, `完成第${node.pipelineChapter}章`)
+    }
   }
 
   // ── Ship 3: outliner proposal lifecycle ─────────────────────────────────

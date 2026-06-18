@@ -103,4 +103,32 @@ describe('OutlineHandlers node snapshots', () => {
     await expect(h.snapshotNode(event(), { bookId: 'book-1', nodeId, expectedVersion: doc.version + 1 })).rejects.toThrow(/version mismatch/)
     expect(store.list(nodeId)).toEqual([])
   })
+
+  it('auto-snapshots certified chapter outlines', async () => {
+    const h = handlers()
+    await h.load('book-1')
+
+    await h.certify(event(), { bookId: 'book-1', nodeId, expectedVersion: doc.version })
+
+    const refs = store.list(nodeId)
+    expect(refs).toHaveLength(1)
+    expect(refs[0]).toMatchObject({ trigger: 'auto', label: '认证大纲 v0' })
+  })
+
+  it('auto-snapshots completed chapter bridge updates with current contentRef', async () => {
+    const h = handlers()
+    await h.load('book-1')
+    const completed = updateNode(doc, nodeId, { contentStatus: 'completed', wordCount: 7 })
+
+    await h.persistBridgeUpdate('book-1', completed, event().sender)
+
+    const refs = store.list(nodeId)
+    expect(refs).toHaveLength(1)
+    const payload = store.read(nodeId, refs[0]!.version)?.payload
+    expect(refs[0]).toMatchObject({ trigger: 'auto', label: '完成第1章' })
+    expect(payload?.contentRef).toEqual({ chapterNumber: 1, contentVersion: 1 })
+
+    await h.persistBridgeUpdate('book-1', completed, event().sender)
+    expect(store.list(nodeId)).toHaveLength(1)
+  })
 })
