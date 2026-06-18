@@ -779,6 +779,14 @@ const api = {
       input: IpcRequest['edit-proposal:resolve'],
     ): Promise<IpcResponse['edit-proposal:resolve']> =>
       ipcRenderer.invoke('edit-proposal:resolve', input),
+    applyItems: (
+      input: IpcRequest['edit-proposal:apply-items'],
+    ): Promise<IpcResponse['edit-proposal:apply-items']> =>
+      ipcRenderer.invoke('edit-proposal:apply-items', input),
+    revertItem: (
+      input: IpcRequest['edit-proposal:revert-item'],
+    ): Promise<IpcResponse['edit-proposal:revert-item']> =>
+      ipcRenderer.invoke('edit-proposal:revert-item', input),
   },
   scratchpad: {
     load: (bookId: string): Promise<ScratchpadDocument> =>

@@ -1049,6 +1049,18 @@ export interface IpcRequest {
     itemIds?: string[]
     reason?: string
   }
+  'edit-proposal:apply-items': {
+    bookId: string
+    proposalId: string
+    itemIds: string[]
+    expectedOutlineVersion?: number
+  }
+  'edit-proposal:revert-item': {
+    bookId: string
+    proposalId: string
+    itemId: string
+    expectedOutlineVersion?: number
+  }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -1198,6 +1210,8 @@ export interface IpcResponse {
   'edit-proposal:list': EditProposal[]
   'edit-proposal:read': EditProposal | null
   'edit-proposal:resolve': EditProposal
+  'edit-proposal:apply-items': EditProposal
+  'edit-proposal:revert-item': EditProposal
 
   // === NEW in P2-1 — Session lifecycle ===
   'session:list-scratch':     SessionRef[]

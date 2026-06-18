@@ -426,6 +426,12 @@ declare global {
         resolve: (
           input: IpcRequest['edit-proposal:resolve'],
         ) => Promise<IpcResponse['edit-proposal:resolve']>
+        applyItems: (
+          input: IpcRequest['edit-proposal:apply-items'],
+        ) => Promise<IpcResponse['edit-proposal:apply-items']>
+        revertItem: (
+          input: IpcRequest['edit-proposal:revert-item'],
+        ) => Promise<IpcResponse['edit-proposal:revert-item']>
       }
       scratchpad: {
         load: (bookId: string) => Promise<ScratchpadDocument>

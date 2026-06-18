@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import {
+  captureNodeSnapshot,
+  composeAnchoredSegments,
   EditProposalStore,
   hashString,
 } from '@muses/writing-core'
@@ -17,7 +19,7 @@ import type {
   IpcResponse,
   RendererEvents,
 } from '../../shared/ipc-contract.js'
-import type { ChapterContentVersionStore } from '@muses/writing-core'
+import type { ChapterContentVersionStore, OutlineSnapshotStore } from '@muses/writing-core'
 import { findDraftRevision, requireFinalBibleDraft } from '../sessions/live-bible-edit.js'
 
 type Broadcast = <K extends keyof RendererEvents>(
@@ -34,6 +36,7 @@ type CurrentBook = {
   }
   editProposalStore: EditProposalStore
   chapterContentVersionStore: ChapterContentVersionStore
+  outlineSnapshotStore: OutlineSnapshotStore
 }
 
 type OutlineReadSeam = {
@@ -114,12 +117,253 @@ export class EditProposalHandlers {
     return updated
   }
 
+  applyItems(input: IpcRequest['edit-proposal:apply-items']): IpcResponse['edit-proposal:apply-items'] {
+    const current = this.currentBook(input.bookId)
+    const existing = this.requireProposal(current, input.proposalId)
+    if (existing.target.kind !== 'node' || existing.baseRef.kind !== 'node') {
+      throw new Error('edit-proposal: apply-items node branch requires a node proposal')
+    }
+    if (input.expectedOutlineVersion === undefined) {
+      throw new Error('edit-proposal: expectedOutlineVersion is required for node apply')
+    }
+
+    const node = this.requireLiveNode(input.bookId, input.expectedOutlineVersion, existing.target, existing.baseRef.nodeVersion)
+    const baseText = this.readFrozenNodeBase(current, existing.baseRef)
+    const baseHash = hashString(baseText)
+    if (!existing.baseRef.textHash || existing.baseRef.textHash !== baseHash) {
+      throw new Error('edit-proposal: frozen chapter text hash mismatch')
+    }
+    const currentText = this.readCurrentChapterText(current.chapterContentVersionStore, existing.target.chapterNumber)
+    const currentHash = hashString(currentText)
+    const allowedCurrentHash = existing.lastAppliedHash ?? existing.baseRef.textHash
+    if (currentHash !== allowedCurrentHash) {
+      throw new Error('edit-proposal: chapter text changed since proposal was captured')
+    }
+
+    const selected = new Set(input.itemIds)
+    const activeIds = [
+      ...existing.segments
+        .filter((segment) => segment.status === 'applied')
+        .map((segment) => segment.id),
+      ...existing.segments
+        .filter((segment) => segment.status === 'pending' && selected.has(segment.id))
+        .map((segment) => segment.id),
+    ]
+    const composed = composeAnchoredSegments({
+      baseText,
+      segments: existing.segments,
+      activeIds,
+      now: this.deps.now,
+    })
+    const resultById = new Map(composed.items.map((item) => [item.id, item]))
+    const finalHash = hashString(composed.finalText)
+    let latestRef = existing.latestNodeContentRef
+    if (finalHash !== currentHash) {
+      latestRef = current.chapterContentVersionStore.commitVersion(
+        existing.target.chapterNumber,
+        { text: composed.finalText },
+      )
+      current.outlineSnapshotStore.snapshot(
+        existing.target.nodeId,
+        captureNodeSnapshot(node, current.chapterContentVersionStore),
+        { trigger: 'auto', label: `编辑提案 ${existing.id}` },
+      )
+      this.deps.broadcast('event:node-snapshot', {
+        bookId: input.bookId,
+        nodeId: existing.target.nodeId,
+        reason: 'snapshot',
+      })
+    }
+
+    const updated = current.editProposalStore.update({
+      ...existing,
+      status: this.statusAfterNodeMutation(existing.segments.map((segment) => {
+        const result = resultById.get(segment.id)
+        if (!selected.has(segment.id) || segment.status !== 'pending' || !result) return segment
+        if (result.status === 'conflict') {
+          return { ...segment, status: 'conflict', reason: result.reason }
+        }
+        if (result.status !== 'applied' || !result.rangeBefore || !result.rangeAfter || !latestRef) return segment
+        return {
+          ...segment,
+          status: 'applied',
+          appliedAt: result.appliedAt ?? this.deps.now(),
+          undo: {
+            appliedAt: result.appliedAt ?? this.deps.now(),
+            ownerHashBefore: currentHash,
+            ownerHashAfter: finalHash,
+            rangeBefore: result.rangeBefore,
+            rangeAfter: result.rangeAfter,
+            oldText: segment.anchor.oldText,
+            newText: segment.newText,
+            nodeContentRef: latestRef,
+          },
+        }
+      })),
+      segments: existing.segments.map((segment) => {
+        const result = resultById.get(segment.id)
+        if (!selected.has(segment.id) || segment.status !== 'pending' || !result) return segment
+        if (result.status === 'conflict') {
+          return { ...segment, status: 'conflict', reason: result.reason }
+        }
+        if (result.status !== 'applied' || !result.rangeBefore || !result.rangeAfter || !latestRef) return segment
+        return {
+          ...segment,
+          status: 'applied',
+          appliedAt: result.appliedAt ?? this.deps.now(),
+          undo: {
+            appliedAt: result.appliedAt ?? this.deps.now(),
+            ownerHashBefore: currentHash,
+            ownerHashAfter: finalHash,
+            rangeBefore: result.rangeBefore,
+            rangeAfter: result.rangeAfter,
+            oldText: segment.anchor.oldText,
+            newText: segment.newText,
+            nodeContentRef: latestRef,
+          },
+        }
+      }),
+      updatedAt: this.deps.now(),
+      lastAppliedHash: finalHash,
+      latestNodeContentRef: latestRef,
+      lastAppliedAt: this.deps.now(),
+    })
+    this.emit(input.bookId, updated.id, updated, 'apply')
+    return updated
+  }
+
+  revertItem(input: IpcRequest['edit-proposal:revert-item']): IpcResponse['edit-proposal:revert-item'] {
+    const current = this.currentBook(input.bookId)
+    const existing = this.requireProposal(current, input.proposalId)
+    if (existing.target.kind !== 'node' || existing.baseRef.kind !== 'node') {
+      throw new Error('edit-proposal: revert-item node branch requires a node proposal')
+    }
+    if (input.expectedOutlineVersion === undefined) {
+      throw new Error('edit-proposal: expectedOutlineVersion is required for node revert')
+    }
+
+    const node = this.requireLiveNode(input.bookId, input.expectedOutlineVersion, existing.target, existing.baseRef.nodeVersion)
+    const target = existing.segments.find((segment) => segment.id === input.itemId)
+    if (!target || target.status !== 'applied' || !target.undo) {
+      throw new Error(`edit-proposal: segment ${input.itemId} is not applied`)
+    }
+    const currentText = this.readCurrentChapterText(current.chapterContentVersionStore, existing.target.chapterNumber)
+    const currentHash = hashString(currentText)
+    if (!existing.lastAppliedHash || currentHash !== existing.lastAppliedHash) {
+      throw new Error('edit-proposal: chapter text changed since proposal was applied')
+    }
+
+    const baseText = this.readFrozenNodeBase(current, existing.baseRef)
+    const activeIds = existing.segments
+      .filter((segment) => segment.status === 'applied' && segment.id !== input.itemId)
+      .map((segment) => segment.id)
+    const composed = composeAnchoredSegments({
+      baseText,
+      segments: existing.segments,
+      activeIds,
+      now: this.deps.now,
+    })
+    const activeConflict = composed.items.find((item) => activeIds.includes(item.id) && item.status === 'conflict')
+    if (activeConflict) {
+      throw new Error(`edit-proposal: cannot recompose active segment ${activeConflict.id}: ${activeConflict.reason}`)
+    }
+
+    const finalHash = hashString(composed.finalText)
+    let latestRef = existing.latestNodeContentRef
+    if (finalHash !== currentHash) {
+      latestRef = current.chapterContentVersionStore.commitVersion(
+        existing.target.chapterNumber,
+        { text: composed.finalText },
+      )
+      current.outlineSnapshotStore.snapshot(
+        existing.target.nodeId,
+        captureNodeSnapshot(node, current.chapterContentVersionStore),
+        { trigger: 'auto', label: `撤销编辑提案 ${input.itemId}` },
+      )
+      this.deps.broadcast('event:node-snapshot', {
+        bookId: input.bookId,
+        nodeId: existing.target.nodeId,
+        reason: 'snapshot',
+      })
+    }
+
+    const segments = existing.segments.map((segment) =>
+      segment.id === input.itemId ? { ...segment, status: 'reverted' as const } : segment,
+    )
+    const updated = current.editProposalStore.update({
+      ...existing,
+      status: this.statusAfterNodeMutation(segments),
+      segments,
+      updatedAt: this.deps.now(),
+      lastAppliedHash: finalHash,
+      latestNodeContentRef: latestRef,
+      lastAppliedAt: this.deps.now(),
+    })
+    this.emit(input.bookId, updated.id, updated, 'revert')
+    return updated
+  }
+
   private currentBook(bookId: string): CurrentBook {
     const current = this.deps.getCurrentBook()
     if (!current || current.summary.bookId !== bookId) {
       throw new Error(`edit-proposal: no active book store for ${bookId}`)
     }
     return current
+  }
+
+  private requireProposal(current: CurrentBook, proposalId: string): EditProposal {
+    const proposal = current.editProposalStore.read(proposalId)
+    if (!proposal) throw new Error(`Edit proposal ${proposalId} not found`)
+    return proposal
+  }
+
+  private requireLiveNode(
+    bookId: string,
+    expectedOutlineVersion: number,
+    target: Extract<EditProposalTarget, { kind: 'node' }>,
+    expectedNodeVersion: number,
+  ) {
+    const { doc } = this.deps.outlineHandlers.getDocumentForExternalMutation(bookId, expectedOutlineVersion)
+    const node = doc.nodes[target.nodeId]
+    if (!node || node.type !== 'chapter') {
+      throw new Error(`Chapter node ${target.nodeId} not found`)
+    }
+    if (node.pipelineChapter !== target.chapterNumber) {
+      throw new Error(`Chapter node ${target.nodeId} chapter mismatch`)
+    }
+    if (node.version !== expectedNodeVersion) {
+      throw new Error(`Chapter node version changed: expected ${expectedNodeVersion}, current ${node.version}`)
+    }
+    return node
+  }
+
+  private readFrozenNodeBase(current: CurrentBook, baseRef: Extract<EditBaseRef, { kind: 'node' }>): string {
+    const artifacts = current.chapterContentVersionStore.readVersion(baseRef.contentRef)
+    if (!artifacts) {
+      throw new Error(`Chapter ${baseRef.contentRef.chapterNumber} content version ${baseRef.contentRef.contentVersion} is not available`)
+    }
+    return artifacts.text
+  }
+
+  private readCurrentChapterText(seam: ChapterContentVersionStore, chapterNumber: number): string {
+    const contentVersion = seam.currentVersion(chapterNumber)
+    if (contentVersion === null) {
+      throw new Error(`Chapter ${chapterNumber} content is not available`)
+    }
+    const artifacts = seam.readVersion({ chapterNumber, contentVersion })
+    if (!artifacts) {
+      throw new Error(`Chapter ${chapterNumber} content version ${contentVersion} is not available`)
+    }
+    return artifacts.text
+  }
+
+  private statusAfterNodeMutation(segments: EditProposal['segments']): EditProposal['status'] {
+    if (segments.some((segment) => segment.status === 'applied')) {
+      return segments.some((segment) => segment.status === 'pending' || segment.status === 'conflict')
+        ? 'partially-applied'
+        : 'applied'
+    }
+    return segments.some((segment) => segment.status === 'reverted') ? 'resolved' : 'pending'
   }
 
   private materializeBaseRef(current: CurrentBook, target: EditProposalTarget): EditBaseRef {
@@ -211,6 +455,12 @@ export function wireEditProposalHandlers(deps: EditProposalHandlersDeps): EditPr
   )
   handlerIpcMain.handle('edit-proposal:resolve', (_e: IpcMainInvokeEvent, input: IpcRequest['edit-proposal:resolve']) =>
     handlers.resolve(input),
+  )
+  handlerIpcMain.handle('edit-proposal:apply-items', (_e: IpcMainInvokeEvent, input: IpcRequest['edit-proposal:apply-items']) =>
+    handlers.applyItems(input),
+  )
+  handlerIpcMain.handle('edit-proposal:revert-item', (_e: IpcMainInvokeEvent, input: IpcRequest['edit-proposal:revert-item']) =>
+    handlers.revertItem(input),
   )
   return handlers
 }

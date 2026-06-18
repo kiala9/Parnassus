@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ChapterContentVersionStore,
   EditProposalStore,
+  OutlineSnapshotStore,
   hashString,
 } from '@muses/writing-core'
 import type {
@@ -84,9 +85,18 @@ const outlineDoc = (): OutlineDocument => ({
       children: [],
       order: 0,
       status: 'written',
-      synopsis: '',
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'human_draft',
+      },
+      provenance: { source: 'human' },
       version: 3,
-      chapterNumber: 1,
+      pipelineChapter: 1,
+      createdAt: '2026-06-19T00:00:00.000Z',
+      updatedAt: '2026-06-19T00:00:00.000Z',
     },
   },
   proposals: {},
@@ -99,6 +109,8 @@ describe('EditProposalHandlers', () => {
   let ipcMain: IpcMainMock
   let store: EditProposalStore
   let chapterSeam: ChapterContentVersionStore
+  let outlineSnapshotStore: OutlineSnapshotStore
+  let doc: OutlineDocument
   let broadcasts: Array<{ channel: string; payload: unknown }>
 
   beforeEach(() => {
@@ -106,17 +118,25 @@ describe('EditProposalHandlers', () => {
     ipcMain = new IpcMainMock()
     store = EditProposalStore.load(tmp)
     chapterSeam = new ChapterContentVersionStore({ rootDir: tmp })
+    outlineSnapshotStore = OutlineSnapshotStore.load(tmp)
+    doc = outlineDoc()
     broadcasts = []
     wireEditProposalHandlers({
       ipcMain: ipcMain as never,
       outlineHandlers: {
-        peekDocument: () => ({ doc: outlineDoc(), version: 7 }),
-        getDocumentForExternalMutation: () => ({ doc: outlineDoc(), version: 7 }),
+        peekDocument: () => ({ doc, version: doc.version }),
+        getDocumentForExternalMutation: (_bookId, expectedVersion) => {
+          if (doc.version !== expectedVersion) {
+            throw new Error(`version mismatch: expected ${expectedVersion}, current ${doc.version}`)
+          }
+          return { doc, version: doc.version }
+        },
       },
       getCurrentBook: () => ({
         summary: { bookId: 'book-1', path: tmp },
         editProposalStore: store,
         chapterContentVersionStore: chapterSeam,
+        outlineSnapshotStore,
       }),
       broadcast: (channel, payload) => broadcasts.push({ channel, payload }),
       now: () => '2026-06-19T00:02:00.000Z',
@@ -230,5 +250,178 @@ describe('EditProposalHandlers', () => {
       channel: 'event:edit-proposal-updated',
       payload: { bookId: 'book-1', proposalId: 'proposal-existing', proposal: resolved, reason: 'resolve' },
     })
+  })
+
+  it('applies a selected node segment with one contentVersion bump and one auto snapshot', () => {
+    chapterSeam.commitVersion(1, { text: '甲旧句乙旧句二丙' })
+    const proposal = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'node', nodeId: 'node-1', chapterNumber: 1 },
+      segments: [
+        { id: 'seg-a', anchor: { before: '甲', oldText: '旧句', after: '乙' }, newText: '新句' },
+        { id: 'seg-b', anchor: { before: '乙', oldText: '旧句二', after: '丙' }, newText: '新句二' },
+      ],
+    }) as EditProposal
+    broadcasts = []
+
+    const applied = ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemIds: ['seg-a'],
+      expectedOutlineVersion: 7,
+    }) as EditProposal
+
+    expect(chapterSeam.currentVersion(1)).toBe(2)
+    expect(chapterSeam.readVersion({ chapterNumber: 1, contentVersion: 2 })?.text).toBe('甲新句乙旧句二丙')
+    expect(outlineSnapshotStore.list('node-1')).toHaveLength(1)
+    expect(applied).toMatchObject({
+      status: 'partially-applied',
+      latestNodeContentRef: { chapterNumber: 1, contentVersion: 2 },
+      lastAppliedHash: hashString('甲新句乙旧句二丙'),
+      segments: [
+        {
+          id: 'seg-a',
+          status: 'applied',
+          undo: {
+            ownerHashBefore: hashString('甲旧句乙旧句二丙'),
+            ownerHashAfter: hashString('甲新句乙旧句二丙'),
+            nodeContentRef: { chapterNumber: 1, contentVersion: 2 },
+          },
+        },
+        { id: 'seg-b', status: 'pending' },
+      ],
+    })
+    expect(broadcasts).toContainEqual({
+      channel: 'event:node-snapshot',
+      payload: { bookId: 'book-1', nodeId: 'node-1', reason: 'snapshot' },
+    })
+  })
+
+  it('rejects node apply when current chapter text drifted after proposal creation', () => {
+    chapterSeam.commitVersion(1, { text: '甲旧句乙' })
+    const proposal = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'node', nodeId: 'node-1', chapterNumber: 1 },
+      segments: [{ id: 'seg-a', anchor: { before: '甲', oldText: '旧句', after: '乙' }, newText: '新句' }],
+    }) as EditProposal
+    chapterSeam.commitVersion(1, { text: '甲人工改乙' })
+
+    expect(() => ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemIds: ['seg-a'],
+      expectedOutlineVersion: 7,
+    })).toThrow(/chapter text changed/i)
+
+    expect(chapterSeam.currentVersion(1)).toBe(2)
+    expect(store.read(proposal.id)?.segments[0]?.status).toBe('pending')
+  })
+
+  it('marks ambiguous selected node item as conflict while applying an independent item', () => {
+    chapterSeam.commitVersion(1, { text: '甲旧乙甲旧乙丙旧二丁' })
+    const proposal = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'node', nodeId: 'node-1', chapterNumber: 1 },
+      segments: [
+        { id: 'ambiguous', anchor: { before: '甲', oldText: '旧', after: '乙' }, newText: '新' },
+        { id: 'unique', anchor: { before: '丙', oldText: '旧二', after: '丁' }, newText: '新二' },
+      ],
+    }) as EditProposal
+
+    const applied = ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemIds: ['ambiguous', 'unique'],
+      expectedOutlineVersion: 7,
+    }) as EditProposal
+
+    expect(chapterSeam.readVersion({ chapterNumber: 1, contentVersion: 2 })?.text).toBe('甲旧乙甲旧乙丙新二丁')
+    expect(applied.segments).toEqual([
+      expect.objectContaining({ id: 'ambiguous', status: 'conflict', reason: 'ambiguous-anchor' }),
+      expect.objectContaining({ id: 'unique', status: 'applied', undo: expect.any(Object) }),
+    ])
+    expect(applied.segments[0]).not.toHaveProperty('undo')
+  })
+
+  it('rejects node apply when the live outline node version changed', () => {
+    chapterSeam.commitVersion(1, { text: '甲旧句乙' })
+    const proposal = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'node', nodeId: 'node-1', chapterNumber: 1 },
+      segments: [{ id: 'seg-a', anchor: { before: '甲', oldText: '旧句', after: '乙' }, newText: '新句' }],
+    }) as EditProposal
+    doc = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        'node-1': { ...doc.nodes['node-1']!, version: 4 },
+      },
+    } as OutlineDocument
+
+    expect(() => ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemIds: ['seg-a'],
+      expectedOutlineVersion: 7,
+    })).toThrow(/node version/i)
+
+    expect(chapterSeam.currentVersion(1)).toBe(1)
+  })
+
+  it('reverts one applied node segment by recomposition and preserves the other applied segment', () => {
+    chapterSeam.commitVersion(1, { text: '甲旧句乙旧句二丙' })
+    const proposal = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'node', nodeId: 'node-1', chapterNumber: 1 },
+      segments: [
+        { id: 'seg-a', anchor: { before: '甲', oldText: '旧句', after: '乙' }, newText: '新句' },
+        { id: 'seg-b', anchor: { before: '乙', oldText: '旧句二', after: '丙' }, newText: '新句二' },
+      ],
+    }) as EditProposal
+    ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemIds: ['seg-a', 'seg-b'],
+      expectedOutlineVersion: 7,
+    })
+
+    const reverted = ipcMain.invoke('edit-proposal:revert-item', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemId: 'seg-a',
+      expectedOutlineVersion: 7,
+    }) as EditProposal
+
+    expect(chapterSeam.readVersion({ chapterNumber: 1, contentVersion: 3 })?.text).toBe('甲旧句乙新句二丙')
+    expect(reverted.segments).toEqual([
+      expect.objectContaining({ id: 'seg-a', status: 'reverted' }),
+      expect.objectContaining({ id: 'seg-b', status: 'applied' }),
+    ])
+  })
+
+  it('rejects node revert after manual chapter edit without changing statuses', () => {
+    chapterSeam.commitVersion(1, { text: '甲旧句乙' })
+    const proposal = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'node', nodeId: 'node-1', chapterNumber: 1 },
+      segments: [{ id: 'seg-a', anchor: { before: '甲', oldText: '旧句', after: '乙' }, newText: '新句' }],
+    }) as EditProposal
+    ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemIds: ['seg-a'],
+      expectedOutlineVersion: 7,
+    })
+    chapterSeam.commitVersion(1, { text: '甲人工改乙' })
+
+    expect(() => ipcMain.invoke('edit-proposal:revert-item', {
+      bookId: 'book-1',
+      proposalId: proposal.id,
+      itemId: 'seg-a',
+      expectedOutlineVersion: 7,
+    })).toThrow(/chapter text changed/i)
+
+    expect(store.read(proposal.id)?.segments[0]?.status).toBe('applied')
+    expect(chapterSeam.currentVersion(1)).toBe(3)
   })
 })
