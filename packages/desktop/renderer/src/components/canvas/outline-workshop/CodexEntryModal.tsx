@@ -29,7 +29,7 @@ export function CodexEntryModal({ bookId, entry, onClose }: Props) {
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
-  
+
   const modalRef = useRef<HTMLDivElement>(null);
   useFocusTrap(modalRef);
 
