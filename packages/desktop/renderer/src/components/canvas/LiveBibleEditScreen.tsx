@@ -7,6 +7,7 @@ import type {
   IpcRequest,
 } from '../../../../shared/ipc-contract'
 import { IconSave, IconUndo, IconX } from '../icons'
+import { EditProposalPanel } from '../edit-proposals/EditProposalPanel'
 
 export interface LiveBibleEditScreenProps {
   bookId: string
@@ -57,6 +58,7 @@ export function LiveBibleEditScreen({
   const [saving, setSaving] = useState(false)
   const [restoring, setRestoring] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [activeField, setActiveField] = useState<EditableField>('roles')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -173,6 +175,7 @@ export function LiveBibleEditScreen({
                 aria-label={label}
                 value={content[field]}
                 disabled={loading || saving}
+                onFocus={() => setActiveField(field)}
                 onChange={(event) => {
                   const value = event.currentTarget.value
                   setContent((prev) => ({ ...prev, [field]: value }))
@@ -214,6 +217,10 @@ export function LiveBibleEditScreen({
               <div className="live-bible-empty">暂无版本</div>
             )}
           </div>
+          <EditProposalPanel
+            bookId={bookId}
+            target={{ kind: 'bible', section: activeField }}
+          />
         </aside>
       </div>
     </section>

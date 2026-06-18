@@ -14,7 +14,11 @@ const readBookBibleDraft = vi.fn<() => Promise<BookBibleDraftWithDiff | null>>()
 const editLiveBible = vi.fn()
 const listBibleRevisions = vi.fn<() => Promise<BibleSnapshotRef[]>>()
 const restoreBibleRevision = vi.fn()
+const editProposalList = vi.fn()
+const editProposalApplyItems = vi.fn()
+const editProposalRevertItem = vi.fn()
 const onBookBibleLiveEdited = vi.fn()
+const onEditProposalUpdated = vi.fn()
 
 const unsubscribe = vi.fn()
 
@@ -81,7 +85,11 @@ beforeEach(() => {
     },
   ])
   restoreBibleRevision.mockResolvedValue({ revision: 5 })
+  editProposalList.mockResolvedValue([])
+  editProposalApplyItems.mockResolvedValue(undefined)
+  editProposalRevertItem.mockResolvedValue(undefined)
   onBookBibleLiveEdited.mockReturnValue(unsubscribe)
+  onEditProposalUpdated.mockReturnValue(unsubscribe)
   window.muses = {
     pipeline: {
       listBookBibleDrafts,
@@ -90,8 +98,14 @@ beforeEach(() => {
       listBibleRevisions,
       restoreBibleRevision,
     },
+    editProposal: {
+      list: editProposalList,
+      applyItems: editProposalApplyItems,
+      revertItem: editProposalRevertItem,
+    },
     events: {
       onBookBibleLiveEdited,
+      onEditProposalUpdated,
     },
   } as unknown as typeof window.muses
 })
@@ -136,6 +150,27 @@ describe('LiveBibleEditScreen', () => {
       expect(restoreBibleRevision).toHaveBeenCalledWith({
         bookId: 'book-1',
         revision: 2,
+      })
+    })
+  })
+
+  it('loads edit proposals for the focused bible section', async () => {
+    render(<LiveBibleEditScreen bookId="book-1" bookTitle="测试书" onClose={vi.fn()} />)
+
+    await screen.findByLabelText('故事框架')
+    await waitFor(() => {
+      expect(editProposalList).toHaveBeenCalledWith({
+        bookId: 'book-1',
+        target: { kind: 'bible', section: 'roles' },
+      })
+    })
+
+    fireEvent.focus(screen.getByLabelText('写作规则'))
+
+    await waitFor(() => {
+      expect(editProposalList).toHaveBeenCalledWith({
+        bookId: 'book-1',
+        target: { kind: 'bible', section: 'bookRules' },
       })
     })
   })

@@ -355,6 +355,31 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .live-bible-revision strong{font:600 12px var(--font-sans);color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .live-bible-revision span{font:400 11px var(--font-mono);color:var(--text-4)}
 .live-bible-empty{padding:18px 0;font:400 12px var(--font-sans);color:var(--text-4);text-align:center}
+.edit-proposal-panel{border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.edit-proposal-panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.edit-proposal-panel-head span{font:600 12px var(--font-sans);color:var(--text-2)}
+.edit-proposal-panel-head strong{font:500 11px var(--font-mono);color:var(--text-4)}
+.edit-proposal-error{border:1px solid rgba(239,68,68,.35);background:rgba(239,68,68,.1);color:var(--text-1);border-radius:6px;padding:8px 10px;font:500 12px var(--font-sans)}
+.edit-proposal-empty{padding:14px 0;font:400 12px var(--font-sans);color:var(--text-4);text-align:center}
+.edit-proposal-card{border:1px solid var(--border);border-radius:7px;background:var(--surface);padding:10px;display:flex;flex-direction:column;gap:10px}
+.edit-proposal-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.edit-proposal-card-head strong{font:600 12px var(--font-mono);color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.edit-proposal-card-head span{font:500 10px var(--font-mono);color:var(--text-4)}
+.edit-proposal-segments{display:flex;flex-direction:column;gap:8px}
+.edit-proposal-segment{border:1px solid var(--border);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:7px;background:var(--surface-subtle)}
+.edit-proposal-segment-main{display:flex;align-items:center;gap:7px;min-width:0}
+.edit-proposal-segment-main input{margin:0;flex:0 0 auto}
+.edit-proposal-badge{border-radius:999px;padding:2px 7px;font:600 10px var(--font-sans);color:var(--text-2);background:var(--surface-hover)}
+.edit-proposal-badge-applied{color:var(--brand);background:var(--brand-soft)}
+.edit-proposal-badge-conflict,.edit-proposal-badge-failed{color:var(--audit-warn);background:rgba(245,158,11,.12)}
+.edit-proposal-badge-reverted,.edit-proposal-badge-skipped,.edit-proposal-badge-rejected{color:var(--text-4)}
+.edit-proposal-segment-id{font:500 11px var(--font-mono);color:var(--text-4);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.edit-proposal-diff{display:grid;grid-template-columns:1fr 1fr;gap:6px;font:400 12px var(--font-sans);line-height:1.45}
+.edit-proposal-diff del,.edit-proposal-diff ins{border-radius:5px;padding:6px;white-space:pre-wrap;word-break:break-word;text-decoration:none}
+.edit-proposal-diff del{color:var(--text-3);background:rgba(239,68,68,.08)}
+.edit-proposal-diff ins{color:var(--text-1);background:rgba(34,197,94,.09)}
+.edit-proposal-reason{font:400 11px var(--font-sans);color:var(--text-4);line-height:1.4}
+.edit-proposal-apply{justify-content:center}
 
 /* ── Thread ─────────────────────────────────────────────────── */
 /* scrollbar-gutter: stable reserves vertical track width even when no scrollbar
