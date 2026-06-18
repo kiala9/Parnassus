@@ -40,8 +40,8 @@ export function projectCodexToRuntimeState(
   const runtimeCharById = new Map(runtime.characters.map((c) => [c.id, c]));
   const runtimeHookById = new Map(runtime.hooks.map((h) => [h.id, h]));
 
-  const characters: Character[] = [];
-  const hooks: Hook[] = [];
+  const projectedChars = new Map<string, Character>();
+  const projectedHooks = new Map<string, Hook>();
 
   for (const entry of codex) {
     if (entry.status === "archived") continue;
@@ -49,7 +49,7 @@ export function projectCodexToRuntimeState(
     if (entry.kind === "character") {
       const rid = runtimeIdForEntry(entry, CHARACTER_LEGACY_PREFIX);
       const rt = runtimeCharById.get(rid);
-      characters.push({
+      projectedChars.set(rid, {
         id: rid,
         name: entry.name,
         role: entry.data.role,
@@ -64,7 +64,7 @@ export function projectCodexToRuntimeState(
     } else if (entry.kind === "hook") {
       const rid = runtimeIdForEntry(entry, HOOK_LEGACY_PREFIX);
       const rt = runtimeHookById.get(rid);
-      hooks.push({
+      projectedHooks.set(rid, {
         id: rid,
         description: entry.data.description,
         type: entry.data.type,
@@ -80,6 +80,24 @@ export function projectCodexToRuntimeState(
       });
     }
   }
+
+  const characters: Character[] = [];
+  for (const c of runtime.characters) {
+    const projected = projectedChars.get(c.id);
+    if (!projected) continue;
+    characters.push(projected);
+    projectedChars.delete(c.id);
+  }
+  characters.push(...[...projectedChars.values()].sort((a, b) => a.id.localeCompare(b.id)));
+
+  const hooks: Hook[] = [];
+  for (const h of runtime.hooks) {
+    const projected = projectedHooks.get(h.id);
+    if (!projected) continue;
+    hooks.push(projected);
+    projectedHooks.delete(h.id);
+  }
+  hooks.push(...[...projectedHooks.values()].sort((a, b) => a.id.localeCompare(b.id)));
 
   return { characters, hooks };
 }
