@@ -138,4 +138,60 @@ describe('CodexHandlers', () => {
     expect(refs.length).toBeGreaterThanOrEqual(1)
     expect(refs[0]).toMatchObject({ id: v2.id, version: 1 })
   })
+
+  // ── cross-observation E2E (tuna fast-follow #2) ──────────────────────────
+  // Prove CodexHandlers and the Pipeline share ONE store instance: writes in
+  // either direction are immediately visible to the other. The makeDeps
+  // harness injects the same store into getCodexStore (the BookManager
+  // surface the handler reads) — this is the exact wiring main/index.ts
+  // builds (bookManager.getCurrent().codexStore). No second self-loaded copy.
+  describe('cross-observation: IPC ↔ Pipeline share one store', () => {
+    it('IPC → Pipeline: codex:upsert write is visible to the injected (BookManager-held) store', () => {
+      const d = makeDeps()
+      const h = new CodexHandlers(d)
+      const e = fakeEvent()
+      const saved = h.upsert(e, 'b', {
+        kind: 'character',
+        name: '苏',
+        data: { role: 'ally' },
+      })
+      // The store the Pipeline reads (d.store === getCodexStore('b')) sees
+      // the IPC write without a reload.
+      const injected = d.getCodexStore('b')
+      expect(injected).toBe(d.store)
+      expect(injected?.get(saved.id)?.name).toBe('苏')
+    })
+
+    it('Pipeline → IPC: store.applyOps write is visible to codex:list handler', () => {
+      const d = makeDeps()
+      const h = new CodexHandlers(d)
+      // Simulate a Pipeline approve path: the reconciler emits codexOps and
+      // Pipeline.approve applies them via store.applyOps (the real write
+      // surface — fs-codex-store.ts:180). Apply a character upsert through
+      // the shared store directly (same as Pipeline would).
+      d.store.applyOps(
+        [
+          {
+            type: 'upsert',
+            entry: {
+              kind: 'character',
+              id: 'codex:character:mu',
+              name: '慕',
+              legacyKeys: ['characters/mu'],
+              data: { role: 'minor' },
+            },
+          },
+        ],
+        'extracted',
+      )
+      // The IPC handler's list() — reading the SAME store — sees it.
+      const list = h.list('b')
+      expect(list.find((e) => e.id === 'codex:character:mu')).toMatchObject({
+        name: '慕',
+        kind: 'character',
+      })
+      // And read() by id resolves it too.
+      expect(h.read('b', 'codex:character:mu')?.name).toBe('慕')
+    })
+  })
 })
