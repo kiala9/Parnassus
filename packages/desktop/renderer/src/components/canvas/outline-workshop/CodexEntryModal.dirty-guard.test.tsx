@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // CodexEntryModal.dirty-guard.test.tsx
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import type { CodexEntry } from "@muses/writing-contracts";
 import { CodexEntryModal } from "./CodexEntryModal.js";
 import { clearWorkshopDirtyGuardForTesting } from "./workshop-dirty-registry.js";
@@ -32,8 +32,7 @@ describe("CodexEntryModal dirty guard (HR6)", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "dirty" } });
     vi.spyOn(window, "confirm").mockReturnValue(false);
     fireEvent.click(screen.getByRole("button", { name: /关闭|close|取消/i }));
-    await Promise.resolve();
-    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(onClose).not.toHaveBeenCalled());
   });
 
   it("closes when the dirty guard accepts", async () => {
@@ -42,7 +41,6 @@ describe("CodexEntryModal dirty guard (HR6)", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "dirty" } });
     vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: /关闭|close|取消/i }));
-    await Promise.resolve();
-    expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 });

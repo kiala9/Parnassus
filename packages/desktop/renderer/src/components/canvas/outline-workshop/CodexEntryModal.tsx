@@ -5,6 +5,8 @@ import type {
   WorldRuleCodexEntry, CheatCodexEntry, GlossaryCodexEntry,
 } from "@muses/writing-contracts";
 import { useCodex } from "./hooks/useCodex.js";
+import { useFocusTrap } from "../../../hooks/use-focus-trap.js";
+import { IconX } from "../../icons.js";
 import {
   registerWorkshopDirtyGuard, runWorkshopDirtyGuard,
 } from "./workshop-dirty-registry.js";
@@ -27,6 +29,9 @@ export function CodexEntryModal({ bookId, entry, onClose }: Props) {
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  
+  const modalRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(modalRef);
 
   useEffect(() => {
     return registerWorkshopDirtyGuard(() =>
@@ -64,6 +69,7 @@ export function CodexEntryModal({ bookId, entry, onClose }: Props) {
   return (
     <div className="codex-modal-overlay" onClick={() => void attemptClose()}>
       <div
+        ref={modalRef}
         className="codex-modal"
         role="dialog"
         aria-modal="true"
@@ -127,7 +133,7 @@ export function Chips({
         {values.map((v, i) => (
           <span key={`${v}-${i}`} className={`chip chip-${tone ?? "default"}`}>
             {v}
-            <button type="button" aria-label={`移除 ${v}`} onClick={() => onChange(values.filter((_, j) => j !== i))}>×</button>
+            <button type="button" aria-label={`移除 ${v}`} onClick={() => onChange(values.filter((_, j) => j !== i))}><IconX size={14} /></button>
           </span>
         ))}
         <input
@@ -246,7 +252,7 @@ function GlossaryForm({
         </div>
       ))}
       <div className="codex-grow">
-        <input className="codex-gk" placeholder="＋ 新键" value={nk} onChange={(e) => setNk(e.target.value)} />
+        <input className="codex-gk" placeholder="+ 新键" value={nk} onChange={(e) => setNk(e.target.value)} />
         <input
           className="codex-gv"
           placeholder="值"

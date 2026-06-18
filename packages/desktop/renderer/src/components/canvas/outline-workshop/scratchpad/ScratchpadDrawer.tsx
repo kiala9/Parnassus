@@ -1,6 +1,7 @@
 import { useCallback, useState, type KeyboardEvent } from 'react'
 import { NotesTab } from './NotesTab.js'
 import { CodexTab } from './CodexTab.js'
+import { IconChevronDown } from '../../../icons.js'
 
 type ScratchpadTab = 'notes' | 'codex'
 
@@ -37,7 +38,7 @@ export function ScratchpadDrawer({
           aria-label={open ? '收起 Scratchpad' : '展开 Scratchpad'}
           style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
         >
-          ▾
+          <IconChevronDown style={{ transform: open ? 'rotate(180deg)' : 'none' }} />
         </button>
         <div
           className="ow-scratch-tabs"

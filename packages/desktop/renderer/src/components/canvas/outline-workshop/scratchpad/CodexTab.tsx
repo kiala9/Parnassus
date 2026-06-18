@@ -12,7 +12,7 @@ const KIND_LABEL: Record<CodexKind, string> = {
   secret: "秘密",
   glossary: "词条",
 };
-const KIND_ORDER: CodexKind[] = ["character", "world_rule", "cheat", "hook", "secret", "glossary"];
+const KIND_ORDER: CodexKind[] = ["character", "world_rule", "cheat", "glossary"];
 
 export function CodexTab({ bookId }: { bookId: string | null }) {
   const { entries, loading } = useCodex(bookId);

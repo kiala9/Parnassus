@@ -2,7 +2,7 @@
 .codex-modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5);
   display: flex; align-items: center; justify-content: center; z-index: 50; }
 .codex-modal { width: min(720px, 92vw); max-height: 86vh; overflow: auto;
-  background: var(--surface, #2a2220); border: 1px solid var(--border);
+  background: var(--color-panel, #2a2220); border: 1px solid var(--border);
   border-radius: var(--r-lg, 12px); box-shadow: var(--shadow-lg, 0 14px 48px rgba(0,0,0,.45)); }
 .codex-modal-h, .codex-modal-f { display: flex; gap: 8px; align-items: center;
   padding: 12px 16px; border-bottom: 1px solid var(--border-subtle); }
