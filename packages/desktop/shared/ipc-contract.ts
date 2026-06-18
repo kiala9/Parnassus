@@ -11,6 +11,8 @@ import type {
   AuditIssue,
   AuditReport,
   CandidateToken,
+  CodexEntry,
+  CodexEntryInput,
   ContinuityIntervalSuggestion,
   ContinuityAuditReview,
   CpfSuppressionMask,
@@ -634,6 +636,33 @@ export interface AcknowledgeImpactsInput {
   expectedVersion: number
 }
 
+// ── P8-2 S4 — Codex IPC types ────────────────────────────────────────────────
+// Renderer-safe DTOs mirroring writing-core shapes (no @muses/writing-core
+// import — the renderer consumes this file). The main handler adapts
+// CodexStore.delete's { deleted; internalDangling } and
+// checkCodexInternalIntegrity's string[] into these DTOs.
+
+/** IPC-facing mirror of writing-core's CodexEntryVersionRef (renderer-safe). */
+export interface CodexHistoryRef {
+  id: string
+  version: number
+  updatedAt: string
+  path: string
+}
+
+/** IPC-facing wrapper for checkCodexInternalIntegrity's dangling target ids. */
+export interface CodexIntegrityReport {
+  internalDangling: string[]
+}
+
+export type CodexChangeReason = 'upsert' | 'delete' | 'seed'
+
+export interface CodexChangedEvent {
+  bookId: string
+  id?: string
+  reason: CodexChangeReason
+}
+
 /** `event:outliner-complete` payload. `bookId` lets the renderer's per-book
  *  useOutlinerRun hook filter events from a different book's run. */
 export interface OutlinerCompletePayload {
@@ -949,6 +978,15 @@ export interface IpcRequest {
     maxChars?: number
   }
   'outline:acknowledge-impacts': AcknowledgeImpactsInput
+
+  // P8-2 S4: Codex CRUD + seed + integrity
+  'codex:list': { bookId: string }
+  'codex:read': { bookId: string; id: string }
+  'codex:upsert': { bookId: string; entry: CodexEntryInput }
+  'codex:delete': { bookId: string; id: string }
+  'codex:history': { bookId: string; id: string }
+  'codex:seed': { bookId: string }
+  'codex:integrity': { bookId: string }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -1076,6 +1114,15 @@ export interface IpcResponse {
   // Shell open external — fire-and-forget; resolves once the OS has been asked to open.
   'shell:open-external': void
   'outline:acknowledge-impacts': OutlineDocument
+
+  // P8-2 S4: Codex CRUD + seed + integrity
+  'codex:list': CodexEntry[]
+  'codex:read': CodexEntry | null
+  'codex:upsert': CodexEntry
+  'codex:delete': { deleted: boolean; report: CodexIntegrityReport }
+  'codex:history': CodexHistoryRef[]
+  'codex:seed': { seeded: number }
+  'codex:integrity': CodexIntegrityReport
 
   // === NEW in P2-1 — Session lifecycle ===
   'session:list-scratch':     SessionRef[]
@@ -1461,6 +1508,10 @@ export interface RendererEvents {
 
   // P7-2-ad: Continuity Audit Gate
   'event:continuity-config-updated': { intervalChapters: number }
+
+  // P8-2 S4: Codex store changed (upsert/delete/seed). bookId lets the
+  // per-book useCodex hook filter events from a different book.
+  'event:codex-changed': CodexChangedEvent
 }
 
 /** Composite staged gate surface when continuity + revise coexist at awaiting_decisions. */
