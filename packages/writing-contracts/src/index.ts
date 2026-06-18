@@ -24,6 +24,7 @@ export * from "./run-archive.js";
 export * from "./watchdog.js";
 export * from "./outline.js";
 export * from "./outline-snapshot.js";
+export * from "./edit-proposal.js";
 export * from "./scratchpad.js";
 export * from "./codex.js";
 export * from "./codex-projection.js";
