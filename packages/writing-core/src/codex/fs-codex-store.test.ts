@@ -145,3 +145,84 @@ describe("CodexStore.upsert + history + corrupt isolation", () => {
     expect(store.resolveName("新名").map((e) => e.id)).toEqual([v1.id]);
   });
 });
+
+describe("CodexStore.applyOps + archive + delete + integrity", () => {
+  let bookRoot: string;
+
+  beforeEach(() => {
+    bookRoot = freshBookRoot();
+  });
+
+  it("applyOps handles upsert, patch (base+data), and archive", () => {
+    const store = CodexStore.load(bookRoot);
+    const a = store.upsert({ kind: "character", name: "沈砚", data: { role: "protagonist" } });
+    const res = store.applyOps([
+      {
+        type: "patch",
+        id: a.id,
+        patch: {
+          kind: "character",
+          base: { name: "沈砚之" },
+          data: { contrastDetail: "冷面" },
+        },
+      },
+      { type: "archive", id: a.id },
+    ]);
+    expect(res.length).toBe(2);
+    const after = store.get(a.id)!;
+    expect(after.name).toBe("沈砚之");
+    expect(after.status).toBe("archived");
+    expect((after as { data: { contrastDetail?: string } }).data.contrastDetail).toBe("冷面");
+  });
+
+  it("delete reports store-internal dangling links", () => {
+    const store = CodexStore.load(bookRoot);
+    const target = store.upsert({ kind: "character", name: "老周", data: { role: "antagonist" } });
+    store.upsert({
+      kind: "character",
+      name: "沈砚",
+      data: { role: "protagonist" },
+      links: [{ targetId: target.id, role: "rival" }],
+    });
+    const { deleted, internalDangling } = store.delete(target.id);
+    expect(deleted).toBe(true);
+    expect(internalDangling).toContain(target.id);
+  });
+
+  it("applyOps stamps source='extracted' by default, 'manual' when asked (Major 4)", () => {
+    const store = CodexStore.load(bookRoot);
+    const [a] = store.applyOps([
+      { type: "upsert", entry: { kind: "character", name: "沈砚", data: { role: "protagonist" } } },
+    ]);
+    expect(a.source).toBe("extracted");
+    const [b] = store.applyOps(
+      [{ type: "upsert", entry: { kind: "character", name: "阿萝", data: { role: "ally" } } }],
+      "manual",
+    );
+    expect(b.source).toBe("manual");
+  });
+
+  it("applyOps treats kind-mismatch patch and missing-id ops as no-ops (Major 4)", () => {
+    const store = CodexStore.load(bookRoot);
+    const a = store.upsert({ kind: "character", name: "沈砚", data: { role: "protagonist" } });
+    const res = store.applyOps([
+      {
+        type: "patch",
+        id: a.id,
+        patch: { kind: "hook", data: { description: "x", type: "mystery", startChapter: 1 } },
+      },
+      { type: "patch", id: "codex:character:missing", patch: { kind: "character", base: { name: "z" } } },
+      { type: "archive", id: "codex:character:missing" },
+    ]);
+    expect(res).toEqual([]);
+    expect(store.get(a.id)?.name).toBe("沈砚");
+  });
+
+  it("delete removes the entry from byName too (HR7)", () => {
+    const store = CodexStore.load(bookRoot);
+    const a = store.upsert({ kind: "character", name: "老周", data: { role: "antagonist" } });
+    store.delete(a.id);
+    expect(store.resolveName("老周")).toEqual([]);
+    expect(store.get(a.id)).toBeNull();
+  });
+});

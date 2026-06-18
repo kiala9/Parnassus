@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   CodexEntrySchema,
   type CodexEntry,
   type CodexEntryInput,
   type CodexEntrySource,
+  type CodexOp,
   type CodexKind,
 } from "@muses/writing-contracts";
 import { codexEntryFilename, makeCodexId } from "./codex-id.js";
@@ -175,4 +176,57 @@ export class CodexStore {
       })
       .sort((a, b) => a.version - b.version);
   }
+
+  applyOps(ops: CodexOp[], source: CodexEntrySource = "extracted"): CodexEntry[] {
+    const out: CodexEntry[] = [];
+    for (const op of ops) {
+      if (op.type === "upsert") {
+        out.push(this.upsert(op.entry, source));
+      } else if (op.type === "patch") {
+        const cur = this.entries.get(op.id);
+        if (!cur) continue;
+        if (cur.kind !== op.patch.kind) continue;
+        const merged = {
+          ...cur,
+          ...(op.patch.base ?? {}),
+          data: { ...cur.data, ...(op.patch.data ?? {}) },
+        } as CodexEntryInput;
+        out.push(this.upsert({ ...merged, id: op.id }, source));
+      } else {
+        const cur = this.entries.get(op.id);
+        if (!cur) continue;
+        out.push(this.upsert({ ...(cur as unknown as CodexEntryInput), id: op.id, status: "archived" }, source));
+      }
+    }
+    return out;
+  }
+
+  archive(id: string): void {
+    const cur = this.entries.get(id);
+    if (!cur) return;
+    this.upsert({ ...(cur as unknown as CodexEntryInput), id, status: "archived" });
+  }
+
+  delete(id: string): { deleted: boolean; internalDangling: string[] } {
+    const cur = this.entries.get(id);
+    if (!cur) return { deleted: false, internalDangling: [] };
+    const file = join(this.codexDir(), codexEntryFilename(id));
+    if (existsSync(file)) rmSync(file);
+    this.unindex(cur);
+    this.entries.delete(id);
+    const internalDangling = checkCodexInternalIntegrity(this).filter((targetId) => targetId === id);
+    return { deleted: true, internalDangling };
+  }
+}
+
+/** Returns targetIds referenced by some entry's links but absent from the store. */
+export function checkCodexInternalIntegrity(store: CodexStore): string[] {
+  const present = new Set(store.list().map((entry) => entry.id));
+  const dangling = new Set<string>();
+  for (const entry of store.list()) {
+    for (const link of entry.links) {
+      if (!present.has(link.targetId)) dangling.add(link.targetId);
+    }
+  }
+  return [...dangling];
 }

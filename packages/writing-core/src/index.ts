@@ -15,6 +15,8 @@ export * from "./routing/migrate.js";
 export * from "./routing/model-classes.js";
 export * from "./diff/diff-generator.js";
 export * from "./diff/apply-delta.js";
+export * from "./codex/fs-codex-store.js";
+export * from "./codex/codex-id.js";
 export { factsValidAt, factsAbout } from "./memory/temporal-facts.js";
 export {
   type FactCategory,
