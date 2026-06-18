@@ -4585,5 +4585,7 @@ function emptyState(): RuntimeState {
     forceContinuityAuditNextChapter: false,
     cpfSuppressionMasks: [],
     ruleWritebackPatches: [],
+    cheatProgress: [],
+    codexSeeded: false,
   };
 }

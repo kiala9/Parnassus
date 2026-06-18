@@ -68,6 +68,10 @@ export function applyDelta(
     // `?? []` tolerates pre-p7-3 raw-cast hydrate (no Zod default).
     cpfSuppressionMasks: [...(current.cpfSuppressionMasks ?? [])],
     ruleWritebackPatches: [...(current.ruleWritebackPatches ?? [])],
+    // P8-2: carry codex projection fields forward. `?? []` / `?? false`
+    // tolerate pre-P8-2 raw-cast hydrate (no Zod default).
+    cheatProgress: [...(current.cheatProgress ?? [])],
+    codexSeeded: current.codexSeeded ?? false,
   };
 
   // BookBible patch: shallow merge. Architect uses this on first build; later

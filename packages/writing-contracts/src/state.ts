@@ -365,6 +365,19 @@ export const SliceProvenanceSchema = z.object({
 
 export type SliceProvenance = z.infer<typeof SliceProvenanceSchema>;
 
+/**
+ * P8-2 (decision ③): cheat *progress* stays in RuntimeState; the cheat
+ * *definition* (maxLevel/abilities/...) lives in Codex. Keyed by the
+ * CheatCodexEntry.id it tracks.
+ */
+export const CheatProgressSchema = z.object({
+  cheatId: z.string(),
+  currentLevel: z.number().int().nonnegative(),
+  lastUsedChapter: ChapterNumberSchema.optional(),
+});
+
+export type CheatProgress = z.infer<typeof CheatProgressSchema>;
+
 export const RuntimeStateSchema = z.object({
   worldClock: WorldClockSchema,
   bookBible: BookBibleSchema.default({
@@ -497,6 +510,22 @@ export const RuntimeStateSchema = z.object({
    * truth.json snapshots load unchanged.
    */
   ruleWritebackPatches: z.array(RuleWritebackPatchSchema).default([]),
+
+  /**
+   * P8-2 (decision ③): cheat progression (level/lastUsed per cheat). The cheat
+   * *definition* lives in Codex; progress is engine-tracked here. Optional/
+   * default-[] so pre-P8-2 truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  cheatProgress: z.array(CheatProgressSchema).default([]),
+
+  /**
+   * P8-2 (HR5): set true the first time the user opens the Codex panel and the
+   * book is seeded from RuntimeState. While false, the Writer/Planner role
+   * source stays the legacy bookBible.roles prose (zero behaviour change for
+   * un-migrated books). Optional/default-false so pre-P8-2 truth.json (incl.
+   * raw-cast hydrate) loads unchanged.
+   */
+  codexSeeded: z.boolean().default(false),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -711,6 +740,8 @@ export function emptyRuntimeState(): RuntimeState {
     forceContinuityAuditNextChapter: false,
     cpfSuppressionMasks: [],
     ruleWritebackPatches: [],
+    cheatProgress: [],
+    codexSeeded: false,
   };
 }
 
