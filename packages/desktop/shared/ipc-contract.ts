@@ -424,7 +424,7 @@ export interface DraftRevision {
   label: string
   content: BookBibleDraftEditableContent
   createdAt: string
-  source: 'architect' | 'manual' | 'ai-revise'
+  source: 'architect' | 'manual' | 'ai-revise' | 'user-live-edit'
   baseRevision?: number
   auditReport?: BookBibleReviewResult
   markerResult?: MarkerResult
