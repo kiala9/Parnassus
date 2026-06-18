@@ -1,4 +1,10 @@
-import type { RuntimeState } from "@muses/writing-contracts";
+import type { CodexEntry, RuntimeState } from "@muses/writing-contracts";
+import {
+  renderCodexConstraintsForPlanner,
+  renderCodexRolesForPlanner,
+} from "../codex/codex-render.js";
+import { shouldUseLegacyRoles } from "../codex/roles-source.js";
+import { isCodexRevealed } from "../codex/codex-select.js";
 import { extractSection, parseRoles, protagonistName } from "./bible.js";
 
 export interface PlannerContextSlots {
@@ -7,19 +13,29 @@ export interface PlannerContextSlots {
   recentSummaries?: string;
   relevantThreads?: string;
   recyclableHooks?: string;
+  codexConstraints?: string;
 }
 
 const ACTIVE_HOOK_STATUSES = new Set(["planted", "progressing", "pressured", "near_payoff"]);
 const STALE_GAP = 5;
 
-export function buildPlannerContext(state: RuntimeState, chapter: number): PlannerContextSlots {
+export function buildPlannerContext(
+  state: RuntimeState,
+  chapter: number,
+  codex?: readonly CodexEntry[],
+): PlannerContextSlots {
   const slots: PlannerContextSlots = {};
   const bb = (state as { bookBible?: Partial<RuntimeState["bookBible"]> }).bookBible ?? {};
   const volumeMap = bb.volumeMap ?? "";
+  const revealedCodex = (codex ?? []).filter(
+    (e) => e.status !== "archived" && isCodexRevealed(e, chapter),
+  );
 
   if (volumeMap.trim()) slots.arcFocus = volumeMap.trim();
 
-  const roles = parseRoles(bb.roles ?? "");
+  const roles = shouldUseLegacyRoles(state)
+    ? parseRoles(bb.roles ?? "")
+    : renderCodexRolesForPlanner(revealedCodex);
   const proto = protagonistName(bb.bookRules ?? "");
   const protoRole = roles.find((role) => role.name === proto) ?? roles.find((role) => role.tier === "major");
   const protoChar = (state.characters ?? []).find((character) =>
@@ -60,6 +76,9 @@ export function buildPlannerContext(state: RuntimeState, chapter: number): Plann
       .map((hook) => `${hook.id}：${hook.description}`)
       .join("\n");
   }
+
+  const codexConstraints = renderCodexConstraintsForPlanner(revealedCodex);
+  if (codexConstraints) slots.codexConstraints = codexConstraints;
 
   return slots;
 }

@@ -15,6 +15,7 @@ export interface PlannerInput {
   readonly protagonistState?: string;
   readonly relevantThreads?: string;
   readonly recyclableHooks?: string;
+  readonly codexConstraints?: string;
   readonly isGoldenOpening?: boolean;
   readonly wordBudget?: number;
   readonly userContext?: string;
@@ -73,6 +74,9 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
         input.recyclableHooks,
         ``,
       );
+    }
+    if (input.codexConstraints) {
+      lines.push(`## Codex 规划约束`, input.codexConstraints, ``);
     }
     lines.push(
       `## 本章卷外约束`,

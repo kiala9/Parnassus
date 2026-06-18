@@ -57,6 +57,14 @@ describe("PlannerAgent.buildUserMessage", () => {
     );
     expect(msg).not.toContain("黄金三章特殊约束");
   });
+
+  it("includes codexConstraints when provided", () => {
+    const msg = builder.buildUserMessage(
+      baseInput({ codexConstraints: "- 世界规则：不得越化境" }),
+    );
+    expect(msg).toContain("Codex 规划约束");
+    expect(msg).toContain("不得越化境");
+  });
 });
 
 describe("PlannerAgent.parseResponse", () => {
