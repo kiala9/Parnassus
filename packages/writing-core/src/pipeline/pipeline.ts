@@ -1167,7 +1167,7 @@ export class Pipeline {
   }
 
   /**
-   * P8-2 S3: flip RuntimeState.codexSeeded to true and persist. Idempotent —
+   * P8-2 S4: flip RuntimeState.codexSeeded to true and persist. Idempotent —
    * no-op when already seeded. Called by the codex:seed IPC handler after a
    * successful seed so the Composer/Planner role source switches from legacy
    * bookBible.roles to the Codex (HR5 gate).
