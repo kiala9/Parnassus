@@ -37,16 +37,16 @@ describe('CodexHandlers', () => {
     )
   })
 
-  // DEVIATION (tuna-approved, 2026-06-18): seed is stubbed to {seeded:0}
-  // because seedCodexFromRuntime (S2) has not landed yet. When S2 lands,
-  // backfill the real call + restore the beGreaterThan(0) assertion +
-  // re-add the read("codex:character:lin") check.
-  it('seed is stubbed until S2 lands (returns seeded:0, no broadcast)', () => {
+  it('seed writes migrated entries and reports the count', () => {
     const h = new CodexHandlers(deps())
     const e = fakeEvent()
     const { seeded } = h.seed(e, 'b')
-    expect(seeded).toBe(0)
-    expect((e.sender.send as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled()
+    expect(seeded).toBeGreaterThan(0)
+    expect(h.read('b', 'codex:character:lin')?.name).toBe('林')
+    expect((e.sender.send as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(
+      'event:codex-changed',
+      expect.objectContaining({ reason: 'seed' }),
+    )
   })
 
   it('delete returns an integrity report', () => {

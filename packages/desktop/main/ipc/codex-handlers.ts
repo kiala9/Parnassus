@@ -2,6 +2,7 @@ import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import {
   CodexStore,
   checkCodexInternalIntegrity,
+  seedCodexFromRuntime,
 } from '@muses/writing-core'
 import type {
   CodexEntry,
@@ -80,18 +81,13 @@ export class CodexHandlers {
    * Does NOT flip RuntimeState.codexSeeded or switch the Composer — that is
    * S3 (pipeline integration). Safe + idempotent (seedCodexFromRuntime skips
    * already-present deterministic ids).
-   *
-   * DEVIATION (tuna-approved, 2026-06-18): seedCodexFromRuntime (S2) has not
-   * landed yet. This handler is stubbed to {seeded:0} + no broadcast until S2
-   * backfills the real call. When S2 lands, replace the body with:
-   *   const state = this.deps.getRuntimeState(bookId);
-   *   if (!state) return { seeded: 0 };
-   *   const { seeded } = seedCodexFromRuntime(state, this.store(bookId));
-   *   if (seeded > 0) this.emit(e, bookId, "seed");
-   *   return { seeded };
    */
-  seed(_e: IpcMainInvokeEvent, _bookId: string): { seeded: number } {
-    return { seeded: 0 }
+  seed(e: IpcMainInvokeEvent, bookId: string): { seeded: number } {
+    const state = this.deps.getRuntimeState(bookId)
+    if (!state) return { seeded: 0 }
+    const { seeded } = seedCodexFromRuntime(state, this.store(bookId))
+    if (seeded > 0) this.emit(e, bookId, 'seed')
+    return { seeded }
   }
 }
 
