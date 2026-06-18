@@ -42,9 +42,16 @@ import {
   renderSecretsForAuditor,
   renderTasteForAuditor,
 } from "@muses/writing-core";
-import type { AgentContext, AgentHandler } from "@muses/writing-core";
+import {
+  isCodexRevealed,
+  renderCodexConstraintsForPlanner,
+  renderCodexVoiceForAuditor,
+  type AgentContext,
+  type AgentHandler,
+} from "@muses/writing-core";
 import { extractJsonObject } from "./base.js";
 import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
+import type { CodexEntry } from "@muses/writing-contracts";
 
 // ---------------------------------------------------------------------------
 // Public input / profile types
@@ -82,6 +89,7 @@ export interface AuditorInput {
    * touched. First audits never pass this field.
    */
   readonly modules?: ReadonlyArray<AuditModule>;
+  readonly codex?: readonly CodexEntry[];
 }
 
 /** Narrow descriptor handed to the structural module. */
@@ -606,6 +614,27 @@ export function buildModuleTail(
     if (taste) {
       lines.push(`## 用户口味规则（去AI味，违反请按 AI 味维度 flag）`);
       lines.push(taste);
+      lines.push("");
+    }
+    const revealedCodex = (input.codex ?? []).filter(
+      (e) => e.status !== "archived" && isCodexRevealed(e, input.chapterNumber),
+    );
+    const voice = renderCodexVoiceForAuditor(revealedCodex);
+    if (voice) {
+      lines.push(`## Codex 语音指纹（OOC：用禁用词出现即按 AI 味/OOC 维度 flag）`);
+      lines.push(voice);
+      lines.push("");
+    }
+  }
+
+  if (runner.module === "structural") {
+    const revealedCodex = (input.codex ?? []).filter(
+      (e) => e.status !== "archived" && isCodexRevealed(e, input.chapterNumber),
+    );
+    const rules = renderCodexConstraintsForPlanner(revealedCodex);
+    if (rules) {
+      lines.push(`## Codex 世界规则（越界即 flag）`);
+      lines.push(rules);
       lines.push("");
     }
   }
