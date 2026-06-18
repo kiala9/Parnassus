@@ -16,22 +16,32 @@ import type {
 } from '../../shared/ipc-contract.js'
 
 export interface CodexHandlersDeps {
-  getBookRoot: (bookId: string) => string
+  /**
+   * Returns the single CodexStore instance held by BookManager for the
+   * current book (the same instance injected into the Pipeline). null when
+   * no book is open or bookId does not match the current book. CodexHandlers
+   * MUST NOT self-load a separate store — a second instance would diverge
+   * from the Pipeline's in-memory index (renderer edits invisible to the
+   * Composer/Writer).
+   */
+  getCodexStore: (bookId: string) => CodexStore | null
   /** Current RuntimeState for codex:seed; null when no book is active. */
   getRuntimeState: (bookId: string) => RuntimeState | null
+  /**
+   * Flip RuntimeState.codexSeeded to true + persist (via Pipeline's
+   * snapshotStore). Called after a successful seed so the Composer/Planner
+   * role source switches from legacy bookBible.roles to the Codex (HR5).
+   */
+  markCodexSeeded: (bookId: string) => void
 }
 
 export class CodexHandlers {
-  private stores = new Map<string, CodexStore>()
   constructor(private readonly deps: CodexHandlersDeps) {}
 
-  /** Lazily load + cache one CodexStore per book (keeps the in-memory index). */
+  /** Resolve the BookManager-owned store for the current book. */
   private store(bookId: string): CodexStore {
-    let s = this.stores.get(bookId)
-    if (!s) {
-      s = CodexStore.load(this.deps.getBookRoot(bookId))
-      this.stores.set(bookId, s)
-    }
+    const s = this.deps.getCodexStore(bookId)
+    if (!s) throw new Error(`codex: no active book store for ${bookId}`)
     return s
   }
 
@@ -77,16 +87,20 @@ export class CodexHandlers {
   }
 
   /**
-   * First-open seeding. Writes migrated Codex entries from RuntimeState.
-   * Does NOT flip RuntimeState.codexSeeded or switch the Composer — that is
-   * S3 (pipeline integration). Safe + idempotent (seedCodexFromRuntime skips
-   * already-present deterministic ids).
+   * First-open seeding. Writes migrated Codex entries from RuntimeState into
+   * the BookManager-owned store, then flips codexSeeded=true + persists via
+   * Pipeline so the Composer/Planner switches from legacy roles to the Codex
+   * (HR5). Safe + idempotent (seedCodexFromRuntime skips already-present
+   * deterministic ids; markCodexSeeded is a no-op when already seeded).
    */
   seed(e: IpcMainInvokeEvent, bookId: string): { seeded: number } {
     const state = this.deps.getRuntimeState(bookId)
     if (!state) return { seeded: 0 }
     const { seeded } = seedCodexFromRuntime(state, this.store(bookId))
-    if (seeded > 0) this.emit(e, bookId, 'seed')
+    if (seeded > 0) {
+      this.emit(e, bookId, 'seed')
+      this.deps.markCodexSeeded(bookId)
+    }
     return { seeded }
   }
 }

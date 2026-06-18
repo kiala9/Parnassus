@@ -3,15 +3,31 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { emptyRuntimeState, CharacterSchema } from '@muses/writing-contracts'
-import { CodexHandlers } from './codex-handlers.js'
+import { CodexStore } from '@muses/writing-core'
+import { CodexHandlers, type CodexHandlersDeps } from './codex-handlers.js'
 
 const dirs: string[] = []
-function deps() {
+
+function makeDeps(opts?: {
+  stateOverride?: ReturnType<typeof emptyRuntimeState>
+  markCodexSeeded?: ReturnType<typeof vi.fn>
+}): CodexHandlersDeps & { store: CodexStore } {
   const root = mkdtempSync(join(tmpdir(), 'codex-h-'))
   dirs.push(root)
-  const state = emptyRuntimeState()
-  state.characters = [CharacterSchema.parse({ id: 'lin', name: '林', role: 'protagonist' })]
-  return { getBookRoot: () => root, getRuntimeState: () => state }
+  // Single CodexStore instance — mirrors BookManager holding one store and
+  // injecting it into both the Pipeline and the codex handlers. The handler
+  // must NOT self-load a second instance.
+  const store = CodexStore.load(root)
+  const state = opts?.stateOverride ?? emptyRuntimeState()
+  if (!opts?.stateOverride) {
+    state.characters = [CharacterSchema.parse({ id: 'lin', name: '林', role: 'protagonist' })]
+  }
+  return {
+    store,
+    getCodexStore: () => store,
+    getRuntimeState: () => state,
+    markCodexSeeded: opts?.markCodexSeeded ?? vi.fn(),
+  }
 }
 function fakeEvent() {
   return { sender: { send: vi.fn() } } as unknown as Electron.IpcMainInvokeEvent
@@ -22,7 +38,8 @@ afterEach(() => {
 
 describe('CodexHandlers', () => {
   it('upsert → list round-trips and broadcasts', () => {
-    const h = new CodexHandlers(deps())
+    const d = makeDeps()
+    const h = new CodexHandlers(d)
     const e = fakeEvent()
     const saved = h.upsert(e, 'b', {
       kind: 'glossary',
@@ -37,8 +54,26 @@ describe('CodexHandlers', () => {
     )
   })
 
-  it('seed writes migrated entries and reports the count', () => {
-    const h = new CodexHandlers(deps())
+  it('uses the injected store — writes are visible to the BookManager-held instance (single-store)', () => {
+    const d = makeDeps()
+    const h = new CodexHandlers(d)
+    const e = fakeEvent()
+    const saved = h.upsert(e, 'b', {
+      kind: 'glossary',
+      name: '影',
+      data: { fields: { 影: '组织' } },
+    })
+    // The store the handler used IS the injected instance — no second
+    // self-loaded copy. The Pipeline (which holds the same instance) sees
+    // the write immediately.
+    expect(d.getCodexStore('b')).toBe(d.store)
+    expect(d.store.get(saved.id)?.name).toBe('影')
+  })
+
+  it('seed writes migrated entries, reports the count, and flips codexSeeded', () => {
+    const markCodexSeeded = vi.fn()
+    const d = makeDeps({ markCodexSeeded })
+    const h = new CodexHandlers(d)
     const e = fakeEvent()
     const { seeded } = h.seed(e, 'b')
     expect(seeded).toBeGreaterThan(0)
@@ -47,10 +82,26 @@ describe('CodexHandlers', () => {
       'event:codex-changed',
       expect.objectContaining({ reason: 'seed' }),
     )
+    // codexSeeded flip + persist delegated to the Pipeline via the callback.
+    expect(markCodexSeeded).toHaveBeenCalledWith('b')
+  })
+
+  it('seed does not flip codexSeeded when nothing was seeded (empty state)', () => {
+    const markCodexSeeded = vi.fn()
+    const d = makeDeps({
+      stateOverride: emptyRuntimeState(),
+      markCodexSeeded,
+    })
+    const h = new CodexHandlers(d)
+    const e = fakeEvent()
+    const { seeded } = h.seed(e, 'b')
+    expect(seeded).toBe(0)
+    expect(markCodexSeeded).not.toHaveBeenCalled()
   })
 
   it('delete returns an integrity report', () => {
-    const h = new CodexHandlers(deps())
+    const d = makeDeps()
+    const h = new CodexHandlers(d)
     const e = fakeEvent()
     h.upsert(e, 'b', {
       kind: 'glossary',
@@ -64,16 +115,15 @@ describe('CodexHandlers', () => {
   })
 
   it('integrity returns the dangling-id report', () => {
-    const h = new CodexHandlers(deps())
+    const d = makeDeps()
+    const h = new CodexHandlers(d)
     expect(h.integrity('b').internalDangling).toEqual([])
   })
 
   it('history returns refs for a versioned entry', () => {
-    const h = new CodexHandlers(deps())
+    const d = makeDeps()
+    const h = new CodexHandlers(d)
     const e = fakeEvent()
-    // Upsert with an explicit id twice: the second upsert archives v1
-    // into .history, so history() returns the v1 ref while the live
-    // entry is v2.
     const input = {
       kind: 'glossary' as const,
       id: 'codex:glossary:ying',

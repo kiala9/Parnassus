@@ -309,10 +309,10 @@ void app.whenReady().then(async () => {
     },
   })
   wireCodexHandlers({
-    getBookRoot: (bookId) => {
-      const root = resolveBookRoot(bookId)
-      if (!root) throw new Error(`codex: cannot resolve book root for ${bookId}`)
-      return root
+    getCodexStore: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) return current.codexStore
+      return null
     },
     getRuntimeState: (bookId) => {
       const current = bookManager.getCurrent()
@@ -320,6 +320,12 @@ void app.whenReady().then(async () => {
         return current.pipeline.runtimeState() as RuntimeState
       }
       return null
+    },
+    markCodexSeeded: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) {
+        current.pipeline.markCodexSeeded()
+      }
     },
   })
   wirePipelineHandlers({ outlineHandlers })
