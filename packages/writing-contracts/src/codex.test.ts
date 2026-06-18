@@ -34,6 +34,16 @@ describe("CodexEntrySchema", () => {
     expect(res.success).toBe(false);
   });
 
+  it("rejects version 0 because persisted entries start at v1", () => {
+    const res = CodexEntrySchema.safeParse({
+      ...baseFields,
+      version: 0,
+      kind: "character",
+      data: { role: "protagonist" },
+    });
+    expect(res.success).toBe(false);
+  });
+
   it("parses each kind with its own data", () => {
     const kinds = [
       { kind: "world_rule", data: { ruleType: "power_ceiling", scope: "universal", constraints: ["x"] } },

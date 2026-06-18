@@ -26,7 +26,7 @@ export type CodexLink = z.infer<typeof CodexLinkSchema>;
 const baseCodexShape = {
   id: z.string(),
   name: z.string(),
-  version: z.number().int().nonnegative(),
+  version: z.number().int().positive(),
   aliases: z.array(z.string()).default([]),
   tags: z.array(z.string()).default([]),
   status: CodexEntryStatusSchema.default("active"),
