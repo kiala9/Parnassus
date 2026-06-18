@@ -29,6 +29,8 @@ export {
   moveNode,
   reorderChildren,
   setActivePlan,
+  setOpeningScore,
+  setSelfCheck,
   updatePlanStatus,
   updateNode,
   updateSynopsis,
