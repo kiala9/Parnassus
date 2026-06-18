@@ -8,8 +8,9 @@ import {
   updateSynopsis, certifySynopsis, markStale,
   addPlan, updatePlanStatus, setActivePlan,
   addProposal, applyProposalItems, revertProposal, resolveProposal, acknowledgeImpact, acknowledgeImpacts,
+  captureNodeSnapshot, restoreNodeSnapshot,
 } from '@muses/writing-core'
-import type { ChapterContentVersionStore, OutlineSnapshotStore } from '@muses/writing-core'
+import type { ChapterContentVersionStore, OutlineSnapshotStore, SnapshotRef } from '@muses/writing-core'
 import type { OutlineDocument, DraftProposal, AgentName } from '@muses/writing-contracts'
 import type {
   ChapterPreview,
@@ -95,6 +96,18 @@ export class OutlineHandlers {
     this.docs.set(bookId, doc)
     event.sender.send('outline:changed', doc)
     return doc
+  }
+
+  private outlineSnapshotStore(bookId: string): OutlineSnapshotStore {
+    const store = this.deps.getOutlineSnapshotStore?.(bookId)
+    if (!store) throw new Error(`outline snapshots unavailable for '${bookId}'`)
+    return store
+  }
+
+  private chapterSeam(bookId: string): ChapterContentVersionStore {
+    const seam = this.deps.getChapterSeam?.(bookId)
+    if (!seam) throw new Error(`chapter content seam unavailable for '${bookId}'`)
+    return seam
   }
 
   async createNode(event: Electron.IpcMainInvokeEvent, input: { bookId: string; parentId: string; node: any; position?: number; expectedVersion: number }): Promise<OutlineDocument> {
@@ -398,6 +411,59 @@ export class OutlineHandlers {
     return this.persist(input.bookId, updated, event)
   }
 
+  async snapshotNode(
+    event: Electron.IpcMainInvokeEvent,
+    input: { bookId: string; nodeId: string; expectedVersion: number },
+  ): Promise<SnapshotRef> {
+    const doc = this.getDoc(input.bookId, input.expectedVersion)
+    const node = doc.nodes[input.nodeId]
+    if (!node) throw new Error(`Node not found: ${input.nodeId}`)
+    const record = this.outlineSnapshotStore(input.bookId).snapshot(
+      input.nodeId,
+      captureNodeSnapshot(node, this.chapterSeam(input.bookId)),
+      { label: `手动快照 v${node.version}`, trigger: 'manual' },
+    )
+    event.sender.send('event:node-snapshot', { bookId: input.bookId, nodeId: input.nodeId, reason: 'snapshot' })
+    return {
+      id: record.id,
+      nodeId: record.ownerId,
+      version: record.version,
+      label: record.label,
+      trigger: record.trigger,
+      protected: record.protected,
+      takenAt: record.takenAt,
+    }
+  }
+
+  async nodeHistory(input: { bookId: string; nodeId: string }): Promise<SnapshotRef[]> {
+    return this.outlineSnapshotStore(input.bookId).list(input.nodeId)
+  }
+
+  async readSnapshot(input: { bookId: string; nodeId: string; snapshotVersion: number }) {
+    return this.outlineSnapshotStore(input.bookId).read(input.nodeId, input.snapshotVersion)?.payload ?? null
+  }
+
+  async restoreNode(
+    event: Electron.IpcMainInvokeEvent,
+    input: { bookId: string; nodeId: string; snapshotVersion: number; expectedVersion: number },
+  ): Promise<OutlineDocument> {
+    const doc = this.getDoc(input.bookId, input.expectedVersion)
+    const result = restoreNodeSnapshot({
+      document: doc,
+      nodeId: input.nodeId,
+      targetVersion: input.snapshotVersion,
+      expectedVersion: input.expectedVersion,
+      store: this.outlineSnapshotStore(input.bookId),
+      chapterSeam: this.chapterSeam(input.bookId),
+    })
+    if (!result.ok) {
+      throw new Error(`${result.reason}: ${result.detail}`)
+    }
+    const persisted = await this.persist(input.bookId, result.document, event)
+    event.sender.send('event:node-snapshot', { bookId: input.bookId, nodeId: input.nodeId, reason: 'restore' })
+    return persisted
+  }
+
   /** Mark multiple cascade impacts as reviewed with one document version bump. */
   async acknowledgeImpacts(
     event: Electron.IpcMainInvokeEvent,
@@ -424,6 +490,10 @@ export function wireOutlineHandlers(deps: OutlineHandlersDeps): OutlineHandlers 
   ipcMain.handle('outline:update-plan-status', (e, input) => h.updatePlanStatus(e, input))
   ipcMain.handle('outline:mark-stale', (e, input) => h.markStale(e, input))
   ipcMain.handle('outline:chapter-previews', (_e, input) => h.getChapterPreviews(input))
+  ipcMain.handle('outline:snapshotNode', (e, input) => h.snapshotNode(e, input))
+  ipcMain.handle('outline:nodeHistory', (_e, input) => h.nodeHistory(input))
+  ipcMain.handle('outline:restoreNode', (e, input) => h.restoreNode(e, input))
+  ipcMain.handle('outline:readSnapshot', (_e, input) => h.readSnapshot(input))
   // ── Ship 3: outliner proposal lifecycle ─────────────────────────────────
   ipcMain.handle('outline:run-outliner', (e, input) => h.runOutliner(e, input))
   ipcMain.handle('outline:cancel-outliner', (e, input) => h.cancelOutliner(e, input))

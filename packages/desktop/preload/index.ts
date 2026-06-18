@@ -695,6 +695,21 @@ const api = {
       ipcRenderer.invoke('outline:acknowledge-impact', input),
     acknowledgeImpacts: (input: AcknowledgeImpactsInput): Promise<OutlineDocument> =>
       ipcRenderer.invoke('outline:acknowledge-impacts', input),
+    snapshotNode: (input: IpcRequest['outline:snapshotNode']): Promise<IpcResponse['outline:snapshotNode']> =>
+      ipcRenderer.invoke('outline:snapshotNode', input),
+    nodeHistory: (input: IpcRequest['outline:nodeHistory']): Promise<IpcResponse['outline:nodeHistory']> =>
+      ipcRenderer.invoke('outline:nodeHistory', input),
+    restoreNode: (input: IpcRequest['outline:restoreNode']): Promise<IpcResponse['outline:restoreNode']> =>
+      ipcRenderer.invoke('outline:restoreNode', input),
+    readSnapshot: (input: IpcRequest['outline:readSnapshot']): Promise<IpcResponse['outline:readSnapshot']> =>
+      ipcRenderer.invoke('outline:readSnapshot', input),
+    onNodeSnapshot: (
+      cb: (payload: RendererEvents['event:node-snapshot']) => void,
+    ): (() => void) => {
+      const handler = (_e: unknown, payload: RendererEvents['event:node-snapshot']) => cb(payload)
+      ipcRenderer.on('event:node-snapshot', handler)
+      return () => ipcRenderer.removeListener('event:node-snapshot', handler)
+    },
     onOutlinerComplete: (
       cb: (payload: OutlinerCompletePayload) => void,
     ): (() => void) => {

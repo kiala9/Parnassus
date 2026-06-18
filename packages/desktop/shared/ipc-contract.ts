@@ -17,6 +17,7 @@ import type {
   ContinuityAuditReview,
   CpfSuppressionMask,
   MusesEvent,
+  OutlineSnapshotPayload,
   OutlineDocument,
   ProposalMode,
   RiskBrief,
@@ -129,6 +130,16 @@ export type LogLine =
       stopReason?: string
       errorMessage?: string
     }
+
+export interface SnapshotRef {
+  id: string
+  nodeId: string
+  version: number
+  label: string
+  trigger: 'auto' | 'manual'
+  protected: boolean
+  takenAt: string
+}
 
 // ── P1 new types ────────────────────────────────────────────────────────────
 
@@ -977,6 +988,10 @@ export interface IpcRequest {
      */
     maxChars?: number
   }
+  'outline:snapshotNode': { bookId: string; nodeId: string; expectedVersion: number }
+  'outline:nodeHistory': { bookId: string; nodeId: string }
+  'outline:restoreNode': { bookId: string; nodeId: string; snapshotVersion: number; expectedVersion: number }
+  'outline:readSnapshot': { bookId: string; nodeId: string; snapshotVersion: number }
   'outline:acknowledge-impacts': AcknowledgeImpactsInput
 
   // P8-2 S4: Codex CRUD + seed + integrity
@@ -1114,6 +1129,10 @@ export interface IpcResponse {
   // Shell open external — fire-and-forget; resolves once the OS has been asked to open.
   'shell:open-external': void
   'outline:acknowledge-impacts': OutlineDocument
+  'outline:snapshotNode': SnapshotRef
+  'outline:nodeHistory': SnapshotRef[]
+  'outline:restoreNode': OutlineDocument
+  'outline:readSnapshot': OutlineSnapshotPayload | null
 
   // P8-2 S4: Codex CRUD + seed + integrity
   'codex:list': CodexEntry[]
@@ -1200,6 +1219,7 @@ export interface RendererEvents {
   'event:log': LogLine
   'window:maximized-change': boolean
   'event:skills-changed': void
+  'event:node-snapshot': { bookId: string; nodeId: string; reason: 'snapshot' | 'restore' }
 
   // P7-2-ad: Continuity Audit Gate
   'event:continuity-audit-gate': {
