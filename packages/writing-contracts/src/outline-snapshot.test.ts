@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { OutlineNodeSchema } from "./outline.js";
 import {
+  BibleSnapshotRecordSchema,
   NodeSnapshotRecordSchema,
   OutlineContentRefSchema,
+  SnapshotRecordSchema,
 } from "./outline-snapshot.js";
 
 describe("OutlineContentRef", () => {
@@ -108,5 +110,49 @@ describe("NodeSnapshotRecord", () => {
         },
       },
     }).success).toBe(false);
+  });
+
+  describe("SnapshotRecord discriminated union (S2 widen)", () => {
+    const bible = {
+      id: "b1",
+      ownerKind: "bible" as const,
+      ownerId: "bible",
+      version: 3,
+      label: "v3",
+      trigger: "manual" as const,
+      takenAt: "2026-06-10T00:00:00Z",
+      payload: {
+        content: "<<storyFrame>>...\n<<roles>>...",
+        source: "user-live-edit" as const,
+        baseRevision: 2,
+        diffStats: { added: 10, removed: 2 },
+      },
+    };
+
+    it("parses a bible record via the union", () => {
+      const record = SnapshotRecordSchema.parse(bible);
+      expect(record.ownerKind).toBe("bible");
+    });
+
+    it("still parses a node record via the union", () => {
+      const record = SnapshotRecordSchema.parse(base);
+      expect(record.ownerKind).toBe("node");
+    });
+
+    it("rejects unknown ownerKind", () => {
+      expect(SnapshotRecordSchema.safeParse({ ...bible, ownerKind: "chapter" }).success).toBe(false);
+    });
+
+    it("BibleSnapshotPayload.content is a single string + source enum incl user-live-edit", () => {
+      expect(BibleSnapshotRecordSchema.safeParse(bible).success).toBe(true);
+      expect(BibleSnapshotRecordSchema.safeParse({
+        ...bible,
+        payload: { ...bible.payload, source: "bogus" },
+      }).success).toBe(false);
+      expect(BibleSnapshotRecordSchema.safeParse({
+        ...bible,
+        payload: { ...bible.payload, content: { storyFrame: "structured" } },
+      }).success).toBe(false);
+    });
   });
 });

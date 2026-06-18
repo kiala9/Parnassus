@@ -37,5 +37,28 @@ export const NodeSnapshotRecordSchema = SnapshotRecordBaseSchema.extend({
 });
 export type NodeSnapshotRecord = z.infer<typeof NodeSnapshotRecordSchema>;
 
-export const SnapshotRecordSchema = NodeSnapshotRecordSchema;
+export const BibleRevisionSourceSchema = z.enum(["architect", "manual", "ai-revise", "user-live-edit"]);
+export type BibleRevisionSource = z.infer<typeof BibleRevisionSourceSchema>;
+
+export const BibleSnapshotPayloadSchema = z.object({
+  content: z.string(),
+  source: BibleRevisionSourceSchema,
+  baseRevision: z.number().int().nonnegative().optional(),
+  diffStats: z.object({
+    added: z.number().int(),
+    removed: z.number().int(),
+  }).optional(),
+});
+export type BibleSnapshotPayload = z.infer<typeof BibleSnapshotPayloadSchema>;
+
+export const BibleSnapshotRecordSchema = SnapshotRecordBaseSchema.extend({
+  ownerKind: z.literal("bible"),
+  payload: BibleSnapshotPayloadSchema,
+});
+export type BibleSnapshotRecord = z.infer<typeof BibleSnapshotRecordSchema>;
+
+export const SnapshotRecordSchema = z.discriminatedUnion("ownerKind", [
+  NodeSnapshotRecordSchema,
+  BibleSnapshotRecordSchema,
+]);
 export type SnapshotRecord = z.infer<typeof SnapshotRecordSchema>;
