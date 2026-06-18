@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { GoldenThreeScore, OutlineDocument, OutlineNode } from "@muses/writing-contracts";
+import type {
+  ChapterSelfCheck,
+  GoldenThreeScore,
+  OutlineDocument,
+  OutlineNode,
+} from "@muses/writing-contracts";
 
 import { createEmptyOutlineDocument } from "./outline-defaults.js";
-import { createNode, getChildren, setOpeningScore } from "./outline-manager.js";
+import { createNode, getChildren, setOpeningScore, setSelfCheck } from "./outline-manager.js";
 
 const SCORE: GoldenThreeScore = {
   attentionHook: 8,
@@ -18,6 +23,16 @@ const SCORE: GoldenThreeScore = {
   totalScore: 72,
   scoredAt: "2026-06-18T00:00:00Z",
   scoredBy: "auditor-agent",
+};
+
+const CHECK: ChapterSelfCheck = {
+  coreSummary: "主角入场",
+  infoPoints: ["世界观"],
+  plantedHooks: ["信物"],
+  resolvedHooks: [],
+  chapterRole: "setup",
+  checkedAtVersion: 0,
+  checkedBy: "extractor-agent",
 };
 
 function chapterInput(
@@ -74,5 +89,20 @@ describe("setOpeningScore", () => {
   it("throws for a missing node", () => {
     const { doc } = docWithChapters();
     expect(() => setOpeningScore(doc, "nope", SCORE)).toThrow(/not found/i);
+  });
+});
+
+describe("setSelfCheck", () => {
+  it("sets selfCheck on a chapter and preserves node.version", () => {
+    const { doc, lateId } = docWithChapters();
+    const before = doc.nodes[lateId].version;
+    const next = setSelfCheck(doc, lateId, { ...CHECK, checkedAtVersion: before });
+    expect(next.nodes[lateId].selfCheck?.coreSummary).toBe("主角入场");
+    expect(next.nodes[lateId].version).toBe(before);
+  });
+
+  it("throws for a missing node", () => {
+    const { doc } = docWithChapters();
+    expect(() => setSelfCheck(doc, "nope", CHECK)).toThrow(/not found/i);
   });
 });

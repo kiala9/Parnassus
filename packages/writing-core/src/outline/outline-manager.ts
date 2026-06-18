@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { OPENING_CHAPTER_MAX, OutlineDocumentSchema } from "@muses/writing-contracts";
 import type {
   CertificationRecord,
+  ChapterSelfCheck,
   GoldenThreeScore,
   OutlineDocument,
   OutlineNode,
@@ -326,6 +327,39 @@ export function setOpeningScore(
 
   const now = timestampAfter(document.updatedAt, node.updatedAt);
   const updatedNode: OutlineNode = { ...node, openingScore: score, updatedAt: now };
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [nodeId]: updatedNode,
+        },
+      },
+      now,
+    ),
+  );
+}
+
+/**
+ * Persist a ChapterSelfCheck onto any chapter. Annotation writes preserve
+ * node.version so checkedAtVersion remains meaningful.
+ */
+export function setSelfCheck(
+  document: OutlineDocument,
+  nodeId: string,
+  check: ChapterSelfCheck,
+): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+  if (node.type !== "chapter") {
+    throw new Error(`setSelfCheck: node ${nodeId} is not a chapter (type=${node.type})`);
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const updatedNode: OutlineNode = { ...node, selfCheck: check, updatedAt: now };
   return validate(
     stamp(
       {
