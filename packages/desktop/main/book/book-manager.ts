@@ -20,7 +20,7 @@ import {
 } from '@muses/writing-core'
 import { isBlankBook } from '@muses/writing-contracts'
 import * as writingAgents from '@muses/writing-agents'
-import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
+import { bookBibleDraftStore, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
 import {
   ArchitectAgent,
   AuditorAgent,
@@ -279,16 +279,21 @@ class DefaultBookManager implements BookManager {
     // a real chapter snapshot, isBlankBook returns false and we skip.
     try {
       const draftIndex = bookBibleDraftStore.list(rootDir)
-      if (
-        draftIndex.finalIndex !== null &&
-        isBlankBook(pipeline.runtimeState())
-      ) {
+      if (draftIndex.finalIndex !== null) {
         const finalDraft = bookBibleDraftStore.read(
           rootDir,
           draftIndex.finalIndex,
         )
-        if (finalDraft) {
+        if (finalDraft && isBlankBook(pipeline.runtimeState())) {
           pipeline.applyBookBibleDraft(
+            finalDraft.architectOutput,
+            'system-hydrate',
+          )
+        } else if (
+          finalDraft &&
+          !bookBibleContentMatchesRuntime(finalDraft.architectOutput, pipeline.runtimeState())
+        ) {
+          pipeline.applyLiveBibleEdit(
             finalDraft.architectOutput,
             'system-hydrate',
           )
@@ -578,6 +583,20 @@ function buildSummary(input: {
     totalChapters: input.snapshotStore.list().length,
     hasBookBible: !isBlankBook(runtimeState),
   }
+}
+
+function bookBibleContentMatchesRuntime(
+  content: BookBibleDraftContent,
+  runtimeState: ReturnType<Pipeline['runtimeState']>,
+): boolean {
+  const bible = runtimeState.bookBible
+  return (
+    bible.storyFrame === content.storyFrame &&
+    bible.volumeMap === content.volumeMap &&
+    bible.roles === content.roles &&
+    bible.bookRules === content.bookRules &&
+    bible.rawPendingHooks === content.pendingHooks
+  )
 }
 
 export const bookManager: BookManager = new DefaultBookManager()

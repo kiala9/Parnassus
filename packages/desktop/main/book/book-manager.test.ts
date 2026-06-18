@@ -33,7 +33,13 @@ interface MockDefaultLLM {
 
 interface MockRuntimeState {
   worldClock: { currentChapter: number }
-  bookBible: { storyFrame: string; roles: string }
+  bookBible: {
+    storyFrame: string
+    volumeMap?: string
+    roles: string
+    bookRules?: string
+    rawPendingHooks?: string
+  }
   summaries: readonly unknown[]
 }
 
@@ -57,6 +63,8 @@ interface MockPipelineOptions {
 
 interface MockPipelineInstance {
   readonly options: MockPipelineOptions
+  readonly applyBookBibleDraft: ReturnType<typeof vi.fn>
+  readonly applyLiveBibleEdit: ReturnType<typeof vi.fn>
   phase(): string
   chapter(): number
   runtimeState(): MockRuntimeState
@@ -268,6 +276,9 @@ vi.mock('@muses/writing-core', () => {
     setRouter(router: Router) {
       this.router = router
     }
+
+    readonly applyBookBibleDraft = vi.fn()
+    readonly applyLiveBibleEdit = vi.fn()
 
     phase(): string {
       return 'idle'
@@ -866,6 +877,108 @@ describe('bookManager', () => {
     // currentPhase mock is hardcoded to 'idle'; the three dynamic-field
     // asserts above already prove getCurrent re-runs buildSummary on each
     // call, which is the only thing this test needs to verify.
+  })
+
+  it('rehydrates latest live BookBible revision on post-Ch1 reopen', async () => {
+    const { bookManager } = await loadBookManager()
+    const { bookBibleDraftStore } = await import('../sessions/bookbible-draft-store')
+    const rootDir = await makeTempRoot()
+    const resolvedRoot = path.resolve(rootDir)
+    await writeBookJson(rootDir)
+    const oldBible = {
+      storyFrame: 'old frame',
+      volumeMap: 'old map',
+      roles: 'old roles',
+      bookRules: 'old rules',
+      pendingHooks: 'old hooks',
+    }
+    const liveBible = {
+      storyFrame: 'live frame',
+      volumeMap: 'live map',
+      roles: 'live roles',
+      bookRules: 'live rules',
+      pendingHooks: 'live hooks',
+    }
+    bookBibleDraftStore.write(rootDir, {
+      index: 1,
+      architectOutput: liveBible,
+      auditReport: null,
+      status: 'manual-edit',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [
+        { version: 1, label: '初稿', content: oldBible, createdAt: '2026-06-14T00:00:00.000Z', source: 'architect' },
+        { version: 2, label: '实时编辑', content: liveBible, createdAt: '2026-06-14T00:01:00.000Z', source: 'user-live-edit', baseRevision: 1 },
+      ],
+      activeRevision: 2,
+    })
+    bookBibleDraftStore.markRevisionFinal(rootDir, 1, 1)
+    testState.snapshotsByRoot.set(resolvedRoot, [{
+      chapter: 1,
+      truth: {
+        worldClock: { currentChapter: 1 },
+        bookBible: {
+          storyFrame: oldBible.storyFrame,
+          volumeMap: oldBible.volumeMap,
+          roles: oldBible.roles,
+          bookRules: oldBible.bookRules,
+          rawPendingHooks: oldBible.pendingHooks,
+        },
+        summaries: [],
+      },
+    }])
+
+    await bookManager.open(rootDir)
+
+    const pipeline = testState.pipelineInstances.at(-1)
+    expect(pipeline?.applyLiveBibleEdit).toHaveBeenCalledWith(liveBible, 'system-hydrate')
+    expect(pipeline?.applyBookBibleDraft).not.toHaveBeenCalled()
+  })
+
+  it('does not rehydrate live BookBible revision when runtime already matches active revision', async () => {
+    const { bookManager } = await loadBookManager()
+    const { bookBibleDraftStore } = await import('../sessions/bookbible-draft-store')
+    const rootDir = await makeTempRoot()
+    const resolvedRoot = path.resolve(rootDir)
+    await writeBookJson(rootDir)
+    const liveBible = {
+      storyFrame: 'live frame',
+      volumeMap: 'live map',
+      roles: 'live roles',
+      bookRules: 'live rules',
+      pendingHooks: 'live hooks',
+    }
+    bookBibleDraftStore.write(rootDir, {
+      index: 1,
+      architectOutput: liveBible,
+      auditReport: null,
+      status: 'manual-edit',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [
+        { version: 1, label: '初稿', content: liveBible, createdAt: '2026-06-14T00:00:00.000Z', source: 'architect' },
+      ],
+      activeRevision: 1,
+    })
+    bookBibleDraftStore.markRevisionFinal(rootDir, 1, 1)
+    testState.snapshotsByRoot.set(resolvedRoot, [{
+      chapter: 1,
+      truth: {
+        worldClock: { currentChapter: 1 },
+        bookBible: {
+          storyFrame: liveBible.storyFrame,
+          volumeMap: liveBible.volumeMap,
+          roles: liveBible.roles,
+          bookRules: liveBible.bookRules,
+          rawPendingHooks: liveBible.pendingHooks,
+        },
+        summaries: [],
+      },
+    }])
+
+    await bookManager.open(rootDir)
+
+    const pipeline = testState.pipelineInstances.at(-1)
+    expect(pipeline?.applyLiveBibleEdit).not.toHaveBeenCalled()
+    expect(pipeline?.applyBookBibleDraft).not.toHaveBeenCalled()
   })
 
   // P4-1 T3: BookManager.open still requires an enabled provider/runtime, but
