@@ -75,6 +75,46 @@ export const OutlineCodexLinkSchema = z.object({
 });
 export type OutlineCodexLink = z.infer<typeof OutlineCodexLinkSchema>;
 
+export const OPENING_CHAPTER_MAX = 3;
+
+export const GoldenThreeScoreSchema = z.object({
+  attentionHook: z.number().min(0).max(10),
+  infoGranularity: z.number().min(0).max(10),
+  refractionFocus: z.number().min(0).max(10),
+  emotionalImpact: z.number().min(0).max(10),
+  presenceImmersion: z.number().min(0).max(10),
+  settingMaterialization: z.number().min(0).max(10),
+  subtractionPrinciple: z.number().min(0).max(10),
+  genrePromiseDelivery: z.number().min(0).max(10),
+  protagonistAppeal: z.number().min(0).max(10),
+  suspenseDensity: z.number().min(0).max(10),
+  totalScore: z.number().min(0).max(100),
+  scoredAt: z.string(),
+  scoredBy: z.enum(["auditor-agent", "human"]),
+});
+export type GoldenThreeScore = z.infer<typeof GoldenThreeScoreSchema>;
+
+export const ChapterRoleSchema = z.enum([
+  "setup",
+  "buildup",
+  "climax",
+  "transition",
+  "denouement",
+  "filler",
+]);
+export type ChapterRole = z.infer<typeof ChapterRoleSchema>;
+
+export const ChapterSelfCheckSchema = z.object({
+  coreSummary: z.string(),
+  infoPoints: z.array(z.string()).default([]),
+  plantedHooks: z.array(z.string()).default([]),
+  resolvedHooks: z.array(z.string()).default([]),
+  chapterRole: ChapterRoleSchema,
+  checkedAtVersion: z.number().int().nonnegative(),
+  checkedBy: z.enum(["extractor-agent", "human"]),
+});
+export type ChapterSelfCheck = z.infer<typeof ChapterSelfCheckSchema>;
+
 export const OutlineNodeSchema = z.object({
   id: z.string(),
   type: NodeTypeSchema,
@@ -89,6 +129,8 @@ export const OutlineNodeSchema = z.object({
   activePlanId: z.string().optional(),
   latestCertificationId: z.string().optional(),
   label: z.string().optional(),
+  openingScore: GoldenThreeScoreSchema.optional(),
+  selfCheck: ChapterSelfCheckSchema.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -391,6 +433,21 @@ export const OutlineDocumentSchema = OutlineDocumentBaseSchema.superRefine((docu
       } else {
         chapterByPipelineChapter.set(node.pipelineChapter, nodeId);
       }
+    }
+
+    if (
+      node.openingScore !== undefined &&
+      (node.type !== "chapter" ||
+        node.pipelineChapter === undefined ||
+        node.pipelineChapter > OPENING_CHAPTER_MAX)
+    ) {
+      addCustomIssue(
+        ctx,
+        `node ${nodeId}: openingScore is only valid on an opening chapter (type=chapter, pipelineChapter 1-${OPENING_CHAPTER_MAX})`,
+      );
+    }
+    if (node.selfCheck !== undefined && node.type !== "chapter") {
+      addCustomIssue(ctx, `node ${nodeId}: selfCheck is only valid on a chapter node`);
     }
 
     if (node.activePlanId && !document.plans[node.activePlanId]) {
