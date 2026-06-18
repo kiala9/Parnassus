@@ -25,6 +25,10 @@ import type {
   OutlinerRunResult,
   RevertProposalInput,
   ResolveProposalInput,
+  // ── P8-2 S4: codex lifecycle
+  CodexChangedEvent,
+  CodexHistoryRef,
+  CodexIntegrityReport,
 } from '../../../shared/ipc-contract'
 import type {
   ChatMessageMetadata,
@@ -34,6 +38,8 @@ import type {
 } from '../../../shared/session'
 import type {
   CandidateToken,
+  CodexEntry,
+  CodexEntryInput,
   MusesEvent,
   RouterConfig,
   OutlineDocument,
@@ -384,6 +390,19 @@ declare global {
         onOutlinerFailed: (
           cb: (payload: OutlinerFailedPayload) => void,
         ) => () => void
+      }
+      codex: {
+        list: (bookId: string) => Promise<CodexEntry[]>
+        read: (bookId: string, id: string) => Promise<CodexEntry | null>
+        upsert: (bookId: string, entry: CodexEntryInput) => Promise<CodexEntry>
+        delete: (
+          bookId: string,
+          id: string,
+        ) => Promise<{ deleted: boolean; report: CodexIntegrityReport }>
+        history: (bookId: string, id: string) => Promise<CodexHistoryRef[]>
+        seed: (bookId: string) => Promise<{ seeded: number }>
+        integrity: (bookId: string) => Promise<CodexIntegrityReport>
+        onChange: (cb: (payload: CodexChangedEvent) => void) => () => void
       }
       scratchpad: {
         load: (bookId: string) => Promise<ScratchpadDocument>
