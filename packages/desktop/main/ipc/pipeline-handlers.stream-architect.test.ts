@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PipelineAbortError, type CodexStore } from '@muses/writing-core'
+import {
+  type ChapterContentVersionStore,
+  type CodexStore,
+  type OutlineSnapshotStore,
+  PipelineAbortError,
+} from '@muses/writing-core'
 import { bookBibleDraftStore, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
 import type { BookBibleReviewResult, BookSummary } from '../../shared/ipc-contract'
 import { registerPipelineHandlers } from './pipeline-handlers'
@@ -28,6 +33,8 @@ const electronState = vi.hoisted(() => ({
 }))
 
 const fakeCodexStore = {} as CodexStore
+const fakeOutlineSnapshotStore = {} as OutlineSnapshotStore
+const fakeChapterContentVersionStore = {} as ChapterContentVersionStore
 
 vi.mock('electron', () => ({
   ipcMain: electronState.ipcMain,
@@ -131,6 +138,8 @@ function registerWithBook(bookId: string, root: string, pipeline: ReturnType<typ
       pipeline: pipeline as never,
       summary: makeBookSummary(bookId, root),
       codexStore: fakeCodexStore,
+      outlineSnapshotStore: fakeOutlineSnapshotStore,
+      chapterContentVersionStore: fakeChapterContentVersionStore,
     }),
     broadcast: fakeBroadcast,
   })

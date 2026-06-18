@@ -33,6 +33,7 @@ import type {
   LlmCallEvent,
   RuntimeState,
 } from "@muses/writing-contracts";
+import type { ChapterContentVersionStore } from "./chapter-content-version-store.js";
 import type { ChapterSnapshot, SnapshotStore } from "./snapshot-store.js";
 
 export interface FileSystemSnapshotStoreOptions {
@@ -46,6 +47,7 @@ export interface FileSystemSnapshotStoreOptions {
    * a fresh store and don't care about disk state.
    */
   readonly hydrate?: boolean;
+  readonly chapterSeam?: ChapterContentVersionStore;
 }
 
 const PAD = 4;
@@ -53,11 +55,13 @@ const PAD = 4;
 export class FileSystemSnapshotStore implements SnapshotStore {
   private readonly rootDir: string;
   private readonly now: () => string;
+  readonly chapterSeam: ChapterContentVersionStore | undefined;
   private readonly snapshots = new Map<number, ChapterSnapshot>();
 
   constructor(options: FileSystemSnapshotStoreOptions) {
     this.rootDir = options.rootDir;
     this.now = options.now ?? (() => new Date().toISOString());
+    this.chapterSeam = options.chapterSeam;
     if (options.hydrate !== false) {
       this.hydrate();
     }

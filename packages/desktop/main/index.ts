@@ -300,6 +300,16 @@ void app.whenReady().then(async () => {
       const output = await handler.invoke(input, ctx)
       return output as DraftProposal
     },
+    getOutlineSnapshotStore: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) return current.outlineSnapshotStore
+      return null
+    },
+    getChapterSeam: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) return current.chapterContentVersionStore
+      return null
+    },
   })
   wireScratchpadHandlers({
     getBookRoot: (bookId) => {

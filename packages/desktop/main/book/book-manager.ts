@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   AgentRegistry,
+  ChapterContentVersionStore,
   CodexStore,
   DecisionsLog,
   EventBus,
@@ -11,6 +12,7 @@ import {
   FileSystemSnapshotStore,
   FsDraftStore,
   FsRunArchiveStore,
+  OutlineSnapshotStore,
   Pipeline,
   Router,
   type AgentHandler,
@@ -42,7 +44,13 @@ import { PipelineHost } from '../pipeline-host'
 export type BookCreateInput = IpcRequest['book:create']
 
 export interface BookManager {
-  getCurrent(): { summary: BookSummary; pipeline: Pipeline; codexStore: CodexStore } | null
+  getCurrent(): {
+    summary: BookSummary
+    pipeline: Pipeline
+    codexStore: CodexStore
+    outlineSnapshotStore: OutlineSnapshotStore
+    chapterContentVersionStore: ChapterContentVersionStore
+  } | null
   open(path: string): Promise<BookSummary>
   create(input: BookCreateInput): Promise<BookSummary>
   close(): void
@@ -139,6 +147,8 @@ class DefaultBookManager implements BookManager {
         metadata: BookMetadata
         pipeline: Pipeline
         codexStore: CodexStore
+        outlineSnapshotStore: OutlineSnapshotStore
+        chapterContentVersionStore: ChapterContentVersionStore
         snapshotStore: FileSystemSnapshotStore
         runArchiveStore: RunArchiveStore
         decisionsLog: DecisionsLog
@@ -160,7 +170,13 @@ class DefaultBookManager implements BookManager {
     })
   }
 
-  getCurrent(): { summary: BookSummary; pipeline: Pipeline; codexStore: CodexStore } | null {
+  getCurrent(): {
+    summary: BookSummary
+    pipeline: Pipeline
+    codexStore: CodexStore
+    outlineSnapshotStore: OutlineSnapshotStore
+    chapterContentVersionStore: ChapterContentVersionStore
+  } | null {
     if (!this.current) return null
     const summary = buildSummary({
       rootDir: this.current.rootDir,
@@ -173,6 +189,8 @@ class DefaultBookManager implements BookManager {
       summary,
       pipeline: this.current.pipeline,
       codexStore: this.current.codexStore,
+      outlineSnapshotStore: this.current.outlineSnapshotStore,
+      chapterContentVersionStore: this.current.chapterContentVersionStore,
     }
   }
 
@@ -202,11 +220,13 @@ class DefaultBookManager implements BookManager {
     }
 
     const bus = new EventBus()
-    const snapshotStore = new FileSystemSnapshotStore({ rootDir })
+    const chapterContentVersionStore = new ChapterContentVersionStore({ rootDir })
+    const snapshotStore = new FileSystemSnapshotStore({ rootDir, chapterSeam: chapterContentVersionStore })
     const archiveStore = new FileSystemArchiveStore({ rootDir })
     const runArchiveStore = new FsRunArchiveStore({ rootDir })
     const draftStore = new FsDraftStore({ rootDir })
     const codexStore = CodexStore.load(rootDir)
+    const outlineSnapshotStore = OutlineSnapshotStore.load(rootDir)
     // Seed the Router from the persisted routing config so per-agent muse-card
     // selections, fallback defaults, and the class-mixing toggle take effect
     // on the FIRST run after open — not only after an in-session routing edit
@@ -304,6 +324,8 @@ class DefaultBookManager implements BookManager {
       metadata,
       pipeline,
       codexStore,
+      outlineSnapshotStore,
+      chapterContentVersionStore,
       snapshotStore,
       runArchiveStore,
       decisionsLog,

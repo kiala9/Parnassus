@@ -4,9 +4,11 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ContractViolationError,
+  type ChapterContentVersionStore,
   type CodexStore,
   EventBus,
   InMemoryRunArchiveStore,
+  type OutlineSnapshotStore,
   Pipeline,
 } from '@muses/writing-core'
 import type {
@@ -36,6 +38,8 @@ type RegisteredHandler = (
 ) => Promise<unknown> | unknown
 
 const fakeCodexStore = {} as CodexStore
+const fakeOutlineSnapshotStore = {} as OutlineSnapshotStore
+const fakeChapterContentVersionStore = {} as ChapterContentVersionStore
 
 const electronState = vi.hoisted(() => ({
   ipcMain: {
@@ -145,6 +149,8 @@ function registerWithBook(
       pipeline: pipeline as unknown as Pipeline,
       summary: makeBookSummary(bookId, root),
       codexStore: fakeCodexStore,
+      outlineSnapshotStore: fakeOutlineSnapshotStore,
+      chapterContentVersionStore: fakeChapterContentVersionStore,
     }),
     broadcast: fakeBroadcast,
   })
@@ -6221,6 +6227,8 @@ describe('bookbible cycle abort + rollback (B5-B9, B12, B13)', () => {
       summary: makeBookSummary(bookId, tmpRoot),
       pipeline: pipeline as unknown as Pipeline,
       codexStore: fakeCodexStore,
+      outlineSnapshotStore: fakeOutlineSnapshotStore,
+      chapterContentVersionStore: fakeChapterContentVersionStore,
     })
     vi.mocked(bookManager.isRunInFlight).mockReset()
     vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)

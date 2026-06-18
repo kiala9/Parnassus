@@ -104,6 +104,8 @@ const testState = vi.hoisted(() => ({
   }>,
   snapshotsByRoot: new Map<string, readonly MockSnapshot[]>(),
   codexStoresByRoot: new Map<string, unknown>(),
+  outlineSnapshotStoresByRoot: new Map<string, unknown>(),
+  chapterContentVersionStoresByRoot: new Map<string, unknown>(),
   decisionsLogInstances: [] as MockDecisionsLogInstance[],
   setLogsTailRoot: vi.fn(),
   buildAgentRuntime: vi.fn((bus: unknown): { kind: 'runtime'; bus: unknown } => ({
@@ -152,9 +154,11 @@ vi.mock('@muses/writing-core', () => {
 
   class FileSystemSnapshotStore {
     readonly rootDir: string
+    readonly chapterSeam: unknown
 
-    constructor(options: { rootDir: string }) {
+    constructor(options: { rootDir: string; chapterSeam?: unknown }) {
       this.rootDir = options.rootDir
+      this.chapterSeam = options.chapterSeam
     }
 
     list(): readonly MockSnapshot[] {
@@ -203,6 +207,31 @@ vi.mock('@muses/writing-core', () => {
 
     list(): unknown[] {
       return []
+    }
+  }
+
+  class OutlineSnapshotStore {
+    readonly rootDir: string
+
+    private constructor(rootDir: string) {
+      this.rootDir = rootDir
+    }
+
+    static load(rootDir: string): OutlineSnapshotStore {
+      const existing = testState.outlineSnapshotStoresByRoot.get(rootDir)
+      if (existing) return existing as OutlineSnapshotStore
+      const store = new OutlineSnapshotStore(rootDir)
+      testState.outlineSnapshotStoresByRoot.set(rootDir, store)
+      return store
+    }
+  }
+
+  class ChapterContentVersionStore {
+    readonly rootDir: string
+
+    constructor(options: { rootDir: string }) {
+      this.rootDir = options.rootDir
+      testState.chapterContentVersionStoresByRoot.set(options.rootDir, this)
     }
   }
 
@@ -278,6 +307,7 @@ vi.mock('@muses/writing-core', () => {
 
   return {
     AgentRegistry,
+    ChapterContentVersionStore,
     CodexStore,
     DecisionsLog,
     EventBus,
@@ -285,6 +315,7 @@ vi.mock('@muses/writing-core', () => {
     FileSystemSnapshotStore,
     FsDraftStore,
     FsRunArchiveStore,
+    OutlineSnapshotStore,
     PiAiAgentRuntime,
     Pipeline,
     Router,
@@ -638,6 +669,27 @@ describe('bookManager', () => {
     const constructed = testState.pipelineInstances.at(-1)?.options.codexStore
     expect(current?.codexStore).toBeDefined()
     expect(constructed).toBe(current?.codexStore)
+  })
+
+  it('open owns one OutlineSnapshotStore and ChapterContentVersionStore and injects the seam into snapshots', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+
+    await bookManager.open(rootDir)
+
+    const resolvedRoot = path.resolve(rootDir)
+    const current = bookManager.getCurrent()
+    const outlineStore = testState.outlineSnapshotStoresByRoot.get(resolvedRoot)
+    const chapterSeam = testState.chapterContentVersionStoresByRoot.get(resolvedRoot)
+    const snapshotStore = testState.pipelineInstances.at(-1)?.options.snapshotStore as { chapterSeam?: unknown } | undefined
+    expect(outlineStore).toBeDefined()
+    expect(chapterSeam).toBeDefined()
+    expect(current?.outlineSnapshotStore).toBe(outlineStore)
+    expect(current?.chapterContentVersionStore).toBe(chapterSeam)
+    expect(snapshotStore?.chapterSeam).toBe(chapterSeam)
+    expect(bookManager.getCurrent()?.outlineSnapshotStore).toBe(outlineStore)
+    expect(bookManager.getCurrent()?.chapterContentVersionStore).toBe(chapterSeam)
   })
 
   it('attaches DecisionsLog after open and detaches it after replacement and close (P4-2 BC1)', async () => {

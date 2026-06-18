@@ -9,6 +9,7 @@ import {
   addPlan, updatePlanStatus, setActivePlan,
   addProposal, applyProposalItems, revertProposal, resolveProposal, acknowledgeImpact, acknowledgeImpacts,
 } from '@muses/writing-core'
+import type { ChapterContentVersionStore, OutlineSnapshotStore } from '@muses/writing-core'
 import type { OutlineDocument, DraftProposal, AgentName } from '@muses/writing-contracts'
 import type {
   ChapterPreview,
@@ -42,6 +43,8 @@ export interface OutlineHandlersDeps {
     input: unknown,
     signal: AbortSignal,
   ) => Promise<DraftProposal>
+  getOutlineSnapshotStore?: (bookId: string) => OutlineSnapshotStore | null
+  getChapterSeam?: (bookId: string) => ChapterContentVersionStore | null
 }
 
 export class OutlineHandlers {
