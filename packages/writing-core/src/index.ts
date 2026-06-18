@@ -125,6 +125,7 @@ export {
 } from "./memory/reinforcement.js";
 export * from "./snapshot/snapshot-store.js";
 export * from "./snapshot/fs-snapshot-store.js";
+export * from "./snapshot/chapter-content-version-store.js";
 export * from "./draft/draft-store.js";
 export * from "./draft/fs-draft-store.js";
 export * from "./draft/continuity-patch-guard.js";
