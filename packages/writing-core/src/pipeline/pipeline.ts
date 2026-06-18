@@ -3735,6 +3735,33 @@ export class Pipeline {
       );
     }
 
+    return this.applyBookBibleContent(architectOutput, decidedBy, "applyBookBibleDraft");
+  }
+
+  applyLiveBibleEdit(
+    architectOutput: {
+      storyFrame: string;
+      volumeMap: string;
+      roles: string;
+      bookRules: string;
+      pendingHooks: string;
+    },
+    decidedBy = "user",
+  ): RuntimeState {
+    return this.applyBookBibleContent(architectOutput, decidedBy, "applyLiveBibleEdit");
+  }
+
+  private applyBookBibleContent(
+    architectOutput: {
+      storyFrame: string;
+      volumeMap: string;
+      roles: string;
+      bookRules: string;
+      pendingHooks: string;
+    },
+    decidedBy: string,
+    sourceMethod: "applyBookBibleDraft" | "applyLiveBibleEdit",
+  ): RuntimeState {
     // Hook table is best-effort (see createBook for rationale). Swallow
     // parser errors so applyBookBibleDraft never fails on malformed tables.
     let seedHooks: Hook[] = [];
@@ -3745,7 +3772,7 @@ export class Pipeline {
       // malformed draft markdown should not block applying the bookBible.
       // eslint-disable-next-line no-console
       console.warn(
-        "[pipeline.applyBookBibleDraft] parsePendingHooksTable failed; proceeding with empty hooks:",
+        `[pipeline.${sourceMethod}] parsePendingHooksTable failed; proceeding with empty hooks:`,
         err instanceof Error ? err.message : err,
       );
     }

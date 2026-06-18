@@ -1217,6 +1217,28 @@ describe("Pipeline.applyBookBibleDraft", () => {
       }),
     ).toThrow(/locked after chapter/);
   });
+
+  it("applyLiveBibleEdit updates bookBible after chapter 1 while applyBookBibleDraft remains locked", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1", initialChapter: 2 });
+    const live = {
+      storyFrame: "live frame",
+      volumeMap: "live map",
+      roles: "live roles",
+      bookRules: "live rules",
+      pendingHooks: "| hook |\n| live |",
+    };
+
+    expect(() => pipe.applyBookBibleDraft(live)).toThrow(/locked after chapter/);
+
+    const newState = pipe.applyLiveBibleEdit(live);
+
+    expect(newState.bookBible.storyFrame).toBe("live frame");
+    expect(newState.bookBible.volumeMap).toBe("live map");
+    expect(newState.bookBible.roles).toBe("live roles");
+    expect(newState.bookBible.bookRules).toBe("live rules");
+    expect(newState.bookBible.rawPendingHooks).toBe("| hook |\n| live |");
+  });
 });
 
 describe("Pipeline.rewind archive integration", () => {
