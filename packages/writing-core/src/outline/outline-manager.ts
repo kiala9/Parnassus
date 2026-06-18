@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-import { OutlineDocumentSchema } from "@muses/writing-contracts";
+import { OPENING_CHAPTER_MAX, OutlineDocumentSchema } from "@muses/writing-contracts";
 import type {
   CertificationRecord,
+  GoldenThreeScore,
   OutlineDocument,
   OutlineNode,
   OutlineNodePlan,
@@ -299,6 +300,44 @@ export function updateNodeRaw(
       [nodeId]: updatedNode,
     },
   };
+}
+
+/**
+ * Persist a GoldenThreeScore onto an opening chapter. Annotation writes preserve
+ * node.version and only advance document/node updatedAt.
+ */
+export function setOpeningScore(
+  document: OutlineDocument,
+  nodeId: string,
+  score: GoldenThreeScore,
+): OutlineDocument {
+  const node = document.nodes[nodeId];
+  if (!node) {
+    throw new Error(`Node not found: ${nodeId}`);
+  }
+  if (node.type !== "chapter") {
+    throw new Error(`setOpeningScore: node ${nodeId} is not a chapter (type=${node.type})`);
+  }
+  if (node.pipelineChapter === undefined || node.pipelineChapter > OPENING_CHAPTER_MAX) {
+    throw new Error(
+      `setOpeningScore: node ${nodeId} is not an opening chapter (pipelineChapter=${node.pipelineChapter}); openingScore is only valid for chapters 1-${OPENING_CHAPTER_MAX}`,
+    );
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const updatedNode: OutlineNode = { ...node, openingScore: score, updatedAt: now };
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [nodeId]: updatedNode,
+        },
+      },
+      now,
+    ),
+  );
 }
 
 export function deleteNode(document: OutlineDocument, nodeId: string): OutlineDocument {
