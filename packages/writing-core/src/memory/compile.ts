@@ -5,11 +5,12 @@
  */
 
 import type {
-  CompiledContext, CompiledRuleStack, ContextItem, ContextLayer,
+  CodexEntry, CompiledContext, CompiledRuleStack, ContextItem, ContextLayer,
   RuntimeState, TemporalFact,
 } from "@muses/writing-contracts";
 import { retrieve, type RankedFact, type RerankWeights } from "./retrieval.js";
 import { deriveFactMeta } from "./importance.js";
+import { isCodexRevealed } from "../codex/codex-select.js";
 
 interface PlanLike {
   frontmatter: { chapter: number; threadRefs: ReadonlyArray<string> };
@@ -26,6 +27,10 @@ export interface CompileContextInput {
   queryFactLimit?: number;
   retrieveWeights?: RerankWeights;
   activeOverrides?: string[];
+  /** P8-2 S3: Codex entries available for this book. Absent = no codex layer. */
+  codex?: readonly CodexEntry[];
+  /** Caller-selected entry ids, e.g. live-character matches or outline links. */
+  codexSelectIds?: readonly string[];
 }
 
 const DEFAULT_BUDGET = 6000;
@@ -44,6 +49,45 @@ function item(
 
 function factExcerpt(f: TemporalFact): string {
   return `${f.subject}${f.predicate}${f.object}`;
+}
+
+const CODEX_GLOBAL_KINDS = new Set<CodexEntry["kind"]>(["world_rule", "cheat"]);
+
+function renderCodexExcerpt(e: CodexEntry): string {
+  if (e.kind === "world_rule") return `[规则] ${e.name}: ${e.data.constraints.join("；")}`;
+  if (e.kind === "cheat") return `[金手指] ${e.name}: ${e.data.abilities.join("、")}`;
+  if (e.kind === "character") {
+    const m = e.data.motivation
+      ? `表/里:${e.data.motivation.surface}/${e.data.motivation.hidden}`
+      : "";
+    return `[角色] ${e.name}(${e.data.role}) ${m}`.trim();
+  }
+  return `[${e.kind}] ${e.name}`;
+}
+
+function buildCodexLayer(
+  codex: readonly CodexEntry[],
+  selectIds: ReadonlySet<string>,
+  atChapter: number,
+): ContextItem[] {
+  const out: ContextItem[] = [];
+  for (const e of codex) {
+    if (e.status === "archived") continue;
+    if (!isCodexRevealed(e, atChapter)) continue;
+    const include = CODEX_GLOBAL_KINDS.has(e.kind) || selectIds.has(e.id);
+    if (!include) continue;
+    const excerpt = renderCodexExcerpt(e);
+    out.push({
+      layer: "long_term",
+      sourceKind: "codex",
+      sourceId: `codex/${e.kind}/${e.id}`,
+      reason: CODEX_GLOBAL_KINDS.has(e.kind) ? "global codex rule" : "linked/relevant codex entry",
+      excerpt,
+      priority: 800,
+      tokensEstimate: estTokens(excerpt),
+    });
+  }
+  return out;
 }
 
 function bookBibleFrom(state: RuntimeState): Partial<RuntimeState["bookBible"]> {
@@ -167,6 +211,10 @@ function truncateToBudget(
 
 export function compileContext(inp: CompileContextInput): CompiledContext {
   const longTerm = buildLongTerm(inp).sort((a, b) => b.priority - a.priority);
+  if (inp.codex && inp.codex.length > 0) {
+    longTerm.push(...buildCodexLayer(inp.codex, new Set(inp.codexSelectIds ?? []), inp.atChapter));
+    longTerm.sort((a, b) => b.priority - a.priority);
+  }
   const recent = buildRecent(inp);
   const longTermFactIds = new Set(longTerm.filter((i) => i.sourceKind === "fact").map((i) => i.sourceId));
   const query = buildQuery(inp, longTermFactIds);

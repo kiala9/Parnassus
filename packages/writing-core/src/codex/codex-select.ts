@@ -3,7 +3,7 @@
  * revealChapter is in the future, or it falls outside its visibilityRange.
  */
 export function isCodexRevealed(
-  entry: { revealChapter?: number; visibilityRange?: [number, number] },
+  entry: { revealChapter?: number | undefined; visibilityRange?: [number, number] | undefined },
   atChapter: number,
 ): boolean {
   if (entry.revealChapter != null && entry.revealChapter > atChapter) return false;
