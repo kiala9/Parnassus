@@ -114,6 +114,7 @@ const testState = vi.hoisted(() => ({
   codexStoresByRoot: new Map<string, unknown>(),
   outlineSnapshotStoresByRoot: new Map<string, unknown>(),
   chapterContentVersionStoresByRoot: new Map<string, unknown>(),
+  editProposalStoresByRoot: new Map<string, unknown>(),
   decisionsLogInstances: [] as MockDecisionsLogInstance[],
   setLogsTailRoot: vi.fn(),
   buildAgentRuntime: vi.fn((bus: unknown): { kind: 'runtime'; bus: unknown } => ({
@@ -243,6 +244,22 @@ vi.mock('@muses/writing-core', () => {
     }
   }
 
+  class EditProposalStore {
+    readonly rootDir: string
+
+    private constructor(rootDir: string) {
+      this.rootDir = rootDir
+    }
+
+    static load(rootDir: string): EditProposalStore {
+      const existing = testState.editProposalStoresByRoot.get(rootDir)
+      if (existing) return existing as EditProposalStore
+      const store = new EditProposalStore(rootDir)
+      testState.editProposalStoresByRoot.set(rootDir, store)
+      return store
+    }
+  }
+
   class Router {
     readonly config: unknown
 
@@ -321,6 +338,7 @@ vi.mock('@muses/writing-core', () => {
     ChapterContentVersionStore,
     CodexStore,
     DecisionsLog,
+    EditProposalStore,
     EventBus,
     FileSystemArchiveStore,
     FileSystemSnapshotStore,
@@ -701,6 +719,21 @@ describe('bookManager', () => {
     expect(snapshotStore?.chapterSeam).toBe(chapterSeam)
     expect(bookManager.getCurrent()?.outlineSnapshotStore).toBe(outlineStore)
     expect(bookManager.getCurrent()?.chapterContentVersionStore).toBe(chapterSeam)
+  })
+
+  it('open owns one EditProposalStore and returns the same instance via getCurrent()', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+
+    await bookManager.open(rootDir)
+
+    const resolvedRoot = path.resolve(rootDir)
+    const current = bookManager.getCurrent()
+    const editProposalStore = testState.editProposalStoresByRoot.get(resolvedRoot)
+    expect(editProposalStore).toBeDefined()
+    expect(current?.editProposalStore).toBe(editProposalStore)
+    expect(bookManager.getCurrent()?.editProposalStore).toBe(editProposalStore)
   })
 
   it('attaches DecisionsLog after open and detaches it after replacement and close (P4-2 BC1)', async () => {

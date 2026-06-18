@@ -8,6 +8,7 @@ import {
   CodexStore,
   DecisionsLog,
   EventBus,
+  EditProposalStore,
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
   FsDraftStore,
@@ -50,6 +51,7 @@ export interface BookManager {
     codexStore: CodexStore
     outlineSnapshotStore: OutlineSnapshotStore
     chapterContentVersionStore: ChapterContentVersionStore
+    editProposalStore: EditProposalStore
   } | null
   open(path: string): Promise<BookSummary>
   create(input: BookCreateInput): Promise<BookSummary>
@@ -149,6 +151,7 @@ class DefaultBookManager implements BookManager {
         codexStore: CodexStore
         outlineSnapshotStore: OutlineSnapshotStore
         chapterContentVersionStore: ChapterContentVersionStore
+        editProposalStore: EditProposalStore
         snapshotStore: FileSystemSnapshotStore
         runArchiveStore: RunArchiveStore
         decisionsLog: DecisionsLog
@@ -176,6 +179,7 @@ class DefaultBookManager implements BookManager {
     codexStore: CodexStore
     outlineSnapshotStore: OutlineSnapshotStore
     chapterContentVersionStore: ChapterContentVersionStore
+    editProposalStore: EditProposalStore
   } | null {
     if (!this.current) return null
     const summary = buildSummary({
@@ -191,6 +195,7 @@ class DefaultBookManager implements BookManager {
       codexStore: this.current.codexStore,
       outlineSnapshotStore: this.current.outlineSnapshotStore,
       chapterContentVersionStore: this.current.chapterContentVersionStore,
+      editProposalStore: this.current.editProposalStore,
     }
   }
 
@@ -227,6 +232,7 @@ class DefaultBookManager implements BookManager {
     const draftStore = new FsDraftStore({ rootDir })
     const codexStore = CodexStore.load(rootDir)
     const outlineSnapshotStore = OutlineSnapshotStore.load(rootDir)
+    const editProposalStore = EditProposalStore.load(rootDir)
     // Seed the Router from the persisted routing config so per-agent muse-card
     // selections, fallback defaults, and the class-mixing toggle take effect
     // on the FIRST run after open — not only after an in-session routing edit
@@ -331,6 +337,7 @@ class DefaultBookManager implements BookManager {
       codexStore,
       outlineSnapshotStore,
       chapterContentVersionStore,
+      editProposalStore,
       snapshotStore,
       runArchiveStore,
       decisionsLog,

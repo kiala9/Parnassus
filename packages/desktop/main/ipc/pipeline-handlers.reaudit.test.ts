@@ -6,6 +6,7 @@ import {
   ContractViolationError,
   type ChapterContentVersionStore,
   type CodexStore,
+  type EditProposalStore,
   EventBus,
   InMemoryRunArchiveStore,
   type OutlineSnapshotStore,
@@ -40,6 +41,7 @@ type RegisteredHandler = (
 const fakeCodexStore = {} as CodexStore
 const fakeOutlineSnapshotStore = {} as OutlineSnapshotStore
 const fakeChapterContentVersionStore = {} as ChapterContentVersionStore
+const fakeEditProposalStore = {} as EditProposalStore
 
 const electronState = vi.hoisted(() => ({
   ipcMain: {
@@ -167,6 +169,7 @@ function registerWithBook(
       codexStore: fakeCodexStore,
       outlineSnapshotStore: fakeOutlineSnapshotStore,
       chapterContentVersionStore: fakeChapterContentVersionStore,
+      editProposalStore: fakeEditProposalStore,
     }),
     broadcast: fakeBroadcast,
   })
@@ -6399,6 +6402,7 @@ describe('bookbible cycle abort + rollback (B5-B9, B12, B13)', () => {
       codexStore: fakeCodexStore,
       outlineSnapshotStore: fakeOutlineSnapshotStore,
       chapterContentVersionStore: fakeChapterContentVersionStore,
+      editProposalStore: fakeEditProposalStore,
     })
     vi.mocked(bookManager.isRunInFlight).mockReset()
     vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)

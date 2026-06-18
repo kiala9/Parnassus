@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type ChapterContentVersionStore,
   type CodexStore,
+  type EditProposalStore,
   type OutlineSnapshotStore,
   PipelineAbortError,
 } from '@muses/writing-core'
@@ -35,6 +36,7 @@ const electronState = vi.hoisted(() => ({
 const fakeCodexStore = {} as CodexStore
 const fakeOutlineSnapshotStore = {} as OutlineSnapshotStore
 const fakeChapterContentVersionStore = {} as ChapterContentVersionStore
+const fakeEditProposalStore = {} as EditProposalStore
 
 vi.mock('electron', () => ({
   ipcMain: electronState.ipcMain,
@@ -140,6 +142,7 @@ function registerWithBook(bookId: string, root: string, pipeline: ReturnType<typ
       codexStore: fakeCodexStore,
       outlineSnapshotStore: fakeOutlineSnapshotStore,
       chapterContentVersionStore: fakeChapterContentVersionStore,
+      editProposalStore: fakeEditProposalStore,
     }),
     broadcast: fakeBroadcast,
   })
