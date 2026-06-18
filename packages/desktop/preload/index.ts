@@ -25,10 +25,16 @@ import type {
   OutlinerRunResult,
   RevertProposalInput,
   ResolveProposalInput,
+  // ── P8-2 S4: codex lifecycle
+  CodexChangedEvent,
+  CodexHistoryRef,
+  CodexIntegrityReport,
 } from '../shared/ipc-contract'
 import type { ChatMessageMetadata, Session, SessionRef, UiState } from '../shared/session'
 import type {
   CandidateToken,
+  CodexEntry,
+  CodexEntryInput,
   MusesEvent,
   OutlineDocument,
   RouterConfig,
@@ -702,6 +708,31 @@ const api = {
       const handler = (_e: unknown, payload: OutlinerFailedPayload) => cb(payload)
       ipcRenderer.on('event:outliner-failed', handler)
       return () => ipcRenderer.removeListener('event:outliner-failed', handler)
+    },
+  },
+  // ── P8-2 S4: codex (CRUD + seed + integrity + change events) ──────────────
+  codex: {
+    list: (bookId: string): Promise<CodexEntry[]> =>
+      ipcRenderer.invoke('codex:list', { bookId }),
+    read: (bookId: string, id: string): Promise<CodexEntry | null> =>
+      ipcRenderer.invoke('codex:read', { bookId, id }),
+    upsert: (bookId: string, entry: CodexEntryInput): Promise<CodexEntry> =>
+      ipcRenderer.invoke('codex:upsert', { bookId, entry }),
+    delete: (
+      bookId: string,
+      id: string,
+    ): Promise<{ deleted: boolean; report: CodexIntegrityReport }> =>
+      ipcRenderer.invoke('codex:delete', { bookId, id }),
+    history: (bookId: string, id: string): Promise<CodexHistoryRef[]> =>
+      ipcRenderer.invoke('codex:history', { bookId, id }),
+    seed: (bookId: string): Promise<{ seeded: number }> =>
+      ipcRenderer.invoke('codex:seed', { bookId }),
+    integrity: (bookId: string): Promise<CodexIntegrityReport> =>
+      ipcRenderer.invoke('codex:integrity', { bookId }),
+    onChange: (cb: (payload: CodexChangedEvent) => void): (() => void) => {
+      const handler = (_e: unknown, payload: CodexChangedEvent) => cb(payload)
+      ipcRenderer.on('event:codex-changed', handler)
+      return () => ipcRenderer.removeListener('event:codex-changed', handler)
     },
   },
   scratchpad: {
