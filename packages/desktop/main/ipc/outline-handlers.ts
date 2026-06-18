@@ -8,7 +8,7 @@ import {
   updateSynopsis, certifySynopsis, markStale,
   addPlan, updatePlanStatus, setActivePlan,
   addProposal, applyProposalItems, revertProposal, resolveProposal, acknowledgeImpact, acknowledgeImpacts,
-  captureNodeSnapshot, restoreNodeSnapshot,
+  collectSubtreeIds, captureNodeSnapshot, restoreNodeSnapshot,
 } from '@muses/writing-core'
 import type { ChapterContentVersionStore, OutlineSnapshotStore, SnapshotRef } from '@muses/writing-core'
 import type { OutlineDocument, DraftProposal, AgentName } from '@muses/writing-contracts'
@@ -133,8 +133,14 @@ export class OutlineHandlers {
 
   async deleteNode(event: Electron.IpcMainInvokeEvent, input: { bookId: string; nodeId: string; expectedVersion: number }): Promise<OutlineDocument> {
     const doc = this.getDoc(input.bookId, input.expectedVersion)
+    const deletedIds = collectSubtreeIds(doc, input.nodeId)
     const updated = deleteNode(doc, input.nodeId)
-    return this.persist(input.bookId, updated, event)
+    const persisted = await this.persist(input.bookId, updated, event)
+    const store = this.deps.getOutlineSnapshotStore?.(input.bookId)
+    for (const deletedId of deletedIds) {
+      store?.dropHistory(deletedId)
+    }
+    return persisted
   }
 
   async moveNode(event: Electron.IpcMainInvokeEvent, input: { bookId: string; nodeId: string; newParentId: string; position?: number; expectedVersion: number }): Promise<OutlineDocument> {
