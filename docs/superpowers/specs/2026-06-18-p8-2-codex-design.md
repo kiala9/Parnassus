@@ -220,22 +220,21 @@ export interface GlossaryCodexEntry extends BaseCodexEntry {
 ### 2.3 输入类型（CRUD 用，省略服务端生成字段）
 
 ```typescript
-// upsert 入参：id/version/createdAt/updatedAt/links 由 store 生成或合并。
-// bela-B5：必须用 distributive Omit（保判别联合），并显式放开默认字段，
-// 否则交叉类型不会把 required id/links 变 optional。
+// upsert 入参：store-default/server-generated 字段必须先全部 Omit 掉，再用
+// Partial<Pick<...>> 加回 —— 交叉类型不会把左边 required 字段变 optional
+// （bela-B5 r3，已 tsc --strict 验证可编译且保留判别联合）。
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
+type CodexEntryDefaultedBaseKey =
+  | 'id' | 'version' | 'createdAt' | 'updatedAt' | 'links'
+  | 'aliases' | 'tags' | 'legacyKeys' | 'status' | 'source';
+
 export type CodexEntryInput =
-  DistributiveOmit<CodexEntry, 'id' | 'version' | 'createdAt' | 'updatedAt' | 'links'>
-  & {
-    id?: string;              // 缺省时 store 按 §4.1 生成
-    links?: CodexLink[];
-    aliases?: string[];
-    tags?: string[];
-    legacyKeys?: string[];
-    status?: CodexEntryStatus;
-    source?: CodexEntrySource;
-  };
+  DistributiveOmit<CodexEntry, CodexEntryDefaultedBaseKey>
+  & Partial<Pick<BaseCodexEntry,
+      'id' | 'links' | 'aliases' | 'tags' | 'legacyKeys' | 'status' | 'source'>>;
+// 注：data 内 “default []” 字段（world_rule.constraints、cheat.usageConstraints 等）
+// 若也要在 input 层可省略，需另做 per-kind input data schema；本 spec v1 不放开。
 ```
 
 ---
@@ -339,6 +338,8 @@ export function routeDelta(
 - `Pipeline.approve()`（`packages/writing-core/src/pipeline/pipeline.ts:2686-2688`，现仅 `applyDelta(this.state, jsonDelta)`）改为：① `CodexStore.applyOps(codexOps)`（version bump，source='extracted'）→ ② 用最新 Codex 合成完整 `runtimeDelta` → ③ `applyDelta` → ④ `projectCodexToRuntimeState` 刷新缓存。
 - 复用同一审批 UI（reconciler 的身份发现仍经用户 approve）。〔原稿误引 `state.ts:638` —— 那是 `SummaryConsolidationSchema` 注释（`state.ts:634-640`），与 codex 无关，已删。〕
 
+**preview vs approve 时序（bela-r3，硬约束）**：`routeDelta` **不得 mutate CodexStore**。proposal 创建期的 `runtimeDelta` 由**纯预览**算出 —— `previewEntries = previewApplyCodexOps(store.entries(), codexOps)`（纯函数，不落盘），codex-owned 字段取自 preview。approve 时在 `CodexStore.applyOps` **之后**、`applyDelta` **之前**用已提交的 store **重算** `runtimeDelta`。测试断言：① `routeDelta` 调用后 store 不变；② approve 重算结果与 proposal 期 preview 一致。
+
 ### 3.4 投影
 
 ```typescript
@@ -396,7 +397,7 @@ export function codexEntryFilename(id: string): string {
 - **目录为准、索引为 cache**：`CodexStore` load 时扫 `.swarm/codex/*.json` 重建索引（rebuild-from-dir），抗 git merge / 手改导致的索引漂移。
 - **原子写**：写 `<file>.tmp` 后 `fs.renameSync(tmp, file)`（强于现 snapshot store 的 `writeFileSync`，防半写损坏）。
 - **坏条目隔离**：load 时逐文件 zod parse，失败者 `move → .swarm/codex/.corrupt/` + log warn，**不整体崩** Codex（mirror 现有容错风格）。
-- **引用完整性**：`CodexLink.targetId` 与 outline `OutlineDocument.codexLinks[].entryId`、`Beat.codexLinkIds`、`UsedContext.codexEntryIds` 均引用 codex id。
+- **引用完整性**（bela-r3，区分 link-id vs entry-id）：`CodexLink.targetId`、`OutlineDocument.codexLinks[].entryId`、`UsedContext.codexEntryIds` **引用 codex entry id**；`Beat.codexLinkIds` **引用 outline link id**，完整性检查须经 `OutlineDocument.codexLinks[linkId].entryId` 间接校验（同 §6.2 解析链）。
 
 ```typescript
 export interface CodexIntegrityReport {
