@@ -14,6 +14,7 @@ import { wireFsHandlers } from './ipc/fs-handlers'
 import { wireProviderHandlers } from './ipc/provider-handlers'
 import { wireOutlineHandlers } from './ipc/outline-handlers'
 import { wireCodexHandlers } from './ipc/codex-handlers'
+import { wireEditProposalHandlers } from './ipc/edit-proposal-handlers'
 import { wireScratchpadHandlers } from './ipc/scratchpad-handlers'
 import { registerRoutingHandlers } from './ipc/routing-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
@@ -337,6 +338,11 @@ void app.whenReady().then(async () => {
         current.pipeline.markCodexSeeded()
       }
     },
+  })
+  wireEditProposalHandlers({
+    outlineHandlers,
+    getCurrentBook: () => bookManager.getCurrent(),
+    broadcast: makeBroadcast(),
   })
   wirePipelineHandlers({ outlineHandlers })
   wireOrchestratorHandlers()

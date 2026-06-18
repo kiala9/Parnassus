@@ -90,6 +90,17 @@ export class OutlineHandlers {
     return doc
   }
 
+  peekDocument(bookId: string): { doc: OutlineDocument; version: number } {
+    const doc = this.docs.get(bookId)
+    if (!doc) throw new Error(`outline for '${bookId}' not loaded`)
+    return { doc, version: doc.version }
+  }
+
+  getDocumentForExternalMutation(bookId: string, expectedVersion: number): { doc: OutlineDocument; version: number } {
+    const doc = this.getDoc(bookId, expectedVersion)
+    return { doc, version: doc.version }
+  }
+
   private async persist(bookId: string, doc: OutlineDocument, event: Electron.IpcMainInvokeEvent): Promise<OutlineDocument> {
     const bookRoot = this.deps.getBookRoot(bookId)
     await saveOutline(bookRoot, doc)

@@ -762,6 +762,24 @@ const api = {
       return () => ipcRenderer.removeListener('event:codex-changed', handler)
     },
   },
+  editProposal: {
+    create: (
+      input: IpcRequest['edit-proposal:create'],
+    ): Promise<IpcResponse['edit-proposal:create']> =>
+      ipcRenderer.invoke('edit-proposal:create', input),
+    list: (
+      input: IpcRequest['edit-proposal:list'],
+    ): Promise<IpcResponse['edit-proposal:list']> =>
+      ipcRenderer.invoke('edit-proposal:list', input),
+    read: (
+      input: IpcRequest['edit-proposal:read'],
+    ): Promise<IpcResponse['edit-proposal:read']> =>
+      ipcRenderer.invoke('edit-proposal:read', input),
+    resolve: (
+      input: IpcRequest['edit-proposal:resolve'],
+    ): Promise<IpcResponse['edit-proposal:resolve']> =>
+      ipcRenderer.invoke('edit-proposal:resolve', input),
+  },
   scratchpad: {
     load: (bookId: string): Promise<ScratchpadDocument> =>
       ipcRenderer.invoke('scratchpad:load', { bookId }),
@@ -835,6 +853,9 @@ const api = {
     onBookBibleLiveEdited: (
       cb: (p: RendererEvents['event:bookbible-live-edited']) => void,
     ): (() => void) => subscribe('event:bookbible-live-edited', cb),
+    onEditProposalUpdated: (
+      cb: (p: RendererEvents['event:edit-proposal-updated']) => void,
+    ): (() => void) => subscribe('event:edit-proposal-updated', cb),
     onBookBibleDraftDeleted: (
       cb: (p: RendererEvents['event:bookbible-draft-deleted']) => void,
     ): (() => void) => subscribe('event:bookbible-draft-deleted', cb),

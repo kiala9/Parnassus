@@ -413,6 +413,20 @@ declare global {
         integrity: (bookId: string) => Promise<CodexIntegrityReport>
         onChange: (cb: (payload: CodexChangedEvent) => void) => () => void
       }
+      editProposal: {
+        create: (
+          input: IpcRequest['edit-proposal:create'],
+        ) => Promise<IpcResponse['edit-proposal:create']>
+        list: (
+          input: IpcRequest['edit-proposal:list'],
+        ) => Promise<IpcResponse['edit-proposal:list']>
+        read: (
+          input: IpcRequest['edit-proposal:read'],
+        ) => Promise<IpcResponse['edit-proposal:read']>
+        resolve: (
+          input: IpcRequest['edit-proposal:resolve'],
+        ) => Promise<IpcResponse['edit-proposal:resolve']>
+      }
       scratchpad: {
         load: (bookId: string) => Promise<ScratchpadDocument>
         save: (bookId: string, notes: string) => Promise<ScratchpadDocument>
@@ -477,6 +491,9 @@ declare global {
         ) => () => void
         onBookBibleLiveEdited: (
           cb: (p: RendererEvents['event:bookbible-live-edited']) => void,
+        ) => () => void
+        onEditProposalUpdated: (
+          cb: (p: RendererEvents['event:edit-proposal-updated']) => void,
         ) => () => void
         onBookBibleDraftDeleted: (
           cb: (p: RendererEvents['event:bookbible-draft-deleted']) => void,

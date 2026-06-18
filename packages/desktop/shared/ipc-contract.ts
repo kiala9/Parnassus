@@ -16,6 +16,10 @@ import type {
   ContinuityIntervalSuggestion,
   ContinuityAuditReview,
   CpfSuppressionMask,
+  EditAnchor,
+  EditBaseRef,
+  EditProposal,
+  EditProposalTarget,
   MusesEvent,
   OutlineSnapshotPayload,
   OutlineDocument,
@@ -1020,6 +1024,31 @@ export interface IpcRequest {
   'codex:history': { bookId: string; id: string }
   'codex:seed': { bookId: string }
   'codex:integrity': { bookId: string }
+
+  // P8-3 S3: anchored edit proposals
+  'edit-proposal:create': {
+    bookId: string
+    id?: string
+    target: EditProposalTarget
+    baseRef?: EditBaseRef
+    segments: Array<{
+      id?: string
+      anchor: EditAnchor
+      newText: string
+      reason?: string
+      diffPreview?: string
+    }>
+    createdAt?: string
+  }
+  'edit-proposal:list': { bookId: string; target?: EditProposalTarget }
+  'edit-proposal:read': { bookId: string; proposalId: string }
+  'edit-proposal:resolve': {
+    bookId: string
+    proposalId: string
+    resolution: 'rejected' | 'cancelled'
+    itemIds?: string[]
+    reason?: string
+  }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -1163,6 +1192,12 @@ export interface IpcResponse {
   'codex:history': CodexHistoryRef[]
   'codex:seed': { seeded: number }
   'codex:integrity': CodexIntegrityReport
+
+  // P8-3 S3: anchored edit proposals
+  'edit-proposal:create': EditProposal
+  'edit-proposal:list': EditProposal[]
+  'edit-proposal:read': EditProposal | null
+  'edit-proposal:resolve': EditProposal
 
   // === NEW in P2-1 — Session lifecycle ===
   'session:list-scratch':     SessionRef[]
@@ -1396,6 +1431,12 @@ export interface RendererEvents {
   'event:bookbible-live-edited': {
     bookId: string
     revision: number
+  }
+  'event:edit-proposal-updated': {
+    bookId: string
+    proposalId: string
+    proposal: EditProposal
+    reason: 'create' | 'resolve' | 'apply' | 'revert'
   }
   'event:bookbible-draft-deleted': {
     bookId: string
