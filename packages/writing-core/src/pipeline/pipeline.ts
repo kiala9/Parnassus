@@ -1167,29 +1167,20 @@ export class Pipeline {
   }
 
   /**
-   * P8-2 S3: flip RuntimeState.codexSeeded to true and persist via a snapshot
-   * commit at the current chapter (preserving existing text/candidates/traces,
-   * mirroring applyDecisionDelta). Idempotent — no-op when already seeded.
-   * Called by the codex:seed IPC handler after a successful seed so the
-   * Composer/Planner role source switches from legacy bookBible.roles to the
-   * Codex (HR5 gate). Persistence goes through here because Pipeline owns
-   * snapshotStore; BookManager exposes no state-mutation API.
+   * P8-2 S3: flip RuntimeState.codexSeeded to true and persist. Idempotent —
+   * no-op when already seeded. Called by the codex:seed IPC handler after a
+   * successful seed so the Composer/Planner role source switches from legacy
+   * bookBible.roles to the Codex (HR5 gate).
+   *
+   * This is a truth-only re-persist (one bool flip), NOT a fresh chapter
+   * authoring — so it goes through persistRuntimeState's carry-forward mode
+   * (preserves the existing snapshot's title/promptVersions/committedAt)
+   * rather than applyDecisionDelta's clobber mode (which writes empty
+   * promptVersions + a fresh timestamp). tuna B.
    */
   markCodexSeeded(): void {
     if (this.state.codexSeeded) return;
-    const next = { ...this.state, codexSeeded: true };
-    this.state = next;
-    const chapterNumber = this.chapter();
-    const existing = this.snapshotStore.get(chapterNumber);
-    this.snapshotStore.commit({
-      chapter: chapterNumber,
-      text: existing?.text ?? "",
-      truth: next,
-      candidates: existing?.candidates,
-      traces: existing?.traces ?? [],
-      committedAt: nowIso(),
-      promptVersions: {},
-    });
+    this.persistRuntimeState({ ...this.state, codexSeeded: true });
   }
 
   /**
