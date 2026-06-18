@@ -194,45 +194,82 @@ export interface BaseCodexEntry {
   updatedAt: string;
 }
 
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-type CodexEntryDefaultedBaseKey =
-  | "id"
-  | "version"
-  | "createdAt"
-  | "updatedAt"
-  | "links"
-  | "aliases"
-  | "tags"
-  | "legacyKeys"
-  | "status"
-  | "source";
+const baseCodexInputShape = {
+  id: z.string().optional(),
+  name: z.string(),
+  aliases: z.array(z.string()).optional(),
+  tags: z.array(z.string()).optional(),
+  status: CodexEntryStatusSchema.optional(),
+  revealChapter: z.number().int().nonnegative().optional(),
+  visibilityRange: z.tuple([z.number(), z.number()]).optional(),
+  description: z.string().optional(),
+  notes: z.string().optional(),
+  links: z.array(CodexLinkSchema).optional(),
+  source: CodexEntrySourceSchema.optional(),
+  sourceChapter: z.number().int().nonnegative().optional(),
+  legacyKeys: z.array(z.string()).optional(),
+};
 
-export type CodexEntryInput =
-  DistributiveOmit<CodexEntry, CodexEntryDefaultedBaseKey>
-  & Partial<Pick<
-    BaseCodexEntry,
-    "id" | "links" | "aliases" | "tags" | "legacyKeys" | "status" | "source"
-  >>;
+export const CodexEntryInputSchema = z.discriminatedUnion("kind", [
+  z.object({
+    ...baseCodexInputShape,
+    kind: z.literal("character"),
+    data: CharacterCodexDataSchema,
+  }),
+  z.object({
+    ...baseCodexInputShape,
+    kind: z.literal("world_rule"),
+    data: WorldRuleCodexDataSchema,
+  }),
+  z.object({
+    ...baseCodexInputShape,
+    kind: z.literal("cheat"),
+    data: CheatCodexDataSchema,
+  }),
+  z.object({
+    ...baseCodexInputShape,
+    kind: z.literal("hook"),
+    data: HookCodexDataSchema,
+  }),
+  z.object({
+    ...baseCodexInputShape,
+    kind: z.literal("secret"),
+    data: SecretCodexDataSchema,
+  }),
+  z.object({
+    ...baseCodexInputShape,
+    kind: z.literal("glossary"),
+    data: GlossaryCodexDataSchema,
+  }),
+]);
+export type CodexEntryInput = z.infer<typeof CodexEntryInputSchema>;
 
-export type CodexEntryPatch =
-  | {
-      kind: "character";
-      base?: Partial<Pick<
-        BaseCodexEntry,
-        "name" | "aliases" | "tags" | "status" | "revealChapter" | "visibilityRange"
-      >>;
-      data?: Partial<z.infer<typeof CharacterCodexDataSchema>>;
-    }
-  | {
-      kind: "hook";
-      base?: Partial<Pick<
-        BaseCodexEntry,
-        "name" | "aliases" | "tags" | "status" | "revealChapter" | "visibilityRange"
-      >>;
-      data?: Partial<z.infer<typeof HookCodexDataSchema>>;
-    };
+const codexPatchBaseSchema = z.object({
+  name: z.string(),
+  aliases: z.array(z.string()),
+  tags: z.array(z.string()),
+  status: CodexEntryStatusSchema,
+  revealChapter: z.number().int().nonnegative(),
+  visibilityRange: z.tuple([z.number(), z.number()]),
+}).partial();
 
-export type CodexOp =
-  | { type: "upsert"; entry: CodexEntryInput }
-  | { type: "patch"; id: string; patch: CodexEntryPatch }
-  | { type: "archive"; id: string };
+export const CodexEntryPatchSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("character"),
+    base: codexPatchBaseSchema.optional(),
+    data: CharacterCodexDataSchema.partial().optional(),
+  }),
+  z.object({
+    kind: z.literal("hook"),
+    base: codexPatchBaseSchema.optional(),
+    data: HookCodexDataSchema.partial().optional(),
+  }),
+]);
+export type CodexEntryPatch = z.infer<typeof CodexEntryPatchSchema>;
+
+export const CodexOpSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("upsert"), entry: CodexEntryInputSchema }),
+  z.object({ type: z.literal("patch"), id: z.string(), patch: CodexEntryPatchSchema }),
+  z.object({ type: z.literal("archive"), id: z.string() }),
+]);
+export type CodexOp = z.infer<typeof CodexOpSchema>;
