@@ -21,6 +21,8 @@ export * from "./codex/project.js";
 export * from "./codex/seed.js";
 export * from "./codex/route-delta.js";
 export * from "./codex/roles-source.js";
+export * from "./codex/codex-select.js";
+export * from "./codex/codex-render.js";
 export { factsValidAt, factsAbout } from "./memory/temporal-facts.js";
 export {
   type FactCategory,
