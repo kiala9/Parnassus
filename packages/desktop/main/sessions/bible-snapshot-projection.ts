@@ -1,14 +1,5 @@
 import type { BibleSnapshotRecord } from '@muses/writing-contracts'
-import type { BookBibleDraftEditableContent, DraftRevision } from '../../shared/ipc-contract.js'
-
-export interface BibleSnapshotRef {
-  revision: number
-  label: string
-  source: DraftRevision['source']
-  createdAt: string
-  trigger: 'auto' | 'manual'
-  diffStats?: { added: number; removed: number }
-}
+import type { BibleSnapshotRef, BookBibleDraftEditableContent, DraftRevision } from '../../shared/ipc-contract.js'
 
 const BIBLE_FIELDS = ['storyFrame', 'volumeMap', 'roles', 'bookRules', 'pendingHooks'] as const
 

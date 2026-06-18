@@ -134,6 +134,18 @@ const api = {
       input: IpcRequest['pipeline:save-manual-bookbible-edit'],
     ): Promise<IpcResponse['pipeline:save-manual-bookbible-edit']> =>
       ipcRenderer.invoke('pipeline:save-manual-bookbible-edit', input),
+    editLiveBible: (
+      input: IpcRequest['pipeline:edit-live-bible'],
+    ): Promise<IpcResponse['pipeline:edit-live-bible']> =>
+      ipcRenderer.invoke('pipeline:edit-live-bible', input),
+    listBibleRevisions: (
+      input: IpcRequest['pipeline:list-bible-revisions'],
+    ): Promise<IpcResponse['pipeline:list-bible-revisions']> =>
+      ipcRenderer.invoke('pipeline:list-bible-revisions', input),
+    restoreBibleRevision: (
+      input: IpcRequest['pipeline:restore-bible-revision'],
+    ): Promise<IpcResponse['pipeline:restore-bible-revision']> =>
+      ipcRenderer.invoke('pipeline:restore-bible-revision', input),
     requestRevisionReaudit: (
       bookId: string,
       draftIndex: number,
@@ -820,6 +832,9 @@ const api = {
     onBookBibleFinalSet: (
       cb: (p: RendererEvents['event:bookbible-final-set']) => void,
     ): (() => void) => subscribe('event:bookbible-final-set', cb),
+    onBookBibleLiveEdited: (
+      cb: (p: RendererEvents['event:bookbible-live-edited']) => void,
+    ): (() => void) => subscribe('event:bookbible-live-edited', cb),
     onBookBibleDraftDeleted: (
       cb: (p: RendererEvents['event:bookbible-draft-deleted']) => void,
     ): (() => void) => subscribe('event:bookbible-draft-deleted', cb),

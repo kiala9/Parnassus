@@ -139,6 +139,22 @@ function editedContent(overrides: Partial<BookBibleDraft['architectOutput']> = {
   }
 }
 
+function writeFinalBibleDraft(root: string, content = editedContent()): void {
+  bookBibleDraftStore.write(root, makeDraft({
+    index: 1,
+    architectOutput: content,
+    revisions: [{
+      version: 1,
+      label: '初稿',
+      content,
+      createdAt: '2026-06-14T00:00:00.000Z',
+      source: 'architect',
+    }],
+    activeRevision: 1,
+  }))
+  bookBibleDraftStore.markRevisionFinal(root, 1, 1)
+}
+
 function registerWithBook(
   bookId: string,
   root: string,
@@ -948,6 +964,160 @@ describe('revision-aware BookBible draft IPC handlers', () => {
 
     expect(pipeline.applyBookBibleDraft).toHaveBeenCalledWith(revisionTwo, 'user')
     expect(bookBibleDraftStore.read(tmpRoot, 1)?.finalRevision).toBe(2)
+  })
+
+  it('live bible handlers require a finalized draft index', async () => {
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: editedContent(),
+      activeRevision: 1,
+    }))
+    registerWithBook(bookId, tmpRoot, {
+      ...makeFakePipeline({}),
+      applyLiveBibleEdit: vi.fn(),
+    } as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+
+    for (const channel of [
+      'pipeline:edit-live-bible',
+      'pipeline:list-bible-revisions',
+      'pipeline:restore-bible-revision',
+    ]) {
+      await expect(handlers.get(channel)!({}, { bookId, edited: editedContent(), revision: 1 }))
+        .rejects.toThrow(/No finalized book bible to edit/)
+    }
+  })
+
+  it('edit-live-bible appends a user-live-edit revision, clears stale sidecar, double-writes runtime bible, and broadcasts', async () => {
+    const base = editedContent({ roles: '初始角色' })
+    writeFinalBibleDraft(tmpRoot, base)
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: editedContent({ roles: '残留 autosave' }),
+      dirtyFields: ['roles'],
+      updatedAt: '2026-06-14T00:01:00.000Z',
+      clientSessionId: 'old-client',
+      saveSeq: 1,
+    })
+    const pipeline = {
+      ...makeFakePipeline({}),
+      applyLiveBibleEdit: vi.fn(),
+    }
+    registerWithBook(bookId, tmpRoot, pipeline as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+
+    const edited = editedContent({ roles: '实时编辑角色'.repeat(3) })
+    const result = await handlers.get('pipeline:edit-live-bible')!({}, {
+      bookId,
+      edited,
+      label: '实时编辑',
+      baseRevision: 1,
+      clientSessionId: 'client-live',
+    })
+
+    expect(result).toEqual({ revision: 2 })
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)!
+    expect(draft.revisions?.[1]).toMatchObject({
+      version: 2,
+      label: '实时编辑',
+      source: 'user-live-edit',
+      baseRevision: 1,
+      content: edited,
+    })
+    expect(draft.committedSeq).toBeGreaterThan(1)
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
+    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(edited)
+    expect(fakeBroadcast).toHaveBeenCalledWith(null, 'event:bookbible-live-edited', {
+      bookId,
+      revision: 2,
+    })
+  })
+
+  it('edit-live-bible rejects stale baseRevision before appending or double-writing', async () => {
+    writeFinalBibleDraft(tmpRoot, editedContent({ roles: '初始角色' }))
+    const pipeline = {
+      ...makeFakePipeline({}),
+      applyLiveBibleEdit: vi.fn(),
+    }
+    registerWithBook(bookId, tmpRoot, pipeline as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+
+    await expect(handlers.get('pipeline:edit-live-bible')!({}, {
+      bookId,
+      edited: editedContent({ roles: '过期编辑' }),
+      baseRevision: 0,
+    })).rejects.toThrow(/Revision 0 not found|baseRevision mismatch/)
+
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisions).toHaveLength(1)
+    expect(pipeline.applyLiveBibleEdit).not.toHaveBeenCalled()
+    expect(fakeBroadcast).not.toHaveBeenCalledWith(null, 'event:bookbible-live-edited', expect.anything())
+  })
+
+  it('lists finalized bible revisions as snapshot refs', async () => {
+    writeFinalBibleDraft(tmpRoot, editedContent({ roles: '初始角色' }))
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: editedContent({ roles: '实时编辑角色' }),
+      dirtyFields: ['roles'],
+      updatedAt: '2026-06-14T00:01:00.000Z',
+      clientSessionId: 'client-live',
+      saveSeq: 2,
+    })
+    bookBibleDraftStore.commitSidecar(tmpRoot, 1, '实时编辑', 'user-live-edit')
+    registerWithBook(bookId, tmpRoot, {
+      ...makeFakePipeline({}),
+      applyLiveBibleEdit: vi.fn(),
+    } as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+
+    await expect(handlers.get('pipeline:list-bible-revisions')!({}, { bookId }))
+      .resolves.toEqual([
+        expect.objectContaining({ revision: 1, source: 'architect', trigger: 'auto' }),
+        expect.objectContaining({ revision: 2, source: 'user-live-edit', trigger: 'manual' }),
+      ])
+  })
+
+  it('restore-bible-revision appends safety and target clones without mutating prior revisions', async () => {
+    const original = editedContent({ roles: '初始角色' })
+    const current = editedContent({ roles: '当前角色' })
+    writeFinalBibleDraft(tmpRoot, original)
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: current,
+      dirtyFields: ['roles'],
+      updatedAt: '2026-06-14T00:01:00.000Z',
+      clientSessionId: 'client-live',
+      saveSeq: 2,
+    })
+    bookBibleDraftStore.commitSidecar(tmpRoot, 1, '当前版本', 'user-live-edit')
+    const before = bookBibleDraftStore.read(tmpRoot, 1)!.revisions!.map((revision) => ({ ...revision }))
+    const pipeline = {
+      ...makeFakePipeline({}),
+      applyLiveBibleEdit: vi.fn(),
+    }
+    registerWithBook(bookId, tmpRoot, pipeline as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+
+    const result = await handlers.get('pipeline:restore-bible-revision')!({}, { bookId, revision: 1 })
+
+    expect(result).toEqual({ revision: 4 })
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)!
+    expect(draft.revisions?.slice(0, 2)).toEqual(before)
+    expect(draft.revisions?.[2]).toMatchObject({
+      version: 3,
+      label: '回退前自动存档',
+      source: 'user-live-edit',
+      baseRevision: 2,
+      content: current,
+    })
+    expect(draft.revisions?.[3]).toMatchObject({
+      version: 4,
+      label: '回退到 v1',
+      source: 'user-live-edit',
+      baseRevision: 3,
+      content: original,
+    })
+    expect(draft.activeRevision).toBe(4)
+    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(original)
+    expect(fakeBroadcast).toHaveBeenCalledWith(null, 'event:bookbible-live-edited', {
+      bookId,
+      revision: 4,
+    })
   })
 
   it('revision re-audit compares target revision against its base revision', async () => {

@@ -140,6 +140,7 @@ import {
   stopBookBibleRevisionStream,
   type BookBibleRevisionStreamDeps,
 } from './bookbible-revision-stream.js'
+import { toBibleSnapshotRef } from '../sessions/bible-snapshot-projection.js'
 import {
   buildResumeFromCheckpoints,
   extractStagePartial,
@@ -1912,6 +1913,105 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:edit-live-bible',
+    async (
+      _event,
+      input: IpcRequest['pipeline:edit-live-bible'],
+    ): Promise<IpcResponse['pipeline:edit-live-bible']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const { draftIndex, draft } = requireFinalBibleDraft(current)
+      bookBibleDraftStore.deleteWorkingSidecar(current.summary.path, draftIndex)
+      const baseRevision = input.baseRevision ?? draft.activeRevision ?? 1
+      const sidecar = buildWorkingSidecar(
+        draft,
+        baseRevision,
+        input.edited,
+        input.clientSessionId,
+        nextBookBibleRevisionSaveSeq(),
+      )
+      bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, sidecar)
+      const revision = bookBibleDraftStore.commitSidecar(
+        current.summary.path,
+        draftIndex,
+        input.label?.trim() || '实时编辑',
+        'user-live-edit',
+      )
+      current.pipeline.applyLiveBibleEdit(input.edited)
+      broadcastForHandler(null, 'event:bookbible-live-edited', {
+        bookId: input.bookId,
+        revision,
+      })
+      return { revision }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:list-bible-revisions',
+    async (
+      _event,
+      input: IpcRequest['pipeline:list-bible-revisions'],
+    ): Promise<IpcResponse['pipeline:list-bible-revisions']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const { draft } = requireFinalBibleDraft(current)
+      return [...(draft.revisions ?? [])]
+        .sort((a, b) => a.version - b.version)
+        .map(toBibleSnapshotRef)
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:restore-bible-revision',
+    async (
+      _event,
+      input: IpcRequest['pipeline:restore-bible-revision'],
+    ): Promise<IpcResponse['pipeline:restore-bible-revision']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const { draftIndex, draft } = requireFinalBibleDraft(current)
+      const target = findDraftRevision(draft, input.revision)
+      const activeRevision = draft.activeRevision ?? 1
+      const active = findDraftRevision(draft, activeRevision)
+
+      const safetySidecar = buildWorkingSidecar(
+        draft,
+        activeRevision,
+        active.content,
+        undefined,
+        nextBookBibleRevisionSaveSeq(),
+      )
+      bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, safetySidecar)
+      const safetyRevision = bookBibleDraftStore.commitSidecar(
+        current.summary.path,
+        draftIndex,
+        '回退前自动存档',
+        'user-live-edit',
+      )
+
+      const safetyDraft = bookBibleDraftStore.read(current.summary.path, draftIndex)
+      if (!safetyDraft) throw new Error(`Draft ${draftIndex} not found`)
+      const restoreSidecar = buildWorkingSidecar(
+        safetyDraft,
+        safetyRevision,
+        target.content,
+        undefined,
+        nextBookBibleRevisionSaveSeq(),
+      )
+      bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, restoreSidecar)
+      const revision = bookBibleDraftStore.commitSidecar(
+        current.summary.path,
+        draftIndex,
+        `回退到 v${input.revision}`,
+        'user-live-edit',
+      )
+      current.pipeline.applyLiveBibleEdit(target.content)
+      broadcastForHandler(null, 'event:bookbible-live-edited', {
+        bookId: input.bookId,
+        revision,
+      })
+      return { revision }
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:reaudit-draft',
     async (
       _event,
@@ -2342,14 +2442,16 @@ function buildBookBibleRevisionStreamDeps(
       broadcaster(null, channel, payload)
     },
     genId: () => randomUUID(),
-    nextSaveSeq: () => {
-      bookBibleRevisionSaveSeq += 1
-      return bookBibleRevisionSaveSeq
-    },
+    nextSaveSeq: nextBookBibleRevisionSaveSeq,
     revisionCandidates: bookBibleRevisionCandidates,
     activeStreams: activeBookBibleRevisionStreams,
     activeBatches: activeBookBibleRevisionBatches,
   }
+}
+
+function nextBookBibleRevisionSaveSeq(): number {
+  bookBibleRevisionSaveSeq += 1
+  return bookBibleRevisionSaveSeq
 }
 
 const EDITABLE_FIELDS: readonly EditableField[] = [
@@ -2359,6 +2461,18 @@ const EDITABLE_FIELDS: readonly EditableField[] = [
   'bookRules',
   'pendingHooks',
 ]
+
+function requireFinalBibleDraft(current: CurrentBook): { draftIndex: number; draft: BookBibleDraft } {
+  const draftIndex = bookBibleDraftStore.list(current.summary.path).finalIndex
+  if (draftIndex === null) {
+    throw new Error('No finalized book bible to edit')
+  }
+  const draft = bookBibleDraftStore.read(current.summary.path, draftIndex)
+  if (!draft) {
+    throw new Error(`Draft ${draftIndex} not found`)
+  }
+  return { draftIndex, draft }
+}
 
 function buildWorkingSidecar(
   draft: BookBibleDraft,

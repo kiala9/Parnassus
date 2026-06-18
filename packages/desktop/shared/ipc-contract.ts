@@ -431,6 +431,15 @@ export interface DraftRevision {
   diffStats?: { added: number; removed: number }
 }
 
+export interface BibleSnapshotRef {
+  revision: number
+  label: string
+  source: DraftRevision['source']
+  createdAt: string
+  trigger: 'auto' | 'manual'
+  diffStats?: { added: number; removed: number }
+}
+
 export interface WorkingSidecar {
   baseRevision: number
   content: BookBibleDraftEditableContent
@@ -845,6 +854,15 @@ export interface IpcRequest {
     clientSessionId?: string
     saveSeq?: number
   }
+  'pipeline:edit-live-bible': {
+    bookId: string
+    edited: BookBibleDraftEditableContent
+    label?: string
+    baseRevision?: number
+    clientSessionId?: string
+  }
+  'pipeline:list-bible-revisions': { bookId: string }
+  'pipeline:restore-bible-revision': { bookId: string; revision: number }
   'pipeline:request-revision-reaudit': {
     bookId: string
     draftIndex?: number
@@ -1105,6 +1123,9 @@ export interface IpcResponse {
   'pipeline:discard-generating-draft': void
   'pipeline:retry-architect': { draftIndex: number }
   'pipeline:save-manual-bookbible-edit': { draftIndex: number; revision?: number }
+  'pipeline:edit-live-bible': { revision: number }
+  'pipeline:list-bible-revisions': BibleSnapshotRef[]
+  'pipeline:restore-bible-revision': { revision: number }
   'pipeline:request-revision-reaudit': void
   'pipeline:reaudit-draft': void
   'pipeline:set-bookbible-final': void
@@ -1371,6 +1392,10 @@ export interface RendererEvents {
   'event:bookbible-final-set': {
     bookId: string
     index: number
+  }
+  'event:bookbible-live-edited': {
+    bookId: string
+    revision: number
   }
   'event:bookbible-draft-deleted': {
     bookId: string
