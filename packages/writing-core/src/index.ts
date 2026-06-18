@@ -213,6 +213,7 @@ export * from "./run-archive/run-archive-store.js";
 export * from "./run-archive/fs-run-archive-store.js";
 export * from "./util/hash.js";
 export * from "./edit-proposals/anchor-engine.js";
+export * from "./edit-proposals/edit-proposal-store.js";
 export * from "./style/style-analyzer.js";
 export * from "./style/style-comparator.js";
 export * from "./style/style-baseline-store.js";
