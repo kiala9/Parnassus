@@ -65,7 +65,12 @@ import { PipelineStateMachine } from "./state-machine.js";
 import { genId, nowIso } from "../util/id.js";
 import type { StyleBaselineStore } from "../style/style-baseline-store.js";
 import type { CodexStore } from "../codex/fs-codex-store.js";
-import { CHARACTER_LEGACY_PREFIX, runtimeIdForEntry } from "../codex/project.js";
+import {
+  CHARACTER_LEGACY_PREFIX,
+  projectCodexToRuntimeState,
+  runtimeIdForEntry,
+} from "../codex/project.js";
+import { routeDelta } from "../codex/route-delta.js";
 import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
 import { generateDiffView } from "../diff/diff-generator.js";
 import { effectiveTasteRules, renderTasteSpec } from "../memory/taste.js";
@@ -1990,15 +1995,22 @@ export class Pipeline {
     signal?: AbortSignal,
   ): Promise<StatePatchProposal> {
     this.sm.transitionTo("reconciling", "user-invoke");
+    const reconcilerInput = this.enrichReconcilerInputWithCodex(input);
     const raw = (await this.invokeAgent(
       "reconciler",
       "reconciling",
-      input,
+      reconcilerInput,
       signal,
     )) as StatePatchProposal;
     const result = this.adoptProposal(raw);
     this.sm.transitionTo("awaiting_audit", "auto");
     return result;
+  }
+
+  private enrichReconcilerInputWithCodex(input: unknown): unknown {
+    if (!this.codexStore) return input;
+    if (typeof input !== "object" || input === null) return input;
+    return { ...(input as object), codexStore: this.codexStore };
   }
 
   /**
@@ -2079,6 +2091,7 @@ export class Pipeline {
           chapterNumber: input.chapterNumber,
           candidates,
           currentTruth: this.state,
+          ...(this.codexStore ? { codexStore: this.codexStore } : {}),
         },
         signal,
       )) as StatePatchProposal;
@@ -2749,9 +2762,28 @@ export class Pipeline {
       model: this.pendingProposal.generatedBy.model,
       chapter: this.chapter(),
     };
-    let newState = applyDelta(this.state, this.pendingProposal.jsonDelta, {
-      generatedBy: provenance,
-    });
+    const proposal = this.pendingProposal;
+    const codexOps = proposal.codexOps ?? [];
+    let newState: RuntimeState;
+    if (this.codexStore && codexOps.length > 0) {
+      this.codexStore.applyOps(codexOps, "extracted");
+      const recomputed = routeDelta(proposal.jsonDelta, this.codexStore).runtimeDelta;
+      newState = applyDelta(this.state, recomputed, {
+        generatedBy: provenance,
+      });
+    } else {
+      newState = applyDelta(this.state, proposal.jsonDelta, {
+        generatedBy: provenance,
+      });
+    }
+    if (this.codexStore && this.codexStore.list().length > 0) {
+      const projected = projectCodexToRuntimeState(this.codexStore.list(), newState);
+      newState = {
+        ...newState,
+        characters: projected.characters,
+        hooks: projected.hooks,
+      };
+    }
     const chapterNumber = this.chapter();
     if (this.pendingStoryConflictDecisions.length > 0) {
       const warnings = this.pendingProposal.storyConflictWarnings ?? [];
