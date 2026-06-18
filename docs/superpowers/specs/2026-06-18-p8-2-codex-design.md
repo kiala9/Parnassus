@@ -612,6 +612,7 @@ export interface ChapterSelfCheck {
 - **writing-contracts**：CodexEntry zod 校验（六 kind 判别）、输入类型、信封默认值。
 - **writing-core / store**：`codexEntryFilename` Windows 保留字 sanitize（含 `:`、`?`、`*` 等）+ 碰撞 hash；rebuild-from-dir；原子写（temp+rename）；坏条目隔离到 `.corrupt/`；版本 bump + history 快照；`checkCodexIntegrity` dangling 检出。
 - **routing/projection（HR1 核心）**：`routeDelta` 对 `characterOps`/`hookOps` 的 codex/runtime 拆分正确；archive-not-delete；`projectCodexToRuntimeState` **身份 round-trip + 动态保留** 等价（S2 验收门）；cheat 进度不进 Codex 断言。
+- **preview/approve 一致性（bela watchpoint, S2）**：proposal 期 preview `runtimeDelta` 与 approve 重算必须复用**同一 pure projection 路径**（`projectCodexToRuntimeState`/`previewApplyCodexOps`），**不得各自 ad-hoc render**；测试断言两者逐字段一致 + `routeDelta` 调用后 store 不变。
 - **pipeline**：`buildCodexLayer` 选择 + **reveal 门控**（revealChapter/visibilityRange 边界）；Composer `renderCodexForWriter`；Auditor 读 `forbiddenWords`/`world_rule`。
 - **迁移**：`seedCodexFromRuntime` 幂等（重复调用不重复播种）；`codexSeeded` 切换后 Writer 不再双注入 roles（HR5 回归断言）。
 - **IPC + renderer**：`codex:*` CRUD 往返；`CodexTab` 速览；`CodexEntryModal` dirty-guard（mirror AdoptToBookModal 测试）；`useCodex` 单源响应 `event:codex-changed`。
