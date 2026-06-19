@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTemplateManager } from '../../hooks/use-template-manager'
 import type { PromptTemplate } from '../../../../shared/ipc-contract'
 import { IconChevronDown, IconChevronRight, IconEdit, IconFileText, IconHistory, IconLibrary, IconSearch } from '../icons'
+import { RevisionHistoryTab } from './RevisionHistoryTab'
 import './template-manager.css'
 
 type GroupId = 'bundled' | 'editor' | 'custom'
@@ -144,9 +145,11 @@ export function SettingsTemplateManagerPage() {
 
             <div className="tm-tab-body">
               {activeTab === 'revisions' && (
-                <div data-testid="tm-tab-revisions" className="tm-tab-placeholder">
-                  {/* RevisionHistoryTab wired in T3 */}
-                </div>
+                <RevisionHistoryTab
+                  promptId={active.id}
+                  onReadRevisions={ctx.readRevisions}
+                  onRestore={ctx.restoreRevision}
+                />
               )}
               {activeTab === 'variables' && (
                 <div data-testid="tm-tab-variables" className="tm-tab-placeholder">

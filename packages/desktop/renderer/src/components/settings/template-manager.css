@@ -188,3 +188,94 @@
   color: var(--text-4);
   font: 400 13px var(--font-sans);
 }
+
+/* ── RevisionHistoryTab ─────────────────────────────────────── */
+.tm-rev-loading, .tm-rev-empty {
+  padding: 16px;
+  font: 400 12px var(--font-sans);
+  color: var(--text-4);
+}
+.tm-rev-error {
+  padding: 10px 12px;
+  font: 400 12px var(--font-sans);
+  color: var(--accent-red);
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.18);
+  border-radius: var(--r-sm);
+  margin-bottom: 8px;
+}
+.tm-rev-restore-error { margin-bottom: 8px; }
+.tm-rev-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tm-rev-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  transition: background var(--t-fast);
+}
+.tm-rev-row:hover { background: var(--surface-hover); }
+.tm-rev-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.tm-rev-num {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 12px var(--font-mono);
+  color: var(--text-1);
+}
+.tm-rev-date {
+  font: 400 10px var(--font-mono);
+  color: var(--text-4);
+}
+.tm-rev-trigger {
+  font: 400 10px var(--font-sans);
+  color: var(--text-4);
+  background: var(--surface-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  padding: 1px 5px;
+}
+.tm-rev-label {
+  font: 400 11px var(--font-sans);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tm-rev-restore-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 11px var(--font-sans);
+  color: var(--brand);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-sm);
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--t-fast), opacity var(--t-fast);
+}
+.tm-rev-restore-btn:hover:not(:disabled) {
+  background: var(--brand-soft-hover);
+  color: var(--brand-hover);
+}
+.tm-rev-restore-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

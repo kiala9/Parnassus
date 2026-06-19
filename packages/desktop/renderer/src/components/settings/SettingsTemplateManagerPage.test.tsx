@@ -92,7 +92,8 @@ describe('SettingsTemplateManagerPage', () => {
 
   it('defaults to revisions tab', () => {
     render(<SettingsTemplateManagerPage />)
-    expect(screen.getByTestId('tm-tab-revisions')).toBeTruthy()
+    // RevisionHistoryTab is rendered (wired in T3); check via its list class
+    expect(document.querySelector('.tm-rev-list, .tm-rev-empty, .tm-rev-loading, .tm-rev-error')).toBeTruthy()
   })
 
   it('switches to variables tab on click', () => {
