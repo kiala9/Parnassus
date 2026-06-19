@@ -106,23 +106,27 @@ describe('useBook — workshop dirty guard intercept', () => {
     expect(returned).toBeNull()
     expect(mockCreate).not.toHaveBeenCalled()
   })
-
-  it('close aborts before IPC when guard returns false', async () => {
+  it('close aborts before IPC when guard returns false (returns false)', async () => {
     setWorkshopDirtyGuardForTesting(() => false)
     const { result } = renderHook(() => useBook())
 
+    let returned: boolean | null | string = 'not-set'
     await act(async () => {
-      await result.current.close()
+      returned = await result.current.close()
     })
+    expect(returned).toBe(false)
     expect(mockClose).not.toHaveBeenCalled()
   })
 
-  it('close proceeds when guard returns true', async () => {
+  it('close proceeds when guard returns true (returns true)', async () => {
     setWorkshopDirtyGuardForTesting(() => true)
     const { result } = renderHook(() => useBook())
+
+    let returned: boolean | null | string = 'not-set'
     await act(async () => {
-      await result.current.close()
+      returned = await result.current.close()
     })
+    expect(returned).toBe(true)
     expect(mockClose).toHaveBeenCalledTimes(1)
   })
 })

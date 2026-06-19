@@ -220,8 +220,12 @@ function AppContent() {
         setActiveView('workshop')
         return
       }
+      // useBook.close() returns false when the dirty guard is declined —
+      // in that case don't pre-write scratch uiState or switch the view;
+      // the user refused to leave the current book. (bela #2 r2)
+      const closed = await useBookHook.close()
+      if (!closed) return
       await preWriteScratchUiState(ref.id)
-      await useBookHook.close()
       setActiveView('workshop')
       return
     }

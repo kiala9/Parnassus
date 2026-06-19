@@ -134,4 +134,16 @@ describe('App bookshelf wiring', () => {
     expect(fnBlock, 'openSessionFromSidebar function not found').toBeTruthy()
     expect(fnBlock![0]).toContain("setActiveView('workshop')")
   })
+
+  it('scratch+current sidebar path guards setActiveView behind close() result (bela #2 r2)', () => {
+    const appSource = readFileSync(__dirname + '/../../App.tsx', 'utf-8')
+    const fnBlock = appSource.match(/async function openSessionFromSidebar[\s\S]*?\n  \}/)
+    expect(fnBlock, 'openSessionFromSidebar function not found').toBeTruthy()
+    // The scratch+current branch must check the close() return value
+    // before pre-writing uiState + switching the view — close() returns
+    // false when the dirty guard is declined, and the user should stay on
+    // Bookshelf in that case.
+    expect(fnBlock![0]).toContain('const closed = await useBookHook.close()')
+    expect(fnBlock![0]).toContain('if (!closed) return')
+  })
 })

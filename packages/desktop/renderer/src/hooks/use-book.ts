@@ -94,11 +94,16 @@ export function useBook() {
     [refresh],
   )
 
-  const close = useCallback(async () => {
-    if (!(await runWorkshopDirtyGuard())) return
+  const close = useCallback(async (): Promise<boolean> => {
+    // Returns false when the Workshop dirty guard is declined (the book
+    // is NOT closed). Returns true after a successful close. Callers that
+    // switch view / pre-write uiState must check the result to avoid
+    // bouncing the user out of a view they refused to leave. (bela #2 r2)
+    if (!(await runWorkshopDirtyGuard())) return false
     await window.muses?.book.close()
     setCurrent(null)
     await refresh()
+    return true
   }, [refresh])
 
   const pickFolder = useCallback(async (): Promise<string | null> => {
