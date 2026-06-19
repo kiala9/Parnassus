@@ -835,6 +835,15 @@ export interface IpcRequest {
   'bookshelf:discover': { rootPath: string; maxDepth?: number; followSymlinks?: boolean }
   'bookshelf:import': { paths: string[] }
 
+  // P8-4 S3b: prompt bindings (per-entry, keyed by entryId)
+  'prompt-binding:list': void
+  'prompt-binding:set': {
+    entryId: string
+    bookId: string
+    enabledPromptIds: string[]
+  }
+  'prompt-binding:remove': { entryId: string }
+
   // P1: pipeline orchestrator
   'pipeline:begin-chapter-full-run': {
     chapter: number
@@ -1176,6 +1185,11 @@ export interface IpcResponse {
   'bookshelf:remove': void
   'bookshelf:discover': BookshelfDiscoveryCandidate[]
   'bookshelf:import': BookshelfImportResponse
+
+  // P8-4 S3b: prompt bindings
+  'prompt-binding:list': Array<{ entryId: string; bookId: string; enabledPromptIds: string[]; updatedAt: string }>
+  'prompt-binding:set': { entryId: string; bookId: string; enabledPromptIds: string[]; updatedAt: string }
+  'prompt-binding:remove': void
 
   // P1: pipeline orchestrator
   'pipeline:begin-chapter-full-run': { runId: string }
