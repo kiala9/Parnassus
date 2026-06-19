@@ -10,6 +10,7 @@ import { useProviders } from '../../hooks/use-providers'
 import { AdoptToBookBanner } from './AdoptToBookBanner'
 import { ArchitectWorkshop } from './architect-workshop'
 import { WorkshopScreen } from './outline-workshop/WorkshopScreen'
+import { CodexManagerModal } from './outline-workshop/CodexManagerModal'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
 import { LiveBibleEditScreen } from './LiveBibleEditScreen'
 import type { StagedChapterRun } from './BeginChapterButton'
@@ -83,6 +84,7 @@ export function CanvasView({
   // so a stale "open" state from book A doesn't bleed into book B.
   const [outlineWorkshopOpen, setOutlineWorkshopOpen] = useState(false)
   const [liveBibleEditOpen, setLiveBibleEditOpen] = useState(false)
+  const [codexManagerOpen, setCodexManagerOpen] = useState(false)
   const chapter1Started = (current?.currentChapter ?? null) !== null
 
   // If chapter starts (e.g. user begins Ch 1 from another path), force-close
@@ -97,6 +99,7 @@ export function CanvasView({
     setWorkshopReopened(false)
     setOutlineWorkshopOpen(false)
     setLiveBibleEditOpen(false)
+    setCodexManagerOpen(false)
   }, [current?.bookId])
 
   const handleRewind = async (messageId: string) => {
@@ -198,6 +201,7 @@ export function CanvasView({
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
           onOpenLiveBibleEdit={() => setLiveBibleEditOpen(true)}
+          onOpenCodex={() => setCodexManagerOpen(true)}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
             ? { onResumeStagedRun: onTakeoverStagedRun }
@@ -208,6 +212,39 @@ export function CanvasView({
           bookId={current.bookId}
           bookTitle={current.bookTitle}
           onClose={() => setLiveBibleEditOpen(false)}
+        />
+      </main>
+    )
+  }
+
+  if (current && hasBookBible && codexManagerOpen) {
+    return (
+      <main className="canvas" aria-label="Writing canvas">
+        <CanvasUtilityBar
+          onToggleRightSidebar={onToggleRightSidebar}
+          isRightSidebarVisible={isRightSidebarVisible}
+          onTogglePipeline={onTogglePipeline}
+          isPipelineOpen={isPipelineOpen}
+          isRoutingOpen={isRoutingOpen}
+          onToggleRouting={onToggleRouting}
+          onBeginChapter={handleBeginChapter}
+          runInFlight={runInFlight}
+          runningChapter={runningChapter}
+          hasBookBible={hasBookBible}
+          onReopenWorkshop={() => setWorkshopReopened(true)}
+          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          onOpenLiveBibleEdit={() => setLiveBibleEditOpen(true)}
+          onOpenCodex={() => setCodexManagerOpen(true)}
+          {...(stagedRuns !== undefined ? { stagedRuns } : {})}
+          {...(onTakeoverStagedRun !== undefined
+            ? { onResumeStagedRun: onTakeoverStagedRun }
+            : {})}
+        />
+        <CodexManagerModal
+          key={current.bookId}
+          bookId={current.bookId}
+          bookTitle={current.bookTitle}
+          onClose={() => setCodexManagerOpen(false)}
         />
       </main>
     )
@@ -234,6 +271,7 @@ export function CanvasView({
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
           onOpenLiveBibleEdit={() => setLiveBibleEditOpen(true)}
+          onOpenCodex={() => setCodexManagerOpen(true)}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
             ? { onResumeStagedRun: onTakeoverStagedRun }
@@ -276,6 +314,7 @@ export function CanvasView({
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
           onOpenLiveBibleEdit={() => setLiveBibleEditOpen(true)}
+          onOpenCodex={() => setCodexManagerOpen(true)}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
             ? { onResumeStagedRun: onTakeoverStagedRun }
@@ -302,6 +341,7 @@ export function CanvasView({
         onReopenWorkshop={() => setWorkshopReopened(true)}
         onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
         onOpenLiveBibleEdit={() => setLiveBibleEditOpen(true)}
+        onOpenCodex={() => setCodexManagerOpen(true)}
         {...(stagedRuns !== undefined ? { stagedRuns } : {})}
         {...(onTakeoverStagedRun !== undefined
           ? { onResumeStagedRun: onTakeoverStagedRun }

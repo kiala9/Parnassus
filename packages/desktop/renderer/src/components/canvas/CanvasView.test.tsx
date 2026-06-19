@@ -106,6 +106,12 @@ vi.mock('./LiveBibleEditScreen', () => ({
   ),
 }))
 
+vi.mock('./outline-workshop/CodexManagerModal', () => ({
+  CodexManagerModal: ({ bookTitle }: { bookTitle: string }) => (
+    <section aria-label="Codex manager">{bookTitle}</section>
+  ),
+}))
+
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
@@ -215,5 +221,35 @@ describe('CanvasView begin chapter model forwarding', () => {
     fireEvent.click(screen.getByTitle('编辑设定集'))
 
     expect(screen.getByLabelText('Live bible editor')).toHaveTextContent('Test Book')
+  })
+
+  it('opens Codex management even after chapter 1 has started', () => {
+    render(
+      <CanvasView
+        activeSessionId="session-1"
+        onToggleRightSidebar={vi.fn()}
+        isRightSidebarVisible
+        onTogglePipeline={vi.fn()}
+        isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
+        onBeginChapter={vi.fn()}
+        runInFlight={false}
+        onOpenBookPicker={vi.fn()}
+        onOpenNewBookWizard={vi.fn()}
+        onOpenSettings={vi.fn()}
+        noActiveSessionProps={{
+          scope: { kind: 'book', bookId: 'book-1' },
+          refs: [],
+          onOpenSession: vi.fn(),
+          onNewSession: vi.fn(),
+        }}
+        onAdopt={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByTitle('管理秘典'))
+
+    expect(screen.getByLabelText('Codex manager')).toHaveTextContent('Test Book')
   })
 })

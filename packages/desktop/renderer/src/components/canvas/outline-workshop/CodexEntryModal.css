@@ -1,5 +1,5 @@
 /* CodexEntryModal.css */
-.codex-modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5);
+.codex-modal-overlay { position: fixed; inset: 0; background: var(--color-overlay);
   display: flex; align-items: center; justify-content: center; z-index: 50; }
 .codex-modal { width: min(720px, 92vw); max-height: 86vh; overflow: auto;
   background: var(--color-panel, #2a2220); border: 1px solid var(--border);
@@ -21,7 +21,7 @@
 .chip-warn { border-color: var(--ow-status-warning, #e89a3c); color: var(--ow-status-warning, #e89a3c); }
 .chip button { background: none; border: none; color: inherit; cursor: pointer; }
 .codex-constraint { border: 1px solid var(--ow-status-warning, #e89a3c); border-left-width: 3px;
-  background: rgba(232,154,60,.06); border-radius: var(--r-md, 8px); padding: 10px; }
+  background: color-mix(in srgb, var(--ow-status-warning) 6%, transparent); border-radius: var(--r-md, 8px); padding: 10px; }
 .codex-constraint-h { color: var(--ow-status-warning, #e89a3c); font-size: 12px; margin-bottom: 6px; }
 .codex-cheat-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .codex-card-def { border-color: var(--brand); }
@@ -31,3 +31,17 @@
 .codex-grow { display: flex; gap: 8px; }
 .codex-gk { width: 120px; font: 600 12px var(--font-mono, monospace); color: var(--text-2); }
 .codex-gv { flex: 1; }
+.codex-manager-modal { width: min(920px, 94vw); }
+.codex-manager-head { justify-content: space-between; }
+.codex-manager-head > div { display: flex; flex-direction: column; gap: 3px; }
+.codex-manager-book { color: var(--text-3); font-size: 12px; }
+.codex-manager-body { gap: 12px; }
+.codex-manager-create { display: flex; align-items: end; gap: 10px; justify-content: space-between; }
+.codex-manager-create label { display: flex; flex-direction: column; gap: 4px; color: var(--text-3); font-size: 12px; }
+.codex-manager-create select { background: transparent; border: 1px solid var(--border-subtle); border-radius: var(--r-sm, 5px); color: var(--text-1); padding: 6px 8px; }
+.codex-manager-error { border: 1px solid var(--accent-red, #ef4444); border-radius: var(--r-md, 8px); color: var(--accent-red, #ef4444); padding: 8px 10px; }
+.codex-manager-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.codex-manager-entry { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.codex-manager-entry-main { flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+.codex-manager-entry-actions { display: flex; gap: 4px; }
+.codex-empty { color: var(--text-3); font-size: 12px; }

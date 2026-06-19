@@ -97,3 +97,31 @@ describe('CanvasUtilityBar — live bible edit entry', () => {
     expect(queryByTitle('编辑设定集')).toBeNull()
   })
 })
+
+describe('CanvasUtilityBar — Codex management entry', () => {
+  it('renders 秘典 button when handler is provided and bookBible is final', () => {
+    const onOpen = vi.fn()
+    const { getByTitle } = render(
+      <CanvasUtilityBar {...baseProps} onOpenCodex={onOpen} />,
+    )
+    const btn = getByTitle('管理秘典')
+    fireEvent.click(btn)
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides 秘典 button when handler is undefined', () => {
+    const { queryByTitle } = render(<CanvasUtilityBar {...baseProps} />)
+    expect(queryByTitle('管理秘典')).toBeNull()
+  })
+
+  it('hides 秘典 button when bookBible is not final', () => {
+    const { queryByTitle } = render(
+      <CanvasUtilityBar
+        {...baseProps}
+        hasBookBible={false}
+        onOpenCodex={noop}
+      />,
+    )
+    expect(queryByTitle('管理秘典')).toBeNull()
+  })
+})
