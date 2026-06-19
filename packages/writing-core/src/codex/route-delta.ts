@@ -4,6 +4,8 @@ import type {
   CodexOp,
   Character,
   Hook,
+  Secret,
+  SecretStatus,
 } from "@muses/writing-contracts";
 import { CodexStore } from "./fs-codex-store.js";
 import {
@@ -11,6 +13,7 @@ import {
   runtimeIdForEntry,
   CHARACTER_LEGACY_PREFIX,
   HOOK_LEGACY_PREFIX,
+  SECRET_LEGACY_PREFIX,
 } from "./project.js";
 
 export interface RoutedDelta {
@@ -20,10 +23,11 @@ export interface RoutedDelta {
 
 const CHAR_PREFIX = CHARACTER_LEGACY_PREFIX;
 const HOOK_PREFIX = HOOK_LEGACY_PREFIX;
+const SECRET_PREFIX = SECRET_LEGACY_PREFIX;
 
 function findCodexEntryFor(
   entries: readonly CodexEntry[],
-  kind: "character" | "hook",
+  kind: "character" | "hook" | "secret",
   runtimeId: string,
   prefix: string,
 ): CodexEntry | undefined {
@@ -77,6 +81,10 @@ export function previewApplyCodexOps(
 
 function sameStrings(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 function archiveOpForRemove(runtimeId: string, entries: readonly CodexEntry[]): CodexOp | null {
@@ -156,6 +164,73 @@ function hookCodexOp(h: Hook, entries: readonly CodexEntry[]): CodexOp | null {
   };
 }
 
+
+function secretCodexOp(s: Secret, entries: readonly CodexEntry[]): CodexOp | null {
+  const existing = findCodexEntryFor(entries, "secret", s.id, SECRET_PREFIX);
+  const data = {
+    text: s.text,
+    secretKind: s.kind ?? "other",
+    status: s.status,
+    revealChapter: s.revealChapter,
+    clues: s.clues,
+  };
+  if (existing && existing.kind === "secret") {
+    const d = existing.data;
+    const unchanged =
+      s.text === d.text &&
+      (s.kind ?? "other") === d.secretKind &&
+      s.status === d.status &&
+      s.revealChapter === d.revealChapter &&
+      sameJson(s.clues, d.clues);
+    if (unchanged) return null;
+    return {
+      type: "upsert",
+      entry: {
+        kind: "secret",
+        id: existing.id,
+        name: existing.name,
+        aliases: existing.aliases,
+        tags: existing.tags,
+        legacyKeys: existing.legacyKeys,
+        data,
+      },
+    };
+  }
+  return {
+    type: "upsert",
+    entry: {
+      kind: "secret",
+      id: `codex:secret:${s.id}`,
+      name: s.text.slice(0, 40) || s.id,
+      legacyKeys: [`${SECRET_PREFIX}${s.id}`],
+      data,
+    },
+  };
+}
+
+function secretSetStatusOp(
+  status: { id: string; status: SecretStatus },
+  entries: readonly CodexEntry[],
+): CodexOp | null {
+  const existing = findCodexEntryFor(entries, "secret", status.id, SECRET_PREFIX);
+  if (!existing || existing.kind !== "secret") {
+    throw new Error(`routeDelta: secret ${status.id} not found for setStatus`);
+  }
+  if (existing.data.status === status.status) return null;
+  return {
+    type: "upsert",
+    entry: {
+      kind: "secret",
+      id: existing.id,
+      name: existing.name,
+      aliases: existing.aliases,
+      tags: existing.tags,
+      legacyKeys: existing.legacyKeys,
+      data: { ...existing.data, status: status.status },
+    },
+  };
+}
+
 /**
  * HR1: split a reconciler delta into codex identity/depth ops + a runtimeDelta.
  * `routeDelta` is pure - it reads `store` but never writes it. The runtimeDelta
@@ -168,10 +243,14 @@ export function routeDelta(delta: RuntimeStateDelta, store: CodexStore): RoutedD
   const charUpserts = delta.characterOps?.upsert ?? [];
   const hookUpserts = delta.hookOps?.upsert ?? [];
   const charRemoves = delta.characterOps?.remove ?? [];
+  const secretUpserts = delta.secretOps?.upsert ?? [];
+  const secretSetStatuses = delta.secretOps?.setStatus ?? [];
 
   const codexOps: CodexOp[] = [
     ...charUpserts.map((c) => characterCodexOp(c, entries)),
     ...hookUpserts.map((h) => hookCodexOp(h, entries)),
+    ...secretUpserts.map((secret) => secretCodexOp(secret, entries)),
+    ...secretSetStatuses.map((status) => secretSetStatusOp(status, entries)),
     ...charRemoves.map((rid) => archiveOpForRemove(rid, entries)),
   ].filter((op): op is CodexOp => op !== null);
 
@@ -179,7 +258,7 @@ export function routeDelta(delta: RuntimeStateDelta, store: CodexStore): RoutedD
   const projected = projectCodexToRuntimeState(preview, {
     characters: charUpserts,
     hooks: hookUpserts,
-    secrets: [],
+    secrets: secretUpserts,
     cheatProgress: [],
   });
 

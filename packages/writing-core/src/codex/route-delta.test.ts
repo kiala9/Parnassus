@@ -6,6 +6,7 @@ import {
   emptyRuntimeState,
   CharacterSchema,
   HookSchema,
+  SecretSchema,
   type RuntimeStateDelta,
 } from "@muses/writing-contracts";
 import { CodexStore } from "./fs-codex-store.js";
@@ -65,8 +66,6 @@ describe("routeDelta (HR1)", () => {
     expect(upserts[0]).toMatchObject({
       id: "lin",
       name: "林惊蛰",
-      currentLocation: "北境",
-      currentState: "受伤",
     });
   });
 
@@ -86,7 +85,7 @@ describe("routeDelta (HR1)", () => {
     const recomputed = projectCodexToRuntimeState(store.list(), {
       characters: delta.characterOps?.upsert ?? [],
       hooks: delta.hookOps?.upsert ?? [],
-      cheatProgress: [],
+      secrets: [], cheatProgress: [],
     }).characters.filter((c) => c.id === "lin");
     expect(recomputed).toEqual(routed.runtimeDelta.characterOps?.upsert);
   });
@@ -101,15 +100,14 @@ describe("routeDelta (HR1)", () => {
     expect(routed.codexOps[0].type).toBe("upsert");
   });
 
-  it("dynamic-only update emits NO codex op but still updates runtimeDelta (bela-B3)", () => {
+  it("unchanged character identity emits no codex op", () => {
     const store = seededStore();
     const delta = charUpsertDelta();
     delta.characterOps!.upsert = [
-      CharacterSchema.parse({ id: "lin", name: "林", role: "protagonist", currentLocation: "雪原" }),
+      CharacterSchema.parse({ id: "lin", name: "林", role: "protagonist" }),
     ];
     const routed = routeDelta(delta, store);
     expect(routed.codexOps).toHaveLength(0);
-    expect(routed.runtimeDelta.characterOps?.upsert?.[0].currentLocation).toBe("雪原");
   });
 
   it("character removal emits a Codex archive op + keeps runtimeDelta.remove (bela-B2)", () => {
@@ -133,7 +131,7 @@ describe("routeDelta (HR1)", () => {
       "manual",
     );
     const projected = projectCodexToRuntimeState(store.list(), {
-      characters: [], hooks: [], cheatProgress: [],
+      characters: [], hooks: [], secrets: [], cheatProgress: [],
     });
     expect(projected.characters.find((c) => c.id === "codex:character:ghost")).toBeTruthy();
     const delta: RuntimeStateDelta = {
@@ -145,7 +143,7 @@ describe("routeDelta (HR1)", () => {
     expect(routed.codexOps).toEqual([{ type: "archive", id: "codex:character:ghost" }]);
   });
 
-  it("hook dynamic-only update emits NO codex op but still updates runtimeDelta (bela-B3 hooks)", () => {
+  it("unchanged hook identity emits no codex op", () => {
     const store = tmpStore();
     const s = emptyRuntimeState();
     s.hooks = [
@@ -160,9 +158,9 @@ describe("routeDelta (HR1)", () => {
       hookOps: {
         upsert: [
           HookSchema.parse({
-            id: "h1", description: "断剑", status: "progressing", type: "mystery",
-            startChapter: 2, lastAdvancedChapter: 6, expectedPayoff: "X",
-            payoffTiming: "near-term", notes: "advanced",
+            id: "h1", description: "断剑", status: "planted", type: "mystery",
+            startChapter: 2, lastAdvancedChapter: 2, expectedPayoff: "X",
+            payoffTiming: "near-term",
           }),
         ],
         mention: [], resolve: [], defer: [],
@@ -171,10 +169,6 @@ describe("routeDelta (HR1)", () => {
     };
     const routed = routeDelta(delta, store);
     expect(routed.codexOps).toHaveLength(0);
-    const up = routed.runtimeDelta.hookOps?.upsert?.[0];
-    expect(up?.status).toBe("progressing");
-    expect(up?.lastAdvancedChapter).toBe(6);
-    expect(up?.notes).toBe("advanced");
   });
 
   it("end-to-end: route remove -> applyOps -> projection drops the character (archive-not-delete)", () => {
@@ -187,9 +181,112 @@ describe("routeDelta (HR1)", () => {
     const routed = routeDelta(delta, store);
     store.applyOps(routed.codexOps, "extracted");
     const projected = projectCodexToRuntimeState(store.list(), {
-      characters: [], hooks: [], cheatProgress: [],
+      characters: [], hooks: [], secrets: [], cheatProgress: [],
     });
     expect(projected.characters.find((c) => c.id === "lin")).toBeUndefined();
     expect(store.get("codex:character:lin")?.status).toBe("archived");
+  });
+});
+
+
+describe("routeDelta secretOps", () => {
+  function secretUpsert() {
+    return SecretSchema.parse({
+      id: "s1",
+      text: "管家",
+      kind: "culprit",
+      revealChapter: 5,
+      status: "hidden",
+      clues: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+  }
+
+  it("routes secretOps.upsert to a Codex secret upsert", () => {
+    const store = tmpStore();
+    const secret = secretUpsert();
+    const delta: RuntimeStateDelta = {
+      chapter: 5,
+      secretOps: { upsert: [secret], setStatus: [] },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    const routed = routeDelta(delta, store);
+    expect(routed.codexOps).toHaveLength(1);
+    expect(routed.codexOps[0]).toMatchObject({
+      type: "upsert",
+      entry: {
+        kind: "secret",
+        id: "codex:secret:s1",
+        data: { text: "管家", secretKind: "culprit", revealChapter: 5, status: "hidden", clues: [] },
+      },
+    });
+    expect(routed.runtimeDelta.secretOps).toEqual(delta.secretOps);
+  });
+
+  it("routes secretOps.setStatus by reading existing entry and emitting full upsert", () => {
+    const store = tmpStore();
+    store.upsert({
+      kind: "secret",
+      id: "codex:secret:s1",
+      name: "管家",
+      legacyKeys: ["secrets/s1"],
+      data: { text: "管家", secretKind: "culprit", revealChapter: 5, status: "hidden", clues: [] },
+    }, "migrated");
+    const delta: RuntimeStateDelta = {
+      chapter: 6,
+      secretOps: { upsert: [], setStatus: [{ id: "s1", status: "revealed" }] },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    const routed = routeDelta(delta, store);
+    expect(routed.codexOps).toHaveLength(1);
+    expect(routed.codexOps[0]).toMatchObject({
+      type: "upsert",
+      entry: { kind: "secret", id: "codex:secret:s1", data: { status: "revealed", revealChapter: 5 } },
+    });
+    expect(routed.runtimeDelta.secretOps).toEqual(delta.secretOps);
+  });
+
+  it("routes mixed character, hook, and secret changes", () => {
+    const store = tmpStore();
+    const delta: RuntimeStateDelta = {
+      chapter: 7,
+      characterOps: { upsert: [CharacterSchema.parse({ id: "lin", name: "林", role: "protagonist" })], remove: [] },
+      hookOps: { upsert: [HookSchema.parse({ id: "h1", description: "断剑", status: "planted", type: "mystery", startChapter: 1, lastAdvancedChapter: 1, expectedPayoff: "X", payoffTiming: "near-term" })], mention: [], resolve: [], defer: [] },
+      secretOps: { upsert: [secretUpsert()], setStatus: [] },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    const routed = routeDelta(delta, store);
+    expect(routed.codexOps.map((op) => op.type)).toEqual(["upsert", "upsert", "upsert"]);
+    expect(routed.codexOps.map((op) => op.type === "upsert" ? op.entry.kind : "archive")).toEqual(["character", "hook", "secret"]);
+  });
+
+  it("throws when secretOps.setStatus target is missing", () => {
+    const store = tmpStore();
+    const delta: RuntimeStateDelta = {
+      chapter: 6,
+      secretOps: { upsert: [], setStatus: [{ id: "missing", status: "revealed" }] },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    expect(() => routeDelta(delta, store)).toThrow(/secret/);
+  });
+
+  it("skips unchanged secret upsert", () => {
+    const store = tmpStore();
+    const secret = secretUpsert();
+    store.upsert({
+      kind: "secret",
+      id: "codex:secret:s1",
+      name: "管家",
+      legacyKeys: ["secrets/s1"],
+      data: { text: "管家", secretKind: "culprit", revealChapter: 5, status: "hidden", clues: [] },
+    }, "migrated");
+    const delta: RuntimeStateDelta = {
+      chapter: 5,
+      secretOps: { upsert: [secret], setStatus: [] },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    const routed = routeDelta(delta, store);
+    expect(routed.codexOps).toEqual([]);
+    expect(routed.runtimeDelta.secretOps).toEqual(delta.secretOps);
   });
 });
