@@ -28,3 +28,5 @@ export * from "./edit-proposal.js";
 export * from "./scratchpad.js";
 export * from "./codex.js";
 export * from "./codex-projection.js";
+export * from "./bookshelf.js";
+export * from "./prompt-template.js";
