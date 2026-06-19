@@ -206,3 +206,123 @@
   color: var(--text-4);
   white-space: nowrap;
 }
+
+/* ── BookshelfGrid ─────────────────────────────────────────── */
+.bsg-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.bsg-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.bsg-search-wrap {
+  position: relative;
+  flex: 1;
+  max-width: 320px;
+}
+.bsg-search-icon {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-4);
+  pointer-events: none;
+}
+.bsg-search {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px 0 30px;
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-1);
+  font: 400 12px var(--font-sans);
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+.bsg-search:focus {
+  outline: none;
+  border-color: var(--border-default);
+  background: var(--surface-hover-strong);
+}
+.bsg-search::placeholder {
+  color: var(--text-4);
+}
+
+.bsg-filter-btn {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-4);
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+}
+.bsg-filter-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-2);
+}
+.bsg-filter-btn-active {
+  color: var(--brand-hover);
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+}
+
+.bsg-sort-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-4);
+}
+.bsg-sort-select {
+  height: 30px;
+  padding: 0 8px;
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  font: 400 11px var(--font-sans);
+  color: var(--text-3);
+  cursor: pointer;
+  transition: border-color var(--t-fast);
+}
+.bsg-sort-select:focus {
+  outline: none;
+  border-color: var(--border-default);
+}
+
+.bsg-stats {
+  padding: 6px 16px 0;
+  font: 400 11px var(--font-mono);
+  color: var(--text-4);
+  flex-shrink: 0;
+}
+
+.bsg-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 400 14px var(--font-sans);
+  color: var(--text-4);
+}
+
+.bsg-grid {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-content: flex-start;
+}
