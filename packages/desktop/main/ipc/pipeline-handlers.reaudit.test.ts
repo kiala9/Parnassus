@@ -1404,6 +1404,7 @@ type FullChapterPipeline = {
   chapter: ReturnType<typeof vi.fn>
   isContinuityAuditDue: ReturnType<typeof vi.fn>
   runExtractionChain: ReturnType<typeof vi.fn>
+  extractionChainState: ReturnType<typeof vi.fn>
   requestContinuityReauditForNextCandidate: ReturnType<typeof vi.fn>
   consumeContinuityReauditRequest: ReturnType<typeof vi.fn>
   setCurrentCandidateToken: ReturnType<typeof vi.fn>
@@ -3242,6 +3243,50 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       expect.objectContaining({ runId, chapterIndex: 12, proposalId: 'unknown-proposal' }),
     )
     expect(store.readMeta(runId).status).toBe('completed')
+  })
+
+  it('broadcasts a pending revise gate while the background small-CA chain is still running', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let resolveChain: (() => void) | undefined
+    const chain = new Promise<void>((resolve) => {
+      resolveChain = resolve
+    })
+    let chainStatus: 'idle' | 'running' | 'fresh' = 'idle'
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+    })
+    pipeline.extractionChainState.mockImplementation(() => ({
+      status: chainStatus,
+      conflicts: 0,
+    }))
+    pipeline.runExtractionChain.mockImplementationOnce(async () => {
+      chainStatus = 'running'
+      await chain
+      chainStatus = 'fresh'
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    try {
+      await waitForReviseGatePending()
+      expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+        runId,
+        chapter: 12,
+        smallCa: { status: 'pending', conflicts: 0 },
+      })
+    } finally {
+      resolveChain?.()
+    }
+
+    await waitForNthReviseGatePending(2)
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      smallCa: { status: 'fresh', conflicts: 0 },
+    })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
   })
 
   it('keeps a provider-failure sidecar gate beside revise until skip-once settles it', async () => {

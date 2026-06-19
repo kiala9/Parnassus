@@ -362,6 +362,7 @@ function ChapterRunView({
           continuityGatePending={
             state.continuityGate != null && state.continuityGate.pending != null
           }
+          smallCa={state.reviseGate.smallCa}
           onResolve={onResolveRevise}
           onOpenComments={() => scrollTranscriptStage('writing')}
         />

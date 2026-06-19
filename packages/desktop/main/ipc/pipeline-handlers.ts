@@ -4276,14 +4276,36 @@ export async function runFullChapter(
         void ensureContinuitySidecarMonitor(sidecarForGate)
       }
       // Component 5 v4: the gate waits for the 小CA verdict before showing
-      // (boss design: revise AND accept both wait). The chain raced the
-      // audit, so this await is usually instant; a degraded chain releases
-      // the gate via the escape hatch (repair lane handles accept).
+      // (boss design: revise AND accept both wait). Broadcast a non-actionable
+      // pending gate first so awaiting_decisions never looks like a missing UI.
+      const view = reviseGateView(rounds, currentIndex)
+      const gateAuditSummary = buildAuditGateSummary(currentAudit, view.prev, view.best)
+      const gateReviseIssues = toReviseIssueDigests([
+        ...currentAudit.issues,
+        ...userIssuesFor(runId),
+      ])
       if (watchdogFlow && extractionChainPromise) {
+        const chainState = pipeline.extractionChainState()
+        if (chainState.status === 'running') {
+          publishReviseGatePayload(
+            runId,
+            win,
+            buildReviseGatePayload(
+              runId,
+              input.chapter,
+              pipeline,
+              gateAuditSummary,
+              gateReviseIssues,
+              currentProposal,
+              pipeline.isContinuityAuditDue(),
+              latestContinuityPatchGuard,
+              { status: 'pending', conflicts: chainState.conflicts },
+            ),
+          )
+        }
         await extractionChainPromise
         if (emitAbortIfRequested(runId, win, pipeline)) return
       }
-      const view = reviseGateView(rounds, currentIndex)
       let gateDecision: GateDecision
       if (forcedRunFromResume) {
         gateDecision = 'run'
@@ -4301,11 +4323,8 @@ export async function runFullChapter(
             win,
             input.chapter,
             pipeline,
-            buildAuditGateSummary(currentAudit, view.prev, view.best),
-            toReviseIssueDigests([
-              ...currentAudit.issues,
-              ...userIssuesFor(runId),
-            ]),
+            gateAuditSummary,
+            gateReviseIssues,
             currentProposal,
             pipeline.isContinuityAuditDue(),
             latestContinuityPatchGuard,
@@ -4809,27 +4828,62 @@ async function waitForReviseGate(
 ): Promise<GateDecision> {
   return new Promise<GateDecision>((resolve) => {
     pendingReviseGates.set(runId, resolve)
-    const storyConflicts = proposalStoryConflicts(currentProposal)
-    const payload: RendererEvents['event:revise-gate-pending'] = {
+    publishReviseGatePayload(
       runId,
-      chapter,
-      auditReport,
-      reviseIssues,
-      storyConflictWarnings: storyConflicts.storyConflictWarnings,
-      pendingDecisions: snapshotStoryConflictDecisions(pipeline),
-      riskBrief: storyConflicts.riskBrief,
-      continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
-      ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
-      continuityAuditDue,
-      ...(smallCa !== undefined ? { smallCa } : {}),
-      // NOTE: vestigial renderer hint — the handler now builds the revise
-      // input itself (audit-driven 'auto' mode); the renderer no longer
-      // picks a mode. Kept at a contract-valid value; not consumed.
-      suggestedReviseMode: 'instruct',
-    }
-    pendingReviseGatePayloads.set(runId, payload)
-    broadcast(win, 'event:revise-gate-pending', payload)
+      win,
+      buildReviseGatePayload(
+        runId,
+        chapter,
+        pipeline,
+        auditReport,
+        reviseIssues,
+        currentProposal,
+        continuityAuditDue,
+        continuityPatchGuard,
+        smallCa,
+      ),
+    )
   })
+}
+
+function buildReviseGatePayload(
+  runId: string,
+  chapter: number,
+  pipeline: Pipeline,
+  auditReport: AuditGateSummary,
+  reviseIssues: ReviseIssueDigest[],
+  currentProposal: unknown,
+  continuityAuditDue: boolean,
+  continuityPatchGuard?: ReviseGateContinuityPatchGuard,
+  smallCa?: NonNullable<RendererEvents['event:revise-gate-pending']['smallCa']>,
+): RendererEvents['event:revise-gate-pending'] {
+  const storyConflicts = proposalStoryConflicts(currentProposal)
+  return {
+    runId,
+    chapter,
+    auditReport,
+    reviseIssues,
+    storyConflictWarnings: storyConflicts.storyConflictWarnings,
+    pendingDecisions: snapshotStoryConflictDecisions(pipeline),
+    riskBrief: storyConflicts.riskBrief,
+    continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
+    ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
+    continuityAuditDue,
+    ...(smallCa !== undefined ? { smallCa } : {}),
+    // NOTE: vestigial renderer hint — the handler now builds the revise
+    // input itself (audit-driven 'auto' mode); the renderer no longer
+    // picks a mode. Kept at a contract-valid value; not consumed.
+    suggestedReviseMode: 'instruct',
+  }
+}
+
+function publishReviseGatePayload(
+  runId: string,
+  win: BrowserWindow | null,
+  payload: RendererEvents['event:revise-gate-pending'],
+): void {
+  pendingReviseGatePayloads.set(runId, payload)
+  broadcast(win, 'event:revise-gate-pending', payload)
 }
 
 function broadcastContinuityGateState(

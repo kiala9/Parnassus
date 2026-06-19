@@ -81,6 +81,32 @@ describe('ReviseGate', () => {
     expect(onResolve).toHaveBeenCalledWith('run', undefined)
   })
 
+  it('renders but disables actions while the background small-CA check is pending', async () => {
+    const onResolve = vi.fn()
+    render(
+      <ReviseGate
+        runId="run-test"
+        auditReport={SAMPLE_REPORT as any}
+        reviseIssues={[{
+          id: 'a',
+          severity: 'block',
+          dimension: 'pacing',
+          description: 'issue a',
+        }]}
+        {...({ smallCa: { status: 'pending', conflicts: 0 } } as any)}
+        onResolve={onResolve}
+      />,
+    )
+    await waitFor(() => expect(screen.getByRole('checkbox')).not.toBeDisabled())
+
+    expect(screen.getByText('等待小CA完成…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '接受现稿' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '运行 Revise' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '运行 Revise' }))
+    expect(onResolve).not.toHaveBeenCalled()
+  })
+
   it('renders a link back to Writer comments when audit issues exist', () => {
     const onOpenComments = vi.fn()
     render(
