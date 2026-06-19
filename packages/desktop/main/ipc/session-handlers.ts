@@ -267,6 +267,25 @@ function runtimeStateFromBookManager(bookManager: BookManagerLike): RuntimeState
   return bookManager.getCurrent()?.pipeline?.runtimeState?.() ?? emptyRuntimeState()
 }
 
+async function buildProjectHeaderForSession(
+  deps: SessionHandlersDeps,
+  state: RuntimeState,
+  bookId: string,
+): Promise<string> {
+  const current = deps.bookManager.getCurrent()
+  const outlineDocument = bookId !== 'scratch'
+    ? await loadOutlineBridgeDocument(deps.outlineHandlers, bookId, 'session-project-header')
+    : undefined
+  const readModel = current?.summary.bookId === bookId && current.codexStore
+    ? buildNarrativeReadModel({
+        state,
+        codexEntries: current.codexStore.list(),
+        ...(outlineDocument ? { outlineDocument } : {}),
+      })
+    : undefined
+  return buildProjectHeader(state, readModel)
+}
+
 async function runStreamingChatTurn(
   args: RunStreamingChatTurnArgs,
 ): Promise<RunStreamingChatTurnResult> {
@@ -618,7 +637,8 @@ export class SessionHandlers {
     )
     const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
     const projState = runtimeStateFromBookManager(this.deps.bookManager)
-    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
+    const projectHeader = await buildProjectHeaderForSession(this.deps, projState, session.bookId ?? 'scratch')
+    const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(session.systemPromptKey),
       toolsActive,
     )}`
@@ -721,7 +741,8 @@ export class SessionHandlers {
     )
     const toolsActive = modelSupportsTools(resolveModelHandleApi(retryProvider, retryModel) ?? '')
     const projState = runtimeStateFromBookManager(this.deps.bookManager)
-    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
+    const projectHeader = await buildProjectHeaderForSession(this.deps, projState, session.bookId ?? 'scratch')
+    const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(sessionForRegenerate.systemPromptKey),
       toolsActive,
     )}`
@@ -815,7 +836,8 @@ export class SessionHandlers {
     const history = takeLastTurns(activeMessages(remaining), 20)
     const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
     const projState = runtimeStateFromBookManager(this.deps.bookManager)
-    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
+    const projectHeader = await buildProjectHeaderForSession(this.deps, projState, session.bookId ?? 'scratch')
+    const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(remaining.systemPromptKey),
       toolsActive,
     )}`
