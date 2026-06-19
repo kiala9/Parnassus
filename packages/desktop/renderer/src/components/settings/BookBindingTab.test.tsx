@@ -28,7 +28,6 @@ describe('BookBindingTab', () => {
         books={[book('e1', 'b1', '书甲'), book('e2', 'b2', '书乙')]}
         bindings={[bind('e1', 'b1', ['p1', 'p2'])]}
         onSetBinding={vi.fn()}
-        onRemoveBinding={vi.fn()}
       />,
     )
     expect(screen.getByText('书甲')).toBeTruthy()
@@ -47,7 +46,6 @@ describe('BookBindingTab', () => {
         books={[book('e1', 'b1', '书甲')]}
         bindings={[bind('e1', 'b1', ['p1', 'p2'])]}
         onSetBinding={onSetBinding}
-        onRemoveBinding={vi.fn()}
       />,
     )
     fireEvent.click(screen.getByRole('checkbox'))
@@ -62,7 +60,6 @@ describe('BookBindingTab', () => {
         books={[book('e2', 'b2', '书乙')]}
         bindings={[]}
         onSetBinding={onSetBinding}
-        onRemoveBinding={vi.fn()}
       />,
     )
     fireEvent.click(screen.getByRole('checkbox'))
@@ -77,7 +74,6 @@ describe('BookBindingTab', () => {
         books={[book('e1', 'b1', '书甲')]}
         bindings={[bind('e1', 'b1', ['p1'])]}
         onSetBinding={onSetBinding}
-        onRemoveBinding={vi.fn()}
       />,
     )
     fireEvent.click(screen.getByRole('checkbox'))
@@ -92,7 +88,6 @@ describe('BookBindingTab', () => {
         books={[book('e1', 'b1', '书甲')]}
         bindings={[bind('e1', 'b1', ['p1'])]}
         onSetBinding={onSetBinding}
-        onRemoveBinding={vi.fn()}
       />,
     )
     fireEvent.click(screen.getByRole('checkbox'))
@@ -108,7 +103,6 @@ describe('BookBindingTab', () => {
         books={[]}
         bindings={[]}
         onSetBinding={vi.fn()}
-        onRemoveBinding={vi.fn()}
       />,
     )
     expect(screen.getByText(/无书架书籍/)).toBeTruthy()
@@ -123,7 +117,6 @@ describe('BookBindingTab', () => {
         books={[book('e1', 'b1', '书甲')]}
         bindings={[]}
         onSetBinding={onSetBinding}
-        onRemoveBinding={vi.fn()}
       />,
     )
     fireEvent.click(screen.getByRole('checkbox'))

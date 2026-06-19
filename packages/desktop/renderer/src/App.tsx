@@ -155,7 +155,7 @@ function AppContent() {
   const expanded = sidebarState === 'expanded'
   const showPeek = !expanded && hoverPeek
 
-  // Global keyboard shortcuts: ⌘B sidebar · ⌘K search · ⌘, settings · ⌘O book picker
+  // Global keyboard shortcuts: ⌘B sidebar · ⌘K search · ⌘, settings · ⌘O book picker · ⌘L bookshelf/workshop
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey

@@ -169,7 +169,6 @@ export function SettingsTemplateManagerPage() {
                   books={ctx.books}
                   bindings={ctx.bindings}
                   onSetBinding={ctx.setBinding}
-                  onRemoveBinding={ctx.removeBinding}
                 />
               )}
             </div>

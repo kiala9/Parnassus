@@ -8,10 +8,9 @@ export interface BookBindingTabProps {
   books: BookshelfEntry[]
   bindings: BindingRow[]
   onSetBinding: (entryId: string, bookId: string, enabledPromptIds: string[]) => Promise<void>
-  onRemoveBinding: (entryId: string) => Promise<void>
 }
 
-export function BookBindingTab({ promptId, books, bindings, onSetBinding, onRemoveBinding }: BookBindingTabProps) {
+export function BookBindingTab({ promptId, books, bindings, onSetBinding }: BookBindingTabProps) {
   const [savingEntryId, setSavingEntryId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
