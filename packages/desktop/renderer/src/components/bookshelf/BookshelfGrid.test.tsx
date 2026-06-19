@@ -44,7 +44,7 @@ describe('BookshelfGrid', () => {
         entries={entries}
         onOpenBook={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     expect(screen.getByText('剑来')).toBeTruthy()
@@ -58,7 +58,7 @@ describe('BookshelfGrid', () => {
         entries={entries}
         onOpenBook={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '剑来' } })
@@ -72,7 +72,7 @@ describe('BookshelfGrid', () => {
         entries={entries}
         onOpenBook={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '科幻' } })
@@ -86,7 +86,7 @@ describe('BookshelfGrid', () => {
         entries={entries}
         onOpenBook={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: '仅显示收藏' }))
@@ -100,7 +100,7 @@ describe('BookshelfGrid', () => {
         entries={entries}
         onOpenBook={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'xyznotfound' } })
@@ -113,7 +113,7 @@ describe('BookshelfGrid', () => {
         entries={[]}
         onOpenBook={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     expect(screen.getByText('书架为空，请导入书籍')).toBeTruthy()
@@ -125,7 +125,7 @@ describe('BookshelfGrid', () => {
         entries={entries}
         onOpenBook={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     expect(screen.getByText(/3 本/)).toBeTruthy()

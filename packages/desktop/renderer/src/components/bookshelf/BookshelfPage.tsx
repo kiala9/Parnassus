@@ -38,6 +38,13 @@ export function BookshelfPage({ onClose }: BookshelfPageProps) {
     [remove, refresh],
   )
 
+  const handleUpdateSynopsis = useCallback(
+    async (entryId: string, synopsis: string) => {
+      await updateSynopsis(entryId, synopsis)
+    },
+    [updateSynopsis],
+  )
+
   return (
     <div className="bsp-root" data-testid="bookshelf-page">
       {/* Page header */}
@@ -82,6 +89,7 @@ export function BookshelfPage({ onClose }: BookshelfPageProps) {
             onOpenBook={handleOpenBook}
             onToggleFavorite={handleToggleFavorite}
             onRemove={handleRemove}
+            onUpdateSynopsis={handleUpdateSynopsis}
           />
         )}
       </div>

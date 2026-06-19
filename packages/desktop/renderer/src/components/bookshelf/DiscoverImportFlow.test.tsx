@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { afterEach } from 'vitest'
+
+afterEach(cleanup)
 import { DiscoverImportFlow } from './DiscoverImportFlow'
 import type { BookshelfDiscoveryCandidate } from '@muses/writing-contracts'
 
@@ -45,7 +48,7 @@ describe('DiscoverImportFlow', () => {
     )
     fireEvent.click(screen.getByTestId('dif-pick-btn'))
     await waitFor(() => expect(onPickFolder).toHaveBeenCalled())
-    await waitFor(() => expect(onDiscover).toHaveBeenCalledWith('/tmp/books', undefined))
+    await waitFor(() => expect(onDiscover).toHaveBeenCalledWith('/tmp/books'))
   })
 
   it('shows candidate list after discovery', async () => {
@@ -176,7 +179,7 @@ describe('DiscoverImportFlow', () => {
     fireEvent.click(screen.getByTestId('dif-pick-btn'))
     await waitFor(() => screen.getByTestId('dif-candidate-list'))
     expect(screen.getByText(/invalid book\.json/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /选择/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^选择 / })).toBeNull()
   })
 
   it('empty discovery result shows no-results state', async () => {

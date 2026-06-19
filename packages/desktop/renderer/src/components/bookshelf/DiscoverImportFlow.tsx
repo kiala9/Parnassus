@@ -134,7 +134,7 @@ export function DiscoverImportFlow({ onPickFolder, onDiscover, onImport, onDone 
   )
   const alreadyIndexed = candidates.filter((c) => c.alreadyIndexed)
   const errors = candidates.filter(
-    (c) => c.status === 'parse-error' || c.status === 'permission-denied' || c.status === 'unsupported',
+    (c) => c.status === 'parse-error' || c.status === 'unsupported',
   )
 
   return (

@@ -82,6 +82,7 @@ describe('BookshelfCard', () => {
         onOpen={vi.fn()}
         onToggleFavorite={vi.fn()}
         onRemove={onRemove}
+        onUpdateSynopsis={vi.fn()}
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: /移除/ }))

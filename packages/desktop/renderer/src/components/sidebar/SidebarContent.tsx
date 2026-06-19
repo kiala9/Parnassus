@@ -26,7 +26,7 @@ export interface SidebarContentProps {
   onDelete: (id: string) => Promise<void>
   onTogglePin: (id: string) => Promise<void> | void
   onOpenSettings: () => void
-  onOpenBookshelf?: () => void
+  onOpenBookshelf?: (() => void) | undefined
 }
 
 export function SidebarInner({
