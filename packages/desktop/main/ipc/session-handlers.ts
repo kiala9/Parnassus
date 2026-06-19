@@ -1419,7 +1419,8 @@ function executeClue(
   rawArgs: unknown,
   _sessionId: string,
 ): { ok: boolean; result?: unknown; error?: string } {
-  const pipeline = bookManager.getCurrent()?.pipeline
+  const current = bookManager.getCurrent()
+  const pipeline = current?.pipeline
   if (!pipeline?.applySecretDelta || !pipeline.runtimeState) {
     return { ok: false, error: 'no active book' }
   }
@@ -1428,7 +1429,17 @@ function executeClue(
   if (!args.secretId || !args.text || typeof args.plantedChapter !== 'number') {
     return { ok: false, error: 'recordClue requires secretId + text + plantedChapter' }
   }
-  const existingSecret = (state.secrets ?? []).find((s) => s.id === args.secretId)
+  const readModel = current?.codexStore
+    ? buildNarrativeReadModel({ state, codexEntries: current.codexStore.list() })
+    : undefined
+  let secrets = readModel?.secrets
+  if (!secrets) {
+    if (state.codexSeeded) {
+      return { ok: false, error: 'recordClue requires CodexStore when codexSeeded=true' }
+    }
+    secrets = state.secrets ?? []
+  }
+  const existingSecret = secrets.find((s) => s.id === args.secretId)
   if (!existingSecret) {
     return { ok: false, error: `unknown secretId: ${args.secretId}` }
   }

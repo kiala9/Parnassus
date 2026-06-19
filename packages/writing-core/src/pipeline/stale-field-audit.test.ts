@@ -35,10 +35,10 @@ const ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/memory/read-model.ts", line: 99, reason: "resolveSummaries codexSeeded=false fallback" },
   { file: "packages/writing-core/src/outline/summary-backfill.ts", line: 80, reason: "backfill: migrate RuntimeState.summaries into outline" },
   { file: "packages/desktop/main/sessions/system-prompts.ts", line: 71, reason: "system prompt legacy/scratch fallback when readModel is unavailable" },
+  { file: "packages/desktop/main/ipc/session-handlers.ts", line: 1440, reason: "recordClue codexSeeded=false legacy fallback" },
 ];
 
 const KNOWN_VIOLATIONS: readonly AllowedHit[] = [
-  { file: "packages/desktop/main/ipc/session-handlers.ts", line: 1431, reason: "temporary S4 violation: recordClue direct secrets read" },
 ];
 
 function scanDeprecatedReads(): AuditHit[] {
@@ -87,8 +87,6 @@ describe("P8-5 S4 stale-field audit", () => {
   });
 
   it("keeps temporary known violations visible until S4 cleanup removes them", () => {
-    expect(KNOWN_VIOLATIONS.map((entry) => `${entry.file}:${entry.line}`)).toEqual([
-      "packages/desktop/main/ipc/session-handlers.ts:1431",
-    ]);
+    expect(KNOWN_VIOLATIONS.map((entry) => `${entry.file}:${entry.line}`)).toEqual([]);
   });
 });
