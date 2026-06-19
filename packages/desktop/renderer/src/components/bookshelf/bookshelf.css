@@ -1,0 +1,208 @@
+/* ── BookshelfCard ─────────────────────────────────────────── */
+.bsc-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 200px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  overflow: hidden;
+  transition: border-color var(--t-fast), box-shadow var(--t-fast), opacity var(--t-base);
+  cursor: pointer;
+}
+.bsc-card:hover {
+  border-color: var(--border-default);
+  box-shadow: var(--shadow-sm);
+}
+.bsc-card-missing {
+  opacity: 0.55;
+  cursor: default;
+}
+.bsc-card-missing:hover {
+  box-shadow: none;
+  border-color: var(--border);
+}
+
+/* Cover strip */
+.bsc-cover {
+  position: relative;
+  height: 88px;
+  background: var(--glass-bg);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.bsc-cover-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, var(--bsc-accent, var(--brand)) 0%, transparent 70%);
+  opacity: 0.22;
+}
+.bsc-cover-icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--bsc-accent, var(--brand));
+  opacity: 0.5;
+}
+
+/* Favorite star */
+.bsc-star {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border-dim);
+  border-radius: var(--r-sm);
+  color: var(--text-4);
+  transition: color var(--t-fast), background var(--t-fast);
+}
+.bsc-star:hover {
+  color: var(--brand-hover);
+  background: var(--surface-hover);
+}
+.bsc-star-active {
+  color: var(--brand-hover);
+}
+
+/* Body */
+.bsc-body {
+  flex: 1;
+  padding: 10px 12px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 0;
+}
+.bsc-title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.bsc-title {
+  font: 500 13px/1.3 var(--font-sans);
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.bsc-meta-row {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.bsc-chip {
+  font: 400 10px/1 var(--font-mono);
+  color: var(--text-4);
+  background: var(--surface-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  padding: 2px 5px;
+}
+.bsc-badges {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.bsc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: 400 10px/1 var(--font-sans);
+  color: var(--brand);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-xs);
+  padding: 2px 5px;
+}
+
+/* Progress */
+.bsc-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.bsc-progress-bar {
+  flex: 1;
+  height: 3px;
+  background: var(--surface-hover-strong);
+  border-radius: var(--r-pill);
+  overflow: hidden;
+}
+.bsc-progress-fill {
+  height: 100%;
+  background: var(--bsc-accent, var(--brand));
+  border-radius: var(--r-pill);
+  transition: width var(--t-slow) var(--ease-out);
+}
+.bsc-progress-label {
+  font: 400 10px/1 var(--font-mono);
+  color: var(--text-4);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Missing banner */
+.bsc-missing-banner {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 400 11px/1 var(--font-sans);
+  color: var(--accent-amber);
+  background: rgba(245, 158, 11, 0.10);
+  border: 1px solid rgba(245, 158, 11, 0.20);
+  border-radius: var(--r-sm);
+  padding: 4px 7px;
+  margin-top: 2px;
+}
+
+/* Footer */
+.bsc-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px 10px;
+  gap: 6px;
+}
+.bsc-open-btn {
+  font: 500 11px/1 var(--font-sans);
+  color: var(--brand);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-sm);
+  padding: 4px 10px;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.bsc-open-btn:hover {
+  background: var(--brand-soft-hover);
+  color: var(--brand-hover);
+}
+.bsc-remove-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 11px/1 var(--font-sans);
+  color: var(--accent-red);
+  background: rgba(239, 68, 68, 0.10);
+  border: 1px solid rgba(239, 68, 68, 0.20);
+  border-radius: var(--r-sm);
+  padding: 4px 8px;
+  transition: background var(--t-fast);
+}
+.bsc-remove-btn:hover {
+  background: rgba(239, 68, 68, 0.18);
+}
+.bsc-words {
+  font: 400 10px/1 var(--font-mono);
+  color: var(--text-4);
+  white-space: nowrap;
+}
