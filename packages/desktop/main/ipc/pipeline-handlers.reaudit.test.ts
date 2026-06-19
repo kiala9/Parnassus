@@ -1403,6 +1403,7 @@ type FullChapterPipeline = {
   phase: ReturnType<typeof vi.fn>
   chapter: ReturnType<typeof vi.fn>
   isContinuityAuditDue: ReturnType<typeof vi.fn>
+  runExtractionChain: ReturnType<typeof vi.fn>
   requestContinuityReauditForNextCandidate: ReturnType<typeof vi.fn>
   consumeContinuityReauditRequest: ReturnType<typeof vi.fn>
   setCurrentCandidateToken: ReturnType<typeof vi.fn>
@@ -2759,9 +2760,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     fakeBroadcast.mockClear()
 
     const takeover = handlers.get('pipeline:takeover-staged-run')!
-    const result = await takeover(null, { chapter: 12 }) as { runId: string; phase: string }
-    expect(result).toMatchObject({ runId, phase: 'auditing' })
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      degraded: boolean
+    }
+    expect(result).toMatchObject({ runId, phase: 'awaiting_decisions', degraded: false })
     await waitForReviseGatePending()
+    expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
 
     await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "revert" })
     await waitForNthReviseGatePending(2)
@@ -4772,10 +4778,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(result).toMatchObject({
       runId: 'orphan-awaiting-decisions',
-      phase: 'auditing',
-      degraded: true,
+      phase: 'awaiting_decisions',
+      degraded: false,
     })
     await waitForReviseGatePending()
+    expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
     expect(findBroadcastPayload('event:revise-gate-pending')).toMatchObject({
       runId: 'orphan-awaiting-decisions',
       chapter: 12,
@@ -4923,9 +4930,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(result.gateSurface?.continuityPatchGuard).toBeUndefined()
   })
 
-  it('takeover re-enters archived revise gates as a live run with a pending resolver', async () => {
+  it('takeover rehydrates archived revise gates as a live run without re-auditing', async () => {
     const store = new InMemoryRunArchiveStore()
-    const pipeline = makeFullChapterPipeline({ store })
+    const audit = vi.fn(async () => auditWithIssues(false))
+    const pipeline = makeFullChapterPipeline({ store, audit })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
     store.beginRun(stagedRunMeta({
@@ -4990,21 +4998,20 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const result = await takeover(null, { chapter: 12 }) as {
       runId: string
       phase: string
+      gateSurface?: RendererEvents['event:revise-gate-pending']
       degraded: boolean
     }
 
     expect(result).toMatchObject({
       runId: 'gate-live',
-      phase: 'auditing',
-      degraded: true,
+      phase: 'awaiting_decisions',
+      degraded: false,
     })
+    expect(result.gateSurface?.auditReport.totalIssues).toBe(4)
     await waitForReviseGatePending()
-    expect(findBroadcastPayload('event:stage-resume-started')).toMatchObject({
-      runId: 'gate-live',
-      chapter: 12,
-      stage: 'auditing',
-      degraded: true,
-    })
+    expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
+    expect(audit).not.toHaveBeenCalled()
+    expect(pipeline.runExtractionChain).not.toHaveBeenCalled()
     const status = await handlers.get('pipeline:status')!(null, undefined) as PipelineStatus
     expect(status.phase).toBe('awaiting_decisions')
     expect(status.chapter).toBe(12)
@@ -5013,6 +5020,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await expect(resolveReviseGate(null, { runId: 'gate-live', action: 'skip' })).resolves.toBeUndefined()
     await waitForRunEnded()
     expect(store.readMeta('gate-live').status).toBe('completed')
+    expect(pipeline.returnToDecisions).not.toHaveBeenCalled()
   })
 
   it('pipeline:status replays a pending revise gate when the first gate event was missed', async () => {
@@ -5101,9 +5109,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   it('takeover re-enters archived revise gates with pending story-conflict decisions restored', async () => {
     const store = new InMemoryRunArchiveStore()
     const pendingDecisions = [{ warningId: 'scw-tf-old-tf-new', action: 'accept-new' as const }]
+    const audit = vi.fn(async () => auditWithIssues(false))
     const pipeline = makeFullChapterPipeline({
       store,
-      audit: async () => auditWithIssues(false),
+      audit,
     })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
@@ -5125,10 +5134,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(result).toMatchObject({
       runId: 'gate-live-decisions',
-      phase: 'auditing',
-      degraded: true,
+      phase: 'awaiting_decisions',
+      degraded: false,
     })
     await waitForReviseGatePending()
+    expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
+    expect(audit).not.toHaveBeenCalled()
     expect(pipeline.rehydrateStoryConflictDecisions).toHaveBeenCalledWith(pendingDecisions)
     expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
       runId: 'gate-live-decisions',
@@ -5443,9 +5454,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(result).toMatchObject({
       runId: 'gate-sidecar-blocked',
-      phase: 'auditing',
-      degraded: true,
+      phase: 'awaiting_decisions',
+      degraded: false,
     })
+    expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
     await waitForContinuityGatePending()
     await waitForReviseGatePending()
     expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({

@@ -866,24 +866,27 @@ function buildTakeoverCandidate(
 
   if (isTakeoverGatePhase(fromStage)) {
     const checkpoints = store.readCheckpoints(meta.runId)
-    try {
-      const resumeStage: PipelinePhase = 'auditing'
-      const resume = buildResumeFromCheckpoints(store, meta.runId, resumeStage)
-      const checkpoint = latestCheckpoint(checkpoints, stageProductKind(resumeStage))
-      const nextAttempt = (checkpoint?.attempt ?? 0) + 1
-      return {
-        kind: 'gate-reentry',
-        meta,
-        fromStage: resumeStage,
-        resume,
-        previousAttempt: nextAttempt - 1,
-        nextAttempt,
-        degraded: true,
+    if (fromStage === 'awaiting_decisions') {
+      try {
+        const resume = buildDecisionGateResumeFromCheckpoints(store, meta)
+        const checkpoint =
+          latestCheckpoint(checkpoints, 'audit-report')
+          ?? checkpoints[checkpoints.length - 1]
+        const attempt = checkpoint?.attempt ?? 0
+        return {
+          kind: 'gate-reentry',
+          meta,
+          fromStage,
+          resume,
+          previousAttempt: attempt,
+          nextAttempt: attempt,
+          degraded: false,
+        }
+      } catch {
+        // Old/incomplete staged gate archives may not have enough checkpoints
+        // to restore the live resolver. Return a read-only surface instead of
+        // re-running auditor just to manufacture a gate.
       }
-    } catch {
-      // Old/incomplete staged gate archives may not have enough checkpoints to
-      // safely re-enter the pipeline. Return a read-only surface instead of
-      // manufacturing a half-live gate with no downstream continuation.
     }
     const lastCheckpoint = checkpoints[checkpoints.length - 1]
     return {
@@ -935,6 +938,66 @@ function buildTakeoverCandidate(
     previousAttempt: nextAttempt - 1,
     nextAttempt,
     degraded: false,
+  }
+}
+
+function buildDecisionGateResumeFromCheckpoints(
+  store: RunArchiveStore,
+  meta: RunMeta,
+): ResumePlan {
+  const checkpoints = store.readCheckpoints(meta.runId)
+  const product = (kind: CheckpointProductKind): unknown => {
+    const cp = latestCheckpoint(checkpoints, kind)
+    return cp ? store.readCheckpointProduct(meta.runId, cp.productRef) : undefined
+  }
+  const planProduct = product('plan') as { body?: string } | undefined
+  const composerProduct = product('composer-context')
+  const writerProduct = product('chapter-draft') as
+    | { chapterTitle?: string; chapterText?: string }
+    | undefined
+  const extractorProduct = product('extractor-output')
+  const reconcilerProduct = product('reconciler-proposal') as StatePatchProposal | undefined
+  const auditProduct = product('audit-report') as AuditReport | undefined
+
+  if (writerProduct?.chapterText === undefined) {
+    throw new Error('takeover: missing required checkpoint (chapter-draft) for decision gate')
+  }
+  if (auditProduct === undefined) {
+    throw new Error('takeover: missing required checkpoint (audit-report) for decision gate')
+  }
+
+  const rehydrate: ResumePlan['rehydrate'] = {
+    chapter: meta.chapter,
+    targetPhase: 'awaiting_decisions',
+    auditReport: auditProduct,
+  }
+  if (writerProduct?.chapterTitle !== undefined) {
+    rehydrate.chapterTitle = writerProduct.chapterTitle
+  }
+  if (writerProduct?.chapterText !== undefined) {
+    rehydrate.chapterText = writerProduct.chapterText
+  }
+  if (extractorProduct !== undefined) {
+    rehydrate.extractorCandidates = extractorProduct
+  }
+  if (reconcilerProduct !== undefined) {
+    rehydrate.reconcilerProposal = reconcilerProduct
+  }
+
+  const products: ResumePlan['products'] = {}
+  if (planProduct?.body !== undefined) products.memo = planProduct.body
+  if (composerProduct !== undefined) products.composerOutput = composerProduct
+  if (writerProduct?.chapterTitle !== undefined) products.chapterTitle = writerProduct.chapterTitle
+  if (writerProduct?.chapterText !== undefined) products.chapterText = writerProduct.chapterText
+  if (extractorProduct !== undefined) products.extractorCandidates = extractorProduct
+
+  return {
+    runId: meta.runId,
+    chapter: meta.chapter,
+    fromStage: 'awaiting_decisions',
+    targetPhase: 'awaiting_decisions',
+    rehydrate,
+    products,
   }
 }
 
@@ -1249,6 +1312,10 @@ export function registerPipelineHandlers(
           degraded: false,
         }
       } else {
+        const gateSurface =
+          candidate.kind === 'gate-reentry'
+            ? buildTakeoverGateSurface(internals.runArchiveStore, candidate.meta)
+            : undefined
         launchRecoveryRun({
           runId: candidate.meta.runId,
           meta: candidate.meta,
@@ -1260,12 +1327,15 @@ export function registerPipelineHandlers(
           nextAttempt: candidate.nextAttempt,
           preRunEvent: candidate.kind === 'retry'
             ? { kind: 'retry' }
-            : { kind: 'resume', degraded: candidate.degraded },
+            : candidate.kind === 'gate-reentry' && candidate.fromStage === 'awaiting_decisions'
+              ? { kind: 'gate' }
+              : { kind: 'resume', degraded: candidate.degraded },
         })
 
         result = {
           runId: candidate.meta.runId,
           phase: candidate.fromStage,
+          ...(gateSurface !== undefined ? { gateSurface } : {}),
           attempt: candidate.nextAttempt,
           degraded: candidate.degraded,
         }
@@ -3230,6 +3300,7 @@ function launchRecoveryRun(args: {
   readonly preRunEvent:
     | { readonly kind: 'retry' }
     | { readonly kind: 'resume'; readonly degraded: boolean }
+    | { readonly kind: 'gate' }
 }): void {
   const { runId, meta } = args
   const controller = new AbortController()
@@ -3272,11 +3343,22 @@ function launchRecoveryRun(args: {
         previousAttempt: args.previousAttempt,
         nextAttempt: args.nextAttempt,
       })
-    } else {
+    } else if (args.preRunEvent.kind === 'resume') {
       recorder.reopenForResume({
         stage: args.fromStage,
         attempt: args.nextAttempt,
         degraded: args.preRunEvent.degraded,
+      })
+    } else {
+      internals.runArchiveStore.finalizeRun({
+        runId,
+        chapter: meta.chapter,
+        bookId: meta.bookId,
+        ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
+        ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride } : {}),
+        startedAt: meta.startedAt,
+        status: 'running',
+        recordingComplete: meta.recordingComplete,
       })
     }
   } catch (error) {
@@ -3371,6 +3453,7 @@ export async function runFullChapter(
   if (routeOverride) pipeline.setRouteOverrideForRun(routeOverride)
   const continuityGateResumePlan = isContinuityGateResumePlan(resume) ? resume : undefined
   const continuityGateResume = continuityGateResumePlan?.continuityGate
+  const decisionGateResume = resume?.fromStage === 'awaiting_decisions'
   const fromOrdinal = resume ? stageOrdinal(resume.fromStage) : 0
   const shouldRun = (stage: PipelinePhase): boolean =>
     !resume || stageOrdinal(stage) >= fromOrdinal
@@ -3784,7 +3867,7 @@ export async function runFullChapter(
       },
     })
     let extractionChainPromise: Promise<void> | undefined
-    if (watchdogFlow && pipeline.extractionChainState().status === 'idle'
+    if (!decisionGateResume && watchdogFlow && pipeline.extractionChainState().status === 'idle'
       && pipeline.phase() !== 'applying' && pipeline.phase() !== 'completed') {
       extractionChainPromise = callPipeline(() =>
         pipeline.runExtractionChain(
@@ -4174,7 +4257,7 @@ export async function runFullChapter(
     // carries an accepted draft — skip the revise gate, go straight back to
     // the approve-path stages below.
     const resumedIntoApprovePath =
-      resume !== undefined && fromOrdinal > stageOrdinal('revising')
+      resume !== undefined && !decisionGateResume && fromOrdinal > stageOrdinal('revising')
     if (continuityGateResume) {
       const settled = await settleResumedContinuityGate()
       if (!settled) return
@@ -4344,7 +4427,10 @@ export async function runFullChapter(
     }
     if (!chainFresh
       && pipeline.phase() !== 'applying' && pipeline.phase() !== 'completed') {
-      if (shouldRun('extracting') || currentExtractorCandidates === undefined) {
+      if (
+        shouldRun('extracting')
+        || (currentExtractorCandidates === undefined && currentProposal === undefined)
+      ) {
         currentExtractorCandidates = await extractChapter(
           pipeline,
           input.chapter,
@@ -4367,7 +4453,9 @@ export async function runFullChapter(
         recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', currentProposal)
       }
       if (emitAbortIfRequested(runId, win, pipeline)) return
-      callPipelineSync(() => pipeline.returnToDecisions())
+      if (pipeline.phase() !== 'awaiting_decisions') {
+        callPipelineSync(() => pipeline.returnToDecisions())
+      }
 
       // v3 delegation-verify: a forced re-audit request (delegate-to-reviser)
       // could not be honored mid-loop — fresh preflight signals only exist
