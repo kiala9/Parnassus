@@ -58,7 +58,7 @@ export function ScratchpadDrawer({
                 setOpen(true)
               }}
             >
-              {t === 'notes' ? '笔记' : 'Codex'}
+              {t === 'notes' ? '笔记' : '秘典'}
             </button>
           ))}
         </div>
@@ -69,7 +69,7 @@ export function ScratchpadDrawer({
           id="ow-scratch-body"
           className="ow-scratch-body"
           role="region"
-          aria-label={tab === 'notes' ? '笔记内容' : 'Codex 内容'}
+          aria-label={tab === 'notes' ? '笔记内容' : '秘典内容'}
         >
           {tab === 'notes' ? (
             <NotesTab notes={notes} onChange={onNotesChange} {...(loading ? { loading } : {})} />

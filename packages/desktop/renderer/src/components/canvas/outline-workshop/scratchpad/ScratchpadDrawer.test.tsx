@@ -50,12 +50,12 @@ describe('ScratchpadDrawer', () => {
     expect(onNotesChange).toHaveBeenCalledWith('updated')
   })
 
-  it('Codex tab renders the empty state or codex tab content', () => {
+  it('秘典 tab renders the empty state or codex tab content', () => {
     const { getByLabelText, getByRole, container } = render(
       <ScratchpadDrawer notes="" onNotesChange={vi.fn()} />,
     )
     fireEvent.click(getByLabelText('展开 Scratchpad'))
-    fireEvent.click(getByRole('tab', { name: 'Codex' }))
+    fireEvent.click(getByRole('tab', { name: '秘典' }))
     expect(container.textContent).toContain('暂无 Codex 词条')
   })
 
@@ -77,7 +77,7 @@ describe('ScratchpadDrawer', () => {
     fireEvent.click(getByRole('tab', { name: '笔记' }))
     expect(container.querySelector('.ow-scratch.open')).not.toBeNull()
     // Clicking another tab must NOT close the bar; only the toggle does.
-    fireEvent.click(getByRole('tab', { name: 'Codex' }))
+    fireEvent.click(getByRole('tab', { name: '秘典' }))
     expect(container.querySelector('.ow-scratch.open')).not.toBeNull()
   })
 })
