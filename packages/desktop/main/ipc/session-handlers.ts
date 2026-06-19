@@ -670,7 +670,7 @@ export class SessionHandlers {
       runtime,
       toolsActive,
       bookManager: this.deps.bookManager,
-      outlineHandlers: this.deps.outlineHandlers,
+      ...(this.deps.outlineHandlers ? { outlineHandlers: this.deps.outlineHandlers } : {}),
     })
     if (!result.userMsg) throw new Error(`User message vanished mid-append: ${session.id}`)
     return { userMsg: result.userMsg, assistantMsg: result.assistantMsg }
@@ -773,7 +773,7 @@ export class SessionHandlers {
       runtime,
       toolsActive,
       bookManager: this.deps.bookManager,
-      outlineHandlers: this.deps.outlineHandlers,
+      ...(this.deps.outlineHandlers ? { outlineHandlers: this.deps.outlineHandlers } : {}),
     })
     return { assistantMsg: result.assistantMsg }
   }
@@ -867,7 +867,7 @@ export class SessionHandlers {
       runtime,
       toolsActive,
       bookManager: this.deps.bookManager,
-      outlineHandlers: this.deps.outlineHandlers,
+      ...(this.deps.outlineHandlers ? { outlineHandlers: this.deps.outlineHandlers } : {}),
     })
     const updated = this.readEither(session.id)
     if (!updated) throw new Error(`Session vanished mid-edit append: ${session.id}`)
