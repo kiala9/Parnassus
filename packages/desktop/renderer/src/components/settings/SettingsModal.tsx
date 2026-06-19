@@ -6,7 +6,8 @@ import { SettingsPromptsPage } from './SettingsPromptsPage'
 import { SettingsSkillsPage } from './SettingsSkillsPage'
 import { SettingsRoutingPage } from './SettingsRoutingPage'
 import { SettingsContinuityAuditPage } from './SettingsContinuityAuditPage'
-import { IconSettings, IconSparkle, IconTerminal, IconX, IconShield } from '../icons'
+import { SettingsTemplateManagerPage } from './SettingsTemplateManagerPage'
+import { IconSettings, IconSparkle, IconTerminal, IconX, IconShield, IconLibrary } from '../icons'
 
 
 export interface SettingsModalProps {
@@ -15,7 +16,7 @@ export interface SettingsModalProps {
   initialSelectedId?: string
 }
 
-type Page = 'providers' | 'routing' | 'prompts' | 'skills' | 'logs' | 'continuity-audit'
+type Page = 'providers' | 'routing' | 'prompts' | 'skills' | 'logs' | 'continuity-audit' | 'template-manager'
 
 interface PageMeta {
   id: Page
@@ -31,6 +32,7 @@ const PAGES: PageMeta[] = [
   { id: 'prompts',   label: '提示词',     hint: '内置预设 + 自定义指令',         Icon: IconSparkle },
   { id: 'skills',    label: 'Skills',    hint: '可激活的写作技能包',           Icon: IconSparkle },
   { id: 'logs',      label: '日志',       hint: '请求记录与错误追踪',           Icon: IconTerminal },
+  { id: 'template-manager', label: '模板管理', hint: '版本历史 · 变量 · 书绑定',  Icon: IconLibrary },
 ]
 
 const VERSION_LABEL = 'Parnassus · v0.4 — preview'
@@ -112,6 +114,7 @@ export function SettingsModal({ onClose, initialPage = 'providers', initialSelec
             {page === 'routing' && <SettingsRoutingPage />}
             {page === 'continuity-audit' && <SettingsContinuityAuditPage />}
             {page === 'logs' && <SettingsLogsPage />}
+            {page === 'template-manager' && <SettingsTemplateManagerPage />}
           </div>
         </section>
       </div>
