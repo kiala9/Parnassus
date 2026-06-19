@@ -53,11 +53,9 @@ interface TimelineViewProps {
    */
   readonly confirmDiscard?: (message: string) => boolean
   /**
-   * When set, render the Batch 4 mock proposal fixtures alongside any
-   * real proposals from doc.proposals. Defaults to import.meta.env.DEV
-   * so production renders only real Outliner output (Ship 3) while
-   * dev work has something to show; tests can flip this off
-   * explicitly when they want a clean stage.
+   * Test-only switch for rendering Batch 4 mock proposal fixtures. Runtime
+   * surfaces must show only real Outliner proposals; otherwise dev builds leak
+   * fixture cards into the author's live outline.
    */
   readonly useMockProposals?: boolean
 }
@@ -121,7 +119,7 @@ export function TimelineView({
   onCertifyVolume,
   onOpenReview,
   confirmDiscard,
-  useMockProposals = import.meta.env.DEV,
+  useMockProposals = false,
 }: TimelineViewProps) {
   const confirmFn = confirmDiscard ?? defaultConfirm
   const scrollRef = useRef<HTMLDivElement>(null)

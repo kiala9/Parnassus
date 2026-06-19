@@ -853,17 +853,6 @@ function hydrateTakeoverResult(
       ? gateSurface as RendererEvents['event:revise-gate-pending']
       : null
   const reviseGate = buffered.reviseGate ?? surfaceReviseGate
-  const status: RunStatus =
-    coexistingSurface
-      ? (isStaticTakeoverGate(result) ? 'staged' : 'awaiting-revise-decision')
-      : buffered.continuityGate
-        || buffered.phase?.phase === 'awaiting_continuity_acceptance'
-        ? 'running'
-        : buffered.reviseGate
-          ? 'awaiting-revise-decision'
-          : isStaticTakeoverGate(result)
-            ? 'staged'
-            : 'running'
   const phase =
     coexistingSurface
       ? 'awaiting_decisions'
@@ -874,6 +863,14 @@ function hydrateTakeoverResult(
             ? 'awaiting_decisions'
             : buffered.phase?.phase)
         ?? result.phase
+  const status: RunStatus =
+    reviseGate && phase !== 'awaiting_continuity_acceptance'
+      ? 'awaiting-revise-decision'
+      : continuityGate || phase === 'awaiting_continuity_acceptance'
+        ? 'running'
+        : isStaticTakeoverGate(result)
+          ? 'staged'
+          : 'running'
   const storyConflictWarnings = reviseGate?.storyConflictWarnings ?? []
   const storyConflictDecisions = reviseGate?.pendingDecisions ?? []
   const riskBrief = reviseGate?.riskBrief ?? LOW_RISK_BRIEF

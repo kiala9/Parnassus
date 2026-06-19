@@ -283,6 +283,16 @@ function AppContent() {
     await refreshRuns()
   }
 
+  useEffect(() => {
+    const onTakeover = (event: Event) => {
+      const chapter = (event as CustomEvent<{ chapter?: unknown }>).detail?.chapter
+      if (typeof chapter !== 'number') return
+      void handleTakeoverStagedRun(chapter)
+    }
+    window.addEventListener('parnassus:takeover-staged-run', onTakeover)
+    return () => window.removeEventListener('parnassus:takeover-staged-run', onTakeover)
+  }, [handleTakeoverStagedRun])
+
   const shellStyle = {
     '--sidebar-col': expanded ? 'var(--w-sidebar)' : '0px',
     '--right-col': rightOpen ? 'var(--w-right-sidebar)' : '0px',
@@ -370,6 +380,7 @@ function AppContent() {
             metadata?: ChatMessageMetadata,
           ) => void begin(chapter, tag, metadata)}
           runInFlight={runInFlight}
+          runningChapter={runState.chapter}
           stagedRuns={stagedRuns}
           onTakeoverStagedRun={(chapter) => void handleTakeoverStagedRun(chapter)}
           onOpenBookPicker={() => setBookPickerTab('recent')}

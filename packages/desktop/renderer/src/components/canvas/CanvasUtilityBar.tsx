@@ -17,6 +17,7 @@ export interface CanvasUtilityBarProps {
   onToggleRouting: () => void
   onBeginChapter: (chapter: number, tag: ChapterTagLite) => void
   runInFlight: boolean
+  runningChapter?: number | null | undefined
   hasBookBible: boolean
   /**
    * P2-8: re-enter the ArchitectWorkshop after final has been set, to swap
@@ -48,6 +49,7 @@ export function CanvasUtilityBar({
   onToggleRouting,
   onBeginChapter,
   runInFlight,
+  runningChapter,
   hasBookBible,
   onReopenWorkshop,
   onOpenOutlineWorkshop,
@@ -110,6 +112,7 @@ export function CanvasUtilityBar({
           onBegin={onBeginChapter}
           disabled={!hasBookBible || runInFlight}
           pipelineRunning={runInFlight}
+          runningChapter={runningChapter}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onResumeStagedRun !== undefined ? { onResume: onResumeStagedRun } : {})}
           {...(!hasBookBible

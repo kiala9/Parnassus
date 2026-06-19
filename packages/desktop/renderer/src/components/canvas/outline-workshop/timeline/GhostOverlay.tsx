@@ -72,7 +72,7 @@ export function GhostOverlay({
 
   return (
     <div
-      className={`ow-ghost${isDestructive ? ' destructive' : ''}${!item.canApply ? ' cannot-apply' : ''}${interactive ? '' : ' static'}`}
+      className={`ow-ghost${isDestructive ? ' destructive' : ''}${!item.canApply ? ' cannot-apply' : ''}${interactive ? ' interactive' : ' static'}`}
       style={{ left: x - width / 2, top, width, minHeight: height }}
       onClick={handleClick}
       onKeyDown={handleKeyDown}

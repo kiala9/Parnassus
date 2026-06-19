@@ -92,13 +92,11 @@
     background-color var(--t-fast) var(--ease),
     border-color var(--t-fast) var(--ease),
     color var(--t-fast) var(--ease),
-    box-shadow var(--t-fast) var(--ease),
-    transform var(--t-fast) var(--ease);
+    box-shadow var(--t-fast) var(--ease);
 }
 .ow-topbar-btn-ai:hover {
   background: color-mix(in srgb, var(--brand) 12%, transparent);
   border-color: color-mix(in srgb, var(--brand) 60%, var(--border));
-  transform: translateY(-1px);
 }
 .ow-topbar-btn-ai:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--brand) 35%, transparent);
@@ -658,6 +656,16 @@
   z-index: 5; /* Sit above cards */
   pointer-events: none;
 }
+.ow-ghost.interactive {
+  cursor: pointer;
+  pointer-events: auto;
+}
+.ow-ghost.static {
+  cursor: default;
+}
+.ow-ghost.cannot-apply {
+  opacity: 0.72;
+}
 .ow-ghost.destructive {
   border-color: var(--accent-red);
   background: color-mix(in srgb, var(--accent-red) 6%, var(--surface-bg));
@@ -683,6 +691,15 @@
   font: 400 11px/1.4 var(--font-sans);
   color: var(--text-3);
   margin-top: 8px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ow-ghost-open-hint {
+  margin-top: 7px;
+  font: 500 10px/1 var(--font-sans);
+  color: var(--brand);
 }
 .ow-ghost-actions {
   display: flex;

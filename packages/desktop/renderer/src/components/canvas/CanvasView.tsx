@@ -35,6 +35,7 @@ export interface CanvasViewProps {
     metadata?: ChatMessageMetadata,
   ) => void
   runInFlight: boolean
+  runningChapter?: number | null | undefined
   onOpenBookPicker: () => void
   onOpenNewBookWizard: () => void
   onOpenSettings: () => void
@@ -54,6 +55,7 @@ export function CanvasView({
   onToggleRouting,
   onBeginChapter,
   runInFlight,
+  runningChapter,
   onOpenBookPicker,
   onOpenNewBookWizard,
   onOpenSettings,
@@ -122,6 +124,7 @@ export function CanvasView({
           onToggleRouting={onToggleRouting}
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
+          runningChapter={runningChapter}
           hasBookBible={hasBookBible}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -153,6 +156,7 @@ export function CanvasView({
           onToggleRouting={onToggleRouting}
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
+          runningChapter={runningChapter}
           hasBookBible={hasBookBible}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -189,6 +193,7 @@ export function CanvasView({
           onToggleRouting={onToggleRouting}
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
+          runningChapter={runningChapter}
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
@@ -224,6 +229,7 @@ export function CanvasView({
           onToggleRouting={onToggleRouting}
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
+          runningChapter={runningChapter}
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
@@ -265,6 +271,7 @@ export function CanvasView({
           onToggleRouting={onToggleRouting}
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
+          runningChapter={runningChapter}
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
@@ -290,6 +297,7 @@ export function CanvasView({
         onToggleRouting={onToggleRouting}
         onBeginChapter={handleBeginChapter}
         runInFlight={runInFlight}
+        runningChapter={runningChapter}
         hasBookBible={hasBookBible}
         onReopenWorkshop={() => setWorkshopReopened(true)}
         onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}

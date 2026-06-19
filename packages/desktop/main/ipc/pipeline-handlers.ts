@@ -5609,7 +5609,7 @@ function makeStageErrorInfo(phase: PipelinePhase, message: string): RunStagedInf
 
 function stagedActionsFor(phase: PipelinePhase): StagedAction[] {
   const actions: StagedAction[] = []
-  if (RESUMABLE_STAGES.includes(phase)) actions.push('resume')
+  if (RESUMABLE_STAGES.includes(phase) || isTakeoverGatePhase(phase)) actions.push('resume')
   if (STAGE_ORDER.includes(phase)) actions.push('retry')
   actions.push('purge')
   return actions

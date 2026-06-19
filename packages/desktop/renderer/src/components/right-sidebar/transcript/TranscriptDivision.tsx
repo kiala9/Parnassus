@@ -18,6 +18,16 @@ function hhmm(epochMs: number): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
+function isTakeoverGatePhase(phase: string | undefined): boolean {
+  return phase === 'awaiting_decisions' || phase === 'awaiting_continuity_acceptance'
+}
+
+function requestStagedTakeover(chapter: number): void {
+  window.dispatchEvent(new CustomEvent('parnassus:takeover-staged-run', {
+    detail: { chapter },
+  }))
+}
+
 export function TranscriptDivision() {
   const { runTabs, activeRunId, setActiveRun, closeRun } = useRunTabsContext()
 
@@ -107,6 +117,10 @@ function ActiveRun({
   const resume = async (): Promise<void> => {
     setResuming(true)
     try {
+      if (isTakeoverGatePhase(view.staged?.phase)) {
+        requestStagedTakeover(view.chapter)
+        return
+      }
       const resumeStagedRun = window.muses?.pipeline.resumeStagedRun
       if (!resumeStagedRun) return
       await resumeStagedRun(runId)
@@ -175,10 +189,13 @@ function StagedRunBanner({
   const staged = view.staged
   const message = staged?.message ? ` · ${staged.message}` : ''
   const phase = staged?.phase ? ` · ${staged.phase}` : ''
-  const canResume = staged?.availableActions.includes('resume') ?? false
+  const isGateRecovery = Boolean(staged?.recoverable && isTakeoverGatePhase(staged.phase))
+  const canResume = isGateRecovery || (staged?.availableActions.includes('resume') ?? false)
   const canRelease = staged?.availableActions.includes('release') ?? false
   const canRetry = staged?.availableActions.includes('retry') ?? false
   const canPurge = staged?.availableActions.includes('purge') ?? true
+  const resumeLabel = isGateRecovery ? '恢复决策' : '继续'
+  const resumeBusyLabel = isGateRecovery ? '恢复中' : '继续中'
 
   return (
     <div className="tx-banner tx-banner-staged">
@@ -187,13 +204,13 @@ function StagedRunBanner({
         <button
           type="button"
           className="tx-banner-action"
-          aria-label="继续生成"
-          title="继续生成（续写未完成内容）"
+          aria-label={isGateRecovery ? '恢复决策面板' : '继续生成'}
+          title={isGateRecovery ? '恢复决策面板' : '继续生成（续写未完成内容）'}
           disabled={resuming}
           onClick={() => { void onResume() }}
         >
           <IconPlay size={12} />
-          <span>{resuming ? '继续中' : '继续'}</span>
+          <span>{resuming ? resumeBusyLabel : resumeLabel}</span>
         </button>
       )}
       {canRelease && (
