@@ -126,7 +126,14 @@ describe("ReconcilerAgent codex routing", () => {
         patch: {
           kind: "character",
           base: { name: "林惊蛰", aliases: [], tags: [] },
-          data: { role: "protagonist" },
+          data: {
+            role: "protagonist",
+            contrastDetail: undefined,
+            currentLocation: "北境",
+            currentState: "受伤",
+            knownInfo: [],
+            unknownInfo: [],
+          },
         },
       },
     ]);

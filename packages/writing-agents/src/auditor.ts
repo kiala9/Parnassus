@@ -48,6 +48,9 @@ import {
   renderCodexVoiceForAuditor,
   type AgentContext,
   type AgentHandler,
+  resolveChars,
+  resolveHooks,
+  type NarrativeReadModel,
 } from "@muses/writing-core";
 import { extractJsonObject } from "./base.js";
 import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
@@ -90,6 +93,7 @@ export interface AuditorInput {
    */
   readonly modules?: ReadonlyArray<AuditModule>;
   readonly codex?: readonly CodexEntry[];
+  readonly readModel?: NarrativeReadModel;
 }
 
 /** Narrow descriptor handed to the structural module. */
@@ -555,7 +559,7 @@ export function buildSharedBundle(input: AuditorInput): string {
   lines.push(input.memo || "(无 memo —— 当前为 sparse 模式，无承诺即无偏离)");
   lines.push("");
   lines.push(`## 当前 truth 概览`);
-  lines.push(renderTruthSnapshot(input.currentTruth));
+  lines.push(renderTruthSnapshot(input.currentTruth, input.readModel));
   lines.push("");
   lines.push(`## 待审章节正文`);
   lines.push(input.chapterText);
@@ -641,7 +645,7 @@ export function buildModuleTail(
 
   if (runner.module === "fair-play") {
     const ledger = renderSecretsForAuditor(
-      effectiveSecrets(input.currentTruth),
+      effectiveSecrets(input.currentTruth, input.readModel),
       input.currentTruth.worldClock.currentChapter,
     );
     if (ledger) {
@@ -654,14 +658,16 @@ export function buildModuleTail(
   return lines.join("\n").trimEnd();
 }
 
-function renderTruthSnapshot(state: RuntimeState): string {
+function renderTruthSnapshot(state: RuntimeState, readModel?: NarrativeReadModel): string {
   const lines: string[] = [];
-  if (state.characters.length === 0) {
+  const characters = resolveChars(readModel, state);
+  const hooks = resolveHooks(readModel, state);
+  if (characters.length === 0) {
     lines.push(`- 角色：(无)`);
   } else {
-    lines.push(`- 角色：${state.characters.map(renderCharacter).join("、")}`);
+    lines.push(`- 角色：${characters.map(renderCharacter).join("、")}`);
   }
-  const activeHooks = state.hooks.filter(
+  const activeHooks = hooks.filter(
     (h: Hook) => h.status !== "resolved" && h.status !== "deferred",
   );
   if (activeHooks.length === 0) {

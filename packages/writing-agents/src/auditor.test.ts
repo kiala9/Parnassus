@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentContext } from "@muses/writing-core";
 import {
   EventBus,
+  type NarrativeReadModel,
 } from "@muses/writing-core";
 import {
   AUDIT_MODULE_TO_CATEGORY,
@@ -28,6 +29,7 @@ import {
 import {
   AUDIT_MODULE_RUNNERS,
   AuditorAgent,
+  buildSharedBundle,
   profileToModules,
   type AuditorInput,
   type AuditProfile,
@@ -125,6 +127,42 @@ function buildInput(overrides: Partial<AuditorInput> = {}): AuditorInput {
     ...overrides,
   };
 }
+
+
+describe("AuditorAgent readModel routing", () => {
+  function rm(): NarrativeReadModel {
+    return {
+      characters: [{ id: "fresh", name: "新人", role: "protagonist", aliases: [], tags: ["new"], knownInfo: [], unknownInfo: [] }],
+      hooks: [{
+        id: "fresh-hook", description: "新伏笔", status: "progressing", type: "mystery",
+        startChapter: 1, lastAdvancedChapter: 1, expectedPayoff: "新", payoffTiming: "near-term",
+        promoted: false, coreHook: false, dependsOn: [],
+      }],
+      secrets: [],
+      summaries: [],
+    };
+  }
+
+  it("buildSharedBundle renders truth snapshot from readModel", () => {
+    const currentTruth = emptyRuntimeState();
+    currentTruth.characters = [{ id: "stale", name: "旧人", role: "ally", aliases: [], tags: ["old"], knownInfo: [], unknownInfo: [] }];
+    currentTruth.hooks = [{
+      id: "old-hook", description: "旧伏笔", status: "progressing", type: "mystery",
+      startChapter: 1, lastAdvancedChapter: 1, expectedPayoff: "旧", payoffTiming: "near-term",
+      promoted: false, coreHook: false, dependsOn: [],
+    }];
+    const bundle = buildSharedBundle(buildInput({ currentTruth, readModel: rm() }));
+    expect(bundle).toContain("新人[new]");
+    expect(bundle).toContain("fresh-hook=progressing");
+    expect(bundle).not.toContain("旧人[old]");
+  });
+
+  it("buildSharedBundle fails loud when codexSeeded=true and readModel is missing", () => {
+    const currentTruth = emptyRuntimeState();
+    currentTruth.codexSeeded = true;
+    expect(() => buildSharedBundle(buildInput({ currentTruth }))).toThrow(/codexSeeded=true|readModel not provided/);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // profileToModules / auto-upgrade

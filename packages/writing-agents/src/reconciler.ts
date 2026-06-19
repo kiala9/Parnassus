@@ -13,6 +13,7 @@ import {
   type StatePatchProposal,
   computeRiskBrief,
   RuntimeStateDeltaSchema,
+  CodexOpSchema,
 } from "@muses/writing-contracts";
 import {
   attendNarrative,
@@ -23,6 +24,11 @@ import {
   routeDelta,
   type CodexStore,
   type RoutedDelta,
+  resolveChars,
+  resolveHooks,
+  resolveSecrets,
+  resolveSummaries,
+  type NarrativeReadModel,
 } from "@muses/writing-core";
 import type { AgentContext } from "@muses/writing-core";
 import { BaseAgent, extractJsonObject } from "./base.js";
@@ -33,6 +39,7 @@ export interface ReconcilerInput {
   readonly candidates: ExtractorOutput;
   readonly currentTruth: RuntimeState;
   readonly codexStore?: CodexStore;
+  readonly readModel?: NarrativeReadModel;
 }
 
 /**
@@ -63,9 +70,9 @@ export class ReconcilerAgent extends BaseAgent<
       ``,
       `## 当前 truth 摘要`,
       `- 当前章号：${input.currentTruth.worldClock.currentChapter}`,
-      `- 角色数：${input.currentTruth.characters.length}`,
-      `- 活跃伏笔：${input.currentTruth.hooks.filter((h) => h.status !== "resolved" && h.status !== "deferred").length}`,
-      `- 已有摘要数：${input.currentTruth.summaries.length}`,
+      `- 角色数：${resolveChars(input.readModel, input.currentTruth).length}`,
+      `- 活跃伏笔：${resolveHooks(input.readModel, input.currentTruth).filter((h) => h.status !== "resolved" && h.status !== "deferred").length}`,
+      `- 已有摘要数：${resolveSummaries(input.readModel, input.currentTruth).length}`,
       ``,
     ];
 
@@ -144,6 +151,9 @@ export class ReconcilerAgent extends BaseAgent<
       : baseRationale;
 
     const diffView = generateDiffView(input.currentTruth, routed.runtimeDelta);
+    const codexOps = routed.codexOps.length > 0
+      ? routed.codexOps.map((op) => CodexOpSchema.parse(op)) as StatePatchProposal["codexOps"]
+      : undefined;
 
     return {
       proposalId: genId("prop"),
@@ -165,7 +175,7 @@ export class ReconcilerAgent extends BaseAgent<
       storyConflictWarnings: preflight.warnings,
       // P7-2 Ship 3a: one-glance risk rollup derived from the same warnings.
       riskBrief: computeRiskBrief(preflight.warnings),
-      ...(input.codexStore ? { codexOps: routed.codexOps } : {}),
+      ...(input.codexStore && codexOps ? { codexOps } : {}),
       decision: "pending",
     };
   }
@@ -187,10 +197,13 @@ export { computeRiskBrief } from "@muses/writing-contracts";
  * the reconciler still sees the entity scaffolding without the whole state tree.
  * Returns the lines to splice into the user message.
  */
-function buildAttentionPacket(input: ReconcilerInput): string[] {
+export function buildAttentionPacket(input: ReconcilerInput): string[] {
   const state = input.currentTruth;
   const temporalFacts = state.temporalFacts ?? [];
-  const attentionState: RuntimeState = { ...state, temporalFacts };
+  const characters = resolveChars(input.readModel, state);
+  const hooks = resolveHooks(input.readModel, state);
+  const secrets = resolveSecrets(input.readModel, state);
+  const attentionState: RuntimeState = { ...state, temporalFacts, characters, hooks, secrets };
   const atChapter = input.chapterNumber;
 
   // Subjects this chapter actually touches, from the extractor candidates.
@@ -252,13 +265,13 @@ function buildAttentionPacket(input: ReconcilerInput): string[] {
 
   // Compact entity scaffolding (names + key state), far smaller than full JSON.
   lines.push(``, `## 角色（精简）`);
-  for (const c of state.characters) {
+  for (const c of characters) {
     const loc = c.currentLocation ? `@${c.currentLocation}` : "";
     const st = c.currentState ? `：${c.currentState}` : "";
     lines.push(`- ${c.name}（${c.role}）${loc}${st}`);
   }
 
-  const activeHooks = state.hooks.filter(
+  const activeHooks = hooks.filter(
     (h) => h.status !== "resolved" && h.status !== "deferred",
   );
   lines.push(``, `## 活跃伏笔（精简）`);
@@ -270,7 +283,7 @@ function buildAttentionPacket(input: ReconcilerInput): string[] {
     }
   }
 
-  const liveSecrets = state.secrets.filter((s) => s.status === "hidden");
+  const liveSecrets = secrets.filter((s) => s.status === "hidden");
   if (liveSecrets.length > 0) {
     lines.push(``, `## 未揭示秘密（精简，勿泄漏给读者）`);
     for (const s of liveSecrets) {

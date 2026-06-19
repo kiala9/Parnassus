@@ -4,6 +4,7 @@ import {
   MockAgentRuntime,
   type AgentContext,
   type AgentRuntimeResult,
+  type NarrativeReadModel,
 } from '@muses/writing-core'
 import {
   emptyRuntimeState,
@@ -19,8 +20,64 @@ import {
   computeRiskBrief,
   liftTemporalFactCandidates,
   ReconcilerAgent,
+  buildAttentionPacket,
 } from './reconciler.js'
 import type { ExtractorOutput } from './extractor.js'
+
+
+describe("ReconcilerAgent readModel routing", () => {
+  function rm(): NarrativeReadModel {
+    return {
+      characters: [{ id: "fresh", name: "新人", role: "protagonist", aliases: [], tags: [], currentLocation: "新城", currentState: "新状态", knownInfo: [], unknownInfo: [] }],
+      hooks: [{
+        id: "fresh-hook", description: "新伏笔", status: "progressing", type: "mystery",
+        startChapter: 1, lastAdvancedChapter: 1, expectedPayoff: "新", payoffTiming: "near-term",
+        promoted: false, coreHook: false, dependsOn: [],
+      }],
+      secrets: [{ id: "fresh-secret", text: "新秘密", revealChapter: 8, status: "hidden", clues: [], createdAt: "t" }],
+      summaries: [],
+    };
+  }
+
+  function largeTruth(): RuntimeState {
+    const state = emptyRuntimeState();
+    state.characters = [{ id: "stale", name: "旧人", role: "ally", aliases: [], tags: [], currentLocation: "旧城", currentState: "旧状态", knownInfo: [], unknownInfo: [] }];
+    state.hooks = [{
+      id: "old-hook", description: "旧伏笔", status: "progressing", type: "mystery",
+      startChapter: 1, lastAdvancedChapter: 1, expectedPayoff: "旧", payoffTiming: "near-term",
+      promoted: false, coreHook: false, dependsOn: [],
+    }];
+    state.secrets = [{ id: "old-secret", text: "旧秘密", revealChapter: 9, status: "hidden", clues: [], createdAt: "t" }];
+    state.temporalFacts = Array.from({ length: 50 }, (_, i) => ({
+      id: `f${i}`, subject: "新人", predicate: "见到", object: "新钥匙", validFrom: 1, validUntil: null, sourceChapter: 1, provenance: "extracted" as const, confidence: 0.9, status: "canonical" as const,
+    }));
+    return state;
+  }
+
+  it("buildAttentionPacket renders compact entities from readModel", () => {
+    const lines = buildAttentionPacket({
+      chapterNumber: 5,
+      candidates: { temporalFacts: [{ subject: "新人", predicate: "见到", object: "新钥匙" }], characterUpdates: [], hookUpdates: [], summary: "" },
+      currentTruth: largeTruth(),
+      readModel: rm(),
+    });
+    const text = lines.join("\n");
+    expect(text).toContain("新人（protagonist）@新城：新状态");
+    expect(text).toContain("[progressing] 新伏笔");
+    expect(text).toContain("新秘密");
+    expect(text).not.toContain("旧人（ally）");
+  });
+
+  it("buildAttentionPacket fails loud when codexSeeded=true and readModel is missing", () => {
+    const currentTruth = largeTruth();
+    currentTruth.codexSeeded = true;
+    expect(() => buildAttentionPacket({
+      chapterNumber: 5,
+      candidates: { temporalFacts: [], characterUpdates: [], hookUpdates: [], summary: "" },
+      currentTruth,
+    })).toThrow(/codexSeeded=true|readModel not provided/);
+  });
+});
 
 describe('coerceDeltaEnums', () => {
   it('no-op on already-valid delta', () => {
