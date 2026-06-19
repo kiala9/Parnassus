@@ -35,6 +35,7 @@ import type {
   PipelineComposerContextEvent,
   PredicateKeywordProposal,
   PredicateKeywordProposalStatus,
+  OutlineDocument,
   ResolvedRoute,
   RuntimeState,
   RuntimeStateDelta,
@@ -311,6 +312,7 @@ export class Pipeline {
   private readonly bookId: string;
   private readonly styleBaselineStore: StyleBaselineStore | undefined;
   private readonly codexStore: CodexStore | undefined;
+  private outlineDocument: OutlineDocument | undefined;
   private readonly archiveStore: ArchiveStore;
   private state: RuntimeState;
   private routeOverride: PipelineRouteOverride | undefined = undefined;
@@ -1108,15 +1110,20 @@ export class Pipeline {
     return this.state;
   }
 
+  setOutlineDocument(doc: OutlineDocument | undefined): void {
+    this.outlineDocument = doc;
+  }
+
   private codexEntries(): readonly CodexEntry[] {
     return this.codexStore?.list() ?? [];
   }
 
   private narrativeReadModelFor(state: RuntimeState): NarrativeReadModel {
     const codexEntries = this.codexStore?.list();
+    const outlineInput = this.outlineDocument ? { outlineDocument: this.outlineDocument } : {};
     return codexEntries
-      ? buildNarrativeReadModel({ state, codexEntries })
-      : buildNarrativeReadModel({ state });
+      ? buildNarrativeReadModel({ state, codexEntries, ...outlineInput })
+      : buildNarrativeReadModel({ state, ...outlineInput });
   }
 
   /**
