@@ -405,3 +405,61 @@
   color: var(--brand-hover);
 }
 .tm-var-save-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ── BookBindingTab ─────────────────────────────────────────── */
+.tm-bind-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tm-bind-empty {
+  padding: 20px;
+  font: 400 12px var(--font-sans);
+  color: var(--text-4);
+}
+.tm-bind-error {
+  padding: 8px 10px;
+  font: 400 12px var(--font-sans);
+  color: var(--accent-red);
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.18);
+  border-radius: var(--r-sm);
+}
+.tm-bind-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tm-bind-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  transition: background var(--t-fast);
+}
+.tm-bind-row:hover { background: var(--surface-hover); }
+.tm-bind-check {
+  flex-shrink: 0;
+}
+.tm-bind-book-icon {
+  color: var(--text-4);
+  flex-shrink: 0;
+}
+.tm-bind-title {
+  font: 500 12px var(--font-sans);
+  color: var(--text-1);
+  flex-shrink: 0;
+}
+.tm-bind-path {
+  font: 400 10px var(--font-mono);
+  color: var(--text-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-left: auto;
+}

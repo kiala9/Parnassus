@@ -4,6 +4,7 @@ import type { PromptTemplate } from '../../../../shared/ipc-contract'
 import { IconChevronDown, IconChevronRight, IconEdit, IconFileText, IconHistory, IconLibrary, IconSearch } from '../icons'
 import { RevisionHistoryTab } from './RevisionHistoryTab'
 import { VariablesEditorTab } from './VariablesEditorTab'
+import { BookBindingTab } from './BookBindingTab'
 import './template-manager.css'
 
 type GroupId = 'bundled' | 'editor' | 'custom'
@@ -160,9 +161,13 @@ export function SettingsTemplateManagerPage() {
                 />
               )}
               {activeTab === 'binding' && (
-                <div data-testid="tm-tab-binding" className="tm-tab-placeholder">
-                  {/* BookBindingTab wired in T5 */}
-                </div>
+                <BookBindingTab
+                  promptId={active.id}
+                  books={ctx.books}
+                  bindings={ctx.bindings}
+                  onSetBinding={ctx.setBinding}
+                  onRemoveBinding={ctx.removeBinding}
+                />
               )}
             </div>
           </>

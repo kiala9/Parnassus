@@ -106,7 +106,8 @@ describe('SettingsTemplateManagerPage', () => {
   it('switches to binding tab on click', () => {
     render(<SettingsTemplateManagerPage />)
     fireEvent.click(screen.getByText(/书绑定/))
-    expect(screen.getByTestId('tm-tab-binding')).toBeTruthy()
+    // BookBindingTab is rendered (wired in T5)
+    expect(document.querySelector('.tm-bind-root, .tm-bind-empty')).toBeTruthy()
   })
 
   it('shows loading state', () => {
