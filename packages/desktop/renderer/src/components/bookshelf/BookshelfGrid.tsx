@@ -9,6 +9,7 @@ export interface BookshelfGridProps {
   onOpenBook: (entry: BookshelfEntry) => void
   onToggleFavorite: (entryId: string, current: boolean) => void
   onRemove: (entryId: string) => void
+  onUpdateSynopsis: (entryId: string, synopsis: string) => Promise<void>
 }
 
 const SORT_LABELS: Record<BookshelfSortKey, string> = {
@@ -40,7 +41,7 @@ function filterEntries(entries: BookshelfEntry[], query: string, favOnly: boolea
   )
 }
 
-export function BookshelfGrid({ entries, onOpenBook, onToggleFavorite, onRemove }: BookshelfGridProps) {
+export function BookshelfGrid({ entries, onOpenBook, onToggleFavorite, onRemove, onUpdateSynopsis }: BookshelfGridProps) {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<BookshelfSortKey>('lastOpenedAt')
   const [favOnly, setFavOnly] = useState(false)
@@ -112,6 +113,7 @@ export function BookshelfGrid({ entries, onOpenBook, onToggleFavorite, onRemove 
                 onOpen={onOpenBook}
                 onToggleFavorite={onToggleFavorite}
                 onRemove={onRemove}
+                onUpdateSynopsis={onUpdateSynopsis}
               />
             </div>
           ))}

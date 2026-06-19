@@ -38,7 +38,7 @@ describe('BookshelfCard', () => {
         entry={baseEntry()}
         onOpen={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     expect(screen.getByText('剑来')).toBeTruthy()
@@ -53,7 +53,7 @@ describe('BookshelfCard', () => {
         entry={baseEntry()}
         onOpen={onOpen}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     fireEvent.click(screen.getByText('打开'))
@@ -66,7 +66,7 @@ describe('BookshelfCard', () => {
         entry={baseEntry({ status: 'missing' })}
         onOpen={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     expect(screen.getByText('文件夹不存在')).toBeTruthy()
@@ -94,7 +94,7 @@ describe('BookshelfCard', () => {
         entry={baseEntry({ favorite: true })}
         onOpen={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     expect(screen.getByRole('button', { name: '取消收藏' }).getAttribute('aria-pressed')).toBe('true')
@@ -106,7 +106,7 @@ describe('BookshelfCard', () => {
         entry={baseEntry({ hasBookBible: true })}
         onOpen={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     expect(screen.getByText('设定')).toBeTruthy()
@@ -118,7 +118,7 @@ describe('BookshelfCard', () => {
         entry={baseEntry({ hasCodex: true })}
         onOpen={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     expect(screen.getByText('秘典')).toBeTruthy()
@@ -130,7 +130,7 @@ describe('BookshelfCard', () => {
         entry={baseEntry({ totalChapters: 30, targetChapters: 300 })}
         onOpen={vi.fn()}
         onToggleFavorite={vi.fn()}
-        onRemove={vi.fn()}
+        onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
     expect(screen.getByText('CH·30/300')).toBeTruthy()

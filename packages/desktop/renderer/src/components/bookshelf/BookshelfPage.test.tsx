@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { BookshelfPage } from './BookshelfPage'
+import type { BookshelfEntry } from '@muses/writing-contracts'
+
+const entry = (id: string, title: string): BookshelfEntry => ({
+  entryId: id,
+  bookId: `b-${id}`,
+  path: `/tmp/${id}`,
+  title,
+  genre: '玄幻',
+  platform: '起点',
+  targetChapters: 300,
+  chapterWordCount: 2000,
+  createdAt: '2026-01-01T00:00:00Z',
+  favorite: false,
+  tags: [],
+  lastOpenedAt: '2026-06-01T00:00:00Z',
+  lastModifiedAt: '2026-06-01T00:00:00Z',
+  totalChapters: 10,
+  totalWords: 20000,
+  hasBookBible: false,
+  hasCodex: false,
+  currentChapter: 10,
+  status: 'available',
+})
+
+beforeEach(() => {
+  ;(window as unknown as { muses: unknown }).muses = {
+    bookshelf: {
+      list: vi.fn().mockResolvedValue([entry('a', '剑来'), entry('b', '遮天')]),
+      updateMeta: vi.fn(),
+      updateSynopsis: vi.fn(),
+      remove: vi.fn().mockResolvedValue(undefined),
+      discover: vi.fn().mockResolvedValue([]),
+      import: vi.fn(),
+      onBookshelfUpdated: vi.fn().mockReturnValue(() => {}),
+    },
+    book: {
+      getCurrent: vi.fn().mockResolvedValue(null),
+      listRecent: vi.fn().mockResolvedValue([]),
+      open: vi.fn(),
+      create: vi.fn(),
+      close: vi.fn(),
+    },
+    dialog: { pickFolder: vi.fn().mockResolvedValue({ path: null }) },
+    events: {
+      onBookChanged: vi.fn().mockReturnValue(() => {}),
+      onBookBibleFinalSet: vi.fn().mockReturnValue(() => {}),
+      onRunCompleted: vi.fn().mockReturnValue(() => {}),
+      onChapterSaved: vi.fn().mockReturnValue(() => {}),
+    },
+  } as never
+})
+
+afterEach(() => {
+  cleanup()
+  delete (window as unknown as { muses?: unknown }).muses
+})
+
+describe('BookshelfPage', () => {
+  it('renders page title', async () => {
+    render(<BookshelfPage onClose={vi.fn()} />)
+    expect(screen.getByText('书架')).toBeTruthy()
+  })
+
+  it('shows book entries from IPC', async () => {
+    render(<BookshelfPage onClose={vi.fn()} />)
+    await waitFor(() => expect(screen.getByText('剑来')).toBeTruthy())
+    expect(screen.getByText('遮天')).toBeTruthy()
+  })
+
+  it('renders bookshelf page container', () => {
+    render(<BookshelfPage onClose={vi.fn()} />)
+    expect(screen.getByTestId('bookshelf-page')).toBeTruthy()
+  })
+
+  it('onClose callback is wired to return button', async () => {
+    const onClose = vi.fn()
+    render(<BookshelfPage onClose={onClose} />)
+    const returnBtn = screen.getByLabelText('返回')
+    expect(returnBtn).toBeTruthy()
+    fireEvent.click(returnBtn)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('App bookshelf wiring', () => {
+  it('threads bookshelf view through both sidebar surfaces', () => {
+    const appSource = readFileSync(__dirname + '/../../App.tsx', 'utf-8')
+    expect(appSource).toContain("activeView === 'bookshelf'")
+    expect(appSource).toMatch(/<BookshelfPage\s+onClose=\{\(\) => setActiveView\('workshop'\)\}/)
+    expect(appSource).toMatch(/<SidebarContent[\s\S]*onOpenBookshelf=\{\(\) => setActiveView\('bookshelf'\)\}/)
+    expect(appSource).toMatch(/<SidebarPeekPortal[\s\S]*onOpenBookshelf=\{\(\) => setActiveView\('bookshelf'\)\}/)
+  })
+})

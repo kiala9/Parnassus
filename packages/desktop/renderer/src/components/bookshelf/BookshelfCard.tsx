@@ -1,12 +1,14 @@
 import type { CSSProperties } from 'react'
 import { IconAlertTriangle, IconBook, IconStar, IconTrash } from '../icons'
 import type { BookshelfEntry } from '@muses/writing-contracts'
+import { SynopsisEditCell } from './SynopsisEditCell'
 
 export interface BookshelfCardProps {
   entry: BookshelfEntry
   onOpen: (entry: BookshelfEntry) => void
   onToggleFavorite: (entryId: string, current: boolean) => void
   onRemove: (entryId: string) => void
+  onUpdateSynopsis: (entryId: string, synopsis: string) => Promise<void>
 }
 
 function accentToCssColor(accent?: string): string {
@@ -20,7 +22,7 @@ function progressPercent(entry: BookshelfEntry): number {
   return Math.min(100, Math.round((entry.totalChapters / entry.targetChapters) * 100))
 }
 
-export function BookshelfCard({ entry, onOpen, onToggleFavorite, onRemove }: BookshelfCardProps) {
+export function BookshelfCard({ entry, onOpen, onToggleFavorite, onRemove, onUpdateSynopsis }: BookshelfCardProps) {
   const isMissing = entry.status === 'missing'
   const accent = accentToCssColor(entry.coverAccent)
   const pct = progressPercent(entry)
@@ -58,6 +60,13 @@ export function BookshelfCard({ entry, onOpen, onToggleFavorite, onRemove }: Boo
         <div className="bsc-meta-row">
           <span className="bsc-chip">{entry.genre}</span>
           <span className="bsc-chip">{entry.platform}</span>
+        </div>
+
+        <div className="bsc-synopsis-row" onClick={(e) => e.stopPropagation()}>
+          <SynopsisEditCell
+            synopsis={entry.synopsis}
+            onSave={(text) => onUpdateSynopsis(entry.entryId, text)}
+          />
         </div>
 
         {/* Stat badges */}

@@ -12,6 +12,7 @@ import { GlobalSearchModal } from './components/overlays/GlobalSearchModal'
 import { AddToDialoguePopup } from './components/overlays/AddToDialoguePopup'
 import { BookPickerModal } from './components/book/BookPickerModal'
 import { AdoptToBookModal } from './components/book/AdoptToBookModal'
+import { BookshelfPage } from './components/bookshelf/BookshelfPage'
 import { EditorTabsProvider } from './hooks/use-editor-tabs'
 import { RunTabsProvider } from './hooks/use-run-tabs'
 import { RightSidebarProvider } from './hooks/use-right-sidebar'
@@ -79,6 +80,7 @@ function AppContent() {
   const [bookPickerTab, setBookPickerTab] = useState<
     'recent' | 'new' | null
   >(null)
+  const [activeView, setActiveView] = useState<'workshop' | 'bookshelf'>('workshop')
   const [adoptingSession, setAdoptingSession] = useState<Session | null>(null)
   const [drawerVisible, setDrawerVisible] = useState(false)
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false)
@@ -170,6 +172,9 @@ function AppContent() {
       } else if (key === 'o') {
         e.preventDefault()
         setBookPickerTab('recent')
+      } else if (key === 'l') {
+        e.preventDefault()
+        setActiveView((v) => v === 'bookshelf' ? 'workshop' : 'bookshelf')
       }
     }
     window.addEventListener('keydown', onKey)
@@ -307,6 +312,7 @@ function AppContent() {
         onDelete={onSessionDelete}
         onTogglePin={onSessionTogglePin}
         onOpenSettings={() => openSettings()}
+        onOpenBookshelf={() => setActiveView('bookshelf')}
       />
       {showPeek && (
         <SidebarPeekPortal
@@ -320,39 +326,46 @@ function AppContent() {
           onDelete={onSessionDelete}
           onTogglePin={onSessionTogglePin}
           onOpenSettings={() => openSettings()}
+          onOpenBookshelf={() => setActiveView('bookshelf')}
         />
       )}
-      <CanvasView
-        activeSessionId={activeTabId}
-        onToggleRightSidebar={() => setRightOpen((o) => !o)}
-        isRightSidebarVisible={rightOpen}
-        onTogglePipeline={handleTogglePipeline}
-        isPipelineOpen={drawerVisible || notificationCenterOpen}
-        isRoutingOpen={routingOpen}
-        onToggleRouting={() =>
-          setRoutingOpen((v) => {
-            const next = !v
-            if (next) {
-              setDrawerVisible(false)
-              setNotificationCenterOpen(false)
-            }
-            return next
-          })
-        }
-        onBeginChapter={(
-          chapter,
-          tag,
-          metadata?: ChatMessageMetadata,
-        ) => void begin(chapter, tag, metadata)}
-        runInFlight={runInFlight}
-        stagedRuns={stagedRuns}
-        onTakeoverStagedRun={(chapter) => void handleTakeoverStagedRun(chapter)}
-        onOpenBookPicker={() => setBookPickerTab('recent')}
-        onOpenNewBookWizard={() => setBookPickerTab('new')}
-        onOpenSettings={() => openSettings()}
-        noActiveSessionProps={noActiveSessionProps}
-        onAdopt={(session) => setAdoptingSession(session)}
-      />
+      {activeView === 'bookshelf' ? (
+        <div className="bookshelf-page">
+          <BookshelfPage onClose={() => setActiveView('workshop')} />
+        </div>
+      ) : (
+        <CanvasView
+          activeSessionId={activeTabId}
+          onToggleRightSidebar={() => setRightOpen((o) => !o)}
+          isRightSidebarVisible={rightOpen}
+          onTogglePipeline={handleTogglePipeline}
+          isPipelineOpen={drawerVisible || notificationCenterOpen}
+          isRoutingOpen={routingOpen}
+          onToggleRouting={() =>
+            setRoutingOpen((v) => {
+              const next = !v
+              if (next) {
+                setDrawerVisible(false)
+                setNotificationCenterOpen(false)
+              }
+              return next
+            })
+          }
+          onBeginChapter={(
+            chapter,
+            tag,
+            metadata?: ChatMessageMetadata,
+          ) => void begin(chapter, tag, metadata)}
+          runInFlight={runInFlight}
+          stagedRuns={stagedRuns}
+          onTakeoverStagedRun={(chapter) => void handleTakeoverStagedRun(chapter)}
+          onOpenBookPicker={() => setBookPickerTab('recent')}
+          onOpenNewBookWizard={() => setBookPickerTab('new')}
+          onOpenSettings={() => openSettings()}
+          noActiveSessionProps={noActiveSessionProps}
+          onAdopt={(session) => setAdoptingSession(session)}
+        />
+      )}
       <RightSidebar activeSessionId={activeTabId} />
       <AddToDialoguePopup
         onAddToDialog={() => window.getSelection()?.removeAllRanges()}

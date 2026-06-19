@@ -14,6 +14,7 @@ export interface SidebarPeekPortalProps {
   onDelete: (id: string) => Promise<void>
   onTogglePin: (id: string) => Promise<void> | void
   onOpenSettings: () => void
+  onOpenBookshelf?: () => void
 }
 
 export function SidebarPeekPortal({
@@ -27,6 +28,7 @@ export function SidebarPeekPortal({
   onDelete,
   onTogglePin,
   onOpenSettings,
+  onOpenBookshelf,
 }: SidebarPeekPortalProps) {
   const [visible, setVisible] = useState(false)
 
@@ -51,6 +53,7 @@ export function SidebarPeekPortal({
         onDelete={onDelete}
         onTogglePin={onTogglePin}
         onOpenSettings={onOpenSettings}
+        onOpenBookshelf={onOpenBookshelf}
       />
     </aside>,
     document.body,
