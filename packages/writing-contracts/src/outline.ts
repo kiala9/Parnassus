@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ChapterSummarySchema } from "./state.js";
 
 export const NodeTypeSchema = z.enum(["book", "volume", "chapter", "scene", "note"]);
 export type NodeType = z.infer<typeof NodeTypeSchema>;
@@ -131,6 +132,7 @@ export const OutlineNodeSchema = z.object({
   label: z.string().optional(),
   openingScore: GoldenThreeScoreSchema.optional(),
   selfCheck: ChapterSelfCheckSchema.optional(),
+  aiSummary: ChapterSummarySchema.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -353,6 +355,7 @@ const OutlineDocumentBaseSchema = z.object({
   proposalImpacts: z.record(z.string(), ProposalImpactSchema).default({}),
   codexLinks: z.record(z.string(), OutlineCodexLinkSchema).default({}),
   synopsisTemplates: z.record(z.string(), SynopsisTemplateSchema).default({}),
+  consolidationSummaries: z.array(ChapterSummarySchema).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

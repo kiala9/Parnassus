@@ -142,6 +142,44 @@ describe("outline contracts", () => {
     expect(proposal.usedContext).toEqual(expectedUsedContext);
   });
 
+
+
+  it("parses outline node aiSummary when present and keeps it optional", () => {
+    const withSummary = OutlineNodeSchema.parse({
+      ...makeNode({ id: "chapter-1", type: "chapter", title: "第一章" }),
+      aiSummary: {
+        chapter: 1,
+        title: "第一章",
+        characters: [],
+        events: "事件",
+        kind: "chapter",
+      },
+    });
+    expect(withSummary.aiSummary?.chapter).toBe(1);
+
+    const withoutSummary = OutlineNodeSchema.parse(
+      makeNode({ id: "chapter-2", type: "chapter", title: "第二章" }),
+    );
+    expect(withoutSummary.aiSummary).toBeUndefined();
+  });
+
+  it("parses document consolidationSummaries when present and keeps them optional", () => {
+    const withSummaries = OutlineDocumentSchema.parse(makeDoc({
+      consolidationSummaries: [{
+        chapter: 3,
+        title: "卷一总结",
+        characters: [],
+        events: "...",
+        kind: "consolidated",
+        coversRange: { start: 1, end: 3 },
+      }],
+    }));
+    expect(withSummaries.consolidationSummaries?.length).toBe(1);
+
+    const withoutSummaries = OutlineDocumentSchema.parse(makeDoc());
+    expect(withoutSummaries.consolidationSummaries).toBeUndefined();
+  });
+
   it("parses the base outline document with document defaults", () => {
     const document = OutlineDocumentSchema.parse({
       schemaVersion: 1,
