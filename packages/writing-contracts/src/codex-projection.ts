@@ -13,10 +13,10 @@ export const CHARACTER_FIELD_OWNERSHIP = {
   aliases: "codex",
   tags: "codex",
   contrastDetail: "codex",
-  currentLocation: "runtime",
-  currentState: "runtime",
-  knownInfo: "runtime",
-  unknownInfo: "runtime",
+  currentLocation: "codex",
+  currentState: "codex",
+  knownInfo: "codex",
+  unknownInfo: "codex",
 } as const satisfies Record<string, FieldOwner>;
 
 export const HOOK_FIELD_OWNERSHIP = {
@@ -29,7 +29,7 @@ export const HOOK_FIELD_OWNERSHIP = {
   promoted: "codex",
   coreHook: "codex",
   dependsOn: "codex",
-  status: "runtime",
-  lastAdvancedChapter: "runtime",
-  notes: "runtime",
+  status: "codex",
+  lastAdvancedChapter: "codex",
+  notes: "codex",
 } as const satisfies Record<string, FieldOwner>;

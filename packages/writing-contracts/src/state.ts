@@ -387,8 +387,11 @@ export const RuntimeStateSchema = z.object({
     bookRules: "",
     rawPendingHooks: "",
   }),
+  /** @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true. */
   characters: z.array(CharacterSchema),
+  /** @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true. */
   hooks: z.array(HookSchema),
+  /** @deprecated P8-5: migrated to OutlineDocument. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true. */
   summaries: z.array(ChapterSummarySchema),
 
   // Reserved for P2+ expansion. Kept as opaque records so they can be
@@ -432,6 +435,7 @@ export const RuntimeStateSchema = z.object({
   /**
    * PM-6: knowledge_state — secret & clue ledger (本格 fair-play). Optional/
    * default-[] so pre-PM-6 truth.json (incl. raw-cast hydrate) loads unchanged.
+   * @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true.
    */
   secrets: z.array(SecretSchema).default([]),
 

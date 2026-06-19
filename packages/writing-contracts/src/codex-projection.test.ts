@@ -18,10 +18,17 @@ describe("P8-2 field ownership maps", () => {
     expect(mapKeys).toEqual(schemaKeys);
   });
 
-  it("identity/depth are codex-owned; per-chapter dynamics are runtime-owned", () => {
+  it("migrated character and hook fields are codex-owned", () => {
     expect(CHARACTER_FIELD_OWNERSHIP.name).toBe("codex");
-    expect(CHARACTER_FIELD_OWNERSHIP.currentState).toBe("runtime");
+    expect(CHARACTER_FIELD_OWNERSHIP.currentLocation).toBe("codex");
+    expect(CHARACTER_FIELD_OWNERSHIP.currentState).toBe("codex");
+    expect(CHARACTER_FIELD_OWNERSHIP.knownInfo).toBe("codex");
+    expect(CHARACTER_FIELD_OWNERSHIP.unknownInfo).toBe("codex");
+
     expect(HOOK_FIELD_OWNERSHIP.description).toBe("codex");
-    expect(HOOK_FIELD_OWNERSHIP.status).toBe("runtime");
+    expect(HOOK_FIELD_OWNERSHIP.status).toBe("codex");
+    expect(HOOK_FIELD_OWNERSHIP.lastAdvancedChapter).toBe("codex");
+    expect(HOOK_FIELD_OWNERSHIP.notes).toBe("codex");
+    expect(Object.keys(HOOK_FIELD_OWNERSHIP)).not.toContain("hookStatus");
   });
 });
