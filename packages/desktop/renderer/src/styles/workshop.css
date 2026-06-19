@@ -63,9 +63,9 @@
   font: 600 12px/28px var(--font-sans);
   border: none;
   cursor: pointer;
-  color: #fff;
+  color: var(--text-on-accent);
   background: var(--brand);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.18);
+  box-shadow: 0 1px 3px color-mix(in srgb, black 30%, transparent), inset 0 1px 0 color-mix(in srgb, white 18%, transparent);
   transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .ow-topbar-btn-primary:hover {
@@ -128,7 +128,7 @@
 .ow-seg-btn.active {
   background: var(--color-panel);
   color: var(--brand);
-  box-shadow: 0 1px 2px rgba(0,0,0,0.12);
+  box-shadow: 0 1px 2px color-mix(in srgb, black 12%, transparent);
 }
 
 /* View deck */
@@ -260,11 +260,11 @@
 
 /* Glow states */
 .ow-ch-planned {
-  box-shadow: var(--shadow-sm), 0 0 12px rgba(168,162,158,0.15);
+  box-shadow: var(--shadow-sm), 0 0 12px color-mix(in srgb, var(--text-3) 15%, transparent);
   animation: ow-silver-pulse 3s ease-in-out infinite;
 }
 .ow-ch-certifiedOutline {
-  box-shadow: var(--shadow-sm), 0 0 14px rgba(225,112,104,0.2);
+  box-shadow: var(--shadow-sm), 0 0 14px color-mix(in srgb, var(--brand) 20%, transparent);
   animation: ow-orange-pulse 3s ease-in-out infinite;
 }
 .ow-ch-written {
@@ -272,18 +272,18 @@
 }
 .ow-ch-pinned {
   border-color: var(--brand) !important;
-  box-shadow: var(--shadow-sm), 0 0 16px rgba(225,112,104,0.25) !important;
+  box-shadow: var(--shadow-sm), 0 0 16px color-mix(in srgb, var(--brand) 25%, transparent) !important;
   z-index: 2;
 }
 .ow-ch-dimmed { opacity: 0.35; pointer-events: none; }
 
 @keyframes ow-silver-pulse {
-  0%, 100% { box-shadow: var(--shadow-sm), 0 0 12px rgba(168,162,158,0.1); }
-  50% { box-shadow: var(--shadow-sm), 0 0 18px rgba(168,162,158,0.25); }
+  0%, 100% { box-shadow: var(--shadow-sm), 0 0 12px color-mix(in srgb, var(--text-3) 10%, transparent); }
+  50% { box-shadow: var(--shadow-sm), 0 0 18px color-mix(in srgb, var(--text-3) 25%, transparent); }
 }
 @keyframes ow-orange-pulse {
-  0%, 100% { box-shadow: var(--shadow-sm), 0 0 14px rgba(225,112,104,0.15); }
-  50% { box-shadow: var(--shadow-sm), 0 0 22px rgba(225,112,104,0.35); }
+  0%, 100% { box-shadow: var(--shadow-sm), 0 0 14px color-mix(in srgb, var(--brand) 15%, transparent); }
+  50% { box-shadow: var(--shadow-sm), 0 0 22px color-mix(in srgb, var(--brand) 35%, transparent); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ow-ch-planned, .ow-ch-certifiedOutline { animation: none; }
@@ -400,24 +400,24 @@
   border: 1px dashed var(--border);
 }
 .ow-ch-review-badge.human_draft {
-  background: rgba(79, 183, 214, 0.08);
+  background: color-mix(in srgb, var(--ow-status-info) 8%, transparent);
   color: var(--ow-status-info);
-  border: 1px dashed rgba(79, 183, 214, 0.3);
+  border: 1px dashed color-mix(in srgb, var(--ow-status-info) 30%, transparent);
 }
 .ow-ch-review-badge.edited {
-  background: rgba(79, 183, 214, 0.12);
+  background: color-mix(in srgb, var(--ow-status-info) 12%, transparent);
   color: var(--ow-status-info);
-  border: 1px solid rgba(79, 183, 214, 0.3);
+  border: 1px solid color-mix(in srgb, var(--ow-status-info) 30%, transparent);
 }
 .ow-ch-review-badge.certified {
-  background: rgba(60, 180, 100, 0.12);
+  background: color-mix(in srgb, var(--ow-status-success) 12%, transparent);
   color: var(--ow-status-success);
-  border: 1px solid rgba(60, 180, 100, 0.3);
+  border: 1px solid color-mix(in srgb, var(--ow-status-success) 30%, transparent);
 }
 .ow-ch-review-badge.stale {
-  background: rgba(232, 154, 60, 0.12);
+  background: color-mix(in srgb, var(--ow-status-warning) 12%, transparent);
   color: var(--ow-status-warning);
-  border: 1px solid rgba(232, 154, 60, 0.3);
+  border: 1px solid color-mix(in srgb, var(--ow-status-warning) 30%, transparent);
 }
 
 /* Provenance bar */
@@ -550,7 +550,7 @@
 .ow-cert-btn.primary {
   background: var(--ow-status-success);
   border-color: var(--ow-status-success);
-  color: #fff;
+  color: var(--text-on-accent);
 }
 .ow-cert-btn.primary:hover { background: var(--ow-status-success-hover); }
 .ow-cert-gate {
@@ -563,8 +563,8 @@
   font: 500 11px/1.4 var(--font-sans);
   color: var(--ow-status-warning);
   padding: 8px 10px;
-  border: 1px solid rgba(232, 154, 60, 0.3);
-  background: rgba(232, 154, 60, 0.08);
+  border: 1px solid color-mix(in srgb, var(--ow-status-warning) 30%, transparent);
+  background: color-mix(in srgb, var(--ow-status-warning) 8%, transparent);
   border-radius: var(--r-sm);
   margin-bottom: 8px;
   display: flex;
@@ -675,7 +675,7 @@
   color: var(--brand);
   background: var(--surface-float);
   border: 1px solid color-mix(in srgb, var(--brand) 20%, var(--border-subtle));
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  box-shadow: 0 1px 3px color-mix(in srgb, black 5%, transparent);
   padding: 3px 8px;
   border-radius: var(--r-xs);
   position: absolute;
@@ -723,7 +723,7 @@
 .ow-ghost-btn.accept {
   background: var(--ow-status-success);
   border-color: var(--ow-status-success);
-  color: #fff;
+  color: var(--text-on-accent);
 }
 .ow-ghost-btn.accept:hover { background: var(--ow-status-success-hover); }
 .ow-ghost-btn.accept:disabled:hover {
@@ -1261,7 +1261,7 @@ button.ow-ai-spinner:hover {
 .ow-kb-act-primary {
   background: var(--brand);
   border-color: var(--brand);
-  color: #fff;
+  color: var(--text-on-accent);
 }
 .ow-kb-act-primary:hover { background: var(--brand-hover); }
 .ow-kb-act-icon {
@@ -1552,7 +1552,7 @@ button.ow-ai-spinner:hover {
   width: 20px;
   height: 20px;
   background: var(--ow-status-warning);
-  color: #fff;
+  color: var(--text-on-accent);
   border-radius: 50%;
   font: 600 11px/1 var(--font-sans);
   box-shadow: 0 0 0 2px var(--color-panel);

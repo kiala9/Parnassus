@@ -199,8 +199,8 @@
   padding: 10px 12px;
   font: 400 12px var(--font-sans);
   color: var(--accent-red);
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.18);
+  background: color-mix(in srgb, var(--accent-red) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-red) 18%, transparent);
   border-radius: var(--r-sm);
   margin-bottom: 8px;
 }
@@ -304,8 +304,8 @@
   padding: 8px 10px;
   font: 400 12px var(--font-sans);
   color: var(--accent-red);
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.18);
+  background: color-mix(in srgb, var(--accent-red) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-red) 18%, transparent);
   border-radius: var(--r-sm);
 }
 .tm-var-table {
@@ -426,8 +426,8 @@
   padding: 8px 10px;
   font: 400 12px var(--font-sans);
   color: var(--accent-red);
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.18);
+  background: color-mix(in srgb, var(--accent-red) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-red) 18%, transparent);
   border-radius: var(--r-sm);
 }
 .tm-bind-list {

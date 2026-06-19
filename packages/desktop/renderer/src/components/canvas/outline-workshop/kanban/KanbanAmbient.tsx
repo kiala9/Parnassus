@@ -13,9 +13,12 @@ export function KanbanAmbient() {
 
     const palette = (): string[] => {
       const style = getComputedStyle(document.documentElement)
-      return BLOB_VAR_NAMES
+      const blobColors = BLOB_VAR_NAMES
         .map((name) => style.getPropertyValue(name).trim())
         .filter((value): value is string => value.length > 0)
+      if (blobColors.length > 0) return blobColors
+      const brand = style.getPropertyValue('--brand').trim()
+      return brand ? [brand] : []
     }
 
     const pick = (): string => {

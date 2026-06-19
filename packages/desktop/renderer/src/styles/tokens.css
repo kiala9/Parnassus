@@ -75,6 +75,7 @@
   --accent-amber:      #f59e0b;
   --accent-blue:       #3b82f6;
   --accent-green:      #10b981;
+  --text-on-accent:      #ffffff;
   --tab-bg-active:        rgba(255, 255, 255, 0.115);
   --tab-border-active:    rgba(255, 255, 255, 0.09);
   --tab-close-hover:      rgba(255, 255, 255, 0.14);
@@ -140,6 +141,7 @@
   --accent-amber:      #d97706;
   --accent-blue:       #2563eb;
   --accent-green:      #059669;
+  --text-on-accent:      #ffffff;
   /* Glass card surfaces (kanban-derived) */
   --glass-bg:         rgba(255, 255, 255, 0.40);
   --glass-bg-head:    rgba(255, 255, 255, 0.55);
