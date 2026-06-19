@@ -10,7 +10,7 @@ const charEntry: CodexEntry = {
   id: "codex:character:lin", kind: "character", name: "林", version: 1,
   aliases: [], tags: [], status: "active", links: [], source: "manual",
   legacyKeys: ["characters/lin"], createdAt: "t", updatedAt: "t",
-  data: { role: "protagonist" },
+  data: { role: "protagonist", knownInfo: [], unknownInfo: [] },
 };
 
 beforeEach(() => {
