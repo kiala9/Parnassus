@@ -7,7 +7,7 @@ import { BeginChapterButton } from './BeginChapterButton'
 afterEach(cleanup)
 
 vi.mock('../../hooks/use-book', () => ({
-  useBook: () => ({ current: { currentChapter: 4 } }),
+  useBook: () => ({ current: { bookId: 'book-current', currentChapter: 4 } }),
 }))
 vi.mock('../../hooks/use-providers', () => ({
   useProviders: () => ({ hasActive: true }),
@@ -38,6 +38,24 @@ describe('BeginChapterButton', () => {
     )
     // default chapter is currentChapter+1 = 5; staged is for 99
     expect(screen.getByText(/开始第/)).toBeInTheDocument()
+  })
+
+  it('shows 开始 when same-chapter staged run belongs to a different book', () => {
+    render(
+      <BeginChapterButton
+        onBegin={vi.fn()}
+        stagedRuns={[
+          {
+            runId: 'r1',
+            chapter: 5,
+            recoverable: true,
+            bookId: 'book-other',
+          } as never,
+        ]}
+      />,
+    )
+    expect(screen.getByText(/开始第 5 章/)).toBeInTheDocument()
+    expect(screen.queryByText(/继续第 5 章/)).not.toBeInTheDocument()
   })
 
   it('shows 继续 when same-chapter staged run is not recoverable', () => {

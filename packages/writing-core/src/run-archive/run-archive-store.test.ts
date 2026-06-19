@@ -35,6 +35,7 @@ describe("InMemoryRunArchiveStore", () => {
 
     const list = s.list();
     expect(list.map((e) => e.runId)).toEqual(["rB", "rA"]); // newest first
+    expect(list[0]?.bookId).toBe("b1");
     expect(s.readEvents("rA")).toHaveLength(1);
     expect(s.readMeta("rA").status).toBe("completed");
   });

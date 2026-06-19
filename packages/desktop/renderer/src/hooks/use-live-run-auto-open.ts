@@ -21,6 +21,7 @@ function toRunTabStatus(status: RunStatus): RunIndexEntry['status'] | null {
 
 export function useLiveRunAutoOpen(
   current: Pick<RunState, 'runId' | 'chapter' | 'status'>,
+  bookId: string,
 ): void {
   const { openRun, patchRun } = useRunTabsContext()
   const opened = useRef<Set<string>>(new Set())
@@ -33,11 +34,12 @@ export function useLiveRunAutoOpen(
     opened.current.add(current.runId)
     openRun({
       runId: current.runId,
+      bookId,
       chapter: current.chapter,
       startedAt: Date.now(),
       status,
     })
-  }, [current.chapter, current.runId, current.status, openRun])
+  }, [bookId, current.chapter, current.runId, current.status, openRun])
 
   useEffect(() => {
     if (!current.runId) return

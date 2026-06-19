@@ -105,13 +105,14 @@ function AppContent() {
   const stagedRuns = useMemo(
     () =>
       runs
-        .filter((run) => run.status === 'staged')
+        .filter((run) => run.status === 'staged' && run.bookId === currentBook?.bookId)
         .map((run) => ({
           runId: run.runId,
+          bookId: run.bookId,
           chapter: run.chapter,
           recoverable: run.staged?.recoverable ?? false,
         })),
-    [runs],
+    [currentBook?.bookId, runs],
   )
   const chapterRunInFlight =
     runState.status === 'running' ||
@@ -291,7 +292,7 @@ function AppContent() {
     <RightSidebarProvider>
     <EditorTabsProvider scope={scope}>
     <RunTabsProvider>
-    <LiveRunAutoOpenBridge state={runState} />
+    <LiveRunAutoOpenBridge state={runState} bookId={currentBook?.bookId ?? 'scratch'} />
     <div className="app-shell" style={shellStyle}>
       <AppTitleBar
         tabs={tabs}
@@ -446,7 +447,13 @@ function AppContent() {
   )
 }
 
-function LiveRunAutoOpenBridge({ state }: { state: Pick<RunState, 'runId' | 'chapter' | 'status'> }) {
-  useLiveRunAutoOpen(state)
+function LiveRunAutoOpenBridge({
+  state,
+  bookId,
+}: {
+  state: Pick<RunState, 'runId' | 'chapter' | 'status'>
+  bookId: string
+}) {
+  useLiveRunAutoOpen(state, bookId)
   return null
 }

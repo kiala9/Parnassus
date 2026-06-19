@@ -12,8 +12,8 @@ vi.mock('./boards/boards-flag.js', () => ({
   boardsTranscriptEnabled: vi.fn(() => false),
 }))
 
-const historyRun: RunIndexEntry = { runId: 'rH', chapter: 9, startedAt: 1, status: 'completed' }
-const stagedRun: RunIndexEntry = { runId: 'rS', chapter: 12, startedAt: 2, status: 'staged' }
+const historyRun: RunIndexEntry = { runId: 'rH', bookId: 'book-1', chapter: 9, startedAt: 1, status: 'completed' }
+const stagedRun: RunIndexEntry = { runId: 'rS', bookId: 'book-1', chapter: 12, startedAt: 2, status: 'staged' }
 
 function AutoOpenRun({ entry }: { entry: RunIndexEntry }) {
   const { openRun } = useRunTabsContext()

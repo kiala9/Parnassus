@@ -29,6 +29,7 @@ const TAG_OPTIONS: ReadonlyArray<ChipSelectOption<ChapterTagLite>> = TAGS.map(
 
 export interface StagedChapterRun {
   runId: string
+  bookId?: string
   chapter: number
   recoverable: boolean
 }
@@ -69,7 +70,9 @@ export function BeginChapterButton({
     setChapter(defaultChapter)
   }, [defaultChapter])
 
-  const stagedForChapter = stagedRuns?.filter((r) => r.chapter === chapter)
+  const stagedForChapter = stagedRuns?.filter(
+    (r) => r.chapter === chapter && (r.bookId === undefined || r.bookId === current?.bookId),
+  )
   const latestStaged = stagedForChapter?.[0]
   const isResume = !!latestStaged && !pipelineRunning
 

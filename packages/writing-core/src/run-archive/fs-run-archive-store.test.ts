@@ -62,6 +62,7 @@ describe("FsRunArchiveStore", () => {
     s.beginRun(meta({ runId: "rB", startedAt: 2000 }));
     s.finalizeRun(meta({ runId: "rB", startedAt: 2000, status: "completed" }));
     expect(s.list().map((e) => e.runId)).toEqual(["rB", "rA"]);
+    expect(s.list()[0]?.bookId).toBe("b1");
   });
 
   it("includes staged recoverability in the run index", () => {

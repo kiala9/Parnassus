@@ -142,6 +142,7 @@ export class InMemoryRunArchiveStore implements RunArchiveStore {
       .sort((a, b) => b.startedAt - a.startedAt)
       .map((m) => ({
         runId: m.runId,
+        bookId: m.bookId,
         chapter: m.chapter,
         startedAt: m.startedAt,
         status: m.status,

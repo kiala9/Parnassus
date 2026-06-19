@@ -346,6 +346,7 @@ export type RunMeta = z.infer<typeof RunMetaSchema>;
 
 export const RunIndexEntrySchema = z.object({
   runId: z.string(),
+  bookId: z.string(),
   chapter: z.number().int().nonnegative(),
   startedAt: z.number().int().nonnegative(),
   status: RunMetaSchema.shape.status,
