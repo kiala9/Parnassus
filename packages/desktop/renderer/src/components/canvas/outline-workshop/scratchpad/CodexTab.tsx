@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CodexEntry, CodexKind } from "@muses/writing-contracts";
 import { useCodex } from "../hooks/useCodex.js";
 import { CodexEntryModal } from "../CodexEntryModal.js";
@@ -17,16 +17,36 @@ const KIND_ORDER: CodexKind[] = ["character", "world_rule", "cheat", "glossary"]
 export function CodexTab({ bookId }: { bookId: string | null }) {
   const { entries, loading, seed } = useCodex(bookId);
   const [selected, setSelected] = useState<CodexEntry | null>(null);
+  const [seedError, setSeedError] = useState<string | null>(null);
   const seededBookRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    if (!bookId || loading || entries.length > 0) return;
+  const seedEmptyCodex = useCallback(() => {
+    if (!bookId) return;
     if (seededBookRef.current === bookId) return;
     seededBookRef.current = bookId;
-    void seed();
-  }, [bookId, entries.length, loading, seed]);
+    setSeedError(null);
+    void seed().catch((err: unknown) => {
+      if (seededBookRef.current === bookId) {
+        seededBookRef.current = null;
+      }
+      setSeedError(err instanceof Error ? err.message : String(err));
+    });
+  }, [bookId, seed]);
+
+  useEffect(() => {
+    if (loading || entries.length > 0) return;
+    seedEmptyCodex();
+  }, [entries.length, loading, seedEmptyCodex]);
 
   if (loading) return <div className="codex-tab codex-tab-loading">载入中…</div>;
+  if (seedError && entries.length === 0) {
+    return (
+      <div className="codex-tab codex-tab-empty">
+        <div>Codex 自动初始化失败</div>
+        <button type="button" onClick={seedEmptyCodex}>重试</button>
+      </div>
+    );
+  }
   if (entries.length === 0) {
     return <div className="codex-tab codex-tab-empty">暂无 Codex 词条</div>;
   }
