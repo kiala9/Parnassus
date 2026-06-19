@@ -1,19 +1,24 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { readdir, realpath, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
   BookshelfEntrySchema,
   BookshelfStoreShapeSchema,
   type BookshelfCachedStats,
+  type BookshelfDiscoveryCandidate,
   type BookshelfEntry,
+  type BookshelfImportResponse,
   type BookshelfStoreEntry,
   type BookshelfStoreShape,
 } from '@muses/writing-contracts'
@@ -82,6 +87,25 @@ export interface BookshelfStore {
     brief?: string
   }): { entryId: string }
   raw(): BookshelfStoreShape
+}
+
+export interface DiscoverOptions {
+  rootPath: string
+  maxDepth?: number
+  followSymlinks?: boolean
+  signal?: AbortSignal
+}
+
+interface ParsedBookMetadata {
+  bookId: string
+  title: string
+  genre: string
+  platform: string
+  targetChapters: number
+  chapterWordCount: number
+  synopsis?: string
+  legacyBrief?: string
+  createdAt: string
 }
 
 export function scanBookshelfStats(bookRoot: string): BookshelfCachedStats | null {
@@ -324,6 +348,97 @@ export function createBookshelfStore(options: BookshelfStoreOptions): BookshelfS
   }
 }
 
+export async function discoverBooks(
+  opts: DiscoverOptions,
+  store: BookshelfStore,
+): Promise<BookshelfDiscoveryCandidate[]> {
+  const maxDepth = opts.maxDepth ?? 3
+  const followSymlinks = opts.followSymlinks ?? false
+  const rootPath = path.resolve(opts.rootPath)
+  const candidates: BookshelfDiscoveryCandidate[] = []
+  const visited = new Set<string>()
+
+  async function walk(dir: string, depth: number): Promise<void> {
+    if (opts.signal?.aborted || depth > maxDepth) return
+    let realDir = dir
+    try {
+      if (followSymlinks) {
+        realDir = await realpath(dir)
+        if (visited.has(realDir)) return
+        visited.add(realDir)
+      } else if (lstatSync(dir).isSymbolicLink()) {
+        return
+      }
+    } catch {
+      return
+    }
+
+    const bookJsonPath = path.join(dir, SWARM_DIR, 'book.json')
+    if (existsSync(bookJsonPath)) {
+      candidates.push(candidateFromBookJson(bookJsonPath, store))
+    }
+    if (opts.signal?.aborted) return
+
+    let entries: string[]
+    try {
+      entries = await readdir(dir)
+    } catch {
+      return
+    }
+    if (opts.signal?.aborted) return
+
+    for (const name of entries) {
+      if (opts.signal?.aborted) return
+      if (name === SWARM_DIR) continue
+      const child = path.join(dir, name)
+      try {
+        const childStat = followSymlinks ? await stat(child) : lstatSync(child)
+        if (!childStat.isDirectory()) continue
+        if (!followSymlinks && lstatSync(child).isSymbolicLink()) continue
+        await walk(child, depth + 1)
+      } catch {
+        continue
+      }
+    }
+  }
+
+  await walk(rootPath, 0)
+  return candidates
+}
+
+export function importBooks(paths: string[], store: BookshelfStore): BookshelfImportResponse {
+  const imported: BookshelfEntry[] = []
+  const skipped: Array<{ path: string; reason: string }> = []
+
+  for (const inputPath of paths) {
+    const normalized = normalizeImportPath(inputPath)
+    if (normalized.status !== 'ok') {
+      skipped.push({ path: inputPath, reason: normalized.reason })
+      continue
+    }
+
+    const parsed = parseBookJsonLight(normalized.bookJsonPath)
+    if (!parsed.ok) {
+      skipped.push({ path: inputPath, reason: 'parse-error' })
+      continue
+    }
+
+    const result = store.upsert({
+      bookId: parsed.metadata.bookId,
+      path: normalized.bookRoot,
+      metadata: parsed.metadata,
+      cachedStats: scanBookshelfStats(normalized.bookRoot) ?? DEFAULT_STATS,
+      ...(parsed.metadata.createdAt !== undefined
+        ? { lastOpenedAt: parsed.metadata.createdAt }
+        : {}),
+    })
+    const entry = store.list().find((candidate) => candidate.entryId === result.entryId)
+    if (entry) imported.push(entry)
+  }
+
+  return { imported, skipped }
+}
+
 function isDirectory(filePath: string): boolean {
   try {
     return existsSync(filePath) && statSync(filePath).isDirectory()
@@ -365,4 +480,115 @@ function cloneShape(shape: BookshelfStoreShape): BookshelfStoreShape {
     entries: { ...shape.entries },
     discoveryRoots: [...shape.discoveryRoots],
   }
+}
+
+function candidateFromBookJson(
+  bookJsonPath: string,
+  store: BookshelfStore,
+): BookshelfDiscoveryCandidate {
+  const parsed = parseBookJsonLight(bookJsonPath)
+  if (!parsed.ok) {
+    return {
+      bookJsonPath,
+      alreadyIndexed: false,
+      status: 'parse-error',
+      errorDetail: parsed.error,
+    }
+  }
+
+  const bookRoot = bookRootFromBookJsonPath(bookJsonPath)
+  const byPath = store.findByPath(bookRoot)
+  if (byPath) {
+    return {
+      bookJsonPath,
+      alreadyIndexed: true,
+      status: 'ok',
+      metadata: parsed.metadata,
+    }
+  }
+
+  const duplicate = store.findAllByBookId(parsed.metadata.bookId)[0]
+  return {
+    bookJsonPath,
+    alreadyIndexed: false,
+    status: duplicate ? 'duplicate' : 'ok',
+    ...(duplicate ? { duplicateOf: duplicate.entryId } : {}),
+    metadata: parsed.metadata,
+  }
+}
+
+function parseBookJsonLight(
+  bookJsonPath: string,
+): { ok: true; metadata: ParsedBookMetadata } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(readFileSync(bookJsonPath, 'utf-8')) as Record<string, unknown>
+    const bookId = requireString(parsed, 'bookId')
+    const title = requireString(parsed, 'bookTitle')
+    const genre = requireString(parsed, 'genre')
+    const platform = requireString(parsed, 'platform')
+    const targetChapters = requirePositiveNumber(parsed, 'targetChapters')
+    const chapterWordCount = requirePositiveNumber(parsed, 'chapterWordCount')
+    const metadata: ParsedBookMetadata = {
+      bookId,
+      title,
+      genre,
+      platform,
+      targetChapters,
+      chapterWordCount,
+      createdAt: typeof parsed['createdAt'] === 'string'
+        ? parsed['createdAt']
+        : bookJsonMtime(bookRootFromBookJsonPath(bookJsonPath)) ?? new Date().toISOString(),
+    }
+    if (typeof parsed['synopsis'] === 'string') metadata.synopsis = parsed['synopsis']
+    if (typeof parsed['brief'] === 'string') metadata.legacyBrief = parsed['brief']
+    return { ok: true, metadata }
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
+    return {
+      ok: false,
+      error: `invalid book.json: ${message}`,
+    }
+  }
+}
+
+function requireString(record: Record<string, unknown>, key: string): string {
+  const value = record[key]
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error(`invalid book.json: ${key}`)
+  }
+  return value
+}
+
+function requirePositiveNumber(record: Record<string, unknown>, key: string): number {
+  const value = record[key]
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`invalid book.json: ${key}`)
+  }
+  return value
+}
+
+function normalizeImportPath(
+  inputPath: string,
+): { status: 'ok'; bookJsonPath: string; bookRoot: string } | { status: 'skip'; reason: string } {
+  if (!existsSync(inputPath)) return { status: 'skip', reason: 'not-found' }
+  try {
+    const inputStat = statSync(inputPath)
+    const bookJsonPath = inputStat.isDirectory()
+      ? path.join(inputPath, SWARM_DIR, 'book.json')
+      : inputPath
+    if (!existsSync(bookJsonPath)) {
+      return { status: 'skip', reason: 'missing-book-json' }
+    }
+    return {
+      status: 'ok',
+      bookJsonPath,
+      bookRoot: bookRootFromBookJsonPath(bookJsonPath),
+    }
+  } catch {
+    return { status: 'skip', reason: 'not-found' }
+  }
+}
+
+function bookRootFromBookJsonPath(bookJsonPath: string): string {
+  return path.resolve(path.dirname(path.dirname(bookJsonPath)))
 }

@@ -1,9 +1,11 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -168,6 +170,221 @@ describe('scanBookshelfStats', () => {
 
     expect(stats).not.toBeNull()
     expect('currentPhase' in stats!).toBe(false)
+  })
+})
+
+describe('discoverBooks and importBooks', () => {
+  it('discovers book.json files recursively without mutating the store', async () => {
+    const { discoverBooks } = await import('./bookshelf-store')
+    const store = await createStore()
+    const bookA = makeBookRoot('bookA', { bookId: 'book-a', bookTitle: 'A' })
+    const bookBParent = mkdirp('sub')
+    const bookB = path.join(bookBParent, 'bookB')
+    mkdirSync(bookB, { recursive: true })
+    mkdirSync(path.join(bookB, '.swarm'), { recursive: true })
+    writeFileSync(
+      path.join(bookB, '.swarm', 'book.json'),
+      `${JSON.stringify({
+        bookId: 'book-b',
+        bookTitle: 'B',
+        genre: '都市',
+        platform: '番茄',
+        targetChapters: 100,
+        chapterWordCount: 1800,
+        createdAt: '2026-02-01T00:00:00.000Z',
+      }, null, 2)}\n`,
+      'utf-8',
+    )
+    const before = store.raw()
+
+    const found = await discoverBooks({ rootPath: tmpRoot, maxDepth: 3 }, store)
+
+    expect(found.map((c) => c.bookJsonPath).sort()).toEqual([
+      path.join(bookA, '.swarm', 'book.json'),
+      path.join(bookB, '.swarm', 'book.json'),
+    ].sort())
+    expect(found.every((c) => c.status === 'ok')).toBe(true)
+    expect(found.every((c) => c.alreadyIndexed === false)).toBe(true)
+    expect(store.raw()).toEqual(before)
+  })
+
+  it('respects maxDepth while discovering', async () => {
+    const { discoverBooks } = await import('./bookshelf-store')
+    const store = await createStore()
+    makeBookRoot('bookA', { bookId: 'book-a' })
+    const nested = path.join(mkdirp('sub'), 'bookB')
+    mkdirSync(path.join(nested, '.swarm'), { recursive: true })
+    writeFileSync(
+      path.join(nested, '.swarm', 'book.json'),
+      `${JSON.stringify({
+        bookId: 'book-b',
+        bookTitle: 'B',
+        genre: '都市',
+        platform: '番茄',
+        targetChapters: 100,
+        chapterWordCount: 1800,
+      })}\n`,
+      'utf-8',
+    )
+
+    const found = await discoverBooks({ rootPath: tmpRoot, maxDepth: 1 }, store)
+
+    expect(found.map((c) => c.metadata?.bookId)).toEqual(['book-a'])
+  })
+
+  it('reports parse errors without metadata', async () => {
+    const { discoverBooks } = await import('./bookshelf-store')
+    const store = await createStore()
+    const badRoot = mkdirp('bad', '.swarm')
+    writeFileSync(path.join(badRoot, 'book.json'), '{bad', 'utf-8')
+
+    const found = await discoverBooks({ rootPath: tmpRoot, maxDepth: 2 }, store)
+
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({
+      status: 'parse-error',
+      alreadyIndexed: false,
+    })
+    expect(found[0]?.metadata).toBeUndefined()
+    expect(found[0]?.errorDetail).toContain('invalid book.json')
+  })
+
+  it('marks indexed candidates by path and duplicate bookId by different path', async () => {
+    const { discoverBooks } = await import('./bookshelf-store')
+    const store = await createStore()
+    const indexedRoot = makeBookRoot('indexed', { bookId: 'book-1' })
+    const duplicateRoot = makeBookRoot('duplicate', { bookId: 'book-1' })
+    const { entryId } = store.upsert({
+      bookId: 'book-1',
+      path: indexedRoot,
+      metadata: {
+        title: 'Indexed',
+        genre: '玄幻',
+        platform: '起点',
+        targetChapters: 300,
+        chapterWordCount: 2000,
+      },
+    })
+
+    const found = await discoverBooks({ rootPath: tmpRoot, maxDepth: 2 }, store)
+
+    expect(found.find((c) => c.bookJsonPath.includes('indexed'))).toMatchObject({
+      alreadyIndexed: true,
+      status: 'ok',
+    })
+    expect(found.find((c) => c.bookJsonPath.includes('duplicate'))).toMatchObject({
+      alreadyIndexed: false,
+      status: 'duplicate',
+      duplicateOf: entryId,
+    })
+    expect(duplicateRoot).toContain('duplicate')
+  })
+
+  it('skips symlink directories by default and follows them when requested', async () => {
+    const { discoverBooks } = await import('./bookshelf-store')
+    const store = await createStore()
+    const targetRoot = makeBookRoot('target', { bookId: 'book-target' })
+    const linkRoot = path.join(tmpRoot, 'linked')
+    symlinkSync(targetRoot, linkRoot, 'dir')
+    expect(lstatSync(linkRoot).isSymbolicLink()).toBe(true)
+
+    const skipped = await discoverBooks({ rootPath: linkRoot, maxDepth: 2 }, store)
+    const followed = await discoverBooks({
+      rootPath: linkRoot,
+      maxDepth: 2,
+      followSymlinks: true,
+    }, store)
+
+    expect(skipped).toEqual([])
+    expect(followed).toHaveLength(1)
+    expect(followed[0]?.metadata?.bookId).toBe('book-target')
+  })
+
+  it('returns partial results when the signal is already aborted', async () => {
+    const { discoverBooks } = await import('./bookshelf-store')
+    const store = await createStore()
+    makeBookRoot('bookA', { bookId: 'book-a' })
+    const controller = new AbortController()
+    controller.abort()
+
+    const found = await discoverBooks({
+      rootPath: tmpRoot,
+      maxDepth: 3,
+      signal: controller.signal,
+    }, store)
+
+    expect(found).toEqual([])
+  })
+
+  it('imports from book root path and stores cached stats', async () => {
+    const { importBooks } = await import('./bookshelf-store')
+    const store = await createStore()
+    const bookRoot = makeBookRoot('one', {
+      bookId: 'book-1',
+      bookTitle: 'One',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    })
+    const ch = mkdirp('one', '.swarm', 'chapters', '0001')
+    writeFileSync(path.join(ch, 'text.md'), 'abc', 'utf-8')
+
+    const result = importBooks([bookRoot], store)
+
+    expect(result.skipped).toEqual([])
+    expect(result.imported).toHaveLength(1)
+    expect(result.imported[0]).toMatchObject({
+      bookId: 'book-1',
+      title: 'One',
+      totalChapters: 1,
+      totalWords: 3,
+    })
+    expect(store.findByPath(bookRoot)?.lastOpenedAt).toBe('2026-01-01T00:00:00.000Z')
+  })
+
+  it('imports directly from a book.json file path', async () => {
+    const { importBooks } = await import('./bookshelf-store')
+    const store = await createStore()
+    const bookRoot = makeBookRoot('one', { bookId: 'book-1' })
+    const bookJsonPath = path.join(bookRoot, '.swarm', 'book.json')
+
+    const result = importBooks([bookJsonPath], store)
+
+    expect(result.imported).toHaveLength(1)
+    expect(store.findByPath(bookRoot)?.bookId).toBe('book-1')
+  })
+
+  it('skips missing paths, missing book.json, and parse errors during import', async () => {
+    const { importBooks } = await import('./bookshelf-store')
+    const store = await createStore()
+    const emptyDir = mkdirp('empty')
+    const badRoot = mkdirp('bad', '.swarm')
+    writeFileSync(path.join(badRoot, 'book.json'), '{bad', 'utf-8')
+
+    const result = importBooks([
+      path.join(tmpRoot, 'missing'),
+      emptyDir,
+      path.dirname(badRoot),
+    ], store)
+
+    expect(result.imported).toEqual([])
+    expect(result.skipped).toEqual([
+      { path: path.join(tmpRoot, 'missing'), reason: 'not-found' },
+      { path: emptyDir, reason: 'missing-book-json' },
+      { path: path.dirname(badRoot), reason: 'parse-error' },
+    ])
+  })
+
+  it('does not mark imported books as opened on repeated import', async () => {
+    const { importBooks } = await import('./bookshelf-store')
+    const store = await createStore()
+    const bookRoot = makeBookRoot('one', {
+      bookId: 'book-1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    })
+
+    importBooks([bookRoot], store)
+    importBooks([bookRoot], store)
+
+    expect(store.findByPath(bookRoot)?.lastOpenedAt).toBe('2026-01-01T00:00:00.000Z')
   })
 })
 

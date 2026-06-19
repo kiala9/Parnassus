@@ -142,4 +142,25 @@ describe("Bookshelf contracts", () => {
     expect(parsed.metadata).toBeUndefined();
     expect(parsed.status).toBe("parse-error");
   });
+
+  it("allows duplicate discovery candidates", () => {
+    const parsed = BookshelfDiscoveryCandidateSchema.parse({
+      bookJsonPath: "/books/copy/.swarm/book.json",
+      alreadyIndexed: false,
+      status: "duplicate",
+      duplicateOf: "entry-1",
+      metadata: {
+        bookId: "book-1",
+        title: "副本",
+        genre: "玄幻",
+        platform: "qidian",
+        targetChapters: 120,
+        chapterWordCount: 3000,
+        createdAt: "2026-06-19T00:00:00.000Z",
+      },
+    });
+
+    expect(parsed.status).toBe("duplicate");
+    expect(parsed.duplicateOf).toBe("entry-1");
+  });
 });

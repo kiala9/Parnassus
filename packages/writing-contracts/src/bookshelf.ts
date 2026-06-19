@@ -61,7 +61,8 @@ export type BookshelfEntry = z.infer<typeof BookshelfEntrySchema>;
 export const BookshelfDiscoveryCandidateSchema = z.object({
   bookJsonPath: z.string(),
   alreadyIndexed: z.boolean(),
-  status: z.enum(["ok", "parse-error", "unsupported"]),
+  status: z.enum(["ok", "parse-error", "unsupported", "duplicate"]),
+  duplicateOf: z.string().optional(),
   errorDetail: z.string().optional(),
   metadata: z.object({
     bookId: z.string(),
