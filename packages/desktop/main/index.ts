@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { wireEventBridge } from './ipc/event-bridge'
 import { wireBookHandlers } from './ipc/book-handlers'
 import { wireBookshelfHandlers } from './ipc/bookshelf-handlers'
+import { wirePromptBindingHandlers } from './ipc/prompt-binding-handlers'
 import { wireSessionHandlers, makeBroadcast } from './ipc/session-handlers'
 import { wireUiStateHandlers } from './ipc/ui-state-handlers'
 import { wirePipelineHandlers } from './ipc/pipeline-handlers'
@@ -22,6 +23,7 @@ import { wireDialogHandlers } from './ipc/dialog-handlers'
 import { wireShellHandlers } from './ipc/shell-handlers'
 import { wirePromptsHandlers } from './ipc/prompts-handlers'
 import { createPromptTemplateStore } from './prompts/prompt-template-store'
+import { createPromptBindingStore } from './prompts/prompt-binding-store'
 import { wireEditorPromptHandlers } from './ipc/editor-prompt-handlers'
 import { wireSkillsHandlers } from './ipc/skills-handlers'
 import { wireOauthHandlers } from './ipc/oauth-handlers'
@@ -330,6 +332,13 @@ void app.whenReady().then(async () => {
   })
   migrateRecentsToBookshelf(bookStore, bookshelfStore)
   wireBookshelfHandlers({ store: bookshelfStore })
+  const promptBindingStore = createPromptBindingStore({
+    storePath: join(app.getPath('userData'), 'prompt-bindings.json'),
+  })
+  wirePromptBindingHandlers({
+    store: promptBindingStore,
+    bookshelfStore,
+  })
   const promptUserDataDir = app.getPath('userData')
   const promptsRoot = join(promptUserDataDir, 'prompts')
   await wirePromptsHandlers({

@@ -275,6 +275,13 @@ declare global {
           cb: (payload: RendererEvents['event:bookshelf-updated']) => void,
         ) => () => void
       }
+      promptBinding: {
+        list: () => Promise<IpcResponse['prompt-binding:list']>
+        set: (
+          input: IpcRequest['prompt-binding:set'],
+        ) => Promise<IpcResponse['prompt-binding:set']>
+        remove: (entryId: string) => Promise<IpcResponse['prompt-binding:remove']>
+      }
       skills: {
         list: () => Promise<IpcResponse['skills:list']>
         get: (name: string) => Promise<IpcResponse['skills:get']>

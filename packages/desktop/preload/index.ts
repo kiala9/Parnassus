@@ -522,6 +522,18 @@ const api = {
       cb: (payload: RendererEvents['event:bookshelf-updated']) => void,
     ): (() => void) => subscribe('event:bookshelf-updated', cb),
   },
+  promptBinding: {
+    list: (): Promise<IpcResponse['prompt-binding:list']> =>
+      ipcRenderer.invoke('prompt-binding:list'),
+    set: (
+      input: IpcRequest['prompt-binding:set'],
+    ): Promise<IpcResponse['prompt-binding:set']> =>
+      ipcRenderer.invoke('prompt-binding:set', input),
+    remove: (entryId: string): Promise<IpcResponse['prompt-binding:remove']> =>
+      ipcRenderer.invoke('prompt-binding:remove', {
+        entryId,
+      } satisfies IpcRequest['prompt-binding:remove']),
+  },
   editorPrompt: {
     assemble: (
       req: IpcRequest['editor-prompt:assemble'],
