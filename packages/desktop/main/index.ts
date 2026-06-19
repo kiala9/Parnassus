@@ -43,6 +43,7 @@ import { PRESET_CATALOG } from './providers/preset-catalog'
 import { getModels } from '@earendil-works/pi-ai'
 import type { ModelEntry } from '../shared/ipc-contract'
 import { PipelineHost } from './pipeline-host'
+import { resolveOutlineAgentRoute } from './outline-agent-route'
 import { AgentRegistry, type AgentContext } from '@muses/writing-core'
 import { OutlinerAgent } from '@muses/writing-agents'
 import type { DraftProposal, RuntimeState } from '@muses/writing-contracts'
@@ -250,10 +251,6 @@ void app.whenReady().then(async () => {
       return []
     },
     runAgent: async (name, bookId, input, signal) => {
-      const def = providerStore.getDefaultLLM()
-      if (!def) {
-        throw new Error('outline:run-outliner: no active provider configured')
-      }
       const runtime = pipelineHost.buildAgentRuntime(pipelineHost.bus)
       const ctx: AgentContext = {
         runtime,
@@ -261,15 +258,7 @@ void app.whenReady().then(async () => {
         bookId,
         chapter: 0,
         stage: 'idle',
-        route: {
-          matched: false,
-          provider: def.provider.id,
-          model: def.model.slug,
-          temperature: def.provider.temperature,
-          ...(def.provider.maxTokens !== undefined
-            ? { maxTokens: def.provider.maxTokens }
-            : {}),
-        },
+        route: resolveOutlineAgentRoute(providerStore),
         ...(signal ? { signal } : {}),
       }
       const handler = outlineAgentRegistry.require(name)
