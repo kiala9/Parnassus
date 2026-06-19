@@ -3,6 +3,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
@@ -13,9 +14,17 @@ import {
   type PromptTemplateSidecar,
   type PromptVariable,
 } from '@muses/writing-contracts'
+import type { Prompt } from '../../shared/ipc-contract'
 
 export interface PromptTemplateStoreOptions {
   sidecarPath: string
+  promptsRoot: string
+}
+
+export interface PromptTemplateProjection extends Prompt {
+  revision: number
+  variables: PromptVariable[]
+  updatedAt: string
 }
 
 export interface PromptTemplateStore {
@@ -30,6 +39,11 @@ export interface PromptTemplateStore {
   clear(promptId: string): void
   readRevisions(promptId: string): PromptRevision[]
   getRevisionBody(promptId: string, revision: number): string | null
+  projectTemplates(prompts: Prompt[]): PromptTemplateProjection[]
+  onUpdate(promptId: string, oldBody: string, newBody: string): void
+  onAddCustom(promptId: string, body: string): void
+  onDeleteCustom(promptId: string): void
+  onReset(promptId: string): void
 }
 
 const DEFAULT_SIDECAR: PromptTemplateSidecar = {
@@ -154,6 +168,38 @@ export function createPromptTemplateStore(
     getRevisionBody(promptId, revision) {
       return this.readRevisions(promptId).find((r) => r.revision === revision)?.body ?? null
     },
+
+    projectTemplates(prompts) {
+      const sidecar = readSidecar()
+      return prompts.map((prompt) => {
+        const meta = sidecar.meta[prompt.id]
+        return {
+          ...prompt,
+          revision: meta?.revision ?? 1,
+          variables: meta?.variables ?? [],
+          updatedAt: meta?.updatedAt ?? promptMtime(options.promptsRoot, prompt.filePath),
+        }
+      })
+    },
+
+    onUpdate(promptId, oldBody, newBody) {
+      this.bumpRevision(promptId, newBody, {
+        trigger: 'auto',
+        baselineBody: oldBody,
+      })
+    },
+
+    onAddCustom(promptId, body) {
+      this.bumpRevision(promptId, body, { trigger: 'auto' })
+    },
+
+    onDeleteCustom(promptId) {
+      this.clear(promptId)
+    },
+
+    onReset(promptId) {
+      this.clear(promptId)
+    },
   }
 }
 
@@ -164,5 +210,13 @@ function cloneSidecar(shape: PromptTemplateSidecar): PromptTemplateSidecar {
     revisions: Object.fromEntries(
       Object.entries(shape.revisions).map(([key, revisions]) => [key, [...revisions]]),
     ),
+  }
+}
+
+function promptMtime(promptsRoot: string, filePath: string): string {
+  try {
+    return statSync(path.join(promptsRoot, filePath)).mtime.toISOString()
+  } catch {
+    return ''
   }
 }

@@ -4,18 +4,22 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Prompt } from '../../shared/ipc-contract'
 
 let tmpRoot: string
+let promptsRoot: string
 let sidecarPath: string
 
 beforeEach(() => {
   tmpRoot = mkdtempSync(path.join(tmpdir(), 'prompt-template-store-'))
-  sidecarPath = path.join(tmpRoot, 'prompts', '.template-meta.json')
+  promptsRoot = path.join(tmpRoot, 'prompts')
+  sidecarPath = path.join(promptsRoot, '.template-meta.json')
 })
 
 afterEach(() => {
@@ -24,7 +28,24 @@ afterEach(() => {
 
 async function createStore() {
   const { createPromptTemplateStore } = await import('./prompt-template-store')
-  return createPromptTemplateStore({ sidecarPath })
+  return createPromptTemplateStore({ sidecarPath, promptsRoot })
+}
+
+function writePromptFile(filePath: string, body = 'body'): string {
+  const absolutePath = path.join(promptsRoot, filePath)
+  mkdirSync(path.dirname(absolutePath), { recursive: true })
+  writeFileSync(absolutePath, body, 'utf-8')
+  return absolutePath
+}
+
+function makePrompt(id: string, filePath: string, body = `${id} body`): Prompt {
+  return {
+    id,
+    label: id,
+    kind: filePath.startsWith('custom/') ? 'custom' : 'bundled',
+    filePath,
+    body,
+  }
 }
 
 describe('PromptTemplateStore sidecar', () => {
@@ -207,5 +228,103 @@ describe('PromptTemplateStore sidecar', () => {
       meta: {},
       revisions: {},
     })
+  })
+})
+
+describe('PromptTemplateStore projection and mutation hooks', () => {
+  it('projects prompts with sidecar metadata and file-mtime fallback', async () => {
+    const store = await createStore()
+    const bundledAbs = writePromptFile('bundled/system-default.md')
+    const presetAbs = writePromptFile('editor-presets/expand.md')
+    writePromptFile('custom/custom-aa11bb22.md')
+    store.bumpRevision('custom-aa11bb22', 'custom v1', { trigger: 'auto' })
+    store.bumpRevision('custom-aa11bb22', 'custom v2', { trigger: 'manual' })
+    store.setVariables('custom-aa11bb22', [{ name: '选区', required: true }])
+
+    const projected = store.projectTemplates([
+      makePrompt('system-default', 'bundled/system-default.md'),
+      {
+        ...makePrompt('expand', 'editor-presets/expand.md'),
+        kind: 'editor-preset',
+      },
+      {
+        ...makePrompt('custom-aa11bb22', 'custom/custom-aa11bb22.md', 'custom body'),
+        kind: 'custom',
+      },
+    ])
+
+    expect(projected.find((p) => p.id === 'system-default')).toMatchObject({
+      revision: 1,
+      variables: [],
+      updatedAt: statSync(bundledAbs).mtime.toISOString(),
+    })
+    expect(projected.find((p) => p.id === 'expand')).toMatchObject({
+      revision: 1,
+      variables: [],
+      updatedAt: statSync(presetAbs).mtime.toISOString(),
+    })
+    expect(projected.find((p) => p.id === 'custom-aa11bb22')).toMatchObject({
+      revision: 2,
+      variables: [{ name: '选区', required: true }],
+    })
+    expect(store.readSidecar().meta['system-default']).toBeUndefined()
+  })
+
+  it('onUpdate snapshots old body then records new body on first existing prompt save', async () => {
+    const store = await createStore()
+
+    store.onUpdate('p1', 'old body', 'new body')
+
+    expect(store.getMeta('p1').revision).toBe(2)
+    expect(store.readRevisions('p1').map((r) => ({
+      revision: r.revision,
+      body: r.body,
+    }))).toEqual([
+      { revision: 1, body: 'old body' },
+      { revision: 2, body: 'new body' },
+    ])
+  })
+
+  it('onUpdate bumps existing sidecar revisions without a second baseline snapshot', async () => {
+    const store = await createStore()
+
+    store.onUpdate('p1', 'old body', 'new body')
+    store.onUpdate('p1', 'new body', 'newer body')
+
+    expect(store.getMeta('p1').revision).toBe(3)
+    expect(store.readRevisions('p1').map((r) => ({
+      revision: r.revision,
+      body: r.body,
+    }))).toEqual([
+      { revision: 1, body: 'old body' },
+      { revision: 2, body: 'new body' },
+      { revision: 3, body: 'newer body' },
+    ])
+  })
+
+  it('onAddCustom creates revision 1 with the birth body', async () => {
+    const store = await createStore()
+
+    store.onAddCustom('p2', 'birth body')
+
+    expect(store.getMeta('p2').revision).toBe(1)
+    expect(store.readRevisions('p2').map((r) => ({
+      revision: r.revision,
+      body: r.body,
+    }))).toEqual([{ revision: 1, body: 'birth body' }])
+  })
+
+  it('onDeleteCustom and onReset clear sidecar state', async () => {
+    const store = await createStore()
+    store.onUpdate('p1', 'old body', 'new body')
+    store.onAddCustom('p2', 'birth body')
+
+    store.onDeleteCustom('p1')
+    store.onReset('p2')
+
+    expect(store.getMeta('p1')).toEqual({ revision: 1, variables: [], updatedAt: '' })
+    expect(store.readRevisions('p1')).toEqual([])
+    expect(store.getMeta('p2')).toEqual({ revision: 1, variables: [], updatedAt: '' })
+    expect(store.readRevisions('p2')).toEqual([])
   })
 })
