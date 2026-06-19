@@ -73,7 +73,7 @@ export function resolveSecrets(
   if (state.codexSeeded) {
     throw new Error("resolveSecrets: codexSeeded=true but readModel not provided (D1 fail loud)");
   }
-  return state.secrets;
+  return state.secrets ?? [];
 }
 
 export function resolveSummaries(

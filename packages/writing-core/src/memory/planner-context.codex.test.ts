@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { CodexEntry, RuntimeState } from "@muses/writing-contracts";
 import { emptyRuntimeState } from "@muses/writing-contracts";
 import { buildPlannerContext } from "./planner-context.js";
+import { buildNarrativeReadModel } from "./read-model.js";
 
 const LEGACY_ROLES = [
   "---ROLE---",
@@ -75,10 +76,13 @@ describe("buildPlannerContext codex integration", () => {
   });
 
   it("uses codex roles after seeding without legacy double-injection", () => {
+    const state = stateWith({ codexSeeded: true });
+    const codex = [character("林烬", "冷面热心")];
     const slots = buildPlannerContext(
-      stateWith({ codexSeeded: true }),
+      state,
       5,
-      [character("林烬", "冷面热心")],
+      codex,
+      buildNarrativeReadModel({ state, codexEntries: codex }),
     );
 
     expect(slots.protagonistState).toContain("冷面热心");
@@ -86,10 +90,13 @@ describe("buildPlannerContext codex integration", () => {
   });
 
   it("reveal-gates codex constraints by planned chapter, not worldClock.currentChapter", () => {
+    const state = stateWith({ codexSeeded: true, worldClock: { currentChapter: 1 } });
+    const codex = [worldRule(5)];
     const slots = buildPlannerContext(
-      stateWith({ codexSeeded: true, worldClock: { currentChapter: 1 } }),
+      state,
       5,
-      [worldRule(5)],
+      codex,
+      buildNarrativeReadModel({ state, codexEntries: codex }),
     );
 
     expect(slots.codexConstraints).toContain("不得越化境");

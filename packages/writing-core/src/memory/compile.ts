@@ -9,6 +9,7 @@ import type {
   RuntimeState, TemporalFact,
 } from "@muses/writing-contracts";
 import { retrieve, type RankedFact, type RerankWeights } from "./retrieval.js";
+import { resolveChars, resolveHooks, resolveSummaries, type NarrativeReadModel } from "./read-model.js";
 import { deriveFactMeta } from "./importance.js";
 import { isCodexRevealed } from "../codex/codex-select.js";
 
@@ -31,6 +32,7 @@ export interface CompileContextInput {
   codex?: readonly CodexEntry[];
   /** Caller-selected entry ids, e.g. live-character matches or outline links. */
   codexSelectIds?: readonly string[];
+  readModel?: NarrativeReadModel;
 }
 
 const DEFAULT_BUDGET = 6000;
@@ -101,7 +103,7 @@ function buildLongTerm(inp: CompileContextInput): ContextItem[] {
   const bookRules = bb.bookRules ?? "";
   if (storyFrame.trim()) out.push(item("long_term", "bible", "bible/storyFrame", "长期锚：故事框架", storyFrame, 1000));
   if (bookRules.trim()) out.push(item("long_term", "bible", "bible/bookRules", "长期锚：世界规则", bookRules, 990));
-  for (const s of inp.state.summaries ?? []) {
+  for (const s of resolveSummaries(inp.readModel, inp.state)) {
     if (s.kind === "consolidated") {
       out.push(item("long_term", "summary", `summary/${s.chapter}`, "长期锚：卷摘要", s.events, 900));
     }
@@ -110,6 +112,7 @@ function buildLongTerm(inp: CompileContextInput): ContextItem[] {
     { atChapter: inp.atChapter, purpose: "context_compile", predicateClasses: ["world_rule", "character_core"], temporalScope: "live_only", limit: inp.longTermFactLimit ?? 12 },
     inp.state,
     inp.retrieveWeights,
+    inp.readModel,
   );
   for (const r of ranked) {
     const category = deriveFactMeta(r.fact).category;
@@ -124,14 +127,14 @@ const ACTIVE_HOOK_STATUSES = new Set(["planted", "progressing", "pressured", "ne
 function buildRecent(inp: CompileContextInput): ContextItem[] {
   const out: ContextItem[] = [];
   const recentN = inp.recentSummaryCount ?? 5;
-  const chapterSummaries = (inp.state.summaries ?? [])
+  const chapterSummaries = resolveSummaries(inp.readModel, inp.state)
     .filter((s) => s.kind === "chapter" && s.chapter < inp.atChapter)
     .sort((a, b) => b.chapter - a.chapter)
     .slice(0, recentN);
   for (const s of chapterSummaries) {
     out.push(item("recent", "summary", `summary/${s.chapter}`, `近期摘要：第 ${s.chapter} 章`, s.events, 700));
   }
-  for (const h of inp.state.hooks ?? []) {
+  for (const h of resolveHooks(inp.readModel, inp.state)) {
     if (!ACTIVE_HOOK_STATUSES.has(h.status)) continue;
     const since = inp.atChapter - h.lastAdvancedChapter;
     const reason = `活跃伏笔：${h.status}，距上次推进 ${since} 章`;
@@ -143,7 +146,7 @@ function buildRecent(inp: CompileContextInput): ContextItem[] {
 function planEntityIds(inp: CompileContextInput): string[] {
   const body = inp.plan.body;
   const ids: string[] = [];
-  for (const c of inp.state.characters ?? []) {
+  for (const c of resolveChars(inp.readModel, inp.state)) {
     if (body.includes(c.name) || (c.aliases ?? []).some((a) => a.length > 1 && body.includes(a))) ids.push(c.id);
   }
   return ids;
@@ -157,13 +160,14 @@ function buildQuery(inp: CompileContextInput, excludeFactIds: Set<string>): Cont
     { atChapter: inp.atChapter, purpose: "write_chapter", entityIds, keywords, temporalScope: "live_only", limit: inp.queryFactLimit ?? 15 },
     inp.state,
     inp.retrieveWeights,
+    inp.readModel,
   );
   for (const r of ranked) {
     if (excludeFactIds.has(r.fact.id)) continue; // dedup vs L1
     out.push(item("query", "fact", r.fact.id, r.explanation, factExcerpt(r.fact), 500));
   }
   // relevant characters: those resolved from the plan
-  for (const c of inp.state.characters ?? []) {
+  for (const c of resolveChars(inp.readModel, inp.state)) {
     if (entityIds.includes(c.id)) {
       const desc = c.currentState ? `${c.name}：${c.currentState}` : c.name;
       out.push(item("query", "character", `character/${c.id}`, "查询相关角色", desc, 480));

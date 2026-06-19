@@ -6,6 +6,7 @@ import {
 import { shouldUseLegacyRoles } from "../codex/roles-source.js";
 import { isCodexRevealed } from "../codex/codex-select.js";
 import { extractSection, parseRoles, protagonistName } from "./bible.js";
+import { resolveChars, resolveHooks, resolveSummaries, type NarrativeReadModel } from "./read-model.js";
 
 export interface PlannerContextSlots {
   arcFocus?: string;
@@ -23,6 +24,7 @@ export function buildPlannerContext(
   state: RuntimeState,
   chapter: number,
   codex?: readonly CodexEntry[],
+  readModel?: NarrativeReadModel,
 ): PlannerContextSlots {
   const slots: PlannerContextSlots = {};
   const bb = (state as { bookBible?: Partial<RuntimeState["bookBible"]> }).bookBible ?? {};
@@ -38,7 +40,11 @@ export function buildPlannerContext(
     : renderCodexRolesForPlanner(revealedCodex);
   const proto = protagonistName(bb.bookRules ?? "");
   const protoRole = roles.find((role) => role.name === proto) ?? roles.find((role) => role.tier === "major");
-  const protoChar = (state.characters ?? []).find((character) =>
+  const characters = resolveChars(readModel, state);
+  const summaries = resolveSummaries(readModel, state);
+  const hooks = resolveHooks(readModel, state);
+
+  const protoChar = characters.find((character) =>
     character.role === "protagonist"
     || (!!proto && character.name === proto)
     || (!!protoRole && character.name === protoRole.name),
@@ -53,7 +59,7 @@ export function buildPlannerContext(
   ].filter((part): part is string => !!part);
   if (protoParts.length) slots.protagonistState = protoParts.join("\n");
 
-  const recent = (state.summaries ?? [])
+  const recent = summaries
     .filter((summary) => summary.kind === "chapter" && summary.chapter < chapter)
     .sort((a, b) => b.chapter - a.chapter)
     .slice(0, 3);
@@ -63,7 +69,7 @@ export function buildPlannerContext(
       .join("\n");
   }
 
-  const activeHooks = (state.hooks ?? []).filter((hook) => ACTIVE_HOOK_STATUSES.has(hook.status));
+  const activeHooks = hooks.filter((hook) => ACTIVE_HOOK_STATUSES.has(hook.status));
   if (activeHooks.length) {
     slots.relevantThreads = activeHooks
       .map((hook) => `${hook.id}（${hook.status}）：${hook.description}`)

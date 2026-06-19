@@ -1,5 +1,6 @@
 import type { RuntimeState } from "@muses/writing-contracts";
 import { buildPlannerContext, type PlannerContextSlots } from "./planner-context.js";
+import type { NarrativeReadModel } from "./read-model.js";
 
 const RANGE_CAP = 12;
 
@@ -41,10 +42,11 @@ export function buildPlannerInput(
   state: RuntimeState,
   chapter: number,
   opts: BuildPlannerInputOpts = {},
+  readModel?: NarrativeReadModel,
 ): PlannerInputLike {
   return {
     chapterNumber: chapter,
-    ...buildPlannerContext(state, chapter),
+    ...buildPlannerContext(state, chapter, undefined, readModel),
     ...(opts.brief ? { userContext: opts.brief } : {}),
     ...(opts.previousChapterExcerpt
       ? { previousChapterExcerpt: opts.previousChapterExcerpt }
