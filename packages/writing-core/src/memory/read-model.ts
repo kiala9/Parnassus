@@ -3,10 +3,12 @@ import type {
   Character,
   CodexEntry,
   Hook,
+  OutlineDocument,
   RuntimeState,
   Secret,
 } from "@muses/writing-contracts";
 import { projectCodexToRuntimeState } from "../codex/project.js";
+import { readOutlineSummaries } from "../outline/summary-backfill.js";
 
 export interface NarrativeReadModel {
   characters: Character[];
@@ -18,6 +20,16 @@ export interface NarrativeReadModel {
 export interface BuildReadModelInput {
   state: RuntimeState;
   codexEntries?: readonly CodexEntry[];
+  outlineDocument?: OutlineDocument;
+}
+
+
+function resolveSummarySource(state: RuntimeState, outlineDocument?: OutlineDocument): ChapterSummary[] {
+  if (outlineDocument) {
+    const outlineSummaries = readOutlineSummaries(outlineDocument);
+    if (outlineSummaries.length > 0) return outlineSummaries;
+  }
+  return state.summaries;
 }
 
 export function buildNarrativeReadModel(input: BuildReadModelInput): NarrativeReadModel {
@@ -32,7 +44,7 @@ export function buildNarrativeReadModel(input: BuildReadModelInput): NarrativeRe
       characters: projected.characters,
       hooks: projected.hooks,
       secrets: projected.secrets,
-      summaries: input.state.summaries,
+      summaries: resolveSummarySource(input.state, input.outlineDocument),
     };
   }
   return {
