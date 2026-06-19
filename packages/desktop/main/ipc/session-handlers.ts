@@ -80,6 +80,7 @@ import { runOrchestratorTurn, type ConsentDecision } from './orchestrator-chat-l
 import { RunRecorder } from './run-recorder'
 import { PLANNING_RUN_PREFIX } from './runs-handlers'
 import { foldEditorAttachments } from '../sessions/fold-attachments'
+import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 
 type LooseGetModelForApi = (
   provider: string,
@@ -195,6 +196,7 @@ export interface SessionHandlersDeps {
    * one would otherwise resolve, leaving all others with empty session lists).
    */
   resolveBookRoot?: (bookId: string) => string | null
+  outlineHandlers?: PipelineOutlineBridge
   /**
    * Side-channel for tests; in prod this is a webContents broadcast wrapper.
    */
@@ -223,6 +225,7 @@ interface RunStreamingChatTurnArgs {
   runtime: AgentRuntime
   toolsActive: boolean
   bookManager: BookManagerLike
+  outlineHandlers?: PipelineOutlineBridge
 }
 
 interface RunStreamingChatTurnResult {
@@ -348,7 +351,15 @@ async function runStreamingChatTurn(
             return { text: r.text }
           },
           dispatch: async (agent, input, onProgress) =>
-            dispatchStandalone(args.bookManager, agent, input, sessionId, abortController.signal, onProgress),
+            dispatchStandalone(
+              args.bookManager,
+              agent,
+              input,
+              sessionId,
+              abortController.signal,
+              onProgress,
+              args.outlineHandlers,
+            ),
           requestConsent: async (proposal) => {
             const call = {
               type: 'toolCall',
@@ -631,6 +642,7 @@ export class SessionHandlers {
       runtime,
       toolsActive,
       bookManager: this.deps.bookManager,
+      outlineHandlers: this.deps.outlineHandlers,
     })
     if (!result.userMsg) throw new Error(`User message vanished mid-append: ${session.id}`)
     return { userMsg: result.userMsg, assistantMsg: result.assistantMsg }
@@ -732,6 +744,7 @@ export class SessionHandlers {
       runtime,
       toolsActive,
       bookManager: this.deps.bookManager,
+      outlineHandlers: this.deps.outlineHandlers,
     })
     return { assistantMsg: result.assistantMsg }
   }
@@ -824,6 +837,7 @@ export class SessionHandlers {
       runtime,
       toolsActive,
       bookManager: this.deps.bookManager,
+      outlineHandlers: this.deps.outlineHandlers,
     })
     const updated = this.readEither(session.id)
     if (!updated) throw new Error(`Session vanished mid-edit append: ${session.id}`)
@@ -1132,6 +1146,7 @@ export async function dispatchStandalone(
   sessionId: string,
   chatSignal?: AbortSignal,
   onProgress?: (items: ToolCallChecklistItem[]) => void,
+  outlineHandlers?: PipelineOutlineBridge,
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   if (agent === 'recordDecision') {
     return executeDecision(bookManager, input, sessionId)
@@ -1169,6 +1184,11 @@ export async function dispatchStandalone(
       const failed: PlannerFailure[] = []
       const previews: string[] = []
       const stagedOutlines: StagedOutline[] = []
+      const currentForOutline = bookManager.getCurrent()
+      const outlineBookId = currentForOutline?.summary.bookId ?? bookId
+      const outlineDocument = outlineHandlers
+        ? await loadOutlineBridgeDocument(outlineHandlers, outlineBookId, 'session-plan')
+        : undefined
 
       // Per-chapter checklist streamed back to the consent card so it fills in
       // chapter-by-chapter (pending -> doing -> done) instead of flipping every
@@ -1190,7 +1210,11 @@ export async function dispatchStandalone(
         const current = bookManager.getCurrent()
         const wordBudget = current?.summary.chapterWordCount
         const readModel = current?.codexStore
-          ? buildNarrativeReadModel({ state, codexEntries: current.codexStore.list() })
+          ? buildNarrativeReadModel({
+              state,
+              codexEntries: current.codexStore.list(),
+              ...(outlineDocument ? { outlineDocument } : {}),
+            })
           : undefined
         const plannerInput = buildPlannerInput(
           state,

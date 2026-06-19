@@ -11,6 +11,12 @@ import {
   type AgentRuntimeResult,
   type AgentRuntimeStreamCallbacks,
 } from '@muses/writing-core'
+import {
+  emptyRuntimeState,
+  type ChapterSummary,
+  type CodexEntry,
+  type OutlineDocument,
+} from '@muses/writing-contracts'
 
 type IpcHandler = (event: unknown, input: unknown) => unknown | Promise<unknown>
 
@@ -94,6 +100,89 @@ function makeStreamingRuntime(input: {
         tokens: { prompt: 0, completion: 0 },
       }
     }),
+  }
+}
+
+function plannerCodexEntry(): CodexEntry {
+  return {
+    id: 'codex:character:ye',
+    kind: 'character',
+    name: '叶一',
+    version: 1,
+    aliases: [],
+    tags: [],
+    status: 'active',
+    links: [],
+    source: 'manual',
+    legacyKeys: ['characters/ye'],
+    createdAt: '2026-06-19T00:00:00.000Z',
+    updatedAt: '2026-06-19T00:00:00.000Z',
+    data: { role: 'protagonist', knownInfo: [], unknownInfo: [] },
+  }
+}
+
+function plannerSummary(chapter: number, title: string, events: string): ChapterSummary {
+  return { chapter, title, characters: [], events, kind: 'chapter' }
+}
+
+function plannerOutlineDoc(summary: ChapterSummary): OutlineDocument {
+  const now = '2026-06-19T00:00:00.000Z'
+  return {
+    schemaVersion: 1,
+    bookId: 'b1',
+    version: 0,
+    rootId: 'root',
+    nodes: {
+      root: {
+        id: 'root',
+        type: 'book',
+        version: 0,
+        title: 'Book',
+        synopsis: {
+          synopsisTemplate: 'volume-default',
+          summary: '',
+          beats: [],
+          constraints: { mustInclude: [], mustAvoid: [] },
+          reviewState: 'human_draft',
+        },
+        contentStatus: 'planned',
+        provenance: { source: 'human' },
+        children: ['ch-4'],
+        wordCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+      'ch-4': {
+        id: 'ch-4',
+        type: 'chapter',
+        version: 0,
+        title: 'Chapter 4',
+        synopsis: {
+          synopsisTemplate: 'chapter-default',
+          summary: '',
+          beats: [],
+          constraints: { mustInclude: [], mustAvoid: [] },
+          reviewState: 'human_draft',
+        },
+        contentStatus: 'planned',
+        provenance: { source: 'human' },
+        children: [],
+        pipelineChapter: summary.chapter,
+        wordCount: 0,
+        aiSummary: summary,
+        createdAt: now,
+        updatedAt: now,
+      },
+    },
+    plans: {},
+    certifications: {},
+    proposals: {},
+    transactionJournals: {},
+    proposalImpacts: {},
+    codexLinks: {},
+    synopsisTemplates: {},
+    createdAt: now,
+    updatedAt: now,
   }
 }
 
@@ -1157,6 +1246,57 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       | undefined
     expect(dispatchArg?.agent).toBe('planner')
     expect(dispatchArg?.input.wordBudget).toBe(2500)
+  })
+
+  it('uses outline summaries for codex-seeded standalone planner dispatch', async () => {
+    const planSpy = vi.fn().mockResolvedValue({
+      body: '## 当前任务\n推进。',
+      frontmatter: {
+        chapter: 5,
+        goal: 'g',
+        isGoldenOpening: false,
+        threadRefs: [],
+      },
+      rawResponse: 'raw',
+    })
+    const state = emptyRuntimeState()
+    state.codexSeeded = true
+    state.worldClock.currentChapter = 4
+    state.summaries = [plannerSummary(4, 'Legacy 4', 'legacy stale event')]
+    const outlineDoc = plannerOutlineDoc(plannerSummary(4, 'Outline 4', 'outline canonical event'))
+    const bookManager = {
+      getCurrent: () => ({
+        summary: { path: '/tmp/book', bookId: 'b1', chapterWordCount: 2500 },
+        codexStore: { list: () => [plannerCodexEntry()] },
+        pipeline: {
+          runtimeState: () => state,
+          applyStagedOutlineDelta: vi.fn((delta) => delta),
+          dispatchStandalone: planSpy,
+        },
+      }),
+    }
+    const outlineHandlers = {
+      load: vi.fn(async () => outlineDoc),
+      getLoadedDoc: vi.fn(() => outlineDoc),
+      persistBridgeUpdate: vi.fn(async () => {}),
+    }
+
+    const result = await dispatchStandalone(
+      bookManager as never,
+      'planner',
+      { chapterRange: '5' },
+      'session-id',
+      undefined,
+      undefined,
+      outlineHandlers,
+    )
+
+    expect(result.ok).toBe(true)
+    const dispatchArg = planSpy.mock.calls[0]?.[0] as
+      | { input: { recentSummaries?: string } }
+      | undefined
+    expect(dispatchArg?.input.recentSummaries).toContain('第4章：outline canonical event')
+    expect(dispatchArg?.input.recentSummaries).not.toContain('legacy stale event')
   })
 
   it('omits wordBudget when summary.chapterWordCount is missing or invalid', async () => {

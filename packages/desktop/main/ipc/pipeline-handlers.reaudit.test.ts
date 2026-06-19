@@ -16,6 +16,7 @@ import type {
   CandidateToken,
   ChapterSummary,
   CheckpointProductKind,
+  CodexEntry,
   ContinuityAuditReview,
   CpfSuppressionMask,
   RunMeta,
@@ -1398,6 +1399,7 @@ type FullChapterPipeline = {
   resetAfterAbort: ReturnType<typeof vi.fn>
   setRouteOverrideForRun: ReturnType<typeof vi.fn>
   setResumeContinuation: ReturnType<typeof vi.fn>
+  setOutlineDocument: ReturnType<typeof vi.fn>
   phase: ReturnType<typeof vi.fn>
   chapter: ReturnType<typeof vi.fn>
   isContinuityAuditDue: ReturnType<typeof vi.fn>
@@ -1592,6 +1594,7 @@ function makeFullChapterPipeline(options: {
   storyConflictDecisions?: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
   storyConflictWarnings?: ReadonlyArray<StoryConflictWarning>
   setResumeContinuation?: (partial: string | null) => void
+  setOutlineDocument?: (doc: OutlineDocument | undefined) => void
   sidecarGate?: {
     pendingAudit?: unknown
     pendingFailure?: unknown
@@ -1843,6 +1846,9 @@ function makeFullChapterPipeline(options: {
     setRouteOverrideForRun: vi.fn(),
     setResumeContinuation: vi.fn((partial: string | null) => {
       options.setResumeContinuation?.(partial)
+    }),
+    setOutlineDocument: vi.fn((doc: OutlineDocument | undefined) => {
+      options.setOutlineDocument?.(doc)
     }),
     resetAfterAbort: vi.fn(() => { phase = 'idle' }),
     rehydrateForRetry: vi.fn((input: { targetPhase: string }) => { transitionTo(input.targetPhase) }),
@@ -2207,6 +2213,30 @@ function outlineBridge(doc: OutlineDocument): {
   }
 }
 
+function codexCharacterEntry(): CodexEntry {
+  return {
+    id: 'codex:character:ye',
+    kind: 'character',
+    name: '叶一',
+    version: 1,
+    aliases: [],
+    tags: [],
+    status: 'active',
+    links: [],
+    source: 'manual',
+    legacyKeys: ['characters/ye'],
+    createdAt: '2026-06-19T00:00:00.000Z',
+    updatedAt: '2026-06-19T00:00:00.000Z',
+    data: {
+      role: 'protagonist',
+      currentState: '刚拿到铜牌，谨慎防备',
+      currentLocation: '柴山',
+      knownInfo: [],
+      unknownInfo: [],
+    },
+  }
+}
+
 async function registerFullChapterBook(
   bookId: string,
   root: string,
@@ -2216,6 +2246,7 @@ async function registerFullChapterBook(
     getLoadedDoc(bookId: string): OutlineDocument | undefined
     persistBridgeUpdate(bookId: string, doc: OutlineDocument, sender?: unknown): Promise<void>
   },
+  codexStore?: { list(): readonly CodexEntry[] },
 ): Promise<void> {
   registerPipelineHandlers(fakeIpcMain, {
     broadcast: fakeBroadcast,
@@ -2233,6 +2264,7 @@ async function registerFullChapterBook(
   vi.mocked(bookManager.getCurrent).mockReturnValue({
     summary: makeBookSummary(bookId, root),
     pipeline,
+    ...(codexStore ? { codexStore } : {}),
   } as never)
   vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)
   vi.mocked(bookManager.markRunInFlight).mockReset()
@@ -3443,6 +3475,82 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(plannerInputSeen.recentSummaries).not.toContain('第4章：第4章事件')
     expect(plannerInputSeen.relevantThreads).toContain('H-active（progressing）：旧矿路有人盯梢')
     expect(plannerInputSeen.recyclableHooks).toContain('H-stale：铜牌背面的裂纹')
+  })
+
+  it('injects outline summaries into codex-seeded full-run PlannerInput', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let plannerInputSeen: any = null
+    const runtimeState = {
+      ...nonBlankRuntimeState(),
+      codexSeeded: true,
+      worldClock: { currentChapter: 7 },
+      secrets: [],
+      summaries: [
+        { chapter: 7, title: 'Legacy 7', characters: [], events: 'legacy stale event', kind: 'chapter' },
+      ],
+    }
+    const outlineDoc = testOutlineDoc([7])
+    outlineDoc.nodes['ch-7'] = {
+      ...outlineDoc.nodes['ch-7']!,
+      aiSummary: {
+        chapter: 7,
+        title: 'Outline 7',
+        characters: [],
+        events: 'outline canonical event',
+        kind: 'chapter',
+      },
+    }
+    const bridge = outlineBridge(outlineDoc)
+    const setOutlineDocument = vi.fn()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      runtimeState: () => runtimeState,
+      setOutlineDocument,
+      plan: async (input) => {
+        plannerInputSeen = input
+        return { body: 'memo' }
+      },
+    })
+    const codexStore = { list: vi.fn(() => [codexCharacterEntry()]) }
+    await registerFullChapterBook(bookId, tmpRoot, pipeline, bridge.handlers, codexStore)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 8 }) as { runId: string }
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(setOutlineDocument).toHaveBeenCalledWith(outlineDoc)
+    expect(plannerInputSeen?.recentSummaries).toContain('第7章：outline canonical event')
+    expect(plannerInputSeen?.recentSummaries).not.toContain('legacy stale event')
+  })
+
+  it('clears cached pipeline outline document when begin-chapter outline load fails', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const setOutlineDocument = vi.fn()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      setOutlineDocument,
+      plan: async () => ({ body: 'memo' }),
+    })
+    const failingBridge = {
+      load: vi.fn(async () => {
+        throw new Error('outline missing')
+      }),
+      getLoadedDoc: vi.fn(() => undefined),
+      persistBridgeUpdate: vi.fn(async () => {}),
+    }
+    await registerFullChapterBook(bookId, tmpRoot, pipeline, failingBridge)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 8 }) as { runId: string }
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(setOutlineDocument).toHaveBeenCalledWith(undefined)
   })
 
   it('fresh run with a staged outline skips the planner via skipPlanning and uses the memo', async () => {

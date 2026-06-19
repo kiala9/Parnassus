@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { BrowserWindow, ipcMain } from 'electron'
-import type { WebContents } from 'electron'
 import type {
   EventBus,
   Pipeline,
@@ -88,6 +87,7 @@ import type {
 } from '@muses/writing-agents'
 import { buildResumePrefill, isReviseMode, trimToCleanBoundary } from '@muses/writing-agents'
 import { bookManager } from '../book/book-manager'
+import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 import { PipelineHost } from '../pipeline-host'
 import { providerStore } from '../providers/provider-store'
 import { computeDiffStats, checkHarness } from '../../shared/bookbible-diff'
@@ -200,12 +200,6 @@ interface PipelineHandlerDependencies {
   readonly outlineHandlers?: PipelineOutlineBridge
 }
 
-type PipelineOutlineBridge = {
-  load(bookId: string): Promise<OutlineDocument>
-  getLoadedDoc(bookId: string): OutlineDocument | undefined
-  persistBridgeUpdate(bookId: string, doc: OutlineDocument, sender?: WebContents): Promise<void>
-}
-
 interface PipelineInternals {
   readonly bus: EventBus
   readonly runArchiveStore: RunArchiveStore
@@ -290,20 +284,6 @@ function storyConflictDecisionsFromGateSurface(surface: unknown): StoryConflictD
       return typeof record.warningId === 'string' && record.action === 'accept-new'
     })
     .map((decision) => ({ ...decision }))
-}
-
-async function loadOutlineBridgeDocument(
-  bridge: PipelineOutlineBridge | undefined,
-  bookId: string,
-  context: string,
-): Promise<OutlineDocument | undefined> {
-  if (!bridge) return undefined
-  try {
-    return bridge.getLoadedDoc(bookId) ?? await bridge.load(bookId)
-  } catch (error) {
-    console.warn('[pipeline] outline bridge load failed:', { bookId, context, error })
-    return undefined
-  }
 }
 
 function countChapterTextCharacters(content: string): number {
@@ -3587,15 +3567,16 @@ export async function runFullChapter(
       ? pipeline.runtimeState().stagedOutlines?.find((outline) =>
           outline.chapter === input.chapter && outline.status === 'staged')
       : undefined
-    const outlineDoc = !resume && !staged
-      ? await loadOutlineBridgeDocument(
-          dependencies.outlineHandlers,
-          summary.bookId,
-          'begin-chapter',
-        )
-      : undefined
-    const outlinePlan = !resume && !staged && outlineDoc
-      ? discoverOutlinePlan(outlineDoc, input.chapter)
+    const outlineDocForReadModel = await loadOutlineBridgeDocument(
+      dependencies.outlineHandlers,
+      summary.bookId,
+      'begin-chapter-read-model',
+    )
+    callPipelineSync(() => {
+      pipeline.setOutlineDocument(outlineDocForReadModel)
+    })
+    const outlinePlan = !resume && !staged && outlineDocForReadModel
+      ? discoverOutlinePlan(outlineDocForReadModel, input.chapter)
       : undefined
     if (!staged && outlinePlan) {
       staged = outlinePlan.staged
@@ -3657,7 +3638,13 @@ export async function runFullChapter(
             const state = pipeline.runtimeState()
             const current = bookManager.getCurrent()
             const readModel = current?.codexStore
-              ? buildNarrativeReadModel({ state, codexEntries: current.codexStore.list() })
+              ? buildNarrativeReadModel({
+                  state,
+                  codexEntries: current.codexStore.list(),
+                  ...(outlineDocForReadModel
+                    ? { outlineDocument: outlineDocForReadModel }
+                    : {}),
+                })
               : undefined
             const plannerInput: PlannerInput = buildPlannerInput(
               state,
@@ -4487,6 +4474,9 @@ export async function runFullChapter(
             updatedOutlineDoc,
             win?.webContents,
           )
+          callPipelineSync(() => {
+            pipeline.setOutlineDocument(updatedOutlineDoc)
+          })
         } catch (error) {
           console.warn('[pipeline] outline bridge persist failed:', {
             bookId: summary.bookId,

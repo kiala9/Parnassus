@@ -402,6 +402,7 @@ void app.whenReady().then(async () => {
     },
     bookshelfStore,
     resolveBookRoot,
+    outlineHandlers,
   })
   wireUiStateHandlers({
     store: uiStateStore,
