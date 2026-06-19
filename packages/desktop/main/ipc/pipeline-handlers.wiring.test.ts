@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = readFileSync(join(here, 'pipeline-handlers.ts'), 'utf8')
+const outlineBridgeSource = readFileSync(join(here, 'outline-bridge-shared.ts'), 'utf8')
 
 describe('pipeline handler wiring', () => {
   it('registers drafts:read-attempt through the active book root', () => {
@@ -38,10 +39,12 @@ describe('pipeline handler wiring', () => {
   })
 
   it('loads outline docs and keeps approve-side outline persistence non-fatal', () => {
-    expect(source).toContain('load(bookId: string): Promise<OutlineDocument>')
-    expect(source).toContain('async function loadOutlineBridgeDocument')
-    expect(source).toContain("'begin-chapter'")
+    expect(source).toContain("from './outline-bridge-shared.js'")
+    expect(outlineBridgeSource).toContain('load(bookId: string): Promise<OutlineDocument>')
+    expect(outlineBridgeSource).toContain('async function loadOutlineBridgeDocument')
+    expect(source).toContain("'begin-chapter-read-model'")
     expect(source).toContain("'chapter-approve'")
+    expect(source).toContain('pipeline.setOutlineDocument(outlineDocForReadModel)')
     expect(source).toContain('countChapterTextCharacters(effectiveChapterText)')
     expect(source).toContain(".replace(/^#+\\s+/gm, '')")
     expect(source).toContain(".replace(/[\\s　]+/gu, '')")
