@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { executeReadTool } from './orchestrator-read-tools'
-import { emptyRuntimeState, type CodexEntry, type RuntimeState, type TemporalFact } from '@muses/writing-contracts'
+import { emptyRuntimeState, type ChapterSummary, type CodexEntry, type OutlineDocument, type RuntimeState, type TemporalFact } from '@muses/writing-contracts'
 
 function fact(o: Partial<TemporalFact> = {}): TemporalFact {
   return { id: 'f', subject: '林烬', predicate: '拥有', object: '黑钥匙', validFrom: 1, validUntil: null, sourceChapter: 1, provenance: 'extracted', confidence: 0.8, status: 'canonical', ...o }
@@ -25,6 +25,71 @@ function codexEntries(): CodexEntry[] {
   ] as CodexEntry[]
 }
 
+function summary(chapter: number, events: string): ChapterSummary {
+  return { chapter, title: `Chapter ${chapter}`, characters: [], events, kind: 'chapter' }
+}
+
+function outlineDocWithSummary(item: ChapterSummary): OutlineDocument {
+  const now = '2026-06-19T00:00:00.000Z'
+  return {
+    schemaVersion: 1,
+    bookId: 'b1',
+    version: 0,
+    rootId: 'root',
+    nodes: {
+      root: {
+        id: 'root',
+        type: 'book',
+        version: 0,
+        title: 'Book',
+        synopsis: {
+          synopsisTemplate: 'volume-default',
+          summary: '',
+          beats: [],
+          constraints: { mustInclude: [], mustAvoid: [] },
+          reviewState: 'human_draft',
+        },
+        contentStatus: 'planned',
+        provenance: { source: 'human' },
+        children: ['ch-4'],
+        wordCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+      'ch-4': {
+        id: 'ch-4',
+        type: 'chapter',
+        version: 0,
+        title: 'Chapter 4',
+        synopsis: {
+          synopsisTemplate: 'chapter-default',
+          summary: '',
+          beats: [],
+          constraints: { mustInclude: [], mustAvoid: [] },
+          reviewState: 'human_draft',
+        },
+        contentStatus: 'planned',
+        provenance: { source: 'human' },
+        children: [],
+        pipelineChapter: item.chapter,
+        wordCount: 0,
+        aiSummary: item,
+        createdAt: now,
+        updatedAt: now,
+      },
+    },
+    plans: {},
+    certifications: {},
+    proposals: {},
+    transactionJournals: {},
+    proposalImpacts: {},
+    codexLinks: {},
+    synopsisTemplates: {},
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
 describe('executeReadTool readModel routing', () => {
   it('uses codexEntries for hooks and secrets when codexSeeded=true', () => {
     const s = state({
@@ -43,6 +108,21 @@ describe('executeReadTool readModel routing', () => {
   it('fails loud when codexSeeded=true but codexEntries are missing', () => {
     const s = state({ codexSeeded: true })
     expect(() => executeReadTool('getSecrets', {}, { state: s, currentChapter: 9 })).toThrow(/codexSeeded=true|codexEntries|readModel/)
+  })
+
+  it('uses outline summaries for codex-seeded project context', () => {
+    const s = state({
+      codexSeeded: true,
+      summaries: [summary(4, 'legacy stale event')],
+    })
+    const r = executeReadTool('getProjectContext', {}, {
+      state: s,
+      currentChapter: 9,
+      codexEntries: codexEntries(),
+      outlineDocument: outlineDocWithSummary(summary(4, 'outline canonical event')),
+    })
+    expect(r.text).toContain('outline canonical event')
+    expect(r.text).not.toContain('legacy stale event')
   })
 })
 

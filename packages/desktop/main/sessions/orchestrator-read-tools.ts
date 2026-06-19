@@ -3,12 +3,13 @@ import {
   buildNarrativeReadModel, resolveHooks,
   type NarrativeReadModel, type RankedFact,
 } from '@muses/writing-core'
-import type { RuntimeState, ContextItem, CodexEntry } from '@muses/writing-contracts'
+import type { RuntimeState, ContextItem, CodexEntry, OutlineDocument } from '@muses/writing-contracts'
 
 export interface ReadToolContext {
   readonly state: RuntimeState
   readonly currentChapter: number
   readonly codexEntries?: readonly CodexEntry[]
+  readonly outlineDocument?: OutlineDocument
 }
 export interface ReadToolResult {
   readonly text: string
@@ -25,8 +26,15 @@ function planStub(chapter: number) {
 function readModelFor(ctx: ReadToolContext): NarrativeReadModel | undefined {
   if (!ctx.state.codexSeeded && !ctx.codexEntries) return undefined
   return ctx.codexEntries
-    ? buildNarrativeReadModel({ state: ctx.state, codexEntries: ctx.codexEntries })
-    : buildNarrativeReadModel({ state: ctx.state })
+    ? buildNarrativeReadModel({
+        state: ctx.state,
+        codexEntries: ctx.codexEntries,
+        ...(ctx.outlineDocument ? { outlineDocument: ctx.outlineDocument } : {}),
+      })
+    : buildNarrativeReadModel({
+        state: ctx.state,
+        ...(ctx.outlineDocument ? { outlineDocument: ctx.outlineDocument } : {}),
+      })
 }
 
 function renderFacts(ranked: RankedFact[]): string {

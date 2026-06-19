@@ -342,10 +342,18 @@ async function runStreamingChatTurn(
           executeRead: async (name, toolArgs) => {
             const current = args.bookManager.getCurrent()
             const state = current?.pipeline?.runtimeState?.() ?? emptyRuntimeState()
+            const outlineDocument = current?.summary.bookId
+              ? await loadOutlineBridgeDocument(
+                  args.outlineHandlers,
+                  current.summary.bookId,
+                  'session-read-tool',
+                )
+              : undefined
             const r = executeReadTool(name, toolArgs, {
               state,
               currentChapter: state.worldClock.currentChapter,
               ...(current?.codexStore ? { codexEntries: current.codexStore.list() } : {}),
+              ...(outlineDocument ? { outlineDocument } : {}),
             })
             bufferReadUsage(args.bookId, r.usedFactIds, state.worldClock.currentChapter)
             return { text: r.text }
