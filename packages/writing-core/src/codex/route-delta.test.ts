@@ -290,3 +290,127 @@ describe("routeDelta secretOps", () => {
     expect(routed.runtimeDelta.secretOps).toEqual(delta.secretOps);
   });
 });
+
+
+describe("routeDelta character/hook full-field routing", () => {
+  it("routes character dynamic fields into Codex data", () => {
+    const store = seededStore();
+    const delta = charUpsertDelta();
+    const routed = routeDelta(delta, store);
+    expect(routed.codexOps).toHaveLength(1);
+    expect(routed.codexOps[0]).toMatchObject({
+      type: "patch",
+      patch: { data: { currentLocation: "北境", currentState: "受伤" } },
+    });
+    expect(routed.runtimeDelta.characterOps?.upsert?.[0]).toMatchObject({
+      currentLocation: "北境",
+      currentState: "受伤",
+    });
+  });
+
+  it("character unchanged check includes full dynamic fields", () => {
+    const store = tmpStore();
+    const s = emptyRuntimeState();
+    const character = CharacterSchema.parse({
+      id: "lin",
+      name: "林",
+      role: "protagonist",
+      currentLocation: "城西",
+      currentState: "警觉",
+      knownInfo: ["A"],
+      unknownInfo: ["B"],
+    });
+    s.characters = [character];
+    seedCodexFromRuntime(s, store);
+    const delta: RuntimeStateDelta = {
+      chapter: 7,
+      characterOps: { upsert: [character], remove: [] },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    const routed = routeDelta(delta, store);
+    expect(routed.codexOps).toEqual([]);
+  });
+
+  it("routes hook status, lastAdvancedChapter, and notes into Codex data", () => {
+    const store = tmpStore();
+    const s = emptyRuntimeState();
+    s.hooks = [HookSchema.parse({
+      id: "h1", description: "断剑", status: "planted", type: "mystery",
+      startChapter: 2, lastAdvancedChapter: 2, expectedPayoff: "X", payoffTiming: "near-term",
+    })];
+    seedCodexFromRuntime(s, store);
+    const delta: RuntimeStateDelta = {
+      chapter: 6,
+      hookOps: {
+        upsert: [HookSchema.parse({
+          id: "h1", description: "断剑", status: "progressing", type: "mystery",
+          startChapter: 2, lastAdvancedChapter: 6, expectedPayoff: "X",
+          payoffTiming: "near-term", notes: "advanced",
+        })],
+        mention: [], resolve: [], defer: [],
+      },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    const routed = routeDelta(delta, store);
+    expect(routed.codexOps).toHaveLength(1);
+    expect(routed.codexOps[0]).toMatchObject({
+      type: "patch",
+      patch: { data: { hookStatus: "progressing", lastAdvancedChapter: 6, notes: "advanced" } },
+    });
+    const up = routed.runtimeDelta.hookOps?.upsert?.[0];
+    expect(up?.status).toBe("progressing");
+    expect(up?.lastAdvancedChapter).toBe(6);
+    expect(up?.notes).toBe("advanced");
+  });
+
+  it("hook unchanged check includes full dynamic fields", () => {
+    const store = tmpStore();
+    const s = emptyRuntimeState();
+    s.hooks = [HookSchema.parse({
+      id: "h1", description: "断剑", status: "planted", type: "mystery",
+      startChapter: 2, lastAdvancedChapter: 2, expectedPayoff: "X", payoffTiming: "near-term",
+    })];
+    seedCodexFromRuntime(s, store);
+    const delta: RuntimeStateDelta = {
+      chapter: 6,
+      hookOps: {
+        upsert: [HookSchema.parse({
+          id: "h1", description: "断剑", status: "planted", type: "mystery",
+          startChapter: 2, lastAdvancedChapter: 2, expectedPayoff: "X", payoffTiming: "near-term",
+        })],
+        mention: [], resolve: [], defer: [],
+      },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    const routed = routeDelta(delta, store);
+    expect(routed.codexOps).toEqual([]);
+  });
+
+  it("routes hook resolve and defer to hookStatus updates", () => {
+    const store = tmpStore();
+    const s = emptyRuntimeState();
+    s.hooks = [HookSchema.parse({
+      id: "h1", description: "断剑", status: "planted", type: "mystery",
+      startChapter: 2, lastAdvancedChapter: 2, expectedPayoff: "X", payoffTiming: "near-term",
+    })];
+    seedCodexFromRuntime(s, store);
+    const resolveDelta: RuntimeStateDelta = {
+      chapter: 7,
+      hookOps: { upsert: [], mention: [], resolve: ["h1"], defer: [] },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    const deferDelta: RuntimeStateDelta = {
+      chapter: 7,
+      hookOps: { upsert: [], mention: [], resolve: [], defer: ["h1"] },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    expect(routeDelta(resolveDelta, store).codexOps[0]).toMatchObject({
+      type: "upsert",
+      entry: { kind: "hook", data: { hookStatus: "resolved" } },
+    });
+    expect(routeDelta(deferDelta, store).codexOps[0]).toMatchObject({
+      type: "upsert",
+      entry: { kind: "hook", data: { hookStatus: "deferred" } },
+    });
+  });
+});

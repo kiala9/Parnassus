@@ -99,6 +99,10 @@ function characterCodexOp(c: Character, entries: readonly CodexEntry[]): CodexOp
       c.name === existing.name &&
       c.role === existing.data.role &&
       (c.contrastDetail ?? "") === (existing.data.contrastDetail ?? "") &&
+      (c.currentLocation ?? "") === (existing.data.currentLocation ?? "") &&
+      (c.currentState ?? "") === (existing.data.currentState ?? "") &&
+      sameStrings(c.knownInfo, existing.data.knownInfo ?? []) &&
+      sameStrings(c.unknownInfo, existing.data.unknownInfo ?? []) &&
       sameStrings(c.aliases, existing.aliases) &&
       sameStrings(c.tags, existing.tags);
     if (unchanged) return null;
@@ -108,7 +112,14 @@ function characterCodexOp(c: Character, entries: readonly CodexEntry[]): CodexOp
       patch: {
         kind: "character",
         base: { name: c.name, aliases: c.aliases, tags: c.tags },
-        data: { role: c.role, contrastDetail: c.contrastDetail },
+        data: {
+          role: c.role,
+          contrastDetail: c.contrastDetail,
+          currentLocation: c.currentLocation,
+          currentState: c.currentState,
+          knownInfo: c.knownInfo,
+          unknownInfo: c.unknownInfo,
+        },
       },
     };
   }
@@ -121,7 +132,14 @@ function characterCodexOp(c: Character, entries: readonly CodexEntry[]): CodexOp
       aliases: c.aliases,
       tags: c.tags,
       legacyKeys: [`${CHAR_PREFIX}${c.id}`],
-      data: { role: c.role, contrastDetail: c.contrastDetail },
+      data: {
+        role: c.role,
+        contrastDetail: c.contrastDetail,
+        currentLocation: c.currentLocation,
+        currentState: c.currentState,
+        knownInfo: c.knownInfo,
+        unknownInfo: c.unknownInfo,
+      },
     },
   };
 }
@@ -137,6 +155,9 @@ function hookCodexOp(h: Hook, entries: readonly CodexEntry[]): CodexOp | null {
     promoted: h.promoted,
     coreHook: h.coreHook,
     dependsOn: h.dependsOn,
+    hookStatus: h.status,
+    lastAdvancedChapter: h.lastAdvancedChapter,
+    notes: h.notes,
   };
   if (existing && existing.kind === "hook") {
     const d = existing.data;
@@ -148,7 +169,10 @@ function hookCodexOp(h: Hook, entries: readonly CodexEntry[]): CodexOp | null {
       h.payoffTiming === (d.payoffTiming ?? "near-term") &&
       h.promoted === (d.promoted ?? false) &&
       h.coreHook === (d.coreHook ?? false) &&
-      sameStrings(h.dependsOn, d.dependsOn ?? []);
+      sameStrings(h.dependsOn, d.dependsOn ?? []) &&
+      h.status === (d.hookStatus ?? "planted") &&
+      h.lastAdvancedChapter === (d.lastAdvancedChapter ?? h.startChapter) &&
+      (h.notes ?? "") === (d.notes ?? "");
     if (unchanged) return null;
     return { type: "patch", id: existing.id, patch: { kind: "hook", base: { name: existing.name }, data } };
   }
@@ -164,6 +188,28 @@ function hookCodexOp(h: Hook, entries: readonly CodexEntry[]): CodexOp | null {
   };
 }
 
+
+function hookSetStatusOp(
+  runtimeId: string,
+  hookStatus: Hook["status"],
+  entries: readonly CodexEntry[],
+): CodexOp | null {
+  const existing = findCodexEntryFor(entries, "hook", runtimeId, HOOK_PREFIX);
+  if (!existing || existing.kind !== "hook") return null;
+  if ((existing.data.hookStatus ?? "planted") === hookStatus) return null;
+  return {
+    type: "upsert",
+    entry: {
+      kind: "hook",
+      id: existing.id,
+      name: existing.name,
+      aliases: existing.aliases,
+      tags: existing.tags,
+      legacyKeys: existing.legacyKeys,
+      data: { ...existing.data, hookStatus },
+    },
+  };
+}
 
 function secretCodexOp(s: Secret, entries: readonly CodexEntry[]): CodexOp | null {
   const existing = findCodexEntryFor(entries, "secret", s.id, SECRET_PREFIX);
@@ -245,10 +291,14 @@ export function routeDelta(delta: RuntimeStateDelta, store: CodexStore): RoutedD
   const charRemoves = delta.characterOps?.remove ?? [];
   const secretUpserts = delta.secretOps?.upsert ?? [];
   const secretSetStatuses = delta.secretOps?.setStatus ?? [];
+  const hookResolves = delta.hookOps?.resolve ?? [];
+  const hookDefers = delta.hookOps?.defer ?? [];
 
   const codexOps: CodexOp[] = [
     ...charUpserts.map((c) => characterCodexOp(c, entries)),
     ...hookUpserts.map((h) => hookCodexOp(h, entries)),
+    ...hookResolves.map((runtimeId) => hookSetStatusOp(runtimeId, "resolved", entries)),
+    ...hookDefers.map((runtimeId) => hookSetStatusOp(runtimeId, "deferred", entries)),
     ...secretUpserts.map((secret) => secretCodexOp(secret, entries)),
     ...secretSetStatuses.map((status) => secretSetStatusOp(status, entries)),
     ...charRemoves.map((rid) => archiveOpForRemove(rid, entries)),
