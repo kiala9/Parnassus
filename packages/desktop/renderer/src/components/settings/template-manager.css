@@ -295,6 +295,11 @@
   color: var(--text-4);
   font: 400 12px var(--font-sans);
 }
+.tm-var-empty-inline {
+  padding: 12px;
+  color: var(--text-4);
+  font: 400 12px var(--font-sans);
+}
 .tm-var-error {
   padding: 8px 10px;
   font: 400 12px var(--font-sans);

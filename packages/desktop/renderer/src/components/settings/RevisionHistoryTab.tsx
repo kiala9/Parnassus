@@ -26,7 +26,7 @@ export function RevisionHistoryTab({ promptId, onReadRevisions, onRestore }: Rev
       setError(null)
       try {
         const revs = await onReadRevisions(promptId)
-        if (!cancelled) setRevisions(revs)
+        if (!cancelled) setRevisions(revs ?? [])
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : '加载失败')
       } finally {

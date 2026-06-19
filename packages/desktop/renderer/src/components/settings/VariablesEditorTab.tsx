@@ -51,18 +51,11 @@ export function VariablesEditorTab({ promptId, variables, onSave }: VariablesEdi
     setError(null)
   }
 
-  if (draft.length === 0) {
-    return (
-      <div className="tm-var-empty">
-        <span>无变量</span>
-        <button className="tm-var-add-btn" onClick={addRow}>+ 添加变量</button>
-      </div>
-    )
-  }
-
   return (
     <div className="tm-var-root">
       {error && <div className="tm-var-error" role="alert">{error}</div>}
+      {draft.length === 0 && <div className="tm-var-empty-inline">无变量</div>}
+      {draft.length > 0 && (
       <table className="tm-var-table">
         <thead>
           <tr>
@@ -122,6 +115,7 @@ export function VariablesEditorTab({ promptId, variables, onSave }: VariablesEdi
           ))}
         </tbody>
       </table>
+      )}
       <div className="tm-var-actions">
         <button className="tm-var-add-btn" onClick={addRow}>+ 添加变量</button>
         <div className="tm-var-actions-right">

@@ -88,4 +88,23 @@ describe('VariablesEditorTab', () => {
     expect(screen.queryByDisplayValue('a')).toBeNull()
     expect(screen.getByDisplayValue('b')).toBeTruthy()
   })
+
+  it('can save empty array after deleting the last variable (bela #2)', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    render(<VariablesEditorTab promptId="p1" variables={[varRow('only')]} onSave={onSave} />)
+    // Delete the only row → draft is empty, but Save must still be available
+    fireEvent.click(screen.getByLabelText(/删除/))
+    expect(screen.getByText(/无变量/)).toBeTruthy()
+    // Save button still present in the action bar
+    fireEvent.click(screen.getByText(/保存/))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('p1', []))
+  })
+
+  it('can cancel after deleting the last variable (bela #2)', () => {
+    render(<VariablesEditorTab promptId="p1" variables={[varRow('only')]} onSave={vi.fn()} />)
+    fireEvent.click(screen.getByLabelText(/删除/))
+    // Cancel button still present → resets draft
+    fireEvent.click(screen.getByText(/取消/))
+    expect(screen.getByDisplayValue('only')).toBeTruthy()
+  })
 })

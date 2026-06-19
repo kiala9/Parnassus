@@ -37,9 +37,9 @@ const mockResult = {
   refresh: vi.fn(),
   books: [book('e1', '书甲')],
   bindings: [bind],
-  readRevisions: vi.fn(),
-  restoreRevision: vi.fn(),
-  updateVariables: vi.fn(),
+  readRevisions: vi.fn().mockResolvedValue([]),
+  restoreRevision: vi.fn().mockResolvedValue(undefined),
+  updateVariables: vi.fn().mockResolvedValue(undefined),
   setBinding: vi.fn(),
   removeBinding: vi.fn(),
 }

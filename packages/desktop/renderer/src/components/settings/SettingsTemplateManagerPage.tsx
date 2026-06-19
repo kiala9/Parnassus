@@ -41,9 +41,12 @@ export function SettingsTemplateManagerPage() {
     return groups.map((g) => ({ ...g, items: g.items.filter((t) => t.label.toLowerCase().includes(q)) }))
   }, [groups, search])
 
-  // bela finding 3: default selection — roleBindings.system match or first template
+  // bela finding 3: default selection — roleBindings.system match or first template.
+  // Also re-selects when the active template disappears after a refresh (activeId
+  // not in the new templates list → treat like null so the effect re-fires).
   useEffect(() => {
-    if (activeId !== null) return
+    const activeStillExists = activeId !== null && ctx.templates.some((t) => t.id === activeId)
+    if (activeId !== null && activeStillExists) return
     const sys = ctx.templates.find((t) => t.id === ctx.roleBindings.system)
     const first = sys ?? ctx.templates[0]
     if (first) setActiveId(first.id)
