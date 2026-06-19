@@ -47,7 +47,7 @@ export function NewBookWizard({
   const [platform, setPlatform] = useState<(typeof PLATFORMS)[number]>('起点')
   const [targetChapters, setTargetChapters] = useState(300)
   const [chapterWordCount, setChapterWordCount] = useState(2000)
-  const [brief, setBrief] = useState(initialBrief ?? '')
+  const [synopsis, setSynopsis] = useState(initialBrief ?? '')
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -82,7 +82,7 @@ export function NewBookWizard({
         platform,
         targetChapters,
         chapterWordCount,
-        ...(brief.trim() !== '' ? { brief: brief.trim() } : {}),
+        ...(synopsis.trim() !== '' ? { synopsis: synopsis.trim() } : {}),
       }
       const submitFn = onCreate ?? defaultCreate
       const ok = await submitFn(input)
@@ -193,8 +193,8 @@ export function NewBookWizard({
         <textarea
           className="nbw-textarea"
           rows={4}
-          value={brief}
-          onChange={(e) => setBrief(e.target.value)}
+          value={synopsis}
+          onChange={(e) => setSynopsis(e.target.value)}
           placeholder="核心冲突 / 主角设定 / 世界观要点（1-3 段）"
         />
       </label>

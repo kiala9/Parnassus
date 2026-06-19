@@ -75,6 +75,7 @@ interface BookMetadata {
   platform: string
   targetChapters: number
   chapterWordCount: number
+  synopsis?: string
   brief?: string
   createdAt?: string
 }
@@ -392,7 +393,11 @@ class DefaultBookManager implements BookManager {
       platform: input.platform,
       targetChapters: input.targetChapters,
       chapterWordCount: input.chapterWordCount,
-      ...(input.brief !== undefined ? { brief: input.brief } : {}),
+      ...(input.synopsis !== undefined
+        ? { synopsis: input.synopsis, brief: input.synopsis }
+        : input.brief !== undefined
+          ? { brief: input.brief }
+          : {}),
       createdAt: new Date().toISOString(),
     }
 
@@ -503,6 +508,12 @@ function parseBookMetadata(raw: string, bookJsonPath: string): BookMetadata {
     }
     metadata.brief = parsed['brief']
   }
+  if (parsed['synopsis'] !== undefined) {
+    if (typeof parsed['synopsis'] !== 'string') {
+      throw invalidBookJson(bookJsonPath)
+    }
+    metadata.synopsis = parsed['synopsis']
+  }
   if (parsed['createdAt'] !== undefined) {
     if (typeof parsed['createdAt'] !== 'string') {
       throw invalidBookJson(bookJsonPath)
@@ -581,6 +592,9 @@ function buildSummary(input: {
     platform: input.metadata.platform,
     targetChapters: input.metadata.targetChapters,
     chapterWordCount: input.metadata.chapterWordCount,
+    ...(input.metadata.synopsis !== undefined
+      ? { synopsis: input.metadata.synopsis }
+      : {}),
     ...(input.metadata.brief !== undefined
       ? { brief: input.metadata.brief }
       : {}),

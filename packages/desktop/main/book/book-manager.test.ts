@@ -87,6 +87,7 @@ interface BookCreateInput {
   platform: string
   targetChapters: number
   chapterWordCount: number
+  synopsis?: string
   brief?: string
 }
 
@@ -97,6 +98,7 @@ interface BookJson {
   platform: string
   targetChapters: number
   chapterWordCount: number
+  synopsis?: string
   brief?: string
   createdAt?: string
 }
@@ -586,6 +588,85 @@ describe('bookManager', () => {
       'consolidator',
       'marker',
     ])
+  })
+
+  it('opens book.json synopsis into BookSummary without requiring brief', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const metadata = makeBookJson({ synopsis: 'Canonical synopsis.' })
+    delete metadata.brief
+    await writeBookJson(rootDir, metadata)
+
+    const opened = await bookManager.open(rootDir)
+
+    expect(opened).toMatchObject({
+      synopsis: 'Canonical synopsis.',
+    })
+    expect('brief' in opened).toBe(false)
+    expect(bookManager.getCurrent()?.summary.synopsis).toBe('Canonical synopsis.')
+  })
+
+  it('keeps legacy brief separate and does not auto-copy it into synopsis', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir, makeBookJson({
+      brief: 'Legacy brief only.',
+    }))
+
+    const opened = await bookManager.open(rootDir)
+
+    expect(opened.brief).toBe('Legacy brief only.')
+    expect('synopsis' in opened).toBe(false)
+  })
+
+  it('preserves both synopsis and legacy brief when both exist', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir, makeBookJson({
+      synopsis: 'Canonical synopsis.',
+      brief: 'Legacy brief.',
+    }))
+
+    const opened = await bookManager.open(rootDir)
+
+    expect(opened.synopsis).toBe('Canonical synopsis.')
+    expect(opened.brief).toBe('Legacy brief.')
+  })
+
+  it('create with synopsis writes synopsis and legacy brief mirror', async () => {
+    const { bookManager } = await loadBookManager()
+    const parentDir = await makeTempRoot()
+    const input = makeCreateInput(parentDir, {
+      synopsis: 'New canonical synopsis.',
+    })
+    delete input.brief
+
+    const created = await bookManager.create(input)
+
+    expect(created.synopsis).toBe('New canonical synopsis.')
+    expect(created.brief).toBe('New canonical synopsis.')
+    const stored = JSON.parse(
+      await readFile(path.join(created.path, '.swarm', 'book.json'), 'utf-8'),
+    ) as BookJson
+    expect(stored.synopsis).toBe('New canonical synopsis.')
+    expect(stored.brief).toBe('New canonical synopsis.')
+  })
+
+  it('create with old brief writes only legacy brief and no synopsis', async () => {
+    const { bookManager } = await loadBookManager()
+    const parentDir = await makeTempRoot()
+
+    const created = await bookManager.create(makeCreateInput(parentDir, {
+      brief: 'Old caller brief.',
+    }))
+
+    expect(created.brief).toBe('Old caller brief.')
+    expect('synopsis' in created).toBe(false)
+    const stored = JSON.parse(
+      await readFile(path.join(created.path, '.swarm', 'book.json'), 'utf-8'),
+    ) as BookJson
+    expect(stored.brief).toBe('Old caller brief.')
+    expect('synopsis' in stored).toBe(false)
   })
 
   it('create refuses when book.json already exists at composed subfolder', async () => {

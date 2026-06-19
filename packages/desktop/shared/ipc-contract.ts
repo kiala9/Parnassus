@@ -236,6 +236,7 @@ export interface BookSummary {
   platform: string
   targetChapters: number
   chapterWordCount: number
+  synopsis?: string
   brief?: string
   lastOpenedAt: string
   currentChapter: number | null
@@ -800,6 +801,7 @@ export interface IpcRequest {
     platform: string
     targetChapters: number
     chapterWordCount: number
+    synopsis?: string
     brief?: string
   }
   'book:get-current': void
