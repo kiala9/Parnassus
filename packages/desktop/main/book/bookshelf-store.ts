@@ -96,7 +96,7 @@ export interface DiscoverOptions {
   signal?: AbortSignal
 }
 
-interface ParsedBookMetadata {
+export interface ParsedBookMetadata {
   bookId: string
   title: string
   genre: string
@@ -517,7 +517,7 @@ function candidateFromBookJson(
   }
 }
 
-function parseBookJsonLight(
+export function parseBookJsonLight(
   bookJsonPath: string,
 ): { ok: true; metadata: ParsedBookMetadata } | { ok: false; error: string } {
   try {

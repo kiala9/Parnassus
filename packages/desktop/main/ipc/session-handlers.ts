@@ -50,6 +50,8 @@ import type {
   IpcResponse,
   RendererEvents,
 } from '../../shared/ipc-contract'
+import { recordOpenedBook } from '../book/book-open-recorder'
+import type { BookshelfStore } from '../book/bookshelf-store'
 import type {
   ChatMessage,
   ChatMessageMetadata,
@@ -180,6 +182,7 @@ export interface SessionHandlersDeps {
    * `bookManager.create` wrapper from main/index; tests can omit when not adopting.
    */
   bookManagerCreate?: (input: IpcRequest['book:create']) => Promise<BookSummary>
+  bookshelfStore?: BookshelfStore | null
   /**
    * Optional broader lookup: bookId → bookRoot, consulting both the in-memory
    * `bookManager.current` AND the persisted `bookStore.recent` list. When
@@ -882,6 +885,7 @@ export class SessionHandlers {
     if (!scratch) throw new Error(`Scratch session not found: ${input.sessionId}`)
     // 1) Create the book (failure here is fully recoverable: scratch unchanged)
     const book = await this.deps.bookManagerCreate(input.bookCreate)
+    recordOpenedBook(book, this.deps.bookshelfStore, book.path)
     // 2) Move the scratch file to <bookRoot>/.swarm/sessions/<id>.json
     try {
       this.deps.store.moveScratchToBook({

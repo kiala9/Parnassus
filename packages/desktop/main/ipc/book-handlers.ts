@@ -1,6 +1,9 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import { bookManager } from '../book/book-manager'
 import { bookStore } from '../book/book-store'
+import type { BookshelfStore } from '../book/bookshelf-store'
+export { recordOpenedBook } from '../book/book-open-recorder'
+import { recordOpenedBook } from '../book/book-open-recorder'
 import type {
   BookSummary,
   IpcRequest,
@@ -19,6 +22,7 @@ interface BookWatcherLike {
 
 interface WireOptions {
   bookWatcher: BookWatcherLike
+  bookshelfStore?: BookshelfStore | null
 }
 
 /**
@@ -32,6 +36,12 @@ function broadcastBookChanged(): void {
   }
 }
 
+function broadcastBookshelfChanged(): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    win.webContents.send('event:bookshelf-updated', undefined)
+  }
+}
+
 function broadcaster(): SendFn {
   return (channel, payload) => {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -41,7 +51,7 @@ function broadcaster(): SendFn {
 }
 
 export function wireBookHandlers(opts: WireOptions): void {
-  const { bookWatcher } = opts
+  const { bookWatcher, bookshelfStore = null } = opts
 
   ipcMain.handle(
     'book:list-recent',
@@ -54,8 +64,10 @@ export function wireBookHandlers(opts: WireOptions): void {
       const summary = await bookManager.open(input.path)
       bookStore.upsertRecent(summary)
       bookStore.setActivePath(summary.path)
+      recordOpenedBook(summary, bookshelfStore, summary.path)
       bookWatcher.attach(summary.bookId, summary.path, broadcaster())
       broadcastBookChanged()
+      broadcastBookshelfChanged()
       return summary
     },
   )
@@ -66,8 +78,10 @@ export function wireBookHandlers(opts: WireOptions): void {
       const summary = await bookManager.create(input)
       bookStore.upsertRecent(summary)
       bookStore.setActivePath(summary.path)
+      recordOpenedBook(summary, bookshelfStore, summary.path)
       bookWatcher.attach(summary.bookId, summary.path, broadcaster())
       broadcastBookChanged()
+      broadcastBookshelfChanged()
       return summary
     },
   )
