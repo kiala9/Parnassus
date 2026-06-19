@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HookStatusSchema } from "./state.js";
 
 export const CodexKindSchema = z.enum([
   "character",
@@ -81,6 +82,10 @@ export const CharacterCodexDataSchema = z.object({
   voice: CharacterVoiceSchema.optional(),
   growthArc: CharacterGrowthArcSchema.optional(),
   legacyRoleContent: z.string().optional(),
+  currentLocation: z.string().optional(),
+  currentState: z.string().optional(),
+  knownInfo: z.array(z.string()).default([]),
+  unknownInfo: z.array(z.string()).default([]),
 });
 
 export const WorldRuleCodexDataSchema = z.object({
@@ -108,6 +113,9 @@ export const HookCodexDataSchema = z.object({
   promoted: z.boolean().optional(),
   coreHook: z.boolean().optional(),
   dependsOn: z.array(z.string()).optional(),
+  lastAdvancedChapter: z.number().int().nonnegative().optional(),
+  notes: z.string().optional(),
+  hookStatus: HookStatusSchema.optional(),
 });
 
 export const SecretCodexDataSchema = z.object({
@@ -120,6 +128,7 @@ export const SecretCodexDataSchema = z.object({
     plantedChapter: z.number().int().nonnegative(),
     misleading: z.boolean().optional(),
   })).default([]),
+  revealChapter: z.number().int().nonnegative().optional(),
 });
 
 export const GlossaryCodexDataSchema = z.object({
@@ -242,7 +251,7 @@ export const CodexEntryInputSchema = z.discriminatedUnion("kind", [
     data: GlossaryCodexDataSchema,
   }),
 ]);
-export type CodexEntryInput = z.infer<typeof CodexEntryInputSchema>;
+export type CodexEntryInput = z.input<typeof CodexEntryInputSchema>;
 
 const codexPatchBaseSchema = z.object({
   name: z.string(),
@@ -265,11 +274,11 @@ export const CodexEntryPatchSchema = z.discriminatedUnion("kind", [
     data: HookCodexDataSchema.partial().optional(),
   }),
 ]);
-export type CodexEntryPatch = z.infer<typeof CodexEntryPatchSchema>;
+export type CodexEntryPatch = z.input<typeof CodexEntryPatchSchema>;
 
 export const CodexOpSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("upsert"), entry: CodexEntryInputSchema }),
   z.object({ type: z.literal("patch"), id: z.string(), patch: CodexEntryPatchSchema }),
   z.object({ type: z.literal("archive"), id: z.string() }),
 ]);
-export type CodexOp = z.infer<typeof CodexOpSchema>;
+export type CodexOp = z.input<typeof CodexOpSchema>;
