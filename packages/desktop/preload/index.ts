@@ -428,6 +428,8 @@ const api = {
   prompts: {
     list: (): Promise<IpcResponse['prompts:list']> =>
       ipcRenderer.invoke('prompts:list'),
+    listTemplates: (): Promise<IpcResponse['prompts:list-templates']> =>
+      ipcRenderer.invoke('prompts:list-templates'),
     get: (id: string): Promise<IpcResponse['prompts:get']> =>
       ipcRenderer.invoke('prompts:get', {
         id,
@@ -454,6 +456,28 @@ const api = {
       ipcRenderer.invoke('prompts:reset', {
         id,
       } satisfies IpcRequest['prompts:reset']),
+    readRevisions: (
+      promptId: string,
+    ): Promise<IpcResponse['prompts:read-revisions']> =>
+      ipcRenderer.invoke('prompts:read-revisions', {
+        promptId,
+      } satisfies IpcRequest['prompts:read-revisions']),
+    restoreRevision: (
+      promptId: string,
+      revision: number,
+    ): Promise<IpcResponse['prompts:restore-revision']> =>
+      ipcRenderer.invoke('prompts:restore-revision', {
+        promptId,
+        revision,
+      } satisfies IpcRequest['prompts:restore-revision']),
+    updateTemplateVariables: (
+      promptId: string,
+      variables: IpcRequest['prompts:update-template-variables']['variables'],
+    ): Promise<IpcResponse['prompts:update-template-variables']> =>
+      ipcRenderer.invoke('prompts:update-template-variables', {
+        promptId,
+        variables,
+      } satisfies IpcRequest['prompts:update-template-variables']),
     setRoleBinding: (
       role: 'system' | 'plan' | 'sideChat',
       promptId: string,

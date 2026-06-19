@@ -14,17 +14,11 @@ import {
   type PromptTemplateSidecar,
   type PromptVariable,
 } from '@muses/writing-contracts'
-import type { Prompt } from '../../shared/ipc-contract'
+import type { Prompt, PromptTemplate } from '../../shared/ipc-contract'
 
 export interface PromptTemplateStoreOptions {
   sidecarPath: string
   promptsRoot: string
-}
-
-export interface PromptTemplateProjection extends Prompt {
-  revision: number
-  variables: PromptVariable[]
-  updatedAt: string
 }
 
 export interface PromptTemplateStore {
@@ -40,7 +34,7 @@ export interface PromptTemplateStore {
   readRevisions(promptId: string): PromptRevision[]
   getRevisionBody(promptId: string, revision: number): string | null
   restoreRevision(promptId: string, revision: number): { body: string } | null
-  projectTemplates(prompts: Prompt[]): PromptTemplateProjection[]
+  projectTemplates(prompts: Prompt[]): PromptTemplate[]
   onUpdate(promptId: string, oldBody: string, newBody: string): void
   onAddCustom(promptId: string, body: string): void
   onDeleteCustom(promptId: string): void

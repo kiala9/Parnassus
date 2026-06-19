@@ -24,6 +24,8 @@ import type {
   OutlineSnapshotPayload,
   OutlineDocument,
   ProposalMode,
+  PromptRevision,
+  PromptVariable,
   RiskBrief,
   RouterConfig,
   RuleWritebackPatch,
@@ -282,6 +284,12 @@ export interface PromptMeta {
 
 export interface Prompt extends PromptMeta {
   body: string
+}
+
+export interface PromptTemplate extends Prompt {
+  revision: number
+  variables: PromptVariable[]
+  updatedAt: string
 }
 
 export interface RoleBindings {
@@ -770,11 +778,15 @@ export interface IpcRequest {
 
   // P4-3: prompts
   'prompts:list':                  undefined
+  'prompts:list-templates':        undefined
   'prompts:get':                   { id: string }
   'prompts:update':                { id: string; body: string; metaPatch?: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group'>> }
   'prompts:add-custom':            { kind: 'role' | 'editor-preset'; label: string; body: string; role?: 'system' | 'plan' | 'sideChat'; desc?: string; group?: string }
   'prompts:delete-custom':         { id: string }
   'prompts:reset':                 { id: string }
+  'prompts:read-revisions':        { promptId: string }
+  'prompts:restore-revision':      { promptId: string; revision: number }
+  'prompts:update-template-variables': { promptId: string; variables: PromptVariable[] }
   'prompts:set-role-binding':      { role: 'system' | 'plan' | 'sideChat'; promptId: string }
   'prompts:reveal-in-folder':      { id: string }
 
@@ -1112,11 +1124,15 @@ export interface IpcResponse {
 
   // P4-3: prompts
   'prompts:list':                  { prompts: Prompt[]; roleBindings: RoleBindings }
+  'prompts:list-templates':        { prompts: PromptTemplate[]; roleBindings: RoleBindings }
   'prompts:get':                   Prompt
   'prompts:update':                Prompt
   'prompts:add-custom':            Prompt
   'prompts:delete-custom':         void
   'prompts:reset':                 Prompt
+  'prompts:read-revisions':        PromptRevision[]
+  'prompts:restore-revision':      Prompt
+  'prompts:update-template-variables': PromptTemplate
   'prompts:set-role-binding':      RoleBindings
   'prompts:reveal-in-folder':      void
 

@@ -20,6 +20,7 @@ import { registerRoutingHandlers } from './ipc/routing-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
 import { wireShellHandlers } from './ipc/shell-handlers'
 import { wirePromptsHandlers } from './ipc/prompts-handlers'
+import { createPromptTemplateStore } from './prompts/prompt-template-store'
 import { wireEditorPromptHandlers } from './ipc/editor-prompt-handlers'
 import { wireSkillsHandlers } from './ipc/skills-handlers'
 import { wireOauthHandlers } from './ipc/oauth-handlers'
@@ -352,9 +353,15 @@ void app.whenReady().then(async () => {
   registerRoutingHandlers()
   wireDialogHandlers()
   wireShellHandlers()
+  const promptUserDataDir = app.getPath('userData')
+  const promptsRoot = join(promptUserDataDir, 'prompts')
   await wirePromptsHandlers({
-    userDataDir: app.getPath('userData'),
+    userDataDir: promptUserDataDir,
     builtinDir: resolveBuiltinPromptsDir(),
+    templateStore: createPromptTemplateStore({
+      sidecarPath: join(promptsRoot, '.template-meta.json'),
+      promptsRoot,
+    }),
   })
   wireEditorPromptHandlers({
     buildRuntime: () => pipelineHost.buildAgentRuntime(pipelineHost.bus),

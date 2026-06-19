@@ -228,6 +228,7 @@ declare global {
       }
       prompts: {
         list: () => Promise<IpcResponse['prompts:list']>
+        listTemplates: () => Promise<IpcResponse['prompts:list-templates']>
         get: (id: string) => Promise<IpcResponse['prompts:get']>
         update: (
           id: string,
@@ -239,6 +240,15 @@ declare global {
         ) => Promise<IpcResponse['prompts:add-custom']>
         deleteCustom: (id: string) => Promise<IpcResponse['prompts:delete-custom']>
         reset: (id: string) => Promise<IpcResponse['prompts:reset']>
+        readRevisions: (promptId: string) => Promise<IpcResponse['prompts:read-revisions']>
+        restoreRevision: (
+          promptId: string,
+          revision: number,
+        ) => Promise<IpcResponse['prompts:restore-revision']>
+        updateTemplateVariables: (
+          promptId: string,
+          variables: IpcRequest['prompts:update-template-variables']['variables'],
+        ) => Promise<IpcResponse['prompts:update-template-variables']>
         setRoleBinding: (
           role: 'system' | 'plan' | 'sideChat',
           promptId: string,
