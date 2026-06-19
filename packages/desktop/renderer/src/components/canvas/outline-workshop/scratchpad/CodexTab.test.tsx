@@ -20,6 +20,7 @@ beforeEach(() => {
         make("character", "林", { role: "protagonist" }),
         make("glossary", "暗影", { fields: {} }),
       ]),
+      seed: vi.fn().mockResolvedValue({ seeded: 0 }),
       onChange: vi.fn().mockReturnValue(() => {}),
     },
   };
@@ -39,5 +40,19 @@ describe("CodexTab", () => {
     (window as any).muses.codex.list = vi.fn().mockResolvedValue([]);
     render(<CodexTab bookId="b" />);
     await waitFor(() => expect(screen.getByText(/暂无|empty|空/i)).toBeDefined());
+  });
+
+  it("auto-seeds an open book when Codex initially loads empty", async () => {
+    const seededEntry = make("character", "自动角色", { role: "protagonist" });
+    (window as any).muses.codex.list = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([seededEntry]);
+    (window as any).muses.codex.seed = vi.fn().mockResolvedValue({ seeded: 1 });
+
+    render(<CodexTab bookId="b" />);
+
+    await waitFor(() => expect((window as any).muses.codex.seed).toHaveBeenCalledWith("b"));
+    await waitFor(() => expect(screen.getByText("自动角色")).toBeDefined());
   });
 });
