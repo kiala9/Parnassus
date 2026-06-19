@@ -1,15 +1,88 @@
 import {
   existsSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import type { BookshelfCachedStats } from '@muses/writing-contracts'
+import {
+  BookshelfEntrySchema,
+  BookshelfStoreShapeSchema,
+  type BookshelfCachedStats,
+  type BookshelfEntry,
+  type BookshelfStoreEntry,
+  type BookshelfStoreShape,
+} from '@muses/writing-contracts'
 
 const SWARM_DIR = '.swarm'
 const CHAPTERS_DIR = 'chapters'
 const PADDED_CHAPTER_RE = /^\d{4}$/
+
+const DEFAULT_STATS: BookshelfCachedStats = {
+  totalChapters: 0,
+  totalWords: 0,
+  hasBookBible: false,
+  hasCodex: false,
+  currentChapter: null,
+}
+
+const DEFAULT_SHAPE: BookshelfStoreShape = {
+  schemaVersion: 1,
+  entries: {},
+  discoveryRoots: [],
+}
+
+export interface BookshelfStoreOptions {
+  storePath: string
+}
+
+export interface UpsertInput {
+  bookId: string
+  path: string
+  metadata: {
+    title: string
+    genre: string
+    platform: string
+    targetChapters: number
+    chapterWordCount: number
+    synopsis?: string
+    legacyBrief?: string
+    createdAt?: string
+  }
+  cachedStats?: BookshelfCachedStats | null
+  lastOpenedAt?: string
+}
+
+export interface BookshelfStore {
+  list(): BookshelfEntry[]
+  read(entryId: string): BookshelfStoreEntry | null
+  findByPath(absPath: string): BookshelfStoreEntry | null
+  findAllByBookId(bookId: string): BookshelfStoreEntry[]
+  upsert(input: UpsertInput): { entryId: string; action: 'created' | 'updated-path' | 'updated-metadata' }
+  markOpened(entryId: string): void
+  updateMeta(
+    entryId: string,
+    patch: Partial<Pick<BookshelfStoreEntry, 'favorite' | 'tags' | 'coverAccent' | 'customCoverPath' | 'sortOrder'>>,
+  ): void
+  remove(entryId: string): void
+  markMissing(): void
+  upsertMissing(input: {
+    bookId: string
+    path: string
+    lastOpenedAt: string
+    bookTitle: string
+    genre: string
+    platform: string
+    targetChapters: number
+    chapterWordCount: number
+    brief?: string
+  }): { entryId: string }
+  raw(): BookshelfStoreShape
+}
 
 export function scanBookshelfStats(bookRoot: string): BookshelfCachedStats | null {
   const swarmDir = path.join(bookRoot, SWARM_DIR)
@@ -52,6 +125,205 @@ export function scanBookshelfStats(bookRoot: string): BookshelfCachedStats | nul
   }
 }
 
+export function createBookshelfStore(options: BookshelfStoreOptions): BookshelfStore {
+  function readShape(): BookshelfStoreShape {
+    if (!existsSync(options.storePath)) return cloneShape(DEFAULT_SHAPE)
+    try {
+      const parsed = JSON.parse(readFileSync(options.storePath, 'utf-8')) as unknown
+      const result = BookshelfStoreShapeSchema.safeParse(parsed)
+      if (result.success) return result.data
+    } catch {
+      return cloneShape(DEFAULT_SHAPE)
+    }
+    return cloneShape(DEFAULT_SHAPE)
+  }
+
+  function writeShape(shape: BookshelfStoreShape): void {
+    mkdirSync(path.dirname(options.storePath), { recursive: true })
+    const tmpPath = `${options.storePath}.tmp`
+    writeFileSync(tmpPath, `${JSON.stringify(shape, null, 2)}\n`, 'utf-8')
+    renameSync(tmpPath, options.storePath)
+  }
+
+  function findByPathInShape(shape: BookshelfStoreShape, absPath: string): BookshelfStoreEntry | null {
+    const normalized = path.resolve(absPath)
+    return Object.values(shape.entries).find((entry) => path.resolve(entry.path) === normalized) ?? null
+  }
+
+  function applyUpsertMetadata(
+    entry: BookshelfStoreEntry,
+    input: UpsertInput,
+    now: string,
+  ): BookshelfStoreEntry {
+    const stats = input.cachedStats ?? entry.cachedStats ?? DEFAULT_STATS
+    return {
+      ...entry,
+      bookId: input.bookId,
+      path: path.resolve(input.path),
+      title: input.metadata.title,
+      genre: input.metadata.genre,
+      platform: input.metadata.platform,
+      targetChapters: input.metadata.targetChapters,
+      chapterWordCount: input.metadata.chapterWordCount,
+      synopsis: input.metadata.synopsis,
+      legacyBrief: input.metadata.legacyBrief,
+      createdAt: input.metadata.createdAt ?? entry.createdAt,
+      lastModifiedAt: bookJsonMtime(input.path) ?? entry.lastModifiedAt,
+      lastScannedAt: now,
+      cachedStats: stats,
+      status: 'available',
+      statusDetail: undefined,
+    }
+  }
+
+  function createEntry(input: UpsertInput, now: string): BookshelfStoreEntry {
+    const entryId = randomUUID()
+    const createdAt = input.metadata.createdAt ?? now
+    const lastOpenedAt = input.lastOpenedAt ?? input.metadata.createdAt ?? now
+    return {
+      entryId,
+      bookId: input.bookId,
+      path: path.resolve(input.path),
+      title: input.metadata.title,
+      genre: input.metadata.genre,
+      platform: input.metadata.platform,
+      targetChapters: input.metadata.targetChapters,
+      chapterWordCount: input.metadata.chapterWordCount,
+      synopsis: input.metadata.synopsis,
+      legacyBrief: input.metadata.legacyBrief,
+      createdAt,
+      favorite: false,
+      tags: [],
+      lastOpenedAt,
+      lastModifiedAt: bookJsonMtime(input.path) ?? now,
+      lastScannedAt: now,
+      cachedStats: input.cachedStats ?? DEFAULT_STATS,
+      status: 'available',
+    }
+  }
+
+  return {
+    list() {
+      const shape = readShape()
+      return Object.values(shape.entries)
+        .map(projectEntry)
+        .sort((a, b) => {
+          const sortA = a.sortOrder ?? Number.MAX_SAFE_INTEGER
+          const sortB = b.sortOrder ?? Number.MAX_SAFE_INTEGER
+          if (sortA !== sortB) return sortA - sortB
+          return b.lastOpenedAt.localeCompare(a.lastOpenedAt)
+        })
+    },
+
+    read(entryId) {
+      return readShape().entries[entryId] ?? null
+    },
+
+    findByPath(absPath) {
+      return findByPathInShape(readShape(), absPath)
+    },
+
+    findAllByBookId(bookId) {
+      return Object.values(readShape().entries).filter((entry) => entry.bookId === bookId)
+    },
+
+    upsert(input) {
+      const shape = readShape()
+      const now = new Date().toISOString()
+      const byPath = findByPathInShape(shape, input.path)
+      if (byPath) {
+        const action = byPath.bookId === input.bookId ? 'updated-metadata' : 'updated-path'
+        shape.entries[byPath.entryId] = applyUpsertMetadata(byPath, input, now)
+        writeShape(shape)
+        return { entryId: byPath.entryId, action }
+      }
+
+      const entry = createEntry(input, now)
+      shape.entries[entry.entryId] = entry
+      writeShape(shape)
+      return { entryId: entry.entryId, action: 'created' }
+    },
+
+    markOpened(entryId) {
+      const shape = readShape()
+      const entry = shape.entries[entryId]
+      if (!entry) return
+      shape.entries[entryId] = {
+        ...entry,
+        lastOpenedAt: new Date().toISOString(),
+      }
+      writeShape(shape)
+    },
+
+    updateMeta(entryId, patch) {
+      const shape = readShape()
+      const entry = shape.entries[entryId]
+      if (!entry) return
+      shape.entries[entryId] = {
+        ...entry,
+        ...(patch.favorite !== undefined ? { favorite: patch.favorite } : {}),
+        ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+        ...(patch.coverAccent !== undefined ? { coverAccent: patch.coverAccent } : {}),
+        ...(patch.customCoverPath !== undefined ? { customCoverPath: patch.customCoverPath } : {}),
+        ...(patch.sortOrder !== undefined ? { sortOrder: patch.sortOrder } : {}),
+      }
+      writeShape(shape)
+    },
+
+    remove(entryId) {
+      const shape = readShape()
+      delete shape.entries[entryId]
+      writeShape(shape)
+    },
+
+    markMissing() {
+      const shape = readShape()
+      let changed = false
+      for (const [entryId, entry] of Object.entries(shape.entries)) {
+        if (!existsSync(entry.path) && entry.status !== 'missing') {
+          shape.entries[entryId] = { ...entry, status: 'missing' }
+          changed = true
+        }
+      }
+      if (changed) writeShape(shape)
+    },
+
+    upsertMissing(input) {
+      const shape = readShape()
+      const existing = findByPathInShape(shape, input.path)
+      if (existing) return { entryId: existing.entryId }
+
+      const now = new Date().toISOString()
+      const entryId = randomUUID()
+      shape.entries[entryId] = {
+        entryId,
+        bookId: input.bookId,
+        path: path.resolve(input.path),
+        title: input.bookTitle,
+        genre: input.genre,
+        platform: input.platform,
+        targetChapters: input.targetChapters,
+        chapterWordCount: input.chapterWordCount,
+        legacyBrief: input.brief,
+        createdAt: input.lastOpenedAt,
+        favorite: false,
+        tags: [],
+        lastOpenedAt: input.lastOpenedAt,
+        lastModifiedAt: input.lastOpenedAt,
+        lastScannedAt: now,
+        cachedStats: DEFAULT_STATS,
+        status: 'missing',
+      }
+      writeShape(shape)
+      return { entryId }
+    },
+
+    raw() {
+      return readShape()
+    },
+  }
+}
+
 function isDirectory(filePath: string): boolean {
   try {
     return existsSync(filePath) && statSync(filePath).isDirectory()
@@ -65,5 +337,32 @@ function safeReaddir(dir: string): string[] {
     return readdirSync(dir)
   } catch {
     return []
+  }
+}
+
+function bookJsonMtime(bookRoot: string): string | null {
+  try {
+    return statSync(path.join(path.resolve(bookRoot), SWARM_DIR, 'book.json')).mtime.toISOString()
+  } catch {
+    return null
+  }
+}
+
+function projectEntry(entry: BookshelfStoreEntry): BookshelfEntry {
+  return BookshelfEntrySchema.parse({
+    ...entry,
+    totalChapters: entry.cachedStats?.totalChapters ?? 0,
+    totalWords: entry.cachedStats?.totalWords ?? 0,
+    hasBookBible: entry.cachedStats?.hasBookBible ?? false,
+    hasCodex: entry.cachedStats?.hasCodex ?? false,
+    currentChapter: entry.cachedStats?.currentChapter ?? null,
+  })
+}
+
+function cloneShape(shape: BookshelfStoreShape): BookshelfStoreShape {
+  return {
+    schemaVersion: 1,
+    entries: { ...shape.entries },
+    discoveryRoots: [...shape.discoveryRoots],
   }
 }
