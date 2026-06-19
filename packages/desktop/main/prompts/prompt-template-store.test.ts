@@ -328,3 +328,56 @@ describe('PromptTemplateStore projection and mutation hooks', () => {
     expect(store.readRevisions('p2')).toEqual([])
   })
 })
+
+describe('PromptTemplateStore restore revisions', () => {
+  it('returns a historical revision body without bumping sidecar revision', async () => {
+    const store = await createStore()
+    store.onUpdate('p1', 'body v1', 'body v2')
+    store.onUpdate('p1', 'body v2', 'body v3')
+    const before = store.getMeta('p1').revision
+
+    expect(store.restoreRevision('p1', 1)).toEqual({ body: 'body v1' })
+    expect(store.getMeta('p1').revision).toBe(before)
+    expect(store.readRevisions('p1')).toHaveLength(3)
+  })
+
+  it('returns null when restoring a missing revision', async () => {
+    const store = await createStore()
+    store.onUpdate('p1', 'body v1', 'body v2')
+
+    expect(store.restoreRevision('p1', 999)).toBeNull()
+  })
+
+  it('continues bumping from current sidecar revision after restore', async () => {
+    const store = await createStore()
+    store.onUpdate('p1', 'body v1', 'body v2')
+
+    expect(store.restoreRevision('p1', 1)).toEqual({ body: 'body v1' })
+    store.onUpdate('p1', 'body v1', 'body v4')
+
+    expect(store.getMeta('p1').revision).toBe(3)
+    expect(store.readRevisions('p1').map((r) => ({
+      revision: r.revision,
+      body: r.body,
+    }))).toEqual([
+      { revision: 1, body: 'body v1' },
+      { revision: 2, body: 'body v2' },
+      { revision: 3, body: 'body v4' },
+    ])
+  })
+
+  it('updates variables independently from revision history', async () => {
+    const store = await createStore()
+    store.onUpdate('p1', 'body v1', 'body v2')
+
+    store.setVariables('p1', [
+      { name: '前文', required: false, description: '上文段落' },
+    ])
+
+    expect(store.getMeta('p1')).toMatchObject({
+      revision: 2,
+      variables: [{ name: '前文', required: false, description: '上文段落' }],
+    })
+    expect(store.readRevisions('p1')).toHaveLength(2)
+  })
+})

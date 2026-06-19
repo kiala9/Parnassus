@@ -39,6 +39,7 @@ export interface PromptTemplateStore {
   clear(promptId: string): void
   readRevisions(promptId: string): PromptRevision[]
   getRevisionBody(promptId: string, revision: number): string | null
+  restoreRevision(promptId: string, revision: number): { body: string } | null
   projectTemplates(prompts: Prompt[]): PromptTemplateProjection[]
   onUpdate(promptId: string, oldBody: string, newBody: string): void
   onAddCustom(promptId: string, body: string): void
@@ -167,6 +168,11 @@ export function createPromptTemplateStore(
 
     getRevisionBody(promptId, revision) {
       return this.readRevisions(promptId).find((r) => r.revision === revision)?.body ?? null
+    },
+
+    restoreRevision(promptId, revision) {
+      const body = this.getRevisionBody(promptId, revision)
+      return body === null ? null : { body }
     },
 
     projectTemplates(prompts) {
