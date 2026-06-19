@@ -201,7 +201,7 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(pipeline.dispatchStandalone).toHaveBeenCalledWith(expect.objectContaining({
       agent: 'marker',
       input: expect.objectContaining({
-        dimensions: [{ name: '核心冲突', feedback: 'OK' }],
+        dimensions: [expect.objectContaining({ name: '核心冲突', feedback: 'OK' })],
       }),
     }))
     expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()

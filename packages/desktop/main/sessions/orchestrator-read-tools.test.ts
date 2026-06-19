@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { executeReadTool } from './orchestrator-read-tools'
-import { emptyRuntimeState, type RuntimeState, type TemporalFact } from '@muses/writing-contracts'
+import { emptyRuntimeState, type CodexEntry, type RuntimeState, type TemporalFact } from '@muses/writing-contracts'
 
 function fact(o: Partial<TemporalFact> = {}): TemporalFact {
   return { id: 'f', subject: '林烬', predicate: '拥有', object: '黑钥匙', validFrom: 1, validUntil: null, sourceChapter: 1, provenance: 'extracted', confidence: 0.8, status: 'canonical', ...o }
@@ -10,6 +10,41 @@ function state(o: Partial<RuntimeState> = {}): RuntimeState {
     characters: [{ id: 'char_lin', name: '林烬', role: 'protagonist', tags: [], aliases: ['小林'], knownInfo: [], unknownInfo: [] }],
     ...o }
 }
+
+
+function codexEntries(): CodexEntry[] {
+  return [
+    {
+      id: 'codex:hook:h1', kind: 'hook', name: '新伏笔', version: 1, aliases: [], tags: [], status: 'active', links: [], source: 'migrated', legacyKeys: ['hooks/h1'], createdAt: 't', updatedAt: 't',
+      data: { description: '新伏笔', type: 'mystery', startChapter: 1, expectedPayoff: 'x', payoffTiming: 'near-term', hookStatus: 'progressing', lastAdvancedChapter: 6 },
+    },
+    {
+      id: 'codex:secret:s1', kind: 'secret', name: '新秘密', version: 1, aliases: [], tags: [], status: 'active', links: [], source: 'migrated', legacyKeys: ['secrets/s1'], createdAt: 't', updatedAt: 't',
+      data: { text: '新秘密', secretKind: 'culprit', revealChapter: 12, status: 'hidden', clues: [] },
+    },
+  ] as CodexEntry[]
+}
+
+describe('executeReadTool readModel routing', () => {
+  it('uses codexEntries for hooks and secrets when codexSeeded=true', () => {
+    const s = state({
+      codexSeeded: true,
+      hooks: [{ id: 'old', description: '旧伏笔', status: 'progressing', type: 'mystery', startChapter: 1, lastAdvancedChapter: 1, expectedPayoff: 'x', payoffTiming: 'near-term', promoted: false, coreHook: false, dependsOn: [] }],
+      secrets: [{ id: 'old-secret', text: '旧秘密', revealChapter: 9, status: 'hidden', clues: [], createdAt: 't' }],
+    })
+    const hooks = executeReadTool('readHooksNear', {}, { state: s, currentChapter: 9, codexEntries: codexEntries() })
+    const secrets = executeReadTool('getSecrets', {}, { state: s, currentChapter: 9, codexEntries: codexEntries() })
+    expect(hooks.text).toContain('新伏笔')
+    expect(hooks.text).not.toContain('旧伏笔')
+    expect(secrets.text).toContain('新秘密')
+    expect(secrets.text).not.toContain('旧秘密')
+  })
+
+  it('fails loud when codexSeeded=true but codexEntries are missing', () => {
+    const s = state({ codexSeeded: true })
+    expect(() => executeReadTool('getSecrets', {}, { state: s, currentChapter: 9 })).toThrow(/codexSeeded=true|codexEntries|readModel/)
+  })
+})
 
 describe('executeReadTool getFactsAbout', () => {
   it('returns ranked-fact text + usedFactIds, never future/expired (spoiler-safe)', () => {

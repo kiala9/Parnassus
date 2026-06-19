@@ -1,11 +1,14 @@
 import {
-  retrieve, compileContext, effectiveSecrets, effectiveTasteRules, type RankedFact,
+  retrieve, compileContext, effectiveSecrets, effectiveTasteRules,
+  buildNarrativeReadModel, resolveHooks,
+  type NarrativeReadModel, type RankedFact,
 } from '@muses/writing-core'
-import type { RuntimeState, ContextItem } from '@muses/writing-contracts'
+import type { RuntimeState, ContextItem, CodexEntry } from '@muses/writing-contracts'
 
 export interface ReadToolContext {
   readonly state: RuntimeState
   readonly currentChapter: number
+  readonly codexEntries?: readonly CodexEntry[]
 }
 export interface ReadToolResult {
   readonly text: string
@@ -19,6 +22,13 @@ function planStub(chapter: number) {
   return { frontmatter: { chapter, threadRefs: [] as string[] }, body: '' }
 }
 
+function readModelFor(ctx: ReadToolContext): NarrativeReadModel | undefined {
+  if (!ctx.state.codexSeeded && !ctx.codexEntries) return undefined
+  return ctx.codexEntries
+    ? buildNarrativeReadModel({ state: ctx.state, codexEntries: ctx.codexEntries })
+    : buildNarrativeReadModel({ state: ctx.state })
+}
+
 function renderFacts(ranked: RankedFact[]): string {
   if (ranked.length === 0) return '（无相关事实）'
   return ranked.map((r) => `- ${r.fact.subject}${r.fact.predicate}${r.fact.object}（${r.explanation}）`).join('\n')
@@ -26,7 +36,13 @@ function renderFacts(ranked: RankedFact[]): string {
 
 function getProjectContext(args: { atChapter?: number }, ctx: ReadToolContext): ReadToolResult {
   const atChapter = args.atChapter ?? ctx.currentChapter
-  const compiled = compileContext({ state: ctx.state, plan: planStub(atChapter) as never, atChapter })
+  const readModel = readModelFor(ctx)
+  const compiled = compileContext({
+    state: ctx.state,
+    plan: planStub(atChapter) as never,
+    atChapter,
+    ...(readModel ? { readModel } : {}),
+  })
   const items: ContextItem[] = [...compiled.longTerm, ...compiled.recent, ...compiled.query]
   const lines = items.map((i) => `[${i.layer}] ${i.excerpt}（${i.reason}）`)
   const text = `# 项目上下文（第 ${atChapter} 章）\n${lines.join('\n') || '（暂无）'}`
@@ -41,6 +57,8 @@ function getFactsAbout(args: { subject?: string; keywords?: string[]; atChapter?
       ...(args.subject ? { subject: args.subject } : {}),
       ...(args.keywords ? { keywords: args.keywords } : {}) },
     ctx.state,
+    undefined,
+    readModelFor(ctx),
   )
   return { text: renderFacts(ranked), usedFactIds: ranked.map((r) => r.fact.id) }
 }
@@ -58,7 +76,7 @@ function readBible(ctx: ReadToolContext): ReadToolResult {
 
 function readHooksNear(args: { atChapter?: number }, ctx: ReadToolContext): ReadToolResult {
   const atChapter = args.atChapter ?? ctx.currentChapter
-  const active = ctx.state.hooks.filter((h) => ACTIVE_HOOK.has(h.status))
+  const active = resolveHooks(readModelFor(ctx), ctx.state).filter((h) => ACTIVE_HOOK.has(h.status))
   const lines = active.map((h) => `- ${h.id}（${h.status}，距上次推进 ${atChapter - h.lastAdvancedChapter} 章）：${h.description}`)
   return { text: lines.join('\n') || '（当前无活跃伏笔）', usedFactIds: [] }
 }
@@ -86,7 +104,7 @@ function getTasteRules(args: { category?: string; status?: string }, ctx: ReadTo
 }
 
 function getSecrets(args: { status?: string }, ctx: ReadToolContext): ReadToolResult {
-  let secrets = effectiveSecrets(ctx.state)
+  let secrets = effectiveSecrets(ctx.state, readModelFor(ctx))
   if (args.status) secrets = secrets.filter((s) => s.status === args.status)
   const lines = secrets.map((s) => {
     const clues = (s.clues ?? []).length

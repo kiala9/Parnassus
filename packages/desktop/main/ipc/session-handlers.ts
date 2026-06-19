@@ -11,6 +11,7 @@ import type {
   RunArchiveStore,
 } from '@muses/writing-core'
 import {
+  buildNarrativeReadModel,
   buildPlannerInput,
   buildClueDelta,
   buildDecisionDelta,
@@ -27,6 +28,7 @@ import {
 } from '@muses/writing-core'
 import {
   emptyRuntimeState,
+  type CodexEntry,
   type RuntimeState,
   type RuntimeStateDelta,
   type StagedOutline,
@@ -135,6 +137,7 @@ interface BookManagerLike {
   getCurrent(): {
     summary: { path: string; bookId: string; chapterWordCount?: number };
     pipeline?: StandalonePipelineLike;
+    codexStore?: { list(): readonly CodexEntry[] };
   } | null;
 }
 interface ProviderLike {
@@ -334,10 +337,12 @@ async function runStreamingChatTurn(
           tools: [...ORCHESTRATOR_TOOLS, ...READ_TOOLS],
           isReadTool,
           executeRead: async (name, toolArgs) => {
-            const state = runtimeStateFromBookManager(args.bookManager)
+            const current = args.bookManager.getCurrent()
+            const state = current?.pipeline?.runtimeState?.() ?? emptyRuntimeState()
             const r = executeReadTool(name, toolArgs, {
               state,
               currentChapter: state.worldClock.currentChapter,
+              ...(current?.codexStore ? { codexEntries: current.codexStore.list() } : {}),
             })
             bufferReadUsage(args.bookId, r.usedFactIds, state.worldClock.currentChapter)
             return { text: r.text }
@@ -1182,7 +1187,11 @@ export async function dispatchStandalone(
         progressItems[i] = { label: progressItems[i]!.label, state: 'doing' }
         emitProgress()
         const state = pipeline.runtimeState()
-        const wordBudget = bookManager.getCurrent()?.summary.chapterWordCount
+        const current = bookManager.getCurrent()
+        const wordBudget = current?.summary.chapterWordCount
+        const readModel = current?.codexStore
+          ? buildNarrativeReadModel({ state, codexEntries: current.codexStore.list() })
+          : undefined
         const plannerInput = buildPlannerInput(
           state,
           chapter,
@@ -1190,6 +1199,7 @@ export async function dispatchStandalone(
             ...(brief ? { brief } : {}),
             ...(typeof wordBudget === 'number' && wordBudget > 0 ? { wordBudget } : {}),
           },
+          readModel,
         )
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), PLAN_PER_CHAPTER_TIMEOUT_MS)

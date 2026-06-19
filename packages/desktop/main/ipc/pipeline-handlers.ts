@@ -20,6 +20,7 @@ import {
   SPAN_PRESERVATION_THRESHOLD,
   applyDelta,
   applyChapterApproval,
+  buildNarrativeReadModel,
   buildPlannerInput,
   buildWatchdogClips,
   changedRegionAnchor,
@@ -3652,8 +3653,13 @@ export async function runFullChapter(
     const plannerOutput: PlannerOutput = runPlanning
       ? await callPipeline(
           () => {
+            const state = pipeline.runtimeState()
+            const current = bookManager.getCurrent()
+            const readModel = current?.codexStore
+              ? buildNarrativeReadModel({ state, codexEntries: current.codexStore.list() })
+              : undefined
             const plannerInput: PlannerInput = buildPlannerInput(
-              pipeline.runtimeState(),
+              state,
               input.chapter,
               {
                 ...(input.chapter > 1
@@ -3663,6 +3669,7 @@ export async function runFullChapter(
                   ? { wordBudget: summary.chapterWordCount }
                   : {}),
               },
+              readModel,
             )
             return pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>
           },
