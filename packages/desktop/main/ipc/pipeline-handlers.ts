@@ -36,6 +36,7 @@ import {
   stageOrdinal,
   synthesizeSmallCaMemoDraft,
   synthesizeTargetedAudit,
+  writeApprovedSummariesToOutline,
   type FactUsageEvent,
 } from '@muses/writing-core'
 import {
@@ -4400,6 +4401,7 @@ export async function runFullChapter(
       if (emitAbortIfRequested(runId, win, pipeline)) return
     }
 
+    const chapterApprovalDelta = (currentProposal as StatePatchProposal | undefined)?.jsonDelta
     let approvedState: RuntimeState
     if (pipeline.phase() === 'applying' || pipeline.phase() === 'completed') {
       approvedState = pipeline.runtimeState()
@@ -4471,7 +4473,13 @@ export async function runFullChapter(
     )
     if (approveOutlineDoc && dependencies.outlineHandlers) {
       const wordCount = countChapterTextCharacters(effectiveChapterText)
-      const updatedOutlineDoc = applyChapterApproval(approveOutlineDoc, input.chapter, wordCount)
+      const approvedOutlineDoc = applyChapterApproval(approveOutlineDoc, input.chapter, wordCount)
+      const summaryWrite = writeApprovedSummariesToOutline(
+        approvedOutlineDoc,
+        chapterApprovalDelta,
+        consolidateResult?.jsonDelta,
+      )
+      const updatedOutlineDoc = summaryWrite.doc
       if (updatedOutlineDoc !== approveOutlineDoc) {
         try {
           await dependencies.outlineHandlers.persistBridgeUpdate(
@@ -5217,7 +5225,7 @@ async function maybeConsolidate(
   callPipeline: <T>(operation: () => Promise<T>) => Promise<T>,
   callPipelineSync: <T>(operation: () => T) => T,
   signal?: AbortSignal,
-): Promise<unknown | null> {
+): Promise<StatePatchProposal | null> {
   const unconsolidated = pipeline
     .runtimeState()
     .summaries
@@ -5246,7 +5254,7 @@ async function maybeConsolidate(
       gate: 'consolidation',
       chapter,
     })
-    return consolidateResult ?? { applied: true }
+    return consolidateResult
   }
 
   broadcast(win, 'event:log', makeLogLine(

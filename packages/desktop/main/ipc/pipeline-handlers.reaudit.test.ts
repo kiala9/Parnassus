@@ -14,10 +14,12 @@ import {
 } from '@muses/writing-core'
 import type {
   CandidateToken,
+  ChapterSummary,
   CheckpointProductKind,
   ContinuityAuditReview,
   CpfSuppressionMask,
   RunMeta,
+  OutlineDocument,
   RuntimeStateDelta,
   RuleWritebackPatch,
   StagedAction,
@@ -1437,6 +1439,7 @@ type FullChapterPipeline = {
   verificationScope: ReturnType<typeof vi.fn>
   installSynthesizedAudit: ReturnType<typeof vi.fn>
   loadRevisionSnapshot: ReturnType<typeof vi.fn>
+  approveConsolidation: ReturnType<typeof vi.fn>
 }
 
 function nonBlankRuntimeState() {
@@ -1565,6 +1568,7 @@ function makeFullChapterPipeline(options: {
   extract?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   reconcile?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   audit?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+  consolidate?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   revise?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   /** Audit Token Economy v1: re-audit scope the handler reads after each
    *  revise. Default undefined → handler falls back to full_audit. */
@@ -1939,7 +1943,9 @@ function makeFullChapterPipeline(options: {
       transitionTo('applying')
       transitionTo('completed')
     }),
-    consolidate: vi.fn(),
+    consolidate: vi.fn(async (input: unknown, signal?: AbortSignal) => (
+      options.consolidate ? await options.consolidate(input, signal) : undefined
+    )),
     approveConsolidation: vi.fn(),
   }
 
@@ -2105,12 +2111,116 @@ async function waitForNthReviseGatePending(n: number): Promise<void> {
   throw new Error(`timed out waiting for revise-gate-pending #${n}`)
 }
 
+function chapterSummary(chapter: number, overrides: Partial<ChapterSummary> = {}): ChapterSummary {
+  return {
+    chapter,
+    title: `Chapter ${chapter}`,
+    characters: [],
+    events: `events ${chapter}`,
+    kind: 'chapter',
+    ...overrides,
+  }
+}
+
+function testOutlineDoc(chapters: number[]): OutlineDocument {
+  const now = '2026-06-19T00:00:00.000Z'
+  const rootId = 'root'
+  const nodes: OutlineDocument['nodes'] = {
+    [rootId]: {
+      id: rootId,
+      type: 'book',
+      version: 0,
+      title: 'Book',
+      synopsis: {
+        synopsisTemplate: 'volume-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'human_draft',
+      },
+      contentStatus: 'planned',
+      provenance: { source: 'human' },
+      children: chapters.map((chapter) => `ch-${chapter}`),
+      wordCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    },
+  }
+  for (const chapter of chapters) {
+    nodes[`ch-${chapter}`] = {
+      id: `ch-${chapter}`,
+      type: 'chapter',
+      version: 0,
+      title: `Chapter ${chapter}`,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: 'author synopsis',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'human_draft',
+      },
+      contentStatus: 'planned',
+      provenance: { source: 'human' },
+      children: [],
+      pipelineChapter: chapter,
+      wordCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    }
+  }
+  return {
+    schemaVersion: 1,
+    bookId: 'bk1',
+    version: 0,
+    rootId,
+    nodes,
+    plans: {},
+    certifications: {},
+    proposals: {},
+    transactionJournals: {},
+    proposalImpacts: {},
+    codexLinks: {},
+    synopsisTemplates: {},
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
+function outlineBridge(doc: OutlineDocument): {
+  persisted: OutlineDocument[]
+  handlers: {
+    load(bookId: string): Promise<OutlineDocument>
+    getLoadedDoc(bookId: string): OutlineDocument | undefined
+    persistBridgeUpdate(bookId: string, doc: OutlineDocument, sender?: unknown): Promise<void>
+  }
+} {
+  const persisted: OutlineDocument[] = []
+  return {
+    persisted,
+    handlers: {
+      load: vi.fn(async () => doc),
+      getLoadedDoc: vi.fn(() => doc),
+      persistBridgeUpdate: vi.fn(async (_bookId: string, next: OutlineDocument) => {
+        persisted.push(next)
+      }),
+    },
+  }
+}
+
 async function registerFullChapterBook(
   bookId: string,
   root: string,
   pipeline: FullChapterPipeline,
+  outlineHandlers?: {
+    load(bookId: string): Promise<OutlineDocument>
+    getLoadedDoc(bookId: string): OutlineDocument | undefined
+    persistBridgeUpdate(bookId: string, doc: OutlineDocument, sender?: unknown): Promise<void>
+  },
 ): Promise<void> {
-  registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+  registerPipelineHandlers(fakeIpcMain, {
+    broadcast: fakeBroadcast,
+    ...(outlineHandlers ? { outlineHandlers: outlineHandlers as never } : {}),
+  })
   const win = {
     isDestroyed: () => false,
     webContents: {
@@ -2207,6 +2317,72 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const events = store.readEvents(runId).filter((e) => e.type === "checkpoint-written");
     expect(events).toHaveLength(6);
   });
+
+  it('writes approved chapter and consolidation summaries to the outline bridge first', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const chapter = chapterSummary(12, { title: 'Approved chapter' })
+    const rollup = chapterSummary(10, {
+      title: 'Volume rollup',
+      kind: 'consolidated',
+      coversRange: { start: 1, end: 10 },
+    })
+    const runtimeSummaries = Array.from({ length: 10 }, (_unused, index) => chapterSummary(index + 1))
+    const pipeline = makeFullChapterPipeline({
+      store,
+      runtimeState: () => ({ ...nonBlankRuntimeState(), summaries: runtimeSummaries }),
+      reconcile: async () => ({
+        proposalId: 'p-summary',
+        jsonDelta: { chapter: 12, summaryAppends: [chapter], notes: [] },
+      }),
+      consolidate: async () => ({
+        proposalId: 'p-consolidate',
+        jsonDelta: {
+          chapter: 10,
+          summaryConsolidations: [{ removeChapters: [1, 2, 3], appendSummary: rollup }],
+          notes: [],
+        },
+      }),
+    })
+    const bridge = outlineBridge(testOutlineDoc([12]))
+    await registerFullChapterBook(bookId, tmpRoot, pipeline, bridge.handlers)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    const persisted = bridge.persisted.at(-1)
+    expect(persisted?.nodes['ch-12']?.aiSummary).toEqual(chapter)
+    expect(persisted?.nodes['ch-12']?.synopsis.summary).toBe('author synopsis')
+    expect(persisted?.consolidationSummaries).toEqual([rollup])
+    expect(pipeline.approveConsolidation).toHaveBeenCalledTimes(1)
+    expect(store.readMeta(runId).status).toBe('completed')
+  })
+
+  it('does not block approval when an approved chapter summary has no matching outline node', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const orphan = chapterSummary(12, { title: 'Orphan chapter summary' })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      reconcile: async () => ({
+        proposalId: 'p-orphan-summary',
+        jsonDelta: { chapter: 12, summaryAppends: [orphan], notes: [] },
+      }),
+    })
+    const bridge = outlineBridge(testOutlineDoc([]))
+    await registerFullChapterBook(bookId, tmpRoot, pipeline, bridge.handlers)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    const persisted = bridge.persisted.at(-1)
+    expect(persisted?.consolidationSummaries).toEqual([orphan])
+    expect(store.readMeta(runId).status).toBe('completed')
+  })
 
   it("uses the continuity sidecar instead of the blocking gate when CA is due", async () => {
     const store = new InMemoryRunArchiveStore()
