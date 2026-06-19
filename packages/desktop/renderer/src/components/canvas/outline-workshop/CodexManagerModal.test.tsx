@@ -94,5 +94,6 @@ describe('CodexManagerModal', () => {
         }),
       )
     })
+    expect((upsert.mock.calls[0]?.[1] as CodexEntryInput & { id?: string }).id).toBeUndefined()
   })
 })

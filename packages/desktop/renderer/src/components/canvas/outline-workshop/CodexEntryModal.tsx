@@ -17,6 +17,12 @@ type WorldRuleData = WorldRuleCodexEntry["data"];
 type CheatData = CheatCodexEntry["data"];
 type GlossaryData = GlossaryCodexEntry["data"];
 
+function toCodexEntryInput(entry: CodexEntry): CodexEntryInput {
+  const input = { ...entry } as unknown as CodexEntryInput & { id?: string };
+  if (!input.id?.trim()) delete input.id;
+  return input;
+}
+
 interface Props {
   bookId: string;
   entry: CodexEntry | null; // null = new entry
@@ -58,7 +64,7 @@ export function CodexEntryModal({ bookId, entry, onClose }: Props) {
 
   const save = useCallback(async () => {
     if (!draft) return;
-    const input = draft as unknown as CodexEntryInput;
+    const input = toCodexEntryInput(draft);
     await upsert(input);
     setDirty(false);
     onClose();
