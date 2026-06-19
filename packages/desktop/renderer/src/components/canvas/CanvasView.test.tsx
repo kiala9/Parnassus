@@ -218,7 +218,7 @@ describe('CanvasView begin chapter model forwarding', () => {
       />,
     )
 
-    fireEvent.click(screen.getByTitle('编辑设定集'))
+    fireEvent.click(screen.getByTitle('编辑设定稿'))
 
     expect(screen.getByLabelText('Live bible editor')).toHaveTextContent('Test Book')
   })

@@ -122,7 +122,7 @@ describe('LiveBibleEditScreen', () => {
 
     const storyFrame = await screen.findByLabelText('故事框架')
     fireEvent.change(storyFrame, { target: { value: '新故事框架' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存设定集' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存设定稿' }))
 
     await waitFor(() => {
       expect(editLiveBible).toHaveBeenCalledWith({
@@ -135,7 +135,7 @@ describe('LiveBibleEditScreen', () => {
           pendingHooks: '旧伏笔',
         },
         baseRevision: 3,
-        label: '实时编辑设定集',
+        label: '实时编辑设定稿',
       })
     })
   })

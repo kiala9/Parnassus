@@ -110,7 +110,7 @@ export function LiveBibleEditScreen({
       const input: IpcRequest['pipeline:edit-live-bible'] = {
         bookId,
         edited: content,
-        label: '实时编辑设定集',
+        label: '实时编辑设定稿',
         ...(baseRevision !== undefined ? { baseRevision } : {}),
       }
       await window.muses?.pipeline.editLiveBible(input)
@@ -136,11 +136,11 @@ export function LiveBibleEditScreen({
   }
 
   return (
-    <section className="live-bible" aria-label="设定集编辑">
+    <section className="live-bible" aria-label="设定稿编辑">
       <header className="live-bible-head">
         <div className="live-bible-title">
           <span>{bookTitle}</span>
-          <strong>编辑设定集</strong>
+          <strong>编辑设定稿</strong>
         </div>
         <div className="live-bible-actions">
           <button
@@ -150,7 +150,7 @@ export function LiveBibleEditScreen({
             disabled={!canSave || saving || loading}
           >
             <IconSave size={13} />
-            <span>{saving ? '保存中' : '保存设定集'}</span>
+            <span>{saving ? '保存中' : '保存设定稿'}</span>
           </button>
           <button
             className="util-btn util-btn-icon"
@@ -185,7 +185,7 @@ export function LiveBibleEditScreen({
           ))}
         </div>
 
-        <aside className="live-bible-revisions" aria-label="设定集版本">
+        <aside className="live-bible-revisions" aria-label="设定稿版本">
           <div className="live-bible-revisions-head">
             <span>版本</span>
             <strong>{revisions.length}</strong>

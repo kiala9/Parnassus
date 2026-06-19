@@ -108,10 +108,10 @@ export function CanvasUtilityBar({
           <button
             className="util-btn"
             onClick={onOpenLiveBibleEdit}
-            title="编辑设定集"
+            title="编辑设定稿"
           >
             <IconRevise size={13} />
-            <span>编辑设定集</span>
+            <span>编辑设定稿</span>
           </button>
         )}
         {onOpenCodex && hasBookBible && (
