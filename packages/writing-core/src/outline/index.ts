@@ -1,5 +1,6 @@
 export { BUILTIN_TEMPLATES, createEmptyOutlineDocument } from "./outline-defaults.js";
 export { applyChapterApproval, convertPlanToStagedOutline, discoverOutlinePlan } from "./outline-bridge.js";
+export { backfillOutlineSummaries, readOutlineSummaries, writeApprovedSummariesToOutline, type OutlineSummaryWriteResult } from "./summary-backfill.js";
 export { convertStagedOutlineToPlan, migrateFromLegacy } from "./outline-migration.js";
 export { loadOutline, saveOutline, repairChapterWordCounts } from "./outline-store.js";
 export { OutlineSnapshotStore, type SnapshotOptions, type SnapshotRef } from "./outline-snapshot-store.js";
