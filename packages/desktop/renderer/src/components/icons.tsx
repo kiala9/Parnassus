@@ -428,3 +428,17 @@ export const IconAlertTriangle = (p: IconProps) => (
     <circle cx="8" cy="11.4" r="0.2" fill="currentColor" stroke="currentColor" strokeWidth="0.7" />
   </Ic>
 )
+
+export const IconSort = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+  </Ic>
+)
+
+export const IconLibrary = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M3.5 2.5h9v11h-8a1 1 0 0 0-1 1v-12Z" strokeWidth="1.35" />
+    <path d="M5.5 2.5v11" strokeWidth="1.35" />
+    <path d="M4.5 13.5h8" strokeWidth="1.35" />
+  </Ic>
+)
