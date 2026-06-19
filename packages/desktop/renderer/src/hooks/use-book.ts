@@ -94,12 +94,19 @@ export function useBook() {
     [refresh],
   )
 
-  const close = useCallback(async (): Promise<boolean> => {
+  const close = useCallback(async (beforeClose?: () => Promise<void> | void): Promise<boolean> => {
     // Returns false when the Workshop dirty guard is declined (the book
     // is NOT closed). Returns true after a successful close. Callers that
     // switch view / pre-write uiState must check the result to avoid
     // bouncing the user out of a view they refused to leave. (bela #2 r2)
+    //
+    // The optional beforeClose callback runs AFTER the guard passes but
+    // BEFORE book.close()/setCurrent(null)/refresh() — so callers can
+    // pre-write target-scope uiState before the scope changes (bela r3:
+    // otherwise useTabs reads stale scratch uiState on the scope flip and
+    // the clicked session is lost).
     if (!(await runWorkshopDirtyGuard())) return false
+    if (beforeClose) await beforeClose()
     await window.muses?.book.close()
     setCurrent(null)
     await refresh()

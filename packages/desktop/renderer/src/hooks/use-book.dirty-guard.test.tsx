@@ -129,4 +129,41 @@ describe('useBook — workshop dirty guard intercept', () => {
     expect(returned).toBe(true)
     expect(mockClose).toHaveBeenCalledTimes(1)
   })
+
+  it('close beforeClose callback runs after guard but before book.close (bela r3 ordering)', async () => {
+    setWorkshopDirtyGuardForTesting(() => true)
+    const { result } = renderHook(() => useBook())
+
+    const callOrder: string[] = []
+    // Instrument the mocks to record when the scope-changing IPC fires.
+    mockClose.mockImplementation(async () => { callOrder.push('book.close') })
+    const beforeClose = vi.fn(async () => { callOrder.push('beforeClose') })
+
+    let returned: boolean | null | string = 'not-set'
+    await act(async () => {
+      returned = await result.current.close(beforeClose)
+    })
+
+    expect(returned).toBe(true)
+    expect(beforeClose).toHaveBeenCalledTimes(1)
+    // The invariant: beforeClose runs AFTER the guard (which passed) but
+    // BEFORE book.close() mutates the scope. If beforeClose ran after
+    // book.close, useTabs would read stale scratch uiState.
+    expect(callOrder).toEqual(['beforeClose', 'book.close'])
+  })
+
+  it('close does NOT call beforeClose when guard declines', async () => {
+    setWorkshopDirtyGuardForTesting(() => false)
+    const { result } = renderHook(() => useBook())
+
+    const beforeClose = vi.fn()
+    let returned: boolean | null | string = 'not-set'
+    await act(async () => {
+      returned = await result.current.close(beforeClose)
+    })
+
+    expect(returned).toBe(false)
+    expect(beforeClose).not.toHaveBeenCalled()
+    expect(mockClose).not.toHaveBeenCalled()
+  })
 })

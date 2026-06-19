@@ -221,11 +221,12 @@ function AppContent() {
         return
       }
       // useBook.close() returns false when the dirty guard is declined —
-      // in that case don't pre-write scratch uiState or switch the view;
-      // the user refused to leave the current book. (bela #2 r2)
-      const closed = await useBookHook.close()
+      // in that case don't switch the view; the user refused to leave the
+      // current book. On success, preWriteScratchUiState runs inside the
+      // beforeClose callback BEFORE setCurrent(null)/scope-flips so useTabs
+      // reads the correct scratch uiState on the scope change. (bela r3)
+      const closed = await useBookHook.close(() => preWriteScratchUiState(ref.id))
       if (!closed) return
-      await preWriteScratchUiState(ref.id)
       setActiveView('workshop')
       return
     }
