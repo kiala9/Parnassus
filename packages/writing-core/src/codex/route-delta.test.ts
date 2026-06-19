@@ -202,6 +202,25 @@ describe("routeDelta secretOps", () => {
     });
   }
 
+  function upsertDraftSecret(store: CodexStore): void {
+    store.upsert({
+      kind: "secret",
+      id: "codex:secret:s1",
+      name: "管家",
+      aliases: ["老周"],
+      tags: ["mystery"],
+      status: "draft",
+      visibilityRange: [2, 8],
+      description: "original description",
+      notes: "original notes",
+      links: [{ targetId: "codex:character:lin", role: "keeper" }],
+      source: "manual",
+      sourceChapter: 4,
+      legacyKeys: ["secrets/s1"],
+      data: { text: "管家", secretKind: "culprit", revealChapter: 5, status: "hidden", clues: [] },
+    }, "manual");
+  }
+
   it("routes secretOps.upsert to a Codex secret upsert", () => {
     const store = tmpStore();
     const secret = secretUpsert();
@@ -244,6 +263,54 @@ describe("routeDelta secretOps", () => {
       entry: { kind: "secret", id: "codex:secret:s1", data: { status: "revealed", revealChapter: 5 } },
     });
     expect(routed.runtimeDelta.secretOps).toEqual(delta.secretOps);
+  });
+
+  it("preserves existing secret base metadata when applying setStatus full upsert", () => {
+    const store = tmpStore();
+    upsertDraftSecret(store);
+    const delta: RuntimeStateDelta = {
+      chapter: 6,
+      secretOps: { upsert: [], setStatus: [{ id: "s1", status: "revealed" }] },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    const routed = routeDelta(delta, store);
+    store.applyOps(routed.codexOps, "extracted");
+    const entry = store.get("codex:secret:s1");
+    expect(entry).toMatchObject({
+      status: "draft",
+      visibilityRange: [2, 8],
+      description: "original description",
+      notes: "original notes",
+      links: [{ targetId: "codex:character:lin", role: "keeper" }],
+      source: "manual",
+      sourceChapter: 4,
+      legacyKeys: ["secrets/s1"],
+      data: { status: "revealed" },
+    });
+  });
+
+  it("preserves existing secret base metadata when applying changed secret full upsert", () => {
+    const store = tmpStore();
+    upsertDraftSecret(store);
+    const secret = SecretSchema.parse({
+      ...secretUpsert(),
+      text: "管家其实是旧王党",
+    });
+    const delta: RuntimeStateDelta = {
+      chapter: 6,
+      secretOps: { upsert: [secret], setStatus: [] },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    const routed = routeDelta(delta, store);
+    store.applyOps(routed.codexOps, "extracted");
+    const entry = store.get("codex:secret:s1");
+    expect(entry).toMatchObject({
+      status: "draft",
+      links: [{ targetId: "codex:character:lin", role: "keeper" }],
+      source: "manual",
+      sourceChapter: 4,
+      data: { text: "管家其实是旧王党", status: "hidden" },
+    });
   });
 
   it("routes mixed character, hook, and secret changes", () => {
@@ -411,6 +478,54 @@ describe("routeDelta character/hook full-field routing", () => {
     expect(routeDelta(deferDelta, store).codexOps[0]).toMatchObject({
       type: "upsert",
       entry: { kind: "hook", data: { hookStatus: "deferred" } },
+    });
+  });
+
+
+  it("preserves existing hook base metadata when applying resolve full upsert", () => {
+    const store = tmpStore();
+    store.upsert({
+      kind: "hook",
+      id: "codex:hook:h1",
+      name: "断剑",
+      aliases: ["blade"],
+      tags: ["main"],
+      status: "draft",
+      visibilityRange: [1, 10],
+      description: "entry description",
+      notes: "entry notes",
+      links: [{ targetId: "codex:character:lin", role: "owner" }],
+      source: "manual",
+      sourceChapter: 2,
+      legacyKeys: ["hooks/h1"],
+      data: {
+        description: "断剑",
+        type: "mystery",
+        startChapter: 2,
+        expectedPayoff: "X",
+        payoffTiming: "near-term",
+        hookStatus: "planted",
+        lastAdvancedChapter: 2,
+      },
+    }, "manual");
+    const delta: RuntimeStateDelta = {
+      chapter: 7,
+      hookOps: { upsert: [], mention: [], resolve: ["h1"], defer: [] },
+      summaryAppends: [], summaryConsolidations: [], notes: [],
+    };
+    const routed = routeDelta(delta, store);
+    store.applyOps(routed.codexOps, "extracted");
+    const entry = store.get("codex:hook:h1");
+    expect(entry).toMatchObject({
+      status: "draft",
+      visibilityRange: [1, 10],
+      description: "entry description",
+      notes: "entry notes",
+      links: [{ targetId: "codex:character:lin", role: "owner" }],
+      source: "manual",
+      sourceChapter: 2,
+      legacyKeys: ["hooks/h1"],
+      data: { hookStatus: "resolved" },
     });
   });
 });

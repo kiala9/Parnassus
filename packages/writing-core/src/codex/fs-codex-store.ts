@@ -181,7 +181,7 @@ export class CodexStore {
     const out: CodexEntry[] = [];
     for (const op of ops) {
       if (op.type === "upsert") {
-        out.push(this.upsert(op.entry, source));
+        out.push(this.upsert(op.entry, op.entry.source ?? source));
       } else if (op.type === "patch") {
         const cur = this.entries.get(op.id);
         if (!cur) continue;

@@ -87,6 +87,24 @@ function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+function existingEntryInputBase(existing: CodexEntry) {
+  return {
+    id: existing.id,
+    name: existing.name,
+    aliases: existing.aliases,
+    tags: existing.tags,
+    status: existing.status,
+    revealChapter: existing.revealChapter,
+    visibilityRange: existing.visibilityRange,
+    description: existing.description,
+    notes: existing.notes,
+    links: existing.links,
+    source: existing.source,
+    sourceChapter: existing.sourceChapter,
+    legacyKeys: existing.legacyKeys,
+  };
+}
+
 function archiveOpForRemove(runtimeId: string, entries: readonly CodexEntry[]): CodexOp | null {
   const existing = findCodexEntryFor(entries, "character", runtimeId, CHAR_PREFIX);
   return existing ? { type: "archive", id: existing.id } : null;
@@ -201,11 +219,7 @@ function hookSetStatusOp(
     type: "upsert",
     entry: {
       kind: "hook",
-      id: existing.id,
-      name: existing.name,
-      aliases: existing.aliases,
-      tags: existing.tags,
-      legacyKeys: existing.legacyKeys,
+      ...existingEntryInputBase(existing),
       data: { ...existing.data, hookStatus },
     },
   };
@@ -233,11 +247,7 @@ function secretCodexOp(s: Secret, entries: readonly CodexEntry[]): CodexOp | nul
       type: "upsert",
       entry: {
         kind: "secret",
-        id: existing.id,
-        name: existing.name,
-        aliases: existing.aliases,
-        tags: existing.tags,
-        legacyKeys: existing.legacyKeys,
+        ...existingEntryInputBase(existing),
         data,
       },
     };
@@ -267,11 +277,7 @@ function secretSetStatusOp(
     type: "upsert",
     entry: {
       kind: "secret",
-      id: existing.id,
-      name: existing.name,
-      aliases: existing.aliases,
-      tags: existing.tags,
-      legacyKeys: existing.legacyKeys,
+      ...existingEntryInputBase(existing),
       data: { ...existing.data, status: status.status },
     },
   };
