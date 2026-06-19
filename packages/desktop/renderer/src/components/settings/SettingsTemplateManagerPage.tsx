@@ -3,6 +3,7 @@ import { useTemplateManager } from '../../hooks/use-template-manager'
 import type { PromptTemplate } from '../../../../shared/ipc-contract'
 import { IconChevronDown, IconChevronRight, IconEdit, IconFileText, IconHistory, IconLibrary, IconSearch } from '../icons'
 import { RevisionHistoryTab } from './RevisionHistoryTab'
+import { VariablesEditorTab } from './VariablesEditorTab'
 import './template-manager.css'
 
 type GroupId = 'bundled' | 'editor' | 'custom'
@@ -152,9 +153,11 @@ export function SettingsTemplateManagerPage() {
                 />
               )}
               {activeTab === 'variables' && (
-                <div data-testid="tm-tab-variables" className="tm-tab-placeholder">
-                  {/* VariablesEditorTab wired in T4 */}
-                </div>
+                <VariablesEditorTab
+                  promptId={active.id}
+                  variables={active.variables}
+                  onSave={ctx.updateVariables}
+                />
               )}
               {activeTab === 'binding' && (
                 <div data-testid="tm-tab-binding" className="tm-tab-placeholder">

@@ -99,7 +99,8 @@ describe('SettingsTemplateManagerPage', () => {
   it('switches to variables tab on click', () => {
     render(<SettingsTemplateManagerPage />)
     fireEvent.click(screen.getByText(/变量/))
-    expect(screen.getByTestId('tm-tab-variables')).toBeTruthy()
+    // VariablesEditorTab is rendered (wired in T4)
+    expect(document.querySelector('.tm-var-root, .tm-var-empty')).toBeTruthy()
   })
 
   it('switches to binding tab on click', () => {
