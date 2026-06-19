@@ -35,6 +35,10 @@ import type {
   RunStagedInfo,
   StoryConflictWarning,
   AuditAnchor,
+  BookshelfDiscoveryCandidate,
+  BookshelfEntry,
+  BookshelfImportResponse,
+  BookshelfStoreEntry,
 } from '@muses/writing-contracts'
 import type {
   ChatMessage,
@@ -819,6 +823,18 @@ export interface IpcRequest {
   'book:get-current': void
   'book:close': void
 
+  // P8-4 S1: bookshelf
+  'bookshelf:list': void
+  'bookshelf:read': { entryId: string }
+  'bookshelf:update-meta': {
+    entryId: string
+    patch: Partial<Pick<BookshelfStoreEntry, 'favorite' | 'tags' | 'coverAccent' | 'customCoverPath' | 'sortOrder'>>
+  }
+  'bookshelf:update-synopsis': { entryId: string; synopsis: string }
+  'bookshelf:remove': { entryId: string }
+  'bookshelf:discover': { rootPath: string; maxDepth?: number; followSymlinks?: boolean }
+  'bookshelf:import': { paths: string[] }
+
   // P1: pipeline orchestrator
   'pipeline:begin-chapter-full-run': {
     chapter: number
@@ -1152,6 +1168,15 @@ export interface IpcResponse {
   'book:get-current': BookSummary | null
   'book:close': void
 
+  // P8-4 S1: bookshelf
+  'bookshelf:list': BookshelfEntry[]
+  'bookshelf:read': BookshelfStoreEntry | null
+  'bookshelf:update-meta': BookshelfEntry
+  'bookshelf:update-synopsis': BookshelfEntry
+  'bookshelf:remove': void
+  'bookshelf:discover': BookshelfDiscoveryCandidate[]
+  'bookshelf:import': BookshelfImportResponse
+
   // P1: pipeline orchestrator
   'pipeline:begin-chapter-full-run': { runId: string }
   'pipeline:resolve-revise-gate': void
@@ -1302,6 +1327,7 @@ export type IpcChannel = keyof IpcRequest
 // webContents.send (see main/ipc/pipeline-handlers.ts).
 
 export interface RendererEvents {
+  'event:bookshelf-updated': undefined
   // existing
   'event:muses': MusesEvent
   'event:log': LogLine

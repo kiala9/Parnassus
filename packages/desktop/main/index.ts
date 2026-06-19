@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { wireEventBridge } from './ipc/event-bridge'
 import { wireBookHandlers } from './ipc/book-handlers'
+import { wireBookshelfHandlers } from './ipc/bookshelf-handlers'
 import { wireSessionHandlers, makeBroadcast } from './ipc/session-handlers'
 import { wireUiStateHandlers } from './ipc/ui-state-handlers'
 import { wirePipelineHandlers } from './ipc/pipeline-handlers'
@@ -32,6 +33,7 @@ import { SessionStore } from './sessions/session-store'
 import { UiStateStore } from './sessions/ui-state-store'
 import { bookManager } from './book/book-manager'
 import { bookStore } from './book/book-store'
+import { createBookshelfStore } from './book/bookshelf-store'
 import { BookWatcher } from './book/book-watcher'
 import { providerStore } from './providers/provider-store'
 import { PRESET_CATALOG } from './providers/preset-catalog'
@@ -353,6 +355,10 @@ void app.whenReady().then(async () => {
   registerRoutingHandlers()
   wireDialogHandlers()
   wireShellHandlers()
+  const bookshelfStore = createBookshelfStore({
+    storePath: join(app.getPath('userData'), 'bookshelf.json'),
+  })
+  wireBookshelfHandlers({ store: bookshelfStore })
   const promptUserDataDir = app.getPath('userData')
   const promptsRoot = join(promptUserDataDir, 'prompts')
   await wirePromptsHandlers({

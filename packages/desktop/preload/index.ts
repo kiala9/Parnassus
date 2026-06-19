@@ -491,6 +491,37 @@ const api = {
         id,
       } satisfies IpcRequest['prompts:reveal-in-folder']),
   },
+  bookshelf: {
+    list: (): Promise<IpcResponse['bookshelf:list']> =>
+      ipcRenderer.invoke('bookshelf:list'),
+    read: (entryId: string): Promise<IpcResponse['bookshelf:read']> =>
+      ipcRenderer.invoke('bookshelf:read', {
+        entryId,
+      } satisfies IpcRequest['bookshelf:read']),
+    updateMeta: (
+      input: IpcRequest['bookshelf:update-meta'],
+    ): Promise<IpcResponse['bookshelf:update-meta']> =>
+      ipcRenderer.invoke('bookshelf:update-meta', input),
+    updateSynopsis: (
+      input: IpcRequest['bookshelf:update-synopsis'],
+    ): Promise<IpcResponse['bookshelf:update-synopsis']> =>
+      ipcRenderer.invoke('bookshelf:update-synopsis', input),
+    remove: (entryId: string): Promise<IpcResponse['bookshelf:remove']> =>
+      ipcRenderer.invoke('bookshelf:remove', {
+        entryId,
+      } satisfies IpcRequest['bookshelf:remove']),
+    discover: (
+      input: IpcRequest['bookshelf:discover'],
+    ): Promise<IpcResponse['bookshelf:discover']> =>
+      ipcRenderer.invoke('bookshelf:discover', input),
+    import: (
+      input: IpcRequest['bookshelf:import'],
+    ): Promise<IpcResponse['bookshelf:import']> =>
+      ipcRenderer.invoke('bookshelf:import', input),
+    onBookshelfUpdated: (
+      cb: (payload: RendererEvents['event:bookshelf-updated']) => void,
+    ): (() => void) => subscribe('event:bookshelf-updated', cb),
+  },
   editorPrompt: {
     assemble: (
       req: IpcRequest['editor-prompt:assemble'],
