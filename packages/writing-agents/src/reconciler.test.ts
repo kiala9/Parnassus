@@ -562,6 +562,82 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
     expect(prompt).toContain(JSON.stringify(currentTruth, null, 2));
   });
 
+  it("small codexSeeded book: full JSON dump uses readModel projections", async () => {
+    const cap = captureUserMessage();
+    const currentTruth = truthWith([temporalFact({ object: "木剑" })]);
+    currentTruth.codexSeeded = true;
+    currentTruth.characters = [{
+      id: "stale",
+      name: "旧人",
+      role: "ally",
+      tags: [],
+      aliases: [],
+      knownInfo: [],
+      unknownInfo: [],
+    }];
+    currentTruth.hooks = [{
+      id: "old-hook",
+      description: "旧伏笔",
+      status: "progressing",
+      type: "mystery",
+      startChapter: 1,
+      lastAdvancedChapter: 1,
+      expectedPayoff: "旧",
+      payoffTiming: "near-term",
+      promoted: false,
+      coreHook: false,
+      dependsOn: [],
+    }];
+    currentTruth.secrets = [{ id: "old-secret", text: "旧秘密", revealChapter: 9, status: "hidden", clues: [], createdAt: "t" }];
+    currentTruth.summaries = [
+      { chapter: 1, title: "旧摘要", characters: [], events: "旧事件", kind: "chapter" },
+    ];
+    const readModel: NarrativeReadModel = {
+      characters: [{
+        id: "fresh",
+        name: "新人",
+        role: "protagonist",
+        tags: [],
+        aliases: [],
+        knownInfo: [],
+        unknownInfo: [],
+      }],
+      hooks: [{
+        id: "fresh-hook",
+        description: "新伏笔",
+        status: "progressing",
+        type: "mystery",
+        startChapter: 1,
+        lastAdvancedChapter: 1,
+        expectedPayoff: "新",
+        payoffTiming: "near-term",
+        promoted: false,
+        coreHook: false,
+        dependsOn: [],
+      }],
+      secrets: [{ id: "fresh-secret", text: "新秘密", revealChapter: 8, status: "hidden", clues: [], createdAt: "t" }],
+      summaries: [{ chapter: 1, title: "新摘要", characters: [], events: "新事件", kind: "chapter" }],
+    };
+
+    await new ReconcilerAgent().invoke({
+      chapterNumber: 3,
+      candidates: candidatesForTemporalFact("黑钥匙"),
+      currentTruth,
+      readModel,
+    }, buildCtx(cap.runtime));
+
+    const prompt = cap.get();
+    expect(prompt).toContain("## 当前 truth 完整内容");
+    expect(prompt).toContain('"name": "新人"');
+    expect(prompt).toContain('"description": "新伏笔"');
+    expect(prompt).toContain('"text": "新秘密"');
+    expect(prompt).toContain('"title": "新摘要"');
+    expect(prompt).not.toContain('"name": "旧人"');
+    expect(prompt).not.toContain('"description": "旧伏笔"');
+    expect(prompt).not.toContain('"text": "旧秘密"');
+    expect(prompt).not.toContain('"title": "旧摘要"');
+  });
+
   it("large book (>=50 facts): drops the full-JSON dump for a bounded packet", async () => {
     const cap = captureUserMessage();
     const facts = bigLedger(80);

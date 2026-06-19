@@ -187,4 +187,19 @@ describe("writeApprovedSummariesToOutline", () => {
     expect(result.orphans).toEqual([chapterSummary]);
     expect(result.migrated).toBe(1);
   });
+
+  it("overwrites an existing node aiSummary with the approved chapter summary", () => {
+    const existing = summary(1, { title: "Existing approved summary" });
+    const replacement = summary(1, { title: "Replacement approved summary" });
+    const doc = withChapter(baseDoc(), "ch-1", 1, existing);
+
+    const result = writeApprovedSummariesToOutline(
+      doc,
+      { chapter: 1, summaryAppends: [replacement], notes: [] },
+    );
+
+    expect(result.doc.nodes["ch-1"]?.aiSummary).toEqual(replacement);
+    expect(result.migrated).toBe(1);
+    expect(doc.nodes["ch-1"]?.aiSummary).toEqual(existing);
+  });
 });

@@ -30,6 +30,7 @@ function upsertSummary(
 function writeChapterSummary(
   doc: OutlineDocument,
   summary: ChapterSummary,
+  options: { overwriteExisting: boolean },
 ): { doc: OutlineDocument; orphan?: ChapterSummary; migrated: number } {
   const node = findByPipelineChapter(doc, summary.chapter);
   if (!node) {
@@ -42,7 +43,7 @@ function writeChapterSummary(
     };
   }
 
-  if (node.aiSummary) {
+  if (node.aiSummary && !options.overwriteExisting) {
     return { doc, migrated: 0 };
   }
 
@@ -84,7 +85,7 @@ export function backfillOutlineSummaries(doc: OutlineDocument, state: RuntimeSta
       continue;
     }
 
-    const result = writeChapterSummary(current, summary);
+    const result = writeChapterSummary(current, summary, { overwriteExisting: false });
     current = result.doc;
     migrated += result.migrated;
     if (result.orphan) {
@@ -120,7 +121,7 @@ export function writeApprovedSummariesToOutline(
   let migrated = 0;
 
   for (const summary of chapterDelta?.summaryAppends ?? []) {
-    const result = writeChapterSummary(current, summary);
+    const result = writeChapterSummary(current, summary, { overwriteExisting: true });
     current = result.doc;
     migrated += result.migrated;
     if (result.orphan) {

@@ -86,7 +86,7 @@ export class ReconcilerAgent extends BaseAgent<
       lines.push(
         `## 当前 truth 完整内容`,
         "```json",
-        JSON.stringify(input.currentTruth, null, 2),
+        JSON.stringify(promptTruthSnapshot(input), null, 2),
         "```",
       );
     } else {
@@ -197,6 +197,18 @@ export { computeRiskBrief } from "@muses/writing-contracts";
  * the reconciler still sees the entity scaffolding without the whole state tree.
  * Returns the lines to splice into the user message.
  */
+
+function promptTruthSnapshot(input: ReconcilerInput): RuntimeState {
+  if (!input.readModel) return input.currentTruth;
+  return {
+    ...input.currentTruth,
+    characters: resolveChars(input.readModel, input.currentTruth),
+    hooks: resolveHooks(input.readModel, input.currentTruth),
+    secrets: resolveSecrets(input.readModel, input.currentTruth),
+    summaries: resolveSummaries(input.readModel, input.currentTruth),
+  };
+}
+
 export function buildAttentionPacket(input: ReconcilerInput): string[] {
   const state = input.currentTruth;
   const temporalFacts = state.temporalFacts ?? [];
