@@ -51,7 +51,7 @@ export function resolveChars(
   if (state.codexSeeded) {
     throw new Error("resolveChars: codexSeeded=true but readModel not provided (D1 fail loud)");
   }
-  return state.characters;
+  return state.characters ?? [];
 }
 
 export function resolveHooks(
@@ -62,7 +62,7 @@ export function resolveHooks(
   if (state.codexSeeded) {
     throw new Error("resolveHooks: codexSeeded=true but readModel not provided (D1 fail loud)");
   }
-  return state.hooks;
+  return state.hooks ?? [];
 }
 
 export function resolveSecrets(
@@ -84,5 +84,5 @@ export function resolveSummaries(
   if (state.codexSeeded) {
     throw new Error("resolveSummaries: codexSeeded=true but readModel not provided (D1 fail loud)");
   }
-  return state.summaries;
+  return state.summaries ?? [];
 }

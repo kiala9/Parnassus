@@ -75,6 +75,7 @@ import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
 import { generateDiffView } from "../diff/diff-generator.js";
 import { effectiveTasteRules, renderTasteSpec } from "../memory/taste.js";
 import { buildPlannerContext } from "../memory/planner-context.js";
+import { buildNarrativeReadModel, type NarrativeReadModel } from "../memory/read-model.js";
 import {
   buildClosedContinuityCacheEntry,
   buildContinuityAuditorInput,
@@ -701,7 +702,7 @@ export class Pipeline {
     const input = buildContinuityAuditorInput(auditState, chapterRange, {
       preflightWarnings: displayedPreflightWarnings,
       recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
-    });
+    }, this.narrativeReadModelFor(auditState));
     const attemptedModelTrace = this.continuityAttemptModelTrace();
 
     try {
@@ -765,7 +766,7 @@ export class Pipeline {
     const input = buildContinuityAuditorInput(auditState, chapterRange, {
       preflightWarnings: displayedPreflightWarnings,
       recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
-    });
+    }, this.narrativeReadModelFor(auditState));
 
     try {
       const review = (await this.invokeAgent(
@@ -1109,6 +1110,13 @@ export class Pipeline {
 
   private codexEntries(): readonly CodexEntry[] {
     return this.codexStore?.list() ?? [];
+  }
+
+  private narrativeReadModelFor(state: RuntimeState): NarrativeReadModel {
+    const codexEntries = this.codexStore?.list();
+    return codexEntries
+      ? buildNarrativeReadModel({ state, codexEntries })
+      : buildNarrativeReadModel({ state });
   }
 
   /**
@@ -1722,7 +1730,12 @@ export class Pipeline {
     if (typeof input !== "object" || input === null) return input;
     const chapterNumber = (input as { readonly chapterNumber?: unknown }).chapterNumber;
     const planAtChapter = typeof chapterNumber === "number" ? chapterNumber : this.chapter();
-    const codexSlots = buildPlannerContext(this.state, planAtChapter, this.codexEntries());
+    const codexSlots = buildPlannerContext(
+      this.state,
+      planAtChapter,
+      this.codexEntries(),
+      this.narrativeReadModelFor(this.state),
+    );
     return { ...(input as object), ...codexSlots };
   }
 
@@ -1917,9 +1930,10 @@ export class Pipeline {
     };
     const planChapter = obj.plan?.frontmatter?.chapter;
     const atChapter = typeof planChapter === "number" ? planChapter : this.chapter();
+    const readModel = this.narrativeReadModelFor(this.state);
     const codexSelection = selectCodexForChapter(
       this.codexEntries(),
-      this.state.characters,
+      readModel.characters,
       atChapter,
     );
     return { ...(input as object), ...codexSelection };
@@ -2784,8 +2798,11 @@ export class Pipeline {
     let newState: RuntimeState;
     if (this.codexStore && codexOps.length > 0) {
       this.codexStore.applyOps(codexOps, "extracted");
-      const recomputed = routeDelta(proposal.jsonDelta, this.codexStore).runtimeDelta;
-      newState = applyDelta(this.state, recomputed, {
+      const recomputed = routeDelta(proposal.jsonDelta, this.codexStore);
+      if (recomputed.codexOps.length > 0) {
+        this.codexStore.applyOps(recomputed.codexOps, "extracted");
+      }
+      newState = applyDelta(this.state, recomputed.runtimeDelta, {
         generatedBy: provenance,
       });
     } else {

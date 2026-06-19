@@ -21,6 +21,7 @@ import {
   type StoryConflictWarning,
 } from "@muses/writing-contracts";
 import { genId, nowIso } from "../util/id.js";
+import { resolveChars, resolveHooks, resolveSummaries, type NarrativeReadModel } from "../memory/read-model.js";
 
 /**
  * Thrown by the continuity auditor's parser so the gate can record a
@@ -59,9 +60,13 @@ export function projectPreflightSignal(
  * apply-delta carry-forward guards against; without it an existing book's first
  * due gate would throw before runContinuityGate's fail-closed try, deadlocking.
  */
-export function renderTruthExcerpt(state: RuntimeState, range: { from: number; to: number }): string {
+export function renderTruthExcerpt(
+  state: RuntimeState,
+  range: { from: number; to: number },
+  readModel?: NarrativeReadModel,
+): string {
   const lines: string[] = [];
-  const characters = state.characters ?? [];
+  const characters = resolveChars(readModel, state);
   if (characters.length > 0) {
     lines.push(
       `角色：${characters
@@ -69,7 +74,7 @@ export function renderTruthExcerpt(state: RuntimeState, range: { from: number; t
         .join("、")}`,
     );
   }
-  const activeHooks = (state.hooks ?? []).filter(
+  const activeHooks = resolveHooks(readModel, state).filter(
     (h: Hook) => h.status !== "resolved" && h.status !== "deferred",
   );
   if (activeHooks.length > 0) {
@@ -99,8 +104,9 @@ export function buildContinuityAuditorInput(
     readonly preflightWarnings: ReadonlyArray<StoryConflictWarning>;
     readonly recalledFacts: ReadonlyArray<{ readonly chapter: number; readonly text: string }>;
   },
+  readModel?: NarrativeReadModel,
 ): ContinuityAuditorInput {
-  const summaries = (state.summaries ?? [])
+  const summaries = resolveSummaries(readModel, state)
     .filter((s) => s.chapter >= chapterRange.from && s.chapter <= chapterRange.to)
     .map((s) => ({ chapter: s.chapter, text: s.events }));
 
@@ -111,7 +117,7 @@ export function buildContinuityAuditorInput(
   return {
     chapterRange,
     summaries,
-    truthExcerpt: renderTruthExcerpt(state, chapterRange),
+    truthExcerpt: renderTruthExcerpt(state, chapterRange, readModel),
     recalledFacts: [...opts.recalledFacts],
     bookRules: state.bookBible?.bookRules ?? "",
     priorUnresolvedIssues,

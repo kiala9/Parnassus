@@ -10,7 +10,9 @@ import {
   buildContinuityAuditorInput,
   buildValidContinuityCacheEntry,
   buildClosedContinuityCacheEntry,
+  renderTruthExcerpt,
 } from "./continuity-gate.js";
+import type { NarrativeReadModel } from "../memory/read-model.js";
 
 const warning: StoryConflictWarning = {
   id: "sc-1",
@@ -126,6 +128,67 @@ describe("buildContinuityAuditorInput — preflightSignals removal", () => {
       },
     );
     expect("preflightSignals" in input).toBe(false);
+  });
+});
+
+
+describe("continuity-gate readModel routing", () => {
+  function staleState(): RuntimeState {
+    return stateWith({
+      characters: [{ id: "stale", name: "旧人", role: "ally", tags: ["old"], aliases: [], knownInfo: [], unknownInfo: [] }],
+      hooks: [{
+        id: "old-hook", description: "旧伏笔", status: "progressing", type: "mystery",
+        startChapter: 1, lastAdvancedChapter: 1, expectedPayoff: "旧", payoffTiming: "near-term",
+        promoted: false, coreHook: false, dependsOn: [],
+      }],
+      summaries: [{ chapter: 4, title: "旧", characters: [], events: "旧摘要", kind: "chapter" }],
+    });
+  }
+
+  function rm(): NarrativeReadModel {
+    return {
+      characters: [{ id: "fresh", name: "新人", role: "protagonist", tags: ["new"], aliases: [], knownInfo: [], unknownInfo: [] }],
+      hooks: [{
+        id: "new-hook", description: "新伏笔", status: "progressing", type: "mystery",
+        startChapter: 1, lastAdvancedChapter: 2, expectedPayoff: "新", payoffTiming: "mid-arc",
+        promoted: false, coreHook: false, dependsOn: [],
+      }],
+      secrets: [],
+      summaries: [{ chapter: 5, title: "新", characters: [], events: "新摘要", kind: "chapter" }],
+    };
+  }
+
+  it("renderTruthExcerpt uses readModel characters and hooks", () => {
+    const out = renderTruthExcerpt(staleState(), { from: 1, to: 6 }, rm());
+    expect(out).toContain("新人[new]");
+    expect(out).toContain("new-hook=progressing");
+    expect(out).not.toContain("旧人");
+  });
+
+  it("buildContinuityAuditorInput uses readModel summaries and truth excerpt", () => {
+    const input = buildContinuityAuditorInput(
+      staleState(),
+      { from: 1, to: 6 },
+      { preflightWarnings: [], recalledFacts: [] },
+      rm(),
+    );
+    expect(input.summaries).toEqual([{ chapter: 5, text: "新摘要" }]);
+    expect(input.truthExcerpt).toContain("新人[new]");
+    expect(input.truthExcerpt).toContain("new-hook=progressing");
+  });
+
+  it("fails loud when codexSeeded=true and readModel is missing", () => {
+    const state = staleState();
+    state.codexSeeded = true;
+    expect(() => renderTruthExcerpt(state, { from: 1, to: 6 })).toThrow(/codexSeeded=true|readModel not provided/);
+    expect(() => buildContinuityAuditorInput(state, { from: 1, to: 6 }, { preflightWarnings: [], recalledFacts: [] }))
+      .toThrow(/codexSeeded=true|readModel not provided/);
+  });
+
+  it("keeps legacy RuntimeState fallback when codexSeeded=false", () => {
+    const input = buildContinuityAuditorInput(staleState(), { from: 1, to: 6 }, { preflightWarnings: [], recalledFacts: [] });
+    expect(input.summaries).toEqual([{ chapter: 4, text: "旧摘要" }]);
+    expect(input.truthExcerpt).toContain("旧人[old]");
   });
 });
 
