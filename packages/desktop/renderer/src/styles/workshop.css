@@ -76,6 +76,41 @@
   .ow-topbar-btn-primary:hover { transform: none; }
 }
 
+.ow-topbar-btn-ai {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  font: 500 12px/1 var(--font-sans);
+  border: 1px solid color-mix(in srgb, var(--brand) 40%, var(--border-subtle));
+  cursor: pointer;
+  color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 4%, transparent);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition:
+    background-color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease);
+}
+.ow-topbar-btn-ai:hover {
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  border-color: color-mix(in srgb, var(--brand) 60%, var(--border));
+  transform: translateY(-1px);
+}
+.ow-topbar-btn-ai:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brand) 35%, transparent);
+  outline-offset: 2px;
+}
+.ow-topbar-btn-ai:disabled,
+.ow-topbar-btn-ai[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+  transform: none;
+}
+
 /* Segment control (reusable) */
 .ow-segment {
   display: inline-flex;
@@ -616,30 +651,33 @@
 /* ── Ghost Overlays ── */
 .ow-ghost {
   position: absolute;
-  border: 2px dashed var(--ow-status-info);
+  border: 2px dashed color-mix(in srgb, var(--brand) 40%, var(--border));
   border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--ow-status-info) 6%, transparent);
+  background: color-mix(in srgb, var(--brand) 4%, var(--surface-bg));
   padding: 10px 12px;
-  z-index: 5;
-  pointer-events: auto;
+  z-index: 5; /* Sit above cards */
+  pointer-events: none;
 }
 .ow-ghost.destructive {
   border-color: var(--accent-red);
-  background: color-mix(in srgb, var(--accent-red) 6%, transparent);
+  background: color-mix(in srgb, var(--accent-red) 6%, var(--surface-bg));
 }
 .ow-ghost-label {
   font: 500 10px/1 var(--font-sans);
-  color: var(--ow-status-info);
-  background: color-mix(in srgb, var(--ow-status-info) 12%, transparent);
-  padding: 2px 8px;
+  color: var(--brand);
+  background: var(--surface-float);
+  border: 1px solid color-mix(in srgb, var(--brand) 20%, var(--border-subtle));
+  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  padding: 3px 8px;
   border-radius: var(--r-xs);
   position: absolute;
-  top: -10px;
+  top: 0;
+  transform: translateY(-50%);
   left: 12px;
 }
 .ow-ghost.destructive .ow-ghost-label {
   color: var(--accent-red);
-  background: color-mix(in srgb, var(--accent-red) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent-red) 25%, var(--border-subtle));
 }
 .ow-ghost-reason {
   font: 400 11px/1.4 var(--font-sans);
