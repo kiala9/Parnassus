@@ -85,6 +85,34 @@ describe('BookshelfPage', () => {
     fireEvent.click(returnBtn)
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('does NOT close Bookshelf when openBook returns null (dirty guard declined) (bela #1)', async () => {
+    // useBook.open() returns null when runWorkshopDirtyGuard is declined.
+    // handleOpenBook must NOT call onClose in that case — the user refused
+    // to leave the Workshop, so they should stay on the Bookshelf.
+    const bookOpen = vi.fn().mockResolvedValue(null)
+    ;(window as unknown as { muses: { book: { open: typeof vi.fn } } }).muses.book.open = bookOpen
+    const onClose = vi.fn()
+    render(<BookshelfPage onClose={onClose} />)
+    await waitFor(() => expect(screen.getByText('剑来')).toBeTruthy())
+    const openBtns = screen.getAllByText('打开')
+    expect(openBtns.length).toBeGreaterThan(0)
+    fireEvent.click(openBtns[0]!)
+    await waitFor(() => expect(bookOpen).toHaveBeenCalled())
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('closes Bookshelf when openBook succeeds (returns summary) (bela #1)', async () => {
+    const bookOpen = vi.fn().mockResolvedValue({ bookId: 'b-a', bookTitle: '剑来' })
+    ;(window as unknown as { muses: { book: { open: typeof vi.fn } } }).muses.book.open = bookOpen
+    const onClose = vi.fn()
+    render(<BookshelfPage onClose={onClose} />)
+    await waitFor(() => expect(screen.getByText('剑来')).toBeTruthy())
+    const openBtns = screen.getAllByText('打开')
+    expect(openBtns.length).toBeGreaterThan(0)
+    fireEvent.click(openBtns[0]!)
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+  })
 })
 
 describe('App bookshelf wiring', () => {
@@ -94,5 +122,16 @@ describe('App bookshelf wiring', () => {
     expect(appSource).toMatch(/<BookshelfPage\s+onClose=\{\(\) => setActiveView\('workshop'\)\}/)
     expect(appSource).toMatch(/<SidebarContent[\s\S]*onOpenBookshelf=\{\(\) => setActiveView\('bookshelf'\)\}/)
     expect(appSource).toMatch(/<SidebarPeekPortal[\s\S]*onOpenBookshelf=\{\(\) => setActiveView\('bookshelf'\)\}/)
+  })
+
+  it('openSessionFromSidebar returns to workshop view on success (bela #2)', () => {
+    const appSource = readFileSync(__dirname + '/../../App.tsx', 'utf-8')
+    // The openSessionFromSidebar function must setActiveView('workshop')
+    // on its success paths so sidebar session clicks leave the Bookshelf
+    // view. At least one call is unconditional (same-book / scratch paths);
+    // the cross-book path guards it behind the open() result (dirty guard).
+    const fnBlock = appSource.match(/async function openSessionFromSidebar[\s\S]*?\n  \}/)
+    expect(fnBlock, 'openSessionFromSidebar function not found').toBeTruthy()
+    expect(fnBlock![0]).toContain("setActiveView('workshop')")
   })
 })

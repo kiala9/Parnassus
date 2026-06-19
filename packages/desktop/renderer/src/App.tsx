@@ -217,10 +217,12 @@ function AppContent() {
     if (ref.scope === 'scratch') {
       if (current === null) {
         openSession(ref.id)
+        setActiveView('workshop')
         return
       }
       await preWriteScratchUiState(ref.id)
       await useBookHook.close()
+      setActiveView('workshop')
       return
     }
 
@@ -229,6 +231,7 @@ function AppContent() {
     }
     if (current?.bookId === ref.bookId) {
       openSession(ref.id)
+      setActiveView('workshop')
       return
     }
 
@@ -237,7 +240,11 @@ function AppContent() {
       throw new Error(`Book ${ref.bookId} not in recent list`)
     }
     await preWriteBookUiState(targetBook.bookId, ref.id)
-    await useBookHook.open(targetBook.path)
+    // useBookHook.open returns null when the Workshop dirty guard is
+    // declined — in that case don't switch the view (the user refused
+    // to leave the current book). (bela review #2)
+    const summary = await useBookHook.open(targetBook.path)
+    if (summary) setActiveView('workshop')
   }
 
   async function createScratchFromSidebar() {

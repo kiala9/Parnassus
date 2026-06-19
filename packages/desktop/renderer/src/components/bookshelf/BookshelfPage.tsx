@@ -17,8 +17,12 @@ export function BookshelfPage({ onClose }: BookshelfPageProps) {
 
   const handleOpenBook = useCallback(
     async (entry: BookshelfEntry) => {
-      await openBook(entry.path)
-      onClose()
+      // Only close Bookshelf when the book actually opened — useBook.open
+      // returns null when the Workshop dirty guard is declined, in which
+      // case we must stay on the Bookshelf so the user isn't bounced back
+      // to a Workshop they just refused to leave. (bela review #1)
+      const summary = await openBook(entry.path)
+      if (summary) onClose()
     },
     [openBook, onClose],
   )
