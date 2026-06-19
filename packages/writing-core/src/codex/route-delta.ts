@@ -179,6 +179,7 @@ export function routeDelta(delta: RuntimeStateDelta, store: CodexStore): RoutedD
   const projected = projectCodexToRuntimeState(preview, {
     characters: charUpserts,
     hooks: hookUpserts,
+    secrets: [],
     cheatProgress: [],
   });
 

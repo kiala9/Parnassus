@@ -1,12 +1,14 @@
 import type {
   Character,
   Hook,
+  Secret,
   RuntimeState,
   CodexEntry,
 } from "@muses/writing-contracts";
 
 export const CHARACTER_LEGACY_PREFIX = "characters/";
 export const HOOK_LEGACY_PREFIX = "hooks/";
+export const SECRET_LEGACY_PREFIX = "secrets/";
 
 /**
  * Resolve the runtime-facing id for a codex entry. Authoritative key is the
@@ -26,29 +28,28 @@ export function runtimeIdForEntry(entry: CodexEntry, prefix: string): string {
 
 /**
  * Project Codex entries + runtime-dynamic state back into the legacy
- * Character/Hook shapes existing consumers (Composer/Writer/Auditor/
- * reconciler) read. Codex provides identity+depth; `runtime` provides the
- * per-chapter dynamics. Archived entries are dropped.
+ * Character/Hook/Secret shapes existing consumers (Composer/Writer/Auditor/
+ * reconciler) read. Codex provides migrated identity+dynamic fields; runtime
+ * only supplies legacy secret revealChapter fallback for old entries. Archived entries are dropped.
  *
  * `cheatProgress` is accepted (per spec signature) but not consumed in v1 -
  * reserved for cheat-progress projection in S3.
  */
 export function projectCodexToRuntimeState(
   codex: readonly CodexEntry[],
-  runtime: Pick<RuntimeState, "characters" | "hooks" | "cheatProgress">,
-): { characters: Character[]; hooks: Hook[] } {
-  const runtimeCharById = new Map(runtime.characters.map((c) => [c.id, c]));
-  const runtimeHookById = new Map(runtime.hooks.map((h) => [h.id, h]));
+  runtime: Pick<RuntimeState, "characters" | "hooks" | "secrets" | "cheatProgress">,
+): { characters: Character[]; hooks: Hook[]; secrets: Secret[] } {
+  const runtimeSecretById = new Map(runtime.secrets.map((s) => [s.id, s]));
 
   const projectedChars = new Map<string, Character>();
   const projectedHooks = new Map<string, Hook>();
+  const projectedSecrets = new Map<string, Secret>();
 
   for (const entry of codex) {
     if (entry.status === "archived") continue;
 
     if (entry.kind === "character") {
       const rid = runtimeIdForEntry(entry, CHARACTER_LEGACY_PREFIX);
-      const rt = runtimeCharById.get(rid);
       projectedChars.set(rid, {
         id: rid,
         name: entry.name,
@@ -56,14 +57,13 @@ export function projectCodexToRuntimeState(
         aliases: entry.aliases,
         tags: entry.tags,
         contrastDetail: entry.data.contrastDetail,
-        currentLocation: rt?.currentLocation,
-        currentState: rt?.currentState,
-        knownInfo: rt?.knownInfo ?? [],
-        unknownInfo: rt?.unknownInfo ?? [],
+        currentLocation: entry.data.currentLocation,
+        currentState: entry.data.currentState,
+        knownInfo: entry.data.knownInfo ?? [],
+        unknownInfo: entry.data.unknownInfo ?? [],
       });
     } else if (entry.kind === "hook") {
       const rid = runtimeIdForEntry(entry, HOOK_LEGACY_PREFIX);
-      const rt = runtimeHookById.get(rid);
       projectedHooks.set(rid, {
         id: rid,
         description: entry.data.description,
@@ -74,9 +74,27 @@ export function projectCodexToRuntimeState(
         promoted: entry.data.promoted ?? false,
         coreHook: entry.data.coreHook ?? false,
         dependsOn: entry.data.dependsOn ?? [],
-        status: rt?.status ?? "planted",
-        lastAdvancedChapter: rt?.lastAdvancedChapter ?? entry.data.startChapter,
-        notes: rt?.notes,
+        status: entry.data.hookStatus ?? "planted",
+        lastAdvancedChapter: entry.data.lastAdvancedChapter ?? entry.data.startChapter,
+        notes: entry.data.notes,
+      });
+    } else if (entry.kind === "secret") {
+      const rid = runtimeIdForEntry(entry, SECRET_LEGACY_PREFIX);
+      const rt = runtimeSecretById.get(rid);
+      const revealChapter = entry.data.revealChapter ?? rt?.revealChapter;
+      if (revealChapter === undefined) {
+        throw new Error(
+          `projectCodexToRuntimeState: secret ${entry.id} missing revealChapter (no Codex data.revealChapter, no RuntimeState source) - run seed/backfill first`,
+        );
+      }
+      projectedSecrets.set(rid, {
+        id: rid,
+        text: entry.data.text,
+        kind: entry.data.secretKind,
+        revealChapter,
+        status: entry.data.status,
+        clues: entry.data.clues,
+        createdAt: entry.createdAt,
       });
     }
   }
@@ -99,5 +117,14 @@ export function projectCodexToRuntimeState(
   }
   hooks.push(...[...projectedHooks.values()].sort((a, b) => a.id.localeCompare(b.id)));
 
-  return { characters, hooks };
+  const secrets: Secret[] = [];
+  for (const s of runtime.secrets) {
+    const projected = projectedSecrets.get(s.id);
+    if (!projected) continue;
+    secrets.push(projected);
+    projectedSecrets.delete(s.id);
+  }
+  secrets.push(...[...projectedSecrets.values()].sort((a, b) => a.id.localeCompare(b.id)));
+
+  return { characters, hooks, secrets };
 }

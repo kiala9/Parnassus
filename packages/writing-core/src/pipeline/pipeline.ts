@@ -2799,6 +2799,7 @@ export class Pipeline {
         ...newState,
         characters: projected.characters,
         hooks: projected.hooks,
+        secrets: projected.secrets,
       };
     }
     const chapterNumber = this.chapter();

@@ -16,7 +16,7 @@ function charEntry(): CodexEntry {
     legacyKeys: ["characters/lin"],
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
-    data: { role: "protagonist", contrastDetail: "外冷内热" },
+    data: { role: "protagonist", contrastDetail: "外冷内热", currentLocation: "城西", currentState: "警觉", knownInfo: ["A"], unknownInfo: ["B"] },
   };
 }
 
@@ -34,7 +34,7 @@ function secondCharEntry(): CodexEntry {
     legacyKeys: ["characters/mo"],
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
-    data: { role: "ally", contrastDetail: "沉稳" },
+    data: { role: "ally", contrastDetail: "沉稳", knownInfo: [], unknownInfo: [] },
   };
 }
 
@@ -81,7 +81,7 @@ function secondHookEntry(): CodexEntry {
 }
 
 describe("projectCodexToRuntimeState", () => {
-  it("uses runtime id from legacyKeys and merges runtime-dynamic fields", () => {
+  it("uses runtime id from legacyKeys and projects Codex-owned dynamic fields", () => {
     const { characters } = projectCodexToRuntimeState([charEntry()], {
       characters: [
         {
@@ -98,6 +98,7 @@ describe("projectCodexToRuntimeState", () => {
         },
       ],
       hooks: [],
+      secrets: [],
       cheatProgress: [],
     });
     expect(characters).toHaveLength(1);
@@ -110,6 +111,7 @@ describe("projectCodexToRuntimeState", () => {
     const { hooks } = projectCodexToRuntimeState([hookEntry()], {
       characters: [],
       hooks: [],
+      secrets: [],
       cheatProgress: [],
     });
     expect(hooks[0].id).toBe("h1");
@@ -124,6 +126,7 @@ describe("projectCodexToRuntimeState", () => {
     const { characters } = projectCodexToRuntimeState([archived], {
       characters: [],
       hooks: [],
+      secrets: [],
       cheatProgress: [],
     });
     expect(characters).toHaveLength(0);
@@ -207,7 +210,8 @@ describe("projectCodexToRuntimeState", () => {
             dependsOn: [],
           },
         ],
-        cheatProgress: [],
+        secrets: [],
+      cheatProgress: [],
       },
     );
 
@@ -218,5 +222,199 @@ describe("projectCodexToRuntimeState", () => {
       "codex:character:zed",
     ]);
     expect(hooks.map((h) => h.id)).toEqual(["h1", "h2"]);
+  });
+});
+
+
+describe("projectCodexToRuntimeState P8-5 lossless projection", () => {
+  const emptyRuntime = {
+    characters: [],
+    hooks: [],
+    secrets: [],
+    cheatProgress: [],
+  };
+
+  it("projects character dynamic fields from Codex data without runtime fallback", () => {
+    const entry: CodexEntry = {
+      ...charEntry(),
+      data: {
+        role: "protagonist",
+        currentLocation: "城西",
+        currentState: "警觉",
+        knownInfo: ["A"],
+        unknownInfo: ["B"],
+      },
+    };
+    const { characters } = projectCodexToRuntimeState([entry], emptyRuntime);
+    expect(characters[0]).toMatchObject({
+      currentLocation: "城西",
+      currentState: "警觉",
+      knownInfo: ["A"],
+      unknownInfo: ["B"],
+    });
+  });
+
+  it("projects old character entries with safe defaults", () => {
+    const entry: CodexEntry = {
+      ...charEntry(),
+      data: { role: "protagonist", knownInfo: [], unknownInfo: [] },
+    };
+    const { characters } = projectCodexToRuntimeState([entry], emptyRuntime);
+    expect(characters[0].currentLocation).toBeUndefined();
+    expect(characters[0].knownInfo).toEqual([]);
+  });
+
+  it("projects hook dynamic fields from Codex data without runtime fallback", () => {
+    const entry: CodexEntry = {
+      ...hookEntry(),
+      data: {
+        description: "h1",
+        type: "mystery",
+        startChapter: 1,
+        hookStatus: "near_payoff",
+        lastAdvancedChapter: 3,
+        notes: "备注",
+      },
+    };
+    const { hooks } = projectCodexToRuntimeState([entry], emptyRuntime);
+    expect(hooks[0]).toMatchObject({
+      status: "near_payoff",
+      lastAdvancedChapter: 3,
+      notes: "备注",
+    });
+  });
+
+  it("projects old hook entries with safe defaults", () => {
+    const { hooks } = projectCodexToRuntimeState([hookEntry()], emptyRuntime);
+    expect(hooks[0].status).toBe("planted");
+    expect(hooks[0].lastAdvancedChapter).toBe(2);
+    expect(hooks[0].notes).toBeUndefined();
+  });
+
+  it("projects secrets from Codex data", () => {
+    const entry: CodexEntry = {
+      id: "codex:secret:s1",
+      kind: "secret",
+      name: "凶手身份",
+      version: 1,
+      aliases: [],
+      tags: [],
+      status: "active",
+      links: [],
+      source: "migrated",
+      legacyKeys: ["secrets/s1"],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      data: {
+        text: "管家",
+        secretKind: "culprit",
+        status: "hidden",
+        revealChapter: 5,
+        clues: [{ id: "c1", text: "线索", plantedChapter: 2 }],
+      },
+    };
+    const { secrets } = projectCodexToRuntimeState([entry], emptyRuntime);
+    expect(secrets[0]).toEqual({
+      id: "s1",
+      text: "管家",
+      kind: "culprit",
+      revealChapter: 5,
+      status: "hidden",
+      clues: [{ id: "c1", text: "线索", plantedChapter: 2 }],
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+  });
+
+  it("falls back to matching runtime source for old secret entries missing revealChapter", () => {
+    const entry: CodexEntry = {
+      id: "codex:secret:s1",
+      kind: "secret",
+      name: "凶手身份",
+      version: 1,
+      aliases: [],
+      tags: [],
+      status: "active",
+      links: [],
+      source: "migrated",
+      legacyKeys: ["secrets/s1"],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      data: { text: "管家", secretKind: "culprit", status: "hidden", clues: [] },
+    };
+    const { secrets } = projectCodexToRuntimeState([entry], {
+      ...emptyRuntime,
+      secrets: [{ id: "s1", text: "old", kind: "culprit", revealChapter: 5, status: "hidden", clues: [], createdAt: "old" }],
+    });
+    expect(secrets[0].revealChapter).toBe(5);
+  });
+
+  it("throws for old secret entries missing revealChapter without runtime source", () => {
+    const entry: CodexEntry = {
+      id: "codex:secret:s1",
+      kind: "secret",
+      name: "凶手身份",
+      version: 1,
+      aliases: [],
+      tags: [],
+      status: "active",
+      links: [],
+      source: "migrated",
+      legacyKeys: ["secrets/s1"],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      data: { text: "管家", secretKind: "culprit", status: "hidden", clues: [] },
+    };
+    expect(() => projectCodexToRuntimeState([entry], emptyRuntime)).toThrow(/revealChapter/);
+  });
+
+  it("skips archived secret entries", () => {
+    const entry: CodexEntry = {
+      id: "codex:secret:s1",
+      kind: "secret",
+      name: "凶手身份",
+      version: 1,
+      aliases: [],
+      tags: [],
+      status: "archived",
+      links: [],
+      source: "migrated",
+      legacyKeys: ["secrets/s1"],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      data: { text: "管家", secretKind: "culprit", status: "hidden", revealChapter: 5, clues: [] },
+    };
+    const { secrets } = projectCodexToRuntimeState([entry], emptyRuntime);
+    expect(secrets).toEqual([]);
+  });
+
+  it("orders secrets by runtime order before appending codex-native entries", () => {
+    const makeSecret = (id: string, legacyKeys: string[]): CodexEntry => ({
+      id: `codex:secret:${id}`,
+      kind: "secret",
+      name: id,
+      version: 1,
+      aliases: [],
+      tags: [],
+      status: "active",
+      links: [],
+      source: "migrated",
+      legacyKeys,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      data: { text: id, secretKind: "other", status: "hidden", revealChapter: 5, clues: [] },
+    });
+    const { secrets } = projectCodexToRuntimeState([
+      makeSecret("codex-native-z", []),
+      makeSecret("s2", ["secrets/s2"]),
+      makeSecret("codex-native-a", []),
+      makeSecret("s1", ["secrets/s1"]),
+    ], {
+      ...emptyRuntime,
+      secrets: [
+        { id: "s1", text: "s1", kind: "other", revealChapter: 5, status: "hidden", clues: [], createdAt: "old" },
+        { id: "s2", text: "s2", kind: "other", revealChapter: 5, status: "hidden", clues: [], createdAt: "old" },
+      ],
+    });
+    expect(secrets.map((s) => s.id)).toEqual(["s1", "s2", "codex:secret:codex-native-a", "codex:secret:codex-native-z"]);
   });
 });
