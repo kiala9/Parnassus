@@ -175,6 +175,74 @@
   min-height: 580px;
 }
 
+/* ★ volume-expand aggregate = floating bar fixed at top of the timeline */
+.ow-tl-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ow-vexpand-bar {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  right: 16px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 16px;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-lg);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--brand) 18%, var(--color-panel)),
+    color-mix(in srgb, var(--brand) 5%, var(--color-panel))
+  );
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(4px);
+}
+.ow-vexpand-bar.interactive { cursor: pointer; }
+.ow-vexpand-bar.interactive:hover {
+  border-color: var(--brand);
+}
+.ow-vexpand-label {
+  font: 700 13px/1 var(--font-sans);
+  color: var(--brand);
+  white-space: nowrap;
+}
+.ow-vexpand-count {
+  font: 600 14px/1 var(--font-sans);
+  color: var(--text-1);
+  white-space: nowrap;
+}
+.ow-vexpand-spacer { flex: 1; }
+.ow-vexpand-go {
+  font: 600 12.5px/1 var(--font-sans);
+  color: var(--brand);
+  white-space: nowrap;
+}
+
+/* dummy dot + connector for a single chapter-create ghost: a placeholder
+   anchor on the spine (lower z than the ghost card, so the dashes only show
+   below the card). */
+.ow-ghost-connector {
+  width: 0;
+  border-left: 1.4px dashed color-mix(in srgb, var(--brand) 55%, transparent);
+  z-index: 1;
+  pointer-events: none;
+}
+.ow-ghost-dummy-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px dashed color-mix(in srgb, var(--brand) 55%, transparent);
+  background: color-mix(in srgb, var(--brand) 10%, transparent);
+  z-index: 2;
+  pointer-events: none;
+}
+
 /* Spine */
 .ow-tl-spine-done {
   stroke: var(--brand);
@@ -1398,18 +1466,20 @@ button.ow-ai-spinner:hover {
 }
 
 /* ── StagedReviewPanel ── */
+/* C: full-height right drawer anchored to the canvas (.ow-view-deck), below
+   both toolbars — no longer a floating box that overlapped the top toolbar. */
 .ow-staged-review {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  top: 0;
+  right: 0;
+  bottom: 0;
   width: 380px;
-  max-height: calc(100% - 32px);
+  max-width: 92%;
   display: flex;
   flex-direction: column;
   background: var(--color-panel);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-lg);
+  border-left: 1px solid var(--border);
+  box-shadow: -20px 0 48px -28px rgba(0, 0, 0, 0.6);
   z-index: 20;
   overflow: hidden;
 }

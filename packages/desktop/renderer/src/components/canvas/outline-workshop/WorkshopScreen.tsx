@@ -383,25 +383,25 @@ function WorkshopContent({
           />
         )}
         {state.view === 'kanban' && <KanbanView doc={doc} />}
+        {/* StagedReviewPanel — full-height right drawer anchored over the
+            canvas (fix C). Opened by ghost/banner click (onOpenReview) or
+            auto-opened on any new proposal (fix ①). Closes via onClose or when
+            the proposal resolves server-side (activeProposal becomes null). */}
+        {activeProposal && (
+          <StagedReviewPanel
+            proposal={activeProposal}
+            nodes={doc.nodes}
+            bookId={bookId}
+            docVersion={doc.version}
+            onClose={handleCloseReview}
+          />
+        )}
       </div>
       {/* Running indicator (non-cold-start modes). SeedPanel shows its
           own spinner; for volume-expand/single-chapter/restructure a
           top-level spinner surfaces the running state. */}
       {outlinerRun.isRunning && !rootEmpty && (
         <AiSpinner label="AI 正在生成提案..." onCancel={outlinerRun.cancelRun} />
-      )}
-      {/* StagedReviewPanel — single apply surface. Opened by ghost
-          click (onOpenReview) or auto-opened on cold-start completion
-          (N3). Closes via its onClose or when the proposal resolves
-          server-side (activeProposal becomes null). */}
-      {activeProposal && (
-        <StagedReviewPanel
-          proposal={activeProposal}
-          nodes={doc.nodes}
-          bookId={bookId}
-          docVersion={doc.version}
-          onClose={handleCloseReview}
-        />
       )}
       <ScratchpadDrawer notes={notes} onNotesChange={setNotes} loading={scratchpadLoading} bookId={bookId} />
     </div>

@@ -196,6 +196,141 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
     expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
   })
 
+  it('anchors a volume-parent create ghost at the volume add-slot, not on the first chapter', () => {
+    // 3-layer: root → vol1 → [ch1(idx0,x=150), ch2(idx1,x=335)]. A
+    // chapter-create proposal for a NEW chapter under vol1 must anchor at the
+    // volume's add-slot (after ch2: endX 335 + cardSpacing 185 = 520), NOT at
+    // the volume label center (242.5, which sits on top of ch1 for a small
+    // volume — the "still pinned at 第1章" bug).
+    const doc: OutlineDocument = {
+      ...makeDoc(),
+      nodes: {
+        root: {
+          id: 'root',
+          type: 'book',
+          version: 0,
+          title: 'Book',
+          synopsis: {
+            synopsisTemplate: 'volume-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: ['vol1'],
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+        vol1: {
+          id: 'vol1',
+          type: 'volume',
+          version: 0,
+          title: '第一卷',
+          synopsis: {
+            synopsisTemplate: 'volume-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: ['ch-1', 'ch-2'],
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+        'ch-1': makeChapter('ch-1', 1),
+        'ch-2': makeChapter('ch-2', 2),
+      },
+      proposals: {
+        'prop-new-ch': {
+          id: 'prop-new-ch',
+          status: 'pending',
+          mode: 'chapter-create',
+          baseDocumentVersion: 0,
+          items: [
+            {
+              id: 'item-create-1',
+              kind: 'create',
+              patch: { type: 'chapter', parentId: 'vol1', title: '第3章' },
+              reason: 'append after the volume',
+              destructive: false,
+              canApply: true,
+              status: 'pending',
+              dependsOn: [],
+            },
+          ],
+          usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+          createdAt: now,
+        },
+      },
+    } as OutlineDocument
+
+    const { container, getByTestId } = render(
+      <WorkshopProvider>
+        <ModeSwitch to="edit" />
+        <TimelineView doc={doc} bookId="b1" onOpenReview={vi.fn()} />
+      </WorkshopProvider>,
+    )
+    act(() => {
+      fireEvent.click(getByTestId('set-mode-edit'))
+    })
+    const ghost = container.querySelector('.ow-ghost') as HTMLElement
+    expect(ghost).not.toBeNull()
+    // ghostX = endX(335) + cardSpacing(185) = 520; left = 520 - cardWidth/2(87) = 433.
+    expect(ghost.style.left).toBe('433px')
+    // The single create ghost also gets a placeholder dot + connector on the
+    // spine so it reads as a chapter slotted into the timeline.
+    const dot = container.querySelector('.ow-ghost-dummy-dot') as HTMLElement
+    expect(dot).not.toBeNull()
+    expect(container.querySelector('.ow-ghost-connector')).not.toBeNull()
+  })
+
+  it('volume-expand proposal renders one floating banner, not stacked inline ghosts', () => {
+    const onOpenReview = vi.fn()
+    const items = ['n1', 'n2', 'n3'].map((id, i) => ({
+      id,
+      kind: 'create' as const,
+      patch: { type: 'chapter', parentId: 'root', title: `新章${i + 2}` },
+      reason: 'r',
+      destructive: false,
+      canApply: true,
+      status: 'pending' as const,
+      dependsOn: [],
+    }))
+    const doc: OutlineDocument = {
+      ...makeDoc(),
+      proposals: {
+        vx: {
+          id: 'vx',
+          status: 'pending',
+          mode: 'volume-expand',
+          baseDocumentVersion: 0,
+          items,
+          usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+          createdAt: now,
+        },
+      },
+    } as OutlineDocument
+    const { container } = render(
+      <WorkshopProvider>
+        <TimelineView doc={doc} bookId="b1" onOpenReview={onOpenReview} />
+      </WorkshopProvider>,
+    )
+    // No inline ghosts for volume-expand (they used to stack at one anchor →
+    // garbled overlap). One aggregate floating banner instead.
+    expect(container.querySelectorAll('.ow-ghost').length).toBe(0)
+    const bar = container.querySelector('.ow-vexpand-bar') as HTMLElement
+    expect(bar).not.toBeNull()
+    expect(bar.textContent).toContain('新增 3 章')
+    fireEvent.click(bar)
+    expect(onOpenReview).toHaveBeenCalledWith('vx')
+  })
+
   it('real doc.proposals win over a mock with the same id (dedup)', () => {
     // Real proposals are inserted before mocks in the merge order, so
     // a colliding id renders the real one and drops the fixture.

@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback, useMemo, useEffect } from 'react'
+import { Fragment, useRef, useState, useCallback, useMemo, useEffect } from 'react'
 import { useWorkshop } from '../workshop-context.js'
 import { layoutTimeline, type ViewportConfig, type TimelineInput } from '../layout-timeline.js'
 import { deriveNodeVisualState } from '../derive-node-state.js'
@@ -169,6 +169,19 @@ export function TimelineView({
     return merged
   }, [doc.proposals, dismissedProposals, useMockProposals])
 
+  // ★: volume-expand emits many new chapters at once; rendering them as inline
+  // ghosts stacks them all at a single add-slot (garbled overlap). Surface a
+  // volume-expand proposal as ONE floating banner instead; every other proposal
+  // renders inline (single create at its add-slot, update/delete/move on target).
+  const volumeExpandProposals = useMemo(
+    () => activeProposals.filter((p) => p.mode === 'volume-expand'),
+    [activeProposals],
+  )
+  const inlineProposals = useMemo(
+    () => activeProposals.filter((p) => p.mode !== 'volume-expand'),
+    [activeProposals],
+  )
+
   const handleUnpinAttempt = useCallback(() => {
     // Closing the panel via × or backdrop has to clear the buffered
     // edits, otherwise reopening the same node would show a stale
@@ -209,8 +222,39 @@ export function TimelineView({
     return layout.cards.slice(startIndex, endIndex)
   }, [layout])
 
+  const vxProposal = volumeExpandProposals[0]
   return (
-    <div className="ow-tl-scroll" ref={scrollRef} onScroll={handleScroll}>
+    <div className="ow-tl-wrap">
+      {vxProposal &&
+        (() => {
+          const p = vxProposal
+          const count = p.items.filter((i) => i.kind === 'create').length
+          const interactive = onOpenReview != null
+          return (
+            <div
+              className={`ow-vexpand-bar${interactive ? ' interactive' : ''}`}
+              role={interactive ? 'button' : 'region'}
+              tabIndex={interactive ? 0 : undefined}
+              onClick={interactive ? () => onOpenReview!(p.id) : undefined}
+              onKeyDown={
+                interactive
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onOpenReview!(p.id)
+                      }
+                    }
+                  : undefined
+              }
+            >
+              <span className="ow-vexpand-label">AI · 卷展开建议</span>
+              <span className="ow-vexpand-count">新增 {count} 章</span>
+              <span className="ow-vexpand-spacer" />
+              {interactive && <span className="ow-vexpand-go">点击审查 →</span>}
+            </div>
+          )
+        })()}
+      <div className="ow-tl-scroll" ref={scrollRef} onScroll={handleScroll}>
       <div className="ow-tl-stage" style={{ width: layout.stageWidth, minHeight: 580 }}>
         <TimelineSpine layout={layout} viewport={viewport} visibleCards={visibleCards} />
 
@@ -376,7 +420,7 @@ export function TimelineView({
           // ops and each needs its own ghost so the author sees the full
           // intent. Old items[0] render silently dropped ops 2..N, which
           // mismatched the StagedReviewPanel's per-item consent surface.
-          activeProposals.flatMap((proposal) =>
+          inlineProposals.flatMap((proposal) =>
             proposal.items.map((item) => {
               const targetCard = item.targetNodeId
                 ? layout.cards.find((c) => c.nodeId === item.targetNodeId)
@@ -415,9 +459,11 @@ export function TimelineView({
                   (v) => v.volumeId === parentId,
                 )
                 if (parentVolume?.type === 'volume' && volLayout) {
-                  // Anchor near the volume's label x — the add-slot for
-                  // chapters under this volume sits around there.
-                  ghostX = volLayout.labelX
+                  // Anchor at the volume's add-slot — one cardSpacing past its
+                  // last chapter (endX), where the new chapter will actually
+                  // land. The old labelX (volume centre) sat on top of the
+                  // first chapter for a small volume → the "pinned at 第1章" bug.
+                  ghostX = volLayout.endX + viewport.cardSpacing
                   ghostTop = viewport.spineY - viewport.cardHeight / 2
                 } else {
                   ghostX = layout.addButtonX
@@ -444,17 +490,41 @@ export function TimelineView({
               // ghost peeking inside the stage edge instead of clipping.
               const finalTop = Math.max(8, ghostTop - viewport.cardHeight - 20)
 
+              // For a create item, drop a placeholder dot + connector on the
+              // spine at the ghost's x so the advice card reads as a chapter
+              // slotted into the timeline (mirrors a real card→connector→dot).
+              // The connector sits in the spine layer (lower z) so the opaque
+              // ghost card covers its top and the dashes only show below.
+              const connectorTop = finalTop + viewport.cardHeight
               return (
-                <GhostOverlay
-                  key={`${proposal.id}:${item.id}`}
-                  proposalId={proposal.id}
-                  item={item}
-                  x={ghostX}
-                  top={finalTop}
-                  width={viewport.cardWidth}
-                  height={viewport.cardHeight}
-                  onOpenReview={onOpenReview}
-                />
+                <Fragment key={`${proposal.id}:${item.id}`}>
+                  {item.kind === 'create' && (
+                    <>
+                      <div
+                        className="ow-ghost-connector"
+                        style={{
+                          position: 'absolute',
+                          left: ghostX,
+                          top: connectorTop,
+                          height: Math.max(0, viewport.spineY - connectorTop),
+                        }}
+                      />
+                      <div
+                        className="ow-ghost-dummy-dot"
+                        style={{ position: 'absolute', left: ghostX - 7, top: viewport.spineY - 7 }}
+                      />
+                    </>
+                  )}
+                  <GhostOverlay
+                    proposalId={proposal.id}
+                    item={item}
+                    x={ghostX}
+                    top={finalTop}
+                    width={viewport.cardWidth}
+                    height={viewport.cardHeight}
+                    onOpenReview={onOpenReview}
+                  />
+                </Fragment>
               )
             }),
           )}
@@ -504,6 +574,7 @@ export function TimelineView({
             onClick={handleUnpinAttempt}
           />
         )}
+      </div>
       </div>
     </div>
   )
