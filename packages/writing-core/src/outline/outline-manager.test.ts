@@ -11,6 +11,7 @@ import {
   moveNode,
   reorderChildren,
   certifySynopsis,
+  setVolumeExpansion,
   updateNode,
 } from "./outline-manager.js";
 import type { OutlineDocument, OutlineNode } from "@muses/writing-contracts";
@@ -80,6 +81,29 @@ describe("OutlineManager CRUD", () => {
       "Chapter 2",
     ]);
     expectValidDocument(updated);
+  });
+
+  it("setVolumeExpansion persists volume expansion and bumps document version", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withVolume = createNode(doc, doc.rootId, makeNodeInput("volume", "第一卷"));
+    const volume = getChildren(withVolume, withVolume.rootId)[0];
+
+    const updated = setVolumeExpansion(withVolume, volume.id, "complete");
+
+    expect(updated.nodes[volume.id].expansion).toBe("complete");
+    expect(updated.version).toBe(withVolume.version + 1);
+    expect(updated.nodes[volume.id].updatedAt >= volume.updatedAt).toBe(true);
+    expectValidDocument(updated);
+  });
+
+  it("setVolumeExpansion rejects non-volume nodes", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withChapter = createNode(doc, doc.rootId, makeChapterInput("Chapter 1", 1));
+    const chapter = getChildren(withChapter, withChapter.rootId)[0];
+
+    expect(() => setVolumeExpansion(withChapter, chapter.id, "complete")).toThrow(
+      /not a volume/,
+    );
   });
 
   it("deleteNode removes node, descendants, dependent records, and codex links", () => {

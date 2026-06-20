@@ -10,6 +10,7 @@ import type {
   OutlineNodePlan,
   OutlineNodeSynopsis,
   PlanStatus,
+  VolumeExpansion,
 } from "@muses/writing-contracts";
 
 export type OutlineNodePatch = Partial<
@@ -301,6 +302,41 @@ export function updateNodeRaw(
       [nodeId]: updatedNode,
     },
   };
+}
+
+export function setVolumeExpansion(
+  document: OutlineDocument,
+  volumeId: string,
+  expansion: VolumeExpansion,
+): OutlineDocument {
+  const node = document.nodes[volumeId];
+  if (!node) {
+    throw new Error(`Node not found: ${volumeId}`);
+  }
+  if (node.type !== "volume") {
+    throw new Error(`setVolumeExpansion: node ${volumeId} is not a volume (type=${node.type})`);
+  }
+
+  const now = timestampAfter(document.updatedAt, node.updatedAt);
+  const updatedNode: OutlineNode = {
+    ...node,
+    expansion,
+    version: node.version + 1,
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        nodes: {
+          ...document.nodes,
+          [volumeId]: updatedNode,
+        },
+      },
+      now,
+    ),
+  );
 }
 
 /**

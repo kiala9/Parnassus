@@ -227,6 +227,7 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       "### 输出要求",
       "请输出一组 create 类型的章 item，patch.type 设为 \"chapter\"。",
       "每章 patch 包含：title、parentId（= 上述 volumeId）、synopsis.summary、synopsis.beats。",
+      "请在 JSON 根级附加 volumeComplete 布尔值：对照卷规划，加上本次提议章节后本卷是否已展开完整；若还应继续补章则 false。",
       "在 rationale 中说明：本卷的叙事诉求 + 核心阻碍设计 + 四要素在哪些章体现。",
     ];
     return lines.join("\n");

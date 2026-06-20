@@ -37,6 +37,7 @@ export {
   setActivePlan,
   setOpeningScore,
   setSelfCheck,
+  setVolumeExpansion,
   restoreSynopsis,
   updatePlanStatus,
   updateNode,

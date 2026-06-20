@@ -22,6 +22,10 @@ import {
   RouterDecisionEventSchema,
   RouterDecisionEvent,
   RouterConfigSchema,
+  OutlineNodeSchema,
+  DraftProposalSchema,
+  OutlinerProposalSchema,
+  TransactionJournalSchema,
   PipelinePhaseSchema,
   isAllowedTransition,
   emptyRuntimeState,
@@ -62,6 +66,87 @@ describe("RuntimeStateDelta", () => {
       notes: [],
     });
     expect(parsed.success).toBe(true);
+  });
+});
+
+describe("Outline expansion proposal fields", () => {
+  it("accepts volume expansion on outline nodes and keeps it optional", () => {
+    const baseNode = {
+      id: "vol-1",
+      type: "volume",
+      version: 0,
+      title: "第一卷",
+      synopsis: {
+        synopsisTemplate: "volume-default",
+        summary: "",
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: "human_draft",
+      },
+      contentStatus: "planned",
+      provenance: { source: "human" },
+      children: [],
+      wordCount: 0,
+      createdAt: "2026-06-21T00:00:00.000Z",
+      updatedAt: "2026-06-21T00:00:00.000Z",
+    };
+
+    expect(OutlineNodeSchema.parse({ ...baseNode, expansion: "complete" }).expansion).toBe("complete");
+    expect(OutlineNodeSchema.parse(baseNode).expansion).toBeUndefined();
+  });
+
+  it("accepts volumeComplete on draft and canonical proposals while keeping it optional", () => {
+    const draft = DraftProposalSchema.parse({
+      items: [],
+      volumeComplete: true,
+    });
+    expect(draft.volumeComplete).toBe(true);
+    expect(DraftProposalSchema.parse({ items: [] }).volumeComplete).toBeUndefined();
+
+    const proposal = OutlinerProposalSchema.parse({
+      id: "proposal-1",
+      status: "pending",
+      mode: "volume-expand",
+      baseDocumentVersion: 1,
+      items: [],
+      usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+      volumeComplete: false,
+      createdAt: "2026-06-21T00:00:00.000Z",
+    });
+    expect(proposal.volumeComplete).toBe(false);
+    expect(OutlinerProposalSchema.parse({
+      ...proposal,
+      id: "proposal-2",
+      volumeComplete: undefined,
+    }).volumeComplete).toBeUndefined();
+  });
+
+  it("accepts optional volume expansion undo in transaction journals", () => {
+    const journal = TransactionJournalSchema.parse({
+      proposalId: "proposal-1",
+      applyId: "apply-1",
+      appliedAtVersion: 1,
+      expiresAt: "2026-06-21T00:00:08.000Z",
+      itemRecords: [],
+      cascadeUndo: { staledNodes: [], staledPlans: [], addedImpactIds: [] },
+      priorItemStatuses: {},
+      volumeExpansionUndo: {
+        volumeId: "vol-1",
+        priorExpansion: "complete",
+      },
+    });
+
+    expect(journal.volumeExpansionUndo).toEqual({
+      volumeId: "vol-1",
+      priorExpansion: "complete",
+    });
+
+    const withoutPrior = TransactionJournalSchema.parse({
+      ...journal,
+      applyId: "apply-2",
+      volumeExpansionUndo: { volumeId: "vol-1" },
+    });
+    expect(withoutPrior.volumeExpansionUndo).toEqual({ volumeId: "vol-1" });
   });
 });
 

@@ -273,6 +273,7 @@ export function addProposal(
       chapterSummaries: [],
     },
     ...(draft.sourceModel ? { sourceModel: draft.sourceModel } : {}),
+    ...(draft.volumeComplete !== undefined ? { volumeComplete: draft.volumeComplete } : {}),
     createdAt: now,
   };
 
@@ -671,6 +672,60 @@ function captureDeletedBundle(document: OutlineDocument, targetId: string): Dele
   };
 }
 
+function findAppliedVolumeExpandParentId(
+  proposal: OutlinerProposal,
+  results: readonly ApplyItemResult[],
+  tempIdMap: Readonly<Record<string, string>>,
+  document: OutlineDocument,
+): string | undefined {
+  const volumeParentIds = new Set<string>();
+  const appliedIds = new Set(results
+    .filter((result) => result.status === "applied")
+    .map((result) => result.itemId));
+
+  for (const item of proposal.items) {
+    if (item.kind !== "create" || !appliedIds.has(item.id)) {
+      continue;
+    }
+    const patch = patchRecord(item.patch);
+    const rawParentId = typeof patch.parentId === "string" ? patch.parentId : undefined;
+    if (!rawParentId) {
+      continue;
+    }
+    const parentId = rawParentId.startsWith("temp:") ? tempIdMap[rawParentId] : rawParentId;
+    if (parentId && document.nodes[parentId]?.type === "volume") {
+      volumeParentIds.add(parentId);
+    }
+  }
+
+  return volumeParentIds.size === 1 ? [...volumeParentIds][0] : undefined;
+}
+
+function applyVolumeExpansionState(
+  document: OutlineDocument,
+  volumeId: string,
+  expansion: NonNullable<OutlineNode["expansion"]>,
+  now: string,
+): OutlineDocument {
+  const volume = document.nodes[volumeId];
+  if (!volume || volume.type !== "volume") {
+    return document;
+  }
+
+  return {
+    ...document,
+    nodes: {
+      ...document.nodes,
+      [volumeId]: {
+        ...volume,
+        expansion,
+        version: volume.version + 1,
+        updatedAt: now,
+      },
+    },
+  };
+}
+
 export function applyProposalItems(
   document: OutlineDocument,
   proposalId: string,
@@ -837,6 +892,24 @@ export function applyProposalItems(
     cascadeUndo = cascadeResult.cascadeDelta;
   }
 
+  let volumeExpansionUndo: TransactionJournal["volumeExpansionUndo"];
+  if (proposal.mode === "volume-expand" && proposal.volumeComplete !== undefined) {
+    const volumeId = findAppliedVolumeExpandParentId(proposal, results, tempIdMap, doc);
+    if (volumeId) {
+      const priorExpansion = doc.nodes[volumeId]?.expansion;
+      volumeExpansionUndo = {
+        volumeId,
+        ...(priorExpansion !== undefined ? { priorExpansion } : {}),
+      };
+      doc = applyVolumeExpansionState(
+        doc,
+        volumeId,
+        proposal.volumeComplete ? "complete" : "expanding",
+        now,
+      );
+    }
+  }
+
   const journal: TransactionJournal = {
     proposalId,
     applyId,
@@ -846,6 +919,7 @@ export function applyProposalItems(
     cascadeUndo,
     priorItemStatuses,
     tempIdMap,
+    ...(volumeExpansionUndo !== undefined ? { volumeExpansionUndo } : {}),
   };
 
   const updatedItems: OutlinerProposalItem[] = proposal.items.map((item) => {
@@ -1026,6 +1100,25 @@ export function revertProposal(
   }
   for (const impactId of journal.cascadeUndo.addedImpactIds) {
     delete proposalImpacts[impactId];
+  }
+
+  if (journal.volumeExpansionUndo) {
+    const { volumeId, priorExpansion } = journal.volumeExpansionUndo;
+    const volume = nodes[volumeId];
+    if (volume?.type === "volume") {
+      const baseVolume = {
+        ...volume,
+        version: volume.version + 1,
+        updatedAt: now,
+      };
+      if (priorExpansion !== undefined) {
+        nodes[volumeId] = { ...baseVolume, expansion: priorExpansion };
+      } else {
+        const { expansion: _removed, ...withoutExpansion } = baseVolume;
+        void _removed;
+        nodes[volumeId] = withoutExpansion;
+      }
+    }
   }
 
   const restoredItems: OutlinerProposalItem[] = proposal.items.map((item) => {

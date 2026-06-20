@@ -7,6 +7,9 @@ export type NodeType = z.infer<typeof NodeTypeSchema>;
 export const ContentStatusSchema = z.enum(["planned", "drafted", "revised", "completed"]);
 export type ContentStatus = z.infer<typeof ContentStatusSchema>;
 
+export const VolumeExpansionSchema = z.enum(["expanding", "complete"]);
+export type VolumeExpansion = z.infer<typeof VolumeExpansionSchema>;
+
 export const ReviewStateSchema = z.enum(["ai_draft", "human_draft", "edited", "certified", "stale"]);
 export type ReviewState = z.infer<typeof ReviewStateSchema>;
 
@@ -126,6 +129,7 @@ export const OutlineNodeSchema = z.object({
   provenance: ProvenanceSchema,
   children: z.array(z.string()).default([]),
   pipelineChapter: z.number().int().positive().optional(),
+  expansion: VolumeExpansionSchema.optional(),
   wordCount: z.number().int().nonnegative().default(0),
   activePlanId: z.string().optional(),
   latestCertificationId: z.string().optional(),
@@ -224,6 +228,7 @@ export const DraftProposalSchema = z.object({
   usedContext: UsedContextSchema.optional(),
   sourceModel: z.string().optional(),
   rationale: z.string().optional(),
+  volumeComplete: z.boolean().optional(),
 });
 export type DraftProposal = z.infer<typeof DraftProposalSchema>;
 
@@ -256,6 +261,7 @@ export const OutlinerProposalSchema = z.object({
   usedContext: UsedContextSchema.prefault({}),
   sourceModel: z.string().optional(),
   sourcePromptId: z.string().optional(),
+  volumeComplete: z.boolean().optional(),
   createdAt: z.string(),
   resolvedAt: z.string().optional(),
 });
@@ -306,6 +312,12 @@ export const CascadeUndoSchema = z.object({
 });
 export type CascadeUndo = z.infer<typeof CascadeUndoSchema>;
 
+export const VolumeExpansionUndoSchema = z.object({
+  volumeId: z.string(),
+  priorExpansion: VolumeExpansionSchema.optional(),
+});
+export type VolumeExpansionUndo = z.infer<typeof VolumeExpansionUndoSchema>;
+
 export const TransactionJournalSchema = z.object({
   proposalId: z.string(),
   applyId: z.string(),
@@ -315,6 +327,7 @@ export const TransactionJournalSchema = z.object({
   cascadeUndo: CascadeUndoSchema,
   priorItemStatuses: z.record(z.string(), ItemStatusSchema),
   tempIdMap: z.record(z.string(), z.string()).default({}),
+  volumeExpansionUndo: VolumeExpansionUndoSchema.optional(),
 });
 export type TransactionJournal = z.infer<typeof TransactionJournalSchema>;
 

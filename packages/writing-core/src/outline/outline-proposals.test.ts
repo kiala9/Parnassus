@@ -101,6 +101,31 @@ describe("addProposal", () => {
     expect(after2.proposals[firstId].resolution).toBe("rejected");
   });
 
+  it("copies volumeComplete from draft proposals when present", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [],
+      volumeComplete: true,
+    };
+
+    const updated = addProposal(doc, draft, "volume-expand", doc.version);
+    const proposal = Object.values(updated.proposals)[0];
+
+    expect(proposal.volumeComplete).toBe(true);
+  });
+
+  it("omits volumeComplete from canonical proposals when absent", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [],
+    };
+
+    const updated = addProposal(doc, draft, "volume-expand", doc.version);
+    const proposal = Object.values(updated.proposals)[0];
+
+    expect("volumeComplete" in proposal).toBe(false);
+  });
+
   it("normalizes DraftProposal into OutlinerProposal with stable item IDs", () => {
     const doc = createEmptyOutlineDocument("book-1", "Test Book");
     const draft: DraftProposal = {
@@ -840,6 +865,135 @@ describe("applyProposalItems", () => {
     expectValidDocument(result.document);
   });
 
+  it("marks the parent volume complete after applying a complete volume-expand proposal", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withVolume = createNode(doc, doc.rootId, volumePatch("Vol 1"));
+    const volume = Object.values(withVolume.nodes).find((node) => node.type === "volume" && node.title === "Vol 1");
+    if (!volume) throw new Error("Expected volume");
+    const draft: DraftProposal = {
+      items: [{
+        agentItemId: "ch1",
+        kind: "create",
+        patch: { ...chapterPatch("Chapter 1"), parentId: volume.id },
+        reason: "expand",
+        destructive: false,
+        dependsOn: [],
+      }],
+      volumeComplete: true,
+    };
+    const withProposal = addProposal(withVolume, draft, "volume-expand", withVolume.version);
+    const proposalId = Object.keys(withProposal.proposals)[0];
+    const itemId = withProposal.proposals[proposalId].items[0].id;
+
+    const result = applyProposalItems(withProposal, proposalId, [itemId], withProposal.version);
+
+    expect(result.document.nodes[volume.id].expansion).toBe("complete");
+    expectValidDocument(result.document);
+  });
+
+  it("marks the parent volume expanding after applying an incomplete volume-expand proposal", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withVolume = createNode(doc, doc.rootId, volumePatch("Vol 1"));
+    const volume = Object.values(withVolume.nodes).find((node) => node.type === "volume" && node.title === "Vol 1");
+    if (!volume) throw new Error("Expected volume");
+    const draft: DraftProposal = {
+      items: [{
+        agentItemId: "ch1",
+        kind: "create",
+        patch: { ...chapterPatch("Chapter 1"), parentId: volume.id },
+        reason: "expand",
+        destructive: false,
+        dependsOn: [],
+      }],
+      volumeComplete: false,
+    };
+    const withProposal = addProposal(withVolume, draft, "volume-expand", withVolume.version);
+    const proposalId = Object.keys(withProposal.proposals)[0];
+    const itemId = withProposal.proposals[proposalId].items[0].id;
+
+    const result = applyProposalItems(withProposal, proposalId, [itemId], withProposal.version);
+
+    expect(result.document.nodes[volume.id].expansion).toBe("expanding");
+    expectValidDocument(result.document);
+  });
+
+  it("does not change volume expansion when applying non-volume-expand proposals", () => {
+    for (const mode of ["chapter-create", "restructure"] as const) {
+      const doc = createEmptyOutlineDocument("book-1", `Test Book ${mode}`);
+      const withVolume = createNode(doc, doc.rootId, {
+        ...volumePatch("Vol 1"),
+        expansion: "complete" as const,
+      });
+      const volume = Object.values(withVolume.nodes).find((node) => node.type === "volume" && node.title === "Vol 1");
+      if (!volume) throw new Error("Expected volume");
+      const draft: DraftProposal = {
+        items: [{
+          agentItemId: "ch1",
+          kind: "create",
+          patch: { ...chapterPatch("Chapter 1"), parentId: volume.id },
+          reason: "not volume-expand",
+          destructive: false,
+          dependsOn: [],
+        }],
+        volumeComplete: false,
+      };
+      const withProposal = addProposal(withVolume, draft, mode, withVolume.version);
+      const proposalId = Object.keys(withProposal.proposals)[0];
+      const itemId = withProposal.proposals[proposalId].items[0].id;
+
+      const result = applyProposalItems(withProposal, proposalId, [itemId], withProposal.version);
+
+      expect(result.document.nodes[volume.id].expansion).toBe("complete");
+      expectValidDocument(result.document);
+    }
+  });
+
+  it("skips volume expansion when a volume-expand proposal creates chapters under multiple volumes", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withFirst = createNode(doc, doc.rootId, {
+      ...volumePatch("Vol 1"),
+      expansion: "expanding" as const,
+    });
+    const firstVolume = Object.values(withFirst.nodes).find((node) => node.type === "volume" && node.title === "Vol 1");
+    if (!firstVolume) throw new Error("Expected first volume");
+    const withSecond = createNode(withFirst, withFirst.rootId, {
+      ...volumePatch("Vol 2"),
+      expansion: "complete" as const,
+    });
+    const secondVolume = Object.values(withSecond.nodes).find((node) => node.type === "volume" && node.title === "Vol 2");
+    if (!secondVolume) throw new Error("Expected second volume");
+    const draft: DraftProposal = {
+      items: [
+        {
+          agentItemId: "ch1",
+          kind: "create",
+          patch: { ...chapterPatch("Chapter 1"), parentId: firstVolume.id },
+          reason: "expand first",
+          destructive: false,
+          dependsOn: [],
+        },
+        {
+          agentItemId: "ch2",
+          kind: "create",
+          patch: { ...chapterPatch("Chapter 2"), parentId: secondVolume.id },
+          reason: "expand second",
+          destructive: false,
+          dependsOn: [],
+        },
+      ],
+      volumeComplete: true,
+    };
+    const withProposal = addProposal(withSecond, draft, "volume-expand", withSecond.version);
+    const proposalId = Object.keys(withProposal.proposals)[0];
+    const itemIds = withProposal.proposals[proposalId].items.map((item) => item.id);
+
+    const result = applyProposalItems(withProposal, proposalId, itemIds, withProposal.version);
+
+    expect(result.document.nodes[firstVolume.id].expansion).toBe("expanding");
+    expect(result.document.nodes[secondVolume.id].expansion).toBe("complete");
+    expectValidDocument(result.document);
+  });
+
   it("skips unchecked items", () => {
     const doc = createEmptyOutlineDocument("book-1", "Test Book");
     const draft: DraftProposal = {
@@ -1036,6 +1190,82 @@ describe("applyProposalItems", () => {
 });
 
 describe("revertProposal", () => {
+  function makeVolumeInput(title: string, expansion?: "expanding" | "complete") {
+    return {
+      type: "volume" as const,
+      version: 0,
+      title,
+      synopsis: {
+        synopsisTemplate: "volume-default",
+        summary: "",
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: "human_draft" as const,
+      },
+      contentStatus: "planned" as const,
+      provenance: { source: "human" as const },
+      children: [],
+      wordCount: 0,
+      ...(expansion !== undefined ? { expansion } : {}),
+    };
+  }
+
+  it("reverts volume expansion to absent after reverting a volume-expand apply", () => {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+    doc = createNode(doc, doc.rootId, makeVolumeInput("Vol 1"));
+    const volume = Object.values(doc.nodes).find((node) => node.type === "volume" && node.title === "Vol 1");
+    if (!volume) throw new Error("Expected volume");
+    const draft: DraftProposal = {
+      items: [{
+        agentItemId: "ch1",
+        kind: "create",
+        patch: { type: "chapter", title: "Chapter 1", parentId: volume.id },
+        reason: "expand",
+        destructive: false,
+        dependsOn: [],
+      }],
+      volumeComplete: true,
+    };
+    doc = addProposal(doc, draft, "volume-expand", doc.version);
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+    const applied = applyProposalItems(doc, proposalId, [itemId], doc.version);
+    expect(applied.document.nodes[volume.id].expansion).toBe("complete");
+
+    const reverted = revertProposal(applied.document, proposalId, applied.document.version);
+
+    expect("expansion" in reverted.nodes[volume.id]).toBe(false);
+    expectValidDocument(reverted);
+  });
+
+  it("reverts volume expansion to the previous value after reverting a volume-expand apply", () => {
+    let doc = createEmptyOutlineDocument("book-1", "Test Book");
+    doc = createNode(doc, doc.rootId, makeVolumeInput("Vol 1", "complete"));
+    const volume = Object.values(doc.nodes).find((node) => node.type === "volume" && node.title === "Vol 1");
+    if (!volume) throw new Error("Expected volume");
+    const draft: DraftProposal = {
+      items: [{
+        agentItemId: "ch1",
+        kind: "create",
+        patch: { type: "chapter", title: "Chapter 1", parentId: volume.id },
+        reason: "expand",
+        destructive: false,
+        dependsOn: [],
+      }],
+      volumeComplete: false,
+    };
+    doc = addProposal(doc, draft, "volume-expand", doc.version);
+    const proposalId = Object.keys(doc.proposals)[0];
+    const itemId = doc.proposals[proposalId].items[0].id;
+    const applied = applyProposalItems(doc, proposalId, [itemId], doc.version);
+    expect(applied.document.nodes[volume.id].expansion).toBe("expanding");
+
+    const reverted = revertProposal(applied.document, proposalId, applied.document.version);
+
+    expect(reverted.nodes[volume.id].expansion).toBe("complete");
+    expectValidDocument(reverted);
+  });
+
   it("restores document outline content after create apply", () => {
     let doc = createEmptyOutlineDocument("book-1", "Test Book");
     const draft: DraftProposal = {

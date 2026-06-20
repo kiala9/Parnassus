@@ -256,6 +256,46 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(msg).toMatch(/不得重复|不要重复|绝不重新生成|禁止重复|不得重新生成/);
   });
 
+  it("volume-expand message asks for a volumeComplete boolean", () => {
+    const input: OutlinerInput = {
+      mode: "volume-expand",
+      context: {
+        volumeId: "vol-1",
+        volumeTitle: "第一卷",
+        existingSiblingTitles: [],
+        existingChapters: [{ title: "第1章", summary: "开端", written: true }],
+        bookBibleSummary: "悬疑",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).toContain("volumeComplete");
+    expect(msg).toContain("布尔");
+    expect(msg).toContain("本卷是否已展开完整");
+  });
+
+  it("volume-expand parse preserves volumeComplete from the model response", () => {
+    const raw = wrapResponse({
+      items: [{
+        agentItemId: "ch1",
+        tempId: "temp:ch1",
+        kind: "create",
+        patch: { type: "chapter", title: "第2章" },
+        reason: "补足卷内推进",
+        destructive: false,
+        dependsOn: [],
+      }],
+      volumeComplete: false,
+      rationale: "本卷仍需继续展开",
+    });
+
+    const parsed = parser.parseDraftProposal(raw);
+
+    expect(parsed.volumeComplete).toBe(false);
+  });
+
   it("volume-expand message handles an empty volume (no existing chapters)", () => {
     const input: OutlinerInput = {
       mode: "volume-expand",
