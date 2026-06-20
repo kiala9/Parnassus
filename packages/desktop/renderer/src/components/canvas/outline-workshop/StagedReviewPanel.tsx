@@ -307,6 +307,7 @@ export function StagedReviewPanel({
     <div className="ow-staged-review" data-testid="ow-staged-review" role="dialog" aria-label="AI 提案审查">
       <div className="ow-staged-header">
         <span className="ow-staged-mode">{MODE_LABELS[proposal.mode]}</span>
+        <span className="ow-staged-count">· 共 {proposal.items.length} 项</span>
         {/* MED-1 (tuna): hide 全部拒绝 once items have been applied.
             Post-apply the proposal isn't rejectable — the flow becomes
             revert-then-close. resolveProposal against the stale

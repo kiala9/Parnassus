@@ -19,6 +19,15 @@ const BEAT_KINDS: readonly BeatKind[] = [
   'custom',
 ]
 
+// Grow the beat textarea to fit its content instead of clipping a long beat
+// to a single scrollable line (which was unreadable). Runs on mount (initial
+// existing beats) and on every edit.
+function autoSizeTextarea(el: HTMLTextAreaElement | null): void {
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight}px`
+}
+
 function makeBeatId(): string {
   // Renderer ships with crypto.randomUUID in Electron/Chromium and modern
   // browsers; fall back to a timestamp+random pair if a non-standard
@@ -81,11 +90,15 @@ export function BeatEditor({ beats, onChange, readOnly }: BeatEditorProps) {
             <span className="ow-beat-text">{beat.text || '—'}</span>
           ) : (
             <textarea
+              ref={autoSizeTextarea}
               className="ow-beat-text"
               value={beat.text}
               placeholder={`${beat.kind}...`}
               aria-label={`${beat.kind} 文本`}
-              onChange={(e) => updateBeat(beat.id, { text: e.target.value })}
+              onChange={(e) => {
+                autoSizeTextarea(e.currentTarget)
+                updateBeat(beat.id, { text: e.target.value })
+              }}
               rows={1}
             />
           )}
