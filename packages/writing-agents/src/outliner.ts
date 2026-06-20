@@ -1,6 +1,7 @@
 import type {
   AgentName,
   DraftProposal,
+  DraftProposalItem,
   OutlineDocument,
   ProposalMode,
 } from "@muses/writing-contracts";
@@ -8,6 +9,10 @@ import { DraftProposalSchema } from "@muses/writing-contracts";
 import type { AgentContext } from "@muses/writing-core";
 
 import { BaseAgent, extractJsonObject } from "./base.js";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 export type OutlinerMode = ProposalMode;
 
@@ -118,9 +123,28 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
     input: OutlinerInput,
     ctx: AgentContext,
   ): DraftProposal {
-    void input;
     void ctx;
-    return this.parseDraftProposal(raw);
+    const proposal = this.parseDraftProposal(raw);
+    if (input.mode !== "chapter-create") {
+      return proposal;
+    }
+    return {
+      ...proposal,
+      items: proposal.items.map((item) => this.stampChapterCreateItem(item, input.context.chapterNumber)),
+    };
+  }
+
+  private stampChapterCreateItem(item: DraftProposalItem, chapterNumber: number): DraftProposalItem {
+    if (item.kind !== "create" || !isRecord(item.patch) || item.patch.type !== "chapter") {
+      return item;
+    }
+    return {
+      ...item,
+      patch: {
+        ...item.patch,
+        pipelineChapter: chapterNumber,
+      },
+    };
   }
 
   private buildColdStartMessage(ctx: ColdStartContext, doc: OutlineDocument): string {

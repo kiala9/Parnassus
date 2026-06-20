@@ -542,4 +542,55 @@ describe("OutlinerAgent integration", () => {
     expect(result.items[0]?.kind).toBe("update");
     expect(result.items[0]?.targetNodeId).toBe("node-ch5");
   });
+
+  it("chapter-create invoke stamps the system chapter number onto create patches", async () => {
+    const cannedResponse = wrapResponse({
+      items: [{
+        agentItemId: "ch3-create",
+        tempId: "temp:ch3",
+        kind: "create",
+        patch: {
+          type: "chapter",
+          pipelineChapter: 99,
+          title: "暗潮回响",
+          synopsis: {
+            summary: "主角追查新线索。",
+            beats: [
+              { kind: "premise", text: "线索指向旧案" },
+              { kind: "conflict", text: "证人突然失踪" },
+              { kind: "turn", text: "留下反向诱饵" },
+              { kind: "payoff", text: "主角锁定下一处地点" },
+            ],
+          },
+        },
+        reason: "承接前章线索",
+        destructive: false,
+        dependsOn: [],
+      }],
+    });
+
+    const { ctx, provider } = buildHarness();
+    provider.when((req) => req.agent === "outliner", cannedResponse);
+
+    const doc = createEmptyOutlineDocument("book-1", "Test");
+    const input: OutlinerInput = {
+      mode: "chapter-create",
+      context: {
+        parentId: "vol-1",
+        chapterNumber: 3,
+        neighborSummaries: [{ chapter: 2, title: "前章", summary: "旧案浮出水面" }],
+        bookBibleSummary: "悬疑武侠",
+      },
+      outlineSnapshot: doc,
+    };
+
+    const result = await new OutlinerAgent().invoke(input, ctx);
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.kind).toBe("create");
+    expect(result.items[0]?.patch).toMatchObject({
+      type: "chapter",
+      pipelineChapter: 3,
+    });
+  });
 });

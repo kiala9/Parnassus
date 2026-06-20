@@ -815,6 +815,31 @@ describe("applyProposalItems", () => {
     expectValidDocument(result.document);
   });
 
+  it("preserves pipelineChapter when applying a chapter create item", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft: DraftProposal = {
+      items: [{
+        agentItemId: "ch3-create",
+        kind: "create",
+        patch: chapterPatch("Chapter 3", 3),
+        reason: "chapter-create",
+        destructive: false,
+        dependsOn: [],
+      }],
+    };
+    const withProposal = addProposal(doc, draft, "chapter-create", doc.version);
+    const proposalId = Object.keys(withProposal.proposals)[0];
+    const itemId = withProposal.proposals[proposalId].items[0].id;
+
+    const result = applyProposalItems(withProposal, proposalId, [itemId], withProposal.version);
+    const createdChapter = Object.values(result.document.nodes).find(
+      (node) => node.type === "chapter" && node.title === "Chapter 3",
+    );
+
+    expect(createdChapter?.pipelineChapter).toBe(3);
+    expectValidDocument(result.document);
+  });
+
   it("skips unchecked items", () => {
     const doc = createEmptyOutlineDocument("book-1", "Test Book");
     const draft: DraftProposal = {
