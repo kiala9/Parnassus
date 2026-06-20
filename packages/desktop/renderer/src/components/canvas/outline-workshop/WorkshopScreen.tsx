@@ -21,7 +21,6 @@ interface WorkshopScreenProps {
   readonly genre?: string
   readonly hasStoryFrame: boolean
   readonly onClose?: () => void
-  readonly onBeginNextChapter?: () => void
   /**
    * Used by the "参考积累" advisory chip — switches the canvas back
    * out of the outline-workshop and into the Architect Workshop so
@@ -37,7 +36,6 @@ function WorkshopContent({
   bookTitle,
   genre,
   hasStoryFrame,
-  onBeginNextChapter,
   onClose,
   onNavigateArchitect,
 }: WorkshopScreenProps) {
@@ -169,22 +167,6 @@ function WorkshopContent({
     [doc, onNavigateArchitect, navTargets],
   )
 
-  // "开始下一章" is navigation-only: pin the first chapter that is
-  // certified but not yet drafted so the author lands inside the
-  // pipeline starting point. The actual Pipeline trigger sits inside
-  // ChapterPanel.Pipeline (Batch 3); this button never starts a
-  // long-running task on its own. Hidden when no eligible chapter
-  // exists so it doesn't ship as a clickable no-op.
-  const nextChapterId = navTargets.nextEligibleChapterId
-  const handleStartNextChapter = useCallback(() => {
-    if (nextChapterId) {
-      dispatch({ type: 'PIN_NODE', nodeId: nextChapterId })
-    }
-  }, [nextChapterId, dispatch])
-
-  const effectiveBeginNextChapter =
-    onBeginNextChapter ?? (nextChapterId ? handleStartNextChapter : undefined)
-
   // AI trigger handlers — all route through the single useOutlinerRun
   // instance. Each builds the mode-specific context the OutlinerAgent
   // expects (ColdStartContext / VolumeExpandContext / etc.). The
@@ -300,7 +282,6 @@ function WorkshopContent({
   const topBarProps = {
     bookTitle,
     ...(genre ? { genre } : {}),
-    ...(effectiveBeginNextChapter ? { onBeginNextChapter: effectiveBeginNextChapter } : {}),
     ...(onClose ? { onClose } : {}),
     // AI restructure trigger: hide-on-undef. Pass undefined when the
     // doc isn't loaded yet or root is empty (restructure on an empty
@@ -424,25 +405,18 @@ interface NavTargets {
   readonly firstVolumeId: string | null
   readonly firstChapterId: string | null
   readonly firstCertifiedChapterId: string | null
-  readonly nextEligibleChapterId: string | null
 }
 
 const EMPTY_NAV_TARGETS: NavTargets = {
   firstVolumeId: null,
   firstChapterId: null,
   firstCertifiedChapterId: null,
-  nextEligibleChapterId: null,
 }
 
 /**
  * Walk the OutlineDocument tree via root.children → volume.children
  * to derive nav anchors. Falls back to root.children for books whose
  * chapters hang directly off root (volumes optional in P8-1).
- *
- * "Next eligible chapter" is the first chapter (by pipelineChapter
- * ascending) whose synopsis is certified but contentStatus is still
- * planned — that's the natural "what comes next" target the top-bar
- * "开始下一章" button pins.
  */
 function computeNavTargets(doc: OutlineDocument | null): NavTargets {
   if (!doc) return EMPTY_NAV_TARGETS
@@ -480,18 +454,11 @@ function computeNavTargets(doc: OutlineDocument | null): NavTargets {
   const firstChapterId = sortedChapters[0]?.id ?? null
   const firstCertifiedChapterId =
     sortedChapters.find((c) => c.synopsis.reviewState === 'certified')?.id ?? null
-  const nextEligibleChapterId =
-    sortedChapters.find(
-      (c) =>
-        c.synopsis.reviewState === 'certified' &&
-        c.contentStatus === 'planned',
-    )?.id ?? null
 
   return {
     firstVolumeId,
     firstChapterId,
     firstCertifiedChapterId,
-    nextEligibleChapterId,
   }
 }
 

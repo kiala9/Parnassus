@@ -106,7 +106,6 @@ describe('computeNavTargets — chip navigation anchor derivation', () => {
     expect(t.firstVolumeId).toBeNull()
     expect(t.firstChapterId).toBeNull()
     expect(t.firstCertifiedChapterId).toBeNull()
-    expect(t.nextEligibleChapterId).toBeNull()
   })
 
   it('returns all-null when the root has no children', () => {
@@ -192,44 +191,4 @@ describe('computeNavTargets — chip navigation anchor derivation', () => {
     expect(computeNavTargets(doc).firstCertifiedChapterId).toBe('ch-2')
   })
 
-  it('nextEligibleChapterId requires certified AND planned status', () => {
-    const certifiedDrafted = makeChapter('ch-1', 1, {
-      synopsis: {
-        synopsisTemplate: 'chapter-default',
-        summary: '',
-        beats: [],
-        constraints: { mustInclude: [], mustAvoid: [] },
-        reviewState: 'certified',
-      },
-      contentStatus: 'drafted',
-      wordCount: 2400,
-    } as Partial<OutlineNode>)
-    const certifiedPlanned = makeChapter('ch-2', 2, {
-      synopsis: {
-        synopsisTemplate: 'chapter-default',
-        summary: '',
-        beats: [],
-        constraints: { mustInclude: [], mustAvoid: [] },
-        reviewState: 'certified',
-      },
-    } as Partial<OutlineNode>)
-
-    const doc = makeDoc(['vol-1'], {
-      'vol-1': makeVolume('vol-1', ['ch-1', 'ch-2']),
-      'ch-1': certifiedDrafted,
-      'ch-2': certifiedPlanned,
-    })
-    const t = computeNavTargets(doc)
-    expect(t.firstCertifiedChapterId).toBe('ch-1')
-    // ch-1 is certified but drafted, so the next eligible target is ch-2.
-    expect(t.nextEligibleChapterId).toBe('ch-2')
-  })
-
-  it('nextEligibleChapterId is null when no chapter is both certified and planned', () => {
-    const doc = makeDoc(['vol-1'], {
-      'vol-1': makeVolume('vol-1', ['ch-1']),
-      'ch-1': makeChapter('ch-1', 1),
-    })
-    expect(computeNavTargets(doc).nextEligibleChapterId).toBeNull()
-  })
 })

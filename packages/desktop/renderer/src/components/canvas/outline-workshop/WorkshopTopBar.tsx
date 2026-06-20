@@ -5,7 +5,6 @@ import type { WorkshopMode, WorkshopView } from './workshop-reducer.js'
 interface WorkshopTopBarProps {
   readonly bookTitle: string
   readonly genre?: string
-  readonly onBeginNextChapter?: () => void
   readonly onClose?: () => void
   /**
    * Optional "AI 建议重组" trigger (restructure mode). Hide-on-undef
@@ -40,7 +39,6 @@ function defaultConfirm(message: string): boolean {
 export function WorkshopTopBar({
   bookTitle,
   genre,
-  onBeginNextChapter,
   onClose,
   onRestructureAI,
   aiRunning,
@@ -101,15 +99,6 @@ export function WorkshopTopBar({
       <span className="ow-topbar-title">{bookTitle}</span>
       {genre && <span className="ow-topbar-genre">{genre}</span>}
       <span className="ow-topbar-spacer" />
-      {onBeginNextChapter && (
-        <button
-          type="button"
-          className="ow-topbar-btn-primary"
-          onClick={onBeginNextChapter}
-        >
-          开始下一章
-        </button>
-      )}
       {/* AI restructure: hide-on-undef (guardrail #7). When running,
           disable + show spinner label (N2). */}
       {onRestructureAI && (
