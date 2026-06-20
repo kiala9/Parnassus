@@ -10,6 +10,7 @@ import { SeedPanel } from './SeedPanel.js'
 import { StagedReviewPanel } from './StagedReviewPanel.js'
 import { AiSpinner } from './timeline/AiSpinner.js'
 import { DraftGuardConfirm } from './DraftGuardConfirm.js'
+import { NewVolumeGuardModal } from './NewVolumeGuardModal.js'
 import { deriveAdvisoryChips, type AdvisoryChip } from './derive-node-state.js'
 import { useOutline } from './hooks/useOutline.js'
 import { useScratchpad } from './hooks/useScratchpad.js'
@@ -62,6 +63,18 @@ function WorkshopContent({
   const [draftGuard, setDraftGuard] = useState<{
     lastTitle: string
     proceed: () => void
+  } | null>(null)
+
+  // New-volume guard: when "AI 起本节" is triggered and the last chapter's
+  // parent volume is expansion='complete', hold the run and ask the author
+  // whether to start a new volume or stay in the current (rested) one.
+  // The onSameVolume closure captures the real startRun call; the
+  // onNewVolume closure captures the async new-volume-then-run path.
+  const [newVolumeGuard, setNewVolumeGuard] = useState<{
+    lastVolumeTitle: string
+    nextChapterLabel: string
+    onSameVolume: () => void
+    onNewVolume: () => void
   } | null>(null)
 
   // The active proposal object, looked up from doc.proposals. Stays
@@ -218,6 +231,54 @@ function WorkshopContent({
     [doc, outlinerRun],
   )
 
+  // New-volume action invoked by the new-volume guard's "✦ 起新卷"
+  // button. Creates a fresh volume under root via the preload IPC
+  // (createNode), then starts a chapter-create run anchored on the new
+  // volume. The new volume's title defaults to「第N卷」where N is the
+  // new volume count. neighborSummaries is empty (new volume has no
+  // sibling chapters). chapterNumber is the caller-computed next number.
+  const handleStartNewVolume = useCallback(async (chapterNumber: number) => {
+    if (!doc) return
+    const root = doc.nodes[doc.rootId]
+    if (!root) return
+    const volumeCount = root.children
+      .map((cid) => doc.nodes[cid])
+      .filter((n): n is OutlineNode => n?.type === 'volume')
+      .length
+    const volumeInput = {
+      type: 'volume' as const,
+      version: 0,
+      title: `第${volumeCount + 1}卷`,
+      synopsis: {
+        synopsisTemplate: 'volume-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'human_draft' as const,
+      },
+      contentStatus: 'planned' as const,
+      provenance: { source: 'human' as const },
+      children: [],
+      wordCount: 0,
+    }
+    const beforeIds = new Set(Object.keys(doc.nodes))
+    const updated = await window.muses?.outline.createNode({
+      bookId,
+      parentId: doc.rootId,
+      node: volumeInput,
+      expectedVersion: doc.version,
+    })
+    if (!updated) return
+    const newVolId = Object.keys(updated.nodes).find((id) => !beforeIds.has(id))
+    if (!newVolId) return
+    outlinerRun.startRun('chapter-create', {
+      parentId: newVolId,
+      chapterNumber,
+      neighborSummaries: [],
+      bookBibleSummary: '',
+    })
+  }, [doc, bookId, outlinerRun])
+
   const handleAddChapterAI = useCallback(() => {
     if (!doc) return
     // "AI 起本节" creates a brand-new NEXT chapter (chapter-create mode →
@@ -283,6 +344,30 @@ function WorkshopContent({
         bookBibleSummary: '',
       })
     }
+    // New-volume guard: if the last chapter's parent volume is marked
+    // expansion='complete' (rested), ask the author whether to start a
+    // new volume or stay in the current one. This takes priority over
+    // the draft guard below — a rested volume's last chapter is by
+    // definition certified, so the draft guard would not fire anyway;
+    // the explicit return keeps the two guards from stacking.
+    const lastVolume = doc.nodes[parentId]
+    const lastVolumeComplete =
+      lastVolume?.type === 'volume' && lastVolume.expansion === 'complete'
+    if (lastVolumeComplete) {
+      setNewVolumeGuard({
+        lastVolumeTitle: lastVolume.title || lastVolume.id,
+        nextChapterLabel: `第${chapterNumber}章`,
+        onSameVolume: () => {
+          setNewVolumeGuard(null)
+          actuallyStartRun()
+        },
+        onNewVolume: () => {
+          setNewVolumeGuard(null)
+          void handleStartNewVolume(chapterNumber)
+        },
+      })
+      return
+    }
     // Task B: if the last chapter is an uncertified draft with outline
     // content, hold the run and ask the author to confirm before
     // starting another chapter.
@@ -301,7 +386,7 @@ function WorkshopContent({
     } else {
       actuallyStartRun()
     }
-  }, [doc, outlinerRun])
+  }, [doc, outlinerRun, handleStartNewVolume])
 
   const handleRestructureAI = useCallback(() => {
     if (!doc) return
@@ -454,6 +539,15 @@ function WorkshopContent({
           lastTitle={draftGuard.lastTitle}
           onProceed={draftGuard.proceed}
           onCancel={() => setDraftGuard(null)}
+        />
+      )}
+      {newVolumeGuard && (
+        <NewVolumeGuardModal
+          lastVolumeTitle={newVolumeGuard.lastVolumeTitle}
+          nextChapterLabel={newVolumeGuard.nextChapterLabel}
+          onNewVolume={newVolumeGuard.onNewVolume}
+          onSameVolume={newVolumeGuard.onSameVolume}
+          onCancel={() => setNewVolumeGuard(null)}
         />
       )}
     </div>
