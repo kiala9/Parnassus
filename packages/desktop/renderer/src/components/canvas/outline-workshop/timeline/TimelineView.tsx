@@ -87,12 +87,12 @@ function buildTimelineInput(doc: OutlineDocument): TimelineInput {
   if (!root) return { chapters: [], volumes: [] }
 
   const chapters: Array<{ nodeId: string; contentStatus: import('@muses/writing-contracts').ContentStatus; reviewState: import('@muses/writing-contracts').ReviewState }> = []
-  const volumes: Array<{ volumeId: string; startChapterIndex: number }> = []
+  const volumes: Array<{ volumeId: string; startChapterIndex: number; expansion?: import('@muses/writing-contracts').VolumeExpansion }> = []
 
   for (const volId of root.children) {
     const vol = doc.nodes[volId]
     if (!vol || vol.type !== 'volume') continue
-    volumes.push({ volumeId: volId, startChapterIndex: chapters.length })
+    volumes.push({ volumeId: volId, startChapterIndex: chapters.length, ...(vol.expansion ? { expansion: vol.expansion } : {}) })
     for (const chId of vol.children) {
       const ch = doc.nodes[chId]
       if (!ch || ch.type !== 'chapter') continue

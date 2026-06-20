@@ -1,4 +1,5 @@
 import { memo, useMemo } from 'react'
+import { completeVolumeDividerXs } from '../layout-timeline.js'
 import type { TimelineLayout, TimelineCardLayout, ViewportConfig } from '../layout-timeline.js'
 
 interface TimelineSpineProps {
@@ -36,14 +37,18 @@ export const TimelineSpine = memo(function TimelineSpine({
   const futureEnd = Math.min(spineEndX, clipMax)
   const renderFutureSpine = futureEnd > futureStart
 
-  // Cull dividers (excluding the last "trailing" volume per layout
-  // contract) to viewport range. Without this, 50-volume books emit 49
-  // <line> elements regardless of scroll.
-  const visibleDividers = useMemo(() => {
-    return volumes
-      .slice(0, -1)
-      .filter((v) => v.dividerX >= clipMin && v.dividerX <= clipMax)
-  }, [volumes, clipMin, clipMax])
+  // Cull dividers to viewport range. Dividers are rest lines (休止符):
+  // only volumes whose expansion is 'complete' get one. A complete
+  // non-final volume's divider sits at its dividerX; a complete final
+  // volume's closing rest line sits at endX + cardSpacing/2. Without
+  // viewport culling a 50-volume book would emit up to 50 <line>s.
+  const dividerXs = useMemo(
+    () =>
+      completeVolumeDividerXs(volumes, cardSpacing).filter(
+        (x) => x >= clipMin && x <= clipMax,
+      ),
+    [volumes, cardSpacing, clipMin, clipMax],
+  )
 
   const showProgressCursor = progressX >= clipMin && progressX <= clipMax
 
@@ -85,11 +90,11 @@ export const TimelineSpine = memo(function TimelineSpine({
         )
       })}
 
-      {visibleDividers.map((vol) => (
+      {dividerXs.map((x) => (
         <line
-          key={`div-${vol.volumeId}`}
-          x1={vol.dividerX} y1={36}
-          x2={vol.dividerX} y2={svgHeight - 100}
+          key={`div-${x}`}
+          x1={x} y1={36}
+          x2={x} y2={svgHeight - 100}
           className="ow-tl-divider"
         />
       ))}

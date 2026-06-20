@@ -1,4 +1,4 @@
-import type { ContentStatus, ReviewState } from '@muses/writing-contracts'
+import type { ContentStatus, ReviewState, VolumeExpansion } from '@muses/writing-contracts'
 
 export interface ViewportConfig {
   readonly scrollX: number
@@ -21,6 +21,7 @@ export interface TimelineChapterInput {
 export interface TimelineVolumeInput {
   readonly volumeId: string
   readonly startChapterIndex: number
+  readonly expansion?: VolumeExpansion
 }
 
 export interface TimelineInput {
@@ -42,6 +43,7 @@ export interface TimelineVolumeLayout {
   readonly endX: number
   readonly labelX: number
   readonly dividerX: number
+  readonly expansion?: VolumeExpansion
 }
 
 export interface TimelineLayout {
@@ -146,6 +148,7 @@ export function layoutTimeline(input: TimelineInput, viewport: ViewportConfig): 
       endX,
       labelX,
       dividerX,
+      ...(volume.expansion ? { expansion: volume.expansion } : {}),
     })
   }
 
@@ -199,4 +202,24 @@ export function volumeTracerX(
   const desired = scrollX + pad + half
   const x = Math.max(lo, Math.min(desired, hi))
   return { visible, x }
+}
+
+// Rest line (休止符) placement for volume dividers. Only volumes whose
+// expansion is 'complete' get a divider; expanding / unset volumes are
+// left open. For a complete non-final volume the divider sits at its
+// dividerX (the midpoint between this volume's last chapter and the
+// next volume's first). For a complete *final* volume the divider is a
+// closing rest line at endX + cardSpacing/2 — past the last chapter,
+// not at stageWidth — so the rest doesn't stretch to the far right of
+// the stage. Returns the list of x coordinates the caller should draw.
+export function completeVolumeDividerXs(
+  volumes: readonly TimelineVolumeLayout[],
+  cardSpacing: number,
+): number[] {
+  const out: number[] = []
+  volumes.forEach((v, i) => {
+    if (v.expansion !== 'complete') return
+    out.push(i < volumes.length - 1 ? v.dividerX : v.endX + cardSpacing / 2)
+  })
+  return out
 }

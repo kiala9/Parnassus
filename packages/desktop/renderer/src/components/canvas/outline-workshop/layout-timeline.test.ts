@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { layoutTimeline, volumeTracerX } from './layout-timeline.js'
+import { completeVolumeDividerXs, layoutTimeline, volumeTracerX } from './layout-timeline.js'
 import type {
   TimelineChapterInput,
   TimelineInput,
   TimelineVolumeInput,
+  TimelineVolumeLayout,
   ViewportConfig,
 } from './layout-timeline.js'
 
@@ -210,5 +211,79 @@ describe('volumeTracerX', () => {
     const tracer = volumeTracerX(0, 1200, 1000, 1080, labelWidth, pad)
     expect(tracer.visible).toBe(true)
     expect(tracer.x).toBe((1000 + 1080) / 2)
+  })
+})
+
+describe('layoutTimeline — expansion passthrough', () => {
+  it('passes expansion through to TimelineVolumeLayout when present', () => {
+    const input: TimelineInput = {
+      chapters: [
+        { nodeId: 'ch0', contentStatus: 'planned', reviewState: 'human_draft' },
+        { nodeId: 'ch1', contentStatus: 'planned', reviewState: 'human_draft' },
+      ],
+      volumes: [
+        { volumeId: 'v0', startChapterIndex: 0, expansion: 'complete' },
+        { volumeId: 'v1', startChapterIndex: 1, expansion: 'expanding' },
+      ],
+    }
+    const layout = layoutTimeline(input, DEFAULT_VIEWPORT)
+    expect(layout.volumes[0]?.expansion).toBe('complete')
+    expect(layout.volumes[1]?.expansion).toBe('expanding')
+  })
+
+  it('omits expansion from TimelineVolumeLayout when not provided', () => {
+    const input: TimelineInput = {
+      chapters: [{ nodeId: 'ch0', contentStatus: 'planned', reviewState: 'human_draft' }],
+      volumes: [{ volumeId: 'v0', startChapterIndex: 0 }],
+    }
+    const layout = layoutTimeline(input, DEFAULT_VIEWPORT)
+    expect(layout.volumes[0]?.expansion).toBeUndefined()
+  })
+})
+
+describe('completeVolumeDividerXs', () => {
+  // Helper: build a minimal volume layout without going through layoutTimeline
+  // so the divider math under test is isolated.
+  function vol(
+    id: string,
+    startX: number,
+    endX: number,
+    dividerX: number,
+    expansion: 'complete' | 'expanding' | undefined,
+  ): TimelineVolumeLayout {
+    return {
+      volumeId: id,
+      startX,
+      endX,
+      labelX: (startX + endX) / 2,
+      dividerX,
+      ...(expansion ? { expansion } : {}),
+    }
+  }
+
+  it('draws dividerX for a non-final complete volume; skips expanding ones', () => {
+    const volumes: readonly TimelineVolumeLayout[] = [
+      vol('v0', 100, 200, 210, 'complete'),
+      vol('v1', 210, 400, 410, 'expanding'),
+    ]
+    // cardSpacing=10 → only v0 (complete, non-last) yields its dividerX=210.
+    expect(completeVolumeDividerXs(volumes, 10)).toEqual([210])
+  })
+
+  it('draws endX + cardSpacing/2 for a complete last volume (closing rest line, not stageWidth)', () => {
+    const volumes: readonly TimelineVolumeLayout[] = [
+      vol('v0', 100, 200, 210, 'expanding'),
+      vol('v1', 210, 400, 410, 'complete'),
+    ]
+    // cardSpacing=10 → v1 is last+complete → endX(400) + 10/2 = 405 (not dividerX=410).
+    expect(completeVolumeDividerXs(volumes, 10)).toEqual([405])
+  })
+
+  it('returns [] when all volumes are expanding or unset (open, no dividers)', () => {
+    const volumes: readonly TimelineVolumeLayout[] = [
+      vol('v0', 100, 200, 210, 'expanding'),
+      vol('v1', 210, 400, 410, undefined),
+    ]
+    expect(completeVolumeDividerXs(volumes, 10)).toEqual([])
   })
 })
