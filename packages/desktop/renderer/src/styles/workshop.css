@@ -160,6 +160,65 @@
 }
 .ow-ai-confirm-go:hover { background: var(--brand-soft-hover); color: var(--brand-hover); }
 
+/* ── Draft Guard Modal ── */
+.ow-draft-guard-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--color-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.ow-draft-guard {
+  width: min(420px, 92vw);
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-modal);
+  padding: 20px 24px;
+}
+.ow-draft-guard-title {
+  font: 600 15px/1 var(--font-sans);
+  color: var(--text-1);
+  margin-bottom: 8px;
+}
+.ow-draft-guard-body {
+  font: 400 12px/1.5 var(--font-sans);
+  color: var(--text-3);
+  margin-bottom: 12px;
+}
+.ow-draft-guard-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ow-draft-guard-cancel,
+.ow-draft-guard-go {
+  font: 500 12px/1 var(--font-sans);
+  padding: 6px 14px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.ow-draft-guard-cancel {
+  border: 1px solid var(--border);
+  color: var(--text-3);
+  background: transparent;
+}
+.ow-draft-guard-cancel:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+.ow-draft-guard-go {
+  border: 1px solid var(--brand-border);
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+.ow-draft-guard-go:hover {
+  background: var(--brand-soft-hover);
+  color: var(--brand-hover);
+}
+
 /* Segment control (reusable) */
 .ow-segment {
   display: inline-flex;
@@ -641,7 +700,7 @@
 .ow-vol-header-actions {
   display: flex;
   gap: 4px;
-  margin-left: auto;
+  margin-left: 10px;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--t-fast) var(--ease);
@@ -689,6 +748,17 @@
 .ow-add-pill-bot { top: calc(100% + 12px); transform: translateX(-50%) translateY(-4px); }
 .ow-add-node:hover .ow-add-pill { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
 .ow-add-pill.ai { border-color: var(--brand-border); color: var(--brand); }
+/* Hover bridges: fill the gap between the + node and each pill so the cursor
+   never leaves .ow-add-node:hover while travelling toward a pill (without a
+   bridge the pill vanishes mid-move). The pseudo belongs to the pill, so it
+   only becomes hit-testable once the pill is in its pointer-events:auto hover
+   state — zero idle interference. */
+.ow-add-pill-bot::before {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 16px;
+}
+.ow-add-pill-top::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 16px;
+}
 
 /* ── Ghost Overlays ── */
 .ow-ghost {
