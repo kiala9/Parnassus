@@ -695,6 +695,23 @@
   pointer-events: auto;
   transition: left var(--t-fast) linear;
 }
+.ow-vol-state {
+  font: 500 10px/1 var(--font-sans);
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid;
+  white-space: nowrap;
+}
+.ow-vol-state.done {
+  color: var(--text-3);
+  border-color: var(--border-default);
+  background: var(--surface-hover-subtle);
+}
+.ow-vol-state.todo {
+  color: var(--accent-amber);
+  border-color: color-mix(in srgb, var(--accent-amber) 38%, transparent);
+  background: color-mix(in srgb, var(--accent-amber) 12%, transparent);
+}
 .ow-vol-header-title {
   font: 400 12px/1 var(--font-sans);
   color: var(--text-3);

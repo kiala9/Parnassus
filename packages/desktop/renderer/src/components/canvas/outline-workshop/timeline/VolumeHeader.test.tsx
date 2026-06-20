@@ -11,10 +11,24 @@ describe('VolumeHeader', () => {
     const { queryByText } = render(<VolumeHeader volume={vol} chapterCount={1} x={100} y={10} width={220} onExpandWithAI={vi.fn()} />)
     expect(queryByText('认证本卷')).toBeNull()
   })
-  it('AI 展开本卷 is always triggerable (no mode gate)', () => {
+  it('AI 展开本卷 is always triggerable for an expanding/unset volume (no mode gate)', () => {
     const onExpand = vi.fn()
     const { getByText } = render(<VolumeHeader volume={vol} chapterCount={1} x={100} y={10} width={220} onExpandWithAI={onExpand} />)
     fireEvent.click(getByText('AI 展开本卷'))
     expect(onExpand).toHaveBeenCalledWith('v1')
+  })
+
+  it('shows the 待展开 chip and keeps 展开本卷 for an expanding/unset volume', () => {
+    const { getByText } = render(<VolumeHeader volume={vol} chapterCount={1} x={100} y={10} width={220} onExpandWithAI={vi.fn()} />)
+    expect(getByText('待展开')).toBeTruthy()
+    expect(getByText('AI 展开本卷')).toBeTruthy()
+  })
+
+  it('shows the 已展开 chip and hides 展开本卷 for a complete volume', () => {
+    const complete = { ...vol, expansion: 'complete' } as unknown as OutlineNode
+    const { getByText, queryByText } = render(<VolumeHeader volume={complete} chapterCount={3} x={100} y={10} width={220} onExpandWithAI={vi.fn()} />)
+    expect(getByText('已展开')).toBeTruthy()
+    expect(queryByText('待展开')).toBeNull()
+    expect(queryByText('AI 展开本卷')).toBeNull()
   })
 })
