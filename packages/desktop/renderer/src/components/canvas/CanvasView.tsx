@@ -203,6 +203,19 @@ export function CanvasView({
     setCodexManagerOpen(true)
   }
 
+  // Pipeline safety valve modal — extracted so it can be placed in every
+  // branch that wires onBeginChapter={handleBeginChapter}. The modal is
+  // position:fixed (viewport overlay) so it renders correctly from any branch.
+  const guardModal = guardState ? (
+    <PipelineCertGuardModal
+      chapter={guardState.chapter}
+      onCertifyAndBegin={() => { void handleGuardCertifyAndBegin() }}
+      onBeginAnyway={handleGuardBeginAnyway}
+      onCancel={() => setGuardState(null)}
+      {...(guardState.error ? { error: guardState.error } : {})}
+    />
+  ) : null
+
   if (noActiveSessionProps.scope.kind === 'book' && !current && !activeSessionId) {
     return (
       <main className="canvas" aria-label="Writing canvas">
@@ -226,6 +239,7 @@ export function CanvasView({
           onOpenExisting={onOpenBookPicker}
           onCreateNew={onOpenNewBookWizard}
         />
+        {guardModal}
       </main>
     )
   }
@@ -268,6 +282,7 @@ export function CanvasView({
             ? { onClose: () => setWorkshopReopened(false) }
             : {})}
         />
+        {guardModal}
       </main>
     )
   }
@@ -301,6 +316,7 @@ export function CanvasView({
           bookTitle={current.bookTitle}
           onClose={() => setLiveBibleEditOpen(false)}
         />
+        {guardModal}
       </main>
     )
   }
@@ -334,6 +350,7 @@ export function CanvasView({
           bookTitle={current.bookTitle}
           onClose={() => setCodexManagerOpen(false)}
         />
+        {guardModal}
       </main>
     )
   }
@@ -381,6 +398,7 @@ export function CanvasView({
             setWorkshopReopened(true)
           }}
         />
+        {guardModal}
       </main>
     )
   }
@@ -409,6 +427,7 @@ export function CanvasView({
             : {})}
         />
         <NoActiveSessionState {...noActiveSessionProps} />
+        {guardModal}
       </main>
     )
   }
@@ -469,15 +488,7 @@ export function CanvasView({
         onInjectedTextConsumed={() => setComposerInjection(null)}
         composerMetadataRef={composerMetadataRef}
       />
-      {guardState && (
-        <PipelineCertGuardModal
-          chapter={guardState.chapter}
-          onCertifyAndBegin={() => { void handleGuardCertifyAndBegin() }}
-          onBeginAnyway={handleGuardBeginAnyway}
-          onCancel={() => setGuardState(null)}
-          {...(guardState.error ? { error: guardState.error } : {})}
-        />
-      )}
+      {guardModal}
     </main>
   )
 }

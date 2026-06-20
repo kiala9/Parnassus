@@ -415,4 +415,41 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
     })
     expect(onBeginChapter).not.toHaveBeenCalled()
   })
+
+  it('guard modal renders in the NoActiveSessionState branch (activeSessionId=null)', async () => {
+    // Regression: guardState was set but the modal only existed in the final
+    // main-branch return, so clicking begin in the no-active-session branch
+    // produced a silent no-op instead of surfacing the guard modal.
+    stubMuses(makeDoc('human_draft'))
+    const onBeginChapter = vi.fn()
+    render(
+      <CanvasView
+        activeSessionId={null}
+        onToggleRightSidebar={vi.fn()}
+        isRightSidebarVisible
+        onTogglePipeline={vi.fn()}
+        isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
+        onBeginChapter={onBeginChapter}
+        runInFlight={false}
+        onOpenBookPicker={vi.fn()}
+        onOpenNewBookWizard={vi.fn()}
+        onOpenSettings={vi.fn()}
+        noActiveSessionProps={{
+          scope: { kind: 'book', bookId: 'book-1' },
+          refs: [],
+          onOpenSession: vi.fn(),
+          onNewSession: vi.fn(),
+        }}
+        onAdopt={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+
+    // After fix: guard modal must appear in the no-active-session branch.
+    expect(await screen.findByText(/第 8 章大纲尚未认证/)).toBeInTheDocument()
+    expect(onBeginChapter).not.toHaveBeenCalled()
+  })
 })
