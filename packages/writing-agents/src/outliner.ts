@@ -37,6 +37,17 @@ export interface SingleChapterContext {
   readonly bookBibleSummary: string;
 }
 
+export interface ChapterCreateContext {
+  readonly parentId: string;
+  readonly chapterNumber: number;
+  readonly neighborSummaries: ReadonlyArray<{
+    readonly chapter: number;
+    readonly title: string;
+    readonly summary: string;
+  }>;
+  readonly bookBibleSummary: string;
+}
+
 export interface RestructureContext {
   readonly selectedNodeIds: readonly string[];
   readonly treeSnapshot: string;
@@ -56,6 +67,11 @@ export type OutlinerInput =
   | {
       readonly mode: "single-chapter";
       readonly context: SingleChapterContext;
+      readonly outlineSnapshot: OutlineDocument;
+    }
+  | {
+      readonly mode: "chapter-create";
+      readonly context: ChapterCreateContext;
       readonly outlineSnapshot: OutlineDocument;
     }
   | {
@@ -80,6 +96,8 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
         return this.buildVolumeExpandMessage(input.context, input.outlineSnapshot);
       case "single-chapter":
         return this.buildSingleChapterMessage(input.context, input.outlineSnapshot);
+      case "chapter-create":
+        return this.buildChapterCreateMessage(input.context, input.outlineSnapshot);
       case "restructure":
         return this.buildRestructureMessage(input.context, input.outlineSnapshot);
     }
@@ -226,6 +244,62 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       "- reason：简述为什么这样补全本章，必须引用邻章、书籍设定或本章已有标题/概要作为依据；不要把本章固定标记为某个章节标签。",
       "- 若你认为正文启动栏的章节标签需要调整，只能在 rationale 中写「建议标签：...」供作者选择；不要把标签选择当作本章建议的先验。",
       "- destructive: false（update 默认不破坏现有结构）",
+    );
+    return lines.join("\n");
+  }
+
+  private buildChapterCreateMessage(ctx: ChapterCreateContext, doc: OutlineDocument): string {
+    void doc;
+    const neighborLines = ctx.neighborSummaries.length > 0
+      ? ctx.neighborSummaries.map((neighbor) => `- 第 ${neighbor.chapter} 章「${neighbor.title}」：${neighbor.summary}`)
+      : ["- （无前序章摘要 —— 本章可能是开篇章节）"];
+    // 起新章 = 在 parentId 下追加一个全新章节并补全 beats。与 single-chapter
+    // 不同：single-chapter 是 update 已有节点的 beats；这里是 create 一个尚不
+    // 存在的下一章，因此绝不引用 targetNodeId，只给 parentId。
+    const isOpeningChapter = ctx.chapterNumber === 1;
+    const lines: string[] = [
+      `## 起新章：新建第 ${ctx.chapterNumber} 章并生成 beats`,
+      "",
+      "### 目标",
+      `- 新章章节号：${ctx.chapterNumber}`,
+      `- 新章父节点 parentId：\`${ctx.parentId}\``,
+      "",
+      "### 前序章上下文（新章承接其后，参考衔接）",
+      ...neighborLines,
+      "",
+      "### 书籍设定摘要",
+      ctx.bookBibleSummary,
+      "",
+    ];
+    if (isOpeningChapter) {
+      lines.push(
+        "### 开篇硬约束（本章是全书第 1 章）",
+        "作为读者最先读到的场景，本章必须遵守开篇纪律：",
+        "- **禁全景大场景 / 设定介绍开局**：不要用上帝视角铺陈世界设定",
+        "- **指定折射切点**：从一个具象的「折射切点」切入 —— 一道具、一动作、一对话，以小见大",
+        "- **有名字角色 ≤ 3**：同时出场的具名角色不超过 3 个",
+        "- **主角首次出场即具象**：首次出现即给名字 + 一个可见的动作或状态，不以模糊代称延迟出场",
+        "",
+      );
+    }
+    lines.push(
+      "### 章纲自检（生成前先在心里过一遍）",
+      "1. **极简概括**：本章能用 1-3 句话说清楚要写什么吗？做不到说明这章「水」了 —— 收紧 scope",
+      "2. **有效信息点**：读者读完后必须 get 到的 2-3 个信息点是什么？",
+      "3. **伏笔管理**：本章埋了哪些伏笔 / 回收了哪些前期伏笔？（推荐：上一章埋，下一章揭）",
+      "",
+      "### 输出要求",
+      "请生成 1 个 create 类型的 item（新建一章，**不要 update 任何已有节点**）：",
+      "- kind: create",
+      "- tempId: 任取一个 `temp:` 前缀的临时 id",
+      "- patch 包含：",
+      "  - type: \"chapter\"",
+      `  - parentId: \`${ctx.parentId}\`（新章挂在此父节点下，自动追加到末尾）`,
+      "  - title：根据前序章摘要与书籍设定推断一个贴切标题（**不得凭空编造** —— 实在推断不出就省略 title）",
+      "  - synopsis.summary（1-2 句章节概要）",
+      "  - synopsis.beats（4-6 个，**必须**包含 premise + conflict；推荐 premise → conflict → turn → payoff 四拍结构）",
+      "- reason：简述新章如何承接前序章并推进主线，必须引用前序章摘要或书籍设定作为依据。",
+      "- destructive: false",
     );
     return lines.join("\n");
   }

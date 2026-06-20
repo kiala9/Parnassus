@@ -213,14 +213,22 @@ function WorkshopContent({
 
   const handleAddChapterAI = useCallback(() => {
     if (!doc) return
+    // "AI 起本节" creates a brand-new NEXT chapter (chapter-create mode →
+    // a `create` proposal); it must NOT update the last existing chapter.
+    // The old wiring routed this through single-chapter (update) anchored on
+    // the last chapter, so when that chapter already had human-written
+    // content the apply guard blocked it (canApply=false) and the ghost was
+    // pinned to that chapter instead of the new add-slot at the end.
+    //
     // Three-layer book fix (tuna MED): root.children is volumes, not
-    // chapters — naive root.children[last].pipelineChapter is always
-    // undefined on a three-layer book. Walk the tree (root → volumes →
-    // volume.children, or root → chapters for two-layer books) to
-    // collect real chapter nodes, then take the max pipelineChapter.
-    // Same traversal shape as computeNavTargets above.
+    // chapters. Walk the tree (root → volumes → volume.children, or root →
+    // chapters for two-layer books), tracking each chapter's parent so the
+    // new chapter is appended under the same parent as the current last
+    // chapter. Last chapter = highest pipelineChapter; unseeded chapters
+    // (pipelineChapter undefined) map to -Infinity so they never out-rank a
+    // seeded one (tuna fix: +Infinity was backwards).
     const root = doc.nodes[doc.rootId]
-    const chapters: OutlineNode[] = []
+    const chapters: Array<{ node: OutlineNode; parentId: string }> = []
     if (root) {
       for (const childId of root.children) {
         const child = doc.nodes[childId]
@@ -228,31 +236,39 @@ function WorkshopContent({
         if (child.type === 'volume') {
           for (const grandId of child.children) {
             const grand = doc.nodes[grandId]
-            if (grand?.type === 'chapter') chapters.push(grand)
+            if (grand?.type === 'chapter') chapters.push({ node: grand, parentId: child.id })
           }
         } else if (child.type === 'chapter') {
-          chapters.push(child)
+          chapters.push({ node: child, parentId: doc.rootId })
         }
       }
     }
-    // Last chapter = highest pipelineChapter. Unseeded chapters
-    // (pipelineChapter undefined) map to -Infinity so they never
-    // out-rank a seeded one (tuna fix: +Infinity was backwards — it
-    // let unseeded chapters win the max and produce chapterNumber 1).
-    // Fall back to empty anchor when no chapters exist yet.
-    const lastChapter = chapters.length > 0
+    const last = chapters.length > 0
       ? chapters.reduce((a, b) =>
-          (a.pipelineChapter ?? Number.NEGATIVE_INFINITY) >
-          (b.pipelineChapter ?? Number.NEGATIVE_INFINITY)
+          (a.node.pipelineChapter ?? Number.NEGATIVE_INFINITY) >
+          (b.node.pipelineChapter ?? Number.NEGATIVE_INFINITY)
             ? a
             : b,
         )
       : null
-    outlinerRun.startRun('single-chapter', {
-      nodeId: lastChapter?.id ?? '',
-      chapterNumber: (lastChapter?.pipelineChapter ?? 0) + 1,
-      chapterTitle: '',
-      neighborSummaries: [],
+    // Parent for the new chapter: the last chapter's parent. With no chapters
+    // yet, fall back to the last volume under root (so a three-layer book
+    // still lands the new chapter inside a volume), else root itself.
+    const fallbackParentId = root
+      ? ([...root.children].reverse().find((cid) => doc.nodes[cid]?.type === 'volume') ?? doc.rootId)
+      : doc.rootId
+    const parentId = last?.parentId ?? fallbackParentId
+    const chapterNumber = (last?.node.pipelineChapter ?? 0) + 1
+    outlinerRun.startRun('chapter-create', {
+      parentId,
+      chapterNumber,
+      neighborSummaries: last
+        ? [{
+            chapter: last.node.pipelineChapter ?? chapterNumber - 1,
+            title: last.node.title,
+            summary: last.node.synopsis.summary,
+          }]
+        : [],
       bookBibleSummary: '',
     })
   }, [doc, outlinerRun])

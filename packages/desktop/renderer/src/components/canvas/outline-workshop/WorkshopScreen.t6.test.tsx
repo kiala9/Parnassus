@@ -373,13 +373,15 @@ describe('WorkshopScreen T6 — wiring', () => {
       lastCall?.onAddChapterAI?.()
     })
     expect(startRun).toHaveBeenCalledTimes(1)
-    const call = startRun.mock.calls[0] as [string, { chapterNumber: number; nodeId: string }]
+    const call = startRun.mock.calls[0] as [string, { chapterNumber: number; parentId: string }]
     const [callMode, callCtx] = call
-    expect(callMode).toBe('single-chapter')
+    // "AI 起本节" creates a brand-new next chapter (chapter-create), it does
+    // NOT update the last existing chapter (the old single-chapter bug).
+    expect(callMode).toBe('chapter-create')
     // Max pipelineChapter is 7 → next chapter = 8 (not 1).
     expect(callCtx.chapterNumber).toBe(8)
-    // nodeId anchors at the real last chapter (ch7), not the volume.
-    expect(callCtx.nodeId).toBe('ch7')
+    // New chapter is appended under the last chapter's parent volume (vol1).
+    expect(callCtx.parentId).toBe('vol1')
   })
 
   it('handleAddChapterAI mixed seeded+unseeded chapters: unseeded does not win max (tuna sentinel fix)', () => {
@@ -447,11 +449,12 @@ describe('WorkshopScreen T6 — wiring', () => {
     act(() => {
       lastCall?.onAddChapterAI?.()
     })
-    const call = startRun.mock.calls[0] as [string, { chapterNumber: number; nodeId: string }]
+    const call = startRun.mock.calls[0] as [string, { chapterNumber: number; parentId: string }]
     const [, callCtx] = call
     // ch7 (pc=7) wins, not chNew (pc=undefined). chapterNumber = 8.
     expect(callCtx.chapterNumber).toBe(8)
-    expect(callCtx.nodeId).toBe('ch7')
+    // New chapter is appended under ch7's parent volume (vol1).
+    expect(callCtx.parentId).toBe('vol1')
   })
 
   it('running state disables AI buttons (N2) and shows spinner with cancel', () => {

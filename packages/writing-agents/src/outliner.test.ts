@@ -330,6 +330,51 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(msg).toContain("patch.newParentId");
     expect(msg).not.toContain("move.patch.parentId");
   });
+
+  it("chapter-create message instructs ONE create chapter under parentId with synopsis+beats", () => {
+    const input: OutlinerInput = {
+      mode: "chapter-create",
+      context: {
+        parentId: "vol-1",
+        chapterNumber: 6,
+        neighborSummaries: [{ chapter: 5, title: "夜探", summary: "线索浮现" }],
+        bookBibleSummary: "悬疑推理",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    // Emits a CREATE chapter (not an update of an existing node).
+    expect(msg).toContain("create");
+    expect(msg).toContain("vol-1"); // new chapter's parentId
+    expect(msg).toContain("第 6 章");
+    expect(msg).toContain("线索浮现"); // neighbor continuity for the new chapter
+    expect(msg).toContain("synopsis");
+    expect(msg).toContain("章纲自检");
+    // Must NOT instruct an update targeting an existing node (the old bug
+    // routed "AI 起本节" through single-chapter update of the last chapter).
+    expect(msg).not.toContain("targetNodeId");
+    expect(msg).not.toContain("kind: update");
+  });
+
+  it("chapter-create message for chapter 1 includes opening constraints (C2)", () => {
+    const input: OutlinerInput = {
+      mode: "chapter-create",
+      context: {
+        parentId: "book-1",
+        chapterNumber: 1,
+        neighborSummaries: [],
+        bookBibleSummary: "悬疑推理",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).toContain("开篇硬约束");
+    expect(msg).toContain("折射切点");
+  });
 });
 
 describe("OutlinerAgent system prompt (v0.3)", () => {

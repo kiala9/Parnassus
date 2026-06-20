@@ -13,6 +13,7 @@ const MODE_LABELS: Record<ProposalMode, string> = {
   'cold-start': '冷启动',
   'volume-expand': '卷展开',
   'single-chapter': '单章生成',
+  'chapter-create': '新建章节',
   restructure: '结构重组',
 }
 

@@ -191,7 +191,7 @@ export type ProposalStatus = z.infer<typeof ProposalStatusSchema>;
 export const ProposalResolutionSchema = z.enum(["accepted", "rejected", "cancelled", "reverted"]);
 export type ProposalResolution = z.infer<typeof ProposalResolutionSchema>;
 
-export const ProposalModeSchema = z.enum(["cold-start", "volume-expand", "single-chapter", "restructure"]);
+export const ProposalModeSchema = z.enum(["cold-start", "volume-expand", "single-chapter", "chapter-create", "restructure"]);
 export type ProposalMode = z.infer<typeof ProposalModeSchema>;
 
 export const ItemStatusSchema = z.enum(["pending", "applied", "skipped", "conflict", "failed", "reverted"]);
