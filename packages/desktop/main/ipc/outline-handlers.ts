@@ -46,6 +46,45 @@ export interface OutlineHandlersDeps {
   ) => Promise<DraftProposal>
   getOutlineSnapshotStore?: (bookId: string) => OutlineSnapshotStore | null
   getChapterSeam?: (bookId: string) => ChapterContentVersionStore | null
+  /**
+   * Fix ③b: the book bible summary projected into the outliner run contexts
+   * that consume it (volume-expand / single-chapter / chapter-create), so the
+   * model isn't told "书籍设定摘要为空". Returns '' when no bible is loaded.
+   * The renderer can't reach the bible (RuntimeState lives in main), so the
+   * IPC layer fills `bookBibleSummary` here.
+   */
+  getBookBibleSummary?: (bookId: string) => string
+}
+
+// Outliner modes whose context carries a bookBibleSummary the IPC layer fills.
+// cold-start builds its own seed context (premise/tone/genre) and restructure
+// works off the tree snapshot, so neither needs the bible projected in.
+const BIBLE_CONTEXT_MODES: ReadonlySet<string> = new Set([
+  'volume-expand',
+  'single-chapter',
+  'chapter-create',
+])
+
+/**
+ * Fix ③b: compose a compact bible summary from the structured bookBible
+ * sections (storyFrame / volumeMap / bookRules). Empty sections are dropped;
+ * an absent or all-empty bible yields ''.
+ */
+export function composeBibleSummary(
+  bible:
+    | { storyFrame?: string; volumeMap?: string; bookRules?: string }
+    | null
+    | undefined,
+): string {
+  if (!bible) return ''
+  const parts: string[] = []
+  const storyFrame = bible.storyFrame?.trim()
+  const volumeMap = bible.volumeMap?.trim()
+  const bookRules = bible.bookRules?.trim()
+  if (storyFrame) parts.push(`【故事框架】\n${storyFrame}`)
+  if (volumeMap) parts.push(`【卷映射】\n${volumeMap}`)
+  if (bookRules) parts.push(`【世界规则】\n${bookRules}`)
+  return parts.join('\n\n')
 }
 
 export class OutlineHandlers {
@@ -297,9 +336,26 @@ export class OutlineHandlers {
    * invocation boundary (main/index.ts).
    */
   private assembleOutlinerInput(input: OutlinerRunInput, doc: OutlineDocument): unknown {
+    let context = input.context
+    // Fix ③b: project the book bible into the modes that consume it. The
+    // renderer passes bookBibleSummary='' (no bible access); we fill it from
+    // the runtime bible here. Falls back to whatever the renderer sent when
+    // no bible is loaded so the field is never dropped.
+    if (
+      BIBLE_CONTEXT_MODES.has(input.mode) &&
+      typeof context === 'object' &&
+      context !== null
+    ) {
+      const bibleSummary = this.deps.getBookBibleSummary?.(input.bookId) ?? ''
+      const existing = (context as { bookBibleSummary?: unknown }).bookBibleSummary
+      context = {
+        ...(context as Record<string, unknown>),
+        bookBibleSummary: bibleSummary || (typeof existing === 'string' ? existing : ''),
+      }
+    }
     return {
       mode: input.mode,
-      context: input.context,
+      context,
       outlineSnapshot: doc,
     }
   }

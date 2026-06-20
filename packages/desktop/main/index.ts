@@ -14,7 +14,7 @@ import { wireOrchestratorHandlers } from './ipc/orchestrator-handlers'
 import { wireSettingsHandlers } from './ipc/settings-handlers'
 import { wireFsHandlers } from './ipc/fs-handlers'
 import { wireProviderHandlers } from './ipc/provider-handlers'
-import { wireOutlineHandlers } from './ipc/outline-handlers'
+import { wireOutlineHandlers, composeBibleSummary } from './ipc/outline-handlers'
 import { wireCodexHandlers } from './ipc/codex-handlers'
 import { wireEditProposalHandlers } from './ipc/edit-proposal-handlers'
 import { wireScratchpadHandlers } from './ipc/scratchpad-handlers'
@@ -274,6 +274,14 @@ void app.whenReady().then(async () => {
       const current = bookManager.getCurrent()
       if (current?.summary.bookId === bookId) return current.chapterContentVersionStore
       return null
+    },
+    getBookBibleSummary: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId !== bookId) return ''
+      const rt = current.pipeline.runtimeState() as
+        | { bookBible?: { storyFrame?: string; volumeMap?: string; bookRules?: string } }
+        | undefined
+      return composeBibleSummary(rt?.bookBible)
     },
   })
   wireScratchpadHandlers({
