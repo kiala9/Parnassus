@@ -688,6 +688,7 @@
   gap: 8px;
   z-index: 1;
   pointer-events: auto;
+  transition: left var(--t-fast) linear;
 }
 .ow-vol-header-title {
   font: 400 12px/1 var(--font-sans);

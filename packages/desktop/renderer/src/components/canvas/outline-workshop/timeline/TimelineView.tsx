@@ -1,6 +1,6 @@
 import { Fragment, useRef, useState, useCallback, useMemo, useEffect } from 'react'
 import { useWorkshop } from '../workshop-context.js'
-import { layoutTimeline, type ViewportConfig, type TimelineInput } from '../layout-timeline.js'
+import { layoutTimeline, volumeTracerX, type ViewportConfig, type TimelineInput } from '../layout-timeline.js'
 import { deriveNodeVisualState } from '../derive-node-state.js'
 import { TimelineSpine } from './TimelineSpine.js'
 import { ChapterPeekCard } from './ChapterPeekCard.js'
@@ -387,12 +387,14 @@ export function TimelineView({
         {layout.volumes.map((vol) => {
           const volumeNode = doc.nodes[vol.volumeId]
           if (!volumeNode) return null
+          const tracer = volumeTracerX(scrollX, viewportWidth, vol.startX, vol.dividerX, 220, 16)
+          if (!tracer.visible) return null
           return (
             <VolumeHeader
               key={vol.volumeId}
               volume={volumeNode}
               chapterCount={volumeNode.children.length}
-              x={vol.labelX}
+              x={tracer.x}
               y={viewport.spineY + 200}
               width={220}
               {...(onExpandVolumeWithAI ? { onExpandWithAI: onExpandVolumeWithAI } : {})}

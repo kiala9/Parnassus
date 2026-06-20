@@ -167,3 +167,36 @@ export function layoutTimeline(input: TimelineInput, viewport: ViewportConfig): 
     visibleRange: { startIndex, endIndex },
   }
 }
+
+export interface VolumeTracer {
+  readonly visible: boolean
+  readonly x: number
+}
+
+// Volume-header tracer: keep the label glued to the viewport's left edge
+// (plus pad) as the author scrolls horizontally, but clamp within the
+// volume's own scope [startX, boundaryX] so it never drifts into a
+// neighbor volume or crosses the divider. Returns the label's center x
+// (VolumeHeader internally positions by left = x - width/2). When the
+// viewport no longer overlaps the volume, visible=false and the caller
+// should skip rendering. Narrow volumes where lo > hi (label wider than
+// the volume) collapse to the volume midpoint to avoid a reversed clamp.
+export function volumeTracerX(
+  scrollX: number,
+  viewportWidth: number,
+  startX: number,
+  boundaryX: number,
+  labelWidth: number,
+  pad: number,
+): VolumeTracer {
+  const half = labelWidth / 2
+  const visible = boundaryX > scrollX && startX < scrollX + viewportWidth
+  const lo = startX + half
+  const hi = boundaryX - half
+  if (hi <= lo) {
+    return { visible, x: (startX + boundaryX) / 2 }
+  }
+  const desired = scrollX + pad + half
+  const x = Math.max(lo, Math.min(desired, hi))
+  return { visible, x }
+}

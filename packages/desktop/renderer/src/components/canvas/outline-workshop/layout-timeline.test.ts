@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { layoutTimeline } from './layout-timeline.js'
-import type { TimelineChapterInput, TimelineInput, TimelineVolumeInput, ViewportConfig } from './layout-timeline.js'
+import { layoutTimeline, volumeTracerX } from './layout-timeline.js'
+import type {
+  TimelineChapterInput,
+  TimelineInput,
+  TimelineVolumeInput,
+  ViewportConfig,
+} from './layout-timeline.js'
 
 const DEFAULT_VIEWPORT: ViewportConfig = {
   scrollX: 0,
@@ -153,5 +158,57 @@ describe('layoutTimeline', () => {
       expect(layout.visibleRange.endIndex).toBeGreaterThanOrEqual(layout.visibleRange.startIndex)
       expect(layout.visibleRange.endIndex - layout.visibleRange.startIndex).toBeLessThan(20)
     }
+  })
+})
+
+describe('volumeTracerX', () => {
+  // Volume spans [startX=1000, boundaryX=4000], labelWidth=220, pad=16.
+  // half = 110 → lo = 1110, hi = 3890.
+  const startX = 1000
+  const boundaryX = 4000
+  const labelWidth = 220
+  const pad = 16
+  const half = labelWidth / 2
+
+  it('is not visible when the volume is entirely to the right of the viewport', () => {
+    // viewport [0, 1200]; startX=1000 is inside but boundaryX=4000 is well past.
+    // Use a startX past viewport right edge to test "entirely right" case.
+    const tracer = volumeTracerX(0, 800, 1000, 4000, labelWidth, pad)
+    expect(tracer.visible).toBe(false)
+  })
+
+  it('is not visible when the volume is entirely to the left of the viewport', () => {
+    // viewport right edge = 4200; boundaryX=4000 < 4200 → volume scrolled past.
+    const tracer = volumeTracerX(4200, 1200, 1000, 4000, labelWidth, pad)
+    expect(tracer.visible).toBe(false)
+  })
+
+  it('follows the viewport left edge plus pad when scrolled mid-volume', () => {
+    // scrollX=2000, viewportWidth=1200 → viewport [2000, 3200], inside volume.
+    const tracer = volumeTracerX(2000, 1200, 1000, 4000, labelWidth, pad)
+    expect(tracer.visible).toBe(true)
+    expect(tracer.x).toBe(2000 + pad + half)
+  })
+
+  it('clamps to boundaryX - half near the volume tail (does not cross divider)', () => {
+    // scrollX=3900 → desired = 3900+16+110 = 4026 > hi=3890 → clamp to 3890.
+    const tracer = volumeTracerX(3900, 1200, 1000, 4000, labelWidth, pad)
+    expect(tracer.visible).toBe(true)
+    expect(tracer.x).toBe(boundaryX - half)
+  })
+
+  it('clamps to startX + half when scrollX is still left of volume start', () => {
+    // scrollX=500, viewportWidth=1200 → viewport [500, 1700], volume enters from right.
+    // desired = 500+16+110 = 626 < lo=1110 → clamp to 1110.
+    const tracer = volumeTracerX(500, 1200, 1000, 4000, labelWidth, pad)
+    expect(tracer.visible).toBe(true)
+    expect(tracer.x).toBe(startX + half)
+  })
+
+  it('degrades to volume midpoint for an extremely narrow volume (no reverse clamp)', () => {
+    // volume [1000, 1080] width=80 < labelWidth=220 → lo=1110 > hi=970 → midpoint.
+    const tracer = volumeTracerX(0, 1200, 1000, 1080, labelWidth, pad)
+    expect(tracer.visible).toBe(true)
+    expect(tracer.x).toBe((1000 + 1080) / 2)
   })
 })
