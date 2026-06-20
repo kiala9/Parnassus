@@ -407,26 +407,6 @@
   border-radius: var(--r-xs);
 }
 
-/* Add chapter */
-.ow-tl-add { z-index: 1; }
-.ow-tl-add-btn {
-  width: 34px; height: 34px;
-  border-radius: 50%;
-  border: 1px dashed var(--border-default);
-  background: transparent;
-  color: var(--text-4);
-  font-size: 18px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: border-color var(--t-fast), color var(--t-fast);
-}
-.ow-tl-add-btn:hover {
-  border-color: var(--text-3);
-  color: var(--text-2);
-}
-
 .ow-tl-backdrop { cursor: default; }
 
 /* ── Review-state cue (left border accent on resting cards) ── */
@@ -628,31 +608,29 @@
 }
 .ow-vol-action.ai:hover { background: var(--brand-soft); }
 
-/* ── AddChapterNode (split) ── */
-.ow-add-split {
-  display: flex;
-  gap: 4px;
-  position: absolute;
-  z-index: 1;
+/* ── AddChapterNode (unified hover node) ── */
+.ow-add-node { z-index: 5; width: 34px; height: 34px; }
+.ow-add-core {
+  width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--color-panel); border: 1px solid var(--border-default); color: var(--text-3);
+  font-size: 18px; box-shadow: 0 0 0 5px var(--color-app);
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
-.ow-add-split-btn {
-  padding: 4px 10px;
-  border-radius: var(--r-sm);
-  font: 500 10.5px/1 var(--font-sans);
-  border: 1px dashed var(--border);
-  background: transparent;
-  color: var(--text-4);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.ow-add-node:hover .ow-add-core {
+  color: var(--brand); border-color: var(--brand-border); transform: scale(1.06);
+  box-shadow: 0 0 0 5px var(--color-app), 0 0 16px -2px color-mix(in srgb, var(--brand) 55%, transparent);
 }
-.ow-add-split-btn:hover { border-color: var(--text-3); color: var(--text-3); }
-.ow-add-split-btn.ai {
-  border-color: var(--brand-border);
-  color: var(--brand);
+.ow-add-pill {
+  position: absolute; left: 50%; white-space: nowrap; padding: 6px 12px; border-radius: var(--r-sm);
+  background: var(--color-overlay); border: 1px solid var(--border-default); color: var(--text-2);
+  font: 500 11.5px/1 var(--font-sans); box-shadow: var(--shadow-md); backdrop-filter: blur(8px);
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
-.ow-add-split-btn.ai:hover { background: var(--brand-soft); }
+.ow-add-pill-top { bottom: calc(100% + 12px); transform: translateX(-50%) translateY(4px); }
+.ow-add-pill-bot { top: calc(100% + 12px); transform: translateX(-50%) translateY(-4px); }
+.ow-add-node:hover .ow-add-pill { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+.ow-add-pill.ai { border-color: var(--brand-border); color: var(--brand); }
 
 /* ── Ghost Overlays ── */
 .ow-ghost {

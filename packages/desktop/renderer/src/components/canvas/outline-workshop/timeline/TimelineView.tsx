@@ -374,7 +374,6 @@ export function TimelineView({
         <AddChapterNode
           x={layout.addButtonX}
           y={viewport.spineY}
-          mode={state.mode}
           {...(onAddChapter ? { onAddManual: onAddChapter } : {})}
           {...(onAddChapterAI ? { onAddAI: onAddChapterAI } : {})}
         />
