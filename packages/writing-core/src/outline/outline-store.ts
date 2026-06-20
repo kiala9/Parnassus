@@ -1,9 +1,11 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { OutlineDocumentSchema } from "@muses/writing-contracts";
 import type { OutlineDocument, OutlineNode } from "@muses/writing-contracts";
 
 import { countLegacyChapterWords, readChapterText } from "./outline-migration.js";
+import { applyChapterApproval } from "./outline-bridge.js";
+import { findByPipelineChapter } from "./outline-manager.js";
 
 const OUTLINE_FILE = "outline.json";
 
@@ -66,9 +68,10 @@ export async function saveOutline(bookRoot: string, doc: OutlineDocument): Promi
 // runs when outline.json is absent, the fix never reached existing docs.
 //
 // This function scans chapter nodes for the (completed, wordCount=0)
-// signal and re-derives from .swarm/chapters/NNNN/text.md, reusing
-// countLegacyChapterWords from outline-migration.ts so the counting
-// semantics are identical to a fresh migration.
+// signal and re-derives from .swarm/chapters/NNNN/text.md. It also
+// repairs pipeline-direct chapters that have text.md on disk but no
+// outline node, so the Timeline/Kanban read model can catch up after
+// an older run completed outside the outline workflow.
 //
 // Idempotent: only touches completed+wordCount=0 nodes, and only
 // writes when derivation yields >0. A chapter already repaired
@@ -80,6 +83,7 @@ export async function repairChapterWordCounts(
   document: OutlineDocument,
 ): Promise<{ document: OutlineDocument; repaired: number }> {
   let repaired = 0;
+  let current = document;
   const nodes: Record<string, OutlineNode> = { ...document.nodes };
 
   const prevMs = Date.parse(document.updatedAt);
@@ -94,17 +98,7 @@ export async function repairChapterWordCounts(
     if (node.wordCount !== 0) continue;
     if (node.pipelineChapter === undefined) continue;
 
-    const padded = String(node.pipelineChapter).padStart(4, "0");
-    const paddedDir = path.join(bookRoot, ".swarm", "chapters", padded);
-    let text = await readChapterText(paddedDir);
-
-    if (text.body === null) {
-      const unpadded = String(node.pipelineChapter);
-      if (unpadded !== padded) {
-        const unpaddedDir = path.join(bookRoot, ".swarm", "chapters", unpadded);
-        text = await readChapterText(unpaddedDir);
-      }
-    }
+    const text = await readChapterTextForNumber(bookRoot, node.pipelineChapter);
 
     if (text.body === null) continue;
 
@@ -120,16 +114,81 @@ export async function repairChapterWordCounts(
     repaired++;
   }
 
+  if (repaired > 0) {
+    current = OutlineDocumentSchema.parse({
+      ...document,
+      nodes,
+      version: document.version + 1,
+      updatedAt: now,
+    });
+  }
+
+  const hasUnnumberedChapter = Object.values(current.nodes).some(
+    (node) => node.type === "chapter" && node.pipelineChapter === undefined,
+  );
+  if (!hasUnnumberedChapter) {
+    for (const chapter of await discoverChapterTextNumbers(bookRoot)) {
+      if (findByPipelineChapter(current, chapter)) continue;
+
+      const text = await readChapterTextForNumber(bookRoot, chapter);
+      if (text.body === null) continue;
+
+      const derived = countLegacyChapterWords(text.body);
+      if (derived === 0) continue;
+
+      current = applyChapterApproval(current, chapter, derived, { createIfMissing: true });
+      repaired++;
+    }
+  }
+
   if (repaired === 0) {
     return { document, repaired: 0 };
   }
 
-  const updated: OutlineDocument = {
-    ...document,
-    nodes,
-    version: document.version + 1,
-    updatedAt: now,
-  };
+  return { document: OutlineDocumentSchema.parse(current), repaired };
+}
 
-  return { document: OutlineDocumentSchema.parse(updated), repaired };
+async function readChapterTextForNumber(
+  bookRoot: string,
+  chapter: number,
+): Promise<Awaited<ReturnType<typeof readChapterText>>> {
+  const padded = String(chapter).padStart(4, "0");
+  const paddedDir = path.join(bookRoot, ".swarm", "chapters", padded);
+  let text = await readChapterText(paddedDir);
+
+  if (text.body === null) {
+    const unpadded = String(chapter);
+    if (unpadded !== padded) {
+      const unpaddedDir = path.join(bookRoot, ".swarm", "chapters", unpadded);
+      text = await readChapterText(unpaddedDir);
+    }
+  }
+
+  return text;
+}
+
+async function discoverChapterTextNumbers(bookRoot: string): Promise<number[]> {
+  const chaptersRoot = path.join(bookRoot, ".swarm", "chapters");
+  let entries: Array<{ isDirectory(): boolean; name: string }>;
+  try {
+    entries = await readdir(chaptersRoot, { withFileTypes: true }) as Array<{
+      isDirectory(): boolean;
+      name: string;
+    }>;
+  } catch (error) {
+    if (isMissingFile(error)) return [];
+    throw error;
+  }
+
+  const chapters = new Set<number>();
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (!/^\d+$/.test(entry.name)) continue;
+    const chapter = Number.parseInt(entry.name, 10);
+    if (Number.isSafeInteger(chapter) && chapter > 0) {
+      chapters.add(chapter);
+    }
+  }
+
+  return [...chapters].sort((a, b) => a - b);
 }

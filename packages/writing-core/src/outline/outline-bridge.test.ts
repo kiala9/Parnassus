@@ -1,5 +1,5 @@
 import { OutlineDocumentSchema, StagedOutlineSchema } from "@muses/writing-contracts";
-import type { OutlineDocument, OutlineNode } from "@muses/writing-contracts";
+import type { ChapterSummary, OutlineDocument, OutlineNode } from "@muses/writing-contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { createEmptyOutlineDocument } from "./outline-defaults.js";
@@ -35,6 +35,35 @@ function makeChapterInput(
     children: [],
     pipelineChapter,
     wordCount: 0,
+  };
+}
+
+function makeVolumeInput(title: string): Omit<OutlineNode, "id" | "createdAt" | "updatedAt"> {
+  return {
+    type: "volume",
+    version: 0,
+    title,
+    synopsis: {
+      synopsisTemplate: "volume-default",
+      summary: "",
+      beats: [],
+      constraints: { mustInclude: [], mustAvoid: [] },
+      reviewState: "human_draft",
+    },
+    contentStatus: "planned",
+    provenance: { source: "human" },
+    children: [],
+    wordCount: 0,
+  };
+}
+
+function summary(chapter: number, title = `Chapter ${chapter}`): ChapterSummary {
+  return {
+    chapter,
+    title,
+    characters: [],
+    events: `events ${chapter}`,
+    kind: "chapter",
   };
 }
 
@@ -220,6 +249,33 @@ describe("applyChapterApproval", () => {
     const result = discoverOutlinePlan(doc, 1);
 
     expect(result?.planId).toBe(planId);
+  });
+
+  it("creates a completed chapter node under the first volume when explicitly backfilling a pipeline-direct approval", () => {
+    const base = createEmptyOutlineDocument("book-1", "Test Book");
+    const withVolume = createNode(base, base.rootId, makeVolumeInput("第一卷"));
+    const volumeId = withVolume.nodes[withVolume.rootId].children[0];
+
+    const updated = applyChapterApproval(withVolume, 1, 3500, {
+      createIfMissing: true,
+      summary: summary(1, "醒来就是嫌疑人"),
+    });
+    const createdId = volumeId ? updated.nodes[volumeId]?.children[0] : undefined;
+    const created = createdId ? updated.nodes[createdId] : undefined;
+
+    expect(created).toMatchObject({
+      type: "chapter",
+      title: "醒来就是嫌疑人",
+      contentStatus: "completed",
+      pipelineChapter: 1,
+      wordCount: 3500,
+      synopsis: {
+        synopsisTemplate: "chapter-default",
+        summary: "events 1",
+        reviewState: "certified",
+      },
+    });
+    expect(OutlineDocumentSchema.safeParse(updated).success).toBe(true);
   });
 
   it("returns the same document object for an unknown chapter", () => {

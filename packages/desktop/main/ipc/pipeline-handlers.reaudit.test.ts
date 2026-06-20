@@ -2394,7 +2394,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readMeta(runId).status).toBe('completed')
   })
 
-  it('does not block approval when an approved chapter summary has no matching outline node', async () => {
+  it('backfills an approved chapter into the outline when the summary has no matching node', async () => {
     const store = new InMemoryRunArchiveStore()
     const orphan = chapterSummary(12, { title: 'Orphan chapter summary' })
     const pipeline = makeFullChapterPipeline({
@@ -2414,7 +2414,20 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
 
     const persisted = bridge.persisted.at(-1)
-    expect(persisted?.consolidationSummaries).toEqual([orphan])
+    const created = Object.values(persisted?.nodes ?? {}).find(
+      (node) => node.type === 'chapter' && node.pipelineChapter === 12,
+    )
+    expect(created).toMatchObject({
+      title: 'Orphan chapter summary',
+      contentStatus: 'completed',
+      wordCount: expect.any(Number),
+      aiSummary: orphan,
+      synopsis: {
+        summary: orphan.events,
+        reviewState: 'certified',
+      },
+    })
+    expect(persisted?.consolidationSummaries).toBeUndefined()
     expect(store.readMeta(runId).status).toBe('completed')
   })
 

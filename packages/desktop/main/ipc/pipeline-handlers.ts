@@ -4567,7 +4567,16 @@ export async function runFullChapter(
     )
     if (approveOutlineDoc && dependencies.outlineHandlers) {
       const wordCount = countChapterTextCharacters(effectiveChapterText)
-      const approvedOutlineDoc = applyChapterApproval(approveOutlineDoc, input.chapter, wordCount)
+      const chapterSummary = chapterApprovalDelta?.summaryAppends.find(
+        (item) =>
+          item.chapter === input.chapter &&
+          (item.kind === undefined || item.kind === 'chapter') &&
+          item.coversRange === undefined,
+      )
+      const approvedOutlineDoc = applyChapterApproval(approveOutlineDoc, input.chapter, wordCount, {
+        createIfMissing: true,
+        ...(chapterSummary !== undefined ? { summary: chapterSummary } : {}),
+      })
       const summaryWrite = writeApprovedSummariesToOutline(
         approvedOutlineDoc,
         chapterApprovalDelta,

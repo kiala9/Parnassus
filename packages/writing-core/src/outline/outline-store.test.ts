@@ -29,6 +29,25 @@ function makeChapterInput(title: string, pipelineChapter: number): Omit<OutlineN
   };
 }
 
+function makeVolumeInput(title: string): Omit<OutlineNode, "id" | "createdAt" | "updatedAt"> {
+  return {
+    type: "volume",
+    version: 0,
+    title,
+    synopsis: {
+      synopsisTemplate: "volume-default",
+      summary: "",
+      beats: [],
+      constraints: { mustInclude: [], mustAvoid: [] },
+      reviewState: "human_draft",
+    },
+    contentStatus: "planned",
+    provenance: { source: "human" },
+    children: [],
+    wordCount: 0,
+  };
+}
+
 function makeDocument(): OutlineDocument {
   return createEmptyOutlineDocument("book-1", "Test Book");
 }
@@ -202,6 +221,29 @@ describe("repairChapterWordCounts", () => {
     const chapter = getChildren(result.document, result.document.rootId)[0];
     expect(chapter.wordCount).toBe(FIXTURE_WORD_COUNT);
     expect(chapter.contentStatus).toBe("completed");
+  });
+
+  it("creates missing completed chapter nodes from chapter text during repair", async () => {
+    let doc = makeDocument();
+    doc = createNode(doc, doc.rootId, makeVolumeInput("第一卷"));
+    const volumeId = doc.nodes[doc.rootId].children[0];
+    await saveOutline(tmp, doc);
+    writeChapterText(1, FIXTURE_BODY);
+
+    const loaded = (await loadOutline(tmp))!;
+    const result = await repairChapterWordCounts(tmp, loaded);
+    const createdId = volumeId ? result.document.nodes[volumeId]?.children[0] : undefined;
+    const created = createdId ? result.document.nodes[createdId] : undefined;
+
+    expect(result.repaired).toBe(1);
+    expect(created).toMatchObject({
+      type: "chapter",
+      title: "第1章",
+      contentStatus: "completed",
+      pipelineChapter: 1,
+      wordCount: FIXTURE_WORD_COUNT,
+    });
+    expect(OutlineDocumentSchema.safeParse(result.document).success).toBe(true);
   });
 
   it("is idempotent: a second repair pass touches nothing", async () => {

@@ -1,12 +1,18 @@
 import { StagedOutlineSchema } from "@muses/writing-contracts";
 import type {
+  ChapterSummary,
   OutlineDocument,
   OutlineNode,
   OutlineNodePlan,
   StagedOutline,
 } from "@muses/writing-contracts";
 
-import { findByPipelineChapter, updateNode, updatePlanStatus } from "./outline-manager.js";
+import { createNode, findByPipelineChapter, updateNode, updatePlanStatus } from "./outline-manager.js";
+
+export interface ApplyChapterApprovalOptions {
+  readonly createIfMissing?: boolean | undefined;
+  readonly summary?: ChapterSummary | undefined;
+}
 
 function definedNonEmpty(value: string | undefined): string | undefined {
   if (value === undefined || value.length === 0) {
@@ -65,10 +71,14 @@ export function applyChapterApproval(
   doc: OutlineDocument,
   chapter: number,
   wordCount: number,
+  options: ApplyChapterApprovalOptions = {},
 ): OutlineDocument {
   const node = findByPipelineChapter(doc, chapter);
   if (!node) {
-    return doc;
+    if (!options.createIfMissing) {
+      return doc;
+    }
+    return createBackfilledApprovedChapter(doc, chapter, wordCount, options.summary);
   }
 
   let updated = updateNode(doc, node.id, {
@@ -80,4 +90,74 @@ export function applyChapterApproval(
   }
 
   return updated;
+}
+
+function createBackfilledApprovedChapter(
+  doc: OutlineDocument,
+  chapter: number,
+  wordCount: number,
+  summary?: ChapterSummary,
+): OutlineDocument {
+  const parent = chooseBackfillParent(doc, chapter);
+  if (!parent) {
+    return doc;
+  }
+
+  const title = summary?.title?.trim() || `第${chapter}章`;
+  const synopsisSummary = summary?.events?.trim() ?? "";
+  return createNode(
+    doc,
+    parent.parentId,
+    {
+      type: "chapter",
+      version: 0,
+      title,
+      synopsis: {
+        synopsisTemplate: "chapter-default",
+        summary: synopsisSummary,
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: summary ? "certified" : "human_draft",
+      },
+      contentStatus: "completed",
+      provenance: { source: "outliner" },
+      children: [],
+      pipelineChapter: chapter,
+      wordCount,
+    },
+    parent.position,
+  );
+}
+
+function chooseBackfillParent(
+  doc: OutlineDocument,
+  chapter: number,
+): { parentId: string; position?: number | undefined } | undefined {
+  const parentByChild = new Map<string, { parentId: string; index: number }>();
+  for (const parent of Object.values(doc.nodes)) {
+    parent.children.forEach((childId, index) => {
+      parentByChild.set(childId, { parentId: parent.id, index });
+    });
+  }
+
+  const chapters = Object.values(doc.nodes)
+    .filter((node): node is OutlineNode & { pipelineChapter: number } =>
+      node.type === "chapter" && node.pipelineChapter !== undefined,
+    )
+    .sort((a, b) => a.pipelineChapter - b.pipelineChapter);
+  const previous = chapters.filter((node) => node.pipelineChapter < chapter).at(-1);
+  if (previous) {
+    const parent = parentByChild.get(previous.id);
+    if (parent) return { parentId: parent.parentId, position: parent.index + 1 };
+  }
+  const next = chapters.find((node) => node.pipelineChapter > chapter);
+  if (next) {
+    const parent = parentByChild.get(next.id);
+    if (parent) return { parentId: parent.parentId, position: parent.index };
+  }
+
+  const root = doc.nodes[doc.rootId];
+  if (!root) return undefined;
+  const firstVolumeId = root.children.find((childId) => doc.nodes[childId]?.type === "volume");
+  return { parentId: firstVolumeId ?? doc.rootId };
 }
