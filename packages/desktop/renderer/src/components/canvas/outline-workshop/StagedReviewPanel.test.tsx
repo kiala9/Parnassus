@@ -196,6 +196,33 @@ describe('StagedReviewPanel', () => {
     expect(text).not.toContain('Update')
   })
 
+  // Fix A: a create item used to render "新建 / 新建节点 / 新建大纲节点" — three
+  // redundant "新建". Show the proposed title + a type-aware kind label instead.
+  it('a create item shows the proposed title, not the triple 新建 repeat', () => {
+    const proposal = makeProposal({
+      mode: 'chapter-create',
+      items: [makeItem('c1', { kind: 'create', patch: { type: 'chapter', title: '便利店验证记录' } })],
+    })
+    const { container } = render(<StagedReviewPanel proposal={proposal} {...baseProps} />)
+    const text = container.textContent ?? ''
+    expect(text).toContain('新建章节')
+    expect(text).toContain('「便利店验证记录」')
+    expect(text).not.toContain('新建节点')
+    expect(text).not.toContain('新建大纲节点')
+  })
+
+  it('a create item without a title falls back to 新章 and still drops the redundant diff line', () => {
+    const proposal = makeProposal({
+      mode: 'chapter-create',
+      items: [makeItem('c2', { kind: 'create', patch: { type: 'chapter' } })],
+    })
+    const { container } = render(<StagedReviewPanel proposal={proposal} {...baseProps} />)
+    const text = container.textContent ?? ''
+    expect(text).toContain('新建章节')
+    expect(text).toContain('新章')
+    expect(text).not.toContain('新建大纲节点')
+  })
+
   it('destructive items get red-border class and start unchecked', () => {
     const proposal = makeProposal({
       items: [makeItem('i1', { destructive: true }), makeItem('i2')],

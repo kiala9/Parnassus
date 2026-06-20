@@ -53,8 +53,24 @@ function isMissingTarget(item: OutlinerProposalItem, nodes: OutlineNodeMap | und
   return !item.canApply && item.notes?.startsWith('Target node not found') === true
 }
 
+// Fix A: a create item's "target" is the proposed node itself, so show the
+// proposed title instead of the placeholder "新建节点" (which, alongside the
+// "新建" kind label and the "新建大纲节点" diff line, read as a triple repeat).
+function displayKindLabel(item: OutlinerProposalItem): string {
+  if (item.kind === 'create') {
+    const type = (item.patch as { type?: unknown } | undefined)?.type
+    return type === 'volume' ? '新建卷' : '新建章节'
+  }
+  return KIND_LABELS[item.kind]
+}
+
 function displayTarget(item: OutlinerProposalItem, nodes: OutlineNodeMap | undefined): string {
-  if (item.kind === 'create') return '新建节点'
+  if (item.kind === 'create') {
+    const patch = (item.patch ?? {}) as { title?: unknown; type?: unknown }
+    const title = typeof patch.title === 'string' ? patch.title.trim() : ''
+    if (title) return `「${title}」`
+    return patch.type === 'volume' ? '新卷' : '新章'
+  }
   if (isMissingTarget(item, nodes)) return '目标节点已不存在'
   if (item.targetNodeId === undefined) return '未指定目标'
   const node = nodes?.[item.targetNodeId]
@@ -79,7 +95,10 @@ function displayDiffSummary(item: OutlinerProposalItem, nodes: OutlineNodeMap | 
   if (isMissingTarget(item, nodes)) return '目标节点已不存在，无法应用此建议'
   switch (item.kind) {
     case 'create':
-      return '新建大纲节点'
+      // The kind label ("新建章节") + the title target already say it all;
+      // a separate "新建大纲节点" line is redundant. Drop it (the row renders
+      // the diff-summary line only when non-empty).
+      return ''
     case 'update':
       return `修改「${target}」`
     case 'delete':
@@ -349,13 +368,13 @@ export function StagedReviewPanel({
                 <span className="ow-staged-kind-icon" aria-hidden="true">
                   {KIND_ICONS[item.kind]}
                 </span>
-                <span className="ow-staged-kind-label">{KIND_LABELS[item.kind]}</span>
+                <span className="ow-staged-kind-label">{displayKindLabel(item)}</span>
                 <span className="ow-staged-target">
                   {targetLabel}
                 </span>
               </label>
 
-              <div className="ow-staged-diff-summary">{diffSummary}</div>
+              {diffSummary && <div className="ow-staged-diff-summary">{diffSummary}</div>}
 
               {disabledReason && (
                 <div className="ow-staged-disabled-reason">{disabledReason}</div>
