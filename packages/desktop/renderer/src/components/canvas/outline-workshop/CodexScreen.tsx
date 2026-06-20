@@ -1,15 +1,30 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CodexEntry, CodexEntryInput, CodexKind } from '@muses/writing-contracts'
 import { IconX } from '../../icons.js'
 import { CodexDetail } from './CodexDetail.js'
 import { CodexRail } from './CodexRail.js'
 import { useCodex } from './hooks/useCodex.js'
+import { registerWorkshopDirtyGuard } from './workshop-dirty-registry.js'
 import './CodexScreen.css'
 
 export interface CodexScreenProps {
   readonly bookId: string
   readonly bookTitle: string
   readonly onClose: () => void
+  /**
+   * Confirmation prompt shown before discarding unsaved detail edits.
+   * Defaults to window.confirm; tests inject a deterministic stub.
+   */
+  readonly confirmDiscard?: (message: string) => boolean
+}
+
+const DISCARD_MESSAGE = '秘典词条有未保存的修改，离开将丢弃更改。继续？'
+
+function defaultConfirm(message: string): boolean {
+  if (typeof window === 'undefined' || typeof window.confirm !== 'function') {
+    return true
+  }
+  return window.confirm(message)
 }
 
 const KIND_LABELS: Record<CodexKind, string> = {
@@ -66,10 +81,28 @@ function matchesQuery(entry: CodexEntry, query: string): boolean {
   )
 }
 
-export function CodexScreen({ bookId, bookTitle, onClose }: CodexScreenProps) {
+export function CodexScreen({ bookId, bookTitle, onClose, confirmDiscard }: CodexScreenProps) {
   const { entries, loading, error, upsert } = useCodex(bookId)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  const [detailDirty, setDetailDirty] = useState(false)
+  const confirmFn = confirmDiscard ?? defaultConfirm
+
+  // Live ref so the registered guard reads the current dirty value
+  // without re-registering on every edit (mirrors workshop-context).
+  const detailDirtyRef = useRef(false)
+  detailDirtyRef.current = detailDirty
+
+  const guardDirty = useCallback((): boolean => {
+    if (!detailDirtyRef.current) return true
+    if (!confirmFn(DISCARD_MESSAGE)) return false
+    setDetailDirty(false)
+    return true
+  }, [confirmFn])
+
+  // Register with the workshop dirty registry so an app-level leave
+  // (use-book open/create/close) also prompts before discarding.
+  useEffect(() => registerWorkshopDirtyGuard(() => guardDirty()), [guardDirty])
 
   const groups = useMemo(
     () => KIND_ORDER.map((kind) => ({
@@ -86,8 +119,20 @@ export function CodexScreen({ bookId, bookTitle, onClose }: CodexScreenProps) {
   )
 
   const handleNew = async (kind: CodexKind) => {
+    if (!guardDirty()) return
     const saved = await upsert(makeDraft(kind))
     if (saved) setSelectedId(saved.id)
+  }
+
+  const handleSelect = (id: string) => {
+    if (id === selectedId) return
+    if (!guardDirty()) return
+    setSelectedId(id)
+  }
+
+  const handleClose = () => {
+    if (!guardDirty()) return
+    onClose()
   }
 
   return (
@@ -100,7 +145,7 @@ export function CodexScreen({ bookId, bookTitle, onClose }: CodexScreenProps) {
         <button
           type="button"
           className="codex-close util-btn util-btn-icon"
-          onClick={onClose}
+          onClick={handleClose}
           aria-label="关闭秘典"
           title="关闭秘典"
         >
@@ -115,7 +160,7 @@ export function CodexScreen({ bookId, bookTitle, onClose }: CodexScreenProps) {
           query={query}
           totalCount={entries.length}
           onQuery={setQuery}
-          onSelect={setSelectedId}
+          onSelect={handleSelect}
           onNew={(kind) => void handleNew(kind)}
         />
 
@@ -126,7 +171,7 @@ export function CodexScreen({ bookId, bookTitle, onClose }: CodexScreenProps) {
             <div className="codex-screen-empty">暂无秘典词条</div>
           )}
           {selectedEntry ? (
-            <CodexDetail bookId={bookId} entry={selectedEntry} />
+            <CodexDetail bookId={bookId} entry={selectedEntry} onDirtyChange={setDetailDirty} />
           ) : (
             !loading && entries.length > 0 && (
               <div className="codex-detail-empty">选择左侧词条</div>

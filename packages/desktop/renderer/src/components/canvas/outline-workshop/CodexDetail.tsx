@@ -30,6 +30,8 @@ export interface CodexDetailProps {
   readonly bookId: string
   readonly entry: CodexEntry
   readonly onClose?: () => void
+  /** Reports unsaved-edit state up so the screen can guard navigation. */
+  readonly onDirtyChange?: (dirty: boolean) => void
 }
 
 const SOURCE_LABELS = {
@@ -66,7 +68,7 @@ function toEnvelopeBase(entry: CodexEntry): EnvelopeBase {
   }
 }
 
-export function CodexDetail({ bookId, entry, onClose }: CodexDetailProps) {
+export function CodexDetail({ bookId, entry, onClose, onDirtyChange }: CodexDetailProps) {
   const { upsert, remove } = useCodex(bookId)
   const [draft, setDraft] = useState<CodexEntry>(entry)
   const [dirty, setDirty] = useState(false)
@@ -76,6 +78,10 @@ export function CodexDetail({ bookId, entry, onClose }: CodexDetailProps) {
     setDraft(entry)
     setDirty(false)
   }, [entry])
+
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
 
   const patch = useCallback((next: Partial<CodexEntry>) => {
     setDraft((current) => ({ ...current, ...next } as CodexEntry))
