@@ -48,6 +48,59 @@ function getOnlyChapterId(doc: OutlineDocument): string {
 }
 
 describe("addProposal", () => {
+  it("supersedes prior pending proposals when a new run lands", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft1: DraftProposal = {
+      items: [
+        { agentItemId: "a1", kind: "create", patch: { type: "volume", title: "Vol 1" }, reason: "r", destructive: false, dependsOn: [] },
+      ],
+    };
+    const after1 = addProposal(doc, draft1, "cold-start", doc.version);
+    const firstId = Object.keys(after1.proposals)[0];
+    expect(after1.proposals[firstId].status).toBe("pending");
+
+    const draft2: DraftProposal = {
+      items: [
+        { agentItemId: "b1", kind: "create", patch: { type: "chapter", title: "Ch 1" }, reason: "r", destructive: false, dependsOn: [] },
+      ],
+    };
+    const after2 = addProposal(after1, draft2, "chapter-create", after1.version);
+
+    // The prior pending proposal is superseded; exactly one stays pending.
+    expect(after2.proposals[firstId].status).toBe("resolved");
+    expect(after2.proposals[firstId].resolution).toBe("cancelled");
+    const pending = Object.values(after2.proposals).filter((p) => p.status === "pending");
+    expect(pending).toHaveLength(1);
+    expect(pending[0].id).not.toBe(firstId);
+    expectValidDocument(after2);
+  });
+
+  it("leaves already-resolved proposals untouched when a new run lands", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const draft1: DraftProposal = {
+      items: [
+        { agentItemId: "a1", kind: "create", patch: { type: "volume", title: "Vol 1" }, reason: "r", destructive: false, dependsOn: [] },
+      ],
+    };
+    const after1 = addProposal(doc, draft1, "cold-start", doc.version);
+    const firstId = Object.keys(after1.proposals)[0];
+    // Reject the first proposal — it becomes resolved/rejected.
+    const rejected = resolveProposal(after1, firstId, "rejected", after1.version);
+    expect(rejected.proposals[firstId].resolution).toBe("rejected");
+
+    const draft2: DraftProposal = {
+      items: [
+        { agentItemId: "b1", kind: "create", patch: { type: "chapter", title: "Ch 1" }, reason: "r", destructive: false, dependsOn: [] },
+      ],
+    };
+    const after2 = addProposal(rejected, draft2, "chapter-create", rejected.version);
+
+    // Supersede only touches PENDING proposals; a rejected one keeps its
+    // resolution instead of being re-stamped 'cancelled'.
+    expect(after2.proposals[firstId].status).toBe("resolved");
+    expect(after2.proposals[firstId].resolution).toBe("rejected");
+  });
+
   it("normalizes DraftProposal into OutlinerProposal with stable item IDs", () => {
     const doc = createEmptyOutlineDocument("book-1", "Test Book");
     const draft: DraftProposal = {

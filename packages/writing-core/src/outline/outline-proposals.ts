@@ -276,12 +276,27 @@ export function addProposal(
     createdAt: now,
   };
 
+  // Fix ②: a new run supersedes any still-pending proposals from prior
+  // runs. Without this, pending proposals accumulate forever in the
+  // persisted document and their ghosts stack at the same timeline anchor
+  // (overlapping into garbled text). The author acts on the latest run;
+  // older un-actioned proposals are cancelled rather than left to pile up.
+  // Only pending proposals are touched — resolved/expired ones keep their
+  // prior resolution.
+  const supersededProposals: Record<string, OutlinerProposal> = {};
+  for (const [id, prior] of Object.entries(document.proposals)) {
+    supersededProposals[id] =
+      prior.status === "pending"
+        ? { ...prior, status: "resolved", resolution: "cancelled", resolvedAt: now }
+        : prior;
+  }
+
   return validate(
     stamp(
       {
         ...document,
         proposals: {
-          ...document.proposals,
+          ...supersededProposals,
           [proposalId]: proposal,
         },
       },
