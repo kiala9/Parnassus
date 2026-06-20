@@ -31,6 +31,15 @@ function reviewCueClass(node: OutlineNode, contentVisual: string): string {
   }
 }
 
+// Task ①: a planned chapter with beats or summary is NOT an empty slot —
+// it has an outline the author is working on. Only truly empty planned
+// chapters (no beats, no summary) render the "00 / 待规划" placeholder.
+function isEmptyPlannedSlot(node: OutlineNode, contentVisual: string): boolean {
+  return contentVisual === 'planned'
+    && node.synopsis.beats.length === 0
+    && node.synopsis.summary.trim() === ''
+}
+
 interface TimelineViewProps {
   readonly doc: OutlineDocument
   readonly bookId: string
@@ -324,7 +333,7 @@ export function TimelineView({
                   <IconAlertTriangle size={12} aria-hidden="true" />
                 </button>
               )}
-              {visual.contentVisual === 'planned' ? (
+              {isEmptyPlannedSlot(node, visual.contentVisual) ? (
                 <>
                   <div className="ow-ch-num-big">
                     {String(node.pipelineChapter ?? '').padStart(2, '0')}

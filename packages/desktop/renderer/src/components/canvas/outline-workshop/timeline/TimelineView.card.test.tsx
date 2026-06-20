@@ -36,6 +36,18 @@ function doc(): OutlineDocument {
   } as OutlineDocument
 }
 
+function docWith(node: OutlineNode): OutlineDocument {
+  return {
+    ...doc(),
+    nodes: {
+      root: { id: 'root', type: 'book', version: 0, title: 'Book',
+        synopsis: { synopsisTemplate: 'volume-default', summary: '', beats: [], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'human_draft' },
+        contentStatus: 'planned', provenance: { source: 'human' }, children: [node.id], wordCount: 0, createdAt: now, updatedAt: now } as OutlineNode,
+      [node.id]: node,
+    },
+  } as OutlineDocument
+}
+
 describe('TimelineView — unified resting card', () => {
   it('renders no beat chips and no text review badge on the card', () => {
     const { container } = render(<WorkshopProvider><TimelineView doc={doc()} bookId="b1" /></WorkshopProvider>)
@@ -47,5 +59,44 @@ describe('TimelineView — unified resting card', () => {
   it('tags the card with a review-state cue class (certified → green)', () => {
     const { container } = render(<WorkshopProvider><TimelineView doc={doc()} bookId="b1" /></WorkshopProvider>)
     expect(container.querySelector('.ow-ch-card.ow-rv-certified')).not.toBeNull()
+  })
+})
+
+describe('Task ① — planned-but-has-outline card shows title', () => {
+  it('shows title + 已起纲 tag (not 00/待规划) when planned + has beats', () => {
+    // contentStatus='planned' + reviewState='human_draft' → contentVisual='planned'.
+    // beats non-empty → NOT an empty planned slot → card shows title branch.
+    const plannedWithBeats: OutlineNode = {
+      id: 'ch-draft', type: 'chapter', version: 0, title: '第2章 例行故障',
+      synopsis: { synopsisTemplate: 'chapter-default', summary: '', beats: [
+        { id: 'b1', kind: 'premise', text: 'beat text', codexLinkIds: [], provenance: { source: 'human' } },
+      ], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'human_draft' },
+      contentStatus: 'planned', provenance: { source: 'human' }, children: [],
+      wordCount: 0, createdAt: now, updatedAt: now,
+    } as OutlineNode
+    const { container } = render(
+      <WorkshopProvider><TimelineView doc={docWith(plannedWithBeats)} bookId="b1" /></WorkshopProvider>,
+    )
+    // Should NOT render the big "00" placeholder.
+    expect(container.querySelector('.ow-ch-num-big')).toBeNull()
+    expect(container.querySelector('.ow-ch-hint')?.textContent).not.toBe('待规划')
+    // Should render the title and 已起纲 tag.
+    expect(container.querySelector('.ow-ch-title')?.textContent).toBe('第2章 例行故障')
+    expect(container.querySelector('.ow-ch-tag')?.textContent).toBe('已起纲')
+  })
+
+  it('still shows 00/待规划 for truly empty planned chapter (no beats, no summary)', () => {
+    const plannedEmpty: OutlineNode = {
+      id: 'ch-empty', type: 'chapter', version: 0, title: 'Chapter 0',
+      synopsis: { synopsisTemplate: 'chapter-default', summary: '', beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'human_draft' },
+      contentStatus: 'planned', provenance: { source: 'human' }, children: [],
+      wordCount: 0, createdAt: now, updatedAt: now,
+    } as OutlineNode
+    const { container } = render(
+      <WorkshopProvider><TimelineView doc={docWith(plannedEmpty)} bookId="b1" /></WorkshopProvider>,
+    )
+    expect(container.querySelector('.ow-ch-num-big')).not.toBeNull()
+    expect(container.querySelector('.ow-ch-hint')?.textContent).toBe('待规划')
   })
 })

@@ -9,6 +9,7 @@ import { ScratchpadDrawer } from './scratchpad/ScratchpadDrawer.js'
 import { SeedPanel } from './SeedPanel.js'
 import { StagedReviewPanel } from './StagedReviewPanel.js'
 import { AiSpinner } from './timeline/AiSpinner.js'
+import { DraftGuardConfirm } from './DraftGuardConfirm.js'
 import { deriveAdvisoryChips, type AdvisoryChip } from './derive-node-state.js'
 import { useOutline } from './hooks/useOutline.js'
 import { useScratchpad } from './hooks/useScratchpad.js'
@@ -53,6 +54,15 @@ function WorkshopContent({
   // Which proposal StagedReviewPanel is open for. Set by ghost click
   // (onOpenReview) or auto-opened on cold-start completion (N3).
   const [activeProposalId, setActiveProposalId] = useState<string | null>(null)
+
+  // Task B: draft guard — when "AI 起本节" is triggered and the
+  // document-order last chapter is an uncertified draft with outline
+  // content (beats or summary), hold the run and ask the author to
+  // confirm. The proceed closure captures the real startRun call.
+  const [draftGuard, setDraftGuard] = useState<{
+    lastTitle: string
+    proceed: () => void
+  } | null>(null)
 
   // The active proposal object, looked up from doc.proposals. Stays
   // null when activeProposalId is unset or the proposal vanished (got
@@ -221,9 +231,13 @@ function WorkshopContent({
     // chapters. Walk the tree (root → volumes → volume.children, or root →
     // chapters for two-layer books), tracking each chapter's parent so the
     // new chapter is appended under the same parent as the current last
-    // chapter. Last chapter = highest pipelineChapter; unseeded chapters
-    // (pipelineChapter undefined) map to -Infinity so they never out-rank a
-    // seeded one (tuna fix: +Infinity was backwards).
+    // chapter.
+    //
+    // Task A (chapter-numbering fix): last = document-order last chapter
+    // (chapters are already collected in tree order). chapterNumber uses
+    // max(chapters.length, maxPc) + 1 so unseeded draft chapters (no
+    // pipelineChapter) are still counted, and neighborSummaries uses the
+    // document-order last chapter (which may itself be an unseeded draft).
     const root = doc.nodes[doc.rootId]
     const chapters: Array<{ node: OutlineNode; parentId: string }> = []
     if (root) {
@@ -241,13 +255,12 @@ function WorkshopContent({
       }
     }
     const last = chapters.length > 0
-      ? chapters.reduce((a, b) =>
-          (a.node.pipelineChapter ?? Number.NEGATIVE_INFINITY) >
-          (b.node.pipelineChapter ?? Number.NEGATIVE_INFINITY)
-            ? a
-            : b,
-        )
+      ? (chapters[chapters.length - 1] ?? null)
       : null
+    const maxPc = chapters.reduce(
+      (m, c) => Math.max(m, c.node.pipelineChapter ?? 0),
+      0,
+    )
     // Parent for the new chapter: the last chapter's parent. With no chapters
     // yet, fall back to the last volume under root (so a three-layer book
     // still lands the new chapter inside a volume), else root itself.
@@ -255,19 +268,39 @@ function WorkshopContent({
       ? ([...root.children].reverse().find((cid) => doc.nodes[cid]?.type === 'volume') ?? doc.rootId)
       : doc.rootId
     const parentId = last?.parentId ?? fallbackParentId
-    const chapterNumber = (last?.node.pipelineChapter ?? 0) + 1
-    outlinerRun.startRun('chapter-create', {
-      parentId,
-      chapterNumber,
-      neighborSummaries: last
-        ? [{
-            chapter: last.node.pipelineChapter ?? chapterNumber - 1,
-            title: last.node.title,
-            summary: nodeSummaryText(last.node),
-          }]
-        : [],
-      bookBibleSummary: '',
-    })
+    const chapterNumber = Math.max(chapters.length, maxPc) + 1
+    const actuallyStartRun = () => {
+      outlinerRun.startRun('chapter-create', {
+        parentId,
+        chapterNumber,
+        neighborSummaries: last
+          ? [{
+              chapter: last.node.pipelineChapter ?? chapterNumber - 1,
+              title: last.node.title,
+              summary: nodeSummaryText(last.node),
+            }]
+          : [],
+        bookBibleSummary: '',
+      })
+    }
+    // Task B: if the last chapter is an uncertified draft with outline
+    // content, hold the run and ask the author to confirm before
+    // starting another chapter.
+    const hasOutlineContent =
+      last !== null &&
+      (last.node.synopsis.beats.length > 0 ||
+        last.node.synopsis.summary.trim() !== '')
+    if (last !== null && hasOutlineContent && last.node.synopsis.reviewState !== 'certified') {
+      setDraftGuard({
+        lastTitle: last.node.title,
+        proceed: () => {
+          setDraftGuard(null)
+          actuallyStartRun()
+        },
+      })
+    } else {
+      actuallyStartRun()
+    }
   }, [doc, outlinerRun])
 
   const handleRestructureAI = useCallback(() => {
@@ -404,6 +437,13 @@ function WorkshopContent({
         <AiSpinner label="AI 正在生成提案..." onCancel={outlinerRun.cancelRun} />
       )}
       <ScratchpadDrawer notes={notes} onNotesChange={setNotes} loading={scratchpadLoading} bookId={bookId} />
+      {draftGuard && (
+        <DraftGuardConfirm
+          lastTitle={draftGuard.lastTitle}
+          onProceed={draftGuard.proceed}
+          onCancel={() => setDraftGuard(null)}
+        />
+      )}
     </div>
   )
 }
