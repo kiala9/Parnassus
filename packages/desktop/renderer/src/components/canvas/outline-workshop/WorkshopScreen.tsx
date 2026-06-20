@@ -179,13 +179,29 @@ function WorkshopContent({
       if (!doc) return
       const volume = doc.nodes[volumeId]
       if (!volume || volume.type !== 'volume') return
-      const existingSiblingTitles = volume.children
-        .map((cid) => doc.nodes[cid]?.title)
-        .filter((t): t is string => typeof t === 'string')
+      // Fix ④: hand the run THIS volume's existing chapters so it continues
+      // after them and never regenerates the already-written 卷首章.
+      const existingChapters = volume.children
+        .map((cid) => doc.nodes[cid])
+        .filter((n): n is OutlineNode => n?.type === 'chapter')
+        .map((n) => ({
+          title: n.title,
+          summary: nodeSummaryText(n),
+          written: WRITTEN_CONTENT_STATUSES.has(n.contentStatus),
+        }))
+      // existingSiblingTitles is narrative context = sibling VOLUMES, not
+      // this volume's chapters (the old code mislabeled the volume's own
+      // chapters as sibling volumes).
+      const root = doc.nodes[doc.rootId]
+      const existingSiblingTitles = (root?.children ?? [])
+        .map((cid) => doc.nodes[cid])
+        .filter((n): n is OutlineNode => n?.type === 'volume' && n.id !== volumeId)
+        .map((n) => n.title)
       outlinerRun.startRun('volume-expand', {
         volumeId,
         volumeTitle: volume.title,
         existingSiblingTitles,
+        existingChapters,
         bookBibleSummary: '', // filled by IPC layer from book metadata
       })
     },
@@ -247,7 +263,7 @@ function WorkshopContent({
         ? [{
             chapter: last.node.pipelineChapter ?? chapterNumber - 1,
             title: last.node.title,
-            summary: last.node.synopsis.summary,
+            summary: nodeSummaryText(last.node),
           }]
         : [],
       bookBibleSummary: '',
@@ -472,4 +488,27 @@ export const __testing = { computeNavTargets, isRootEmpty }
 function isRootEmpty(doc: OutlineDocument): boolean {
   const root = doc.nodes[doc.rootId]
   return root ? root.children.length === 0 : true
+}
+
+// Content statuses that mean the chapter body has actually been written
+// (used to flag existing chapters for volume-expand so the run continues
+// after them instead of regenerating a written 卷首章).
+const WRITTEN_CONTENT_STATUSES: ReadonlySet<string> = new Set([
+  'drafted',
+  'revised',
+  'completed',
+])
+
+/**
+ * Fix ③: the text summary used as AI-trigger neighbor context. A chapter
+ * drafted by the pipeline keeps an empty outline `synopsis.summary` — the
+ * pipeline writes its prose summary into `aiSummary.events` instead. Prefer
+ * the author's outline synopsis when present, else fall back to the
+ * pipeline's aiSummary so a "AI 起本节" / "AI 展开本卷" run isn't told the
+ * prior chapter "只有标题".
+ */
+function nodeSummaryText(node: OutlineNode): string {
+  const synopsisSummary = node.synopsis.summary?.trim()
+  if (synopsisSummary) return synopsisSummary
+  return node.aiSummary?.events?.trim() ?? ''
 }

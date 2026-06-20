@@ -209,6 +209,7 @@ describe("OutlinerAgent.buildUserMessage", () => {
         volumeId: "vol-1",
         volumeTitle: "第一卷",
         existingSiblingTitles: ["第二卷"],
+        existingChapters: [],
         bookBibleSummary: "一个少年的成长",
       },
       outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
@@ -225,6 +226,52 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(msg).toContain("核心阻碍");
     expect(msg).toContain("破局方法");
     expect(msg).toContain("情感锚点");
+  });
+
+  it("volume-expand message lists existing chapters and forbids recreating them", () => {
+    const input: OutlinerInput = {
+      mode: "volume-expand",
+      context: {
+        volumeId: "vol-1",
+        volumeTitle: "第一卷",
+        existingSiblingTitles: [],
+        existingChapters: [
+          { title: "第1章", summary: "主角绑定疑点系统，锁定首个嫌疑人", written: true },
+        ],
+        bookBibleSummary: "悬疑",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    // The volume's existing chapters must be surfaced so the LLM continues
+    // after them instead of regenerating the 卷首章 (which the user already
+    // wrote a full pipeline for).
+    expect(msg).toContain("本卷已有章节");
+    expect(msg).toContain("第1章");
+    expect(msg).toContain("主角绑定疑点系统");
+    expect(msg).toContain("已写正文");
+    expect(msg).toContain("承接");
+    expect(msg).toMatch(/不得重复|不要重复|绝不重新生成|禁止重复|不得重新生成/);
+  });
+
+  it("volume-expand message handles an empty volume (no existing chapters)", () => {
+    const input: OutlinerInput = {
+      mode: "volume-expand",
+      context: {
+        volumeId: "vol-1",
+        volumeTitle: "第一卷",
+        existingSiblingTitles: [],
+        existingChapters: [],
+        bookBibleSummary: "悬疑",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+    expect(msg).toContain("本卷已有章节");
+    expect(msg).toContain("本卷暂无章节");
   });
 
   it("single-chapter message includes nodeId, neighbors, bookBible", () => {

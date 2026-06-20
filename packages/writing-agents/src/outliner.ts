@@ -22,6 +22,16 @@ export interface VolumeExpandContext {
   readonly volumeId: string;
   readonly volumeTitle: string;
   readonly existingSiblingTitles: readonly string[];
+  /**
+   * Chapters that already exist under this volume. The expand run must
+   * continue AFTER these (and never regenerate them — e.g. a 卷首章 the
+   * author already wrote a full pipeline for).
+   */
+  readonly existingChapters: ReadonlyArray<{
+    readonly title: string;
+    readonly summary: string;
+    readonly written: boolean;
+  }>;
   readonly bookBibleSummary: string;
 }
 
@@ -163,15 +173,24 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
         ? ctx.existingSiblingTitles.map((title) => `- ${title}`).join("\n")
         : "- （无其他卷）",
       "",
+      "### 本卷已有章节（务必承接，禁止重复生成）",
+      ctx.existingChapters.length > 0
+        ? ctx.existingChapters
+            .map((c) => `- 「${c.title}」${c.written ? "（已写正文）" : ""}：${c.summary || "（无摘要）"}`)
+            .join("\n")
+        : "- （本卷暂无章节）",
+      "",
       "### 书籍设定摘要",
       ctx.bookBibleSummary,
       "",
       "### 章节设计要求",
       `所有章节的 parentId 应设为：\`${ctx.volumeId}\``,
       "",
-      "- 本章节序列应构成卷内完整叙事弧（建立 → 升级 → 转折 → 高潮 → 回落），不是随机章节列表",
-      "- 数量：建议 10-30 章（首尾卷可偏短，中卷可偏长）",
-      "- 首章必须承接上一卷尾章的情节线；尾章必须埋入下一卷的钩子",
+      "- **只生成本卷尚缺的后续章节**：新章必须承接上面「本卷已有章节」的最后一章之后，**绝不重新生成卷首章或任何已存在的章节**",
+      "- 若本卷已有章节已构成完整叙事弧，items 数组留空，并在 rationale 说明判断依据",
+      "- 本章节序列应与已有章节合起来构成卷内完整叙事弧（建立 → 升级 → 转折 → 高潮 → 回落），不是随机章节列表",
+      "- 数量：补足到本卷建议 10-30 章（已写章计入；首尾卷可偏短，中卷可偏长）",
+      "- 首章（若本卷尚无章节）须承接上一卷尾章的情节线；尾章必须埋入下一卷的钩子",
       "- 每章 synopsis.summary 1-2 句，synopsis.beats 4-6 个（必须含 conflict）",
       "- 最后 3 章保留弹性：可只给 premise，无详细 beats（标注为占位章）",
       "",

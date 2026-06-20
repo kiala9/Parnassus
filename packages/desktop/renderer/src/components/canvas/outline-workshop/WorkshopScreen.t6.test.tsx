@@ -341,6 +341,129 @@ describe('WorkshopScreen T6 — wiring', () => {
     expect(screen.queryByTestId('ow-staged-review')).toBeNull()
   })
 
+  // ── Fix ③: a chapter drafted by the pipeline has an empty outline
+  // synopsis.summary (the pipeline writes its summary into aiSummary.events,
+  // not synopsis.summary). The neighbor context for "AI 起本节" must fall
+  // back to aiSummary.events so the new-chapter run isn't told "前序章只有
+  // 标题".
+  it('chapter-create neighbor summary falls back to aiSummary.events when synopsis.summary is empty', () => {
+    const startRun = vi.fn()
+    mockUseOutlinerRun.mockReturnValue({ ...makeRunHandlers(), startRun })
+    const writtenCh1 = {
+      id: 'ch1',
+      type: 'chapter',
+      version: 0,
+      title: '第1章',
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '', // pipeline-drafted chapter: outline synopsis stays empty
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'human_draft',
+      },
+      contentStatus: 'completed',
+      provenance: { source: 'human' },
+      children: [],
+      pipelineChapter: 1,
+      wordCount: 3000,
+      aiSummary: {
+        chapter: 1,
+        title: '第1章',
+        events: '主角绑定疑点系统，锁定首个嫌疑人',
+        characters: [],
+        kind: 'chapter',
+      },
+      createdAt: now,
+      updatedAt: now,
+    } as OutlineNode
+    mockUseOutline.mockReturnValue({
+      doc: makeDoc(['ch1'], { nodes: { ch1: writtenCh1 } }),
+      loading: false,
+      error: null,
+      reload: vi.fn(),
+    })
+    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as { onAddChapterAI?: () => void }
+    act(() => {
+      lastCall?.onAddChapterAI?.()
+    })
+    const call = startRun.mock.calls[0] as [string, { neighborSummaries: Array<{ summary: string }> }]
+    expect(call[0]).toBe('chapter-create')
+    expect(call[1].neighborSummaries[0]?.summary).toBe('主角绑定疑点系统，锁定首个嫌疑人')
+  })
+
+  // ── Fix ④: "AI 展开本卷" must hand the run the volume's EXISTING chapters
+  // (with a written flag + aiSummary fallback) so the outliner continues
+  // after them instead of regenerating the already-written 卷首章.
+  it('volume-expand passes the volume existing chapters with written flag + summary fallback', () => {
+    const startRun = vi.fn()
+    mockUseOutlinerRun.mockReturnValue({ ...makeRunHandlers(), startRun })
+    const writtenCh1 = {
+      id: 'ch1',
+      type: 'chapter',
+      version: 0,
+      title: '第1章',
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'human_draft',
+      },
+      contentStatus: 'completed',
+      provenance: { source: 'human' },
+      children: [],
+      pipelineChapter: 1,
+      wordCount: 3000,
+      aiSummary: { chapter: 1, title: '第1章', events: '主角绑定疑点系统', characters: [], kind: 'chapter' },
+      createdAt: now,
+      updatedAt: now,
+    } as OutlineNode
+    const vol1 = {
+      id: 'vol1',
+      type: 'volume',
+      version: 0,
+      title: '第一卷',
+      synopsis: {
+        synopsisTemplate: 'volume-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'human_draft',
+      },
+      contentStatus: 'planned',
+      provenance: { source: 'human' },
+      children: ['ch1'],
+      wordCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    } as OutlineNode
+    mockUseOutline.mockReturnValue({
+      doc: makeDoc(['vol1'], { nodes: { vol1, ch1: writtenCh1 } }),
+      loading: false,
+      error: null,
+      reload: vi.fn(),
+    })
+    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as {
+      onExpandVolumeWithAI?: (id: string) => void
+    }
+    act(() => {
+      lastCall?.onExpandVolumeWithAI?.('vol1')
+    })
+    const call = startRun.mock.calls[0] as [
+      string,
+      { existingChapters: Array<{ title: string; summary: string; written: boolean }> },
+    ]
+    expect(call[0]).toBe('volume-expand')
+    expect(call[1].existingChapters).toHaveLength(1)
+    expect(call[1].existingChapters[0]).toMatchObject({
+      title: '第1章',
+      summary: '主角绑定疑点系统',
+      written: true,
+    })
+  })
+
   it('AI restructure button calls useOutlinerRun.startRun with restructure mode', () => {
     const startRun = vi.fn()
     mockUseOutlinerRun.mockReturnValue(makeRunHandlers({ isRunning: false }))
