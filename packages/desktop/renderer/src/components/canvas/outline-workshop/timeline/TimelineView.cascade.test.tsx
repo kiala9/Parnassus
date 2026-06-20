@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, fireEvent, act, cleanup } from '@testing-library/react'
+import { render, fireEvent, cleanup } from '@testing-library/react'
 import { TimelineView } from './TimelineView.js'
-import { WorkshopProvider, useWorkshop } from '../workshop-context.js'
+import { WorkshopProvider } from '../workshop-context.js'
 import type {
   OutlineDocument,
   OutlineNode,
@@ -106,19 +106,6 @@ function makeDoc(
   } as OutlineDocument
 }
 
-function ModeSwitch({ to }: { readonly to: 'browse' | 'edit' }) {
-  const { dispatch } = useWorkshop()
-  return (
-    <button
-      type="button"
-      data-testid={`set-mode-${to}`}
-      onClick={() => dispatch({ type: 'SET_MODE', mode: to })}
-    >
-      {to}
-    </button>
-  )
-}
-
 describe('TimelineView T5 — all items + cascade badges', () => {
   it('renders N ghosts for an N-item proposal (not just items[0])', () => {
     const multiItemProposal: OutlinerProposal = {
@@ -171,15 +158,11 @@ describe('TimelineView T5 — all items + cascade badges', () => {
     } as OutlinerProposal
 
     const doc = makeDoc({ proposals: { 'prop-multi': multiItemProposal } })
-    const { container, getByTestId } = render(
+    const { container } = render(
       <WorkshopProvider>
-        <ModeSwitch to="edit" />
         <TimelineView doc={doc} bookId="b1" useMockProposals={false} />
       </WorkshopProvider>,
     )
-    act(() => {
-      fireEvent.click(getByTestId('set-mode-edit'))
-    })
     // 3 items -> 3 ghosts (old items[0] render would have shown 1).
     expect(container.querySelectorAll('.ow-ghost').length).toBe(3)
     // All three reasons visible (confirms each item rendered).
@@ -200,15 +183,11 @@ describe('TimelineView T5 — all items + cascade badges', () => {
     } as ProposalImpact
 
     const doc = makeDoc({ proposalImpacts: { 'imp-1': impact } })
-    const { container, getByTestId } = render(
+    const { container } = render(
       <WorkshopProvider>
-        <ModeSwitch to="edit" />
         <TimelineView doc={doc} bookId="b1" useMockProposals={false} />
       </WorkshopProvider>,
     )
-    act(() => {
-      fireEvent.click(getByTestId('set-mode-edit'))
-    })
     // ch-2 has the un-acked impact -> badge present.
     expect(container.querySelector('[data-testid="ow-cascade-badge-ch-2"]')).not.toBeNull()
     // ch-1 (the source, not affected) has no badge.
@@ -259,21 +238,15 @@ describe('TimelineView T5 — all items + cascade badges', () => {
     }
 
     const doc = makeDoc({ proposalImpacts: impacts })
-    const { container, getByTestId } = render(
+    const { container } = render(
       <WorkshopProvider>
-        <ModeSwitch to="edit" />
         <TimelineView doc={doc} bookId="b1" useMockProposals={false} />
       </WorkshopProvider>,
     )
-    act(() => {
-      fireEvent.click(getByTestId('set-mode-edit'))
-    })
     const badge = container.querySelector(
       '[data-testid="ow-cascade-badge-ch-2"]',
     ) as HTMLElement
-    act(() => {
-      fireEvent.click(badge)
-    })
+    fireEvent.click(badge)
     // ONE batch call with both impact ids + the current doc.version.
     expect(mockAckImpacts).toHaveBeenCalledTimes(1)
     expect(mockAckImpacts).toHaveBeenCalledWith({
@@ -335,21 +308,15 @@ describe('TimelineView T5 — all items + cascade badges', () => {
     }
 
     const doc = makeDoc({ proposalImpacts: impacts })
-    const { container, getByTestId } = render(
+    const { container } = render(
       <WorkshopProvider>
-        <ModeSwitch to="edit" />
         <TimelineView doc={doc} bookId="b1" useMockProposals={false} />
       </WorkshopProvider>,
     )
-    act(() => {
-      fireEvent.click(getByTestId('set-mode-edit'))
-    })
     const badge = container.querySelector(
       '[data-testid="ow-cascade-badge-ch-2"]',
     ) as HTMLElement
-    act(() => {
-      fireEvent.click(badge)
-    })
+    fireEvent.click(badge)
     // The renderer used the batch path -> no per-impact calls -> no
     // mismatch throw reachable. If someone reverts to the for-loop,
     // mockAckImpact WOULD be called twice and the 2nd would reject —
@@ -375,15 +342,11 @@ describe('TimelineView T5 — all items + cascade badges', () => {
     } as ProposalImpact
 
     const doc = makeDoc({ proposalImpacts: { 'imp-1': impact } })
-    const { container, getByTestId } = render(
+    const { container } = render(
       <WorkshopProvider>
-        <ModeSwitch to="edit" />
         <TimelineView doc={doc} bookId="b1" useMockProposals={false} />
       </WorkshopProvider>,
     )
-    act(() => {
-      fireEvent.click(getByTestId('set-mode-edit'))
-    })
     // reviewedAt set -> badge dismissed.
     expect(container.querySelector('[data-testid="ow-cascade-badge-ch-2"]')).toBeNull()
   })

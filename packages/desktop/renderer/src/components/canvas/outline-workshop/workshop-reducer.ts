@@ -1,11 +1,9 @@
 import type { Beat } from '@muses/writing-contracts'
 
 export type WorkshopView = 'timeline' | 'kanban'
-export type WorkshopMode = 'browse' | 'edit'
 
 export interface WorkshopState {
   readonly view: WorkshopView
-  readonly mode: WorkshopMode
   readonly pinnedNodeId: string | null
   readonly editingNodeId: string | null
   readonly dirtyNodeIds: ReadonlySet<string>
@@ -23,7 +21,6 @@ export interface WorkshopState {
 
 export type WorkshopAction =
   | { type: 'SET_VIEW'; view: WorkshopView }
-  | { type: 'SET_MODE'; mode: WorkshopMode }
   | { type: 'PIN_NODE'; nodeId: string }
   | { type: 'UNPIN' }
   | { type: 'SET_EDITING'; nodeId: string | null }
@@ -36,7 +33,6 @@ export type WorkshopAction =
 
 export const INITIAL_STATE: WorkshopState = {
   view: 'timeline',
-  mode: 'browse',
   pinnedNodeId: null,
   editingNodeId: null,
   dirtyNodeIds: new Set(),
@@ -59,8 +55,6 @@ export function workshopReducer(state: WorkshopState, action: WorkshopAction): W
   switch (action.type) {
     case 'SET_VIEW':
       return { ...state, view: action.view }
-    case 'SET_MODE':
-      return { ...state, mode: action.mode }
     case 'PIN_NODE':
       return { ...state, pinnedNodeId: action.nodeId }
     case 'UNPIN':

@@ -110,17 +110,4 @@ describe('WorkshopTopBar — dirty guard', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('blocks Edit/Browse mode switch when dirty + decline', () => {
-    ;(window as unknown as { __confirmStub: (msg: string) => boolean }).__confirmStub =
-      () => false
-    const { getByRole, getByTestId } = render(
-      <WorkshopProvider>
-        <DirtyHarness dirtyId="ch-1" />
-      </WorkshopProvider>,
-    )
-    fireEvent.click(getByTestId('seed-dirty'))
-    const editBtn = getByRole('tab', { name: 'Edit' })
-    fireEvent.click(editBtn)
-    expect(editBtn.getAttribute('aria-selected')).toBe('false')
-  })
 })

@@ -16,7 +16,7 @@ export type { UseOutlineResult, OutlineError } from './hooks/useOutline.js'
 export { useScratchpad } from './hooks/useScratchpad.js'
 export type { UseScratchpadResult } from './hooks/useScratchpad.js'
 export { useWorkshop, WorkshopProvider } from './workshop-context.js'
-export type { WorkshopState, WorkshopAction, WorkshopView, WorkshopMode } from './workshop-reducer.js'
+export type { WorkshopState, WorkshopAction, WorkshopView } from './workshop-reducer.js'
 export { ScratchpadDrawer } from './scratchpad/ScratchpadDrawer.js'
 export {
   registerWorkshopDirtyGuard,

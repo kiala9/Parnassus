@@ -501,6 +501,7 @@ describe('WorkshopScreen T6 — wiring', () => {
     )
     const restructureBtn = screen.getByText('AI 建议重组')
     fireEvent.click(restructureBtn)
+    fireEvent.click(screen.getByText('继续'))
     expect(startRun).toHaveBeenCalledTimes(1)
     const [mode] = startRun.mock.calls[0] as [string, unknown]
     expect(mode).toBe('restructure')

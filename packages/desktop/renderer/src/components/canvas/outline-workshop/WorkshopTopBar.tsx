@@ -1,6 +1,6 @@
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { useWorkshop } from './workshop-context.js'
-import type { WorkshopMode, WorkshopView } from './workshop-reducer.js'
+import type { WorkshopView } from './workshop-reducer.js'
 
 interface WorkshopTopBarProps {
   readonly bookTitle: string
@@ -46,6 +46,7 @@ export function WorkshopTopBar({
 }: WorkshopTopBarProps) {
   const { state, dispatch } = useWorkshop()
   const confirmFn = confirmDiscard ?? defaultConfirm
+  const [confirmRestructure, setConfirmRestructure] = useState(false)
 
   const guardDirty = useCallback((): boolean => {
     if (state.dirtyNodeIds.size === 0) return true
@@ -66,15 +67,6 @@ export function WorkshopTopBar({
       dispatch({ type: 'SET_VIEW', view })
     },
     [state.view, guardDirty, dispatch],
-  )
-
-  const handleModeSwitch = useCallback(
-    (mode: WorkshopMode) => {
-      if (mode === state.mode) return
-      if (!guardDirty()) return
-      dispatch({ type: 'SET_MODE', mode })
-    },
-    [state.mode, guardDirty, dispatch],
   )
 
   const handleClose = useCallback(() => {
@@ -100,16 +92,30 @@ export function WorkshopTopBar({
       {genre && <span className="ow-topbar-genre">{genre}</span>}
       <span className="ow-topbar-spacer" />
       {/* AI restructure: hide-on-undef (guardrail #7). When running,
-          disable + show spinner label (N2). */}
+          disable + show spinner label (N2). Confirm popover (#7.1)
+          gates the actual call behind a second click. */}
       {onRestructureAI && (
-        <button
-          type="button"
-          className="ow-topbar-btn-ai"
-          onClick={onRestructureAI}
-          disabled={aiRunning}
-        >
-          {aiRunning ? 'AI 思考中...' : 'AI 建议重组'}
-        </button>
+        <div className="ow-ai-wrap">
+          <button
+            type="button"
+            className="ow-topbar-btn-ai"
+            onClick={() => setConfirmRestructure((v) => !v)}
+            disabled={aiRunning}
+            aria-expanded={confirmRestructure}
+          >
+            {aiRunning ? 'AI 思考中...' : 'AI 建议重组'}
+          </button>
+          {confirmRestructure && !aiRunning && (
+            <div className="ow-ai-confirm" role="dialog" aria-label="确认 AI 重排">
+              <div className="ow-ai-confirm-title">让 AI 重排整卷大纲？</div>
+              <div className="ow-ai-confirm-body">将基于当前大纲提出重排建议，逐条可接受/拒绝，不会直接改动你的大纲。</div>
+              <div className="ow-ai-confirm-foot">
+                <button type="button" className="ow-ai-confirm-cancel" onClick={() => setConfirmRestructure(false)}>取消</button>
+                <button type="button" className="ow-ai-confirm-go" onClick={() => { setConfirmRestructure(false); onRestructureAI() }}>继续</button>
+              </div>
+            </div>
+          )}
+        </div>
       )}
       <div className="ow-segment" role="tablist" aria-label="Workshop 视图切换">
         {(['timeline', 'kanban'] as const).map((v) => (
@@ -125,27 +131,6 @@ export function WorkshopTopBar({
           </button>
         ))}
       </div>
-      {state.view === 'timeline' && (
-        <div
-          className="ow-segment"
-          role="tablist"
-          aria-label="Timeline 编辑模式"
-          style={{ marginLeft: 8 }}
-        >
-          {(['browse', 'edit'] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="tab"
-              aria-selected={state.mode === m}
-              className={`ow-seg-btn${state.mode === m ? ' active' : ''}`}
-              onClick={() => handleModeSwitch(m)}
-            >
-              {m === 'browse' ? 'Browse' : 'Edit'}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   )
 }
