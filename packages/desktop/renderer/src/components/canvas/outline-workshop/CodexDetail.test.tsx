@@ -61,7 +61,7 @@ describe('CodexDetail', () => {
     expect(screen.getByLabelText('词条名称')).toHaveValue('沈砚')
     expect(screen.getByText('character')).toBeInTheDocument()
     expect(screen.getByText('信封字段')).toBeInTheDocument()
-    expect(document.querySelector('.codex-form-stub')).toBeInTheDocument()
+    expect(screen.getByText('角色核心')).toBeInTheDocument()
   })
 
   it('calls upsert with entry input shape on save', async () => {
