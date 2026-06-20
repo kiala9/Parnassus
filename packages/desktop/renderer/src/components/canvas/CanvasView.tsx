@@ -22,6 +22,10 @@ import {
   NoActiveSessionStateProps,
 } from '../empty-state/NoActiveSessionState'
 
+// P8-3 scope, hidden 2026-06-20 per user: the live 设定稿 editor diverges from the
+// architect workshop and is rarely re-entered post-architect. Flip to true to restore.
+const LIVE_BIBLE_EDIT_ENABLED = false
+
 export interface CanvasViewProps {
   activeSessionId: string | null
   onToggleRightSidebar: () => void
@@ -120,6 +124,8 @@ export function CanvasView({
     setLiveBibleEditOpen(true)
   }
 
+  const liveBibleEditHandler = LIVE_BIBLE_EDIT_ENABLED ? openLiveBibleEdit : undefined
+
   const openCodexManager = () => {
     setLiveBibleEditOpen(false)
     setCodexManagerOpen(true)
@@ -210,7 +216,7 @@ export function CanvasView({
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
-          onOpenLiveBibleEdit={openLiveBibleEdit}
+          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
           onOpenCodex={openCodexManager}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -243,7 +249,7 @@ export function CanvasView({
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
-          onOpenLiveBibleEdit={openLiveBibleEdit}
+          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
           onOpenCodex={openCodexManager}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -280,7 +286,7 @@ export function CanvasView({
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
-          onOpenLiveBibleEdit={openLiveBibleEdit}
+          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
           onOpenCodex={openCodexManager}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -323,7 +329,7 @@ export function CanvasView({
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
-          onOpenLiveBibleEdit={openLiveBibleEdit}
+          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
           onOpenCodex={openCodexManager}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -350,7 +356,7 @@ export function CanvasView({
         hasBookBible={hasBookBible}
         onReopenWorkshop={() => setWorkshopReopened(true)}
         onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
-        onOpenLiveBibleEdit={openLiveBibleEdit}
+        {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
         onOpenCodex={openCodexManager}
         {...(stagedRuns !== undefined ? { stagedRuns } : {})}
         {...(onTakeoverStagedRun !== undefined

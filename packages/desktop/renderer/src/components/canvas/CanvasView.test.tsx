@@ -193,7 +193,7 @@ describe('CanvasView begin chapter model forwarding', () => {
     expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
   })
 
-  it('opens live bible editing even after chapter 1 has started', () => {
+  it('hides 编辑设定稿 entry even after chapter 1 has started (P8-3 gated off)', () => {
     render(
       <CanvasView
         activeSessionId="session-1"
@@ -218,9 +218,7 @@ describe('CanvasView begin chapter model forwarding', () => {
       />,
     )
 
-    fireEvent.click(screen.getByTitle('编辑设定稿'))
-
-    expect(screen.getByLabelText('Live bible editor')).toHaveTextContent('Test Book')
+    expect(screen.queryByTitle('编辑设定稿')).toBeNull()
   })
 
   it('opens Codex management even after chapter 1 has started', () => {
@@ -251,39 +249,5 @@ describe('CanvasView begin chapter model forwarding', () => {
     fireEvent.click(screen.getByTitle('管理秘典'))
 
     expect(screen.getByLabelText('Codex manager')).toHaveTextContent('Test Book')
-  })
-
-  it('opens Codex management from the live bible editing view', () => {
-    render(
-      <CanvasView
-        activeSessionId="session-1"
-        onToggleRightSidebar={vi.fn()}
-        isRightSidebarVisible
-        onTogglePipeline={vi.fn()}
-        isPipelineOpen={false}
-        isRoutingOpen={false}
-        onToggleRouting={vi.fn()}
-        onBeginChapter={vi.fn()}
-        runInFlight={false}
-        onOpenBookPicker={vi.fn()}
-        onOpenNewBookWizard={vi.fn()}
-        onOpenSettings={vi.fn()}
-        noActiveSessionProps={{
-          scope: { kind: 'book', bookId: 'book-1' },
-          refs: [],
-          onOpenSession: vi.fn(),
-          onNewSession: vi.fn(),
-        }}
-        onAdopt={vi.fn()}
-      />,
-    )
-
-    fireEvent.click(screen.getByTitle('编辑设定稿'))
-    expect(screen.getByLabelText('Live bible editor')).toHaveTextContent('Test Book')
-
-    fireEvent.click(screen.getByTitle('管理秘典'))
-
-    expect(screen.getByLabelText('Codex manager')).toHaveTextContent('Test Book')
-    expect(screen.queryByLabelText('Live bible editor')).toBeNull()
   })
 })
