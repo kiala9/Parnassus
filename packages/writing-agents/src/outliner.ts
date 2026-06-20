@@ -223,7 +223,8 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       "  - synopsis.summary（1-2 句章节概要）",
       "  - synopsis.beats（4-6 个，**必须**包含 premise + conflict；推荐 premise → conflict → turn → payoff 四拍结构）",
       "  - 若章节需调整标题：patch 中同时更新 title（**不得凭空编造标题** —— 只能根据邻章摘要和书籍设定中的已有元素推断；实在推断不出的，patch 中不设 title）",
-      "- reason：简述本章在卷内叙事中的位置（铺垫章 / 高潮章 / 过渡章 / 收束章）",
+      "- reason：简述为什么这样补全本章，必须引用邻章、书籍设定或本章已有标题/概要作为依据；不要把本章固定标记为某个章节标签。",
+      "- 若你认为正文启动栏的章节标签需要调整，只能在 rationale 中写「建议标签：...」供作者选择；不要把标签选择当作本章建议的先验。",
       "- destructive: false（update 默认不破坏现有结构）",
     );
     return lines.join("\n");

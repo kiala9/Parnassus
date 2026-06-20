@@ -292,6 +292,26 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(msg).not.toContain("折射切点");
   });
 
+  it("single-chapter message does not prescribe fixed chapter-role tag wording", () => {
+    const input: OutlinerInput = {
+      mode: "single-chapter",
+      context: {
+        nodeId: "ch-2",
+        chapterNumber: 2,
+        chapterTitle: "第一次选择",
+        neighborSummaries: [],
+        bookBibleSummary: "悬疑推理",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).not.toContain("铺垫章 / 高潮章 / 过渡章 / 收束章");
+    expect(msg).toContain("不要把本章固定标记为");
+    expect(msg).toContain("建议标签");
+  });
+
   it("restructure message includes selectedNodeIds and tree snapshot", () => {
     const input: OutlinerInput = {
       mode: "restructure",

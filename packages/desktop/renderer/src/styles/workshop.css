@@ -1435,8 +1435,21 @@ button.ow-ai-spinner:hover {
   gap: 12px;
 }
 
+.ow-staged-items {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .ow-staged-item {
   display: flex;
+  flex-direction: column;
   gap: 10px;
   padding: 12px;
   background: var(--surface-hover-subtle);
@@ -1449,6 +1462,79 @@ button.ow-ai-spinner:hover {
 }
 .ow-staged-item.disabled {
   opacity: 0.6;
+}
+
+.ow-staged-disabled-reason {
+  font: 500 12px/1.4 var(--font-sans);
+  color: var(--accent-red);
+}
+
+.ow-staged-item-row {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ow-staged-checkbox {
+  margin: 0;
+}
+
+.ow-staged-kind-icon {
+  font: 600 11px/1 var(--font-mono, monospace);
+  color: var(--brand);
+}
+
+.ow-staged-kind-label {
+  font: 600 12px/1 var(--font-sans);
+  color: var(--text-2);
+}
+
+.ow-staged-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 13px/1.25 var(--font-sans);
+  color: var(--text-1);
+}
+
+.ow-staged-diff-summary {
+  font: 500 13px/1.4 var(--font-sans);
+  color: var(--text-1);
+}
+
+.ow-staged-reason,
+.ow-staged-deps {
+  font: 400 12px/1.55 var(--font-sans);
+  color: var(--text-3);
+}
+
+.ow-staged-panel-error,
+.ow-staged-no-applied,
+.ow-revert-done {
+  margin: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  font: 500 12px/1.45 var(--font-sans);
+}
+
+.ow-staged-panel-error {
+  border-color: color-mix(in srgb, var(--accent-red) 40%, var(--border));
+  color: var(--accent-red);
+  background: color-mix(in srgb, var(--accent-red) 10%, transparent);
+}
+
+.ow-staged-no-applied {
+  color: var(--text-3);
+  background: var(--surface-hover-subtle);
+}
+
+.ow-revert-done {
+  color: var(--ow-status-success);
+  background: color-mix(in srgb, var(--ow-status-success) 12%, transparent);
 }
 
 .ow-staged-item-content {

@@ -385,6 +385,7 @@ function WorkshopContent({
       {activeProposal && (
         <StagedReviewPanel
           proposal={activeProposal}
+          nodes={doc.nodes}
           bookId={bookId}
           docVersion={doc.version}
           onClose={handleCloseReview}

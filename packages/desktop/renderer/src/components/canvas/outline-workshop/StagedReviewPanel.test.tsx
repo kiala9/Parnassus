@@ -2,7 +2,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, fireEvent, screen, cleanup, act, waitFor } from '@testing-library/react'
 import { StagedReviewPanel } from './StagedReviewPanel.js'
-import type { OutlinerProposal, OutlinerProposalItem, ProposalMode } from '@muses/writing-contracts'
+import type { OutlineDocument, OutlineNode, OutlinerProposal, OutlinerProposalItem, ProposalMode } from '@muses/writing-contracts'
 
 function makeItem(
   id: string,
@@ -65,6 +65,28 @@ const baseProps = {
   onClose: vi.fn(),
 }
 
+function makeNode(id: string, title: string): OutlineNode {
+  return {
+    id,
+    type: 'chapter',
+    version: 0,
+    title,
+    synopsis: {
+      synopsisTemplate: 'chapter-default',
+      summary: '',
+      beats: [],
+      constraints: { mustInclude: [], mustAvoid: [] },
+      reviewState: 'ai_draft',
+    },
+    contentStatus: 'planned',
+    provenance: { source: 'outliner' },
+    children: [],
+    wordCount: 0,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  } as OutlineNode
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers()
@@ -112,6 +134,66 @@ describe('StagedReviewPanel', () => {
     expect(checkboxes[1]!.disabled).toBe(false)
     // Destructive/canApply-false styling on the li
     expect(container.querySelectorAll('.ow-staged-item.disabled').length).toBe(1)
+  })
+
+  it('does not expose stale target ids or generated English diff summaries', () => {
+    const staleId = '5d08523c-241e-48da-ae83-8f479249a583'
+    const proposal = makeProposal({
+      mode: 'single-chapter',
+      items: [
+        makeItem('i1', {
+          kind: 'update',
+          targetNodeId: staleId,
+          canApply: false,
+          notes: `Target node not found: ${staleId}`,
+          reason: '本章建议围绕第一次主动选择展开。',
+          diffPreview: {
+            summary: `Update "${staleId}" outline`,
+            affectedNodeIds: [staleId],
+          },
+        }),
+      ],
+    })
+
+    const { container } = render(<StagedReviewPanel proposal={proposal} {...baseProps} />)
+    const text = container.textContent ?? ''
+
+    expect(text).toContain('目标节点已不存在')
+    expect(text).toContain('本章建议围绕第一次主动选择展开。')
+    expect(text).not.toContain(staleId)
+    expect(text).not.toContain('Update')
+    expect(text).not.toContain('outline')
+    expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(true)
+    expect(screen.getByText('应用所选 (0)')).toBeTruthy()
+  })
+
+  it('uses outline node titles instead of node ids for item targets', () => {
+    const nodes: OutlineDocument['nodes'] = {
+      'ch-1': makeNode('ch-1', '第1章'),
+    }
+    const proposal = makeProposal({
+      items: [
+        makeItem('i1', {
+          kind: 'update',
+          targetNodeId: 'ch-1',
+          reason: '补强冲突。',
+          diffPreview: { summary: 'Update "ch-1" outline', affectedNodeIds: ['ch-1'] },
+        }),
+      ],
+    })
+
+    const { container } = render(
+      <StagedReviewPanel
+        proposal={proposal}
+        nodes={nodes}
+        {...baseProps}
+      />,
+    )
+    const text = container.textContent ?? ''
+
+    expect(text).toContain('修改「第1章」')
+    expect(text).not.toContain('ch-1')
+    expect(text).not.toContain('Update')
   })
 
   it('destructive items get red-border class and start unchecked', () => {

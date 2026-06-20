@@ -1,8 +1,9 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
-import type { OutlinerProposal, OutlinerProposalItem, ProposalMode } from '@muses/writing-contracts'
+import type { OutlineDocument, OutlinerProposal, OutlinerProposalItem, ProposalMode } from '@muses/writing-contracts'
 
 export interface StagedReviewPanelProps {
   readonly proposal: OutlinerProposal
+  readonly nodes?: OutlineDocument['nodes']
   readonly bookId: string
   readonly docVersion: number
   readonly onClose: () => void
@@ -31,12 +32,60 @@ const KIND_LABELS: Record<OutlinerProposalItem['kind'], string> = {
 
 const REVERT_WINDOW_SECONDS = 8
 
+type OutlineNodeMap = OutlineDocument['nodes']
+
 type ItemBubbleStatus = 'applied' | 'skipped' | 'conflict' | 'failed'
 
 interface ApplyState {
   readonly results: ReadonlyArray<{ itemId: string; status: ItemBubbleStatus; reason?: string }>
   readonly newVersion: number
   readonly anyApplied: boolean
+}
+
+function targetExists(item: OutlinerProposalItem, nodes: OutlineNodeMap | undefined): boolean {
+  return item.targetNodeId !== undefined && nodes?.[item.targetNodeId] !== undefined
+}
+
+function isMissingTarget(item: OutlinerProposalItem, nodes: OutlineNodeMap | undefined): boolean {
+  if (item.kind === 'create' || item.targetNodeId === undefined) return false
+  if (nodes !== undefined && targetExists(item, nodes)) return false
+  return !item.canApply && item.notes?.startsWith('Target node not found') === true
+}
+
+function displayTarget(item: OutlinerProposalItem, nodes: OutlineNodeMap | undefined): string {
+  if (item.kind === 'create') return '新建节点'
+  if (isMissingTarget(item, nodes)) return '目标节点已不存在'
+  if (item.targetNodeId === undefined) return '未指定目标'
+  const node = nodes?.[item.targetNodeId]
+  return node?.title && node.title.trim().length > 0 ? node.title : '目标节点'
+}
+
+function displayDisabledReason(item: OutlinerProposalItem, nodes: OutlineNodeMap | undefined): string | null {
+  if (item.canApply) return null
+  if (isMissingTarget(item, nodes)) return '目标节点已不存在，请重新生成建议'
+  if (!item.notes) return '不可应用'
+  if (item.notes === 'targetNodeId required for non-create items') return '缺少目标节点'
+  if (item.notes.startsWith('Unknown temp reference:')) return '提案引用了未知临时节点'
+  if (item.notes.startsWith('Target node not found')) return '目标节点已不存在，请重新生成建议'
+  if (item.notes === 'Cannot update certified node; re-open editing first') return '已认证节点需先重新打开编辑'
+  if (item.notes === 'Cannot update human-edited node that already has written content') return '已有正文的人类编辑节点不可直接更新'
+  if (item.notes.includes('requires destructive flag')) return '此操作需要明确的破坏性确认'
+  return item.notes
+}
+
+function displayDiffSummary(item: OutlinerProposalItem, nodes: OutlineNodeMap | undefined): string {
+  const target = displayTarget(item, nodes)
+  if (isMissingTarget(item, nodes)) return '目标节点已不存在，无法应用此建议'
+  switch (item.kind) {
+    case 'create':
+      return '新建大纲节点'
+    case 'update':
+      return `修改「${target}」`
+    case 'delete':
+      return `删除「${target}」`
+    case 'move':
+      return `移动「${target}」`
+  }
 }
 
 // StagedReviewPanel is the single apply surface for all proposal modes.
@@ -48,6 +97,7 @@ interface ApplyState {
 // would throw a version-mismatch (tuna S2 fix).
 export function StagedReviewPanel({
   proposal,
+  nodes,
   bookId,
   docVersion,
   onClose,
@@ -273,6 +323,9 @@ export function StagedReviewPanel({
           const isDisabled = !item.canApply
           const isDestructive = item.destructive
           const resultStatus = resultByItemId?.get(item.id)
+          const disabledReason = displayDisabledReason(item, nodes)
+          const targetLabel = displayTarget(item, nodes)
+          const diffSummary = displayDiffSummary(item, nodes)
           const depLabels = item.dependsOn
             .map((depId) => itemLabelById.get(depId))
             .filter((label): label is string => label != null)
@@ -284,7 +337,7 @@ export function StagedReviewPanel({
                 resultStatus ? ` ow-staged-result-${resultStatus}` : ''
               }`}
             >
-              <label className="ow-staged-item-row" title={isDisabled ? item.notes ?? '不可应用' : undefined}>
+              <label className="ow-staged-item-row" title={disabledReason ?? undefined}>
                 <input
                   type="checkbox"
                   className="ow-staged-checkbox"
@@ -297,12 +350,14 @@ export function StagedReviewPanel({
                 </span>
                 <span className="ow-staged-kind-label">{KIND_LABELS[item.kind]}</span>
                 <span className="ow-staged-target">
-                  {item.targetNodeId ?? '新建节点'}
+                  {targetLabel}
                 </span>
               </label>
 
-              {item.diffPreview?.summary && (
-                <div className="ow-staged-diff-summary">{item.diffPreview.summary}</div>
+              <div className="ow-staged-diff-summary">{diffSummary}</div>
+
+              {disabledReason && (
+                <div className="ow-staged-disabled-reason">{disabledReason}</div>
               )}
 
               <div className="ow-staged-reason">{item.reason}</div>
