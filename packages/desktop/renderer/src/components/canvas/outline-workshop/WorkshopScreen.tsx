@@ -398,6 +398,18 @@ function WorkshopContent({
         onChipClick={(chip) => handleChipNavigate(chip.id)}
         isClickable={isChipClickable}
       />
+      {outlinerRun.error && (
+        <div className="ow-cert-conflict" role="alert">
+          <span>AI 生成失败：{outlinerRun.error}</span>
+          <button
+            type="button"
+            className="ow-cert-conflict-reload"
+            onClick={outlinerRun.clearError}
+          >
+            知道了
+          </button>
+        </div>
+      )}
       <div className="ow-view-deck">
         {/* key={bookId} forces unmount on book switch so per-book local
             state (dismissedProposals, hover/scroll position) resets

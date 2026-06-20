@@ -7,6 +7,7 @@ export interface UseOutlinerRunResult {
   readonly error: string | null
   readonly startRun: (mode: ProposalMode, context: unknown) => void
   readonly cancelRun: () => void
+  readonly clearError: () => void
 }
 
 // Guardrail #14: one run per bookId. startRun refuses to fire while a
@@ -88,6 +89,8 @@ export function useOutlinerRun(bookId: string, docVersion: number): UseOutlinerR
     // runIdRef is set; a failed run eventually fires onOutlinerFailed).
   }, [])
 
+  const clearError = useCallback(() => setError(null), [])
+
   // Subscribe to completion / failure events for the lifetime of the
   // hook. Listeners filter by runId so a stale event from a previous
   // run (or a different book) can't flip this hook's state. During the
@@ -130,5 +133,5 @@ export function useOutlinerRun(bookId: string, docVersion: number): UseOutlinerR
     }
   }, [])
 
-  return { isRunning, runId, error, startRun, cancelRun }
+  return { isRunning, runId, error, startRun, cancelRun, clearError }
 }
