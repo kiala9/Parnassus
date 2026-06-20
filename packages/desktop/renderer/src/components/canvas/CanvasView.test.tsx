@@ -155,8 +155,10 @@ describe('CanvasView begin chapter model forwarding', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
 
-    expect(onBeginChapter).toHaveBeenCalledWith(8, 'buildup', {
-      modelOverride: 'opencode-go::deepseek-v4-flash',
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, 'buildup', {
+        modelOverride: 'opencode-go::deepseek-v4-flash',
+      })
     })
   })
 
@@ -249,5 +251,168 @@ describe('CanvasView begin chapter model forwarding', () => {
     fireEvent.click(screen.getByTitle('管理秘典'))
 
     expect(screen.getByLabelText('Codex manager')).toHaveTextContent('Test Book')
+  })
+})
+
+describe('CanvasView pipeline cert guard (safety valve)', () => {
+  const now = '2026-01-01T00:00:00Z'
+
+  function makeDoc(reviewState: string) {
+    return {
+      schemaVersion: 1,
+      bookId: 'book-1',
+      version: 5,
+      rootId: 'root',
+      nodes: {
+        root: {
+          id: 'root', type: 'book', version: 5, title: 'Book',
+          synopsis: { synopsisTemplate: 'volume-default', summary: '', beats: [], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'human_draft' },
+          contentStatus: 'planned', provenance: { source: 'human' }, children: ['ch-8'], wordCount: 0, createdAt: now, updatedAt: now,
+        },
+        'ch-8': {
+          id: 'ch-8', type: 'chapter', version: 3, title: 'Chapter 8',
+          synopsis: { synopsisTemplate: 'chapter-default', summary: '', beats: [], constraints: { mustInclude: [], mustAvoid: [] }, reviewState },
+          contentStatus: 'planned', provenance: { source: 'human' }, children: [], pipelineChapter: 8, wordCount: 0, createdAt: now, updatedAt: now,
+        },
+      },
+      plans: {}, certifications: {}, proposals: {}, transactionJournals: {}, proposalImpacts: {}, codexLinks: {}, synopsisTemplates: {}, createdAt: now, updatedAt: now,
+    }
+  }
+
+  function stubMuses(loadResult: unknown, certifyImpl?: () => Promise<unknown>) {
+    Object.defineProperty(window, 'muses', {
+      value: {
+        outline: {
+          load: vi.fn().mockResolvedValue(loadResult),
+          certify: certifyImpl ?? vi.fn().mockResolvedValue(undefined),
+        },
+        pipeline: {
+          status: vi.fn().mockResolvedValue(undefined),
+        },
+        events: {
+          onPipelinePhase: vi.fn(() => () => {}),
+          onRunCompleted: vi.fn(() => () => {}),
+          onRunEnded: vi.fn(() => () => {}),
+          onRunPurged: vi.fn(() => () => {}),
+        },
+      },
+      writable: true,
+      configurable: true,
+    })
+  }
+
+  function renderCanvas(onBeginChapter = vi.fn()) {
+    render(
+      <CanvasView
+        activeSessionId="session-1"
+        onToggleRightSidebar={vi.fn()}
+        isRightSidebarVisible
+        onTogglePipeline={vi.fn()}
+        isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
+        onBeginChapter={onBeginChapter}
+        runInFlight={false}
+        onOpenBookPicker={vi.fn()}
+        onOpenNewBookWizard={vi.fn()}
+        onOpenSettings={vi.fn()}
+        noActiveSessionProps={{
+          scope: { kind: 'book', bookId: 'book-1' },
+          refs: [],
+          onOpenSession: vi.fn(),
+          onNewSession: vi.fn(),
+        }}
+        onAdopt={vi.fn()}
+      />,
+    )
+    return onBeginChapter
+  }
+
+  afterEach(() => {
+    delete (window as unknown as { muses?: unknown }).muses
+  })
+
+  it('does not open the guard modal when chapter is certified', async () => {
+    stubMuses(makeDoc('certified'))
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
+    })
+    expect(screen.queryByText(/尚未认证/)).toBeNull()
+  })
+
+  it('opens the guard modal when chapter is uncertified', async () => {
+    stubMuses(makeDoc('human_draft'))
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+
+    expect(await screen.findByText(/第 8 章大纲尚未认证/)).toBeInTheDocument()
+    expect(onBeginChapter).not.toHaveBeenCalled()
+  })
+
+  it('仍然进入 fires onBeginChapter immediately', async () => {
+    stubMuses(makeDoc('human_draft'))
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+    const modal = await screen.findByText(/第 8 章大纲尚未认证/)
+    expect(modal).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('仍然进入'))
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
+    })
+  })
+
+  it('认证并进入 calls outline.certify then fires onBeginChapter', async () => {
+    const certify = vi.fn().mockResolvedValue(undefined)
+    stubMuses(makeDoc('human_draft'), certify)
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+    await screen.findByText(/第 8 章大纲尚未认证/)
+
+    fireEvent.click(screen.getByText('认证并进入'))
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
+    })
+    expect(certify).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      nodeId: 'ch-8',
+      expectedVersion: 3,
+    })
+  })
+
+  it('认证并进入 shows error when certify rejects', async () => {
+    const certify = vi.fn().mockRejectedValue(new Error('Version mismatch'))
+    stubMuses(makeDoc('human_draft'), certify)
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+    await screen.findByText(/第 8 章大纲尚未认证/)
+
+    fireEvent.click(screen.getByText('认证并进入'))
+    await waitFor(() => {
+      expect(screen.getByText('Version mismatch')).toBeInTheDocument()
+    })
+    expect(onBeginChapter).not.toHaveBeenCalled()
+  })
+
+  it('取消 closes the modal without firing onBeginChapter', async () => {
+    stubMuses(makeDoc('human_draft'))
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+    await screen.findByText(/第 8 章大纲尚未认证/)
+
+    fireEvent.click(screen.getByText('取消'))
+    await waitFor(() => {
+      expect(screen.queryByText(/尚未认证/)).toBeNull()
+    })
+    expect(onBeginChapter).not.toHaveBeenCalled()
   })
 })

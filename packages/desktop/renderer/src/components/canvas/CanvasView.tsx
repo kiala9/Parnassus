@@ -13,6 +13,8 @@ import { WorkshopScreen } from './outline-workshop/WorkshopScreen'
 import { CodexManagerModal } from './outline-workshop/CodexManagerModal'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
 import { LiveBibleEditScreen } from './LiveBibleEditScreen'
+import { PipelineCertGuardModal } from './PipelineCertGuardModal'
+import { resolveChapterCertState, type ChapterCertState } from './resolve-chapter-cert-state'
 import type { StagedChapterRun } from './BeginChapterButton'
 import { Composer } from './Composer'
 import { Thread } from './Thread'
@@ -89,6 +91,18 @@ export function CanvasView({
   const [outlineWorkshopOpen, setOutlineWorkshopOpen] = useState(false)
   const [liveBibleEditOpen, setLiveBibleEditOpen] = useState(false)
   const [codexManagerOpen, setCodexManagerOpen] = useState(false)
+  // Pipeline safety valve: when the user tries to begin a chapter whose
+  // outline node is not yet certified, surface a modal instead of
+  // immediately firing onBeginChapter. Stores the pending begin context
+  // + the cert state so the modal can offer certify / begin-anyway /
+  // cancel. Cleared on modal close (any path).
+  const [guardState, setGuardState] = useState<{
+    chapter: number
+    tag: ChapterTagLite
+    nodeId: string
+    version: number
+    error?: string
+  } | null>(null)
   const chapter1Started = (current?.currentChapter ?? null) !== null
 
   // If chapter starts (e.g. user begins Ch 1 from another path), force-close
@@ -115,8 +129,66 @@ export function CanvasView({
     setComposerInjection(target.content)
   }
 
-  const handleBeginChapter = (chapter: number, tag: ChapterTagLite) => {
+  const handleBeginChapter = async (chapter: number, tag: ChapterTagLite) => {
+    const bookId = current?.bookId
+    // No book context → skip the valve (no outline to check).
+    if (!bookId) {
+      onBeginChapter(chapter, tag, composerMetadataRef.current)
+      return
+    }
+    let doc
+    try {
+      doc = await window.muses?.outline?.load(bookId)
+    } catch {
+      // load failed → skip valve, let begin proceed (fail-open)
+    }
+    const st: ChapterCertState = doc
+      ? resolveChapterCertState(doc, chapter)
+      : { kind: 'none' }
+    if (st.kind === 'none' || st.kind === 'certified') {
+      onBeginChapter(chapter, tag, composerMetadataRef.current)
+      return
+    }
+    // uncertified → open the guard modal
+    setGuardState({
+      chapter,
+      tag,
+      nodeId: st.nodeId,
+      version: st.version,
+    })
+  }
+
+  const handleGuardBeginAnyway = () => {
+    if (!guardState) return
+    const { chapter, tag } = guardState
+    setGuardState(null)
     onBeginChapter(chapter, tag, composerMetadataRef.current)
+  }
+
+  const handleGuardCertifyAndBegin = async () => {
+    if (!guardState) return
+    const { chapter, tag, nodeId, version } = guardState
+    const bookId = current?.bookId
+    if (!bookId) {
+      setGuardState(null)
+      onBeginChapter(chapter, tag, composerMetadataRef.current)
+      return
+    }
+    try {
+      await window.muses?.outline?.certify({
+        bookId,
+        nodeId,
+        expectedVersion: version,
+      })
+      setGuardState(null)
+      onBeginChapter(chapter, tag, composerMetadataRef.current)
+    } catch (e) {
+      setGuardState((prev) =>
+        prev
+          ? { ...prev, error: e instanceof Error ? e.message : '认证失败' }
+          : null,
+      )
+    }
   }
 
   const openLiveBibleEdit = () => {
@@ -397,6 +469,15 @@ export function CanvasView({
         onInjectedTextConsumed={() => setComposerInjection(null)}
         composerMetadataRef={composerMetadataRef}
       />
+      {guardState && (
+        <PipelineCertGuardModal
+          chapter={guardState.chapter}
+          onCertifyAndBegin={() => { void handleGuardCertifyAndBegin() }}
+          onBeginAnyway={handleGuardBeginAnyway}
+          onCancel={() => setGuardState(null)}
+          {...(guardState.error ? { error: guardState.error } : {})}
+        />
+      )}
     </main>
   )
 }

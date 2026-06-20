@@ -2670,6 +2670,61 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 @keyframes fade-in{from{opacity:0}to{opacity:1}}
 
+/* ── PipelineCertGuardModal (uncertified-outline safety valve) ── */
+.pipe-guard-scrim{
+  position:fixed;inset:0;
+  background:var(--color-overlay);
+  z-index:100;
+  display:flex;align-items:center;justify-content:center;
+}
+.pipe-guard{
+  width:min(420px,92vw);
+  background:var(--color-panel);
+  border:1px solid var(--border);
+  border-radius:var(--r-lg);
+  box-shadow:var(--shadow-modal);
+  padding:20px 24px;
+}
+.pipe-guard-title{
+  font:600 15px/1 var(--font-sans);
+  color:var(--text-1);
+  margin-bottom:8px;
+}
+.pipe-guard-body{
+  font:400 12px/1.5 var(--font-sans);
+  color:var(--text-3);
+  margin-bottom:12px;
+}
+.pipe-guard-error{
+  padding:8px 10px;
+  margin-bottom:12px;
+  font:400 12px/1.4 var(--font-sans);
+  color:var(--accent-red);
+  background:color-mix(in srgb,var(--accent-red) 8%,transparent);
+  border:1px solid color-mix(in srgb,var(--accent-red) 18%,transparent);
+  border-radius:var(--r-sm);
+}
+.pipe-guard-foot{
+  display:flex;
+  justify-content:flex-end;
+  gap:8px;
+}
+.pipe-guard-cancel{
+  font:500 12px/1 var(--font-sans);padding:6px 14px;border-radius:var(--r-sm);
+  border:1px solid var(--border);background:transparent;color:var(--text-3);cursor:pointer;
+}
+.pipe-guard-cancel:hover{background:var(--surface-hover);color:var(--text-1);}
+.pipe-guard-anyway{
+  font:500 12px/1 var(--font-sans);padding:6px 14px;border-radius:var(--r-sm);
+  border:1px solid var(--border);background:transparent;color:var(--text-2);cursor:pointer;
+}
+.pipe-guard-anyway:hover{background:var(--surface-hover);color:var(--text-1);}
+.pipe-guard-go{
+  font:500 12px/1 var(--font-sans);padding:6px 14px;border-radius:var(--r-sm);
+  border:1px solid var(--brand-border);background:var(--brand-soft);color:var(--brand);cursor:pointer;
+}
+.pipe-guard-go:hover{background:var(--brand-soft-hover);color:var(--brand-hover);}
+
 .search-modal{
   width:580px;max-width:calc(100vw - 40px);max-height:68vh;
   background:var(--color-panel);
