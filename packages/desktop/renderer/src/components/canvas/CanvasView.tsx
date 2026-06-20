@@ -12,7 +12,6 @@ import { ArchitectWorkshop } from './architect-workshop'
 import { WorkshopScreen } from './outline-workshop/WorkshopScreen'
 import { CodexScreen } from './outline-workshop/CodexScreen'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
-import { LiveBibleEditScreen } from './LiveBibleEditScreen'
 import { PipelineCertGuardModal } from './PipelineCertGuardModal'
 import { resolveChapterCertState, type ChapterCertState } from './resolve-chapter-cert-state'
 import type { StagedChapterRun } from './BeginChapterButton'
@@ -23,10 +22,6 @@ import {
   NoActiveSessionState,
   NoActiveSessionStateProps,
 } from '../empty-state/NoActiveSessionState'
-
-// P8-3 scope, hidden 2026-06-20 per user: the live 设定稿 editor diverges from the
-// architect workshop and is rarely re-entered post-architect. Flip to true to restore.
-const LIVE_BIBLE_EDIT_ENABLED = false
 
 export interface CanvasViewProps {
   activeSessionId: string | null
@@ -89,7 +84,6 @@ export function CanvasView({
   // opens only when bookBible is already final. Resets on book switch
   // so a stale "open" state from book A doesn't bleed into book B.
   const [outlineWorkshopOpen, setOutlineWorkshopOpen] = useState(false)
-  const [liveBibleEditOpen, setLiveBibleEditOpen] = useState(false)
   const [codexOpen, setCodexOpen] = useState(false)
   // Pipeline safety valve: when the user tries to begin a chapter whose
   // outline node is not yet certified, surface a modal instead of
@@ -116,7 +110,6 @@ export function CanvasView({
   useEffect(() => {
     setWorkshopReopened(false)
     setOutlineWorkshopOpen(false)
-    setLiveBibleEditOpen(false)
     setCodexOpen(false)
   }, [current?.bookId])
 
@@ -191,15 +184,7 @@ export function CanvasView({
     }
   }
 
-  const openLiveBibleEdit = () => {
-    setCodexOpen(false)
-    setLiveBibleEditOpen(true)
-  }
-
-  const liveBibleEditHandler = LIVE_BIBLE_EDIT_ENABLED ? openLiveBibleEdit : undefined
-
   const openCodex = () => {
-    setLiveBibleEditOpen(false)
     setCodexOpen(true)
   }
 
@@ -287,40 +272,6 @@ export function CanvasView({
     )
   }
 
-  if (current && hasBookBible && liveBibleEditOpen) {
-    return (
-      <main className="canvas" aria-label="Writing canvas">
-        <CanvasUtilityBar
-          onToggleRightSidebar={onToggleRightSidebar}
-          isRightSidebarVisible={isRightSidebarVisible}
-          onTogglePipeline={onTogglePipeline}
-          isPipelineOpen={isPipelineOpen}
-          isRoutingOpen={isRoutingOpen}
-          onToggleRouting={onToggleRouting}
-          onBeginChapter={handleBeginChapter}
-          runInFlight={runInFlight}
-          runningChapter={runningChapter}
-          hasBookBible={hasBookBible}
-          onReopenWorkshop={() => setWorkshopReopened(true)}
-          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
-          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
-          onOpenCodex={openCodex}
-          {...(stagedRuns !== undefined ? { stagedRuns } : {})}
-          {...(onTakeoverStagedRun !== undefined
-            ? { onResumeStagedRun: onTakeoverStagedRun }
-            : {})}
-        />
-        <LiveBibleEditScreen
-          key={current.bookId}
-          bookId={current.bookId}
-          bookTitle={current.bookTitle}
-          onClose={() => setLiveBibleEditOpen(false)}
-        />
-        {guardModal}
-      </main>
-    )
-  }
-
   if (current && hasBookBible && codexOpen) {
     return (
       <main className="canvas" aria-label="Writing canvas">
@@ -337,7 +288,6 @@ export function CanvasView({
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
-          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -375,7 +325,6 @@ export function CanvasView({
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
-          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -419,7 +368,6 @@ export function CanvasView({
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
           onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
-          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -447,7 +395,6 @@ export function CanvasView({
         hasBookBible={hasBookBible}
         onReopenWorkshop={() => setWorkshopReopened(true)}
         onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
-        {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
         onOpenCodex={openCodex}
         {...(stagedRuns !== undefined ? { stagedRuns } : {})}
         {...(onTakeoverStagedRun !== undefined

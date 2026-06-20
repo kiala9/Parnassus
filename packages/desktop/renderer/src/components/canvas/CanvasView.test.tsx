@@ -100,12 +100,6 @@ vi.mock('../../hooks/use-providers', () => ({
   }),
 }))
 
-vi.mock('./LiveBibleEditScreen', () => ({
-  LiveBibleEditScreen: ({ bookTitle }: { bookTitle: string }) => (
-    <section aria-label="Live bible editor">{bookTitle}</section>
-  ),
-}))
-
 vi.mock('./outline-workshop/CodexScreen', () => ({
   CodexScreen: ({ bookTitle }: { bookTitle: string }) => (
     <section aria-label="Codex manager">{bookTitle}</section>
@@ -193,34 +187,6 @@ describe('CanvasView begin chapter model forwarding', () => {
     fireEvent.click(screen.getByRole('button', { name: /继续第 8 章/ }))
 
     expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
-  })
-
-  it('hides 编辑设定稿 entry even after chapter 1 has started (P8-3 gated off)', () => {
-    render(
-      <CanvasView
-        activeSessionId="session-1"
-        onToggleRightSidebar={vi.fn()}
-        isRightSidebarVisible
-        onTogglePipeline={vi.fn()}
-        isPipelineOpen={false}
-        isRoutingOpen={false}
-        onToggleRouting={vi.fn()}
-        onBeginChapter={vi.fn()}
-        runInFlight={false}
-        onOpenBookPicker={vi.fn()}
-        onOpenNewBookWizard={vi.fn()}
-        onOpenSettings={vi.fn()}
-        noActiveSessionProps={{
-          scope: { kind: 'book', bookId: 'book-1' },
-          refs: [],
-          onOpenSession: vi.fn(),
-          onNewSession: vi.fn(),
-        }}
-        onAdopt={vi.fn()}
-      />,
-    )
-
-    expect(screen.queryByTitle('编辑设定稿')).toBeNull()
   })
 
   it('opens Codex management even after chapter 1 has started', () => {

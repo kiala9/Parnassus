@@ -70,34 +70,6 @@ describe('CanvasUtilityBar — outline-workshop entry', () => {
   })
 })
 
-describe('CanvasUtilityBar — live bible edit entry', () => {
-  it('renders 编辑设定稿 button when handler is provided and bookBible is final', () => {
-    const onOpen = vi.fn()
-    const { getByTitle } = render(
-      <CanvasUtilityBar {...baseProps} onOpenLiveBibleEdit={onOpen} />,
-    )
-    const btn = getByTitle('编辑设定稿')
-    fireEvent.click(btn)
-    expect(onOpen).toHaveBeenCalledTimes(1)
-  })
-
-  it('hides 编辑设定稿 button when handler is undefined', () => {
-    const { queryByTitle } = render(<CanvasUtilityBar {...baseProps} />)
-    expect(queryByTitle('编辑设定稿')).toBeNull()
-  })
-
-  it('hides 编辑设定稿 button when bookBible is not final', () => {
-    const { queryByTitle } = render(
-      <CanvasUtilityBar
-        {...baseProps}
-        hasBookBible={false}
-        onOpenLiveBibleEdit={noop}
-      />,
-    )
-    expect(queryByTitle('编辑设定稿')).toBeNull()
-  })
-})
-
 describe('CanvasUtilityBar — Codex management entry', () => {
   it('renders 秘典 button when handler is provided and bookBible is final', () => {
     const onOpen = vi.fn()

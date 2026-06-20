@@ -1,6 +1,6 @@
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
-import { IconBook, IconExternalLink, IconFileText, IconRevise, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
+import { IconBook, IconExternalLink, IconFileText, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
 import { PipelinePhaseChip } from '../status/PipelinePhaseChip'
 import {
   BeginChapterButton,
@@ -32,11 +32,6 @@ export interface CanvasUtilityBarProps {
    */
   onOpenOutlineWorkshop?: () => void
   /**
-   * P8-3 S2: edit the finalized BookBible as live runtime state. Unlike
-   * ArchitectWorkshop re-entry, this remains available after chapter 1 starts.
-   */
-  onOpenLiveBibleEdit?: () => void
-  /**
    * P8 bugfix B6: standalone Codex management surface. Scratchpad keeps its
    * compact view, but authors need a primary create/edit/delete entry point.
    */
@@ -58,7 +53,6 @@ export function CanvasUtilityBar({
   hasBookBible,
   onReopenWorkshop,
   onOpenOutlineWorkshop,
-  onOpenLiveBibleEdit,
   onOpenCodex,
   stagedRuns,
   onResumeStagedRun,
@@ -102,16 +96,6 @@ export function CanvasUtilityBar({
           >
             <IconFileText size={13} />
             <span>大纲工坊</span>
-          </button>
-        )}
-        {onOpenLiveBibleEdit && hasBookBible && (
-          <button
-            className="util-btn"
-            onClick={onOpenLiveBibleEdit}
-            title="编辑设定稿"
-          >
-            <IconRevise size={13} />
-            <span>编辑设定稿</span>
           </button>
         )}
         {onOpenCodex && hasBookBible && (
