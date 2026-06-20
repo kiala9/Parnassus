@@ -18,6 +18,93 @@ function profile(id: string, model: string, temperature = 0.7): ProviderProfile 
 }
 
 describe('resolveOutlineAgentRoute', () => {
+  it('honors the configured primary outliner model when it is enabled', () => {
+    const configured: RouterConfig = {
+      schemaVersion: 2,
+      agents: {
+        outliner: {
+          models: [{
+            id: 'outliner-primary',
+            provider: 'route-prov',
+            model: 'route-model',
+            temperature: 0.4,
+            tags: [],
+            primary: true,
+          }],
+        },
+      },
+      defaults: {
+        provider: 'default-prov',
+        model: 'default-model',
+        temperature: 0.8,
+      },
+      allowStyleClassMixing: false,
+    }
+
+    const store = {
+      getRoutingConfig: () => configured,
+      listWithKeys: () => [
+        profile('default-prov', 'default-model'),
+        profile('route-prov', 'route-model'),
+      ],
+    }
+
+    const route = resolveOutlineAgentRoute(store)
+
+    expect(route).toEqual({
+      matched: true,
+      provider: 'route-prov',
+      model: 'route-model',
+      temperature: 0.4,
+    })
+  })
+
+  it('falls back to defaults when the configured outliner model is disabled', () => {
+    const configured: RouterConfig = {
+      schemaVersion: 2,
+      agents: {
+        outliner: {
+          models: [{
+            id: 'outliner-primary',
+            provider: 'route-prov',
+            model: 'route-model',
+            temperature: 0.4,
+            tags: [],
+            primary: true,
+          }],
+        },
+      },
+      defaults: {
+        provider: 'default-prov',
+        model: 'default-model',
+        temperature: 0.8,
+      },
+      allowStyleClassMixing: false,
+    }
+    const disabledRouteProvider = profile('route-prov', 'route-model')
+    disabledRouteProvider.models = disabledRouteProvider.models.map((model) => ({
+      ...model,
+      enabled: false,
+    }))
+
+    const store = {
+      getRoutingConfig: () => configured,
+      listWithKeys: () => [
+        profile('default-prov', 'default-model'),
+        disabledRouteProvider,
+      ],
+    }
+
+    const route = resolveOutlineAgentRoute(store)
+
+    expect(route).toEqual({
+      matched: false,
+      provider: 'default-prov',
+      model: 'default-model',
+      temperature: 0.8,
+    })
+  })
+
   it('uses routing defaults instead of the first enabled provider/model', () => {
     const configured: RouterConfig = {
       schemaVersion: 2,
