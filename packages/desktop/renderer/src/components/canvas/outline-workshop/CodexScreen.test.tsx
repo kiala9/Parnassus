@@ -111,7 +111,20 @@ describe('CodexScreen', () => {
     render(<CodexScreen bookId="b1" bookTitle="观风者" onClose={() => {}} />)
 
     expect(await screen.findByText('暂无秘典词条')).toBeInTheDocument()
-    expect(screen.getByText('选择左侧词条')).toBeInTheDocument()
+    expect(screen.queryByText('选择左侧词条')).not.toBeInTheDocument()
+  })
+
+  it('shows detail when an entry is selected and empty prompt when not', async () => {
+    installMock([char('沈砚')])
+    render(<CodexScreen bookId="b1" bookTitle="观风者" onClose={() => {}} />)
+
+    expect(await screen.findByText('选择左侧词条')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('沈砚'))
+
+    await waitFor(() => {
+      expect(screen.getByText('信封字段')).toBeInTheDocument()
+      expect(screen.queryByText('选择左侧词条')).not.toBeInTheDocument()
+    })
   })
 
   it('creates a new entry via header + when group is non-empty', async () => {

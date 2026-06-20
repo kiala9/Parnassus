@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { CodexEntry, CodexEntryInput, CodexKind } from '@muses/writing-contracts'
 import { IconX } from '../../icons.js'
+import { CodexDetail } from './CodexDetail.js'
 import { CodexRail } from './CodexRail.js'
 import { useCodex } from './hooks/useCodex.js'
 import './CodexScreen.css'
@@ -79,6 +80,11 @@ export function CodexScreen({ bookId, bookTitle, onClose }: CodexScreenProps) {
     [entries, query],
   )
 
+  const selectedEntry = useMemo(
+    () => (selectedId ? entries.find((entry) => entry.id === selectedId) ?? null : null),
+    [entries, selectedId],
+  )
+
   const handleNew = async (kind: CodexKind) => {
     const saved = await upsert(makeDraft(kind))
     if (saved) setSelectedId(saved.id)
@@ -119,7 +125,13 @@ export function CodexScreen({ bookId, bookTitle, onClose }: CodexScreenProps) {
           {!loading && entries.length === 0 && (
             <div className="codex-screen-empty">暂无秘典词条</div>
           )}
-          <div className="codex-detail-empty">选择左侧词条</div>
+          {selectedEntry ? (
+            <CodexDetail bookId={bookId} entry={selectedEntry} />
+          ) : (
+            !loading && entries.length > 0 && (
+              <div className="codex-detail-empty">选择左侧词条</div>
+            )
+          )}
         </div>
       </div>
     </div>
