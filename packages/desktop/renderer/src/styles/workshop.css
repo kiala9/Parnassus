@@ -276,13 +276,13 @@
 .ow-tl-scroll {
   flex: 1;
   overflow-x: auto;
-  overflow-y: hidden;
+  overflow-y: auto;
   position: relative;
 }
 
 .ow-tl-stage {
   position: relative;
-  min-height: 580px;
+  transition: height var(--t-base) var(--ease);
 }
 
 /* ★ volume-expand aggregate = floating bar fixed at top of the timeline */
@@ -1166,8 +1166,6 @@ button.ow-ai-spinner:hover {
 
 .ow-panel-body {
   padding: 14px 16px;
-  max-height: 320px;
-  overflow-y: auto;
 }
 .ow-panel-body-text {
   font: 400 12px/1.6 var(--font-sans);

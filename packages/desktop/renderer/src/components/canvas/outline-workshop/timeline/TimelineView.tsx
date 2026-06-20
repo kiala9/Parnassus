@@ -22,6 +22,9 @@ const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
   buffer: 2,
 }
 
+const STAGE_H_BASE = 580
+const STAGE_H_PIN = 1000
+
 function reviewCueClass(node: OutlineNode, contentVisual: string): string {
   if (contentVisual === 'planned') return 'ow-rv-planned'
   switch (node.synopsis.reviewState) {
@@ -225,10 +228,31 @@ export function TimelineView({
   const input = useMemo(() => buildTimelineInput(doc), [doc])
   const layout = useMemo(() => layoutTimeline(input, viewport), [input, viewport])
 
+  const layoutRef = useRef(layout)
+  layoutRef.current = layout
+
   const visibleCards = useMemo(() => {
     const { startIndex, endIndex } = layout.visibleRange
     return layout.cards.slice(startIndex, endIndex)
   }, [layout])
+
+  // 焦点跟随：pin 某章时，把画布滚到让面板（开在卡片下方、stage 撑高后可能
+  // 落到 fold 以下）进入可视区。纵向露出"卡片上方一点 → 面板"，横向居中卡片。
+  useEffect(() => {
+    if (!state.pinnedNodeId) return
+    const el = scrollRef.current
+    if (!el) return
+    const card = layoutRef.current.cards.find((c) => c.nodeId === state.pinnedNodeId)
+    if (!card) return
+    const PAD = 32
+    el.scrollTo({
+      top: Math.max(0, card.top - PAD),
+      left: Math.max(0, card.x - el.clientWidth / 2),
+      behavior: 'smooth',
+    })
+    // deps 故意只有 pinnedNodeId —— layout 走 ref 避免滚动自循环
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.pinnedNodeId])
 
   const vxProposal = volumeExpandProposals[0]
   return (
@@ -263,7 +287,7 @@ export function TimelineView({
           )
         })()}
       <div className="ow-tl-scroll" ref={scrollRef} onScroll={handleScroll}>
-      <div className="ow-tl-stage" style={{ width: layout.stageWidth, minHeight: 580 }}>
+      <div className="ow-tl-stage" style={{ width: layout.stageWidth, height: state.pinnedNodeId ? STAGE_H_PIN : STAGE_H_BASE }}>
         <TimelineSpine layout={layout} viewport={viewport} visibleCards={visibleCards} />
 
         {visibleCards.map((card) => {

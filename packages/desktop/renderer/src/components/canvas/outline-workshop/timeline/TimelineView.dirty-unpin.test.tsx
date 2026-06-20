@@ -24,12 +24,15 @@ beforeEach(() => {
       return VIEWPORT_WIDTH
     },
   })
+  HTMLElement.prototype.scrollTo = vi.fn()
 })
 
 afterEach(() => {
   cleanup()
   globalThis.ResizeObserver = originalResizeObserver
   delete (HTMLElement.prototype as unknown as { clientWidth?: number }).clientWidth
+  delete (HTMLElement.prototype as unknown as { scrollTo?: unknown }).scrollTo
+  vi.restoreAllMocks()
 })
 
 function makeChapter(id: string, pipelineChapter: number): OutlineNode {
