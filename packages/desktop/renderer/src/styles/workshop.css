@@ -278,6 +278,11 @@
   overflow-x: auto;
   overflow-y: auto;
   position: relative;
+  cursor: grab;
+}
+.ow-tl-scroll.panning,
+.ow-kb-scroll.panning {
+  cursor: grabbing;
 }
 
 .ow-tl-stage {
@@ -1244,6 +1249,7 @@ button.ow-ai-spinner:hover {
   overflow-x: auto;
   overflow-y: hidden;
   position: relative;
+  cursor: grab;
 }
 .ow-kb-track {
   display: flex;

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { KanbanAmbient } from './KanbanAmbient.js'
 import { KanbanCard, type KanbanProsePreview } from './KanbanCard.js'
 import type { OutlineDocument } from '@muses/writing-contracts'
+import { usePointerPan } from '../hooks/usePointerPan.js'
 
 // Module-level constant so the render-time scope-mismatch fallback
 // doesn't allocate a fresh literal each render.
@@ -24,6 +25,11 @@ export function KanbanView({
   onReplan,
   onAddChapter,
 }: KanbanViewProps) {
+  // Horizontal drag-to-pan (same hook the timeline uses). Kanban only
+  // scrolls on the x-axis, so panUpdate's scrollLeft-only behavior fits.
+  const kbRef = useRef<HTMLDivElement>(null)
+  usePointerPan(kbRef)
+
   const chapters = useMemo(() => {
     const root = doc.nodes[doc.rootId]
     if (!root) return []
@@ -131,7 +137,7 @@ export function KanbanView({
     previewsState.bookId === doc.bookId ? previewsState.previews : EMPTY_PREVIEWS
 
   return (
-    <div className="ow-kb-scroll">
+    <div className="ow-kb-scroll" ref={kbRef}>
       <div className="ow-kb-track">
         <KanbanAmbient />
         {chapters.map((chId) => {

@@ -1,6 +1,7 @@
 import { Fragment, useRef, useState, useCallback, useMemo, useEffect } from 'react'
 import { useWorkshop } from '../workshop-context.js'
 import { layoutTimeline, volumeTracerX, type ViewportConfig, type TimelineInput } from '../layout-timeline.js'
+import { usePointerPan } from '../hooks/usePointerPan.js'
 import { deriveNodeVisualState } from '../derive-node-state.js'
 import { TimelineSpine } from './TimelineSpine.js'
 import { ChapterPeekCard } from './ChapterPeekCard.js'
@@ -145,6 +146,8 @@ export function TimelineView({
     new Set(),
   )
   const { state, dispatch } = useWorkshop()
+
+  usePointerPan(scrollRef)
 
   const handleScroll = useCallback(() => {
     if (scrollRef.current) {
