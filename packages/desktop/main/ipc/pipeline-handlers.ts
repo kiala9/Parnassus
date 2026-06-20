@@ -142,7 +142,6 @@ import {
 import { toBibleSnapshotRef } from '../sessions/bible-snapshot-projection.js'
 import {
   buildWorkingSidecar,
-  commitLiveBibleEdit,
   findDraftRevision,
   requireFinalBibleDraft as requireFinalBibleDraftByRoot,
 } from '../sessions/live-bible-edit.js'
@@ -1964,30 +1963,6 @@ export function registerPipelineHandlers(
         index: draftIndex,
       })
       return { draftIndex, revision }
-    },
-  )
-
-  handlerIpcMain.handle(
-    'pipeline:edit-live-bible',
-    async (
-      _event,
-      input: IpcRequest['pipeline:edit-live-bible'],
-    ): Promise<IpcResponse['pipeline:edit-live-bible']> => {
-      const current = requireActiveBookForHandler(input.bookId)
-      const { revision } = commitLiveBibleEdit({
-        bookRoot: current.summary.path,
-        pipeline: current.pipeline,
-        edited: input.edited,
-        label: input.label?.trim() || '实时编辑',
-        ...(input.baseRevision !== undefined ? { baseRevision: input.baseRevision } : {}),
-        ...(input.clientSessionId !== undefined ? { clientSessionId: input.clientSessionId } : {}),
-        nextSaveSeq: nextBookBibleRevisionSaveSeq,
-      })
-      broadcastForHandler(null, 'event:bookbible-live-edited', {
-        bookId: input.bookId,
-        revision,
-      })
-      return { revision }
     },
   )
 

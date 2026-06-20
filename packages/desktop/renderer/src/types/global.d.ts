@@ -102,9 +102,6 @@ declare global {
         saveManualBookBibleEdit: (
           input: IpcRequest['pipeline:save-manual-bookbible-edit'],
         ) => Promise<IpcResponse['pipeline:save-manual-bookbible-edit']>
-        editLiveBible: (
-          input: IpcRequest['pipeline:edit-live-bible'],
-        ) => Promise<IpcResponse['pipeline:edit-live-bible']>
         listBibleRevisions: (
           input: IpcRequest['pipeline:list-bible-revisions'],
         ) => Promise<IpcResponse['pipeline:list-bible-revisions']>
