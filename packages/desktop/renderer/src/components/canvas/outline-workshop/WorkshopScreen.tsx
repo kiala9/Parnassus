@@ -62,42 +62,41 @@ function WorkshopContent({
     return doc.proposals[activeProposalId] ?? null
   }, [activeProposalId, doc])
 
-  // N3 (tuna, implementer discretion): auto-open StagedReviewPanel on
-  // cold-start completion. Track whether the root was empty before the
-  // run; when the run completes (isRunning flips false) and the doc
-  // now has a fresh pending proposal, open it automatically. Other
-  // modes (volume-expand/single-chapter/restructure) show the ghost
-  // indicator only — the author clicks to review.
-  const wasEmptyBeforeRunRef = useRef(false)
-  const sawRunningRef = useRef(false)
+  // Fix ①: auto-open StagedReviewPanel whenever a NEW pending proposal
+  // appears, for EVERY mode (cold-start / volume-expand / chapter-create /
+  // restructure) — not just cold-start. We track which pending proposal
+  // ids we've already seen; when the doc gains a pending proposal that
+  // isn't in that set, open it.
+  //
+  // This is deliberately decoupled from the outlinerRun.isRunning flip.
+  // The run-complete event (event:outliner-complete) and the doc reload
+  // (outline:changed) arrive on independent IPC channels and race, so
+  // keying auto-open off isRunning silently dropped completions when the
+  // doc hadn't updated yet. Keying off "a new proposal showed up" is
+  // race-proof. Pre-existing proposals captured on the first doc load are
+  // seeded into the set (not opened) so reopening the workshop never
+  // auto-pops a stale proposal's panel.
+  const seenPendingIdsRef = useRef<Set<string> | null>(null)
   useEffect(() => {
-    // Remember "root was empty" at the moment a run starts so the
-    // auto-open on completion only fires for cold-start-shaped runs.
-    if (outlinerRun.isRunning) {
-      sawRunningRef.current = true
-      if (doc) {
-        const root = doc.nodes[doc.rootId]
-        wasEmptyBeforeRunRef.current = root ? root.children.length === 0 : false
-      }
+    if (!doc) return
+    const pending = Object.values(doc.proposals).filter(
+      (p) => p.status === 'pending',
+    )
+    if (seenPendingIdsRef.current === null) {
+      // First doc load: remember existing pending proposals without
+      // auto-opening any of them.
+      seenPendingIdsRef.current = new Set(pending.map((p) => p.id))
       return
     }
-    // Run just ended (isRunning false) and we had seen it running.
-    if (sawRunningRef.current && wasEmptyBeforeRunRef.current && doc) {
-      sawRunningRef.current = false
-      wasEmptyBeforeRunRef.current = false
-      // Find the newest pending proposal and auto-open it. createdAt
-      // is an ISO string; lexicographic compare = chronological.
-      const pending = Object.values(doc.proposals).filter(
-        (p) => p.status === 'pending',
-      )
-      if (pending.length > 0) {
-        const newest = pending.reduce((a, b) =>
-          a.createdAt > b.createdAt ? a : b,
-        )
-        setActiveProposalId(newest.id)
-      }
+    const seen = seenPendingIdsRef.current
+    const fresh = pending.filter((p) => !seen.has(p.id))
+    for (const p of pending) seen.add(p.id)
+    if (fresh.length > 0) {
+      // createdAt is an ISO string; lexicographic compare = chronological.
+      const newest = fresh.reduce((a, b) => (a.createdAt > b.createdAt ? a : b))
+      setActiveProposalId(newest.id)
     }
-  }, [outlinerRun.isRunning, doc])
+  }, [doc])
 
   // Navigation targets are derived from the OutlineDocument tree
   // structure (root.children → volumes → chapters), not from

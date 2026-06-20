@@ -245,6 +245,102 @@ describe('WorkshopScreen T6 — wiring', () => {
     expect(screen.getByTestId('ow-staged-review')).toBeTruthy()
   })
 
+  // ── Fix ①: auto-open the review panel whenever a NEW pending proposal
+  // appears, for ALL modes (not just cold-start). The old logic only
+  // auto-opened on cold-start and was coupled to the isRunning flip, so
+  // volume-expand / chapter-create completions silently produced nothing
+  // unless the author was already sitting in timeline+edit mode.
+  const chapterNode = (id: string): OutlineNode => ({
+    id,
+    type: 'chapter',
+    version: 0,
+    title: id,
+    synopsis: {
+      synopsisTemplate: 'chapter-default',
+      summary: '',
+      beats: [],
+      constraints: { mustInclude: [], mustAvoid: [] },
+      reviewState: 'human_draft',
+    },
+    contentStatus: 'planned',
+    provenance: { source: 'human' },
+    children: [],
+    pipelineChapter: 1,
+    wordCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  } as OutlineNode)
+
+  const pendingProposal = (id: string): OutlinerProposal => ({
+    id,
+    status: 'pending',
+    mode: 'chapter-create',
+    baseDocumentVersion: 0,
+    items: [
+      {
+        id: `${id}-i1`,
+        kind: 'create',
+        patch: { type: 'chapter', parentId: 'root' },
+        reason: 'r',
+        destructive: false,
+        canApply: true,
+        status: 'pending',
+        dependsOn: [],
+      },
+    ],
+    usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+    createdAt: now,
+  } as OutlinerProposal)
+
+  it('auto-opens StagedReviewPanel when a new pending proposal appears on a non-empty (non-cold-start) doc', () => {
+    // Non-empty root (has ch1), no proposals yet -> no panel.
+    mockUseOutline.mockReturnValue({
+      doc: makeDoc(['ch1'], { nodes: { ch1: chapterNode('ch1') } }),
+      loading: false,
+      error: null,
+      reload: vi.fn(),
+    })
+    const { rerender } = render(
+      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+    )
+    expect(screen.queryByTestId('ow-staged-review')).toBeNull()
+
+    // A run completes: the doc now carries a fresh pending proposal.
+    mockUseOutline.mockReturnValue({
+      doc: {
+        ...makeDoc(['ch1'], {
+          nodes: { ch1: chapterNode('ch1') },
+          proposals: { 'new-prop': pendingProposal('new-prop') },
+        }),
+        version: 1,
+      },
+      loading: false,
+      error: null,
+      reload: vi.fn(),
+    })
+    act(() => {
+      rerender(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    })
+
+    // No ghost click needed — the panel auto-opens for the new proposal.
+    expect(screen.getByTestId('ow-staged-review')).toBeTruthy()
+  })
+
+  it('does NOT auto-open a panel for proposals that already existed on first load', () => {
+    mockUseOutline.mockReturnValue({
+      doc: makeDoc(['ch1'], {
+        nodes: { ch1: chapterNode('ch1') },
+        proposals: { 'old-prop': pendingProposal('old-prop') },
+      }),
+      loading: false,
+      error: null,
+      reload: vi.fn(),
+    })
+    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    // Pre-existing proposal must not pop a panel on mount.
+    expect(screen.queryByTestId('ow-staged-review')).toBeNull()
+  })
+
   it('AI restructure button calls useOutlinerRun.startRun with restructure mode', () => {
     const startRun = vi.fn()
     mockUseOutlinerRun.mockReturnValue(makeRunHandlers({ isRunning: false }))
