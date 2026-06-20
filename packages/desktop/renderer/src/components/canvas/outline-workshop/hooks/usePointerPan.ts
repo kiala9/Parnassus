@@ -42,19 +42,17 @@ export function usePointerPan(ref: React.RefObject<HTMLDivElement | null>): void
     if (!el) return
 
     const onPointerDown = (e: PointerEvent) => {
-      // Only primary button (left) initiates a pan.
+      // Only primary button (left) initiates a pan. Do NOT capture the
+      // pointer here: capturing on every pointerdown hijacks clicks on
+      // buttons/cards inside the scroll container (they'd never receive
+      // their pointerup/click). Capture is deferred to the first actual
+      // pan frame below, so a plain click is left completely untouched.
       if (e.button !== 0) return
       stateRef.current = {
         startX: e.clientX,
         startScrollLeft: el.scrollLeft,
         panned: false,
         pointerId: e.pointerId,
-      }
-      try {
-        el.setPointerCapture(e.pointerId)
-      } catch {
-        // setPointerCapture can throw if the pointer is no longer active;
-        // the gesture simply won't survive a leave in that case.
       }
     }
 
@@ -63,8 +61,19 @@ export function usePointerPan(ref: React.RefObject<HTMLDivElement | null>): void
       if (!state || state.pointerId !== e.pointerId) return
       const { panning, scrollLeft } = panUpdate(state.startX, state.startScrollLeft, e.clientX, 6)
       if (panning) {
-        state.panned = true
-        el.classList.add('panning')
+        if (!state.panned) {
+          // First frame of a real pan: NOW capture the pointer (so the
+          // drag survives leaving the element) and flag for click
+          // suppression on release. A plain click never crosses the
+          // threshold, so it never gets here and child buttons keep working.
+          state.panned = true
+          el.classList.add('panning')
+          try {
+            el.setPointerCapture(e.pointerId)
+          } catch {
+            // Pointer no longer active; the pan just won't survive a leave.
+          }
+        }
         el.scrollLeft = scrollLeft
       }
     }

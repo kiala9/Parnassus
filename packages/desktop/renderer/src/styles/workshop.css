@@ -693,7 +693,8 @@
   gap: 8px;
   z-index: 1;
   pointer-events: auto;
-  transition: left var(--t-fast) linear;
+  /* No transition on left: the tracer must track scroll instantly, else
+     it visibly lags behind a fast scroll. */
 }
 .ow-vol-state {
   font: 500 10px/1 var(--font-sans);
