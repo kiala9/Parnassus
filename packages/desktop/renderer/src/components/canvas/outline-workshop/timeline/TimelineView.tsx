@@ -38,7 +38,6 @@ interface TimelineViewProps {
   readonly onAddChapter?: () => void
   readonly onAddChapterAI?: () => void
   readonly onExpandVolumeWithAI?: (volumeId: string) => void
-  readonly onCertifyVolume?: (volumeId: string) => void
   /**
    * Click on a ghost opens the StagedReviewPanel for that proposal.
    * The parent (WorkshopScreen) owns the panel open state via
@@ -117,7 +116,6 @@ export function TimelineView({
   onAddChapter,
   onAddChapterAI,
   onExpandVolumeWithAI,
-  onCertifyVolume,
   onOpenReview,
   confirmDiscard,
   useMockProposals = false,
@@ -364,9 +362,7 @@ export function TimelineView({
               x={vol.labelX}
               y={viewport.spineY + 200}
               width={220}
-              mode={state.mode}
               {...(onExpandVolumeWithAI ? { onExpandWithAI: onExpandVolumeWithAI } : {})}
-              {...(onCertifyVolume ? { onCertifyVolume } : {})}
             />
           )
         })}

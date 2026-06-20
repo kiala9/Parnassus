@@ -591,6 +591,13 @@
   display: flex;
   gap: 4px;
   margin-left: auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.ow-vol-header:hover .ow-vol-header-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 .ow-vol-action {
   font: 500 10px/1 var(--font-sans);
