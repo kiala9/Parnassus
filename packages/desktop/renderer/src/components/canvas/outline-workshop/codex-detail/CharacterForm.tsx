@@ -1,9 +1,5 @@
 import { useCallback } from 'react'
-import {
-  CodexCharacterRoleSchema,
-  type CharacterCodexEntry,
-} from '@muses/writing-contracts'
-import type { z } from 'zod'
+import type { CharacterCodexEntry } from '@muses/writing-contracts'
 import {
   IconActivity,
   IconAlertTriangle,
@@ -22,7 +18,7 @@ export interface CharacterFormProps {
   readonly onChange: (data: CharacterCodexEntry['data']) => void
 }
 
-type CharacterRole = z.infer<typeof CodexCharacterRoleSchema>
+type CharacterRole = CharacterCodexEntry['data']['role']
 
 const ROLE_OPTIONS: readonly { value: CharacterRole; label: string }[] = [
   { value: 'protagonist', label: '主角' },
