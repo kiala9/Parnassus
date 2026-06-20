@@ -40,7 +40,7 @@ export function GlossaryForm({ data, onChange }: GlossaryFormProps) {
     <div className="glossary-form">
       <div className="field" style={{ marginTop: 0 }}>
         <label className="label">
-          键值表 <span className="fp">data.fields: Record&lt;string, string&gt;</span>
+          键值表 
         </label>
         <div className="gloss">
           {rows.map(([k, v]) => (

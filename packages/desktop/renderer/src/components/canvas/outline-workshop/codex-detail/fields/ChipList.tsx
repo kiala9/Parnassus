@@ -5,11 +5,10 @@ interface ChipListProps {
   readonly label: string;
   readonly values: string[];
   readonly tone?: "default" | "danger" | "warn";
-  readonly fieldPath?: string;
   readonly onChange: (next: string[]) => void;
 }
 
-export function ChipList({ label, values, tone = "default", fieldPath, onChange }: ChipListProps) {
+export function ChipList({ label, values, tone = "default", onChange }: ChipListProps) {
   const [input, setInput] = useState("");
 
   const addChip = useCallback(() => {
@@ -44,7 +43,6 @@ export function ChipList({ label, values, tone = "default", fieldPath, onChange 
     <div className="field">
       <div className="label">
         {label}
-        {fieldPath && <span className="fp">{fieldPath}</span>}
       </div>
       <div className="chiprow">
         {values.map((v, i) => (

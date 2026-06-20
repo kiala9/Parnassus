@@ -35,12 +35,11 @@ export function EnvelopeFields({ base, onChange }: EnvelopeFieldsProps) {
           <IconFileText size={15} />
         </span>
         <h5>信封字段</h5>
-        <span className="fp">BaseCodexEntry</span>
+        
       </div>
       <div className="block-b">
         <ChipList
           label="别名"
-          fieldPath="aliases[]"
           values={base.aliases}
           onChange={(aliases) => onChange(patch(base, { aliases }))}
         />
@@ -49,7 +48,7 @@ export function EnvelopeFields({ base, onChange }: EnvelopeFieldsProps) {
           <div className="field">
             <div className="label">
               状态
-              <span className="fp">status</span>
+              
             </div>
             <div className="seg" role="radiogroup" aria-label="状态">
               {STATUS_OPTIONS.map((status) => (
@@ -76,7 +75,7 @@ export function EnvelopeFields({ base, onChange }: EnvelopeFieldsProps) {
           <div className="field">
             <label className="label" htmlFor="codex-reveal-chapter">
               揭示章
-              <span className="fp">revealChapter</span>
+              
             </label>
             <input
               id="codex-reveal-chapter"
@@ -96,7 +95,7 @@ export function EnvelopeFields({ base, onChange }: EnvelopeFieldsProps) {
           <div className="field">
             <div className="label">
               可见区间
-              <span className="fp">visibilityRange</span>
+              
             </div>
             <div className="visibility-range">
               <input
@@ -148,7 +147,6 @@ export function EnvelopeFields({ base, onChange }: EnvelopeFieldsProps) {
 
         <ChipList
           label="标签"
-          fieldPath="tags[]"
           values={base.tags}
           onChange={(tags) => onChange(patch(base, { tags }))}
         />
@@ -156,7 +154,7 @@ export function EnvelopeFields({ base, onChange }: EnvelopeFieldsProps) {
         <div className="field">
           <label className="label" htmlFor="codex-description">
             简述
-            <span className="fp">description</span>
+            
           </label>
           <textarea
             id="codex-description"
@@ -170,7 +168,7 @@ export function EnvelopeFields({ base, onChange }: EnvelopeFieldsProps) {
         <div className="field">
           <label className="label" htmlFor="codex-notes">
             备注
-            <span className="fp">notes</span>
+            
           </label>
           <textarea
             id="codex-notes"

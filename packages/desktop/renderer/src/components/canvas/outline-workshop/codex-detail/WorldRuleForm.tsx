@@ -59,7 +59,7 @@ export function WorldRuleForm({ data, onChange }: WorldRuleFormProps) {
       <div className="row-2">
         <div className="field">
           <div className="label">
-            规则类型<span className="fp">ruleType</span>
+            规则类型
           </div>
           <select
             className="sel"
@@ -76,7 +76,7 @@ export function WorldRuleForm({ data, onChange }: WorldRuleFormProps) {
         </div>
         <div className="field">
           <div className="label">
-            作用域<span className="fp">scope</span>
+            作用域
           </div>
           <select
             className="sel"
@@ -126,7 +126,6 @@ export function WorldRuleForm({ data, onChange }: WorldRuleFormProps) {
 
       <ChipList
         label="禁用能力"
-        fieldPath="forbiddenAbilities[]"
         tone="danger"
         values={data.forbiddenAbilities ?? []}
         onChange={(next) => patch({ forbiddenAbilities: next })}
@@ -134,7 +133,7 @@ export function WorldRuleForm({ data, onChange }: WorldRuleFormProps) {
 
       <div className="field">
         <div className="label">
-          原文兜底<span className="fp">data.raw</span>
+          原文兜底
           <span className="muted">· 迁移留底</span>
         </div>
         <textarea

@@ -44,7 +44,6 @@ export function VoiceFingerprint({ value, onChange }: VoiceFingerprintProps) {
     <div className="voice-fingerprint">
       <ChipList
         label="禁用词"
-        fieldPath="voice.forbiddenWords[]"
         tone="danger"
         values={voice.forbiddenWords ?? []}
         onChange={(next) => patch({ forbiddenWords: next })}
@@ -52,13 +51,11 @@ export function VoiceFingerprint({ value, onChange }: VoiceFingerprintProps) {
       <div className="row-2">
         <ChipList
           label="口头禅"
-          fieldPath="catchphrases[]"
           values={voice.catchphrases ?? []}
           onChange={(next) => patch({ catchphrases: next })}
         />
         <ChipList
           label="方言提示"
-          fieldPath="dialectHints[]"
           values={voice.dialectHints ?? []}
           onChange={(next) => patch({ dialectHints: next })}
         />
@@ -66,7 +63,7 @@ export function VoiceFingerprint({ value, onChange }: VoiceFingerprintProps) {
       <div className="row-2">
         <div className="field">
           <div className="label">
-            句长<span className="fp">sentenceLength</span>
+            句长
           </div>
           <div className="seg" role="radiogroup" aria-label="句长">
             {SENTENCE_LENGTHS.map((sl) => (
@@ -84,7 +81,7 @@ export function VoiceFingerprint({ value, onChange }: VoiceFingerprintProps) {
         </div>
         <div className="field">
           <div className="label">
-            正式度<span className="fp">formalityLevel · 1–5</span>
+            正式度
           </div>
           <div className="slider" ref={sliderRef} onClick={handleSliderClick}>
             <div className="fill" style={{ width: `${formalityPct}%` }} />

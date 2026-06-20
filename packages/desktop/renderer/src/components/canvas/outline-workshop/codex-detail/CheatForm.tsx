@@ -28,7 +28,7 @@ export function CheatForm({ data, onChange }: CheatFormProps) {
       <div className="row-2" style={{ marginBottom: 13 }}>
         <div className="field" style={{ marginTop: 0 }}>
           <label className="label">
-            类型 <span className="fp">cheatType</span>
+            类型 
           </label>
           <select
             className="inp sel"
@@ -46,7 +46,7 @@ export function CheatForm({ data, onChange }: CheatFormProps) {
         </div>
         <div className="field" style={{ marginTop: 0 }}>
           <label className="label">
-            上限等级 <span className="fp">maxLevel</span>
+            上限等级 
           </label>
           <input
             className="inp"

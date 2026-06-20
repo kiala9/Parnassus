@@ -65,9 +65,8 @@ describe("ChipList", () => {
     expect(chip?.className).toContain("danger");
   });
 
-  it("renders label and fieldPath", () => {
-    render(<ChipList label="禁用词" values={[]} fieldPath="voice.forbiddenWords[]" onChange={() => {}} />);
+  it("renders the label", () => {
+    render(<ChipList label="禁用词" values={[]} onChange={() => {}} />);
     expect(screen.getByText("禁用词")).toBeDefined();
-    expect(screen.getByText("voice.forbiddenWords[]")).toBeDefined();
   });
 });
