@@ -106,8 +106,8 @@ vi.mock('./LiveBibleEditScreen', () => ({
   ),
 }))
 
-vi.mock('./outline-workshop/CodexManagerModal', () => ({
-  CodexManagerModal: ({ bookTitle }: { bookTitle: string }) => (
+vi.mock('./outline-workshop/CodexScreen', () => ({
+  CodexScreen: ({ bookTitle }: { bookTitle: string }) => (
     <section aria-label="Codex manager">{bookTitle}</section>
   ),
 }))
