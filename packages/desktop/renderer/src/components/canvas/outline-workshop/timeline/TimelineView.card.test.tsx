@@ -1,0 +1,51 @@
+// @vitest-environment jsdom
+import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { render, cleanup } from '@testing-library/react'
+import { TimelineView } from './TimelineView.js'
+import { WorkshopProvider } from '../workshop-context.js'
+import type { OutlineDocument, OutlineNode } from '@muses/writing-contracts'
+
+const now = '2026-01-01T00:00:00Z'
+class RO { observe(){} disconnect(){} unobserve(){} }
+beforeEach(() => {
+  globalThis.ResizeObserver = RO as unknown as typeof ResizeObserver
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get(){ return 1200 } })
+})
+afterEach(() => { cleanup(); delete (HTMLElement.prototype as unknown as { clientWidth?: number }).clientWidth })
+
+function chap(id: string, n: number, over: Partial<OutlineNode> = {}): OutlineNode {
+  return {
+    id, type: 'chapter', version: 0, title: `Chapter ${n}`,
+    synopsis: { synopsisTemplate: 'chapter-default', summary: '', beats: [
+      { id: 'b1', kind: 'premise', text: 'x', codexLinkIds: [], provenance: { source: 'human' } },
+    ], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'certified' },
+    contentStatus: 'drafted', provenance: { source: 'human' }, children: [],
+    pipelineChapter: n, wordCount: 2771, createdAt: now, updatedAt: now, ...over,
+  } as OutlineNode
+}
+function doc(): OutlineDocument {
+  return {
+    schemaVersion: 1, bookId: 'b1', version: 0, rootId: 'root',
+    nodes: {
+      root: { id: 'root', type: 'book', version: 0, title: 'Book',
+        synopsis: { synopsisTemplate: 'volume-default', summary: '', beats: [], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'human_draft' },
+        contentStatus: 'planned', provenance: { source: 'human' }, children: ['ch-1'], wordCount: 0, createdAt: now, updatedAt: now } as OutlineNode,
+      'ch-1': chap('ch-1', 1),
+    },
+    plans: {}, certifications: {}, proposals: {}, transactionJournals: {}, proposalImpacts: {}, codexLinks: {}, synopsisTemplates: {}, createdAt: now, updatedAt: now,
+  } as OutlineDocument
+}
+
+describe('TimelineView — unified resting card', () => {
+  it('renders no beat chips and no text review badge on the card', () => {
+    const { container } = render(<WorkshopProvider><TimelineView doc={doc()} bookId="b1" /></WorkshopProvider>)
+    expect(container.querySelector('.ow-ch-edit-beats')).toBeNull()
+    expect(container.querySelector('.ow-ch-beat-chip')).toBeNull()
+    expect(container.querySelector('.ow-ch-review-badge')).toBeNull()
+    expect(container.querySelector('.ow-ch-provenance')).toBeNull()
+  })
+  it('tags the card with a review-state cue class (certified → green)', () => {
+    const { container } = render(<WorkshopProvider><TimelineView doc={doc()} bookId="b1" /></WorkshopProvider>)
+    expect(container.querySelector('.ow-ch-card.ow-rv-certified')).not.toBeNull()
+  })
+})

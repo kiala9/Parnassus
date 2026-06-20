@@ -429,77 +429,11 @@
 
 .ow-tl-backdrop { cursor: default; }
 
-/* ── Edit mode cards ── */
-.ow-ch-card.ow-edit-mode {
-  padding: 10px 12px;
-}
-.ow-ch-edit-beats {
-  margin-top: 6px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-}
-.ow-ch-beat-chip {
-  font: 400 9px/1 var(--font-mono);
-  padding: 2px 5px;
-  border-radius: var(--r-xs);
-  background: var(--surface-hover-subtle);
-  color: var(--text-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.ow-ch-beat-chip.required {
-  background: var(--brand-soft);
-  color: var(--brand);
-}
-
-/* reviewState badge (right chip) */
-.ow-ch-review-badge {
-  font: 500 9px/1 var(--font-sans);
-  padding: 2px 6px;
-  border-radius: var(--r-xs);
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-.ow-ch-review-badge.ai_draft {
-  background: var(--surface-hover-subtle);
-  color: var(--text-4);
-  border: 1px dashed var(--border);
-}
-.ow-ch-review-badge.human_draft {
-  background: color-mix(in srgb, var(--ow-status-info) 8%, transparent);
-  color: var(--ow-status-info);
-  border: 1px dashed color-mix(in srgb, var(--ow-status-info) 30%, transparent);
-}
-.ow-ch-review-badge.edited {
-  background: color-mix(in srgb, var(--ow-status-info) 12%, transparent);
-  color: var(--ow-status-info);
-  border: 1px solid color-mix(in srgb, var(--ow-status-info) 30%, transparent);
-}
-.ow-ch-review-badge.certified {
-  background: color-mix(in srgb, var(--ow-status-success) 12%, transparent);
-  color: var(--ow-status-success);
-  border: 1px solid color-mix(in srgb, var(--ow-status-success) 30%, transparent);
-}
-.ow-ch-review-badge.stale {
-  background: color-mix(in srgb, var(--ow-status-warning) 12%, transparent);
-  color: var(--ow-status-warning);
-  border: 1px solid color-mix(in srgb, var(--ow-status-warning) 30%, transparent);
-}
-
-/* Provenance bar */
-.ow-ch-provenance {
-  position: absolute;
-  left: 0;
-  top: 4px;
-  bottom: 4px;
-  width: 2px;
-  border-radius: 1px;
-}
-.ow-ch-provenance.human { background: var(--ow-prov-human); }
-.ow-ch-provenance.outliner { background: var(--ow-prov-outliner); }
-.ow-ch-provenance.outliner-edited { background: var(--ow-prov-outliner); opacity: 0.6; }
+/* ── Review-state cue (left border accent on resting cards) ── */
+.ow-ch-card.ow-rv-planned   { border-left: 2.5px solid var(--text-4); }
+.ow-ch-card.ow-rv-draft     { border-left: 2.5px solid var(--ow-status-info, #4fb7d6); }
+.ow-ch-card.ow-rv-certified { border-left: 2.5px solid var(--ow-status-success, #3cb464); }
+.ow-ch-card.ow-rv-stale     { border-left: 2.5px solid var(--ow-status-warning, #e89a3c); }
 
 /* ── BeatEditor ── */
 .ow-beat-list {

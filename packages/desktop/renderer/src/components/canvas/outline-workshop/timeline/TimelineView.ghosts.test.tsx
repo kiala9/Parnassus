@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, fireEvent, act, cleanup } from '@testing-library/react'
+import { render, fireEvent, cleanup } from '@testing-library/react'
 import { TimelineView } from './TimelineView.js'
-import { WorkshopProvider, useWorkshop } from '../workshop-context.js'
+import { WorkshopProvider } from '../workshop-context.js'
 import type { OutlineDocument, OutlineNode } from '@muses/writing-contracts'
 
 const VIEWPORT_WIDTH = 1200
@@ -96,60 +96,29 @@ function makeDoc(): OutlineDocument {
   } as OutlineDocument
 }
 
-function ModeSwitch({ to }: { readonly to: 'browse' | 'edit' }) {
-  const { dispatch } = useWorkshop()
-  return (
-    <button
-      type="button"
-      data-testid={`set-mode-${to}`}
-      onClick={() => dispatch({ type: 'SET_MODE', mode: to })}
-    >
-      {to}
-    </button>
-  )
-}
-
 describe('TimelineView — Batch 4 ghost wiring', () => {
-  it('renders zero ghosts in browse mode even with mocks enabled', () => {
+  it('renders the four mock ghosts whenever mocks are enabled (no mode gate)', () => {
     const { container } = render(
       <WorkshopProvider>
         <TimelineView doc={makeDoc()} bookId="b1" useMockProposals={true} />
       </WorkshopProvider>,
     )
-    expect(container.querySelectorAll('.ow-ghost').length).toBe(0)
-  })
-
-  it('renders the four mock ghosts in edit mode when mocks are enabled', () => {
-    const { container, getByTestId } = render(
-      <WorkshopProvider>
-        <ModeSwitch to="edit" />
-        <TimelineView doc={makeDoc()} bookId="b1" useMockProposals={true} />
-      </WorkshopProvider>,
-    )
-    act(() => {
-      fireEvent.click(getByTestId('set-mode-edit'))
-    })
     expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
   })
 
   it('renders zero ghosts when useMockProposals is false', () => {
-    const { container, getByTestId } = render(
+    const { container } = render(
       <WorkshopProvider>
-        <ModeSwitch to="edit" />
         <TimelineView doc={makeDoc()} bookId="b1" useMockProposals={false} />
       </WorkshopProvider>,
     )
-    act(() => {
-      fireEvent.click(getByTestId('set-mode-edit'))
-    })
     expect(container.querySelectorAll('.ow-ghost').length).toBe(0)
   })
 
   it('clicking a ghost fires onOpenReview with its proposalId (T4 degradation)', () => {
     const onOpenReview = vi.fn()
-    const { container, getByTestId } = render(
+    const { container } = render(
       <WorkshopProvider>
-        <ModeSwitch to="edit" />
         <TimelineView
           doc={makeDoc()}
           bookId="b1"
@@ -158,41 +127,25 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
         />
       </WorkshopProvider>,
     )
-    act(() => {
-      fireEvent.click(getByTestId('set-mode-edit'))
-    })
     expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
     const firstGhost = container.querySelector('.ow-ghost') as HTMLElement
-    act(() => {
-      fireEvent.click(firstGhost)
-    })
+    fireEvent.click(firstGhost)
     expect(onOpenReview).toHaveBeenCalledTimes(1)
-    // MOCK_PROPOSALS first entry is 'prop-create' (see __fixtures__).
     expect(onOpenReview.mock.calls[0]?.[0]).toBe('prop-create')
-    // T4 contract: the ghost STAYS on stage after click — dismissal now
-    // happens via StagedReviewPanel's resolve IPC (server-side), not a
-    // client-side dismiss. So count remains 4.
     expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
   })
 
   it('ghost degrades to non-interactive indicator when onOpenReview is not wired (dead-control guard)', () => {
-    const { container, getByTestId } = render(
+    const { container } = render(
       <WorkshopProvider>
-        <ModeSwitch to="edit" />
         <TimelineView doc={makeDoc()} bookId="b1" useMockProposals={true} />
       </WorkshopProvider>,
     )
-    act(() => {
-      fireEvent.click(getByTestId('set-mode-edit'))
-    })
     const firstGhost = container.querySelector('.ow-ghost') as HTMLElement
-    // No onOpenReview prop -> ghost is a non-interactive indicator:
-    // role=region (not button), no tabIndex, no 点击审查 hint.
     expect(firstGhost.getAttribute('role')).toBe('region')
     expect(firstGhost.tabIndex).toBe(-1)
     expect(firstGhost.querySelector('.ow-ghost-open-hint')).toBeNull()
     expect(firstGhost.className).toContain('static')
-    // Ghost count unchanged — indicator still shows the AI intent.
     expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
   })
 
@@ -270,21 +223,14 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
       },
     } as OutlineDocument
 
-    const { container, getByTestId } = render(
+    const { container } = render(
       <WorkshopProvider>
-        <ModeSwitch to="edit" />
         <TimelineView doc={doc} bookId="b1" onOpenReview={vi.fn()} />
       </WorkshopProvider>,
     )
-    act(() => {
-      fireEvent.click(getByTestId('set-mode-edit'))
-    })
     const ghost = container.querySelector('.ow-ghost') as HTMLElement
     expect(ghost).not.toBeNull()
-    // ghostX = endX(335) + cardSpacing(185) = 520; left = 520 - cardWidth/2(87) = 433.
     expect(ghost.style.left).toBe('433px')
-    // The single create ghost also gets a placeholder dot + connector on the
-    // spine so it reads as a chapter slotted into the timeline.
     const dot = container.querySelector('.ow-ghost-dummy-dot') as HTMLElement
     expect(dot).not.toBeNull()
     expect(container.querySelector('.ow-ghost-connector')).not.toBeNull()
@@ -366,16 +312,11 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
         },
       },
     }
-    const { container, getByTestId } = render(
+    const { container } = render(
       <WorkshopProvider>
-        <ModeSwitch to="edit" />
         <TimelineView doc={collisionReal} bookId="b1" useMockProposals={true} />
       </WorkshopProvider>,
     )
-    act(() => {
-      fireEvent.click(getByTestId('set-mode-edit'))
-    })
-    // 3 surviving mock (update, delete, move) + 1 real = 4 total.
     expect(container.querySelectorAll('.ow-ghost').length).toBe(4)
     expect(container.textContent).toContain('REAL proposal')
   })

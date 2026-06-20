@@ -10,15 +10,7 @@ import { AddChapterNode } from './AddChapterNode.js'
 import { GhostOverlay } from './GhostOverlay.js'
 import { IconAlertTriangle } from '../../../icons.js'
 import { MOCK_PROPOSALS } from './__fixtures__/mock-proposals.js'
-import type { OutlineDocument, ReviewState } from '@muses/writing-contracts'
-
-const REVIEW_STATE_LABELS: Record<ReviewState, string> = {
-  ai_draft: 'AI 初稿',
-  human_draft: '人工初稿',
-  edited: '已编辑',
-  certified: '✓',
-  stale: '已过期',
-}
+import type { OutlineDocument, OutlineNode } from '@muses/writing-contracts'
 
 const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
   cardWidth: 174,
@@ -28,6 +20,15 @@ const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
   spineY: 256,
   startOffset: 150,
   buffer: 2,
+}
+
+function reviewCueClass(node: OutlineNode, contentVisual: string): string {
+  if (contentVisual === 'planned') return 'ow-rv-planned'
+  switch (node.synopsis.reviewState) {
+    case 'certified': return 'ow-rv-certified'
+    case 'stale':     return 'ow-rv-stale'
+    default:          return 'ow-rv-draft'
+  }
 }
 
 interface TimelineViewProps {
@@ -270,11 +271,10 @@ export function TimelineView({
             Object.values(doc.proposalImpacts),
           )
           const dimmed = state.pinnedNodeId != null && state.pinnedNodeId !== card.nodeId
-          const isEdit = state.mode === 'edit'
           return (
             <div
               key={card.nodeId}
-              className={`ow-ch-card ow-ch-${visual.contentVisual}${isEdit ? ' ow-edit-mode' : ''}${visual.isPinned ? ' ow-ch-pinned' : ''}${dimmed ? ' ow-ch-dimmed' : ''}`}
+              className={`ow-ch-card ow-ch-${visual.contentVisual} ${reviewCueClass(node, visual.contentVisual)}${visual.isPinned ? ' ow-ch-pinned' : ''}${dimmed ? ' ow-ch-dimmed' : ''}`}
               style={{
                 position: 'absolute',
                 left: card.x - viewport.cardWidth / 2,
@@ -326,42 +326,7 @@ export function TimelineView({
                   <IconAlertTriangle size={12} aria-hidden="true" />
                 </button>
               )}
-              {isEdit && (
-                <span
-                  className={`ow-ch-provenance ${node.provenance.source}`}
-                  aria-hidden="true"
-                />
-              )}
-              {isEdit ? (
-                <>
-                  <div className="ow-ch-head-row">
-                    <span className="ow-ch-num">CH.{node.pipelineChapter ?? '?'}</span>
-                    <span className="ow-ch-title" style={{ flex: 1 }}>
-                      {node.title || '未命名'}
-                    </span>
-                    <span className={`ow-ch-review-badge ${node.synopsis.reviewState}`}>
-                      {REVIEW_STATE_LABELS[node.synopsis.reviewState] ?? node.synopsis.reviewState}
-                    </span>
-                  </div>
-                  {node.synopsis.beats.length > 0 && (
-                    <div className="ow-ch-edit-beats">
-                      {node.synopsis.beats.slice(0, 4).map((b) => (
-                        <span
-                          key={b.id}
-                          className={`ow-ch-beat-chip${b.requiredForPlan ? ' required' : ''}`}
-                        >
-                          {b.kind}
-                        </span>
-                      ))}
-                      {node.synopsis.beats.length > 4 && (
-                        <span className="ow-ch-beat-chip">
-                          +{node.synopsis.beats.length - 4}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </>
-              ) : visual.contentVisual === 'planned' ? (
+              {visual.contentVisual === 'planned' ? (
                 <>
                   <div className="ow-ch-num-big">
                     {String(node.pipelineChapter ?? '').padStart(2, '0')}
@@ -414,7 +379,7 @@ export function TimelineView({
           {...(onAddChapterAI ? { onAddAI: onAddChapterAI } : {})}
         />
 
-        {state.mode === 'edit' &&
+        {
           // Guardrail #5 (tuna): render ALL proposal items, not just
           // items[0]. A proposal can carry multiple create/update/delete
           // ops and each needs its own ghost so the author sees the full
