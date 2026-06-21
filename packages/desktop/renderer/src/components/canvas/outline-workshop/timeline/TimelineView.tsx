@@ -289,6 +289,20 @@ export function TimelineView({
     return null
   })()
 
+  // Camera focus (D2/D5/D6): on run start (or run switch), smooth-scroll the
+  // timeline so the running spinner lands on the viewport centre line. Reads
+  // the live clientWidth (not the viewportWidth state) so it never re-pans on
+  // resize. Run end (activeRun → null) does NOT pan back (D6).
+  const activeRunX = activeRun?.x
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || activeRunX === undefined || typeof el.scrollTo !== 'function') return
+    const vpW = el.clientWidth
+    const maxScroll = Math.max(0, el.scrollWidth - vpW)
+    const left = Math.min(maxScroll, Math.max(0, activeRunX - vpW / 2))
+    el.scrollTo({ left, behavior: 'smooth' })
+  }, [activeRunX])
+
   const visibleCards = useMemo(() => {
     const { startIndex, endIndex } = layout.visibleRange
     return layout.cards.slice(startIndex, endIndex)
