@@ -273,12 +273,15 @@ export function TimelineView({
   layoutRef.current = layout
 
   // Unified on-timeline run indicator location. volume-expand sits at the
-  // running volume's trailing anchor (vol.endX, where new chapters append);
+  // volume's APPEND point — one cardSpacing past its last chapter (vol.endX is
+  // the last existing chapter slot; new chapters land in the next slot, which
+  // for the last volume coincides with addButtonX / the + add-node, so the
+  // spinner lines up with where work actually appears instead of one slot left).
   // chapter-create sits at the add-slot. Single source for Ship 2's camera pan.
   const activeRun = ((): { x: number; label: string } | null => {
     if (volumeRunningId) {
       const vol = layout.volumes.find((v) => v.volumeId === volumeRunningId)
-      if (vol) return { x: vol.endX, label: volumeRunningLabel ?? '展开中…' }
+      if (vol) return { x: vol.endX + viewport.cardSpacing, label: volumeRunningLabel ?? '展开中…' }
     }
     if (addChapterRunning === true) {
       return { x: layout.addButtonX, label: addChapterRunningLabel ?? '生成中…' }
