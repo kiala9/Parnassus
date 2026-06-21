@@ -134,10 +134,6 @@ const api = {
       input: IpcRequest['pipeline:save-manual-bookbible-edit'],
     ): Promise<IpcResponse['pipeline:save-manual-bookbible-edit']> =>
       ipcRenderer.invoke('pipeline:save-manual-bookbible-edit', input),
-    editLiveBible: (
-      input: IpcRequest['pipeline:edit-live-bible'],
-    ): Promise<IpcResponse['pipeline:edit-live-bible']> =>
-      ipcRenderer.invoke('pipeline:edit-live-bible', input),
     listBibleRevisions: (
       input: IpcRequest['pipeline:list-bible-revisions'],
     ): Promise<IpcResponse['pipeline:list-bible-revisions']> =>

@@ -897,13 +897,6 @@ export interface IpcRequest {
     clientSessionId?: string
     saveSeq?: number
   }
-  'pipeline:edit-live-bible': {
-    bookId: string
-    edited: BookBibleDraftEditableContent
-    label?: string
-    baseRevision?: number
-    clientSessionId?: string
-  }
   'pipeline:list-bible-revisions': { bookId: string }
   'pipeline:restore-bible-revision': { bookId: string; revision: number }
   'pipeline:request-revision-reaudit': {
@@ -1221,7 +1214,6 @@ export interface IpcResponse {
   'pipeline:discard-generating-draft': void
   'pipeline:retry-architect': { draftIndex: number }
   'pipeline:save-manual-bookbible-edit': { draftIndex: number; revision?: number }
-  'pipeline:edit-live-bible': { revision: number }
   'pipeline:list-bible-revisions': BibleSnapshotRef[]
   'pipeline:restore-bible-revision': { revision: number }
   'pipeline:request-revision-reaudit': void

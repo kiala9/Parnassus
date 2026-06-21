@@ -27,18 +27,7 @@ describe('ScratchpadDrawer', () => {
     expect(container.querySelector('.ow-scratch.closed')).not.toBeNull()
   })
 
-  it('clicking a tab opens the drawer and selects that tab', () => {
-    const { container, getByRole } = render(
-      <ScratchpadDrawer notes="" onNotesChange={vi.fn()} />,
-    )
-    // Start closed; clicking 笔记 should open + activate it.
-    expect(container.querySelector('.ow-scratch.closed')).not.toBeNull()
-    fireEvent.click(getByRole('tab', { name: '笔记' }))
-    expect(container.querySelector('.ow-scratch.open')).not.toBeNull()
-    expect(getByRole('tab', { name: '笔记' }).getAttribute('aria-selected')).toBe('true')
-  })
-
-  it('Notes tab textarea echoes onNotesChange on input', () => {
+  it('Notes textarea echoes onNotesChange on input', () => {
     const onNotesChange = vi.fn()
     const { getByLabelText, getByRole } = render(
       <ScratchpadDrawer notes="seed" onNotesChange={onNotesChange} />,
@@ -50,15 +39,6 @@ describe('ScratchpadDrawer', () => {
     expect(onNotesChange).toHaveBeenCalledWith('updated')
   })
 
-  it('秘典 tab renders the empty state or codex tab content', () => {
-    const { getByLabelText, getByRole, container } = render(
-      <ScratchpadDrawer notes="" onNotesChange={vi.fn()} />,
-    )
-    fireEvent.click(getByLabelText('展开 Scratchpad'))
-    fireEvent.click(getByRole('tab', { name: '秘典' }))
-    expect(container.textContent).toContain('暂无 Codex 词条')
-  })
-
   it('disables the textarea when loading', () => {
     const { getByLabelText, getByRole } = render(
       <ScratchpadDrawer notes="" onNotesChange={vi.fn()} loading={true} />,
@@ -67,17 +47,5 @@ describe('ScratchpadDrawer', () => {
     const textarea = getByRole('textbox') as HTMLTextAreaElement
     expect(textarea.disabled).toBe(true)
     expect(textarea.placeholder).toBe('加载中...')
-  })
-
-  it('clicks on the tab strip do not toggle the bar', () => {
-    const { container, getByRole } = render(
-      <ScratchpadDrawer notes="" onNotesChange={vi.fn()} />,
-    )
-    // First open the drawer so the assertion has a meaningful state.
-    fireEvent.click(getByRole('tab', { name: '笔记' }))
-    expect(container.querySelector('.ow-scratch.open')).not.toBeNull()
-    // Clicking another tab must NOT close the bar; only the toggle does.
-    fireEvent.click(getByRole('tab', { name: '秘典' }))
-    expect(container.querySelector('.ow-scratch.open')).not.toBeNull()
   })
 })
