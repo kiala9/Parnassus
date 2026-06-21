@@ -15,15 +15,15 @@ describe('TimelineRunSpinner', () => {
     expect(root.style.top).toBe('87px')   // 104 - 17
   })
 
-  it('renders a hover-revealed 中止 that calls onAbort once when wired', () => {
+  it('renders a hover-revealed square 中止 button that calls onAbort once when wired', () => {
     const onAbort = vi.fn()
     render(<TimelineRunSpinner x={0} y={0} label="第 26 章生成中…" onAbort={onAbort} />)
-    fireEvent.click(screen.getByText('中止'))
+    fireEvent.click(screen.getByRole('button', { name: '中止' }))
     expect(onAbort).toHaveBeenCalledTimes(1)
   })
 
-  it('does not render 中止 when no onAbort wired', () => {
+  it('does not render the 中止 button when no onAbort wired', () => {
     render(<TimelineRunSpinner x={0} y={0} label="第 26 章生成中…" />)
-    expect(screen.queryByText('中止')).toBeNull()
+    expect(screen.queryByRole('button', { name: '中止' })).toBeNull()
   })
 })

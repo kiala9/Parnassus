@@ -3,16 +3,18 @@ interface TimelineRunSpinnerProps {
   readonly y: number
   readonly label: string
   /**
-   * Hover-revealed 「中止」 popup → outlinerRun.cancelRun. Always in the DOM
-   * while present (CSS reveals on hover) so it stays unit-testable.
+   * Abort the in-flight run → outlinerRun.cancelRun. Rendered as a small
+   * square stop-icon button sitting inline to the RIGHT of the label, revealed
+   * on hover (slides in). Always in the DOM while present so it stays
+   * unit-testable; CSS gates visibility on hover only.
    */
   readonly onAbort?: () => void
 }
 
 /**
  * The single on-timeline run indicator (volume-expand + chapter-create).
- * A node-core spinner that sits ON the spine at (x, y) with a floating
- * label pill and a hover-revealed abort. Visual = mockup `.runcore`.
+ * A node-core spinner that sits ON the spine at (x, y) with a label pill and,
+ * inline to its right, a hover-revealed square abort. Visual = mockup `.runcore`.
  */
 export function TimelineRunSpinner({ x, y, label, onAbort }: TimelineRunSpinnerProps) {
   return (
@@ -20,14 +22,24 @@ export function TimelineRunSpinner({ x, y, label, onAbort }: TimelineRunSpinnerP
       <div className="ow-run-spinner-core" aria-hidden="true">
         <span className="ow-ai-spinner-dot" />
       </div>
-      <span className="ow-run-spinner-label" role="status" aria-live="polite">
-        {label}
-      </span>
-      {onAbort && (
-        <button type="button" className="ow-run-abort" onClick={onAbort} title="中止生成">
-          中止
-        </button>
-      )}
+      <div className="ow-run-spinner-row">
+        <span className="ow-run-spinner-label" role="status" aria-live="polite">
+          {label}
+        </span>
+        {onAbort && (
+          <button
+            type="button"
+            className="ow-run-spinner-abort"
+            onClick={onAbort}
+            aria-label="中止"
+            title="中止生成"
+          >
+            <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+              <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+            </svg>
+          </button>
+        )}
+      </div>
     </div>
   )
 }

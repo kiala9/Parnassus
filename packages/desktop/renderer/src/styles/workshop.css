@@ -2365,16 +2365,33 @@ button.ow-ai-spinner:hover {
   border: 1px solid var(--brand-border); opacity: .5;
   animation: ow-run-halo 1.8s ease-in-out infinite;
 }
+/* label + abort live in one row under the core; abort sits inline to the
+   RIGHT of the label and reveals on hover (user spec 图7：与「展开中」并排，
+   hover 右侧弹开，方形 stop ICON). */
+.ow-run-spinner-row { margin-top: 9px; display: flex; align-items: center; gap: 6px; }
 .ow-run-spinner-label {
-  margin-top: 9px; white-space: nowrap;
+  white-space: nowrap;
   font: 500 11px/1 var(--font-sans); color: var(--brand); letter-spacing: .2px;
   background: var(--color-panel); border: 1px solid var(--brand-border);
   border-radius: var(--r-pill); padding: 4px 11px; box-shadow: var(--shadow-md);
 }
 @keyframes ow-run-halo { 0%, 100% { transform: scale(1); opacity: .5 } 50% { transform: scale(1.18); opacity: 0 } }
 @media (prefers-reduced-motion: reduce) { .ow-run-spinner-core::after { animation: none; opacity: .3 } }
-/* 复用既有通用 .ow-run-abort（base 是 opacity:0/pointer-events:none），但它必须靠
-   父容器 hover 才显形 —— 既有的 reveal 规则只绑旧的 running 容器，本新组件必须
-   自带 reveal，否则中止按钮永不出现（与 --panel-2 同类的"静默失效"坑）。 */
-.ow-run-spinner .ow-run-abort { top: calc(100% + 8px); }
-.ow-run-spinner:hover .ow-run-abort { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+/* Square stop-icon abort: hidden by default, slides in from the left to the
+   right of the label when the spinner is hovered; turns red on its own hover. */
+.ow-run-spinner-abort {
+  display: grid; place-items: center; flex-shrink: 0;
+  width: 22px; height: 22px; padding: 0;
+  border: 1px solid var(--brand-border); border-radius: var(--r-sm);
+  background: var(--color-panel); color: var(--brand-hover); cursor: pointer;
+  box-shadow: var(--shadow-md);
+  opacity: 0; transform: translateX(-6px); pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.ow-run-spinner:hover .ow-run-spinner-abort { opacity: 1; transform: translateX(0); pointer-events: auto; }
+.ow-run-spinner-abort:hover {
+  color: var(--accent-red);
+  border-color: color-mix(in srgb, var(--accent-red) 45%, var(--brand-border));
+  background: color-mix(in srgb, var(--accent-red) 14%, var(--color-panel));
+}
