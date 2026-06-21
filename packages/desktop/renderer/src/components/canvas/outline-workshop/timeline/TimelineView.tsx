@@ -8,6 +8,7 @@ import { ChapterPeekCard } from './ChapterPeekCard.js'
 import { ChapterPanel } from './ChapterPanel.js'
 import { VolumeHeader } from './VolumeHeader.js'
 import { AddChapterNode } from './AddChapterNode.js'
+import { TimelineRunSpinner } from './TimelineRunSpinner.js'
 import { GhostOverlay } from './GhostOverlay.js'
 import { ProposalBanner } from '../ProposalBanner.js'
 import { IconAlertTriangle, IconTrash } from '../../../icons.js'
@@ -271,6 +272,20 @@ export function TimelineView({
   const layoutRef = useRef(layout)
   layoutRef.current = layout
 
+  // Unified on-timeline run indicator location. volume-expand sits at the
+  // running volume's trailing anchor (vol.endX, where new chapters append);
+  // chapter-create sits at the add-slot. Single source for Ship 2's camera pan.
+  const activeRun = ((): { x: number; label: string } | null => {
+    if (volumeRunningId) {
+      const vol = layout.volumes.find((v) => v.volumeId === volumeRunningId)
+      if (vol) return { x: vol.endX, label: volumeRunningLabel ?? '展开中…' }
+    }
+    if (addChapterRunning === true) {
+      return { x: layout.addButtonX, label: addChapterRunningLabel ?? '生成中…' }
+    }
+    return null
+  })()
+
   const visibleCards = useMemo(() => {
     const { startIndex, endIndex } = layout.visibleRange
     return layout.cards.slice(startIndex, endIndex)
@@ -440,10 +455,8 @@ export function TimelineView({
               x={tracer.x}
               y={viewport.spineY + 200}
               width={220}
-              running={volumeRunningId === vol.volumeId}
               {...(onExpandVolumeWithAI ? { onExpandWithAI: onExpandVolumeWithAI } : {})}
               {...(onEditTarget ? { onEditTarget } : {})}
-              {...(volumeRunningId === vol.volumeId && onAbort ? { onAbort } : {})}
             />
           )
         })}
@@ -451,12 +464,18 @@ export function TimelineView({
         <AddChapterNode
           x={layout.addButtonX}
           y={viewport.spineY}
-          running={addChapterRunning === true}
-          {...(addChapterRunningLabel ? { runningLabel: addChapterRunningLabel } : {})}
           {...(onAddChapter ? { onAddManual: onAddChapter } : {})}
           {...(onAddChapterAI ? { onAddAI: onAddChapterAI } : {})}
-          {...(addChapterRunning === true && onAbort ? { onAbort } : {})}
         />
+
+        {activeRun && (
+          <TimelineRunSpinner
+            x={activeRun.x}
+            y={viewport.spineY}
+            label={activeRun.label}
+            {...(onAbort ? { onAbort } : {})}
+          />
+        )}
 
         {
           // Guardrail #5 (tuna): render ALL proposal items, not just
