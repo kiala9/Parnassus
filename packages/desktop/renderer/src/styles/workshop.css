@@ -1219,21 +1219,6 @@
   color: var(--brand);
 }
 .ow-vol-action.ai:hover { background: var(--brand-soft); }
-/* D#15: while THIS volume's expand run is live, the action stays pinned
-   visible (it would otherwise be hover-gated by .ow-vol-header-actions) and
-   shows the spinner ring + 「{卷名}展开中…」 label. */
-.ow-vol-header-actions-running {
-  opacity: 1;
-  pointer-events: auto;
-}
-.ow-vol-action-running {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-color: var(--brand-border);
-  color: var(--brand);
-  background: var(--brand-soft);
-}
 
 /* Fix 3: in-place abort popup. The running spinners (add-slot, volume header)
    keep the 中止 button in the DOM (testable) but reveal it only on hover, so
@@ -1263,7 +1248,6 @@
 /* Reveal on hover of the running node (add-slot core or volume header). A
    hover bridge keeps the cursor inside the hover zone while travelling down
    to the popup. */
-.ow-add-node-running:hover .ow-run-abort,
 .ow-run-abort:hover {
   opacity: 1;
   pointer-events: auto;
@@ -1271,21 +1255,6 @@
 }
 .ow-run-abort::before {
   content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 12px;
-}
-/* Volume-header running abort: the header is a row, so reveal on header hover
-   and anchor the popup just under the running action. */
-.ow-vol-header-actions-running { position: relative; }
-.ow-vol-header-actions-running .ow-run-abort {
-  left: auto;
-  right: 0;
-  top: calc(100% + 6px);
-  transform: translateY(-3px);
-}
-.ow-vol-header:hover .ow-vol-header-actions-running .ow-run-abort,
-.ow-vol-header-actions-running .ow-run-abort:hover {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0);
 }
 
 /* ── AddChapterNode (unified hover node) ── */
@@ -1321,27 +1290,6 @@
 }
 .ow-add-pill-top::after {
   content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 16px;
-}
-/* D#15: while the chapter-create run this add-slot triggered is live, the
-   + core becomes a brand ring (shared .ow-ai-spinner-dot) and a run label
-   floats below — same anchor as the bottom-pill, so the author's eye stays
-   exactly where they clicked. */
-.ow-add-node-running { z-index: 6; }
-.ow-add-core-running {
-  border-color: var(--brand-border);
-  color: var(--brand);
-  display: grid;
-  place-items: center;
-}
-.ow-add-run-label {
-  position: absolute;
-  left: 50%;
-  top: calc(100% + 10px);
-  transform: translateX(-50%);
-  white-space: nowrap;
-  font: 500 11px/1 var(--font-sans);
-  color: var(--brand);
-  letter-spacing: 0.2px;
 }
 
 /* ── Ghost Overlays ── */
