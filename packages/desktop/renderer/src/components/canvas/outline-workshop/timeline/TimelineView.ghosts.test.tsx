@@ -270,10 +270,13 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
     // No inline ghosts for volume-expand (they used to stack at one anchor →
     // garbled overlap). One aggregate floating banner instead.
     expect(container.querySelectorAll('.ow-ghost').length).toBe(0)
-    const bar = container.querySelector('.ow-vexpand-bar') as HTMLElement
-    expect(bar).not.toBeNull()
-    expect(bar.textContent).toContain('新增 3 章')
-    fireEvent.click(bar)
+    const banner = container.querySelector('.ow-proposal-banner.review') as HTMLElement
+    expect(banner).not.toBeNull()
+    expect(banner.textContent).toContain('新增 3 章')
+    // D#16: the review banner's 审查 → button opens the panel (the old
+    // bar was click-anywhere; now it's an explicit button).
+    const reviewBtn = banner.querySelector('.ow-pb-review-go') as HTMLButtonElement
+    fireEvent.click(reviewBtn)
     expect(onOpenReview).toHaveBeenCalledWith('vx')
   })
 

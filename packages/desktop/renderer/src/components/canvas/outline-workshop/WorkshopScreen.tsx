@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { OutlineDocument, OutlineNode, ProposalMode } from '@muses/writing-contracts'
+import type { OutlineDocument, OutlineNode, OutlinerProposal, ProposalMode } from '@muses/writing-contracts'
 import { WorkshopProvider, useWorkshop } from './workshop-context.js'
 import { WorkshopTopBar } from './WorkshopTopBar.js'
 import { TimelineView } from './timeline/TimelineView.js'
@@ -7,11 +7,12 @@ import { KanbanView } from './kanban/KanbanView.js'
 import { AdvisoryChips } from './AdvisoryChips.js'
 import { ScratchpadDrawer } from './scratchpad/ScratchpadDrawer.js'
 import { SeedPanel } from './SeedPanel.js'
-import { StagedReviewPanel } from './StagedReviewPanel.js'
+import { StagedReviewPanel, type ApplyState } from './StagedReviewPanel.js'
 import { AiSpinner } from './timeline/AiSpinner.js'
 import { DraftGuardConfirm } from './DraftGuardConfirm.js'
 import { NewVolumeGuardModal } from './NewVolumeGuardModal.js'
 import { PurgeConfirmModal } from './PurgeConfirmModal.js'
+import { ProposalBanner } from './ProposalBanner.js'
 import { deriveAdvisoryChips, type AdvisoryChip } from './derive-node-state.js'
 import { useOutline } from './hooks/useOutline.js'
 import { useScratchpad } from './hooks/useScratchpad.js'
@@ -31,7 +32,44 @@ interface WorkshopScreenProps {
    * its setOutlineWorkshopOpen(false) + setWorkshopReopened(true)
    * pair.
    */
-  readonly onNavigateArchitect?: () => void
+   readonly onNavigateArchitect?: () => void
+}
+
+// D#16 settled-banner copy. Mirrors the mockup matrix: each mode gets a
+// green-✓ lead + a bold subject + an optional context tail.
+function settledMessage(proposal: OutlinerProposal, nodes: OutlineDocument['nodes']): string {
+  const createItems = proposal.items.filter((i) => i.kind === 'create')
+  switch (proposal.mode) {
+    case 'volume-expand': {
+      // The volume-expand proposal's create items are the new chapters;
+      // their parent volume id is the proposal's anchor. Try to read
+      // the volume title from nodes; fall back to a generic label.
+      const parentVolId = (proposal as unknown as { volumeId?: string }).volumeId
+      const vol = parentVolId ? nodes[parentVolId] : undefined
+      return `已展开 ${vol?.title ?? '本卷'}`
+    }
+    case 'restructure':
+      return '已重组大纲'
+    case 'chapter-create':
+    case 'single-chapter':
+    default: {
+      const first = createItems[0]
+      const title = (first?.patch as { title?: unknown } | undefined)?.title
+      return `已应用 ${typeof title === 'string' && title.trim() ? title.trim() : '新章节'}`
+    }
+  }
+}
+
+function settledContext(proposal: OutlinerProposal): string | undefined {
+  const createCount = proposal.items.filter((i) => i.kind === 'create').length
+  switch (proposal.mode) {
+    case 'volume-expand':
+      return createCount > 0 ? `新增 ${createCount} 章` : undefined
+    case 'restructure':
+      return `${proposal.items.length} 项`
+    default:
+      return undefined
+  }
 }
 
 function WorkshopContent({
@@ -535,6 +573,79 @@ function WorkshopContent({
     setActiveProposalId(null)
   }, [])
 
+  // D#16: settled banner — when StagedReviewPanel applies every checked
+  // item cleanly, the panel collapses and this top-center capsule takes
+  // over: green ✓ + message + 5s depleting ring + 「撤销」. Revert goes
+  // through window.muses.outline.revertProposal using the post-apply
+  // version (applyState.newVersion), exactly like the old inline toast.
+  // The countdown auto-dismisses the banner on expiry.
+  const [settledBanner, setSettledBanner] = useState<{
+    proposal: OutlinerProposal
+    applyState: ApplyState
+    countdown: number
+  } | null>(null)
+  const settledTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const clearSettledCountdown = useCallback(() => {
+    if (settledTimerRef.current != null) {
+      clearInterval(settledTimerRef.current)
+      settledTimerRef.current = null
+    }
+    setSettledBanner(null)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (settledTimerRef.current != null) {
+        clearInterval(settledTimerRef.current)
+      }
+    }
+  }, [])
+
+  const handleSettled = useCallback(
+    (proposal: OutlinerProposal, applyState: ApplyState) => {
+      setSettledBanner({ proposal, applyState, countdown: 5 })
+      settledTimerRef.current = setInterval(() => {
+        setSettledBanner((prev) => {
+          if (prev == null) return null
+          if (prev.countdown <= 1) {
+            if (settledTimerRef.current != null) {
+              clearInterval(settledTimerRef.current)
+              settledTimerRef.current = null
+            }
+            return null
+          }
+          return { ...prev, countdown: prev.countdown - 1 }
+        })
+      }, 1000)
+    },
+    [],
+  )
+
+  const [settledUndoing, setSettledUndoing] = useState(false)
+  const handleSettledUndo = useCallback(async () => {
+    if (!settledBanner || settledUndoing) return
+    setSettledUndoing(true)
+    if (settledTimerRef.current != null) {
+      clearInterval(settledTimerRef.current)
+      settledTimerRef.current = null
+    }
+    try {
+      await window.muses?.outline.revertProposal({
+        bookId,
+        proposalId: settledBanner.proposal.id,
+        expectedVersion: settledBanner.applyState.newVersion,
+      })
+      setSettledBanner(null)
+    } catch {
+      // Revert failed — keep the banner dismissed; the apply stands.
+      // (Surfacing this error would need a banner-internal error state;
+      // for now the author can reopen the proposal if needed.)
+    } finally {
+      setSettledUndoing(false)
+    }
+  }, [settledBanner, settledUndoing, bookId])
+
   // Compute empty state: root.children.length === 0 (B2 fix, tuna).
   // NOT "no chapter nodes" — cold-start produces volumes, so a
   // "no chapters" check would re-show SeedPanel after cold-start
@@ -686,6 +797,7 @@ function WorkshopContent({
             bookId={bookId}
             docVersion={doc.version}
             onClose={handleCloseReview}
+            onSettled={(applyState) => handleSettled(activeProposal, applyState)}
           />
         )}
       </div>
@@ -720,6 +832,20 @@ function WorkshopContent({
           onCancel={() => setPurgeTarget(null)}
         />
       )}
+      {settledBanner && (() => {
+        const ctx = settledContext(settledBanner.proposal)
+        return (
+          <ProposalBanner
+            state="settled"
+            mode={settledBanner.proposal.mode}
+            message={settledMessage(settledBanner.proposal, doc.nodes)}
+            {...(ctx ? { context: ctx } : {})}
+            countdown={settledBanner.countdown}
+            undoing={settledUndoing}
+            onUndo={() => void handleSettledUndo()}
+          />
+        )
+      })()}
     </div>
   )
 }

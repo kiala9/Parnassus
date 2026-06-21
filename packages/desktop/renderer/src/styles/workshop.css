@@ -349,6 +349,115 @@
   white-space: nowrap;
 }
 
+/* D#16: unified proposal notification banner — one capsule, two skins.
+   Top-center, above the canvas. review = 朱红 ✦ + 审查→ + × (stays);
+   settled = 绿 ✓ + depleting ring + 撤销 (auto-dismiss). */
+.ow-proposal-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border: 1px solid;
+  border-radius: var(--r-pill);
+  backdrop-filter: blur(4px);
+  box-shadow: var(--shadow-lg);
+  max-width: calc(100% - 32px);
+}
+.ow-proposal-banner.review {
+  border-color: var(--brand-border);
+  background: color-mix(in srgb, var(--brand) 10%, var(--color-panel));
+}
+.ow-proposal-banner.settled {
+  border-color: color-mix(in srgb, var(--accent-green) 38%, transparent);
+  background: color-mix(in srgb, var(--accent-green) 10%, var(--color-panel));
+}
+.ow-pb-badge {
+  font: 700 13px/1 var(--font-sans);
+  color: var(--brand);
+  flex-shrink: 0;
+}
+.ow-pb-badge.done { color: var(--accent-green); }
+.ow-pb-msg {
+  font: 600 13px/1.3 var(--font-sans);
+  color: var(--text-1);
+  white-space: nowrap;
+}
+.ow-pb-ctx {
+  font-weight: 400;
+  color: var(--text-3);
+}
+.ow-pb-act {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ow-pb-review-go {
+  font: 600 12px/1 var(--font-sans);
+  color: var(--brand);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-sm);
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.ow-pb-review-go:hover { background: color-mix(in srgb, var(--brand) 22%, transparent); }
+.ow-pb-dismiss {
+  font: 400 16px/1 var(--font-sans);
+  color: var(--text-3);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 2px 4px;
+  transition: color var(--t-fast) var(--ease);
+}
+.ow-pb-dismiss:hover { color: var(--text-1); }
+.ow-pb-undo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 12px/1 var(--font-sans);
+  color: var(--accent-green);
+  background: color-mix(in srgb, var(--accent-green) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-green) 38%, transparent);
+  border-radius: var(--r-sm);
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.ow-pb-undo:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-green) 22%, transparent);
+}
+.ow-pb-undo:disabled { opacity: 0.5; cursor: default; }
+.ow-pb-cd {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+.ow-pb-cd-track {
+  stroke: color-mix(in srgb, var(--accent-green) 25%, transparent);
+}
+.ow-pb-cd-fill {
+  stroke: var(--accent-green);
+  transform: rotate(-90deg);
+  transform-origin: center;
+  transition: stroke-dashoffset 1s linear;
+}
+.ow-pb-secs {
+  position: absolute;
+  font: 600 9px/1 var(--font-mono);
+  color: var(--accent-green);
+}
+
 /* dummy dot + connector for a single chapter-create ghost: a placeholder
    anchor on the spine (lower z than the ghost card, so the dashes only show
    below the card). */

@@ -7,6 +7,13 @@ export interface StagedReviewPanelProps {
   readonly bookId: string
   readonly docVersion: number
   readonly onClose: () => void
+  // D#16: when every checked item applied cleanly (no skipped/conflict/
+  // failed), the panel collapses into a top-level settled banner owned
+  // by the parent. The parent receives applyState (carries newVersion
+  // for revert) and takes over the countdown + revert flow. Mixed
+  // results keep the panel open with its inline revert toast so the
+  // author can see per-item failures.
+  readonly onSettled?: (applyState: ApplyState) => void
 }
 
 const MODE_LABELS: Record<ProposalMode, string> = {
@@ -31,13 +38,13 @@ const KIND_LABELS: Record<OutlinerProposalItem['kind'], string> = {
   move: '移动',
 }
 
-const REVERT_WINDOW_SECONDS = 8
+const REVERT_WINDOW_SECONDS = 5
 
 type OutlineNodeMap = OutlineDocument['nodes']
 
 type ItemBubbleStatus = 'applied' | 'skipped' | 'conflict' | 'failed'
 
-interface ApplyState {
+export interface ApplyState {
   readonly results: ReadonlyArray<{ itemId: string; status: ItemBubbleStatus; reason?: string }>
   readonly newVersion: number
   readonly anyApplied: boolean
@@ -121,6 +128,7 @@ export function StagedReviewPanel({
   bookId,
   docVersion,
   onClose,
+  onSettled,
 }: StagedReviewPanelProps) {
   // Default: canApply non-destructive items start checked (author likely
   // wants the AI's suggestions). Destructive items start unchecked and
@@ -204,11 +212,22 @@ export function StagedReviewPanel({
       })
       if (!result) return
       const anyApplied = result.results.some((r) => r.status === 'applied')
-      setApplyState({
+      const allApplied = anyApplied && result.results.every((r) => r.status === 'applied')
+      const nextApplyState: ApplyState = {
         results: result.results,
         newVersion: result.newVersion,
         anyApplied,
-      })
+      }
+      setApplyState(nextApplyState)
+      // D#16: clean apply (every checked item applied) collapses the
+      // panel into the parent-owned settled banner. Mixed results
+      // (skipped/conflict/failed) keep the panel open with its inline
+      // revert toast so the author sees per-item failures.
+      if (allApplied && onSettled) {
+        onSettled(nextApplyState)
+        onClose()
+        return
+      }
       // Start the revert countdown only if at least one item was
       // actually applied. Skipped/conflict/failed-only runs have
       // nothing to revert.
@@ -239,7 +258,7 @@ export function StagedReviewPanel({
     } finally {
       setApplying(false)
     }
-  }, [bookId, checkedIds, checkedCount, applying, docVersion, proposal.id])
+  }, [bookId, checkedIds, checkedCount, applying, docVersion, proposal.id, onSettled, onClose])
 
   const handleRevert = useCallback(async () => {
     if (reverting || !applyState) return

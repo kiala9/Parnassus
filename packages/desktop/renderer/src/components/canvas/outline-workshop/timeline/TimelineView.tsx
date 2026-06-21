@@ -9,6 +9,7 @@ import { ChapterPanel } from './ChapterPanel.js'
 import { VolumeHeader } from './VolumeHeader.js'
 import { AddChapterNode } from './AddChapterNode.js'
 import { GhostOverlay } from './GhostOverlay.js'
+import { ProposalBanner } from '../ProposalBanner.js'
 import { IconAlertTriangle, IconTrash } from '../../../icons.js'
 import { MOCK_PROPOSALS } from './__fixtures__/mock-proposals.js'
 import type { OutlineDocument, OutlineNode } from '@muses/writing-contracts'
@@ -291,27 +292,14 @@ export function TimelineView({
           const count = p.items.filter((i) => i.kind === 'create').length
           const interactive = onOpenReview != null
           return (
-            <div
-              className={`ow-vexpand-bar${interactive ? ' interactive' : ''}`}
-              role={interactive ? 'button' : 'region'}
-              tabIndex={interactive ? 0 : undefined}
-              onClick={interactive ? () => onOpenReview!(p.id) : undefined}
-              onKeyDown={
-                interactive
-                  ? (e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        onOpenReview!(p.id)
-                      }
-                    }
-                  : undefined
-              }
-            >
-              <span className="ow-vexpand-label">AI · 卷展开建议</span>
-              <span className="ow-vexpand-count">新增 {count} 章</span>
-              <span className="ow-vexpand-spacer" />
-              {interactive && <span className="ow-vexpand-go">点击审查 →</span>}
-            </div>
+            <ProposalBanner
+              state="review"
+              mode="volume-expand"
+              message="卷展开建议"
+              context={`新增 ${count} 章`}
+              {...(interactive ? { onReview: () => onOpenReview!(p.id) } : {})}
+              onDismiss={() => dismissProposal(p.id)}
+            />
           )
         })()}
       <div className="ow-tl-scroll" ref={scrollRef} onScroll={handleScroll}>

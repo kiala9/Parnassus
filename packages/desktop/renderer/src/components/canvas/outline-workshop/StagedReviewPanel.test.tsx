@@ -274,12 +274,12 @@ describe('StagedReviewPanel', () => {
       fireEvent.click(screen.getByText('应用所选 (2)'))
     })
     expect(screen.getByTestId('ow-revert-toast')).toBeTruthy()
-    expect(screen.getByText('8s')).toBeTruthy()
+    expect(screen.getByText('5s')).toBeTruthy()
     // Tick one second
     await act(async () => {
       vi.advanceTimersByTime(1000)
     })
-    expect(screen.getByText('7s')).toBeTruthy()
+    expect(screen.getByText('4s')).toBeTruthy()
   })
 
   it('revert uses applyResult.newVersion, not panel-open docVersion (S2 fix)', async () => {
@@ -384,5 +384,57 @@ describe('StagedReviewPanel', () => {
     expect(screen.getByText('resolve failed')).toBeTruthy()
     // onClose must NOT fire on reject failure (panel stays open).
     expect(baseProps.onClose).not.toHaveBeenCalled()
+  })
+
+  it('D#16: clean all-applied apply fires onSettled and closes the panel', async () => {
+    mockApplyItems.mockResolvedValueOnce({
+      newVersion: 6,
+      applyId: 'apply-1',
+      results: [
+        { itemId: 'i1', status: 'applied' },
+        { itemId: 'i2', status: 'applied' },
+      ],
+      impactSet: [],
+    })
+    const onSettled = vi.fn()
+    const proposal = makeProposal({ items: [makeItem('i1'), makeItem('i2')] })
+    render(
+      <StagedReviewPanel
+        proposal={proposal}
+        {...baseProps}
+        onSettled={onSettled}
+      />,
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByText('应用所选 (2)'))
+    })
+    expect(onSettled).toHaveBeenCalledTimes(1)
+    // onSettled receives applyState carrying newVersion for revert.
+    const settledArg = onSettled.mock.calls[0]?.[0] as { newVersion: number; anyApplied: boolean }
+    expect(settledArg.newVersion).toBe(6)
+    expect(settledArg.anyApplied).toBe(true)
+    // Panel closes (collapses into the parent-owned banner).
+    expect(baseProps.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('D#16: mixed apply (skipped/conflict/failed) does NOT fire onSettled and keeps panel open', async () => {
+    // Default mock returns 1 applied + 1 skipped (mixed).
+    const onSettled = vi.fn()
+    const proposal = makeProposal({ items: [makeItem('i1'), makeItem('i2')] })
+    render(
+      <StagedReviewPanel
+        proposal={proposal}
+        {...baseProps}
+        onSettled={onSettled}
+      />,
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByText('应用所选 (2)'))
+    })
+    // Mixed results → panel stays open, no collapse.
+    expect(onSettled).not.toHaveBeenCalled()
+    expect(baseProps.onClose).not.toHaveBeenCalled()
+    // Inline revert toast still shown so the author can revert the partial apply.
+    expect(screen.getByTestId('ow-revert-toast')).toBeTruthy()
   })
 })
