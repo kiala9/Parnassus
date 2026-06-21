@@ -175,6 +175,58 @@ function completeVolumeDoc(): OutlineDocument {
   })
 }
 
+// Build a doc mirroring completeVolumeDoc() but with an EMPTY trailing volume
+// appended (left behind by a prior ✦起新卷 whose chapter proposal was never
+// applied). vol1 is complete with one certified chapter; vol2 is empty and has
+// no expansion field. The chapter walk sees only ch1 (in vol1), so without the
+// fix `last.parentId` resolves to vol1 (complete) and the guard re-fires.
+function emptyTrailingVolumeDoc(): OutlineDocument {
+  return makeDoc(['vol1', 'vol2'], {
+    nodes: {
+      vol1: {
+        id: 'vol1',
+        type: 'volume',
+        version: 0,
+        title: '第一卷',
+        synopsis: {
+          synopsisTemplate: 'volume-default',
+          summary: '',
+          beats: [],
+          constraints: { mustInclude: [], mustAvoid: [] },
+          reviewState: 'human_draft',
+        },
+        contentStatus: 'planned',
+        provenance: { source: 'human' },
+        children: ['ch1'],
+        wordCount: 0,
+        createdAt: now,
+        updatedAt: now,
+        expansion: 'complete',
+      } as OutlineNode,
+      ch1: chapter('ch1', { title: '第1章', pipelineChapter: 1, reviewState: 'certified' }),
+      vol2: {
+        id: 'vol2',
+        type: 'volume',
+        version: 0,
+        title: '第2卷',
+        synopsis: {
+          synopsisTemplate: 'volume-default',
+          summary: '',
+          beats: [],
+          constraints: { mustInclude: [], mustAvoid: [] },
+          reviewState: 'human_draft',
+        },
+        contentStatus: 'planned',
+        provenance: { source: 'human' },
+        children: [],
+        wordCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      } as OutlineNode,
+    },
+  })
+}
+
 // Doc whose last volume is expansion='expanding' — guard must NOT fire;
 // existing logic (direct startRun, since last chapter is certified)
 // takes over.
@@ -397,5 +449,31 @@ describe('New-volume guard — handleAddChapterAI on complete last volume', () =
     })
     expect(screen.queryByText('本卷已休止')).toBeNull()
     expect(startRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('empty trailing volume after a complete volume → 起本节 anchors the new chapter on the empty volume, no guard, no createNode', () => {
+    const startRun = vi.fn()
+    mockUseOutlinerRun.mockReturnValue({ ...makeRunHandlers(), startRun })
+    const doc = emptyTrailingVolumeDoc()
+    mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
+    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as { onAddChapterAI?: () => void }
+    act(() => {
+      lastCall?.onAddChapterAI?.()
+    })
+    // No re-firing of the new-volume guard: the empty trailing volume (vol2)
+    // is the anchor, not the previous complete volume (vol1).
+    expect(screen.queryByText('本卷已休止')).toBeNull()
+    // startRun fires directly with the empty volume as parent.
+    expect(startRun).toHaveBeenCalledTimes(1)
+    const [mode, ctx] = startRun.mock.calls[0] as [
+      string,
+      { parentId: string },
+    ]
+    expect(mode).toBe('chapter-create')
+    expect(ctx.parentId).toBe('vol2')
+    // No new volume is created — the waiting empty volume is reused.
+    const muses = (window as unknown as { muses: { outline: { createNode: { mock: { calls: unknown[] } } } } }).muses
+    expect(muses.outline.createNode.mock.calls.length).toBe(0)
   })
 })

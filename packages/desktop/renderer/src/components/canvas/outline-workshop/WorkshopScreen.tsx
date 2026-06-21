@@ -333,7 +333,24 @@ function WorkshopContent({
     const fallbackParentId = root
       ? ([...root.children].reverse().find((cid) => doc.nodes[cid]?.type === 'volume') ?? doc.rootId)
       : doc.rootId
-    const parentId = last?.parentId ?? fallbackParentId
+    // A trailing EMPTY volume (left behind by a prior ✦起新卷 whose chapter was
+    // never applied) holds no chapters, so it is invisible to the chapter walk
+    // above and `last` still points into the previous (possibly complete) volume.
+    // Anchor the new chapter on that waiting empty volume instead of re-firing the
+    // new-volume guard against the previous complete volume.
+    const trailingVolume = root
+      ? [...root.children]
+          .map((cid) => doc.nodes[cid])
+          .reverse()
+          .find((n): n is OutlineNode => n?.type === 'volume')
+      : undefined
+    const trailingVolumeEmpty =
+      trailingVolume !== undefined &&
+      trailingVolume.expansion !== 'complete' &&
+      trailingVolume.children.filter((cid) => doc.nodes[cid]?.type === 'chapter').length === 0
+    const parentId = trailingVolumeEmpty
+      ? trailingVolume.id
+      : (last?.parentId ?? fallbackParentId)
     const chapterNumber = Math.max(chapters.length, maxPc) + 1
     // Document-order last chapter as the neighbour summary. For a same-volume
     // run this is the previous chapter; for a new-volume run it is the
