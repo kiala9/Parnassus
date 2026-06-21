@@ -11,6 +11,7 @@ import { StagedReviewPanel } from './StagedReviewPanel.js'
 import { AiSpinner } from './timeline/AiSpinner.js'
 import { DraftGuardConfirm } from './DraftGuardConfirm.js'
 import { NewVolumeGuardModal } from './NewVolumeGuardModal.js'
+import { PurgeConfirmModal } from './PurgeConfirmModal.js'
 import { deriveAdvisoryChips, type AdvisoryChip } from './derive-node-state.js'
 import { useOutline } from './hooks/useOutline.js'
 import { useScratchpad } from './hooks/useScratchpad.js'
@@ -75,6 +76,17 @@ function WorkshopContent({
     nextChapterLabel: string
     onSameVolume: () => void
     onNewVolume: () => void
+  } | null>(null)
+
+  // Purge guard: a trash button on each 已起纲 chapter card opens this
+  // confirm. handleRequestPurge captures the chapter + the CURRENT empty
+  // volumes (0-chapter volumes) so the author sees exactly what the
+  // confirm will sweep. handleConfirmPurge deletes the chapter, then the
+  // post-delete empty volumes, threading the version forward.
+  const [purgeTarget, setPurgeTarget] = useState<{
+    chapterId: string
+    chapterTitle: string
+    emptyVolumeTitles: string[]
   } | null>(null)
 
   // The active proposal object, looked up from doc.proposals. Stays
@@ -422,6 +434,62 @@ function WorkshopContent({
     })
   }, [doc, outlinerRun])
 
+  // Open the purge confirm for a 已起纲 chapter. Captures the chapter
+  // title and the CURRENT empty-volume titles (volumes under root holding
+  // zero chapter children) so the modal previews exactly what will be
+  // swept. The actual delete happens in handleConfirmPurge.
+  const handleRequestPurge = useCallback((chapterId: string) => {
+    if (!doc) return
+    const node = doc.nodes[chapterId]
+    if (!node) return
+    const emptyVolumeTitles = (doc.nodes[doc.rootId]?.children ?? [])
+      .map((cid) => doc.nodes[cid])
+      .filter(
+        (n): n is OutlineNode =>
+          n?.type === 'volume' &&
+          n.children.filter((gc) => doc.nodes[gc]?.type === 'chapter').length === 0,
+      )
+      .map((n) => n.title)
+    setPurgeTarget({ chapterId, chapterTitle: node.title, emptyVolumeTitles })
+  }, [doc])
+
+  // Confirm: delete the chapter, then sweep any empty volumes from the
+  // POST-DELETE doc (catches volumes newly emptied by the delete). Each
+  // deleteNode bumps version by 1 and the main handler rejects a stale
+  // expectedVersion, so the returned doc's version MUST be threaded forward
+  // before the next call (same pattern as handleStartNewVolume's createNode).
+  const handleConfirmPurge = useCallback(async () => {
+    if (!doc || !purgeTarget) return
+    let cur: OutlineDocument | undefined = doc
+    cur = await window.muses?.outline.deleteNode({
+      bookId,
+      nodeId: purgeTarget.chapterId,
+      expectedVersion: cur.version,
+    })
+    if (!cur) {
+      setPurgeTarget(null)
+      return
+    }
+    const emptyVolIds = (cur.nodes[cur.rootId]?.children ?? []).filter((cid) => {
+      const n = cur!.nodes[cid]
+      return (
+        n?.type === 'volume' &&
+        n.children.filter((gc) => cur!.nodes[gc]?.type === 'chapter').length === 0
+      )
+    })
+    for (const volId of emptyVolIds) {
+      const next = await window.muses?.outline.deleteNode({
+        bookId,
+        nodeId: volId,
+        expectedVersion: cur.version,
+      })
+      if (!next) break
+      cur = next
+    }
+    setPurgeTarget(null)
+    void reload()
+  }, [doc, purgeTarget, bookId, reload])
+
   // Ghost click -> open StagedReviewPanel for that proposal.
   const handleOpenReview = useCallback((proposalId: string) => {
     setActiveProposalId(proposalId)
@@ -532,6 +600,7 @@ function WorkshopContent({
             bookId={bookId}
             onReload={reload}
             onOpenReview={handleOpenReview}
+            {...(handleRequestPurge ? { onPurgeChapter: handleRequestPurge } : {})}
             {...(outlinerRun.isRunning ? {} : {
               onExpandVolumeWithAI: handleExpandVolumeWithAI,
               onAddChapterAI: handleAddChapterAI,
@@ -574,6 +643,14 @@ function WorkshopContent({
           onNewVolume={newVolumeGuard.onNewVolume}
           onSameVolume={newVolumeGuard.onSameVolume}
           onCancel={() => setNewVolumeGuard(null)}
+        />
+      )}
+      {purgeTarget && (
+        <PurgeConfirmModal
+          chapterTitle={purgeTarget.chapterTitle}
+          emptyVolumeTitles={purgeTarget.emptyVolumeTitles}
+          onConfirm={() => void handleConfirmPurge()}
+          onCancel={() => setPurgeTarget(null)}
         />
       )}
     </div>

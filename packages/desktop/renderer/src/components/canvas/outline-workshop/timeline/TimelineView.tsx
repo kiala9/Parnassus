@@ -9,7 +9,7 @@ import { ChapterPanel } from './ChapterPanel.js'
 import { VolumeHeader } from './VolumeHeader.js'
 import { AddChapterNode } from './AddChapterNode.js'
 import { GhostOverlay } from './GhostOverlay.js'
-import { IconAlertTriangle } from '../../../icons.js'
+import { IconAlertTriangle, IconTrash } from '../../../icons.js'
 import { MOCK_PROPOSALS } from './__fixtures__/mock-proposals.js'
 import type { OutlineDocument, OutlineNode } from '@muses/writing-contracts'
 
@@ -60,6 +60,13 @@ interface TimelineViewProps {
    * panel isn't wired yet — the click is a no-op then).
    */
   readonly onOpenReview?: (proposalId: string) => void
+  /**
+   * Trash button on each 已起纲 chapter card → asks the parent
+   * (WorkshopScreen) to open the purge confirm for that chapter. Optional
+   * so timeline tests can render without the purge harness; absent → the
+   * trash button is hidden (hide-on-undef).
+   */
+  readonly onPurgeChapter?: (chapterId: string) => void
   /**
    * Confirmation prompt used by the dirty guard on backdrop / close /
    * mode-switch paths. Defaults to window.confirm; tests inject a stub.
@@ -130,6 +137,7 @@ export function TimelineView({
   onAddChapterAI,
   onExpandVolumeWithAI,
   onOpenReview,
+  onPurgeChapter,
   confirmDiscard,
   useMockProposals = false,
 }: TimelineViewProps) {
@@ -378,7 +386,23 @@ export function TimelineView({
                     {visual.contentVisual === 'written' ? (
                       <span className="ow-ch-words">{node.wordCount.toLocaleString()} 字</span>
                     ) : (
-                      <span className="ow-ch-tag">已起纲</span>
+                      <>
+                        <span className="ow-ch-tag">已起纲</span>
+                        {onPurgeChapter && (
+                          <button
+                            type="button"
+                            className="ow-ch-purge"
+                            title="清理本章"
+                            aria-label="清理本章"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onPurgeChapter(node.id)
+                            }}
+                          >
+                            <IconTrash size={12} aria-hidden="true" />
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 </>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
-import { render, cleanup } from '@testing-library/react'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
+import { render, cleanup, fireEvent } from '@testing-library/react'
 import { TimelineView } from './TimelineView.js'
 import { WorkshopProvider } from '../workshop-context.js'
 import type { OutlineDocument, OutlineNode } from '@muses/writing-contracts'
@@ -98,5 +98,72 @@ describe('Task ① — planned-but-has-outline card shows title', () => {
     )
     expect(container.querySelector('.ow-ch-num-big')).not.toBeNull()
     expect(container.querySelector('.ow-ch-hint')?.textContent).toBe('待规划')
+  })
+})
+
+describe('Purge trash button — only on 已起纲 cards', () => {
+  function plannedWithBeats(): OutlineNode {
+    return {
+      id: 'ch-draft', type: 'chapter', version: 0, title: '第2章 例行故障',
+      synopsis: { synopsisTemplate: 'chapter-default', summary: '', beats: [
+        { id: 'b1', kind: 'premise', text: 'beat text', codexLinkIds: [], provenance: { source: 'human' } },
+      ], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'human_draft' },
+      contentStatus: 'planned', provenance: { source: 'human' }, children: [],
+      wordCount: 0, createdAt: now, updatedAt: now,
+    } as OutlineNode
+  }
+
+  it('renders the trash button on a 已起纲 card when onPurgeChapter is provided', () => {
+    const { container } = render(
+      <WorkshopProvider>
+        <TimelineView doc={docWith(plannedWithBeats())} bookId="b1" onPurgeChapter={() => {}} />
+      </WorkshopProvider>,
+    )
+    expect(container.querySelector('.ow-ch-tag')?.textContent).toBe('已起纲')
+    expect(container.querySelector('.ow-ch-purge')).not.toBeNull()
+  })
+
+  it('does NOT render the trash button on a written (字数) card', () => {
+    // contentStatus='drafted' + certified → contentVisual='written' → 字数 branch.
+    const written = chap('ch-written', 1)
+    const { container } = render(
+      <WorkshopProvider>
+        <TimelineView doc={docWith(written)} bookId="b1" onPurgeChapter={() => {}} />
+      </WorkshopProvider>,
+    )
+    expect(container.querySelector('.ow-ch-words')).not.toBeNull()
+    expect(container.querySelector('.ow-ch-purge')).toBeNull()
+  })
+
+  it('does NOT render the trash button on a truly empty planned slot', () => {
+    const plannedEmpty: OutlineNode = {
+      id: 'ch-empty', type: 'chapter', version: 0, title: 'Chapter 0',
+      synopsis: { synopsisTemplate: 'chapter-default', summary: '', beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'human_draft' },
+      contentStatus: 'planned', provenance: { source: 'human' }, children: [],
+      wordCount: 0, createdAt: now, updatedAt: now,
+    } as OutlineNode
+    const { container } = render(
+      <WorkshopProvider>
+        <TimelineView doc={docWith(plannedEmpty)} bookId="b1" onPurgeChapter={() => {}} />
+      </WorkshopProvider>,
+    )
+    expect(container.querySelector('.ow-ch-purge')).toBeNull()
+  })
+
+  it('clicking the trash button calls onPurgeChapter with the node id and does NOT pin the card', () => {
+    const onPurge = vi.fn()
+    const { container } = render(
+      <WorkshopProvider>
+        <TimelineView doc={docWith(plannedWithBeats())} bookId="b1" onPurgeChapter={onPurge} />
+      </WorkshopProvider>,
+    )
+    const btn = container.querySelector('.ow-ch-purge') as HTMLButtonElement
+    expect(btn).not.toBeNull()
+    fireEvent.click(btn)
+    expect(onPurge).toHaveBeenCalledTimes(1)
+    expect(onPurge).toHaveBeenCalledWith('ch-draft')
+    // stopPropagation: the card did not pin, so no ChapterPanel mounted.
+    expect(container.querySelector('.ow-ch-pinned')).toBeNull()
   })
 })
