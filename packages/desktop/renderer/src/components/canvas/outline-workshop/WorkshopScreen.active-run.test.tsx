@@ -41,6 +41,8 @@ type TimelineViewProps = {
   addChapterRunningLabel?: string
   volumeRunningId?: string | null
   volumeRunningLabel?: string
+  // Fix 3 — in-place abort handler threaded to the running spinners.
+  onAbort?: () => void
 }
 const mockTimelineView = vi.fn<(props: TimelineViewProps) => null>(() => null)
 vi.mock('./timeline/TimelineView.js', () => ({
@@ -51,6 +53,8 @@ type TopBarProps = {
   onRestructureAI?: () => void
   aiRunning?: boolean
   restructureRunning?: boolean
+  // Fix 3 — restructure abort handler threaded from WorkshopScreen.
+  onAbortRestructure?: () => void
 }
 const mockTopBar = vi.fn<(props: TopBarProps) => null>(() => null)
 vi.mock('./WorkshopTopBar.js', () => ({
@@ -287,6 +291,34 @@ describe('D#15 — which trigger spins during its own run', () => {
     const tl = lastTimelineProps()
     expect(tl.addChapterRunning).toBeFalsy()
     expect(tl.volumeRunningId == null || tl.volumeRunningId === undefined).toBe(true)
+  })
+
+  it('threads the abort handler (cancelRun) to the in-place spinners + restructure', () => {
+    const doc = twoVolumeDoc()
+    const cancelRun = vi.fn()
+    const handlers = { ...makeRunHandlers(), cancelRun }
+    mockUseOutlinerRun.mockReturnValue(handlers)
+    mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
+    const { rerender } = render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+
+    // Start a run so isRunning flips true and the in-place abort surfaces.
+    act(() => {
+      lastTimelineProps()?.onAddChapterAI?.()
+    })
+    mockUseOutlinerRun.mockReturnValue({ ...handlers, isRunning: true, runId: 'run-1' })
+    rerender(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+
+    // TimelineView receives an onAbort wired to cancelRun.
+    const tl = lastTimelineProps()
+    expect(typeof tl.onAbort).toBe('function')
+    tl.onAbort?.()
+    expect(cancelRun).toHaveBeenCalledTimes(1)
+
+    // TopBar receives an onAbortRestructure wired to the same cancelRun.
+    const top = lastTopBarProps()
+    expect(typeof top.onAbortRestructure).toBe('function')
+    top.onAbortRestructure?.()
+    expect(cancelRun).toHaveBeenCalledTimes(2)
   })
 
   it('isRunning false → no trigger reports running (stale ref ignored)', () => {

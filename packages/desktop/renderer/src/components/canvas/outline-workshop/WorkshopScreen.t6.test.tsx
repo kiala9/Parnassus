@@ -35,6 +35,8 @@ type TimelineViewProps = {
   onOpenReview?: (id: string) => void
   onExpandVolumeWithAI?: (volumeId: string) => void
   onAddChapterAI?: () => void
+  // Fix 3 — in-place abort handler threaded to the running spinners.
+  onAbort?: () => void
 }
 const mockTimelineView = vi.fn<(props: TimelineViewProps) => null>(() => null)
 vi.mock('./timeline/TimelineView.js', () => ({
@@ -710,11 +712,16 @@ describe('WorkshopScreen T6 — wiring', () => {
     // TopBar AI restructure button disabled + shows spinner label.
     const restructureBtn = screen.getByText('AI 思考中...') as HTMLButtonElement
     expect(restructureBtn.disabled).toBe(true)
-    // A running spinner is surfaced (non-cold-start mode).
-    expect(screen.getByText('AI 正在生成提案...')).toBeTruthy()
+    // Fix 3 — the bottom "AI 正在生成提案..." spinner row was removed; abort now
+    // lives in-place on the running spinners (chapter add-slot / volume header /
+    // restructure). The bottom row must NOT render anymore (it pushed the
+    // scrollbar up and was tucked in the corner).
+    expect(screen.queryByText('AI 正在生成提案...')).toBeNull()
+    // The abort affordance is instead threaded into TimelineView as onAbort.
+    const lastCall = mockTimelineView.mock.calls.at(-1)?.[0]
+    expect(typeof lastCall?.onAbort).toBe('function')
     // TimelineView should NOT receive AI trigger props while running
     // (they're stripped to hide the buttons).
-    const lastCall = mockTimelineView.mock.calls.at(-1)?.[0]
     expect(lastCall?.onExpandVolumeWithAI).toBeUndefined()
     expect(lastCall?.onAddChapterAI).toBeUndefined()
   })

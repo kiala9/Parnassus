@@ -31,6 +31,14 @@ interface WorkshopTopBarProps {
    */
   readonly restructureRunning?: boolean
   /**
+   * Fix 3: abort the in-flight restructure run. Since the bottom AiSpinner
+   * (the old global abort) was removed, restructure runs need their own
+   * abort affordance. When wired AND restructureRunning, a small 「中止」
+   * sits next to the 结构重组中… label and calls this handler
+   * (= outlinerRun.cancelRun).
+   */
+  readonly onAbortRestructure?: () => void
+  /**
    * Optional confirmation prompt invoked when the user is about to lose
    * unsaved edits. Defaults to window.confirm; tests can inject a stub
    * so the assertion path stays deterministic.
@@ -54,6 +62,7 @@ export function WorkshopTopBar({
   onRestructureAI,
   aiRunning,
   restructureRunning,
+  onAbortRestructure,
   confirmDiscard,
 }: WorkshopTopBarProps) {
   const { state, dispatch } = useWorkshop()
@@ -126,6 +135,19 @@ export function WorkshopTopBar({
               'AI 建议重组'
             )}
           </button>
+          {/* Fix 3: restructure runs stay abortable now that the bottom
+              global AiSpinner is gone — a small 中止 sits next to the
+              running label and calls outlinerRun.cancelRun. */}
+          {restructureRunning && onAbortRestructure && (
+            <button
+              type="button"
+              className="ow-topbar-abort"
+              onClick={onAbortRestructure}
+              title="中止重组"
+            >
+              中止
+            </button>
+          )}
           {confirmRestructure && !aiRunning && (
             <div className="ow-ai-confirm" role="dialog" aria-label="确认 AI 重排">
               <div className="ow-ai-confirm-title">让 AI 重排整卷大纲？</div>

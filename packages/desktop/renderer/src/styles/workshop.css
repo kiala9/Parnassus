@@ -120,7 +120,23 @@
   background: var(--brand-soft);
 }
 
-.ow-ai-wrap { position: relative; }
+.ow-ai-wrap { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+
+/* Fix 3: restructure abort — a small 中止 sits next to the 结构重组中… label
+   in the top bar (the bottom global AiSpinner that used to abort is gone). */
+.ow-topbar-abort {
+  font: 500 11px/1 var(--font-sans);
+  color: var(--accent-red);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--accent-red) 32%, var(--border-default));
+  border-radius: var(--r-pill);
+  padding: 5px 11px;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.ow-topbar-abort:hover {
+  background: color-mix(in srgb, var(--accent-red) 12%, transparent);
+}
 
 .ow-ai-confirm {
   position: absolute;
@@ -397,13 +413,17 @@
   gap: 6px;
   flex-shrink: 0;
 }
+/* Fix 2: pill radius so the inner action harmonizes with the capsule banner
+   (border-radius:var(--r-pill)) instead of fighting it with a square corner. */
 .ow-pb-review-go {
+  display: inline-flex;
+  align-items: center;
   font: 600 12px/1 var(--font-sans);
   color: var(--brand);
   background: var(--brand-soft);
   border: 1px solid var(--brand-border);
-  border-radius: var(--r-sm);
-  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  padding: 5px 12px;
   cursor: pointer;
   transition: background var(--t-fast) var(--ease);
 }
@@ -418,6 +438,9 @@
   transition: color var(--t-fast) var(--ease);
 }
 .ow-pb-dismiss:hover { color: var(--text-1); }
+/* Fix 2: pill radius — same capsule-harmonizing treatment as .ow-pb-review-go,
+   keeping the green undo color. The depleting ring (.ow-pb-cd) sits inside as
+   a round badge, so a pill outer shape reads cleanly. */
 .ow-pb-undo {
   display: flex;
   align-items: center;
@@ -426,8 +449,8 @@
   color: var(--accent-green);
   background: color-mix(in srgb, var(--accent-green) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent-green) 38%, transparent);
-  border-radius: var(--r-sm);
-  padding: 5px 10px;
+  border-radius: var(--r-pill);
+  padding: 5px 12px 5px 7px;
   cursor: pointer;
   transition: background var(--t-fast) var(--ease);
 }
@@ -899,6 +922,59 @@
   border-color: var(--brand-border);
   color: var(--brand);
   background: var(--brand-soft);
+}
+
+/* Fix 3: in-place abort popup. The running spinners (add-slot, volume header)
+   keep the 中止 button in the DOM (testable) but reveal it only on hover, so
+   the abort is unobtrusive yet within reach without travelling to a corner. */
+.ow-run-abort {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 30px);
+  transform: translateX(-50%) translateY(-3px);
+  white-space: nowrap;
+  font: 500 10.5px/1 var(--font-sans);
+  color: var(--accent-red);
+  background: var(--color-overlay);
+  border: 1px solid color-mix(in srgb, var(--accent-red) 32%, var(--border-default));
+  border-radius: var(--r-pill);
+  padding: 4px 11px;
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.ow-run-abort:hover {
+  background: color-mix(in srgb, var(--accent-red) 14%, var(--color-overlay));
+}
+/* Reveal on hover of the running node (add-slot core or volume header). A
+   hover bridge keeps the cursor inside the hover zone while travelling down
+   to the popup. */
+.ow-add-node-running:hover .ow-run-abort,
+.ow-run-abort:hover {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+.ow-run-abort::before {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 12px;
+}
+/* Volume-header running abort: the header is a row, so reveal on header hover
+   and anchor the popup just under the running action. */
+.ow-vol-header-actions-running { position: relative; }
+.ow-vol-header-actions-running .ow-run-abort {
+  left: auto;
+  right: 0;
+  top: calc(100% + 6px);
+  transform: translateY(-3px);
+}
+.ow-vol-header:hover .ow-vol-header-actions-running .ow-run-abort,
+.ow-vol-header-actions-running .ow-run-abort:hover {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
 }
 
 /* ── AddChapterNode (unified hover node) ── */

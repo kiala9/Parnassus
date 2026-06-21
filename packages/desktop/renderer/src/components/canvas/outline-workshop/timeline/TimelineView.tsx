@@ -66,6 +66,14 @@ interface TimelineViewProps {
   readonly volumeRunningId?: string | null
   readonly volumeRunningLabel?: string
   /**
+   * Fix 3: abort the in-flight run (= outlinerRun.cancelRun). Threaded to
+   * whichever in-place spinner is live — the running add-slot
+   * (chapter-create) and the running VolumeHeader (volume-expand) expose a
+   * hover-revealed 「中止」 wired to this. Optional + hide-on-undef: absent →
+   * no abort affordance renders.
+   */
+  readonly onAbort?: () => void
+  /**
    * Click on a ghost opens the StagedReviewPanel for that proposal.
    * The parent (WorkshopScreen) owns the panel open state via
    * activeProposalId; TimelineView just forwards which proposal was
@@ -154,6 +162,7 @@ export function TimelineView({
   addChapterRunningLabel,
   volumeRunningId,
   volumeRunningLabel,
+  onAbort,
   onOpenReview,
   onPurgeChapter,
   confirmDiscard,
@@ -431,6 +440,7 @@ export function TimelineView({
               width={220}
               running={volumeRunningId === vol.volumeId}
               {...(onExpandVolumeWithAI ? { onExpandWithAI: onExpandVolumeWithAI } : {})}
+              {...(volumeRunningId === vol.volumeId && onAbort ? { onAbort } : {})}
             />
           )
         })}
@@ -442,6 +452,7 @@ export function TimelineView({
           {...(addChapterRunningLabel ? { runningLabel: addChapterRunningLabel } : {})}
           {...(onAddChapter ? { onAddManual: onAddChapter } : {})}
           {...(onAddChapterAI ? { onAddAI: onAddChapterAI } : {})}
+          {...(addChapterRunning === true && onAbort ? { onAbort } : {})}
         />
 
         {

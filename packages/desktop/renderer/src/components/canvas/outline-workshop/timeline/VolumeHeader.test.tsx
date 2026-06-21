@@ -51,4 +51,29 @@ describe('VolumeHeader', () => {
     expect(container.querySelector('.ow-ai-spinner-dot')).toBeNull()
     expect(getByText('AI 展开本卷')).toBeTruthy()
   })
+
+  // Fix 3 — running spinner gets a hover-revealed 中止 abort that calls onAbort.
+  it('renders a 中止 abort control while running when onAbort is wired and calls it once', () => {
+    const onAbort = vi.fn()
+    const { getByText } = render(
+      <VolumeHeader volume={vol} chapterCount={1} x={100} y={10} width={220} running onAbort={onAbort} />,
+    )
+    const abort = getByText('中止')
+    fireEvent.click(abort)
+    expect(onAbort).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not render the abort control while running when no onAbort is wired', () => {
+    const { queryByText } = render(
+      <VolumeHeader volume={vol} chapterCount={1} x={100} y={10} width={220} running />,
+    )
+    expect(queryByText('中止')).toBeNull()
+  })
+
+  it('does not render the abort control when not running even if onAbort is wired', () => {
+    const { queryByText } = render(
+      <VolumeHeader volume={vol} chapterCount={1} x={100} y={10} width={220} onExpandWithAI={vi.fn()} onAbort={vi.fn()} />,
+    )
+    expect(queryByText('中止')).toBeNull()
+  })
 })

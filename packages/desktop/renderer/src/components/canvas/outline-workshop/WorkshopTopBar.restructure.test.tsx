@@ -32,4 +32,33 @@ describe('WorkshopTopBar — restructure confirm + no mode', () => {
     fireEvent.click(getByText('取消'))
     expect(onRestructureAI).not.toHaveBeenCalled()
   })
+
+  // Fix 3 — while a restructure run is live, a 中止 abort sits next to the
+  // 结构重组中… label and calls onAbortRestructure.
+  it('restructure-running shows a 中止 abort wired to onAbortRestructure', () => {
+    const onAbortRestructure = vi.fn()
+    const { getByText } = render(
+      <WorkshopProvider>
+        <WorkshopTopBar
+          bookTitle="B"
+          onRestructureAI={vi.fn()}
+          aiRunning
+          restructureRunning
+          onAbortRestructure={onAbortRestructure}
+        />
+      </WorkshopProvider>,
+    )
+    expect(getByText('结构重组中…')).toBeTruthy()
+    fireEvent.click(getByText('中止'))
+    expect(onAbortRestructure).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not render the 中止 abort when not restructure-running', () => {
+    const { queryByText } = render(
+      <WorkshopProvider>
+        <WorkshopTopBar bookTitle="B" onRestructureAI={vi.fn()} onAbortRestructure={vi.fn()} />
+      </WorkshopProvider>,
+    )
+    expect(queryByText('中止')).toBeNull()
+  })
 })

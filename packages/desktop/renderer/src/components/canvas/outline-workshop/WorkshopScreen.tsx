@@ -8,7 +8,6 @@ import { AdvisoryChips } from './AdvisoryChips.js'
 import { ScratchpadDrawer } from './scratchpad/ScratchpadDrawer.js'
 import { SeedPanel } from './SeedPanel.js'
 import { StagedReviewPanel, type ApplyState } from './StagedReviewPanel.js'
-import { AiSpinner } from './timeline/AiSpinner.js'
 import { DraftGuardConfirm } from './DraftGuardConfirm.js'
 import { NewVolumeGuardModal } from './NewVolumeGuardModal.js'
 import { PurgeConfirmModal } from './PurgeConfirmModal.js'
@@ -679,6 +678,11 @@ function WorkshopContent({
           onRestructureAI: handleRestructureAI,
           aiRunning: outlinerRun.isRunning,
           restructureRunning,
+          // Fix 3: restructure stays abortable now that the bottom global
+          // AiSpinner (the old only-abort) is gone. cancelRun aborts the
+          // active run; the top bar only surfaces the 中止 while
+          // restructureRunning is true.
+          onAbortRestructure: outlinerRun.cancelRun,
         }
       : {}),
   }
@@ -763,7 +767,10 @@ function WorkshopContent({
           // second run can't be started. The D#15 spinner indicators
           // (addChapterRunning / volumeRunningId / *Label) are passed
           // independently of that drop so the triggering button keeps
-          // spinning while its own run runs.
+          // spinning while its own run runs. Fix 3: onAbort (=cancelRun) is
+          // only wired while a run is live so the idle timeline carries no
+          // dead handler; TimelineView forwards it to whichever in-place
+          // spinner is running.
           <TimelineView
             key={bookId}
             doc={doc}
@@ -783,6 +790,7 @@ function WorkshopContent({
             {...(volumeRunningId && activeRun?.label
               ? { volumeRunningLabel: activeRun.label }
               : {})}
+            {...(outlinerRun.isRunning ? { onAbort: outlinerRun.cancelRun } : {})}
           />
         )}
         {state.view === 'kanban' && <KanbanView doc={doc} />}
@@ -800,13 +808,32 @@ function WorkshopContent({
             onSettled={(applyState) => handleSettled(activeProposal, applyState)}
           />
         )}
+        {/* Fix 1: settled banner mounts INSIDE the canvas deck (.ow-view-deck
+            is position:relative), so .ow-proposal-banner's top:12px resolves
+            against the canvas top — the SAME top-center slot as the
+            review/vexpand banner (rendered in .ow-tl-wrap, also flex:1 inside
+            this deck). Mounting it at the .ow-screen root made top:12px resolve
+            against the window, overlapping the title bar + chip row. */}
+        {settledBanner && (() => {
+          const ctx = settledContext(settledBanner.proposal)
+          return (
+            <ProposalBanner
+              state="settled"
+              mode={settledBanner.proposal.mode}
+              message={settledMessage(settledBanner.proposal, doc.nodes)}
+              {...(ctx ? { context: ctx } : {})}
+              countdown={settledBanner.countdown}
+              undoing={settledUndoing}
+              onUndo={() => void handleSettledUndo()}
+            />
+          )
+        })()}
       </div>
-      {/* Running indicator (non-cold-start modes). SeedPanel shows its
-          own spinner; for volume-expand/single-chapter/restructure a
-          top-level spinner surfaces the running state. */}
-      {outlinerRun.isRunning && !rootEmpty && (
-        <AiSpinner label="AI 正在生成提案..." onCancel={outlinerRun.cancelRun} />
-      )}
+      {/* Fix 3: the bottom "AI 正在生成提案..." AiSpinner was removed. Its abort
+          now lives in-place on each run's running spinner (add-slot /
+          VolumeHeader / restructure top-bar). Removing the bottom row also
+          stops it pushing the scrollbar up. SeedPanel keeps its own cold-start
+          AiSpinner. */}
       <ScratchpadDrawer notes={notes} onNotesChange={setNotes} loading={scratchpadLoading} bookId={bookId} />
       {draftGuard && (
         <DraftGuardConfirm
@@ -832,20 +859,6 @@ function WorkshopContent({
           onCancel={() => setPurgeTarget(null)}
         />
       )}
-      {settledBanner && (() => {
-        const ctx = settledContext(settledBanner.proposal)
-        return (
-          <ProposalBanner
-            state="settled"
-            mode={settledBanner.proposal.mode}
-            message={settledMessage(settledBanner.proposal, doc.nodes)}
-            {...(ctx ? { context: ctx } : {})}
-            countdown={settledBanner.countdown}
-            undoing={settledUndoing}
-            onUndo={() => void handleSettledUndo()}
-          />
-        )
-      })()}
     </div>
   )
 }

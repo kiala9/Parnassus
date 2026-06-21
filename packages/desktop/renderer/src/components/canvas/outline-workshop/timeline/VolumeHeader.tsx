@@ -15,9 +15,16 @@ interface VolumeHeaderProps {
    * 'volume-expand' && run.volumeId === volume.id).
    */
   readonly running?: boolean
+  /**
+   * Fix 3: abort the in-flight volume-expand run. When wired, the running
+   * expand button exposes a hover-revealed 「中止」 popup that calls this
+   * handler (= outlinerRun.cancelRun). The button stays in the DOM while
+   * running so it's unit-testable; CSS reveals it on hover only.
+   */
+  readonly onAbort?: () => void
 }
 
-export function VolumeHeader({ volume, chapterCount, x, y, width, onExpandWithAI, running }: VolumeHeaderProps) {
+export function VolumeHeader({ volume, chapterCount, x, y, width, onExpandWithAI, running, onAbort }: VolumeHeaderProps) {
   // Volume expansion state (set by AI 展开本卷): a 'complete' volume is fully
   // outlined — show a neutral 已展开 chip and drop the expand action (its
   // timeline divider is the 休止符). Everything else (expanding / unset)
@@ -42,6 +49,16 @@ export function VolumeHeader({ volume, chapterCount, x, y, width, onExpandWithAI
             <span className="ow-ai-spinner-dot" aria-hidden="true" />
             {`${title}展开中…`}
           </span>
+          {onAbort && (
+            <button
+              type="button"
+              className="ow-run-abort"
+              onClick={onAbort}
+              title="中止展开"
+            >
+              中止
+            </button>
+          )}
         </div>
       )}
       {onExpandWithAI && !complete && !running && (

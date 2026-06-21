@@ -12,9 +12,16 @@ interface AddChapterNodeProps {
    */
   readonly running?: boolean
   readonly runningLabel?: string
+  /**
+   * Fix 3: abort the in-flight chapter-create run. When wired, the running
+   * add-slot exposes a hover-revealed 「中止」 popup that calls this handler
+   * (= outlinerRun.cancelRun). The button is always in the DOM while running
+   * so it stays unit-testable; CSS reveals it on hover only.
+   */
+  readonly onAbort?: () => void
 }
 
-export function AddChapterNode({ x, y, onAddManual, onAddAI, running, runningLabel }: AddChapterNodeProps) {
+export function AddChapterNode({ x, y, onAddManual, onAddAI, running, runningLabel, onAbort }: AddChapterNodeProps) {
   // Running takes priority: WorkshopScreen drops the add handlers during a
   // run (one-run-at-a-time disable), so the spinner branch must render even
   // when no onAddManual/onAddAI is wired — otherwise the spinning add-slot
@@ -32,6 +39,16 @@ export function AddChapterNode({ x, y, onAddManual, onAddAI, running, runningLab
           <span className="ow-add-run-label" role="status" aria-live="polite">
             {runningLabel}
           </span>
+        )}
+        {onAbort && (
+          <button
+            type="button"
+            className="ow-run-abort"
+            onClick={onAbort}
+            title="中止生成"
+          >
+            中止
+          </button>
         )}
       </div>
     )
