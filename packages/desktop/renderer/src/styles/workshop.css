@@ -2401,3 +2401,32 @@ button.ow-ai-spinner:hover {
 @media (prefers-reduced-motion: reduce) {
   .ow-cascade-badge:hover { transform: none; }
 }
+
+/* ── Unified on-timeline run spinner (volume-expand + chapter-create) ──
+   Visual = spec mockup .runcore. Node-core on the spine + halo breath +
+   floating label pill + hover abort (reuses .ow-run-abort). */
+.ow-run-spinner { z-index: 6; display: flex; flex-direction: column; align-items: center; }
+.ow-run-spinner-core {
+  width: 34px; height: 34px; border-radius: 50%;
+  background: var(--color-panel); border: 1px solid var(--brand-border);
+  box-shadow: 0 0 0 4px var(--brand-soft), var(--shadow-md);
+  display: grid; place-items: center; position: relative;
+}
+.ow-run-spinner-core::after {
+  content: ''; position: absolute; inset: -4px; border-radius: 50%;
+  border: 1px solid var(--brand-border); opacity: .5;
+  animation: ow-run-halo 1.8s ease-in-out infinite;
+}
+.ow-run-spinner-label {
+  margin-top: 9px; white-space: nowrap;
+  font: 500 11px/1 var(--font-sans); color: var(--brand); letter-spacing: .2px;
+  background: var(--color-panel); border: 1px solid var(--brand-border);
+  border-radius: var(--r-pill); padding: 4px 11px; box-shadow: var(--shadow-md);
+}
+@keyframes ow-run-halo { 0%, 100% { transform: scale(1); opacity: .5 } 50% { transform: scale(1.18); opacity: 0 } }
+@media (prefers-reduced-motion: reduce) { .ow-run-spinner-core::after { animation: none; opacity: .3 } }
+/* 复用既有通用 .ow-run-abort（base 是 opacity:0/pointer-events:none），但它必须靠
+   父容器 hover 才显形 —— 既有的 reveal 规则只绑旧的 running 容器，本新组件必须
+   自带 reveal，否则中止按钮永不出现（与 --panel-2 同类的"静默失效"坑）。 */
+.ow-run-spinner .ow-run-abort { top: calc(100% + 8px); }
+.ow-run-spinner:hover .ow-run-abort { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
