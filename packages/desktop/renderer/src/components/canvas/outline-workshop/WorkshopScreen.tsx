@@ -10,6 +10,7 @@ import { SeedPanel } from './SeedPanel.js'
 import { StagedReviewPanel, type ApplyState } from './StagedReviewPanel.js'
 import { DraftGuardConfirm } from './DraftGuardConfirm.js'
 import { NewVolumeGuardModal } from './NewVolumeGuardModal.js'
+import { BudgetPanel } from './BudgetPanel.js'
 import { PurgeConfirmModal } from './PurgeConfirmModal.js'
 import { ProposalBanner } from './ProposalBanner.js'
 import { deriveAdvisoryChips, type AdvisoryChip } from './derive-node-state.js'
@@ -258,6 +259,18 @@ function WorkshopContent({
   // uniform with the other hide-on-undef buttons), the trigger stays
   // absent. Running state disables + spinners (N2); capability-missing
   // hides (no handler passed to the child component).
+  // Ship 3: budget panel state. handleExpandVolumeWithAI opens this panel
+  // instead of startRun directly; handleConfirmExpand does the real run
+  // with expectedChapterCount + targetChapterCount.
+  const [budgetPanel, setBudgetPanel] = useState<{
+    volumeId: string
+    volumeTitle: string
+    currentCount: number
+    existingChapters: ReadonlyArray<{ title: string; summary: string; written: boolean }>
+    existingSiblingTitles: string[]
+    targetChapterCount?: number
+  } | null>(null)
+
   const handleExpandVolumeWithAI = useCallback(
     (volumeId: string) => {
       if (!doc) return
@@ -281,22 +294,46 @@ function WorkshopContent({
         .map((cid) => doc.nodes[cid])
         .filter((n): n is OutlineNode => n?.type === 'volume' && n.id !== volumeId)
         .map((n) => n.title)
+      // Ship 3: don't startRun directly — open the budget panel so the
+      // author sets the expected chapter count for this batch (and sees
+      // the two-stage over-15 warning). handleConfirmExpand does the
+      // actual startRun with expectedChapterCount + targetChapterCount.
+      setBudgetPanel({
+        volumeId,
+        volumeTitle: volume.title,
+        currentCount: existingChapters.length,
+        existingChapters,
+        existingSiblingTitles,
+        ...(volume.targetChapterCount !== undefined
+          ? { targetChapterCount: volume.targetChapterCount }
+          : {}),
+      })
+    },
+    [doc],
+  )
+
+  const handleConfirmExpand = useCallback(
+    (expectedChapterCount: number) => {
+      if (!budgetPanel || !doc) return
+      const { volumeId, volumeTitle, existingChapters, existingSiblingTitles, targetChapterCount } = budgetPanel
       // D#15: record this run BEFORE startRun so the volume's expand button
       // spins in place (label 「{卷名}展开中…」) the moment isRunning flips.
       activeRunRef.current = {
         mode: 'volume-expand',
         volumeId,
-        label: `${volume.title}展开中…`,
+        label: `${volumeTitle}展开中…`,
       }
       outlinerRun.startRun('volume-expand', {
         volumeId,
-        volumeTitle: volume.title,
+        volumeTitle,
         existingSiblingTitles,
         existingChapters,
-        bookBibleSummary: '', // filled by IPC layer from book metadata
+        bookBibleSummary: '',
+        expectedChapterCount,
+        ...(targetChapterCount !== undefined ? { targetChapterCount } : {}),
       })
     },
-    [doc, outlinerRun],
+    [budgetPanel, doc, outlinerRun],
   )
 
   const handleEditTarget = useCallback(async (volumeId: string, next: number) => {
@@ -871,6 +908,20 @@ function WorkshopContent({
           emptyVolumeTitles={purgeTarget.emptyVolumeTitles}
           onConfirm={() => void handleConfirmPurge()}
           onCancel={() => setPurgeTarget(null)}
+        />
+      )}
+      {budgetPanel && (
+        <BudgetPanel
+          volumeTitle={budgetPanel.volumeTitle}
+          currentCount={budgetPanel.currentCount}
+          {...(budgetPanel.targetChapterCount !== undefined
+            ? { targetChapterCount: budgetPanel.targetChapterCount }
+            : {})}
+          onConfirm={(n) => {
+            handleConfirmExpand(n)
+            setBudgetPanel(null)
+          }}
+          onCancel={() => setBudgetPanel(null)}
         />
       )}
     </div>

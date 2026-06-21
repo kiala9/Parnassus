@@ -453,6 +453,8 @@ describe('WorkshopScreen T6 — wiring', () => {
     act(() => {
       lastCall?.onExpandVolumeWithAI?.('vol1')
     })
+    // Ship 3: expand opens a budget panel; confirm it to trigger startRun.
+    fireEvent.click(screen.getByRole('button', { name: /开始展开/ }))
     const call = startRun.mock.calls[0] as [
       string,
       { existingChapters: Array<{ title: string; summary: string; written: boolean }> },

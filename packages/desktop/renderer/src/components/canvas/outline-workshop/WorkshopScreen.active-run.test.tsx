@@ -8,7 +8,7 @@
 // mocked-WorkshopTopBar prop boundary that the correct trigger — and only
 // that trigger — reports running while useOutlinerRun.isRunning is true.
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, act } from '@testing-library/react'
+import { render, cleanup, act, fireEvent, screen } from '@testing-library/react'
 import { WorkshopScreen } from './WorkshopScreen.js'
 import type {
   OutlineDocument,
@@ -262,6 +262,9 @@ describe('D#15 — which trigger spins during its own run', () => {
     act(() => {
       lastTimelineProps()?.onExpandVolumeWithAI?.('vol2')
     })
+    // Ship 3: expand opens a budget panel; confirm it to trigger startRun
+    // (which sets activeRunRef synchronously).
+    fireEvent.click(screen.getByRole('button', { name: /开始展开/ }))
     mockUseOutlinerRun.mockReturnValue({ ...handlers, isRunning: true, runId: 'run-1' })
     rerender(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
 
