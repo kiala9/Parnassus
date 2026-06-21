@@ -296,6 +296,73 @@ describe("OutlinerAgent.buildUserMessage", () => {
     expect(parsed.volumeComplete).toBe(false);
   });
 
+  it("volume-expand injects chapter budget when target + expected provided", () => {
+    const input: OutlinerInput = {
+      mode: "volume-expand",
+      context: {
+        volumeId: "vol-1",
+        volumeTitle: "第三卷",
+        existingSiblingTitles: [],
+        existingChapters: [{ title: "第12章", summary: "卷初", written: false }],
+        bookBibleSummary: "玄幻",
+        targetChapterCount: 60,
+        expectedChapterCount: 12,
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).toMatch(/目标章数[：:]\s*60/);
+    expect(msg).toMatch(/本次.{0,10}12\s*章|约\s*12\s*章/);
+    expect(msg).toMatch(/未达.{0,6}目标.{0,12}不.{0,6}(提前)?收|不.{0,4}提前.{0,4}收束/);
+    expect(msg).toMatch(/(且|并|，).{0,6}(累计|已).{0,4}达.{0,6}目标|未达目标.{0,12}(必须|仍).{0,6}补|优先.{0,16}留空/);
+  });
+
+  it("volume-expand volumeComplete instruction is target-aware when target provided", () => {
+    const input: OutlinerInput = {
+      mode: "volume-expand",
+      context: {
+        volumeId: "vol-1",
+        volumeTitle: "第三卷",
+        existingSiblingTitles: [],
+        existingChapters: [{ title: "第12章", summary: "卷初", written: false }],
+        bookBibleSummary: "玄幻",
+        targetChapterCount: 60,
+        expectedChapterCount: 12,
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).toContain("volumeComplete");
+    expect(msg).toMatch(/(≥|大于等于|达到|不少于).{0,10}目标|目标章数.{0,8}(才|时).{0,4}true/);
+  });
+
+  it("volume-expand falls back to AI self-judgement when target absent (degradation)", () => {
+    const input: OutlinerInput = {
+      mode: "volume-expand",
+      context: {
+        volumeId: "vol-1",
+        volumeTitle: "第三卷",
+        existingSiblingTitles: [],
+        existingChapters: [{ title: "第1章", summary: "开端", written: true }],
+        bookBibleSummary: "玄幻",
+      },
+      outlineSnapshot: createEmptyOutlineDocument("book-1", "Test"),
+    };
+
+    const msg = messageBuilder.buildUserMessage(input, stubCtx);
+
+    expect(msg).not.toContain("本卷章数预算");
+    expect(msg).not.toContain("目标章数");
+    expect(msg).not.toMatch(/未达.{0,6}目标.{0,12}不(提前)?收/);
+    expect(msg).toContain("10-30 章");
+    expect(msg).toContain("volumeComplete");
+    expect(msg).toContain("卷内四要素");
+  });
+
   it("volume-expand message handles an empty volume (no existing chapters)", () => {
     const input: OutlinerInput = {
       mode: "volume-expand",

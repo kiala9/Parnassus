@@ -38,6 +38,8 @@ export interface VolumeExpandContext {
     readonly written: boolean;
   }>;
   readonly bookBibleSummary: string;
+  readonly targetChapterCount?: number;
+  readonly expectedChapterCount?: number;
 }
 
 export interface SingleChapterContext {
@@ -185,6 +187,7 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
 
   private buildVolumeExpandMessage(ctx: VolumeExpandContext, doc: OutlineDocument): string {
     void doc;
+    const hasTarget = ctx.targetChapterCount !== undefined;
     const lines: string[] = [
       `## 卷展开：为「${ctx.volumeTitle}」生成章节`,
       "",
@@ -206,14 +209,34 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       "",
       "### 书籍设定摘要",
       ctx.bookBibleSummary,
+      ...(hasTarget
+        ? [
+            "",
+            "### 本卷章数预算",
+            `- 本卷目标章数：${ctx.targetChapterCount} 章`,
+            `- 已有章数：${ctx.existingChapters.length} 章`,
+            ...(ctx.expectedChapterCount !== undefined
+              ? [`- 本次预计新增：约 ${ctx.expectedChapterCount} 章`]
+              : []),
+            "- **未达目标不提前收束卷尾**：只要「已有 + 本次新增 < 本卷目标」，本批只产出卷中推进章（建立 / 升级 / 转折），**不得写卷尾收束章**；未达目标的收束留到后续展开批次。",
+            "- **本条优先于上方「叙事弧完整即 items 留空」判定**：未达目标时即使本卷叙事弧看似已完整，也必须继续补章、不得 items 留空。",
+            ...(ctx.expectedChapterCount !== undefined
+              ? [`- 本次只需产出约 ${ctx.expectedChapterCount} 章，不必一次写满整卷。`]
+              : []),
+          ]
+        : []),
       "",
       "### 章节设计要求",
       `所有章节的 parentId 应设为：\`${ctx.volumeId}\``,
       "",
       "- **只生成本卷尚缺的后续章节**：新章必须承接上面「本卷已有章节」的最后一章之后，**绝不重新生成卷首章或任何已存在的章节**",
-      "- 若本卷已有章节已构成完整叙事弧，items 数组留空，并在 rationale 说明判断依据",
+      ...(hasTarget
+        ? ["- 若本卷已有章节已构成完整叙事弧 **且累计已达本卷目标章数**，items 留空；未达目标时即使弧线看似完整也必须继续补章"]
+        : ["- 若本卷已有章节已构成完整叙事弧，items 数组留空，并在 rationale 说明判断依据"]),
       "- 本章节序列应与已有章节合起来构成卷内完整叙事弧（建立 → 升级 → 转折 → 高潮 → 回落），不是随机章节列表",
-      "- 数量：补足到本卷建议 10-30 章（已写章计入；首尾卷可偏短，中卷可偏长）",
+      ...(hasTarget
+        ? [`- 数量：按上面「本卷章数预算」，本次约 ${ctx.expectedChapterCount ?? "若干"} 章`]
+        : ["- 数量：补足到本卷建议 10-30 章（已写章计入；首尾卷可偏短，中卷可偏长）"]),
       "- 首章（若本卷尚无章节）须承接上一卷尾章的情节线；尾章必须埋入下一卷的钩子",
       "- 每章 synopsis.summary 1-2 句，synopsis.beats 4-6 个（必须含 conflict）",
       "- 最后 3 章保留弹性：可只给 premise，无详细 beats（标注为占位章）",
@@ -227,7 +250,9 @@ export class OutlinerAgent extends BaseAgent<OutlinerInput, DraftProposal> {
       "### 输出要求",
       "请输出一组 create 类型的章 item，patch.type 设为 \"chapter\"。",
       "每章 patch 包含：title、parentId（= 上述 volumeId）、synopsis.summary、synopsis.beats。",
-      "请在 JSON 根级附加 volumeComplete 布尔值：对照卷规划，加上本次提议章节后本卷是否已展开完整；若还应继续补章则 false。",
+      ...(hasTarget
+        ? [`请在 JSON 根级附加 volumeComplete 布尔值：仅当「已有章数（${ctx.existingChapters.length}）+ 本次实际提议章数（= 你本次 items 数组长度）≥ 本卷目标章数（${ctx.targetChapterCount}）」时置 true；未达目标一律 false（即便本批叙事看似已收束）。`]
+        : ["请在 JSON 根级附加 volumeComplete 布尔值：对照卷规划，加上本次提议章节后本卷是否已展开完整；若还应继续补章则 false。"]),
       "在 rationale 中说明：本卷的叙事诉求 + 核心阻碍设计 + 四要素在哪些章体现。",
     ];
     return lines.join("\n");
