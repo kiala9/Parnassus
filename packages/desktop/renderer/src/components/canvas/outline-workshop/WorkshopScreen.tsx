@@ -235,9 +235,14 @@ function WorkshopContent({
   // button. Creates a fresh volume under root via the preload IPC
   // (createNode), then starts a chapter-create run anchored on the new
   // volume. The new volume's title defaults to「第N卷」where N is the
-  // new volume count. neighborSummaries is empty (new volume has no
-  // sibling chapters). chapterNumber is the caller-computed next number.
-  const handleStartNewVolume = useCallback(async (chapterNumber: number) => {
+  // new volume count. neighborSummaries carries the document-order last
+  // chapter (the previous volume's last chapter) so the new volume's
+  // opening chapter keeps cross-volume continuity instead of being told
+  // "前序章摘要缺失". chapterNumber is the caller-computed next number.
+  const handleStartNewVolume = useCallback(async (
+    chapterNumber: number,
+    neighborSummaries: ReadonlyArray<{ chapter: number; title: string; summary: string }>,
+  ) => {
     if (!doc) return
     const root = doc.nodes[doc.rootId]
     if (!root) return
@@ -274,7 +279,7 @@ function WorkshopContent({
     outlinerRun.startRun('chapter-create', {
       parentId: newVolId,
       chapterNumber,
-      neighborSummaries: [],
+      neighborSummaries,
       bookBibleSummary: '',
     })
   }, [doc, bookId, outlinerRun])
@@ -330,17 +335,21 @@ function WorkshopContent({
       : doc.rootId
     const parentId = last?.parentId ?? fallbackParentId
     const chapterNumber = Math.max(chapters.length, maxPc) + 1
+    // Document-order last chapter as the neighbour summary. For a same-volume
+    // run this is the previous chapter; for a new-volume run it is the
+    // previous volume's last chapter (cross-volume continuity).
+    const neighborSummaries = last
+      ? [{
+          chapter: last.node.pipelineChapter ?? chapterNumber - 1,
+          title: last.node.title,
+          summary: nodeSummaryText(last.node),
+        }]
+      : []
     const actuallyStartRun = () => {
       outlinerRun.startRun('chapter-create', {
         parentId,
         chapterNumber,
-        neighborSummaries: last
-          ? [{
-              chapter: last.node.pipelineChapter ?? chapterNumber - 1,
-              title: last.node.title,
-              summary: nodeSummaryText(last.node),
-            }]
-          : [],
+        neighborSummaries,
         bookBibleSummary: '',
       })
     }
@@ -363,7 +372,7 @@ function WorkshopContent({
         },
         onNewVolume: () => {
           setNewVolumeGuard(null)
-          void handleStartNewVolume(chapterNumber)
+          void handleStartNewVolume(chapterNumber, neighborSummaries)
         },
       })
       return

@@ -170,7 +170,7 @@ function completeVolumeDoc(): OutlineDocument {
         updatedAt: now,
         expansion: 'complete',
       } as OutlineNode,
-      ch1: chapter('ch1', { title: '第1章', pipelineChapter: 1, reviewState: 'certified' }),
+      ch1: chapter('ch1', { title: '第1章', pipelineChapter: 1, reviewState: 'certified', summary: '第1章发生的事' }),
     },
   })
 }
@@ -363,7 +363,12 @@ describe('New-volume guard — handleAddChapterAI on complete last volume', () =
     ]
     expect(mode).toBe('chapter-create')
     expect(ctx.parentId).toBe('vol2')
-    expect(ctx.neighborSummaries).toEqual([])
+    // Cross-volume continuity: the new volume's opening chapter carries the
+    // document-order last chapter (the previous volume's last chapter) as its
+    // neighbour, so the outliner is not told "前序章摘要缺失".
+    expect(ctx.neighborSummaries).toEqual([
+      { chapter: 1, title: '第1章', summary: '第1章发生的事' },
+    ])
   })
 
   it('does NOT show the guard when last volume is expanding (undefined falls back to expanding)', () => {
