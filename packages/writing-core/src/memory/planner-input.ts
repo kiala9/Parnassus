@@ -1,17 +1,20 @@
 import type { RuntimeState } from "@muses/writing-contracts";
 import { buildPlannerContext, type PlannerContextSlots } from "./planner-context.js";
+import type { NarrativeReadModel } from "./read-model.js";
 
 const RANGE_CAP = 12;
 
 export interface BuildPlannerInputOpts {
   readonly brief?: string;
   readonly previousChapterExcerpt?: string;
+  readonly wordBudget?: number;
 }
 
 export interface PlannerInputLike extends PlannerContextSlots {
   readonly chapterNumber: number;
   readonly userContext?: string;
   readonly previousChapterExcerpt?: string;
+  readonly wordBudget?: number;
 }
 
 /** Parse "51" | "51-55" | "51–55" into chapter numbers. */
@@ -39,13 +42,17 @@ export function buildPlannerInput(
   state: RuntimeState,
   chapter: number,
   opts: BuildPlannerInputOpts = {},
+  readModel?: NarrativeReadModel,
 ): PlannerInputLike {
   return {
     chapterNumber: chapter,
-    ...buildPlannerContext(state, chapter),
+    ...buildPlannerContext(state, chapter, undefined, readModel),
     ...(opts.brief ? { userContext: opts.brief } : {}),
     ...(opts.previousChapterExcerpt
       ? { previousChapterExcerpt: opts.previousChapterExcerpt }
+      : {}),
+    ...(typeof opts.wordBudget === "number" && opts.wordBudget > 0
+      ? { wordBudget: opts.wordBudget }
       : {}),
   };
 }

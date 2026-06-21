@@ -1,6 +1,6 @@
 import type { ChapterTagLite } from '../../../../shared/ipc-contract'
 import { useBook } from '../../hooks/use-book'
-import { IconExternalLink, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
+import { IconBook, IconExternalLink, IconFileText, IconRevise, IconSidebarRight, IconSparkle, IconWorkflow } from '../icons'
 import { PipelinePhaseChip } from '../status/PipelinePhaseChip'
 import {
   BeginChapterButton,
@@ -17,6 +17,7 @@ export interface CanvasUtilityBarProps {
   onToggleRouting: () => void
   onBeginChapter: (chapter: number, tag: ChapterTagLite) => void
   runInFlight: boolean
+  runningChapter?: number | null | undefined
   hasBookBible: boolean
   /**
    * P2-8: re-enter the ArchitectWorkshop after final has been set, to swap
@@ -25,6 +26,21 @@ export interface CanvasUtilityBarProps {
    * bookBible once chapter > 0). Pass undefined to hide.
    */
   onReopenWorkshop?: () => void
+  /**
+   * P8-1: Open the outline-workshop (Timeline / Kanban surfaces for
+   * outline-driven authoring). Shown after bookBible is final.
+   */
+  onOpenOutlineWorkshop?: () => void
+  /**
+   * P8-3 S2: edit the finalized BookBible as live runtime state. Unlike
+   * ArchitectWorkshop re-entry, this remains available after chapter 1 starts.
+   */
+  onOpenLiveBibleEdit?: () => void
+  /**
+   * P8 bugfix B6: standalone Codex management surface. Scratchpad keeps its
+   * compact view, but authors need a primary create/edit/delete entry point.
+   */
+  onOpenCodex?: () => void
   stagedRuns?: ReadonlyArray<StagedChapterRun>
   onResumeStagedRun?: (chapter: number) => void
 }
@@ -38,8 +54,12 @@ export function CanvasUtilityBar({
   onToggleRouting,
   onBeginChapter,
   runInFlight,
+  runningChapter,
   hasBookBible,
   onReopenWorkshop,
+  onOpenOutlineWorkshop,
+  onOpenLiveBibleEdit,
+  onOpenCodex,
   stagedRuns,
   onResumeStagedRun,
 }: CanvasUtilityBarProps) {
@@ -74,10 +94,41 @@ export function CanvasUtilityBar({
             <span>重审设定稿</span>
           </button>
         )}
+        {onOpenOutlineWorkshop && hasBookBible && (
+          <button
+            className="util-btn"
+            onClick={onOpenOutlineWorkshop}
+            title="大纲工坊 — Timeline / Kanban"
+          >
+            <IconFileText size={13} />
+            <span>大纲工坊</span>
+          </button>
+        )}
+        {onOpenLiveBibleEdit && hasBookBible && (
+          <button
+            className="util-btn"
+            onClick={onOpenLiveBibleEdit}
+            title="编辑设定稿"
+          >
+            <IconRevise size={13} />
+            <span>编辑设定稿</span>
+          </button>
+        )}
+        {onOpenCodex && hasBookBible && (
+          <button
+            className="util-btn"
+            onClick={onOpenCodex}
+            title="管理秘典"
+          >
+            <IconBook size={13} />
+            <span>秘典</span>
+          </button>
+        )}
         <BeginChapterButton
           onBegin={onBeginChapter}
           disabled={!hasBookBible || runInFlight}
           pipelineRunning={runInFlight}
+          runningChapter={runningChapter}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onResumeStagedRun !== undefined ? { onResume: onResumeStagedRun } : {})}
           {...(!hasBookBible

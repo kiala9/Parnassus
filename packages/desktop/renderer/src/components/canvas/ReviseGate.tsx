@@ -19,6 +19,8 @@ export interface ReviseGateProps {
    * the common audit wins the race. Defaults to true (legacy: gate present).
    */
   continuityGatePending?: boolean
+  /** Background 小CA extraction/reconcile status for normal chapters. */
+  smallCa?: RendererEvents['event:revise-gate-pending']['smallCa']
   onResolve: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
   onOpenComments?: () => void
 }
@@ -42,6 +44,7 @@ export function ReviseGate({
   reviseIssues,
   continuitySettled = true,
   continuityGatePending = true,
+  smallCa,
   onResolve,
   onOpenComments,
 }: ReviseGateProps) {
@@ -96,6 +99,7 @@ export function ReviseGate({
   const worse =
     prev !== undefined &&
     (blockCount > prev.blockCount || auditReport.overallScore < prev.overallScore)
+  const smallCaPending = smallCa?.status === 'pending'
 
   return (
     <section className="rev-gate" aria-label="Revise decision">
@@ -215,7 +219,7 @@ export function ReviseGate({
           type="button"
           className="rev-btn rev-accept"
           onClick={() => onResolve('skip')}
-          disabled={!continuitySettled || !hydrated}
+          disabled={!continuitySettled || smallCaPending || !hydrated}
           aria-label="接受现稿"
         >
           <IconCheck size={15} />
@@ -226,11 +230,16 @@ export function ReviseGate({
             {continuityGatePending ? '请先处理上方连贯性' : '等待连续性审计返回…'}
           </p>
         )}
+        {smallCaPending && (
+          <p className="rev-continuity-hint is-waiting">
+            等待小CA完成…
+          </p>
+        )}
         <button
           type="button"
           className="rev-btn rev-run"
           onClick={() => onResolve('run', hasPicker ? Array.from(selected) : undefined)}
-          disabled={(hasPicker && selected.size === 0) || !hydrated}
+          disabled={smallCaPending || (hasPicker && selected.size === 0) || !hydrated}
           aria-label="运行 Revise"
         >
           <IconRevise size={15} />

@@ -11,12 +11,13 @@
 import type { RuntimeState, TemporalFact } from "@muses/writing-contracts";
 import { normalizeQuery, type RetrievalQuery, type NormalizedRetrievalQuery } from "./normalize.js";
 import { generateCandidates } from "./candidates.js";
+import { resolveChars, type NarrativeReadModel } from "./read-model.js";
 import { temporalGate, statusGate, type TemporalVerdict, type StatusVerdict } from "./gates.js";
 import { deriveFactMeta, recencyScore } from "./importance.js";
 import { usageScore } from "./reinforcement.js";
 
-function entityId(state: RuntimeState, surface: string): string | undefined {
-  for (const c of state.characters) {
+function entityId(state: RuntimeState, surface: string, readModel?: NarrativeReadModel): string | undefined {
+  for (const c of resolveChars(readModel, state)) {
     if (c.name === surface || (c.aliases ?? []).includes(surface)) return c.id;
   }
   return undefined;
@@ -45,6 +46,7 @@ export function matchScore(
   fact: TemporalFact,
   q: NormalizedRetrievalQuery,
   state: RuntimeState,
+  readModel?: NarrativeReadModel,
 ): number {
   if (!hasAnyTerm(q)) return 1.0;
 
@@ -52,8 +54,8 @@ export function matchScore(
   const bump = (v: number) => { if (v > best) best = v; };
 
   if (q.entityIds.length > 0) {
-    const sid = entityId(state, fact.subject);
-    const oid = entityId(state, fact.object);
+    const sid = entityId(state, fact.subject, readModel);
+    const oid = entityId(state, fact.object, readModel);
     if (sid && q.entityIds.includes(sid)) bump(1.0);
     if (oid && q.entityIds.includes(oid)) bump(0.85);
   }
@@ -130,11 +132,12 @@ function matchedFieldsAndTerms(
   fact: TemporalFact,
   q: NormalizedRetrievalQuery,
   state: RuntimeState,
+  readModel?: NarrativeReadModel,
 ): { matchedFields: string[]; matchedTerms: string[] } {
   const fields = new Set<string>();
   const terms = new Set<string>();
-  const sid = entityId(state, fact.subject);
-  const oid = entityId(state, fact.object);
+  const sid = entityId(state, fact.subject, readModel);
+  const oid = entityId(state, fact.object, readModel);
   if (sid && q.entityIds.includes(sid)) { fields.add("subject"); terms.add(fact.subject); }
   if (oid && q.entityIds.includes(oid)) { fields.add("object"); terms.add(fact.object); }
   if (q.predicate !== undefined && fact.predicate === q.predicate) { fields.add("predicate"); terms.add(fact.predicate); }
@@ -163,10 +166,11 @@ export function retrieve(
   query: RetrievalQuery,
   state: RuntimeState,
   weights: RerankWeights = DEFAULT_WEIGHTS,
+  readModel?: NarrativeReadModel,
 ): RankedFact[] {
-  const q = normalizeQuery(query, state);
+  const q = normalizeQuery(query, state, readModel);
   const ctx = { atChapter: q.atChapter, temporalScope: q.temporalScope, purpose: q.purpose };
-  const candidates = generateCandidates(q, state);
+  const candidates = generateCandidates(q, state, readModel);
   const ranked: RankedFact[] = [];
 
   for (const { fact } of candidates) {
@@ -176,7 +180,7 @@ export function retrieve(
     if (sg.multiplier === 0) continue;
 
     const factors: RetrievalFactors = {
-      match: matchScore(fact, q, state),
+      match: matchScore(fact, q, state, readModel),
       importance: deriveFactMeta(fact).importancePrior,
       recency: recencyScore(fact, q.atChapter),
       confidence: fact.confidence,
@@ -192,7 +196,7 @@ export function retrieve(
       score,
       factors,
       gates,
-      match: matchedFieldsAndTerms(fact, q, state),
+      match: matchedFieldsAndTerms(fact, q, state, readModel),
       explanation: explain(fact, factors, gates),
     });
   }

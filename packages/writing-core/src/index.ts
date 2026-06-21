@@ -15,6 +15,23 @@ export * from "./routing/migrate.js";
 export * from "./routing/model-classes.js";
 export * from "./diff/diff-generator.js";
 export * from "./diff/apply-delta.js";
+export * from "./codex/fs-codex-store.js";
+export * from "./codex/codex-id.js";
+export * from "./codex/project.js";
+export * from "./codex/seed.js";
+export * from "./codex/route-delta.js";
+export * from "./codex/roles-source.js";
+export {
+  buildNarrativeReadModel,
+  resolveChars,
+  resolveHooks,
+  resolveSecrets,
+  resolveSummaries,
+  type NarrativeReadModel,
+  type BuildReadModelInput,
+} from "./memory/read-model.js";
+export * from "./codex/codex-select.js";
+export * from "./codex/codex-render.js";
 export { factsValidAt, factsAbout } from "./memory/temporal-facts.js";
 export {
   type FactCategory,
@@ -117,6 +134,7 @@ export {
 } from "./memory/reinforcement.js";
 export * from "./snapshot/snapshot-store.js";
 export * from "./snapshot/fs-snapshot-store.js";
+export * from "./snapshot/chapter-content-version-store.js";
 export * from "./draft/draft-store.js";
 export * from "./draft/fs-draft-store.js";
 export * from "./draft/continuity-patch-guard.js";
@@ -203,6 +221,8 @@ export * from "./run-archive/anchor-matcher.js";
 export * from "./run-archive/run-archive-store.js";
 export * from "./run-archive/fs-run-archive-store.js";
 export * from "./util/hash.js";
+export * from "./edit-proposals/anchor-engine.js";
+export * from "./edit-proposals/edit-proposal-store.js";
 export * from "./style/style-analyzer.js";
 export * from "./style/style-comparator.js";
 export * from "./style/style-baseline-store.js";
@@ -211,3 +231,4 @@ export * from "./audit-trail/verbose-prompt-logger.js";
 export * from "./audit-trail/token-cumulator.js";
 export * from "./architect/pending-hooks-parser.js";
 export * from "./archive/index.js";
+export * from "./outline/index.js";

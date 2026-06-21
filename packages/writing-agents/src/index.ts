@@ -32,3 +32,4 @@ export * from "./consolidator.js";
 export * from "./foundation-reviewer.js";
 export * from "./marker-agent.js";
 export * from "./revision-relevance-reviewer.js";
+export * from "./outliner.js";

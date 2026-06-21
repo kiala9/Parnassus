@@ -6,8 +6,8 @@ import { useRuns } from './use-runs.js'
 import type { RunIndexEntry } from '@muses/writing-contracts'
 
 const runs: RunIndexEntry[] = [
-  { runId: 'rA', chapter: 11, startedAt: 1000, status: 'completed' },
-  { runId: 'rB', chapter: 12, startedAt: 2000, status: 'completed' },
+  { runId: 'rA', bookId: 'book-1', chapter: 11, startedAt: 1000, status: 'completed' },
+  { runId: 'rB', bookId: 'book-1', chapter: 12, startedAt: 2000, status: 'completed' },
 ]
 let endedCb: ((p: { runId: string; kind: string; terminated: string }) => void) | null = null
 let purgedCb: ((p: { runId: string; chapter: number; purgedRefs: number }) => void) | null = null

@@ -20,6 +20,15 @@ vi.mock('./SettingsPromptsPage', () => ({
 vi.mock('./SettingsSkillsPage', () => ({
   SettingsSkillsPage: ({ initialSelectedId }: any) => <div data-testid="settings-skills" data-selected-id={initialSelectedId}>skills</div>
 }))
+vi.mock('./SettingsTemplateManagerPage', () => ({
+  SettingsTemplateManagerPage: () => <div data-testid="settings-template-manager">template-manager</div>
+}))
+vi.mock('./SettingsRoutingPage', () => ({
+  SettingsRoutingPage: () => <div data-testid="settings-routing">routing</div>
+}))
+vi.mock('./SettingsContinuityAuditPage', () => ({
+  SettingsContinuityAuditPage: () => <div data-testid="settings-continuity">continuity</div>
+}))
 vi.mock('../../hooks/use-providers', () => ({
   useProviders: () => ({
     profiles: [],
@@ -33,19 +42,32 @@ afterEach(() => {
 })
 
 describe('SettingsModal shell', () => {
-  it('renders nav with Providers, Routing, Prompts, Skills and Logs items (P4-4)', () => {
+  it('renders nav with all items including 模板管理 (P4-4 + P8-4 S4)', () => {
     const { container } = render(<SettingsModal onClose={() => {}} />)
     const navItems = container.querySelectorAll('.settings-nav-label')
-    expect(navItems).toHaveLength(6)
+    expect(navItems).toHaveLength(7)
     expect(navItems[0]?.textContent).toBe('Providers')
     expect(navItems[1]?.textContent).toBe('Routing')
     expect(navItems[2]?.textContent).toBe('连续性审计')
     expect(navItems[3]?.textContent).toBe('提示词')
     expect(navItems[4]?.textContent).toBe('Skills')
     expect(navItems[5]?.textContent).toBe('日志')
+    expect(navItems[6]?.textContent).toBe('模板管理')
 
     expect(screen.queryByText('提示词')).toBeInTheDocument()
     expect(screen.queryByText('Skills')).toBeInTheDocument()
+  })
+
+  it('switching to template-manager nav renders SettingsTemplateManagerPage (P8-4 S4)', () => {
+    render(<SettingsModal onClose={() => {}} />)
+    fireEvent.click(screen.getByText('模板管理'))
+    expect(screen.getByTestId('settings-template-manager')).toBeInTheDocument()
+  })
+
+  it('old prompts page still works (no regression)', () => {
+    render(<SettingsModal onClose={() => {}} />)
+    fireEvent.click(screen.getByText('提示词'))
+    expect(screen.getByTestId('settings-prompts')).toBeInTheDocument()
   })
 
   it('renders version footer', () => {

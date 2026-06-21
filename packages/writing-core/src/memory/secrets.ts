@@ -1,4 +1,5 @@
 import type { RuntimeState, RuntimeStateDelta, Secret, Clue } from "@muses/writing-contracts";
+import { resolveSecrets, type NarrativeReadModel } from "./read-model.js";
 
 export interface RecordSecretArgs {
   text: string;
@@ -76,8 +77,8 @@ export function buildClueDelta(
 /** Non-retracted secrets to apply (writer + auditor + read tool). The `?? []`
  *  guards pre-PM-6 truth.json hydrated via the raw `JSON.parse() as
  *  RuntimeState` cast — same landmine class as temporalFacts/decisions/taste. */
-export function effectiveSecrets(state: Pick<RuntimeState, "secrets">): Secret[] {
-  return (state.secrets ?? []).filter((s) => s.status !== "retracted");
+export function effectiveSecrets(state: RuntimeState, readModel?: NarrativeReadModel): Secret[] {
+  return resolveSecrets(readModel, state).filter((s) => s.status !== "retracted");
 }
 
 function kindLabel(kind?: Secret["kind"]): string {

@@ -308,7 +308,7 @@ export class BookBibleDraftStore {
     if (existsSync(path)) unlinkSync(path)
   }
 
-  commitSidecar(bookRoot: string, index: number, label: string, source: 'manual' | 'ai-revise'): number {
+  commitSidecar(bookRoot: string, index: number, label: string, source: 'manual' | 'ai-revise' | 'user-live-edit'): number {
     const sidecar = this.readWorkingSidecar(bookRoot, index)
     if (!sidecar) throw new Error('No working sidecar to commit')
     const draft = this.read(bookRoot, index)

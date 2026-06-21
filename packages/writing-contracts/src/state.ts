@@ -303,6 +303,7 @@ export const StagedOutlineSchema = z.object({
   chapterTag: z.string().optional(),
   threadRefs: z.array(z.string()).default([]),
   brief: z.string().optional(),
+  wordBudget: z.number().int().positive().default(3000),
   status: StagedOutlineStatusSchema.default("staged"),
   stagedAtChapter: ChapterNumberSchema,
   stagedAt: z.string(),
@@ -364,6 +365,19 @@ export const SliceProvenanceSchema = z.object({
 
 export type SliceProvenance = z.infer<typeof SliceProvenanceSchema>;
 
+/**
+ * P8-2 (decision ③): cheat *progress* stays in RuntimeState; the cheat
+ * *definition* (maxLevel/abilities/...) lives in Codex. Keyed by the
+ * CheatCodexEntry.id it tracks.
+ */
+export const CheatProgressSchema = z.object({
+  cheatId: z.string(),
+  currentLevel: z.number().int().nonnegative(),
+  lastUsedChapter: ChapterNumberSchema.optional(),
+});
+
+export type CheatProgress = z.infer<typeof CheatProgressSchema>;
+
 export const RuntimeStateSchema = z.object({
   worldClock: WorldClockSchema,
   bookBible: BookBibleSchema.default({
@@ -373,8 +387,11 @@ export const RuntimeStateSchema = z.object({
     bookRules: "",
     rawPendingHooks: "",
   }),
+  /** @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true. */
   characters: z.array(CharacterSchema),
+  /** @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true. */
   hooks: z.array(HookSchema),
+  /** @deprecated P8-5: migrated to OutlineDocument. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true. */
   summaries: z.array(ChapterSummarySchema),
 
   // Reserved for P2+ expansion. Kept as opaque records so they can be
@@ -418,6 +435,7 @@ export const RuntimeStateSchema = z.object({
   /**
    * PM-6: knowledge_state — secret & clue ledger (本格 fair-play). Optional/
    * default-[] so pre-PM-6 truth.json (incl. raw-cast hydrate) loads unchanged.
+   * @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true.
    */
   secrets: z.array(SecretSchema).default([]),
 
@@ -496,6 +514,22 @@ export const RuntimeStateSchema = z.object({
    * truth.json snapshots load unchanged.
    */
   ruleWritebackPatches: z.array(RuleWritebackPatchSchema).default([]),
+
+  /**
+   * P8-2 (decision ③): cheat progression (level/lastUsed per cheat). The cheat
+   * *definition* lives in Codex; progress is engine-tracked here. Optional/
+   * default-[] so pre-P8-2 truth.json (incl. raw-cast hydrate) loads unchanged.
+   */
+  cheatProgress: z.array(CheatProgressSchema).default([]),
+
+  /**
+   * P8-2 (HR5): set true the first time the user opens the Codex panel and the
+   * book is seeded from RuntimeState. While false, the Writer/Planner role
+   * source stays the legacy bookBible.roles prose (zero behaviour change for
+   * un-migrated books). Optional/default-false so pre-P8-2 truth.json (incl.
+   * raw-cast hydrate) loads unchanged.
+   */
+  codexSeeded: z.boolean().default(false),
 });
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
@@ -710,6 +744,8 @@ export function emptyRuntimeState(): RuntimeState {
     forceContinuityAuditNextChapter: false,
     cpfSuppressionMasks: [],
     ruleWritebackPatches: [],
+    cheatProgress: [],
+    codexSeeded: false,
   };
 }
 

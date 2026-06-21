@@ -33,6 +33,7 @@ import type {
   LlmCallEvent,
   RuntimeState,
 } from "@muses/writing-contracts";
+import type { ChapterContentVersionStore } from "./chapter-content-version-store.js";
 import type { ChapterSnapshot, SnapshotStore } from "./snapshot-store.js";
 
 export interface FileSystemSnapshotStoreOptions {
@@ -46,6 +47,7 @@ export interface FileSystemSnapshotStoreOptions {
    * a fresh store and don't care about disk state.
    */
   readonly hydrate?: boolean;
+  readonly chapterSeam?: ChapterContentVersionStore;
 }
 
 const PAD = 4;
@@ -53,11 +55,13 @@ const PAD = 4;
 export class FileSystemSnapshotStore implements SnapshotStore {
   private readonly rootDir: string;
   private readonly now: () => string;
+  readonly chapterSeam: ChapterContentVersionStore | undefined;
   private readonly snapshots = new Map<number, ChapterSnapshot>();
 
   constructor(options: FileSystemSnapshotStoreOptions) {
     this.rootDir = options.rootDir;
     this.now = options.now ?? (() => new Date().toISOString());
+    this.chapterSeam = options.chapterSeam;
     if (options.hydrate !== false) {
       this.hydrate();
     }
@@ -68,8 +72,12 @@ export class FileSystemSnapshotStore implements SnapshotStore {
     const dir = this.chapterDir(snapshot.chapter);
     mkdirSync(dir, { recursive: true });
     const textPath = path.join(dir, "text.md");
-    this.snapshotExistingText(textPath, dir);
-    writeFileSync(textPath, snapshot.text, "utf-8");
+    if (this.chapterSeam) {
+      this.chapterSeam.commitVersion(snapshot.chapter, { text: snapshot.text });
+    } else {
+      this.snapshotExistingText(textPath, dir);
+      writeFileSync(textPath, snapshot.text, "utf-8");
+    }
     writeFileSync(
       path.join(dir, "truth.json"),
       JSON.stringify(snapshot.truth, null, 2),

@@ -3,6 +3,7 @@ import type {
   BookSummary,
   IpcRequest,
 } from '../../../shared/ipc-contract'
+import { runWorkshopDirtyGuard } from '../components/canvas/outline-workshop/workshop-dirty-registry'
 
 export function useBook() {
   const [current, setCurrent] = useState<BookSummary | null>(null)
@@ -68,6 +69,12 @@ export function useBook() {
 
   const open = useCallback(
     async (path: string) => {
+      // P8-1 guardrail #21: prompt before tearing down a Workshop with
+      // unsaved beat edits. The Workshop mounts inside WorkshopScreen,
+      // which CanvasView re-keys on bookId — switching books unmounts
+      // the reducer and would silently lose the buffers without this
+      // guard. Returns false only on explicit user decline.
+      if (!(await runWorkshopDirtyGuard())) return null
       const summary = await window.muses?.book.open(path)
       if (summary) setCurrent(summary)
       await refresh()
@@ -78,6 +85,7 @@ export function useBook() {
 
   const create = useCallback(
     async (input: IpcRequest['book:create']) => {
+      if (!(await runWorkshopDirtyGuard())) return null
       const summary = await window.muses?.book.create(input)
       if (summary) setCurrent(summary)
       await refresh()
@@ -86,10 +94,23 @@ export function useBook() {
     [refresh],
   )
 
-  const close = useCallback(async () => {
+  const close = useCallback(async (beforeClose?: () => Promise<void> | void): Promise<boolean> => {
+    // Returns false when the Workshop dirty guard is declined (the book
+    // is NOT closed). Returns true after a successful close. Callers that
+    // switch view / pre-write uiState must check the result to avoid
+    // bouncing the user out of a view they refused to leave. (bela #2 r2)
+    //
+    // The optional beforeClose callback runs AFTER the guard passes but
+    // BEFORE book.close()/setCurrent(null)/refresh() — so callers can
+    // pre-write target-scope uiState before the scope changes (bela r3:
+    // otherwise useTabs reads stale scratch uiState on the scope flip and
+    // the clicked session is lost).
+    if (!(await runWorkshopDirtyGuard())) return false
+    if (beforeClose) await beforeClose()
     await window.muses?.book.close()
     setCurrent(null)
     await refresh()
+    return true
   }, [refresh])
 
   const pickFolder = useCallback(async (): Promise<string | null> => {

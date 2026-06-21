@@ -6,6 +6,7 @@
  */
 
 import type { RuntimeState } from "@muses/writing-contracts";
+import { resolveChars, type NarrativeReadModel } from "./read-model.js";
 
 export type RetrievalPurpose =
   | "write_chapter"
@@ -53,9 +54,9 @@ export interface NormalizedRetrievalQuery {
 
 /** alias surface form -> entityId. Skips tokens of length <= 1 (Chinese
  *  short-token protection): a single character is too ambiguous to index. */
-export function buildAliasMap(state: RuntimeState): Map<string, string> {
+export function buildAliasMap(state: RuntimeState, readModel?: NarrativeReadModel): Map<string, string> {
   const m = new Map<string, string>();
-  for (const c of state.characters) {
+  for (const c of resolveChars(readModel, state)) {
     const forms = [c.name, ...(c.aliases ?? [])];
     for (const form of forms) {
       if (form.length <= 1) continue;
@@ -67,8 +68,8 @@ export function buildAliasMap(state: RuntimeState): Map<string, string> {
 
 /** Exact-alias lookup that DOES allow length-1 forms (used to rescue a bare
  *  single-char keyword that happens to be a declared alias). */
-function exactEntity(state: RuntimeState, token: string): string | undefined {
-  for (const c of state.characters) {
+function exactEntity(state: RuntimeState, token: string, readModel?: NarrativeReadModel): string | undefined {
+  for (const c of resolveChars(readModel, state)) {
     if (c.name === token || (c.aliases ?? []).includes(token)) return c.id;
   }
   return undefined;
@@ -77,18 +78,19 @@ function exactEntity(state: RuntimeState, token: string): string | undefined {
 export function normalizeQuery(
   query: RetrievalQuery,
   state: RuntimeState,
+  readModel?: NarrativeReadModel,
 ): NormalizedRetrievalQuery {
-  const aliasMap = buildAliasMap(state);
+  const aliasMap = buildAliasMap(state, readModel);
   const entityIds = new Set<string>(query.entityIds ?? []);
 
   for (const text of [query.subject, query.object].filter(Boolean) as string[]) {
-    const id = aliasMap.get(text) ?? exactEntity(state, text);
+    const id = aliasMap.get(text) ?? exactEntity(state, text, readModel);
     if (id) entityIds.add(id);
   }
 
   const keptKeywords: string[] = [];
   for (const kw of query.keywords ?? []) {
-    const id = aliasMap.get(kw) ?? exactEntity(state, kw);
+    const id = aliasMap.get(kw) ?? exactEntity(state, kw, readModel);
     if (id) {
       entityIds.add(id);
       continue; // resolved to an entity; not a loose keyword

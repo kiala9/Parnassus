@@ -120,6 +120,16 @@ describe('BookBibleDraftStore revision operations', () => {
     expect(store.readWorkingSidecar(tmp, 1)).toBeNull()
   })
 
+  it('commitSidecar accepts user-live-edit source and persists it', () => {
+    store.writeWorkingSidecar(tmp, 1, makeSidecar())
+
+    const version = store.commitSidecar(tmp, 1, '实时编辑', 'user-live-edit')
+    const reloaded = new BookBibleDraftStore().read(tmp, 1)
+
+    expect(version).toBe(2)
+    expect(reloaded?.revisions?.[1]?.source).toBe('user-live-edit')
+  })
+
   it('markRevisionFinal sets finalRevision, updates index finalIndex, and demotes prior final draft', () => {
     store.appendRevision(tmp, 1, {
       version: 2,

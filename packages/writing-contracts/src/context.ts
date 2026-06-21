@@ -5,7 +5,13 @@
  */
 
 export type ContextLayer = "long_term" | "recent" | "query";
-export type ContextSourceKind = "bible" | "summary" | "hook" | "character" | "fact";
+export type ContextSourceKind =
+  | "bible"
+  | "summary"
+  | "hook"
+  | "character"
+  | "fact"
+  | "codex";
 
 export interface ContextItem {
   layer: ContextLayer;

@@ -412,6 +412,25 @@ describe("Pipeline", () => {
     const pipe = new Pipeline({ ...h, bookId: "book-revise-p7-3" });
 
     pipe.beginChapter(1);
+    pipe.applyTasteDelta({
+      chapter: 1,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      tasteRuleOps: {
+        upsert: [{
+          id: "taste-ban-neon",
+          text: "禁用廉价赛博比喻",
+          category: "ai-tell",
+          severity: "hard",
+          bannedTokens: ["霓虹", "像潮水"],
+          source: "user_declared",
+          status: "active",
+          createdAt: "2026-06-18T00:00:00.000Z",
+        }],
+        setStatus: [],
+      },
+    });
     await pipe.plan({});
     pipe.approvePlanMemo();
     await pipe.compose({});
@@ -419,6 +438,7 @@ describe("Pipeline", () => {
     await pipe.extract({});
     await pipe.reconcile({});
     await pipe.audit({});
+    expect(pipe.runtimeState().tasteRules.map((rule) => rule.text)).toContain("禁用廉价赛博比喻");
 
     await pipe.revise({
       mode: "auto",
@@ -432,6 +452,7 @@ describe("Pipeline", () => {
       repairPlan?: ReadonlyArray<{ issueId: string; repairLevel: string }>;
       revisionConstraints?: ReadonlyArray<{ id: string; continuityPatchContext?: unknown }>;
       verificationLevel?: string;
+      tasteSpec?: string;
     };
     expect(enriched.issues?.map((issue) => issue.id)).toEqual([
       "continuity-block",
@@ -464,6 +485,7 @@ describe("Pipeline", () => {
       "continuity_patch",
     ]);
     expect(enriched.verificationLevel).toBe("full_audit");
+    expect(enriched.tasteSpec).toContain("[taste·必须] 禁用廉价赛博比喻（禁用：霓虹、像潮水）");
     expect(
       enriched.issues?.find((issue) => issue.id === "user-added")?.continuityPatchContext,
     ).toMatchObject({
@@ -1194,6 +1216,28 @@ describe("Pipeline.applyBookBibleDraft", () => {
         pendingHooks: "",
       }),
     ).toThrow(/locked after chapter/);
+  });
+
+  it("applyLiveBibleEdit updates bookBible after chapter 1 while applyBookBibleDraft remains locked", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1", initialChapter: 2 });
+    const live = {
+      storyFrame: "live frame",
+      volumeMap: "live map",
+      roles: "live roles",
+      bookRules: "live rules",
+      pendingHooks: "| hook |\n| live |",
+    };
+
+    expect(() => pipe.applyBookBibleDraft(live)).toThrow(/locked after chapter/);
+
+    const newState = pipe.applyLiveBibleEdit(live);
+
+    expect(newState.bookBible.storyFrame).toBe("live frame");
+    expect(newState.bookBible.volumeMap).toBe("live map");
+    expect(newState.bookBible.roles).toBe("live roles");
+    expect(newState.bookBible.bookRules).toBe("live rules");
+    expect(newState.bookBible.rawPendingHooks).toBe("| hook |\n| live |");
   });
 });
 

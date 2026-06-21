@@ -21,6 +21,7 @@ vi.mock('electron', () => ({
     send: vi.fn(),
     on: vi.fn(),
     removeListener: vi.fn(),
+    setMaxListeners: vi.fn(),
   },
 }))
 
@@ -120,5 +121,21 @@ describe('preload drafts bridge surface', () => {
 describe('preload pipeline event bridge surface', () => {
   it('exposes pipeline stage-exited subscription', () => {
     expect(typeof exposed.muses.events.onPipelineStageExited).toBe('function')
+  })
+})
+
+describe('preload outline proposal bridge surface', () => {
+  it('exposes batch impact acknowledgement', async () => {
+    expect(typeof exposed.muses.outline.acknowledgeImpacts).toBe('function')
+
+    const input = {
+      bookId: 'book-1',
+      impactIds: ['impact-1', 'impact-2'],
+      expectedVersion: 7,
+    }
+
+    invoke.mockClear()
+    await exposed.muses.outline.acknowledgeImpacts(input)
+    expect(invoke).toHaveBeenCalledWith('outline:acknowledge-impacts', input)
   })
 })

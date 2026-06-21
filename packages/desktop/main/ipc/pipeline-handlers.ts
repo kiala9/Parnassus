@@ -18,11 +18,14 @@ import {
   STAGE_ORDER,
   SPAN_PRESERVATION_THRESHOLD,
   applyDelta,
+  applyChapterApproval,
+  buildNarrativeReadModel,
   buildPlannerInput,
   buildWatchdogClips,
   changedRegionAnchor,
   computeReplacementRatio,
   continuityIssueToAuditIssue,
+  discoverOutlinePlan,
   foldUsageEvents,
   hashString,
   mergeScopedReaudit,
@@ -32,6 +35,7 @@ import {
   stageOrdinal,
   synthesizeSmallCaMemoDraft,
   synthesizeTargetedAudit,
+  writeApprovedSummariesToOutline,
   type FactUsageEvent,
 } from '@muses/writing-core'
 import {
@@ -52,6 +56,7 @@ import type {
   CheckpointProductKind,
   CpfSuppressionMask,
   LlmCallEvent,
+  OutlineDocument,
   PipelinePhase,
   RuleWritebackPatch,
   RunArchiveEvent,
@@ -82,6 +87,7 @@ import type {
 } from '@muses/writing-agents'
 import { buildResumePrefill, isReviseMode, trimToCleanBoundary } from '@muses/writing-agents'
 import { bookManager } from '../book/book-manager'
+import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 import { PipelineHost } from '../pipeline-host'
 import { providerStore } from '../providers/provider-store'
 import { computeDiffStats, checkHarness } from '../../shared/bookbible-diff'
@@ -89,9 +95,6 @@ import {
   bookBibleDraftStore,
   type BookBibleDraft,
   type BookBibleDraftContent,
-  type DraftRevision,
-  type EditableField,
-  type WorkingSidecar,
 } from '../sessions/bookbible-draft-store'
 import type {
   ActiveRunKind,
@@ -136,6 +139,13 @@ import {
   stopBookBibleRevisionStream,
   type BookBibleRevisionStreamDeps,
 } from './bookbible-revision-stream.js'
+import { toBibleSnapshotRef } from '../sessions/bible-snapshot-projection.js'
+import {
+  buildWorkingSidecar,
+  commitLiveBibleEdit,
+  findDraftRevision,
+  requireFinalBibleDraft as requireFinalBibleDraftByRoot,
+} from '../sessions/live-bible-edit.js'
 import {
   buildResumeFromCheckpoints,
   extractStagePartial,
@@ -187,6 +197,7 @@ let bookBibleRevisionSaveSeq = Date.now()
 interface PipelineHandlerDependencies {
   readonly requireActiveBook?: (bookId: string) => CurrentBook
   readonly broadcast?: typeof broadcast
+  readonly outlineHandlers?: PipelineOutlineBridge
 }
 
 interface PipelineInternals {
@@ -273,6 +284,13 @@ function storyConflictDecisionsFromGateSurface(surface: unknown): StoryConflictD
       return typeof record.warningId === 'string' && record.action === 'accept-new'
     })
     .map((decision) => ({ ...decision }))
+}
+
+function countChapterTextCharacters(content: string): number {
+  const text = content
+    .replace(/^#+\s+/gm, '')
+    .replace(/[\s　]+/gu, '')
+  return Array.from(text).length
 }
 
 function rehydrateStoryConflictDecisionsFromGateSurface(
@@ -848,24 +866,27 @@ function buildTakeoverCandidate(
 
   if (isTakeoverGatePhase(fromStage)) {
     const checkpoints = store.readCheckpoints(meta.runId)
-    try {
-      const resumeStage: PipelinePhase = 'auditing'
-      const resume = buildResumeFromCheckpoints(store, meta.runId, resumeStage)
-      const checkpoint = latestCheckpoint(checkpoints, stageProductKind(resumeStage))
-      const nextAttempt = (checkpoint?.attempt ?? 0) + 1
-      return {
-        kind: 'gate-reentry',
-        meta,
-        fromStage: resumeStage,
-        resume,
-        previousAttempt: nextAttempt - 1,
-        nextAttempt,
-        degraded: true,
+    if (fromStage === 'awaiting_decisions') {
+      try {
+        const resume = buildDecisionGateResumeFromCheckpoints(store, meta)
+        const checkpoint =
+          latestCheckpoint(checkpoints, 'audit-report')
+          ?? checkpoints[checkpoints.length - 1]
+        const attempt = checkpoint?.attempt ?? 0
+        return {
+          kind: 'gate-reentry',
+          meta,
+          fromStage,
+          resume,
+          previousAttempt: attempt,
+          nextAttempt: attempt,
+          degraded: false,
+        }
+      } catch {
+        // Old/incomplete staged gate archives may not have enough checkpoints
+        // to restore the live resolver. Return a read-only surface instead of
+        // re-running auditor just to manufacture a gate.
       }
-    } catch {
-      // Old/incomplete staged gate archives may not have enough checkpoints to
-      // safely re-enter the pipeline. Return a read-only surface instead of
-      // manufacturing a half-live gate with no downstream continuation.
     }
     const lastCheckpoint = checkpoints[checkpoints.length - 1]
     return {
@@ -920,12 +941,72 @@ function buildTakeoverCandidate(
   }
 }
 
+function buildDecisionGateResumeFromCheckpoints(
+  store: RunArchiveStore,
+  meta: RunMeta,
+): ResumePlan {
+  const checkpoints = store.readCheckpoints(meta.runId)
+  const product = (kind: CheckpointProductKind): unknown => {
+    const cp = latestCheckpoint(checkpoints, kind)
+    return cp ? store.readCheckpointProduct(meta.runId, cp.productRef) : undefined
+  }
+  const planProduct = product('plan') as { body?: string } | undefined
+  const composerProduct = product('composer-context')
+  const writerProduct = product('chapter-draft') as
+    | { chapterTitle?: string; chapterText?: string }
+    | undefined
+  const extractorProduct = product('extractor-output')
+  const reconcilerProduct = product('reconciler-proposal') as StatePatchProposal | undefined
+  const auditProduct = product('audit-report') as AuditReport | undefined
+
+  if (writerProduct?.chapterText === undefined) {
+    throw new Error('takeover: missing required checkpoint (chapter-draft) for decision gate')
+  }
+  if (auditProduct === undefined) {
+    throw new Error('takeover: missing required checkpoint (audit-report) for decision gate')
+  }
+
+  const rehydrate: ResumePlan['rehydrate'] = {
+    chapter: meta.chapter,
+    targetPhase: 'awaiting_decisions',
+    auditReport: auditProduct,
+  }
+  if (writerProduct?.chapterTitle !== undefined) {
+    rehydrate.chapterTitle = writerProduct.chapterTitle
+  }
+  if (writerProduct?.chapterText !== undefined) {
+    rehydrate.chapterText = writerProduct.chapterText
+  }
+  if (extractorProduct !== undefined) {
+    rehydrate.extractorCandidates = extractorProduct
+  }
+  if (reconcilerProduct !== undefined) {
+    rehydrate.reconcilerProposal = reconcilerProduct
+  }
+
+  const products: ResumePlan['products'] = {}
+  if (planProduct?.body !== undefined) products.memo = planProduct.body
+  if (composerProduct !== undefined) products.composerOutput = composerProduct
+  if (writerProduct?.chapterTitle !== undefined) products.chapterTitle = writerProduct.chapterTitle
+  if (writerProduct?.chapterText !== undefined) products.chapterText = writerProduct.chapterText
+  if (extractorProduct !== undefined) products.extractorCandidates = extractorProduct
+
+  return {
+    runId: meta.runId,
+    chapter: meta.chapter,
+    fromStage: 'awaiting_decisions',
+    targetPhase: 'awaiting_decisions',
+    rehydrate,
+    products,
+  }
+}
+
 type PipelineWithResumeContinuation = Pipeline & {
   setResumeContinuation(partial: string | null): void
 }
 
-export function wirePipelineHandlers(): void {
-  registerPipelineHandlers(ipcMain)
+export function wirePipelineHandlers(dependencies: PipelineHandlerDependencies = {}): void {
+  registerPipelineHandlers(ipcMain, dependencies)
 }
 
 export function registerPipelineHandlers(
@@ -1095,6 +1176,7 @@ export function registerPipelineHandlers(
         runId: input.runId,
         meta,
         current,
+        dependencies,
         resume,
         fromStage,
         previousAttempt: nextAttempt - 1,
@@ -1156,6 +1238,7 @@ export function registerPipelineHandlers(
         runId: input.runId,
         meta,
         current,
+        dependencies,
         resume,
         fromStage,
         previousAttempt: nextAttempt - 1,
@@ -1229,22 +1312,30 @@ export function registerPipelineHandlers(
           degraded: false,
         }
       } else {
+        const gateSurface =
+          candidate.kind === 'gate-reentry'
+            ? buildTakeoverGateSurface(internals.runArchiveStore, candidate.meta)
+            : undefined
         launchRecoveryRun({
           runId: candidate.meta.runId,
           meta: candidate.meta,
           current,
+          dependencies,
           resume: candidate.resume,
           fromStage: candidate.fromStage,
           previousAttempt: candidate.previousAttempt,
           nextAttempt: candidate.nextAttempt,
           preRunEvent: candidate.kind === 'retry'
             ? { kind: 'retry' }
-            : { kind: 'resume', degraded: candidate.degraded },
+            : candidate.kind === 'gate-reentry' && candidate.fromStage === 'awaiting_decisions'
+              ? { kind: 'gate' }
+              : { kind: 'resume', degraded: candidate.degraded },
         })
 
         result = {
           runId: candidate.meta.runId,
           phase: candidate.fromStage,
+          ...(gateSurface !== undefined ? { gateSurface } : {}),
           attempt: candidate.nextAttempt,
           degraded: candidate.degraded,
         }
@@ -1340,6 +1431,7 @@ export function registerPipelineHandlers(
         runId: input.runId,
         meta,
         current,
+        dependencies,
         resume,
         fromStage: 'auditing',
         previousAttempt: nextAttempt - 1,
@@ -1400,6 +1492,9 @@ export function registerPipelineHandlers(
         input,
         focusedWindow,
         controller.signal,
+        undefined,
+        undefined,
+        dependencies,
       ).finally(() => {
         bookManager.markRunInFlight(false)
         if (activeRun?.runId === runId) activeRun = null
@@ -1873,6 +1968,96 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:edit-live-bible',
+    async (
+      _event,
+      input: IpcRequest['pipeline:edit-live-bible'],
+    ): Promise<IpcResponse['pipeline:edit-live-bible']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const { revision } = commitLiveBibleEdit({
+        bookRoot: current.summary.path,
+        pipeline: current.pipeline,
+        edited: input.edited,
+        label: input.label?.trim() || '实时编辑',
+        ...(input.baseRevision !== undefined ? { baseRevision: input.baseRevision } : {}),
+        ...(input.clientSessionId !== undefined ? { clientSessionId: input.clientSessionId } : {}),
+        nextSaveSeq: nextBookBibleRevisionSaveSeq,
+      })
+      broadcastForHandler(null, 'event:bookbible-live-edited', {
+        bookId: input.bookId,
+        revision,
+      })
+      return { revision }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:list-bible-revisions',
+    async (
+      _event,
+      input: IpcRequest['pipeline:list-bible-revisions'],
+    ): Promise<IpcResponse['pipeline:list-bible-revisions']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const { draft } = requireFinalBibleDraft(current)
+      return [...(draft.revisions ?? [])]
+        .sort((a, b) => a.version - b.version)
+        .map(toBibleSnapshotRef)
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:restore-bible-revision',
+    async (
+      _event,
+      input: IpcRequest['pipeline:restore-bible-revision'],
+    ): Promise<IpcResponse['pipeline:restore-bible-revision']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const { draftIndex, draft } = requireFinalBibleDraft(current)
+      const target = findDraftRevision(draft, input.revision)
+      const activeRevision = draft.activeRevision ?? 1
+      const active = findDraftRevision(draft, activeRevision)
+
+      const safetySidecar = buildWorkingSidecar(
+        draft,
+        activeRevision,
+        active.content,
+        undefined,
+        nextBookBibleRevisionSaveSeq(),
+      )
+      bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, safetySidecar)
+      const safetyRevision = bookBibleDraftStore.commitSidecar(
+        current.summary.path,
+        draftIndex,
+        '回退前自动存档',
+        'user-live-edit',
+      )
+
+      const safetyDraft = bookBibleDraftStore.read(current.summary.path, draftIndex)
+      if (!safetyDraft) throw new Error(`Draft ${draftIndex} not found`)
+      const restoreSidecar = buildWorkingSidecar(
+        safetyDraft,
+        safetyRevision,
+        target.content,
+        undefined,
+        nextBookBibleRevisionSaveSeq(),
+      )
+      bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, restoreSidecar)
+      const revision = bookBibleDraftStore.commitSidecar(
+        current.summary.path,
+        draftIndex,
+        `回退到 v${input.revision}`,
+        'user-live-edit',
+      )
+      current.pipeline.applyLiveBibleEdit(target.content)
+      broadcastForHandler(null, 'event:bookbible-live-edited', {
+        bookId: input.bookId,
+        revision,
+      })
+      return { revision }
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:reaudit-draft',
     async (
       _event,
@@ -2303,47 +2488,20 @@ function buildBookBibleRevisionStreamDeps(
       broadcaster(null, channel, payload)
     },
     genId: () => randomUUID(),
-    nextSaveSeq: () => {
-      bookBibleRevisionSaveSeq += 1
-      return bookBibleRevisionSaveSeq
-    },
+    nextSaveSeq: nextBookBibleRevisionSaveSeq,
     revisionCandidates: bookBibleRevisionCandidates,
     activeStreams: activeBookBibleRevisionStreams,
     activeBatches: activeBookBibleRevisionBatches,
   }
 }
 
-const EDITABLE_FIELDS: readonly EditableField[] = [
-  'storyFrame',
-  'volumeMap',
-  'roles',
-  'bookRules',
-  'pendingHooks',
-]
-
-function buildWorkingSidecar(
-  draft: BookBibleDraft,
-  baseRevision: number,
-  edited: BookBibleDraftContent,
-  clientSessionId: string | undefined,
-  saveSeq: number | undefined,
-): WorkingSidecar {
-  const baseContent = findDraftRevision(draft, baseRevision).content
-  const dirtyFields = EDITABLE_FIELDS.filter((field) => baseContent[field] !== edited[field])
-  return {
-    baseRevision,
-    content: edited,
-    dirtyFields,
-    updatedAt: nowIso(),
-    clientSessionId: clientSessionId ?? 'manual-edit',
-    saveSeq: saveSeq ?? Date.now(),
-  }
+function nextBookBibleRevisionSaveSeq(): number {
+  bookBibleRevisionSaveSeq += 1
+  return bookBibleRevisionSaveSeq
 }
 
-function findDraftRevision(draft: BookBibleDraft, revision: number): DraftRevision {
-  const found = draft.revisions?.find((candidate) => candidate.version === revision)
-  if (!found) throw new Error(`Revision ${revision} not found`)
-  return found
+function requireFinalBibleDraft(current: CurrentBook): { draftIndex: number; draft: BookBibleDraft } {
+  return requireFinalBibleDraftByRoot(current.summary.path)
 }
 
 async function reAuditBookBibleRevision(input: {
@@ -3134,6 +3292,7 @@ function launchRecoveryRun(args: {
   readonly runId: string
   readonly meta: RunMeta
   readonly current: CurrentBook
+  readonly dependencies: PipelineHandlerDependencies
   readonly resume: ChapterResumePlan
   readonly fromStage: PipelinePhase
   readonly previousAttempt: number
@@ -3141,6 +3300,7 @@ function launchRecoveryRun(args: {
   readonly preRunEvent:
     | { readonly kind: 'retry' }
     | { readonly kind: 'resume'; readonly degraded: boolean }
+    | { readonly kind: 'gate' }
 }): void {
   const { runId, meta } = args
   const controller = new AbortController()
@@ -3183,11 +3343,22 @@ function launchRecoveryRun(args: {
         previousAttempt: args.previousAttempt,
         nextAttempt: args.nextAttempt,
       })
-    } else {
+    } else if (args.preRunEvent.kind === 'resume') {
       recorder.reopenForResume({
         stage: args.fromStage,
         attempt: args.nextAttempt,
         degraded: args.preRunEvent.degraded,
+      })
+    } else {
+      internals.runArchiveStore.finalizeRun({
+        runId,
+        chapter: meta.chapter,
+        bookId: meta.bookId,
+        ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
+        ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride } : {}),
+        startedAt: meta.startedAt,
+        status: 'running',
+        recordingComplete: meta.recordingComplete,
       })
     }
   } catch (error) {
@@ -3223,6 +3394,7 @@ function launchRecoveryRun(args: {
     controller.signal,
     args.resume,
     meta.staged?.gateSurface,
+    args.dependencies,
   ).finally(() => {
     bookManager.markRunInFlight(false)
     if (activeRun?.runId === runId) activeRun = null
@@ -3253,6 +3425,7 @@ export async function runFullChapter(
   signal?: AbortSignal,
   resume?: ChapterResumePlan,
   stagedGateSurface?: unknown,
+  dependencies: PipelineHandlerDependencies = {},
 ): Promise<void> {
   const startedAt = Date.now()
   const totalTokens: TokenTotals = { prompt: 0, completion: 0 }
@@ -3280,6 +3453,7 @@ export async function runFullChapter(
   if (routeOverride) pipeline.setRouteOverrideForRun(routeOverride)
   const continuityGateResumePlan = isContinuityGateResumePlan(resume) ? resume : undefined
   const continuityGateResume = continuityGateResumePlan?.continuityGate
+  const decisionGateResume = resume?.fromStage === 'awaiting_decisions'
   const fromOrdinal = resume ? stageOrdinal(resume.fromStage) : 0
   const shouldRun = (stage: PipelinePhase): boolean =>
     !resume || stageOrdinal(stage) >= fromOrdinal
@@ -3472,10 +3646,24 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    const staged = !resume
+    let staged = !resume
       ? pipeline.runtimeState().stagedOutlines?.find((outline) =>
           outline.chapter === input.chapter && outline.status === 'staged')
       : undefined
+    const outlineDocForReadModel = await loadOutlineBridgeDocument(
+      dependencies.outlineHandlers,
+      summary.bookId,
+      'begin-chapter-read-model',
+    )
+    callPipelineSync(() => {
+      pipeline.setOutlineDocument(outlineDocForReadModel)
+    })
+    const outlinePlan = !resume && !staged && outlineDocForReadModel
+      ? discoverOutlinePlan(outlineDocForReadModel, input.chapter)
+      : undefined
+    if (!staged && outlinePlan) {
+      staged = outlinePlan.staged
+    }
 
     if (resume) {
       callPipelineSync(() => {
@@ -3506,9 +3694,18 @@ export async function runFullChapter(
         }
       })
     } else if (staged) {
-      callPipelineSync(() =>
-        pipeline.skipPlanning(input.chapter, input.tag as ChapterTag | undefined),
-      )
+      callPipelineSync(() => {
+        pipeline.skipPlanning(input.chapter, input.tag as ChapterTag | undefined)
+        if (outlinePlan) {
+          pipeline.applyStagedOutlineDelta({
+            chapter: input.chapter,
+            summaryAppends: [],
+            summaryConsolidations: [],
+            notes: [],
+            stagedOutlineOps: { upsert: [outlinePlan.staged], setStatus: [] },
+          })
+        }
+      })
     } else {
       callPipelineSync(() =>
         pipeline.beginChapter(input.chapter, input.tag as ChapterTag | undefined),
@@ -3521,14 +3718,29 @@ export async function runFullChapter(
     const plannerOutput: PlannerOutput = runPlanning
       ? await callPipeline(
           () => {
+            const state = pipeline.runtimeState()
+            const current = bookManager.getCurrent()
+            const readModel = current?.codexStore
+              ? buildNarrativeReadModel({
+                  state,
+                  codexEntries: current.codexStore.list(),
+                  ...(outlineDocForReadModel
+                    ? { outlineDocument: outlineDocForReadModel }
+                    : {}),
+                })
+              : undefined
             const plannerInput: PlannerInput = buildPlannerInput(
-              pipeline.runtimeState(),
+              state,
               input.chapter,
               {
                 ...(input.chapter > 1
                   ? previousChapterExcerpt(internals.snapshotStore, input.chapter)
                   : {}),
+                ...(typeof summary.chapterWordCount === 'number' && summary.chapterWordCount > 0
+                  ? { wordBudget: summary.chapterWordCount }
+                  : {}),
               },
+              readModel,
             )
             return pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>
           },
@@ -3542,6 +3754,7 @@ export async function runFullChapter(
               isGoldenOpening: staged.isGoldenOpening,
               ...(staged.chapterTag ? { chapterTag: staged.chapterTag } : {}),
               threadRefs: staged.threadRefs,
+              wordBudget: staged.wordBudget,
             },
             rawResponse: staged.memo,
           } as PlannerOutput)
@@ -3654,7 +3867,7 @@ export async function runFullChapter(
       },
     })
     let extractionChainPromise: Promise<void> | undefined
-    if (watchdogFlow && pipeline.extractionChainState().status === 'idle'
+    if (!decisionGateResume && watchdogFlow && pipeline.extractionChainState().status === 'idle'
       && pipeline.phase() !== 'applying' && pipeline.phase() !== 'completed') {
       extractionChainPromise = callPipeline(() =>
         pipeline.runExtractionChain(
@@ -4044,7 +4257,7 @@ export async function runFullChapter(
     // carries an accepted draft — skip the revise gate, go straight back to
     // the approve-path stages below.
     const resumedIntoApprovePath =
-      resume !== undefined && fromOrdinal > stageOrdinal('revising')
+      resume !== undefined && !decisionGateResume && fromOrdinal > stageOrdinal('revising')
     if (continuityGateResume) {
       const settled = await settleResumedContinuityGate()
       if (!settled) return
@@ -4063,14 +4276,36 @@ export async function runFullChapter(
         void ensureContinuitySidecarMonitor(sidecarForGate)
       }
       // Component 5 v4: the gate waits for the 小CA verdict before showing
-      // (boss design: revise AND accept both wait). The chain raced the
-      // audit, so this await is usually instant; a degraded chain releases
-      // the gate via the escape hatch (repair lane handles accept).
+      // (boss design: revise AND accept both wait). Broadcast a non-actionable
+      // pending gate first so awaiting_decisions never looks like a missing UI.
+      const view = reviseGateView(rounds, currentIndex)
+      const gateAuditSummary = buildAuditGateSummary(currentAudit, view.prev, view.best)
+      const gateReviseIssues = toReviseIssueDigests([
+        ...currentAudit.issues,
+        ...userIssuesFor(runId),
+      ])
       if (watchdogFlow && extractionChainPromise) {
+        const chainState = pipeline.extractionChainState()
+        if (chainState.status === 'running') {
+          publishReviseGatePayload(
+            runId,
+            win,
+            buildReviseGatePayload(
+              runId,
+              input.chapter,
+              pipeline,
+              gateAuditSummary,
+              gateReviseIssues,
+              currentProposal,
+              pipeline.isContinuityAuditDue(),
+              latestContinuityPatchGuard,
+              { status: 'pending', conflicts: chainState.conflicts },
+            ),
+          )
+        }
         await extractionChainPromise
         if (emitAbortIfRequested(runId, win, pipeline)) return
       }
-      const view = reviseGateView(rounds, currentIndex)
       let gateDecision: GateDecision
       if (forcedRunFromResume) {
         gateDecision = 'run'
@@ -4088,11 +4323,8 @@ export async function runFullChapter(
             win,
             input.chapter,
             pipeline,
-            buildAuditGateSummary(currentAudit, view.prev, view.best),
-            toReviseIssueDigests([
-              ...currentAudit.issues,
-              ...userIssuesFor(runId),
-            ]),
+            gateAuditSummary,
+            gateReviseIssues,
             currentProposal,
             pipeline.isContinuityAuditDue(),
             latestContinuityPatchGuard,
@@ -4214,7 +4446,10 @@ export async function runFullChapter(
     }
     if (!chainFresh
       && pipeline.phase() !== 'applying' && pipeline.phase() !== 'completed') {
-      if (shouldRun('extracting') || currentExtractorCandidates === undefined) {
+      if (
+        shouldRun('extracting')
+        || (currentExtractorCandidates === undefined && currentProposal === undefined)
+      ) {
         currentExtractorCandidates = await extractChapter(
           pipeline,
           input.chapter,
@@ -4237,7 +4472,9 @@ export async function runFullChapter(
         recordCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', currentProposal)
       }
       if (emitAbortIfRequested(runId, win, pipeline)) return
-      callPipelineSync(() => pipeline.returnToDecisions())
+      if (pipeline.phase() !== 'awaiting_decisions') {
+        callPipelineSync(() => pipeline.returnToDecisions())
+      }
 
       // v3 delegation-verify: a forced re-audit request (delegate-to-reviser)
       // could not be honored mid-loop — fresh preflight signals only exist
@@ -4258,6 +4495,7 @@ export async function runFullChapter(
       if (emitAbortIfRequested(runId, win, pipeline)) return
     }
 
+    const chapterApprovalDelta = (currentProposal as StatePatchProposal | undefined)?.jsonDelta
     let approvedState: RuntimeState
     if (pipeline.phase() === 'applying' || pipeline.phase() === 'completed') {
       approvedState = pipeline.runtimeState()
@@ -4322,6 +4560,48 @@ export async function runFullChapter(
       chapter: input.chapter,
       path: chapterPath,
     })
+    const approveOutlineDoc = await loadOutlineBridgeDocument(
+      dependencies.outlineHandlers,
+      summary.bookId,
+      'chapter-approve',
+    )
+    if (approveOutlineDoc && dependencies.outlineHandlers) {
+      const wordCount = countChapterTextCharacters(effectiveChapterText)
+      const chapterSummary = chapterApprovalDelta?.summaryAppends.find(
+        (item) =>
+          item.chapter === input.chapter &&
+          (item.kind === undefined || item.kind === 'chapter') &&
+          item.coversRange === undefined,
+      )
+      const approvedOutlineDoc = applyChapterApproval(approveOutlineDoc, input.chapter, wordCount, {
+        createIfMissing: true,
+        ...(chapterSummary !== undefined ? { summary: chapterSummary } : {}),
+      })
+      const summaryWrite = writeApprovedSummariesToOutline(
+        approvedOutlineDoc,
+        chapterApprovalDelta,
+        consolidateResult?.jsonDelta,
+      )
+      const updatedOutlineDoc = summaryWrite.doc
+      if (updatedOutlineDoc !== approveOutlineDoc) {
+        try {
+          await dependencies.outlineHandlers.persistBridgeUpdate(
+            summary.bookId,
+            updatedOutlineDoc,
+            win?.webContents,
+          )
+          callPipelineSync(() => {
+            pipeline.setOutlineDocument(updatedOutlineDoc)
+          })
+        } catch (error) {
+          console.warn('[pipeline] outline bridge persist failed:', {
+            bookId: summary.bookId,
+            chapter: input.chapter,
+            error,
+          })
+        }
+      }
+    }
     const completedTotals = makeRunTotals(startedAt, totalTokens, totalCostUsd)
     terminalTotals = completedTotals
     broadcast(win, 'event:run-completed', {
@@ -4557,27 +4837,62 @@ async function waitForReviseGate(
 ): Promise<GateDecision> {
   return new Promise<GateDecision>((resolve) => {
     pendingReviseGates.set(runId, resolve)
-    const storyConflicts = proposalStoryConflicts(currentProposal)
-    const payload: RendererEvents['event:revise-gate-pending'] = {
+    publishReviseGatePayload(
       runId,
-      chapter,
-      auditReport,
-      reviseIssues,
-      storyConflictWarnings: storyConflicts.storyConflictWarnings,
-      pendingDecisions: snapshotStoryConflictDecisions(pipeline),
-      riskBrief: storyConflicts.riskBrief,
-      continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
-      ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
-      continuityAuditDue,
-      ...(smallCa !== undefined ? { smallCa } : {}),
-      // NOTE: vestigial renderer hint — the handler now builds the revise
-      // input itself (audit-driven 'auto' mode); the renderer no longer
-      // picks a mode. Kept at a contract-valid value; not consumed.
-      suggestedReviseMode: 'instruct',
-    }
-    pendingReviseGatePayloads.set(runId, payload)
-    broadcast(win, 'event:revise-gate-pending', payload)
+      win,
+      buildReviseGatePayload(
+        runId,
+        chapter,
+        pipeline,
+        auditReport,
+        reviseIssues,
+        currentProposal,
+        continuityAuditDue,
+        continuityPatchGuard,
+        smallCa,
+      ),
+    )
   })
+}
+
+function buildReviseGatePayload(
+  runId: string,
+  chapter: number,
+  pipeline: Pipeline,
+  auditReport: AuditGateSummary,
+  reviseIssues: ReviseIssueDigest[],
+  currentProposal: unknown,
+  continuityAuditDue: boolean,
+  continuityPatchGuard?: ReviseGateContinuityPatchGuard,
+  smallCa?: NonNullable<RendererEvents['event:revise-gate-pending']['smallCa']>,
+): RendererEvents['event:revise-gate-pending'] {
+  const storyConflicts = proposalStoryConflicts(currentProposal)
+  return {
+    runId,
+    chapter,
+    auditReport,
+    reviseIssues,
+    storyConflictWarnings: storyConflicts.storyConflictWarnings,
+    pendingDecisions: snapshotStoryConflictDecisions(pipeline),
+    riskBrief: storyConflicts.riskBrief,
+    continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
+    ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
+    continuityAuditDue,
+    ...(smallCa !== undefined ? { smallCa } : {}),
+    // NOTE: vestigial renderer hint — the handler now builds the revise
+    // input itself (audit-driven 'auto' mode); the renderer no longer
+    // picks a mode. Kept at a contract-valid value; not consumed.
+    suggestedReviseMode: 'instruct',
+  }
+}
+
+function publishReviseGatePayload(
+  runId: string,
+  win: BrowserWindow | null,
+  payload: RendererEvents['event:revise-gate-pending'],
+): void {
+  pendingReviseGatePayloads.set(runId, payload)
+  broadcast(win, 'event:revise-gate-pending', payload)
 }
 
 function broadcastContinuityGateState(
@@ -5051,7 +5366,7 @@ async function maybeConsolidate(
   callPipeline: <T>(operation: () => Promise<T>) => Promise<T>,
   callPipelineSync: <T>(operation: () => T) => T,
   signal?: AbortSignal,
-): Promise<unknown | null> {
+): Promise<StatePatchProposal | null> {
   const unconsolidated = pipeline
     .runtimeState()
     .summaries
@@ -5080,7 +5395,7 @@ async function maybeConsolidate(
       gate: 'consolidation',
       chapter,
     })
-    return consolidateResult ?? { applied: true }
+    return consolidateResult
   }
 
   broadcast(win, 'event:log', makeLogLine(
@@ -5445,7 +5760,7 @@ function makeStageErrorInfo(phase: PipelinePhase, message: string): RunStagedInf
 
 function stagedActionsFor(phase: PipelinePhase): StagedAction[] {
   const actions: StagedAction[] = []
-  if (RESUMABLE_STAGES.includes(phase)) actions.push('resume')
+  if (RESUMABLE_STAGES.includes(phase) || isTakeoverGatePhase(phase)) actions.push('resume')
   if (STAGE_ORDER.includes(phase)) actions.push('retry')
   actions.push('purge')
   return actions

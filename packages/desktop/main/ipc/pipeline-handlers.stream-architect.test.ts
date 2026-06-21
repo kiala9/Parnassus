@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PipelineAbortError } from '@muses/writing-core'
+import {
+  type ChapterContentVersionStore,
+  type CodexStore,
+  type EditProposalStore,
+  type OutlineSnapshotStore,
+  PipelineAbortError,
+} from '@muses/writing-core'
 import { bookBibleDraftStore, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
 import type { BookBibleReviewResult, BookSummary } from '../../shared/ipc-contract'
 import { registerPipelineHandlers } from './pipeline-handlers'
@@ -26,6 +32,11 @@ const electronState = vi.hoisted(() => ({
     getFocusedWindow: vi.fn((): unknown | null => null),
   },
 }))
+
+const fakeCodexStore = {} as CodexStore
+const fakeOutlineSnapshotStore = {} as OutlineSnapshotStore
+const fakeChapterContentVersionStore = {} as ChapterContentVersionStore
+const fakeEditProposalStore = {} as EditProposalStore
 
 vi.mock('electron', () => ({
   ipcMain: electronState.ipcMain,
@@ -128,6 +139,10 @@ function registerWithBook(bookId: string, root: string, pipeline: ReturnType<typ
     requireActiveBook: () => ({
       pipeline: pipeline as never,
       summary: makeBookSummary(bookId, root),
+      codexStore: fakeCodexStore,
+      outlineSnapshotStore: fakeOutlineSnapshotStore,
+      chapterContentVersionStore: fakeChapterContentVersionStore,
+      editProposalStore: fakeEditProposalStore,
     }),
     broadcast: fakeBroadcast,
   })
@@ -186,7 +201,7 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(pipeline.dispatchStandalone).toHaveBeenCalledWith(expect.objectContaining({
       agent: 'marker',
       input: expect.objectContaining({
-        dimensions: [{ name: '核心冲突', feedback: 'OK' }],
+        dimensions: [expect.objectContaining({ name: '核心冲突', feedback: 'OK' })],
       }),
     }))
     expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()

@@ -239,6 +239,53 @@ describe("StagedOutline", () => {
 
     expect(state.stagedOutlines).toEqual([]);
   });
+
+  it("StagedOutlineSchema defaults wordBudget to 3000", () => {
+    const outline = StagedOutlineSchema.parse({
+      chapter: 5,
+      memo: "body",
+      goal: "g",
+      isGoldenOpening: false,
+      threadRefs: [],
+      status: "staged",
+      stagedAtChapter: 1,
+      stagedAt: "2026-06-03T00:00:00Z",
+    });
+
+    expect(outline.wordBudget).toBe(3000);
+  });
+
+  it("StagedOutlineSchema preserves explicit wordBudget", () => {
+    const outline = StagedOutlineSchema.parse({
+      chapter: 5,
+      memo: "body",
+      goal: "g",
+      isGoldenOpening: false,
+      threadRefs: [],
+      wordBudget: 2800,
+      status: "staged",
+      stagedAtChapter: 1,
+      stagedAt: "2026-06-03T00:00:00Z",
+    });
+
+    expect(outline.wordBudget).toBe(2800);
+  });
+
+  it("StagedOutlineSchema rejects non-positive wordBudget", () => {
+    expect(() =>
+      StagedOutlineSchema.parse({
+        chapter: 5,
+        memo: "body",
+        goal: "g",
+        isGoldenOpening: false,
+        threadRefs: [],
+        wordBudget: 0,
+        status: "staged",
+        stagedAtChapter: 1,
+        stagedAt: "2026-06-03T00:00:00Z",
+      }),
+    ).toThrow();
+  });
 });
 
 describe("PM-5a DecisionOps", () => {

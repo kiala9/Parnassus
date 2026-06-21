@@ -29,6 +29,7 @@ const TAG_OPTIONS: ReadonlyArray<ChipSelectOption<ChapterTagLite>> = TAGS.map(
 
 export interface StagedChapterRun {
   runId: string
+  bookId?: string
   chapter: number
   recoverable: boolean
 }
@@ -39,6 +40,7 @@ export interface BeginChapterButtonProps {
   disabledTooltip?: string
   stagedRuns?: ReadonlyArray<StagedChapterRun>
   pipelineRunning?: boolean
+  runningChapter?: number | null | undefined
   onResume?: (chapter: number) => void
 }
 
@@ -48,6 +50,7 @@ export function BeginChapterButton({
   disabledTooltip,
   stagedRuns,
   pipelineRunning = false,
+  runningChapter = null,
   onResume,
 }: BeginChapterButtonProps) {
   const { current } = useBook()
@@ -69,17 +72,20 @@ export function BeginChapterButton({
     setChapter(defaultChapter)
   }, [defaultChapter])
 
-  const stagedForChapter = stagedRuns?.filter((r) => r.chapter === chapter)
+  const stagedForChapter = stagedRuns?.filter(
+    (r) => r.chapter === chapter && (r.bookId === undefined || r.bookId === current?.bookId),
+  )
   const latestStaged = stagedForChapter?.[0]
   const isResume = !!latestStaged && !pipelineRunning
+  const displayChapter = pipelineRunning && runningChapter != null ? runningChapter : chapter
 
   const cannot = disabled || !current || !hasActive
   const tooltip = !current
     ? '先打开或创建书籍'
     : !hasActive
       ? '先配置 Provider'
-      : pipelineRunning
-        ? `第 ${chapter} 章进行中……`
+    : pipelineRunning
+        ? `第 ${displayChapter} 章进行中……`
         : disabled
           ? disabledTooltip ?? '运行中…'
           : isResume
@@ -120,7 +126,7 @@ export function BeginChapterButton({
         <IconArrowUp size={12} />
         <span>
           {pipelineRunning
-            ? `第 ${chapter} 章进行中……`
+            ? `第 ${displayChapter} 章进行中……`
             : isResume
               ? `继续第 ${chapter} 章`
               : `开始第 ${chapter} 章`}

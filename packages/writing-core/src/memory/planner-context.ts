@@ -1,5 +1,12 @@
-import type { RuntimeState } from "@muses/writing-contracts";
+import type { CodexEntry, RuntimeState } from "@muses/writing-contracts";
+import {
+  renderCodexConstraintsForPlanner,
+  renderCodexRolesForPlanner,
+} from "../codex/codex-render.js";
+import { shouldUseLegacyRoles } from "../codex/roles-source.js";
+import { isCodexRevealed } from "../codex/codex-select.js";
 import { extractSection, parseRoles, protagonistName } from "./bible.js";
+import { resolveChars, resolveHooks, resolveSummaries, type NarrativeReadModel } from "./read-model.js";
 
 export interface PlannerContextSlots {
   arcFocus?: string;
@@ -7,22 +14,37 @@ export interface PlannerContextSlots {
   recentSummaries?: string;
   relevantThreads?: string;
   recyclableHooks?: string;
+  codexConstraints?: string;
 }
 
 const ACTIVE_HOOK_STATUSES = new Set(["planted", "progressing", "pressured", "near_payoff"]);
 const STALE_GAP = 5;
 
-export function buildPlannerContext(state: RuntimeState, chapter: number): PlannerContextSlots {
+export function buildPlannerContext(
+  state: RuntimeState,
+  chapter: number,
+  codex?: readonly CodexEntry[],
+  readModel?: NarrativeReadModel,
+): PlannerContextSlots {
   const slots: PlannerContextSlots = {};
   const bb = (state as { bookBible?: Partial<RuntimeState["bookBible"]> }).bookBible ?? {};
   const volumeMap = bb.volumeMap ?? "";
+  const revealedCodex = (codex ?? []).filter(
+    (e) => e.status !== "archived" && isCodexRevealed(e, chapter),
+  );
 
   if (volumeMap.trim()) slots.arcFocus = volumeMap.trim();
 
-  const roles = parseRoles(bb.roles ?? "");
+  const roles = shouldUseLegacyRoles(state)
+    ? parseRoles(bb.roles ?? "")
+    : renderCodexRolesForPlanner(revealedCodex);
   const proto = protagonistName(bb.bookRules ?? "");
   const protoRole = roles.find((role) => role.name === proto) ?? roles.find((role) => role.tier === "major");
-  const protoChar = (state.characters ?? []).find((character) =>
+  const characters = resolveChars(readModel, state);
+  const summaries = resolveSummaries(readModel, state);
+  const hooks = resolveHooks(readModel, state);
+
+  const protoChar = characters.find((character) =>
     character.role === "protagonist"
     || (!!proto && character.name === proto)
     || (!!protoRole && character.name === protoRole.name),
@@ -37,7 +59,7 @@ export function buildPlannerContext(state: RuntimeState, chapter: number): Plann
   ].filter((part): part is string => !!part);
   if (protoParts.length) slots.protagonistState = protoParts.join("\n");
 
-  const recent = (state.summaries ?? [])
+  const recent = summaries
     .filter((summary) => summary.kind === "chapter" && summary.chapter < chapter)
     .sort((a, b) => b.chapter - a.chapter)
     .slice(0, 3);
@@ -47,7 +69,7 @@ export function buildPlannerContext(state: RuntimeState, chapter: number): Plann
       .join("\n");
   }
 
-  const activeHooks = (state.hooks ?? []).filter((hook) => ACTIVE_HOOK_STATUSES.has(hook.status));
+  const activeHooks = hooks.filter((hook) => ACTIVE_HOOK_STATUSES.has(hook.status));
   if (activeHooks.length) {
     slots.relevantThreads = activeHooks
       .map((hook) => `${hook.id}（${hook.status}）：${hook.description}`)
@@ -60,6 +82,9 @@ export function buildPlannerContext(state: RuntimeState, chapter: number): Plann
       .map((hook) => `${hook.id}：${hook.description}`)
       .join("\n");
   }
+
+  const codexConstraints = renderCodexConstraintsForPlanner(revealedCodex);
+  if (codexConstraints) slots.codexConstraints = codexConstraints;
 
   return slots;
 }

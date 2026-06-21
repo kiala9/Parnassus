@@ -33,7 +33,13 @@ interface MockDefaultLLM {
 
 interface MockRuntimeState {
   worldClock: { currentChapter: number }
-  bookBible: { storyFrame: string; roles: string }
+  bookBible: {
+    storyFrame: string
+    volumeMap?: string
+    roles: string
+    bookRules?: string
+    rawPendingHooks?: string
+  }
   summaries: readonly unknown[]
 }
 
@@ -50,12 +56,15 @@ interface MockPipelineOptions {
   bookId: string
   archiveStore: unknown
   runtime: unknown
+  codexStore?: unknown
   initialState?: MockRuntimeState
   initialChapter?: number
 }
 
 interface MockPipelineInstance {
   readonly options: MockPipelineOptions
+  readonly applyBookBibleDraft: ReturnType<typeof vi.fn>
+  readonly applyLiveBibleEdit: ReturnType<typeof vi.fn>
   phase(): string
   chapter(): number
   runtimeState(): MockRuntimeState
@@ -78,6 +87,7 @@ interface BookCreateInput {
   platform: string
   targetChapters: number
   chapterWordCount: number
+  synopsis?: string
   brief?: string
 }
 
@@ -88,6 +98,7 @@ interface BookJson {
   platform: string
   targetChapters: number
   chapterWordCount: number
+  synopsis?: string
   brief?: string
   createdAt?: string
 }
@@ -102,6 +113,10 @@ const testState = vi.hoisted(() => ({
     options: Record<string, never> | undefined
   }>,
   snapshotsByRoot: new Map<string, readonly MockSnapshot[]>(),
+  codexStoresByRoot: new Map<string, unknown>(),
+  outlineSnapshotStoresByRoot: new Map<string, unknown>(),
+  chapterContentVersionStoresByRoot: new Map<string, unknown>(),
+  editProposalStoresByRoot: new Map<string, unknown>(),
   decisionsLogInstances: [] as MockDecisionsLogInstance[],
   setLogsTailRoot: vi.fn(),
   buildAgentRuntime: vi.fn((bus: unknown): { kind: 'runtime'; bus: unknown } => ({
@@ -150,9 +165,11 @@ vi.mock('@muses/writing-core', () => {
 
   class FileSystemSnapshotStore {
     readonly rootDir: string
+    readonly chapterSeam: unknown
 
-    constructor(options: { rootDir: string }) {
+    constructor(options: { rootDir: string; chapterSeam?: unknown }) {
       this.rootDir = options.rootDir
+      this.chapterSeam = options.chapterSeam
     }
 
     list(): readonly MockSnapshot[] {
@@ -181,6 +198,67 @@ vi.mock('@muses/writing-core', () => {
 
     constructor(options: { rootDir: string }) {
       this.rootDir = options.rootDir
+    }
+  }
+
+  class CodexStore {
+    readonly rootDir: string
+
+    private constructor(rootDir: string) {
+      this.rootDir = rootDir
+    }
+
+    static load(rootDir: string): CodexStore {
+      const existing = testState.codexStoresByRoot.get(rootDir)
+      if (existing) return existing as CodexStore
+      const store = new CodexStore(rootDir)
+      testState.codexStoresByRoot.set(rootDir, store)
+      return store
+    }
+
+    list(): unknown[] {
+      return []
+    }
+  }
+
+  class OutlineSnapshotStore {
+    readonly rootDir: string
+
+    private constructor(rootDir: string) {
+      this.rootDir = rootDir
+    }
+
+    static load(rootDir: string): OutlineSnapshotStore {
+      const existing = testState.outlineSnapshotStoresByRoot.get(rootDir)
+      if (existing) return existing as OutlineSnapshotStore
+      const store = new OutlineSnapshotStore(rootDir)
+      testState.outlineSnapshotStoresByRoot.set(rootDir, store)
+      return store
+    }
+  }
+
+  class ChapterContentVersionStore {
+    readonly rootDir: string
+
+    constructor(options: { rootDir: string }) {
+      this.rootDir = options.rootDir
+      testState.chapterContentVersionStoresByRoot.set(options.rootDir, this)
+    }
+  }
+
+  class EditProposalStore {
+    readonly rootDir: string
+
+    private constructor(rootDir: string) {
+      this.rootDir = rootDir
+    }
+
+    static load(rootDir: string): EditProposalStore {
+      const existing = testState.editProposalStoresByRoot.get(rootDir)
+      if (existing) return existing as EditProposalStore
+      const store = new EditProposalStore(rootDir)
+      testState.editProposalStoresByRoot.set(rootDir, store)
+      return store
     }
   }
 
@@ -217,6 +295,9 @@ vi.mock('@muses/writing-core', () => {
     setRouter(router: Router) {
       this.router = router
     }
+
+    readonly applyBookBibleDraft = vi.fn()
+    readonly applyLiveBibleEdit = vi.fn()
 
     phase(): string {
       return 'idle'
@@ -256,12 +337,16 @@ vi.mock('@muses/writing-core', () => {
 
   return {
     AgentRegistry,
+    ChapterContentVersionStore,
+    CodexStore,
     DecisionsLog,
+    EditProposalStore,
     EventBus,
     FileSystemArchiveStore,
     FileSystemSnapshotStore,
     FsDraftStore,
     FsRunArchiveStore,
+    OutlineSnapshotStore,
     PiAiAgentRuntime,
     Pipeline,
     Router,
@@ -290,6 +375,7 @@ vi.mock('@muses/writing-agents', () => {
     ContinuityAuditorAgent: makeAgent('auditor-consistency'),
     ReviserAgent: makeAgent('reviser'),
     ConsolidatorAgent: makeAgent('consolidator'),
+    MarkerAgent: makeAgent('marker'),
   }
 })
 
@@ -419,6 +505,7 @@ describe('bookManager', () => {
     testState.registryInstances.length = 0
     testState.agentConstructions.length = 0
     testState.snapshotsByRoot.clear()
+    testState.codexStoresByRoot.clear()
     testState.decisionsLogInstances.length = 0
     testState.setLogsTailRoot.mockClear()
     testState.buildAgentRuntime.mockClear()
@@ -499,7 +586,87 @@ describe('bookManager', () => {
       'auditor-consistency',
       'reviser',
       'consolidator',
+      'marker',
     ])
+  })
+
+  it('opens book.json synopsis into BookSummary without requiring brief', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const metadata = makeBookJson({ synopsis: 'Canonical synopsis.' })
+    delete metadata.brief
+    await writeBookJson(rootDir, metadata)
+
+    const opened = await bookManager.open(rootDir)
+
+    expect(opened).toMatchObject({
+      synopsis: 'Canonical synopsis.',
+    })
+    expect('brief' in opened).toBe(false)
+    expect(bookManager.getCurrent()?.summary.synopsis).toBe('Canonical synopsis.')
+  })
+
+  it('keeps legacy brief separate and does not auto-copy it into synopsis', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir, makeBookJson({
+      brief: 'Legacy brief only.',
+    }))
+
+    const opened = await bookManager.open(rootDir)
+
+    expect(opened.brief).toBe('Legacy brief only.')
+    expect('synopsis' in opened).toBe(false)
+  })
+
+  it('preserves both synopsis and legacy brief when both exist', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir, makeBookJson({
+      synopsis: 'Canonical synopsis.',
+      brief: 'Legacy brief.',
+    }))
+
+    const opened = await bookManager.open(rootDir)
+
+    expect(opened.synopsis).toBe('Canonical synopsis.')
+    expect(opened.brief).toBe('Legacy brief.')
+  })
+
+  it('create with synopsis writes synopsis and legacy brief mirror', async () => {
+    const { bookManager } = await loadBookManager()
+    const parentDir = await makeTempRoot()
+    const input = makeCreateInput(parentDir, {
+      synopsis: 'New canonical synopsis.',
+    })
+    delete input.brief
+
+    const created = await bookManager.create(input)
+
+    expect(created.synopsis).toBe('New canonical synopsis.')
+    expect(created.brief).toBe('New canonical synopsis.')
+    const stored = JSON.parse(
+      await readFile(path.join(created.path, '.swarm', 'book.json'), 'utf-8'),
+    ) as BookJson
+    expect(stored.synopsis).toBe('New canonical synopsis.')
+    expect(stored.brief).toBe('New canonical synopsis.')
+  })
+
+  it('create with old brief writes only legacy brief and no synopsis', async () => {
+    const { bookManager } = await loadBookManager()
+    const parentDir = await makeTempRoot()
+
+    const created = await bookManager.create(makeCreateInput(parentDir, {
+      brief: 'Old caller brief.',
+    }))
+
+    expect(created.brief).toBe('Old caller brief.')
+    expect('synopsis' in created).toBe(false)
+    const stored = JSON.parse(
+      await readFile(path.join(created.path, '.swarm', 'book.json'), 'utf-8'),
+    ) as BookJson
+    expect(stored.brief).toBe('Old caller brief.')
+    expect('synopsis' in stored).toBe(false)
   })
 
   it('create refuses when book.json already exists at composed subfolder', async () => {
@@ -599,6 +766,55 @@ describe('bookManager', () => {
     expect(current?.summary.bookId).toBe('book-2')
     expect(current?.summary.path).toBe(path.resolve(secondRoot))
     expect(current?.pipeline).not.toBe(firstPipeline)
+  })
+
+  it('open injects the same CodexStore into Pipeline and getCurrent()', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+
+    await bookManager.open(rootDir)
+
+    const current = bookManager.getCurrent()
+    const constructed = testState.pipelineInstances.at(-1)?.options.codexStore
+    expect(current?.codexStore).toBeDefined()
+    expect(constructed).toBe(current?.codexStore)
+  })
+
+  it('open owns one OutlineSnapshotStore and ChapterContentVersionStore and injects the seam into snapshots', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+
+    await bookManager.open(rootDir)
+
+    const resolvedRoot = path.resolve(rootDir)
+    const current = bookManager.getCurrent()
+    const outlineStore = testState.outlineSnapshotStoresByRoot.get(resolvedRoot)
+    const chapterSeam = testState.chapterContentVersionStoresByRoot.get(resolvedRoot)
+    const snapshotStore = testState.pipelineInstances.at(-1)?.options.snapshotStore as { chapterSeam?: unknown } | undefined
+    expect(outlineStore).toBeDefined()
+    expect(chapterSeam).toBeDefined()
+    expect(current?.outlineSnapshotStore).toBe(outlineStore)
+    expect(current?.chapterContentVersionStore).toBe(chapterSeam)
+    expect(snapshotStore?.chapterSeam).toBe(chapterSeam)
+    expect(bookManager.getCurrent()?.outlineSnapshotStore).toBe(outlineStore)
+    expect(bookManager.getCurrent()?.chapterContentVersionStore).toBe(chapterSeam)
+  })
+
+  it('open owns one EditProposalStore and returns the same instance via getCurrent()', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+
+    await bookManager.open(rootDir)
+
+    const resolvedRoot = path.resolve(rootDir)
+    const current = bookManager.getCurrent()
+    const editProposalStore = testState.editProposalStoresByRoot.get(resolvedRoot)
+    expect(editProposalStore).toBeDefined()
+    expect(current?.editProposalStore).toBe(editProposalStore)
+    expect(bookManager.getCurrent()?.editProposalStore).toBe(editProposalStore)
   })
 
   it('attaches DecisionsLog after open and detaches it after replacement and close (P4-2 BC1)', async () => {
@@ -775,6 +991,108 @@ describe('bookManager', () => {
     // currentPhase mock is hardcoded to 'idle'; the three dynamic-field
     // asserts above already prove getCurrent re-runs buildSummary on each
     // call, which is the only thing this test needs to verify.
+  })
+
+  it('rehydrates latest live BookBible revision on post-Ch1 reopen', async () => {
+    const { bookManager } = await loadBookManager()
+    const { bookBibleDraftStore } = await import('../sessions/bookbible-draft-store')
+    const rootDir = await makeTempRoot()
+    const resolvedRoot = path.resolve(rootDir)
+    await writeBookJson(rootDir)
+    const oldBible = {
+      storyFrame: 'old frame',
+      volumeMap: 'old map',
+      roles: 'old roles',
+      bookRules: 'old rules',
+      pendingHooks: 'old hooks',
+    }
+    const liveBible = {
+      storyFrame: 'live frame',
+      volumeMap: 'live map',
+      roles: 'live roles',
+      bookRules: 'live rules',
+      pendingHooks: 'live hooks',
+    }
+    bookBibleDraftStore.write(rootDir, {
+      index: 1,
+      architectOutput: liveBible,
+      auditReport: null,
+      status: 'manual-edit',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [
+        { version: 1, label: '初稿', content: oldBible, createdAt: '2026-06-14T00:00:00.000Z', source: 'architect' },
+        { version: 2, label: '实时编辑', content: liveBible, createdAt: '2026-06-14T00:01:00.000Z', source: 'user-live-edit', baseRevision: 1 },
+      ],
+      activeRevision: 2,
+    })
+    bookBibleDraftStore.markRevisionFinal(rootDir, 1, 1)
+    testState.snapshotsByRoot.set(resolvedRoot, [{
+      chapter: 1,
+      truth: {
+        worldClock: { currentChapter: 1 },
+        bookBible: {
+          storyFrame: oldBible.storyFrame,
+          volumeMap: oldBible.volumeMap,
+          roles: oldBible.roles,
+          bookRules: oldBible.bookRules,
+          rawPendingHooks: oldBible.pendingHooks,
+        },
+        summaries: [],
+      },
+    }])
+
+    await bookManager.open(rootDir)
+
+    const pipeline = testState.pipelineInstances.at(-1)
+    expect(pipeline?.applyLiveBibleEdit).toHaveBeenCalledWith(liveBible, 'system-hydrate')
+    expect(pipeline?.applyBookBibleDraft).not.toHaveBeenCalled()
+  })
+
+  it('does not rehydrate live BookBible revision when runtime already matches active revision', async () => {
+    const { bookManager } = await loadBookManager()
+    const { bookBibleDraftStore } = await import('../sessions/bookbible-draft-store')
+    const rootDir = await makeTempRoot()
+    const resolvedRoot = path.resolve(rootDir)
+    await writeBookJson(rootDir)
+    const liveBible = {
+      storyFrame: 'live frame',
+      volumeMap: 'live map',
+      roles: 'live roles',
+      bookRules: 'live rules',
+      pendingHooks: 'live hooks',
+    }
+    bookBibleDraftStore.write(rootDir, {
+      index: 1,
+      architectOutput: liveBible,
+      auditReport: null,
+      status: 'manual-edit',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [
+        { version: 1, label: '初稿', content: liveBible, createdAt: '2026-06-14T00:00:00.000Z', source: 'architect' },
+      ],
+      activeRevision: 1,
+    })
+    bookBibleDraftStore.markRevisionFinal(rootDir, 1, 1)
+    testState.snapshotsByRoot.set(resolvedRoot, [{
+      chapter: 1,
+      truth: {
+        worldClock: { currentChapter: 1 },
+        bookBible: {
+          storyFrame: liveBible.storyFrame,
+          volumeMap: liveBible.volumeMap,
+          roles: liveBible.roles,
+          bookRules: liveBible.bookRules,
+          rawPendingHooks: liveBible.pendingHooks,
+        },
+        summaries: [],
+      },
+    }])
+
+    await bookManager.open(rootDir)
+
+    const pipeline = testState.pipelineInstances.at(-1)
+    expect(pipeline?.applyLiveBibleEdit).not.toHaveBeenCalled()
+    expect(pipeline?.applyBookBibleDraft).not.toHaveBeenCalled()
   })
 
   // P4-1 T3: BookManager.open still requires an enabled provider/runtime, but

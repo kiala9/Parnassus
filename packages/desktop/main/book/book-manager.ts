@@ -4,12 +4,16 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   AgentRegistry,
+  ChapterContentVersionStore,
+  CodexStore,
   DecisionsLog,
   EventBus,
+  EditProposalStore,
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
   FsDraftStore,
   FsRunArchiveStore,
+  OutlineSnapshotStore,
   Pipeline,
   Router,
   type AgentHandler,
@@ -17,7 +21,7 @@ import {
 } from '@muses/writing-core'
 import { isBlankBook } from '@muses/writing-contracts'
 import * as writingAgents from '@muses/writing-agents'
-import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
+import { bookBibleDraftStore, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
 import {
   ArchitectAgent,
   AuditorAgent,
@@ -41,7 +45,14 @@ import { PipelineHost } from '../pipeline-host'
 export type BookCreateInput = IpcRequest['book:create']
 
 export interface BookManager {
-  getCurrent(): { summary: BookSummary; pipeline: Pipeline } | null
+  getCurrent(): {
+    summary: BookSummary
+    pipeline: Pipeline
+    codexStore: CodexStore
+    outlineSnapshotStore: OutlineSnapshotStore
+    chapterContentVersionStore: ChapterContentVersionStore
+    editProposalStore: EditProposalStore
+  } | null
   open(path: string): Promise<BookSummary>
   create(input: BookCreateInput): Promise<BookSummary>
   close(): void
@@ -64,6 +75,7 @@ interface BookMetadata {
   platform: string
   targetChapters: number
   chapterWordCount: number
+  synopsis?: string
   brief?: string
   createdAt?: string
 }
@@ -137,6 +149,10 @@ class DefaultBookManager implements BookManager {
         rootDir: string
         metadata: BookMetadata
         pipeline: Pipeline
+        codexStore: CodexStore
+        outlineSnapshotStore: OutlineSnapshotStore
+        chapterContentVersionStore: ChapterContentVersionStore
+        editProposalStore: EditProposalStore
         snapshotStore: FileSystemSnapshotStore
         runArchiveStore: RunArchiveStore
         decisionsLog: DecisionsLog
@@ -158,7 +174,14 @@ class DefaultBookManager implements BookManager {
     })
   }
 
-  getCurrent(): { summary: BookSummary; pipeline: Pipeline } | null {
+  getCurrent(): {
+    summary: BookSummary
+    pipeline: Pipeline
+    codexStore: CodexStore
+    outlineSnapshotStore: OutlineSnapshotStore
+    chapterContentVersionStore: ChapterContentVersionStore
+    editProposalStore: EditProposalStore
+  } | null {
     if (!this.current) return null
     const summary = buildSummary({
       rootDir: this.current.rootDir,
@@ -167,7 +190,14 @@ class DefaultBookManager implements BookManager {
       snapshotStore: this.current.snapshotStore,
       lastOpenedAt: this.current.lastOpenedAt,
     })
-    return { summary, pipeline: this.current.pipeline }
+    return {
+      summary,
+      pipeline: this.current.pipeline,
+      codexStore: this.current.codexStore,
+      outlineSnapshotStore: this.current.outlineSnapshotStore,
+      chapterContentVersionStore: this.current.chapterContentVersionStore,
+      editProposalStore: this.current.editProposalStore,
+    }
   }
 
   async open(rawPath: string): Promise<BookSummary> {
@@ -196,10 +226,14 @@ class DefaultBookManager implements BookManager {
     }
 
     const bus = new EventBus()
-    const snapshotStore = new FileSystemSnapshotStore({ rootDir })
+    const chapterContentVersionStore = new ChapterContentVersionStore({ rootDir })
+    const snapshotStore = new FileSystemSnapshotStore({ rootDir, chapterSeam: chapterContentVersionStore })
     const archiveStore = new FileSystemArchiveStore({ rootDir })
     const runArchiveStore = new FsRunArchiveStore({ rootDir })
     const draftStore = new FsDraftStore({ rootDir })
+    const codexStore = CodexStore.load(rootDir)
+    const outlineSnapshotStore = OutlineSnapshotStore.load(rootDir)
+    const editProposalStore = EditProposalStore.load(rootDir)
     // Seed the Router from the persisted routing config so per-agent muse-card
     // selections, fallback defaults, and the class-mixing toggle take effect
     // on the FIRST run after open — not only after an in-session routing edit
@@ -231,6 +265,7 @@ class DefaultBookManager implements BookManager {
       archiveStore,
       runtime,
       draftStore,
+      codexStore,
       continuityAuditIntervalChapters: continuityConfig.intervalChapters,
       ...(latestSnapshot
         ? {
@@ -251,16 +286,21 @@ class DefaultBookManager implements BookManager {
     // a real chapter snapshot, isBlankBook returns false and we skip.
     try {
       const draftIndex = bookBibleDraftStore.list(rootDir)
-      if (
-        draftIndex.finalIndex !== null &&
-        isBlankBook(pipeline.runtimeState())
-      ) {
+      if (draftIndex.finalIndex !== null) {
         const finalDraft = bookBibleDraftStore.read(
           rootDir,
           draftIndex.finalIndex,
         )
-        if (finalDraft) {
+        if (finalDraft && isBlankBook(pipeline.runtimeState())) {
           pipeline.applyBookBibleDraft(
+            finalDraft.architectOutput,
+            'system-hydrate',
+          )
+        } else if (
+          finalDraft &&
+          !bookBibleContentMatchesRuntime(finalDraft.architectOutput, pipeline.runtimeState())
+        ) {
+          pipeline.applyLiveBibleEdit(
             finalDraft.architectOutput,
             'system-hydrate',
           )
@@ -295,6 +335,10 @@ class DefaultBookManager implements BookManager {
       rootDir,
       metadata,
       pipeline,
+      codexStore,
+      outlineSnapshotStore,
+      chapterContentVersionStore,
+      editProposalStore,
       snapshotStore,
       runArchiveStore,
       decisionsLog,
@@ -349,7 +393,11 @@ class DefaultBookManager implements BookManager {
       platform: input.platform,
       targetChapters: input.targetChapters,
       chapterWordCount: input.chapterWordCount,
-      ...(input.brief !== undefined ? { brief: input.brief } : {}),
+      ...(input.synopsis !== undefined
+        ? { synopsis: input.synopsis, brief: input.synopsis }
+        : input.brief !== undefined
+          ? { brief: input.brief }
+          : {}),
       createdAt: new Date().toISOString(),
     }
 
@@ -460,6 +508,12 @@ function parseBookMetadata(raw: string, bookJsonPath: string): BookMetadata {
     }
     metadata.brief = parsed['brief']
   }
+  if (parsed['synopsis'] !== undefined) {
+    if (typeof parsed['synopsis'] !== 'string') {
+      throw invalidBookJson(bookJsonPath)
+    }
+    metadata.synopsis = parsed['synopsis']
+  }
   if (parsed['createdAt'] !== undefined) {
     if (typeof parsed['createdAt'] !== 'string') {
       throw invalidBookJson(bookJsonPath)
@@ -538,6 +592,9 @@ function buildSummary(input: {
     platform: input.metadata.platform,
     targetChapters: input.metadata.targetChapters,
     chapterWordCount: input.metadata.chapterWordCount,
+    ...(input.metadata.synopsis !== undefined
+      ? { synopsis: input.metadata.synopsis }
+      : {}),
     ...(input.metadata.brief !== undefined
       ? { brief: input.metadata.brief }
       : {}),
@@ -547,6 +604,20 @@ function buildSummary(input: {
     totalChapters: input.snapshotStore.list().length,
     hasBookBible: !isBlankBook(runtimeState),
   }
+}
+
+function bookBibleContentMatchesRuntime(
+  content: BookBibleDraftContent,
+  runtimeState: ReturnType<Pipeline['runtimeState']>,
+): boolean {
+  const bible = runtimeState.bookBible
+  return (
+    bible.storyFrame === content.storyFrame &&
+    bible.volumeMap === content.volumeMap &&
+    bible.roles === content.roles &&
+    bible.bookRules === content.bookRules &&
+    bible.rawPendingHooks === content.pendingHooks
+  )
 }
 
 export const bookManager: BookManager = new DefaultBookManager()

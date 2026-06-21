@@ -208,6 +208,7 @@ export class FsRunArchiveStore implements RunArchiveStore {
         if (meta.status === "purged") continue;
         entries.push({
           runId: meta.runId,
+          bookId: meta.bookId,
           chapter: meta.chapter,
           startedAt: meta.startedAt,
           status: meta.status,

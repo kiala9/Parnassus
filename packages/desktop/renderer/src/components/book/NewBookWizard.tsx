@@ -6,8 +6,15 @@ import { ChipSelect, type ChipSelectOption } from '../composer-menus/ChipSelect'
 
 export interface NewBookWizardProps {
   onCreated: () => void
-  /** When set, replaces the default useBook().create call. Used by adopt path. */
-  onCreate?: (input: IpcRequest['book:create']) => Promise<void>
+  /**
+   * When set, replaces the default useBook().create call. Used by
+   * AdoptToBookModal. Return `true` when a book was created (the
+   * wizard will then close via onCreated). Return `false` to signal
+   * an explicit abort — typically because the Workshop dirty guard
+   * was declined upstream — so the wizard stays open and the modal
+   * doesn't trick the user into thinking the create succeeded.
+   */
+  onCreate?: (input: IpcRequest['book:create']) => Promise<boolean>
   initialBookTitle?: string
   initialBrief?: string
   /** Defaults to "创建书籍". */
@@ -40,7 +47,7 @@ export function NewBookWizard({
   const [platform, setPlatform] = useState<(typeof PLATFORMS)[number]>('起点')
   const [targetChapters, setTargetChapters] = useState(300)
   const [chapterWordCount, setChapterWordCount] = useState(2000)
-  const [brief, setBrief] = useState(initialBrief ?? '')
+  const [synopsis, setSynopsis] = useState(initialBrief ?? '')
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -50,6 +57,17 @@ export function NewBookWizard({
   const handlePickFolder = async () => {
     const p = await pickFolder()
     if (p) setPath(p)
+  }
+
+  const defaultCreate = async (
+    input: IpcRequest['book:create'],
+  ): Promise<boolean> => {
+    // The default path goes through useBook.create which already
+    // returns null when the Workshop dirty guard declined. Treat that
+    // null as the same "aborted" signal AdoptToBookModal will use so
+    // the modal stays open in either flow.
+    const summary = await create(input)
+    return summary != null
   }
 
   const handleCreate = async () => {
@@ -64,11 +82,11 @@ export function NewBookWizard({
         platform,
         targetChapters,
         chapterWordCount,
-        ...(brief.trim() !== '' ? { brief: brief.trim() } : {}),
+        ...(synopsis.trim() !== '' ? { synopsis: synopsis.trim() } : {}),
       }
-      const submitFn = onCreate ?? create
-      await submitFn(input)
-      onCreated()
+      const submitFn = onCreate ?? defaultCreate
+      const ok = await submitFn(input)
+      if (ok) onCreated()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -175,8 +193,8 @@ export function NewBookWizard({
         <textarea
           className="nbw-textarea"
           rows={4}
-          value={brief}
-          onChange={(e) => setBrief(e.target.value)}
+          value={synopsis}
+          onChange={(e) => setSynopsis(e.target.value)}
           placeholder="核心冲突 / 主角设定 / 世界观要点（1-3 段）"
         />
       </label>

@@ -9,7 +9,12 @@ import { useSession } from '../../hooks/use-session'
 import { useProviders } from '../../hooks/use-providers'
 import { AdoptToBookBanner } from './AdoptToBookBanner'
 import { ArchitectWorkshop } from './architect-workshop'
+import { WorkshopScreen } from './outline-workshop/WorkshopScreen'
+import { CodexManagerModal } from './outline-workshop/CodexManagerModal'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
+import { LiveBibleEditScreen } from './LiveBibleEditScreen'
+import { PipelineCertGuardModal } from './PipelineCertGuardModal'
+import { resolveChapterCertState, type ChapterCertState } from './resolve-chapter-cert-state'
 import type { StagedChapterRun } from './BeginChapterButton'
 import { Composer } from './Composer'
 import { Thread } from './Thread'
@@ -18,6 +23,10 @@ import {
   NoActiveSessionState,
   NoActiveSessionStateProps,
 } from '../empty-state/NoActiveSessionState'
+
+// P8-3 scope, hidden 2026-06-20 per user: the live 设定稿 editor diverges from the
+// architect workshop and is rarely re-entered post-architect. Flip to true to restore.
+const LIVE_BIBLE_EDIT_ENABLED = false
 
 export interface CanvasViewProps {
   activeSessionId: string | null
@@ -33,6 +42,7 @@ export interface CanvasViewProps {
     metadata?: ChatMessageMetadata,
   ) => void
   runInFlight: boolean
+  runningChapter?: number | null | undefined
   onOpenBookPicker: () => void
   onOpenNewBookWizard: () => void
   onOpenSettings: () => void
@@ -52,6 +62,7 @@ export function CanvasView({
   onToggleRouting,
   onBeginChapter,
   runInFlight,
+  runningChapter,
   onOpenBookPicker,
   onOpenNewBookWizard,
   onOpenSettings,
@@ -61,7 +72,7 @@ export function CanvasView({
   onTakeoverStagedRun,
 }: CanvasViewProps) {
   const { current } = useBook()
-  const hasBookBible = current?.hasBookBible ?? true
+  const hasBookBible = current?.hasBookBible === true
   const sessionState = useSession(activeSessionId)
   const composerMetadataRef = useRef<ChatMessageMetadata | undefined>(undefined)
   const { profiles } = useProviders()
@@ -74,6 +85,24 @@ export function CanvasView({
   // button flips this to true; ArchitectWorkshop's "返回写作" button (via
   // onClose) flips it back to false.
   const [workshopReopened, setWorkshopReopened] = useState(false)
+  // P8-1: outline-workshop overlay. Decoupled from ArchitectWorkshop —
+  // opens only when bookBible is already final. Resets on book switch
+  // so a stale "open" state from book A doesn't bleed into book B.
+  const [outlineWorkshopOpen, setOutlineWorkshopOpen] = useState(false)
+  const [liveBibleEditOpen, setLiveBibleEditOpen] = useState(false)
+  const [codexManagerOpen, setCodexManagerOpen] = useState(false)
+  // Pipeline safety valve: when the user tries to begin a chapter whose
+  // outline node is not yet certified, surface a modal instead of
+  // immediately firing onBeginChapter. Stores the pending begin context
+  // + the cert state so the modal can offer certify / begin-anyway /
+  // cancel. Cleared on modal close (any path).
+  const [guardState, setGuardState] = useState<{
+    chapter: number
+    tag: ChapterTagLite
+    nodeId: string
+    version: number
+    error?: string
+  } | null>(null)
   const chapter1Started = (current?.currentChapter ?? null) !== null
 
   // If chapter starts (e.g. user begins Ch 1 from another path), force-close
@@ -86,6 +115,9 @@ export function CanvasView({
   }, [workshopReopened, chapter1Started])
   useEffect(() => {
     setWorkshopReopened(false)
+    setOutlineWorkshopOpen(false)
+    setLiveBibleEditOpen(false)
+    setCodexManagerOpen(false)
   }, [current?.bookId])
 
   const handleRewind = async (messageId: string) => {
@@ -97,9 +129,92 @@ export function CanvasView({
     setComposerInjection(target.content)
   }
 
-  const handleBeginChapter = (chapter: number, tag: ChapterTagLite) => {
+  const handleBeginChapter = async (chapter: number, tag: ChapterTagLite) => {
+    const bookId = current?.bookId
+    // No book context → skip the valve (no outline to check).
+    if (!bookId) {
+      onBeginChapter(chapter, tag, composerMetadataRef.current)
+      return
+    }
+    let doc
+    try {
+      doc = await window.muses?.outline?.load(bookId)
+    } catch {
+      // load failed → skip valve, let begin proceed (fail-open)
+    }
+    const st: ChapterCertState = doc
+      ? resolveChapterCertState(doc, chapter)
+      : { kind: 'none' }
+    if (st.kind === 'none' || st.kind === 'certified') {
+      onBeginChapter(chapter, tag, composerMetadataRef.current)
+      return
+    }
+    // uncertified → open the guard modal
+    setGuardState({
+      chapter,
+      tag,
+      nodeId: st.nodeId,
+      version: st.version,
+    })
+  }
+
+  const handleGuardBeginAnyway = () => {
+    if (!guardState) return
+    const { chapter, tag } = guardState
+    setGuardState(null)
     onBeginChapter(chapter, tag, composerMetadataRef.current)
   }
+
+  const handleGuardCertifyAndBegin = async () => {
+    if (!guardState) return
+    const { chapter, tag, nodeId, version } = guardState
+    const bookId = current?.bookId
+    if (!bookId) {
+      setGuardState(null)
+      onBeginChapter(chapter, tag, composerMetadataRef.current)
+      return
+    }
+    try {
+      await window.muses?.outline?.certify({
+        bookId,
+        nodeId,
+        expectedVersion: version,
+      })
+      setGuardState(null)
+      onBeginChapter(chapter, tag, composerMetadataRef.current)
+    } catch (e) {
+      setGuardState((prev) =>
+        prev
+          ? { ...prev, error: e instanceof Error ? e.message : '认证失败' }
+          : null,
+      )
+    }
+  }
+
+  const openLiveBibleEdit = () => {
+    setCodexManagerOpen(false)
+    setLiveBibleEditOpen(true)
+  }
+
+  const liveBibleEditHandler = LIVE_BIBLE_EDIT_ENABLED ? openLiveBibleEdit : undefined
+
+  const openCodexManager = () => {
+    setLiveBibleEditOpen(false)
+    setCodexManagerOpen(true)
+  }
+
+  // Pipeline safety valve modal — extracted so it can be placed in every
+  // branch that wires onBeginChapter={handleBeginChapter}. The modal is
+  // position:fixed (viewport overlay) so it renders correctly from any branch.
+  const guardModal = guardState ? (
+    <PipelineCertGuardModal
+      chapter={guardState.chapter}
+      onCertifyAndBegin={() => { void handleGuardCertifyAndBegin() }}
+      onBeginAnyway={handleGuardBeginAnyway}
+      onCancel={() => setGuardState(null)}
+      {...(guardState.error ? { error: guardState.error } : {})}
+    />
+  ) : null
 
   if (noActiveSessionProps.scope.kind === 'book' && !current && !activeSessionId) {
     return (
@@ -113,6 +228,7 @@ export function CanvasView({
           onToggleRouting={onToggleRouting}
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
+          runningChapter={runningChapter}
           hasBookBible={hasBookBible}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -123,6 +239,7 @@ export function CanvasView({
           onOpenExisting={onOpenBookPicker}
           onCreateNew={onOpenNewBookWizard}
         />
+        {guardModal}
       </main>
     )
   }
@@ -144,6 +261,7 @@ export function CanvasView({
           onToggleRouting={onToggleRouting}
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
+          runningChapter={runningChapter}
           hasBookBible={hasBookBible}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -164,6 +282,123 @@ export function CanvasView({
             ? { onClose: () => setWorkshopReopened(false) }
             : {})}
         />
+        {guardModal}
+      </main>
+    )
+  }
+
+  if (current && hasBookBible && liveBibleEditOpen) {
+    return (
+      <main className="canvas" aria-label="Writing canvas">
+        <CanvasUtilityBar
+          onToggleRightSidebar={onToggleRightSidebar}
+          isRightSidebarVisible={isRightSidebarVisible}
+          onTogglePipeline={onTogglePipeline}
+          isPipelineOpen={isPipelineOpen}
+          isRoutingOpen={isRoutingOpen}
+          onToggleRouting={onToggleRouting}
+          onBeginChapter={handleBeginChapter}
+          runInFlight={runInFlight}
+          runningChapter={runningChapter}
+          hasBookBible={hasBookBible}
+          onReopenWorkshop={() => setWorkshopReopened(true)}
+          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
+          onOpenCodex={openCodexManager}
+          {...(stagedRuns !== undefined ? { stagedRuns } : {})}
+          {...(onTakeoverStagedRun !== undefined
+            ? { onResumeStagedRun: onTakeoverStagedRun }
+            : {})}
+        />
+        <LiveBibleEditScreen
+          key={current.bookId}
+          bookId={current.bookId}
+          bookTitle={current.bookTitle}
+          onClose={() => setLiveBibleEditOpen(false)}
+        />
+        {guardModal}
+      </main>
+    )
+  }
+
+  if (current && hasBookBible && codexManagerOpen) {
+    return (
+      <main className="canvas" aria-label="Writing canvas">
+        <CanvasUtilityBar
+          onToggleRightSidebar={onToggleRightSidebar}
+          isRightSidebarVisible={isRightSidebarVisible}
+          onTogglePipeline={onTogglePipeline}
+          isPipelineOpen={isPipelineOpen}
+          isRoutingOpen={isRoutingOpen}
+          onToggleRouting={onToggleRouting}
+          onBeginChapter={handleBeginChapter}
+          runInFlight={runInFlight}
+          runningChapter={runningChapter}
+          hasBookBible={hasBookBible}
+          onReopenWorkshop={() => setWorkshopReopened(true)}
+          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
+          onOpenCodex={openCodexManager}
+          {...(stagedRuns !== undefined ? { stagedRuns } : {})}
+          {...(onTakeoverStagedRun !== undefined
+            ? { onResumeStagedRun: onTakeoverStagedRun }
+            : {})}
+        />
+        <CodexManagerModal
+          key={current.bookId}
+          bookId={current.bookId}
+          bookTitle={current.bookTitle}
+          onClose={() => setCodexManagerOpen(false)}
+        />
+        {guardModal}
+      </main>
+    )
+  }
+
+  // P8-1: outline-workshop takeover when the user explicitly opens it.
+  // Sits after ArchitectWorkshop (which gates on missing bookBible) and
+  // before the default composer view. Remount on bookId so per-book
+  // state in the Workshop tree never bleeds across switches.
+  if (current && hasBookBible && outlineWorkshopOpen) {
+    return (
+      <main className="canvas" aria-label="Writing canvas">
+        <CanvasUtilityBar
+          onToggleRightSidebar={onToggleRightSidebar}
+          isRightSidebarVisible={isRightSidebarVisible}
+          onTogglePipeline={onTogglePipeline}
+          isPipelineOpen={isPipelineOpen}
+          isRoutingOpen={isRoutingOpen}
+          onToggleRouting={onToggleRouting}
+          onBeginChapter={handleBeginChapter}
+          runInFlight={runInFlight}
+          runningChapter={runningChapter}
+          hasBookBible={hasBookBible}
+          onReopenWorkshop={() => setWorkshopReopened(true)}
+          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
+          onOpenCodex={openCodexManager}
+          {...(stagedRuns !== undefined ? { stagedRuns } : {})}
+          {...(onTakeoverStagedRun !== undefined
+            ? { onResumeStagedRun: onTakeoverStagedRun }
+            : {})}
+        />
+        <WorkshopScreen
+          key={current.bookId}
+          bookId={current.bookId}
+          bookTitle={current.bookTitle}
+          genre={current.genre}
+          hasStoryFrame={hasBookBible}
+          onClose={() => setOutlineWorkshopOpen(false)}
+          onNavigateArchitect={() => {
+            // The "参考积累" advisory chip takes the author back into
+            // the Architect Workshop so they can finish (or revise)
+            // the bookBible. Close the outline overlay first so the
+            // CanvasView ArchitectWorkshop conditional takes over.
+            setOutlineWorkshopOpen(false)
+            setWorkshopReopened(true)
+          }}
+        />
+        {guardModal}
       </main>
     )
   }
@@ -180,14 +415,19 @@ export function CanvasView({
           onToggleRouting={onToggleRouting}
           onBeginChapter={handleBeginChapter}
           runInFlight={runInFlight}
+          runningChapter={runningChapter}
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
+          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
+          onOpenCodex={openCodexManager}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
             ? { onResumeStagedRun: onTakeoverStagedRun }
             : {})}
         />
         <NoActiveSessionState {...noActiveSessionProps} />
+        {guardModal}
       </main>
     )
   }
@@ -203,8 +443,12 @@ export function CanvasView({
         onToggleRouting={onToggleRouting}
         onBeginChapter={handleBeginChapter}
         runInFlight={runInFlight}
+        runningChapter={runningChapter}
         hasBookBible={hasBookBible}
         onReopenWorkshop={() => setWorkshopReopened(true)}
+        onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+        {...(liveBibleEditHandler ? { onOpenLiveBibleEdit: liveBibleEditHandler } : {})}
+        onOpenCodex={openCodexManager}
         {...(stagedRuns !== undefined ? { stagedRuns } : {})}
         {...(onTakeoverStagedRun !== undefined
           ? { onResumeStagedRun: onTakeoverStagedRun }
@@ -244,6 +488,7 @@ export function CanvasView({
         onInjectedTextConsumed={() => setComposerInjection(null)}
         composerMetadataRef={composerMetadataRef}
       />
+      {guardModal}
     </main>
   )
 }

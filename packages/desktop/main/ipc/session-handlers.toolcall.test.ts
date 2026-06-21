@@ -8,7 +8,7 @@ import {
   MockAgentRuntime,
   type AgentRuntimeRequest,
 } from '@muses/writing-core'
-import { emptyRuntimeState, type RuntimeState, type RuntimeStateDelta } from '@muses/writing-contracts'
+import { emptyRuntimeState, type CodexEntry, type RuntimeState, type RuntimeStateDelta } from '@muses/writing-contracts'
 
 type IpcHandler = (event: unknown, input: unknown) => unknown | Promise<unknown>
 
@@ -923,5 +923,70 @@ describe('session-handlers orchestrator tool-call gate', () => {
       plantedChapter: 3,
     })
     expect(assistantText).toContain('鞋印方向不对')
+  })
+
+  it('PM-6 recordClue uses read-model secrets when codexSeeded=true', async () => {
+    const staleSecret = {
+      id: 'secret-1',
+      text: '旧秘密文本',
+      revealChapter: 9,
+      status: 'hidden' as const,
+      clues: [],
+      createdAt: '2026-06-03T00:00:00.000Z',
+    }
+    const codexSecret: CodexEntry = {
+      id: 'codex:secret:secret-1',
+      kind: 'secret',
+      name: '新秘密',
+      version: 1,
+      aliases: [],
+      tags: [],
+      status: 'active',
+      links: [],
+      source: 'migrated',
+      legacyKeys: ['secrets/secret-1'],
+      createdAt: '2026-06-03T00:00:00.000Z',
+      updatedAt: '2026-06-03T00:00:00.000Z',
+      data: {
+        text: 'Codex 秘密文本',
+        secretKind: 'culprit',
+        revealChapter: 12,
+        status: 'hidden',
+        clues: [],
+      },
+    }
+    const runtimeState = {
+      ...emptyRuntimeState(),
+      codexSeeded: true,
+      worldClock: { currentChapter: 7 },
+      secrets: [staleSecret],
+    }
+    let captured: RuntimeStateDelta | undefined
+    const currentBook = {
+      summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      codexStore: { list: () => [codexSecret] },
+      pipeline: {
+        runtimeState: () => runtimeState,
+        dispatchStandalone: async () => ({}),
+        applySecretDelta: (delta: RuntimeStateDelta) => {
+          captured = delta
+          return { ...runtimeState, secrets: delta.secretOps?.upsert ?? [] }
+        },
+      },
+    }
+
+    const { assistantText } = await runApprovedToolCall({
+      name: 'recordClue',
+      args: { secretId: 'secret-1', text: '鞋印方向不对', plantedChapter: 3 },
+      currentBook,
+    })
+
+    expect(captured?.secretOps?.upsert[0]).toMatchObject({
+      id: 'secret-1',
+      text: 'Codex 秘密文本',
+      revealChapter: 12,
+    })
+    expect(assistantText).toContain('Codex 秘密文本')
+    expect(assistantText).not.toContain('旧秘密文本')
   })
 })

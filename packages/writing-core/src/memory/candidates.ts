@@ -10,6 +10,7 @@
 
 import type { RuntimeState, TemporalFact } from "@muses/writing-contracts";
 import type { NormalizedRetrievalQuery } from "./normalize.js";
+import { resolveChars, type NarrativeReadModel } from "./read-model.js";
 
 export type CandidateReason =
   | "subject_entity"
@@ -31,9 +32,9 @@ export interface RetrievalIndex {
 }
 
 /** Optional prebuilt index for repeated retrieval against a stable state. */
-export function buildRetrievalIndex(state: RuntimeState): RetrievalIndex {
+export function buildRetrievalIndex(state: RuntimeState, readModel?: NarrativeReadModel): RetrievalIndex {
   const aliasToEntity = new Map<string, string>();
-  for (const c of state.characters) {
+  for (const c of resolveChars(readModel, state)) {
     aliasToEntity.set(c.name, c.id);
     for (const a of c.aliases ?? []) aliasToEntity.set(a, c.id);
   }
@@ -53,8 +54,8 @@ export function buildRetrievalIndex(state: RuntimeState): RetrievalIndex {
   return { byEntity, byToken };
 }
 
-function entityOf(state: RuntimeState, surface: string): string | undefined {
-  for (const c of state.characters) {
+function entityOf(state: RuntimeState, surface: string, readModel?: NarrativeReadModel): string | undefined {
+  for (const c of resolveChars(readModel, state)) {
     if (c.name === surface || (c.aliases ?? []).includes(surface)) return c.id;
   }
   return undefined;
@@ -63,7 +64,9 @@ function entityOf(state: RuntimeState, surface: string): string | undefined {
 export function generateCandidates(
   query: NormalizedRetrievalQuery,
   state: RuntimeState,
+  readModel?: NarrativeReadModel,
 ): CandidateFact[] {
+  resolveChars(readModel, state);
   // predicateClasses is intentionally NOT a "term": a category-only query
   // (e.g. context_compile asking for world_rule/character_core facts) is broad —
   // it recalls the whole ledger and lets importance ranking float the
@@ -94,8 +97,10 @@ export function generateCandidates(
   const entitySet = new Set(query.entityIds);
   for (const f of facts) {
     if (entitySet.size > 0) {
-      if (entityOf(state, f.subject) && entitySet.has(entityOf(state, f.subject)!)) add(f.id, "subject_entity");
-      if (entityOf(state, f.object) && entitySet.has(entityOf(state, f.object)!)) add(f.id, "object_entity");
+      const subjectEntityId = entityOf(state, f.subject, readModel);
+      const objectEntityId = entityOf(state, f.object, readModel);
+      if (subjectEntityId && entitySet.has(subjectEntityId)) add(f.id, "subject_entity");
+      if (objectEntityId && entitySet.has(objectEntityId)) add(f.id, "object_entity");
     }
     if (query.predicate !== undefined && f.predicate === query.predicate) add(f.id, "predicate_exact");
     if (query.object !== undefined && f.object === query.object) add(f.id, "object_entity");

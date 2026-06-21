@@ -1,4 +1,5 @@
 import { NewBookWizard } from './NewBookWizard'
+import { runWorkshopDirtyGuard } from '../canvas/outline-workshop/workshop-dirty-registry'
 import type { Session } from '../../../../shared/session'
 import type { BookSummary, IpcRequest } from '../../../../shared/ipc-contract'
 
@@ -36,7 +37,14 @@ export function AdoptToBookModal({
   onClose,
   onBookRefresh,
 }: AdoptToBookModalProps) {
-  const handleAdopt = async (input: IpcRequest['book:create']): Promise<void> => {
+  const handleAdopt = async (input: IpcRequest['book:create']): Promise<boolean> => {
+    // P8-1 guardrail #21: adoptToBook fires a main-side book create +
+    // current-book swap that ultimately remounts WorkshopProvider via
+    // event:book-changed → useBook.refresh → setCurrent. Without this
+    // guard, dirty editBuffers are dropped silently. Returning false
+    // keeps the NewBookWizard modal open so the user can save their
+    // edits and try again.
+    if (!(await runWorkshopDirtyGuard())) return false
     const result = await window.muses?.session.adoptToBook(session.id, input)
     if (!result) throw new Error('adopt-to-book IPC returned no result')
     // Pre-write target book's ui-state so useTabs(newScope) finds the adopted
@@ -48,6 +56,7 @@ export function AdoptToBookModal({
       console.warn('[adopt] preWriteBookUiState failed:', err)
     }
     await onBookRefresh()
+    return true
   }
 
   return (

@@ -11,6 +11,7 @@ import type {
   RunArchiveStore,
 } from '@muses/writing-core'
 import {
+  buildNarrativeReadModel,
   buildPlannerInput,
   buildClueDelta,
   buildDecisionDelta,
@@ -27,6 +28,7 @@ import {
 } from '@muses/writing-core'
 import {
   emptyRuntimeState,
+  type CodexEntry,
   type RuntimeState,
   type RuntimeStateDelta,
   type StagedOutline,
@@ -50,6 +52,8 @@ import type {
   IpcResponse,
   RendererEvents,
 } from '../../shared/ipc-contract'
+import { recordOpenedBook } from '../book/book-open-recorder'
+import type { BookshelfStore } from '../book/bookshelf-store'
 import type {
   ChatMessage,
   ChatMessageMetadata,
@@ -76,6 +80,7 @@ import { runOrchestratorTurn, type ConsentDecision } from './orchestrator-chat-l
 import { RunRecorder } from './run-recorder'
 import { PLANNING_RUN_PREFIX } from './runs-handlers'
 import { foldEditorAttachments } from '../sessions/fold-attachments'
+import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 
 type LooseGetModelForApi = (
   provider: string,
@@ -119,6 +124,7 @@ interface PlannerOutputLike {
     readonly isGoldenOpening?: unknown
     readonly chapterTag?: unknown
     readonly threadRefs?: unknown
+    readonly wordBudget?: unknown
   }
 }
 
@@ -129,7 +135,11 @@ interface PlannerFailure {
 
 // Type-only interfaces matching the shapes we need from existing stores.
 interface BookManagerLike {
-  getCurrent(): { summary: { path: string; bookId: string }; pipeline?: StandalonePipelineLike } | null
+  getCurrent(): {
+    summary: { path: string; bookId: string; chapterWordCount?: number };
+    pipeline?: StandalonePipelineLike;
+    codexStore?: { list(): readonly CodexEntry[] };
+  } | null;
 }
 interface ProviderLike {
   id: string
@@ -176,6 +186,7 @@ export interface SessionHandlersDeps {
    * `bookManager.create` wrapper from main/index; tests can omit when not adopting.
    */
   bookManagerCreate?: (input: IpcRequest['book:create']) => Promise<BookSummary>
+  bookshelfStore?: BookshelfStore | null
   /**
    * Optional broader lookup: bookId → bookRoot, consulting both the in-memory
    * `bookManager.current` AND the persisted `bookStore.recent` list. When
@@ -185,6 +196,7 @@ export interface SessionHandlersDeps {
    * one would otherwise resolve, leaving all others with empty session lists).
    */
   resolveBookRoot?: (bookId: string) => string | null
+  outlineHandlers?: PipelineOutlineBridge
   /**
    * Side-channel for tests; in prod this is a webContents broadcast wrapper.
    */
@@ -213,6 +225,7 @@ interface RunStreamingChatTurnArgs {
   runtime: AgentRuntime
   toolsActive: boolean
   bookManager: BookManagerLike
+  outlineHandlers?: PipelineOutlineBridge
 }
 
 interface RunStreamingChatTurnResult {
@@ -252,6 +265,25 @@ export function flushReadUsageAtApprove(
 
 function runtimeStateFromBookManager(bookManager: BookManagerLike): RuntimeState {
   return bookManager.getCurrent()?.pipeline?.runtimeState?.() ?? emptyRuntimeState()
+}
+
+async function buildProjectHeaderForSession(
+  deps: SessionHandlersDeps,
+  state: RuntimeState,
+  bookId: string,
+): Promise<string> {
+  const current = deps.bookManager.getCurrent()
+  const outlineDocument = bookId !== 'scratch'
+    ? await loadOutlineBridgeDocument(deps.outlineHandlers, bookId, 'session-project-header')
+    : undefined
+  const readModel = current?.summary.bookId === bookId && current.codexStore
+    ? buildNarrativeReadModel({
+        state,
+        codexEntries: current.codexStore.list(),
+        ...(outlineDocument ? { outlineDocument } : {}),
+      })
+    : undefined
+  return buildProjectHeader(state, readModel)
 }
 
 async function runStreamingChatTurn(
@@ -327,16 +359,34 @@ async function runStreamingChatTurn(
           tools: [...ORCHESTRATOR_TOOLS, ...READ_TOOLS],
           isReadTool,
           executeRead: async (name, toolArgs) => {
-            const state = runtimeStateFromBookManager(args.bookManager)
+            const current = args.bookManager.getCurrent()
+            const state = current?.pipeline?.runtimeState?.() ?? emptyRuntimeState()
+            const outlineDocument = current?.summary.bookId
+              ? await loadOutlineBridgeDocument(
+                  args.outlineHandlers,
+                  current.summary.bookId,
+                  'session-read-tool',
+                )
+              : undefined
             const r = executeReadTool(name, toolArgs, {
               state,
               currentChapter: state.worldClock.currentChapter,
+              ...(current?.codexStore ? { codexEntries: current.codexStore.list() } : {}),
+              ...(outlineDocument ? { outlineDocument } : {}),
             })
             bufferReadUsage(args.bookId, r.usedFactIds, state.worldClock.currentChapter)
             return { text: r.text }
           },
           dispatch: async (agent, input, onProgress) =>
-            dispatchStandalone(args.bookManager, agent, input, sessionId, abortController.signal, onProgress),
+            dispatchStandalone(
+              args.bookManager,
+              agent,
+              input,
+              sessionId,
+              abortController.signal,
+              onProgress,
+              args.outlineHandlers,
+            ),
           requestConsent: async (proposal) => {
             const call = {
               type: 'toolCall',
@@ -587,7 +637,8 @@ export class SessionHandlers {
     )
     const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
     const projState = runtimeStateFromBookManager(this.deps.bookManager)
-    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
+    const projectHeader = await buildProjectHeaderForSession(this.deps, projState, session.bookId ?? 'scratch')
+    const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(session.systemPromptKey),
       toolsActive,
     )}`
@@ -619,6 +670,7 @@ export class SessionHandlers {
       runtime,
       toolsActive,
       bookManager: this.deps.bookManager,
+      ...(this.deps.outlineHandlers ? { outlineHandlers: this.deps.outlineHandlers } : {}),
     })
     if (!result.userMsg) throw new Error(`User message vanished mid-append: ${session.id}`)
     return { userMsg: result.userMsg, assistantMsg: result.assistantMsg }
@@ -689,7 +741,8 @@ export class SessionHandlers {
     )
     const toolsActive = modelSupportsTools(resolveModelHandleApi(retryProvider, retryModel) ?? '')
     const projState = runtimeStateFromBookManager(this.deps.bookManager)
-    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
+    const projectHeader = await buildProjectHeaderForSession(this.deps, projState, session.bookId ?? 'scratch')
+    const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(sessionForRegenerate.systemPromptKey),
       toolsActive,
     )}`
@@ -720,6 +773,7 @@ export class SessionHandlers {
       runtime,
       toolsActive,
       bookManager: this.deps.bookManager,
+      ...(this.deps.outlineHandlers ? { outlineHandlers: this.deps.outlineHandlers } : {}),
     })
     return { assistantMsg: result.assistantMsg }
   }
@@ -782,7 +836,8 @@ export class SessionHandlers {
     const history = takeLastTurns(activeMessages(remaining), 20)
     const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
     const projState = runtimeStateFromBookManager(this.deps.bookManager)
-    const systemMsg = `${buildProjectHeader(projState)}\n\n${appendOrchestratorSuffix(
+    const projectHeader = await buildProjectHeaderForSession(this.deps, projState, session.bookId ?? 'scratch')
+    const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(remaining.systemPromptKey),
       toolsActive,
     )}`
@@ -812,6 +867,7 @@ export class SessionHandlers {
       runtime,
       toolsActive,
       bookManager: this.deps.bookManager,
+      ...(this.deps.outlineHandlers ? { outlineHandlers: this.deps.outlineHandlers } : {}),
     })
     const updated = this.readEither(session.id)
     if (!updated) throw new Error(`Session vanished mid-edit append: ${session.id}`)
@@ -878,6 +934,7 @@ export class SessionHandlers {
     if (!scratch) throw new Error(`Scratch session not found: ${input.sessionId}`)
     // 1) Create the book (failure here is fully recoverable: scratch unchanged)
     const book = await this.deps.bookManagerCreate(input.bookCreate)
+    recordOpenedBook(book, this.deps.bookshelfStore, book.path)
     // 2) Move the scratch file to <bookRoot>/.swarm/sessions/<id>.json
     try {
       this.deps.store.moveScratchToBook({
@@ -1046,6 +1103,10 @@ function buildStagedOutlineDelta(
     isGoldenOpening:
       typeof frontmatter.isGoldenOpening === 'boolean' ? frontmatter.isGoldenOpening : false,
     threadRefs,
+    wordBudget:
+      typeof frontmatter.wordBudget === 'number' && frontmatter.wordBudget > 0
+        ? frontmatter.wordBudget
+        : 3000,
     status: 'staged',
     stagedAtChapter: state.worldClock.currentChapter,
     stagedAt: new Date().toISOString(),
@@ -1115,6 +1176,7 @@ export async function dispatchStandalone(
   sessionId: string,
   chatSignal?: AbortSignal,
   onProgress?: (items: ToolCallChecklistItem[]) => void,
+  outlineHandlers?: PipelineOutlineBridge,
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   if (agent === 'recordDecision') {
     return executeDecision(bookManager, input, sessionId)
@@ -1152,6 +1214,11 @@ export async function dispatchStandalone(
       const failed: PlannerFailure[] = []
       const previews: string[] = []
       const stagedOutlines: StagedOutline[] = []
+      const currentForOutline = bookManager.getCurrent()
+      const outlineBookId = currentForOutline?.summary.bookId ?? bookId
+      const outlineDocument = outlineHandlers
+        ? await loadOutlineBridgeDocument(outlineHandlers, outlineBookId, 'session-plan')
+        : undefined
 
       // Per-chapter checklist streamed back to the consent card so it fills in
       // chapter-by-chapter (pending -> doing -> done) instead of flipping every
@@ -1170,7 +1237,24 @@ export async function dispatchStandalone(
         progressItems[i] = { label: progressItems[i]!.label, state: 'doing' }
         emitProgress()
         const state = pipeline.runtimeState()
-        const plannerInput = buildPlannerInput(state, chapter, brief ? { brief } : {})
+        const current = bookManager.getCurrent()
+        const wordBudget = current?.summary.chapterWordCount
+        const readModel = current?.codexStore
+          ? buildNarrativeReadModel({
+              state,
+              codexEntries: current.codexStore.list(),
+              ...(outlineDocument ? { outlineDocument } : {}),
+            })
+          : undefined
+        const plannerInput = buildPlannerInput(
+          state,
+          chapter,
+          {
+            ...(brief ? { brief } : {}),
+            ...(typeof wordBudget === 'number' && wordBudget > 0 ? { wordBudget } : {}),
+          },
+          readModel,
+        )
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), PLAN_PER_CHAPTER_TIMEOUT_MS)
         const signal = chatSignal
@@ -1335,7 +1419,8 @@ function executeClue(
   rawArgs: unknown,
   _sessionId: string,
 ): { ok: boolean; result?: unknown; error?: string } {
-  const pipeline = bookManager.getCurrent()?.pipeline
+  const current = bookManager.getCurrent()
+  const pipeline = current?.pipeline
   if (!pipeline?.applySecretDelta || !pipeline.runtimeState) {
     return { ok: false, error: 'no active book' }
   }
@@ -1344,7 +1429,17 @@ function executeClue(
   if (!args.secretId || !args.text || typeof args.plantedChapter !== 'number') {
     return { ok: false, error: 'recordClue requires secretId + text + plantedChapter' }
   }
-  const existingSecret = (state.secrets ?? []).find((s) => s.id === args.secretId)
+  const readModel = current?.codexStore
+    ? buildNarrativeReadModel({ state, codexEntries: current.codexStore.list() })
+    : undefined
+  let secrets = readModel?.secrets
+  if (!secrets) {
+    if (state.codexSeeded) {
+      return { ok: false, error: 'recordClue requires CodexStore when codexSeeded=true' }
+    }
+    secrets = state.secrets ?? []
+  }
+  const existingSecret = secrets.find((s) => s.id === args.secretId)
   if (!existingSecret) {
     return { ok: false, error: `unknown secretId: ${args.secretId}` }
   }

@@ -12,7 +12,7 @@ beforeEach(() => {
   ;(window as unknown as { muses: unknown }).muses = {
     runs: {
       list: vi.fn().mockResolvedValue([
-        { runId: 'rA', chapter: 12, startedAt: 2000, status: 'completed' },
+        { runId: 'rA', bookId: 'book-1', chapter: 12, startedAt: 2000, status: 'completed' },
       ]),
     },
     events: {
@@ -34,7 +34,7 @@ describe('SessionHistoryDivision runs section', () => {
 
   it('renders staged runs with the localized status label', async () => {
     vi.mocked(window.muses.runs.list).mockResolvedValueOnce([
-      { runId: 'rS', chapter: 12, startedAt: 2000, status: 'staged' },
+      { runId: 'rS', bookId: 'book-1', chapter: 12, startedAt: 2000, status: 'staged' },
     ])
     render(<SessionHistoryDivision activeSessionId={null} />)
     await waitFor(() => expect(screen.getByText(/暂存/)).toBeInTheDocument())

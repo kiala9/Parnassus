@@ -74,6 +74,7 @@ function buildPlannerOutput(): PlannerOutput {
       goal: "测试目标",
       isGoldenOpening: false,
       threadRefs: [],
+      wordBudget: 3000,
     },
     body: "测试 memo",
     rawResponse: "raw planner",

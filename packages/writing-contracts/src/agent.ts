@@ -40,6 +40,7 @@ export const AgentNameSchema = z.enum([
   "foundation-reviewer",
   "marker",
   "revision-relevance-reviewer",
+  "outliner",
 ]);
 
 export const AgentRefSchema = z.object({

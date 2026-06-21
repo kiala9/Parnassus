@@ -3,6 +3,7 @@ import {
   IconImport,
   IconTrending,
   IconWand,
+  IconLibrary,
 } from '../icons'
 import { NavItem } from './NavItem'
 import { ParnassusLogo } from './ParnassusLogo'
@@ -25,6 +26,7 @@ export interface SidebarContentProps {
   onDelete: (id: string) => Promise<void>
   onTogglePin: (id: string) => Promise<void> | void
   onOpenSettings: () => void
+  onOpenBookshelf?: (() => void) | undefined
 }
 
 export function SidebarInner({
@@ -36,6 +38,7 @@ export function SidebarInner({
   onDelete,
   onTogglePin,
   onOpenSettings,
+  onOpenBookshelf,
 }: SidebarContentProps) {
   const { recent } = useBook()
   const recentBookIds = useMemo(() => recent.map((b) => b.bookId), [recent])
@@ -96,7 +99,20 @@ export function SidebarInner({
           </SidebarSection>
         </div>
 
-        <SidebarSettingsButton onClick={onOpenSettings} />
+        <div style={{ display: 'flex', gap: '4px' }}>
+          {onOpenBookshelf && (
+            <button
+              className="sidebar-settings-btn"
+              onClick={onOpenBookshelf}
+              aria-label="书架"
+              title="书架"
+            >
+              <IconLibrary size={14} className="sidebar-settings-btn-icon" />
+              <span className="sidebar-settings-btn-label">书架</span>
+            </button>
+          )}
+          <SidebarSettingsButton onClick={onOpenSettings} />
+        </div>
       </div>
     </>
   )
@@ -111,6 +127,7 @@ export function SidebarContent({
   onDelete,
   onTogglePin,
   onOpenSettings,
+  onOpenBookshelf,
 }: SidebarContentProps) {
   return (
     <nav className="sidebar" aria-label="Sidebar">
@@ -123,6 +140,7 @@ export function SidebarContent({
         onDelete={onDelete}
         onTogglePin={onTogglePin}
         onOpenSettings={onOpenSettings}
+        onOpenBookshelf={onOpenBookshelf}
       />
     </nav>
   )

@@ -1,0 +1,2403 @@
+/* packages/desktop/renderer/src/styles/workshop.css */
+/* Workshop — outline-workshop styles. Uses tokens.css variables. */
+
+.ow-screen {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
+  background: var(--color-app);
+}
+
+.ow-topbar {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 20px;
+  gap: 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--color-app);
+  flex-shrink: 0;
+}
+
+.ow-topbar-title {
+  font-family: var(--font-serif, 'Noto Serif SC', serif);
+  font-weight: 600;
+  font-size: 17px;
+  color: var(--text-1);
+}
+
+.ow-topbar-genre {
+  font: 500 10.5px/1 var(--font-sans);
+  color: var(--brand);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-pill);
+  padding: 3px 9px;
+}
+
+.ow-topbar-spacer { flex: 1; }
+
+.ow-topbar-back {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  font: 500 11.5px/1 var(--font-sans);
+  cursor: pointer;
+}
+.ow-topbar-back:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+  border-color: var(--border-default);
+}
+
+.ow-topbar-btn-primary {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  font: 600 12px/28px var(--font-sans);
+  border: none;
+  cursor: pointer;
+  color: var(--text-on-accent);
+  background: var(--brand);
+  box-shadow: 0 1px 3px color-mix(in srgb, black 30%, transparent), inset 0 1px 0 color-mix(in srgb, white 18%, transparent);
+  transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.ow-topbar-btn-primary:hover {
+  background: var(--brand-hover);
+  transform: translateY(-1px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ow-topbar-btn-primary:hover { transform: none; }
+}
+
+.ow-topbar-btn-ai {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  font: 500 12px/1 var(--font-sans);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  color: var(--text-3);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition:
+    background-color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+.ow-topbar-btn-ai:hover {
+  color: var(--brand);
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+.ow-topbar-btn-ai:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brand) 35%, transparent);
+  outline-offset: 2px;
+}
+.ow-topbar-btn-ai:disabled,
+.ow-topbar-btn-ai[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+  transform: none;
+}
+/* D#15: restructure running — keep the brand accent (not the generic dim)
+   so the spinning button reads as "this is the active run", not just
+   disabled. The shared .ow-ai-spinner-dot supplies the ring. */
+.ow-topbar-btn-ai-running,
+.ow-topbar-btn-ai-running:disabled {
+  opacity: 1;
+  color: var(--brand);
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+
+.ow-ai-wrap { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+
+/* Fix 3: restructure abort — a small 中止 sits next to the 结构重组中… label
+   in the top bar (the bottom global AiSpinner that used to abort is gone). */
+.ow-topbar-abort {
+  font: 500 11px/1 var(--font-sans);
+  color: var(--accent-red);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--accent-red) 32%, var(--border-default));
+  border-radius: var(--r-pill);
+  padding: 5px 11px;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.ow-topbar-abort:hover {
+  background: color-mix(in srgb, var(--accent-red) 12%, transparent);
+}
+
+.ow-ai-confirm {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 280px;
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-lg);
+  padding: 14px;
+  z-index: 30;
+}
+.ow-ai-confirm-title {
+  font: 600 13px/1 var(--font-sans);
+  color: var(--text-1);
+  margin-bottom: 6px;
+}
+.ow-ai-confirm-body {
+  font: 400 12px/1.5 var(--font-sans);
+  color: var(--text-3);
+  margin-bottom: 12px;
+}
+.ow-ai-confirm-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ow-ai-confirm-cancel {
+  font: 500 12px/1 var(--font-sans);
+  padding: 5px 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.ow-ai-confirm-cancel:hover { background: var(--surface-hover); color: var(--text-1); }
+.ow-ai-confirm-go {
+  font: 500 12px/1 var(--font-sans);
+  padding: 5px 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand);
+  cursor: pointer;
+}
+.ow-ai-confirm-go:hover { background: var(--brand-soft-hover); color: var(--brand-hover); }
+
+/* ── Draft Guard Modal ── */
+.ow-draft-guard-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--color-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.ow-draft-guard {
+  width: min(420px, 92vw);
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-modal);
+  padding: 20px 24px;
+}
+.ow-draft-guard-title {
+  font: 600 15px/1 var(--font-sans);
+  color: var(--text-1);
+  margin-bottom: 8px;
+}
+.ow-draft-guard-body {
+  font: 400 12px/1.5 var(--font-sans);
+  color: var(--text-3);
+  margin-bottom: 12px;
+}
+.ow-draft-guard-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.ow-draft-guard-target-label {
+  font: 400 11px/1 var(--font-sans);
+  color: var(--text-3);
+}
+.ow-draft-guard-target-input {
+  font: 400 13px/1 var(--font-mono);
+  color: var(--brand-hover);
+  background: var(--color-panel-muted);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-sm);
+  padding: 3px 9px;
+  min-width: 42px;
+  text-align: center;
+  width: 60px;
+}
+.ow-draft-guard-target-input:focus {
+  outline: none;
+  border-color: var(--brand-border);
+}
+.ow-draft-guard-target-unit {
+  font: 400 10px/1 var(--font-sans);
+  color: var(--text-4);
+}
+.ow-draft-guard-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ow-draft-guard-cancel,
+.ow-draft-guard-go {
+  font: 500 12px/1 var(--font-sans);
+  padding: 6px 14px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.ow-draft-guard-cancel {
+  border: 1px solid var(--border);
+  color: var(--text-3);
+  background: transparent;
+}
+.ow-draft-guard-cancel:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+.ow-draft-guard-go {
+  border: 1px solid var(--brand-border);
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+.ow-draft-guard-go:hover {
+  background: var(--brand-soft-hover);
+  color: var(--brand-hover);
+}
+
+/* ── Ship 3: Budget panel (volume-expand) ── */
+.ow-budget-panel {
+  width: min(420px, 94vw);
+  background: var(--color-panel);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-modal);
+  padding: 18px 22px;
+}
+.ow-budget-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.ow-budget-head-title {
+  font: 600 14px/1.3 var(--font-sans);
+  color: var(--text-1);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ow-budget-spark { color: var(--brand); }
+.ow-budget-head-vol {
+  font-size: 11px;
+  color: var(--text-4);
+}
+.ow-budget-row { margin-bottom: 15px; }
+.ow-budget-row-lbl {
+  font-size: 11px;
+  color: var(--text-3);
+  margin-bottom: 7px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.ow-budget-row-hint {
+  color: var(--text-4);
+  font-size: 10px;
+}
+.ow-budget-target {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.ow-budget-target-now {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.ow-budget-target-sep { color: var(--text-4); }
+.ow-budget-target-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--surface-hover-subtle);
+  overflow: hidden;
+  position: relative;
+}
+.ow-budget-target-bar i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(90deg, var(--brand), var(--brand-hover));
+  border-radius: 3px;
+}
+.ow-budget-target-remaining {
+  font-size: 10px;
+  color: var(--text-4);
+}
+.ow-budget-slider-wrap { margin: 2px 0; }
+.ow-budget-slider {
+  width: 100%;
+  accent-color: var(--brand);
+}
+.ow-budget-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: var(--text-4);
+  font-family: var(--font-mono);
+  margin-top: 1px;
+}
+.ow-budget-proj {
+  font-size: 11px;
+  color: var(--text-3);
+  margin-top: 9px;
+}
+.ow-budget-proj b {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+}
+.ow-budget-proj-arrow {
+  color: var(--brand);
+  margin: 0 5px;
+}
+.ow-budget-inwarn {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 11px;
+  padding: 9px 11px;
+  border-radius: var(--r-md);
+  border: 1px solid color-mix(in srgb, var(--accent-amber) 38%, transparent);
+  background: color-mix(in srgb, var(--accent-amber) 12%, transparent);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--accent-amber);
+}
+.ow-budget-inwarn b { color: #fbbf24; }
+.ow-budget-go-over {
+  border-color: color-mix(in srgb, var(--accent-amber) 38%, transparent);
+  color: var(--accent-amber);
+  background: color-mix(in srgb, var(--accent-amber) 12%, transparent);
+}
+.ow-budget-stage2 {
+  width: min(400px, 94vw);
+  background: var(--color-panel);
+  border: 1px solid color-mix(in srgb, var(--accent-amber) 38%, transparent);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-modal);
+  padding: 19px 22px;
+}
+.ow-budget-stage2-title {
+  font: 600 14px/1.3 var(--font-sans);
+  color: var(--text-1);
+  margin-bottom: 11px;
+}
+.ow-budget-stage2-body {
+  font: 400 12.5px/1.7 var(--font-sans);
+  color: var(--text-3);
+  margin-bottom: 13px;
+}
+.ow-budget-stage2-body b { color: var(--text-2); }
+.ow-budget-stage2-est {
+  display: flex;
+  gap: 18px;
+  padding: 10px 13px;
+  border-radius: var(--r-md);
+  background: var(--surface-hover-subtle);
+  border: 1px solid var(--border-default);
+  margin-bottom: 15px;
+}
+.ow-budget-stage2-est-key {
+  font-size: 9.5px;
+  color: var(--text-4);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.ow-budget-stage2-est-val {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--accent-amber);
+  margin-top: 3px;
+}
+
+/* Segment control (reusable) */
+.ow-segment {
+  display: inline-flex;
+  background: var(--surface-hover-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+.ow-seg-btn {
+  padding: 3px 10px;
+  font: 500 10.5px/1 var(--font-sans);
+  color: var(--text-4);
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.ow-seg-btn.active {
+  background: var(--color-panel);
+  color: var(--brand);
+  box-shadow: 0 1px 2px color-mix(in srgb, black 12%, transparent);
+}
+
+/* View deck */
+.ow-view-deck {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Empty / loading / error states */
+.ow-loading, .ow-error, .ow-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  color: var(--text-3);
+  font: 400 14px/1.5 var(--font-sans);
+}
+.ow-error { color: var(--accent-red); }
+.ow-error-reload {
+  margin-left: 12px;
+  padding: 4px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font: 500 12px/1 var(--font-sans);
+}
+.ow-error-reload:hover { background: var(--surface-hover); }
+
+/* ── Timeline ── */
+.ow-tl-scroll {
+  flex: 1;
+  overflow-x: auto;
+  overflow-y: auto;
+  position: relative;
+  cursor: grab;
+}
+.ow-tl-scroll.panning,
+.ow-kb-scroll.panning {
+  cursor: grabbing;
+}
+
+.ow-tl-stage {
+  position: relative;
+  transition: height var(--t-base) var(--ease);
+}
+
+/* ★ volume-expand aggregate = floating bar fixed at top of the timeline */
+.ow-tl-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ow-vexpand-bar {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  right: 16px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 16px;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-lg);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--brand) 18%, var(--color-panel)),
+    color-mix(in srgb, var(--brand) 5%, var(--color-panel))
+  );
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(4px);
+}
+.ow-vexpand-bar.interactive { cursor: pointer; }
+.ow-vexpand-bar.interactive:hover {
+  border-color: var(--brand);
+}
+.ow-vexpand-label {
+  font: 700 13px/1 var(--font-sans);
+  color: var(--brand);
+  white-space: nowrap;
+}
+.ow-vexpand-count {
+  font: 600 14px/1 var(--font-sans);
+  color: var(--text-1);
+  white-space: nowrap;
+}
+.ow-vexpand-spacer { flex: 1; }
+.ow-vexpand-go {
+  font: 600 12.5px/1 var(--font-sans);
+  color: var(--brand);
+  white-space: nowrap;
+}
+
+/* D#16: unified proposal notification banner — one capsule, two skins.
+   Top-center, above the canvas. review = 朱红 ✦ + 审查→ + × (stays);
+   settled = 绿 ✓ + depleting ring + 撤销 (auto-dismiss). */
+.ow-proposal-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border: 1px solid;
+  border-radius: var(--r-pill);
+  backdrop-filter: blur(4px);
+  box-shadow: var(--shadow-lg);
+  max-width: calc(100% - 32px);
+}
+.ow-proposal-banner.review {
+  border-color: var(--brand-border);
+  background: color-mix(in srgb, var(--brand) 10%, var(--color-panel));
+}
+.ow-proposal-banner.settled {
+  border-color: color-mix(in srgb, var(--accent-green) 38%, transparent);
+  background: color-mix(in srgb, var(--accent-green) 10%, var(--color-panel));
+}
+.ow-pb-badge {
+  font: 700 13px/1 var(--font-sans);
+  color: var(--brand);
+  flex-shrink: 0;
+}
+.ow-pb-badge.done { color: var(--accent-green); }
+.ow-pb-msg {
+  font: 600 13px/1.3 var(--font-sans);
+  color: var(--text-1);
+  white-space: nowrap;
+}
+.ow-pb-ctx {
+  font-weight: 400;
+  color: var(--text-3);
+}
+.ow-pb-act {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+/* Fix 2: pill radius so the inner action harmonizes with the capsule banner
+   (border-radius:var(--r-pill)) instead of fighting it with a square corner. */
+.ow-pb-review-go {
+  display: inline-flex;
+  align-items: center;
+  font: 600 12px/1 var(--font-sans);
+  color: var(--brand);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-pill);
+  padding: 5px 12px;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.ow-pb-review-go:hover { background: color-mix(in srgb, var(--brand) 22%, transparent); }
+.ow-pb-dismiss {
+  font: 400 16px/1 var(--font-sans);
+  color: var(--text-3);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 2px 4px;
+  transition: color var(--t-fast) var(--ease);
+}
+.ow-pb-dismiss:hover { color: var(--text-1); }
+/* Fix 2: pill radius — same capsule-harmonizing treatment as .ow-pb-review-go,
+   keeping the green undo color. The depleting ring (.ow-pb-cd) sits inside as
+   a round badge, so a pill outer shape reads cleanly. */
+.ow-pb-undo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 12px/1 var(--font-sans);
+  color: var(--accent-green);
+  background: color-mix(in srgb, var(--accent-green) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-green) 38%, transparent);
+  border-radius: var(--r-pill);
+  padding: 5px 12px 5px 7px;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.ow-pb-undo:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-green) 22%, transparent);
+}
+.ow-pb-undo:disabled { opacity: 0.5; cursor: default; }
+.ow-pb-cd {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+.ow-pb-cd-track {
+  stroke: color-mix(in srgb, var(--accent-green) 25%, transparent);
+}
+.ow-pb-cd-fill {
+  stroke: var(--accent-green);
+  transform: rotate(-90deg);
+  transform-origin: center;
+  transition: stroke-dashoffset 1s linear;
+}
+.ow-pb-secs {
+  position: absolute;
+  font: 600 9px/1 var(--font-mono);
+  color: var(--accent-green);
+}
+
+/* dummy dot + connector for a single chapter-create ghost: a placeholder
+   anchor on the spine (lower z than the ghost card, so the dashes only show
+   below the card). */
+.ow-ghost-connector {
+  width: 0;
+  border-left: 1.4px dashed color-mix(in srgb, var(--brand) 55%, transparent);
+  z-index: 1;
+  pointer-events: none;
+}
+.ow-ghost-dummy-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px dashed color-mix(in srgb, var(--brand) 55%, transparent);
+  background: color-mix(in srgb, var(--brand) 10%, transparent);
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* Spine */
+.ow-tl-spine-done {
+  stroke: var(--brand);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 6px var(--brand));
+}
+.ow-tl-spine-future {
+  stroke: var(--text-4);
+  stroke-width: 1;
+  stroke-dasharray: 6 4;
+  opacity: 0.5;
+}
+.ow-tl-connector-done {
+  stroke: var(--brand);
+  stroke-width: 1.5;
+  opacity: 0.6;
+}
+.ow-tl-connector-future {
+  stroke: var(--text-4);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  opacity: 0.4;
+}
+
+/* Progress cursor */
+.ow-tl-progress-ring {
+  fill: none;
+  stroke: var(--brand);
+  stroke-width: 1.5;
+  opacity: 0.5;
+}
+.ow-tl-progress-dot {
+  fill: var(--brand);
+}
+@keyframes ow-pulse {
+  0%, 100% { opacity: 0.4; transform: scale(1); }
+  50% { opacity: 0.8; transform: scale(1.3); }
+}
+.ow-tl-progress-ring {
+  animation: ow-pulse 2s ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ow-tl-progress-ring { animation: none; opacity: 0.5; }
+}
+
+/* Volume divider + label */
+.ow-tl-divider {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  opacity: 0.5;
+}
+.ow-tl-vol-label {
+  position: absolute;
+  text-align: center;
+  pointer-events: none;
+}
+.ow-tl-vol-name {
+  font: 400 12px/1 var(--font-sans);
+  color: var(--text-3);
+  letter-spacing: 0.04em;
+}
+.ow-tl-vol-count {
+  font: 400 10px/1 var(--font-mono);
+  color: var(--text-4);
+  margin-left: 6px;
+}
+
+/* ── Chapter Cards ── */
+.ow-ch-card {
+  border-radius: var(--r-md);
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: opacity var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+  z-index: 1;
+  box-shadow: var(--shadow-sm);
+}
+.ow-ch-card:hover { border-color: var(--border-default); }
+
+/* Glow states */
+.ow-ch-planned {
+  box-shadow: var(--shadow-sm), 0 0 12px color-mix(in srgb, var(--text-3) 15%, transparent);
+  animation: ow-silver-pulse 3s ease-in-out infinite;
+}
+.ow-ch-certifiedOutline {
+  box-shadow: var(--shadow-sm), 0 0 14px color-mix(in srgb, var(--brand) 20%, transparent);
+  animation: ow-orange-pulse 3s ease-in-out infinite;
+}
+.ow-ch-written {
+  box-shadow: var(--shadow-sm);
+}
+.ow-ch-pinned {
+  border-color: var(--brand) !important;
+  box-shadow: var(--shadow-sm), 0 0 16px color-mix(in srgb, var(--brand) 25%, transparent) !important;
+  z-index: 2;
+}
+.ow-ch-dimmed { opacity: 0.35; pointer-events: none; }
+
+@keyframes ow-silver-pulse {
+  0%, 100% { box-shadow: var(--shadow-sm), 0 0 12px color-mix(in srgb, var(--text-3) 10%, transparent); }
+  50% { box-shadow: var(--shadow-sm), 0 0 18px color-mix(in srgb, var(--text-3) 25%, transparent); }
+}
+@keyframes ow-orange-pulse {
+  0%, 100% { box-shadow: var(--shadow-sm), 0 0 14px color-mix(in srgb, var(--brand) 15%, transparent); }
+  50% { box-shadow: var(--shadow-sm), 0 0 22px color-mix(in srgb, var(--brand) 35%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ow-ch-planned, .ow-ch-certifiedOutline { animation: none; }
+}
+
+/* Card content */
+.ow-ch-num-big {
+  font: 700 32px/1 var(--font-mono);
+  color: var(--text-4);
+  text-align: center;
+  margin-top: 12px;
+}
+.ow-ch-hint {
+  font: 400 12px/1 var(--font-sans);
+  color: var(--text-4);
+  text-align: center;
+  margin-top: 8px;
+}
+.ow-ch-head-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ow-ch-num {
+  font: 500 11px/1 var(--font-mono);
+  color: var(--text-4);
+}
+.ow-ch-status-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+}
+.ow-ch-status-dot.ow-ch-certifiedOutline { background: var(--brand); }
+.ow-ch-status-dot.ow-ch-written { background: var(--text-4); }
+.ow-ch-title {
+  font: 500 13px/1.3 var(--font-sans);
+  color: var(--text-1);
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ow-ch-meta {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ow-ch-words {
+  font: 400 10.5px/1 var(--font-mono);
+  color: var(--text-4);
+}
+.ow-ch-tag {
+  font: 500 10px/1 var(--font-sans);
+  color: var(--brand);
+  background: var(--brand-soft);
+  padding: 2px 6px;
+  border-radius: var(--r-xs);
+}
+.ow-ch-purge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-4);
+  cursor: pointer;
+  border-radius: var(--r-xs);
+  transition: color 0.12s ease;
+}
+.ow-ch-purge:hover {
+  color: var(--brand);
+}
+
+.ow-tl-backdrop { cursor: default; }
+
+/* ── Review-state cue (left border accent on resting cards) ── */
+.ow-ch-card.ow-rv-planned   { border-left: 2.5px solid var(--text-4); }
+.ow-ch-card.ow-rv-draft     { border-left: 2.5px solid var(--ow-status-info, #4fb7d6); }
+.ow-ch-card.ow-rv-certified { border-left: 2.5px solid var(--ow-status-success, #3cb464); }
+.ow-ch-card.ow-rv-stale     { border-left: 2.5px solid var(--ow-status-warning, #e89a3c); }
+
+/* ── BeatEditor ── */
+.ow-beat-list {
+  display: grid;
+  gap: 6px;
+}
+.ow-beat-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-hover-subtle);
+  border: 1px solid transparent;
+  transition: border-color var(--t-fast);
+}
+.ow-beat-row:hover { border-color: var(--border); }
+@media (prefers-reduced-motion: reduce) {
+  .ow-beat-row { transition: none; }
+}
+
+.ow-beat-kind {
+  font: 600 9px/1 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 3px 6px;
+  border-radius: var(--r-xs);
+  background: var(--surface-hover-strong);
+  color: var(--text-3);
+  white-space: nowrap;
+  margin-top: 2px;
+  cursor: pointer;
+  border: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.ow-beat-kind.required {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.ow-beat-text {
+  flex: 1;
+  min-width: 0;
+  font: 400 13px/1.6 var(--font-sans);
+  color: var(--text-2);
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  padding: 0;
+  font-family: inherit;
+  /* Wrap long beats onto multiple lines instead of clipping to one
+     scrollable row; the textarea auto-grows via autoSizeTextarea. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  display: block;
+}
+.ow-beat-text:focus { color: var(--text-1); }
+.ow-beat-text::placeholder { color: var(--text-4); }
+
+.ow-beat-required-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 400 10px/1 var(--font-sans);
+  color: var(--text-4);
+  cursor: pointer;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+.ow-beat-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-4);
+  font: 400 11px/1 var(--font-sans);
+  cursor: pointer;
+  background: transparent;
+  width: 100%;
+}
+.ow-beat-add:hover { border-color: var(--text-4); color: var(--text-3); }
+
+/* ── CertificationBar ── */
+.ow-cert-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+.ow-cert-bar.certified { color: var(--ow-status-success); }
+.ow-cert-icon { flex-shrink: 0; }
+.ow-cert-text {
+  font: 400 12px/1 var(--font-sans);
+  color: var(--text-3);
+  flex: 1;
+}
+.ow-cert-text.certified { color: var(--ow-status-success); }
+.ow-cert-btn {
+  font: 500 11px/1 var(--font-sans);
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.ow-cert-btn:hover { background: var(--surface-hover); color: var(--text-1); }
+.ow-cert-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ow-cert-btn.primary {
+  background: var(--ow-status-success);
+  border-color: var(--ow-status-success);
+  color: var(--text-on-accent);
+}
+.ow-cert-btn.primary:hover { background: var(--ow-status-success-hover); }
+.ow-cert-gate {
+  font: 400 10.5px/1.4 var(--font-sans);
+  color: var(--text-4);
+  padding: 6px 0;
+  width: 100%;
+}
+.ow-cert-conflict {
+  font: 500 11px/1.4 var(--font-sans);
+  color: var(--ow-status-warning);
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--ow-status-warning) 30%, transparent);
+  background: color-mix(in srgb, var(--ow-status-warning) 8%, transparent);
+  border-radius: var(--r-sm);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ow-cert-conflict-reload {
+  margin-left: auto;
+  font: 500 11px/1 var(--font-sans);
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--ow-status-warning);
+  background: transparent;
+  color: var(--ow-status-warning);
+  cursor: pointer;
+}
+
+/* ── VolumeHeader (Edit active) ── */
+.ow-vol-header {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 1;
+  pointer-events: auto;
+  /* Size to content (not the canvas's available width), so a row near the
+     right edge — especially the longer running state「{卷名}展开中…」— never
+     gets shrink-wrapped into a 2-line crush. min-width keeps the inline
+     anchor width as a floor. */
+  width: max-content;
+  /* No transition on left: the tracer must track scroll instantly, else
+     it visibly lags behind a fast scroll. */
+}
+.ow-vol-state {
+  font: 500 10px/1 var(--font-sans);
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid;
+  white-space: nowrap;
+}
+.ow-vol-state.done {
+  color: var(--text-3);
+  border-color: var(--border-default);
+  background: var(--surface-hover-subtle);
+}
+.ow-vol-state.todo {
+  color: var(--accent-amber);
+  border-color: color-mix(in srgb, var(--accent-amber) 38%, transparent);
+  background: color-mix(in srgb, var(--accent-amber) 12%, transparent);
+}
+.ow-vol-header-title {
+  font: 400 12px/1 var(--font-sans);
+  color: var(--text-3);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.ow-vol-header-count {
+  font: 400 10px/1 var(--font-mono);
+  color: var(--text-4);
+}
+.ow-vol-header-mn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ow-vol-mn-nums {
+  font: 400 11px/1 var(--font-mono);
+  color: var(--text-3);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.ow-vol-mn-nums.ow-vol-mn-target {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--text-3);
+  padding: 0;
+  border-bottom: 1px dashed var(--brand-border);
+  transition: color var(--t-fast) var(--ease);
+}
+.ow-vol-mn-nums.ow-vol-mn-target:hover {
+  color: var(--brand-hover);
+}
+.ow-vol-mn-bar {
+  width: 84px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--surface-hover);
+  overflow: hidden;
+  position: relative;
+  flex-shrink: 0;
+}
+.ow-vol-mn-bar i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(90deg, var(--brand), var(--brand-hover));
+  border-radius: 3px;
+}
+.ow-vol-mn-popover {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 6px;
+  background: var(--color-panel);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-md);
+  padding: 11px 13px;
+  width: 180px;
+  z-index: 30;
+}
+.ow-vol-mn-popover-label {
+  font: 400 10.5px/1 var(--font-sans);
+  color: var(--text-3);
+  margin-bottom: 8px;
+}
+.ow-vol-mn-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ow-vol-mn-input {
+  font: 400 13px/1 var(--font-mono);
+  color: var(--brand-hover);
+  background: var(--color-app);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-sm);
+  padding: 4px 9px;
+  min-width: 50px;
+  text-align: center;
+  width: 60px;
+  /* Hide the native number spinner — the popover is a clean styled box
+     (mockup uses a bare .nbox, no up/down arrows). */
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.ow-vol-mn-input::-webkit-outer-spin-button,
+.ow-vol-mn-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.ow-vol-mn-input:focus {
+  outline: none;
+  border-color: var(--brand);
+}
+/* Invisible full-viewport catcher so any click outside the popover closes
+   it (the popover is anchored to an absolutely-positioned canvas header, so
+   there's no natural blur target). Sits just under the popover (z 30). */
+.ow-vol-mn-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  background: transparent;
+}
+.ow-vol-mn-popover-unit {
+  font: 400 10px/1 var(--font-sans);
+  color: var(--text-4);
+}
+.ow-vol-mn-save {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 500 12px/1 var(--font-sans);
+  padding: 5px 10px;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-sm);
+  color: var(--brand);
+  background: var(--brand-soft);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.ow-vol-mn-save:hover {
+  background: color-mix(in srgb, var(--brand) 22%, transparent);
+}
+.ow-vol-header-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: 10px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.ow-vol-header:hover .ow-vol-header-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ow-vol-action {
+  font: 500 10px/1 var(--font-sans);
+  padding: 3px 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ow-vol-action:hover { background: var(--surface-hover); color: var(--text-2); }
+.ow-vol-action.ai {
+  border-color: var(--brand-border);
+  color: var(--brand);
+}
+.ow-vol-action.ai:hover { background: var(--brand-soft); }
+
+/* Fix 3: in-place abort popup. The running spinners (add-slot, volume header)
+   keep the 中止 button in the DOM (testable) but reveal it only on hover, so
+   the abort is unobtrusive yet within reach without travelling to a corner. */
+.ow-run-abort {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 30px);
+  transform: translateX(-50%) translateY(-3px);
+  white-space: nowrap;
+  font: 500 10.5px/1 var(--font-sans);
+  color: var(--accent-red);
+  background: var(--color-overlay);
+  border: 1px solid color-mix(in srgb, var(--accent-red) 32%, var(--border-default));
+  border-radius: var(--r-pill);
+  padding: 4px 11px;
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.ow-run-abort:hover {
+  background: color-mix(in srgb, var(--accent-red) 14%, var(--color-overlay));
+}
+/* Reveal on hover of the running node (add-slot core or volume header). A
+   hover bridge keeps the cursor inside the hover zone while travelling down
+   to the popup. */
+.ow-run-abort:hover {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+.ow-run-abort::before {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 12px;
+}
+
+/* ── AddChapterNode (unified hover node) ── */
+.ow-add-node { z-index: 5; width: 34px; height: 34px; }
+.ow-add-core {
+  width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--color-panel); border: 1px solid var(--border-default); color: var(--text-3);
+  font-size: 18px; box-shadow: 0 0 0 5px var(--color-app);
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.ow-add-node:hover .ow-add-core {
+  color: var(--brand); border-color: var(--brand-border); transform: scale(1.06);
+  box-shadow: 0 0 0 5px var(--color-app), 0 0 16px -2px color-mix(in srgb, var(--brand) 55%, transparent);
+}
+.ow-add-pill {
+  position: absolute; left: 50%; white-space: nowrap; padding: 6px 12px; border-radius: var(--r-sm);
+  background: var(--color-overlay); border: 1px solid var(--border-default); color: var(--text-2);
+  font: 500 11.5px/1 var(--font-sans); box-shadow: var(--shadow-md); backdrop-filter: blur(8px);
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.ow-add-pill-top { bottom: calc(100% + 12px); transform: translateX(-50%) translateY(4px); }
+.ow-add-pill-bot { top: calc(100% + 12px); transform: translateX(-50%) translateY(-4px); }
+.ow-add-node:hover .ow-add-pill { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+.ow-add-pill.ai { border-color: var(--brand-border); color: var(--brand); }
+/* Hover bridges: fill the gap between the + node and each pill so the cursor
+   never leaves .ow-add-node:hover while travelling toward a pill (without a
+   bridge the pill vanishes mid-move). The pseudo belongs to the pill, so it
+   only becomes hit-testable once the pill is in its pointer-events:auto hover
+   state — zero idle interference. */
+.ow-add-pill-bot::before {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 16px;
+}
+.ow-add-pill-top::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 16px;
+}
+
+/* ── Ghost Overlays ── */
+.ow-ghost {
+  position: absolute;
+  border: 2px dashed color-mix(in srgb, var(--brand) 40%, var(--border));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--brand) 4%, var(--color-app));
+  padding: 10px 12px;
+  z-index: 5; /* Sit above cards */
+  pointer-events: none;
+}
+.ow-ghost.interactive {
+  cursor: pointer;
+  pointer-events: auto;
+}
+.ow-ghost.static {
+  cursor: default;
+}
+.ow-ghost.cannot-apply {
+  opacity: 0.72;
+}
+.ow-ghost.destructive {
+  border-color: var(--accent-red);
+  background: color-mix(in srgb, var(--accent-red) 6%, var(--color-app));
+}
+.ow-ghost-label {
+  font: 500 10px/1 var(--font-sans);
+  color: var(--brand);
+  background: var(--surface-2);
+  border: 1px solid color-mix(in srgb, var(--brand) 20%, var(--border-subtle));
+  box-shadow: 0 1px 3px color-mix(in srgb, black 5%, transparent);
+  padding: 3px 8px;
+  border-radius: var(--r-xs);
+  position: absolute;
+  top: 0;
+  transform: translateY(-50%);
+  left: 12px;
+}
+.ow-ghost.destructive .ow-ghost-label {
+  color: var(--accent-red);
+  border-color: color-mix(in srgb, var(--accent-red) 25%, var(--border-subtle));
+}
+.ow-ghost-reason {
+  font: 400 11px/1.4 var(--font-sans);
+  color: var(--text-3);
+  margin-top: 8px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ow-ghost-open-hint {
+  margin-top: 7px;
+  font: 500 10px/1 var(--font-sans);
+  color: var(--brand);
+}
+.ow-ghost-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ow-ghost-btn {
+  font: 500 10.5px/1 var(--font-sans);
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.ow-ghost-btn:hover { background: var(--surface-hover); color: var(--text-1); }
+.ow-ghost-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ow-ghost-btn.accept {
+  background: var(--ow-status-success);
+  border-color: var(--ow-status-success);
+  color: var(--text-on-accent);
+}
+.ow-ghost-btn.accept:hover { background: var(--ow-status-success-hover); }
+.ow-ghost-btn.accept:disabled:hover {
+  background: var(--ow-status-success);
+}
+.ow-ghost-btn.reject { color: var(--text-4); }
+
+/* Delete kind */
+.ow-ghost-delete-overlay {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent-red) 8%, transparent);
+  border-radius: var(--r-md);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+.ow-ghost-delete-text {
+  font: 500 12px/1 var(--font-sans);
+  color: var(--accent-red);
+  text-decoration: line-through;
+}
+
+/* Destructive confirm */
+.ow-ghost-confirm {
+  font: 400 11px/1.4 var(--font-sans);
+  color: var(--accent-red);
+  margin-top: 4px;
+}
+
+/* Mini AI spinner */
+.ow-ai-spinner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 11px/1 var(--font-sans);
+  color: var(--text-4);
+  padding: 4px 10px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+/* Only the button variant is interactive — the role=status span
+ * (rendered when no onCancel is wired) must not advertise itself as
+ * clickable, otherwise it ships as a dead control. */
+button.ow-ai-spinner { cursor: pointer; }
+button.ow-ai-spinner:hover {
+  color: var(--text-2);
+  border-color: var(--border-default);
+}
+.ow-ai-spinner-dot {
+  width: 8px; height: 8px;
+  border: 1.5px solid var(--brand);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: ow-spin 0.8s linear infinite;
+}
+@keyframes ow-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .ow-ai-spinner-dot {
+    animation: none;
+    border-top-color: var(--brand);
+    opacity: 0.5;
+  }
+}
+
+/* ── Scratchpad ── */
+.ow-scratch {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  background: var(--kb-glass-head);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transition: height var(--t-base) var(--ease);
+  overflow: hidden;
+}
+.ow-scratch.closed { height: 36px; }
+.ow-scratch.open { height: 216px; }
+@media (prefers-reduced-motion: reduce) {
+  .ow-scratch { transition: none; }
+}
+
+.ow-scratch-bar {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 16px;
+  cursor: pointer;
+  gap: 10px;
+}
+.ow-scratch-grip {
+  color: var(--text-4);
+  transition: transform var(--t-fast);
+}
+.ow-scratch.open .ow-scratch-grip { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .ow-scratch-grip { transition: none; }
+}
+
+.ow-scratch-tabs {
+  display: flex;
+  gap: 4px;
+}
+.ow-scratch-tab {
+  font: 500 11px/1 var(--font-sans);
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  border: none;
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+}
+.ow-scratch-tab.active {
+  color: var(--text-1);
+  background: var(--surface-hover-strong);
+}
+
+.ow-scratch-hint {
+  font: 400 10.5px/1 var(--font-sans);
+  color: var(--text-4);
+  margin-left: auto;
+}
+
+.ow-scratch-body {
+  height: 180px;
+  overflow-y: auto;
+  padding: 10px 16px;
+}
+
+/* Notes tab */
+.ow-scratch-notes {
+  font: 400 13px/1.65 var(--font-sans);
+  color: var(--text-2);
+}
+.ow-scratch-notes p {
+  margin-bottom: 6px;
+}
+.ow-scratch-textarea {
+  width: 100%;
+  min-height: 80px;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font: 400 13px/1.65 var(--font-sans);
+  font-family: inherit;
+  padding: 8px 10px;
+  resize: vertical;
+  outline: none;
+}
+.ow-scratch-textarea:focus {
+  border-color: var(--border-default);
+  color: var(--text-1);
+}
+.ow-scratch-textarea::placeholder { color: var(--text-4); }
+
+/* Codex tab placeholder */
+.ow-scratch-codex-placeholder {
+  font: 400 12px/1.5 var(--font-sans);
+  color: var(--text-4);
+  text-align: center;
+  padding: 24px 0;
+}
+
+/* ── Peek Card ── */
+.ow-peek {
+  position: absolute;
+  width: 276px;
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-md);
+  padding: 14px 16px;
+  z-index: 10;
+  pointer-events: auto;
+}
+.ow-peek-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ow-peek-num {
+  font: 500 11px/1 var(--font-mono);
+  color: var(--text-4);
+}
+.ow-peek-name {
+  font: 500 13px/1 var(--font-sans);
+  color: var(--text-1);
+}
+.ow-peek-summary {
+  font: 400 12px/1.6 var(--font-sans);
+  color: var(--text-3);
+  margin: 8px 0 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ow-peek-action {
+  margin-top: 10px;
+  font: 500 11px/1 var(--font-sans);
+  color: var(--text-3);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 4px 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ow-peek-action:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+/* ── Advisory Chips ── */
+.ow-advisory {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.ow-advisory-chip {
+  font: 400 11px/1 var(--font-sans);
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  color: var(--text-4);
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ow-advisory-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text-2);
+}
+.ow-advisory-chip.done {
+  color: var(--brand);
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+.ow-advisory-chip.done:hover {
+  background: var(--brand-soft-hover);
+}
+.ow-advisory-chip.is-static {
+  cursor: default;
+}
+.ow-advisory-chip.is-static:hover {
+  background: transparent;
+  color: var(--text-4);
+}
+.ow-advisory-chip.is-static.done:hover {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.ow-advisory-done {
+  font: 500 11px/1 var(--font-sans);
+  color: var(--brand);
+  padding: 3px 10px;
+}
+
+/* ── ChapterPanel ── */
+.ow-panel {
+  position: absolute;
+  width: 336px;
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-md);
+  z-index: 10;
+  overflow: hidden;
+}
+.ow-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ow-panel-num {
+  font: 500 13px/1.3 var(--font-sans);
+  color: var(--text-1);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ow-panel-close {
+  margin-left: auto;
+  width: 24px; height: 24px;
+  border: none; background: transparent;
+  color: var(--text-4); cursor: pointer;
+  border-radius: var(--r-sm);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 18px;
+  line-height: 1;
+}
+.ow-panel-close:hover { background: var(--surface-hover); color: var(--text-1); }
+
+.ow-panel-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ow-panel-tab {
+  flex: 1;
+  padding: 8px 0;
+  font: 500 11.5px/1 var(--font-sans);
+  color: var(--text-4);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: center;
+}
+.ow-panel-tab:hover { color: var(--text-2); }
+.ow-panel-tab.active {
+  color: var(--brand);
+  box-shadow: inset 0 -1.5px 0 var(--brand);
+}
+
+.ow-panel-body {
+  padding: 14px 16px;
+}
+.ow-panel-body-text {
+  font: 400 12px/1.6 var(--font-sans);
+  color: var(--text-3);
+}
+
+/* Low-key advisory note shown above BeatEditor when the chapter
+   already has prose (drafted/revised/completed). Keeps a quiet tone
+   via text-4 + dashed accent so it reads as guidance, not error. */
+.ow-panel-edit-note {
+  margin: 8px 0;
+  padding: 8px 10px;
+  font: 400 11.5px/1.55 var(--font-sans);
+  color: var(--text-4);
+  background: var(--surface-hover);
+  border-left: 2px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
+/* Read-only legacy plan / planner memo fallback shown below the
+   BeatEditor when synopsis.beats is empty but node.activePlanId
+   still points at planning data. Visually distinct from author-edited
+   beats: dashed left rule + label badge. */
+.ow-panel-legacy-plan {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--surface-hover);
+  border-left: 2px dashed var(--border-default);
+  border-radius: var(--r-sm);
+}
+.ow-panel-legacy-plan-label {
+  font: 500 10px/1 var(--font-sans);
+  color: var(--text-4);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
+}
+.ow-panel-legacy-plan-goal {
+  font: 500 12px/1.55 var(--font-sans);
+  color: var(--text-2);
+  margin-bottom: 4px;
+}
+.ow-panel-legacy-plan-memo {
+  font: 400 11.5px/1.65 var(--font-sans);
+  color: var(--text-3);
+  white-space: pre-wrap;
+}
+
+.ow-panel-footer {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+.ow-panel-open-btn {
+  width: 100%;
+  padding: 6px 0;
+  font: 500 11.5px/1 var(--font-sans);
+  color: var(--text-3);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.ow-panel-open-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+/* ── Kanban ── */
+.ow-kb-scroll {
+  flex: 1;
+  overflow-x: auto;
+  overflow-y: hidden;
+  position: relative;
+  cursor: grab;
+}
+.ow-kb-track {
+  display: flex;
+  gap: 16px;
+  padding: 28px 24px;
+  min-height: 100%;
+  position: relative;
+  align-items: stretch;
+}
+
+/* Ambient blobs */
+.ow-kb-ambient {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.ow-kb-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(64px);
+  opacity: 0.35;
+}
+.ow-kb-blob.b1 { width: 300px; height: 300px; top: -60px; left: 10%; animation: ow-kblife1 18s ease-in-out infinite; }
+.ow-kb-blob.b2 { width: 250px; height: 250px; bottom: -40px; left: 30%; animation: ow-kblife2 22s ease-in-out infinite; }
+.ow-kb-blob.b3 { width: 280px; height: 280px; top: 20%; right: 15%; animation: ow-kblife3 20s ease-in-out infinite; }
+.ow-kb-blob.b4 { width: 200px; height: 200px; bottom: 10%; right: 30%; animation: ow-kblife4 24s ease-in-out infinite; }
+.ow-kb-blob.b5 { width: 260px; height: 260px; top: -30px; right: 5%; animation: ow-kblife5 19s ease-in-out infinite; }
+
+@keyframes ow-kblife1 { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(30px, 20px); } }
+@keyframes ow-kblife2 { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-20px, -30px); } }
+@keyframes ow-kblife3 { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-25px, 15px); } }
+@keyframes ow-kblife4 { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(15px, -20px); } }
+@keyframes ow-kblife5 { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-30px, 25px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ow-kb-ambient { display: none; }
+}
+
+/* Glass card */
+.ow-kb-card {
+  flex: 0 0 320px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--kb-glass-hi);
+  box-shadow: var(--kb-shadow);
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 180px);
+}
+.ow-kb-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--kb-glass);
+  backdrop-filter: blur(28px) saturate(1.8);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  z-index: -1;
+  border-radius: inherit;
+}
+
+.ow-kb-card-scroll {
+  flex: 1;
+  overflow-y: auto;
+  /* min-height:0 lets this flex item shrink below its content's
+     min-content size so overflow-y:auto actually scrolls. Without it
+     the item grows to fit the whole chapter, the card's max-height +
+     overflow:hidden clips the bottom and no scrollbar ever appears.
+     Same flex-scroll pattern as .thread in globals.css.
+     scrollbar-gutter:stable reserves the 4px global scrollbar track
+     up front so the prose doesn't shift left the moment the thumb
+     appears on a long chapter. */
+  min-height: 0;
+  scrollbar-gutter: stable;
+}
+
+/* Card header */
+.ow-kb-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--kb-glass-hi);
+  background: var(--kb-glass-head);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+.ow-kb-head-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ow-kb-num {
+  font: 600 11px/1 var(--font-mono);
+  color: var(--text-3);
+}
+.ow-kb-title {
+  font: 500 13px/1 var(--font-sans);
+  color: var(--text-1);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ow-kb-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ow-kb-act {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  font: 500 11px/26px var(--font-sans);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ow-kb-act:hover { background: var(--surface-hover); color: var(--text-1); }
+.ow-kb-act-primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--text-on-accent);
+}
+.ow-kb-act-primary:hover { background: var(--brand-hover); }
+.ow-kb-act-icon {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  justify-content: center;
+}
+.ow-kb-agent {
+  margin-left: auto;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  font: 500 10.5px/22px var(--font-sans);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-4);
+  cursor: not-allowed;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.6;
+}
+.ow-kb-meta {
+  margin-left: auto;
+  font: 400 10.5px/1 var(--font-mono);
+  color: var(--text-4);
+}
+
+/* Card body */
+.ow-kb-body {
+  padding: 14px 16px;
+}
+.ow-kb-empty {
+  color: var(--text-4);
+  font: 400 13px/1.6 var(--font-sans);
+}
+.ow-kb-outline-label {
+  font: 500 10px/1 var(--font-sans);
+  color: var(--brand);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 8px;
+}
+.ow-kb-outline-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font: 400 12px/1.6 var(--font-sans);
+  color: var(--text-2);
+  margin-bottom: 4px;
+}
+.ow-kb-outline-dot {
+  width: 5px; height: 5px;
+  border-radius: 50%;
+  background: var(--brand);
+  margin-top: 7px;
+  flex-shrink: 0;
+}
+.ow-kb-para {
+  font: 400 13px/1.75 var(--font-sans);
+  color: var(--text-2);
+  margin-bottom: 12px;
+}
+
+/* Add card */
+.ow-kb-add {
+  flex: 0 0 200px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-lg);
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+  font: 400 13px/1 var(--font-sans);
+  z-index: 1;
+}
+.ow-kb-add:hover { border-color: var(--text-3); color: var(--text-3); }
+
+/* ── SeedPanel (Cold Start) ── */
+.ow-seed-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 420px;
+  max-width: 90vw;
+  margin: auto;
+  padding: 24px;
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.ow-seed-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ow-seed-label {
+  font: 500 13px/1 var(--font-sans);
+  color: var(--text-2);
+}
+
+.ow-seed-input, .ow-seed-select, .ow-seed-textarea {
+  width: 100%;
+  background: var(--surface-hover-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-1);
+  padding: 8px 12px;
+  font: 400 13px/1.5 var(--font-sans);
+  transition: border-color var(--t-fast) var(--ease);
+}
+.ow-seed-input:focus, .ow-seed-select:focus, .ow-seed-textarea:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+.ow-seed-textarea {
+  resize: vertical;
+  min-height: 80px;
+}
+
+.ow-seed-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* ── StagedReviewPanel ── */
+/* C: full-height right drawer anchored to the canvas (.ow-view-deck), below
+   both toolbars — no longer a floating box that overlapped the top toolbar. */
+.ow-staged-review {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 380px;
+  max-width: 92%;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-panel);
+  border-left: 1px solid var(--border);
+  box-shadow: -20px 0 48px -28px rgba(0, 0, 0, 0.6);
+  z-index: 20;
+  overflow: hidden;
+}
+
+.ow-staged-header {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ow-staged-title {
+  font: 600 15px/1 var(--font-sans);
+  color: var(--text-1);
+}
+.ow-staged-mode {
+  font: 600 16px/1.2 var(--font-serif, var(--font-sans));
+  color: var(--text-1);
+  letter-spacing: 0.01em;
+}
+.ow-staged-count {
+  margin-right: auto;
+  font: 500 12px/1 var(--font-sans);
+  color: var(--text-3);
+}
+.ow-staged-reject-all {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  font: 500 12px/1 var(--font-sans);
+  color: var(--text-3);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.ow-staged-reject-all:hover:not(:disabled) {
+  color: var(--accent-red);
+  border-color: color-mix(in srgb, var(--accent-red) 45%, var(--border));
+}
+.ow-staged-reject-all:disabled { opacity: 0.5; cursor: default; }
+.ow-staged-close {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.ow-staged-close:hover { background: var(--surface-hover); color: var(--text-1); }
+
+.ow-staged-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ow-staged-items {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ow-staged-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--surface-hover-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  transition: border-color var(--t-fast) var(--ease);
+}
+.ow-staged-item.destructive {
+  border-color: var(--accent-red);
+}
+.ow-staged-item.disabled {
+  opacity: 0.6;
+}
+
+.ow-staged-disabled-reason {
+  font: 500 12px/1.4 var(--font-sans);
+  color: var(--accent-red);
+}
+
+.ow-staged-item-row {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ow-staged-checkbox {
+  margin: 0;
+}
+
+.ow-staged-kind-icon {
+  font: 600 11px/1 var(--font-mono, monospace);
+  color: var(--brand);
+}
+
+.ow-staged-kind-label {
+  font: 600 12px/1 var(--font-sans);
+  color: var(--text-2);
+}
+
+.ow-staged-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 13px/1.25 var(--font-sans);
+  color: var(--text-1);
+}
+
+.ow-staged-diff-summary {
+  font: 500 13px/1.4 var(--font-sans);
+  color: var(--text-1);
+}
+
+.ow-staged-reason,
+.ow-staged-deps {
+  font: 400 12px/1.55 var(--font-sans);
+  color: var(--text-3);
+}
+
+.ow-staged-panel-error,
+.ow-staged-no-applied,
+.ow-revert-done {
+  margin: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  font: 500 12px/1.45 var(--font-sans);
+}
+
+.ow-staged-panel-error {
+  border-color: color-mix(in srgb, var(--accent-red) 40%, var(--border));
+  color: var(--accent-red);
+  background: color-mix(in srgb, var(--accent-red) 10%, transparent);
+}
+
+.ow-staged-no-applied {
+  color: var(--text-3);
+  background: var(--surface-hover-subtle);
+}
+
+.ow-revert-done {
+  color: var(--ow-status-success);
+  background: color-mix(in srgb, var(--ow-status-success) 12%, transparent);
+}
+
+.ow-staged-item-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ow-staged-item-title {
+  font: 500 13px/1.4 var(--font-sans);
+  color: var(--text-1);
+}
+
+.ow-staged-item-summary {
+  font: 400 12px/1.5 var(--font-sans);
+  color: var(--text-3);
+}
+
+.ow-staged-result {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: var(--r-xs);
+  font: 500 10.5px/1 var(--font-sans);
+  margin-top: 6px;
+  width: fit-content;
+}
+.ow-staged-result.applied {
+  background: color-mix(in srgb, var(--ow-status-success) 15%, transparent);
+  color: var(--ow-status-success);
+}
+.ow-staged-result.skipped {
+  background: var(--surface-hover);
+  color: var(--text-4);
+}
+.ow-staged-result.conflict {
+  background: color-mix(in srgb, var(--ow-status-warning) 15%, transparent);
+  color: var(--ow-status-warning);
+}
+.ow-staged-result.failed {
+  background: color-mix(in srgb, var(--accent-red) 15%, transparent);
+  color: var(--accent-red);
+}
+
+.ow-staged-footer {
+  padding: 14px 16px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ow-staged-apply {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--r-sm);
+  font: 600 13px/1 var(--font-sans);
+  border: none;
+  cursor: pointer;
+  color: var(--text-on-accent);
+  background: var(--brand);
+  box-shadow: 0 1px 3px color-mix(in srgb, black 30%, transparent),
+    inset 0 1px 0 color-mix(in srgb, white 18%, transparent);
+  transition: background var(--t-fast) var(--ease);
+}
+.ow-staged-apply:hover:not(:disabled) { background: var(--brand-hover); }
+.ow-staged-apply:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
+
+/* ── Revert bar (inline in the footer, not a floating toast) ── */
+.ow-revert-toast {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ow-revert-countdown {
+  font: 500 12px/1 var(--font-sans);
+  color: var(--text-3);
+}
+.ow-revert-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--r-sm);
+  font: 600 12px/1 var(--font-sans);
+  color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brand) 40%, var(--border-subtle));
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.ow-revert-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+}
+.ow-revert-btn:disabled { opacity: 0.5; cursor: default; }
+@keyframes ow-countdown {
+  from { width: 100%; }
+  to { width: 0%; }
+}
+
+/* ── Cascade Badge ── */
+.ow-cascade-badge {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  background: var(--ow-status-warning);
+  color: var(--text-on-accent);
+  border-radius: 50%;
+  font: 600 11px/1 var(--font-sans);
+  box-shadow: 0 0 0 2px var(--color-panel);
+  cursor: pointer;
+  transition: transform var(--t-fast) var(--ease);
+}
+.ow-cascade-badge:hover {
+  transform: scale(1.1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ow-cascade-badge:hover { transform: none; }
+}
+
+/* ── Unified on-timeline run spinner (volume-expand + chapter-create) ──
+   Visual = spec mockup .runcore. Node-core on the spine + halo breath +
+   floating label pill + hover abort (reuses .ow-run-abort). */
+/* width:34px (same as .ow-add-node) so left:x-17 puts the CORE centre exactly
+   on x. Without it the flex box stretches to the label's width and align-items
+   centres the 34px core inside that wide box → the core drifts ~28px right of x
+   (the "偏右" the spinner showed vs the + add-node). The wider label/row simply
+   overflow the 34px box, still centred on x. */
+.ow-run-spinner { z-index: 6; width: 34px; display: flex; flex-direction: column; align-items: center; }
+.ow-run-spinner-core {
+  width: 34px; height: 34px; border-radius: 50%;
+  background: var(--color-panel); border: 1px solid var(--brand-border);
+  box-shadow: 0 0 0 4px var(--brand-soft), var(--shadow-md);
+  display: grid; place-items: center; position: relative;
+}
+.ow-run-spinner-core::after {
+  content: ''; position: absolute; inset: -4px; border-radius: 50%;
+  border: 1px solid var(--brand-border); opacity: .5;
+  animation: ow-run-halo 1.8s ease-in-out infinite;
+}
+/* label under the core (centred on x); abort is absolutely anchored to the
+   label's right edge so it never widens the row / pushes the label off-centre
+   (user spec 图7：与「展开中」并排，hover 右侧弹开，方形 stop ICON). */
+.ow-run-spinner-row { position: relative; margin-top: 9px; }
+.ow-run-spinner-label {
+  white-space: nowrap;
+  font: 500 11px/1 var(--font-sans); color: var(--brand); letter-spacing: .2px;
+  background: var(--color-panel); border: 1px solid var(--brand-border);
+  border-radius: var(--r-pill); padding: 4px 11px; box-shadow: var(--shadow-md);
+}
+@keyframes ow-run-halo { 0%, 100% { transform: scale(1); opacity: .5 } 50% { transform: scale(1.18); opacity: 0 } }
+@media (prefers-reduced-motion: reduce) { .ow-run-spinner-core::after { animation: none; opacity: .3 } }
+/* Square stop-icon abort: hidden by default, slides in from the left to the
+   right of the label when the spinner is hovered; turns red on its own hover. */
+.ow-run-spinner-abort {
+  position: absolute; left: calc(100% + 6px); top: 50%;
+  display: grid; place-items: center;
+  width: 22px; height: 22px; padding: 0;
+  border: 1px solid var(--brand-border); border-radius: var(--r-sm);
+  background: var(--color-panel); color: var(--brand-hover); cursor: pointer;
+  box-shadow: var(--shadow-md);
+  opacity: 0; transform: translateY(-50%) translateX(-6px); pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.ow-run-spinner:hover .ow-run-spinner-abort { opacity: 1; transform: translateY(-50%) translateX(0); pointer-events: auto; }
+.ow-run-spinner-abort:hover {
+  color: var(--accent-red);
+  border-color: color-mix(in srgb, var(--accent-red) 45%, var(--brand-border));
+  background: color-mix(in srgb, var(--accent-red) 14%, var(--color-panel));
+}

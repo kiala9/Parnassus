@@ -1,5 +1,6 @@
 import type { Session, SystemPromptKey } from '../../shared/session'
 import type { RuntimeState } from '@muses/writing-contracts'
+import type { NarrativeReadModel } from '@muses/writing-core'
 
 /**
  * Hardcoded system-prompt text lookup. Sessions store only the key so we can
@@ -64,10 +65,11 @@ export function buildRecentDecisionsLine(state: RuntimeState, limit = 5): string
   return `\n近期已定决策：${items}`
 }
 
-export function buildProjectHeader(state: RuntimeState): string {
+export function buildProjectHeader(state: RuntimeState, readModel?: NarrativeReadModel): string {
   const ch = state.worldClock.currentChapter
   const title = deriveBookTitle(state)
-  const latest = state.summaries.filter((s) => s.kind === 'chapter').sort((a, b) => b.chapter - a.chapter)[0]
+  const summaries = readModel?.summaries ?? state.summaries
+  const latest = summaries.filter((s) => s.kind === 'chapter').sort((a, b) => b.chapter - a.chapter)[0]
   const progress = latest ? `最近：第 ${latest.chapter} 章「${latest.title}」` : '尚未开写'
   return `# 当前项目\n你正在协助创作《${title}》，当前进度第 ${ch} 章。${progress}${buildRecentDecisionsLine(state)}`
 }

@@ -82,6 +82,7 @@ export type ReviserInput =
       readonly chapterNumber: number;
       readonly chapterTitle: string;
       readonly chapterMemo?: string;
+      readonly tasteSpec?: string;
       readonly instruction?: never;
       readonly scope?: never;
     }
@@ -98,6 +99,7 @@ export type ReviserInput =
       readonly chapterNumber: number;
       readonly chapterTitle: string;
       readonly chapterMemo?: string;
+      readonly tasteSpec?: string;
     };
 
 export interface ReviserOutput {
@@ -202,6 +204,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
         chapterNumber: input.chapterNumber,
         chapterTitle: input.chapterTitle,
         ...(input.chapterMemo !== undefined ? { chapterMemo: input.chapterMemo } : {}),
+        ...(input.tasteSpec !== undefined ? { tasteSpec: input.tasteSpec } : {}),
       },
       stripContinuationFromContext(ctx),
     );
@@ -251,6 +254,8 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     if (input.chapterMemo) {
       lines.push(``, `## 章节备忘（参考，不得改写它）`, input.chapterMemo);
     }
+
+    appendTasteSpec(lines, input.tasteSpec);
 
     lines.push(
       ``,
@@ -336,6 +341,8 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     if (input.chapterMemo) {
       lines.push(`## 章节备忘（参考，不得改写它）`, input.chapterMemo, ``);
     }
+
+    appendTasteSpec(lines, input.tasteSpec);
 
     lines.push(
       `## 原文（完整章节）`,
@@ -469,7 +476,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     input: Extract<ReviserInput, { mode: Exclude<ReviseMode, "instruct"> }>,
     located: ReturnType<typeof locateContinuityPatchWindows>,
   ): string {
-    return [
+    const lines = [
       "## continuity_patch bundle",
       "只处理这些 continuity_patch issue。",
       "你要补桥接事实 / 信息流 / 状态变化。",
@@ -480,6 +487,9 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       "",
       "## frozen continuity context",
       formatContinuityPatchIssues(input.issues),
+    ];
+    appendTasteSpec(lines, input.tasteSpec);
+    lines.push(
       "",
       "## baseline chapter",
       input.chapterText,
@@ -489,7 +499,8 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       "=== REVISED_CONTENT ===",
       "<完整改后正文；必须包含全章，不是 diff>",
       "=== REVISION_END ===",
-    ].join("\n");
+    );
+    return lines.join("\n");
   }
 
   private buildContinuityPatchRetryMessage(
@@ -500,7 +511,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
     const failures = previousGuard?.unresolved.map((entry) =>
       `- ${entry.issueId} / ${entry.reason}: ${entry.detail}`
     ) ?? ["- unknown: guard failed without detail"];
-    return [
+    const lines = [
       "上一次 continuity_patch 未通过确定性 guard。",
       "失败原因：",
       ...failures,
@@ -514,6 +525,9 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       "",
       "## frozen continuity context",
       formatContinuityPatchIssues(input.issues),
+    ];
+    appendTasteSpec(lines, input.tasteSpec);
+    lines.push(
       "",
       "## baseline chapter",
       input.chapterText,
@@ -523,7 +537,8 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       "=== REVISED_CONTENT ===",
       "<完整改后正文；必须包含全章，不是 diff>",
       "=== REVISION_END ===",
-    ].join("\n");
+    );
+    return lines.join("\n");
   }
 
   protected override parseResponse(
@@ -589,6 +604,16 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
       rawResponse: raw,
     };
   }
+}
+
+function appendTasteSpec(lines: string[], tasteSpec: string | undefined): void {
+  const spec = tasteSpec?.trim();
+  if (!spec) return;
+  lines.push(
+    "",
+    "## 用户口味规则（去AI味，改稿时必须遵守）",
+    spec,
+  );
 }
 
 function isContinuityPatchIssue(issue: AuditIssue): boolean {

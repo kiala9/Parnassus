@@ -13,9 +13,33 @@ import type {
   ProviderTestResult,
   RendererEvents,
   Theme,
+  // ── P8-1 Ship 3: outline proposal lifecycle (renderer-safe; no writing-core)
+  AcknowledgeImpactInput,
+  AcknowledgeImpactsInput,
+  ApplyItemsInput,
+  ApplyItemsResult,
+  CancelOutlinerInput,
+  OutlinerCompletePayload,
+  OutlinerFailedPayload,
+  OutlinerRunInput,
+  OutlinerRunResult,
+  RevertProposalInput,
+  ResolveProposalInput,
+  // ── P8-2 S4: codex lifecycle
+  CodexChangedEvent,
+  CodexHistoryRef,
+  CodexIntegrityReport,
 } from '../shared/ipc-contract'
 import type { ChatMessageMetadata, Session, SessionRef, UiState } from '../shared/session'
-import type { CandidateToken, MusesEvent, RouterConfig } from '@muses/writing-contracts'
+import type {
+  CandidateToken,
+  CodexEntry,
+  CodexEntryInput,
+  MusesEvent,
+  OutlineDocument,
+  RouterConfig,
+  ScratchpadDocument,
+} from '@muses/writing-contracts'
 
 // Per-channel listener cap. Node's EventEmitter defaults to 10, which we
 // blow past with even a modest tab/hook count (use-session subscribes
@@ -33,6 +57,11 @@ function subscribe<K extends keyof RendererEvents>(
   const handler = (_: unknown, payload: RendererEvents[K]) => cb(payload)
   ipcRenderer.on(channel, handler)
   return () => ipcRenderer.removeListener(channel, handler)
+}
+
+type ScratchpadChangedPayload = {
+  bookId: string
+  doc: ScratchpadDocument
 }
 
 const api = {
@@ -105,6 +134,18 @@ const api = {
       input: IpcRequest['pipeline:save-manual-bookbible-edit'],
     ): Promise<IpcResponse['pipeline:save-manual-bookbible-edit']> =>
       ipcRenderer.invoke('pipeline:save-manual-bookbible-edit', input),
+    editLiveBible: (
+      input: IpcRequest['pipeline:edit-live-bible'],
+    ): Promise<IpcResponse['pipeline:edit-live-bible']> =>
+      ipcRenderer.invoke('pipeline:edit-live-bible', input),
+    listBibleRevisions: (
+      input: IpcRequest['pipeline:list-bible-revisions'],
+    ): Promise<IpcResponse['pipeline:list-bible-revisions']> =>
+      ipcRenderer.invoke('pipeline:list-bible-revisions', input),
+    restoreBibleRevision: (
+      input: IpcRequest['pipeline:restore-bible-revision'],
+    ): Promise<IpcResponse['pipeline:restore-bible-revision']> =>
+      ipcRenderer.invoke('pipeline:restore-bible-revision', input),
     requestRevisionReaudit: (
       bookId: string,
       draftIndex: number,
@@ -387,6 +428,8 @@ const api = {
   prompts: {
     list: (): Promise<IpcResponse['prompts:list']> =>
       ipcRenderer.invoke('prompts:list'),
+    listTemplates: (): Promise<IpcResponse['prompts:list-templates']> =>
+      ipcRenderer.invoke('prompts:list-templates'),
     get: (id: string): Promise<IpcResponse['prompts:get']> =>
       ipcRenderer.invoke('prompts:get', {
         id,
@@ -413,6 +456,28 @@ const api = {
       ipcRenderer.invoke('prompts:reset', {
         id,
       } satisfies IpcRequest['prompts:reset']),
+    readRevisions: (
+      promptId: string,
+    ): Promise<IpcResponse['prompts:read-revisions']> =>
+      ipcRenderer.invoke('prompts:read-revisions', {
+        promptId,
+      } satisfies IpcRequest['prompts:read-revisions']),
+    restoreRevision: (
+      promptId: string,
+      revision: number,
+    ): Promise<IpcResponse['prompts:restore-revision']> =>
+      ipcRenderer.invoke('prompts:restore-revision', {
+        promptId,
+        revision,
+      } satisfies IpcRequest['prompts:restore-revision']),
+    updateTemplateVariables: (
+      promptId: string,
+      variables: IpcRequest['prompts:update-template-variables']['variables'],
+    ): Promise<IpcResponse['prompts:update-template-variables']> =>
+      ipcRenderer.invoke('prompts:update-template-variables', {
+        promptId,
+        variables,
+      } satisfies IpcRequest['prompts:update-template-variables']),
     setRoleBinding: (
       role: 'system' | 'plan' | 'sideChat',
       promptId: string,
@@ -425,6 +490,49 @@ const api = {
       ipcRenderer.invoke('prompts:reveal-in-folder', {
         id,
       } satisfies IpcRequest['prompts:reveal-in-folder']),
+  },
+  bookshelf: {
+    list: (): Promise<IpcResponse['bookshelf:list']> =>
+      ipcRenderer.invoke('bookshelf:list'),
+    read: (entryId: string): Promise<IpcResponse['bookshelf:read']> =>
+      ipcRenderer.invoke('bookshelf:read', {
+        entryId,
+      } satisfies IpcRequest['bookshelf:read']),
+    updateMeta: (
+      input: IpcRequest['bookshelf:update-meta'],
+    ): Promise<IpcResponse['bookshelf:update-meta']> =>
+      ipcRenderer.invoke('bookshelf:update-meta', input),
+    updateSynopsis: (
+      input: IpcRequest['bookshelf:update-synopsis'],
+    ): Promise<IpcResponse['bookshelf:update-synopsis']> =>
+      ipcRenderer.invoke('bookshelf:update-synopsis', input),
+    remove: (entryId: string): Promise<IpcResponse['bookshelf:remove']> =>
+      ipcRenderer.invoke('bookshelf:remove', {
+        entryId,
+      } satisfies IpcRequest['bookshelf:remove']),
+    discover: (
+      input: IpcRequest['bookshelf:discover'],
+    ): Promise<IpcResponse['bookshelf:discover']> =>
+      ipcRenderer.invoke('bookshelf:discover', input),
+    import: (
+      input: IpcRequest['bookshelf:import'],
+    ): Promise<IpcResponse['bookshelf:import']> =>
+      ipcRenderer.invoke('bookshelf:import', input),
+    onBookshelfUpdated: (
+      cb: (payload: RendererEvents['event:bookshelf-updated']) => void,
+    ): (() => void) => subscribe('event:bookshelf-updated', cb),
+  },
+  promptBinding: {
+    list: (): Promise<IpcResponse['prompt-binding:list']> =>
+      ipcRenderer.invoke('prompt-binding:list'),
+    set: (
+      input: IpcRequest['prompt-binding:set'],
+    ): Promise<IpcResponse['prompt-binding:set']> =>
+      ipcRenderer.invoke('prompt-binding:set', input),
+    remove: (entryId: string): Promise<IpcResponse['prompt-binding:remove']> =>
+      ipcRenderer.invoke('prompt-binding:remove', {
+        entryId,
+      } satisfies IpcRequest['prompt-binding:remove']),
   },
   editorPrompt: {
     assemble: (
@@ -611,6 +719,153 @@ const api = {
         url,
       } satisfies IpcRequest['shell:open-external']),
   },
+  outline: {
+    load: (bookId: string) => ipcRenderer.invoke('outline:load', { bookId }),
+    createNode: (input: { bookId: string; parentId: string; node: unknown; position?: number; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:create-node', input),
+    updateNode: (input: { bookId: string; nodeId: string; patch: unknown; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:update-node', input),
+    deleteNode: (input: { bookId: string; nodeId: string; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:delete-node', input),
+    moveNode: (input: { bookId: string; nodeId: string; newParentId: string; position?: number; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:move-node', input),
+    reorderChildren: (input: { bookId: string; parentId: string; newOrder: string[]; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:reorder-children', input),
+    updateSynopsis: (input: { bookId: string; nodeId: string; synopsisPatch: unknown; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:update-synopsis', input),
+    certify: (input: { bookId: string; nodeId: string; notes?: string; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:certify', input),
+    addPlan: (input: { bookId: string; nodeId: string; plan: unknown; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:add-plan', input),
+    setActivePlan: (input: { bookId: string; nodeId: string; planId: string; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:set-active-plan', input),
+    updatePlanStatus: (input: { bookId: string; planId: string; status: string; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:update-plan-status', input),
+    markStale: (input: { bookId: string; nodeId: string; expectedVersion: number }) =>
+      ipcRenderer.invoke('outline:mark-stale', input),
+    chapterPreviews: (input: IpcRequest['outline:chapter-previews']) =>
+      ipcRenderer.invoke('outline:chapter-previews', input) as Promise<
+        IpcResponse['outline:chapter-previews']
+      >,
+    onChange: (cb: (doc: unknown) => void): (() => void) => {
+      const handler = (_e: unknown, doc: unknown) => cb(doc)
+      ipcRenderer.on('outline:changed', handler)
+      return () => ipcRenderer.removeListener('outline:changed', handler)
+    },
+    // ── Ship 3: outliner proposal lifecycle ──────────────────────────────
+    // Named ipc-contract types are the single source of truth (tuna D1/D2/D3/
+    // D4/D5). runOutliner is async: returns {runId} immediately; the result
+    // lands via onOutlinerComplete/onOutlinerFailed. cancelOutliner returns
+    // {cancelled}; revert/resolve/acknowledge return the updated OutlineDocument
+    // (the renderer re-reads via the new version). Both run events carry
+    // bookId so the per-book useOutlinerRun hook can filter. Guardrail #11/#17:
+    // the renderer never imports writing-core; all proposal ops go via IPC.
+    runOutliner: (input: OutlinerRunInput): Promise<OutlinerRunResult> =>
+      ipcRenderer.invoke('outline:run-outliner', input),
+    cancelOutliner: (input: CancelOutlinerInput): Promise<{ cancelled: boolean }> =>
+      ipcRenderer.invoke('outline:cancel-outliner', input),
+    applyItems: (input: ApplyItemsInput): Promise<ApplyItemsResult> =>
+      ipcRenderer.invoke('outline:apply-items', input),
+    revertProposal: (input: RevertProposalInput): Promise<OutlineDocument> =>
+      ipcRenderer.invoke('outline:revert-proposal', input),
+    resolveProposal: (input: ResolveProposalInput): Promise<OutlineDocument> =>
+      ipcRenderer.invoke('outline:resolve-proposal', input),
+    acknowledgeImpact: (input: AcknowledgeImpactInput): Promise<OutlineDocument> =>
+      ipcRenderer.invoke('outline:acknowledge-impact', input),
+    acknowledgeImpacts: (input: AcknowledgeImpactsInput): Promise<OutlineDocument> =>
+      ipcRenderer.invoke('outline:acknowledge-impacts', input),
+    snapshotNode: (input: IpcRequest['outline:snapshotNode']): Promise<IpcResponse['outline:snapshotNode']> =>
+      ipcRenderer.invoke('outline:snapshotNode', input),
+    nodeHistory: (input: IpcRequest['outline:nodeHistory']): Promise<IpcResponse['outline:nodeHistory']> =>
+      ipcRenderer.invoke('outline:nodeHistory', input),
+    restoreNode: (input: IpcRequest['outline:restoreNode']): Promise<IpcResponse['outline:restoreNode']> =>
+      ipcRenderer.invoke('outline:restoreNode', input),
+    readSnapshot: (input: IpcRequest['outline:readSnapshot']): Promise<IpcResponse['outline:readSnapshot']> =>
+      ipcRenderer.invoke('outline:readSnapshot', input),
+    onNodeSnapshot: (
+      cb: (payload: RendererEvents['event:node-snapshot']) => void,
+    ): (() => void) => {
+      const handler = (_e: unknown, payload: RendererEvents['event:node-snapshot']) => cb(payload)
+      ipcRenderer.on('event:node-snapshot', handler)
+      return () => ipcRenderer.removeListener('event:node-snapshot', handler)
+    },
+    onOutlinerComplete: (
+      cb: (payload: OutlinerCompletePayload) => void,
+    ): (() => void) => {
+      const handler = (_e: unknown, payload: OutlinerCompletePayload) => cb(payload)
+      ipcRenderer.on('event:outliner-complete', handler)
+      return () => ipcRenderer.removeListener('event:outliner-complete', handler)
+    },
+    onOutlinerFailed: (
+      cb: (payload: OutlinerFailedPayload) => void,
+    ): (() => void) => {
+      const handler = (_e: unknown, payload: OutlinerFailedPayload) => cb(payload)
+      ipcRenderer.on('event:outliner-failed', handler)
+      return () => ipcRenderer.removeListener('event:outliner-failed', handler)
+    },
+  },
+  // ── P8-2 S4: codex (CRUD + seed + integrity + change events) ──────────────
+  codex: {
+    list: (bookId: string): Promise<CodexEntry[]> =>
+      ipcRenderer.invoke('codex:list', { bookId }),
+    read: (bookId: string, id: string): Promise<CodexEntry | null> =>
+      ipcRenderer.invoke('codex:read', { bookId, id }),
+    upsert: (bookId: string, entry: CodexEntryInput): Promise<CodexEntry> =>
+      ipcRenderer.invoke('codex:upsert', { bookId, entry }),
+    delete: (
+      bookId: string,
+      id: string,
+    ): Promise<{ deleted: boolean; report: CodexIntegrityReport }> =>
+      ipcRenderer.invoke('codex:delete', { bookId, id }),
+    history: (bookId: string, id: string): Promise<CodexHistoryRef[]> =>
+      ipcRenderer.invoke('codex:history', { bookId, id }),
+    seed: (bookId: string): Promise<{ seeded: number }> =>
+      ipcRenderer.invoke('codex:seed', { bookId }),
+    integrity: (bookId: string): Promise<CodexIntegrityReport> =>
+      ipcRenderer.invoke('codex:integrity', { bookId }),
+    onChange: (cb: (payload: CodexChangedEvent) => void): (() => void) => {
+      const handler = (_e: unknown, payload: CodexChangedEvent) => cb(payload)
+      ipcRenderer.on('event:codex-changed', handler)
+      return () => ipcRenderer.removeListener('event:codex-changed', handler)
+    },
+  },
+  editProposal: {
+    create: (
+      input: IpcRequest['edit-proposal:create'],
+    ): Promise<IpcResponse['edit-proposal:create']> =>
+      ipcRenderer.invoke('edit-proposal:create', input),
+    list: (
+      input: IpcRequest['edit-proposal:list'],
+    ): Promise<IpcResponse['edit-proposal:list']> =>
+      ipcRenderer.invoke('edit-proposal:list', input),
+    read: (
+      input: IpcRequest['edit-proposal:read'],
+    ): Promise<IpcResponse['edit-proposal:read']> =>
+      ipcRenderer.invoke('edit-proposal:read', input),
+    resolve: (
+      input: IpcRequest['edit-proposal:resolve'],
+    ): Promise<IpcResponse['edit-proposal:resolve']> =>
+      ipcRenderer.invoke('edit-proposal:resolve', input),
+    applyItems: (
+      input: IpcRequest['edit-proposal:apply-items'],
+    ): Promise<IpcResponse['edit-proposal:apply-items']> =>
+      ipcRenderer.invoke('edit-proposal:apply-items', input),
+    revertItem: (
+      input: IpcRequest['edit-proposal:revert-item'],
+    ): Promise<IpcResponse['edit-proposal:revert-item']> =>
+      ipcRenderer.invoke('edit-proposal:revert-item', input),
+  },
+  scratchpad: {
+    load: (bookId: string): Promise<ScratchpadDocument> =>
+      ipcRenderer.invoke('scratchpad:load', { bookId }),
+    save: (bookId: string, notes: string): Promise<ScratchpadDocument> =>
+      ipcRenderer.invoke('scratchpad:save', { bookId, notes }),
+    onChange: (cb: (bookId: string, doc: ScratchpadDocument) => void): (() => void) => {
+      const handler = (_e: unknown, payload: ScratchpadChangedPayload) => cb(payload.bookId, payload.doc)
+      ipcRenderer.on('scratchpad:changed', handler)
+      return () => ipcRenderer.removeListener('scratchpad:changed', handler)
+    },
+  },
   events: {
     onMusesEvent: (cb: (event: MusesEvent) => void): (() => void) =>
       subscribe('event:muses', cb),
@@ -670,6 +925,12 @@ const api = {
     onBookBibleFinalSet: (
       cb: (p: RendererEvents['event:bookbible-final-set']) => void,
     ): (() => void) => subscribe('event:bookbible-final-set', cb),
+    onBookBibleLiveEdited: (
+      cb: (p: RendererEvents['event:bookbible-live-edited']) => void,
+    ): (() => void) => subscribe('event:bookbible-live-edited', cb),
+    onEditProposalUpdated: (
+      cb: (p: RendererEvents['event:edit-proposal-updated']) => void,
+    ): (() => void) => subscribe('event:edit-proposal-updated', cb),
     onBookBibleDraftDeleted: (
       cb: (p: RendererEvents['event:bookbible-draft-deleted']) => void,
     ): (() => void) => subscribe('event:bookbible-draft-deleted', cb),

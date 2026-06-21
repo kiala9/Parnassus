@@ -14,6 +14,7 @@
  */
 
 import { z } from "zod";
+import { CodexOpSchema } from "./codex.js";
 import { RuntimeStateDeltaSchema } from "./state.js";
 
 export const ProposalGeneratedBySchema = z.object({
@@ -163,6 +164,7 @@ export const StatePatchProposalSchema = z.object({
   decidedAt: z.string().optional(),
   decidedBy: z.string().optional(),
   editedDelta: RuntimeStateDeltaSchema.optional(),
+  codexOps: z.array(CodexOpSchema).optional(),
 });
 
 export type StatePatchProposal = z.infer<typeof StatePatchProposalSchema>;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from '../../../../shared/ipc-contract'
 import type { Session } from '../../../../shared/session'
@@ -100,7 +100,20 @@ vi.mock('../../hooks/use-providers', () => ({
   }),
 }))
 
+vi.mock('./LiveBibleEditScreen', () => ({
+  LiveBibleEditScreen: ({ bookTitle }: { bookTitle: string }) => (
+    <section aria-label="Live bible editor">{bookTitle}</section>
+  ),
+}))
+
+vi.mock('./outline-workshop/CodexManagerModal', () => ({
+  CodexManagerModal: ({ bookTitle }: { bookTitle: string }) => (
+    <section aria-label="Codex manager">{bookTitle}</section>
+  ),
+}))
+
 afterEach(() => {
+  cleanup()
   vi.clearAllMocks()
 })
 
@@ -142,8 +155,10 @@ describe('CanvasView begin chapter model forwarding', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
 
-    expect(onBeginChapter).toHaveBeenCalledWith(8, 'buildup', {
-      modelOverride: 'opencode-go::deepseek-v4-flash',
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, 'buildup', {
+        modelOverride: 'opencode-go::deepseek-v4-flash',
+      })
     })
   })
 
@@ -178,5 +193,263 @@ describe('CanvasView begin chapter model forwarding', () => {
     fireEvent.click(screen.getByRole('button', { name: /继续第 8 章/ }))
 
     expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
+  })
+
+  it('hides 编辑设定稿 entry even after chapter 1 has started (P8-3 gated off)', () => {
+    render(
+      <CanvasView
+        activeSessionId="session-1"
+        onToggleRightSidebar={vi.fn()}
+        isRightSidebarVisible
+        onTogglePipeline={vi.fn()}
+        isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
+        onBeginChapter={vi.fn()}
+        runInFlight={false}
+        onOpenBookPicker={vi.fn()}
+        onOpenNewBookWizard={vi.fn()}
+        onOpenSettings={vi.fn()}
+        noActiveSessionProps={{
+          scope: { kind: 'book', bookId: 'book-1' },
+          refs: [],
+          onOpenSession: vi.fn(),
+          onNewSession: vi.fn(),
+        }}
+        onAdopt={vi.fn()}
+      />,
+    )
+
+    expect(screen.queryByTitle('编辑设定稿')).toBeNull()
+  })
+
+  it('opens Codex management even after chapter 1 has started', () => {
+    render(
+      <CanvasView
+        activeSessionId="session-1"
+        onToggleRightSidebar={vi.fn()}
+        isRightSidebarVisible
+        onTogglePipeline={vi.fn()}
+        isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
+        onBeginChapter={vi.fn()}
+        runInFlight={false}
+        onOpenBookPicker={vi.fn()}
+        onOpenNewBookWizard={vi.fn()}
+        onOpenSettings={vi.fn()}
+        noActiveSessionProps={{
+          scope: { kind: 'book', bookId: 'book-1' },
+          refs: [],
+          onOpenSession: vi.fn(),
+          onNewSession: vi.fn(),
+        }}
+        onAdopt={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByTitle('管理秘典'))
+
+    expect(screen.getByLabelText('Codex manager')).toHaveTextContent('Test Book')
+  })
+})
+
+describe('CanvasView pipeline cert guard (safety valve)', () => {
+  const now = '2026-01-01T00:00:00Z'
+
+  function makeDoc(reviewState: string) {
+    return {
+      schemaVersion: 1,
+      bookId: 'book-1',
+      version: 5,
+      rootId: 'root',
+      nodes: {
+        root: {
+          id: 'root', type: 'book', version: 5, title: 'Book',
+          synopsis: { synopsisTemplate: 'volume-default', summary: '', beats: [], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'human_draft' },
+          contentStatus: 'planned', provenance: { source: 'human' }, children: ['ch-8'], wordCount: 0, createdAt: now, updatedAt: now,
+        },
+        'ch-8': {
+          id: 'ch-8', type: 'chapter', version: 3, title: 'Chapter 8',
+          synopsis: { synopsisTemplate: 'chapter-default', summary: '', beats: [], constraints: { mustInclude: [], mustAvoid: [] }, reviewState },
+          contentStatus: 'planned', provenance: { source: 'human' }, children: [], pipelineChapter: 8, wordCount: 0, createdAt: now, updatedAt: now,
+        },
+      },
+      plans: {}, certifications: {}, proposals: {}, transactionJournals: {}, proposalImpacts: {}, codexLinks: {}, synopsisTemplates: {}, createdAt: now, updatedAt: now,
+    }
+  }
+
+  function stubMuses(loadResult: unknown, certifyImpl?: () => Promise<unknown>) {
+    Object.defineProperty(window, 'muses', {
+      value: {
+        outline: {
+          load: vi.fn().mockResolvedValue(loadResult),
+          certify: certifyImpl ?? vi.fn().mockResolvedValue(undefined),
+        },
+        pipeline: {
+          status: vi.fn().mockResolvedValue(undefined),
+        },
+        events: {
+          onPipelinePhase: vi.fn(() => () => {}),
+          onRunCompleted: vi.fn(() => () => {}),
+          onRunEnded: vi.fn(() => () => {}),
+          onRunPurged: vi.fn(() => () => {}),
+        },
+      },
+      writable: true,
+      configurable: true,
+    })
+  }
+
+  function renderCanvas(onBeginChapter = vi.fn()) {
+    render(
+      <CanvasView
+        activeSessionId="session-1"
+        onToggleRightSidebar={vi.fn()}
+        isRightSidebarVisible
+        onTogglePipeline={vi.fn()}
+        isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
+        onBeginChapter={onBeginChapter}
+        runInFlight={false}
+        onOpenBookPicker={vi.fn()}
+        onOpenNewBookWizard={vi.fn()}
+        onOpenSettings={vi.fn()}
+        noActiveSessionProps={{
+          scope: { kind: 'book', bookId: 'book-1' },
+          refs: [],
+          onOpenSession: vi.fn(),
+          onNewSession: vi.fn(),
+        }}
+        onAdopt={vi.fn()}
+      />,
+    )
+    return onBeginChapter
+  }
+
+  afterEach(() => {
+    delete (window as unknown as { muses?: unknown }).muses
+  })
+
+  it('does not open the guard modal when chapter is certified', async () => {
+    stubMuses(makeDoc('certified'))
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
+    })
+    expect(screen.queryByText(/尚未认证/)).toBeNull()
+  })
+
+  it('opens the guard modal when chapter is uncertified', async () => {
+    stubMuses(makeDoc('human_draft'))
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+
+    expect(await screen.findByText(/第 8 章大纲尚未认证/)).toBeInTheDocument()
+    expect(onBeginChapter).not.toHaveBeenCalled()
+  })
+
+  it('仍然进入 fires onBeginChapter immediately', async () => {
+    stubMuses(makeDoc('human_draft'))
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+    const modal = await screen.findByText(/第 8 章大纲尚未认证/)
+    expect(modal).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('仍然进入'))
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
+    })
+  })
+
+  it('认证并进入 calls outline.certify then fires onBeginChapter', async () => {
+    const certify = vi.fn().mockResolvedValue(undefined)
+    stubMuses(makeDoc('human_draft'), certify)
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+    await screen.findByText(/第 8 章大纲尚未认证/)
+
+    fireEvent.click(screen.getByText('认证并进入'))
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
+    })
+    expect(certify).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      nodeId: 'ch-8',
+      expectedVersion: 3,
+    })
+  })
+
+  it('认证并进入 shows error when certify rejects', async () => {
+    const certify = vi.fn().mockRejectedValue(new Error('Version mismatch'))
+    stubMuses(makeDoc('human_draft'), certify)
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+    await screen.findByText(/第 8 章大纲尚未认证/)
+
+    fireEvent.click(screen.getByText('认证并进入'))
+    await waitFor(() => {
+      expect(screen.getByText('Version mismatch')).toBeInTheDocument()
+    })
+    expect(onBeginChapter).not.toHaveBeenCalled()
+  })
+
+  it('取消 closes the modal without firing onBeginChapter', async () => {
+    stubMuses(makeDoc('human_draft'))
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+    await screen.findByText(/第 8 章大纲尚未认证/)
+
+    fireEvent.click(screen.getByText('取消'))
+    await waitFor(() => {
+      expect(screen.queryByText(/尚未认证/)).toBeNull()
+    })
+    expect(onBeginChapter).not.toHaveBeenCalled()
+  })
+
+  it('guard modal renders in the NoActiveSessionState branch (activeSessionId=null)', async () => {
+    // Regression: guardState was set but the modal only existed in the final
+    // main-branch return, so clicking begin in the no-active-session branch
+    // produced a silent no-op instead of surfacing the guard modal.
+    stubMuses(makeDoc('human_draft'))
+    const onBeginChapter = vi.fn()
+    render(
+      <CanvasView
+        activeSessionId={null}
+        onToggleRightSidebar={vi.fn()}
+        isRightSidebarVisible
+        onTogglePipeline={vi.fn()}
+        isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
+        onBeginChapter={onBeginChapter}
+        runInFlight={false}
+        onOpenBookPicker={vi.fn()}
+        onOpenNewBookWizard={vi.fn()}
+        onOpenSettings={vi.fn()}
+        noActiveSessionProps={{
+          scope: { kind: 'book', bookId: 'book-1' },
+          refs: [],
+          onOpenSession: vi.fn(),
+          onNewSession: vi.fn(),
+        }}
+        onAdopt={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+
+    // After fix: guard modal must appear in the no-active-session branch.
+    expect(await screen.findByText(/第 8 章大纲尚未认证/)).toBeInTheDocument()
+    expect(onBeginChapter).not.toHaveBeenCalled()
   })
 })

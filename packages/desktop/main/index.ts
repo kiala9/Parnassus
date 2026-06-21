@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { wireEventBridge } from './ipc/event-bridge'
 import { wireBookHandlers } from './ipc/book-handlers'
+import { wireBookshelfHandlers } from './ipc/bookshelf-handlers'
+import { wirePromptBindingHandlers } from './ipc/prompt-binding-handlers'
 import { wireSessionHandlers, makeBroadcast } from './ipc/session-handlers'
 import { wireUiStateHandlers } from './ipc/ui-state-handlers'
 import { wirePipelineHandlers } from './ipc/pipeline-handlers'
@@ -12,10 +14,16 @@ import { wireOrchestratorHandlers } from './ipc/orchestrator-handlers'
 import { wireSettingsHandlers } from './ipc/settings-handlers'
 import { wireFsHandlers } from './ipc/fs-handlers'
 import { wireProviderHandlers } from './ipc/provider-handlers'
+import { wireOutlineHandlers, composeBibleSummary } from './ipc/outline-handlers'
+import { wireCodexHandlers } from './ipc/codex-handlers'
+import { wireEditProposalHandlers } from './ipc/edit-proposal-handlers'
+import { wireScratchpadHandlers } from './ipc/scratchpad-handlers'
 import { registerRoutingHandlers } from './ipc/routing-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
 import { wireShellHandlers } from './ipc/shell-handlers'
 import { wirePromptsHandlers } from './ipc/prompts-handlers'
+import { createPromptTemplateStore } from './prompts/prompt-template-store'
+import { createPromptBindingStore } from './prompts/prompt-binding-store'
 import { wireEditorPromptHandlers } from './ipc/editor-prompt-handlers'
 import { wireSkillsHandlers } from './ipc/skills-handlers'
 import { wireOauthHandlers } from './ipc/oauth-handlers'
@@ -27,13 +35,28 @@ import { SessionStore } from './sessions/session-store'
 import { UiStateStore } from './sessions/ui-state-store'
 import { bookManager } from './book/book-manager'
 import { bookStore } from './book/book-store'
+import { createBookshelfStore } from './book/bookshelf-store'
+import { maybeRestoreActiveBook, migrateRecentsToBookshelf } from './book/bookshelf-bootstrap'
 import { BookWatcher } from './book/book-watcher'
 import { providerStore } from './providers/provider-store'
 import { PRESET_CATALOG } from './providers/preset-catalog'
 import { getModels } from '@earendil-works/pi-ai'
 import type { ModelEntry } from '../shared/ipc-contract'
 import { PipelineHost } from './pipeline-host'
+import { resolveOutlineAgentRoute } from './outline-agent-route'
+import { AgentRegistry, type AgentContext } from '@muses/writing-core'
+import { OutlinerAgent } from '@muses/writing-agents'
+import type { DraftProposal, RuntimeState } from '@muses/writing-contracts'
 import { maybeSeedTestProvider } from './dev-seed'
+
+/**
+ * Ship 3: standalone agent registry for the outliner workshop tool. Kept
+ * separate from the chapter-pipeline registry in book-manager — the outliner
+ * is invoked on demand from the outline workshop, not as a pipeline stage,
+ * so it gets its own registry + a synthetic 'idle' AgentContext stage.
+ */
+const outlineAgentRegistry = new AgentRegistry()
+outlineAgentRegistry.register(new OutlinerAgent({}))
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -192,42 +215,108 @@ function wireWindowControls(): void {
   })
 }
 
-/**
- * Restore last-active book on cold boot. `bookStore.activePath` is persisted
- * to disk but `bookManager.current` is in-memory only, so without this the
- * UI would always start in "未打开书" state until the user manually clicks.
- *
- * Best-effort: silently no-ops if no path persisted, clears stale paths whose
- * folder no longer exists, but keeps the path on transient errors (e.g. no
- * active provider) so a fix-on-next-boot path stays viable.
- */
-async function maybeRestoreActiveBook(): Promise<void> {
-  const activePath = bookStore.getActivePath()
-  if (!activePath) return
-  const bookJsonPath = join(activePath, '.swarm', 'book.json')
-  if (!existsSync(bookJsonPath)) {
-    // Folder moved/deleted since last session.
-    bookStore.setActivePath(null)
-    return
-  }
-  try {
-    const summary = await bookManager.open(activePath)
-    bookWatcher.attach(summary.bookId, summary.path, (channel, payload) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        win.webContents.send(channel, payload)
-      }
-    })
-  } catch (err) {
-    console.warn('[boot] failed to restore last active book:', err)
-    // Keep activePath; transient (e.g. no provider yet).
-  }
-}
-
 void app.whenReady().then(async () => {
   wireWindowControls()
   const pipelineHost = PipelineHost.get()
   wireEventBridge()
-  wirePipelineHandlers()
+  // Shared bookId → bookRoot lookup: consults bookManager.current AND
+  // persisted bookStore.recent. Used by both ui-state handlers (cross-book
+  // pre-write during sidebar switch) and session handlers (multi-book
+  // sidebar listByBook / createInBook for non-current books). Without it,
+  // operations targeting any non-current book throw "No active book matching X".
+  const resolveBookRoot = (bookId: string): string | null => {
+    const current = bookManager.getCurrent()
+    if (current?.summary.bookId === bookId) return current.summary.path
+    const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
+    return fromRecent?.path ?? null
+  }
+  const resolveBookTitle = (bookId: string): string => {
+    const current = bookManager.getCurrent()
+    if (current?.summary.bookId === bookId) return current.summary.bookTitle
+    const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
+    return fromRecent?.bookTitle ?? 'Untitled Book'
+  }
+  const outlineHandlers = wireOutlineHandlers({
+    getBookRoot: (bookId) => {
+      const root = resolveBookRoot(bookId)
+      if (!root) throw new Error(`Cannot resolve book root for ${bookId}`)
+      return root
+    },
+    getBookTitle: resolveBookTitle,
+    getStagedOutlines: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) {
+        return (current.pipeline.runtimeState() as any)?.stagedOutlines ?? []
+      }
+      return []
+    },
+    runAgent: async (name, bookId, input, signal) => {
+      const runtime = pipelineHost.buildAgentRuntime(pipelineHost.bus)
+      const ctx: AgentContext = {
+        runtime,
+        bus: pipelineHost.bus,
+        bookId,
+        chapter: 0,
+        stage: 'idle',
+        route: resolveOutlineAgentRoute(providerStore),
+        ...(signal ? { signal } : {}),
+      }
+      const handler = outlineAgentRegistry.require(name)
+      const output = await handler.invoke(input, ctx)
+      return output as DraftProposal
+    },
+    getOutlineSnapshotStore: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) return current.outlineSnapshotStore
+      return null
+    },
+    getChapterSeam: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) return current.chapterContentVersionStore
+      return null
+    },
+    getBookBibleSummary: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId !== bookId) return ''
+      const rt = current.pipeline.runtimeState() as
+        | { bookBible?: { storyFrame?: string; volumeMap?: string; bookRules?: string } }
+        | undefined
+      return composeBibleSummary(rt?.bookBible)
+    },
+  })
+  wireScratchpadHandlers({
+    getBookRoot: (bookId) => {
+      const root = resolveBookRoot(bookId)
+      if (!root) throw new Error(`Cannot resolve book root for ${bookId}`)
+      return root
+    },
+  })
+  wireCodexHandlers({
+    getCodexStore: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) return current.codexStore
+      return null
+    },
+    getRuntimeState: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) {
+        return current.pipeline.runtimeState() as RuntimeState
+      }
+      return null
+    },
+    markCodexSeeded: (bookId) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) {
+        current.pipeline.markCodexSeeded()
+      }
+    },
+  })
+  wireEditProposalHandlers({
+    outlineHandlers,
+    getCurrentBook: () => bookManager.getCurrent(),
+    broadcast: makeBroadcast(),
+  })
+  wirePipelineHandlers({ outlineHandlers })
   wireOrchestratorHandlers()
   wireSettingsHandlers()
   wireFsHandlers()
@@ -235,9 +324,27 @@ void app.whenReady().then(async () => {
   registerRoutingHandlers()
   wireDialogHandlers()
   wireShellHandlers()
+  const bookshelfStore = createBookshelfStore({
+    storePath: join(app.getPath('userData'), 'bookshelf.json'),
+  })
+  migrateRecentsToBookshelf(bookStore, bookshelfStore)
+  wireBookshelfHandlers({ store: bookshelfStore })
+  const promptBindingStore = createPromptBindingStore({
+    storePath: join(app.getPath('userData'), 'prompt-bindings.json'),
+  })
+  wirePromptBindingHandlers({
+    store: promptBindingStore,
+    bookshelfStore,
+  })
+  const promptUserDataDir = app.getPath('userData')
+  const promptsRoot = join(promptUserDataDir, 'prompts')
   await wirePromptsHandlers({
-    userDataDir: app.getPath('userData'),
+    userDataDir: promptUserDataDir,
     builtinDir: resolveBuiltinPromptsDir(),
+    templateStore: createPromptTemplateStore({
+      sidecarPath: join(promptsRoot, '.template-meta.json'),
+      promptsRoot,
+    }),
   })
   wireEditorPromptHandlers({
     buildRuntime: () => pipelineHost.buildAgentRuntime(pipelineHost.bus),
@@ -276,18 +383,7 @@ void app.whenReady().then(async () => {
     userDataDir: app.getPath('userData'),
     builtinDir: resolveBuiltinSkillsDir(),
   })
-  wireBookHandlers({ bookWatcher })
-  // Shared bookId → bookRoot lookup: consults bookManager.current AND
-  // persisted bookStore.recent. Used by both ui-state handlers (cross-book
-  // pre-write during sidebar switch) and session handlers (multi-book
-  // sidebar listByBook / createInBook for non-current books). Without it,
-  // operations targeting any non-current book throw "No active book matching X".
-  const resolveBookRoot = (bookId: string): string | null => {
-    const current = bookManager.getCurrent()
-    if (current?.summary.bookId === bookId) return current.summary.path
-    const fromRecent = bookStore.listRecent().find((b) => b.bookId === bookId)
-    return fromRecent?.path ?? null
-  }
+  wireBookHandlers({ bookWatcher, bookshelfStore })
   wireSessionHandlers({
     store: sessionStore,
     bookManager,
@@ -301,7 +397,9 @@ void app.whenReady().then(async () => {
       bookStore.setActivePath(summary.path)
       return summary
     },
+    bookshelfStore,
     resolveBookRoot,
+    outlineHandlers,
   })
   wireUiStateHandlers({
     store: uiStateStore,
@@ -425,7 +523,18 @@ void app.whenReady().then(async () => {
 
   // Restore last active book BEFORE creating window so renderer's initial
   // `useBook.refresh()` sees `current` populated rather than null.
-  await maybeRestoreActiveBook()
+  await maybeRestoreActiveBook({
+    bookStore,
+    bookshelfStore,
+    bookManagerOpen: (path) => bookManager.open(path),
+    attachWatcher: (summary, broadcast) => {
+      bookWatcher.attach(summary.bookId, summary.path, broadcast)
+    },
+    broadcast: makeBroadcast(),
+    warn: (message, err) => {
+      console.warn(message, err)
+    },
+  })
 
   createWindow()
 

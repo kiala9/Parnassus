@@ -12,6 +12,7 @@ import { GlobalSearchModal } from './components/overlays/GlobalSearchModal'
 import { AddToDialoguePopup } from './components/overlays/AddToDialoguePopup'
 import { BookPickerModal } from './components/book/BookPickerModal'
 import { AdoptToBookModal } from './components/book/AdoptToBookModal'
+import { BookshelfPage } from './components/bookshelf/BookshelfPage'
 import { EditorTabsProvider } from './hooks/use-editor-tabs'
 import { RunTabsProvider } from './hooks/use-run-tabs'
 import { RightSidebarProvider } from './hooks/use-right-sidebar'
@@ -79,6 +80,7 @@ function AppContent() {
   const [bookPickerTab, setBookPickerTab] = useState<
     'recent' | 'new' | null
   >(null)
+  const [activeView, setActiveView] = useState<'workshop' | 'bookshelf'>('workshop')
   const [adoptingSession, setAdoptingSession] = useState<Session | null>(null)
   const [drawerVisible, setDrawerVisible] = useState(false)
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false)
@@ -103,13 +105,14 @@ function AppContent() {
   const stagedRuns = useMemo(
     () =>
       runs
-        .filter((run) => run.status === 'staged')
+        .filter((run) => run.status === 'staged' && run.bookId === currentBook?.bookId)
         .map((run) => ({
           runId: run.runId,
+          bookId: run.bookId,
           chapter: run.chapter,
           recoverable: run.staged?.recoverable ?? false,
         })),
-    [runs],
+    [currentBook?.bookId, runs],
   )
   const chapterRunInFlight =
     runState.status === 'running' ||
@@ -152,7 +155,7 @@ function AppContent() {
   const expanded = sidebarState === 'expanded'
   const showPeek = !expanded && hoverPeek
 
-  // Global keyboard shortcuts: ⌘B sidebar · ⌘K search · ⌘, settings · ⌘O book picker
+  // Global keyboard shortcuts: ⌘B sidebar · ⌘K search · ⌘, settings · ⌘O book picker · ⌘L bookshelf/workshop
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
@@ -170,6 +173,9 @@ function AppContent() {
       } else if (key === 'o') {
         e.preventDefault()
         setBookPickerTab('recent')
+      } else if (key === 'l') {
+        e.preventDefault()
+        setActiveView((v) => v === 'bookshelf' ? 'workshop' : 'bookshelf')
       }
     }
     window.addEventListener('keydown', onKey)
@@ -212,10 +218,17 @@ function AppContent() {
     if (ref.scope === 'scratch') {
       if (current === null) {
         openSession(ref.id)
+        setActiveView('workshop')
         return
       }
-      await preWriteScratchUiState(ref.id)
-      await useBookHook.close()
+      // useBook.close() returns false when the dirty guard is declined —
+      // in that case don't switch the view; the user refused to leave the
+      // current book. On success, preWriteScratchUiState runs inside the
+      // beforeClose callback BEFORE setCurrent(null)/scope-flips so useTabs
+      // reads the correct scratch uiState on the scope change. (bela r3)
+      const closed = await useBookHook.close(() => preWriteScratchUiState(ref.id))
+      if (!closed) return
+      setActiveView('workshop')
       return
     }
 
@@ -224,6 +237,7 @@ function AppContent() {
     }
     if (current?.bookId === ref.bookId) {
       openSession(ref.id)
+      setActiveView('workshop')
       return
     }
 
@@ -232,7 +246,11 @@ function AppContent() {
       throw new Error(`Book ${ref.bookId} not in recent list`)
     }
     await preWriteBookUiState(targetBook.bookId, ref.id)
-    await useBookHook.open(targetBook.path)
+    // useBookHook.open returns null when the Workshop dirty guard is
+    // declined — in that case don't switch the view (the user refused
+    // to leave the current book). (bela review #2)
+    const summary = await useBookHook.open(targetBook.path)
+    if (summary) setActiveView('workshop')
   }
 
   async function createScratchFromSidebar() {
@@ -265,6 +283,16 @@ function AppContent() {
     await refreshRuns()
   }
 
+  useEffect(() => {
+    const onTakeover = (event: Event) => {
+      const chapter = (event as CustomEvent<{ chapter?: unknown }>).detail?.chapter
+      if (typeof chapter !== 'number') return
+      void handleTakeoverStagedRun(chapter)
+    }
+    window.addEventListener('parnassus:takeover-staged-run', onTakeover)
+    return () => window.removeEventListener('parnassus:takeover-staged-run', onTakeover)
+  }, [handleTakeoverStagedRun])
+
   const shellStyle = {
     '--sidebar-col': expanded ? 'var(--w-sidebar)' : '0px',
     '--right-col': rightOpen ? 'var(--w-right-sidebar)' : '0px',
@@ -274,7 +302,7 @@ function AppContent() {
     <RightSidebarProvider>
     <EditorTabsProvider scope={scope}>
     <RunTabsProvider>
-    <LiveRunAutoOpenBridge state={runState} />
+    <LiveRunAutoOpenBridge state={runState} bookId={currentBook?.bookId ?? 'scratch'} />
     <div className="app-shell" style={shellStyle}>
       <AppTitleBar
         tabs={tabs}
@@ -307,6 +335,7 @@ function AppContent() {
         onDelete={onSessionDelete}
         onTogglePin={onSessionTogglePin}
         onOpenSettings={() => openSettings()}
+        onOpenBookshelf={() => setActiveView('bookshelf')}
       />
       {showPeek && (
         <SidebarPeekPortal
@@ -320,39 +349,47 @@ function AppContent() {
           onDelete={onSessionDelete}
           onTogglePin={onSessionTogglePin}
           onOpenSettings={() => openSettings()}
+          onOpenBookshelf={() => setActiveView('bookshelf')}
         />
       )}
-      <CanvasView
-        activeSessionId={activeTabId}
-        onToggleRightSidebar={() => setRightOpen((o) => !o)}
-        isRightSidebarVisible={rightOpen}
-        onTogglePipeline={handleTogglePipeline}
-        isPipelineOpen={drawerVisible || notificationCenterOpen}
-        isRoutingOpen={routingOpen}
-        onToggleRouting={() =>
-          setRoutingOpen((v) => {
-            const next = !v
-            if (next) {
-              setDrawerVisible(false)
-              setNotificationCenterOpen(false)
-            }
-            return next
-          })
-        }
-        onBeginChapter={(
-          chapter,
-          tag,
-          metadata?: ChatMessageMetadata,
-        ) => void begin(chapter, tag, metadata)}
-        runInFlight={runInFlight}
-        stagedRuns={stagedRuns}
-        onTakeoverStagedRun={(chapter) => void handleTakeoverStagedRun(chapter)}
-        onOpenBookPicker={() => setBookPickerTab('recent')}
-        onOpenNewBookWizard={() => setBookPickerTab('new')}
-        onOpenSettings={() => openSettings()}
-        noActiveSessionProps={noActiveSessionProps}
-        onAdopt={(session) => setAdoptingSession(session)}
-      />
+      {activeView === 'bookshelf' ? (
+        <div className="bookshelf-page">
+          <BookshelfPage onClose={() => setActiveView('workshop')} />
+        </div>
+      ) : (
+        <CanvasView
+          activeSessionId={activeTabId}
+          onToggleRightSidebar={() => setRightOpen((o) => !o)}
+          isRightSidebarVisible={rightOpen}
+          onTogglePipeline={handleTogglePipeline}
+          isPipelineOpen={drawerVisible || notificationCenterOpen}
+          isRoutingOpen={routingOpen}
+          onToggleRouting={() =>
+            setRoutingOpen((v) => {
+              const next = !v
+              if (next) {
+                setDrawerVisible(false)
+                setNotificationCenterOpen(false)
+              }
+              return next
+            })
+          }
+          onBeginChapter={(
+            chapter,
+            tag,
+            metadata?: ChatMessageMetadata,
+          ) => void begin(chapter, tag, metadata)}
+          runInFlight={runInFlight}
+          runningChapter={runState.chapter}
+          stagedRuns={stagedRuns}
+          onTakeoverStagedRun={(chapter) => void handleTakeoverStagedRun(chapter)}
+          onOpenBookPicker={() => setBookPickerTab('recent')}
+          onOpenNewBookWizard={() => setBookPickerTab('new')}
+          onOpenSettings={() => openSettings()}
+          noActiveSessionProps={noActiveSessionProps}
+          onAdopt={(session) => setAdoptingSession(session)}
+        />
+      )}
       <RightSidebar activeSessionId={activeTabId} />
       <AddToDialoguePopup
         onAddToDialog={() => window.getSelection()?.removeAllRanges()}
@@ -421,7 +458,13 @@ function AppContent() {
   )
 }
 
-function LiveRunAutoOpenBridge({ state }: { state: Pick<RunState, 'runId' | 'chapter' | 'status'> }) {
-  useLiveRunAutoOpen(state)
+function LiveRunAutoOpenBridge({
+  state,
+  bookId,
+}: {
+  state: Pick<RunState, 'runId' | 'chapter' | 'status'>
+  bookId: string
+}) {
+  useLiveRunAutoOpen(state, bookId)
   return null
 }

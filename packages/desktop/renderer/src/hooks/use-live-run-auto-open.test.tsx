@@ -11,7 +11,7 @@ type LiveRunInput = Pick<RunState, 'runId' | 'chapter' | 'status'>
 
 function useHarness(initial: LiveRunInput) {
   const [current, setCurrent] = useState(initial)
-  useLiveRunAutoOpen(current)
+  useLiveRunAutoOpen(current, 'book-1')
   const tabs = useRunTabsContext()
   return { ...tabs, setCurrent }
 }
@@ -34,6 +34,7 @@ describe('useLiveRunAutoOpen', () => {
     await waitFor(() => expect(result.current.runTabs).toHaveLength(1))
     expect(result.current.runTabs[0]).toMatchObject({
       runId: 'staged-run-22',
+      bookId: 'book-1',
       chapter: 22,
       status: 'staged',
     })

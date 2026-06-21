@@ -20,6 +20,7 @@ import type {
   CandidateToken,
   ContinuityAuditCacheEntry,
   ChapterTag,
+  CodexEntry,
   ComposerSource,
   ContinuityAuditFailureClass,
   ContinuityAuditIssue,
@@ -34,6 +35,7 @@ import type {
   PipelineComposerContextEvent,
   PredicateKeywordProposal,
   PredicateKeywordProposalStatus,
+  OutlineDocument,
   ResolvedRoute,
   RuntimeState,
   RuntimeStateDelta,
@@ -63,8 +65,18 @@ import type { AgentRuntime } from "../llm/agent-runtime.js";
 import { PipelineStateMachine } from "./state-machine.js";
 import { genId, nowIso } from "../util/id.js";
 import type { StyleBaselineStore } from "../style/style-baseline-store.js";
+import type { CodexStore } from "../codex/fs-codex-store.js";
+import {
+  CHARACTER_LEGACY_PREFIX,
+  projectCodexToRuntimeState,
+  runtimeIdForEntry,
+} from "../codex/project.js";
+import { routeDelta } from "../codex/route-delta.js";
 import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
 import { generateDiffView } from "../diff/diff-generator.js";
+import { effectiveTasteRules, renderTasteSpec } from "../memory/taste.js";
+import { buildPlannerContext } from "../memory/planner-context.js";
+import { buildNarrativeReadModel, type NarrativeReadModel } from "../memory/read-model.js";
 import {
   buildClosedContinuityCacheEntry,
   buildContinuityAuditorInput,
@@ -200,6 +212,7 @@ export interface PipelineOptions {
    * chapters get compared and a `style.drift` event is emitted with the diff.
    */
   readonly styleBaselineStore?: StyleBaselineStore;
+  readonly codexStore?: CodexStore;
   /**
    * Optional. When provided, reject() (and future rewind/etc.) archives the
    * proposal payload before clearing it. Defaults to NoopArchiveStore — the
@@ -267,6 +280,28 @@ export function applyRouteOverride(
   return resolved;
 }
 
+export function selectCodexForChapter(
+  codex: readonly CodexEntry[],
+  characters: ReadonlyArray<{ readonly id: string }>,
+  _atChapter: number,
+): { readonly codex: readonly CodexEntry[]; readonly codexSelectIds: string[] } {
+  const liveCharacterIds = new Set(characters.map((c) => c.id));
+  const codexSelectIds: string[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of codex) {
+    if (entry.status === "archived") continue;
+    if (entry.kind !== "character") continue;
+    const runtimeId = runtimeIdForEntry(entry, CHARACTER_LEGACY_PREFIX);
+    if (!liveCharacterIds.has(runtimeId)) continue;
+    if (seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    codexSelectIds.push(entry.id);
+  }
+
+  return { codex, codexSelectIds };
+}
+
 export class Pipeline {
   private readonly bus: EventBus;
   public router: Router;
@@ -276,6 +311,8 @@ export class Pipeline {
   private readonly sm: PipelineStateMachine;
   private readonly bookId: string;
   private readonly styleBaselineStore: StyleBaselineStore | undefined;
+  private readonly codexStore: CodexStore | undefined;
+  private outlineDocument: OutlineDocument | undefined;
   private readonly archiveStore: ArchiveStore;
   private state: RuntimeState;
   private routeOverride: PipelineRouteOverride | undefined = undefined;
@@ -390,6 +427,7 @@ export class Pipeline {
     this.runtime = options.runtime;
     this.bookId = options.bookId;
     this.styleBaselineStore = options.styleBaselineStore;
+    this.codexStore = options.codexStore;
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
     this.onFeedDog = options.onFeedDog;
@@ -666,7 +704,7 @@ export class Pipeline {
     const input = buildContinuityAuditorInput(auditState, chapterRange, {
       preflightWarnings: displayedPreflightWarnings,
       recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
-    });
+    }, this.narrativeReadModelFor(auditState));
     const attemptedModelTrace = this.continuityAttemptModelTrace();
 
     try {
@@ -730,7 +768,7 @@ export class Pipeline {
     const input = buildContinuityAuditorInput(auditState, chapterRange, {
       preflightWarnings: displayedPreflightWarnings,
       recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
-    });
+    }, this.narrativeReadModelFor(auditState));
 
     try {
       const review = (await this.invokeAgent(
@@ -1072,6 +1110,22 @@ export class Pipeline {
     return this.state;
   }
 
+  setOutlineDocument(doc: OutlineDocument | undefined): void {
+    this.outlineDocument = doc;
+  }
+
+  private codexEntries(): readonly CodexEntry[] {
+    return this.codexStore?.list() ?? [];
+  }
+
+  private narrativeReadModelFor(state: RuntimeState): NarrativeReadModel {
+    const codexEntries = this.codexStore?.list();
+    const outlineInput = this.outlineDocument ? { outlineDocument: this.outlineDocument } : {};
+    return codexEntries
+      ? buildNarrativeReadModel({ state, codexEntries, ...outlineInput })
+      : buildNarrativeReadModel({ state, ...outlineInput });
+  }
+
   /**
    * PM-5a: apply an out-of-band decision delta (from the orchestrator chat's
    * recordDecision tool) and persist it immediately. Unlike chapter approve,
@@ -1125,6 +1179,23 @@ export class Pipeline {
       });
     }
     return next;
+  }
+
+  /**
+   * P8-2 S4: flip RuntimeState.codexSeeded to true and persist. Idempotent —
+   * no-op when already seeded. Called by the codex:seed IPC handler after a
+   * successful seed so the Composer/Planner role source switches from legacy
+   * bookBible.roles to the Codex (HR5 gate).
+   *
+   * This is a truth-only re-persist (one bool flip), NOT a fresh chapter
+   * authoring — so it goes through persistRuntimeState's carry-forward mode
+   * (preserves the existing snapshot's title/promptVersions/committedAt)
+   * rather than applyDecisionDelta's clobber mode (which writes empty
+   * promptVersions + a fresh timestamp). tuna B.
+   */
+  markCodexSeeded(): void {
+    if (this.state.codexSeeded) return;
+    this.persistRuntimeState({ ...this.state, codexSeeded: true });
   }
 
   /**
@@ -1651,13 +1722,28 @@ export class Pipeline {
     // Clear any pre-existing memo so the failure-mode test where invoke
     // throws doesn't leave stale state behind.
     this.pendingPlanMemo = undefined;
-    const result = await this.invokeAgent("planner", "planning", input, signal);
+    const plannerInput = this.enrichPlannerInputWithCodex(input);
+    const result = await this.invokeAgent("planner", "planning", plannerInput, signal);
     // Subproject E: halt at the planner-memo approval gate. The caller
     // must invoke approvePlanMemo()/rejectPlanMemo() before composer/
     // writer can run.
     this.pendingPlanMemo = result;
     this.sm.transitionTo("awaiting_plan_review", "auto");
     return result;
+  }
+
+  private enrichPlannerInputWithCodex(input: unknown): unknown {
+    if (!this.codexStore) return input;
+    if (typeof input !== "object" || input === null) return input;
+    const chapterNumber = (input as { readonly chapterNumber?: unknown }).chapterNumber;
+    const planAtChapter = typeof chapterNumber === "number" ? chapterNumber : this.chapter();
+    const codexSlots = buildPlannerContext(
+      this.state,
+      planAtChapter,
+      this.codexEntries(),
+      this.narrativeReadModelFor(this.state),
+    );
+    return { ...(input as object), ...codexSlots };
   }
 
   /**
@@ -1782,7 +1868,7 @@ export class Pipeline {
     // Caller-provided values (already in `input`) win, so a smoke test
     // or a host that wants to override the auto-pulled anchors can do
     // so. We only fill the slots when the caller left them empty.
-    const enriched = this.enrichComposerInput(input);
+    const enriched = this.enrichComposerInputWithCodex(this.enrichComposerInput(input));
     const result = await this.invokeAgent(
       "composer",
       "composing",
@@ -1841,6 +1927,23 @@ export class Pipeline {
     }
 
     return out;
+  }
+
+  private enrichComposerInputWithCodex(input: unknown): unknown {
+    if (!this.codexStore) return input;
+    if (typeof input !== "object" || input === null) return input;
+    const obj = input as {
+      readonly plan?: { readonly frontmatter?: { readonly chapter?: unknown } };
+    };
+    const planChapter = obj.plan?.frontmatter?.chapter;
+    const atChapter = typeof planChapter === "number" ? planChapter : this.chapter();
+    const readModel = this.narrativeReadModelFor(this.state);
+    const codexSelection = selectCodexForChapter(
+      this.codexEntries(),
+      readModel.characters,
+      atChapter,
+    );
+    return { ...(input as object), ...codexSelection };
   }
 
   /**
@@ -1930,15 +2033,22 @@ export class Pipeline {
     signal?: AbortSignal,
   ): Promise<StatePatchProposal> {
     this.sm.transitionTo("reconciling", "user-invoke");
+    const reconcilerInput = this.enrichReconcilerInputWithCodex(input);
     const raw = (await this.invokeAgent(
       "reconciler",
       "reconciling",
-      input,
+      reconcilerInput,
       signal,
     )) as StatePatchProposal;
     const result = this.adoptProposal(raw);
     this.sm.transitionTo("awaiting_audit", "auto");
     return result;
+  }
+
+  private enrichReconcilerInputWithCodex(input: unknown): unknown {
+    if (!this.codexStore) return input;
+    if (typeof input !== "object" || input === null) return input;
+    return { ...(input as object), codexStore: this.codexStore };
   }
 
   /**
@@ -2019,6 +2129,7 @@ export class Pipeline {
           chapterNumber: input.chapterNumber,
           candidates,
           currentTruth: this.state,
+          ...(this.codexStore ? { codexStore: this.codexStore } : {}),
         },
         signal,
       )) as StatePatchProposal;
@@ -2116,10 +2227,11 @@ export class Pipeline {
 
   async audit(input: unknown, signal?: AbortSignal): Promise<AuditReport> {
     this.sm.transitionTo("auditing", "user-invoke");
+    const auditorInput = this.enrichAuditorInputWithCodex(input);
     const result = (await this.invokeAgent(
       "auditor",
       "auditing",
-      input,
+      auditorInput,
       signal,
     )) as AuditReport;
     this.pendingAudit = result;
@@ -2127,6 +2239,12 @@ export class Pipeline {
     this.lastVerificationScope = undefined;
     this.emitAuditLifecycleAndAdvance(result);
     return result;
+  }
+
+  private enrichAuditorInputWithCodex(input: unknown): unknown {
+    if (!this.codexStore) return input;
+    if (typeof input !== "object" || input === null) return input;
+    return { ...(input as object), codex: this.codexEntries() };
   }
 
   /**
@@ -2225,6 +2343,11 @@ export class Pipeline {
           `Pipeline.revise (instruct): only allowed at awaiting_review or awaiting_decisions, current phase is ${phase}`,
         );
       }
+    }
+
+    const tasteSpec = renderTasteSpec(effectiveTasteRules(this.state)).join("\n");
+    if (tasteSpec) {
+      agentInput = withTasteSpec(agentInput, tasteSpec);
     }
 
     this.sm.transitionTo("awaiting_revise", "user-invoke");
@@ -2677,9 +2800,32 @@ export class Pipeline {
       model: this.pendingProposal.generatedBy.model,
       chapter: this.chapter(),
     };
-    let newState = applyDelta(this.state, this.pendingProposal.jsonDelta, {
-      generatedBy: provenance,
-    });
+    const proposal = this.pendingProposal;
+    const codexOps = proposal.codexOps ?? [];
+    let newState: RuntimeState;
+    if (this.codexStore && codexOps.length > 0) {
+      this.codexStore.applyOps(codexOps, "extracted");
+      const recomputed = routeDelta(proposal.jsonDelta, this.codexStore);
+      if (recomputed.codexOps.length > 0) {
+        this.codexStore.applyOps(recomputed.codexOps, "extracted");
+      }
+      newState = applyDelta(this.state, recomputed.runtimeDelta, {
+        generatedBy: provenance,
+      });
+    } else {
+      newState = applyDelta(this.state, proposal.jsonDelta, {
+        generatedBy: provenance,
+      });
+    }
+    if (this.codexStore && this.codexStore.list().length > 0) {
+      const projected = projectCodexToRuntimeState(this.codexStore.list(), newState);
+      newState = {
+        ...newState,
+        characters: projected.characters,
+        hooks: projected.hooks,
+        secrets: projected.secrets,
+      };
+    }
     const chapterNumber = this.chapter();
     if (this.pendingStoryConflictDecisions.length > 0) {
       const warnings = this.pendingProposal.storyConflictWarnings ?? [];
@@ -3614,6 +3760,33 @@ export class Pipeline {
       );
     }
 
+    return this.applyBookBibleContent(architectOutput, decidedBy, "applyBookBibleDraft");
+  }
+
+  applyLiveBibleEdit(
+    architectOutput: {
+      storyFrame: string;
+      volumeMap: string;
+      roles: string;
+      bookRules: string;
+      pendingHooks: string;
+    },
+    decidedBy = "user",
+  ): RuntimeState {
+    return this.applyBookBibleContent(architectOutput, decidedBy, "applyLiveBibleEdit");
+  }
+
+  private applyBookBibleContent(
+    architectOutput: {
+      storyFrame: string;
+      volumeMap: string;
+      roles: string;
+      bookRules: string;
+      pendingHooks: string;
+    },
+    decidedBy: string,
+    sourceMethod: "applyBookBibleDraft" | "applyLiveBibleEdit",
+  ): RuntimeState {
     // Hook table is best-effort (see createBook for rationale). Swallow
     // parser errors so applyBookBibleDraft never fails on malformed tables.
     let seedHooks: Hook[] = [];
@@ -3624,7 +3797,7 @@ export class Pipeline {
       // malformed draft markdown should not block applying the bookBible.
       // eslint-disable-next-line no-console
       console.warn(
-        "[pipeline.applyBookBibleDraft] parsePendingHooksTable failed; proceeding with empty hooks:",
+        `[pipeline.${sourceMethod}] parsePendingHooksTable failed; proceeding with empty hooks:`,
         err instanceof Error ? err.message : err,
       );
     }
@@ -4295,6 +4468,14 @@ function extractMode(input: unknown): string | undefined {
   return typeof m === "string" ? m : undefined;
 }
 
+function withTasteSpec(input: unknown, tasteSpec: string): Record<string, unknown> {
+  const base = isRecord(input) ? input : { rawInput: input };
+  return {
+    ...base,
+    tasteSpec,
+  };
+}
+
 type ClassifiedAuditIssue = AuditIssue & { repairLevel: RepairLevel };
 
 interface ReviseRepairPlanEntry {
@@ -4571,5 +4752,7 @@ function emptyState(): RuntimeState {
     forceContinuityAuditNextChapter: false,
     cpfSuppressionMasks: [],
     ruleWritebackPatches: [],
+    cheatProgress: [],
+    codexSeeded: false,
   };
 }

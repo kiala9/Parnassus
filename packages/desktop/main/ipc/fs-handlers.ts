@@ -120,6 +120,17 @@ export function wireFsHandlers(): void {
         )
       }
       const abs = await safeJoin(current.summary.path, input.relPath)
+      const chapter = Number(normalized.match(/^\.swarm\/chapters\/(\d{4})\/text\.md$/)?.[1])
+      const seam = current.chapterContentVersionStore
+      if (seam && Number.isInteger(chapter) && chapter > 0) {
+        const ref = seam.commitVersion(chapter, { text: input.content })
+        return {
+          relPath: input.relPath,
+          bytesWritten: Buffer.byteLength(input.content, 'utf-8'),
+          savedAt: new Date().toISOString(),
+          contentVersion: ref.contentVersion,
+        }
+      }
       // Atomic write: write a sibling temp file then rename over the target so a
       // crash mid-write never leaves a half-written chapter (mirrors
       // bookbible-draft-store's atomicWriteJson). renameSync overwrites on Win32.

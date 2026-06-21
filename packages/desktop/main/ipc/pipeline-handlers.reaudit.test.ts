@@ -4,16 +4,23 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ContractViolationError,
+  type ChapterContentVersionStore,
+  type CodexStore,
+  type EditProposalStore,
   EventBus,
   InMemoryRunArchiveStore,
+  type OutlineSnapshotStore,
   Pipeline,
 } from '@muses/writing-core'
 import type {
   CandidateToken,
+  ChapterSummary,
   CheckpointProductKind,
+  CodexEntry,
   ContinuityAuditReview,
   CpfSuppressionMask,
   RunMeta,
+  OutlineDocument,
   RuntimeStateDelta,
   RuleWritebackPatch,
   StagedAction,
@@ -33,6 +40,11 @@ type RegisteredHandler = (
   event: unknown,
   input: unknown,
 ) => Promise<unknown> | unknown
+
+const fakeCodexStore = {} as CodexStore
+const fakeOutlineSnapshotStore = {} as OutlineSnapshotStore
+const fakeChapterContentVersionStore = {} as ChapterContentVersionStore
+const fakeEditProposalStore = {} as EditProposalStore
 
 const electronState = vi.hoisted(() => ({
   ipcMain: {
@@ -132,6 +144,22 @@ function editedContent(overrides: Partial<BookBibleDraft['architectOutput']> = {
   }
 }
 
+function writeFinalBibleDraft(root: string, content = editedContent()): void {
+  bookBibleDraftStore.write(root, makeDraft({
+    index: 1,
+    architectOutput: content,
+    revisions: [{
+      version: 1,
+      label: '初稿',
+      content,
+      createdAt: '2026-06-14T00:00:00.000Z',
+      source: 'architect',
+    }],
+    activeRevision: 1,
+  }))
+  bookBibleDraftStore.markRevisionFinal(root, 1, 1)
+}
+
 function registerWithBook(
   bookId: string,
   root: string,
@@ -141,6 +169,10 @@ function registerWithBook(
     requireActiveBook: () => ({
       pipeline: pipeline as unknown as Pipeline,
       summary: makeBookSummary(bookId, root),
+      codexStore: fakeCodexStore,
+      outlineSnapshotStore: fakeOutlineSnapshotStore,
+      chapterContentVersionStore: fakeChapterContentVersionStore,
+      editProposalStore: fakeEditProposalStore,
     }),
     broadcast: fakeBroadcast,
   })
@@ -940,6 +972,160 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     expect(bookBibleDraftStore.read(tmpRoot, 1)?.finalRevision).toBe(2)
   })
 
+  it('live bible handlers require a finalized draft index', async () => {
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: editedContent(),
+      activeRevision: 1,
+    }))
+    registerWithBook(bookId, tmpRoot, {
+      ...makeFakePipeline({}),
+      applyLiveBibleEdit: vi.fn(),
+    } as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+
+    for (const channel of [
+      'pipeline:edit-live-bible',
+      'pipeline:list-bible-revisions',
+      'pipeline:restore-bible-revision',
+    ]) {
+      await expect(handlers.get(channel)!({}, { bookId, edited: editedContent(), revision: 1 }))
+        .rejects.toThrow(/No finalized book bible to edit/)
+    }
+  })
+
+  it('edit-live-bible appends a user-live-edit revision, clears stale sidecar, double-writes runtime bible, and broadcasts', async () => {
+    const base = editedContent({ roles: '初始角色' })
+    writeFinalBibleDraft(tmpRoot, base)
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: editedContent({ roles: '残留 autosave' }),
+      dirtyFields: ['roles'],
+      updatedAt: '2026-06-14T00:01:00.000Z',
+      clientSessionId: 'old-client',
+      saveSeq: 1,
+    })
+    const pipeline = {
+      ...makeFakePipeline({}),
+      applyLiveBibleEdit: vi.fn(),
+    }
+    registerWithBook(bookId, tmpRoot, pipeline as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+
+    const edited = editedContent({ roles: '实时编辑角色'.repeat(3) })
+    const result = await handlers.get('pipeline:edit-live-bible')!({}, {
+      bookId,
+      edited,
+      label: '实时编辑',
+      baseRevision: 1,
+      clientSessionId: 'client-live',
+    })
+
+    expect(result).toEqual({ revision: 2 })
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)!
+    expect(draft.revisions?.[1]).toMatchObject({
+      version: 2,
+      label: '实时编辑',
+      source: 'user-live-edit',
+      baseRevision: 1,
+      content: edited,
+    })
+    expect(draft.committedSeq).toBeGreaterThan(1)
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
+    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(edited)
+    expect(fakeBroadcast).toHaveBeenCalledWith(null, 'event:bookbible-live-edited', {
+      bookId,
+      revision: 2,
+    })
+  })
+
+  it('edit-live-bible rejects stale baseRevision before appending or double-writing', async () => {
+    writeFinalBibleDraft(tmpRoot, editedContent({ roles: '初始角色' }))
+    const pipeline = {
+      ...makeFakePipeline({}),
+      applyLiveBibleEdit: vi.fn(),
+    }
+    registerWithBook(bookId, tmpRoot, pipeline as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+
+    await expect(handlers.get('pipeline:edit-live-bible')!({}, {
+      bookId,
+      edited: editedContent({ roles: '过期编辑' }),
+      baseRevision: 0,
+    })).rejects.toThrow(/Revision 0 not found|baseRevision mismatch/)
+
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisions).toHaveLength(1)
+    expect(pipeline.applyLiveBibleEdit).not.toHaveBeenCalled()
+    expect(fakeBroadcast).not.toHaveBeenCalledWith(null, 'event:bookbible-live-edited', expect.anything())
+  })
+
+  it('lists finalized bible revisions as snapshot refs', async () => {
+    writeFinalBibleDraft(tmpRoot, editedContent({ roles: '初始角色' }))
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: editedContent({ roles: '实时编辑角色' }),
+      dirtyFields: ['roles'],
+      updatedAt: '2026-06-14T00:01:00.000Z',
+      clientSessionId: 'client-live',
+      saveSeq: 2,
+    })
+    bookBibleDraftStore.commitSidecar(tmpRoot, 1, '实时编辑', 'user-live-edit')
+    registerWithBook(bookId, tmpRoot, {
+      ...makeFakePipeline({}),
+      applyLiveBibleEdit: vi.fn(),
+    } as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+
+    await expect(handlers.get('pipeline:list-bible-revisions')!({}, { bookId }))
+      .resolves.toEqual([
+        expect.objectContaining({ revision: 1, source: 'architect', trigger: 'auto' }),
+        expect.objectContaining({ revision: 2, source: 'user-live-edit', trigger: 'manual' }),
+      ])
+  })
+
+  it('restore-bible-revision appends safety and target clones without mutating prior revisions', async () => {
+    const original = editedContent({ roles: '初始角色' })
+    const current = editedContent({ roles: '当前角色' })
+    writeFinalBibleDraft(tmpRoot, original)
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: current,
+      dirtyFields: ['roles'],
+      updatedAt: '2026-06-14T00:01:00.000Z',
+      clientSessionId: 'client-live',
+      saveSeq: 2,
+    })
+    bookBibleDraftStore.commitSidecar(tmpRoot, 1, '当前版本', 'user-live-edit')
+    const before = bookBibleDraftStore.read(tmpRoot, 1)!.revisions!.map((revision) => ({ ...revision }))
+    const pipeline = {
+      ...makeFakePipeline({}),
+      applyLiveBibleEdit: vi.fn(),
+    }
+    registerWithBook(bookId, tmpRoot, pipeline as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+
+    const result = await handlers.get('pipeline:restore-bible-revision')!({}, { bookId, revision: 1 })
+
+    expect(result).toEqual({ revision: 4 })
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)!
+    expect(draft.revisions?.slice(0, 2)).toEqual(before)
+    expect(draft.revisions?.[2]).toMatchObject({
+      version: 3,
+      label: '回退前自动存档',
+      source: 'user-live-edit',
+      baseRevision: 2,
+      content: current,
+    })
+    expect(draft.revisions?.[3]).toMatchObject({
+      version: 4,
+      label: '回退到 v1',
+      source: 'user-live-edit',
+      baseRevision: 3,
+      content: original,
+    })
+    expect(draft.activeRevision).toBe(4)
+    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(original)
+    expect(fakeBroadcast).toHaveBeenCalledWith(null, 'event:bookbible-live-edited', {
+      bookId,
+      revision: 4,
+    })
+  })
+
   it('revision re-audit compares target revision against its base revision', async () => {
     const baseAudit = mockMainResult()
     const revisionOne = editedContent({ roles: '旧角色' })
@@ -1213,9 +1399,12 @@ type FullChapterPipeline = {
   resetAfterAbort: ReturnType<typeof vi.fn>
   setRouteOverrideForRun: ReturnType<typeof vi.fn>
   setResumeContinuation: ReturnType<typeof vi.fn>
+  setOutlineDocument: ReturnType<typeof vi.fn>
   phase: ReturnType<typeof vi.fn>
   chapter: ReturnType<typeof vi.fn>
   isContinuityAuditDue: ReturnType<typeof vi.fn>
+  runExtractionChain: ReturnType<typeof vi.fn>
+  extractionChainState: ReturnType<typeof vi.fn>
   requestContinuityReauditForNextCandidate: ReturnType<typeof vi.fn>
   consumeContinuityReauditRequest: ReturnType<typeof vi.fn>
   setCurrentCandidateToken: ReturnType<typeof vi.fn>
@@ -1254,6 +1443,7 @@ type FullChapterPipeline = {
   verificationScope: ReturnType<typeof vi.fn>
   installSynthesizedAudit: ReturnType<typeof vi.fn>
   loadRevisionSnapshot: ReturnType<typeof vi.fn>
+  approveConsolidation: ReturnType<typeof vi.fn>
 }
 
 function nonBlankRuntimeState() {
@@ -1382,6 +1572,7 @@ function makeFullChapterPipeline(options: {
   extract?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   reconcile?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   audit?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
+  consolidate?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   revise?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   /** Audit Token Economy v1: re-audit scope the handler reads after each
    *  revise. Default undefined → handler falls back to full_audit. */
@@ -1405,6 +1596,7 @@ function makeFullChapterPipeline(options: {
   storyConflictDecisions?: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
   storyConflictWarnings?: ReadonlyArray<StoryConflictWarning>
   setResumeContinuation?: (partial: string | null) => void
+  setOutlineDocument?: (doc: OutlineDocument | undefined) => void
   sidecarGate?: {
     pendingAudit?: unknown
     pendingFailure?: unknown
@@ -1657,6 +1849,9 @@ function makeFullChapterPipeline(options: {
     setResumeContinuation: vi.fn((partial: string | null) => {
       options.setResumeContinuation?.(partial)
     }),
+    setOutlineDocument: vi.fn((doc: OutlineDocument | undefined) => {
+      options.setOutlineDocument?.(doc)
+    }),
     resetAfterAbort: vi.fn(() => { phase = 'idle' }),
     rehydrateForRetry: vi.fn((input: { targetPhase: string }) => { transitionTo(input.targetPhase) }),
     beginChapter: vi.fn(() => { transitionTo('awaiting_plan') }),
@@ -1756,7 +1951,9 @@ function makeFullChapterPipeline(options: {
       transitionTo('applying')
       transitionTo('completed')
     }),
-    consolidate: vi.fn(),
+    consolidate: vi.fn(async (input: unknown, signal?: AbortSignal) => (
+      options.consolidate ? await options.consolidate(input, signal) : undefined
+    )),
     approveConsolidation: vi.fn(),
   }
 
@@ -1922,12 +2119,141 @@ async function waitForNthReviseGatePending(n: number): Promise<void> {
   throw new Error(`timed out waiting for revise-gate-pending #${n}`)
 }
 
+function chapterSummary(chapter: number, overrides: Partial<ChapterSummary> = {}): ChapterSummary {
+  return {
+    chapter,
+    title: `Chapter ${chapter}`,
+    characters: [],
+    events: `events ${chapter}`,
+    kind: 'chapter',
+    ...overrides,
+  }
+}
+
+function testOutlineDoc(chapters: number[]): OutlineDocument {
+  const now = '2026-06-19T00:00:00.000Z'
+  const rootId = 'root'
+  const nodes: OutlineDocument['nodes'] = {
+    [rootId]: {
+      id: rootId,
+      type: 'book',
+      version: 0,
+      title: 'Book',
+      synopsis: {
+        synopsisTemplate: 'volume-default',
+        summary: '',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'human_draft',
+      },
+      contentStatus: 'planned',
+      provenance: { source: 'human' },
+      children: chapters.map((chapter) => `ch-${chapter}`),
+      wordCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    },
+  }
+  for (const chapter of chapters) {
+    nodes[`ch-${chapter}`] = {
+      id: `ch-${chapter}`,
+      type: 'chapter',
+      version: 0,
+      title: `Chapter ${chapter}`,
+      synopsis: {
+        synopsisTemplate: 'chapter-default',
+        summary: 'author synopsis',
+        beats: [],
+        constraints: { mustInclude: [], mustAvoid: [] },
+        reviewState: 'human_draft',
+      },
+      contentStatus: 'planned',
+      provenance: { source: 'human' },
+      children: [],
+      pipelineChapter: chapter,
+      wordCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    }
+  }
+  return {
+    schemaVersion: 1,
+    bookId: 'bk1',
+    version: 0,
+    rootId,
+    nodes,
+    plans: {},
+    certifications: {},
+    proposals: {},
+    transactionJournals: {},
+    proposalImpacts: {},
+    codexLinks: {},
+    synopsisTemplates: {},
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
+function outlineBridge(doc: OutlineDocument): {
+  persisted: OutlineDocument[]
+  handlers: {
+    load(bookId: string): Promise<OutlineDocument>
+    getLoadedDoc(bookId: string): OutlineDocument | undefined
+    persistBridgeUpdate(bookId: string, doc: OutlineDocument, sender?: unknown): Promise<void>
+  }
+} {
+  const persisted: OutlineDocument[] = []
+  return {
+    persisted,
+    handlers: {
+      load: vi.fn(async () => doc),
+      getLoadedDoc: vi.fn(() => doc),
+      persistBridgeUpdate: vi.fn(async (_bookId: string, next: OutlineDocument) => {
+        persisted.push(next)
+      }),
+    },
+  }
+}
+
+function codexCharacterEntry(): CodexEntry {
+  return {
+    id: 'codex:character:ye',
+    kind: 'character',
+    name: '叶一',
+    version: 1,
+    aliases: [],
+    tags: [],
+    status: 'active',
+    links: [],
+    source: 'manual',
+    legacyKeys: ['characters/ye'],
+    createdAt: '2026-06-19T00:00:00.000Z',
+    updatedAt: '2026-06-19T00:00:00.000Z',
+    data: {
+      role: 'protagonist',
+      currentState: '刚拿到铜牌，谨慎防备',
+      currentLocation: '柴山',
+      knownInfo: [],
+      unknownInfo: [],
+    },
+  }
+}
+
 async function registerFullChapterBook(
   bookId: string,
   root: string,
   pipeline: FullChapterPipeline,
+  outlineHandlers?: {
+    load(bookId: string): Promise<OutlineDocument>
+    getLoadedDoc(bookId: string): OutlineDocument | undefined
+    persistBridgeUpdate(bookId: string, doc: OutlineDocument, sender?: unknown): Promise<void>
+  },
+  codexStore?: { list(): readonly CodexEntry[] },
 ): Promise<void> {
-  registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+  registerPipelineHandlers(fakeIpcMain, {
+    broadcast: fakeBroadcast,
+    ...(outlineHandlers ? { outlineHandlers: outlineHandlers as never } : {}),
+  })
   const win = {
     isDestroyed: () => false,
     webContents: {
@@ -1940,6 +2266,7 @@ async function registerFullChapterBook(
   vi.mocked(bookManager.getCurrent).mockReturnValue({
     summary: makeBookSummary(bookId, root),
     pipeline,
+    ...(codexStore ? { codexStore } : {}),
   } as never)
   vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)
   vi.mocked(bookManager.markRunInFlight).mockReset()
@@ -2024,6 +2351,85 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const events = store.readEvents(runId).filter((e) => e.type === "checkpoint-written");
     expect(events).toHaveLength(6);
   });
+
+  it('writes approved chapter and consolidation summaries to the outline bridge first', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const chapter = chapterSummary(12, { title: 'Approved chapter' })
+    const rollup = chapterSummary(10, {
+      title: 'Volume rollup',
+      kind: 'consolidated',
+      coversRange: { start: 1, end: 10 },
+    })
+    const runtimeSummaries = Array.from({ length: 10 }, (_unused, index) => chapterSummary(index + 1))
+    const pipeline = makeFullChapterPipeline({
+      store,
+      runtimeState: () => ({ ...nonBlankRuntimeState(), summaries: runtimeSummaries }),
+      reconcile: async () => ({
+        proposalId: 'p-summary',
+        jsonDelta: { chapter: 12, summaryAppends: [chapter], notes: [] },
+      }),
+      consolidate: async () => ({
+        proposalId: 'p-consolidate',
+        jsonDelta: {
+          chapter: 10,
+          summaryConsolidations: [{ removeChapters: [1, 2, 3], appendSummary: rollup }],
+          notes: [],
+        },
+      }),
+    })
+    const bridge = outlineBridge(testOutlineDoc([12]))
+    await registerFullChapterBook(bookId, tmpRoot, pipeline, bridge.handlers)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    const persisted = bridge.persisted.at(-1)
+    expect(persisted?.nodes['ch-12']?.aiSummary).toEqual(chapter)
+    expect(persisted?.nodes['ch-12']?.synopsis.summary).toBe('author synopsis')
+    expect(persisted?.consolidationSummaries).toEqual([rollup])
+    expect(pipeline.approveConsolidation).toHaveBeenCalledTimes(1)
+    expect(store.readMeta(runId).status).toBe('completed')
+  })
+
+  it('backfills an approved chapter into the outline when the summary has no matching node', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const orphan = chapterSummary(12, { title: 'Orphan chapter summary' })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      reconcile: async () => ({
+        proposalId: 'p-orphan-summary',
+        jsonDelta: { chapter: 12, summaryAppends: [orphan], notes: [] },
+      }),
+    })
+    const bridge = outlineBridge(testOutlineDoc([]))
+    await registerFullChapterBook(bookId, tmpRoot, pipeline, bridge.handlers)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForReviseGatePending()
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    const persisted = bridge.persisted.at(-1)
+    const created = Object.values(persisted?.nodes ?? {}).find(
+      (node) => node.type === 'chapter' && node.pipelineChapter === 12,
+    )
+    expect(created).toMatchObject({
+      title: 'Orphan chapter summary',
+      contentStatus: 'completed',
+      wordCount: expect.any(Number),
+      aiSummary: orphan,
+      synopsis: {
+        summary: orphan.events,
+        reviewState: 'certified',
+      },
+    })
+    expect(persisted?.consolidationSummaries).toBeUndefined()
+    expect(store.readMeta(runId).status).toBe('completed')
+  })
 
   it("uses the continuity sidecar instead of the blocking gate when CA is due", async () => {
     const store = new InMemoryRunArchiveStore()
@@ -2368,9 +2774,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     fakeBroadcast.mockClear()
 
     const takeover = handlers.get('pipeline:takeover-staged-run')!
-    const result = await takeover(null, { chapter: 12 }) as { runId: string; phase: string }
-    expect(result).toMatchObject({ runId, phase: 'auditing' })
+    const result = await takeover(null, { chapter: 12 }) as {
+      runId: string
+      phase: string
+      degraded: boolean
+    }
+    expect(result).toMatchObject({ runId, phase: 'awaiting_decisions', degraded: false })
     await waitForReviseGatePending()
+    expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
 
     await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "revert" })
     await waitForNthReviseGatePending(2)
@@ -2847,6 +3258,50 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readMeta(runId).status).toBe('completed')
   })
 
+  it('broadcasts a pending revise gate while the background small-CA chain is still running', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let resolveChain: (() => void) | undefined
+    const chain = new Promise<void>((resolve) => {
+      resolveChain = resolve
+    })
+    let chainStatus: 'idle' | 'running' | 'fresh' = 'idle'
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => auditWithIssues(false),
+    })
+    pipeline.extractionChainState.mockImplementation(() => ({
+      status: chainStatus,
+      conflicts: 0,
+    }))
+    pipeline.runExtractionChain.mockImplementationOnce(async () => {
+      chainStatus = 'running'
+      await chain
+      chainStatus = 'fresh'
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    try {
+      await waitForReviseGatePending()
+      expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+        runId,
+        chapter: 12,
+        smallCa: { status: 'pending', conflicts: 0 },
+      })
+    } finally {
+      resolveChain?.()
+    }
+
+    await waitForNthReviseGatePending(2)
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      smallCa: { status: 'fresh', conflicts: 0 },
+    })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+  })
+
   it('keeps a provider-failure sidecar gate beside revise until skip-once settles it', async () => {
     const store = new InMemoryRunArchiveStore()
     let resolveSidecar:
@@ -3084,6 +3539,82 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(plannerInputSeen.recentSummaries).not.toContain('第4章：第4章事件')
     expect(plannerInputSeen.relevantThreads).toContain('H-active（progressing）：旧矿路有人盯梢')
     expect(plannerInputSeen.recyclableHooks).toContain('H-stale：铜牌背面的裂纹')
+  })
+
+  it('injects outline summaries into codex-seeded full-run PlannerInput', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let plannerInputSeen: any = null
+    const runtimeState = {
+      ...nonBlankRuntimeState(),
+      codexSeeded: true,
+      worldClock: { currentChapter: 7 },
+      secrets: [],
+      summaries: [
+        { chapter: 7, title: 'Legacy 7', characters: [], events: 'legacy stale event', kind: 'chapter' },
+      ],
+    }
+    const outlineDoc = testOutlineDoc([7])
+    outlineDoc.nodes['ch-7'] = {
+      ...outlineDoc.nodes['ch-7']!,
+      aiSummary: {
+        chapter: 7,
+        title: 'Outline 7',
+        characters: [],
+        events: 'outline canonical event',
+        kind: 'chapter',
+      },
+    }
+    const bridge = outlineBridge(outlineDoc)
+    const setOutlineDocument = vi.fn()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      runtimeState: () => runtimeState,
+      setOutlineDocument,
+      plan: async (input) => {
+        plannerInputSeen = input
+        return { body: 'memo' }
+      },
+    })
+    const codexStore = { list: vi.fn(() => [codexCharacterEntry()]) }
+    await registerFullChapterBook(bookId, tmpRoot, pipeline, bridge.handlers, codexStore)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 8 }) as { runId: string }
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(setOutlineDocument).toHaveBeenCalledWith(outlineDoc)
+    expect(plannerInputSeen?.recentSummaries).toContain('第7章：outline canonical event')
+    expect(plannerInputSeen?.recentSummaries).not.toContain('legacy stale event')
+  })
+
+  it('clears cached pipeline outline document when begin-chapter outline load fails', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const setOutlineDocument = vi.fn()
+    const pipeline = makeFullChapterPipeline({
+      store,
+      setOutlineDocument,
+      plan: async () => ({ body: 'memo' }),
+    })
+    const failingBridge = {
+      load: vi.fn(async () => {
+        throw new Error('outline missing')
+      }),
+      getLoadedDoc: vi.fn(() => undefined),
+      persistBridgeUpdate: vi.fn(async () => {}),
+    }
+    await registerFullChapterBook(bookId, tmpRoot, pipeline, failingBridge)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 8 }) as { runId: string }
+    await waitForReviseGatePending()
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await resolveReviseGate(null, { runId, action: 'skip' })
+    await waitForRunEnded()
+
+    expect(setOutlineDocument).toHaveBeenCalledWith(undefined)
   })
 
   it('fresh run with a staged outline skips the planner via skipPlanning and uses the memo', async () => {
@@ -4305,10 +4836,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(result).toMatchObject({
       runId: 'orphan-awaiting-decisions',
-      phase: 'auditing',
-      degraded: true,
+      phase: 'awaiting_decisions',
+      degraded: false,
     })
     await waitForReviseGatePending()
+    expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
     expect(findBroadcastPayload('event:revise-gate-pending')).toMatchObject({
       runId: 'orphan-awaiting-decisions',
       chapter: 12,
@@ -4456,9 +4988,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(result.gateSurface?.continuityPatchGuard).toBeUndefined()
   })
 
-  it('takeover re-enters archived revise gates as a live run with a pending resolver', async () => {
+  it('takeover rehydrates archived revise gates as a live run without re-auditing', async () => {
     const store = new InMemoryRunArchiveStore()
-    const pipeline = makeFullChapterPipeline({ store })
+    const audit = vi.fn(async () => auditWithIssues(false))
+    const pipeline = makeFullChapterPipeline({ store, audit })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
     store.beginRun(stagedRunMeta({
@@ -4523,21 +5056,20 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const result = await takeover(null, { chapter: 12 }) as {
       runId: string
       phase: string
+      gateSurface?: RendererEvents['event:revise-gate-pending']
       degraded: boolean
     }
 
     expect(result).toMatchObject({
       runId: 'gate-live',
-      phase: 'auditing',
-      degraded: true,
+      phase: 'awaiting_decisions',
+      degraded: false,
     })
+    expect(result.gateSurface?.auditReport.totalIssues).toBe(4)
     await waitForReviseGatePending()
-    expect(findBroadcastPayload('event:stage-resume-started')).toMatchObject({
-      runId: 'gate-live',
-      chapter: 12,
-      stage: 'auditing',
-      degraded: true,
-    })
+    expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
+    expect(audit).not.toHaveBeenCalled()
+    expect(pipeline.runExtractionChain).not.toHaveBeenCalled()
     const status = await handlers.get('pipeline:status')!(null, undefined) as PipelineStatus
     expect(status.phase).toBe('awaiting_decisions')
     expect(status.chapter).toBe(12)
@@ -4546,6 +5078,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await expect(resolveReviseGate(null, { runId: 'gate-live', action: 'skip' })).resolves.toBeUndefined()
     await waitForRunEnded()
     expect(store.readMeta('gate-live').status).toBe('completed')
+    expect(pipeline.returnToDecisions).not.toHaveBeenCalled()
   })
 
   it('pipeline:status replays a pending revise gate when the first gate event was missed', async () => {
@@ -4634,9 +5167,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   it('takeover re-enters archived revise gates with pending story-conflict decisions restored', async () => {
     const store = new InMemoryRunArchiveStore()
     const pendingDecisions = [{ warningId: 'scw-tf-old-tf-new', action: 'accept-new' as const }]
+    const audit = vi.fn(async () => auditWithIssues(false))
     const pipeline = makeFullChapterPipeline({
       store,
-      audit: async () => auditWithIssues(false),
+      audit,
     })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
@@ -4658,10 +5192,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(result).toMatchObject({
       runId: 'gate-live-decisions',
-      phase: 'auditing',
-      degraded: true,
+      phase: 'awaiting_decisions',
+      degraded: false,
     })
     await waitForReviseGatePending()
+    expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
+    expect(audit).not.toHaveBeenCalled()
     expect(pipeline.rehydrateStoryConflictDecisions).toHaveBeenCalledWith(pendingDecisions)
     expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
       runId: 'gate-live-decisions',
@@ -4976,9 +5512,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     expect(result).toMatchObject({
       runId: 'gate-sidecar-blocked',
-      phase: 'auditing',
-      degraded: true,
+      phase: 'awaiting_decisions',
+      degraded: false,
     })
+    expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
     await waitForContinuityGatePending()
     await waitForReviseGatePending()
     expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
@@ -6216,6 +6753,10 @@ describe('bookbible cycle abort + rollback (B5-B9, B12, B13)', () => {
     vi.mocked(bookManager.getCurrent).mockReturnValue({
       summary: makeBookSummary(bookId, tmpRoot),
       pipeline: pipeline as unknown as Pipeline,
+      codexStore: fakeCodexStore,
+      outlineSnapshotStore: fakeOutlineSnapshotStore,
+      chapterContentVersionStore: fakeChapterContentVersionStore,
+      editProposalStore: fakeEditProposalStore,
     })
     vi.mocked(bookManager.isRunInFlight).mockReset()
     vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)

@@ -11,10 +11,21 @@ import type {
   AuditIssue,
   AuditReport,
   CandidateToken,
+  CodexEntry,
+  CodexEntryInput,
   ContinuityIntervalSuggestion,
   ContinuityAuditReview,
   CpfSuppressionMask,
+  EditAnchor,
+  EditBaseRef,
+  EditProposal,
+  EditProposalTarget,
   MusesEvent,
+  OutlineSnapshotPayload,
+  OutlineDocument,
+  ProposalMode,
+  PromptRevision,
+  PromptVariable,
   RiskBrief,
   RouterConfig,
   RuleWritebackPatch,
@@ -24,6 +35,10 @@ import type {
   RunStagedInfo,
   StoryConflictWarning,
   AuditAnchor,
+  BookshelfDiscoveryCandidate,
+  BookshelfEntry,
+  BookshelfImportResponse,
+  BookshelfStoreEntry,
 } from '@muses/writing-contracts'
 import type {
   ChatMessage,
@@ -126,6 +141,16 @@ export type LogLine =
       errorMessage?: string
     }
 
+export interface SnapshotRef {
+  id: string
+  nodeId: string
+  version: number
+  label: string
+  trigger: 'auto' | 'manual'
+  protected: boolean
+  takenAt: string
+}
+
 // ── P1 new types ────────────────────────────────────────────────────────────
 
 export interface ModelProfile {
@@ -217,6 +242,7 @@ export interface BookSummary {
   platform: string
   targetChapters: number
   chapterWordCount: number
+  synopsis?: string
   brief?: string
   lastOpenedAt: string
   currentChapter: number | null
@@ -262,6 +288,12 @@ export interface PromptMeta {
 
 export interface Prompt extends PromptMeta {
   body: string
+}
+
+export interface PromptTemplate extends Prompt {
+  revision: number
+  variables: PromptVariable[]
+  updatedAt: string
 }
 
 export interface RoleBindings {
@@ -409,10 +441,19 @@ export interface DraftRevision {
   label: string
   content: BookBibleDraftEditableContent
   createdAt: string
-  source: 'architect' | 'manual' | 'ai-revise'
+  source: 'architect' | 'manual' | 'ai-revise' | 'user-live-edit'
   baseRevision?: number
   auditReport?: BookBibleReviewResult
   markerResult?: MarkerResult
+  diffStats?: { added: number; removed: number }
+}
+
+export interface BibleSnapshotRef {
+  revision: number
+  label: string
+  source: DraftRevision['source']
+  createdAt: string
+  trigger: 'auto' | 'manual'
   diffStats?: { added: number; removed: number }
 }
 
@@ -548,6 +589,134 @@ export interface GateDraftPayload {
   continuityNoteInputs: Record<string, string>
 }
 
+/**
+ * P8-1 Fix C — Kanban prose preview source.
+ * 'chapter-text' = committed prose at .swarm/chapters/<NNNN>/text.md
+ * 'draft' = in-progress draft at .swarm/drafts/<NNNN>/draft.md, used
+ * when committed text is missing.
+ */
+export type ChapterPreviewSource = 'chapter-text' | 'draft'
+
+export interface ChapterPreview {
+  readonly text: string
+  readonly source: ChapterPreviewSource
+  readonly truncated: boolean
+}
+
+// ── P8-1 Ship 3 — outline proposal lifecycle IPC types ───────────────────────
+// Renderer-safe shapes (no @muses/writing-core import — the renderer consumes
+// this file). The apply-status literal union mirrors writing-core's
+// ApplyItemResult.status without importing it (plain strings stay
+// renderer-safe). The main handler is the single source of truth for behavior.
+
+/** Kick off an async outliner run. Returns {runId} immediately; the result
+ *  arrives via `event:outliner-complete` / `event:outliner-failed`. */
+export interface OutlinerRunInput {
+  mode: ProposalMode
+  /** Serialized mode-specific context (ColdStartContext | VolumeExpandContext
+   *  | SingleChapterContext | RestructureContext). The renderer assembles the
+   *  full context — including bookBibleSummary where the mode needs it — and
+   *  the handler forwards it verbatim, attaching the loaded outline snapshot. */
+  context: unknown
+  bookId: string
+  /** doc.version the renderer acted on; stamped onto the proposal as
+   *  baseDocumentVersion for stale-detection. Not a version guard (async run). */
+  baseDocumentVersion: number
+}
+
+export interface OutlinerRunResult {
+  runId: string
+}
+
+export interface CancelOutlinerInput {
+  runId: string
+  bookId: string
+}
+
+export interface ApplyItemsInput {
+  bookId: string
+  proposalId: string
+  itemIds: string[]
+  expectedVersion: number
+}
+
+export interface ApplyItemsResult {
+  results: Array<{ itemId: string; status: 'applied' | 'skipped' | 'conflict' | 'failed'; reason?: string }>
+  applyId: string
+  impactSet: string[]
+  /** doc.version after apply — revert needs this as its expectedVersion. */
+  newVersion: number
+}
+
+export interface ResolveProposalInput {
+  bookId: string
+  proposalId: string
+  resolution: 'rejected' | 'cancelled'
+  expectedVersion: number
+}
+
+export interface RevertProposalInput {
+  bookId: string
+  proposalId: string
+  expectedVersion: number
+}
+
+export interface AcknowledgeImpactInput {
+  bookId: string
+  impactId: string
+  expectedVersion: number
+}
+
+export interface AcknowledgeImpactsInput {
+  bookId: string
+  impactIds: string[]
+  expectedVersion: number
+}
+
+// ── P8-2 S4 — Codex IPC types ────────────────────────────────────────────────
+// Renderer-safe DTOs mirroring writing-core shapes (no @muses/writing-core
+// import — the renderer consumes this file). The main handler adapts
+// CodexStore.delete's { deleted; internalDangling } and
+// checkCodexInternalIntegrity's string[] into these DTOs.
+
+/** IPC-facing mirror of writing-core's CodexEntryVersionRef (renderer-safe). */
+export interface CodexHistoryRef {
+  id: string
+  version: number
+  updatedAt: string
+  path: string
+}
+
+/** IPC-facing wrapper for checkCodexInternalIntegrity's dangling target ids. */
+export interface CodexIntegrityReport {
+  internalDangling: string[]
+}
+
+export type CodexChangeReason = 'upsert' | 'delete' | 'seed'
+
+export interface CodexChangedEvent {
+  bookId: string
+  id?: string
+  reason: CodexChangeReason
+}
+
+/** `event:outliner-complete` payload. `bookId` lets the renderer's per-book
+ *  useOutlinerRun hook filter events from a different book's run. */
+export interface OutlinerCompletePayload {
+  runId: string
+  bookId: string
+  proposalId: string
+}
+
+/** `event:outliner-failed` payload. `reason` is 'cancelled' when a cancel
+ *  triggered the try/finally termination path. `bookId` mirrors the complete
+ *  payload so the per-book hook can filter identically. */
+export interface OutlinerFailedPayload {
+  runId: string
+  bookId: string
+  reason: string
+}
+
 // ── Request channels (renderer → main, await for reply) ────────────────────
 
 export interface IpcRequest {
@@ -613,11 +782,15 @@ export interface IpcRequest {
 
   // P4-3: prompts
   'prompts:list':                  undefined
+  'prompts:list-templates':        undefined
   'prompts:get':                   { id: string }
   'prompts:update':                { id: string; body: string; metaPatch?: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group'>> }
   'prompts:add-custom':            { kind: 'role' | 'editor-preset'; label: string; body: string; role?: 'system' | 'plan' | 'sideChat'; desc?: string; group?: string }
   'prompts:delete-custom':         { id: string }
   'prompts:reset':                 { id: string }
+  'prompts:read-revisions':        { promptId: string }
+  'prompts:restore-revision':      { promptId: string; revision: number }
+  'prompts:update-template-variables': { promptId: string; variables: PromptVariable[] }
   'prompts:set-role-binding':      { role: 'system' | 'plan' | 'sideChat'; promptId: string }
   'prompts:reveal-in-folder':      { id: string }
 
@@ -644,10 +817,32 @@ export interface IpcRequest {
     platform: string
     targetChapters: number
     chapterWordCount: number
+    synopsis?: string
     brief?: string
   }
   'book:get-current': void
   'book:close': void
+
+  // P8-4 S1: bookshelf
+  'bookshelf:list': void
+  'bookshelf:read': { entryId: string }
+  'bookshelf:update-meta': {
+    entryId: string
+    patch: Partial<Pick<BookshelfStoreEntry, 'favorite' | 'tags' | 'coverAccent' | 'customCoverPath' | 'sortOrder'>>
+  }
+  'bookshelf:update-synopsis': { entryId: string; synopsis: string }
+  'bookshelf:remove': { entryId: string }
+  'bookshelf:discover': { rootPath: string; maxDepth?: number; followSymlinks?: boolean }
+  'bookshelf:import': { paths: string[] }
+
+  // P8-4 S3b: prompt bindings (per-entry, keyed by entryId)
+  'prompt-binding:list': void
+  'prompt-binding:set': {
+    entryId: string
+    bookId: string
+    enabledPromptIds: string[]
+  }
+  'prompt-binding:remove': { entryId: string }
 
   // P1: pipeline orchestrator
   'pipeline:begin-chapter-full-run': {
@@ -702,6 +897,15 @@ export interface IpcRequest {
     clientSessionId?: string
     saveSeq?: number
   }
+  'pipeline:edit-live-bible': {
+    bookId: string
+    edited: BookBibleDraftEditableContent
+    label?: string
+    baseRevision?: number
+    clientSessionId?: string
+  }
+  'pipeline:list-bible-revisions': { bookId: string }
+  'pipeline:restore-bible-revision': { bookId: string; revision: number }
   'pipeline:request-revision-reaudit': {
     bookId: string
     draftIndex?: number
@@ -830,6 +1034,72 @@ export interface IpcRequest {
   }
   'continuity:apply-rule-patch': { patchId: string }
   'continuity:reject-rule-patch': { patchId: string }
+
+  // P8-1 Fix C — batch fetch of Kanban prose previews. Renderer sends
+  // every written chapter nodeId in one call; main resolves bookRoot
+  // server-side and reads text.md/draft.md, returning a dict keyed by
+  // nodeId. Nodes with no resolvable source / non-chapter type are
+  // simply omitted from the response.
+  'outline:chapter-previews': {
+    bookId: string
+    nodeIds: string[]
+    /**
+     * Default 140. 0 = no truncation (full chapter body, for the Kanban
+     * card's scroll region). Counted by Unicode code point, not bytes.
+     */
+    maxChars?: number
+  }
+  'outline:snapshotNode': { bookId: string; nodeId: string; expectedVersion: number }
+  'outline:nodeHistory': { bookId: string; nodeId: string }
+  'outline:restoreNode': { bookId: string; nodeId: string; snapshotVersion: number; expectedVersion: number }
+  'outline:readSnapshot': { bookId: string; nodeId: string; snapshotVersion: number }
+  'outline:acknowledge-impacts': AcknowledgeImpactsInput
+
+  // P8-2 S4: Codex CRUD + seed + integrity
+  'codex:list': { bookId: string }
+  'codex:read': { bookId: string; id: string }
+  'codex:upsert': { bookId: string; entry: CodexEntryInput }
+  'codex:delete': { bookId: string; id: string }
+  'codex:history': { bookId: string; id: string }
+  'codex:seed': { bookId: string }
+  'codex:integrity': { bookId: string }
+
+  // P8-3 S3: anchored edit proposals
+  'edit-proposal:create': {
+    bookId: string
+    id?: string
+    target: EditProposalTarget
+    baseRef?: EditBaseRef
+    segments: Array<{
+      id?: string
+      anchor: EditAnchor
+      newText: string
+      reason?: string
+      diffPreview?: string
+    }>
+    createdAt?: string
+  }
+  'edit-proposal:list': { bookId: string; target?: EditProposalTarget }
+  'edit-proposal:read': { bookId: string; proposalId: string }
+  'edit-proposal:resolve': {
+    bookId: string
+    proposalId: string
+    resolution: 'rejected' | 'cancelled'
+    itemIds?: string[]
+    reason?: string
+  }
+  'edit-proposal:apply-items': {
+    bookId: string
+    proposalId: string
+    itemIds: string[]
+    expectedOutlineVersion?: number
+  }
+  'edit-proposal:revert-item': {
+    bookId: string
+    proposalId: string
+    itemId: string
+    expectedOutlineVersion?: number
+  }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -842,7 +1112,7 @@ export interface IpcResponse {
     content: string                                // UTF-8; head of file if truncated
     truncated: boolean                             // true if source file > 2MB
   }
-  'fs:write-file':  { relPath: string; bytesWritten: number; savedAt: string }
+  'fs:write-file':  { relPath: string; bytesWritten: number; savedAt: string; contentVersion?: number }
   'editor-prompt:assemble': {
     system: string
     user: string
@@ -879,11 +1149,15 @@ export interface IpcResponse {
 
   // P4-3: prompts
   'prompts:list':                  { prompts: Prompt[]; roleBindings: RoleBindings }
+  'prompts:list-templates':        { prompts: PromptTemplate[]; roleBindings: RoleBindings }
   'prompts:get':                   Prompt
   'prompts:update':                Prompt
   'prompts:add-custom':            Prompt
   'prompts:delete-custom':         void
   'prompts:reset':                 Prompt
+  'prompts:read-revisions':        PromptRevision[]
+  'prompts:restore-revision':      Prompt
+  'prompts:update-template-variables': PromptTemplate
   'prompts:set-role-binding':      RoleBindings
   'prompts:reveal-in-folder':      void
 
@@ -902,6 +1176,20 @@ export interface IpcResponse {
   'book:create': BookSummary
   'book:get-current': BookSummary | null
   'book:close': void
+
+  // P8-4 S1: bookshelf
+  'bookshelf:list': BookshelfEntry[]
+  'bookshelf:read': BookshelfStoreEntry | null
+  'bookshelf:update-meta': BookshelfEntry
+  'bookshelf:update-synopsis': BookshelfEntry
+  'bookshelf:remove': void
+  'bookshelf:discover': BookshelfDiscoveryCandidate[]
+  'bookshelf:import': BookshelfImportResponse
+
+  // P8-4 S3b: prompt bindings
+  'prompt-binding:list': Array<{ entryId: string; bookId: string; enabledPromptIds: string[]; updatedAt: string }>
+  'prompt-binding:set': { entryId: string; bookId: string; enabledPromptIds: string[]; updatedAt: string }
+  'prompt-binding:remove': void
 
   // P1: pipeline orchestrator
   'pipeline:begin-chapter-full-run': { runId: string }
@@ -933,6 +1221,9 @@ export interface IpcResponse {
   'pipeline:discard-generating-draft': void
   'pipeline:retry-architect': { draftIndex: number }
   'pipeline:save-manual-bookbible-edit': { draftIndex: number; revision?: number }
+  'pipeline:edit-live-bible': { revision: number }
+  'pipeline:list-bible-revisions': BibleSnapshotRef[]
+  'pipeline:restore-bible-revision': { revision: number }
   'pipeline:request-revision-reaudit': void
   'pipeline:reaudit-draft': void
   'pipeline:set-bookbible-final': void
@@ -956,6 +1247,28 @@ export interface IpcResponse {
 
   // Shell open external — fire-and-forget; resolves once the OS has been asked to open.
   'shell:open-external': void
+  'outline:acknowledge-impacts': OutlineDocument
+  'outline:snapshotNode': SnapshotRef
+  'outline:nodeHistory': SnapshotRef[]
+  'outline:restoreNode': OutlineDocument
+  'outline:readSnapshot': OutlineSnapshotPayload | null
+
+  // P8-2 S4: Codex CRUD + seed + integrity
+  'codex:list': CodexEntry[]
+  'codex:read': CodexEntry | null
+  'codex:upsert': CodexEntry
+  'codex:delete': { deleted: boolean; report: CodexIntegrityReport }
+  'codex:history': CodexHistoryRef[]
+  'codex:seed': { seeded: number }
+  'codex:integrity': CodexIntegrityReport
+
+  // P8-3 S3: anchored edit proposals
+  'edit-proposal:create': EditProposal
+  'edit-proposal:list': EditProposal[]
+  'edit-proposal:read': EditProposal | null
+  'edit-proposal:resolve': EditProposal
+  'edit-proposal:apply-items': EditProposal
+  'edit-proposal:revert-item': EditProposal
 
   // === NEW in P2-1 — Session lifecycle ===
   'session:list-scratch':     SessionRef[]
@@ -1012,6 +1325,11 @@ export interface IpcResponse {
   'continuity:resolve-sidecar': ContinuityAuditRuntimeOverview
   'continuity:apply-rule-patch': ContinuityAuditRuntimeOverview
   'continuity:reject-rule-patch': ContinuityAuditRuntimeOverview
+
+  // P8-1 Fix C — Kanban prose preview batch fetch response.
+  'outline:chapter-previews': {
+    previews: Record<string, ChapterPreview>
+  }
 }
 
 export type IpcChannel = keyof IpcRequest
@@ -1023,11 +1341,13 @@ export type IpcChannel = keyof IpcRequest
 // webContents.send (see main/ipc/pipeline-handlers.ts).
 
 export interface RendererEvents {
+  'event:bookshelf-updated': undefined
   // existing
   'event:muses': MusesEvent
   'event:log': LogLine
   'window:maximized-change': boolean
   'event:skills-changed': void
+  'event:node-snapshot': { bookId: string; nodeId: string; reason: 'snapshot' | 'restore' }
 
   // P7-2-ad: Continuity Audit Gate
   'event:continuity-audit-gate': {
@@ -1179,6 +1499,16 @@ export interface RendererEvents {
   'event:bookbible-final-set': {
     bookId: string
     index: number
+  }
+  'event:bookbible-live-edited': {
+    bookId: string
+    revision: number
+  }
+  'event:edit-proposal-updated': {
+    bookId: string
+    proposalId: string
+    proposal: EditProposal
+    reason: 'create' | 'resolve' | 'apply' | 'revert'
   }
   'event:bookbible-draft-deleted': {
     bookId: string
@@ -1336,6 +1666,10 @@ export interface RendererEvents {
 
   // P7-2-ad: Continuity Audit Gate
   'event:continuity-config-updated': { intervalChapters: number }
+
+  // P8-2 S4: Codex store changed (upsert/delete/seed). bookId lets the
+  // per-book useCodex hook filter events from a different book.
+  'event:codex-changed': CodexChangedEvent
 }
 
 /** Composite staged gate surface when continuity + revise coexist at awaiting_decisions. */

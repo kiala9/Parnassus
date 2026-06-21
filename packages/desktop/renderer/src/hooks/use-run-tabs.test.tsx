@@ -6,8 +6,8 @@ import { renderHook, act } from '@testing-library/react'
 import { RunTabsProvider, useRunTabs, useRunTabsContext } from './use-run-tabs.js'
 import type { RunIndexEntry } from '@muses/writing-contracts'
 
-const rA: RunIndexEntry = { runId: 'rA', chapter: 11, startedAt: 1000, status: 'completed' }
-const rB: RunIndexEntry = { runId: 'rB', chapter: 12, startedAt: 2000, status: 'running' }
+const rA: RunIndexEntry = { runId: 'rA', bookId: 'book-1', chapter: 11, startedAt: 1000, status: 'completed' }
+const rB: RunIndexEntry = { runId: 'rB', bookId: 'book-1', chapter: 12, startedAt: 2000, status: 'running' }
 
 describe('useRunTabs', () => {
   afterEach(() => {
@@ -50,7 +50,7 @@ describe('useRunTabs', () => {
         },
       },
     }
-    const staged: RunIndexEntry = { runId: 'r-staged', chapter: 12, startedAt: 3000, status: 'staged' }
+    const staged: RunIndexEntry = { runId: 'r-staged', bookId: 'book-1', chapter: 12, startedAt: 3000, status: 'staged' }
     const wrapper = ({ children }: { children: ReactNode }) => (
       <RunTabsProvider>{children}</RunTabsProvider>
     )
@@ -72,7 +72,7 @@ describe('useRunTabs', () => {
       window.dispatchEvent(new CustomEvent('parnassus:open-run', { detail: { runId: 'planrun-2-x', chapter: 2 } }))
     })
     expect(result.current.runTabs).toHaveLength(1)
-    expect(result.current.runTabs[0]).toMatchObject({ runId: 'planrun-2-x', chapter: 2, status: 'completed' })
+    expect(result.current.runTabs[0]).toMatchObject({ runId: 'planrun-2-x', bookId: 'scratch', chapter: 2, status: 'completed' })
     expect(result.current.activeRunId).toBe('planrun-2-x')
   })
 
@@ -85,6 +85,7 @@ describe('useRunTabs', () => {
       window.dispatchEvent(new CustomEvent('parnassus:open-run', {
         detail: {
           runId: 'staged-gate-22',
+          bookId: 'book-1',
           chapter: 22,
           startedAt: 22000,
           status: 'staged',
@@ -94,6 +95,7 @@ describe('useRunTabs', () => {
     expect(result.current.runTabs).toHaveLength(1)
     expect(result.current.runTabs[0]).toMatchObject({
       runId: 'staged-gate-22',
+      bookId: 'book-1',
       chapter: 22,
       startedAt: 22000,
       status: 'staged',

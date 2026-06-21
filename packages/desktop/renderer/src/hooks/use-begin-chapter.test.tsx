@@ -1122,7 +1122,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       await result.current.takeover(12)
     })
 
-    expect(result.current.state.status).toBe('staged')
+    expect(result.current.state.status).toBe('awaiting-revise-decision')
     expect(result.current.state.reviseGate?.auditReport.totalIssues).toBe(1)
     expect(result.current.state.storyConflictWarnings).toEqual([storyConflictWarning])
     expect(result.current.state.riskBrief).toEqual({ riskLevel: 'high', reasons: ['conflict'] })
@@ -1164,7 +1164,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       await result.current.takeover(12)
     })
 
-    expect(result.current.state.status).toBe('staged')
+    expect(result.current.state.status).toBe('running')
     expect(result.current.state.continuityGate).toEqual({
       runId: 'continuity-gate-run',
       chapter: 12,
@@ -1354,7 +1354,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       await result.current.takeover(12)
     })
 
-    expect(result.current.state.status).toBe('staged')
+    expect(result.current.state.status).toBe('awaiting-revise-decision')
     expect(result.current.state.phase).toBe('awaiting_decisions')
     expect(result.current.state.continuitySettled).toBe(false)
     expect(result.current.state.reviseGate?.continuitySettled).toBe(false)

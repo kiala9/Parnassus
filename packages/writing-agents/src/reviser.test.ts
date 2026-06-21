@@ -264,6 +264,73 @@ describe("ReviserAgent — happy path", () => {
     expect(capturedSystemMessage).not.toContain("info → 仅追加 NOTES 不改稿");
     expect(capturedSystemMessage).toContain("不能因为 severity=info 拒绝改正文");
   });
+
+  it("renders tasteSpec into the legacy user message without changing the system prompt", async () => {
+    const { ctx, provider } = buildHarness();
+    const tasteSpec = "[taste·必须] 禁用廉价赛博比喻（禁用：霓虹、像潮水）";
+    let capturedSystemMessage = "";
+    let capturedUserMessage = "";
+    provider.when(
+      (req) => {
+        capturedSystemMessage =
+          req.messages.find((message) => message.role === "system")?.content ?? "";
+        capturedUserMessage =
+          req.messages.find((message) => message.role === "user")?.content ?? "";
+        return capturedSystemMessage.includes("你是一位严谨的中文网文改稿编辑");
+      },
+      cannedResponse({
+        revisedText: "按口味规则改写后的正文。",
+      }),
+    );
+
+    await new ReviserAgent().invoke(
+      {
+        mode: "polish",
+        issues: [buildIssue("taste-1")],
+        chapterText: "霓虹像潮水一样涌来。",
+        chapterNumber: 1,
+        chapterTitle: "测试章",
+        tasteSpec,
+      },
+      ctx,
+    );
+
+    expect(capturedUserMessage).toContain("## 用户口味规则（去AI味，改稿时必须遵守）");
+    expect(capturedUserMessage).toContain(tasteSpec);
+    expect(capturedSystemMessage).not.toContain(tasteSpec);
+  });
+
+  it("keeps the legacy user message unchanged when tasteSpec is omitted", async () => {
+    const { ctx, provider } = buildHarness();
+    let capturedUserMessage = "";
+    provider.when(
+      (req) => {
+        capturedUserMessage =
+          req.messages.find((message) => message.role === "user")?.content ?? "";
+        return req.messages.some((message) =>
+          message.role === "system"
+          && message.content.includes("你是一位严谨的中文网文改稿编辑")
+        );
+      },
+      cannedResponse({
+        revisedText: "没有 tasteSpec 的改稿正文。",
+      }),
+    );
+
+    await new ReviserAgent().invoke(
+      {
+        mode: "rewrite",
+        issues: [buildIssue("plain-1")],
+        chapterText: "原文。",
+        chapterNumber: 1,
+        chapterTitle: "测试章",
+      },
+      ctx,
+    );
+
+    expect(capturedUserMessage).not.toContain("用户口味规则");
+    expect(capturedUserMessage).not.toContain("taste·必须");
+  });
 });
 
 describe("ReviserAgent — continuity patch micro-loop", () => {
@@ -370,6 +437,41 @@ describe("ReviserAgent — continuity patch micro-loop", () => {
     expect(prompts[1]).toContain("允许在同一定位窗口内替换锚点段");
     expect(output.continuityPatchGuard?.attempts).toBe(2);
     expect(output.fixedIssueIds).toEqual(["ca-revise:cr-1:ci-1"]);
+  });
+
+  it("renders tasteSpec into continuity first and retry prompts without changing the system prompt", async () => {
+    const { ctx, provider } = buildHarness();
+    const tasteSpec = "[taste·必须] 禁用廉价沉默句（禁用：沉默了片刻、没说话）";
+    const systemPrompts: string[] = [];
+    const userPrompts: string[] = [];
+    const responses = [
+      cannedResponse({ revisedText: "原文被乱改。\n\n林秋从桥头绕到灶膛后，屏住气。" }),
+      cannedResponse({ revisedText: "原文。\n\n林秋从桥头绕到灶膛后，屏住气。" }),
+    ];
+    provider.whenAgent("你是一位严谨的中文网文改稿编辑", (req) => {
+      systemPrompts.push(req.messages.find((m) => m.role === "system")?.content ?? "");
+      userPrompts.push(req.messages.find((m) => m.role === "user")?.content ?? "");
+      return responses[userPrompts.length - 1] ?? responses.at(-1)!;
+    });
+
+    await new ReviserAgent().invoke({
+      mode: "auto",
+      chapterText: "原文。\n\n她已蹲在灶膛后，屏住气。",
+      chapterNumber: 22,
+      chapterTitle: "灰口藏符",
+      issues: [continuityPatchIssue()],
+      tasteSpec,
+    }, ctx);
+
+    expect(userPrompts).toHaveLength(2);
+    expect(userPrompts[0]).toContain("## continuity_patch bundle");
+    expect(userPrompts[0]).toContain("## 用户口味规则（去AI味，改稿时必须遵守）");
+    expect(userPrompts[0]).toContain(tasteSpec);
+    expect(userPrompts[1]).toContain("上一次 continuity_patch 未通过确定性 guard");
+    expect(userPrompts[1]).toContain("## 用户口味规则（去AI味，改稿时必须遵守）");
+    expect(userPrompts[1]).toContain(tasteSpec);
+    expect(systemPrompts).toHaveLength(2);
+    expect(systemPrompts.every((prompt) => !prompt.includes(tasteSpec))).toBe(true);
   });
 
   it("does not convert user abort into continuity timeout metadata", async () => {
@@ -1099,5 +1201,26 @@ describe("ReviserAgent — edit-tool loop path (Ship 4)", () => {
     // both issues are listed in the bundle prompt
     expect(requests[0]!.messages[1]!.content).toContain("i1");
     expect(requests[0]!.messages[1]!.content).toContain("ca-revise:cr-1:ci-1");
+  });
+
+  it("tool path passes tasteSpec into the user message only", async () => {
+    const { ctx, requests } = buildToolCtx([{ toolCalls: [finishToolCall] }]);
+    const tasteSpec = "[taste·必须] 禁用油滑转折（禁用：然而、殊不知）";
+
+    await new ReviserAgent().invoke(
+      {
+        mode: "polish",
+        issues: [buildIssue("i1")],
+        chapterText: DRAFT,
+        chapterNumber: 7,
+        chapterTitle: "第七章",
+        tasteSpec,
+      },
+      ctx,
+    );
+
+    expect(requests[0]!.messages[0]!.content).not.toContain(tasteSpec);
+    expect(requests[0]!.messages[1]!.content).toContain("## 用户口味规则（去AI味，改稿时必须遵守）");
+    expect(requests[0]!.messages[1]!.content).toContain(tasteSpec);
   });
 });

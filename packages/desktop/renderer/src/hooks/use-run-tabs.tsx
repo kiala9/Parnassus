@@ -4,6 +4,7 @@ import type { RunIndexEntry } from '@muses/writing-contracts'
 
 export interface RunTab {
   runId: string
+  bookId: string
   chapter: number
   startedAt: number
   status: RunIndexEntry['status']
@@ -32,7 +33,7 @@ export function useRunTabs(): UseRunTabsReturn {
       }
       setActiveRunId(entry.runId)
       return [...prev, {
-        runId: entry.runId, chapter: entry.chapter,
+        runId: entry.runId, bookId: entry.bookId, chapter: entry.chapter,
         startedAt: entry.startedAt, status: entry.status,
       }]
     })
@@ -71,6 +72,7 @@ type StageRecoveryEvents = {
 }
 type OpenRunEventDetail = {
   runId?: string
+  bookId?: string
   chapter?: number
   startedAt?: number
   status?: unknown
@@ -113,6 +115,7 @@ export function RunTabsProvider({ children }: { children: ReactNode }) {
       if (!d?.runId || d.chapter == null) return
       value.openRun({
         runId: d.runId,
+        bookId: d.bookId ?? 'scratch',
         chapter: d.chapter,
         startedAt: typeof d.startedAt === 'number' ? d.startedAt : Date.now(),
         status: isRunTabStatus(d.status) ? d.status : 'completed',

@@ -312,6 +312,75 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .util-btn-icon{padding:0 7px}
 .util-btn-active{background:var(--surface-hover-strong)!important;color:var(--text-1)!important;border-color:var(--border-default)!important}
 
+.live-bible{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--color-app)}
+.live-bible-head{
+  min-height:58px;padding:0 20px;border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;gap:14px;flex-shrink:0
+}
+.live-bible-title{min-width:0;display:flex;flex-direction:column;gap:4px}
+.live-bible-title span{font:400 11px var(--font-mono);color:var(--text-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.live-bible-title strong{font:600 15px var(--font-sans);color:var(--text-1)}
+.live-bible-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.live-bible-error{
+  margin:12px 20px 0;padding:8px 10px;border:1px solid var(--danger-border);
+  color:var(--danger);background:var(--danger-bg);border-radius:var(--r-sm);
+  font:400 12px var(--font-sans)
+}
+.live-bible-body{
+  flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 300px;
+  gap:18px;padding:18px 20px;overflow:hidden
+}
+.live-bible-editor{min-width:0;min-height:0;overflow:auto;display:grid;grid-template-columns:1fr;gap:12px;padding-right:4px}
+.live-bible-field{display:flex;flex-direction:column;gap:6px;min-height:154px}
+.live-bible-field span{font:600 12px var(--font-sans);color:var(--text-2)}
+.live-bible-field textarea{
+  flex:1;min-height:126px;resize:vertical;border:1px solid var(--border);
+  border-radius:var(--r-sm);background:var(--surface);color:var(--text-1);
+  padding:10px 11px;font:400 12px/1.65 var(--font-sans);outline:none
+}
+.live-bible-field textarea:focus{border-color:var(--border-default);background:var(--surface-hover-subtle)}
+.live-bible-revisions{
+  min-width:0;min-height:0;border-left:1px solid var(--border);padding-left:18px;
+  display:flex;flex-direction:column;gap:12px
+}
+.live-bible-revisions-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.live-bible-revisions-head span{font:600 12px var(--font-sans);color:var(--text-2)}
+.live-bible-revisions-head strong{font:500 11px var(--font-mono);color:var(--text-4)}
+.live-bible-revision-list{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.live-bible-revision{
+  display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
+  padding:10px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface)
+}
+.live-bible-revision div{min-width:0;display:flex;flex-direction:column;gap:4px}
+.live-bible-revision strong{font:600 12px var(--font-sans);color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-bible-revision span{font:400 11px var(--font-mono);color:var(--text-4)}
+.live-bible-empty{padding:18px 0;font:400 12px var(--font-sans);color:var(--text-4);text-align:center}
+.edit-proposal-panel{border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.edit-proposal-panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.edit-proposal-panel-head span{font:600 12px var(--font-sans);color:var(--text-2)}
+.edit-proposal-panel-head strong{font:500 11px var(--font-mono);color:var(--text-4)}
+.edit-proposal-error{border:1px solid rgba(239,68,68,.35);background:rgba(239,68,68,.1);color:var(--text-1);border-radius:6px;padding:8px 10px;font:500 12px var(--font-sans)}
+.edit-proposal-empty{padding:14px 0;font:400 12px var(--font-sans);color:var(--text-4);text-align:center}
+.edit-proposal-card{border:1px solid var(--border);border-radius:7px;background:var(--surface);padding:10px;display:flex;flex-direction:column;gap:10px}
+.edit-proposal-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.edit-proposal-card-head strong{font:600 12px var(--font-mono);color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.edit-proposal-card-head span{font:500 10px var(--font-mono);color:var(--text-4)}
+.edit-proposal-segments{display:flex;flex-direction:column;gap:8px}
+.edit-proposal-segment{border:1px solid var(--border);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:7px;background:var(--surface-subtle)}
+.edit-proposal-segment-main{display:flex;align-items:center;gap:7px;min-width:0}
+.edit-proposal-segment-main input{margin:0;flex:0 0 auto}
+.edit-proposal-badge{border-radius:999px;padding:2px 7px;font:600 10px var(--font-sans);color:var(--text-2);background:var(--surface-hover)}
+.edit-proposal-badge-applied{color:var(--brand);background:var(--brand-soft)}
+.edit-proposal-badge-conflict,.edit-proposal-badge-failed{color:var(--audit-warn);background:rgba(245,158,11,.12)}
+.edit-proposal-badge-reverted,.edit-proposal-badge-skipped,.edit-proposal-badge-rejected{color:var(--text-4)}
+.edit-proposal-segment-id{font:500 11px var(--font-mono);color:var(--text-4);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.edit-proposal-diff{display:grid;grid-template-columns:1fr 1fr;gap:6px;font:400 12px var(--font-sans);line-height:1.45}
+.edit-proposal-diff del,.edit-proposal-diff ins{border-radius:5px;padding:6px;white-space:pre-wrap;word-break:break-word;text-decoration:none}
+.edit-proposal-diff del{color:var(--text-3);background:rgba(239,68,68,.08)}
+.edit-proposal-diff ins{color:var(--text-1);background:rgba(34,197,94,.09)}
+.edit-proposal-reason{font:400 11px var(--font-sans);color:var(--text-4);line-height:1.4}
+.edit-proposal-apply{justify-content:center}
+
 /* ── Thread ─────────────────────────────────────────────────── */
 /* scrollbar-gutter: stable reserves vertical track width even when no scrollbar
  * is showing, so the content does not jump leftward when the thread grows long
@@ -2600,6 +2669,61 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   animation:fade-in var(--t-fast) var(--ease-out);
 }
 @keyframes fade-in{from{opacity:0}to{opacity:1}}
+
+/* ── PipelineCertGuardModal (uncertified-outline safety valve) ── */
+.pipe-guard-scrim{
+  position:fixed;inset:0;
+  background:var(--color-overlay);
+  z-index:100;
+  display:flex;align-items:center;justify-content:center;
+}
+.pipe-guard{
+  width:min(420px,92vw);
+  background:var(--color-panel);
+  border:1px solid var(--border);
+  border-radius:var(--r-lg);
+  box-shadow:var(--shadow-modal);
+  padding:20px 24px;
+}
+.pipe-guard-title{
+  font:600 15px/1 var(--font-sans);
+  color:var(--text-1);
+  margin-bottom:8px;
+}
+.pipe-guard-body{
+  font:400 12px/1.5 var(--font-sans);
+  color:var(--text-3);
+  margin-bottom:12px;
+}
+.pipe-guard-error{
+  padding:8px 10px;
+  margin-bottom:12px;
+  font:400 12px/1.4 var(--font-sans);
+  color:var(--accent-red);
+  background:color-mix(in srgb,var(--accent-red) 8%,transparent);
+  border:1px solid color-mix(in srgb,var(--accent-red) 18%,transparent);
+  border-radius:var(--r-sm);
+}
+.pipe-guard-foot{
+  display:flex;
+  justify-content:flex-end;
+  gap:8px;
+}
+.pipe-guard-cancel{
+  font:500 12px/1 var(--font-sans);padding:6px 14px;border-radius:var(--r-sm);
+  border:1px solid var(--border);background:transparent;color:var(--text-3);cursor:pointer;
+}
+.pipe-guard-cancel:hover{background:var(--surface-hover);color:var(--text-1);}
+.pipe-guard-anyway{
+  font:500 12px/1 var(--font-sans);padding:6px 14px;border-radius:var(--r-sm);
+  border:1px solid var(--border);background:transparent;color:var(--text-2);cursor:pointer;
+}
+.pipe-guard-anyway:hover{background:var(--surface-hover);color:var(--text-1);}
+.pipe-guard-go{
+  font:500 12px/1 var(--font-sans);padding:6px 14px;border-radius:var(--r-sm);
+  border:1px solid var(--brand-border);background:var(--brand-soft);color:var(--brand);cursor:pointer;
+}
+.pipe-guard-go:hover{background:var(--brand-soft-hover);color:var(--brand-hover);}
 
 .search-modal{
   width:580px;max-width:calc(100vw - 40px);max-height:68vh;
@@ -5800,3 +5924,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   margin-top: 4px;
 }
 
+
+/* ── Bookshelf page (same grid slot as canvas) ────────────── */
+.bookshelf-page {
+  grid-column: 2;
+  grid-row: 2;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}

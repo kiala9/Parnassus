@@ -12,8 +12,8 @@ vi.mock('./boards/boards-flag.js', () => ({
   boardsTranscriptEnabled: vi.fn(() => false),
 }))
 
-const historyRun: RunIndexEntry = { runId: 'rH', chapter: 9, startedAt: 1, status: 'completed' }
-const stagedRun: RunIndexEntry = { runId: 'rS', chapter: 12, startedAt: 2, status: 'staged' }
+const historyRun: RunIndexEntry = { runId: 'rH', bookId: 'book-1', chapter: 9, startedAt: 1, status: 'completed' }
+const stagedRun: RunIndexEntry = { runId: 'rS', bookId: 'book-1', chapter: 12, startedAt: 2, status: 'staged' }
 
 function AutoOpenRun({ entry }: { entry: RunIndexEntry }) {
   const { openRun } = useRunTabsContext()
@@ -32,6 +32,12 @@ beforeEach(() => {
     attempt: 2,
     degraded: true,
   })
+  const takeoverStagedRun = vi.fn().mockResolvedValue({
+    runId: 'rS',
+    phase: 'awaiting_decisions',
+    attempt: 1,
+    degraded: false,
+  })
   const releaseStagedStage = vi.fn().mockResolvedValue({
     runId: 'rS',
     stage: 'writing',
@@ -42,6 +48,7 @@ beforeEach(() => {
       purgeStagedRun,
       retryStagedStage,
       resumeStagedRun,
+      takeoverStagedRun,
       releaseStagedStage,
     },
     runs: {
@@ -200,6 +207,45 @@ describe('TranscriptDivision', () => {
 
     await waitFor(() => expect(window.muses.pipeline.resumeStagedRun).toHaveBeenCalledWith('rS'))
     expect(window.muses.pipeline.retryStagedStage).not.toHaveBeenCalled()
+  })
+
+  it('offers gate takeover for recoverable awaiting_decisions runs even when old metadata only has purge', async () => {
+    const onTakeover = vi.fn()
+    window.addEventListener('parnassus:takeover-staged-run', onTakeover)
+    vi.mocked(window.muses.runs.read).mockResolvedValueOnce({
+      meta: {
+        runId: 'rS',
+        chapter: 12,
+        bookId: 'b',
+        startedAt: 2,
+        status: 'staged',
+        recordingComplete: true,
+        staged: {
+          reason: 'user-cancelled',
+          phase: 'awaiting_decisions',
+          message: 'cancelled by user',
+          recoverable: true,
+          availableActions: ['purge'],
+        },
+      },
+      events: [],
+    })
+
+    render(
+      <RunTabsProvider>
+        <AutoOpenRun entry={stagedRun} />
+        <TranscriptDivision />
+      </RunTabsProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByText(/已暂存/)).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '恢复决策面板' }))
+
+    expect(onTakeover).toHaveBeenCalledWith(expect.objectContaining({
+      detail: { chapter: 12 },
+    }))
+    expect(window.muses.pipeline.resumeStagedRun).not.toHaveBeenCalled()
+    window.removeEventListener('parnassus:takeover-staged-run', onTakeover)
   })
 
   it('shows a release button for releasable staged runs and calls releaseStagedStage', async () => {
