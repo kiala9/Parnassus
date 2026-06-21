@@ -100,6 +100,20 @@ describe("outline contracts", () => {
     });
   });
 
+  it("OutlineNodeSchema preserves targetChapterCount on volume nodes", () => {
+    const parsed = OutlineNodeSchema.parse(
+      makeNode({ type: "volume", title: "第一卷", targetChapterCount: 60 }),
+    );
+    expect(parsed.targetChapterCount).toBe(60);
+  });
+
+  it("OutlineNodeSchema rejects non-positive targetChapterCount", () => {
+    const result = OutlineNodeSchema.safeParse(
+      makeNode({ type: "volume", title: "第一卷", targetChapterCount: 0 }),
+    );
+    expect(result.success).toBe(false);
+  });
+
   it("parses beats and plan/proposal context defaults", () => {
     const beat = BeatSchema.parse({
       id: "beat-1",

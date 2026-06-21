@@ -130,6 +130,7 @@ export const OutlineNodeSchema = z.object({
   children: z.array(z.string()).default([]),
   pipelineChapter: z.number().int().positive().optional(),
   expansion: VolumeExpansionSchema.optional(),
+  targetChapterCount: z.number().int().positive().optional(),
   wordCount: z.number().int().nonnegative().default(0),
   activePlanId: z.string().optional(),
   latestCertificationId: z.string().optional(),
