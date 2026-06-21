@@ -84,4 +84,17 @@ describe('NewVolumeGuardModal', () => {
     expect(screen.getByText(/第一卷 起源/)).toBeTruthy()
     expect(screen.getByText(/第5章/)).toBeTruthy()
   })
+
+  it('起新卷 passes entered target chapter count', () => {
+    const onNewVolume = vi.fn()
+    render(
+      <NewVolumeGuardModal
+        lastVolumeTitle="第二卷" nextChapterLabel="第25章"
+        onNewVolume={onNewVolume} onSameVolume={() => {}} onCancel={() => {}}
+      />,
+    )
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '50' } })
+    fireEvent.click(screen.getByRole('button', { name: /起新卷/ }))
+    expect(onNewVolume).toHaveBeenCalledWith(50)
+  })
 })

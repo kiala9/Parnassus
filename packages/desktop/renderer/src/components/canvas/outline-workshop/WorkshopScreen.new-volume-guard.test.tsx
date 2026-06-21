@@ -423,6 +423,27 @@ describe('New-volume guard — handleAddChapterAI on complete last volume', () =
     ])
   })
 
+  it('起新卷 fills target → createNode node carries targetChapterCount', async () => {
+    const startRun = vi.fn()
+    mockUseOutlinerRun.mockReturnValue({ ...makeRunHandlers(), startRun })
+    const doc = completeVolumeDoc()
+    mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
+    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as { onAddChapterAI?: () => void }
+    act(() => {
+      lastCall?.onAddChapterAI?.()
+    })
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '50' } })
+    await act(async () => {
+      fireEvent.click(screen.getByText('✦ 起新卷'))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const muses = (window as unknown as { muses: { outline: { createNode: { mock: { calls: Array<[{ node: { targetChapterCount?: number } }]> } } } } }).muses
+    const call = muses.outline.createNode.mock.calls[0]![0]
+    expect(call.node.targetChapterCount).toBe(50)
+  })
+
   it('does NOT show the guard when last volume is expanding (undefined falls back to expanding)', () => {
     const startRun = vi.fn()
     mockUseOutlinerRun.mockReturnValue({ ...makeRunHandlers(), startRun })

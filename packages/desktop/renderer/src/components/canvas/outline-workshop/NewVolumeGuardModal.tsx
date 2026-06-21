@@ -1,7 +1,9 @@
+import { useState } from 'react'
+
 interface NewVolumeGuardModalProps {
   readonly lastVolumeTitle: string
   readonly nextChapterLabel: string
-  readonly onNewVolume: () => void
+  readonly onNewVolume: (targetChapterCount: number) => void
   readonly onSameVolume: () => void
   readonly onCancel: () => void
 }
@@ -13,6 +15,7 @@ export function NewVolumeGuardModal({
   onSameVolume,
   onCancel,
 }: NewVolumeGuardModalProps) {
+  const [target, setTarget] = useState(40)
   return (
     <div
       className="ow-draft-guard-scrim"
@@ -25,6 +28,17 @@ export function NewVolumeGuardModal({
         <div className="ow-draft-guard-body">
           「{lastVolumeTitle}」已标记展开完成。接下来的「{nextChapterLabel}」要开新卷,还是仍加到本卷?
         </div>
+        <div className="ow-draft-guard-target">
+          <span className="ow-draft-guard-target-label">目标章数</span>
+          <input
+            type="number"
+            className="ow-draft-guard-target-input"
+            value={target}
+            onChange={(e) => setTarget(Number(e.target.value))}
+            min={1}
+          />
+          <span className="ow-draft-guard-target-unit">章</span>
+        </div>
         <div className="ow-draft-guard-foot">
           <button type="button" className="ow-draft-guard-cancel" onClick={onCancel}>
             取消
@@ -32,7 +46,7 @@ export function NewVolumeGuardModal({
           <button type="button" className="ow-draft-guard-cancel" onClick={onSameVolume}>
             仍加到本卷
           </button>
-          <button type="button" className="ow-draft-guard-go" onClick={onNewVolume}>
+          <button type="button" className="ow-draft-guard-go" onClick={() => onNewVolume(target)}>
             ✦ 起新卷
           </button>
         </div>

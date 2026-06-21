@@ -124,7 +124,7 @@ function WorkshopContent({
     lastVolumeTitle: string
     nextChapterLabel: string
     onSameVolume: () => void
-    onNewVolume: () => void
+    onNewVolume: (targetChapterCount: number) => void
   } | null>(null)
 
   // Purge guard: a trash button on each 已起纲 chapter card opens this
@@ -319,6 +319,7 @@ function WorkshopContent({
   // opening chapter keeps cross-volume continuity instead of being told
   // "前序章摘要缺失". chapterNumber is the caller-computed next number.
   const handleStartNewVolume = useCallback(async (
+    targetChapterCount: number,
     chapterNumber: number,
     neighborSummaries: ReadonlyArray<{ chapter: number; title: string; summary: string }>,
   ) => {
@@ -344,6 +345,7 @@ function WorkshopContent({
       provenance: { source: 'human' as const },
       children: [],
       wordCount: 0,
+      ...(targetChapterCount > 0 ? { targetChapterCount } : {}),
     }
     const beforeIds = new Set(Object.keys(doc.nodes))
     const updated = await window.muses?.outline.createNode({
@@ -477,9 +479,9 @@ function WorkshopContent({
           setNewVolumeGuard(null)
           actuallyStartRun()
         },
-        onNewVolume: () => {
+        onNewVolume: (t) => {
           setNewVolumeGuard(null)
-          void handleStartNewVolume(chapterNumber, neighborSummaries)
+          void handleStartNewVolume(t, chapterNumber, neighborSummaries)
         },
       })
       return
