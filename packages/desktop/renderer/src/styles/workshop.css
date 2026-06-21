@@ -1039,6 +1039,11 @@
   gap: 8px;
   z-index: 1;
   pointer-events: auto;
+  /* Size to content (not the canvas's available width), so a row near the
+     right edge — especially the longer running state「{卷名}展开中…」— never
+     gets shrink-wrapped into a 2-line crush. min-width keeps the inline
+     anchor width as a floor. */
+  width: max-content;
   /* No transition on left: the tracer must track scroll instantly, else
      it visibly lags behind a fast scroll. */
 }
@@ -1206,6 +1211,7 @@
   background: transparent;
   color: var(--text-4);
   cursor: pointer;
+  white-space: nowrap;
 }
 .ow-vol-action:hover { background: var(--surface-hover); color: var(--text-2); }
 .ow-vol-action.ai {
