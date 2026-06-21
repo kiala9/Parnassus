@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, afterEach } from 'vitest'
-import { render, fireEvent, cleanup } from '@testing-library/react'
+import { render, fireEvent, cleanup, screen } from '@testing-library/react'
 import { VolumeHeader } from './VolumeHeader.js'
 import type { OutlineNode } from '@muses/writing-contracts'
 afterEach(cleanup)
@@ -75,5 +75,37 @@ describe('VolumeHeader', () => {
       <VolumeHeader volume={vol} chapterCount={1} x={100} y={10} width={220} onExpandWithAI={vi.fn()} onAbort={vi.fn()} />,
     )
     expect(queryByText('中止')).toBeNull()
+  })
+})
+
+function makeVol(overrides: Partial<OutlineNode> = {}): OutlineNode {
+  return {
+    id: 'vol-1', type: 'volume', version: 0, title: '第三卷',
+    synopsis: {} as OutlineNode['synopsis'], contentStatus: 'planned',
+    provenance: { source: 'human' }, children: [], wordCount: 0,
+    createdAt: '', updatedAt: '', ...overrides,
+  } as OutlineNode
+}
+
+describe('VolumeHeader 章数预算', () => {
+  it('shows M/N progress when targetChapterCount set', () => {
+    render(<VolumeHeader volume={makeVol({ targetChapterCount: 60 })} chapterCount={12} x={0} y={0} width={200} />)
+    expect(screen.getByText(/12\s*\/\s*60/)).toBeTruthy()
+  })
+
+  it('shows degraded target when unset', () => {
+    render(<VolumeHeader volume={makeVol()} chapterCount={12} x={0} y={0} width={200} />)
+    // 未设：显 12 / — （mockup 降级态）
+    expect(screen.getByText(/12\s*\/\s*—/)).toBeTruthy()
+  })
+
+  it('clicking N opens popover and save calls onEditTarget with a number', () => {
+    const onEditTarget = vi.fn()
+    render(<VolumeHeader volume={makeVol({ targetChapterCount: 60 })} chapterCount={12} x={0} y={0} width={200} onEditTarget={onEditTarget} />)
+    fireEvent.click(screen.getByRole('button', { name: /编辑本卷目标/ }))
+    const input = screen.getByRole('spinbutton')
+    fireEvent.change(input, { target: { value: '80' } })
+    fireEvent.click(screen.getByRole('button', { name: '存' }))
+    expect(onEditTarget).toHaveBeenCalledWith('vol-1', 80)
   })
 })

@@ -52,6 +52,7 @@ interface TimelineViewProps {
   readonly onAddChapter?: () => void
   readonly onAddChapterAI?: () => void
   readonly onExpandVolumeWithAI?: (volumeId: string) => void
+  readonly onEditTarget?: (volumeId: string, next: number) => void
   /**
    * D#15 active-run indicators, derived in WorkshopScreen from its
    * active-run ref + outlinerRun.isRunning. `addChapterRunning` spins the
@@ -158,6 +159,7 @@ export function TimelineView({
   onAddChapter,
   onAddChapterAI,
   onExpandVolumeWithAI,
+  onEditTarget,
   addChapterRunning,
   addChapterRunningLabel,
   volumeRunningId,
@@ -440,6 +442,7 @@ export function TimelineView({
               width={220}
               running={volumeRunningId === vol.volumeId}
               {...(onExpandVolumeWithAI ? { onExpandWithAI: onExpandVolumeWithAI } : {})}
+              {...(onEditTarget ? { onEditTarget } : {})}
               {...(volumeRunningId === vol.volumeId && onAbort ? { onAbort } : {})}
             />
           )

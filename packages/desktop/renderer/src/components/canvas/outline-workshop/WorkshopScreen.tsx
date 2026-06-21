@@ -299,6 +299,17 @@ function WorkshopContent({
     [doc, outlinerRun],
   )
 
+  const handleEditTarget = useCallback(async (volumeId: string, next: number) => {
+    if (!doc) return
+    await window.muses?.outline.updateNode({
+      bookId,
+      nodeId: volumeId,
+      patch: { targetChapterCount: next },
+      expectedVersion: doc.version,
+    })
+    void reload()
+  }, [doc, bookId, reload])
+
   // New-volume action invoked by the new-volume guard's "✦ 起新卷"
   // button. Creates a fresh volume under root via the preload IPC
   // (createNode), then starts a chapter-create run anchored on the new
@@ -780,6 +791,7 @@ function WorkshopContent({
             addChapterRunning={chapterRunning}
             volumeRunningId={volumeRunningId}
             {...(handleRequestPurge ? { onPurgeChapter: handleRequestPurge } : {})}
+            onEditTarget={handleEditTarget}
             {...(outlinerRun.isRunning ? {} : {
               onExpandVolumeWithAI: handleExpandVolumeWithAI,
               onAddChapterAI: handleAddChapterAI,
