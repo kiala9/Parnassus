@@ -2353,7 +2353,12 @@ button.ow-ai-spinner:hover {
 /* ── Unified on-timeline run spinner (volume-expand + chapter-create) ──
    Visual = spec mockup .runcore. Node-core on the spine + halo breath +
    floating label pill + hover abort (reuses .ow-run-abort). */
-.ow-run-spinner { z-index: 6; display: flex; flex-direction: column; align-items: center; }
+/* width:34px (same as .ow-add-node) so left:x-17 puts the CORE centre exactly
+   on x. Without it the flex box stretches to the label's width and align-items
+   centres the 34px core inside that wide box → the core drifts ~28px right of x
+   (the "偏右" the spinner showed vs the + add-node). The wider label/row simply
+   overflow the 34px box, still centred on x. */
+.ow-run-spinner { z-index: 6; width: 34px; display: flex; flex-direction: column; align-items: center; }
 .ow-run-spinner-core {
   width: 34px; height: 34px; border-radius: 50%;
   background: var(--color-panel); border: 1px solid var(--brand-border);
@@ -2365,10 +2370,10 @@ button.ow-ai-spinner:hover {
   border: 1px solid var(--brand-border); opacity: .5;
   animation: ow-run-halo 1.8s ease-in-out infinite;
 }
-/* label + abort live in one row under the core; abort sits inline to the
-   RIGHT of the label and reveals on hover (user spec 图7：与「展开中」并排，
-   hover 右侧弹开，方形 stop ICON). */
-.ow-run-spinner-row { margin-top: 9px; display: flex; align-items: center; gap: 6px; }
+/* label under the core (centred on x); abort is absolutely anchored to the
+   label's right edge so it never widens the row / pushes the label off-centre
+   (user spec 图7：与「展开中」并排，hover 右侧弹开，方形 stop ICON). */
+.ow-run-spinner-row { position: relative; margin-top: 9px; }
 .ow-run-spinner-label {
   white-space: nowrap;
   font: 500 11px/1 var(--font-sans); color: var(--brand); letter-spacing: .2px;
@@ -2380,16 +2385,17 @@ button.ow-ai-spinner:hover {
 /* Square stop-icon abort: hidden by default, slides in from the left to the
    right of the label when the spinner is hovered; turns red on its own hover. */
 .ow-run-spinner-abort {
-  display: grid; place-items: center; flex-shrink: 0;
+  position: absolute; left: calc(100% + 6px); top: 50%;
+  display: grid; place-items: center;
   width: 22px; height: 22px; padding: 0;
   border: 1px solid var(--brand-border); border-radius: var(--r-sm);
   background: var(--color-panel); color: var(--brand-hover); cursor: pointer;
   box-shadow: var(--shadow-md);
-  opacity: 0; transform: translateX(-6px); pointer-events: none;
+  opacity: 0; transform: translateY(-50%) translateX(-6px); pointer-events: none;
   transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease),
     background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
-.ow-run-spinner:hover .ow-run-spinner-abort { opacity: 1; transform: translateX(0); pointer-events: auto; }
+.ow-run-spinner:hover .ow-run-spinner-abort { opacity: 1; transform: translateY(-50%) translateX(0); pointer-events: auto; }
 .ow-run-spinner-abort:hover {
   color: var(--accent-red);
   border-color: color-mix(in srgb, var(--accent-red) 45%, var(--brand-border));
