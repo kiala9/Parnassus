@@ -108,4 +108,35 @@ describe('VolumeHeader 章数预算', () => {
     fireEvent.click(screen.getByRole('button', { name: '存' }))
     expect(onEditTarget).toHaveBeenCalledWith('vol-1', 80)
   })
+
+  it('closes the popover on Escape without saving', () => {
+    const onEditTarget = vi.fn()
+    render(<VolumeHeader volume={makeVol({ targetChapterCount: 60 })} chapterCount={12} x={0} y={0} width={200} onEditTarget={onEditTarget} />)
+    fireEvent.click(screen.getByRole('button', { name: /编辑本卷目标/ }))
+    expect(screen.queryByRole('spinbutton')).not.toBeNull()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.queryByRole('spinbutton')).toBeNull()
+    expect(onEditTarget).not.toHaveBeenCalled()
+  })
+
+  it('closes the popover when clicking the outside backdrop', () => {
+    const onEditTarget = vi.fn()
+    render(<VolumeHeader volume={makeVol({ targetChapterCount: 60 })} chapterCount={12} x={0} y={0} width={200} onEditTarget={onEditTarget} />)
+    fireEvent.click(screen.getByRole('button', { name: /编辑本卷目标/ }))
+    const backdrop = document.querySelector('.ow-vol-mn-backdrop')
+    expect(backdrop).not.toBeNull()
+    fireEvent.mouseDown(backdrop as Element)
+    expect(screen.queryByRole('spinbutton')).toBeNull()
+    expect(onEditTarget).not.toHaveBeenCalled()
+  })
+
+  it('re-clicking N toggles the popover closed', () => {
+    const onEditTarget = vi.fn()
+    render(<VolumeHeader volume={makeVol({ targetChapterCount: 60 })} chapterCount={12} x={0} y={0} width={200} onEditTarget={onEditTarget} />)
+    const nBtn = screen.getByRole('button', { name: /编辑本卷目标/ })
+    fireEvent.click(nBtn)
+    expect(screen.queryByRole('spinbutton')).not.toBeNull()
+    fireEvent.click(nBtn)
+    expect(screen.queryByRole('spinbutton')).toBeNull()
+  })
 })

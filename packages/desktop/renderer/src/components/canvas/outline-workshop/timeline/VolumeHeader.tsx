@@ -45,7 +45,13 @@ export function VolumeHeader({ volume, chapterCount, x, y, width, onExpandWithAI
   const target = volume.targetChapterCount
   const pct = target && target > 0 ? Math.min(100, Math.round((chapterCount / target) * 100)) : 0
 
+  const close = () => setEditing(false)
   const openEditor = () => {
+    // Re-clicking N while the popover is open toggles it shut.
+    if (editing) {
+      setEditing(false)
+      return
+    }
     setDraft(String(target ?? ''))
     setEditing(true)
   }
@@ -58,7 +64,7 @@ export function VolumeHeader({ volume, chapterCount, x, y, width, onExpandWithAI
   }
 
   return (
-    <div className="ow-vol-header" style={{ left: x - width / 2, top: y, width }}>
+    <div className="ow-vol-header" style={{ left: x - width / 2, top: y, minWidth: width }}>
       <span className="ow-vol-header-title">{title}</span>
       <span className="ow-vol-header-mn">
         {onEditTarget ? (
@@ -67,6 +73,7 @@ export function VolumeHeader({ volume, chapterCount, x, y, width, onExpandWithAI
             className="ow-vol-mn-nums ow-vol-mn-target"
             aria-label="编辑本卷目标章数"
             onClick={openEditor}
+            {...(editing ? { style: { position: 'relative' as const, zIndex: 31 } } : {})}
           >
             {chapterCount} / {target ?? '—'} 章
           </button>
@@ -80,28 +87,46 @@ export function VolumeHeader({ volume, chapterCount, x, y, width, onExpandWithAI
         )}
       </span>
       {editing && onEditTarget && (
-        <div className="ow-vol-mn-popover" role="dialog">
-          <div className="ow-vol-mn-popover-label">改本卷目标章数</div>
-          <div className="ow-vol-mn-popover-row">
-            <input
-              type="number"
-              className="ow-vol-mn-input"
-              role="spinbutton"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              autoFocus
-            />
-            <span className="ow-vol-mn-popover-unit">章</span>
-            <button
-              type="button"
-              className="ow-vol-mn-save"
-              aria-label="存"
-              onClick={save}
-            >
-              <IconSave />
-            </button>
+        <>
+          {/* Outside-click catcher: mousedown beats the input's blur so a
+              stray click anywhere dismisses the popover (no save). */}
+          <div className="ow-vol-mn-backdrop" aria-hidden="true" onMouseDown={close} />
+          <div
+            className="ow-vol-mn-popover"
+            role="dialog"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation()
+                close()
+              } else if (e.key === 'Enter') {
+                e.preventDefault()
+                save()
+              }
+            }}
+          >
+            <div className="ow-vol-mn-popover-label">改本卷目标章数</div>
+            <div className="ow-vol-mn-popover-row">
+              <input
+                type="number"
+                className="ow-vol-mn-input"
+                role="spinbutton"
+                min={1}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                autoFocus
+              />
+              <span className="ow-vol-mn-popover-unit">章</span>
+              <button
+                type="button"
+                className="ow-vol-mn-save"
+                aria-label="存"
+                onClick={save}
+              >
+                <IconSave />
+              </button>
+            </div>
           </div>
-        </div>
+        </>
       )}
       <span className={`ow-vol-state ${complete ? 'done' : 'todo'}`}>
         {complete ? '已展开' : '待展开'}

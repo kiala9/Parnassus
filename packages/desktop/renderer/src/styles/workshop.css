@@ -378,22 +378,22 @@
   margin-top: 11px;
   padding: 9px 11px;
   border-radius: var(--r-md);
-  border: 1px solid var(--amber-border);
-  background: var(--amber-soft);
+  border: 1px solid color-mix(in srgb, var(--accent-amber) 38%, transparent);
+  background: color-mix(in srgb, var(--accent-amber) 12%, transparent);
   font-size: 11px;
   line-height: 1.55;
-  color: var(--amber);
+  color: var(--accent-amber);
 }
 .ow-budget-inwarn b { color: #fbbf24; }
 .ow-budget-go-over {
-  border-color: var(--amber-border);
-  color: var(--amber);
-  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--accent-amber) 38%, transparent);
+  color: var(--accent-amber);
+  background: color-mix(in srgb, var(--accent-amber) 12%, transparent);
 }
 .ow-budget-stage2 {
   width: min(400px, 94vw);
   background: var(--color-panel);
-  border: 1px solid var(--amber-border);
+  border: 1px solid color-mix(in srgb, var(--accent-amber) 38%, transparent);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-modal);
   padding: 19px 22px;
@@ -427,7 +427,7 @@
 .ow-budget-stage2-est-val {
   font-family: var(--font-mono);
   font-size: 13px;
-  color: var(--amber);
+  color: var(--accent-amber);
   margin-top: 3px;
 }
 
@@ -1062,6 +1062,8 @@
 .ow-vol-header-title {
   font: 400 12px/1 var(--font-sans);
   color: var(--text-3);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .ow-vol-header-count {
   font: 400 10px/1 var(--font-mono);
@@ -1073,95 +1075,10 @@
   gap: 7px;
 }
 .ow-vol-mn-nums {
-  font: 400 10px/1 var(--font-mono);
-  color: var(--text-3);
-  white-space: nowrap;
-}
-.ow-vol-mn-nums b { color: var(--brand-hover); }
-.ow-vol-mn-target {
-  background: none;
-  border: none;
-  border-bottom: 1px dashed var(--brand-border);
-  color: var(--brand-hover);
-  cursor: pointer;
-  padding: 0 0 1px;
-  font: inherit;
-}
-.ow-vol-mn-target:hover { border-bottom-color: var(--brand); }
-.ow-vol-mn-bar {
-  width: 84px;
-  height: 5px;
-  border-radius: 3px;
-  background: var(--panel-2);
-  overflow: hidden;
-  position: relative;
-}
-.ow-vol-mn-bar i {
-  position: absolute;
-  left: 0; top: 0; bottom: 0;
-  background: linear-gradient(90deg, var(--brand), var(--brand-hover));
-  border-radius: 3px;
-}
-.ow-vol-mn-popover {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  margin-top: 6px;
-  background: var(--color-panel);
-  border: 1px solid var(--border-default);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow-md);
-  padding: 11px 13px;
-  width: 180px;
-  z-index: 30;
-}
-.ow-vol-mn-popover-label {
-  font-size: 10.5px;
-  color: var(--text-3);
-  margin-bottom: 8px;
-}
-.ow-vol-mn-popover-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.ow-vol-mn-input {
-  font: 400 13px/1 var(--font-mono);
-  color: var(--brand-hover);
-  background: var(--panel-2);
-  border: 1px solid var(--border-default);
-  border-radius: var(--r-sm);
-  padding: 3px 9px;
-  min-width: 50px;
-  text-align: center;
-  width: 52px;
-}
-.ow-vol-mn-popover-unit {
-  font-size: 10px;
-  color: var(--text-4);
-}
-.ow-vol-mn-save {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--brand-border);
-  border-radius: var(--r-sm);
-  color: var(--brand);
-  background: var(--brand-soft);
-  padding: 5px 10px;
-  cursor: pointer;
-  transition: background var(--t-fast) var(--ease);
-}
-.ow-vol-mn-save:hover { background: color-mix(in srgb, var(--brand) 22%, transparent); }
-.ow-vol-header-mn {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.ow-vol-mn-nums {
   font: 400 11px/1 var(--font-mono);
   color: var(--text-3);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .ow-vol-mn-nums.ow-vol-mn-target {
   border: none;
@@ -1179,9 +1096,10 @@
   width: 84px;
   height: 5px;
   border-radius: 3px;
-  background: var(--panel-2);
+  background: var(--surface-hover);
   overflow: hidden;
   position: relative;
+  flex-shrink: 0;
 }
 .ow-vol-mn-bar i {
   position: absolute;
@@ -1216,18 +1134,36 @@
 }
 .ow-vol-mn-input {
   font: 400 13px/1 var(--font-mono);
-  color: var(--text-1);
-  background: var(--panel-2);
+  color: var(--brand-hover);
+  background: var(--color-app);
   border: 1px solid var(--border-default);
   border-radius: var(--r-sm);
   padding: 4px 9px;
   min-width: 50px;
   text-align: center;
   width: 60px;
+  /* Hide the native number spinner — the popover is a clean styled box
+     (mockup uses a bare .nbox, no up/down arrows). */
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.ow-vol-mn-input::-webkit-outer-spin-button,
+.ow-vol-mn-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 .ow-vol-mn-input:focus {
   outline: none;
   border-color: var(--brand);
+}
+/* Invisible full-viewport catcher so any click outside the popover closes
+   it (the popover is anchored to an absolutely-positioned canvas header, so
+   there's no natural blur target). Sits just under the popover (z 30). */
+.ow-vol-mn-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  background: transparent;
 }
 .ow-vol-mn-popover-unit {
   font: 400 10px/1 var(--font-sans);
