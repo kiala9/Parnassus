@@ -23,6 +23,7 @@ export type OutlineNodePatch = Partial<
     | "pipelineChapter"
     | "activePlanId"
     | "latestCertificationId"
+    | "targetChapterCount"
   >
 >;
 
@@ -241,6 +242,9 @@ export function updateNode(
   if ("latestCertificationId" in patch) {
     updatedNode.latestCertificationId = patch.latestCertificationId;
   }
+  if ("targetChapterCount" in patch) {
+    updatedNode.targetChapterCount = patch.targetChapterCount;
+  }
 
   return validate(
     stamp(
@@ -293,6 +297,9 @@ export function updateNodeRaw(
   }
   if ("latestCertificationId" in patch) {
     updatedNode.latestCertificationId = patch.latestCertificationId;
+  }
+  if ("targetChapterCount" in patch) {
+    updatedNode.targetChapterCount = patch.targetChapterCount;
   }
 
   return {

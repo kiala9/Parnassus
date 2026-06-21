@@ -13,6 +13,7 @@ import {
   certifySynopsis,
   setVolumeExpansion,
   updateNode,
+  updateNodeRaw,
 } from "./outline-manager.js";
 import type { OutlineDocument, OutlineNode } from "@muses/writing-contracts";
 
@@ -264,6 +265,81 @@ describe("OutlineManager CRUD", () => {
     });
     expect(changed?.updatedAt).not.toBe(chapter.updatedAt);
     expectValidDocument(updated);
+  });
+
+  it("updateNode sets targetChapterCount and bumps version", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withVolume = createNode(doc, doc.rootId, makeNodeInput("volume", "第一卷"));
+    const volume = getChildren(withVolume, withVolume.rootId)[0];
+
+    const updated = updateNode(withVolume, volume.id, { targetChapterCount: 60 });
+    const changed = getNode(updated, volume.id);
+
+    expect(changed?.targetChapterCount).toBe(60);
+    expect(changed?.version).toBe(volume.version + 1);
+    expectValidDocument(updated);
+  });
+
+  it("updateNode without targetChapterCount leaves existing value untouched", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withVolume = createNode(doc, doc.rootId, makeNodeInput("volume", "第一卷"));
+    const volume = getChildren(withVolume, withVolume.rootId)[0];
+    const seeded = updateNode(withVolume, volume.id, { targetChapterCount: 40 });
+
+    const renamed = updateNode(seeded, volume.id, { title: "第一卷 · 改名" });
+
+    expect(getNode(renamed, volume.id)?.targetChapterCount).toBe(40);
+  });
+
+  it("updateNodeRaw sets targetChapterCount with a fixed timestamp", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withVolume = createNode(doc, doc.rootId, makeNodeInput("volume", "第一卷"));
+    const volume = getChildren(withVolume, withVolume.rootId)[0];
+
+    const updated = updateNodeRaw(
+      withVolume,
+      volume.id,
+      { targetChapterCount: 30 },
+      "2026-06-21T00:00:00.000Z",
+    );
+    const changed = getNode(updated, volume.id);
+
+    expect(changed?.targetChapterCount).toBe(30);
+    expect(changed?.version).toBe(volume.version + 1);
+    expect(changed?.updatedAt).toBe("2026-06-21T00:00:00.000Z");
+  });
+
+  it("updateNodeRaw without targetChapterCount leaves existing value untouched", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withVolume = createNode(doc, doc.rootId, makeNodeInput("volume", "第一卷"));
+    const volume = getChildren(withVolume, withVolume.rootId)[0];
+    const seeded = updateNodeRaw(
+      withVolume,
+      volume.id,
+      { targetChapterCount: 40 },
+      "2026-06-21T00:00:00.000Z",
+    );
+
+    const renamed = updateNodeRaw(
+      seeded,
+      volume.id,
+      { title: "第一卷 · 改名" },
+      "2026-06-21T00:01:00.000Z",
+    );
+
+    expect(getNode(renamed, volume.id)?.targetChapterCount).toBe(40);
+  });
+
+  it("createNode preserves targetChapterCount passed on a volume input", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withVolume = createNode(doc, doc.rootId, {
+      ...makeNodeInput("volume", "第一卷"),
+      targetChapterCount: 50,
+    });
+    const volume = getChildren(withVolume, withVolume.rootId)[0];
+
+    expect(volume.targetChapterCount).toBe(50);
+    expectValidDocument(withVolume);
   });
 
   it("moveNode moves a chapter to a different parent", () => {
