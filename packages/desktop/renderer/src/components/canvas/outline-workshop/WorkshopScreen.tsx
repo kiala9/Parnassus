@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { OutlineDocument, OutlineNode } from '@muses/writing-contracts'
+import type { OutlineDocument, OutlineNode, ProposalMode } from '@muses/writing-contracts'
 import { WorkshopProvider, useWorkshop } from './workshop-context.js'
 import { WorkshopTopBar } from './WorkshopTopBar.js'
 import { TimelineView } from './timeline/TimelineView.js'
@@ -52,6 +52,18 @@ function WorkshopContent({
   // truth. A second instance in SeedPanel would double-subscribe to
   // completion/failure events and double-count running state.
   const outlinerRun = useOutlinerRun(bookId, doc?.version ?? 0)
+
+  // D#15 — which run is active? useOutlinerRun only exposes
+  // isRunning:boolean (not which mode/target), so WorkshopScreen tracks the
+  // most-recently-started run itself. Each AI handler sets this ref
+  // SYNCHRONOUSLY at the same spot it calls startRun, BEFORE isRunning flips
+  // true. So by the time isRunning===true triggers a re-render, the ref is
+  // already populated — no flash where the wrong button spins. When
+  // isRunning is false, render reads every trigger as not-running regardless
+  // of the (possibly stale) ref. A ref (not state) is correct here: the
+  // value must be available in the very next render the isRunning flip
+  // causes, and we never want setting it to itself trigger a render.
+  const activeRunRef = useRef<{ mode: ProposalMode; volumeId?: string; label: string } | null>(null)
 
   // Which proposal StagedReviewPanel is open for. Set by ghost click
   // (onOpenReview) or auto-opened on cold-start completion (N3).
@@ -232,6 +244,13 @@ function WorkshopContent({
         .map((cid) => doc.nodes[cid])
         .filter((n): n is OutlineNode => n?.type === 'volume' && n.id !== volumeId)
         .map((n) => n.title)
+      // D#15: record this run BEFORE startRun so the volume's expand button
+      // spins in place (label 「{卷名}展开中…」) the moment isRunning flips.
+      activeRunRef.current = {
+        mode: 'volume-expand',
+        volumeId,
+        label: `${volume.title}展开中…`,
+      }
       outlinerRun.startRun('volume-expand', {
         volumeId,
         volumeTitle: volume.title,
@@ -288,6 +307,11 @@ function WorkshopContent({
     if (!updated) return
     const newVolId = Object.keys(updated.nodes).find((id) => !beforeIds.has(id))
     if (!newVolId) return
+    // D#15: chapter-create via the new-volume path — the add-slot spins.
+    activeRunRef.current = {
+      mode: 'chapter-create',
+      label: `第${chapterNumber}章生成中…`,
+    }
     outlinerRun.startRun('chapter-create', {
       parentId: newVolId,
       chapterNumber,
@@ -375,6 +399,12 @@ function WorkshopContent({
         }]
       : []
     const actuallyStartRun = () => {
+      // D#15: chapter-create (same-volume) — the end add-slot spins with
+      // 「第 N 章生成中…」 (N = the next chapter number).
+      activeRunRef.current = {
+        mode: 'chapter-create',
+        label: `第${chapterNumber}章生成中…`,
+      }
       outlinerRun.startRun('chapter-create', {
         parentId,
         chapterNumber,
@@ -428,6 +458,12 @@ function WorkshopContent({
 
   const handleRestructureAI = useCallback(() => {
     if (!doc) return
+    // D#15: restructure — the top bar's "AI 建议重组" button reads
+    // 「结构重组中…」 with the spinner while this run is live.
+    activeRunRef.current = {
+      mode: 'restructure',
+      label: '结构重组中…',
+    }
     outlinerRun.startRun('restructure', {
       selectedNodeIds: [],
       treeSnapshot: '', // IPC layer serializes the doc
@@ -506,16 +542,33 @@ function WorkshopContent({
   // check correctly hides SeedPanel once any volume lands.
   const rootEmpty = doc ? isRootEmpty(doc) : false
 
+  // D#15 — derive per-trigger running flags from the active-run ref. Only
+  // meaningful while isRunning is true; when it's false every flag reads
+  // false regardless of the (possibly stale) ref. The ref was set
+  // synchronously at startRun, so it's already populated by the time the
+  // isRunning flip causes this render — no wrong-button flash.
+  const running = outlinerRun.isRunning
+  const activeRun = activeRunRef.current
+  const chapterRunning = running && activeRun?.mode === 'chapter-create'
+  const restructureRunning = running && activeRun?.mode === 'restructure'
+  const volumeRunningId =
+    running && activeRun?.mode === 'volume-expand' ? (activeRun.volumeId ?? null) : null
+
   const topBarProps = {
     bookTitle,
     ...(genre ? { genre } : {}),
     ...(onClose ? { onClose } : {}),
     // AI restructure trigger: hide-on-undef. Pass undefined when the
     // doc isn't loaded yet or root is empty (restructure on an empty
-    // doc is nonsensical). Running state handled inside TopBar via
-    // aiRunning.
+    // doc is nonsensical). aiRunning is the GLOBAL one-run-at-a-time
+    // disable; restructureRunning (D#15) spins+labels the button only
+    // when the active run is actually a restructure.
     ...(doc && !rootEmpty
-      ? { onRestructureAI: handleRestructureAI, aiRunning: outlinerRun.isRunning }
+      ? {
+          onRestructureAI: handleRestructureAI,
+          aiRunning: outlinerRun.isRunning,
+          restructureRunning,
+        }
       : {}),
   }
 
@@ -594,17 +647,31 @@ function WorkshopContent({
             state (dismissedProposals, hover/scroll position) resets
             cleanly instead of bleeding between books. */}
         {state.view === 'timeline' && (
+          // One-run-at-a-time disable (unchanged): the `isRunning` spread
+          // drops the AI trigger handlers while ANY run is in flight so a
+          // second run can't be started. The D#15 spinner indicators
+          // (addChapterRunning / volumeRunningId / *Label) are passed
+          // independently of that drop so the triggering button keeps
+          // spinning while its own run runs.
           <TimelineView
             key={bookId}
             doc={doc}
             bookId={bookId}
             onReload={reload}
             onOpenReview={handleOpenReview}
+            addChapterRunning={chapterRunning}
+            volumeRunningId={volumeRunningId}
             {...(handleRequestPurge ? { onPurgeChapter: handleRequestPurge } : {})}
             {...(outlinerRun.isRunning ? {} : {
               onExpandVolumeWithAI: handleExpandVolumeWithAI,
               onAddChapterAI: handleAddChapterAI,
             })}
+            {...(chapterRunning && activeRun?.label
+              ? { addChapterRunningLabel: activeRun.label }
+              : {})}
+            {...(volumeRunningId && activeRun?.label
+              ? { volumeRunningLabel: activeRun.label }
+              : {})}
           />
         )}
         {state.view === 'kanban' && <KanbanView doc={doc} />}

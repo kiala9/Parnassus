@@ -31,4 +31,24 @@ describe('VolumeHeader', () => {
     expect(queryByText('待展开')).toBeNull()
     expect(queryByText('AI 展开本卷')).toBeNull()
   })
+
+  // D#15 — when THIS volume's expand run is live, the expand button becomes an
+  // in-place spinner ring + 展开中 label.
+  it('shows the spinner ring + 展开中 label on the expand button when running', () => {
+    const { container, getByText, queryByText } = render(
+      <VolumeHeader volume={vol} chapterCount={1} x={100} y={10} width={220} onExpandWithAI={vi.fn()} running />,
+    )
+    expect(container.querySelector('.ow-ai-spinner-dot')).toBeTruthy()
+    expect(getByText(/展开中/)).toBeTruthy()
+    // The idle "AI 展开本卷" label is replaced by the running label.
+    expect(queryByText('AI 展开本卷')).toBeNull()
+  })
+
+  it('shows the normal AI 展开本卷 button (no spinner) when not running', () => {
+    const { container, getByText } = render(
+      <VolumeHeader volume={vol} chapterCount={1} x={100} y={10} width={220} onExpandWithAI={vi.fn()} />,
+    )
+    expect(container.querySelector('.ow-ai-spinner-dot')).toBeNull()
+    expect(getByText('AI 展开本卷')).toBeTruthy()
+  })
 })

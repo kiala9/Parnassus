@@ -52,6 +52,19 @@ interface TimelineViewProps {
   readonly onAddChapterAI?: () => void
   readonly onExpandVolumeWithAI?: (volumeId: string) => void
   /**
+   * D#15 active-run indicators, derived in WorkshopScreen from its
+   * active-run ref + outlinerRun.isRunning. `addChapterRunning` spins the
+   * end add-slot (chapter-create run) with `addChapterRunningLabel`
+   * (「第 N 章生成中…」). `volumeRunningId` is the id of the volume whose
+   * expand run is live (only that VolumeHeader spins) with
+   * `volumeRunningLabel` (「{卷名}展开中…」). All optional + hide-on-undef:
+   * absent → nothing spins (the normal idle affordances render).
+   */
+  readonly addChapterRunning?: boolean
+  readonly addChapterRunningLabel?: string
+  readonly volumeRunningId?: string | null
+  readonly volumeRunningLabel?: string
+  /**
    * Click on a ghost opens the StagedReviewPanel for that proposal.
    * The parent (WorkshopScreen) owns the panel open state via
    * activeProposalId; TimelineView just forwards which proposal was
@@ -136,6 +149,10 @@ export function TimelineView({
   onAddChapter,
   onAddChapterAI,
   onExpandVolumeWithAI,
+  addChapterRunning,
+  addChapterRunningLabel,
+  volumeRunningId,
+  volumeRunningLabel,
   onOpenReview,
   onPurgeChapter,
   confirmDiscard,
@@ -424,6 +441,7 @@ export function TimelineView({
               x={tracer.x}
               y={viewport.spineY + 200}
               width={220}
+              running={volumeRunningId === vol.volumeId}
               {...(onExpandVolumeWithAI ? { onExpandWithAI: onExpandVolumeWithAI } : {})}
             />
           )
@@ -432,6 +450,8 @@ export function TimelineView({
         <AddChapterNode
           x={layout.addButtonX}
           y={viewport.spineY}
+          running={addChapterRunning === true}
+          {...(addChapterRunningLabel ? { runningLabel: addChapterRunningLabel } : {})}
           {...(onAddChapter ? { onAddManual: onAddChapter } : {})}
           {...(onAddChapterAI ? { onAddAI: onAddChapterAI } : {})}
         />

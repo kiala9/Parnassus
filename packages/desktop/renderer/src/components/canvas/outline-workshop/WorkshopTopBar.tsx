@@ -16,9 +16,20 @@ interface WorkshopTopBarProps {
    * When true, the AI restructure button shows a disabled+spinner
    * state instead of hiding (running state, N2). Capability-missing
    * (no handler) hides; running disables. Passed from WorkshopScreen's
-   * useOutlinerRun.isRunning.
+   * useOutlinerRun.isRunning. This is the GLOBAL one-run-at-a-time
+   * guardrail: any run (chapter-create / volume-expand / restructure)
+   * disables the button.
    */
   readonly aiRunning?: boolean
+  /**
+   * D#15: true only when the active run is a restructure (vs aiRunning,
+   * which is true for ANY run). When set, the button reads
+   * 「结构重组中…」 with the in-place spinner ring instead of the generic
+   * "AI 思考中..." — so the button the author clicked spins with its own
+   * label. During a non-restructure run aiRunning is true but this is
+   * false, keeping the plain disabled "AI 思考中..." state.
+   */
+  readonly restructureRunning?: boolean
   /**
    * Optional confirmation prompt invoked when the user is about to lose
    * unsaved edits. Defaults to window.confirm; tests can inject a stub
@@ -42,6 +53,7 @@ export function WorkshopTopBar({
   onClose,
   onRestructureAI,
   aiRunning,
+  restructureRunning,
   confirmDiscard,
 }: WorkshopTopBarProps) {
   const { state, dispatch } = useWorkshop()
@@ -98,12 +110,21 @@ export function WorkshopTopBar({
         <div className="ow-ai-wrap">
           <button
             type="button"
-            className="ow-topbar-btn-ai"
+            className={`ow-topbar-btn-ai${restructureRunning ? ' ow-topbar-btn-ai-running' : ''}`}
             onClick={() => setConfirmRestructure((v) => !v)}
             disabled={aiRunning}
             aria-expanded={confirmRestructure}
           >
-            {aiRunning ? 'AI 思考中...' : 'AI 建议重组'}
+            {restructureRunning ? (
+              <>
+                <span className="ow-ai-spinner-dot" aria-hidden="true" />
+                结构重组中…
+              </>
+            ) : aiRunning ? (
+              'AI 思考中...'
+            ) : (
+              'AI 建议重组'
+            )}
           </button>
           {confirmRestructure && !aiRunning && (
             <div className="ow-ai-confirm" role="dialog" aria-label="确认 AI 重排">

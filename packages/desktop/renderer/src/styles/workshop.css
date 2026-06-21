@@ -109,6 +109,16 @@
   cursor: default;
   transform: none;
 }
+/* D#15: restructure running — keep the brand accent (not the generic dim)
+   so the spinning button reads as "this is the active run", not just
+   disabled. The shared .ow-ai-spinner-dot supplies the ring. */
+.ow-topbar-btn-ai-running,
+.ow-topbar-btn-ai-running:disabled {
+  opacity: 1;
+  color: var(--brand);
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
 
 .ow-ai-wrap { position: relative; }
 
@@ -766,6 +776,21 @@
   color: var(--brand);
 }
 .ow-vol-action.ai:hover { background: var(--brand-soft); }
+/* D#15: while THIS volume's expand run is live, the action stays pinned
+   visible (it would otherwise be hover-gated by .ow-vol-header-actions) and
+   shows the spinner ring + 「{卷名}展开中…」 label. */
+.ow-vol-header-actions-running {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ow-vol-action-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: var(--brand-border);
+  color: var(--brand);
+  background: var(--brand-soft);
+}
 
 /* ── AddChapterNode (unified hover node) ── */
 .ow-add-node { z-index: 5; width: 34px; height: 34px; }
@@ -800,6 +825,27 @@
 }
 .ow-add-pill-top::after {
   content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 16px;
+}
+/* D#15: while the chapter-create run this add-slot triggered is live, the
+   + core becomes a brand ring (shared .ow-ai-spinner-dot) and a run label
+   floats below — same anchor as the bottom-pill, so the author's eye stays
+   exactly where they clicked. */
+.ow-add-node-running { z-index: 6; }
+.ow-add-core-running {
+  border-color: var(--brand-border);
+  color: var(--brand);
+  display: grid;
+  place-items: center;
+}
+.ow-add-run-label {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 10px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font: 500 11px/1 var(--font-sans);
+  color: var(--brand);
+  letter-spacing: 0.2px;
 }
 
 /* ── Ghost Overlays ── */
