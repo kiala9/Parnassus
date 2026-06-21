@@ -22,6 +22,7 @@
 
   --font-sans: 'IBM Plex Sans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-mono: 'IBM Plex Mono', 'Consolas', monospace;
+  --font-serif: 'IBM Plex Serif', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
 
   /* Audit comment severity (gutter dots + inline cards) */
   --audit-block: #ef4444;
