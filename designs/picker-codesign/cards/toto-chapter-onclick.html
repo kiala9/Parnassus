@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Parnassus Card Overhaul — Toto's Chapter ONCLICK Panel Spec</title>
+  <style>
+    /* ─── Parnassus Core Dark Tokens & Cinema Customizations ─── */
+    :root {
+      --color-rail:        #181311;
+      --color-sidebar:     #241f1c;
+      --color-app:         #1c1917;
+      --color-panel:       #2a2220;
+      --color-panel-muted: #342d2a;
+      
+      --text-1: #f5f5f4;
+      --text-2: #d6d3d1;
+      --text-3: #a8a29e;
+      --text-4: #78716c;
+
+      --border-subtle:  rgba(231, 229, 228, 0.07);
+      --border:         rgba(231, 229, 228, 0.13);
+      --border-default: rgba(231, 229, 228, 0.22);
+
+      --brand:            #e17068;
+      --brand-hover:      #fca5a5;
+      --brand-soft:       rgba(225, 112, 104, 0.13);
+      --brand-border:     rgba(225, 112, 104, 0.22);
+
+      --accent-red:        #ef4444;
+      --accent-amber:      #f59e0b;
+      --accent-blue:       #3b82f6;
+      --accent-green:      #10b981;
+      
+      --r-xs:   3px;
+      --r-sm:   5px;
+      --r-md:   8px;
+      --r-lg:   12px;
+      --r-xl:   16px;
+      --r-pill: 999px;
+
+      --t-fast: 120ms;
+      --t-base: 180ms;
+      --ease:   cubic-bezier(0.4, 0, 0.2, 1);
+
+      /* Cinema extensions */
+      --cinema-gold:       #ffc107;
+      --cinema-celluloid:  #14100e;
+      --cinema-glow:       0 0 16px rgba(225, 112, 104, 0.15);
+      --shadow-cinema:     0 12px 36px rgba(0, 0, 0, 0.65);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: #0f0d0c; /* Theater dark */
+      color: var(--text-2);
+      font-family: 'IBM Plex Sans', -apple-system, sans-serif;
+      padding: 40px;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    header {
+      width: 100%;
+      max-width: 1100px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 20px;
+      margin-bottom: 30px;
+    }
+
+    .badge-premium {
+      background: linear-gradient(135deg, var(--cinema-gold), #b45309);
+      color: #000;
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      padding: 3px 8px;
+      border-radius: var(--r-xs);
+      letter-spacing: 1px;
+      display: inline-block;
+      margin-bottom: 8px;
+    }
+
+    h1 {
+      color: var(--text-1);
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+      margin-bottom: 6px;
+    }
+
+    header p {
+      color: var(--text-3);
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+
+    /* ─── Two Column Layout: Left Trigger, Right ONCLICK Panel ─── */
+    .workspace-wrapper {
+      display: flex;
+      gap: 40px;
+      width: 100%;
+      max-width: 1100px;
+      align-items: flex-start;
+    }
+
+    /* Left Side: Chapter Card as Trigger */
+    .trigger-column {
+      flex: 0 0 320px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .trigger-hint-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-4);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    /* Simulated mini movie poster chapter card */
+    .chapter-card-node {
+      background: linear-gradient(180deg, var(--cinema-celluloid) 0%, var(--color-panel) 100%);
+      border: 1px solid var(--border);
+      border-radius: var(--r-lg);
+      overflow: hidden;
+      box-shadow: var(--shadow-cinema);
+      cursor: pointer;
+      transition: all var(--t-base) var(--ease);
+      border-left: 3px solid var(--brand); /* Brand rail indicator */
+    }
+
+    .chapter-card-node:hover {
+      transform: translateY(-2px);
+      border-color: var(--brand-hover);
+      box-shadow: var(--cinema-glow), var(--shadow-cinema);
+    }
+
+    .node-banner {
+      height: 130px;
+      background: radial-gradient(circle at center, rgba(225, 112, 104, 0.12) 0%, rgba(0,0,0,0.85) 100%);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+
+    .node-title {
+      font-family: var(--font-serif);
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text-1);
+    }
+
+    .node-tagline {
+      font-size: 10px;
+      color: var(--brand);
+      text-transform: uppercase;
+      font-weight: 600;
+      letter-spacing: 1px;
+      margin-top: 2px;
+    }
+
+    .node-body-hover-part {
+      padding: 16px;
+      background: rgba(0,0,0,0.3);
+      border-top: 1px dashed var(--border);
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--text-3);
+    }
+
+    .node-footer {
+      padding: 10px 16px;
+      background: var(--cinema-celluloid);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10.5px;
+      color: var(--text-4);
+      border-top: 1px solid var(--border-subtle);
+    }
+
+
+    /* ========================================================================= */
+    /* RIGHT SIDE: THE DIRECTOR'S PRODUCTION LEDGER (ONCLICK PANEL) */
+    /* ========================================================================= */
+    .onclick-panel-ledger {
+      flex: 1;
+      background: var(--color-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--r-xl);
+      box-shadow: var(--shadow-cinema);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    /* Tab bar as the metallic controller strip */
+    .ledger-tabs-bar {
+      background: var(--color-sidebar);
+      border-bottom: 1px solid var(--border-default);
+      display: flex;
+      padding: 0 16px;
+    }
+
+    .ledger-tab {
+      background: none;
+      border: none;
+      color: var(--text-3);
+      padding: 16px 20px;
+      font-size: 13px;
+      font-weight: bold;
+      cursor: pointer;
+      position: relative;
+      transition: all var(--t-fast) var(--ease);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ledger-tab:hover {
+      color: var(--text-1);
+      background: var(--surface-hover-subtle);
+    }
+
+    .ledger-tab.active {
+      color: var(--brand-hover);
+    }
+
+    /* Slider playhead indicator under active tab */
+    .ledger-tab.active::after {
+      content: '';
+      position: absolute;
+      bottom: -1px;
+      left: 0; right: 0;
+      height: 2px;
+      background: var(--brand);
+      box-shadow: 0 -2px 6px var(--brand);
+    }
+
+    .ledger-tab-icon {
+      font-size: 13px;
+    }
+
+    .ledger-content-body {
+      padding: 24px;
+      min-height: 480px;
+    }
+
+    /* Header text: 第23章 · 林中雪战 ✕ */
+    .ledger-title-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 18px;
+    }
+
+    .ledger-title {
+      font-family: var(--font-serif);
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--text-1);
+    }
+
+    .ledger-close-btn {
+      background: none;
+      border: none;
+      color: var(--text-4);
+      font-size: 20px;
+      cursor: pointer;
+      transition: color var(--t-fast);
+      padding: 4px;
+      line-height: 1;
+    }
+
+    .ledger-close-btn:hover {
+      color: var(--brand-hover);
+      text-shadow: var(--cinema-glow);
+    }
+
+    /* Approved Celluloid Stamp / Banner */
+    .certified-stamp-banner {
+      background: rgba(16, 185, 129, 0.08);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      border-radius: var(--r-md);
+      padding: 12px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+    }
+
+    .stamp-text {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--accent-green);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .stamp-seal-badge {
+      display: inline-block;
+      border: 1px solid var(--accent-green);
+      border-radius: 50%;
+      width: 18px;
+      height: 18px;
+      text-align: center;
+      line-height: 16px;
+      font-size: 9px;
+      font-family: var(--font-mono);
+      font-weight: bold;
+    }
+
+    /* Re-edit outline button */
+    .re-edit-btn {
+      background: var(--color-panel-muted);
+      border: 1px solid var(--border-default);
+      color: var(--text-3);
+      padding: 6px 12px;
+      border-radius: var(--r-sm);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all var(--t-fast);
+    }
+
+    .re-edit-btn:hover {
+      border-color: var(--brand);
+      color: var(--text-1);
+      background: var(--surface-hover);
+    }
+
+
+    /* ========================================================================= */
+    /* BEAT CARDS LIST (The Unified c-selectable-item pattern in read-only mode) */
+    /* ========================================================================= */
+    .beats-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Clean read-only selectable-item adaptation */
+    .c-beat-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+      padding: 14px 18px;
+      background: var(--color-panel-muted);
+      border: 1px solid var(--border-default);
+      border-radius: var(--r-md);
+      position: relative;
+      border-left: 3px solid var(--accent-green) !important; /* Certified check color */
+      transition: border-color var(--t-fast);
+    }
+
+    .c-beat-card:hover {
+      border-color: var(--brand-border);
+    }
+
+    .beat-card-icon-area {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 2px;
+    }
+
+    /* Certified tiny check seal on the left of each beat */
+    .beat-certified-seal {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      color: var(--accent-green);
+      font-size: 10px;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .beat-card-content {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .beat-card-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Typed label chips: PREMISE / CONFLICT / TURN / REVEAL / HOOK */
+    .beat-label-chip {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      padding: 1px 6px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-default);
+      text-transform: uppercase;
+    }
+
+    /* Label modifiers based on Parnassus & cinema hues */
+    .beat-label-chip--premise  { color: var(--accent-blue); background: rgba(59, 130, 246, 0.08); border-color: rgba(59, 130, 246, 0.25); }
+    .beat-label-chip--conflict { color: var(--accent-amber); background: rgba(245, 158, 11, 0.08); border-color: rgba(245, 158, 11, 0.25); }
+    .beat-label-chip--turn     { color: var(--brand-hover); background: var(--brand-soft); border-color: var(--brand-border); }
+    .beat-label-chip--reveal   { color: var(--cinema-gold); background: rgba(255, 193, 7, 0.08); border-color: rgba(255, 193, 7, 0.25); }
+    .beat-label-chip--hook     { color: var(--accent-red); background: rgba(239, 68, 68, 0.08); border-color: rgba(239, 68, 68, 0.25); }
+
+    .beat-title-text {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-1);
+    }
+
+    .beat-card-desc {
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--text-3);
+    }
+
+
+    /* ========================================================================= */
+    /* PIPELINE TAB LIGHT SKETCH (Chemical Developing Reels) */
+    /* ========================================================================= */
+    .pipeline-sketch-wrapper {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      padding: 10px 0;
+    }
+
+    .pipeline-track-ribbon {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: relative;
+      padding: 20px 0;
+    }
+
+    .pipeline-track-ribbon::before {
+      content: '';
+      position: absolute;
+      top: 50%; left: 0; right: 0;
+      height: 2px;
+      background: var(--border-default);
+      transform: translateY(-50%);
+      z-index: 1;
+    }
+
+    .pipeline-track-fill {
+      position: absolute;
+      top: 50%; left: 0; width: 75%;
+      height: 2px;
+      background: var(--brand);
+      transform: translateY(-50%);
+      z-index: 2;
+    }
+
+    .pipeline-node-circle {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--color-panel-muted);
+      border: 2px solid var(--border-default);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: bold;
+      z-index: 5;
+      position: relative;
+      color: var(--text-3);
+    }
+
+    .pipeline-node-circle.done {
+      border-color: var(--accent-green);
+      background: var(--color-app);
+      color: var(--accent-green);
+    }
+
+    .pipeline-node-circle.active {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+      color: var(--brand-hover);
+      box-shadow: var(--cinema-glow);
+    }
+
+    .pipeline-node-circle.active .spin-dot {
+      position: absolute;
+      inset: -5px;
+      border-radius: 50%;
+      border: 1px dashed var(--brand);
+      animation: spin 8s linear infinite;
+    }
+
+    @keyframes spin { 100% { transform: rotate(360deg); } }
+
+    .pipeline-logs-terminal {
+      background: var(--cinema-celluloid);
+      border: 1px solid var(--border);
+      border-radius: var(--r-md);
+      padding: 16px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-3);
+      line-height: 1.6;
+    }
+
+    .terminal-line span {
+      color: var(--brand);
+    }
+
+
+    /* ========================================================================= */
+    /* WRITE TAB LIGHT SKETCH (Monitors & Recording State) */
+    /* ========================================================================= */
+    .write-sketch-grid {
+      display: grid;
+      grid-template-columns: 240px 1fr;
+      gap: 20px;
+      height: 400px;
+    }
+
+    .write-left-outline-sidebar {
+      background: var(--cinema-celluloid);
+      border: 1px solid var(--border);
+      border-radius: var(--r-md);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow-y: auto;
+    }
+
+    .sidebar-bullet {
+      font-size: 11px;
+      padding: 6px 10px;
+      border-radius: 4px;
+      background: rgba(255,255,255,0.02);
+      border-left: 2px solid var(--border-default);
+    }
+
+    .sidebar-bullet.active {
+      border-left-color: var(--brand);
+      background: var(--brand-soft);
+      color: var(--text-1);
+    }
+
+    .write-right-prose-monitor {
+      background: var(--color-app);
+      border: 1px solid var(--border);
+      border-radius: var(--r-md);
+      padding: 20px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .rec-indicator {
+      position: absolute;
+      top: 16px;
+      right: 20px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: bold;
+      color: var(--accent-red);
+    }
+
+    .rec-dot {
+      width: 8px;
+      height: 8px;
+      background: var(--accent-red);
+      border-radius: 50%;
+      animation: blink 1s step-end infinite;
+    }
+
+    @keyframes blink { 50% { opacity: 0; } }
+
+    .mock-prose-textarea {
+      flex: 1;
+      background: none;
+      border: none;
+      color: var(--text-2);
+      font-family: var(--font-serif);
+      font-size: 14px;
+      line-height: 1.6;
+      resize: none;
+      outline: none;
+      margin-top: 14px;
+    }
+
+
+    /* ─── Specs Annotation CSS ─── */
+    .specs-enabled .annotated {
+      outline: 2px dashed var(--cinema-gold) !important;
+      outline-offset: 4px;
+    }
+    .specs-enabled .spec-callout {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="badge-premium">Chapter ONCLICK Drawer Spec</div>
+    <h1>Chapter Card ONCLICK — Director's Production Ledger</h1>
+    <p>
+      单击章节卡时触发的工作面板抽屉。融入电影制作账本（Ledger）视觉风格，全面划分大纲认证（Outline）、剪辑冲印（Pipeline）与实机拍摄（Write）三大工作区间。
+    </p>
+  </header>
+
+  <!-- Main Grid Canvas -->
+  <main class="workspace-wrapper" id="main-canvas">
+
+    <!-- LEFT TRIGGER: CHAPTER CARD NODE -->
+    <div class="trigger-column">
+      <div class="trigger-hint-label">Hover & Click to Open panel</div>
+      
+      <!-- Simulated Chapter Card Node -->
+      <section class="chapter-card-node" onclick="alert('ONCLICK Panel is already open on the right!')">
+        <!-- Node State (16:9 banner) -->
+        <div class="node-banner">
+          <h2 class="node-title">第23章：林中雪战</h2>
+          <div class="node-tagline">“风雪肃杀，剑意三重，宿命交割”</div>
+        </div>
+        
+        <!-- Hover State (expands to show summary) -->
+        <div class="node-body-hover-part">
+          <strong>情节梗概</strong>：林江枫在雪夜遭遇刺客埋伏。在生死边际悟出“逆水寒”剑法第三重突围，逼问出灭门惨案真凶可能潜伏在枢密院。
+        </div>
+
+        <div class="node-footer">
+          <span>EST. 3,500 字</span>
+          <span>★ 8.8 (Audited)</span>
+        </div>
+      </section>
+    </div>
+
+    <!-- ========================================================================= -->
+    <!-- RIGHT SIDE: THE ONCLICK PANEL (LEDGER CONSOLE) -->
+    <!-- ========================================================================= */ -->
+    <section class="onclick-panel-ledger annotated" id="ledger-console">
+      <div class="spec-callout" style="top: -24px; left: 10px;">Chapter Onclick Panel Drawer<br>.onclick-panel-ledger | border-radius: 16px</div>
+      
+      <!-- Metallic Tab Strip -->
+      <div class="ledger-tabs-bar">
+        <button class="ledger-tab active" id="tab-btn-outline" onclick="switchTab('outline')">
+          <span class="ledger-tab-icon">🎬</span> Outline (分镜大纲)
+        </button>
+        <button class="ledger-tab" id="tab-btn-pipeline" onclick="switchTab('pipeline')">
+          <span class="ledger-tab-icon">⚙️</span> Pipeline (冲印流程)
+        </button>
+        <button class="ledger-tab" id="tab-btn-write" onclick="switchTab('write')">
+          <span class="ledger-tab-icon">📹</span> Write (正文录制)
+        </button>
+        
+        <!-- specs button -->
+        <button class="re-edit-btn" style="margin-left:auto; align-self:center; color:var(--cinema-gold); border-color:var(--cinema-gold)" onclick="toggleSpecs()">
+          💡 Specs
+        </button>
+      </div>
+
+      <!-- Scrollable Ledger Contents -->
+      <div class="ledger-content-body">
+        
+        <!-- Title & Close row -->
+        <div class="ledger-title-row">
+          <h2 class="ledger-title">第23章 · 林中雪战</h2>
+          <button class="ledger-close-btn" title="Close Panel" onclick="alert('Close action triggered (window.close/onClose)')">✕</button>
+        </div>
+
+
+        <!-- ========================================================================= -->
+        <!-- TAB 1: OUTLINE TAB (FULLY DESIGNED) -->
+        <!-- ========================================================================= -->
+        <div id="tab-outline" class="tab-pane">
+          
+          <!-- Certified Green Wax Seal Banner -->
+          <div class="certified-stamp-banner annotated" id="spec-certified-banner">
+            <div class="spec-callout" style="top: -24px; left: 10px;">Approved Certification Banner<br>Wax seal style indicator</div>
+            <div class="stamp-text">
+              <span class="stamp-seal-badge">✓</span>
+              <span>本章大纲已认证 (APPROVED FOR SHOOTING)</span>
+            </div>
+            <button class="re-edit-btn" onclick="alert('Unlock editing loop triggered (setState: outline_certified = false)')">重开编辑</button>
+          </div>
+
+          <!-- Beat Cards list - using unified c-selectable-item styles -->
+          <div class="beats-list">
+            
+            <!-- Beat 1: PREMISE -->
+            <div class="c-beat-card annotated" id="spec-beat-1">
+              <div class="spec-callout" style="top: -24px; left: 10px;">Unified List Item (Read-only verified outline)<br>.c-beat-card | border-left: 3px solid accent-green</div>
+              <div class="beat-card-icon-area">
+                <span class="beat-certified-seal">✓</span>
+              </div>
+              <div class="beat-card-content">
+                <div class="beat-card-header">
+                  <span class="beat-label-chip beat-label-chip--premise">PREMISE</span>
+                  <span class="beat-title-text">核心前提</span>
+                </div>
+                <p class="beat-card-desc">主角必须在风雪埋伏中亲手斩杀刺客，完成对林家过往恩怨的第一步物理切割。</p>
+              </div>
+            </div>
+
+            <!-- Beat 2: CONFLICT -->
+            <div class="c-beat-card">
+              <div class="beat-card-icon-area">
+                <span class="beat-certified-seal">✓</span>
+              </div>
+              <div class="beat-card-content">
+                <div class="beat-card-header">
+                  <span class="beat-label-chip beat-label-chip--conflict">CONFLICT</span>
+                  <span class="beat-title-text">核心矛盾</span>
+                </div>
+                <p class="beat-card-desc">刺客临死前欲用“林家灭门真凶”的惊天秘密换取生路，林江枫在「复仇」与「真相」间心理剧烈拉扯。</p>
+              </div>
+            </div>
+
+            <!-- Beat 3: TURN -->
+            <div class="c-beat-card">
+              <div class="beat-card-icon-area">
+                <span class="beat-certified-seal">✓</span>
+              </div>
+              <div class="beat-card-content">
+                <div class="beat-card-header">
+                  <span class="beat-label-chip beat-label-chip--turn">TURN</span>
+                  <span class="beat-title-text">剧情转折点</span>
+                </div>
+                <p class="beat-card-desc">刺客佯装妥协，突然暴起打出淬毒袖箭。林江枫重伤之下，在生死一线顿悟铁剑剑意第三重「逆水寒」完成反杀。</p>
+              </div>
+            </div>
+
+            <!-- Beat 4: REVEAL -->
+            <div class="c-beat-card">
+              <div class="beat-card-icon-area">
+                <span class="beat-certified-seal">✓</span>
+              </div>
+              <div class="beat-card-content">
+                <div class="beat-card-header">
+                  <span class="beat-label-chip beat-label-chip--reveal">REVEAL</span>
+                  <span class="beat-title-text">线索揭露</span>
+                </div>
+                <p class="beat-card-desc">刺客临死前吐出血红断句，指出真正的灭门祸首可能隐居在朝廷深处的枢密院，悬念直指权力中枢。</p>
+              </div>
+            </div>
+
+            <!-- Beat 5: HOOK -->
+            <div class="c-beat-card">
+              <div class="beat-card-icon-area">
+                <span class="beat-certified-seal">✓</span>
+              </div>
+              <div class="beat-card-content">
+                <div class="beat-card-header">
+                  <span class="beat-label-chip beat-label-chip--hook">HOOK</span>
+                  <span class="beat-title-text">断章钩子</span>
+                </div>
+                <p class="beat-card-desc">林中溪流的冰层突然剧烈断裂，一艘挂着白骨灯笼的小舟顺流无声漂来，断在冰冷的低鸣中。</p>
+              </div>
+            </div>
+
+          </div>
+
+        </div>
+
+
+        <!-- ========================================================================= -->
+        <!-- TAB 2: PIPELINE TAB (SKETCHED LIGHTLY) -->
+        <!-- ========================================================================= -->
+        <div id="tab-pipeline" class="tab-pane" style="display:none;">
+          <div class="pipeline-sketch-wrapper">
+            <h3 style="font-size:14px; font-weight:700; color:var(--text-1); margin-bottom:4px;">电影胶片冲印流水线</h3>
+            <p style="font-size:12px; color:var(--text-3); margin-bottom:12px;">实时监控本章内容在写作状态机引擎中的流转历程。</p>
+
+            <!-- Develop Ribbon Track -->
+            <div class="pipeline-track-ribbon">
+              <div class="pipeline-track-fill"></div>
+              
+              <div class="pipeline-node-circle done" title="Planner State">PL</div>
+              <div class="pipeline-node-circle done" title="Auditor State">AD</div>
+              <div class="pipeline-node-circle active" title="Reconciler State">
+                RC
+                <div class="spin-dot"></div>
+              </div>
+              <div class="pipeline-node-circle" title="Writer State">WT</div>
+            </div>
+
+            <!-- Developing progress print terminal logs -->
+            <div class="pipeline-logs-terminal">
+              <div class="terminal-line">[09:22:15] <span>[PLANNER]</span> Certified outline loaded successfully. (大纲认证通过)</div>
+              <div class="terminal-line">[09:22:18] <span>[AUDITOR]</span> Running local consistency kernel... (连续性审计无异常)</div>
+              <div class="terminal-line">[09:22:21] <span>[RECONCILER]</span> Aligning delta patches onto main reel... (正在缝合补丁至主片轴)</div>
+              <div class="terminal-line" style="color:var(--text-4)">[09:22:24] [WRITER] Waiting for reconciler anchor locks... (等待冲印阶段认领)</div>
+            </div>
+          </div>
+        </div>
+
+
+        <!-- ========================================================================= -->
+        <!-- TAB 3: WRITE TAB (SKETCHED LIGHTLY) -->
+        <!-- ========================================================================= -->
+        <div id="tab-write" class="tab-pane" style="display:none;">
+          <div class="write-sketch-grid">
+            
+            <!-- Left active outline bullets -->
+            <div class="write-left-outline-sidebar">
+              <div style="font-size:10px; font-family:var(--font-mono); color:var(--text-4); margin-bottom:6px">Active Beats</div>
+              <div class="sidebar-bullet active">1. 核心前提：雪地斩杀刺客</div>
+              <div class="sidebar-bullet">2. 核心矛盾：复仇与灭门秘密</div>
+              <div class="sidebar-bullet" style="color:var(--text-4)">3. 剧情转折：濒死悟出逆水寒</div>
+            </div>
+
+            <!-- Right editing screen -->
+            <div class="write-right-prose-monitor">
+              <div class="rec-indicator">
+                <div class="rec-dot"></div>
+                <span>REC / PROSE ENGRAVING (主胶片刻录中)</span>
+              </div>
+
+              <div style="font-size:10px; font-family:var(--font-mono); color:var(--text-4)">Chapter Prose Reel</div>
+              
+              <!-- Mock textarea typing -->
+              <textarea class="mock-prose-textarea" aria-label="chapter prose typing" readonly>大雪落得越发紧了。
+林中的松针承受不住层叠的积雪，沉沉地低垂下去，偶尔咔嚓一声折断，激起满地碎琼。
+
+林江枫按着腰间的冰冷铁剑，在漫天的风雪中停下了脚步。
+前方，一袭黑衣在苍白的世界里格外出众。
+
+“你来了。”黑衣人沙哑地开口，声音被呼啸的北风割得支离破碎。
+林江枫没有回答，只有大江如怒的低吼从远方传来……</textarea>
+            </div>
+
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    function switchTab(tabId) {
+      // Toggle tab button classes
+      document.querySelectorAll('.ledger-tab').forEach(btn => {
+        btn.classList.remove('active');
+      });
+      document.getElementById('tab-btn-' + tabId).classList.add('active');
+
+      // Toggle tab pane display
+      document.querySelectorAll('.tab-pane').forEach(pane => {
+        pane.style.display = 'none';
+      });
+      document.getElementById('tab-' + tabId).style.display = 'block';
+    }
+
+    function toggleSpecs() {
+      const canvas = document.getElementById('main-canvas');
+      const btn = event.currentTarget;
+      if (canvas.classList.contains('specs-enabled')) {
+        canvas.classList.remove('specs-enabled');
+        btn.classList.remove('active');
+      } else {
+        canvas.classList.add('specs-enabled');
+        btn.classList.add('active');
+      }
+    }
+  </script>
+</body>
+</html>
