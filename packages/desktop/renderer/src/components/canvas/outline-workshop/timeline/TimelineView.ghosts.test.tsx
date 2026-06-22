@@ -280,6 +280,41 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
     expect(onOpenReview).toHaveBeenCalledWith('vx')
   })
 
+  it('hides the volume-expand banner while the review panel is open (面板和 banner 互斥)', () => {
+    const items = ['n1', 'n2'].map((id, i) => ({
+      id,
+      kind: 'create' as const,
+      patch: { type: 'chapter', parentId: 'root', title: `新章${i + 2}` },
+      reason: 'r',
+      destructive: false,
+      canApply: true,
+      status: 'pending' as const,
+      dependsOn: [],
+    }))
+    const doc: OutlineDocument = {
+      ...makeDoc(),
+      proposals: {
+        vx: {
+          id: 'vx',
+          status: 'pending',
+          mode: 'volume-expand',
+          baseDocumentVersion: 0,
+          items,
+          usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+          createdAt: now,
+        },
+      },
+    } as OutlineDocument
+    // Panel open (activeProposalId set) → the floating banner must NOT render;
+    // only one of {panel, banner} exists at a time.
+    const { container } = render(
+      <WorkshopProvider>
+        <TimelineView doc={doc} bookId="b1" onOpenReview={vi.fn()} activeProposalId="vx" />
+      </WorkshopProvider>,
+    )
+    expect(container.querySelector('.ow-proposal-banner.review')).toBeNull()
+  })
+
   it('real doc.proposals win over a mock with the same id (dedup)', () => {
     // Real proposals are inserted before mocks in the merge order, so
     // a colliding id renders the real one and drops the fixture.

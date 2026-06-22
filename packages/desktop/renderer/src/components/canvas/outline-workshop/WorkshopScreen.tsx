@@ -827,6 +827,7 @@ function WorkshopContent({
             bookId={bookId}
             onReload={reload}
             onOpenReview={handleOpenReview}
+            activeProposalId={activeProposalId}
             addChapterRunning={chapterRunning}
             volumeRunningId={volumeRunningId}
             {...(handleRequestPurge ? { onPurgeChapter: handleRequestPurge } : {})}

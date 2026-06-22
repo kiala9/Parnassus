@@ -85,6 +85,12 @@ interface TimelineViewProps {
    */
   readonly onOpenReview?: (proposalId: string) => void
   /**
+   * The proposal id the StagedReviewPanel is currently open for (owned by
+   * WorkshopScreen). When set, the floating review banner is suppressed —
+   * panel and banner are mutually exclusive (only one shows at a time).
+   */
+  readonly activeProposalId?: string | null
+  /**
    * Trash button on each 已起纲 chapter card → asks the parent
    * (WorkshopScreen) to open the purge confirm for that chapter. Optional
    * so timeline tests can render without the purge harness; absent → the
@@ -167,6 +173,7 @@ export function TimelineView({
   volumeRunningLabel,
   onAbort,
   onOpenReview,
+  activeProposalId,
   onPurgeChapter,
   confirmDiscard,
   useMockProposals = false,
@@ -329,7 +336,11 @@ export function TimelineView({
   const vxProposal = volumeExpandProposals[0]
   return (
     <div className="ow-tl-wrap">
-      {vxProposal &&
+      {/* Panel and banner are mutually exclusive: while the StagedReviewPanel
+          is open (activeProposalId set, incl. its auto-open on a new proposal),
+          suppress the floating review banner. It returns once the panel is
+          closed, as the re-entry to review. */}
+      {vxProposal && !activeProposalId &&
         (() => {
           const p = vxProposal
           const count = p.items.filter((i) => i.kind === 'create').length
