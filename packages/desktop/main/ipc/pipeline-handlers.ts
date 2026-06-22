@@ -27,6 +27,7 @@ import {
   computeReplacementRatio,
   continuityIssueToAuditIssue,
   convertPlannerOutputToPlan,
+  deriveChapterNumberProbe,
   discoverOutlinePlan,
   findByPipelineChapter,
   foldUsageEvents,
@@ -40,6 +41,7 @@ import {
   synthesizeTargetedAudit,
   setActivePlan,
   setPlanDerivedVersion,
+  updateNode,
   writeApprovedSummariesToOutline,
   type FactUsageEvent,
 } from '@muses/writing-core'
@@ -275,6 +277,86 @@ export function detectStagedSource(
   return { source: 'none' }
 }
 
+type GeneratePlanTargetResult =
+  | { outcome: 'resolved'; node: OutlineDocument['nodes'][string]; target: number }
+  | { outcome: 'needs-pipeline-chapter' }
+  | { outcome: 'chapter-conflict' }
+  | { outcome: 'chapter-mismatch' }
+
+function resolveGeneratePlanTarget(doc: OutlineDocument, nodeId: string): GeneratePlanTargetResult {
+  const node = doc.nodes[nodeId]
+  if (!node || node.type !== 'chapter') {
+    return { outcome: 'chapter-mismatch' }
+  }
+
+  const target = node.pipelineChapter
+  if (target !== undefined) {
+    return { outcome: 'resolved', node, target }
+  }
+
+  const probe = deriveChapterNumberProbe(doc, nodeId)
+  if (probe.conflict) {
+    return { outcome: 'chapter-conflict' }
+  }
+  if (probe.confidence !== 'high' || probe.candidate === undefined) {
+    return { outcome: 'needs-pipeline-chapter' }
+  }
+
+  const occupied = findByPipelineChapter(doc, probe.candidate)
+  if (occupied && occupied.id !== nodeId) {
+    return { outcome: 'chapter-conflict' }
+  }
+
+  return { outcome: 'resolved', node, target: probe.candidate }
+}
+
+function safeBackfillPipelineChapter(
+  doc: OutlineDocument,
+  nodeId: string,
+  target: number,
+): { outcome: 'applied'; doc: OutlineDocument; node: OutlineDocument['nodes'][string] } | { outcome: 'chapter-conflict' } {
+  const node = doc.nodes[nodeId]
+  if (!node || node.type !== 'chapter') {
+    return { outcome: 'chapter-conflict' }
+  }
+  if (node.pipelineChapter === target) {
+    return { outcome: 'applied', doc, node }
+  }
+  if (node.pipelineChapter !== undefined && node.pipelineChapter !== target) {
+    return { outcome: 'chapter-conflict' }
+  }
+
+  try {
+    const backfilled = updateNode(doc, nodeId, { pipelineChapter: target })
+    const backfilledNode = backfilled.nodes[nodeId]
+    if (!backfilledNode || backfilledNode.type !== 'chapter') {
+      return { outcome: 'chapter-conflict' }
+    }
+    return { outcome: 'applied', doc: backfilled, node: backfilledNode }
+  } catch {
+    return { outcome: 'chapter-conflict' }
+  }
+}
+
+function revalidateGeneratePlanTarget(
+  doc: OutlineDocument,
+  nodeId: string,
+  target: number,
+): { outcome: 'applied'; node: OutlineDocument['nodes'][string] } | { outcome: 'chapter-conflict' } | { outcome: 'chapter-mismatch' } {
+  const node = doc.nodes[nodeId]
+  if (!node || node.type !== 'chapter') {
+    return { outcome: 'chapter-mismatch' }
+  }
+  if (node.pipelineChapter !== undefined && node.pipelineChapter !== target) {
+    return { outcome: 'chapter-conflict' }
+  }
+  const occupied = findByPipelineChapter(doc, target)
+  if (occupied && occupied.id !== nodeId) {
+    return { outcome: 'chapter-conflict' }
+  }
+  return { outcome: 'applied', node }
+}
+
 export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
   return async function generatePlan(input: GeneratePlanRequest): Promise<GeneratePlanResponse> {
     return runGeneratePlanForBook(input.bookId, async () => {
@@ -289,24 +371,32 @@ export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
       }
 
       const doc0 = await deps.loadDoc(input.bookId)
-      const node = findByPipelineChapter(doc0, input.chapter)
-      if (!node || node.type !== 'chapter') {
-        return { outcome: 'chapter-mismatch' }
+      const target0 = resolveGeneratePlanTarget(doc0, input.nodeId)
+      if (target0.outcome !== 'resolved') {
+        return { outcome: target0.outcome }
       }
-      const nodeVersion = node.version
+      const { target } = target0
+      const plannerBackfill = safeBackfillPipelineChapter(doc0, input.nodeId, target)
+      if (plannerBackfill.outcome === 'chapter-conflict') {
+        return { outcome: 'chapter-conflict' }
+      }
+      const nodeVersion = plannerBackfill.node.version
 
       let planInput: NonNullable<GeneratePlanRequest['pregenerated']>
       if (input.pregenerated) {
-        planInput = input.pregenerated
+        planInput = {
+          ...input.pregenerated,
+          nodeId: input.nodeId,
+        }
       } else {
         const readModel = buildNarrativeReadModel({
           state,
           codexEntries: current.codexStore?.list() ?? [],
-          outlineDocument: doc0,
+          outlineDocument: plannerBackfill.doc,
         })
         const plannerInput = buildPlannerInput(
           state,
-          input.chapter,
+          target,
           {
             ...(input.brief !== undefined ? { brief: input.brief } : {}),
             ...(typeof current.summary.chapterWordCount === 'number' && current.summary.chapterWordCount > 0
@@ -319,12 +409,12 @@ export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
           agent: 'planner',
           stage: 'planning',
           input: plannerInput,
-          chapter: input.chapter,
+          chapter: target,
         }) as PlannerOutput
-        if (out.frontmatter.chapter !== input.chapter) {
+        if (out.frontmatter.chapter !== target) {
           return { outcome: 'chapter-mismatch' }
         }
-        planInput = convertPlannerOutputToPlan(out, node.id, nodeVersion, {
+        planInput = convertPlannerOutputToPlan(out, input.nodeId, nodeVersion, {
           ...(input.brief !== undefined ? { brief: input.brief } : {}),
           ...(state.worldClock.currentChapter !== undefined
             ? { createdAtChapter: state.worldClock.currentChapter }
@@ -337,19 +427,34 @@ export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
         return { outcome: 'stale-base', plan: planInput, currentVersion: doc1.version }
       }
 
-      const node1 = findByPipelineChapter(doc1, input.chapter)
-      if (!node1 || node1.type !== 'chapter' || node1.id !== planInput.nodeId) {
-        return { outcome: 'chapter-mismatch' }
+      const target1 = resolveGeneratePlanTarget(doc1, input.nodeId)
+      if (target1.outcome !== 'resolved') {
+        return { outcome: target1.outcome }
+      }
+      if (target1.target !== target) {
+        return { outcome: 'chapter-conflict' }
+      }
+      const revalidated = revalidateGeneratePlanTarget(doc1, input.nodeId, target)
+      if (revalidated.outcome !== 'applied') {
+        return { outcome: revalidated.outcome }
+      }
+      const commitBackfill = safeBackfillPipelineChapter(doc1, input.nodeId, target)
+      if (commitBackfill.outcome === 'chapter-conflict') {
+        return { outcome: 'chapter-conflict' }
       }
 
-      const planIdsBefore = new Set(Object.keys(doc1.plans))
-      const added = addPlan(doc1, node1.id, planInput)
+      const planIdsBefore = new Set(Object.keys(commitBackfill.doc.plans))
+      const normalizedPlanInput = {
+        ...planInput,
+        nodeId: input.nodeId,
+      }
+      const added = addPlan(commitBackfill.doc, input.nodeId, normalizedPlanInput)
       const planId = Object.keys(added.plans).find((candidate) => !planIdsBefore.has(candidate))
       if (!planId) {
         return { outcome: 'chapter-mismatch' }
       }
-      const activated = setActivePlan(added, node1.id, planId)
-      const aligned = setPlanDerivedVersion(activated, planId, activated.nodes[node1.id]!.version)
+      const activated = setActivePlan(added, input.nodeId, planId)
+      const aligned = setPlanDerivedVersion(activated, planId, activated.nodes[input.nodeId]!.version)
       const saved = await deps.persist(aligned)
       return { outcome: 'applied', doc: saved }
     })

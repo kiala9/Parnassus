@@ -1052,7 +1052,8 @@ export interface IpcRequest {
   'outline:readSnapshot': { bookId: string; nodeId: string; snapshotVersion: number }
   'outline:generate-plan': {
     bookId: string
-    chapter: number
+    nodeId: string
+    chapter?: number
     baseVersion: number
     brief?: string
     pregenerated?: OutlineNodePlanInput
@@ -1260,6 +1261,8 @@ export interface IpcResponse {
     | { outcome: 'stale-base'; plan: OutlineNodePlanInput; currentVersion: number }
     | { outcome: 'no-active-book' }
     | { outcome: 'needs-book-bible' }
+    | { outcome: 'needs-pipeline-chapter' }
+    | { outcome: 'chapter-conflict' }
     | { outcome: 'chapter-mismatch' }
 
   // P8-2 S4: Codex CRUD + seed + integrity
