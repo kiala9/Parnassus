@@ -1,0 +1,204 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { render, cleanup, fireEvent, act, waitFor } from '@testing-library/react'
+import { ChapterPanel } from './ChapterPanel.js'
+import { WorkshopProvider } from '../workshop-context.js'
+import type {
+  OutlineDocument,
+  OutlineNode,
+  OutlineNodePlan,
+} from '@muses/writing-contracts'
+
+type SynopsisShape = OutlineNode['synopsis']
+
+// T6 — execution-plan generation entry in the Pipeline tab:
+// generate / regenerate(抽卡), stale badge, and the version-conflict
+// (stale-base) 用这份/重抽 prompt. Plan generation goes through the
+// new outline.generatePlan IPC bridge (lulu T1-5 data layer).
+
+const now = '2026-01-01T00:00:00Z'
+
+function synopsis(reviewState: SynopsisShape['reviewState']): SynopsisShape {
+  return {
+    synopsisTemplate: 'chapter-default',
+    summary: '',
+    beats: [],
+    constraints: { mustInclude: [], mustAvoid: [] },
+    reviewState,
+  } as SynopsisShape
+}
+
+function makeChapter(overrides: Partial<OutlineNode> = {}): OutlineNode {
+  return {
+    id: 'ch-1',
+    type: 'chapter',
+    version: 0,
+    title: 'Chapter One',
+    synopsis: synopsis('certified'),
+    contentStatus: 'planned',
+    provenance: { source: 'human' },
+    children: [],
+    pipelineChapter: 2,
+    wordCount: 0,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  } as OutlineNode
+}
+
+function makePlan(overrides: Partial<OutlineNodePlan> = {}): OutlineNodePlan {
+  return {
+    id: 'plan-1',
+    nodeId: 'ch-1',
+    memo: '冷开场→系统弹窗→现场勘查',
+    goal: '排查系统误报',
+    threadRefs: [],
+    status: 'approved',
+    derivedFromNodeVersion: 0,
+    resolvedCodexSnapshot: {},
+    usedContext: {
+      bibleSections: [],
+      codexEntryIds: [],
+      neighborNodes: [],
+      chapterSummaries: [],
+    },
+    source: 'planner',
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  } as OutlineNodePlan
+}
+
+function makeDoc(node: OutlineNode, plans: Record<string, OutlineNodePlan>): OutlineDocument {
+  return {
+    schemaVersion: 1,
+    bookId: 'b1',
+    version: 7,
+    rootId: 'root',
+    nodes: {
+      root: {
+        id: 'root',
+        type: 'book',
+        version: 0,
+        title: 'Book',
+        synopsis: synopsis('human_draft'),
+        contentStatus: 'planned',
+        provenance: { source: 'human' },
+        children: [node.id],
+        wordCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      } as OutlineNode,
+      [node.id]: node,
+    },
+    plans,
+    certifications: {},
+    proposals: {},
+    transactionJournals: {},
+    proposalImpacts: {},
+    codexLinks: {},
+    synopsisTemplates: {},
+    createdAt: now,
+    updatedAt: now,
+  } as OutlineDocument
+}
+
+let generatePlan: ReturnType<typeof vi.fn>
+
+beforeEach(() => {
+  generatePlan = vi.fn().mockResolvedValue({ outcome: 'applied', doc: {} })
+  ;(window as unknown as { muses: unknown }).muses = {
+    outline: {
+      updateSynopsis: vi.fn().mockResolvedValue(undefined),
+      certify: vi.fn().mockResolvedValue(undefined),
+      markStale: vi.fn().mockResolvedValue(undefined),
+      generatePlan,
+    },
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  delete (window as unknown as { muses?: unknown }).muses
+})
+
+function renderPanel(node: OutlineNode, plans: Record<string, OutlineNodePlan> = {}) {
+  const doc = makeDoc(node, plans)
+  const utils = render(
+    <WorkshopProvider>
+      <ChapterPanel
+        node={node}
+        doc={doc}
+        bookId="b1"
+        x={400}
+        top={100}
+        cardHeight={110}
+        stageWidth={2000}
+        onClose={() => {}}
+      />
+    </WorkshopProvider>,
+  )
+  // switch to the Pipeline tab
+  const pipelineTab = Array.from(utils.container.querySelectorAll('button[role="tab"]')).find(
+    (b) => b.textContent === 'Pipeline',
+  ) as HTMLButtonElement
+  act(() => {
+    fireEvent.click(pipelineTab)
+  })
+  return utils
+}
+
+function findButton(container: HTMLElement, text: string): HTMLButtonElement | undefined {
+  return Array.from(container.querySelectorAll('button')).find((b) =>
+    b.textContent?.includes(text),
+  )
+}
+
+describe('ChapterPanel — Pipeline tab plan generation (T6)', () => {
+  it('shows the 生成执行计划 button when certified and no plan', () => {
+    const { container } = renderPanel(makeChapter())
+    expect(findButton(container, '生成执行计划')).toBeDefined()
+  })
+
+  it('shows a certify-first hint (no generate button) when uncertified and no plan', () => {
+    const { container } = renderPanel(makeChapter({ synopsis: synopsis('human_draft') }))
+    expect(findButton(container, '生成执行计划')).toBeUndefined()
+    expect(container.textContent).toContain('需先认证大纲')
+  })
+
+  it('calls generatePlan with doc.version as baseVersion and disables the button while busy', () => {
+    generatePlan.mockReturnValue(new Promise(() => {})) // never resolves -> stays busy
+    const { container } = renderPanel(makeChapter())
+    const btn = findButton(container, '生成执行计划')!
+    act(() => {
+      fireEvent.click(btn)
+    })
+    expect(generatePlan).toHaveBeenCalledWith(
+      expect.objectContaining({ bookId: 'b1', chapter: 2, baseVersion: 7 }),
+    )
+    expect(findButton(container, '生成执行计划')!.disabled).toBe(true)
+  })
+
+  it('offers 用这份 / 重抽 on a stale-base outcome', async () => {
+    generatePlan.mockResolvedValue({
+      outcome: 'stale-base',
+      plan: { nodeId: 'ch-1', goal: 'g' },
+      currentVersion: 9,
+    })
+    const { container } = renderPanel(makeChapter())
+    await act(async () => {
+      fireEvent.click(findButton(container, '生成执行计划')!)
+    })
+    await waitFor(() => expect(container.textContent).toContain('大纲在生成期间变了'))
+    expect(findButton(container, '用这份')).toBeDefined()
+    expect(findButton(container, '重抽')).toBeDefined()
+  })
+
+  it('marks the plan 可能过时 when derivedFromNodeVersion < node.version', () => {
+    const node = makeChapter({ version: 8, activePlanId: 'plan-1' })
+    const { container } = renderPanel(node, {
+      'plan-1': makePlan({ derivedFromNodeVersion: 5, status: 'approved' }),
+    })
+    expect(container.textContent).toContain('可能过时')
+  })
+})

@@ -1,10 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Beat, OutlineDocument, OutlineNode } from '@muses/writing-contracts'
+import type { IpcRequest, IpcResponse } from '../../../../../../shared/ipc-contract.js'
 import { useWorkshop } from '../workshop-context.js'
 import { BeatEditor } from './BeatEditor.js'
 import { CertificationBar } from './CertificationBar.js'
+import { IconSparkle, IconLock, IconRetry } from '../../../icons.js'
 
 type PanelTab = 'outline' | 'pipeline' | 'write'
+
+type GeneratePlanInput = IpcRequest['outline:generate-plan']
+type GeneratePlanResponse = IpcResponse['outline:generate-plan']
+type StaleBaseResult = Extract<GeneratePlanResponse, { outcome: 'stale-base' }>
+
+function genErrorCopy(
+  outcome: 'no-active-book' | 'needs-book-bible' | 'chapter-mismatch',
+): string {
+  switch (outcome) {
+    case 'no-active-book':
+      return '请先打开这本书再生成执行计划。'
+    case 'needs-book-bible':
+      return '请先完成设定（Book Bible）再生成执行计划。'
+    case 'chapter-mismatch':
+      return '章节信息已变化，请刷新后重试。'
+  }
+}
 
 interface ChapterPanelProps {
   readonly node: OutlineNode
@@ -23,7 +42,6 @@ interface ChapterPanelProps {
    */
   readonly onReload?: () => Promise<void>
   readonly onOpenEditor?: () => void
-  readonly onStartPipeline?: () => void
 }
 
 interface OutlineBridge {
@@ -35,6 +53,7 @@ interface OutlineBridge {
     synopsisPatch: unknown
     expectedVersion: number
   }): Promise<unknown>
+  generatePlan(input: GeneratePlanInput): Promise<GeneratePlanResponse>
 }
 
 function getOutlineBridge(): OutlineBridge | undefined {
@@ -58,12 +77,14 @@ export function ChapterPanel({
   onClose,
   onReload,
   onOpenEditor,
-  onStartPipeline,
 }: ChapterPanelProps) {
   const { state, dispatch } = useWorkshop()
   const [tab, setTab] = useState<PanelTab>('outline')
   const [saving, setSaving] = useState(false)
   const [conflict, setConflict] = useState<string | null>(null)
+  const [genBusy, setGenBusy] = useState(false)
+  const [genError, setGenError] = useState<string | null>(null)
+  const [staleBase, setStaleBase] = useState<StaleBaseResult | null>(null)
   const closeBtnRef = useRef<HTMLButtonElement | null>(null)
 
   const editBuffer = state.editBuffers.get(node.id) ?? null
@@ -184,7 +205,37 @@ export function ChapterPanel({
   }
 
   const activePlan = node.activePlanId ? doc.plans[node.activePlanId] : undefined
-  const planReady = activePlan && activePlan.status === 'approved' && isCertified
+  const isStale =
+    !!activePlan &&
+    (activePlan.status === 'stale' || activePlan.derivedFromNodeVersion < node.version)
+
+  const runGenerate = async (
+    pregenerated?: GeneratePlanInput['pregenerated'],
+    baseVersion: number = doc.version,
+  ) => {
+    if (!bridge || node.pipelineChapter === undefined) return
+    setGenBusy(true)
+    setGenError(null)
+    try {
+      const res = await bridge.generatePlan({
+        bookId,
+        chapter: node.pipelineChapter,
+        baseVersion,
+        ...(pregenerated ? { pregenerated } : {}),
+      })
+      if (res.outcome === 'stale-base') {
+        setStaleBase(res)
+      } else if (res.outcome === 'applied') {
+        setStaleBase(null)
+      } else {
+        setGenError(genErrorCopy(res.outcome))
+      }
+    } catch (err) {
+      setGenError(err instanceof Error ? err.message : '生成失败，请重试。')
+    } finally {
+      setGenBusy(false)
+    }
+  }
 
   // sumi merge-gate fix #2: when the chapter already has prose
   // (drafted/revised/completed), make it explicit that editing
@@ -328,31 +379,104 @@ export function ChapterPanel({
 
       {tab === 'pipeline' && (
         <div className="ow-panel-body">
-          {activePlan ? (
-            <>
-              <div className="ow-panel-body-text" style={{ fontWeight: 500, marginBottom: 6 }}>
-                计划状态：{activePlan.status}
+          {staleBase ? (
+            <div className="ow-plan-conflict" role="alert">
+              <div className="ow-plan-conflict-text">
+                大纲在生成期间变了。这份计划基于改动前的大纲。
               </div>
-              <div className="ow-panel-body-text">{activePlan.goal || '—'}</div>
-              {planReady && onStartPipeline && (
+              <div className="ow-plan-conflict-actions">
                 <button
                   type="button"
                   className="ow-cert-btn primary"
-                  style={{ marginTop: 10 }}
-                  onClick={onStartPipeline}
+                  disabled={genBusy}
+                  onClick={() => {
+                    void runGenerate(staleBase.plan, staleBase.currentVersion)
+                  }}
                 >
-                  启动 Pipeline
+                  用这份
                 </button>
-              )}
-              {!isCertified && (
-                <div className="ow-cert-gate" style={{ marginTop: 10 }}>
-                  需先认证大纲方可启动
+                <button
+                  type="button"
+                  className="ow-cert-btn"
+                  disabled={genBusy}
+                  onClick={() => {
+                    void runGenerate(undefined, staleBase.currentVersion)
+                  }}
+                >
+                  重抽
+                </button>
+              </div>
+            </div>
+          ) : activePlan ? (
+            <div className="ow-plan-card">
+              <div className="ow-plan-card-head">
+                <span className="ow-plan-card-title">执行计划</span>
+                <span className={`ow-plan-status${isStale ? ' stale' : ''}`}>
+                  {isStale ? '可能过时' : 'approved'}
+                </span>
+              </div>
+              {activePlan.goal && (
+                <div className="ow-plan-row">
+                  <span className="ow-plan-key">goal</span>
+                  <span className="ow-plan-val">{activePlan.goal}</span>
                 </div>
               )}
-            </>
+              {activePlan.threadRefs.length > 0 && (
+                <div className="ow-plan-row">
+                  <span className="ow-plan-key">线索</span>
+                  <span className="ow-plan-val">{activePlan.threadRefs.join(' · ')}</span>
+                </div>
+              )}
+              {activePlan.wordBudget !== undefined && (
+                <div className="ow-plan-row">
+                  <span className="ow-plan-key">字数</span>
+                  <span className="ow-plan-val">{activePlan.wordBudget}</span>
+                </div>
+              )}
+              {activePlan.memo && (
+                <div className="ow-plan-row">
+                  <span className="ow-plan-key">memo</span>
+                  <span className="ow-plan-val">{activePlan.memo}</span>
+                </div>
+              )}
+              <div className="ow-plan-foot">
+                <button
+                  type="button"
+                  className="ow-plan-reroll"
+                  disabled={genBusy}
+                  onClick={() => {
+                    void runGenerate()
+                  }}
+                >
+                  <IconRetry size={13} /> {isStale ? '重新抽卡（大纲已更新）' : '重新抽卡'}
+                </button>
+              </div>
+            </div>
+          ) : isCertified ? (
+            <div className="ow-plan-empty">
+              <div className="ow-plan-empty-title">还没落实执行计划</div>
+              <div className="ow-plan-empty-desc">
+                让 Planner 把本章大纲落实成可执行计划；不满意可以重抽。
+              </div>
+              <button
+                type="button"
+                className="ow-cert-btn primary ow-plan-gen-btn"
+                disabled={genBusy}
+                onClick={() => {
+                  void runGenerate()
+                }}
+              >
+                <IconSparkle size={14} /> 生成执行计划
+              </button>
+            </div>
           ) : (
-            <div className="ow-panel-body-text">
-              暂无执行计划。认证大纲后可由 Planner 生成。
+            <div className="ow-plan-lock">
+              <IconLock size={14} /> 需先认证大纲，才能生成执行计划
+            </div>
+          )}
+          {genError && (
+            <div className="ow-plan-error" role="alert">
+              {genError}
             </div>
           )}
         </div>
