@@ -1287,6 +1287,23 @@
    resolved (accept / 全部拒绝 in the review panel). */
 .ow-add-pill:disabled { cursor: not-allowed; }
 .ow-add-node:hover .ow-add-pill:disabled { opacity: 0.45; }
+
+.ow-add-node.blocked .ow-add-core,
+.ow-add-node.blocked:hover .ow-add-core {
+  background: color-mix(in srgb, var(--ow-status-warning) 8%, var(--color-panel));
+  border-color: color-mix(in srgb, var(--ow-status-warning) 30%, var(--border-default));
+  color: color-mix(in srgb, var(--ow-status-warning) 60%, var(--text-3));
+  box-shadow: 0 0 0 5px var(--color-app);
+  transform: none;
+  cursor: not-allowed;
+}
+.ow-add-node.blocked .ow-add-pill {
+  border-color: color-mix(in srgb, var(--ow-status-warning) 30%, var(--border-default));
+  color: color-mix(in srgb, var(--ow-status-warning) 80%, var(--text-2));
+}
+.ow-add-node.blocked:hover .ow-add-pill:disabled {
+  opacity: 0.85;
+}
 /* Hover bridges: fill the gap between the + node and each pill so the cursor
    never leaves .ow-add-node:hover while travelling toward a pill (without a
    bridge the pill vanishes mid-move). The pseudo belongs to the pill, so it
