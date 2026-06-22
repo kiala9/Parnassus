@@ -196,4 +196,98 @@ describe('OutlinerRunProvider', () => {
       h.fireComplete({ runId: 'run-1', bookId: 'b1', proposalId: 'p1' })
     })
   })
+
+  it('exposes pendingProposals from doc', async () => {
+    const docWithProposal = {
+      schemaVersion: 1,
+      bookId: 'b1',
+      version: 1,
+      rootId: 'root',
+      nodes: {
+        root: {
+          id: 'root',
+          type: 'book',
+          children: [],
+          title: '',
+          synopsis: {
+            synopsisTemplate: 'book-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          wordCount: 0,
+          createdAt: '',
+          updatedAt: '',
+        },
+      },
+      plans: {},
+      certifications: {},
+      transactionJournals: {},
+      proposalImpacts: {},
+      codexLinks: {},
+      synopsisTemplates: {},
+      proposals: {
+        p1: {
+          id: 'p1',
+          status: 'pending',
+          mode: 'volume-expand',
+          baseDocumentVersion: 0,
+          items: [],
+          usedContext: {},
+          createdAt: '2026-06-22T00:00:00Z',
+        },
+        p2: {
+          id: 'p2',
+          status: 'resolved',
+          resolution: 'accepted',
+          mode: 'chapter-create',
+          baseDocumentVersion: 0,
+          items: [],
+          usedContext: {},
+          createdAt: '2026-06-22T00:00:00Z',
+        },
+      },
+    }
+    setupWindow()
+    ;(window as unknown as { muses: { outline: { load: unknown } } }).muses.outline.load = vi
+      .fn()
+      .mockResolvedValue(docWithProposal)
+    const { result } = renderHook(() => useOutlinerRunCtx(), { wrapper: wrapper('b1') })
+    await waitFor(() => {
+      expect(result.current.pendingProposals).toHaveLength(1)
+    })
+    expect(result.current.pendingProposals[0]!.id).toBe('p1')
+  })
+
+  it('requestOpenProposal sets pendingOpenProposalId; clearPendingOpenProposal resets it', () => {
+    setupWindow()
+    const { result } = renderHook(() => useOutlinerRunCtx(), { wrapper: wrapper('b1') })
+    expect(result.current.pendingOpenProposalId).toBe(null)
+    act(() => {
+      result.current.requestOpenProposal('p1')
+    })
+    expect(result.current.pendingOpenProposalId).toBe('p1')
+    act(() => {
+      result.current.clearPendingOpenProposal()
+    })
+    expect(result.current.pendingOpenProposalId).toBe(null)
+  })
+
+  it('bookId switch clears pendingOpenProposalId (render-time reset)', () => {
+    setupWindow()
+    const { Wrapper, bookIdRef } = makeDynamicWrapper()
+    const { result, rerender } = renderHook(() => useOutlinerRunCtx(), {
+      wrapper: Wrapper,
+    })
+    act(() => {
+      result.current.requestOpenProposal('p1')
+    })
+    expect(result.current.pendingOpenProposalId).toBe('p1')
+    bookIdRef.current = 'b2'
+    rerender()
+    expect(result.current.pendingOpenProposalId).toBe(null)
+  })
 })
