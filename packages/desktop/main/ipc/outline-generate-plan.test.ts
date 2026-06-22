@@ -95,7 +95,7 @@ function makeDeps(overrides: Record<string, unknown> = {}) {
   });
   return {
     current: {
-      summary: { bookId: "book-1" },
+      summary: { bookId: "book-1", chapterWordCount: 5200 },
       pipeline: {
         runtimeState,
         dispatchStandalone,
@@ -134,6 +134,19 @@ describe("outline:generate-plan handler", () => {
     const res = await handler({ bookId: "book-1", chapter: 2, baseVersion: 10 });
 
     expect(res.outcome).toBe("no-active-book");
+  });
+
+  it("passes the active book chapterWordCount to the planner input", async () => {
+    const deps = makeDeps();
+    const handler = makeHandler(deps);
+
+    await handler({ bookId: "book-1", chapter: 2, baseVersion: 10 });
+
+    expect(deps.current.pipeline.dispatchStandalone).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ wordBudget: 5200 }),
+      }),
+    );
   });
 
   it("rejects when book bible is missing", async () => {

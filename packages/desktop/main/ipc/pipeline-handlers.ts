@@ -208,7 +208,7 @@ interface PipelineHandlerDependencies {
 
 interface GeneratePlanDeps {
   readonly current?: {
-    readonly summary: { readonly bookId: string }
+    readonly summary: { readonly bookId: string; readonly chapterWordCount?: number }
     readonly pipeline: {
       runtimeState(): RuntimeState
       dispatchStandalone(input: {
@@ -258,6 +258,9 @@ export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
         input.chapter,
         {
           ...(input.brief !== undefined ? { brief: input.brief } : {}),
+          ...(typeof current.summary.chapterWordCount === 'number' && current.summary.chapterWordCount > 0
+            ? { wordBudget: current.summary.chapterWordCount }
+            : {}),
         },
         readModel,
       ) as PlannerInput
