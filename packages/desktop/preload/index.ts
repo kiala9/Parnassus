@@ -739,6 +739,10 @@ const api = {
       ipcRenderer.invoke('outline:update-plan-status', input),
     markStale: (input: { bookId: string; nodeId: string; expectedVersion: number }) =>
       ipcRenderer.invoke('outline:mark-stale', input),
+    generatePlan: (
+      input: IpcRequest['outline:generate-plan'],
+    ): Promise<IpcResponse['outline:generate-plan']> =>
+      ipcRenderer.invoke('outline:generate-plan', input),
     chapterPreviews: (input: IpcRequest['outline:chapter-previews']) =>
       ipcRenderer.invoke('outline:chapter-previews', input) as Promise<
         IpcResponse['outline:chapter-previews']
