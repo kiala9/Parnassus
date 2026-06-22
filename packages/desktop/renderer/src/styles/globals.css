@@ -4983,8 +4983,145 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font: 400 12px var(--font-sans);
   color: var(--text-4);
 }
+/* NC multi-type hub (ship②): section grouping + item rows + actions.
+   Real component classes (NotificationCenterHub.tsx) — continuity + outline
+   proposals both render through this structure. */
+.ncp-section {
+  display: flex;
+  flex-direction: column;
+}
+.ncp-section-label {
+  font: 600 10px var(--font-mono);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-4);
+  padding: 5px 8px 4px;
+}
 .ncp-item {
   margin: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 8px;
+  border-radius: var(--r-sm);
+}
+.ncp-item:hover {
+  background: var(--surface-hover-subtle);
+}
+.ncp-item + .ncp-item {
+  border-top: 1px solid var(--border-subtle);
+}
+.ncp-item-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+}
+.ncp-item-icon {
+  flex-shrink: 0;
+  display: flex;
+  color: var(--brand);
+  margin-top: 1px;
+}
+.ncp-item-custom {
+  flex: 1;
+  min-width: 0;
+}
+.ncp-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.ncp-item-title {
+  font: 600 13px var(--font-sans);
+  color: var(--text-1);
+}
+.ncp-item-desc {
+  font: 400 11.5px/1.5 var(--font-sans);
+  color: var(--text-3);
+}
+.ncp-item-badges {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+.ncp-badge {
+  font: 600 9.5px var(--font-mono);
+  letter-spacing: 0.02em;
+  line-height: 1.5;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-default);
+}
+.ncp-badge-neutral {
+  color: var(--text-3);
+  border-color: var(--border-default);
+  background: var(--surface-hover);
+}
+.ncp-badge-warn {
+  color: var(--ow-status-warning);
+  border-color: color-mix(in srgb, var(--ow-status-warning) 32%, transparent);
+  background: color-mix(in srgb, var(--ow-status-warning) 12%, transparent);
+}
+.ncp-badge-danger {
+  color: var(--accent-red);
+  border-color: color-mix(in srgb, var(--accent-red) 30%, transparent);
+  background: color-mix(in srgb, var(--accent-red) 10%, transparent);
+}
+.ncp-item-error {
+  font: 400 11px var(--font-sans);
+  color: var(--accent-red);
+  margin-top: 5px;
+}
+.ncp-item-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+  align-items: center;
+}
+.ow-ncp-action-primary,
+.ow-ncp-action-ghost {
+  font: 600 11.5px var(--font-sans);
+  padding: 5px 11px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid;
+  transition:
+    background var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out),
+    border-color var(--t-fast) var(--ease-out);
+}
+.ow-ncp-action-primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+.ow-ncp-action-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand) 86%, #000);
+  border-color: color-mix(in srgb, var(--brand) 86%, #000);
+}
+.ow-ncp-action-ghost {
+  background: transparent;
+  border-color: var(--border-default);
+  color: var(--text-3);
+}
+.ow-ncp-action-ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+.ow-ncp-action-primary:disabled,
+.ow-ncp-action-ghost:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* tx-boards — Ship B board strip shell */
