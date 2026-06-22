@@ -107,6 +107,7 @@ h1{font:600 27px/1.15 var(--font-serif);color:var(--text-1)}
 
 .syn{padding:13px 20px 14px;font:400 12.5px/1.7 var(--font-serif);color:var(--text-2);border-top:1px solid var(--border-subtle);background:#211a17}
 .foot{display:flex;align-items:center;gap:9px;padding:11px 15px;border-top:1px solid var(--border-subtle)}
+.card.clicked .foot { display: none !important; }
 .cap{display:inline-flex;align-items:center;gap:5px;font:600 10px var(--font-mono);color:var(--text-2);border:1px solid var(--border-default);background:var(--surface-hover);border-radius:var(--r-pill);padding:4px 10px}
 .cap b{color:var(--text-1)}
 .rate{display:inline-flex;align-items:center;gap:3px;color:var(--gold);font:700 12px var(--font-sans)}
@@ -524,10 +525,6 @@ h1{font:600 27px/1.15 var(--font-serif);color:var(--text-1)}
 
       <!-- IN-PLACE ONCLICK DRAWER (Card 1) -->
       <div class="onclick-drawer" onclick="event.stopPropagation()">
-        <div class="drawer-header">
-          <span class="drawer-title">第二章 · 生产台账</span>
-          <button class="drawer-close-cross" onclick="closeDrawer('chapter2', event)" title="Close details">✕</button>
-        </div>
 
         <div class="drawer-tabs-strip">
           <button class="tab-btn active" id="tab-chapter2-outline" onclick="switchDrawerTab('chapter2', 'outline')">大纲 Outline</button>
@@ -630,10 +627,6 @@ h1{font:600 27px/1.15 var(--font-serif);color:var(--text-1)}
 
       <!-- IN-PLACE ONCLICK DRAWER (Card 2) -->
       <div class="onclick-drawer" onclick="event.stopPropagation()">
-        <div class="drawer-header">
-          <span class="drawer-title">第三章 · 生产台账</span>
-          <button class="drawer-close-cross" onclick="closeDrawer('chapter3', event)" title="Close details">✕</button>
-        </div>
 
         <div class="drawer-tabs-strip">
           <button class="tab-btn active" id="tab-chapter3-outline" onclick="switchDrawerTab('chapter3', 'outline')">大纲 Outline</button>
@@ -746,10 +739,6 @@ h1{font:600 27px/1.15 var(--font-serif);color:var(--text-1)}
 
       <!-- IN-PLACE ONCLICK DRAWER (Card 3) -->
       <div class="onclick-drawer" onclick="event.stopPropagation()">
-        <div class="drawer-header">
-          <span class="drawer-title">第四章 · 生产台账</span>
-          <button class="drawer-close-cross" onclick="closeDrawer('chapter4', event)" title="Close details">✕</button>
-        </div>
 
         <div class="drawer-tabs-strip">
           <button class="tab-btn active" id="tab-chapter4-outline" onclick="switchDrawerTab('chapter4', 'outline')">大纲 Outline</button>
@@ -838,8 +827,9 @@ h1{font:600 27px/1.15 var(--font-serif);color:var(--text-1)}
   function handleCardClick(chapterId, event) {
     const card = document.getElementById('card-' + chapterId);
     
-    // If clicking on active/already-clicked card or its details, do nothing to prevent collapse
+    // If clicking on active/already-clicked card, toggle it closed
     if (card.classList.contains('clicked')) {
+      card.classList.remove('clicked');
       return;
     }
 
