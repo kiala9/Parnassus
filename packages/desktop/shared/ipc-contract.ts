@@ -852,6 +852,7 @@ export interface IpcRequest {
     chapter: number
     tag?: ChapterTagLite
     modelOverride?: ModelOverrideKey
+    ignorePlan?: boolean
   }
   'pipeline:resolve-revise-gate': {
     runId: string

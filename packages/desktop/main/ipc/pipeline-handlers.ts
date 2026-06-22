@@ -72,6 +72,7 @@ import type {
   RiskBrief,
   StatePatchProposal,
   StagedAction,
+  StagedOutline,
   StoryConflictWarning,
 } from '@muses/writing-contracts'
 import type {
@@ -223,6 +224,33 @@ interface GeneratePlanDeps {
   loadDoc(bookId: string): Promise<OutlineDocument>
   persist(doc: OutlineDocument): Promise<OutlineDocument>
   needsBookBible?(state: RuntimeState): boolean
+}
+
+interface StagedSource {
+  readonly source: 'runtime' | 'persisted' | 'none'
+  readonly staged?: StagedOutline
+  readonly outlinePlan?: NonNullable<ReturnType<typeof discoverOutlinePlan>>
+}
+
+export function detectStagedSource(
+  input: Pick<BeginFullRunInput, 'chapter' | 'ignorePlan'>,
+  state: RuntimeState,
+  doc?: OutlineDocument,
+): StagedSource {
+  const runtimeStaged = state.stagedOutlines?.find((outline) =>
+    outline.chapter === input.chapter && outline.status === 'staged')
+  if (runtimeStaged) {
+    return { source: 'runtime', staged: runtimeStaged }
+  }
+
+  const outlinePlan = !input.ignorePlan && doc
+    ? discoverOutlinePlan(doc, input.chapter)
+    : undefined
+  if (outlinePlan) {
+    return { source: 'persisted', staged: outlinePlan.staged, outlinePlan }
+  }
+
+  return { source: 'none' }
 }
 
 export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
@@ -3753,10 +3781,6 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    let staged = !resume
-      ? pipeline.runtimeState().stagedOutlines?.find((outline) =>
-          outline.chapter === input.chapter && outline.status === 'staged')
-      : undefined
     const outlineDocForReadModel = await loadOutlineBridgeDocument(
       dependencies.outlineHandlers,
       summary.bookId,
@@ -3765,12 +3789,11 @@ export async function runFullChapter(
     callPipelineSync(() => {
       pipeline.setOutlineDocument(outlineDocForReadModel)
     })
-    const outlinePlan = !resume && !staged && outlineDocForReadModel
-      ? discoverOutlinePlan(outlineDocForReadModel, input.chapter)
-      : undefined
-    if (!staged && outlinePlan) {
-      staged = outlinePlan.staged
-    }
+    const stagedSource: StagedSource = !resume
+      ? detectStagedSource(input, pipeline.runtimeState(), outlineDocForReadModel)
+      : { source: 'none' }
+    const staged = stagedSource.staged
+    const outlinePlan = stagedSource.outlinePlan
 
     if (resume) {
       callPipelineSync(() => {
@@ -3821,7 +3844,7 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    const runPlanning = shouldRun('planning') && !staged
+    const runPlanning = shouldRun('planning') && stagedSource.source === 'none'
     const plannerOutput: PlannerOutput = runPlanning
       ? await callPipeline(
           () => {
