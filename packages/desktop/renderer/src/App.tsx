@@ -391,7 +391,8 @@ function AppContent() {
               chapter,
               tag,
               metadata?: ChatMessageMetadata,
-            ) => void begin(chapter, tag, metadata)}
+              opts?: { ignorePlan?: boolean },
+            ) => void begin(chapter, tag, metadata, opts)}
             runInFlight={runInFlight}
             runningChapter={runState.chapter}
             stagedRuns={stagedRuns}
