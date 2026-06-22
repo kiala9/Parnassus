@@ -1,19 +1,37 @@
-import { useEffect, useState } from 'react'
-import { IconTrending, IconX } from '../icons'
+import { useEffect, useMemo, useState } from 'react'
+import { IconX } from '../icons'
 import { useContinuityNotifications } from '../../hooks/use-continuity-notifications'
+import { useOutlinerRunCtx } from './outline-workshop/OutlinerRunContext.js'
+import { NotificationCenterHub } from './notifications/NotificationCenterHub.js'
+import {
+  NOTIFICATION_TYPE_HANDLERS,
+  type NotificationActionContext,
+  type NotificationItem,
+} from './notifications/notification-types.js'
+import type {
+  ContinuityIntervalSuggestion,
+  OutlinerProposal,
+} from '@muses/writing-contracts'
 
 export interface NotificationCenterPanelProps {
   onClose: () => void
+  onOpenWorkshop: () => void
 }
 
-export function NotificationCenterPanel({ onClose }: NotificationCenterPanelProps) {
+export function NotificationCenterPanel({
+  onClose,
+  onOpenWorkshop,
+}: NotificationCenterPanelProps) {
   const {
     pendingIntervalSuggestions,
     pendingCount,
-    resolvingSuggestionId,
     resolveIntervalSuggestion,
   } = useContinuityNotifications()
-  const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null)
+  const { pendingProposals, requestOpenProposal } = useOutlinerRunCtx()
+  const [message, setMessage] = useState<{
+    text: string
+    type: 'success' | 'error'
+  } | null>(null)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -21,7 +39,10 @@ export function NotificationCenterPanel({ onClose }: NotificationCenterPanelProp
     }
     const onClick = (e: MouseEvent) => {
       const target = e.target as Element | null
-      if (!target?.closest('.notification-center-popover') && !target?.closest('.util-btn-pipeline')) {
+      if (
+        !target?.closest('.notification-center-popover') &&
+        !target?.closest('.util-btn-pipeline')
+      ) {
         onClose()
       }
     }
@@ -33,23 +54,58 @@ export function NotificationCenterPanel({ onClose }: NotificationCenterPanelProp
     }
   }, [onClose])
 
-  const handleResolve = async (
-    suggestionId: string,
-    action: 'accept' | 'dismiss',
-  ) => {
-    const suggestion = pendingIntervalSuggestions.find((item) => item.id === suggestionId)
-    if (!suggestion) return
-    setMessage(null)
-    try {
-      await resolveIntervalSuggestion(suggestion, action)
-      if (action === 'accept') {
-        setMessage({ text: '已为本书调大审计间隔', type: 'success' })
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      setMessage({ text: `建议处理失败: ${msg}`, type: 'error' })
-    }
+  // Build the action context that handlers read from (halo Q1/a — registry
+  // is the single insertion point, NC builds ctx once, all handlers use it).
+  const actionContext: NotificationActionContext = useMemo(
+    () => ({
+      resolveIntervalSuggestion: async (
+        suggestion: ContinuityIntervalSuggestion,
+        action: 'accept' | 'dismiss',
+      ) => {
+        setMessage(null)
+        try {
+          await resolveIntervalSuggestion(suggestion, action)
+          if (action === 'accept') {
+            setMessage({ text: '已为本书调大审计间隔', type: 'success' })
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e)
+          setMessage({ text: `建议处理失败: ${msg}`, type: 'error' })
+        }
+      },
+      requestOpenProposal,
+      onOpenWorkshop,
+    }),
+    [resolveIntervalSuggestion, requestOpenProposal, onOpenWorkshop],
+  )
+
+  // Aggregate all notification items: continuity + outline proposals.
+  const items = useMemo<NotificationItem[]>(() => {
+    const continuityItems: NotificationItem[] = pendingIntervalSuggestions.map(
+      (s) => ({
+        id: s.id,
+        kind: 'continuity-interval-suggestion',
+        createdAt: s.createdAt,
+        data: s,
+      }),
+    )
+    const outlineItems: NotificationItem[] = pendingProposals.map(
+      (p: OutlinerProposal) => ({
+        id: `prop-${p.id}`,
+        kind: 'outline-proposal',
+        createdAt: p.createdAt,
+        data: p,
+      }),
+    )
+    return [...outlineItems, ...continuityItems]
+  }, [pendingIntervalSuggestions, pendingProposals])
+
+  const handleActionError = (_item: NotificationItem, _actionId: string, err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err)
+    setMessage({ text: `操作失败: ${msg}`, type: 'error' })
   }
+
+  const totalCount = items.length
 
   return (
     <div
@@ -61,7 +117,7 @@ export function NotificationCenterPanel({ onClose }: NotificationCenterPanelProp
         <div className="ncp-head-titles">
           <div className="ncp-head-title">通知中心</div>
           <div className="ncp-head-sub">
-            {pendingCount > 0 ? `${pendingCount} 条待处理` : '暂无待处理通知'}
+            {totalCount > 0 ? `${totalCount} 条待处理` : '暂无待处理通知'}
           </div>
         </div>
         <button
@@ -75,43 +131,12 @@ export function NotificationCenterPanel({ onClose }: NotificationCenterPanelProp
       </header>
 
       <div className="ncp-body">
-        {pendingIntervalSuggestions.length === 0 ? (
-          <p className="ncp-empty">暂无通知</p>
-        ) : (
-          pendingIntervalSuggestions.map((suggestion) => (
-            <div key={suggestion.id} className="cag-interval-suggestion ncp-item">
-              <div className="cag-interval-suggestion-main">
-                <IconTrending size={14} aria-hidden="true" className="cag-interval-suggestion-icon" />
-                <div className="cag-interval-suggestion-text">
-                  <span className="cag-interval-suggestion-title">
-                    本书连续 {suggestion.triggerPasses} 次通过连续性审计
-                  </span>
-                  <span className="cag-interval-suggestion-desc">
-                    可将本书审计间隔从 {suggestion.currentIntervalChapters} 章调至 {suggestion.suggestedIntervalChapters} 章，减少长上下文审计消耗。
-                  </span>
-                </div>
-              </div>
-              <div className="cag-interval-suggestion-actions">
-                <button
-                  type="button"
-                  className="settings-btn-primary"
-                  disabled={resolvingSuggestionId === suggestion.id}
-                  onClick={() => void handleResolve(suggestion.id, 'accept')}
-                >
-                  允许
-                </button>
-                <button
-                  type="button"
-                  className="settings-btn-ghost"
-                  disabled={resolvingSuggestionId === suggestion.id}
-                  onClick={() => void handleResolve(suggestion.id, 'dismiss')}
-                >
-                  忽略
-                </button>
-              </div>
-            </div>
-          ))
-        )}
+        <NotificationCenterHub
+          items={items}
+          handlers={NOTIFICATION_TYPE_HANDLERS}
+          actionContext={actionContext}
+          onActionError={handleActionError}
+        />
 
         {message && (
           <div className={`cag-toast ${message.type}`} role="status" aria-live="polite">

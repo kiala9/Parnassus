@@ -45,6 +45,9 @@ export interface CanvasViewProps {
   onAdopt: (session: Session) => void
   stagedRuns?: ReadonlyArray<StagedChapterRun>
   onTakeoverStagedRun?: (chapter: number) => void
+  outlineWorkshopOpen: boolean
+  onOpenOutlineWorkshop: () => void
+  onCloseOutlineWorkshop: () => void
 }
 
 export function CanvasView({
@@ -65,6 +68,9 @@ export function CanvasView({
   onAdopt,
   stagedRuns,
   onTakeoverStagedRun,
+  outlineWorkshopOpen,
+  onOpenOutlineWorkshop,
+  onCloseOutlineWorkshop,
 }: CanvasViewProps) {
   const { current } = useBook()
   const hasBookBible = current?.hasBookBible === true
@@ -80,10 +86,8 @@ export function CanvasView({
   // button flips this to true; ArchitectWorkshop's "返回写作" button (via
   // onClose) flips it back to false.
   const [workshopReopened, setWorkshopReopened] = useState(false)
-  // P8-1: outline-workshop overlay. Decoupled from ArchitectWorkshop —
-  // opens only when bookBible is already final. Resets on book switch
-  // so a stale "open" state from book A doesn't bleed into book B.
-  const [outlineWorkshopOpen, setOutlineWorkshopOpen] = useState(false)
+  // outlineWorkshopOpen is now owned by App (hoisted) so the
+  // NotificationCenterPanel can trigger it. CanvasView reads it as a prop.
   const [codexOpen, setCodexOpen] = useState(false)
   // Pipeline safety valve: when the user tries to begin a chapter whose
   // outline node is not yet certified, surface a modal instead of
@@ -109,9 +113,9 @@ export function CanvasView({
   }, [workshopReopened, chapter1Started])
   useEffect(() => {
     setWorkshopReopened(false)
-    setOutlineWorkshopOpen(false)
+    onCloseOutlineWorkshop()
     setCodexOpen(false)
-  }, [current?.bookId])
+  }, [current?.bookId, onCloseOutlineWorkshop])
 
   const handleRewind = async (messageId: string) => {
     const target = sessionState.session?.messages.find(
@@ -287,7 +291,7 @@ export function CanvasView({
           runningChapter={runningChapter}
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
-          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          onOpenOutlineWorkshop={onOpenOutlineWorkshop}
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -324,7 +328,7 @@ export function CanvasView({
           runningChapter={runningChapter}
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
-          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          onOpenOutlineWorkshop={onOpenOutlineWorkshop}
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -337,13 +341,13 @@ export function CanvasView({
           bookTitle={current.bookTitle}
           genre={current.genre}
           hasStoryFrame={hasBookBible}
-          onClose={() => setOutlineWorkshopOpen(false)}
+          onClose={onCloseOutlineWorkshop}
           onNavigateArchitect={() => {
             // The "参考积累" advisory chip takes the author back into
             // the Architect Workshop so they can finish (or revise)
             // the bookBible. Close the outline overlay first so the
             // CanvasView ArchitectWorkshop conditional takes over.
-            setOutlineWorkshopOpen(false)
+            onCloseOutlineWorkshop()
             setWorkshopReopened(true)
           }}
         />
@@ -367,7 +371,7 @@ export function CanvasView({
           runningChapter={runningChapter}
           hasBookBible={hasBookBible}
           onReopenWorkshop={() => setWorkshopReopened(true)}
-          onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+          onOpenOutlineWorkshop={onOpenOutlineWorkshop}
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
@@ -394,7 +398,7 @@ export function CanvasView({
         runningChapter={runningChapter}
         hasBookBible={hasBookBible}
         onReopenWorkshop={() => setWorkshopReopened(true)}
-        onOpenOutlineWorkshop={() => setOutlineWorkshopOpen(true)}
+        onOpenOutlineWorkshop={onOpenOutlineWorkshop}
         onOpenCodex={openCodex}
         {...(stagedRuns !== undefined ? { stagedRuns } : {})}
         {...(onTakeoverStagedRun !== undefined

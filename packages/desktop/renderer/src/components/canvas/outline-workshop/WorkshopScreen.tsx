@@ -88,7 +88,7 @@ function WorkshopContent({
   // survives CanvasView's early-return unmount when the user switches to
   // another canvas view mid-run. WorkshopScreen reads it via context instead
   // of owning its own useOutlinerRun instance + activeRunRef.
-  const { outlinerRun, activeRun: activeRunFromCtx, setActiveRun } = useOutlinerRunCtx()
+  const { outlinerRun, activeRun: activeRunFromCtx, setActiveRun, pendingOpenProposalId, clearPendingOpenProposal } = useOutlinerRunCtx()
 
   // Which proposal StagedReviewPanel is open for. Set by ghost click
   // (onOpenReview) or auto-opened on cold-start completion (N3).
@@ -169,6 +169,21 @@ function WorkshopContent({
       setActiveProposalId(newest.id)
     }
   }, [doc])
+
+  // ship②: consume pendingOpenProposalId from OutlinerRunProvider. When the
+  // NC「审查→」action fires, it calls requestOpenProposal(id) → provider sets
+  // pendingOpenProposalId → this effect fires → open the StagedReviewPanel
+  // for that proposal. seenPendingIdsRef.add prevents the auto-open effect
+  // above from re-opening the same proposal (double-trigger guard). Clear
+  // immediately so a resolved proposal id doesn't linger.
+  useEffect(() => {
+    if (!pendingOpenProposalId) return
+    setActiveProposalId(pendingOpenProposalId)
+    if (seenPendingIdsRef.current) {
+      seenPendingIdsRef.current.add(pendingOpenProposalId)
+    }
+    clearPendingOpenProposal()
+  }, [pendingOpenProposalId, setActiveProposalId, clearPendingOpenProposal])
 
   // Navigation targets are derived from the OutlineDocument tree
   // structure (root.children → volumes → chapters), not from

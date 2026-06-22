@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppTitleBar } from './components/titlebar/AppTitleBar'
 import { ProviderBadge } from './components/titlebar/ProviderBadge'
 import { SidebarContent } from './components/sidebar/SidebarContent'
@@ -86,6 +86,17 @@ function AppContent() {
   const [drawerVisible, setDrawerVisible] = useState(false)
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false)
   const [routingOpen, setRoutingOpen] = useState(false)
+  // outlineWorkshopOpen hoisted from CanvasView so App can trigger it from
+  // the NotificationCenterPanel's onOpenWorkshop callback (NC「审查→」opens
+  // the workshop to review the proposal).
+  const [outlineWorkshopOpen, setOutlineWorkshopOpen] = useState(false)
+
+  // Stable identity handlers — CanvasView's bookId-reset effect depends on
+  // onCloseOutlineWorkshop. If these were inline arrows (new identity each
+  // render), the effect would fire on every App re-render and close the
+  // workshop instantly after the user opens it.
+  const handleOpenOutlineWorkshop = useCallback(() => setOutlineWorkshopOpen(true), [])
+  const handleCloseOutlineWorkshop = useCallback(() => setOutlineWorkshopOpen(false), [])
 
   const peekTimer = useRef<number | null>(null)
 
@@ -390,7 +401,16 @@ function AppContent() {
             onOpenSettings={() => openSettings()}
             noActiveSessionProps={noActiveSessionProps}
             onAdopt={(session) => setAdoptingSession(session)}
+            outlineWorkshopOpen={outlineWorkshopOpen}
+            onOpenOutlineWorkshop={handleOpenOutlineWorkshop}
+            onCloseOutlineWorkshop={handleCloseOutlineWorkshop}
           />
+          {notificationCenterOpen && showPipelineNotifications && (
+            <NotificationCenterPanel
+              onClose={() => setNotificationCenterOpen(false)}
+              onOpenWorkshop={handleOpenOutlineWorkshop}
+            />
+          )}
         </OutlinerRunProvider>
       )}
       <RightSidebar activeSessionId={activeTabId} />
@@ -447,9 +467,6 @@ function AppContent() {
           onRevokeStoryConflict={(warningId) => void revokeStoryConflict(warningId)}
           rewrittenConflicts={rewrittenConflicts}
         />
-      )}
-      {notificationCenterOpen && showPipelineNotifications && (
-        <NotificationCenterPanel onClose={() => setNotificationCenterOpen(false)} />
       )}
       {routingOpen && (
         <RoutingOverlayPanel onClose={() => setRoutingOpen(false)} />

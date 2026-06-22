@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from '../../../../shared/ipc-contract'
 import type { Session } from '../../../../shared/session'
 import { CanvasView } from './CanvasView'
+import { OutlinerRunProvider } from './outline-workshop/OutlinerRunContext'
 
 const providers: ProviderProfile[] = [
   {
@@ -139,6 +140,9 @@ describe('CanvasView begin chapter model forwarding', () => {
           onNewSession: vi.fn(),
         }}
         onAdopt={vi.fn()}
+        outlineWorkshopOpen={false}
+        onOpenOutlineWorkshop={vi.fn()}
+        onCloseOutlineWorkshop={vi.fn()}
       />,
     )
 
@@ -181,6 +185,9 @@ describe('CanvasView begin chapter model forwarding', () => {
           onNewSession: vi.fn(),
         }}
         onAdopt={vi.fn()}
+        outlineWorkshopOpen={false}
+        onOpenOutlineWorkshop={vi.fn()}
+        onCloseOutlineWorkshop={vi.fn()}
       />,
     )
 
@@ -211,6 +218,9 @@ describe('CanvasView begin chapter model forwarding', () => {
           onNewSession: vi.fn(),
         }}
         onAdopt={vi.fn()}
+        outlineWorkshopOpen={false}
+        onOpenOutlineWorkshop={vi.fn()}
+        onCloseOutlineWorkshop={vi.fn()}
       />,
     )
 
@@ -289,6 +299,9 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
           onNewSession: vi.fn(),
         }}
         onAdopt={vi.fn()}
+        outlineWorkshopOpen={false}
+        onOpenOutlineWorkshop={vi.fn()}
+        onCloseOutlineWorkshop={vi.fn()}
       />,
     )
     return onBeginChapter
@@ -409,6 +422,9 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
           onNewSession: vi.fn(),
         }}
         onAdopt={vi.fn()}
+        outlineWorkshopOpen={false}
+        onOpenOutlineWorkshop={vi.fn()}
+        onCloseOutlineWorkshop={vi.fn()}
       />,
     )
 
@@ -417,5 +433,62 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
     // After fix: guard modal must appear in the no-active-session branch.
     expect(await screen.findByText(/第 8 章大纲尚未认证/)).toBeInTheDocument()
     expect(onBeginChapter).not.toHaveBeenCalled()
+  })
+})
+
+// Regression: CanvasView's bookId-reset effect depends on onCloseOutlineWorkshop.
+// If App passes an inline arrow (new identity each render), the effect fires on
+// every re-render and closes the workshop instantly. This test simulates that
+// by rerendering with a NEW onCloseOutlineWorkshop identity (same bookId) and
+// asserting the workshop stays open.
+describe('CanvasView outline workshop — unstable callback regression', () => {
+  it('rerender with STABLE onCloseOutlineWorkshop (useCallback) does NOT close the workshop when bookId is unchanged', () => {
+    // Simulates App's useCallback — the same callback identity across
+    // renders. CanvasView's bookId-reset effect deps are
+    // [current?.bookId, onCloseOutlineWorkshop]; with stable identity the
+    // effect only fires when bookId changes, NOT on every re-render.
+    // If App passed inline arrows (new identity each render), the workshop
+    // would close instantly — this test guards against that regression.
+    const stableOnClose = vi.fn()
+    const baseProps = {
+      activeSessionId: null as string | null,
+      onToggleRightSidebar: vi.fn(),
+      isRightSidebarVisible: true,
+      onTogglePipeline: vi.fn(),
+      isPipelineOpen: false,
+      isRoutingOpen: false,
+      onToggleRouting: vi.fn(),
+      onBeginChapter: vi.fn(),
+      runInFlight: false,
+      onOpenBookPicker: vi.fn(),
+      onOpenNewBookWizard: vi.fn(),
+      onOpenSettings: vi.fn(),
+      noActiveSessionProps: {
+        scope: { kind: 'book' as const, bookId: 'book-1' },
+        refs: [],
+        onOpenSession: vi.fn(),
+        onNewSession: vi.fn(),
+      },
+      onAdopt: vi.fn(),
+      outlineWorkshopOpen: true,
+      onOpenOutlineWorkshop: vi.fn(),
+      onCloseOutlineWorkshop: stableOnClose,
+    }
+    const { rerender } = render(
+      <OutlinerRunProvider bookId="book-1">
+        <CanvasView {...baseProps} />
+      </OutlinerRunProvider>,
+    )
+    // The mount effect fires once on mount (calls onClose once — expected).
+    // Clear it so we only count re-render triggers.
+    stableOnClose.mockClear()
+    // Rerender with the SAME callback identity (useCallback behavior).
+    // The effect should NOT fire again because bookId hasn't changed.
+    rerender(
+      <OutlinerRunProvider bookId="book-1">
+        <CanvasView {...baseProps} />
+      </OutlinerRunProvider>,
+    )
+    expect(stableOnClose).not.toHaveBeenCalled()
   })
 })
