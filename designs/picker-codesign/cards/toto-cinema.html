@@ -2,13 +2,13 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <title>Parnassus Card Overhaul — Toto's Cinema Cinematic Spec</title>
+  <title>Parnassus Moviola & Storyboard Console — Toto's Cinema Spec</title>
   <style>
-    /* ─── Parnassus Core Dark Tokens & Cinema Customizations ─── */
+    /* ─── Parnassus Core Dark Tokens ─── */
     :root {
       --color-rail:        #181311;
       --color-sidebar:     #241f1c;
-      --color-app:         #1c1917;
+      --color-app:         #0f0d0c; /* Extra dark darkened theater background */
       --color-panel:       #2a2220;
       --color-panel-muted: #342d2a;
       
@@ -38,15 +38,20 @@
       --r-xl:   16px;
       --r-pill: 999px;
 
+      --t-fast: 120ms;
+      --t-base: 180ms;
+      --t-slow: 240ms;
+      --ease:     cubic-bezier(0.4, 0, 0.2, 1);
+
       /* Cinema Theme Specific Extensions */
-      --cinema-gold:       #ffc107; /* Allowed IMDb gold accent */
+      --cinema-gold:       #ffc107; /* IMDb gold accent */
       --cinema-celluloid:  #14100e;
       --cinema-overlay:    rgba(15, 11, 10, 0.88);
-      --cinema-glow:       0 0 16px rgba(225, 112, 104, 0.18);
-      --shadow-cinema:     0 12px 36px rgba(0, 0, 0, 0.65);
+      --cinema-glow:       0 0 20px rgba(225, 112, 104, 0.22);
+      --shadow-cinema:     0 20px 48px rgba(0, 0, 0, 0.75);
     }
 
-    /* Standard Reset & Cinematic Space styling */
+    /* Standard Reset */
     * {
       box-sizing: border-box;
       margin: 0;
@@ -54,20 +59,82 @@
     }
 
     body {
-      background-color: #0f0d0c; /* Extra dark darkened theater background */
+      background-color: #070605; /* Black theatre background */
       color: var(--text-2);
       font-family: 'IBM Plex Sans', -apple-system, sans-serif;
-      padding: 40px;
       min-height: 100vh;
-      overflow-x: hidden;
+      overflow: hidden;
       position: relative;
+    }
+
+    /* 🎬 Top & Bottom Heavy Letterbox Bars */
+    .moviola-letterbox-top {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 64px;
+      background: #000;
+      border-bottom: 1px solid var(--border);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 40px;
+    }
+
+    .moviola-letterbox-bottom {
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      height: 72px;
+      background: #000;
+      border-top: 1px solid var(--border);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 40px;
+    }
+
+    .moviola-meta-left {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--brand);
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      font-weight: bold;
+    }
+
+    .moviola-meta-right {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-4);
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+    }
+
+    .moviola-meta-right span {
+      color: var(--text-3);
+    }
+
+    /* 📡 Conical Projector Lens Light Beam */
+    .projector-lens-cone {
+      position: fixed;
+      top: 64px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 500px;
+      height: calc(100vh - 136px);
+      background: radial-gradient(ellipse at top, rgba(255, 193, 7, 0.08) 0%, transparent 70%);
+      pointer-events: none;
+      z-index: 5;
+      mix-blend-mode: screen;
+      transition: opacity 0.3s ease;
     }
 
     /* Projector flickering overlay animation */
     @keyframes projector-flicker {
-      0% { opacity: 0.98; }
+      0% { opacity: 0.96; }
       50% { opacity: 1; }
-      100% { opacity: 0.97; }
+      100% { opacity: 0.95; }
     }
     .projector-flicker-active {
       animation: projector-flicker 0.15s infinite;
@@ -79,114 +146,169 @@
       position: fixed;
       inset: 0;
       pointer-events: none;
-      background: radial-gradient(circle, transparent 40%, rgba(20, 10, 0, 0.18)),
-                  rgba(251, 191, 36, 0.035);
+      background: radial-gradient(circle, transparent 40%, rgba(20, 10, 0, 0.22)),
+                  rgba(251, 191, 36, 0.04);
       z-index: 1000;
       mix-blend-mode: color-burn;
     }
 
-    header {
-      max-width: 1200px;
-      margin: 0 auto 30px auto;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 24px;
+    /* ✂️ Central Playhead Splicer Line (Neon Red indicator) */
+    .central-playhead-line {
+      position: fixed;
+      top: 64px;
+      bottom: 72px;
+      left: 50%;
+      width: 2px;
+      background: #ff3333;
+      box-shadow: 0 0 12px #ff3333, 0 0 4px #ff3333;
+      z-index: 15;
+      pointer-events: none;
+      transform: translateX(-50%);
+    }
+
+    .playhead-label {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #ff3333;
+      color: #000;
+      font-size: 8px;
+      font-family: var(--font-mono);
+      font-weight: 900;
+      padding: 1px 5px;
+      border-radius: 2px;
+      letter-spacing: 0.5px;
+    }
+
+    /* 🎛️ Spinner Jog-Dial Reel */
+    .moviola-jog-wrapper {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .moviola-jog-dial {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: radial-gradient(circle, #3a322f 20%, #1c1513 100%);
+      border: 2px solid #544945;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.5), inset 0 1px 2px rgba(255,255,255,0.1);
+      position: relative;
+      transition: transform 0.1s linear;
+    }
+
+    .moviola-jog-dial::before {
+      content: '';
+      position: absolute;
+      top: 4px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #ffc107;
+      box-shadow: 0 0 6px #ffc107;
+    }
+
+    .moviola-jog-dial::after {
+      content: '';
+      position: absolute;
+      inset: 12px;
+      border-radius: 50%;
+      border: 1px dashed rgba(255,255,255,0.15);
+    }
+
+    /* 🎞️ Horizontal Continuous Filmstrip Ribbon */
+    .moviola-viewport {
+      position: absolute;
+      top: 64px;
+      bottom: 72px;
+      left: 0; right: 0;
+      overflow-x: auto;
+      overflow-y: hidden;
+      display: flex;
+      align-items: center;
+      padding: 0 calc(50vw - 220px); /* Centers cards perfectly when scrolled */
+      scroll-behavior: smooth;
+      z-index: 10;
+    }
+
+    /* Hide standard scrollbars for a clean edit desk look */
+    .moviola-viewport::-webkit-scrollbar {
+      display: none;
+    }
+    .moviola-viewport {
+      -ms-overflow-style: none;  /* IE and Edge */
+      scrollbar-width: none;  /* Firefox */
+    }
+
+    .filmstrip-track {
+      display: flex;
+      align-items: center;
+      gap: 120px; /* Massive breathing room between films */
+      padding: 40px 0;
+    }
+
+    /* Card Wrapper on the Film Ribbon */
+    .film-cell-wrapper {
+      flex: 0 0 440px; /* Perfect widescreen edit sizing */
+      position: relative;
+      transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+    }
+
+    /* SPROCKET BELTS ON EACH CELL */
+    .cell-sprocket-belt {
+      background: #0d0a09;
+      height: 20px;
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      border-bottom: 1px solid #1c1917;
+      padding: 0 10px;
       position: relative;
     }
-
-    .badge-premium {
-      background: linear-gradient(135deg, var(--cinema-gold), #b45309);
-      color: #000;
-      font-size: 10px;
-      font-weight: 800;
-      text-transform: uppercase;
-      padding: 3px 8px;
-      border-radius: var(--r-xs);
-      letter-spacing: 1px;
-      display: inline-block;
-      margin-bottom: 8px;
+    .cell-sprocket-belt-bottom {
+      border-bottom: none;
+      border-top: 1px solid #1c1917;
     }
 
-    h1 {
-      color: var(--text-1);
-      font-size: 28px;
-      font-weight: 700;
-      letter-spacing: -0.5px;
-      margin-bottom: 6px;
-    }
-
-    header p {
-      color: var(--text-3);
-      font-size: 14px;
-      line-height: 1.5;
-    }
-
-    /* ─── Cinema Controls Panel ─── */
-    .cinema-controls {
-      background: var(--color-sidebar);
-      border: 1px solid var(--border);
-      border-radius: var(--r-md);
-      padding: 16px 20px;
-      margin: 0 auto 40px auto;
-      max-width: 1200px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      box-shadow: var(--shadow-sm);
-    }
-
-    .control-group {
-      display: flex;
-      gap: 16px;
-    }
-
-    .btn-toggle {
-      background: var(--color-panel);
-      border: 1px solid var(--border-default);
-      color: var(--text-2);
-      padding: 8px 16px;
-      border-radius: var(--r-sm);
-      cursor: pointer;
-      font-size: 13px;
-      font-weight: 500;
-      transition: all var(--t-fast) var(--ease);
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .btn-toggle:hover {
-      background: var(--color-panel-muted);
-      border-color: var(--brand);
-      color: var(--text-1);
-    }
-
-    .btn-toggle.active {
-      background: var(--brand-soft);
-      border-color: var(--brand);
-      color: var(--brand-hover);
-      box-shadow: var(--cinema-glow);
-    }
-
-    .indicator-dot {
-      width: 8px;
+    .cell-sprocket-hole {
+      width: 12px;
       height: 8px;
-      border-radius: 50%;
-      background: var(--text-4);
-      display: inline-block;
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 1px;
+      box-shadow: inset 0 2px 4px rgba(0,0,0,0.85);
+      transition: background var(--t-fast) var(--ease);
     }
 
-    .active .indicator-dot {
-      background: var(--brand);
-      box-shadow: 0 0 8px var(--brand);
+    .film-cell-wrapper:hover .cell-sprocket-hole {
+      background: rgba(255, 255, 255, 0.14);
     }
 
-    /* ─── Grid of Representative Cards ─── */
-    .cards-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
-      gap: 40px;
-      max-width: 1200px;
-      margin: 0 auto;
+    .film-cell-content {
+      background: var(--cinema-celluloid);
+      border: 1px solid var(--border);
+      border-top: none;
+      border-bottom: none;
+      padding: 24px;
+      position: relative;
+      min-height: 280px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: all var(--t-base) var(--ease);
+    }
+
+    /* Active Spotlighting Effect when a card is in the center */
+    .film-cell-wrapper.active-focus {
+      transform: scale(1.04);
+      z-index: 15;
+    }
+    .film-cell-wrapper.active-focus .film-cell-content {
+      border-color: var(--brand);
+      box-shadow: var(--cinema-glow), var(--shadow-cinema);
     }
 
     /* ─── Spec Annotations Toggle Style ─── */
@@ -205,6 +327,7 @@
       pointer-events: none;
       box-shadow: 0 4px 12px rgba(0,0,0,0.3);
       line-height: 1.3;
+      width: max-content;
     }
 
     .specs-enabled .spec-callout {
@@ -218,76 +341,29 @@
 
 
     /* ========================================================================= */
-    /* 1. REPRESENTATIVE CARD: Chapter Card (Landscape Movie Poster Frame) */
+    /* 1. Chapter Card (Wide Title Screen Frame) */
     /* ========================================================================= */
-    .chapter-card-cinema {
-      background: linear-gradient(180deg, var(--cinema-celluloid) 0%, var(--color-panel) 100%);
-      border: 1px solid var(--border);
-      border-radius: var(--r-lg);
-      padding: 0;
-      overflow: hidden;
-      position: relative;
-      box-shadow: var(--shadow-cinema);
-      transition: all var(--t-base) var(--ease);
-    }
-
-    .chapter-card-cinema:hover {
-      transform: translateY(-4px);
-      border-color: var(--brand);
-      box-shadow: var(--cinema-glow), var(--shadow-cinema);
-    }
-
-    /* Wide Aspect Ratio Landscape Frame with movie style background image */
     .cinema-banner-frame {
       width: 100%;
-      height: 180px;
-      background: radial-gradient(circle at center, rgba(225, 112, 104, 0.15) 0%, rgba(0,0,0,0.85) 100%),
-                  repeating-linear-gradient(45deg, rgba(255,255,255,0.01) 0px, rgba(255,255,255,0.01) 2px, transparent 2px, transparent 10px);
+      height: 140px;
+      background: radial-gradient(circle at center, rgba(225, 112, 104, 0.12) 0%, rgba(0,0,0,0.85) 100%);
       position: relative;
-      border-bottom: 1px dashed var(--border-default);
+      border: 1px solid var(--border);
+      border-radius: var(--r-md);
       display: flex;
       flex-direction: column;
       justify-content: flex-end;
-      padding: 20px;
+      padding: 16px;
       overflow: hidden;
-    }
-
-    .cinema-banner-frame::before {
-      content: 'SCENE 01';
-      position: absolute;
-      top: 12px;
-      left: 12px;
-      background: rgba(0,0,0,0.6);
-      border: 1px solid var(--border);
-      font-size: 9px;
-      font-family: var(--font-mono);
-      color: var(--brand);
-      padding: 2px 6px;
-      border-radius: var(--r-xs);
-      letter-spacing: 1px;
-    }
-
-    /* Projector Light Ray Effect on hover */
-    .cinema-banner-frame::after {
-      content: '';
-      position: absolute;
-      inset: 0;
-      background: radial-gradient(ellipse at top left, rgba(255,255,255,0.12) 0%, transparent 60%);
-      opacity: 0;
-      transition: opacity var(--t-base) var(--ease);
-    }
-    .chapter-card-cinema:hover .cinema-banner-frame::after {
-      opacity: 1;
+      margin-bottom: 14px;
     }
 
     .movie-poster-title {
       font-family: var(--font-serif);
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 700;
       color: var(--text-1);
       text-shadow: 0 2px 8px rgba(0,0,0,0.9);
-      letter-spacing: 0.5px;
-      z-index: 10;
     }
 
     .movie-poster-tagline {
@@ -297,104 +373,35 @@
       font-weight: 600;
       letter-spacing: 2px;
       margin-top: 4px;
-      text-shadow: 0 1px 4px rgba(0,0,0,0.9);
-      z-index: 10;
-    }
-
-    .poster-metadata-credits {
-      padding: 16px 20px;
-      background: rgba(0, 0, 0, 0.4);
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
     }
 
     .billing-block {
       font-family: var(--font-mono);
-      font-size: 9px;
+      font-size: 8.5px;
       color: var(--text-4);
       text-align: center;
-      line-height: 1.6;
+      line-height: 1.5;
       text-transform: uppercase;
       letter-spacing: 0.5px;
-      border-bottom: 1px solid var(--border-subtle);
-      padding-bottom: 10px;
+      border-top: 1px solid var(--border-subtle);
+      padding-top: 10px;
+      margin-top: 10px;
     }
 
     .billing-block span {
       color: var(--text-3);
     }
 
-    /* Movie playhead controller styling inside chapter footer */
-    .poster-footer-controls {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-
-    .scene-meta-pills {
-      display: flex;
-      gap: 6px;
-    }
-
-    .scene-badge {
-      background: var(--color-panel-muted);
-      border: 1px solid var(--border);
-      color: var(--text-3);
-      font-size: 10px;
-      padding: 3px 8px;
-      border-radius: var(--r-sm);
-    }
-
-    .media-player-control {
-      display: flex;
-      gap: 12px;
-    }
-
-    .media-btn {
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      background: var(--color-sidebar);
-      border: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      color: var(--text-3);
-      transition: all var(--t-fast) var(--ease);
-    }
-
-    .media-btn:hover {
-      background: var(--brand-soft);
-      border-color: var(--brand);
-      color: var(--brand-hover);
-    }
-
 
     /* ========================================================================= */
-    /* 2. REPRESENTATIVE CARD: Transcript-Completion Card (The Slate Clapper) */
+    /* 2. Transcript-Completion Card (Clapperboard - Aligned with Image 1) */
     /* ========================================================================= */
-    .transcript-completion-card {
-      background: var(--cinema-celluloid);
-      border: 1px solid var(--border);
-      border-left: 3px solid var(--accent-green) !important; /* Matches Image 1 green left rail */
-      border-radius: var(--r-lg);
-      overflow: hidden;
-      box-shadow: var(--shadow-cinema);
-      position: relative;
-      transition: all var(--t-base) var(--ease);
+    .transcript-completion-cell {
+      border-left: 3px solid var(--accent-green) !important; /* Image 1 Left Green Rail */
     }
 
-    .transcript-completion-card:hover {
-      transform: translateY(-4px);
-      border-color: var(--cinema-gold);
-      box-shadow: 0 0 20px rgba(255, 193, 7, 0.12), var(--shadow-cinema);
-    }
-
-    /* CLAPPERBOARD SLATE STICK AT TOP */
     .clapperboard-stick {
-      height: 24px;
+      height: 18px;
       background: repeating-linear-gradient(
         -45deg,
         #110c0a,
@@ -403,21 +410,13 @@
         #f5f5f4 24px
       );
       border-bottom: 2px solid #000;
-      position: relative;
+      margin: -24px -24px 16px -24px;
       transform-origin: left bottom;
       transition: transform 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
     }
 
-    /* Clicking Clapper stick effect on card hover */
-    .transcript-completion-card:hover .clapperboard-stick {
-      transform: rotate(-4deg) translateY(-2px);
-    }
-
-    .slate-body {
-      padding: 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
+    .film-cell-wrapper:hover .clapperboard-stick {
+      transform: rotate(-3deg) translateY(-1px);
     }
 
     .slate-header {
@@ -426,13 +425,14 @@
       align-items: center;
       border-bottom: 1px solid var(--border-default);
       padding-bottom: 12px;
+      margin-bottom: 12px;
     }
 
     .slate-title-group {
       display: flex;
       align-items: center;
       gap: 6px;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
     }
 
@@ -455,35 +455,30 @@
       background: rgba(255, 255, 255, 0.04);
       border: 1px solid var(--border-default);
       color: var(--text-3);
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 500;
-      padding: 2px 8px;
+      padding: 1px 7px;
       border-radius: var(--r-pill);
-      letter-spacing: 0.5px;
     }
 
-    /* Checklist for items matching Image 1 */
     .slate-todo-list {
       list-style: none;
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      margin: 4px 0;
+      gap: 6px;
     }
 
     .slate-todo-item {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 8px 0;
+      padding: 6px 0;
       border-bottom: 1px solid var(--border-subtle);
     }
-
     .slate-todo-item:last-child {
       border-bottom: none;
     }
 
-    /* Red-tinted rounded check square from Image 1 */
     .slate-item-check {
       display: inline-flex;
       align-items: center;
@@ -499,18 +494,16 @@
       margin-right: 10px;
     }
 
-    /* view button "查看 ›" matching Image 1 */
     .slate-item-link {
       background: none;
       border: none;
       color: var(--brand);
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 600;
       cursor: pointer;
       padding: 0;
       transition: color var(--t-fast) var(--ease);
     }
-
     .slate-item-link:hover {
       color: var(--brand-hover);
       text-decoration: underline;
@@ -518,8 +511,9 @@
 
     .slate-done-footer {
       border-top: 1px dashed var(--border);
-      padding-top: 12px;
-      font-size: 11px;
+      padding-top: 10px;
+      margin-top: 14px;
+      font-size: 10.5px;
       color: var(--text-4);
       line-height: 1.4;
       display: flex;
@@ -527,68 +521,43 @@
       gap: 6px;
     }
 
-    .slate-done-footer::before {
-      content: '🎬';
-      font-style: normal;
-    }
-
 
     /* ========================================================================= */
-    /* 3. REPRESENTATIVE CARD: Revise-EditOp Card (Director's Cut Side-by-Side) */
+    /* 3. Revise-EditOp Card (The Physical Splicer Cut) */
     /* ========================================================================= */
-    .revise-editop-card-cinema {
-      background: var(--color-panel);
-      border: 1px solid var(--border);
-      border-radius: var(--r-lg);
-      box-shadow: var(--shadow-cinema);
-      overflow: hidden;
-      position: relative;
-      transition: all var(--t-base) var(--ease);
-    }
-
-    .revise-editop-card-cinema:hover {
-      transform: translateY(-4px);
-      border-color: var(--brand);
-      box-shadow: var(--cinema-glow), var(--shadow-cinema);
-    }
-
     .directors-cut-header {
-      background: var(--cinema-celluloid);
-      padding: 10px 16px;
-      border-bottom: 1px solid var(--border-default);
+      background: var(--color-app);
+      padding: 6px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-sm);
       display: flex;
       justify-content: space-between;
       align-items: center;
+      margin-bottom: 12px;
     }
 
     .cut-badge {
       font-family: var(--font-mono);
-      font-size: 10px;
+      font-size: 9.5px;
       color: var(--brand);
       font-weight: 700;
       letter-spacing: 0.5px;
-      text-transform: uppercase;
-    }
-
-    .splice-mark {
-      font-size: 11px;
-      font-family: var(--font-mono);
-      color: var(--text-4);
     }
 
     .split-celluloid-container {
       display: flex;
       position: relative;
       background: var(--color-app);
+      border: 1px solid var(--border);
+      border-radius: var(--r-sm);
+      overflow: hidden;
+      flex: 1;
     }
 
-    /* Film splicer line separating before and after */
     .splicer-join-line {
       position: absolute;
       top: 0; bottom: 0; left: 50%;
       width: 2px;
-      background: dashed var(--border-default);
-      transform: translateX(-50%);
       z-index: 10;
       background-image: linear-gradient(to bottom, var(--text-4) 50%, transparent 50%);
       background-size: 2px 8px;
@@ -596,197 +565,125 @@
 
     .cut-panel {
       width: 50%;
-      padding: 18px 16px;
-      position: relative;
-      transition: background var(--t-base) var(--ease);
+      padding: 12px;
     }
 
     .panel-del {
       border-right: 1px solid rgba(255,255,255,0.03);
-      background: rgba(239, 68, 68, 0.015);
-    }
-    .chapter-card-cinema:hover .panel-del,
-    .revise-editop-card-cinema:hover .panel-del {
-      background: rgba(239, 68, 68, 0.035);
+      background: rgba(239, 68, 68, 0.02);
     }
 
     .panel-add {
-      background: rgba(16, 185, 129, 0.015);
-    }
-    .chapter-card-cinema:hover .panel-add,
-    .revise-editop-card-cinema:hover .panel-add {
-      background: rgba(16, 185, 129, 0.035);
+      background: rgba(16, 185, 129, 0.02);
     }
 
     .cut-panel-title {
       font-family: var(--font-mono);
-      font-size: 9px;
+      font-size: 8px;
       text-transform: uppercase;
       letter-spacing: 1px;
-      margin-bottom: 8px;
+      margin-bottom: 6px;
       display: block;
     }
 
-    .panel-del .cut-panel-title {
-      color: var(--accent-red);
-    }
-
-    .panel-add .cut-panel-title {
-      color: var(--accent-green);
-    }
+    .panel-del .cut-panel-title { color: var(--accent-red); }
+    .panel-add .cut-panel-title { color: var(--accent-green); }
 
     .cut-text-frame {
       font-family: var(--font-serif);
-      font-size: 13px;
-      line-height: 1.5;
+      font-size: 11.5px;
+      line-height: 1.4;
       color: var(--text-3);
     }
 
-    .panel-del .cut-text-frame {
-      text-decoration: line-through;
-      opacity: 0.6;
-    }
-
-    .panel-add .cut-text-frame {
-      color: var(--text-1);
-    }
+    .panel-del .cut-text-frame { text-decoration: line-through; opacity: 0.5; }
+    .panel-add .cut-text-frame { color: var(--text-1); }
 
     .revise-indicator-track {
-      background: var(--cinema-celluloid);
-      padding: 10px 16px;
-      border-top: 1px solid var(--border);
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 11px;
-    }
-
-    .splicer-status {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      color: var(--text-4);
-    }
-
-    .splicer-icon {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--accent-red);
-    }
-
-    .applied-splicer .splicer-icon {
-      background: var(--accent-green);
+      font-size: 10px;
+      margin-top: 10px;
     }
 
 
     /* ========================================================================= */
-    /* 4. REPRESENTATIVE CARD: Audit-Score Card (IMDb Critic Review) */
+    /* 4. Audit-Score Card (The Vintage Ticket Stub) */
     /* ========================================================================= */
-    .audit-score-card {
-      background: linear-gradient(135deg, var(--cinema-celluloid) 0%, var(--color-panel-muted) 100%);
-      border: 1px solid var(--border);
-      border-radius: var(--r-lg);
-      box-shadow: var(--shadow-cinema);
-      padding: 20px;
+    .ticket-stub-cell {
       position: relative;
-      overflow: hidden;
-      transition: all var(--t-base) var(--ease);
     }
 
-    .audit-score-card:hover {
-      transform: translateY(-4px);
-      border-color: var(--cinema-gold);
-      box-shadow: 0 0 24px rgba(255, 193, 7, 0.15), var(--shadow-cinema);
+    /* Perforated torn tear-off stub sides */
+    .ticket-stub-cell::before, .ticket-stub-cell::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 14px;
+      height: 28px;
+      background: #070605; /* Matches body */
+      border: 1px solid var(--border);
+      z-index: 10;
+    }
+    .ticket-stub-cell::before {
+      left: -8px;
+      border-radius: 0 14px 18px 0;
+      border-left: none;
+    }
+    .ticket-stub-cell::after {
+      right: -8px;
+      border-radius: 14px 0 0 14px;
+      border-right: none;
     }
 
     .audit-score-header {
       display: flex;
       justify-content: space-between;
-      align-items: flex-start;
-      border-bottom: 1px dashed var(--border);
-      padding-bottom: 14px;
-      margin-bottom: 16px;
+      align-items: center;
+      border-bottom: 1px dashed var(--border-default);
+      padding-bottom: 10px;
+      margin-bottom: 12px;
     }
 
-    .critic-badge {
-      font-family: var(--font-mono);
-      font-size: 9px;
-      color: var(--text-4);
-      text-transform: uppercase;
-      letter-spacing: 1px;
-    }
-
-    .critic-source-title {
-      font-size: 16px;
-      font-weight: 700;
-      color: var(--text-1);
-      margin-top: 2px;
-    }
-
-    /* IMDb-style gold-star score layout */
     .imdb-rating-badge {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       background: rgba(255, 193, 7, 0.08);
       border: 1px solid var(--cinema-gold);
-      padding: 6px 12px;
-      border-radius: var(--r-md);
+      padding: 4px 8px;
+      border-radius: var(--r-sm);
     }
 
     .gold-star-icon {
       color: var(--cinema-gold);
-      font-size: 18px;
-    }
-
-    .rating-numeric {
-      display: flex;
-      flex-direction: column;
+      font-size: 14px;
     }
 
     .rating-actual {
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 800;
       color: var(--text-1);
-      line-height: 1;
-    }
-
-    .rating-scale {
-      font-size: 9px;
-      color: var(--text-4);
-      margin-top: 2px;
     }
 
     .review-snip-cloud {
       background: rgba(0,0,0,0.3);
       border: 1px solid var(--border-subtle);
       border-radius: var(--r-sm);
-      padding: 12px 14px;
-      font-size: 12px;
+      padding: 10px;
+      font-size: 11px;
       font-style: italic;
       line-height: 1.4;
       color: var(--text-3);
-      position: relative;
-      margin-bottom: 16px;
+      margin-bottom: 12px;
     }
 
-    .review-snip-cloud::before {
-      content: '“';
-      font-family: var(--font-serif);
-      font-size: 24px;
-      color: var(--cinema-gold);
-      position: absolute;
-      top: -2px;
-      left: 6px;
-      opacity: 0.3;
-    }
-
-    /* Sound-mixing board level controls for sub-scores */
     .eq-faders-group {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 6px;
     }
 
     .eq-fader-row {
@@ -797,17 +694,17 @@
 
     .eq-label {
       font-family: var(--font-mono);
-      font-size: 10px;
+      font-size: 9px;
       color: var(--text-3);
-      width: 60px;
+      width: 50px;
     }
 
     .eq-slider-channel {
       flex: 1;
-      height: 4px;
+      height: 3px;
       background: var(--color-app);
       border-radius: var(--r-pill);
-      margin: 0 12px;
+      margin: 0 10px;
       position: relative;
     }
 
@@ -819,75 +716,21 @@
 
     .eq-value {
       font-family: var(--font-mono);
-      font-size: 10px;
+      font-size: 9px;
       color: var(--text-1);
-      font-weight: bold;
-      width: 24px;
+      width: 20px;
       text-align: right;
     }
 
 
     /* ========================================================================= */
-    /* 5. REPRESENTATIVE CARD: Proposal Card (Continuously Fed Filmstrip) */
+    /* 5. Proposal Card (The Continuously Fed Filmstrip) */
     /* ========================================================================= */
     .proposal-filmstrip-card {
-      background: var(--cinema-celluloid);
-      border: 1px solid var(--border);
-      border-radius: var(--r-lg);
-      box-shadow: var(--shadow-cinema);
-      overflow: hidden;
-      grid-column: span 1;
-      position: relative;
+      padding: 12px !important;
       display: flex;
       flex-direction: column;
-      transition: all var(--t-base) var(--ease);
-    }
-
-    @media (min-width: 900px) {
-      .proposal-filmstrip-card {
-        grid-column: span 2;
-      }
-    }
-
-    .proposal-filmstrip-card:hover {
-      border-color: var(--brand);
-      box-shadow: var(--cinema-glow), var(--shadow-cinema);
-    }
-
-    /* CONTINUOUS FILMINSTRIP EDGE TRACK (Top & Bottom) */
-    .sprocket-belt {
-      background: #0d0a09;
-      height: 20px;
-      display: flex;
-      justify-content: space-around;
-      align-items: center;
-      border-bottom: 1px solid #1c1917;
-      padding: 0 10px;
-    }
-
-    .sprocket-belt-bottom {
-      border-bottom: none;
-      border-top: 1px solid #1c1917;
-    }
-
-    .sprocket-hole {
-      width: 12px;
-      height: 8px;
-      background: rgba(255, 255, 255, 0.08);
-      border-radius: 1px;
-      box-shadow: inset 0 2px 4px rgba(0,0,0,0.85);
-      transition: background var(--t-fast) var(--ease);
-    }
-
-    .proposal-filmstrip-card:hover .sprocket-hole {
-      background: rgba(255, 255, 255, 0.16);
-    }
-
-    .filmstrip-body {
-      padding: 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
+      gap: 10px;
     }
 
     .filmstrip-title-row {
@@ -896,487 +739,372 @@
       align-items: center;
     }
 
-    .filmstrip-main-label {
-      font-size: 15px;
-      font-weight: 700;
-      color: var(--text-1);
-    }
-
-    /* Carousel containing draft frame nodes */
-    .filmstrip-frames-carousel {
-      display: flex;
-      gap: 16px;
-      overflow-x: auto;
-      padding-bottom: 10px;
-    }
-
-    /* Individual Film Frame Draft */
     .film-frame-node {
-      flex: 0 0 260px;
       background: var(--color-panel-muted);
       border: 1px solid var(--border-default);
       border-radius: var(--r-md);
-      padding: 14px;
-      cursor: pointer;
+      padding: 10px;
       position: relative;
-      transition: all var(--t-base) var(--ease);
-    }
-
-    .film-frame-node:hover {
-      background: var(--color-panel);
-      border-color: var(--brand);
-      transform: scale(1.02);
-    }
-
-    /* Light Projector Cone Effect behind active/hovered draft */
-    .film-frame-node::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      border-radius: var(--r-md);
-      box-shadow: 0 0 14px rgba(225,112,104, 0);
-      transition: box-shadow var(--t-base) var(--ease);
-      pointer-events: none;
-    }
-
-    .film-frame-node:hover::before {
-      box-shadow: 0 0 20px rgba(225,112,104, 0.25);
     }
 
     .frame-number-stamp {
       font-family: var(--font-mono);
-      font-size: 9px;
+      font-size: 8px;
       color: var(--brand);
-      position: absolute;
-      top: 10px;
-      right: 12px;
       background: rgba(0,0,0,0.3);
-      padding: 1px 5px;
+      padding: 1px 4px;
       border-radius: var(--r-xs);
+      float: right;
     }
 
     .frame-node-title {
-      font-size: 13px;
+      font-size: 11.5px;
       font-weight: 600;
       color: var(--text-2);
-      margin-bottom: 6px;
-      padding-right: 32px;
+      margin-bottom: 4px;
     }
 
     .frame-node-synopsis {
-      font-size: 11px;
+      font-size: 10.5px;
       color: var(--text-4);
-      line-height: 1.4;
-      margin-bottom: 12px;
-      height: 46px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      display: -webkit-box;
-      -webkit-line-clamp: 3;
-      -webkit-box-orient: vertical;
+      line-height: 1.3;
     }
 
-    .frame-node-meta {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-top: 1px solid var(--border-subtle);
-      padding-top: 8px;
-      font-size: 10px;
-      font-family: var(--font-mono);
+
+    /* ─── Playback Deck / Action Controls in Letterbox ─── */
+    .btn-toggle {
+      background: #1c1513;
+      border: 1px solid var(--border-default);
       color: var(--text-3);
-    }
-
-
-    /* ========================================================================= */
-    /* Comparison / Switcher Sidebar or Section */
-    /* ========================================================================= */
-    .cinema-legend {
-      max-width: 1200px;
-      margin: 40px auto 0 auto;
-      background: var(--color-sidebar);
-      border: 1px solid var(--border);
-      border-radius: var(--r-lg);
-      padding: 24px;
-    }
-
-    .legend-title {
-      font-size: 16px;
-      font-weight: 700;
-      color: var(--text-1);
-      margin-bottom: 16px;
+      padding: 6px 12px;
+      border-radius: var(--r-sm);
+      cursor: pointer;
+      font-size: 11.5px;
+      font-weight: 500;
+      transition: all var(--t-fast) var(--ease);
       display: flex;
       align-items: center;
-      gap: 8px;
-    }
-
-    .legend-title::before {
-      content: '🔑';
-    }
-
-    .legend-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 20px;
-    }
-
-    .legend-item {
-      display: flex;
-      flex-direction: column;
       gap: 6px;
     }
 
-    .legend-key {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--brand);
-      font-weight: bold;
+    .btn-toggle:hover {
+      background: var(--color-panel);
+      border-color: var(--brand);
+      color: var(--text-1);
     }
 
-    .legend-desc {
-      font-size: 12px;
-      color: var(--text-3);
-      line-height: 1.4;
+    .btn-toggle.active {
+      background: var(--brand-soft);
+      border-color: var(--brand);
+      color: var(--brand-hover);
+      box-shadow: var(--cinema-glow);
+    }
+
+    .indicator-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text-4);
+    }
+
+    .active .indicator-dot {
+      background: var(--brand);
+      box-shadow: 0 0 6px var(--brand);
+    }
+
+    .prev-next-btn {
+      background: #241f1c;
+      border: 1px solid var(--border);
+      color: var(--text-2);
+      padding: 8px 16px;
+      border-radius: var(--r-sm);
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      transition: all var(--t-fast);
+    }
+
+    .prev-next-btn:hover {
+      border-color: var(--brand);
+      color: var(--text-1);
     }
   </style>
 </head>
 <body>
 
-  <!-- Background Projector Light Effect (Flicker container) -->
+  <!-- Vintage Filter and Projector Overlay -->
   <div id="projector-layer" class="projector-flicker-active"></div>
+  <div id="lens-cone" class="projector-lens-cone"></div>
 
-  <header>
-    <div class="badge-premium">D-Toto Custom Theme Spec</div>
-    <h1>Muses / Parnassus — Cinema Theme Overhaul</h1>
-    <p>
-      以「电影胶片 / 剧场放映」为核心隐喻的卡片重塑语言。将写作 pipeline 的各个节点封装为感性、高对比度、具备强烈触觉的经典胶片构型，完美兼容 Muses 现有的暗色石质（Warm-stone）系统 Token。
-    </p>
-  </header>
+  <!-- 🎞️ Central Playhead Splicer Line -->
+  <div class="central-playhead-line">
+    <span class="playhead-label">EDIT HEAD</span>
+  </div>
 
-  <!-- 🎬 Cinematic Control Deck -->
-  <div class="cinema-controls">
-    <div class="control-label">
-      <span style="font-size:12px; text-transform:uppercase; font-family:var(--font-mono); color:var(--text-4)">Projection Deck</span>
-      <div style="font-size:14px; font-weight:bold; color:var(--text-1); margin-top:2px">剧场播映控制器</div>
-    </div>
+  <!-- 🎬 Top Letterbox -->
+  <div class="moviola-letterbox-top">
+    <div class="moviola-meta-left">Parnassus Moviola &bull; Storyboard Desk</div>
     
-    <div class="control-group">
-      <!-- Flicker control -->
+    <div style="display: flex; gap: 10px;">
       <button class="btn-toggle active" onclick="toggleProjector()">
-        <span class="indicator-dot"></span>
-        35mm Projector Flicker (投影仪抖动)
+        <span class="indicator-dot"></span> Projector Flicker
       </button>
-
-      <!-- Vintage filter -->
       <button class="btn-toggle" onclick="toggleSepia()">
-        <span class="indicator-dot"></span>
-        Golden-Era Sepia (复古滤镜)
+        <span class="indicator-dot"></span> Vintage Grain
       </button>
-
-      <!-- Technical Spec Callouts -->
       <button class="btn-toggle" onclick="toggleSpecs()">
-        <span class="indicator-dot"></span>
-        Draft Specs (高光标注)
+        <span class="indicator-dot"></span> Tech Specs
       </button>
     </div>
   </div>
 
-  <!-- Cards Canvas Grid -->
-  <main class="cards-grid" id="main-grid">
+  <!-- 🎞️ Main Horizontal Viewport (The Editing Desk) -->
+  <div class="moviola-viewport" id="filmstrip-reel" onscroll="handleReelScroll()">
+    <div class="filmstrip-track">
 
-    <!-- 1. Chapter Card (Movie Poster Concept) -->
-    <section class="chapter-card-cinema annotated" id="spec-chapter">
-      <div class="spec-callout" style="top: -24px; left: 10px;">
-        Chapter Card (Mini Movie Poster)<br>
-        16:9 banner frame | poster block credits
-      </div>
-
-      <!-- Landscape Video Banner with lens flare -->
-      <div class="cinema-banner-frame">
-        <h2 class="movie-poster-title">第三章：寒江孤影</h2>
-        <div class="movie-poster-tagline">“一柄铁剑，满江寒霜，主线命运骤然交割”</div>
-      </div>
-
-      <!-- Credit Blocks & Controls -->
-      <div class="poster-metadata-credits">
-        <div class="billing-block">
-          A parnassus original production &bull; written by <span>the writer agent</span><br>
-          continuity supervised by <span>the auditor</span> &bull; cinematography by <span>sage</span>
+      <!-- 1. CHAPTER CARD CELL -->
+      <div class="film-cell-wrapper annotated" id="cell-0">
+        <div class="spec-callout" style="top: -24px; left: 10px;">Chapter Card (Landscape Movie Poster)</div>
+        <div class="cell-sprocket-belt">
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
         </div>
-
-        <div class="poster-footer-controls">
-          <div class="scene-meta-pills">
-            <span class="scene-badge">ACT I</span>
-            <span class="scene-badge" style="border-color: var(--accent-green); color: var(--accent-green)">STABLE</span>
+        <div class="film-cell-content">
+          <div class="cinema-banner-frame">
+            <h2 class="movie-poster-title">第三章：寒江孤影</h2>
+            <div class="movie-poster-tagline">“主线命运在此骤然交割”</div>
           </div>
-
-          <!-- Video Playback-like buttons -->
-          <div class="media-player-control">
-            <div class="media-btn" title="Rewind">◀</div>
-            <div class="media-btn" title="Play chapter narration" style="background:var(--brand-soft); border-color:var(--brand); color:var(--brand-hover)">▶</div>
-            <div class="media-btn" title="Fast Forward">▶▶</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 2. Transcript-Completion Card (Clapperboard Concept - Aligned with Image 1) -->
-    <section class="transcript-completion-card annotated" id="spec-transcript">
-      <div class="spec-callout" style="top: -24px; left: 10px;">
-        Transcript Completion Card<br>
-        Green left rail & Clapper click header | Matching Image 1 deliverables with check indicators
-      </div>
-
-      <!-- CLAPPER BOARD STICK -->
-      <div class="clapperboard-stick"></div>
-
-      <div class="slate-body">
-        <div class="slate-header">
-          <div class="slate-title-group">
-            <span class="slate-check-glyph">✓</span>
-            <span class="slate-agent">planner</span>
-            <span class="slate-action-title">完成 &bull; 出第21-22章细纲</span>
-          </div>
-          <span class="slate-status-pill">已存档</span>
-        </div>
-
-        <!-- Real list of generated items matching Image 1 -->
-        <ul class="slate-todo-list">
-          <li class="slate-todo-item">
-            <div style="display: flex; align-items: center;">
-              <span class="slate-item-check">✓</span>
-              <span class="slate-item-text" style="color: var(--text-2); font-weight: 500;">第21章 细纲</span>
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px;">
+              <span style="color:var(--text-3); font-family:var(--font-mono)">REEL #03 / ACT I</span>
+              <span style="color:var(--accent-green)">STABLE</span>
             </div>
-            <button class="slate-item-link">查看 ›</button>
-          </li>
-          <li class="slate-todo-item">
-            <div style="display: flex; align-items: center;">
-              <span class="slate-item-check">✓</span>
-              <span class="slate-item-text" style="color: var(--text-2); font-weight: 500;">第22章 细纲</span>
+            <div class="billing-block">
+              Written by <span>writer agent</span> &bull; supervised by <span>auditor</span>
             </div>
-            <button class="slate-item-link">查看 ›</button>
-          </li>
-        </ul>
-
-        <div class="slate-done-footer">
-          细纲已存档 &bull; 之后跑到这几章自动认领（直进 composer）
-        </div>
-      </div>
-    </section>
-
-    <!-- 3. Revise-EditOp Card (Director's Cut Splice Concept) -->
-    <section class="revise-editop-card-cinema annotated" id="spec-revise">
-      <div class="spec-callout" style="top: -24px; left: 10px;">
-        Revise EditOp Card (Director's Cut)<br>
-        Splice vertical dashed divider | Celluloid tints for original and final print
-      </div>
-
-      <div class="directors-cut-header">
-        <span class="cut-badge">DIRECTOR'S CUT #204</span>
-        <span class="splice-mark">SPLICE JOINT</span>
-      </div>
-
-      <div class="split-celluloid-container">
-        <!-- Splice Join dashed bar -->
-        <div class="splicer-join-line"></div>
-
-        <!-- DEL PANEL -->
-        <div class="cut-panel panel-del">
-          <span class="cut-panel-title">ORIGINAL PRINT</span>
-          <p class="cut-text-frame">江风刺骨，他提起剑，慢慢地走向了那个站在船头的黑衣人，心中充满了不安与杀意。</p>
-        </div>
-
-        <!-- ADD PANEL -->
-        <div class="cut-panel panel-add">
-          <span class="cut-panel-title">FINAL CUT</span>
-          <p class="cut-text-frame">大江如怒。铁剑出鞘三寸，江风在鞘口激起凄厉嘶鸣。黑衣人未动，而满江杀气已凝。</p>
-        </div>
-      </div>
-
-      <div class="revise-indicator-track applied-splicer">
-        <div class="splicer-status">
-          <span class="splicer-icon"></span>
-          <span>Applied to Main Reel (已缝合至主胶片)</span>
-        </div>
-        <span style="font-family: var(--font-mono); color: var(--text-4)">MATCH: 92%</span>
-      </div>
-    </section>
-
-    <!-- 4. Audit-Score Card (IMDb Critic Review) -->
-    <section class="audit-score-card annotated" id="spec-audit">
-      <div class="spec-callout" style="top: -24px; left: 10px;">
-        Audit Score Card (IMDb Critic review)<br>
-        Cinema Gold star & rating pill | Sound mixing board eq sliders
-      </div>
-
-      <div class="audit-score-header">
-        <div>
-          <span class="critic-badge">CRITIC BOARD AUDIT</span>
-          <h3 class="critic-source-title">The Auditor Critic</h3>
-        </div>
-
-        <!-- IMDb style rating -->
-        <div class="imdb-rating-badge">
-          <span class="gold-star-icon">★</span>
-          <div class="rating-numeric">
-            <span class="rating-actual">8.8</span>
-            <span class="rating-scale">/10</span>
           </div>
         </div>
+        <div class="cell-sprocket-belt cell-sprocket-belt-bottom">
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+        </div>
       </div>
 
-      <!-- Critical Review -->
-      <div class="review-snip-cloud">
-        江面决战的气氛渲染得淋漓尽致，字句间的段落长短错落极为精妙。唯独中段出剑前的内心解释略显拖沓，可剪去三句废话以达成完美张力。
-      </div>
+      <!-- 2. TRANSCRIPT COMPLETION CELL -->
+      <div class="film-cell-wrapper annotated" id="cell-1">
+        <div class="spec-callout" style="top: -24px; left: 10px;">Clapperboard Completion (Real ToolCallCard)</div>
+        <div class="cell-sprocket-belt">
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+        </div>
+        <div class="film-cell-content transcript-completion-cell">
+          <div class="clapperboard-stick"></div>
+          <div>
+            <div class="slate-header">
+              <div class="slate-title-group">
+                <span class="slate-check-glyph">✓</span>
+                <span class="slate-agent">planner</span>
+                <span class="slate-action-title">完成 &bull; 出第21-22章细纲</span>
+              </div>
+              <span class="slate-status-pill">已存档</span>
+            </div>
 
-      <!-- Sound-mixing desk style slider metrics -->
-      <div class="eq-faders-group">
-        <div class="eq-fader-row">
-          <span class="eq-label">PACING</span>
-          <div class="eq-slider-channel">
-            <div class="eq-slider-fill" style="width: 82%"></div>
+            <!-- List aligned with Image 1 -->
+            <ul class="slate-todo-list">
+              <li class="slate-todo-item">
+                <div style="display: flex; align-items: center;">
+                  <span class="slate-item-check">✓</span>
+                  <span class="slate-item-text" style="color: var(--text-2); font-weight: 500; font-size:12px;">第21章 细纲</span>
+                </div>
+                <button class="slate-item-link">查看 ›</button>
+              </li>
+              <li class="slate-todo-item">
+                <div style="display: flex; align-items: center;">
+                  <span class="slate-item-check">✓</span>
+                  <span class="slate-item-text" style="color: var(--text-2); font-weight: 500; font-size:12px;">第22章 细纲</span>
+                </div>
+                <button class="slate-item-link">查看 ›</button>
+              </li>
+            </ul>
           </div>
-          <span class="eq-value">8.2</span>
-        </div>
 
-        <div class="eq-fader-row">
-          <span class="eq-label">TENSION</span>
-          <div class="eq-slider-channel">
-            <div class="eq-slider-fill" style="width: 95%"></div>
+          <div class="slate-done-footer">
+            细纲已存档 &bull; 之后自动认领进入 composer
           </div>
-          <span class="eq-value">9.5</span>
         </div>
+        <div class="cell-sprocket-belt cell-sprocket-belt-bottom">
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+        </div>
+      </div>
 
-        <div class="eq-fader-row">
-          <span class="eq-label">LOGIC</span>
-          <div class="eq-slider-channel">
-            <div class="eq-slider-fill" style="width: 90%"></div>
+      <!-- 3. REVISE-EDITOP CELL -->
+      <div class="film-cell-wrapper annotated" id="cell-2">
+        <div class="spec-callout" style="top: -24px; left: 10px;">Revise EditOp (Director's Cut Splice)</div>
+        <div class="cell-sprocket-belt">
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+        </div>
+        <div class="film-cell-content">
+          <div class="directors-cut-header">
+            <span class="cut-badge">DIRECTOR'S CUT #204</span>
+            <span style="font-size:9px; color:var(--text-4); font-family:var(--font-mono)">SPLICE JOINT</span>
           </div>
-          <span class="eq-value">9.0</span>
-        </div>
-      </div>
-    </section>
 
-    <!-- 5. Proposal Card (Continuous Filmstrip Carousel) -->
-    <section class="proposal-filmstrip-card annotated" id="spec-proposal">
-      <div class="spec-callout" style="top: -24px; left: 10px;">
-        Proposal Cards Frame (Continuous Filmstrip carousel)<br>
-        continuous sprocket holes | interactive celluloid frame drafts
-      </div>
-
-      <!-- Continuous Sprocket Belt (Top) -->
-      <div class="sprocket-belt">
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-      </div>
-
-      <div class="filmstrip-body">
-        <div class="filmstrip-title-row">
-          <h3 class="filmstrip-main-label">PROPOSAL REELS (候选情节胶片流)</h3>
-          <span style="font-size:10px; font-family:var(--font-mono); color:var(--text-4)">SLIDE TO BROWSE</span>
-        </div>
-
-        <!-- horizontal carousel of drafts as frames -->
-        <div class="filmstrip-frames-carousel">
-          
-          <!-- Frame 1 -->
-          <div class="film-frame-node">
-            <span class="frame-number-stamp">FRAME 01</span>
-            <h4 class="frame-node-title">悲剧切割线 (A卷)</h4>
-            <p class="frame-node-synopsis">林江枫在风雪中孤身败亡，铁剑断裂。激起强烈的戏剧悲壮感与下卷复仇动力。</p>
-            <div class="frame-node-meta">
-              <span>SCORE: 8.4</span>
-              <span>EST. 3,200 字</span>
+          <div class="split-celluloid-container">
+            <div class="splicer-join-line"></div>
+            <div class="cut-panel panel-del">
+              <span class="cut-panel-title">ORIGINAL PRINT</span>
+              <p class="cut-text-frame">江风刺骨，他提起剑，慢慢地走向船头的黑衣人，心中充满不安。</p>
+            </div>
+            <div class="cut-panel panel-add">
+              <span class="cut-panel-title">FINAL CUT</span>
+              <p class="cut-text-frame">大江如怒。铁剑出鞘三寸，激起凄厉嘶鸣。黑衣人未动，而杀气已凝。</p>
             </div>
           </div>
 
-          <!-- Frame 2 -->
-          <div class="film-frame-node" style="border-color: var(--brand)">
-            <span class="frame-number-stamp" style="background: var(--brand-soft); color: var(--brand-hover)">FRAME 02</span>
-            <h4 class="frame-node-title">斩断宿命 (B卷 - 推荐)</h4>
-            <p class="frame-node-synopsis">剑锋在江心斩断宿命枷锁。林江枫重伤突围，黑衣人身份留白。悬念完美闭环。</p>
-            <div class="frame-node-meta" style="color: var(--brand)">
-              <span>SCORE: 9.1</span>
-              <span>EST. 3,600 字</span>
-            </div>
+          <div class="revise-indicator-track">
+            <span style="color:var(--text-4)">Applied to Main Reel</span>
+            <span style="font-family:var(--font-mono); color:var(--accent-green)">MATCH: 92%</span>
           </div>
-
-          <!-- Frame 3 -->
-          <div class="film-frame-node">
-            <span class="frame-number-stamp">FRAME 03</span>
-            <h4 class="frame-node-title">温和退守 (C卷)</h4>
-            <p class="frame-node-synopsis">双方在江面和谈，未分胜负。剧情走向稳健，但戏剧张力略有稀释。</p>
-            <div class="frame-node-meta">
-              <span>SCORE: 7.9</span>
-              <span>EST. 2,800 字</span>
-            </div>
-          </div>
-
+        </div>
+        <div class="cell-sprocket-belt cell-sprocket-belt-bottom">
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
         </div>
       </div>
 
-      <!-- Continuous Sprocket Belt (Bottom) -->
-      <div class="sprocket-belt sprocket-belt-bottom">
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
-        <div class="sprocket-hole"></div>
+      <!-- 4. AUDIT SCORE CELL -->
+      <div class="film-cell-wrapper annotated" id="cell-3">
+        <div class="spec-callout" style="top: -24px; left: 10px;">Audit Score Stub (Vintage Theater Ticket Stub)</div>
+        <div class="cell-sprocket-belt">
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+        </div>
+        <div class="film-cell-content ticket-stub-cell">
+          <div>
+            <div class="audit-score-header">
+              <div>
+                <span style="font-family:var(--font-mono); font-size:8px; color:var(--text-4)">CRITIC INDEX</span>
+                <h3 style="font-size:14px; font-weight:700; color:var(--text-1)">The Auditor Critic</h3>
+              </div>
+              <div class="imdb-rating-badge">
+                <span class="gold-star-icon">★</span>
+                <span class="rating-actual">8.8</span>
+              </div>
+            </div>
+
+            <div class="review-snip-cloud">
+              “江面决战极具张力，段落错落极为精妙。唯内心解释略显拖沓。”
+            </div>
+          </div>
+
+          <div class="eq-faders-group">
+            <div class="eq-fader-row">
+              <span class="eq-label">PACING</span>
+              <div class="eq-slider-channel"><div class="eq-slider-fill" style="width:82%"></div></div>
+              <span class="eq-value">8.2</span>
+            </div>
+            <div class="eq-fader-row">
+              <span class="eq-label">TENSION</span>
+              <div class="eq-slider-channel"><div class="eq-slider-fill" style="width:95%"></div></div>
+              <span class="eq-value">9.5</span>
+            </div>
+          </div>
+        </div>
+        <div class="cell-sprocket-belt cell-sprocket-belt-bottom">
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+        </div>
       </div>
-    </section>
 
-  </main>
+      <!-- 5. PROPOSAL CELL -->
+      <div class="film-cell-wrapper annotated" id="cell-4">
+        <div class="spec-callout" style="top: -24px; left: 10px;">Proposal Card (Reel Frame)</div>
+        <div class="cell-sprocket-belt">
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+        </div>
+        <div class="film-cell-content proposal-filmstrip-card">
+          <div class="filmstrip-title-row">
+            <h3 style="font-size:12px; font-weight:700; color:var(--text-1)">PROPOSAL REELS</h3>
+            <span style="font-size:8px; font-family:var(--font-mono); color:var(--text-4)">ACTIVE SELECT</span>
+          </div>
 
-  <!-- Interactive Legend Section explaining the design patterns -->
-  <section class="cinema-legend">
-    <h3 class="legend-title">Cinema Design System Specs (电影隐喻大底座)</h3>
-    
-    <div class="legend-grid">
-      <div class="legend-item">
-        <span class="legend-key">1. Chapter as Movie Poster</span>
-        <p class="legend-desc">
-          章节卡彻底重构为 16:9 比例电影标题帧，底部搭配精美的电影卡司署名墙（Billing Block）与媒体播控操作（Media Controller），赋予章节神圣的仪式感。
-        </p>
+          <div class="film-frame-node" style="border-color:var(--brand)">
+            <span class="frame-number-stamp">FRAME 02</span>
+            <h4 class="frame-node-title">斩断宿命 (推荐)</h4>
+            <p class="frame-node-synopsis">林江枫在江心挥剑突围，黑衣人身份留白。完美闭环。</p>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; font-family:var(--font-mono)">
+            <span>SCORE: 9.1</span>
+            <span style="color:var(--brand)">3,600 字</span>
+          </div>
+        </div>
+        <div class="cell-sprocket-belt cell-sprocket-belt-bottom">
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+          <div class="cell-sprocket-hole"></div>
+        </div>
       </div>
 
-      <div class="legend-item">
-        <span class="legend-key">2. Clapperboard Completion</span>
-        <p class="legend-desc">
-          Transcript 完成状态引入拟真「场记板」黑白斜条，悬停时产生清脆的“啪嗒打板”动画，以行业通用的“WRAP LOCK”代替平淡无奇的“Completed”字样。
-        </p>
-      </div>
+    </div>
+  </div>
 
-      <div class="legend-item">
-        <span class="legend-key">3. Director's Cut Splice</span>
-        <p class="legend-desc">
-          修稿卡（Revise-EditOp）重构为胶片剪辑台，采用垂直胶片拼接虚线（Splice Joint）进行左右物理分栏，搭配淡红/淡绿胶片底色滤镜。
-        </p>
-      </div>
+  <!-- 🎬 Bottom Letterbox -->
+  <div class="moviola-letterbox-bottom">
+    <div>
+      <button class="prev-next-btn" onclick="scrollToCell(false)">◀ PREV FRAME</button>
+    </div>
 
-      <div class="legend-item">
-        <span class="legend-key">4. IMDb Gold Score & Sound Board</span>
-        <p class="legend-desc">
-          审计评分卡融入 IMDb 黄金评星徽章，将各维度子指标（节奏、张力、逻辑）转换为调音台（Sound-mixing Board）滑轨，视觉质感跃升。
-        </p>
+    <!-- Spinning Moviola jog dial in center -->
+    <div class="moviola-jog-wrapper">
+      <div class="moviola-jog-dial" id="moviola-wheel"></div>
+      <div style="font-family:var(--font-mono); font-size:10px; color:var(--text-3); text-transform:uppercase; letter-spacing:1px">
+        Scrub Reel
       </div>
     </div>
-  </section>
+
+    <div>
+      <button class="prev-next-btn" onclick="scrollToCell(true)">NEXT FRAME ▶</button>
+    </div>
+  </div>
 
   <script>
+    let currentActiveCellIndex = 0;
+    const totalCells = 5;
+
     function toggleProjector() {
       const layer = document.getElementById('projector-layer');
       const btn = event.currentTarget;
@@ -1402,7 +1130,7 @@
     }
 
     function toggleSpecs() {
-      const grid = document.getElementById('main-grid');
+      const grid = document.getElementById('filmstrip-reel');
       const btn = event.currentTarget;
       if (grid.classList.contains('specs-enabled')) {
         grid.classList.remove('specs-enabled');
@@ -1412,6 +1140,61 @@
         btn.classList.add('active');
       }
     }
+
+    // Scroll handling for real-time playhead alignment and wheel spin!
+    function handleReelScroll() {
+      const reel = document.getElementById('filmstrip-reel');
+      const wheel = document.getElementById('moviola-wheel');
+      const scrollLeft = reel.scrollLeft;
+
+      // 1. Spin the physical Moviola jog dial
+      wheel.style.transform = `rotate(${scrollLeft * 0.4}deg)`;
+
+      // 2. Identify which card is closest to the central edit head and light it up
+      const viewportCenter = reel.scrollLeft + (reel.clientWidth / 2);
+      
+      let minDistance = Infinity;
+      let activeIndex = 0;
+
+      for (let i = 0; i < totalCells; i++) {
+        const cell = document.getElementById(`cell-${i}`);
+        if (!cell) continue;
+        const cellCenter = cell.offsetLeft + (cell.clientWidth / 2);
+        const distance = Math.abs(viewportCenter - cellCenter);
+        if (distance < minDistance) {
+          minDistance = distance;
+          activeIndex = i;
+        }
+      }
+
+      if (activeIndex !== currentActiveCellIndex) {
+        // Clear previous active states
+        document.querySelectorAll('.film-cell-wrapper').forEach(c => c.classList.remove('active-focus'));
+        // Set new active focus card
+        document.getElementById(`cell-${activeIndex}`).classList.add('active-focus');
+        currentActiveCellIndex = activeIndex;
+      }
+    }
+
+    function scrollToCell(forward) {
+      let targetIndex = currentActiveCellIndex;
+      if (forward) {
+        targetIndex = Math.min(totalCells - 1, currentActiveCellIndex + 1);
+      } else {
+        targetIndex = Math.max(0, currentActiveCellIndex - 1);
+      }
+      const reel = document.getElementById('filmstrip-reel');
+      const targetCell = document.getElementById(`cell-${targetIndex}`);
+      if (targetCell) {
+        const targetScrollLeft = targetCell.offsetLeft - (reel.clientWidth / 2) + (targetCell.clientWidth / 2);
+        reel.scrollTo({ left: targetScrollLeft, behavior: 'smooth' });
+      }
+    }
+
+    // Initial activation
+    window.addEventListener('load', () => {
+      handleReelScroll();
+    });
   </script>
 </body>
 </html>

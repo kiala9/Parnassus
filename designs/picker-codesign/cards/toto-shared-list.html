@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Parnassus Card Overhaul — Toto's Unified Selectable List Pattern</title>
+  <style>
+    /* ─── Parnassus Core Dark Tokens ─── */
+    :root {
+      --color-rail:        #181311;
+      --color-sidebar:     #241f1c;
+      --color-app:         #1c1917;
+      --color-panel:       #2a2220;
+      --color-panel-muted: #342d2a;
+      
+      --text-1: #f5f5f4;
+      --text-2: #d6d3d1;
+      --text-3: #a8a29e;
+      --text-4: #78716c;
+
+      --border-subtle:  rgba(231, 229, 228, 0.07);
+      --border:         rgba(231, 229, 228, 0.13);
+      --border-default: rgba(231, 229, 228, 0.22);
+
+      --brand:            #e17068;
+      --brand-hover:      #fca5a5;
+      --brand-soft:       rgba(225, 112, 104, 0.13);
+      --brand-border:     rgba(225, 112, 104, 0.22);
+
+      --accent-red:        #ef4444;
+      --accent-amber:      #f59e0b;
+      --accent-blue:       #3b82f6;
+      --accent-green:      #10b981;
+      
+      --r-xs:   3px;
+      --r-sm:   5px;
+      --r-md:   8px;
+      --r-lg:   12px;
+      --r-xl:   16px;
+      --r-pill: 999px;
+
+      --t-fast: 120ms;
+      --ease:   cubic-bezier(0.4, 0, 0.2, 1);
+
+      /* Mild cinema touch */
+      --cinema-gold:       #ffc107;
+      --cinema-celluloid:  #14100e;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--color-app);
+      color: var(--text-2);
+      font-family: 'IBM Plex Sans', -apple-system, sans-serif;
+      padding: 40px;
+      min-height: 100vh;
+    }
+
+    header {
+      max-width: 900px;
+      margin: 0 auto 30px auto;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 24px;
+    }
+
+    .badge-premium {
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-border);
+      color: var(--brand-hover);
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 3px 8px;
+      border-radius: var(--r-xs);
+      letter-spacing: 1px;
+      display: inline-block;
+      margin-bottom: 8px;
+    }
+
+    h1 {
+      color: var(--text-1);
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+      margin-bottom: 6px;
+    }
+
+    header p {
+      color: var(--text-3);
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+
+    /* ─── Tabs Switcher ─── */
+    .showcase-tabs {
+      display: flex;
+      gap: 8px;
+      max-width: 900px;
+      margin: 0 auto 30px auto;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 12px;
+    }
+
+    .tab-btn {
+      background: none;
+      border: 1px solid transparent;
+      color: var(--text-3);
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: var(--r-sm);
+      cursor: pointer;
+      transition: all var(--t-fast) var(--ease);
+    }
+
+    .tab-btn:hover {
+      color: var(--text-1);
+      background: var(--surface-hover-subtle);
+    }
+
+    .tab-btn.active {
+      color: var(--brand-hover);
+      background: var(--brand-soft);
+      border-color: var(--brand-border);
+    }
+
+    .btn-specs {
+      margin-left: auto;
+      background: var(--color-sidebar);
+      border: 1px solid var(--border-default);
+      color: var(--cinema-gold);
+      padding: 8px 14px;
+      border-radius: var(--r-sm);
+      font-size: 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: bold;
+    }
+
+    .btn-specs.active {
+      background: rgba(255, 193, 7, 0.1);
+      border-color: var(--cinema-gold);
+    }
+
+    /* ─── Main Showcase Area ─── */
+    .showcase-container {
+      max-width: 900px;
+      margin: 0 auto;
+      background: var(--color-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--r-lg);
+      box-shadow: 0 12px 36px rgba(0,0,0,0.45);
+      overflow: hidden;
+    }
+
+    .panel-header {
+      background: var(--color-sidebar);
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border-default);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .panel-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-1);
+    }
+
+    .panel-desc {
+      font-size: 12px;
+      color: var(--text-4);
+    }
+
+    .panel-body {
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* ─── THE UNIFIED SELECTABLE LIST ITEM COMPONENT (c-selectable-item) ─── */
+    .c-selectable-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+      padding: 14px 18px;
+      background: var(--color-panel-muted);
+      border: 1px solid var(--border-default);
+      border-radius: var(--r-md);
+      cursor: pointer;
+      position: relative;
+      transition: all var(--t-fast) var(--ease);
+      user-select: none;
+    }
+
+    /* Hover effect */
+    .c-selectable-item:hover {
+      background: var(--surface-2);
+      border-color: var(--text-4);
+    }
+
+    /* Checked / Selected State */
+    .c-selectable-item.is-selected {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+
+    /* Left Checkbox Container */
+    .c-selectable-item-left {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 2px;
+    }
+
+    /* Custom Accessible Checkbox Input */
+    .c-selectable-checkbox {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 18px;
+      height: 18px;
+      border: 1.5px solid var(--text-4);
+      border-radius: 4px;
+      background: var(--color-app);
+      cursor: pointer;
+      position: relative;
+      outline: none;
+      transition: all var(--t-fast) var(--ease);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .c-selectable-item:hover .c-selectable-checkbox {
+      border-color: var(--text-3);
+    }
+
+    .c-selectable-item.is-selected .c-selectable-checkbox {
+      border-color: var(--brand);
+      background: var(--brand);
+    }
+
+    /* Custom Checkmark Glyph inside Checkbox */
+    .c-selectable-checkbox::after {
+      content: '';
+      width: 5px;
+      height: 9px;
+      border: solid #000;
+      border-width: 0 2px 2px 0;
+      transform: rotate(45deg) scale(0);
+      transition: transform var(--t-fast) var(--ease);
+      margin-bottom: 2px;
+    }
+
+    .c-selectable-item.is-selected .c-selectable-checkbox::after {
+      transform: rotate(45deg) scale(1);
+    }
+
+    /* Main Content container */
+    .c-selectable-item-content {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* Header Row */
+    .c-selectable-item-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .c-selectable-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-1);
+    }
+
+    /* Semantic Unified Tag Chip */
+    .c-selectable-tag {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 1px 7px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-default);
+      letter-spacing: 0.5px;
+    }
+
+    /* Tag Modifiers */
+    .c-selectable-tag--brand {
+      color: var(--brand-hover);
+      background: var(--brand-soft);
+      border-color: var(--brand-border);
+    }
+
+    .c-selectable-tag--danger {
+      color: var(--accent-red);
+      background: rgba(239, 68, 68, 0.08);
+      border-color: rgba(239, 68, 68, 0.25);
+    }
+
+    .c-selectable-tag--warning {
+      color: var(--accent-amber);
+      background: rgba(245, 158, 11, 0.08);
+      border-color: rgba(245, 158, 11, 0.25);
+    }
+
+    .c-selectable-tag--info {
+      color: var(--accent-blue);
+      background: rgba(59, 130, 246, 0.08);
+      border-color: rgba(59, 130, 246, 0.25);
+    }
+
+    /* Meta text at the right side */
+    .c-selectable-meta {
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--text-4);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .c-selectable-meta--required {
+      color: var(--accent-red);
+      font-weight: bold;
+    }
+    .c-selectable-meta--required::before {
+      content: '●';
+      font-size: 8px;
+    }
+
+    /* Description Body */
+    .c-selectable-desc {
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--text-3);
+    }
+
+    /* Checked specific accent lighting or glow if we want a mild cinema touch */
+    .c-selectable-item.is-selected::after {
+      content: '';
+      position: absolute;
+      top: 0; bottom: 0; left: 0;
+      width: 3px;
+      background: var(--brand);
+      border-radius: var(--r-xs) 0 0 var(--r-xs);
+    }
+
+    /* Mild Cinema Touch Modifier */
+    .c-selectable-item--cinema.is-selected {
+      box-shadow: 0 0 12px rgba(225, 112, 104, 0.15);
+      border-color: var(--cinema-gold);
+    }
+    .c-selectable-item--cinema.is-selected::after {
+      background: var(--cinema-gold);
+    }
+    .c-selectable-item--cinema.is-selected .c-selectable-checkbox {
+      background: var(--cinema-gold);
+      border-color: var(--cinema-gold);
+    }
+    .c-selectable-item--cinema.is-selected .c-selectable-checkbox::after {
+      border-color: #000;
+    }
+
+
+    /* ─── Tech Specs Enabled Overlay CSS ─── */
+    .spec-callout {
+      display: none;
+      position: absolute;
+      background: rgba(251, 191, 36, 0.95);
+      color: #000;
+      border: 1px dashed #d97706;
+      border-radius: 4px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-family: var(--font-mono);
+      font-weight: bold;
+      z-index: 100;
+      pointer-events: none;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+      line-height: 1.3;
+    }
+
+    .specs-enabled .spec-callout {
+      display: block;
+    }
+
+    .specs-enabled .annotated {
+      outline: 2px dashed var(--cinema-gold) !important;
+      outline-offset: 4px;
+    }
+
+    /* ─── Explanatory Legend ─── */
+    .showcase-legend {
+      max-width: 900px;
+      margin: 30px auto 0 auto;
+      background: var(--color-panel-muted);
+      border: 1px solid var(--border);
+      border-radius: var(--r-lg);
+      padding: 20px;
+    }
+
+    .legend-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-1);
+      margin-bottom: 12px;
+    }
+
+    .legend-text {
+      font-size: 12px;
+      color: var(--text-3);
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="badge-premium">Parnassus Shared-List co-design</div>
+    <h1>Unified Selectable List-Item Component Pattern</h1>
+    <p>
+      将 Parnassus 中碎片化的提案卡、表单行与审计问题筛选器深度融合成单一的高可重用组件模式 (<code>c-selectable-item</code>)。支持不同的标签徽章、左侧勾选状态、右侧附加属性，完美契合工程解耦和 DRY 规范。
+    </p>
+  </header>
+
+  <!-- Showcases Switcher Tabs -->
+  <div class="showcase-tabs">
+    <button class="tab-btn active" onclick="switchPanel('proposal')">1. Proposal Panel (提案卡)</button>
+    <button class="tab-btn" onclick="switchPanel('form')">2. Form Fields (表单域)</button>
+    <button class="tab-btn" onclick="switchPanel('issue')">3. Issue Picker (问题筛选)</button>
+    
+    <button class="btn-specs" onclick="toggleSpecs()">
+      💡 Tech Specs (技术标注)
+    </button>
+  </div>
+
+  <main class="showcase-container" id="main-deck">
+
+    <!-- ========================================================================= -->
+    <!-- PANEL 1: PROPOSAL CARD USE CASE -->
+    <!-- ========================================================================= -->
+    <div id="panel-proposal" class="panel-section">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">StagedReviewPanel ─ 候选章节大纲提案</h2>
+          <div class="panel-desc">勾选下方章节将其一并合并至排版工作流</div>
+        </div>
+        <span style="font-family:var(--font-mono); font-size:11px; color:var(--text-4)">Count: <span id="prop-count" style="color:var(--brand); font-weight:bold;">1</span>/3</span>
+      </div>
+
+      <div class="panel-body">
+        
+        <!-- Proposal Item 1 -->
+        <div class="c-selectable-item is-selected annotated" onclick="toggleItem(this, 'prop')">
+          <div class="spec-callout" style="top: -24px; left: 10px;">Selectable Item (Default)<br>.c-selectable-item | padding: 14px 18px</div>
+          <div class="c-selectable-item-left">
+            <input type="checkbox" class="c-selectable-checkbox" checked aria-label="select chapter 23">
+          </div>
+          <div class="c-selectable-item-content">
+            <div class="c-selectable-item-header">
+              <span class="c-selectable-tag c-selectable-tag--brand">新建章节</span>
+              <span class="c-selectable-title">第23章：林中雪战</span>
+              <span class="c-selectable-meta">EST. 3,500 字</span>
+            </div>
+            <p class="c-selectable-desc">林江枫在风雪交加中遭遇神秘刺客，在血战中逼出剑意第三重，点燃下卷核心悬念。</p>
+          </div>
+        </div>
+
+        <!-- Proposal Item 2 -->
+        <div class="c-selectable-item" onclick="toggleItem(this, 'prop')">
+          <div class="c-selectable-item-left">
+            <input type="checkbox" class="c-selectable-checkbox" aria-label="select chapter 24">
+          </div>
+          <div class="c-selectable-item-content">
+            <div class="c-selectable-item-header">
+              <span class="c-selectable-tag c-selectable-tag--brand">新建章节</span>
+              <span class="c-selectable-title">第24章：废墟古庙</span>
+              <span class="c-selectable-meta">EST. 2,800 字</span>
+            </div>
+            <p class="c-selectable-desc">林江枫身负重伤，在破败古庙中偶遇隐居的铸剑大师，揭开林家灭门案的核心伏笔。</p>
+          </div>
+        </div>
+
+        <!-- Proposal Item 3 -->
+        <div class="c-selectable-item" onclick="toggleItem(this, 'prop')">
+          <div class="c-selectable-item-left">
+            <input type="checkbox" class="c-selectable-checkbox" aria-label="select chapter 25">
+          </div>
+          <div class="c-selectable-item-content">
+            <div class="c-selectable-item-header">
+              <span class="c-selectable-tag c-selectable-tag--brand">结构重组</span>
+              <span class="c-selectable-title">中盘战局节奏紧缩</span>
+              <span class="c-selectable-meta">EST. 1,200 删减</span>
+            </div>
+            <p class="c-selectable-desc">修剪前文废话段落，整合原有两场零碎叙事，全面提升动作情节连贯性。</p>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+
+    <!-- ========================================================================= -->
+    <!-- PANEL 2: FORM FIELD CARD USE CASE -->
+    <!-- ========================================================================= -->
+    <div id="panel-form" class="panel-section" style="display:none;">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">BeatEditor & SeedPanel ─ 细纲属性表单配置</h2>
+          <div class="panel-desc">激活对应插槽并在主编辑区内渲染字段，可配置必填属性</div>
+        </div>
+      </div>
+
+      <div class="panel-body">
+
+        <!-- Form Item 1 -->
+        <div class="c-selectable-item is-selected annotated" onclick="toggleItem(this)">
+          <div class="spec-callout" style="top: -24px; left: 10px;">Form field with required meta<br>.c-selectable-meta--required</div>
+          <div class="c-selectable-item-left">
+            <input type="checkbox" class="c-selectable-checkbox" checked aria-label="select premise">
+          </div>
+          <div class="c-selectable-item-content">
+            <div class="c-selectable-item-header">
+              <span class="c-selectable-tag" style="color:var(--text-2); background:var(--color-app);">PREMISE</span>
+              <span class="c-selectable-title">核心前提 (Core Premise)</span>
+              <span class="c-selectable-meta c-selectable-meta--required">必填</span>
+            </div>
+            <p class="c-selectable-desc" style="font-family:var(--font-mono); color:var(--text-1);">"主角必须在本章风雪血战中，亲手斩断过去对林家的最后一丝牵挂。"</p>
+          </div>
+        </div>
+
+        <!-- Form Item 2 -->
+        <div class="c-selectable-item is-selected" onclick="toggleItem(this)">
+          <div class="c-selectable-item-left">
+            <input type="checkbox" class="c-selectable-checkbox" checked aria-label="select conflict">
+          </div>
+          <div class="c-selectable-item-content">
+            <div class="c-selectable-item-header">
+              <span class="c-selectable-tag" style="color:var(--text-2); background:var(--color-app);">CONFLICT</span>
+              <span class="c-selectable-title">本章主要冲突 (Chapter Conflict)</span>
+              <span class="c-selectable-meta c-selectable-meta--required">必填</span>
+            </div>
+            <p class="c-selectable-desc" style="font-family:var(--font-mono); color:var(--text-1);">"刺客掌握林家的惊天秘密，而林江枫面临「问清秘密」与「自保求生」的残酷抉择。"</p>
+          </div>
+        </div>
+
+        <!-- Form Item 3 -->
+        <div class="c-selectable-item" onclick="toggleItem(this)">
+          <div class="c-selectable-item-left">
+            <input type="checkbox" class="c-selectable-checkbox" aria-label="select payoff">
+          </div>
+          <div class="c-selectable-item-content">
+            <div class="c-selectable-item-header">
+              <span class="c-selectable-tag" style="color:var(--text-2); background:var(--color-app);">PAYOFF</span>
+              <span class="c-selectable-title">预置回收伏笔 (Pre-Payoffs)</span>
+              <span class="c-selectable-meta">选填</span>
+            </div>
+            <p class="c-selectable-desc" style="font-family:var(--font-mono); color:var(--text-4);">[未配置文本，点击左侧勾选以激活该插槽编辑区]</p>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+
+    <!-- ========================================================================= -->
+    <!-- PANEL 3: ISSUE PICKER USE CASE -->
+    <!-- ========================================================================= -->
+    <div id="panel-issue" class="panel-section" style="display:none;">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">ReviseGate ─ 审计问题多选修复器</h2>
+          <div class="panel-desc">多选勾选需要打包修复的审计问题（应用电影黄金金边高亮）</div>
+        </div>
+      </div>
+
+      <div class="panel-body">
+
+        <!-- Issue Item 1 -->
+        <div class="c-selectable-item c-selectable-item--cinema is-selected annotated" onclick="toggleItem(this)">
+          <div class="spec-callout" style="top: -24px; left: 10px;">Selectable Issue (Cinema high-contrast gold highlight)<br>.c-selectable-item--cinema.is-selected</div>
+          <div class="c-selectable-item-left">
+            <input type="checkbox" class="c-selectable-checkbox" checked aria-label="select continuity issue">
+          </div>
+          <div class="c-selectable-item-content">
+            <div class="c-selectable-item-header">
+              <span class="c-selectable-tag c-selectable-tag--danger">BLOCK</span>
+              <span class="c-selectable-title">第18章：连续性逻辑矛盾</span>
+              <span class="c-selectable-meta">审计批注 &bull; 连贯性</span>
+            </div>
+            <p class="c-selectable-desc">“主角在本章决战中挥舞长剑迎敌。但在第15章末尾，该剑已断折在古井深处。此处剑器复原存在致命逻辑硬伤。”</p>
+          </div>
+        </div>
+
+        <!-- Issue Item 2 -->
+        <div class="c-selectable-item c-selectable-item--cinema" onclick="toggleItem(this)">
+          <div class="c-selectable-item-left">
+            <input type="checkbox" class="c-selectable-checkbox" aria-label="select pacing issue">
+          </div>
+          <div class="c-selectable-item-content">
+            <div class="c-selectable-item-header">
+              <span class="c-selectable-tag c-selectable-tag--warning">WARN</span>
+              <span class="c-selectable-title">第22章：节奏拖沓解释</span>
+              <span class="c-selectable-meta">审计批注 &bull; 叙事节奏</span>
+            </div>
+            <p class="c-selectable-desc">“林江枫与神秘刺客对话长达1,200字，大篇幅用上帝视角补充身世背景，极大稀释了江面战役的极致戏剧张力。”</p>
+          </div>
+        </div>
+
+        <!-- Issue Item 3 -->
+        <div class="c-selectable-item c-selectable-item--cinema" onclick="toggleItem(this)">
+          <div class="c-selectable-item-left">
+            <input type="checkbox" class="c-selectable-checkbox" aria-label="select info note">
+          </div>
+          <div class="c-selectable-item-content">
+            <div class="c-selectable-item-header">
+              <span class="c-selectable-tag c-selectable-tag--info">INFO</span>
+              <span class="c-selectable-title">人设定向偏离警告</span>
+              <span class="c-selectable-meta">审计批注 &bull; 人设</span>
+            </div>
+            <p class="c-selectable-desc">“林江枫在此处的求饶妥协行为，与前文塑造成的坚毅、冷酷刺客主角设定存在微弱背离，需微调对话语气。”</p>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Technical Explanation Legend -->
+  <section class="showcase-legend">
+    <h3 class="legend-title">DRY (Don't Repeat Yourself) 统一模式规范</h3>
+    <p class="legend-text" style="margin-bottom:10px;">
+      通过 <strong><code>c-selectable-item</code></strong> 模式，我们成功将三个迥异的业务界面（StagedReviewPanel, BeatEditor, ReviseGate）收构在完全一致的 HTML/CSS DOM 层面上。这不仅消除了以往由于各子包自行绘制列表项而导致的圆角混乱、描边发散、以及勾选手势交互大小冲突等痛点，也极大精简了 Parnassus 的 CSS 资产。
+    </p>
+    <p class="legend-text">
+      <strong>特性归口设计</strong>：在保持基线完全对齐的前提下，通过修饰类（例如 <code>c-selectable-item--cinema</code>）为 <em>Issue Picker</em> 提供高亮电影金边以区别严重性，同时也允许 <em>Form Panel</em> 灵活接入必填红圆点徽标（<code>c-selectable-meta--required</code>），完美呈现了「底层大统领，高层灵活变」的设计精髓。
+    </p>
+  </section>
+
+  <script>
+    function switchPanel(panelId) {
+      // Toggle Tab Buttons
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.classList.remove('active');
+        if (btn.textContent.toLowerCase().includes(panelId)) {
+          btn.classList.add('active');
+        }
+      });
+
+      // Toggle Panel Sections
+      document.querySelectorAll('.panel-section').forEach(section => {
+        section.style.display = 'none';
+      });
+      document.getElementById('panel-' + panelId).style.display = 'block';
+    }
+
+    function toggleItem(element, group) {
+      const checkbox = element.querySelector('.c-selectable-checkbox');
+      if (element.classList.contains('is-selected')) {
+        element.classList.remove('is-selected');
+        checkbox.checked = false;
+      } else {
+        element.classList.add('is-selected');
+        checkbox.checked = true;
+      }
+
+      // Update counters if proposal
+      if (group === 'prop') {
+        const count = document.querySelectorAll('#panel-proposal .c-selectable-item.is-selected').length;
+        document.getElementById('prop-count').textContent = count;
+      }
+    }
+
+    function toggleSpecs() {
+      const deck = document.getElementById('main-deck');
+      const btn = event.currentTarget;
+      if (deck.classList.contains('specs-enabled')) {
+        deck.classList.remove('specs-enabled');
+        btn.classList.remove('active');
+      } else {
+        deck.classList.add('specs-enabled');
+        btn.classList.add('active');
+      }
+    }
+  </script>
+</body>
+</html>
