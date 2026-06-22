@@ -1,56 +1,45 @@
-# Parnassus Chapter Card ONCLICK — 三态合一形变抽屉设计自述 (toto)
+# Parnassus Chapter Card ONCLICK — 极简在轨原位向下拉伸抽屉自述 (toto)
 
-本项目提案聚焦于解决章节卡在 **NODE (Idle 状态)**、**HOVER (悬停长出梗概状态)** 与 **CLICK (单击展示详情状态)** 三态转化中的**视觉连贯性与交互触感缺陷**。
+基于用户的最新高质感视觉指示（向下的黄色框与箭头），我们彻底颠覆了“弹窗/蒙版”的传统思路，将 CLICK 状态升级为 **「在轨原位垂直下拉抽屉」 (In-Place Timeline Vertical Extension)**。
 
-我们深刻吸纳了 `chapter-card-interaction-v4.html` 的视觉遗产，设计了一套 **卡片原位形变弹性放大 (Morphing Card-to-Panel Zoom Transition)** 的高保真交互手势。
+详情面板完全包裹在 `350px` 的卡片内部，点击直接向下方平滑拉伸长出。这一交互设计彻底消除了弹窗遮罩对心流的割裂，保持了最极致的沉浸感与时间线视觉流。
 
 全量高保真代码、动态交互脚本、与多章节（已完成、已起纲、待起纲）的数据注入逻辑已 100% 落地于 `designs/picker-codesign/cards/toto-chapter-onclick.html`。
 
 ---
 
-## 1. 深度对齐 v4 规范 ── 卡片美学无缝守卫
+## 1. 100% 贴合 v4 视觉遗产 ── 原位垂直拉伸美学
 
-为了达成「绝对不违背 Card 已有风格」的至高纪律，ONCLICK 详情面板在视觉上实现了对 v4 规范的像素级继承：
-1. **背景纹理与线性渐变大统一**：
-   - 放大后的详情卡头部（Header Banner）完全克制继承了 v4 的 `repeating-linear-gradient` (115deg) 物理刻线与 `radial-gradient` 的 salmon-pink 氛围光圈，与未点击前的 card banner **在呼吸感上实现了 100% 像素缝合**。
-2. **色相变量死锁**：
-   - 背景使用 `--color-panel` 暖石深综，Tabs 控制区使用 `#1d1816` 底板，文字层级（`--text-1` 至 `--text-4`）严格锁定，高亮描边一律收缩至 `--brand`。
-3. **圆角梯队重合**：
-   - 大详情卡边缘圆角严格采用 v4 的大卡片圆角：`--r-lg` (12px)；内联的 beat 卡圆角采用 `--r-md` (8px)，实现和谐的嵌套圆角比例。
-
----
-
-## 2. 三态流式手势与弹性形变形变交互 (Interaction Design)
-
-我们摒弃了“左侧触发器、右侧大看板”这种割裂的、欠缺卡片一致性的传统控制面板，首创了 **「原位形态编织」** 交互：
-- **Idle 状态**：展示为 v4 规范的 16:9 banner，状态芯片亮起。
-- **Hover 状态**：banner 纹理与高度不变，下方平滑长出梗概、字数、IMDb audit 评星与前往看板按钮。
-- **Click 状态**：
-  - 点击卡片瞬间，当前被点击的 card 容器以 **`cubic-bezier(0.34, 1.56, 0.64, 1)` (带有 Q 弹回弹的手势磁头)** 比例，平滑而优雅地放大并撑宽（从 `340px` 拓宽至 `820px` 宽，高度延展至 `580px`），背景无缝叠加 `backdrop-filter: blur(8px)` 的暗色大剧院毛玻璃。
-  - 关闭卡片时，大卡原路塌陷回 timeline 原位，完成一次完美的“Stream Handshake”（流式握手交互）。
+为捍卫卡片的固有风格，我们实现了彻底的在轨融合：
+1. **在轨原位延伸 (No Screen Takeover)**：
+   - 彻底剪除 `.modal-overlay` 蒙版，详情工作台 `.onclick-drawer` 直接嵌套在 `.card` 容器内部。
+   - 点击时，卡片获得 `.clicked` 状态，触发 `max-height: 1000px` 极其顺滑的物理向下展开拉伸（完全匹配 Image 1 中的黄色下垂框与剪头指示）。
+2. **像素级一致性继承**：
+   - 采用 v4 规范中 `#171312` 极暗温暖石质灰板底作为详情抽屉的背景。
+   - 完美适配 Timeline flex 布局，利用 `align-items: flex-start` 确保单个卡片垂直拉伸时不会破坏或抢占其他相邻卡片的排版空间。
 
 ---
 
-## 3. 功能架构与 Tabs 深度承载 (Outline / Pipeline / Write)
+## 2. 详情选项卡 (Tabs) 在 350px 极窄视口内的极致微调
 
-大详情卡内嵌三个生产选项卡，并根据被点击的章节状态，进行**实时的数据与状态树注入**：
+要在 `350px` 宽度的卡壳内塞下 Outline、Pipeline 和 Write 三大功能区，排版必须进行极致的高凝聚力微缩：
 
-### ① Outline (分镜大纲 Tab) ── 100% 交互高保真
-- **认证锁状态机**：
-  - **已起纲/已完成（Chapter 2 & 3）**：上方印出绿色拟真「已认证印章（✓ APPROVED OUTLINE）」，Beat 卡采用绿色左轨（`border-left-color: var(--accent-green)`），极具杀青神圣感。
-  - **待起纲（Chapter 4）**：上方自动切换为橙色「待认证盖印（⚠ OUTLINE PENDING）」，大纲 Beat 卡轨同步呈现琥珀色警戒（`border-left-color: var(--accent-amber)`），点击重开编辑可以重新激活可读写骨架。
-- **网文大纲分镜行 (Beat Cards)**：
-  - 精确应用我们统一的 `c-selectable-item` 列表骨架，将 PREMISE（蓝色）、CONFLICT（琥珀色）、TURN（品牌粉色）、REVEAL（电影金）、HOOK（红色）五大核心网文 Beat 进行精致的段落配对。
+### ① Outline (分镜大纲 Tab)
+- **极简大纲认证标 (Cert-strip)**：
+  - **已起纲/已完成（Chapter 2 & 3）**：绿色的「已认证盖章（✓ APPROVED）」，配以极窄的重开编辑小钮。
+  - **待起纲（Chapter 4）**：琥珀色的「待认证盖章（⚠ PENDING）」，点击触发起草大纲循环。
+  - 骨架全量继承 `c-selectable-item`，beat 轨（`PREMISE` / `CONFLICT` / `TURN` 等）在 300px 宽度内进行微缩：标签与标题排成一排，描述文字折行，极易阅读。
 
-### ② Pipeline (运行流 Tab) ── 轻量示意设计
-- 具有真实的 Chemical Develop 胶片冲印进度条与 done 态亮绿、active 态呼吸品牌粉等状态变化，底部终端实时输入该章节的编译日志。
+### ② Pipeline (冲印流程 Tab)
+- 冲洗进度轨道微缩为 `PL → AD → RC → WT` 紧凑圆形节点，配备微型的 done 态亮绿、active 态呼吸品牌粉等状态变化，底部打印极简冲印日志。
 
-### ③ Write (实机创作 Tab) ── 轻量示意设计
-- 左侧外挂大纲的 active Beat 便签，右侧为高对比度的正文书写纸。右上角跳动着 **「● REC / ENGINE PROSE」** 红色录音呼吸灯，表明心流正在录制刻盘中。
+### ③ Write (正文录制 Tab)
+- 在卡壳底部拉开黑色正文刻录带，跳动着 **「● RECORDING」** 红色录音呼吸灯，可直接预览或撰写 prose 文本。
 
 ---
 
-## 4. 提交 cherry-pick 的最核心交互亮点
+## 3. 提交 cherry-pick 的最核心交互亮点
 
-- **【卡片原位形变 Q 弹缩放 (Card-to-Panel Morphing)】**：点击哪张卡，哪张卡就原位扩宽生长，伴随轻微阻尼回弹，交互极致流畅愉悦。
-- **【已认证/待认证（Green stamp vs Amber stamp）自动变色机制】**：点击 Chapter 2/3 (已认证) 获得全套绿轨剧本；点击 Chapter 4 (待认证) 获得警戒黄轨和 Pending 盖印，为写作协作系统提供高容错性反馈。
+- **【在轨下拉交互 (In-Place Extension)】**：点击任何节点，原卡底座原地直接往下流式滑出工作详情。卡片逻辑、高度、圆角和阴影与悬停状态浑然一体。
+- **【关闭回弹 (Drawer Collapse)】**：点击头部右侧 `✕` 按钮，详情抽屉向上极速滑回，卡片流畅退回 Hover 状态，操作体验极其解压。
+- **【多卡排他保护 (Exclusive Mutual Exclusion)】**：当点击新卡片时，其余已展开卡片会自动向上平滑塌陷关闭，时刻保持排版界面的整洁度。
