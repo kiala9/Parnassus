@@ -22,6 +22,7 @@ import type {
   EditProposalTarget,
   MusesEvent,
   OutlineSnapshotPayload,
+  OutlineNodePlan,
   OutlineDocument,
   ProposalMode,
   PromptRevision,
@@ -717,6 +718,8 @@ export interface OutlinerFailedPayload {
   reason: string
 }
 
+export type OutlineNodePlanInput = Omit<OutlineNodePlan, 'id' | 'createdAt' | 'updatedAt'>
+
 // ── Request channels (renderer → main, await for reply) ────────────────────
 
 export interface IpcRequest {
@@ -1046,6 +1049,13 @@ export interface IpcRequest {
   'outline:nodeHistory': { bookId: string; nodeId: string }
   'outline:restoreNode': { bookId: string; nodeId: string; snapshotVersion: number; expectedVersion: number }
   'outline:readSnapshot': { bookId: string; nodeId: string; snapshotVersion: number }
+  'outline:generate-plan': {
+    bookId: string
+    chapter: number
+    baseVersion: number
+    brief?: string
+    pregenerated?: OutlineNodePlanInput
+  }
   'outline:acknowledge-impacts': AcknowledgeImpactsInput
 
   // P8-2 S4: Codex CRUD + seed + integrity
@@ -1244,6 +1254,12 @@ export interface IpcResponse {
   'outline:nodeHistory': SnapshotRef[]
   'outline:restoreNode': OutlineDocument
   'outline:readSnapshot': OutlineSnapshotPayload | null
+  'outline:generate-plan':
+    | { outcome: 'applied'; doc: OutlineDocument }
+    | { outcome: 'stale-base'; plan: OutlineNodePlanInput; currentVersion: number }
+    | { outcome: 'no-active-book' }
+    | { outcome: 'needs-book-bible' }
+    | { outcome: 'chapter-mismatch' }
 
   // P8-2 S4: Codex CRUD + seed + integrity
   'codex:list': CodexEntry[]

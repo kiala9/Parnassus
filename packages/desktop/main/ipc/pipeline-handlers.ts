@@ -19,13 +19,16 @@ import {
   SPAN_PRESERVATION_THRESHOLD,
   applyDelta,
   applyChapterApproval,
+  addPlan,
   buildNarrativeReadModel,
   buildPlannerInput,
   buildWatchdogClips,
   changedRegionAnchor,
   computeReplacementRatio,
   continuityIssueToAuditIssue,
+  convertPlannerOutputToPlan,
   discoverOutlinePlan,
+  findByPipelineChapter,
   foldUsageEvents,
   hashString,
   mergeScopedReaudit,
@@ -35,6 +38,7 @@ import {
   stageOrdinal,
   synthesizeSmallCaMemoDraft,
   synthesizeTargetedAudit,
+  setActivePlan,
   writeApprovedSummariesToOutline,
   type FactUsageEvent,
 } from '@muses/writing-core'
@@ -50,6 +54,7 @@ import type {
   CandidateToken,
   ChapterSummary,
   ChapterTag,
+  CodexEntry,
   ContinuityAuditReview,
   ContinuityAuditIssue,
   ContinuityPatchGuardResult,
@@ -156,6 +161,8 @@ import {
 import { flushReadUsageAtApprove } from './session-handlers'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
+type GeneratePlanRequest = IpcRequest['outline:generate-plan']
+type GeneratePlanResponse = IpcResponse['outline:generate-plan']
 type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
 type GateDecision =
   | ReviseGateAction
@@ -197,6 +204,100 @@ interface PipelineHandlerDependencies {
   readonly requireActiveBook?: (bookId: string) => CurrentBook
   readonly broadcast?: typeof broadcast
   readonly outlineHandlers?: PipelineOutlineBridge
+}
+
+interface GeneratePlanDeps {
+  readonly current?: {
+    readonly summary: { readonly bookId: string }
+    readonly pipeline: {
+      runtimeState(): RuntimeState
+      dispatchStandalone(input: {
+        agent: 'planner'
+        stage: 'planning'
+        input: PlannerInput
+        chapter: number
+      }): Promise<unknown>
+    }
+    readonly codexStore?: { list(): readonly CodexEntry[] }
+  } | null
+  loadDoc(bookId: string): Promise<OutlineDocument>
+  persist(doc: OutlineDocument): Promise<OutlineDocument>
+  needsBookBible?(state: RuntimeState): boolean
+}
+
+export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
+  return async function generatePlan(input: GeneratePlanRequest): Promise<GeneratePlanResponse> {
+    const current = deps.current
+    if (!current || current.summary.bookId !== input.bookId) {
+      return { outcome: 'no-active-book' }
+    }
+
+    const state = current.pipeline.runtimeState()
+    if ((deps.needsBookBible ?? needsBookBible)(state)) {
+      return { outcome: 'needs-book-bible' }
+    }
+
+    const doc0 = await deps.loadDoc(input.bookId)
+    const node = findByPipelineChapter(doc0, input.chapter)
+    if (!node || node.type !== 'chapter') {
+      return { outcome: 'chapter-mismatch' }
+    }
+    const nodeVersion = node.version
+
+    let planInput: NonNullable<GeneratePlanRequest['pregenerated']>
+    if (input.pregenerated) {
+      planInput = input.pregenerated
+    } else {
+      const readModel = buildNarrativeReadModel({
+        state,
+        codexEntries: current.codexStore?.list() ?? [],
+        outlineDocument: doc0,
+      })
+      const plannerInput = buildPlannerInput(
+        state,
+        input.chapter,
+        {
+          ...(input.brief !== undefined ? { brief: input.brief } : {}),
+        },
+        readModel,
+      ) as PlannerInput
+      const out = await current.pipeline.dispatchStandalone({
+        agent: 'planner',
+        stage: 'planning',
+        input: plannerInput,
+        chapter: input.chapter,
+      }) as PlannerOutput
+      if (out.frontmatter.chapter !== input.chapter) {
+        return { outcome: 'chapter-mismatch' }
+      }
+      planInput = convertPlannerOutputToPlan(out, node.id, nodeVersion, {
+        ...(input.brief !== undefined ? { brief: input.brief } : {}),
+        ...(state.worldClock.currentChapter !== undefined
+          ? { createdAtChapter: state.worldClock.currentChapter }
+          : {}),
+      })
+    }
+
+    const doc1 = await deps.loadDoc(input.bookId)
+    if (doc1.version !== input.baseVersion) {
+      return { outcome: 'stale-base', plan: planInput, currentVersion: doc1.version }
+    }
+
+    const node1 = findByPipelineChapter(doc1, input.chapter)
+    if (!node1 || node1.type !== 'chapter' || node1.id !== planInput.nodeId) {
+      return { outcome: 'chapter-mismatch' }
+    }
+
+    const planIdsBefore = new Set(Object.keys(doc1.plans))
+    const added = addPlan(doc1, node1.id, planInput)
+    const planId = Object.keys(added.plans).find((candidate) => !planIdsBefore.has(candidate))
+    if (!planId) {
+      return { outcome: 'chapter-mismatch' }
+    }
+    const activated = setActivePlan(added, node1.id, planId)
+    const saved = await deps.persist(activated)
+    return { outcome: 'applied', doc: saved }
+  }
 }
 
 interface PipelineInternals {
@@ -1501,6 +1602,34 @@ export function registerPipelineHandlers(
       })
 
       return { runId }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'outline:generate-plan',
+    async (
+      event,
+      input: GeneratePlanRequest,
+    ): Promise<GeneratePlanResponse> => {
+      const current = bookManager.getCurrent()
+      const outlineBridge = dependencies.outlineHandlers
+      const handler = registerGeneratePlanHandler({
+        current,
+        loadDoc: async (bookId) => {
+          if (!outlineBridge) {
+            throw new Error('outline:generate-plan: outline bridge unavailable')
+          }
+          return outlineBridge.getLoadedDoc(bookId) ?? await outlineBridge.load(bookId)
+        },
+        persist: async (doc) => {
+          if (!outlineBridge) {
+            throw new Error('outline:generate-plan: outline bridge unavailable')
+          }
+          await outlineBridge.persistBridgeUpdate(input.bookId, doc, event.sender)
+          return doc
+        },
+      })
+      return handler(input)
     },
   )
 
