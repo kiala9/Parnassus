@@ -31,6 +31,8 @@ describe('AddChapterNode — unified hover node', () => {
     )
     // the node carries a `.blocked` class hook so CSS can style the locked state
     expect(container.querySelector('.ow-add-node.blocked')).not.toBeNull()
+    // the core swaps the "+" glyph for a lock icon (stronger blocked signal)
+    expect(container.querySelector('.ow-add-core svg')).not.toBeNull()
     const manual = getByText(/手动/) as HTMLButtonElement
     const ai = getByText(/AI 起本节/) as HTMLButtonElement
     expect(manual.disabled).toBe(true)

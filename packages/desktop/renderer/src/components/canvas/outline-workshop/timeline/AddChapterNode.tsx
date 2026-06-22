@@ -1,3 +1,5 @@
+import { IconLock } from '../../../icons.js'
+
 interface AddChapterNodeProps {
   readonly x: number
   readonly y: number
@@ -19,7 +21,7 @@ export function AddChapterNode({ x, y, onAddManual, onAddAI, blocked }: AddChapt
   if (!onAddManual && !onAddAI) return null
   return (
     <div className={`ow-add-node${blocked ? ' blocked' : ''}`} style={{ position: 'absolute', left: x - 17, top: y - 17 }}>
-      <div className="ow-add-core" aria-hidden="true">+</div>
+      <div className="ow-add-core" aria-hidden="true">{blocked ? <IconLock size={15} /> : '+'}</div>
       {onAddManual && (
         <button
           type="button"

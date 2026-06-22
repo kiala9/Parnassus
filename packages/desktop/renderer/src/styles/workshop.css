@@ -1288,21 +1288,25 @@
 .ow-add-pill:disabled { cursor: not-allowed; }
 .ow-add-node:hover .ow-add-pill:disabled { opacity: 0.45; }
 
+/* Locked core = the focal signal: amber lock glyph on a stronger caution tint,
+   no hover scale / brand glow. The lock icon (currentColor) reads as solid amber. */
 .ow-add-node.blocked .ow-add-core,
 .ow-add-node.blocked:hover .ow-add-core {
-  background: color-mix(in srgb, var(--ow-status-warning) 8%, var(--color-panel));
-  border-color: color-mix(in srgb, var(--ow-status-warning) 30%, var(--border-default));
-  color: color-mix(in srgb, var(--ow-status-warning) 60%, var(--text-3));
+  background: color-mix(in srgb, var(--ow-status-warning) 15%, var(--color-panel));
+  border-color: color-mix(in srgb, var(--ow-status-warning) 50%, var(--border-default));
+  color: var(--ow-status-warning);
   box-shadow: 0 0 0 5px var(--color-app);
   transform: none;
   cursor: not-allowed;
 }
+/* Pills stay quiet (neutral disabled) so the locked core stays the focal point —
+   not a second amber glow competing with it. */
 .ow-add-node.blocked .ow-add-pill {
-  border-color: color-mix(in srgb, var(--ow-status-warning) 30%, var(--border-default));
-  color: color-mix(in srgb, var(--ow-status-warning) 80%, var(--text-2));
+  border-color: var(--border-default);
+  color: var(--text-4);
 }
 .ow-add-node.blocked:hover .ow-add-pill:disabled {
-  opacity: 0.85;
+  opacity: 0.7;
 }
 /* Hover bridges: fill the gap between the + node and each pill so the cursor
    never leaves .ow-add-node:hover while travelling toward a pill (without a
