@@ -343,9 +343,32 @@ function safeBackfillPipelineChapter(
       return { outcome: 'chapter-conflict' }
     }
     return { outcome: 'applied', doc: backfilled, node: backfilledNode }
-  } catch {
-    return { outcome: 'chapter-conflict' }
+  } catch (error) {
+    if (isPipelineChapterBackfillValidationError(error)) {
+      return { outcome: 'chapter-conflict' }
+    }
+    throw error
   }
+}
+
+function isPipelineChapterBackfillValidationError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false
+  }
+  const candidate = error as { name?: unknown; issues?: unknown; message?: unknown }
+  if (candidate.name !== 'ZodError') {
+    return false
+  }
+  const messages = Array.isArray(candidate.issues)
+    ? candidate.issues.map((issue) =>
+      typeof issue === 'object' && issue !== null && 'message' in issue
+        ? String((issue as { message?: unknown }).message)
+        : '')
+    : [String(candidate.message ?? '')]
+
+  return messages.some((message) =>
+    message.includes('pipelineChapter')
+    || message.includes('openingScore is only valid on an opening chapter'))
 }
 
 function revalidateGeneratePlanTarget(
