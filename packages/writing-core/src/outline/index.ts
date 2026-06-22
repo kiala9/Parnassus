@@ -40,6 +40,7 @@ export {
   setVolumeExpansion,
   restoreSynopsis,
   updatePlanStatus,
+  setPlanDerivedVersion,
   updateNode,
   updateSynopsis,
 } from "./outline-manager.js";

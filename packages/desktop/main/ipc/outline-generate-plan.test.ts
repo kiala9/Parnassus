@@ -129,7 +129,7 @@ describe("outline:generate-plan handler", () => {
       const plan = chapter?.activePlanId ? res.doc.plans[chapter.activePlanId] : undefined;
       expect(plan?.wordBudget).toBe(4200);
       expect(plan?.status).toBe("approved");
-      expect(plan?.derivedFromNodeVersion).toBe(0);
+      expect(plan?.derivedFromNodeVersion).toBe(chapter?.version);
     }
   });
 

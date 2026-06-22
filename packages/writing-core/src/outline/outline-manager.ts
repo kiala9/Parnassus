@@ -1026,6 +1026,37 @@ export function updatePlanStatus(
   );
 }
 
+export function setPlanDerivedVersion(
+  document: OutlineDocument,
+  planId: string,
+  version: number,
+): OutlineDocument {
+  const plan = document.plans[planId];
+  if (!plan) {
+    throw new Error(`Plan not found: ${planId}`);
+  }
+
+  const now = timestampAfter(document.updatedAt, plan.updatedAt);
+  const updatedPlan: OutlineNodePlan = {
+    ...plan,
+    derivedFromNodeVersion: version,
+    updatedAt: now,
+  };
+
+  return validate(
+    stamp(
+      {
+        ...document,
+        plans: {
+          ...document.plans,
+          [planId]: updatedPlan,
+        },
+      },
+      now,
+    ),
+  );
+}
+
 export function setActivePlan(
   document: OutlineDocument,
   nodeId: string,

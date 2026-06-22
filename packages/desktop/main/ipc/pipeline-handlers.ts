@@ -39,6 +39,7 @@ import {
   synthesizeSmallCaMemoDraft,
   synthesizeTargetedAudit,
   setActivePlan,
+  setPlanDerivedVersion,
   writeApprovedSummariesToOutline,
   type FactUsageEvent,
 } from '@muses/writing-core'
@@ -348,7 +349,8 @@ export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
         return { outcome: 'chapter-mismatch' }
       }
       const activated = setActivePlan(added, node1.id, planId)
-      const saved = await deps.persist(activated)
+      const aligned = setPlanDerivedVersion(activated, planId, activated.nodes[node1.id]!.version)
+      const saved = await deps.persist(aligned)
       return { outcome: 'applied', doc: saved }
     })
   }

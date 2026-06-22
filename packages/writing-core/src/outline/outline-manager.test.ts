@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { createEmptyOutlineDocument } from "./outline-defaults.js";
 import {
+  addPlan,
   createNode,
   deleteNode,
   findByPipelineChapter,
@@ -11,6 +12,8 @@ import {
   moveNode,
   reorderChildren,
   certifySynopsis,
+  setActivePlan,
+  setPlanDerivedVersion,
   setVolumeExpansion,
   updateNode,
   updateNodeRaw,
@@ -265,6 +268,44 @@ describe("OutlineManager CRUD", () => {
     });
     expect(changed?.updatedAt).not.toBe(chapter.updatedAt);
     expectValidDocument(updated);
+  });
+
+  it("setPlanDerivedVersion aligns a freshly activated plan to the post-activation node version", () => {
+    const doc = createEmptyOutlineDocument("book-1", "Test Book");
+    const withChapter = createNode(doc, doc.rootId, makeChapterInput("Chapter 1", 1));
+    const chapter = getChildren(withChapter, withChapter.rootId)[0];
+    const withPlan = addPlan(withChapter, chapter.id, {
+      nodeId: chapter.id,
+      memo: "memo",
+      goal: "goal",
+      threadRefs: [],
+      status: "approved",
+      source: "planner",
+      derivedFromNodeVersion: chapter.version,
+      resolvedCodexSnapshot: {},
+      usedContext: {
+        bibleSections: [],
+        codexEntryIds: [],
+        neighborNodes: [],
+        chapterSummaries: [],
+      },
+    });
+    const planId = Object.keys(withPlan.plans)[0];
+    if (!planId) {
+      throw new Error("missing plan");
+    }
+
+    const activated = setActivePlan(withPlan, chapter.id, planId);
+    const aligned = setPlanDerivedVersion(
+      activated,
+      planId,
+      activated.nodes[chapter.id].version,
+    );
+
+    expect(aligned.plans[planId]?.derivedFromNodeVersion).toBe(
+      aligned.nodes[chapter.id].version,
+    );
+    expectValidDocument(aligned);
   });
 
   it("updateNode sets targetChapterCount and bumps version", () => {
