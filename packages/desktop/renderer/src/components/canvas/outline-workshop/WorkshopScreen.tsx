@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { OutlineDocument, OutlineNode, OutlinerProposal, ProposalMode } from '@muses/writing-contracts'
+import type { OutlineDocument, OutlineNode, OutlinerProposal } from '@muses/writing-contracts'
 import { WorkshopProvider, useWorkshop } from './workshop-context.js'
 import { WorkshopTopBar } from './WorkshopTopBar.js'
 import { TimelineView } from './timeline/TimelineView.js'
