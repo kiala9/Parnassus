@@ -80,6 +80,12 @@ function makeHandler(deps: ReturnType<typeof makeDeps>) {
   return registerGeneratePlanHandler(deps as never);
 }
 
+async function flushMicrotasks(count = 10): Promise<void> {
+  for (let i = 0; i < count; i += 1) {
+    await Promise.resolve();
+  }
+}
+
 function makeDeps(overrides: Record<string, unknown> = {}) {
   const doc = docWithChapter(2, 10);
   const dispatchStandalone = vi.fn().mockResolvedValue({
@@ -190,6 +196,40 @@ describe("outline:generate-plan handler", () => {
       expect(res.plan.wordBudget).toBe(4200);
     }
     expect(deps.persist).not.toHaveBeenCalled();
+  });
+
+  it("serializes concurrent same-book generatePlan commits so the second sees stale-base", async () => {
+    let currentDoc = docWithChapter(2, 10);
+    let releaseFirstPersist: (() => void) | undefined;
+    const deps = makeDeps({
+      loadDoc: vi.fn(async () => currentDoc),
+      persist: vi.fn(async (nextDoc: OutlineDocument) => {
+        if (!releaseFirstPersist) {
+          await new Promise<void>((resolve) => {
+            releaseFirstPersist = resolve;
+          });
+        }
+        currentDoc = nextDoc;
+        return nextDoc;
+      }),
+    });
+    const handler = makeHandler(deps);
+
+    const first = handler({ bookId: "book-1", chapter: 2, baseVersion: 10 });
+    await vi.waitFor(() => expect(deps.persist).toHaveBeenCalledTimes(1));
+    const second = handler({ bookId: "book-1", chapter: 2, baseVersion: 10 });
+    await flushMicrotasks();
+    expect(deps.current.pipeline.dispatchStandalone).toHaveBeenCalledTimes(1);
+    releaseFirstPersist?.();
+
+    const [firstRes, secondRes] = await Promise.all([first, second]);
+
+    expect(firstRes.outcome).toBe("applied");
+    expect(secondRes.outcome).toBe("stale-base");
+    if (secondRes.outcome === "stale-base") {
+      expect(secondRes.currentVersion).toBeGreaterThan(10);
+    }
+    expect(deps.persist).toHaveBeenCalledTimes(1);
   });
 
   it("commits a pregenerated plan without calling the planner", async () => {

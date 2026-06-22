@@ -226,6 +226,27 @@ interface GeneratePlanDeps {
   needsBookBible?(state: RuntimeState): boolean
 }
 
+const generatePlanBookQueues = new Map<string, Promise<void>>()
+
+async function runGeneratePlanForBook<T>(bookId: string, operation: () => Promise<T>): Promise<T> {
+  const previous = generatePlanBookQueues.get(bookId)?.catch(() => undefined) ?? Promise.resolve()
+  let releaseCurrent: () => void = () => {}
+  const current = previous.then(() => new Promise<void>((resolve) => {
+    releaseCurrent = resolve
+  }))
+  generatePlanBookQueues.set(bookId, current)
+
+  await previous
+  try {
+    return await operation()
+  } finally {
+    releaseCurrent()
+    if (generatePlanBookQueues.get(bookId) === current) {
+      generatePlanBookQueues.delete(bookId)
+    }
+  }
+}
+
 interface StagedSource {
   readonly source: 'runtime' | 'persisted' | 'none'
   readonly staged?: StagedOutline
@@ -255,79 +276,81 @@ export function detectStagedSource(
 
 export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
   return async function generatePlan(input: GeneratePlanRequest): Promise<GeneratePlanResponse> {
-    const current = deps.current
-    if (!current || current.summary.bookId !== input.bookId) {
-      return { outcome: 'no-active-book' }
-    }
+    return runGeneratePlanForBook(input.bookId, async () => {
+      const current = deps.current
+      if (!current || current.summary.bookId !== input.bookId) {
+        return { outcome: 'no-active-book' }
+      }
 
-    const state = current.pipeline.runtimeState()
-    if ((deps.needsBookBible ?? needsBookBible)(state)) {
-      return { outcome: 'needs-book-bible' }
-    }
+      const state = current.pipeline.runtimeState()
+      if ((deps.needsBookBible ?? needsBookBible)(state)) {
+        return { outcome: 'needs-book-bible' }
+      }
 
-    const doc0 = await deps.loadDoc(input.bookId)
-    const node = findByPipelineChapter(doc0, input.chapter)
-    if (!node || node.type !== 'chapter') {
-      return { outcome: 'chapter-mismatch' }
-    }
-    const nodeVersion = node.version
-
-    let planInput: NonNullable<GeneratePlanRequest['pregenerated']>
-    if (input.pregenerated) {
-      planInput = input.pregenerated
-    } else {
-      const readModel = buildNarrativeReadModel({
-        state,
-        codexEntries: current.codexStore?.list() ?? [],
-        outlineDocument: doc0,
-      })
-      const plannerInput = buildPlannerInput(
-        state,
-        input.chapter,
-        {
-          ...(input.brief !== undefined ? { brief: input.brief } : {}),
-          ...(typeof current.summary.chapterWordCount === 'number' && current.summary.chapterWordCount > 0
-            ? { wordBudget: current.summary.chapterWordCount }
-            : {}),
-        },
-        readModel,
-      ) as PlannerInput
-      const out = await current.pipeline.dispatchStandalone({
-        agent: 'planner',
-        stage: 'planning',
-        input: plannerInput,
-        chapter: input.chapter,
-      }) as PlannerOutput
-      if (out.frontmatter.chapter !== input.chapter) {
+      const doc0 = await deps.loadDoc(input.bookId)
+      const node = findByPipelineChapter(doc0, input.chapter)
+      if (!node || node.type !== 'chapter') {
         return { outcome: 'chapter-mismatch' }
       }
-      planInput = convertPlannerOutputToPlan(out, node.id, nodeVersion, {
-        ...(input.brief !== undefined ? { brief: input.brief } : {}),
-        ...(state.worldClock.currentChapter !== undefined
-          ? { createdAtChapter: state.worldClock.currentChapter }
-          : {}),
-      })
-    }
+      const nodeVersion = node.version
 
-    const doc1 = await deps.loadDoc(input.bookId)
-    if (doc1.version !== input.baseVersion) {
-      return { outcome: 'stale-base', plan: planInput, currentVersion: doc1.version }
-    }
+      let planInput: NonNullable<GeneratePlanRequest['pregenerated']>
+      if (input.pregenerated) {
+        planInput = input.pregenerated
+      } else {
+        const readModel = buildNarrativeReadModel({
+          state,
+          codexEntries: current.codexStore?.list() ?? [],
+          outlineDocument: doc0,
+        })
+        const plannerInput = buildPlannerInput(
+          state,
+          input.chapter,
+          {
+            ...(input.brief !== undefined ? { brief: input.brief } : {}),
+            ...(typeof current.summary.chapterWordCount === 'number' && current.summary.chapterWordCount > 0
+              ? { wordBudget: current.summary.chapterWordCount }
+              : {}),
+          },
+          readModel,
+        ) as PlannerInput
+        const out = await current.pipeline.dispatchStandalone({
+          agent: 'planner',
+          stage: 'planning',
+          input: plannerInput,
+          chapter: input.chapter,
+        }) as PlannerOutput
+        if (out.frontmatter.chapter !== input.chapter) {
+          return { outcome: 'chapter-mismatch' }
+        }
+        planInput = convertPlannerOutputToPlan(out, node.id, nodeVersion, {
+          ...(input.brief !== undefined ? { brief: input.brief } : {}),
+          ...(state.worldClock.currentChapter !== undefined
+            ? { createdAtChapter: state.worldClock.currentChapter }
+            : {}),
+        })
+      }
 
-    const node1 = findByPipelineChapter(doc1, input.chapter)
-    if (!node1 || node1.type !== 'chapter' || node1.id !== planInput.nodeId) {
-      return { outcome: 'chapter-mismatch' }
-    }
+      const doc1 = await deps.loadDoc(input.bookId)
+      if (doc1.version !== input.baseVersion) {
+        return { outcome: 'stale-base', plan: planInput, currentVersion: doc1.version }
+      }
 
-    const planIdsBefore = new Set(Object.keys(doc1.plans))
-    const added = addPlan(doc1, node1.id, planInput)
-    const planId = Object.keys(added.plans).find((candidate) => !planIdsBefore.has(candidate))
-    if (!planId) {
-      return { outcome: 'chapter-mismatch' }
-    }
-    const activated = setActivePlan(added, node1.id, planId)
-    const saved = await deps.persist(activated)
-    return { outcome: 'applied', doc: saved }
+      const node1 = findByPipelineChapter(doc1, input.chapter)
+      if (!node1 || node1.type !== 'chapter' || node1.id !== planInput.nodeId) {
+        return { outcome: 'chapter-mismatch' }
+      }
+
+      const planIdsBefore = new Set(Object.keys(doc1.plans))
+      const added = addPlan(doc1, node1.id, planInput)
+      const planId = Object.keys(added.plans).find((candidate) => !planIdsBefore.has(candidate))
+      if (!planId) {
+        return { outcome: 'chapter-mismatch' }
+      }
+      const activated = setActivePlan(added, node1.id, planId)
+      const saved = await deps.persist(activated)
+      return { outcome: 'applied', doc: saved }
+    })
   }
 }
 
