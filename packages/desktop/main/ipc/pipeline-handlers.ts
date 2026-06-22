@@ -235,9 +235,17 @@ const generatePlanAbortByBook = new Map<string, AbortController>()
 const abortRequestedBooks = new Set<string>()
 
 export function abortGeneratePlan(bookId: string): { ok: boolean } {
-  abortRequestedBooks.add(bookId)
-  generatePlanAbortByBook.get(bookId)?.abort()
-  return { ok: true }
+  const activeController = generatePlanAbortByBook.get(bookId)
+  if (activeController) {
+    abortRequestedBooks.add(bookId)
+    activeController.abort()
+    return { ok: true }
+  }
+  if (generatePlanBookQueues.has(bookId)) {
+    abortRequestedBooks.add(bookId)
+    return { ok: true }
+  }
+  return { ok: false }
 }
 
 async function runGeneratePlanForBook<T>(bookId: string, operation: () => Promise<T>): Promise<T> {

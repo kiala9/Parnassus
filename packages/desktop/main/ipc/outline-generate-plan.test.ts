@@ -443,6 +443,20 @@ describe("outline:generate-plan handler", () => {
     expect(deps.persist).toHaveBeenCalledTimes(1);
   });
 
+  it("does not let an idle abort request cancel the next generate", async () => {
+    const deps = makeDeps();
+    const doc = await deps.loadDoc("book-1") as OutlineDocument;
+    const node = chapterByPipelineChapter(doc, 2);
+    const handler = makeHandler(deps);
+
+    expect(abortGeneratePlan("book-1")).toEqual({ ok: false });
+    const res = await handler({ bookId: "book-1", nodeId: node.id, chapter: 2, baseVersion: 10 });
+
+    expect(res.outcome).toBe("applied");
+    expect(deps.current.pipeline.dispatchStandalone).toHaveBeenCalledTimes(1);
+    expect(deps.persist).toHaveBeenCalledTimes(1);
+  });
+
   it("serializes concurrent same-book generatePlan commits so the second sees stale-base", async () => {
     let currentDoc = docWithChapter(2, 10);
     let releaseFirstPersist: (() => void) | undefined;
