@@ -743,6 +743,10 @@ const api = {
       input: IpcRequest['outline:generate-plan'],
     ): Promise<IpcResponse['outline:generate-plan']> =>
       ipcRenderer.invoke('outline:generate-plan', input),
+    abortGeneratePlan: (
+      input: IpcRequest['outline:abort-generate-plan'],
+    ): Promise<IpcResponse['outline:abort-generate-plan']> =>
+      ipcRenderer.invoke('outline:abort-generate-plan', input),
     chapterPreviews: (input: IpcRequest['outline:chapter-previews']) =>
       ipcRenderer.invoke('outline:chapter-previews', input) as Promise<
         IpcResponse['outline:chapter-previews']

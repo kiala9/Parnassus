@@ -1058,6 +1058,7 @@ export interface IpcRequest {
     brief?: string
     pregenerated?: OutlineNodePlanInput
   }
+  'outline:abort-generate-plan': { bookId: string }
   'outline:acknowledge-impacts': AcknowledgeImpactsInput
 
   // P8-2 S4: Codex CRUD + seed + integrity
@@ -1264,6 +1265,8 @@ export interface IpcResponse {
     | { outcome: 'needs-pipeline-chapter' }
     | { outcome: 'chapter-conflict' }
     | { outcome: 'chapter-mismatch' }
+    | { outcome: 'aborted' }
+  'outline:abort-generate-plan': { ok: boolean }
 
   // P8-2 S4: Codex CRUD + seed + integrity
   'codex:list': CodexEntry[]

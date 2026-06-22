@@ -130,6 +130,7 @@ describe('preload outline proposal bridge surface', () => {
 
     const input = {
       bookId: 'book-1',
+      nodeId: 'node-1',
       chapter: 2,
       baseVersion: 10,
       brief: 'focus this chapter',
@@ -138,6 +139,16 @@ describe('preload outline proposal bridge surface', () => {
     invoke.mockClear()
     await exposed.muses.outline.generatePlan(input)
     expect(invoke).toHaveBeenCalledWith('outline:generate-plan', input)
+  })
+
+  it('exposes outline.abortGeneratePlan and invokes the outline:abort-generate-plan channel', async () => {
+    expect(typeof exposed.muses.outline.abortGeneratePlan).toBe('function')
+
+    const input = { bookId: 'book-1' }
+
+    invoke.mockClear()
+    await exposed.muses.outline.abortGeneratePlan(input)
+    expect(invoke).toHaveBeenCalledWith('outline:abort-generate-plan', input)
   })
 
   it('exposes batch impact acknowledgement', async () => {

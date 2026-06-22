@@ -216,11 +216,12 @@ interface GeneratePlanDeps {
     readonly pipeline: {
       runtimeState(): RuntimeState
       dispatchStandalone(input: {
-        agent: 'planner'
-        stage: 'planning'
-        input: PlannerInput
-        chapter: number
-      }): Promise<unknown>
+      agent: 'planner'
+      stage: 'planning'
+      input: PlannerInput
+      chapter: number
+      signal?: AbortSignal
+    }): Promise<unknown>
     }
     readonly codexStore?: { list(): readonly CodexEntry[] }
   } | null
@@ -230,6 +231,14 @@ interface GeneratePlanDeps {
 }
 
 const generatePlanBookQueues = new Map<string, Promise<void>>()
+const generatePlanAbortByBook = new Map<string, AbortController>()
+const abortRequestedBooks = new Set<string>()
+
+export function abortGeneratePlan(bookId: string): { ok: boolean } {
+  abortRequestedBooks.add(bookId)
+  generatePlanAbortByBook.get(bookId)?.abort()
+  return { ok: true }
+}
 
 async function runGeneratePlanForBook<T>(bookId: string, operation: () => Promise<T>): Promise<T> {
   const previous = generatePlanBookQueues.get(bookId)?.catch(() => undefined) ?? Promise.resolve()
@@ -246,6 +255,7 @@ async function runGeneratePlanForBook<T>(bookId: string, operation: () => Promis
     releaseCurrent()
     if (generatePlanBookQueues.get(bookId) === current) {
       generatePlanBookQueues.delete(bookId)
+      abortRequestedBooks.delete(bookId)
     }
   }
 }
@@ -360,103 +370,120 @@ function revalidateGeneratePlanTarget(
 export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
   return async function generatePlan(input: GeneratePlanRequest): Promise<GeneratePlanResponse> {
     return runGeneratePlanForBook(input.bookId, async () => {
-      const current = deps.current
-      if (!current || current.summary.bookId !== input.bookId) {
-        return { outcome: 'no-active-book' }
+      if (abortRequestedBooks.delete(input.bookId)) {
+        return { outcome: 'aborted' }
       }
+      const controller = new AbortController()
+      generatePlanAbortByBook.set(input.bookId, controller)
+      try {
+        const current = deps.current
+        if (!current || current.summary.bookId !== input.bookId) {
+          return { outcome: 'no-active-book' }
+        }
 
-      const state = current.pipeline.runtimeState()
-      if ((deps.needsBookBible ?? needsBookBible)(state)) {
-        return { outcome: 'needs-book-bible' }
-      }
+        const state = current.pipeline.runtimeState()
+        if ((deps.needsBookBible ?? needsBookBible)(state)) {
+          return { outcome: 'needs-book-bible' }
+        }
 
-      const doc0 = await deps.loadDoc(input.bookId)
-      const target0 = resolveGeneratePlanTarget(doc0, input.nodeId)
-      if (target0.outcome !== 'resolved') {
-        return { outcome: target0.outcome }
-      }
-      const { target } = target0
-      const plannerBackfill = safeBackfillPipelineChapter(doc0, input.nodeId, target)
-      if (plannerBackfill.outcome === 'chapter-conflict') {
-        return { outcome: 'chapter-conflict' }
-      }
-      const nodeVersion = plannerBackfill.node.version
+        const doc0 = await deps.loadDoc(input.bookId)
+        const target0 = resolveGeneratePlanTarget(doc0, input.nodeId)
+        if (target0.outcome !== 'resolved') {
+          return { outcome: target0.outcome }
+        }
+        const { target } = target0
+        const plannerBackfill = safeBackfillPipelineChapter(doc0, input.nodeId, target)
+        if (plannerBackfill.outcome === 'chapter-conflict') {
+          return { outcome: 'chapter-conflict' }
+        }
+        const nodeVersion = plannerBackfill.node.version
 
-      let planInput: NonNullable<GeneratePlanRequest['pregenerated']>
-      if (input.pregenerated) {
-        planInput = {
-          ...input.pregenerated,
+        let planInput: NonNullable<GeneratePlanRequest['pregenerated']>
+        if (input.pregenerated) {
+          planInput = {
+            ...input.pregenerated,
+            nodeId: input.nodeId,
+          }
+        } else {
+          const readModel = buildNarrativeReadModel({
+            state,
+            codexEntries: current.codexStore?.list() ?? [],
+            outlineDocument: plannerBackfill.doc,
+          })
+          const plannerInput = buildPlannerInput(
+            state,
+            target,
+            {
+              ...(input.brief !== undefined ? { brief: input.brief } : {}),
+              ...(typeof current.summary.chapterWordCount === 'number' && current.summary.chapterWordCount > 0
+                ? { wordBudget: current.summary.chapterWordCount }
+                : {}),
+            },
+            readModel,
+          ) as PlannerInput
+          const out = await current.pipeline.dispatchStandalone({
+            agent: 'planner',
+            stage: 'planning',
+            input: plannerInput,
+            chapter: target,
+            signal: controller.signal,
+          }) as PlannerOutput
+          if (out.frontmatter.chapter !== target) {
+            return { outcome: 'chapter-mismatch' }
+          }
+          planInput = convertPlannerOutputToPlan(out, input.nodeId, nodeVersion, {
+            ...(input.brief !== undefined ? { brief: input.brief } : {}),
+            ...(state.worldClock.currentChapter !== undefined
+              ? { createdAtChapter: state.worldClock.currentChapter }
+              : {}),
+          })
+        }
+
+        const doc1 = await deps.loadDoc(input.bookId)
+        if (doc1.version !== input.baseVersion) {
+          return { outcome: 'stale-base', plan: planInput, currentVersion: doc1.version }
+        }
+
+        const target1 = resolveGeneratePlanTarget(doc1, input.nodeId)
+        if (target1.outcome !== 'resolved') {
+          return { outcome: target1.outcome }
+        }
+        if (target1.target !== target) {
+          return { outcome: 'chapter-conflict' }
+        }
+        const revalidated = revalidateGeneratePlanTarget(doc1, input.nodeId, target)
+        if (revalidated.outcome !== 'applied') {
+          return { outcome: revalidated.outcome }
+        }
+        const commitBackfill = safeBackfillPipelineChapter(doc1, input.nodeId, target)
+        if (commitBackfill.outcome === 'chapter-conflict') {
+          return { outcome: 'chapter-conflict' }
+        }
+
+        const planIdsBefore = new Set(Object.keys(commitBackfill.doc.plans))
+        const normalizedPlanInput = {
+          ...planInput,
           nodeId: input.nodeId,
         }
-      } else {
-        const readModel = buildNarrativeReadModel({
-          state,
-          codexEntries: current.codexStore?.list() ?? [],
-          outlineDocument: plannerBackfill.doc,
-        })
-        const plannerInput = buildPlannerInput(
-          state,
-          target,
-          {
-            ...(input.brief !== undefined ? { brief: input.brief } : {}),
-            ...(typeof current.summary.chapterWordCount === 'number' && current.summary.chapterWordCount > 0
-              ? { wordBudget: current.summary.chapterWordCount }
-              : {}),
-          },
-          readModel,
-        ) as PlannerInput
-        const out = await current.pipeline.dispatchStandalone({
-          agent: 'planner',
-          stage: 'planning',
-          input: plannerInput,
-          chapter: target,
-        }) as PlannerOutput
-        if (out.frontmatter.chapter !== target) {
+        const added = addPlan(commitBackfill.doc, input.nodeId, normalizedPlanInput)
+        const planId = Object.keys(added.plans).find((candidate) => !planIdsBefore.has(candidate))
+        if (!planId) {
           return { outcome: 'chapter-mismatch' }
         }
-        planInput = convertPlannerOutputToPlan(out, input.nodeId, nodeVersion, {
-          ...(input.brief !== undefined ? { brief: input.brief } : {}),
-          ...(state.worldClock.currentChapter !== undefined
-            ? { createdAtChapter: state.worldClock.currentChapter }
-            : {}),
-        })
+        const activated = setActivePlan(added, input.nodeId, planId)
+        const aligned = setPlanDerivedVersion(activated, planId, activated.nodes[input.nodeId]!.version)
+        const saved = await deps.persist(aligned)
+        return { outcome: 'applied', doc: saved }
+      } catch (error) {
+        if (isPipelineAbortError(error)) {
+          return { outcome: 'aborted' }
+        }
+        throw error
+      } finally {
+        if (generatePlanAbortByBook.get(input.bookId) === controller) {
+          generatePlanAbortByBook.delete(input.bookId)
+        }
       }
-
-      const doc1 = await deps.loadDoc(input.bookId)
-      if (doc1.version !== input.baseVersion) {
-        return { outcome: 'stale-base', plan: planInput, currentVersion: doc1.version }
-      }
-
-      const target1 = resolveGeneratePlanTarget(doc1, input.nodeId)
-      if (target1.outcome !== 'resolved') {
-        return { outcome: target1.outcome }
-      }
-      if (target1.target !== target) {
-        return { outcome: 'chapter-conflict' }
-      }
-      const revalidated = revalidateGeneratePlanTarget(doc1, input.nodeId, target)
-      if (revalidated.outcome !== 'applied') {
-        return { outcome: revalidated.outcome }
-      }
-      const commitBackfill = safeBackfillPipelineChapter(doc1, input.nodeId, target)
-      if (commitBackfill.outcome === 'chapter-conflict') {
-        return { outcome: 'chapter-conflict' }
-      }
-
-      const planIdsBefore = new Set(Object.keys(commitBackfill.doc.plans))
-      const normalizedPlanInput = {
-        ...planInput,
-        nodeId: input.nodeId,
-      }
-      const added = addPlan(commitBackfill.doc, input.nodeId, normalizedPlanInput)
-      const planId = Object.keys(added.plans).find((candidate) => !planIdsBefore.has(candidate))
-      if (!planId) {
-        return { outcome: 'chapter-mismatch' }
-      }
-      const activated = setActivePlan(added, input.nodeId, planId)
-      const aligned = setPlanDerivedVersion(activated, planId, activated.nodes[input.nodeId]!.version)
-      const saved = await deps.persist(aligned)
-      return { outcome: 'applied', doc: saved }
     })
   }
 }
@@ -1792,6 +1819,15 @@ export function registerPipelineHandlers(
       })
       return handler(input)
     },
+  )
+
+  handlerIpcMain.handle(
+    'outline:abort-generate-plan',
+    async (
+      _event,
+      input: IpcRequest['outline:abort-generate-plan'],
+    ): Promise<IpcResponse['outline:abort-generate-plan']> =>
+      abortGeneratePlan(input.bookId),
   )
 
   handlerIpcMain.handle(

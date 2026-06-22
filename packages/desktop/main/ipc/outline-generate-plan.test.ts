@@ -1,8 +1,8 @@
-import { createEmptyOutlineDocument, createNode } from "@muses/writing-core";
+import { createEmptyOutlineDocument, createNode, PipelineAbortError } from "@muses/writing-core";
 import type { GoldenThreeScore, OutlineDocument, OutlineNode, RuntimeState } from "@muses/writing-contracts";
 import { describe, expect, it, vi } from "vitest";
 
-import { registerGeneratePlanHandler } from "./pipeline-handlers.js";
+import { abortGeneratePlan, registerGeneratePlanHandler } from "./pipeline-handlers.js";
 
 const electronState = vi.hoisted(() => ({
   ipcMain: {
@@ -117,6 +117,10 @@ function makePlanInput(node: OutlineNode, wordBudget = 4200) {
     },
     wordBudget,
   };
+}
+
+function abortError(): Error {
+  return new DOMException("aborted", "AbortError");
 }
 
 function runtimeState(): RuntimeState {
@@ -240,6 +244,40 @@ describe("outline:generate-plan handler", () => {
     const res = await handler({ bookId: "book-1", nodeId: node.id, chapter: 2, baseVersion: 10 });
 
     expect(res.outcome).toBe("chapter-mismatch");
+    expect(deps.persist).not.toHaveBeenCalled();
+  });
+
+  it("aborts an in-flight planner through the dispatchStandalone signal", async () => {
+    const deps = makeDeps();
+    const doc = await deps.loadDoc("book-1") as OutlineDocument;
+    const node = chapterByPipelineChapter(doc, 2);
+    deps.current.pipeline.dispatchStandalone = vi.fn((req: { signal?: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        req.signal?.addEventListener("abort", () => reject(abortError()), { once: true });
+      }));
+    const handler = makeHandler(deps);
+
+    const pending = handler({ bookId: "book-1", nodeId: node.id, chapter: 2, baseVersion: 10 });
+    await vi.waitFor(() => {
+      const signal = (deps.current.pipeline.dispatchStandalone.mock.calls[0]?.[0] as { signal?: AbortSignal } | undefined)?.signal;
+      expect(signal).toBeDefined();
+    });
+    expect(abortGeneratePlan("book-1")).toEqual({ ok: true });
+
+    await expect(pending).resolves.toEqual({ outcome: "aborted" });
+    expect(deps.persist).not.toHaveBeenCalled();
+  });
+
+  it("returns aborted for PipelineAbortError from the planner", async () => {
+    const deps = makeDeps();
+    const doc = await deps.loadDoc("book-1") as OutlineDocument;
+    const node = chapterByPipelineChapter(doc, 2);
+    deps.current.pipeline.dispatchStandalone = vi.fn().mockRejectedValue(new PipelineAbortError());
+    const handler = makeHandler(deps);
+
+    const res = await handler({ bookId: "book-1", nodeId: node.id, chapter: 2, baseVersion: 10 });
+
+    expect(res).toEqual({ outcome: "aborted" });
     expect(deps.persist).not.toHaveBeenCalled();
   });
 
@@ -372,6 +410,36 @@ describe("outline:generate-plan handler", () => {
       const activePlanId = node.activePlanId;
       expect(activePlanId ? retry.doc.plans[activePlanId]?.nodeId : undefined).toBe(initial.nodeId);
     }
+    expect(deps.persist).toHaveBeenCalledTimes(1);
+  });
+
+  it("consumes queued abort requests before a queued same-book generate starts", async () => {
+    let currentDoc = docWithChapter(2, 10);
+    let releaseFirstPersist: (() => void) | undefined;
+    const deps = makeDeps({
+      loadDoc: vi.fn(async () => currentDoc),
+      persist: vi.fn(async (nextDoc: OutlineDocument) => {
+        if (!releaseFirstPersist) {
+          await new Promise<void>((resolve) => {
+            releaseFirstPersist = resolve;
+          });
+        }
+        currentDoc = nextDoc;
+        return nextDoc;
+      }),
+    });
+    const node = chapterByPipelineChapter(currentDoc, 2);
+    const handler = makeHandler(deps);
+
+    const first = handler({ bookId: "book-1", nodeId: node.id, chapter: 2, baseVersion: 10 });
+    await vi.waitFor(() => expect(deps.persist).toHaveBeenCalledTimes(1));
+    const second = handler({ bookId: "book-1", nodeId: node.id, chapter: 2, baseVersion: 10 });
+    expect(abortGeneratePlan("book-1")).toEqual({ ok: true });
+    releaseFirstPersist?.();
+
+    await expect(first).resolves.toMatchObject({ outcome: "applied" });
+    await expect(second).resolves.toEqual({ outcome: "aborted" });
+    expect(deps.current.pipeline.dispatchStandalone).toHaveBeenCalledTimes(1);
     expect(deps.persist).toHaveBeenCalledTimes(1);
   });
 

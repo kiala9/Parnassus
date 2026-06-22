@@ -404,6 +404,9 @@ declare global {
         generatePlan: (
           input: IpcRequest['outline:generate-plan'],
         ) => Promise<IpcResponse['outline:generate-plan']>
+        abortGeneratePlan: (
+          input: IpcRequest['outline:abort-generate-plan'],
+        ) => Promise<IpcResponse['outline:abort-generate-plan']>
         chapterPreviews: (
           input: IpcRequest['outline:chapter-previews'],
         ) => Promise<IpcResponse['outline:chapter-previews']>
