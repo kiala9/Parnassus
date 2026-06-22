@@ -17,12 +17,14 @@
   - 卡片下半部首创 **「电影署名墙」 (Billing Block)** 风格，使用高凝聚力、极小字重 Mono 字体展现写作卡司（如 `A PARNASSUS ORIGINAL PRODUCTION &bull; WRITTEN BY WRITER AGENT`）。
   - 右下角配备拟真 **媒体播控台 (Media Player Controls)**：Rewind (回溯历史)、Play (语音叙事朗读)、Fast-Forward (快进剧情线)，使静态卡片动态化。
 
-### ② Transcript-Completion Card (完成卡) ── 啪嗒打板场记板 (The Interactive Clapperboard)
-- **电影意象**：章节完结/锁定是最后一次“杀青打板 (Wrap & Lock)”。
+### ② Transcript-Completion Card (完成卡 / 任务卡) ── 啪嗒打板场记板 (The Interactive Clapperboard)
+- **电影意象**：章节规划或大纲产出完结（对应真实的 `ToolCallCard`）是剪辑杀青、打板落地的瞬间。
 - **设计落地**：
-  - 卡片顶部边缘集成经典 **黑白交错斜纹打板条**。
-  - **清脆的打板交互**：利用纯 CSS 驱动，当鼠标 Hover 悬停在卡片上时，打板条将产生 `rotate(-4deg)` 优雅逆时针弹起与落下的物理回弹效果，营造极为真实的交互触感。
-  - 将普通的“完成信息”重塑为 **电影场记网格 (Slate Data Grid)**，精细划分 `SCENE (场景)`、`TAKE (条数)`、`ROLL (盘号)` 等，状态标签一律升级为 `WRAP / LOCKED`。
+  - **100% 映射真实功能数据（图1对齐）**：摒弃无实际业务关联的 Scene/Take 臆测元数据。完美复刻真实 `ToolCallCard` 的 done 态渲染层。
+  - **打板标题与绿彩条轨**：卡片左侧具有真实的绿色指标轨道（`border-left: 3px solid var(--accent-green)`），顶部保留打板器的黑白斜条，标题完全复现真实业务：`✓ planner 完成 • 出第21-22章细纲`，右侧配备高对比度 `已存档` 状态徽章。
+  - **剧照卡式交付物清单 (Celluloid Deliverables)**：以高质感的内联行排列生成的 deliverables。左侧为红粉色微透圆角 Check 框（完全对齐图1截图），右侧配有极其点睛的 `查看 ›` 珊瑚红文本动作链（对应 dispatcher 触发的 `parnassus:open-run`）。
+  - **清脆的打板交互**：当鼠标 Hover 悬停在卡片上时，打板条将产生 `rotate(-4deg)` 优雅弹起与落下的物理回弹效果。
+  - **存档脚标（Done Foot）**：底部融入真实脚注 `细纲已存档 &bull; 之后跑到这几章自动认领（直进 composer）`，以导演手记的形式进行电影化包装。
 
 ### ③ Revise-EditOp Card (修稿比对) ── 胶片拼接剪辑台 (Director's Cut Splice Joint)
 - **电影意象**：修稿是导演剪辑台上的胶片物理拼接与缝合。
