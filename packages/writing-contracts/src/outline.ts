@@ -162,6 +162,7 @@ export const OutlineNodePlanSchema = z.object({
   memo: z.string(),
   goal: z.string(),
   threadRefs: z.array(z.string()).default([]),
+  wordBudget: z.number().int().positive().optional(),
   brief: z.string().optional(),
   status: PlanStatusSchema.default("draft"),
   derivedFromNodeVersion: z.number().int(),
