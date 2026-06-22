@@ -18,7 +18,7 @@ const BLOCK_TIP = '先处理待审建议'
 export function AddChapterNode({ x, y, onAddManual, onAddAI, blocked }: AddChapterNodeProps) {
   if (!onAddManual && !onAddAI) return null
   return (
-    <div className="ow-add-node" style={{ position: 'absolute', left: x - 17, top: y - 17 }}>
+    <div className={`ow-add-node${blocked ? ' blocked' : ''}`} style={{ position: 'absolute', left: x - 17, top: y - 17 }}>
       <div className="ow-add-core" aria-hidden="true">+</div>
       {onAddManual && (
         <button

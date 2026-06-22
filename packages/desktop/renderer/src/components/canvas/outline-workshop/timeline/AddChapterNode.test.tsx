@@ -26,9 +26,11 @@ describe('AddChapterNode — unified hover node', () => {
 
   it('disables both pills with a tooltip when blocked, and clicks do not fire (待审时全 block)', () => {
     const onAddManual = vi.fn(), onAddAI = vi.fn()
-    const { getByText } = render(
+    const { getByText, container } = render(
       <AddChapterNode x={0} y={0} onAddManual={onAddManual} onAddAI={onAddAI} blocked />,
     )
+    // the node carries a `.blocked` class hook so CSS can style the locked state
+    expect(container.querySelector('.ow-add-node.blocked')).not.toBeNull()
     const manual = getByText(/手动/) as HTMLButtonElement
     const ai = getByText(/AI 起本节/) as HTMLButtonElement
     expect(manual.disabled).toBe(true)
