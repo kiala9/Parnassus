@@ -1,0 +1,1270 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>toto — Parnassus Picker Co-Design Round 2</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:ital,wght@0,400;0,500;1,400&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --color-rail: #181311;
+    --color-sidebar: #241f1c;
+    --color-app: #1c1917;
+    --color-panel: #2a2220;
+    --color-panel-muted: #342d2a;
+    --color-overlay: rgba(12,10,9,.72);
+    
+    --text-1: #f5f5f4;
+    --text-2: #d6d3d1;
+    --text-3: #a8a29e;
+    --text-4: #78716c;
+    
+    --brand: #e17068;
+    --brand-hover: #fca5a5;
+    --brand-soft: rgba(225,112,104,.13);
+    --brand-border: rgba(225,112,104,.22);
+    
+    --border-subtle: rgba(231,229,228,.07);
+    --border: rgba(231,229,228,.13);
+    --border-default: rgba(231,229,228,.22);
+    
+    --r-xs: 3px;
+    --r-sm: 5px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --r-xl: 16px;
+    --r-pill: 999px;
+    
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.25);
+    --shadow-md: 0 8px 24px rgba(0,0,0,.45);
+    --shadow-modal: 0 20px 72px rgba(0,0,0,.64);
+    
+    --t-fast: 120ms;
+    --t-base: 180ms;
+    --t-slow: 240ms;
+    --ease: cubic-bezier(.4,0,.2,1);
+    --ease-out: cubic-bezier(0,0,.2,1);
+    
+    --surface-hover: rgba(255,255,255,.06);
+    --surface-hover-strong: rgba(255,255,255,.09);
+    
+    --audit-block: #ef4444;
+    --audit-warn: #f59e0b;
+    --audit-info: #a8a29e;
+    
+    --accent-red: #ef4444;
+    --accent-amber: #f59e0b;
+    --accent-blue: #60a5fa;
+    --accent-green: #4ade80;
+    
+    --spec-gold: #eab308;
+    --spec-gold-soft: rgba(234,179,8,.08);
+    
+    --font-sans: "IBM Plex Sans", "Noto Sans SC", sans-serif;
+    --font-mono: "IBM Plex Mono", monospace;
+    --font-serif: "IBM Plex Serif", "Noto Serif SC", serif;
+  }
+  
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans);
+    background: var(--color-app);
+    color: var(--text-1);
+    line-height: 1.5;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  
+  /* Layout */
+  .meta-header {
+    background: var(--color-rail);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 16px 32px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .meta-title h1 {
+    font-size: 18px;
+    font-weight: 600;
+    margin: 0;
+    letter-spacing: -.02em;
+    color: var(--text-1);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .meta-title h1 span {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--brand-soft);
+    color: var(--brand);
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--brand-border);
+  }
+  .meta-desc {
+    color: var(--text-3);
+    font-size: 13px;
+    margin-top: 4px;
+  }
+  
+  .workspace-container {
+    display: grid;
+    grid-template-columns: 360px 1fr 480px;
+    height: calc(100vh - 78px);
+    min-height: 680px;
+    background: var(--color-app);
+    position: relative;
+  }
+  
+  /* Column 1: Virtual Editor Navigation / Document Structure */
+  .col-sidebar {
+    background: var(--color-rail);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    padding: 16px;
+    overflow-y: auto;
+  }
+  .sidebar-section {
+    margin-bottom: 24px;
+  }
+  .sidebar-title {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--text-4);
+    margin-bottom: 10px;
+    font-weight: 600;
+  }
+  
+  /* Column 2: Virtual Editor */
+  .col-editor {
+    background: var(--color-app);
+    padding: 24px 32px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border-subtle);
+    position: relative;
+  }
+  .editor-header {
+    margin-bottom: 20px;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .editor-path {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .editor-canvas {
+    font-family: var(--font-serif);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--text-2);
+    max-width: 680px;
+    margin: 0 auto;
+    width: 100%;
+  }
+  .editor-paragraph {
+    margin-bottom: 18px;
+    position: relative;
+    padding: 4px 8px;
+    border-radius: var(--r-sm);
+    transition: all var(--t-base) var(--ease);
+  }
+  .editor-paragraph.highlight-block {
+    background: rgba(239, 68, 68, 0.04);
+    border-left: 3px solid var(--audit-block);
+  }
+  .editor-paragraph.highlight-warn {
+    background: rgba(245, 158, 11, 0.04);
+    border-left: 3px solid var(--audit-warn);
+  }
+  .editor-paragraph.highlight-info {
+    background: rgba(168, 162, 158, 0.04);
+    border-left: 3px solid var(--text-4);
+  }
+  .editor-paragraph.highlight-revise {
+    background: rgba(112, 225, 150, 0.04);
+    border-left: 3px dashed var(--accent-green);
+  }
+  .editor-line-num {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-4);
+    position: absolute;
+    left: -40px;
+    width: 30px;
+    text-align: right;
+    user-select: none;
+    top: 6px;
+  }
+  .editor-bubble-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--color-panel-muted);
+    border: 1px solid var(--border-default);
+    color: var(--text-3);
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: var(--r-sm);
+    font-family: var(--font-sans);
+    margin-left: 6px;
+    cursor: pointer;
+    vertical-align: middle;
+  }
+  .editor-bubble-trigger:hover {
+    color: var(--text-1);
+    border-color: var(--brand);
+  }
+  
+  /* Text Highlight markers */
+  .diff-del {
+    text-decoration: line-through;
+    background: rgba(239, 68, 68, 0.15);
+    color: #fca5a5;
+    padding: 2px 4px;
+    border-radius: 2px;
+  }
+  .diff-ins {
+    background: rgba(74, 222, 128, 0.15);
+    color: #a7f3d0;
+    padding: 2px 4px;
+    border-radius: 2px;
+    font-weight: 500;
+  }
+  
+  /* Column 3: The Compare Desk (Lane D) */
+  .col-desk {
+    background: var(--color-sidebar);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .desk-tabs {
+    display: flex;
+    background: var(--color-rail);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .desk-tab {
+    flex: 1;
+    padding: 14px;
+    text-align: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-4);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: all var(--t-fast) var(--ease);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .desk-tab:hover {
+    color: var(--text-2);
+    background: var(--surface-hover);
+  }
+  .desk-tab.active {
+    color: var(--brand);
+    border-color: var(--brand);
+    background: var(--color-sidebar);
+  }
+  .desk-tab svg {
+    width: 14px;
+    height: 14px;
+  }
+  .desk-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .desk-surface {
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .desk-surface.active {
+    display: flex;
+  }
+  
+  /* Surface Titles */
+  .surface-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 4px;
+  }
+  .surface-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-1);
+    letter-spacing: -.01em;
+  }
+  .surface-subtitle {
+    font-size: 11px;
+    color: var(--text-4);
+    margin-top: 2px;
+  }
+  
+  /* LANE D: Side-by-Side Compare Cards (Bold New CSS) */
+  .compare-card {
+    background: var(--color-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 16px;
+    position: relative;
+    transition: all var(--t-base) var(--ease);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .compare-card:hover {
+    border-color: var(--border-default);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+  }
+  .compare-card.active {
+    border-color: var(--brand-border);
+    background: radial-gradient(circle at top right, var(--brand-soft), transparent 70%), var(--color-panel);
+    box-shadow: 0 4px 20px rgba(225,112,104,0.08), var(--shadow-md);
+  }
+  
+  /* Indicators for Severity/Type */
+  .card-indicator {
+    position: absolute;
+    top: 0; left: 0; bottom: 0;
+    width: 4px;
+    border-top-left-radius: var(--r-lg);
+    border-bottom-left-radius: var(--r-lg);
+  }
+  .card-indicator.block { background: var(--audit-block); box-shadow: 2px 0 8px rgba(239, 68, 68, 0.4); }
+  .card-indicator.warn { background: var(--audit-warn); box-shadow: 2px 0 8px rgba(245, 158, 11, 0.4); }
+  .card-indicator.info { background: var(--text-4); }
+  .card-indicator.revise-active { background: var(--accent-green); box-shadow: 2px 0 8px rgba(74, 222, 128, 0.4); }
+  .card-indicator.revise-inactive { background: var(--text-4); }
+  
+  /* Card Top Row */
+  .compare-card-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: var(--text-3);
+    padding-left: 6px;
+  }
+  .meta-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .severity-badge {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    text-transform: uppercase;
+    font-size: 9px;
+    padding: 1px 6px;
+    border-radius: var(--r-sm);
+  }
+  .severity-badge.block { background: rgba(239, 68, 68, 0.15); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.25); }
+  .severity-badge.warn { background: rgba(245, 158, 11, 0.15); color: #fde047; border: 1px solid rgba(245, 158, 11, 0.25); }
+  .severity-badge.info { background: var(--color-panel-muted); color: var(--text-2); border: 1px solid var(--border); }
+  
+  .meta-right {
+    font-family: var(--font-mono);
+    color: var(--text-4);
+  }
+  
+  /* LANE D SPLIT VIEW */
+  .compare-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    position: relative;
+  }
+  .compare-pane {
+    background: var(--color-app);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    padding: 10px 12px;
+    font-size: 12px;
+    transition: all var(--t-base) var(--ease);
+    display: flex;
+    flex-direction: column;
+    min-height: 72px;
+  }
+  .pane-header {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--text-4);
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .pane-body {
+    flex: 1;
+    color: var(--text-2);
+    line-height: 1.5;
+  }
+  
+  /* BEFORE (Left Pane) */
+  .compare-pane.pane-before {
+    background: rgba(24, 19, 17, 0.6);
+  }
+  .compare-pane.pane-before .pane-header {
+    color: var(--text-3);
+  }
+  .compare-pane.pane-before .pane-body {
+    color: var(--text-3);
+  }
+  
+  /* AFTER (Right Pane) */
+  .compare-pane.pane-after {
+    background: rgba(36, 31, 28, 0.8);
+    border-color: var(--border);
+  }
+  .compare-card.active .compare-pane.pane-after {
+    border-color: rgba(225,112,104,0.2);
+    background: rgba(225,112,104,0.02);
+  }
+  .compare-card.unadopted .compare-pane.pane-after {
+    opacity: 0.35;
+    filter: grayscale(80%);
+  }
+  .compare-card.adopted .compare-pane.pane-after {
+    border-color: rgba(74, 222, 128, 0.15);
+    background: rgba(74, 222, 128, 0.02);
+  }
+  .compare-card.adopted .compare-pane.pane-after .pane-header {
+    color: var(--accent-green);
+  }
+  
+  /* Center Bridge critique arrow */
+  .compare-bridge {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 24px; height: 24px;
+    background: var(--color-panel-muted);
+    border: 1px solid var(--border-default);
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    z-index: 5;
+    color: var(--text-3);
+    box-shadow: var(--shadow-sm);
+  }
+  .compare-card:hover .compare-bridge {
+    color: var(--brand);
+    border-color: var(--brand-border);
+  }
+  .compare-card.adopted .compare-bridge {
+    color: var(--accent-green);
+    border-color: rgba(74, 222, 128, 0.25);
+  }
+  .compare-bridge svg {
+    width: 12px;
+    height: 12px;
+  }
+  
+  /* Audit Bottom Bubble */
+  .compare-critique {
+    background: rgba(225, 112, 104, 0.05);
+    border: 1px solid var(--brand-border);
+    border-radius: var(--r-md);
+    padding: 10px 12px;
+    font-size: 12px;
+    color: var(--brand-hover);
+    line-height: 1.45;
+  }
+  .compare-critique strong {
+    font-weight: 600;
+  }
+  
+  /* Unplaced Card style */
+  .compare-card.unplaced {
+    background: repeating-linear-gradient(
+      45deg,
+      var(--color-panel),
+      var(--color-panel) 8px,
+      rgba(255,255,255,0.01) 8px,
+      rgba(255,255,255,0.01) 16px
+    );
+  }
+  
+  /* CUSTOM MULTI-SELECT CHECKBOX (ReviseGate) */
+  .compare-checkbox {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border-default);
+    background: var(--color-app);
+    cursor: pointer;
+    transition: all var(--t-fast) var(--ease);
+  }
+  .compare-card:hover .compare-checkbox {
+    border-color: var(--text-3);
+  }
+  .compare-card.adopted .compare-checkbox {
+    background: var(--accent-green);
+    border-color: var(--accent-green);
+    color: #1c1917;
+  }
+  .compare-checkbox svg {
+    width: 14px;
+    height: 14px;
+    stroke-width: 3;
+    display: none;
+  }
+  .compare-card.adopted .compare-checkbox svg {
+    display: block;
+  }
+  
+  /* Global Controls */
+  .desk-footer {
+    padding: 16px;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--color-rail);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .count-summary {
+    font-size: 11px;
+    color: var(--text-4);
+    font-family: var(--font-mono);
+  }
+  .action-btn {
+    background: var(--brand);
+    border: none;
+    border-radius: var(--r-md);
+    padding: 8px 16px;
+    color: #1c1917;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all var(--t-fast) var(--ease);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .action-btn:hover {
+    background: var(--brand-hover);
+    transform: translateY(-1px);
+  }
+  .action-btn svg {
+    width: 14px;
+    height: 14px;
+    stroke-width: 2.5;
+  }
+  
+  /* SPEC DECORATIVE ANNOTATIONS (Gold dotted lines & callouts) */
+  .spec-callout {
+    position: absolute;
+    border: 1px dashed var(--spec-gold);
+    background: var(--spec-gold-soft);
+    border-radius: var(--r-md);
+    padding: 8px 12px;
+    font-size: 11px;
+    color: var(--spec-gold);
+    z-index: 100;
+    pointer-events: none;
+    max-width: 220px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+    backdrop-filter: blur(4px);
+  }
+  .spec-callout strong {
+    display: block;
+    margin-bottom: 4px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+  }
+  .spec-line {
+    position: absolute;
+    border-top: 1px dashed var(--spec-gold);
+    z-index: 99;
+    pointer-events: none;
+  }
+  .spec-dot {
+    position: absolute;
+    width: 6px;
+    height: 6px;
+    background: var(--spec-gold);
+    border-radius: 50%;
+    z-index: 101;
+    pointer-events: none;
+  }
+  
+  /* Custom Scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-default);
+    border-radius: var(--r-pill);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--text-4);
+  }
+</style>
+</head>
+<body>
+
+<div class="meta-header">
+  <div class="meta-title">
+    <h1>聚光对照 Desk Simulator <span>Round 2 · Lane D</span></h1>
+    <div class="meta-desc">基于「预览优先」理念的审稿与多选修稿工作台对照系统。所有选项均具备双翼比对与就地预览。</div>
+  </div>
+  <div style="display: flex; gap: 12px;">
+    <div style="font-size: 12px; color: var(--text-4); display: flex; align-items: center; gap: 6px;">
+      <span style="display:inline-block; width: 8px; height: 8px; background: var(--brand); border-radius:50%; animation: pulse 2s infinite;"></span>
+      Simulator Connected
+    </div>
+  </div>
+</div>
+
+<div class="workspace-container">
+  
+  <!-- Column 1: Workspace Index Navigation -->
+  <div class="col-sidebar">
+    <div class="sidebar-section">
+      <div class="sidebar-title">小说资源</div>
+      <div style="padding: 8px 10px; background: var(--color-panel); border: 1px solid var(--border-subtle); border-radius: var(--r-md); margin-bottom: 6px; font-size: 13px; color: var(--brand); display: flex; align-items: center; gap: 8px;">
+        <svg style="width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2;" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        《长安夜行》
+      </div>
+      <div style="padding: 6px 10px; font-size: 12px; color: var(--text-3); padding-left: 28px;">第 3 卷 · 帝京残照</div>
+      <div style="padding: 6px 10px; font-size: 12px; color: var(--brand); padding-left: 28px; background: var(--brand-soft); border-radius: var(--r-sm); margin-top: 2px;">第 18 章 · 风雪破庙 (本章)</div>
+    </div>
+    
+    <div class="sidebar-section">
+      <div class="sidebar-title">聚光状态监控</div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; padding: 6px 8px; border-radius: var(--r-sm); background: rgba(255,255,255,0.02);" id="stat-block">
+          <span style="color: var(--text-2); display: flex; align-items: center; gap: 8px;"><span style="width:6px; height:6px; border-radius:50%; background: var(--audit-block);"></span>阻断节奏</span>
+          <span style="font-family: var(--font-mono); color: var(--accent-red);" id="count-block">1 条</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; padding: 6px 8px; border-radius: var(--r-sm); background: rgba(255,255,255,0.02);" id="stat-warn">
+          <span style="color: var(--text-2); display: flex; align-items: center; gap: 8px;"><span style="width:6px; height:6px; border-radius:50%; background: var(--audit-warn);"></span>警告设定/人物</span>
+          <span style="font-family: var(--font-mono); color: var(--accent-amber);" id="count-warn">3 条</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; padding: 6px 8px; border-radius: var(--r-sm); background: rgba(255,255,255,0.02);" id="stat-info">
+          <span style="color: var(--text-2); display: flex; align-items: center; gap: 8px;"><span style="width:6px; height:6px; border-radius:50%; background: var(--text-4);"></span>建议风格/用词</span>
+          <span style="font-family: var(--font-mono); color: var(--text-3);" id="count-info">2 条</span>
+        </div>
+      </div>
+    </div>
+    
+    <div style="margin-top: auto; padding: 12px; border-radius: var(--r-md); border: 1px dashed var(--border-default); background: var(--color-panel-muted); font-size: 11px; color: var(--text-4);">
+      <div style="color: var(--text-3); font-weight:600; margin-bottom: 4px;">TOTO 提示</div>
+      点击右侧控制台 issue 卡片的眼球定位，可在左侧编辑器直接聚焦比对、或通过勾选修稿 patch 实时热更左侧文本预览。
+    </div>
+  </div>
+  
+  <!-- Column 2: Virtual Editor Canvas -->
+  <div class="col-editor">
+    <div class="editor-header">
+      <div class="editor-path">writing-core / workspace / ch18.txt</div>
+      <div style="display: flex; gap: 8px;">
+        <span style="font-size: 11px; background: var(--color-panel-muted); padding: 2px 8px; border-radius: var(--r-sm); color: var(--text-3); font-family: var(--font-mono);">UTF-8</span>
+      </div>
+    </div>
+    
+    <div class="editor-canvas">
+      <div class="editor-paragraph" id="p1">
+        <span class="editor-line-num">40</span>
+        风卷着残雪，直直往破庙四漏的破瓦里钻。神案上泥塑的韦陀菩萨已经断了半截膀子，在惨白月色下显得格外狰狞。
+      </div>
+      
+      <div class="editor-paragraph" id="line-45" style="transition: all var(--t-base) var(--ease);">
+        <span class="editor-line-num">45</span>
+        <span id="text-45">她<span class="diff-del" style="background:none; border-bottom:1px dashed var(--brand); text-decoration:none; color:inherit;">眸光一闪，眸中含泪</span>，只是盯着那堆将熄未熄的残灰，不知在想些什么。</span>
+        <span class="editor-bubble-trigger" onclick="focusCard('audit-45')">
+          <svg style="width:10px; height:10px; fill:none; stroke:currentColor; stroke-width:2;" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          用词 L45
+        </span>
+      </div>
+      
+      <div class="editor-paragraph" id="line-51">
+        <span class="editor-line-num">51</span>
+        <span id="text-51">忽地，身后雪地里传来刺耳的尖啸声。<span class="diff-del" style="background:none; border-bottom:1px dashed var(--audit-warn); text-decoration:none; color:inherit;">她御剑而起，剑光裂空</span>，直逼殿外。</span>
+        <span class="editor-bubble-trigger" onclick="focusCard('audit-51')">
+          <svg style="width:10px; height:10px; fill:none; stroke:currentColor; stroke-width:2;" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          设定 L51
+        </span>
+      </div>
+      
+      <div class="editor-paragraph" id="line-67">
+        <span class="editor-line-num">67</span>
+        寒风从破窗呼啸，裹挟着积雪<span id="text-67">如潮水般、如山崩般、如雷霆般袭来</span>。屋檐上的铜铃急促作响。
+        <span class="editor-bubble-trigger" onclick="focusCard('revise-67')">
+          <svg style="width:10px; height:10px; fill:none; stroke:currentColor; stroke-width:2;" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+          修稿 L67
+        </span>
+      </div>
+
+      <div class="editor-paragraph" id="line-88">
+        <span class="editor-line-num">88</span>
+        那人浑身裹在黑袍里，瞧不出形貌。他并未答话，只是猛地一抬手。<span id="text-88"><span class="diff-del" style="background:none; border-bottom:1px dashed var(--audit-warn); text-decoration:none; color:inherit;">他默不作声，抽出了刀</span></span>。那刀刃极薄，透着森冷嗜血的光。
+        <span class="editor-bubble-trigger" onclick="focusCard('audit-88')">
+          <svg style="width:10px; height:10px; fill:none; stroke:currentColor; stroke-width:2;" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          人物 L88
+        </span>
+      </div>
+
+      <div class="editor-paragraph" id="line-120">
+        <span class="editor-line-num">120</span>
+        他盯着韦陀泥像前散落的木屑，胸口剧烈起伏。良久，<span id="text-120">他摸了摸口袋。</span>
+        <span class="editor-bubble-trigger" onclick="focusCard('revise-120')">
+          <svg style="width:10px; height:10px; fill:none; stroke:currentColor; stroke-width:2;" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+          修稿 L120
+        </span>
+      </div>
+
+      <div class="editor-paragraph" id="line-142">
+        <span class="editor-line-num">142</span>
+        风雪更紧了。<span id="text-142"><span class="diff-del" style="background:none; border-bottom:1px dashed var(--audit-block); text-decoration:none; color:inherit;">他转身离开。城破了。十年后他归来。</span></span> 这一刻，荒原中仿佛只剩下他孤独的身影。
+        <span class="editor-bubble-trigger" onclick="focusCard('audit-142')">
+          <svg style="width:10px; height:10px; fill:none; stroke:currentColor; stroke-width:2;" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          节奏 L142
+        </span>
+      </div>
+    </div>
+    
+    <!-- GOLDEN SPEC CALLOUT ON EDITOR -->
+    <div class="spec-dot" style="left: 140px; top: 180px;"></div>
+    <div class="spec-line" style="left: 146px; top: 183px; width: 60px; transform: rotate(15deg);"></div>
+    <div class="spec-callout" style="left: 210px; top: 195px;">
+      <strong>编辑器联动映射</strong>
+      右侧的对照修改和问题会在左侧正文对应行上生成一键「聚光锚点」。点击定位即可拉起右侧双翼对照卡。
+    </div>
+  </div>
+  
+  <!-- Column 3: The Compare Desk (LANE D) -->
+  <div class="col-desk">
+    <div class="desk-tabs">
+      <div class="desk-tab active" id="tab-audit" onclick="switchDeskTab('audit')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+        AuditEye 审稿对照
+      </div>
+      <div class="desk-tab" id="tab-revise" onclick="switchDeskTab('revise')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        ReviseGate 修稿多选
+      </div>
+    </div>
+    
+    <div class="desk-content">
+      
+      <!-- ================== AUDIT SURFACE ================== -->
+      <div class="desk-surface active" id="surface-audit">
+        <div class="surface-header">
+          <div>
+            <div class="surface-title">AuditEye 审稿聚光台</div>
+            <div class="surface-subtitle">已定位 4 处严重问题 · 未定位 2 处宏观建议</div>
+          </div>
+        </div>
+        
+        <!-- CARD 1: Audit Block -->
+        <div class="compare-card active" id="card-audit-142" onclick="activateCard('card-audit-142', 'line-142')">
+          <div class="card-indicator block"></div>
+          <div class="compare-card-meta">
+            <div class="meta-left">
+              <span class="severity-badge block">Block</span>
+              <span style="font-weight: 600; color: var(--text-2);">节奏</span>
+            </div>
+            <div class="meta-right">Line 142</div>
+          </div>
+          
+          <div class="compare-grid">
+            <div class="compare-pane pane-before">
+              <div class="pane-header">当前原文</div>
+              <div class="pane-body">他转身离开。城破了。十年后他归来。</div>
+            </div>
+            
+            <div class="compare-bridge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </div>
+            
+            <div class="compare-pane pane-after">
+              <div class="pane-header">建议改法</div>
+              <div class="pane-body">他最后看了一眼漫天烽火，转身走入暮色。烽烟吞噬了残存的城垣，那场惨烈的破城之战，终究成了历史。此后十年，他再未踏足此地，直到今天……</div>
+            </div>
+          </div>
+          
+          <div class="compare-critique">
+            <strong>问题：</strong>三句连跳三个场景，时空跨度过大，叙事严重断裂，读者跟不上。建议在转场中补充心理活动或过渡描写，放缓叙事流。
+          </div>
+        </div>
+        
+        <!-- CARD 2: Audit Warn 人物 -->
+        <div class="compare-card" id="card-audit-88" onclick="activateCard('card-audit-88', 'line-88')">
+          <div class="card-indicator warn"></div>
+          <div class="compare-card-meta">
+            <div class="meta-left">
+              <span class="severity-badge warn">Warn</span>
+              <span style="font-weight: 600; color: var(--text-2);">人物</span>
+            </div>
+            <div class="meta-right">Line 88</div>
+          </div>
+          
+          <div class="compare-grid">
+            <div class="compare-pane pane-before">
+              <div class="pane-header">当前原文</div>
+              <div class="pane-body">他默不作声，抽出了刀。</div>
+            </div>
+            
+            <div class="compare-bridge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </div>
+            
+            <div class="compare-pane pane-after">
+              <div class="pane-header">建议改法</div>
+              <div class="pane-body">他瞥见黑影袖口微露的夺魂翎标记，眼神骤冷。他默不作声，抽出了刀。</div>
+            </div>
+          </div>
+          
+          <div class="compare-critique">
+            <strong>问题：</strong>主角没交代任何杀机动机就突然下杀手，行为突兀，显得嗜杀且不合逻辑。建议补写对方暴露身份的微表情或杀意由来。
+          </div>
+        </div>
+
+        <!-- CARD 3: Audit Warn 设定 -->
+        <div class="compare-card" id="card-audit-51" onclick="activateCard('card-audit-51', 'line-51')">
+          <div class="card-indicator warn"></div>
+          <div class="compare-card-meta">
+            <div class="meta-left">
+              <span class="severity-badge warn">Warn</span>
+              <span style="font-weight: 600; color: var(--text-2);">设定</span>
+            </div>
+            <div class="meta-right">Line 51</div>
+          </div>
+          
+          <div class="compare-grid">
+            <div class="compare-grid">
+              <div class="compare-pane pane-before">
+                <div class="pane-header">当前原文</div>
+                <div class="pane-body">她御剑而起，剑光裂空。</div>
+              </div>
+              
+              <div class="compare-bridge">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+              </div>
+              
+              <div class="compare-pane pane-after">
+                <div class="pane-header">建议改法</div>
+                <div class="pane-body">她借着崖壁斜生出的苍松猛地借力，一式『穿云纵』纵身跃起，身形掠空。</div>
+              </div>
+            </div>
+          </div>
+          
+          <div class="compare-critique">
+            <strong>问题：</strong>当前背景设定为凡俗武侠期，灵气复苏前不该有御剑飞行的修真法门。建议改用高深世俗轻功或身法，避免设定冲突。
+          </div>
+        </div>
+
+        <!-- CARD 4: Audit Info 用词 -->
+        <div class="compare-card" id="card-audit-45" onclick="activateCard('card-audit-45', 'line-45')">
+          <div class="card-indicator info"></div>
+          <div class="compare-card-meta">
+            <div class="meta-left">
+              <span class="severity-badge info">Info</span>
+              <span style="font-weight: 600; color: var(--text-2);">用词</span>
+            </div>
+            <div class="meta-right">Line 45</div>
+          </div>
+          
+          <div class="compare-grid">
+            <div class="compare-grid">
+              <div class="compare-pane pane-before">
+                <div class="pane-header">当前原文</div>
+                <div class="pane-body">她眸光一闪，眸中含泪……</div>
+              </div>
+              
+              <div class="compare-bridge">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+              </div>
+              
+              <div class="compare-pane pane-after">
+                <div class="pane-header">建议改法</div>
+                <div class="pane-body">她眼波微动，眼眶含泪……</div>
+              </div>
+            </div>
+          </div>
+          
+          <div class="compare-critique">
+            <strong>问题：</strong>『眸』字在本段中短距离重复出现 4 次，阅读体验显生硬、堆叠。建议使用同义替换词（如眼波、眼眶、双眼），优化语言流畅度。
+          </div>
+        </div>
+        
+        <!-- CARD 5: Audit Unplaced 1 -->
+        <div class="compare-card unplaced">
+          <div class="card-indicator warn"></div>
+          <div class="compare-card-meta">
+            <div class="meta-left">
+              <span class="severity-badge warn">Warn</span>
+              <span style="font-weight: 600; color: var(--text-2);">结构 · 全局未定位</span>
+            </div>
+            <div class="meta-right">宏观建议</div>
+          </div>
+          <div class="compare-grid">
+            <div class="compare-pane pane-before">
+              <div class="pane-header">原有结构模式</div>
+              <div class="pane-body">（第 14-16 章：平铺直叙的探索与战斗模式交替）</div>
+            </div>
+            <div class="compare-bridge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </div>
+            <div class="compare-pane pane-after">
+              <div class="pane-header">建议重构方向</div>
+              <div class="pane-body">（建议：将第 15 章改为插叙前尘回忆，将第 16 章戏剧冲突大幅度提前爆发，打破节奏雷同）</div>
+            </div>
+          </div>
+          <div class="compare-critique">
+            <strong>问题：</strong>当前小说中段连续三章逻辑节奏雷同，均是「发现线索-遭遇袭击-杀出重围」，易引起读者审美疲劳。
+          </div>
+        </div>
+
+        <!-- CARD 6: Audit Unplaced 2 -->
+        <div class="compare-card unplaced">
+          <div class="card-indicator info"></div>
+          <div class="compare-card-meta">
+            <div class="meta-left">
+              <span class="severity-badge info">Info</span>
+              <span style="font-weight: 600; color: var(--text-2);">风格 · 全局未定位</span>
+            </div>
+            <div class="meta-right">全局建议</div>
+          </div>
+          <div class="compare-grid">
+            <div class="compare-pane pane-before">
+              <div class="pane-header">出戏表达</div>
+              <div class="pane-body">（旁白行出现『好家伙，这也行？』等极具现代感的吐槽调侃语句）</div>
+            </div>
+            <div class="compare-bridge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </div>
+            <div class="compare-pane pane-after">
+              <div class="pane-header">克制视角</div>
+              <div class="pane-body">（建议：完全删除此类跳脱语气，统一维护严谨内敛的第三人称限制性知觉视角描述）</div>
+            </div>
+          </div>
+          <div class="compare-critique">
+            <strong>问题：</strong>严肃叙事风格中偶有旁白跳出来调侃的情况，降低了网络小说的代入感和世界沉浸厚度。
+          </div>
+        </div>
+        
+      </div>
+      
+      <!-- ================== REVISE SURFACE ================== -->
+      <div class="desk-surface" id="surface-revise">
+        <div class="surface-header">
+          <div>
+            <div class="surface-title">ReviseGate 多维修稿多选</div>
+            <div class="surface-subtitle">勾选可交互采纳对应修补 · 正文联动渲染</div>
+          </div>
+        </div>
+        
+        <!-- CARD 1: Revise Adopted 1 -->
+        <div class="compare-card adopted" id="card-revise-120">
+          <div class="card-indicator revise-active"></div>
+          <div class="compare-card-meta">
+            <div class="meta-left" style="gap: 10px;">
+              <div class="compare-checkbox" onclick="toggleRevisePatch('card-revise-120', 'text-120', '他摸了摸口袋。', '他摸了摸那枚温润的玉佩。', 'line-120')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <span style="font-family: var(--font-mono); font-size:10px; background: rgba(74, 222, 128, 0.1); color: var(--accent-green); padding: 1px 6px; border-radius: var(--r-sm);">continuity_patch</span>
+            </div>
+            <div class="meta-right">Line 120</div>
+          </div>
+          <div style="font-size: 13px; font-weight:600; color: var(--text-1); padding-left: 6px;">第 3 章伏笔（玉佩）到本章未回收</div>
+          
+          <div class="compare-grid">
+            <div class="compare-pane pane-before">
+              <div class="pane-header">修稿前</div>
+              <div class="pane-body">他摸了摸口袋。</div>
+            </div>
+            <div class="compare-bridge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </div>
+            <div class="compare-pane pane-after">
+              <div class="pane-header">修稿后</div>
+              <div class="pane-body">他摸了摸那枚温润的玉佩。</div>
+            </div>
+          </div>
+        </div>
+        
+        <!-- CARD 2: Revise Adopted 2 -->
+        <div class="compare-card adopted" id="card-revise-replan">
+          <div class="card-indicator revise-active"></div>
+          <div class="compare-card-meta">
+            <div class="meta-left" style="gap: 10px;">
+              <div class="compare-checkbox" onclick="toggleRevisePatch('card-revise-replan', null, null, null, null)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <span style="font-family: var(--font-mono); font-size:10px; background: rgba(168, 85, 247, 0.1); color: #c084fc; padding: 1px 6px; border-radius: var(--r-sm);">replan_required</span>
+            </div>
+            <div class="meta-right">全局架构</div>
+          </div>
+          <div style="font-size: 13px; font-weight:600; color: var(--text-1); padding-left: 6px;">反派动机与设定卡冲突，需重规划</div>
+          
+          <div class="compare-grid">
+            <div class="compare-pane pane-before">
+              <div class="pane-header">重规前</div>
+              <div class="pane-body">原有动机：因嫉妒而产生疯狂的报复行为。</div>
+            </div>
+            <div class="compare-bridge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </div>
+            <div class="compare-pane pane-after">
+              <div class="pane-header">重规后</div>
+              <div class="pane-body">修改后：为了阻止上古禁忌法阵启动、救赎众人而选择假意背叛。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CARD 3: Revise Unadopted 1 -->
+        <div class="compare-card unadopted" id="card-revise-67">
+          <div class="card-indicator revise-inactive"></div>
+          <div class="compare-card-meta">
+            <div class="meta-left" style="gap: 10px;">
+              <div class="compare-checkbox" onclick="toggleRevisePatch('card-revise-67', 'text-67', '如潮水般、如山崩般、如雷霆般袭来', '如山崩般袭来', 'line-67')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <span style="font-family: var(--font-mono); font-size:10px; background: rgba(74, 222, 128, 0.1); color: var(--text-4); padding: 1px 6px; border-radius: var(--r-sm);">textual_patch</span>
+            </div>
+            <div class="meta-right">Line 67</div>
+          </div>
+          <div style="font-size: 13px; font-weight:600; color: var(--text-2); padding-left: 6px;">本段比喻堆叠，删去排比冗余</div>
+          
+          <div class="compare-grid">
+            <div class="compare-pane pane-before">
+              <div class="pane-header">修稿前</div>
+              <div class="pane-body">如潮水般、如山崩般、如雷霆般袭来</div>
+            </div>
+            <div class="compare-bridge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </div>
+            <div class="compare-pane pane-after">
+              <div class="pane-header">修稿后</div>
+              <div class="pane-body">如山崩般袭来</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CARD 4: Revise Unadopted 2 -->
+        <div class="compare-card unadopted" id="card-revise-user">
+          <div class="card-indicator revise-inactive"></div>
+          <div class="compare-card-meta">
+            <div class="meta-left" style="gap: 10px;">
+              <div class="compare-checkbox" onclick="toggleRevisePatch('card-revise-user', null, null, null, null)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <span style="font-family: var(--font-mono); font-size:10px; background: rgba(59, 130, 246, 0.1); color: var(--text-4); padding: 1px 6px; border-radius: var(--r-sm);">textual_patch</span>
+              <span style="font-family: var(--font-mono); font-size:9px; background: var(--brand-soft); color: var(--brand); padding: 1px 4px; border-radius: var(--r-sm);">User Added</span>
+            </div>
+            <div class="meta-right">全局对话</div>
+          </div>
+          <div style="font-size: 13px; font-weight:600; color: var(--text-2); padding-left: 6px;">对话太书面，需更口语化</div>
+          
+          <div class="compare-grid">
+            <div class="compare-pane pane-before">
+              <div class="pane-header">修稿前</div>
+              <div class="pane-body">「你所言极是，在下定当尊崇。」</div>
+            </div>
+            <div class="compare-bridge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </div>
+            <div class="compare-pane pane-after">
+              <div class="pane-header">修稿后</div>
+              <div class="pane-body">「听你的，这事我来办。」</div>
+            </div>
+          </div>
+        </div>
+        
+      </div>
+      
+    </div>
+    
+    <!-- GOLDEN SPEC CALLOUT ON DESK -->
+    <div class="spec-dot" style="position: absolute; right: 410px; bottom: 180px;"></div>
+    <div class="spec-line" style="position: absolute; right: 290px; bottom: 145px; width: 130px; transform: rotate(-16deg);"></div>
+    <div class="spec-callout" style="position: absolute; right: 80px; bottom: 110px;">
+      <strong>双翼聚光比对卡 (Lane D)</strong>
+      摒弃拉平的文字清单。左右「左前右后」并排，多选框与比对状态直接绑定。勾选采纳时「After 翼」发光（绿），未采纳状态下「After 翼」弱化（暗），最大化突显修改前后差异。
+    </div>
+    
+    <div class="desk-footer">
+      <div class="count-summary" id="adoption-summary">2/4 Patches Adopted</div>
+      <button class="action-btn" onclick="applyAllSelected()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+        一键采纳已选
+      </button>
+    </div>
+  </div>
+  
+</div>
+
+<script>
+  // Active states management
+  let activeCardId = 'card-audit-142';
+  
+  function switchDeskTab(tab) {
+    document.querySelectorAll('.desk-tab').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.desk-surface').forEach(el => el.classList.remove('active'));
+    
+    document.getElementById(`tab-${tab}`).classList.add('active');
+    document.getElementById(`surface-${tab}`).classList.add('active');
+    
+    // Auto-focus first card in that section for simulator feel
+    if (tab === 'audit') {
+      activateCard('card-audit-142', 'line-142');
+    } else {
+      activateCard('card-revise-120', 'line-120');
+    }
+  }
+  
+  function activateCard(cardId, editorLineId) {
+    // Demote old active card
+    if (activeCardId) {
+      const prevCard = document.getElementById(activeCardId);
+      if (prevCard) prevCard.classList.remove('active');
+    }
+    
+    // Promote new card
+    const card = document.getElementById(cardId);
+    if (card) {
+      card.classList.add('active');
+      activeCardId = cardId;
+    }
+    
+    // Scroll editor line into focus
+    if (editorLineId) {
+      // Clear old editor highlights
+      document.querySelectorAll('.editor-paragraph').forEach(el => {
+        el.classList.remove('highlight-block', 'highlight-warn', 'highlight-info', 'highlight-revise');
+      });
+      
+      const line = document.getElementById(editorLineId);
+      if (line) {
+        // Decide class by card type/severity
+        if (cardId.includes('audit-142')) {
+          line.classList.add('highlight-block');
+        } else if (cardId.includes('audit-88') || cardId.includes('audit-51')) {
+          line.classList.add('highlight-warn');
+        } else if (cardId.includes('audit-45')) {
+          line.classList.add('highlight-info');
+        } else {
+          line.classList.add('highlight-revise');
+        }
+        
+        line.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }
+  
+  function focusCard(cardIdBase) {
+    if (cardIdBase.startsWith('audit')) {
+      switchDeskTab('audit');
+      activateCard(`card-${cardIdBase}`, `line-${cardIdBase.split('-')[1]}`);
+    } else {
+      switchDeskTab('revise');
+      activateCard(`card-${cardIdBase}`, `line-${cardIdBase.split('-')[1]}`);
+    }
+  }
+  
+  function toggleRevisePatch(cardId, textElementId, beforeText, afterText, lineId) {
+    // Prevent event propagation if triggered from click inside checkbox
+    event.stopPropagation();
+    
+    const card = document.getElementById(cardId);
+    if (!card) return;
+    
+    const isAdopted = card.classList.contains('adopted');
+    const indicator = card.querySelector('.card-indicator');
+    
+    if (isAdopted) {
+      card.classList.remove('adopted');
+      card.classList.add('unadopted');
+      if (indicator) {
+        indicator.classList.remove('revise-active');
+        indicator.classList.add('revise-inactive');
+      }
+      
+      // Update virtual editor text
+      if (textElementId && beforeText) {
+        document.getElementById(textElementId).innerHTML = beforeText;
+        flashElement(textElementId, 'rgba(239, 68, 68, 0.2)');
+      }
+    } else {
+      card.classList.remove('unadopted');
+      card.classList.add('adopted');
+      if (indicator) {
+        indicator.classList.remove('revise-inactive');
+        indicator.classList.add('revise-active');
+      }
+      
+      // Update virtual editor text
+      if (textElementId && afterText) {
+        document.getElementById(textElementId).innerHTML = `<span class="diff-ins">${afterText}</span>`;
+        flashElement(textElementId, 'rgba(74, 222, 128, 0.2)');
+      }
+    }
+    
+    updateAdoptionSummary();
+    if (lineId) {
+      activateCard(cardId, lineId);
+    }
+  }
+  
+  function flashElement(id, color) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.style.backgroundColor = color;
+    el.style.transition = 'none';
+    setTimeout(() => {
+      el.style.transition = 'all var(--t-slow) var(--ease)';
+      el.style.backgroundColor = 'transparent';
+    }, 100);
+  }
+  
+  function updateAdoptionSummary() {
+    const adoptedCount = document.querySelectorAll('#surface-revise .compare-card.adopted').length;
+    const totalCount = document.querySelectorAll('#surface-revise .compare-card').length;
+    document.getElementById('adoption-summary').innerText = `${adoptedCount}/${totalCount} Patches Adopted`;
+  }
+  
+  function applyAllSelected() {
+    alert('已成功将选中的修改合并至章节主干分支 HEAD 中！');
+  }
+  
+  // Set default state for adopted text on page load
+  document.addEventListener('DOMContentLoaded', () => {
+    // Patch 1: adopted by default
+    document.getElementById('text-120').innerHTML = `<span class="diff-ins">他摸了摸那枚温润的玉佩。</span>`;
+    updateAdoptionSummary();
+  });
+</script>
+
+</body>
+</html>
