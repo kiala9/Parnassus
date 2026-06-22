@@ -16,7 +16,7 @@ import { ProposalBanner } from './ProposalBanner.js'
 import { deriveAdvisoryChips, type AdvisoryChip } from './derive-node-state.js'
 import { useOutline } from './hooks/useOutline.js'
 import { useScratchpad } from './hooks/useScratchpad.js'
-import { useOutlinerRun } from './hooks/useOutlinerRun.js'
+import { useOutlinerRunCtx } from './OutlinerRunContext.js'
 import { runWorkshopDirtyGuard } from './workshop-dirty-registry.js'
 
 interface WorkshopScreenProps {
@@ -84,24 +84,11 @@ function WorkshopContent({
   const { doc, loading, error, reload } = useOutline(bookId)
   const { notes, loading: scratchpadLoading, setNotes } = useScratchpad(bookId)
 
-  // A1 fix (tuna): single useOutlinerRun instance lives here in
-  // WorkshopScreen. SeedPanel + all AI triggers receive its handlers
-  // via props so the whole screen shares one "is anything running"
-  // truth. A second instance in SeedPanel would double-subscribe to
-  // completion/failure events and double-count running state.
-  const outlinerRun = useOutlinerRun(bookId, doc?.version ?? 0)
-
-  // D#15 — which run is active? useOutlinerRun only exposes
-  // isRunning:boolean (not which mode/target), so WorkshopScreen tracks the
-  // most-recently-started run itself. Each AI handler sets this ref
-  // SYNCHRONOUSLY at the same spot it calls startRun, BEFORE isRunning flips
-  // true. So by the time isRunning===true triggers a re-render, the ref is
-  // already populated — no flash where the wrong button spins. When
-  // isRunning is false, render reads every trigger as not-running regardless
-  // of the (possibly stale) ref. A ref (not state) is correct here: the
-  // value must be available in the very next render the isRunning flip
-  // causes, and we never want setting it to itself trigger a render.
-  const activeRunRef = useRef<{ mode: ProposalMode; volumeId?: string; label: string } | null>(null)
+  // Run lifecycle state lives in OutlinerRunProvider (App layer), so it
+  // survives CanvasView's early-return unmount when the user switches to
+  // another canvas view mid-run. WorkshopScreen reads it via context instead
+  // of owning its own useOutlinerRun instance + activeRunRef.
+  const { outlinerRun, activeRun: activeRunFromCtx, setActiveRun } = useOutlinerRunCtx()
 
   // Which proposal StagedReviewPanel is open for. Set by ghost click
   // (onOpenReview) or auto-opened on cold-start completion (N3).
@@ -318,11 +305,11 @@ function WorkshopContent({
       const { volumeId, volumeTitle, existingChapters, existingSiblingTitles, targetChapterCount } = budgetPanel
       // D#15: record this run BEFORE startRun so the volume's expand button
       // spins in place (label 「{卷名}展开中…」) the moment isRunning flips.
-      activeRunRef.current = {
+      setActiveRun({
         mode: 'volume-expand',
         volumeId,
         label: `${volumeTitle}展开中…`,
-      }
+      })
       outlinerRun.startRun('volume-expand', {
         volumeId,
         volumeTitle,
@@ -395,10 +382,10 @@ function WorkshopContent({
     const newVolId = Object.keys(updated.nodes).find((id) => !beforeIds.has(id))
     if (!newVolId) return
     // D#15: chapter-create via the new-volume path — the add-slot spins.
-    activeRunRef.current = {
+    setActiveRun({
       mode: 'chapter-create',
       label: `第${chapterNumber}章生成中…`,
-    }
+    })
     outlinerRun.startRun('chapter-create', {
       parentId: newVolId,
       chapterNumber,
@@ -488,10 +475,10 @@ function WorkshopContent({
     const actuallyStartRun = () => {
       // D#15: chapter-create (same-volume) — the end add-slot spins with
       // 「第 N 章生成中…」 (N = the next chapter number).
-      activeRunRef.current = {
+      setActiveRun({
         mode: 'chapter-create',
         label: `第${chapterNumber}章生成中…`,
-      }
+      })
       outlinerRun.startRun('chapter-create', {
         parentId,
         chapterNumber,
@@ -547,10 +534,10 @@ function WorkshopContent({
     if (!doc) return
     // D#15: restructure — the top bar's "AI 建议重组" button reads
     // 「结构重组中…」 with the spinner while this run is live.
-    activeRunRef.current = {
+    setActiveRun({
       mode: 'restructure',
       label: '结构重组中…',
-    }
+    })
     outlinerRun.startRun('restructure', {
       selectedNodeIds: [],
       treeSnapshot: '', // IPC layer serializes the doc
@@ -702,13 +689,14 @@ function WorkshopContent({
   // check correctly hides SeedPanel once any volume lands.
   const rootEmpty = doc ? isRootEmpty(doc) : false
 
-  // D#15 — derive per-trigger running flags from the active-run ref. Only
-  // meaningful while isRunning is true; when it's false every flag reads
-  // false regardless of the (possibly stale) ref. The ref was set
-  // synchronously at startRun, so it's already populated by the time the
-  // isRunning flip causes this render — no wrong-button flash.
+  // D#15 — derive per-trigger running flags from the active-run state (now
+  // in OutlinerRunProvider, read via context). Only meaningful while isRunning
+  // is true; when it's false every flag reads false regardless of the
+  // (possibly stale) activeRun. setActiveRun was called synchronously at
+  // startRun, so the state is already populated by the time the isRunning flip
+  // causes this render — no wrong-button flash.
   const running = outlinerRun.isRunning
-  const activeRun = activeRunRef.current
+  const activeRun = activeRunFromCtx
   const chapterRunning = running && activeRun?.mode === 'chapter-create'
   const restructureRunning = running && activeRun?.mode === 'restructure'
   const volumeRunningId =

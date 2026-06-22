@@ -2,6 +2,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
 import { WorkshopScreen } from './WorkshopScreen.js'
+import { OutlinerRunProvider } from './OutlinerRunContext.js'
 import type {
   OutlineDocument,
   OutlineNode,
@@ -198,7 +199,7 @@ describe('Task A — handleAddChapterAI chapterNumber from doc order + maxPc', (
       },
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as { onAddChapterAI?: () => void }
     act(() => {
       lastCall?.onAddChapterAI?.()
@@ -253,7 +254,7 @@ describe('Task B — draft guard for uncertified last chapter with outline conte
       },
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as { onAddChapterAI?: () => void }
     act(() => {
       lastCall?.onAddChapterAI?.()
@@ -297,7 +298,7 @@ describe('Task B — draft guard for uncertified last chapter with outline conte
       },
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as { onAddChapterAI?: () => void }
     act(() => {
       lastCall?.onAddChapterAI?.()
@@ -341,7 +342,7 @@ describe('Task B — draft guard for uncertified last chapter with outline conte
       },
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as { onAddChapterAI?: () => void }
     act(() => {
       lastCall?.onAddChapterAI?.()
@@ -385,7 +386,7 @@ describe('Task B — draft guard for uncertified last chapter with outline conte
       },
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as { onAddChapterAI?: () => void }
     act(() => {
       lastCall?.onAddChapterAI?.()

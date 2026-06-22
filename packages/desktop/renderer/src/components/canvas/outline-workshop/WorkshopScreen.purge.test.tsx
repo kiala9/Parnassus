@@ -2,6 +2,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
 import { WorkshopScreen } from './WorkshopScreen.js'
+import { OutlinerRunProvider } from './OutlinerRunContext.js'
 import type {
   OutlineDocument,
   OutlineNode,
@@ -217,7 +218,7 @@ describe('Purge — handleRequestPurge / handleConfirmPurge', () => {
     ;(window as unknown as { muses?: { outline: WindowMusesOutline } }).muses = {
       outline: { deleteNode: makeDeleteNodeMock() },
     }
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     const props = mockTimelineView.mock.calls.at(-1)?.[0] as TimelineViewProps
     act(() => {
       props.onPurgeChapter?.('ch1')
@@ -236,7 +237,7 @@ describe('Purge — handleRequestPurge / handleConfirmPurge', () => {
     ;(window as unknown as { muses?: { outline: WindowMusesOutline } }).muses = {
       outline: { deleteNode },
     }
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     const props = mockTimelineView.mock.calls.at(-1)?.[0] as TimelineViewProps
     act(() => {
       props.onPurgeChapter?.('ch1')

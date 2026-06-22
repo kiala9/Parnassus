@@ -2,6 +2,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { WorkshopScreen } from './WorkshopScreen.js'
+import { OutlinerRunProvider } from './OutlinerRunContext.js'
 import type {
   OutlineDocument,
   OutlineNode,
@@ -184,7 +185,7 @@ describe('WorkshopScreen — outliner run error display in filled state', () => 
       cancelRun: vi.fn(),
       clearError,
     })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     expect(screen.getByText(/卷展开解析失败/)).toBeTruthy()
     expect(
       screen.getByText('AI 生成失败：卷展开解析失败: invalid JSON'),
@@ -201,14 +202,14 @@ describe('WorkshopScreen — outliner run error display in filled state', () => 
       cancelRun: vi.fn(),
       clearError,
     })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     fireEvent.click(screen.getByText('知道了'))
     expect(clearError).toHaveBeenCalledTimes(1)
   })
 
   it('does not render the error banner when error is null', () => {
     mockUseOutlinerRun.mockReturnValue(makeRunHandlers())
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })

@@ -10,6 +10,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, act, fireEvent, screen } from '@testing-library/react'
 import { WorkshopScreen } from './WorkshopScreen.js'
+import { OutlinerRunProvider } from './OutlinerRunContext.js'
 import type {
   OutlineDocument,
   OutlineNode,
@@ -230,7 +231,7 @@ describe('D#15 — which trigger spins during its own run', () => {
     const handlers = makeRunHandlers()
     mockUseOutlinerRun.mockReturnValue(handlers)
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    const { rerender } = render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    const { rerender } = render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
 
     // Start a chapter-create run by invoking the captured onAddChapterAI.
     act(() => {
@@ -239,7 +240,7 @@ describe('D#15 — which trigger spins during its own run', () => {
     // Now isRunning flips true (the run-tracking ref was set synchronously at
     // startRun); re-render with the running hook state.
     mockUseOutlinerRun.mockReturnValue({ ...handlers, isRunning: true, runId: 'run-1' })
-    rerender(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    rerender(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
 
     const tl = lastTimelineProps()
     expect(tl.addChapterRunning).toBe(true)
@@ -257,7 +258,7 @@ describe('D#15 — which trigger spins during its own run', () => {
     const handlers = makeRunHandlers()
     mockUseOutlinerRun.mockReturnValue(handlers)
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    const { rerender } = render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    const { rerender } = render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
 
     act(() => {
       lastTimelineProps()?.onExpandVolumeWithAI?.('vol2')
@@ -266,7 +267,7 @@ describe('D#15 — which trigger spins during its own run', () => {
     // (which sets activeRunRef synchronously).
     fireEvent.click(screen.getByRole('button', { name: /开始展开/ }))
     mockUseOutlinerRun.mockReturnValue({ ...handlers, isRunning: true, runId: 'run-1' })
-    rerender(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    rerender(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
 
     const tl = lastTimelineProps()
     expect(tl.volumeRunningId).toBe('vol2')
@@ -281,14 +282,14 @@ describe('D#15 — which trigger spins during its own run', () => {
     const handlers = makeRunHandlers()
     mockUseOutlinerRun.mockReturnValue(handlers)
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    const { rerender } = render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    const { rerender } = render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
 
     // Restructure is triggered from the top bar; invoke the captured handler.
     act(() => {
       lastTopBarProps()?.onRestructureAI?.()
     })
     mockUseOutlinerRun.mockReturnValue({ ...handlers, isRunning: true, runId: 'run-1' })
-    rerender(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    rerender(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
 
     expect(lastTopBarProps().restructureRunning).toBe(true)
     const tl = lastTimelineProps()
@@ -302,14 +303,14 @@ describe('D#15 — which trigger spins during its own run', () => {
     const handlers = { ...makeRunHandlers(), cancelRun }
     mockUseOutlinerRun.mockReturnValue(handlers)
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    const { rerender } = render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    const { rerender } = render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
 
     // Start a run so isRunning flips true and the in-place abort surfaces.
     act(() => {
       lastTimelineProps()?.onAddChapterAI?.()
     })
     mockUseOutlinerRun.mockReturnValue({ ...handlers, isRunning: true, runId: 'run-1' })
-    rerender(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    rerender(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
 
     // TimelineView receives an onAbort wired to cancelRun.
     const tl = lastTimelineProps()
@@ -329,18 +330,18 @@ describe('D#15 — which trigger spins during its own run', () => {
     const handlers = makeRunHandlers()
     mockUseOutlinerRun.mockReturnValue(handlers)
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    const { rerender } = render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    const { rerender } = render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
 
     // Start (sets the ref) then go running, then drop back to not-running.
     act(() => {
       lastTimelineProps()?.onAddChapterAI?.()
     })
     mockUseOutlinerRun.mockReturnValue({ ...handlers, isRunning: true, runId: 'run-1' })
-    rerender(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    rerender(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     // Run finishes: isRunning false again. The ref may still hold the last run,
     // but no trigger may report running.
     mockUseOutlinerRun.mockReturnValue({ ...handlers, isRunning: false })
-    rerender(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    rerender(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
 
     const tl = lastTimelineProps()
     expect(tl.addChapterRunning).toBeFalsy()

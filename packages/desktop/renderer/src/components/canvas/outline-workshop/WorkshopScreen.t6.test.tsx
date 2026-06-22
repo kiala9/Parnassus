@@ -2,6 +2,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, fireEvent, screen, cleanup, act, waitFor } from '@testing-library/react'
 import { WorkshopScreen, __testing } from './WorkshopScreen.js'
+import { OutlinerRunProvider } from './OutlinerRunContext.js'
 import type {
   OutlineDocument,
   OutlineNode,
@@ -140,12 +141,14 @@ describe('WorkshopScreen T6 — wiring', () => {
       reload: vi.fn(),
     })
     render(
-      <WorkshopScreen
-        bookId="b1"
-        bookTitle="Test"
-        genre="玄幻"
-        hasStoryFrame={false}
-      />,
+      <OutlinerRunProvider bookId="b1">
+        <WorkshopScreen
+          bookId="b1"
+          bookTitle="Test"
+          genre="玄幻"
+          hasStoryFrame={false}
+        />
+      </OutlinerRunProvider>,
     )
     expect(screen.getByTestId('ow-seed-panel')).toBeTruthy()
     // Old dead-end message is gone.
@@ -181,7 +184,7 @@ describe('WorkshopScreen T6 — wiring', () => {
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
     render(
-      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+      <OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>,
     )
     expect(screen.queryByTestId('ow-seed-panel')).toBeNull()
   })
@@ -235,7 +238,7 @@ describe('WorkshopScreen T6 — wiring', () => {
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
     render(
-      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+      <OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>,
     )
     // TimelineView was rendered with onOpenReview wired (not undefined).
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0]
@@ -303,7 +306,7 @@ describe('WorkshopScreen T6 — wiring', () => {
       reload: vi.fn(),
     })
     const { rerender } = render(
-      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+      <OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>,
     )
     expect(screen.queryByTestId('ow-staged-review')).toBeNull()
 
@@ -321,7 +324,7 @@ describe('WorkshopScreen T6 — wiring', () => {
       reload: vi.fn(),
     })
     act(() => {
-      rerender(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+      rerender(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     })
 
     // No ghost click needed — the panel auto-opens for the new proposal.
@@ -338,7 +341,7 @@ describe('WorkshopScreen T6 — wiring', () => {
       error: null,
       reload: vi.fn(),
     })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     // Pre-existing proposal must not pop a panel on mount.
     expect(screen.queryByTestId('ow-staged-review')).toBeNull()
   })
@@ -384,7 +387,7 @@ describe('WorkshopScreen T6 — wiring', () => {
       error: null,
       reload: vi.fn(),
     })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as { onAddChapterAI?: () => void }
     act(() => {
       lastCall?.onAddChapterAI?.()
@@ -446,7 +449,7 @@ describe('WorkshopScreen T6 — wiring', () => {
       error: null,
       reload: vi.fn(),
     })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as {
       onExpandVolumeWithAI?: (id: string) => void
     }
@@ -501,7 +504,7 @@ describe('WorkshopScreen T6 — wiring', () => {
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
     render(
-      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+      <OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>,
     )
     const restructureBtn = screen.getByText('AI 建议重组')
     fireEvent.click(restructureBtn)
@@ -586,7 +589,7 @@ describe('WorkshopScreen T6 — wiring', () => {
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
     render(
-      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+      <OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>,
     )
     // TimelineView received onAddChapterAI (not running, so props present).
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as {
@@ -665,7 +668,7 @@ describe('WorkshopScreen T6 — wiring', () => {
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
     render(
-      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+      <OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>,
     )
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as {
       onAddChapterAI?: () => void
@@ -709,7 +712,7 @@ describe('WorkshopScreen T6 — wiring', () => {
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
     render(
-      <WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />,
+      <OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>,
     )
     // TopBar AI restructure button disabled + shows spinner label.
     const restructureBtn = screen.getByText('AI 思考中...') as HTMLButtonElement

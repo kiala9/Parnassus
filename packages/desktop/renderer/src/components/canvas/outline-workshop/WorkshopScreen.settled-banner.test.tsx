@@ -2,6 +2,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
 import { WorkshopScreen } from './WorkshopScreen.js'
+import { OutlinerRunProvider } from './OutlinerRunContext.js'
 import type {
   OutlineDocument,
   OutlineNode,
@@ -204,7 +205,7 @@ describe('D#16 — settled banner after clean apply', () => {
       proposals: { 'prop-1': pendingChapterCreateProposal('prop-1') },
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
 
     // Auto-open should have fired for the pending proposal; open the panel
     // explicitly to be deterministic.
@@ -230,7 +231,7 @@ describe('D#16 — settled banner after clean apply', () => {
       proposals: { 'prop-1': pendingChapterCreateProposal('prop-1') },
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as { onOpenReview?: (id: string) => void }
     act(() => {
       lastCall?.onOpenReview?.('prop-1')
@@ -252,7 +253,7 @@ describe('D#16 — settled banner after clean apply', () => {
       proposals: { 'prop-1': pendingChapterCreateProposal('prop-1') },
     })
     mockUseOutline.mockReturnValue({ doc, loading: false, error: null, reload: vi.fn() })
-    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+    render(<OutlinerRunProvider bookId="b1"><WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} /></OutlinerRunProvider>)
     const lastCall = mockTimelineView.mock.calls.at(-1)?.[0] as { onOpenReview?: (id: string) => void }
     act(() => {
       lastCall?.onOpenReview?.('prop-1')

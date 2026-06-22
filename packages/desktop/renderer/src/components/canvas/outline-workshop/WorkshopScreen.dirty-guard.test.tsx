@@ -3,6 +3,7 @@ import { expect, test, vi, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { WorkshopScreen } from './WorkshopScreen.js'
+import { OutlinerRunProvider } from './OutlinerRunContext.js'
 import { runWorkshopDirtyGuard } from './workshop-dirty-registry.js'
 
 vi.mock('./workshop-dirty-registry.js', () => ({
@@ -37,6 +38,19 @@ vi.mock('./hooks/useScratchpad.js', () => ({
   }),
 }))
 
+// Provider calls useOutlinerRun internally; mock it to return an idle state
+// so WorkshopScreen's context reads don't break.
+vi.mock('./hooks/useOutlinerRun.js', () => ({
+  useOutlinerRun: () => ({
+    isRunning: false,
+    runId: null,
+    error: null,
+    startRun: vi.fn(),
+    cancelRun: vi.fn(),
+    clearError: vi.fn(),
+  }),
+}))
+
 // Mock views so they don't break in jsdom (e.g. ResizeObserver missing in TimelineView)
 vi.mock('./timeline/TimelineView.js', () => ({
   TimelineView: () => <div data-testid="timeline-view" />
@@ -64,12 +78,14 @@ test('reference chip navigation is blocked if dirty guard declines', async () =>
   vi.mocked(runWorkshopDirtyGuard).mockResolvedValue(false)
 
   render(
-    <WorkshopScreen
-      bookId="test-book"
-      bookTitle="Test"
-      hasStoryFrame={false}
-      onNavigateArchitect={onNavigateArchitect}
-    />
+    <OutlinerRunProvider bookId="test-book">
+      <WorkshopScreen
+        bookId="test-book"
+        bookTitle="Test"
+        hasStoryFrame={false}
+        onNavigateArchitect={onNavigateArchitect}
+      />
+    </OutlinerRunProvider>
   )
 
   const referenceChip = screen.getByRole('button', { name: /参考积累/ })
@@ -83,4 +99,13 @@ test('reference chip navigation is blocked if dirty guard declines', async () =>
 
   await user.click(referenceChip)
   expect(onNavigateArchitect).toHaveBeenCalledTimes(1)
+})
+
+test('WorkshopScreen without OutlinerRunProvider throws (context guard)', () => {
+  // Suppress the expected React error log noise from the unhandled throw.
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  expect(() =>
+    render(<WorkshopScreen bookId="b1" bookTitle="Test" hasStoryFrame={false} />)
+  ).toThrow(/useOutlinerRunCtx must be used inside OutlinerRunProvider/)
+  spy.mockRestore()
 })
