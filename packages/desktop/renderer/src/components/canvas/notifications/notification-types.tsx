@@ -46,7 +46,8 @@ export interface NotificationActionContext {
   ) => Promise<void>
   readonly requestOpenProposal?: (proposalId: string) => void
   readonly onOpenWorkshop?: () => void
-  // P9 后续: readonly requestOpenCodexReview?: (id: string) => void 之类
+  // P9·RECON-POLICY will add: readonly requestOpenCodexReview?: (id: string) => void
+  // P9·SEED will add: readonly requestSeedImport?: () => void
 }
 
 export interface NotificationTypeHandler<TData = unknown> {
@@ -161,3 +162,4 @@ export const NOTIFICATION_TYPE_HANDLERS: Record<string, NotificationTypeHandler>
   [outlineProposalHandler.kind]:
     outlineProposalHandler as NotificationTypeHandler,
 }
+
