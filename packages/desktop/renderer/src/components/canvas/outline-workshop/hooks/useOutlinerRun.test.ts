@@ -223,4 +223,28 @@ describe('useOutlinerRun', () => {
     expect(api.completeUnsub).toHaveBeenCalled()
     expect(api.failedUnsub).toHaveBeenCalled()
   })
+
+  // H2: when the hook is used inside a provider that doesn't remount on
+  // bookId change (no key={bookId}), a stale runId from book A would match
+  // book A's completion event even after bookId flipped to B. Clear run state
+  // synchronously on bookId change so the hook is idle for the new book.
+  describe('bookId switch reset', () => {
+    it('switching bookId clears isRunning/runId (no key remount in provider)', async () => {
+      setup()
+      const { result, rerender } = renderHook(
+        ({ bookId }: { bookId: string }) => useOutlinerRun(bookId, 0),
+        { initialProps: { bookId: 'b1' } },
+      )
+      act(() => {
+        result.current.startRun('cold-start', { premise: 'x' })
+      })
+      // Wait for the IPC to resolve so runId is set
+      await waitFor(() => expect(result.current.isRunning).toBe(true))
+      // Rerender with bookId='b2' (simulate provider bookId switch without
+      // remount)
+      rerender({ bookId: 'b2' })
+      expect(result.current.isRunning).toBe(false)
+      expect(result.current.runId).toBe(null)
+    })
+  })
 })

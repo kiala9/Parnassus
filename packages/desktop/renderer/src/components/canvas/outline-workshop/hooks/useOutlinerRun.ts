@@ -35,6 +35,23 @@ export function useOutlinerRun(bookId: string, docVersion: number): UseOutlinerR
   const bookIdRef = useRef(bookId)
   bookIdRef.current = bookId
 
+  // H2: bookId switch reset. Without key={bookId} remount (provider doesn't
+  // remount), a stale runId from book A would match book A's completion event
+  // even after bookId flipped to B. Clear run state synchronously on bookId
+  // change so the hook is idle for the new book. The in-flight run on book A
+  // is orphaned (its completion/failure event will be filtered by the new
+  // bookIdRef and dropped) — acceptable: the user left the book.
+  const prevBookIdRef = useRef(bookId)
+  useEffect(() => {
+    if (prevBookIdRef.current !== bookId) {
+      prevBookIdRef.current = bookId
+      runIdRef.current = null
+      setRunId(null)
+      setIsRunning(false)
+      setError(null)
+    }
+  }, [bookId])
+
   const startRun = useCallback(
     (mode: ProposalMode, context: unknown) => {
       // Guardrail #14 — refuse to start a second run while one is in
