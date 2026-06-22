@@ -39,6 +39,30 @@ describe('VolumeHeader', () => {
     expect(container.querySelector('.ow-ai-spinner-dot')).toBeNull()
     expect(getByText('AI 展开本卷')).toBeTruthy()
   })
+
+  it('disables AI 展开本卷 with a tooltip when blocked, but keeps the N-editor usable (待审时全 block)', () => {
+    const onExpand = vi.fn()
+    const { getByText, getByRole } = render(
+      <VolumeHeader
+        volume={makeVol({ targetChapterCount: 60 })}
+        chapterCount={12}
+        x={0}
+        y={0}
+        width={200}
+        onExpandWithAI={onExpand}
+        onEditTarget={vi.fn()}
+        blocked
+      />,
+    )
+    const expandBtn = getByText('AI 展开本卷') as HTMLButtonElement
+    expect(expandBtn.disabled).toBe(true)
+    expect(expandBtn.getAttribute('title')).toContain('待审')
+    fireEvent.click(expandBtn)
+    expect(onExpand).not.toHaveBeenCalled()
+    // editing target chapter count is NOT a proposal-creating trigger → stays usable
+    fireEvent.click(getByRole('button', { name: /编辑本卷目标/ }))
+    expect(screen.queryByRole('spinbutton')).not.toBeNull()
+  })
 })
 
 function makeVol(overrides: Partial<OutlineNode> = {}): OutlineNode {

@@ -315,6 +315,104 @@ describe('TimelineView — Batch 4 ghost wiring', () => {
     expect(container.querySelector('.ow-proposal-banner.review')).toBeNull()
   })
 
+  it('disables the add-node pills while any proposal is pending (待审时全 block)', () => {
+    const doc: OutlineDocument = {
+      ...makeDoc(),
+      proposals: {
+        p1: {
+          id: 'p1',
+          status: 'pending',
+          mode: 'chapter-create',
+          baseDocumentVersion: 0,
+          items: [],
+          usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+          createdAt: now,
+        },
+      },
+    } as OutlineDocument
+    const { getByText } = render(
+      <WorkshopProvider>
+        <TimelineView doc={doc} bookId="b1" onAddChapter={vi.fn()} onAddChapterAI={vi.fn()} />
+      </WorkshopProvider>,
+    )
+    expect((getByText(/手动/) as HTMLButtonElement).disabled).toBe(true)
+    expect((getByText(/AI 起本节/) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('leaves the add-node pills active when no proposal is pending', () => {
+    const { getByText } = render(
+      <WorkshopProvider>
+        <TimelineView doc={makeDoc()} bookId="b1" onAddChapter={vi.fn()} onAddChapterAI={vi.fn()} />
+      </WorkshopProvider>,
+    )
+    expect((getByText(/手动/) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('disables a volume expand button while any proposal is pending', () => {
+    const doc: OutlineDocument = {
+      ...makeDoc(),
+      nodes: {
+        root: {
+          id: 'root',
+          type: 'book',
+          version: 0,
+          title: 'Book',
+          synopsis: {
+            synopsisTemplate: 'volume-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: ['vol1'],
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+        vol1: {
+          id: 'vol1',
+          type: 'volume',
+          version: 0,
+          title: '第一卷',
+          synopsis: {
+            synopsisTemplate: 'volume-default',
+            summary: '',
+            beats: [],
+            constraints: { mustInclude: [], mustAvoid: [] },
+            reviewState: 'human_draft',
+          },
+          contentStatus: 'planned',
+          provenance: { source: 'human' },
+          children: ['ch-1', 'ch-2'],
+          wordCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        } as OutlineNode,
+        'ch-1': makeChapter('ch-1', 1),
+        'ch-2': makeChapter('ch-2', 2),
+      },
+      proposals: {
+        p1: {
+          id: 'p1',
+          status: 'pending',
+          mode: 'volume-expand',
+          baseDocumentVersion: 0,
+          items: [],
+          usedContext: { bibleSections: [], codexEntryIds: [], neighborNodes: [], chapterSummaries: [] },
+          createdAt: now,
+        },
+      },
+    } as OutlineDocument
+    const { getByText } = render(
+      <WorkshopProvider>
+        <TimelineView doc={doc} bookId="b1" onExpandVolumeWithAI={vi.fn()} />
+      </WorkshopProvider>,
+    )
+    expect((getByText('AI 展开本卷') as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('real doc.proposals win over a mock with the same id (dedup)', () => {
     // Real proposals are inserted before mocks in the merge order, so
     // a colliding id renders the real one and drops the fixture.

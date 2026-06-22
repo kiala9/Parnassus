@@ -16,9 +16,16 @@ interface VolumeHeaderProps {
    * plain span (degraded — no empty shell).
    */
   readonly onEditTarget?: (volumeId: string, next: number) => void
+  /**
+   * 待审时全 block: while a proposal is pending review, the AI 展开本卷 trigger
+   * (a proposal-creating action) is disabled with a tooltip until the open
+   * suggestion is resolved. Editing the target chapter count is NOT a
+   * proposal-creating trigger, so the N-editor stays usable while blocked.
+   */
+  readonly blocked?: boolean
 }
 
-export function VolumeHeader({ volume, chapterCount, x, y, width, onExpandWithAI, onEditTarget }: VolumeHeaderProps) {
+export function VolumeHeader({ volume, chapterCount, x, y, width, onExpandWithAI, onEditTarget, blocked }: VolumeHeaderProps) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   // Volume expansion state (set by AI 展开本卷): a 'complete' volume is fully
@@ -118,7 +125,13 @@ export function VolumeHeader({ volume, chapterCount, x, y, width, onExpandWithAI
       </span>
       {onExpandWithAI && !complete && (
         <div className="ow-vol-header-actions">
-          <button type="button" className="ow-vol-action ai" onClick={() => onExpandWithAI(volume.id)}>
+          <button
+            type="button"
+            className="ow-vol-action ai"
+            onClick={() => onExpandWithAI(volume.id)}
+            disabled={blocked}
+            {...(blocked ? { title: '先处理待审建议' } : {})}
+          >
             AI 展开本卷
           </button>
         </div>

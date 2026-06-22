@@ -228,6 +228,18 @@ export function TimelineView({
     return merged
   }, [doc.proposals, dismissedProposals, useMockProposals])
 
+  // 待审时全 block: when any proposal is pending review, gate every
+  // proposal-creating trigger (add-node manual/AI + each volume's expand)
+  // so the author resolves the one open suggestion first. Keyed on the real
+  // doc pending state — NOT the dismissed-filtered set — so a soft dismiss
+  // (which doesn't resolve the proposal) can't become a backdoor that unlocks
+  // adding while the suggestion is still pending. Escape = accept / 全部拒绝
+  // in the StagedReviewPanel.
+  const hasPendingProposal = useMemo(
+    () => Object.values(doc.proposals).some((p) => p.status === 'pending'),
+    [doc.proposals],
+  )
+
   // ★: volume-expand emits many new chapters at once; rendering them as inline
   // ghosts stacks them all at a single add-slot (garbled overlap). Surface a
   // volume-expand proposal as ONE floating banner instead; every other proposal
@@ -483,6 +495,7 @@ export function TimelineView({
               x={tracer.x}
               y={viewport.spineY + 200}
               width={220}
+              blocked={hasPendingProposal}
               {...(onExpandVolumeWithAI ? { onExpandWithAI: onExpandVolumeWithAI } : {})}
               {...(onEditTarget ? { onEditTarget } : {})}
             />
@@ -492,6 +505,7 @@ export function TimelineView({
         <AddChapterNode
           x={layout.addButtonX}
           y={viewport.spineY}
+          blocked={hasPendingProposal}
           {...(onAddChapter ? { onAddManual: onAddChapter } : {})}
           {...(onAddChapterAI ? { onAddAI: onAddChapterAI } : {})}
         />

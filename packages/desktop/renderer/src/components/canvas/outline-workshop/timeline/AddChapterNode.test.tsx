@@ -23,4 +23,27 @@ describe('AddChapterNode — unified hover node', () => {
     expect(container.querySelector('.ow-add-core')).toBeTruthy()
     expect(container.querySelector('.ow-ai-spinner-dot')).toBeNull()
   })
+
+  it('disables both pills with a tooltip when blocked, and clicks do not fire (待审时全 block)', () => {
+    const onAddManual = vi.fn(), onAddAI = vi.fn()
+    const { getByText } = render(
+      <AddChapterNode x={0} y={0} onAddManual={onAddManual} onAddAI={onAddAI} blocked />,
+    )
+    const manual = getByText(/手动/) as HTMLButtonElement
+    const ai = getByText(/AI 起本节/) as HTMLButtonElement
+    expect(manual.disabled).toBe(true)
+    expect(ai.disabled).toBe(true)
+    // tooltip explains WHY (dead-control guard: disabled + reason, not a hidden control)
+    expect(manual.getAttribute('title')).toContain('待审')
+    expect(ai.getAttribute('title')).toContain('待审')
+    fireEvent.click(manual)
+    fireEvent.click(ai)
+    expect(onAddManual).not.toHaveBeenCalled()
+    expect(onAddAI).not.toHaveBeenCalled()
+  })
+
+  it('keeps the pills enabled when not blocked (default)', () => {
+    const { getByText } = render(<AddChapterNode x={0} y={0} onAddManual={vi.fn()} onAddAI={vi.fn()} />)
+    expect((getByText(/手动/) as HTMLButtonElement).disabled).toBe(false)
+  })
 })

@@ -1213,12 +1213,14 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.ow-vol-action:hover { background: var(--surface-hover); color: var(--text-2); }
+.ow-vol-action:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-2); }
 .ow-vol-action.ai {
   border-color: var(--brand-border);
   color: var(--brand);
 }
-.ow-vol-action.ai:hover { background: var(--brand-soft); }
+.ow-vol-action.ai:hover:not(:disabled) { background: var(--brand-soft); }
+/* 待审时全 block: greyed + non-interactive; the title tooltip explains why. */
+.ow-vol-action:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Fix 3: in-place abort popup. The running spinners (add-slot, volume header)
    keep the 中止 button in the DOM (testable) but reveal it only on hover, so
@@ -1280,6 +1282,11 @@
 .ow-add-pill-bot { top: calc(100% + 12px); transform: translateX(-50%) translateY(-4px); }
 .ow-add-node:hover .ow-add-pill { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
 .ow-add-pill.ai { border-color: var(--brand-border); color: var(--brand); }
+/* 待审时全 block: pills still reveal on node hover but read disabled (greyed +
+   not-allowed) and carry the 先处理待审建议 tooltip until the open suggestion is
+   resolved (accept / 全部拒绝 in the review panel). */
+.ow-add-pill:disabled { cursor: not-allowed; }
+.ow-add-node:hover .ow-add-pill:disabled { opacity: 0.45; }
 /* Hover bridges: fill the gap between the + node and each pill so the cursor
    never leaves .ow-add-node:hover while travelling toward a pill (without a
    bridge the pill vanishes mid-move). The pseudo belongs to the pill, so it
