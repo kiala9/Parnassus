@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>toto — Parnassus Atoms Spec</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --color-rail: #181311;
+    --color-sidebar: #241f1c;
+    --color-app: #1c1917;
+    --color-panel: #2a2220;
+    --color-panel-muted: #342d2a;
+    --text-1: #f5f5f4;
+    --text-2: #d6d3d1;
+    --text-3: #a8a29e;
+    --text-4: #78716c;
+    --brand: #e17068;
+    --brand-hover: #fca5a5;
+    --brand-soft: rgba(225,112,104,.13);
+    --brand-border: rgba(225,112,104,.22);
+    --border-subtle: rgba(231,229,228,.07);
+    --border: rgba(231,229,228,.13);
+    --border-default: rgba(231,229,228,.22);
+    --r-xs: 3px;
+    --r-sm: 5px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    
+    --t-fast: 120ms;
+    --t-base: 180ms;
+    --ease: cubic-bezier(.4,0,.2,1);
+    
+    --audit-block: #ef4444;
+    --audit-warn: #f59e0b;
+    --audit-info: #a8a29e;
+    
+    --font-sans: "IBM Plex Sans", "Noto Sans SC", sans-serif;
+    --font-mono: "IBM Plex Mono", monospace;
+  }
+  
+  * { box-sizing: border-box; }
+  body {
+    font-family: var(--font-sans);
+    background: var(--color-app);
+    color: var(--text-1);
+    margin: 0;
+    padding: 32px;
+    line-height: 1.5;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+  }
+  
+  .spec-card {
+    background: var(--color-sidebar);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    width: 100%;
+    max-width: 600px;
+    padding: 24px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+  }
+  
+  .spec-header {
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 16px;
+    margin-bottom: 20px;
+  }
+  
+  .spec-title {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 0 0 6px 0;
+    letter-spacing: -.01em;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .spec-title span {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--brand-soft);
+    color: var(--brand);
+    border: 1px solid var(--brand-border);
+    padding: 2px 8px;
+    border-radius: 99px;
+  }
+  
+  .spec-description {
+    font-size: 13px;
+    color: var(--text-3);
+    line-height: 1.6;
+  }
+  .spec-description strong {
+    color: var(--brand-hover);
+    font-weight: 600;
+  }
+  
+  .section-divider {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--text-4);
+    margin: 24px 0 12px 0;
+    font-weight: 600;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 4px;
+  }
+  
+  /* ======================================================== */
+  /* ATOM A: Crisp Severity Dots (The Toto Spec)               */
+  /* ======================================================== */
+  .dot-showcase {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    padding: 12px;
+    background: var(--color-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+  }
+  .showcase-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-2);
+    font-family: var(--font-mono);
+  }
+  
+  /* Toto Severity Dot */
+  .severity-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .severity-dot.block {
+    background: var(--audit-block);
+    background-image: radial-gradient(circle at 35% 35%, #ff8a8a 0%, transparent 60%);
+    box-shadow: 
+      0 0 0 1px var(--color-app),
+      0 0 0 3px rgba(239, 68, 68, 0.16),
+      0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+  .severity-dot.warn {
+    background: var(--audit-warn);
+    background-image: radial-gradient(circle at 35% 35%, #ffdf8c 0%, transparent 60%);
+    box-shadow: 
+      0 0 0 1px var(--color-app),
+      0 0 0 3px rgba(245, 158, 11, 0.16),
+      0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+  .severity-dot.info {
+    background: var(--audit-info);
+    background-image: radial-gradient(circle at 35% 35%, #e1dbd6 0%, transparent 60%);
+    box-shadow: 
+      0 0 0 1px var(--color-app),
+      0 0 0 3px rgba(168, 162, 158, 0.16),
+      0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+  
+  /* Baseline Muddy Dots (For Comparison) */
+  .severity-dot-muddy {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .severity-dot-muddy.block { background: var(--audit-block); box-shadow: 0 0 6px var(--audit-block); }
+  .severity-dot-muddy.warn { background: var(--audit-warn); box-shadow: 0 0 6px var(--audit-warn); }
+  .severity-dot-muddy.info { background: var(--audit-info); box-shadow: 0 0 6px var(--audit-info); }
+  
+  /* ======================================================== */
+  /* ATOM B: Custom Checkbox (The Toto Spec)                 */
+  /* ======================================================== */
+  .checkbox-showcase {
+    display: flex;
+    gap: 24px;
+    align-items: center;
+    padding: 12px;
+    background: var(--color-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+  }
+  
+  /* Custom Tactile Checkbox */
+  .custom-checkbox {
+    width: 14px;
+    height: 14px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border-default);
+    background: var(--color-app);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all var(--t-fast) var(--ease);
+    position: relative;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  }
+  .custom-checkbox:hover {
+    border-color: var(--text-3);
+    background: var(--color-panel-muted);
+  }
+  .custom-checkbox.checked {
+    background: linear-gradient(180deg, var(--brand-hover) 0%, var(--brand) 100%);
+    border-color: var(--brand);
+    box-shadow: 
+      0 1px 3px rgba(225, 112, 104, 0.25),
+      inset 0 1px 0px rgba(255, 255, 255, 0.3);
+    color: #1c1917;
+  }
+  .custom-checkbox svg {
+    width: 10px;
+    height: 10px;
+    stroke-width: 3.5;
+    stroke: currentColor;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0;
+    transform: scale(0.6) rotate(-10deg);
+    transition: all var(--t-fast) cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  }
+  .custom-checkbox.checked svg {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  
+  /* Generic Native (For Comparison) */
+  .generic-native-chk {
+    accent-color: var(--brand);
+    width: 13px;
+    height: 13px;
+    cursor: pointer;
+    margin: 0;
+  }
+  
+  /* ======================================================== */
+  /* IN-CONTEXT MOCKUPS                                       */
+  /* ======================================================== */
+  .mock-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    background: var(--color-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    margin-bottom: 8px;
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .mock-row.inactive {
+    opacity: 0.7;
+  }
+  .mock-row.inactive:hover {
+    opacity: 1;
+  }
+  .mock-dim-text {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-4);
+    margin-left: auto;
+  }
+  
+  .baseline-title {
+    font-size: 10px;
+    color: var(--text-4);
+    margin-bottom: 6px;
+    font-family: var(--font-mono);
+  }
+</style>
+</head>
+<body>
+
+<div class="spec-card">
+  
+  <!-- Header with Design Philosophy -->
+  <div class="spec-header">
+    <div class="spec-title">
+      Toto Atoms Laboratory
+      <span>Round 2 · Atomic Specs</span>
+    </div>
+    <div class="spec-description">
+      <strong>微珠透镜 (A)</strong>：以硬核亚像素物理隔离层配合微型径向偏心高光，终结浑浊晕影，确保三档严重度在极限暗色下仍具有视网膜级锐利。
+      <br><br>
+      <strong>雕琢键帽 (B)</strong>：利用物理内凹卡槽投影在未选态制造下沉感，已选态使用珊瑚红金属高光与缓震微弹跃出动画，将勾选变成纯粹的心智交互愉悦。
+    </div>
+  </div>
+  
+  <!-- Showcase Atom A -->
+  <div class="section-divider">Atom A — 审稿严重度微珠</div>
+  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+    <div>
+      <div class="baseline-title">TOTO CRisp MICRO-BEAD (SPEC)</div>
+      <div class="dot-showcase">
+        <div class="showcase-item">
+          <span class="severity-dot block"></span> Block
+        </div>
+        <div class="showcase-item">
+          <span class="severity-dot warn"></span> Warn
+        </div>
+        <div class="showcase-item">
+          <span class="severity-dot info"></span> Info
+        </div>
+      </div>
+    </div>
+    
+    <div>
+      <div class="baseline-title">MUDDY FLAT GLOW (CURRENT BASELINE)</div>
+      <div class="dot-showcase" style="background: rgba(255,255,255,0.01);">
+        <div class="showcase-item" style="color: var(--text-4);">
+          <span class="severity-dot-muddy block"></span> Muddy
+        </div>
+        <div class="showcase-item" style="color: var(--text-4);">
+          <span class="severity-dot-muddy warn"></span> Muddy
+        </div>
+        <div class="showcase-item" style="color: var(--text-4);">
+          <span class="severity-dot-muddy info"></span> Muddy
+        </div>
+      </div>
+    </div>
+  </div>
+  
+  <!-- Showcase Atom B -->
+  <div class="section-divider">Atom B — 多选雕琢勾选框</div>
+  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+    <div>
+      <div class="baseline-title">TOTO KEYCAP CHECKBOX (SPEC - CLICK TO TOGGLE)</div>
+      <div class="checkbox-showcase">
+        <div class="showcase-item">
+          <div class="custom-checkbox" id="demo-chk-1" onclick="toggleDemoCheckbox('demo-chk-1')">
+            <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+          <span style="font-size:12px; color: var(--text-3);">Interactive 1</span>
+        </div>
+        <div class="showcase-item">
+          <div class="custom-checkbox checked" id="demo-chk-2" onclick="toggleDemoCheckbox('demo-chk-2')">
+            <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+          <span style="font-size:12px; color: var(--text-3);">Interactive 2</span>
+        </div>
+      </div>
+    </div>
+    
+    <div>
+      <div class="baseline-title">NATIVE OS CHECKS (CURRENT BASELINE)</div>
+      <div class="checkbox-showcase" style="background: rgba(255,255,255,0.01);">
+        <div class="showcase-item" style="color: var(--text-4);">
+          <input type="checkbox" class="generic-native-chk">
+          <span style="font-size:11px; margin-left: 4px;">Generic</span>
+        </div>
+        <div class="showcase-item" style="color: var(--text-4);">
+          <input type="checkbox" class="generic-native-chk" checked>
+          <span style="font-size:11px; margin-left: 4px;">Generic</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  
+  <!-- In-context row mockup -->
+  <div class="section-divider">In-Context 实机模拟</div>
+  
+  <div class="baseline-title">AUDITEYEMENU ROW (审稿条)</div>
+  <div class="mock-row">
+    <span class="severity-dot block" style="margin-top: 1px;"></span>
+    <span style="font-weight:600; color: var(--text-1);">节奏问题</span>
+    <span style="color: var(--text-3); font-size:12px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; max-width: 260px;">“他转身离开。城破了。十年后他归来。”</span>
+    <span class="mock-dim-text">第 142 行</span>
+  </div>
+  
+  <div class="baseline-title" style="margin-top: 12px;">REVISEGATE ROW (修稿多选)</div>
+  <div class="mock-row inactive" id="row-revise-1" onclick="toggleInContextRow('row-revise-1', 'row-chk-1')">
+    <div class="custom-checkbox checked" id="row-chk-1">
+      <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+    </div>
+    <span style="font-family: var(--font-mono); font-size: 11px; background: rgba(74, 222, 128, 0.1); color: var(--accent-green); padding: 1px 6px; border-radius: var(--r-sm);">continuity_patch</span>
+    <span style="color: var(--text-2);">玉佩伏笔未回收（摸了摸那枚温润的玉佩）</span>
+    <span class="mock-dim-text">第 120 行</span>
+  </div>
+  
+  <div class="mock-row inactive" id="row-revise-2" onclick="toggleInContextRow('row-revise-2', 'row-chk-2')">
+    <div class="custom-checkbox" id="row-chk-2">
+      <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+    </div>
+    <span style="font-family: var(--font-mono); font-size: 11px; background: var(--color-panel-muted); color: var(--text-3); padding: 1px 6px; border-radius: var(--r-sm);">textual_patch</span>
+    <span style="color: var(--text-3);">比喻堆叠删减（如山崩般袭来）</span>
+    <span class="mock-dim-text">第 67 行</span>
+  </div>
+
+</div>
+
+<script>
+  function toggleDemoCheckbox(id) {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('checked');
+  }
+  
+  function toggleInContextRow(rowId, chkId) {
+    const row = document.getElementById(rowId);
+    const chk = document.getElementById(chkId);
+    if (row && chk) {
+      chk.classList.toggle('checked');
+      // Sync text style
+      const text = row.querySelector('span:not([class])');
+      const patch = row.querySelector('span[class*="patch"]');
+      if (chk.classList.contains('checked')) {
+        text.style.color = 'var(--text-2)';
+        if (patch.innerText.includes('continuity')) {
+          patch.style.background = 'rgba(74, 222, 128, 0.1)';
+          patch.style.color = 'var(--accent-green)';
+        } else {
+          patch.style.background = 'var(--brand-soft)';
+          patch.style.color = 'var(--brand)';
+        }
+      } else {
+        text.style.color = 'var(--text-4)';
+        patch.style.background = 'var(--color-panel-muted)';
+        patch.style.color = 'var(--text-4)';
+      }
+    }
+  }
+</script>
+
+</body>
+</html>
