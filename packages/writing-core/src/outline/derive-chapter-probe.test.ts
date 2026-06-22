@@ -79,14 +79,14 @@ describe("deriveChapterNumberProbe", () => {
     let doc = createEmptyOutlineDocument("book-1", "Test Book");
     ({ doc } = addRootChapter(doc, "序章"));
     ({ doc } = addRootChapter(doc, "第1章 已有", 1));
-    const created = addRootChapter(doc, "第3章 插章");
+    const created = addRootChapter(doc, "第4章 插章");
 
     const probe = deriveChapterNumberProbe(created.doc, created.nodeId);
 
-    expect(probe.candidate).toBe(3);
+    expect(probe.candidate).toBe(4);
     expect(probe.confidence).toBe("high");
     expect(probe.conflict).toBe(false);
-    expect(probe.signals).toMatchObject({ title: 3, ordinal: 3, neighborLo: 1 });
+    expect(probe.signals).toMatchObject({ title: 4, ordinal: 3, neighborLo: 1 });
   });
 
   it("returns low confidence for the unique empty slot between numbered neighbors", () => {
