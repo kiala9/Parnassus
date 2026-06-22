@@ -7,6 +7,7 @@ import { CanvasView } from './components/canvas/CanvasView'
 import { PipelineRunDrawer } from './components/canvas/PipelineRunDrawer'
 import { NotificationCenterPanel } from './components/canvas/NotificationCenterPanel'
 import { RoutingOverlayPanel } from './components/canvas/RoutingOverlayPanel'
+import { OutlinerRunProvider } from './components/canvas/outline-workshop/OutlinerRunContext'
 import { RightSidebar } from './components/right-sidebar/RightSidebar'
 import { GlobalSearchModal } from './components/overlays/GlobalSearchModal'
 import { AddToDialoguePopup } from './components/overlays/AddToDialoguePopup'
@@ -357,38 +358,40 @@ function AppContent() {
           <BookshelfPage onClose={() => setActiveView('workshop')} />
         </div>
       ) : (
-        <CanvasView
-          activeSessionId={activeTabId}
-          onToggleRightSidebar={() => setRightOpen((o) => !o)}
-          isRightSidebarVisible={rightOpen}
-          onTogglePipeline={handleTogglePipeline}
-          isPipelineOpen={drawerVisible || notificationCenterOpen}
-          isRoutingOpen={routingOpen}
-          onToggleRouting={() =>
-            setRoutingOpen((v) => {
-              const next = !v
-              if (next) {
-                setDrawerVisible(false)
-                setNotificationCenterOpen(false)
-              }
-              return next
-            })
-          }
-          onBeginChapter={(
-            chapter,
-            tag,
-            metadata?: ChatMessageMetadata,
-          ) => void begin(chapter, tag, metadata)}
-          runInFlight={runInFlight}
-          runningChapter={runState.chapter}
-          stagedRuns={stagedRuns}
-          onTakeoverStagedRun={(chapter) => void handleTakeoverStagedRun(chapter)}
-          onOpenBookPicker={() => setBookPickerTab('recent')}
-          onOpenNewBookWizard={() => setBookPickerTab('new')}
-          onOpenSettings={() => openSettings()}
-          noActiveSessionProps={noActiveSessionProps}
-          onAdopt={(session) => setAdoptingSession(session)}
-        />
+        <OutlinerRunProvider bookId={currentBook?.bookId ?? null}>
+          <CanvasView
+            activeSessionId={activeTabId}
+            onToggleRightSidebar={() => setRightOpen((o) => !o)}
+            isRightSidebarVisible={rightOpen}
+            onTogglePipeline={handleTogglePipeline}
+            isPipelineOpen={drawerVisible || notificationCenterOpen}
+            isRoutingOpen={routingOpen}
+            onToggleRouting={() =>
+              setRoutingOpen((v) => {
+                const next = !v
+                if (next) {
+                  setDrawerVisible(false)
+                  setNotificationCenterOpen(false)
+                }
+                return next
+              })
+            }
+            onBeginChapter={(
+              chapter,
+              tag,
+              metadata?: ChatMessageMetadata,
+            ) => void begin(chapter, tag, metadata)}
+            runInFlight={runInFlight}
+            runningChapter={runState.chapter}
+            stagedRuns={stagedRuns}
+            onTakeoverStagedRun={(chapter) => void handleTakeoverStagedRun(chapter)}
+            onOpenBookPicker={() => setBookPickerTab('recent')}
+            onOpenNewBookWizard={() => setBookPickerTab('new')}
+            onOpenSettings={() => openSettings()}
+            noActiveSessionProps={noActiveSessionProps}
+            onAdopt={(session) => setAdoptingSession(session)}
+          />
+        </OutlinerRunProvider>
       )}
       <RightSidebar activeSessionId={activeTabId} />
       <AddToDialoguePopup
