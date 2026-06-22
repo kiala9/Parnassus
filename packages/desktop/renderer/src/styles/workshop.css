@@ -2392,10 +2392,24 @@ button.ow-ai-spinner:hover {
   background: var(--color-panel); color: var(--brand-hover); cursor: pointer;
   box-shadow: var(--shadow-md);
   opacity: 0; transform: translateY(-50%) translateX(-6px); pointer-events: none;
-  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease),
+  /* Hide is delayed (grace window) so a brief hover-slip while reaching the
+     button doesn't yank it away — it stays clickable ~260ms after hover drops.
+     Reveal is immediate (transition-delay:0s on the :hover rule below). */
+  transition: opacity var(--t-fast) var(--ease) 140ms, transform var(--t-fast) var(--ease) 140ms,
+    pointer-events 0s 260ms,
     background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
-.ow-run-spinner:hover .ow-run-spinner-abort { opacity: 1; transform: translateY(-50%) translateX(0); pointer-events: auto; }
+/* Hover bridge: an invisible strip that overlaps the label's right edge and
+   spans the 6px gap to the abort, so moving the cursor from label → abort never
+   crosses dead space (which would drop .ow-run-spinner:hover and hide the abort
+   before it could be clicked). Only hit-testable once the abort is revealed. */
+.ow-run-spinner-abort::before {
+  content: ''; position: absolute; top: -5px; bottom: -5px; left: -13px; width: 17px;
+}
+.ow-run-spinner:hover .ow-run-spinner-abort {
+  opacity: 1; transform: translateY(-50%) translateX(0); pointer-events: auto;
+  transition-delay: 0s; /* reveal immediately, skip the hide grace */
+}
 .ow-run-spinner-abort:hover {
   color: var(--accent-red);
   border-color: color-mix(in srgb, var(--accent-red) 45%, var(--brand-border));
