@@ -3,14 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { OutlineDocumentSchema } from "@muses/writing-contracts";
-import type { OutlineDocument, OutlineNode, StagedOutline } from "@muses/writing-contracts";
+import type { OutlineDocument, OutlineNode, OutlineNodePlan, StagedOutline } from "@muses/writing-contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  convertPlannerOutputToPlan,
   convertStagedOutlineToPlan,
   extractBriefForChapter,
   migrateFromLegacy,
 } from "./outline-migration.js";
+import { convertPlanToStagedOutline } from "./outline-bridge.js";
 
 function getVolume(document: OutlineDocument): OutlineNode {
   const root = document.nodes[document.rootId];
@@ -40,6 +42,18 @@ function makeStagedOutline(overrides: Partial<StagedOutline> = {}): StagedOutlin
     ...overrides,
   };
 }
+
+const plannerOut = {
+  frontmatter: {
+    chapter: 2,
+    goal: "排查系统误报",
+    isGoldenOpening: false,
+    threadRefs: ["线·疑点系统"],
+    wordBudget: 4200,
+  },
+  body: "冷开场→系统弹窗→现场勘查",
+  rawResponse: "",
+};
 
 describe("migrateFromLegacy", () => {
   let tempDir: string;
@@ -579,5 +593,81 @@ describe("convertStagedOutlineToPlan", () => {
 
     expect(plan.status).toBe("consumed");
     expect(plan.legacyStatus).toBe("consumed");
+  });
+});
+
+describe("convertPlannerOutputToPlan", () => {
+  it("maps PlannerOutput to an approved OutlineNodePlanInput", () => {
+    const plan = convertPlannerOutputToPlan(plannerOut, "node-1", 7, { brief: "b" });
+
+    expect(plan.nodeId).toBe("node-1");
+    expect(plan.memo).toBe("冷开场→系统弹窗→现场勘查");
+    expect(plan.goal).toBe("排查系统误报");
+    expect(plan.threadRefs).toEqual(["线·疑点系统"]);
+    expect(plan.status).toBe("approved");
+    expect(plan.source).toBe("planner");
+    expect(plan.derivedFromNodeVersion).toBe(7);
+    expect(plan.brief).toBe("b");
+  });
+
+  it("carries wordBudget from planner frontmatter", () => {
+    const plan = convertPlannerOutputToPlan(plannerOut, "node-1", 7);
+
+    expect(plan.wordBudget).toBe(4200);
+  });
+
+  it("does not set undefined optional fields", () => {
+    const noTag = {
+      ...plannerOut,
+      frontmatter: {
+        ...plannerOut.frontmatter,
+        chapterTag: undefined,
+      },
+    };
+
+    const plan = convertPlannerOutputToPlan(noTag, "node-1", 7);
+
+    expect("chapterTag" in plan).toBe(false);
+  });
+
+  it("carries wordBudget through convertPlanToStagedOutline", () => {
+    const plan: OutlineNodePlan = {
+      id: "plan-1",
+      nodeId: "node-1",
+      memo: "memo",
+      goal: "goal",
+      threadRefs: [],
+      status: "approved",
+      derivedFromNodeVersion: 7,
+      resolvedCodexSnapshot: {},
+      usedContext: {
+        bibleSections: [],
+        codexEntryIds: [],
+        neighborNodes: [],
+        chapterSummaries: [],
+      },
+      source: "planner",
+      wordBudget: 4200,
+      createdAt: "2026-06-22T00:00:00.000Z",
+      updatedAt: "2026-06-22T00:00:00.000Z",
+    };
+    const node = {
+      id: "node-1",
+      type: "chapter",
+      version: 0,
+      title: "第二章",
+      synopsis: {},
+      contentStatus: "planned",
+      provenance: { source: "human" },
+      children: [],
+      pipelineChapter: 2,
+      wordCount: 0,
+      createdAt: "2026-06-22T00:00:00.000Z",
+      updatedAt: "2026-06-22T00:00:00.000Z",
+    } satisfies OutlineNode;
+
+    const staged = convertPlanToStagedOutline(plan, node);
+
+    expect(staged.wordBudget).toBe(4200);
   });
 });

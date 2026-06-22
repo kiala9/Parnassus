@@ -40,6 +40,7 @@ export function convertPlanToStagedOutline(plan: OutlineNodePlan, node: OutlineN
     ...(definedNonEmpty(plan.chapterTag) !== undefined ? { chapterTag: plan.chapterTag } : {}),
     threadRefs: [...plan.threadRefs],
     ...(definedNonEmpty(plan.brief) !== undefined ? { brief: plan.brief } : {}),
+    ...(plan.wordBudget !== undefined ? { wordBudget: plan.wordBudget } : {}),
     status: "staged",
     stagedAtChapter: plan.usedContext.createdAtChapter ?? chapter,
     stagedAt: plan.createdAt,
