@@ -56,9 +56,32 @@ describe('TimelineView — unified resting card', () => {
     expect(container.querySelector('.ow-ch-review-badge')).toBeNull()
     expect(container.querySelector('.ow-ch-provenance')).toBeNull()
   })
-  it('tags the card with a review-state cue class (certified → green)', () => {
-    const { container } = render(<WorkshopProvider><TimelineView doc={doc()} bookId="b1" /></WorkshopProvider>)
+  it('certified OUTLINE (planned + certified, 已起纲) keeps the green cue', () => {
+    // contentVisual='certifiedOutline' → green left bar is correct here.
+    const certifiedOutline = chap('ch-1', 1, { contentStatus: 'planned' }) // planned + certified(default) + beats
+    const { container } = render(<WorkshopProvider><TimelineView doc={docWith(certifiedOutline)} bookId="b1" /></WorkshopProvider>)
     expect(container.querySelector('.ow-ch-card.ow-rv-certified')).not.toBeNull()
+  })
+
+  it('written chapter (已成稿) shows the written cue, not the certified green — regardless of prior reviewState', () => {
+    // bug: a written+certified chapter kept the certified GREEN cue (same as
+    // 已起纲), inconsistent with a written+human_draft chapter (blue). After
+    // approval the left bar must show a consistent written cue (blue), so 已成稿
+    // is visually distinct from 已起纲.
+    const writtenCertified = chap('ch-1', 1) // drafted + certified → contentVisual 'written'
+    const { container } = render(<WorkshopProvider><TimelineView doc={docWith(writtenCertified)} bookId="b1" /></WorkshopProvider>)
+    expect(container.querySelector('.ow-ch-card.ow-rv-draft')).not.toBeNull()
+    expect(container.querySelector('.ow-ch-card.ow-rv-certified')).toBeNull()
+  })
+
+  it('stale review still wins on a written card (do not swallow the staleness warning)', () => {
+    const writtenStale = chap('ch-1', 1, {
+      synopsis: { synopsisTemplate: 'chapter-default', summary: '', beats: [
+        { id: 'b1', kind: 'premise', text: 'x', codexLinkIds: [], provenance: { source: 'human' } },
+      ], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'stale' },
+    })
+    const { container } = render(<WorkshopProvider><TimelineView doc={docWith(writtenStale)} bookId="b1" /></WorkshopProvider>)
+    expect(container.querySelector('.ow-ch-card.ow-rv-stale')).not.toBeNull()
   })
 })
 
