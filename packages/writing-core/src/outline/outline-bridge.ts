@@ -12,6 +12,7 @@ import { createNode, findByPipelineChapter, updateNode, updatePlanStatus } from 
 export interface ApplyChapterApprovalOptions {
   readonly createIfMissing?: boolean | undefined;
   readonly summary?: ChapterSummary | undefined;
+  readonly title?: string | undefined;
 }
 
 function definedNonEmpty(value: string | undefined): string | undefined {
@@ -82,9 +83,11 @@ export function applyChapterApproval(
     return createBackfilledApprovedChapter(doc, chapter, wordCount, options.summary);
   }
 
+  const titleTrim = options.title?.trim();
   let updated = updateNode(doc, node.id, {
     contentStatus: "completed",
     wordCount,
+    ...(titleTrim ? { title: titleTrim } : {}),
   });
   if (node.activePlanId && updated.plans[node.activePlanId]?.status === "approved") {
     updated = updatePlanStatus(updated, node.activePlanId, "consumed");

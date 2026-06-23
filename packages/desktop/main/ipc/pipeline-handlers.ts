@@ -4900,9 +4900,11 @@ export async function runFullChapter(
           (item.kind === undefined || item.kind === 'chapter') &&
           item.coversRange === undefined,
       )
+      const approvedTitle = chapterSummary?.title?.trim() || writerOutput.chapterTitle?.trim()
       const approvedOutlineDoc = applyChapterApproval(approveOutlineDoc, input.chapter, wordCount, {
         createIfMissing: true,
         ...(chapterSummary !== undefined ? { summary: chapterSummary } : {}),
+        ...(approvedTitle ? { title: approvedTitle } : {}),
       })
       const summaryWrite = writeApprovedSummariesToOutline(
         approvedOutlineDoc,
