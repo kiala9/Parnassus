@@ -4,7 +4,7 @@ import type { IpcRequest, IpcResponse } from '../../../../../../shared/ipc-contr
 import { useWorkshop } from '../workshop-context.js'
 import { BeatEditor } from './BeatEditor.js'
 import { CertificationBar } from './CertificationBar.js'
-import { IconSparkle, IconLock, IconRetry } from '../../../icons.js'
+import { IconSparkle, IconLock, IconRetry, IconSpinner } from '../../../icons.js'
 
 type PanelTab = 'outline' | 'pipeline' | 'write'
 
@@ -62,6 +62,7 @@ interface OutlineBridge {
     expectedVersion: number
   }): Promise<unknown>
   generatePlan(input: GeneratePlanInput): Promise<GeneratePlanResponse>
+  abortGeneratePlan(input: { bookId: string }): Promise<{ ok: boolean }>
 }
 
 function getOutlineBridge(): OutlineBridge | undefined {
@@ -258,6 +259,18 @@ export function ChapterPanel({
     }
   }
 
+  const handleCancelGenerate = async () => {
+    if (!bridge) return
+    // Optimistically clear the busy row so 取消 feels instant; the in-flight
+    // generate also settles on its own (backend abort -> aborted -> GEN_CLEAR).
+    dispatch({ type: 'GEN_CLEAR', nodeId: node.id })
+    try {
+      await bridge.abortGeneratePlan({ bookId })
+    } catch {
+      // best-effort cancel; the pending generate promise still settles.
+    }
+  }
+
   // sumi merge-gate fix #2: when the chapter already has prose
   // (drafted/revised/completed), make it explicit that editing
   // happens on the OUTLINE record, not on the finished draft. Without
@@ -400,6 +413,21 @@ export function ChapterPanel({
 
       {tab === 'pipeline' && (
         <div className="ow-panel-body">
+          {genBusy && (
+            <div className="ow-plan-busy" role="status">
+              <IconSpinner size={14} className="ow-spin" />
+              <span>生成中…</span>
+              <button
+                type="button"
+                className="ow-plan-cancel"
+                onClick={() => {
+                  void handleCancelGenerate()
+                }}
+              >
+                取消
+              </button>
+            </div>
+          )}
           {staleBase ? (
             <div className="ow-plan-conflict" role="alert">
               <div className="ow-plan-conflict-text">

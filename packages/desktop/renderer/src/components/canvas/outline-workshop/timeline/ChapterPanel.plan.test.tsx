@@ -104,15 +104,18 @@ function makeDoc(node: OutlineNode, plans: Record<string, OutlineNodePlan>): Out
 }
 
 let generatePlan: ReturnType<typeof vi.fn>
+let abortGeneratePlan: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
   generatePlan = vi.fn().mockResolvedValue({ outcome: 'applied', doc: {} })
+  abortGeneratePlan = vi.fn().mockResolvedValue({ ok: true })
   ;(window as unknown as { muses: unknown }).muses = {
     outline: {
       updateSynopsis: vi.fn().mockResolvedValue(undefined),
       certify: vi.fn().mockResolvedValue(undefined),
       markStale: vi.fn().mockResolvedValue(undefined),
       generatePlan,
+      abortGeneratePlan,
     },
   }
 })
@@ -273,5 +276,21 @@ describe('ChapterPanel — Pipeline tab plan generation v2 (T5 keep-alive + T7 n
     rerender(<WorkshopProvider>{panel}</WorkshopProvider>)
     toPipeline(container)
     expect(findButton(container, '生成执行计划')!.disabled).toBe(true)
+  })
+
+  it('shows a spinner + 取消 while busy and calls abortGeneratePlan on 取消', () => {
+    generatePlan.mockReturnValue(new Promise(() => {})) // stay busy
+    const { container } = renderPanel(makeChapter())
+    act(() => {
+      fireEvent.click(findButton(container, '生成执行计划')!)
+    })
+    expect(container.querySelector('.ow-plan-busy')).not.toBeNull()
+    const cancel = findButton(container, '取消')
+    expect(cancel).toBeDefined()
+    act(() => {
+      fireEvent.click(cancel!)
+    })
+    expect(abortGeneratePlan).toHaveBeenCalledWith({ bookId: 'b1' })
+    expect(container.querySelector('.ow-plan-busy')).toBeNull() // GEN_CLEAR cleared busy
   })
 })

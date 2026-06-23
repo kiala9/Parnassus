@@ -2576,3 +2576,35 @@ button.ow-ai-spinner:hover {
   font-size: 11.5px;
   color: var(--accent-red);
 }
+.ow-plan-busy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font: 600 11.5px var(--font-sans);
+  color: var(--text-3);
+}
+.ow-spin {
+  color: var(--brand);
+  flex-shrink: 0;
+  animation: ow-spin 0.7s linear infinite;
+}
+@keyframes ow-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.ow-plan-cancel {
+  margin-left: auto;
+  font: 600 11px var(--font-sans);
+  color: var(--text-2);
+  background: var(--surface-hover);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-sm);
+  padding: 4px 11px;
+  cursor: pointer;
+}
+.ow-plan-cancel:hover {
+  background: var(--surface-hover-strong);
+  color: var(--text-1);
+}
