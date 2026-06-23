@@ -10,10 +10,14 @@ type PanelTab = 'outline' | 'pipeline' | 'write'
 
 type GeneratePlanInput = IpcRequest['outline:generate-plan']
 type GeneratePlanResponse = IpcResponse['outline:generate-plan']
-type StaleBaseResult = Extract<GeneratePlanResponse, { outcome: 'stale-base' }>
 
 function genErrorCopy(
-  outcome: 'no-active-book' | 'needs-book-bible' | 'chapter-mismatch',
+  outcome:
+    | 'no-active-book'
+    | 'needs-book-bible'
+    | 'chapter-mismatch'
+    | 'needs-pipeline-chapter'
+    | 'chapter-conflict',
 ): string {
   switch (outcome) {
     case 'no-active-book':
@@ -22,6 +26,10 @@ function genErrorCopy(
       return '请先完成设定（Book Bible）再生成执行计划。'
     case 'chapter-mismatch':
       return '章节信息已变化，请刷新后重试。'
+    case 'needs-pipeline-chapter':
+      return '此章缺少章节号，无法生成执行计划；请先为本章设置章节号。'
+    case 'chapter-conflict':
+      return '章节号冲突（可能与其它章重复），请检查后重试。'
   }
 }
 
@@ -82,9 +90,6 @@ export function ChapterPanel({
   const [tab, setTab] = useState<PanelTab>('outline')
   const [saving, setSaving] = useState(false)
   const [conflict, setConflict] = useState<string | null>(null)
-  const [genBusy, setGenBusy] = useState(false)
-  const [genError, setGenError] = useState<string | null>(null)
-  const [staleBase, setStaleBase] = useState<StaleBaseResult | null>(null)
   const closeBtnRef = useRef<HTMLButtonElement | null>(null)
 
   const editBuffer = state.editBuffers.get(node.id) ?? null
@@ -209,31 +214,47 @@ export function ChapterPanel({
     !!activePlan &&
     (activePlan.status === 'stale' || activePlan.derivedFromNodeVersion < node.version)
 
+  // Generate-plan lifecycle lives in the reducer (keyed by nodeId), not
+  // local useState, so an in-flight generation plus its result/conflict
+  // survive the panel unmounting (unpin) and remounting — the dispatch
+  // closure stays valid after unmount, so the result still lands.
+  const gen = state.genByNode.get(node.id)
+  const genBusy = gen?.busy ?? false
+  const genError = gen?.error ?? null
+  const staleBase = gen?.staleBase ?? null
+
   const runGenerate = async (
     pregenerated?: GeneratePlanInput['pregenerated'],
     baseVersion: number = doc.version,
   ) => {
-    if (!bridge || node.pipelineChapter === undefined) return
-    setGenBusy(true)
-    setGenError(null)
+    // No pipelineChapter short-circuit: the request carries nodeId so the
+    // backend resolves / backfills the chapter number itself (a node may
+    // be a real chapter with its number only in the title).
+    if (!bridge) return
+    dispatch({ type: 'GEN_START', nodeId: node.id })
     try {
       const res = await bridge.generatePlan({
         bookId,
-        chapter: node.pipelineChapter,
+        nodeId: node.id,
         baseVersion,
+        ...(node.pipelineChapter !== undefined ? { chapter: node.pipelineChapter } : {}),
         ...(pregenerated ? { pregenerated } : {}),
       })
       if (res.outcome === 'stale-base') {
-        setStaleBase(res)
+        dispatch({ type: 'GEN_RESULT', nodeId: node.id, staleBase: res })
       } else if (res.outcome === 'applied') {
-        setStaleBase(null)
+        dispatch({ type: 'GEN_RESULT', nodeId: node.id })
+      } else if (res.outcome === 'aborted') {
+        dispatch({ type: 'GEN_CLEAR', nodeId: node.id })
       } else {
-        setGenError(genErrorCopy(res.outcome))
+        dispatch({ type: 'GEN_RESULT', nodeId: node.id, error: genErrorCopy(res.outcome) })
       }
     } catch (err) {
-      setGenError(err instanceof Error ? err.message : '生成失败，请重试。')
-    } finally {
-      setGenBusy(false)
+      dispatch({
+        type: 'GEN_RESULT',
+        nodeId: node.id,
+        error: err instanceof Error ? err.message : '生成失败，请重试。',
+      })
     }
   }
 

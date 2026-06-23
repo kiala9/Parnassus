@@ -202,3 +202,76 @@ describe('ChapterPanel — Pipeline tab plan generation (T6)', () => {
     expect(container.textContent).toContain('可能过时')
   })
 })
+
+describe('ChapterPanel — Pipeline tab plan generation v2 (T5 keep-alive + T7 nodeId wiring)', () => {
+  function toPipeline(container: HTMLElement) {
+    const tab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
+      (b) => b.textContent === 'Pipeline',
+    ) as HTMLButtonElement
+    act(() => {
+      fireEvent.click(tab)
+    })
+  }
+
+  it('generates for a certified chapter that has no pipelineChapter (sends nodeId, omits chapter)', () => {
+    generatePlan.mockReturnValue(new Promise(() => {})) // stay busy
+    const { container } = renderPanel(makeChapter({ pipelineChapter: undefined }))
+    const btn = findButton(container, '生成执行计划')
+    expect(btn).toBeDefined() // certified ⇒ button renders even without a chapter number
+    act(() => {
+      fireEvent.click(btn!)
+    })
+    expect(generatePlan).toHaveBeenCalledWith(
+      expect.objectContaining({ bookId: 'b1', nodeId: 'ch-1', baseVersion: 7 }),
+    )
+    const arg = generatePlan.mock.calls[0]![0] as Record<string, unknown>
+    expect('chapter' in arg).toBe(false) // no pipelineChapter ⇒ backend probes/backfills
+  })
+
+  it('surfaces the 缺少章节号 copy on a needs-pipeline-chapter outcome', async () => {
+    generatePlan.mockResolvedValue({ outcome: 'needs-pipeline-chapter' })
+    const { container } = renderPanel(makeChapter({ pipelineChapter: undefined }))
+    await act(async () => {
+      fireEvent.click(findButton(container, '生成执行计划')!)
+    })
+    await waitFor(() => expect(container.textContent).toContain('缺少章节号'))
+  })
+
+  it('surfaces the 章节号冲突 copy on a chapter-conflict outcome', async () => {
+    generatePlan.mockResolvedValue({ outcome: 'chapter-conflict' })
+    const { container } = renderPanel(makeChapter({ pipelineChapter: undefined }))
+    await act(async () => {
+      fireEvent.click(findButton(container, '生成执行计划')!)
+    })
+    await waitFor(() => expect(container.textContent).toContain('章节号冲突'))
+  })
+
+  it('keeps the busy state across a panel unmount + remount (reducer-owned, not local state)', () => {
+    generatePlan.mockReturnValue(new Promise(() => {})) // never resolves -> stays busy
+    const node = makeChapter()
+    const doc = makeDoc(node, {})
+    const panel = (
+      <ChapterPanel
+        node={node}
+        doc={doc}
+        bookId="b1"
+        x={400}
+        top={100}
+        cardHeight={110}
+        stageWidth={2000}
+        onClose={() => {}}
+      />
+    )
+    const { container, rerender } = render(<WorkshopProvider>{panel}</WorkshopProvider>)
+    toPipeline(container)
+    act(() => {
+      fireEvent.click(findButton(container, '生成执行计划')!)
+    })
+    expect(findButton(container, '生成执行计划')!.disabled).toBe(true)
+
+    rerender(<WorkshopProvider>{null}</WorkshopProvider>)
+    rerender(<WorkshopProvider>{panel}</WorkshopProvider>)
+    toPipeline(container)
+    expect(findButton(container, '生成执行计划')!.disabled).toBe(true)
+  })
+})
