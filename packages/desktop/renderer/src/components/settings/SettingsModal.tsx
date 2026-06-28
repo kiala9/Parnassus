@@ -40,7 +40,7 @@ const PAGES: PageMeta[] = [
 
 const VERSION_LABEL = 'Parnassus · v0.4 — preview'
 
-export function SettingsModal({ onClose, initialPage = 'live-runs', initialSelectedId }: SettingsModalProps) {
+export function SettingsModal({ onClose, initialPage = 'providers', initialSelectedId }: SettingsModalProps) {
   const [page, setPage] = useState<Page>(initialPage)
   const [activeProviderId, setActiveProviderId] = useState<string | null>(null)
   
@@ -101,8 +101,8 @@ export function SettingsModal({ onClose, initialPage = 'live-runs', initialSelec
                     width: '7px',
                     height: '7px',
                     borderRadius: '50%',
-                    background: 'var(--status-success)',
-                    boxShadow: '0 0 0 4px var(--status-success-soft)',
+                    background: 'var(--ow-status-success)',
+                    boxShadow: '0 0 0 4px color-mix(in srgb, var(--ow-status-success) 18%, transparent)',
                     marginRight: '9px',
                     verticalAlign: 'middle'
                   }}></span>

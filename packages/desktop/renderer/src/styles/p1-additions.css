@@ -3956,15 +3956,15 @@
   flex-shrink: 0;
 }
 .agk-col[data-lane="running"] .agk-col-dot {
-  background: var(--status-info);
-  box-shadow: 0 0 0 3px var(--status-info-soft);
+  background: var(--ow-status-info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ow-status-info) 18%, transparent);
 }
 .agk-col[data-lane="blocked"] .agk-col-dot {
-  background: var(--status-warn);
-  box-shadow: 0 0 0 3px var(--status-warn-soft);
+  background: var(--ow-status-warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ow-status-warning) 18%, transparent);
 }
 .agk-col[data-lane="done"] .agk-col-dot {
-  background: var(--status-success);
+  background: var(--ow-status-success);
 }
 .agk-col-title {
   font: 600 12.5px var(--font-sans);
@@ -3990,9 +3990,9 @@
   padding: 1px 6px;
 }
 .agk-col[data-lane="blocked"] .agk-col-count {
-  color: var(--status-warn);
-  border-color: var(--status-warn-soft);
-  background: var(--status-warn-soft);
+  color: var(--ow-status-warning);
+  border-color: color-mix(in srgb, var(--ow-status-warning) 18%, transparent);
+  background: color-mix(in srgb, var(--ow-status-warning) 18%, transparent);
 }
 .agk-col-body {
   display: flex;
@@ -4026,13 +4026,13 @@
   top: 0;
   bottom: 0;
   width: var(--card-rail-w);
-  background: var(--status-neutral);
+  background: var(--text-4);
   z-index: 2;
 }
-.agk-card[data-lane="running"]::before { background: var(--status-info); }
-.agk-card[data-lane="blocked"]::before { background: var(--status-warn); }
-.agk-card[data-lane="done"]::before { background: var(--status-success); }
-.agk-card[data-lane="failed"]::before { background: var(--status-fail); }
+.agk-card[data-lane="running"]::before { background: var(--ow-status-info); }
+.agk-card[data-lane="blocked"]::before { background: var(--ow-status-warning); }
+.agk-card[data-lane="done"]::before { background: var(--ow-status-success); }
+.agk-card[data-lane="failed"]::before { background: var(--accent-red); }
 
 .agk-card-top {
   display: flex;
@@ -4058,19 +4058,19 @@
   background: var(--brand-soft);
 }
 .agk-badge.t-outline {
-  color: var(--status-info);
-  border-color: var(--status-info-soft);
-  background: var(--status-info-soft);
+  color: var(--ow-status-info);
+  border-color: color-mix(in srgb, var(--ow-status-info) 18%, transparent);
+  background: color-mix(in srgb, var(--ow-status-info) 18%, transparent);
 }
 .agk-badge.t-genplan {
-  color: var(--status-success);
-  border-color: var(--status-success-soft);
-  background: var(--status-success-soft);
+  color: var(--ow-status-success);
+  border-color: color-mix(in srgb, var(--ow-status-success) 18%, transparent);
+  background: color-mix(in srgb, var(--ow-status-success) 18%, transparent);
 }
 .agk-badge.t-reroll {
-  color: var(--status-warn);
-  border-color: var(--status-warn-soft);
-  background: var(--status-warn-soft);
+  color: var(--ow-status-warning);
+  border-color: color-mix(in srgb, var(--ow-status-warning) 18%, transparent);
+  background: color-mix(in srgb, var(--ow-status-warning) 18%, transparent);
 }
 .agk-badge.t-audit {
   color: var(--brand-hover);
@@ -4109,11 +4109,11 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--status-info);
+  background: var(--ow-status-info);
   flex-shrink: 0;
 }
 .agk-stage .sdot.warn {
-  background: var(--status-warn);
+  background: var(--ow-status-warning);
 }
 .agk-stage .sval {
   color: var(--text-2);
@@ -4172,13 +4172,13 @@
   align-items: flex-start;
   gap: 7px;
   padding: 7px 9px;
-  border: 1px solid var(--status-warn-soft);
-  background: var(--status-warn-soft);
+  border: 1px solid color-mix(in srgb, var(--ow-status-warning) 18%, transparent);
+  background: color-mix(in srgb, var(--ow-status-warning) 18%, transparent);
   border-radius: var(--r-sm);
   margin: 0;
 }
 .agk-block svg {
-  color: var(--status-warn);
+  color: var(--ow-status-warning);
   flex-shrink: 0;
   margin-top: 1px;
   width: 13px;
@@ -4188,7 +4188,7 @@
   font: 600 9px var(--font-mono);
   text-transform: uppercase;
   letter-spacing: .04em;
-  color: var(--status-warn);
+  color: var(--ow-status-warning);
   display: block;
 }
 .agk-block .br-d {
@@ -4199,11 +4199,11 @@
   display: block;
 }
 .agk-block.stale {
-  border-color: var(--status-fail-soft);
-  background: var(--status-fail-soft);
+  border-color: color-mix(in srgb, var(--accent-red) 18%, transparent);
+  background: color-mix(in srgb, var(--accent-red) 18%, transparent);
 }
 .agk-block.stale svg, .agk-block.stale .br-k {
-  color: var(--status-fail);
+  color: var(--accent-red);
 }
 
 /* fail banner */
@@ -4212,8 +4212,8 @@
   align-items: center;
   gap: 7px;
   padding: 7px 9px;
-  border: 1px solid var(--status-fail-soft);
-  background: var(--status-fail-soft);
+  border: 1px solid color-mix(in srgb, var(--accent-red) 18%, transparent);
+  background: color-mix(in srgb, var(--accent-red) 18%, transparent);
   border-radius: var(--r-sm);
   font: 500 10.5px var(--font-mono);
   color: #f6a6a0;
@@ -4223,7 +4223,7 @@
   width: 13px;
   height: 13px;
   flex-shrink: 0;
-  color: var(--status-fail);
+  color: var(--accent-red);
 }
 
 /* actions */
@@ -4258,13 +4258,13 @@
   color: #fff;
 }
 .agk-btn.go {
-  background: var(--status-success-soft);
-  border-color: var(--status-success-soft);
-  color: var(--status-success);
+  background: color-mix(in srgb, var(--ow-status-success) 18%, transparent);
+  border-color: color-mix(in srgb, var(--ow-status-success) 18%, transparent);
+  color: var(--ow-status-success);
 }
 .agk-btn.danger {
   background: transparent;
-  border-color: var(--status-fail-soft);
+  border-color: color-mix(in srgb, var(--accent-red) 18%, transparent);
   color: #f0837c;
 }
 .agk-btn.ghost {
