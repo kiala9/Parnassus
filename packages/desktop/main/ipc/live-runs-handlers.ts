@@ -9,8 +9,8 @@ import type {
 
 export interface LiveRunsHandlerDeps {
   readonly registry: LiveRunRegistry
-  /** Broadcast a live-runs delta to all renderer windows. */
-  readonly broadcast: (delta: LiveRunDelta) => void
+  /** Broadcast a live-runs delta to all renderer windows (defaults to broadcastLiveRunsDelta). */
+  readonly broadcast?: (delta: LiveRunDelta) => void
   /** Abort a chapter-write run by runId (delegates to pipeline:abort path). */
   readonly abortChapterWrite: (runId: string) => void
   /** Cancel an outline-planner run (delegates to outline:cancel-outliner). */
@@ -105,12 +105,6 @@ function routeCommand(run: LiveRun, command: LiveRunCommand, deps: LiveRunsHandl
   }
 
   return { kind: 'disabled', reason: `unknown command ${command}` }
-}
-
-function broadcastLiveRunsDelta(delta: LiveRunDelta): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    win.webContents.send('event:live-runs-changed', delta)
-  }
 }
 
 function broadcastLiveRunsDelta(delta: LiveRunDelta): void {

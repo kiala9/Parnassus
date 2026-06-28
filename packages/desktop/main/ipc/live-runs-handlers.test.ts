@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { ipcMain, BrowserWindow } from 'electron'
 import { LiveRunRegistry } from '../runs/live-run-registry.js'
 import { registerLiveRunsHandlers, type LiveRunsHandlerDeps } from './live-runs-handlers.js'
-import type { LiveRun, LiveRunCommandResult } from '../../shared/live-run-types.js'
+import type { LiveRun, LiveRunCommandResult, LiveRunDelta } from '../../shared/live-run-types.js'
 
 vi.mock('electron', () => ({
   ipcMain: {
