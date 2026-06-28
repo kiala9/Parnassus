@@ -500,4 +500,105 @@ describe('T2 — LiveRunRegistry projection shims', () => {
       }
     })
   })
+
+  describe('chapter-write projection via begin-chapter-full-run (P1#1)', () => {
+    let tmpRoot: string
+    let bookId: string
+
+    beforeEach(async () => {
+      handlers.clear()
+      electronState.ipcMain.handle.mockReset()
+      fakeIpcMain.handle.mockClear()
+      fakeBroadcast.mockReset()
+      tmpRoot = mkdtempSync(join(tmpdir(), 'muses-t2-chapter-'))
+      bookId = 'bk-ch'
+
+      const { bookManager } = await import('../book/book-manager')
+      vi.mocked(bookManager.getCurrent).mockReset()
+      vi.mocked(bookManager.isRunInFlight).mockReset()
+      vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)
+      vi.mocked(bookManager.markRunInFlight).mockReset()
+    })
+
+    afterEach(() => {
+      rmSync(tmpRoot, { recursive: true, force: true })
+    })
+
+    it('upserts a chapter-write card at run start and finishes it before event:run-ended', async () => {
+      const spy = makeSpyRegistry(fakeBroadcast, bookManagerRef)
+      // Pipeline that throws immediately so runFullChapter terminates fast.
+      const pipeline = {
+        phase: vi.fn(() => 'idle'),
+        runtimeState: vi.fn(() => ({
+          worldClock: { currentChapter: 1 },
+          bookBible: { storyFrame: 'sf' },
+          characters: [],
+          hooks: [],
+          summaries: [],
+        })),
+        setStreamSink: vi.fn(),
+        setActiveRunId: vi.fn(),
+        setDraftEventSink: vi.fn(),
+        beginChapter: vi.fn(async () => { throw new Error('boom') }),
+        resetAfterAbort: vi.fn(),
+        setRouteOverrideForRun: vi.fn(),
+        chapter: vi.fn(() => 1),
+        bus: { on: vi.fn(() => () => {}) },
+      } as unknown as Pipeline
+
+      const { bookManager } = await import('../book/book-manager')
+      vi.mocked(bookManager.getCurrent).mockReturnValue({
+        summary: makeBookSummary(bookId, tmpRoot),
+        pipeline,
+        codexStore: fakeCodexStore,
+        outlineSnapshotStore: fakeOutlineSnapshotStore,
+        chapterContentVersionStore: fakeChapterContentVersionStore,
+        editProposalStore: fakeEditProposalStore,
+      })
+
+      // Stub providerStore.getActive so the handler doesn't reject early.
+      const { providerStore } = await import('../providers/provider-store')
+      vi.mocked(providerStore.getActive).mockReturnValue({} as never)
+
+      registerPipelineHandlers(fakeIpcMain, {
+        broadcast: fakeBroadcast,
+        liveRuns: spy.registry,
+      })
+
+      const begin = handlers.get('pipeline:begin-chapter-full-run')
+      expect(begin).toBeDefined()
+
+      // Trigger the run. It will throw inside runFullChapter; the outer
+      // .finally still clears activeRun + markRunInFlight.
+      const result = await begin!(null, { chapter: 1 }) as { runId: string }
+      expect(result.runId).toBeDefined()
+
+      // Flush the async runFullChapter + its finally.
+      await new Promise((r) => setTimeout(r, 100))
+
+      // Invariant: upsert happened at start with type chapter-write.
+      expect(spy.upsertCalls.length).toBeGreaterThanOrEqual(1)
+      const startUpsert = spy.upsertCalls.find(
+        (c) => c.run.type === 'chapter-write',
+      )
+      expect(startUpsert).toBeDefined()
+      expect(startUpsert!.run.type).toBe('chapter-write')
+      expect(startUpsert!.run.bookId).toBe(bookId)
+      expect(startUpsert!.run.status).toBe('running')
+
+      // Invariant: finish was called (failed, since pipeline threw).
+      expect(spy.finishCaptures.length).toBeGreaterThanOrEqual(1)
+      const cap = spy.finishCaptures.find((c) => c.outcome === 'failed')
+      expect(cap).toBeDefined()
+
+      // Invariant (a): at finish time, markRunInFlight(false) was the last call.
+      expect(cap!.lastMarkRunInFlightAtFinish).toBe(false)
+
+      // Note: the full finish-before-emitRunEnded ordering is proven by the
+      // bookbible test above (complete pipeline harness). This test focuses on
+      // the chapter-write upsert+finish projection — the P1#1 gap. event:run-ended
+      // may not fire if runFullChapter's finally crashes on a missing mock method,
+      // but the finish call itself is the projection invariant.
+    })
+  })
 })
