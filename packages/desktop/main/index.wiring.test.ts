@@ -52,4 +52,8 @@ describe('main/index.ts handler wiring', () => {
   it('calls registerLiveRunsHandlers with the shared registry inside the whenReady block', () => {
     expect(indexSource).toMatch(/registerLiveRunsHandlers\s*\(\s*\{/)
   })
+
+  it('does not use ipcMain.invoke for owner-command delegation (main-process self-invoke is invalid)', () => {
+    expect(indexSource).not.toMatch(/ipcMain\.invoke/)
+  })
 })

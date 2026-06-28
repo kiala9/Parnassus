@@ -1028,6 +1028,66 @@ export function hasPendingReviseGate(runId: string): boolean {
 export function hasPendingContinuityGate(runId: string): boolean {
   return pendingContinuityGates.has(runId)
 }
+
+let pipelineDeps: PipelineHandlerDependencies = {}
+
+export function abortActiveRun(): void {
+  if (!activeRun) return
+  activeRun.controller.abort()
+  abortedRunIds.add(activeRun.runId)
+  const resolver = pendingReviseGates.get(activeRun.runId)
+  if (resolver) {
+    clearUserIssues(activeRun.runId)
+    clearPendingReviseGate(activeRun.runId)
+    resolver('abort')
+  }
+  const continuityResolver = pendingContinuityGates.get(activeRun.runId)
+  if (continuityResolver) {
+    clearPendingContinuityGate(activeRun.runId)
+    continuityResolver('abort')
+  }
+}
+
+export async function resumeStagedRun(input: IpcRequest['pipeline:resume-staged-run']): Promise<IpcResponse['pipeline:resume-staged-run']> {
+  const current = bookManager.getCurrent()
+  if (!current) throw new Error('no active book')
+  if (!providerStore.getActive()) throw new Error('no active provider')
+  if (bookManager.isRunInFlight()) throw new Error('run in flight')
+  const internals = current.pipeline as unknown as PipelineInternals
+  const meta = internals.runArchiveStore.readMeta(input.runId)
+  if (meta.status !== 'staged') throw new Error('pipeline:resume-staged-run: only staged runs can resume')
+  const fromStage = meta.staged?.phase as PipelinePhase | undefined
+  if (!fromStage || !RESUMABLE_STAGES.includes(fromStage) || !meta.staged?.availableActions.includes('resume')) {
+    throw new Error('pipeline:resume-staged-run: staged run is not resumable')
+  }
+  const baseResume = buildResumeFromCheckpoints(internals.runArchiveStore, input.runId, fromStage)
+  const partialOutput = extractStagePartial(internals.runArchiveStore, input.runId, fromStage)
+  const resume: ResumePlan = { ...baseResume, continuation: { stage: fromStage, partialOutput } }
+  const checkpoint = latestCheckpoint(internals.runArchiveStore.readCheckpoints(input.runId), stageProductKind(fromStage))
+  const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+  const degraded = true
+  launchRecoveryRun({ runId: input.runId, meta, current, dependencies: pipelineDeps, resume, fromStage, previousAttempt: nextAttempt - 1, nextAttempt, preRunEvent: { kind: 'resume', degraded } })
+  return { runId: input.runId, stage: fromStage, attempt: nextAttempt, degraded }
+}
+
+export async function retryStagedStage(input: IpcRequest['pipeline:retry-staged-stage']): Promise<IpcResponse['pipeline:retry-staged-stage']> {
+  const current = bookManager.getCurrent()
+  if (!current) throw new Error('no active book')
+  if (!providerStore.getActive()) throw new Error('no active provider')
+  if (bookManager.isRunInFlight()) throw new Error('run in flight')
+  const internals = current.pipeline as unknown as PipelineInternals
+  const meta = internals.runArchiveStore.readMeta(input.runId)
+  if (meta.status !== 'staged') throw new Error('pipeline:retry-staged-stage: only staged runs can retry')
+  const fromStage = meta.staged?.phase as PipelinePhase | undefined
+  if (!fromStage || !STAGE_ORDER.includes(fromStage) || !meta.staged?.availableActions.includes('retry')) {
+    throw new Error('pipeline:retry-staged-stage: staged run is not retriable')
+  }
+  const resume = buildResumeFromCheckpoints(internals.runArchiveStore, input.runId, fromStage)
+  const checkpoint = latestCheckpoint(internals.runArchiveStore.readCheckpoints(input.runId), stageProductKind(fromStage))
+  const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+  launchRecoveryRun({ runId: input.runId, meta, current, dependencies: pipelineDeps, resume, fromStage, previousAttempt: nextAttempt - 1, nextAttempt, preRunEvent: { kind: 'retry' } })
+  return { runId: input.runId, stage: fromStage, nextAttempt }
+}
 const RESUMABLE_STAGES: readonly PipelinePhase[] = ['writing', 'revising']
 const TAKEOVER_GATE_PHASES = [
   'awaiting_decisions',
@@ -1350,6 +1410,7 @@ export function registerPipelineHandlers(
   handlerIpcMain: IpcMainLike = ipcMain,
   dependencies: PipelineHandlerDependencies = {},
 ): void {
+  pipelineDeps = dependencies
   const requireActiveBookForHandler =
     dependencies.requireActiveBook ?? requireActiveBook
   const broadcastForHandler = dependencies.broadcast ?? broadcast

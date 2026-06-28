@@ -9,7 +9,7 @@ import { wireBookshelfHandlers } from './ipc/bookshelf-handlers'
 import { wirePromptBindingHandlers } from './ipc/prompt-binding-handlers'
 import { wireSessionHandlers, makeBroadcast } from './ipc/session-handlers'
 import { wireUiStateHandlers } from './ipc/ui-state-handlers'
-import { wirePipelineHandlers, abortGeneratePlan, getLiveRunsRegistry, hasPendingReviseGate, hasPendingContinuityGate } from './ipc/pipeline-handlers'
+import { wirePipelineHandlers, abortGeneratePlan, abortActiveRun, resumeStagedRun, retryStagedStage, getLiveRunsRegistry, hasPendingReviseGate, hasPendingContinuityGate } from './ipc/pipeline-handlers'
 import { wireOrchestratorHandlers } from './ipc/orchestrator-handlers'
 import { wireSettingsHandlers } from './ipc/settings-handlers'
 import { wireFsHandlers } from './ipc/fs-handlers'
@@ -326,11 +326,11 @@ void app.whenReady().then(async () => {
   wirePipelineHandlers({ outlineHandlers, liveRuns: liveRunsRegistry })
   registerLiveRunsHandlers({
     registry: liveRunsRegistry,
-    abortChapterWrite: () => { void ipcMain.invoke('pipeline:abort') },
+    abortChapterWrite: () => { abortActiveRun() },
     cancelOutliner: (runId, bookId) => outlineHandlers.cancelOutliner({} as never, { runId, bookId }),
     abortGeneratePlan,
-    resumeStagedRun: (runId) => ipcMain.invoke('pipeline:resume-staged-run', { runId }).then(() => undefined),
-    retryStagedStage: (runId) => ipcMain.invoke('pipeline:retry-staged-stage', { runId }).then(() => undefined),
+    resumeStagedRun: (runId) => resumeStagedRun({ runId }).then(() => undefined),
+    retryStagedStage: (runId) => retryStagedStage({ runId }).then(() => undefined),
     hasPendingReviseGate,
     hasPendingContinuityGate,
     hasPendingProposal: (runId) => {
