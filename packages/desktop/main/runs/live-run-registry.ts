@@ -40,6 +40,8 @@ export interface LiveRunSnapshot {
   runs: LiveRun[]
 }
 
+export type LiveRunPatch = Partial<Omit<LiveRunBase, 'id'>>
+
 export type LiveRunDelta =
   | ({ version: number; kind: 'upsert'; run: LiveRun })
   | ({ version: number; kind: 'remove'; id: string })
@@ -60,10 +62,12 @@ export class LiveRunRegistry {
     this.onChange({ version: this.ver, kind: 'upsert', run: { ...stored } as LiveRun })
   }
 
-  patch(id: string, d: Partial<LiveRunBase> & { phase?: string }): void {
+  patch(id: string, d: LiveRunPatch): void {
     const cur = this.runs.get(id)
     if (!cur) return
-    const next: LiveRun = { ...cur, ...d } as LiveRun
+    const { id: _stripped, ...rest } = d as Partial<LiveRunBase>
+    const next: LiveRun = { ...cur, ...rest } as LiveRun
+    next.id = id
     this.ver += 1
     this.runs.set(id, next)
     this.onChange({ version: this.ver, kind: 'upsert', run: { ...next } as LiveRun })

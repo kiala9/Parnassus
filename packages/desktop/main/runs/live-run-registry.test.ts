@@ -78,4 +78,20 @@ describe('LiveRunRegistry', () => {
     expect((r.list().runs[0] as any).phase).toBeUndefined()
     expect(r.version()).toBe(1)
   })
+
+  it('patch cannot change run identity — id in patch data is stripped, Map key and run.id stay r1', () => {
+    const seen: any[] = []
+    const r = new LiveRunRegistry(d => seen.push(d))
+    r.upsert(run())
+    const vBefore = r.version()
+    r.patch('r1', { id: 'r2', phase: 'compose' } as any)
+    const list = r.list()
+    expect(list.runs).toHaveLength(1)
+    expect((list.runs[0] as any).id).toBe('r1')
+    expect((list.runs[0] as any).phase).toBe('compose')
+    expect(r.version()).toBe(vBefore + 1)
+    r.remove('r1')
+    expect(r.list().runs).toHaveLength(0)
+    expect(seen.at(-1)).toMatchObject({ kind: 'remove', id: 'r1' })
+  })
 })
