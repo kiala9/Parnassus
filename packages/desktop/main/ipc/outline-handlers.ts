@@ -25,6 +25,7 @@ import type {
   AcknowledgeImpactsInput,
 } from '../../shared/ipc-contract.js'
 import { buildChapterPreview, resolveChapterTextSource } from './chapter-preview.js'
+import type { LiveRunRegistry } from '../runs/live-run-registry.js'
 
 const DEFAULT_PREVIEW_MAX_CHARS = 140
 
@@ -54,6 +55,13 @@ export interface OutlineHandlersDeps {
    * IPC layer fills `bookBibleSummary` here.
    */
   getBookBibleSummary?: (bookId: string) => string
+  /**
+   * T2 shim: optional LiveRunRegistry facade. When present, runOutliner
+   * upserts an outline-planner card at start, cancelOutliner does NOT remove
+   * it (two-phase: the canonical event:outliner-failed(completed) terminator
+   * emitted by runOutliner's own catch is what triggers finish+remove).
+   */
+  liveRuns?: LiveRunRegistry
 }
 
 // Outliner modes whose context carries a bookBibleSummary the IPC layer fills.
@@ -383,6 +391,15 @@ export class OutlineHandlers {
     const abort = new AbortController()
     this.inFlightRuns.set(runId, { bookId: input.bookId, abort })
 
+    this.deps.liveRuns?.upsert({
+      type: 'outline-planner',
+      id: runId,
+      bookId: input.bookId,
+      mode: input.mode,
+      status: 'running',
+      startedAt: Date.now(),
+    })
+
     // A long-running agent run can outlive the renderer. Guard every send so
     // a destroyed WebContents doesn't throw inside the async IIFE and swallow
     // the real error. The synchronous existing handlers don't need this.
@@ -412,6 +429,8 @@ export class OutlineHandlers {
         if (!proposalId) throw new Error('addProposal did not add a proposal')
         await this.persistBridgeUpdate(input.bookId, updated, event.sender)
         send('event:outliner-complete', { runId, bookId: input.bookId, proposalId })
+        this.deps.liveRuns?.finish(runId, 'done')
+        this.deps.liveRuns?.remove(runId)
       } catch (err) {
         // A cancel sets abort.signal.aborted → emit the canonical 'cancelled'
         // reason so the per-book useOutlinerRun hook treats it as an expected
@@ -423,6 +442,12 @@ export class OutlineHandlers {
             ? err.message
             : String(err)
         send('event:outliner-failed', { runId, bookId: input.bookId, reason })
+        this.deps.liveRuns?.finish(
+          runId,
+          'failed',
+          ...(reason !== 'cancelled' ? [reason] : []),
+        )
+        this.deps.liveRuns?.remove(runId)
       } finally {
         this.inFlightRuns.delete(runId)
       }

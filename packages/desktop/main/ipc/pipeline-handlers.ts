@@ -1855,7 +1855,33 @@ export function registerPipelineHandlers(
           return doc
         },
       })
-      return handler(input)
+      // Book-singleton live-run card: same id per book so a second node's
+      // generate-plan upserts (replaces) the same card rather than spawning a
+      // parallel one. runningNodeId tracks which node is active.
+      const liveRunId = `gp-${input.bookId}`
+      liveRuns.upsert({
+        type: 'generate-plan',
+        id: liveRunId,
+        bookId: input.bookId,
+        runningNodeId: input.nodeId,
+        status: 'running',
+        startedAt: Date.now(),
+      })
+      try {
+        const result = await handler(input)
+        const succeeded = result.outcome === 'applied'
+        liveRuns.finish(liveRunId, succeeded ? 'done' : 'failed')
+        liveRuns.remove(liveRunId)
+        return result
+      } catch (err) {
+        liveRuns.finish(
+          liveRunId,
+          'failed',
+          ...(err instanceof Error ? [err.message] : []),
+        )
+        liveRuns.remove(liveRunId)
+        throw err
+      }
     },
   )
 
