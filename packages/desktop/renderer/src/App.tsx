@@ -305,6 +305,24 @@ function AppContent() {
     return () => window.removeEventListener('parnassus:takeover-staged-run', onTakeover)
   }, [handleTakeoverStagedRun])
 
+  useEffect(() => {
+    const handleOpenRevise = () => {
+      setDrawerVisible(true)
+      setNotificationCenterOpen(false)
+    }
+    const handleOpenWorkshop = () => {
+      setOutlineWorkshopOpen(true)
+    }
+    window.addEventListener('parnassus:open-revise-gate', handleOpenRevise)
+    window.addEventListener('parnassus:open-continuity-gate', handleOpenRevise)
+    window.addEventListener('parnassus:open-workshop-proposal', handleOpenWorkshop)
+    return () => {
+      window.removeEventListener('parnassus:open-revise-gate', handleOpenRevise)
+      window.removeEventListener('parnassus:open-continuity-gate', handleOpenRevise)
+      window.removeEventListener('parnassus:open-workshop-proposal', handleOpenWorkshop)
+    }
+  }, [])
+
   const shellStyle = {
     '--sidebar-col': expanded ? 'var(--w-sidebar)' : '0px',
     '--right-col': rightOpen ? 'var(--w-right-sidebar)' : '0px',

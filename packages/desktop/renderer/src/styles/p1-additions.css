@@ -3922,3 +3922,434 @@
   background:color-mix(in srgb, var(--brand) 12%, transparent);
   box-shadow:inset 0 0 0 1px var(--brand);
 }
+
+/* ─── Kanban board (agk- prefix) ─── */
+.agk-board {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 13px;
+  padding: 16px 18px 20px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.agk-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--color-rail);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+.agk-col-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 13px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.agk-col-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.agk-col[data-lane="running"] .agk-col-dot {
+  background: var(--status-info);
+  box-shadow: 0 0 0 3px var(--status-info-soft);
+}
+.agk-col[data-lane="blocked"] .agk-col-dot {
+  background: var(--status-warn);
+  box-shadow: 0 0 0 3px var(--status-warn-soft);
+}
+.agk-col[data-lane="done"] .agk-col-dot {
+  background: var(--status-success);
+}
+.agk-col-title {
+  font: 600 12.5px var(--font-sans);
+  color: var(--text-1);
+  letter-spacing: .01em;
+}
+.agk-col-sub {
+  font: 500 9.5px var(--font-mono);
+  color: var(--text-4);
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  margin-top: 1px;
+}
+.agk-col-count {
+  margin-left: auto;
+  font: 600 11px var(--font-mono);
+  color: var(--text-3);
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  min-width: 22px;
+  text-align: center;
+  padding: 1px 6px;
+}
+.agk-col[data-lane="blocked"] .agk-col-count {
+  color: var(--status-warn);
+  border-color: var(--status-warn-soft);
+  background: var(--status-warn-soft);
+}
+.agk-col-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px;
+  flex: 1;
+  overflow-y: auto;
+}
+
+/* run card - glass shell matching Card System v2 */
+.agk-card {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--card-radius);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-hi), inset 0 -1px 0 var(--glass-lo);
+  backdrop-filter: blur(28px) saturate(1.8);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  position: relative;
+  overflow: hidden;
+  padding: var(--card-pad);
+  padding-left: calc(var(--card-pad) + 4px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.agk-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--card-rail-w);
+  background: var(--status-neutral);
+  z-index: 2;
+}
+.agk-card[data-lane="running"]::before { background: var(--status-info); }
+.agk-card[data-lane="blocked"]::before { background: var(--status-warn); }
+.agk-card[data-lane="done"]::before { background: var(--status-success); }
+.agk-card[data-lane="failed"]::before { background: var(--status-fail); }
+
+.agk-card-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+}
+.agk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 9.5px var(--font-mono);
+  letter-spacing: .02em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid;
+  white-space: nowrap;
+}
+.agk-badge.t-write {
+  color: var(--brand);
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+.agk-badge.t-outline {
+  color: var(--status-info);
+  border-color: var(--status-info-soft);
+  background: var(--status-info-soft);
+}
+.agk-badge.t-genplan {
+  color: var(--status-success);
+  border-color: var(--status-success-soft);
+  background: var(--status-success-soft);
+}
+.agk-badge.t-reroll {
+  color: var(--status-warn);
+  border-color: var(--status-warn-soft);
+  background: var(--status-warn-soft);
+}
+.agk-badge.t-audit {
+  color: var(--brand-hover);
+  border-color: rgba(252, 165, 165, .32);
+  background: rgba(252, 165, 165, .08);
+}
+.agk-runid {
+  margin-left: auto;
+  font: 500 9.5px var(--font-mono);
+  color: var(--text-4);
+}
+.agk-target {
+  padding: 0;
+  font: 600 13px var(--font-sans);
+  color: var(--text-1);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.agk-target .ch {
+  color: var(--text-3);
+  font-weight: 500;
+}
+.agk-stage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  font: 500 11px var(--font-sans);
+  color: var(--text-3);
+}
+.agk-stage .sdot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--status-info);
+  flex-shrink: 0;
+}
+.agk-stage .sdot.warn {
+  background: var(--status-warn);
+}
+.agk-stage .sval {
+  color: var(--text-2);
+  font-weight: 600;
+}
+.agk-stage .sval.mono {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+/* progress */
+.agk-prog {
+  height: 5px;
+  border-radius: var(--r-pill);
+  background: var(--color-app);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  margin: 0;
+}
+.agk-prog i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--brand), var(--brand-hover));
+  border-radius: var(--r-pill);
+}
+
+/* metrics row */
+.agk-meta {
+  display: flex;
+  gap: 14px;
+  padding: 0;
+}
+.agk-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.agk-metric .mk {
+  font: 500 8.5px var(--font-mono);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--text-4);
+}
+.agk-metric .mv {
+  font: 600 13px var(--font-mono);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.agk-metric .mv.dim {
+  color: var(--text-4);
+}
+
+/* block reason banner */
+.agk-block {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid var(--status-warn-soft);
+  background: var(--status-warn-soft);
+  border-radius: var(--r-sm);
+  margin: 0;
+}
+.agk-block svg {
+  color: var(--status-warn);
+  flex-shrink: 0;
+  margin-top: 1px;
+  width: 13px;
+  height: 13px;
+}
+.agk-block .br-k {
+  font: 600 9px var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--status-warn);
+  display: block;
+}
+.agk-block .br-d {
+  font-size: 10.5px;
+  color: var(--text-3);
+  line-height: 1.45;
+  margin-top: 2px;
+  display: block;
+}
+.agk-block.stale {
+  border-color: var(--status-fail-soft);
+  background: var(--status-fail-soft);
+}
+.agk-block.stale svg, .agk-block.stale .br-k {
+  color: var(--status-fail);
+}
+
+/* fail banner */
+.agk-fail {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid var(--status-fail-soft);
+  background: var(--status-fail-soft);
+  border-radius: var(--r-sm);
+  font: 500 10.5px var(--font-mono);
+  color: #f6a6a0;
+  margin: 0;
+}
+.agk-fail svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--status-fail);
+}
+
+/* actions */
+.agk-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 10px 0 0 0;
+  margin: 4px 0 0 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.agk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 11px var(--font-sans);
+  border-radius: var(--r-sm);
+  padding: 6px 10px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-hover);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.agk-btn svg {
+  width: 12px;
+  height: 12px;
+}
+.agk-btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+.agk-btn.go {
+  background: var(--status-success-soft);
+  border-color: var(--status-success-soft);
+  color: var(--status-success);
+}
+.agk-btn.danger {
+  background: transparent;
+  border-color: var(--status-fail-soft);
+  color: #f0837c;
+}
+.agk-btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-4);
+}
+.agk-btn.ghost:hover {
+  color: var(--text-2);
+}
+
+/* done card collapsed look */
+.agk-card.done-collapsed {
+  opacity: .78;
+}
+.agk-card.done-collapsed .agk-target {
+  font-size: 12px;
+}
+.agk-card.done-collapsed .agk-meta,
+.agk-card.done-collapsed .agk-stage {
+  display: none;
+}
+
+/* empty state */
+.agk-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 9px;
+  padding: 26px 14px;
+  color: var(--text-4);
+  border: 1px dashed var(--border-default);
+  border-radius: var(--r-md);
+  margin: 11px;
+  background: rgba(255, 255, 255, .012);
+}
+.agk-empty .ei {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-md);
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-4);
+}
+.agk-empty .et {
+  font: 600 12px var(--font-sans);
+  color: var(--text-3);
+}
+.agk-empty .ed {
+  font-size: 10.5px;
+  color: var(--text-4);
+  max-width: 160px;
+  line-height: 1.5;
+}
+
+.hcount {
+  font: 500 11px var(--font-mono);
+  color: var(--text-3);
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  padding: 3px 10px;
+  align-self: center;
+}
+
+/* Done folding/collapsing lane classes */
+.agk-col-fold-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-4);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: var(--r-sm);
+}
+.agk-col-fold-btn:hover {
+  color: var(--text-2);
+  background: var(--surface-hover);
+}
+

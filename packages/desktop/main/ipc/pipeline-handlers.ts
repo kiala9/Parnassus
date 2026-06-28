@@ -137,6 +137,7 @@ import {
   handleRunsList,
   handleRunsRead,
 } from './runs-handlers.js'
+import { LiveRunRegistry, type LiveRun } from '../runs/live-run-registry.js'
 import {
   handleRunBookBibleMarker,
   triggerBookBibleMarker,
@@ -208,6 +209,7 @@ interface PipelineHandlerDependencies {
   readonly requireActiveBook?: (bookId: string) => CurrentBook
   readonly broadcast?: typeof broadcast
   readonly outlineHandlers?: PipelineOutlineBridge
+  readonly liveRuns?: LiveRunRegistry
 }
 
 interface GeneratePlanDeps {
@@ -1010,6 +1012,10 @@ const abortedRunIds = new Set<string>()
 let activeRun: ActiveRunInfo | null = null
 let activeRecorder: RunRecorder | null = null
 let activeAuditedDraftAttemptId: string | undefined
+// LiveRunRegistry projection. Default no-op broadcast; registerPipelineHandlers
+// resolves the real instance (injected for tests, or a fresh LiveRunRegistry in
+// production — wired to broadcast via T3's live-runs handlers).
+let liveRuns: LiveRunRegistry = new LiveRunRegistry(() => {})
 const RESUMABLE_STAGES: readonly PipelinePhase[] = ['writing', 'revising']
 const TAKEOVER_GATE_PHASES = [
   'awaiting_decisions',
@@ -1335,6 +1341,7 @@ export function registerPipelineHandlers(
   const requireActiveBookForHandler =
     dependencies.requireActiveBook ?? requireActiveBook
   const broadcastForHandler = dependencies.broadcast ?? broadcast
+  if (dependencies.liveRuns) liveRuns = dependencies.liveRuns
 
   handlerIpcMain.handle('pipeline:status', async (): Promise<PipelineStatus> => {
     const current = bookManager.getCurrent()
@@ -2985,6 +2992,14 @@ async function runWithActiveRun<T>(
   }
   abortedRunIds.delete(runId)
   bookManager.markRunInFlight(true)
+  liveRuns.upsert({
+    type: 'bookbible',
+    id: runId,
+    bookId: current.summary.bookId,
+    kind,
+    status: 'running',
+    startedAt: activeRun.startedAt,
+  })
 
   const win = BrowserWindow.getFocusedWindow()
     ?? BrowserWindow.getAllWindows()[0]
@@ -3015,6 +3030,11 @@ async function runWithActiveRun<T>(
     abortedRunIds.delete(runId)
     bookManager.markRunInFlight(false)
     if (activeRun?.runId === runId) activeRun = null
+    liveRuns.finish(
+      runId,
+      terminated === 'completed' ? 'done' : 'failed',
+      ...(errorReported && !errorWasAbort ? ['run failed'] : []),
+    )
     emitRunEnded(
       runId,
       kind,
