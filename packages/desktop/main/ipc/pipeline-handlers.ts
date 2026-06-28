@@ -1016,6 +1016,18 @@ let activeAuditedDraftAttemptId: string | undefined
 // resolves the real instance (injected for tests, or a fresh LiveRunRegistry in
 // production — wired to broadcast via T3's live-runs handlers).
 let liveRuns: LiveRunRegistry = new LiveRunRegistry(() => {})
+
+export function getLiveRunsRegistry(): LiveRunRegistry {
+  return liveRuns
+}
+
+export function hasPendingReviseGate(runId: string): boolean {
+  return pendingReviseGates.has(runId)
+}
+
+export function hasPendingContinuityGate(runId: string): boolean {
+  return pendingContinuityGates.has(runId)
+}
 const RESUMABLE_STAGES: readonly PipelinePhase[] = ['writing', 'revising']
 const TAKEOVER_GATE_PHASES = [
   'awaiting_decisions',
@@ -1793,6 +1805,14 @@ export function registerPipelineHandlers(
       }
       abortedRunIds.delete(runId)
       bookManager.markRunInFlight(true)
+      liveRuns.upsert({
+        type: 'chapter-write',
+        id: runId,
+        bookId: current.summary.bookId,
+        chapter: input.chapter,
+        status: 'running',
+        startedAt: activeRun.startedAt,
+      })
 
       const focusedWindow = BrowserWindow.getFocusedWindow()
         ?? BrowserWindow.getAllWindows()[0]
@@ -5146,6 +5166,11 @@ export async function runFullChapter(
     bookManager.markRunInFlight(false)
     if (activeRun?.runId === runId) activeRun = null
     abortedRunIds.delete(runId)
+    liveRuns.finish(
+      runId,
+      (errorReported || errorWasAbort) ? 'failed' : 'done',
+      ...(errorReported && !errorWasAbort ? ['chapter run failed'] : []),
+    )
     emitRunEnded(runId, 'chapter', win, terminated)
     unsubscribeLlm()
     unsubscribePhase()
