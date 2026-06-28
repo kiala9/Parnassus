@@ -37,4 +37,19 @@ describe('main/index.ts handler wiring', () => {
   it('calls wireUiStateHandlers() inside the whenReady block with at least one argument', () => {
     expect(indexSource).toMatch(/wireUiStateHandlers\s*\(\s*\{/)
   })
+
+  it('imports registerLiveRunsHandlers from ./ipc/live-runs-handlers', () => {
+    expect(indexSource).toMatch(
+      /import\s*\{\s*registerLiveRunsHandlers\s*\}\s*from\s*['"]\.\/ipc\/live-runs-handlers['"]/,
+    )
+  })
+
+  it('creates a shared LiveRunRegistry and passes it to wirePipelineHandlers', () => {
+    expect(indexSource).toMatch(/LiveRunRegistry/)
+    expect(indexSource).toMatch(/wirePipelineHandlers\s*\(\s*\{[^}]*liveRuns:/)
+  })
+
+  it('calls registerLiveRunsHandlers with the shared registry inside the whenReady block', () => {
+    expect(indexSource).toMatch(/registerLiveRunsHandlers\s*\(\s*\{/)
+  })
 })
