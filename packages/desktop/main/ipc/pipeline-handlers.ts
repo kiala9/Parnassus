@@ -1857,29 +1857,48 @@ export function registerPipelineHandlers(
       })
       // Book-singleton live-run card: same id per book so a second node's
       // generate-plan upserts (replaces) the same card rather than spawning a
-      // parallel one. runningNodeId tracks which node is active.
+      // parallel one. runningNodeId tracks which node is active. A per-request
+      // token guards finish/remove so an older request cannot delete a newer
+      // replacement card while the second same-book request is queued.
       const liveRunId = `gp-${input.bookId}`
+      const requestNodeId = input.nodeId
       liveRuns.upsert({
         type: 'generate-plan',
         id: liveRunId,
         bookId: input.bookId,
-        runningNodeId: input.nodeId,
+        runningNodeId: requestNodeId,
         status: 'running',
         startedAt: Date.now(),
       })
       try {
         const result = await handler(input)
         const succeeded = result.outcome === 'applied'
-        liveRuns.finish(liveRunId, succeeded ? 'done' : 'failed')
-        liveRuns.remove(liveRunId)
+        // Only finish+remove if this request is still the active card (no
+        // newer same-book request has replaced it via upsert).
+        const current = liveRuns.list().runs.find((r) => r.id === liveRunId)
+        if (
+          current &&
+          current.type === 'generate-plan' &&
+          current.runningNodeId === requestNodeId
+        ) {
+          liveRuns.finish(liveRunId, succeeded ? 'done' : 'failed')
+          liveRuns.remove(liveRunId)
+        }
         return result
       } catch (err) {
-        liveRuns.finish(
-          liveRunId,
-          'failed',
-          ...(err instanceof Error ? [err.message] : []),
-        )
-        liveRuns.remove(liveRunId)
+        const current = liveRuns.list().runs.find((r) => r.id === liveRunId)
+        if (
+          current &&
+          current.type === 'generate-plan' &&
+          current.runningNodeId === requestNodeId
+        ) {
+          liveRuns.finish(
+            liveRunId,
+            'failed',
+            ...(err instanceof Error ? [err.message] : []),
+          )
+          liveRuns.remove(liveRunId)
+        }
         throw err
       }
     },

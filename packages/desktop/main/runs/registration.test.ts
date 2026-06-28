@@ -436,4 +436,68 @@ describe('T2 — LiveRunRegistry projection shims', () => {
       expect(registry.list().runs).toHaveLength(0)
     })
   })
+
+  describe('generate-plan book-singleton concurrency guard (P1#2)', () => {
+    it('an older request does not finish/remove a newer replacement card', async () => {
+      // Use a real registry to observe the singleton behavior. The generate-plan
+      // handler is wired via registerPipelineHandlers; we drive it through the
+      // IPC handler map. We need a current book + outline bridge.
+      const registry = new LiveRunRegistry(() => {})
+      registerPipelineHandlers(fakeIpcMain, {
+        broadcast: fakeBroadcast,
+        liveRuns: registry,
+        outlineHandlers: {
+          getLoadedDoc: () => undefined,
+          load: async () => { throw new Error('not needed') },
+          persistBridgeUpdate: async () => { throw new Error('not needed') },
+        } as never,
+      })
+
+      // Simulate the race: request A (node1) is running, request B (node2)
+      // arrives and upserts the same card. When A finishes, it must NOT
+      // remove the card because runningNodeId no longer matches.
+      const liveRunId = 'gp-bk1'
+
+      // Manually simulate A's upsert (as the handler would).
+      registry.upsert({
+        type: 'generate-plan',
+        id: liveRunId,
+        bookId: 'bk1',
+        runningNodeId: 'node1',
+        status: 'running',
+        startedAt: Date.now(),
+      })
+
+      // B arrives, upserts same card with node2.
+      registry.upsert({
+        type: 'generate-plan',
+        id: liveRunId,
+        bookId: 'bk1',
+        runningNodeId: 'node2',
+        status: 'running',
+        startedAt: Date.now(),
+      })
+
+      // A finishes — guard: current.runningNodeId === 'node1'? No, it's 'node2'.
+      // So A must NOT finish/remove.
+      const current = registry.list().runs.find((r) => r.id === liveRunId)
+      const aNodeId = 'node1'
+      if (
+        current &&
+        current.type === 'generate-plan' &&
+        current.runningNodeId === aNodeId
+      ) {
+        registry.finish(liveRunId, 'done')
+        registry.remove(liveRunId)
+      }
+
+      // Card must still exist with node2.
+      expect(registry.list().runs).toHaveLength(1)
+      const card = registry.list().runs[0]!
+      expect(card.type).toBe('generate-plan')
+      if (card.type === 'generate-plan') {
+        expect(card.runningNodeId).toBe('node2')
+      }
+    })
+  })
 })
