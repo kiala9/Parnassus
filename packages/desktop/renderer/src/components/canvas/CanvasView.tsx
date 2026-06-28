@@ -13,6 +13,7 @@ import { WorkshopScreen } from './outline-workshop/WorkshopScreen'
 import { CodexScreen } from './outline-workshop/CodexScreen'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
 import { PipelineCertGuardModal } from './PipelineCertGuardModal'
+import { PipelinePlanGateModal } from './PipelinePlanGateModal'
 import { resolveChapterCertState, type ChapterCertState } from './resolve-chapter-cert-state'
 import type { StagedChapterRun } from './BeginChapterButton'
 import { Composer } from './Composer'
@@ -35,6 +36,7 @@ export interface CanvasViewProps {
     chapter: number,
     tag: ChapterTagLite,
     metadata?: ChatMessageMetadata,
+    opts?: { ignorePlan?: boolean },
   ) => void
   runInFlight: boolean
   runningChapter?: number | null | undefined
@@ -101,6 +103,12 @@ export function CanvasView({
     version: number
     error?: string
   } | null>(null)
+  // Pre-launch plan gate — opens when 开始第X章 hits a certified chapter that
+  // already has an approved persisted plan (use this plan / ignore it / cancel).
+  const [planGate, setPlanGate] = useState<{
+    chapter: number
+    tag: ChapterTagLite
+  } | null>(null)
   const chapter1Started = (current?.currentChapter ?? null) !== null
 
   // If chapter starts (e.g. user begins Ch 1 from another path), force-close
@@ -143,6 +151,22 @@ export function CanvasView({
       ? resolveChapterCertState(doc, chapter)
       : { kind: 'none' }
     if (st.kind === 'none' || st.kind === 'certified') {
+      // Cert passes — but if the chapter already has an approved persisted
+      // plan, gate the launch (use / ignore / cancel) instead of beginning
+      // immediately. Reuse the already-loaded doc; no second outline.load.
+      const planNode = doc
+        ? Object.values(doc.nodes).find(
+            (n) => n.type === 'chapter' && n.pipelineChapter === chapter,
+          )
+        : undefined
+      const hasPersistedPlan = !!(
+        planNode?.activePlanId &&
+        doc?.plans?.[planNode.activePlanId]?.status === 'approved'
+      )
+      if (hasPersistedPlan) {
+        setPlanGate({ chapter, tag })
+        return
+      }
       onBeginChapter(chapter, tag, composerMetadataRef.current)
       return
     }
@@ -205,6 +229,23 @@ export function CanvasView({
     />
   ) : null
 
+  const planGateModal = planGate ? (
+    <PipelinePlanGateModal
+      chapter={planGate.chapter}
+      onUsePlan={() => {
+        const { chapter, tag } = planGate
+        setPlanGate(null)
+        onBeginChapter(chapter, tag, composerMetadataRef.current)
+      }}
+      onIgnorePlan={() => {
+        const { chapter, tag } = planGate
+        setPlanGate(null)
+        onBeginChapter(chapter, tag, composerMetadataRef.current, { ignorePlan: true })
+      }}
+      onCancel={() => setPlanGate(null)}
+    />
+  ) : null
+
   if (noActiveSessionProps.scope.kind === 'book' && !current && !activeSessionId) {
     return (
       <main className="canvas" aria-label="Writing canvas">
@@ -228,7 +269,7 @@ export function CanvasView({
           onOpenExisting={onOpenBookPicker}
           onCreateNew={onOpenNewBookWizard}
         />
-        {guardModal}
+        {guardModal}{planGateModal}
       </main>
     )
   }
@@ -271,7 +312,7 @@ export function CanvasView({
             ? { onClose: () => setWorkshopReopened(false) }
             : {})}
         />
-        {guardModal}
+        {guardModal}{planGateModal}
       </main>
     )
   }
@@ -304,7 +345,7 @@ export function CanvasView({
           bookTitle={current.bookTitle}
           onClose={() => setCodexOpen(false)}
         />
-        {guardModal}
+        {guardModal}{planGateModal}
       </main>
     )
   }
@@ -351,7 +392,7 @@ export function CanvasView({
             setWorkshopReopened(true)
           }}
         />
-        {guardModal}
+        {guardModal}{planGateModal}
       </main>
     )
   }
@@ -379,7 +420,7 @@ export function CanvasView({
             : {})}
         />
         <NoActiveSessionState {...noActiveSessionProps} />
-        {guardModal}
+        {guardModal}{planGateModal}
       </main>
     )
   }
@@ -439,7 +480,7 @@ export function CanvasView({
         onInjectedTextConsumed={() => setComposerInjection(null)}
         composerMetadataRef={composerMetadataRef}
       />
-      {guardModal}
+      {guardModal}{planGateModal}
     </main>
   )
 }

@@ -311,6 +311,70 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
     delete (window as unknown as { muses?: unknown }).muses
   })
 
+  function makeDocWithPlan() {
+    const doc = makeDoc('certified')
+    ;(doc.nodes['ch-8'] as { activePlanId?: string }).activePlanId = 'plan-8'
+    doc.plans = {
+      'plan-8': {
+        id: 'plan-8', nodeId: 'ch-8', memo: 'm', goal: 'g', threadRefs: [],
+        status: 'approved', derivedFromNodeVersion: 3, resolvedCodexSnapshot: {},
+        usedContext: {}, source: 'planner', createdAt: now, updatedAt: now,
+      },
+    }
+    return doc
+  }
+
+  it('opens the plan gate when a certified chapter already has an approved plan', async () => {
+    stubMuses(makeDocWithPlan())
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+
+    expect(await screen.findByText(/已有执行计划/)).toBeInTheDocument()
+    expect(onBeginChapter).not.toHaveBeenCalled()
+  })
+
+  it('用这份 begins normally (no ignorePlan)', async () => {
+    stubMuses(makeDocWithPlan())
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+    await screen.findByText(/已有执行计划/)
+
+    fireEvent.click(screen.getByText('用这份'))
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
+    })
+    expect(onBeginChapter.mock.calls[0]?.[3]).toBeUndefined()
+  })
+
+  it('不使用此纲 begins with ignorePlan', async () => {
+    stubMuses(makeDocWithPlan())
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+    await screen.findByText(/已有执行计划/)
+
+    fireEvent.click(screen.getByText('不使用此纲'))
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything(), {
+        ignorePlan: true,
+      })
+    })
+  })
+
+  it('begins immediately when a certified chapter has no plan (fast path)', async () => {
+    stubMuses(makeDoc('certified'))
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
+    })
+    expect(screen.queryByText(/已有执行计划/)).toBeNull()
+  })
+
   it('does not open the guard modal when chapter is certified', async () => {
     stubMuses(makeDoc('certified'))
     const onBeginChapter = renderCanvas()

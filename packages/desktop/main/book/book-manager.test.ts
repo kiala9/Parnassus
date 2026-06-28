@@ -969,8 +969,8 @@ describe('bookManager', () => {
     expect(initial?.totalChapters).toBe(0)
     expect(initial?.hasBookBible).toBe(false)
 
-    // Simulate state advancement: pipeline now reports chapter 4, bookBible
-    // finalized, 2 snapshots committed.
+    // Simulate state advancement: pipeline clock is ahead at chapter 4,
+    // bookBible finalized, 2 snapshots committed.
     const pipeline = testState.pipelineInstances.at(-1)
     expect(pipeline).toBeDefined()
     ;(pipeline!.options as { initialChapter?: number }).initialChapter = 4
@@ -985,12 +985,63 @@ describe('bookManager', () => {
     ])
 
     const refreshed = bookManager.getCurrent()?.summary
-    expect(refreshed?.currentChapter).toBe(4)
+    expect(refreshed?.currentChapter).toBe(2)
     expect(refreshed?.totalChapters).toBe(2)
     expect(refreshed?.hasBookBible).toBe(true)
     // currentPhase mock is hardcoded to 'idle'; the three dynamic-field
     // asserts above already prove getCurrent re-runs buildSummary on each
     // call, which is the only thing this test needs to verify.
+  })
+
+  it('derives currentChapter from max saved snapshot chapter, not the pipeline clock', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const resolvedRoot = path.resolve(rootDir)
+    await writeBookJson(rootDir)
+    await bookManager.open(rootDir)
+
+    const pipeline = testState.pipelineInstances.at(-1)
+    expect(pipeline).toBeDefined()
+    ;(pipeline!.options as { initialChapter?: number }).initialChapter = 2
+    testState.snapshotsByRoot.set(resolvedRoot, [
+      { chapter: 1, truth: emptyRuntimeState() },
+    ])
+
+    const summary = bookManager.getCurrent()?.summary
+    expect(summary?.currentChapter).toBe(1)
+  })
+
+  it('sets currentChapter to null when no chapter snapshot has been saved', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+    await bookManager.open(rootDir)
+
+    const pipeline = testState.pipelineInstances.at(-1)
+    expect(pipeline).toBeDefined()
+    ;(pipeline!.options as { initialChapter?: number }).initialChapter = 2
+
+    const summary = bookManager.getCurrent()?.summary
+    expect(summary?.currentChapter).toBeNull()
+  })
+
+  it('takes the max saved snapshot chapter even when saved chapters have gaps', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const resolvedRoot = path.resolve(rootDir)
+    await writeBookJson(rootDir)
+    await bookManager.open(rootDir)
+
+    const pipeline = testState.pipelineInstances.at(-1)
+    expect(pipeline).toBeDefined()
+    ;(pipeline!.options as { initialChapter?: number }).initialChapter = 5
+    testState.snapshotsByRoot.set(resolvedRoot, [
+      { chapter: 1, truth: emptyRuntimeState() },
+      { chapter: 3, truth: emptyRuntimeState() },
+    ])
+
+    const summary = bookManager.getCurrent()?.summary
+    expect(summary?.currentChapter).toBe(3)
   })
 
   it('rehydrates latest live BookBible revision on post-Ch1 reopen', async () => {

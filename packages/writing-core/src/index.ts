@@ -218,6 +218,7 @@ export { auditIssueFingerprint } from "./audit/issue-fingerprint.js";
 export { ContractViolationError } from "./pipeline/contract-violation.js";
 export * from "./util/id.js";
 export * from "./run-archive/anchor-matcher.js";
+export { convertPlannerOutputToPlan } from "./outline/outline-migration.js";
 export * from "./run-archive/run-archive-store.js";
 export * from "./run-archive/fs-run-archive-store.js";
 export * from "./util/hash.js";

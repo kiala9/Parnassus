@@ -29,6 +29,12 @@ vi.mock('./SettingsRoutingPage', () => ({
 vi.mock('./SettingsContinuityAuditPage', () => ({
   SettingsContinuityAuditPage: () => <div data-testid="settings-continuity">continuity</div>
 }))
+vi.mock('./RunsKanbanPage', () => ({
+  RunsKanbanPage: () => <div data-testid="settings-live-runs">live-runs</div>
+}))
+vi.mock('../../hooks/use-live-runs', () => ({
+  useLiveRuns: () => ({ runs: [] })
+}))
 vi.mock('../../hooks/use-providers', () => ({
   useProviders: () => ({
     profiles: [],
@@ -42,20 +48,28 @@ afterEach(() => {
 })
 
 describe('SettingsModal shell', () => {
-  it('renders nav with all items including 模板管理 (P4-4 + P8-4 S4)', () => {
+  it('renders nav with all items including 运行中 and 模板管理 (P4-4 + P8-4 S4)', () => {
     const { container } = render(<SettingsModal onClose={() => {}} />)
     const navItems = container.querySelectorAll('.settings-nav-label')
-    expect(navItems).toHaveLength(7)
-    expect(navItems[0]?.textContent).toBe('Providers')
-    expect(navItems[1]?.textContent).toBe('Routing')
-    expect(navItems[2]?.textContent).toBe('连续性审计')
-    expect(navItems[3]?.textContent).toBe('提示词')
-    expect(navItems[4]?.textContent).toBe('Skills')
-    expect(navItems[5]?.textContent).toBe('日志')
-    expect(navItems[6]?.textContent).toBe('模板管理')
+    expect(navItems).toHaveLength(8)
+    expect(navItems[0]?.textContent).toBe('运行中')
+    expect(navItems[1]?.textContent).toBe('Providers')
+    expect(navItems[2]?.textContent).toBe('Routing')
+    expect(navItems[3]?.textContent).toBe('连续性审计')
+    expect(navItems[4]?.textContent).toBe('提示词')
+    expect(navItems[5]?.textContent).toBe('Skills')
+    expect(navItems[6]?.textContent).toBe('日志')
+    expect(navItems[7]?.textContent).toBe('模板管理')
 
+    expect(screen.getAllByText('运行中')[0]).toBeInTheDocument()
     expect(screen.queryByText('提示词')).toBeInTheDocument()
     expect(screen.queryByText('Skills')).toBeInTheDocument()
+  })
+
+  it('switching to live-runs nav renders RunsKanbanPage', () => {
+    render(<SettingsModal onClose={() => {}} />)
+    fireEvent.click(screen.getAllByText('运行中')[0]!)
+    expect(screen.getByTestId('settings-live-runs')).toBeInTheDocument()
   })
 
   it('switching to template-manager nav renders SettingsTemplateManagerPage (P8-4 S4)', () => {
@@ -91,7 +105,7 @@ describe('SettingsModal shell', () => {
   })
 
   it('renders ProviderList + ProviderDetail in body', () => {
-    render(<SettingsModal onClose={() => {}} />)
+    render(<SettingsModal onClose={() => {}} initialPage="providers" />)
     expect(screen.getByTestId('provider-list')).toBeInTheDocument()
     expect(screen.getByTestId('provider-detail')).toBeInTheDocument()
   })

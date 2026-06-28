@@ -74,3 +74,32 @@ describe('workshopReducer — reducer-owned edit buffers', () => {
     expect(next.editBuffers.has('ch-1')).toBe(false)
   })
 })
+
+describe('workshopReducer — per-node generate-plan state (keep-alive)', () => {
+  const stale = { outcome: 'stale-base' as const, plan: {} as never, currentVersion: 9 }
+
+  it('GEN_START marks the node busy with cleared error/staleBase', () => {
+    const next = workshopReducer(INITIAL_STATE, { type: 'GEN_START', nodeId: 'ch-1' })
+    expect(next.genByNode.get('ch-1')).toEqual({ busy: true, error: null, staleBase: null })
+  })
+
+  it('GEN_RESULT clears busy and records the error', () => {
+    let s = workshopReducer(INITIAL_STATE, { type: 'GEN_START', nodeId: 'ch-1' })
+    s = workshopReducer(s, { type: 'GEN_RESULT', nodeId: 'ch-1', error: '生成失败' })
+    expect(s.genByNode.get('ch-1')).toEqual({ busy: false, error: '生成失败', staleBase: null })
+  })
+
+  it('GEN_RESULT records staleBase and leaves a sibling node untouched', () => {
+    let s = workshopReducer(INITIAL_STATE, { type: 'GEN_START', nodeId: 'ch-1' })
+    s = workshopReducer(s, { type: 'GEN_START', nodeId: 'ch-2' })
+    s = workshopReducer(s, { type: 'GEN_RESULT', nodeId: 'ch-1', staleBase: stale })
+    expect(s.genByNode.get('ch-1')).toEqual({ busy: false, error: null, staleBase: stale })
+    expect(s.genByNode.get('ch-2')?.busy).toBe(true)
+  })
+
+  it('GEN_CLEAR removes the node entry', () => {
+    let s = workshopReducer(INITIAL_STATE, { type: 'GEN_START', nodeId: 'ch-1' })
+    s = workshopReducer(s, { type: 'GEN_CLEAR', nodeId: 'ch-1' })
+    expect(s.genByNode.has('ch-1')).toBe(false)
+  })
+})

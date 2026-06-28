@@ -5,6 +5,19 @@ import { useState, type ReactNode } from 'react'
 import { OutlinerRunProvider, useOutlinerRunCtx } from './OutlinerRunContext.js'
 import type { ProposalMode } from '@muses/writing-contracts'
 
+// T5: provider now reads useLiveRuns for a registry-backed activeRun fallback.
+// Default to no live runs so existing tests exercise the local-state path.
+let mockLiveRunsList: Array<Record<string, unknown>> = []
+vi.mock('../../../hooks/use-live-runs.js', () => ({
+  useLiveRuns: () => ({
+    runs: mockLiveRunsList,
+    snapshotVersion: 0,
+    loading: false,
+    refresh: vi.fn(),
+    command: vi.fn(),
+  }),
+}))
+
 type CompleteCb = (e: { runId: string; bookId: string; proposalId: string }) => void
 type FailedCb = (e: { runId: string; bookId: string; reason: string }) => void
 
@@ -68,6 +81,7 @@ function setupWindow(): FireHandles {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockLiveRunsList = []
   mockRunOutliner.mockResolvedValue({ runId: 'run-1' })
   mockCancelOutliner.mockResolvedValue(undefined)
 })
@@ -93,6 +107,17 @@ function makeDynamicWrapper() {
 }
 
 describe('OutlinerRunProvider', () => {
+  it('T5: derives a fallback activeRun from the registry when local state is empty', () => {
+    setupWindow()
+    mockLiveRunsList = [
+      { type: 'outline-planner', id: 'op-1', bookId: 'b1', mode: 'plan', status: 'running', startedAt: 1 },
+    ]
+    const { result } = renderHook(() => useOutlinerRunCtx(), { wrapper: wrapper('b1') })
+    // local activeRun was never set → fall back to the registry-derived run
+    expect(result.current.activeRun).not.toBeNull()
+    expect(result.current.activeRun?.mode).toBe('plan')
+  })
+
   it('exposes outlinerRun + activeRun + setActiveRun via context', () => {
     setupWindow()
     const { result } = renderHook(() => useOutlinerRunCtx(), { wrapper: wrapper('b1') })

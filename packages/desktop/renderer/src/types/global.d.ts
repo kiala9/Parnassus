@@ -29,6 +29,9 @@ import type {
   CodexChangedEvent,
   CodexHistoryRef,
   CodexIntegrityReport,
+  // ── live-runs contract (Agents Kanban)
+  LiveRun,
+  LiveRunCommand,
 } from '../../../shared/ipc-contract'
 import type {
   ChatMessageMetadata,
@@ -201,6 +204,11 @@ declare global {
       runs: {
         list: () => Promise<IpcResponse['runs:list']>
         read: (runId: string) => Promise<IpcResponse['runs:read']>
+      }
+      liveRuns: {
+        list: () => Promise<IpcResponse['live-runs:list']>
+        command: (runId: string, command: LiveRunCommand) => Promise<IpcResponse['live-runs:command']>
+        onChanged: (cb: (payload: RendererEvents['event:live-runs-changed']) => void) => () => void
       }
       drafts: {
         readAttempt: (
@@ -401,6 +409,12 @@ declare global {
         setActivePlan: (input: { bookId: string; nodeId: string; planId: string; expectedVersion: number }) => Promise<OutlineDocument>
         updatePlanStatus: (input: { bookId: string; planId: string; status: string; expectedVersion: number }) => Promise<OutlineDocument>
         markStale: (input: { bookId: string; nodeId: string; expectedVersion: number }) => Promise<OutlineDocument>
+        generatePlan: (
+          input: IpcRequest['outline:generate-plan'],
+        ) => Promise<IpcResponse['outline:generate-plan']>
+        abortGeneratePlan: (
+          input: IpcRequest['outline:abort-generate-plan'],
+        ) => Promise<IpcResponse['outline:abort-generate-plan']>
         chapterPreviews: (
           input: IpcRequest['outline:chapter-previews'],
         ) => Promise<IpcResponse['outline:chapter-previews']>

@@ -23,6 +23,7 @@ import { useBook } from './hooks/use-book'
 import { useBeginChapter, type RunState } from './hooks/use-begin-chapter'
 import { shouldResetOnDismiss } from './utils/dismiss-policy'
 import { useLiveRunAutoOpen } from './hooks/use-live-run-auto-open'
+import { useLiveRuns } from './hooks/use-live-runs'
 import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useRuns } from './hooks/use-runs'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
@@ -126,10 +127,21 @@ function AppContent() {
         })),
     [currentBook?.bookId, runs],
   )
+  // T5: also reflect the LiveRunRegistry's chapter-write run so the begin-chapter
+  // button and the Agents kanban agree on a single source of truth (additive —
+  // the App-level runState already survives view switches via ship①).
+  const { runs: liveRuns } = useLiveRuns()
+  const liveChapterRunning = liveRuns.some(
+    (r) =>
+      r.type === 'chapter-write' &&
+      r.bookId === currentBook?.bookId &&
+      r.status === 'running',
+  )
   const chapterRunInFlight =
     runState.status === 'running' ||
     runState.status === 'awaiting-revise-decision' ||
-    runState.status === 'aborting'
+    runState.status === 'aborting' ||
+    liveChapterRunning
   const bookbibleRunInFlight = bookbibleState?.status === 'running'
   const runInFlight =
     chapterRunInFlight || bookbibleRunInFlight
@@ -305,6 +317,24 @@ function AppContent() {
     return () => window.removeEventListener('parnassus:takeover-staged-run', onTakeover)
   }, [handleTakeoverStagedRun])
 
+  useEffect(() => {
+    const handleOpenRevise = () => {
+      setDrawerVisible(true)
+      setNotificationCenterOpen(false)
+    }
+    const handleOpenWorkshop = () => {
+      setOutlineWorkshopOpen(true)
+    }
+    window.addEventListener('parnassus:open-revise-gate', handleOpenRevise)
+    window.addEventListener('parnassus:open-continuity-gate', handleOpenRevise)
+    window.addEventListener('parnassus:open-workshop-proposal', handleOpenWorkshop)
+    return () => {
+      window.removeEventListener('parnassus:open-revise-gate', handleOpenRevise)
+      window.removeEventListener('parnassus:open-continuity-gate', handleOpenRevise)
+      window.removeEventListener('parnassus:open-workshop-proposal', handleOpenWorkshop)
+    }
+  }, [])
+
   const shellStyle = {
     '--sidebar-col': expanded ? 'var(--w-sidebar)' : '0px',
     '--right-col': rightOpen ? 'var(--w-right-sidebar)' : '0px',
@@ -391,7 +421,8 @@ function AppContent() {
               chapter,
               tag,
               metadata?: ChatMessageMetadata,
-            ) => void begin(chapter, tag, metadata)}
+              opts?: { ignorePlan?: boolean },
+            ) => void begin(chapter, tag, metadata, opts)}
             runInFlight={runInFlight}
             runningChapter={runState.chapter}
             stagedRuns={stagedRuns}

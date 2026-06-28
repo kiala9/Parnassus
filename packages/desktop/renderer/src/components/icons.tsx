@@ -294,6 +294,13 @@ export const IconPlay = (p: IconProps) => (
   </Ic>
 )
 
+// A ~270° arc loader. Rotate it with CSS (`.ow-spin`) to animate.
+export const IconSpinner = (p: IconProps) => (
+  <Ic {...p}>
+    <path d="M8 1.75a6.25 6.25 0 1 1-6.13 5" strokeWidth="1.35" />
+  </Ic>
+)
+
 export const IconEdit = (p: IconProps) => (
   <Ic {...p}>
     <path d="M11 2.5l2.5 2.5L5 13.5l-3 .5.5-3z" strokeWidth="1.3" />

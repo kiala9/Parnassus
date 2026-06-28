@@ -30,11 +30,14 @@ const STAGE_H_PIN = 1000
 
 function reviewCueClass(node: OutlineNode, contentVisual: string): string {
   if (contentVisual === 'planned') return 'ow-rv-planned'
-  switch (node.synopsis.reviewState) {
-    case 'certified': return 'ow-rv-certified'
-    case 'stale':     return 'ow-rv-stale'
-    default:          return 'ow-rv-draft'
-  }
+  // Stale review always wins — never swallow the staleness warning.
+  if (node.synopsis.reviewState === 'stale') return 'ow-rv-stale'
+  // Written chapters (已成稿) get a consistent written cue regardless of their
+  // pre-writing reviewState, so 已成稿 (blue) is visually distinct from 已起纲
+  // (certified outline, green). Previously a written+certified chapter kept the
+  // green certified cue — indistinguishable from an un-written certified outline.
+  if (contentVisual === 'written') return 'ow-rv-draft'
+  return node.synopsis.reviewState === 'certified' ? 'ow-rv-certified' : 'ow-rv-draft'
 }
 
 // Task ①: a planned chapter with beats or summary is NOT an empty slot —

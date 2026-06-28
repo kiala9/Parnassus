@@ -7,7 +7,9 @@ import { SettingsSkillsPage } from './SettingsSkillsPage'
 import { SettingsRoutingPage } from './SettingsRoutingPage'
 import { SettingsContinuityAuditPage } from './SettingsContinuityAuditPage'
 import { SettingsTemplateManagerPage } from './SettingsTemplateManagerPage'
-import { IconSettings, IconSparkle, IconTerminal, IconX, IconShield, IconLibrary } from '../icons'
+import { RunsKanbanPage } from './RunsKanbanPage'
+import { useLiveRuns } from '../../hooks/use-live-runs'
+import { IconSettings, IconSparkle, IconTerminal, IconX, IconShield, IconLibrary, IconActivity } from '../icons'
 
 
 export interface SettingsModalProps {
@@ -16,7 +18,7 @@ export interface SettingsModalProps {
   initialSelectedId?: string
 }
 
-type Page = 'providers' | 'routing' | 'prompts' | 'skills' | 'logs' | 'continuity-audit' | 'template-manager'
+type Page = 'live-runs' | 'providers' | 'routing' | 'prompts' | 'skills' | 'logs' | 'continuity-audit' | 'template-manager'
 
 interface PageMeta {
   id: Page
@@ -26,6 +28,7 @@ interface PageMeta {
 }
 
 const PAGES: PageMeta[] = [
+  { id: 'live-runs', label: '运行中', hint: '在飞 run 看板 · 监控与控制', Icon: IconActivity },
   { id: 'providers', label: 'Providers', hint: '模型来源、API key、采样参数', Icon: IconSettings },
   { id: 'routing',   label: 'Routing',   hint: '为各智能体（缪斯）配置模型与节拍', Icon: IconSettings },
   { id: 'continuity-audit', label: '连续性审计', hint: '审计周期与手动运行', Icon: IconShield },
@@ -40,6 +43,9 @@ const VERSION_LABEL = 'Parnassus · v0.4 — preview'
 export function SettingsModal({ onClose, initialPage = 'providers', initialSelectedId }: SettingsModalProps) {
   const [page, setPage] = useState<Page>(initialPage)
   const [activeProviderId, setActiveProviderId] = useState<string | null>(null)
+  
+  const { runs } = useLiveRuns()
+  const liveCount = runs.filter(r => r.status === 'running' || r.status === 'blocked').length
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -76,6 +82,7 @@ export function SettingsModal({ onClose, initialPage = 'providers', initialSelec
                     <span className="settings-nav-label">{p.label}</span>
                     <span className="settings-nav-hint">{p.hint}</span>
                   </span>
+                  {p.id === 'live-runs' && <span className="nv-new">新</span>}
                 </button>
               )
             })}
@@ -87,14 +94,30 @@ export function SettingsModal({ onClose, initialPage = 'providers', initialSelec
         <section className="settings-pane">
           <header className="settings-pane-header">
             <div>
-              <h2>{meta.label}</h2>
+              <h2>
+                {page === 'live-runs' && (
+                  <span className="live" style={{
+                    display: 'inline-block',
+                    width: '7px',
+                    height: '7px',
+                    borderRadius: '50%',
+                    background: 'var(--ow-status-success)',
+                    boxShadow: '0 0 0 4px color-mix(in srgb, var(--ow-status-success) 18%, transparent)',
+                    marginRight: '9px',
+                    verticalAlign: 'middle'
+                  }}></span>
+                )}
+                {meta.label}
+              </h2>
               <p>{meta.hint}</p>
             </div>
+            {page === 'live-runs' && <span className="hcount">{liveCount} 个在飞</span>}
             <button className="settings-close" onClick={onClose} aria-label="关闭">
               <IconX size={11} />
             </button>
           </header>
           <div className="settings-pane-body">
+            {page === 'live-runs' && <RunsKanbanPage onClose={onClose} />}
             {page === 'providers' && (
               <div className="prov-page">
                 <ProviderList activeId={activeProviderId} onSelect={setActiveProviderId} />

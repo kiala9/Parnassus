@@ -229,6 +229,22 @@ describe("applyChapterApproval", () => {
     expect(OutlineDocumentSchema.safeParse(updated).success).toBe(true);
   });
 
+  it("writes back the generated title onto the existing approved node", () => {
+    const updated = applyChapterApproval(doc, 1, 3303, { title: "后门纸箱" });
+
+    expect(updated.nodes[nodeId]?.title).toBe("后门纸箱");
+    expect(updated.nodes[nodeId]).toMatchObject({
+      contentStatus: "completed",
+      wordCount: 3303,
+    });
+  });
+
+  it("leaves title untouched when no title is provided", () => {
+    const updated = applyChapterApproval(doc, 1, 3303);
+
+    expect(updated.nodes[nodeId]?.title).toBe("Chapter 1");
+  });
+
   it("marks the approved active plan consumed", () => {
     const updated = applyChapterApproval(doc, 1, 3500);
 

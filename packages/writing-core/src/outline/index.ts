@@ -1,4 +1,5 @@
 export { BUILTIN_TEMPLATES, createEmptyOutlineDocument } from "./outline-defaults.js";
+export { deriveChapterNumberProbe, type ChapterProbeResult } from "./derive-chapter-probe.js";
 export { applyChapterApproval, convertPlanToStagedOutline, discoverOutlinePlan } from "./outline-bridge.js";
 export { backfillOutlineSummaries, readOutlineSummaries, writeApprovedSummariesToOutline, type OutlineSummaryWriteResult } from "./summary-backfill.js";
 export { convertStagedOutlineToPlan, migrateFromLegacy } from "./outline-migration.js";
@@ -40,6 +41,7 @@ export {
   setVolumeExpansion,
   restoreSynopsis,
   updatePlanStatus,
+  setPlanDerivedVersion,
   updateNode,
   updateSynopsis,
 } from "./outline-manager.js";

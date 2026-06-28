@@ -14,6 +14,20 @@ import type {
 } from "@muses/writing-contracts";
 
 import { BUILTIN_TEMPLATES } from "./outline-defaults.js";
+import type { OutlineNodePlanInput } from "./outline-manager.js";
+
+export interface PlannerOutputLike {
+  readonly frontmatter: {
+    readonly chapter: number;
+    readonly goal: string;
+    readonly isGoldenOpening?: boolean;
+    readonly chapterTag?: string;
+    readonly threadRefs?: ReadonlyArray<string>;
+    readonly wordBudget?: number;
+  };
+  readonly body: string;
+  readonly rawResponse: string;
+}
 
 type LegacyChapterMetadata = {
   title?: string;
@@ -442,6 +456,36 @@ export function convertStagedOutlineToPlan(
     ...(staged.chapterTag !== undefined ? { chapterTag: staged.chapterTag } : {}),
     createdAt: timestamp,
     updatedAt: timestamp,
+  };
+}
+
+export function convertPlannerOutputToPlan(
+  out: PlannerOutputLike,
+  nodeId: string,
+  nodeVersion: number,
+  opts: { brief?: string; createdAtChapter?: number } = {},
+): OutlineNodePlanInput {
+  const frontmatter = out.frontmatter;
+  return {
+    nodeId,
+    memo: out.body,
+    goal: frontmatter.goal,
+    threadRefs: [...(frontmatter.threadRefs ?? [])],
+    status: "approved",
+    source: "planner",
+    derivedFromNodeVersion: nodeVersion,
+    resolvedCodexSnapshot: {},
+    usedContext: {
+      bibleSections: [],
+      codexEntryIds: [],
+      neighborNodes: [],
+      chapterSummaries: [],
+      ...(opts.createdAtChapter !== undefined ? { createdAtChapter: opts.createdAtChapter } : {}),
+    },
+    ...(frontmatter.isGoldenOpening !== undefined ? { isGoldenOpening: frontmatter.isGoldenOpening } : {}),
+    ...(frontmatter.chapterTag !== undefined ? { chapterTag: frontmatter.chapterTag } : {}),
+    ...(frontmatter.wordBudget !== undefined ? { wordBudget: frontmatter.wordBudget } : {}),
+    ...(opts.brief !== undefined ? { brief: opts.brief } : {}),
   };
 }
 

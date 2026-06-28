@@ -581,7 +581,11 @@ function buildSummary(input: {
   snapshotStore: FileSystemSnapshotStore
   lastOpenedAt: string
 }): BookSummary {
-  const chapter = input.pipeline.chapter()
+  const savedSnapshots = input.snapshotStore.list()
+  const maxSavedChapter = savedSnapshots.reduce(
+    (max, snapshot) => (snapshot.chapter > max ? snapshot.chapter : max),
+    0,
+  )
   const runtimeState = input.pipeline.runtimeState()
 
   return {
@@ -599,9 +603,9 @@ function buildSummary(input: {
       ? { brief: input.metadata.brief }
       : {}),
     lastOpenedAt: input.lastOpenedAt,
-    currentChapter: chapter > 0 ? chapter : null,
+    currentChapter: maxSavedChapter > 0 ? maxSavedChapter : null,
     currentPhase: input.pipeline.phase(),
-    totalChapters: input.snapshotStore.list().length,
+    totalChapters: savedSnapshots.length,
     hasBookBible: !isBlankBook(runtimeState),
   }
 }

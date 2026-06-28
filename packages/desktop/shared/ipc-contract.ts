@@ -22,6 +22,7 @@ import type {
   EditProposalTarget,
   MusesEvent,
   OutlineSnapshotPayload,
+  OutlineNodePlan,
   OutlineDocument,
   ProposalMode,
   PromptRevision,
@@ -52,6 +53,11 @@ import type {
   ToolCallChecklistItem,
   UiState,
 } from './session'
+import type {
+  LiveRun,
+  LiveRunCommand,
+  LiveRunCommandResult,
+} from './live-run-types'
 
 export type Theme = 'dark' | 'light'
 
@@ -717,6 +723,8 @@ export interface OutlinerFailedPayload {
   reason: string
 }
 
+export type OutlineNodePlanInput = Omit<OutlineNodePlan, 'id' | 'createdAt' | 'updatedAt'>
+
 // ── Request channels (renderer → main, await for reply) ────────────────────
 
 export interface IpcRequest {
@@ -849,6 +857,7 @@ export interface IpcRequest {
     chapter: number
     tag?: ChapterTagLite
     modelOverride?: ModelOverrideKey
+    ignorePlan?: boolean
   }
   'pipeline:resolve-revise-gate': {
     runId: string
@@ -1046,6 +1055,15 @@ export interface IpcRequest {
   'outline:nodeHistory': { bookId: string; nodeId: string }
   'outline:restoreNode': { bookId: string; nodeId: string; snapshotVersion: number; expectedVersion: number }
   'outline:readSnapshot': { bookId: string; nodeId: string; snapshotVersion: number }
+  'outline:generate-plan': {
+    bookId: string
+    nodeId: string
+    chapter?: number
+    baseVersion: number
+    brief?: string
+    pregenerated?: OutlineNodePlanInput
+  }
+  'outline:abort-generate-plan': { bookId: string }
   'outline:acknowledge-impacts': AcknowledgeImpactsInput
 
   // P8-2 S4: Codex CRUD + seed + integrity
@@ -1093,6 +1111,10 @@ export interface IpcRequest {
     itemId: string
     expectedOutlineVersion?: number
   }
+
+  // ── live-runs contract ──
+  'live-runs:list': Record<string, never>
+  'live-runs:command': { runId: string; command: LiveRunCommand }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -1244,6 +1266,16 @@ export interface IpcResponse {
   'outline:nodeHistory': SnapshotRef[]
   'outline:restoreNode': OutlineDocument
   'outline:readSnapshot': OutlineSnapshotPayload | null
+  'outline:generate-plan':
+    | { outcome: 'applied'; doc: OutlineDocument }
+    | { outcome: 'stale-base'; plan: OutlineNodePlanInput; currentVersion: number }
+    | { outcome: 'no-active-book' }
+    | { outcome: 'needs-book-bible' }
+    | { outcome: 'needs-pipeline-chapter' }
+    | { outcome: 'chapter-conflict' }
+    | { outcome: 'chapter-mismatch' }
+    | { outcome: 'aborted' }
+  'outline:abort-generate-plan': { ok: boolean }
 
   // P8-2 S4: Codex CRUD + seed + integrity
   'codex:list': CodexEntry[]
@@ -1322,6 +1354,10 @@ export interface IpcResponse {
   'outline:chapter-previews': {
     previews: Record<string, ChapterPreview>
   }
+
+  // ── live-runs contract ──
+  'live-runs:list': { snapshotVersion: number; runs: LiveRun[] }
+  'live-runs:command': LiveRunCommandResult
 }
 
 export type IpcChannel = keyof IpcRequest
@@ -1662,6 +1698,14 @@ export interface RendererEvents {
   // P8-2 S4: Codex store changed (upsert/delete/seed). bookId lets the
   // per-book useCodex hook filter events from a different book.
   'event:codex-changed': CodexChangedEvent
+
+  // ── live-runs contract ──
+  'event:live-runs-changed': {
+    version: number
+  } & (
+    | { kind: 'upsert'; run: LiveRun }
+    | { kind: 'remove'; id: string }
+  )
 }
 
 /** Composite staged gate surface when continuity + revise coexist at awaiting_decisions. */
@@ -1671,3 +1715,18 @@ export type CoexistingGateSurface = {
   continuityGate: RendererEvents['event:continuity-audit-gate']
   continuitySettled: boolean
 }
+
+export type {
+  LiveRun,
+  LiveRunBase,
+  LiveRunType,
+  LiveRunStatus,
+  LiveRunBlockReason,
+  LiveRunSnapshot,
+  LiveRunPatch,
+  LiveRunDelta,
+  LiveRunCommand,
+  LiveRunCommandResult,
+  LiveRunDTO,
+} from './live-run-types'
+

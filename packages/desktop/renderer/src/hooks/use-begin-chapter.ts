@@ -554,6 +554,7 @@ export function useBeginChapter() {
     chapter: number,
     tag?: ChapterTagLite,
     metadata?: ChatMessageMetadata,
+    opts?: { ignorePlan?: boolean },
   ) => {
     startTimeRef.current = Date.now()
     setDismissedConflicts(new Set())
@@ -572,6 +573,7 @@ export function useBeginChapter() {
         ...(metadata?.modelOverride !== undefined
           ? { modelOverride: metadata.modelOverride }
           : {}),
+        ...(opts?.ignorePlan ? { ignorePlan: true } : {}),
       })
       if (!result) throw new Error('preload unavailable')
       const buffered = bufferedEventsForRun(result.runId)

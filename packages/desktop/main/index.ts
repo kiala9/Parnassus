@@ -9,7 +9,7 @@ import { wireBookshelfHandlers } from './ipc/bookshelf-handlers'
 import { wirePromptBindingHandlers } from './ipc/prompt-binding-handlers'
 import { wireSessionHandlers, makeBroadcast } from './ipc/session-handlers'
 import { wireUiStateHandlers } from './ipc/ui-state-handlers'
-import { wirePipelineHandlers } from './ipc/pipeline-handlers'
+import { wirePipelineHandlers, abortGeneratePlan, abortActiveRun, resumeStagedRun, retryStagedStage, getLiveRunsRegistry, hasPendingReviseGate, hasPendingContinuityGate } from './ipc/pipeline-handlers'
 import { wireOrchestratorHandlers } from './ipc/orchestrator-handlers'
 import { wireSettingsHandlers } from './ipc/settings-handlers'
 import { wireFsHandlers } from './ipc/fs-handlers'
@@ -28,6 +28,8 @@ import { wireEditorPromptHandlers } from './ipc/editor-prompt-handlers'
 import { wireSkillsHandlers } from './ipc/skills-handlers'
 import { wireOauthHandlers } from './ipc/oauth-handlers'
 import { registerAuditCommentHandlers } from './ipc/audit-comments'
+import { registerLiveRunsHandlers } from './ipc/live-runs-handlers'
+import { LiveRunRegistry } from './runs/live-run-registry'
 import { OauthStore } from './oauth/oauth-store'
 import { stopLogsTail, wireLogsTail } from './ipc/logs-tail'
 import { settingsStore } from './stores/settings-store'
@@ -316,7 +318,27 @@ void app.whenReady().then(async () => {
     getCurrentBook: () => bookManager.getCurrent(),
     broadcast: makeBroadcast(),
   })
-  wirePipelineHandlers({ outlineHandlers })
+  const liveRunsRegistry = new LiveRunRegistry((delta) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('event:live-runs-changed', delta)
+    }
+  })
+  wirePipelineHandlers({ outlineHandlers, liveRuns: liveRunsRegistry })
+  registerLiveRunsHandlers({
+    registry: liveRunsRegistry,
+    abortChapterWrite: (runId) => { abortActiveRun(runId) },
+    cancelOutliner: (runId, bookId) => outlineHandlers.cancelOutliner({} as never, { runId, bookId }),
+    abortGeneratePlan,
+    resumeStagedRun: (runId) => resumeStagedRun({ runId }).then(() => undefined),
+    retryStagedStage: (runId) => retryStagedStage({ runId }).then(() => undefined),
+    hasPendingReviseGate,
+    hasPendingContinuityGate,
+    hasPendingProposal: (runId) => {
+      const snap = liveRunsRegistry.list()
+      const run = snap.runs.find((r) => r.id === runId)
+      return run?.blockReason === 'pending-proposal'
+    },
+  })
   wireOrchestratorHandlers()
   wireSettingsHandlers()
   wireFsHandlers()

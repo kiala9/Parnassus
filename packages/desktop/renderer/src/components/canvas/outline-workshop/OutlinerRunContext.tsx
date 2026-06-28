@@ -13,6 +13,7 @@ import {
 import type { ProposalMode, OutlinerProposal } from '@muses/writing-contracts'
 import { useOutlinerRun, type UseOutlinerRunResult } from './hooks/useOutlinerRun.js'
 import { useOutline } from './hooks/useOutline.js'
+import { useLiveRuns } from '../../../hooks/use-live-runs.js'
 
 export interface OutlinerActiveRun {
   readonly mode: ProposalMode
@@ -85,9 +86,36 @@ export function OutlinerRunProvider({ bookId, children }: OutlinerRunProviderPro
     prevRunningRef.current = outlinerRun.isRunning
   }, [outlinerRun.isRunning])
 
+  // T5: keep the outliner spinner consistent with the Agents kanban + resilient
+  // to local-state loss. The local activeRun (set by WorkshopScreen, rich label)
+  // takes precedence; fall back to a minimal run derived from the LiveRunRegistry
+  // when the registry shows an outline-planner run but local state is empty.
+  const { runs: liveRuns } = useLiveRuns()
+  const registryOutlinerRun = liveRuns.find(
+    (r) => r.type === 'outline-planner' && r.bookId === bookId && r.status === 'running',
+  )
+  const effectiveActiveRun: OutlinerActiveRun | null =
+    activeRun ??
+    (registryOutlinerRun?.type === 'outline-planner'
+      ? { mode: registryOutlinerRun.mode as ProposalMode, label: '大纲规划中…' }
+      : null)
+
+  // minor#1: deep-link a kanban "open proposal" surface command to the specific
+  // proposal. App opens the workshop window; the provider (which owns
+  // requestOpenProposal) focuses the proposal by id.
+  useEffect(() => {
+    const onOpenProposal = (event: Event) => {
+      const id = (event as CustomEvent<{ proposalId?: unknown }>).detail?.proposalId
+      if (typeof id === 'string') requestOpenProposal(id)
+    }
+    window.addEventListener('parnassus:open-workshop-proposal', onOpenProposal)
+    return () =>
+      window.removeEventListener('parnassus:open-workshop-proposal', onOpenProposal)
+  }, [requestOpenProposal])
+
   const value: OutlinerRunContextValue = {
     outlinerRun,
-    activeRun,
+    activeRun: effectiveActiveRun,
     setActiveRun,
     pendingProposals,
     pendingOpenProposalId,

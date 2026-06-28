@@ -156,6 +156,37 @@ describe("outline contracts", () => {
     expect(proposal.usedContext).toEqual(expectedUsedContext);
   });
 
+  it("OutlineNodePlanSchema accepts an optional wordBudget", () => {
+    const parsed = OutlineNodePlanSchema.parse({
+      id: "plan-1",
+      nodeId: "chapter-1",
+      memo: "m",
+      goal: "g",
+      derivedFromNodeVersion: 3,
+      source: "planner",
+      createdAt: "2026-06-16T00:00:00.000Z",
+      updatedAt: "2026-06-16T00:00:00.000Z",
+      wordBudget: 4200,
+    });
+
+    expect(parsed.wordBudget).toBe(4200);
+  });
+
+  it("OutlineNodePlanSchema omitting wordBudget leaves it undefined", () => {
+    const parsed = OutlineNodePlanSchema.parse({
+      id: "plan-1",
+      nodeId: "chapter-1",
+      memo: "m",
+      goal: "g",
+      derivedFromNodeVersion: 3,
+      source: "planner",
+      createdAt: "2026-06-16T00:00:00.000Z",
+      updatedAt: "2026-06-16T00:00:00.000Z",
+    });
+
+    expect(parsed.wordBudget).toBeUndefined();
+  });
+
 
 
   it("parses outline node aiSummary when present and keeps it optional", () => {

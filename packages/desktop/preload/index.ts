@@ -25,6 +25,8 @@ import type {
   OutlinerRunResult,
   RevertProposalInput,
   ResolveProposalInput,
+  LiveRun,
+  LiveRunCommand,
   // ── P8-2 S4: codex lifecycle
   CodexChangedEvent,
   CodexHistoryRef,
@@ -394,6 +396,14 @@ const api = {
     read: (runId: string): Promise<IpcResponse['runs:read']> =>
       ipcRenderer.invoke('runs:read', { runId } satisfies IpcRequest['runs:read']),
   },
+  liveRuns: {
+    list: (): Promise<IpcResponse['live-runs:list']> =>
+      ipcRenderer.invoke('live-runs:list'),
+    command: (runId: string, command: LiveRunCommand): Promise<IpcResponse['live-runs:command']> =>
+      ipcRenderer.invoke('live-runs:command', { runId, command } satisfies IpcRequest['live-runs:command']),
+    onChanged: (cb: (payload: RendererEvents['event:live-runs-changed']) => void): (() => void) =>
+      subscribe('event:live-runs-changed', cb),
+  },
   drafts: {
     readAttempt: (
       input: IpcRequest['drafts:read-attempt'],
@@ -739,6 +749,14 @@ const api = {
       ipcRenderer.invoke('outline:update-plan-status', input),
     markStale: (input: { bookId: string; nodeId: string; expectedVersion: number }) =>
       ipcRenderer.invoke('outline:mark-stale', input),
+    generatePlan: (
+      input: IpcRequest['outline:generate-plan'],
+    ): Promise<IpcResponse['outline:generate-plan']> =>
+      ipcRenderer.invoke('outline:generate-plan', input),
+    abortGeneratePlan: (
+      input: IpcRequest['outline:abort-generate-plan'],
+    ): Promise<IpcResponse['outline:abort-generate-plan']> =>
+      ipcRenderer.invoke('outline:abort-generate-plan', input),
     chapterPreviews: (input: IpcRequest['outline:chapter-previews']) =>
       ipcRenderer.invoke('outline:chapter-previews', input) as Promise<
         IpcResponse['outline:chapter-previews']

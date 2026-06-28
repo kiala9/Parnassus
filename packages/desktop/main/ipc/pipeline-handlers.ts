@@ -19,13 +19,17 @@ import {
   SPAN_PRESERVATION_THRESHOLD,
   applyDelta,
   applyChapterApproval,
+  addPlan,
   buildNarrativeReadModel,
   buildPlannerInput,
   buildWatchdogClips,
   changedRegionAnchor,
   computeReplacementRatio,
   continuityIssueToAuditIssue,
+  convertPlannerOutputToPlan,
+  deriveChapterNumberProbe,
   discoverOutlinePlan,
+  findByPipelineChapter,
   foldUsageEvents,
   hashString,
   mergeScopedReaudit,
@@ -35,6 +39,9 @@ import {
   stageOrdinal,
   synthesizeSmallCaMemoDraft,
   synthesizeTargetedAudit,
+  setActivePlan,
+  setPlanDerivedVersion,
+  updateNode,
   writeApprovedSummariesToOutline,
   type FactUsageEvent,
 } from '@muses/writing-core'
@@ -50,6 +57,7 @@ import type {
   CandidateToken,
   ChapterSummary,
   ChapterTag,
+  CodexEntry,
   ContinuityAuditReview,
   ContinuityAuditIssue,
   ContinuityPatchGuardResult,
@@ -67,6 +75,7 @@ import type {
   RiskBrief,
   StatePatchProposal,
   StagedAction,
+  StagedOutline,
   StoryConflictWarning,
 } from '@muses/writing-contracts'
 import type {
@@ -128,6 +137,7 @@ import {
   handleRunsList,
   handleRunsRead,
 } from './runs-handlers.js'
+import { LiveRunRegistry, type LiveRun } from '../runs/live-run-registry.js'
 import {
   handleRunBookBibleMarker,
   triggerBookBibleMarker,
@@ -156,6 +166,8 @@ import {
 import { flushReadUsageAtApprove } from './session-handlers'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
+type GeneratePlanRequest = IpcRequest['outline:generate-plan']
+type GeneratePlanResponse = IpcResponse['outline:generate-plan']
 type ReviseGateAction = IpcRequest['pipeline:resolve-revise-gate']['action']
 type GateDecision =
   | ReviseGateAction
@@ -197,6 +209,316 @@ interface PipelineHandlerDependencies {
   readonly requireActiveBook?: (bookId: string) => CurrentBook
   readonly broadcast?: typeof broadcast
   readonly outlineHandlers?: PipelineOutlineBridge
+  readonly liveRuns?: LiveRunRegistry
+}
+
+interface GeneratePlanDeps {
+  readonly current?: {
+    readonly summary: { readonly bookId: string; readonly chapterWordCount?: number }
+    readonly pipeline: {
+      runtimeState(): RuntimeState
+      dispatchStandalone(input: {
+      agent: 'planner'
+      stage: 'planning'
+      input: PlannerInput
+      chapter: number
+      signal?: AbortSignal
+    }): Promise<unknown>
+    }
+    readonly codexStore?: { list(): readonly CodexEntry[] }
+  } | null
+  loadDoc(bookId: string): Promise<OutlineDocument>
+  persist(doc: OutlineDocument): Promise<OutlineDocument>
+  needsBookBible?(state: RuntimeState): boolean
+}
+
+const generatePlanBookQueues = new Map<string, Promise<void>>()
+const generatePlanAbortByBook = new Map<string, AbortController>()
+const abortRequestedBooks = new Set<string>()
+
+export function abortGeneratePlan(bookId: string): { ok: boolean } {
+  const activeController = generatePlanAbortByBook.get(bookId)
+  if (activeController) {
+    abortRequestedBooks.add(bookId)
+    activeController.abort()
+    return { ok: true }
+  }
+  if (generatePlanBookQueues.has(bookId)) {
+    abortRequestedBooks.add(bookId)
+    return { ok: true }
+  }
+  return { ok: false }
+}
+
+async function runGeneratePlanForBook<T>(bookId: string, operation: () => Promise<T>): Promise<T> {
+  const previous = generatePlanBookQueues.get(bookId)?.catch(() => undefined) ?? Promise.resolve()
+  let releaseCurrent: () => void = () => {}
+  const current = previous.then(() => new Promise<void>((resolve) => {
+    releaseCurrent = resolve
+  }))
+  generatePlanBookQueues.set(bookId, current)
+
+  await previous
+  try {
+    return await operation()
+  } finally {
+    releaseCurrent()
+    if (generatePlanBookQueues.get(bookId) === current) {
+      generatePlanBookQueues.delete(bookId)
+      abortRequestedBooks.delete(bookId)
+    }
+  }
+}
+
+interface StagedSource {
+  readonly source: 'runtime' | 'persisted' | 'none'
+  readonly staged?: StagedOutline
+  readonly outlinePlan?: NonNullable<ReturnType<typeof discoverOutlinePlan>>
+}
+
+export function detectStagedSource(
+  input: Pick<BeginFullRunInput, 'chapter' | 'ignorePlan'>,
+  state: RuntimeState,
+  doc?: OutlineDocument,
+): StagedSource {
+  const runtimeStaged = state.stagedOutlines?.find((outline) =>
+    outline.chapter === input.chapter && outline.status === 'staged')
+  if (runtimeStaged) {
+    return { source: 'runtime', staged: runtimeStaged }
+  }
+
+  const outlinePlan = !input.ignorePlan && doc
+    ? discoverOutlinePlan(doc, input.chapter)
+    : undefined
+  if (outlinePlan) {
+    return { source: 'persisted', staged: outlinePlan.staged, outlinePlan }
+  }
+
+  return { source: 'none' }
+}
+
+type GeneratePlanTargetResult =
+  | { outcome: 'resolved'; node: OutlineDocument['nodes'][string]; target: number }
+  | { outcome: 'needs-pipeline-chapter' }
+  | { outcome: 'chapter-conflict' }
+  | { outcome: 'chapter-mismatch' }
+
+function resolveGeneratePlanTarget(doc: OutlineDocument, nodeId: string): GeneratePlanTargetResult {
+  const node = doc.nodes[nodeId]
+  if (!node || node.type !== 'chapter') {
+    return { outcome: 'chapter-mismatch' }
+  }
+
+  const target = node.pipelineChapter
+  if (target !== undefined) {
+    return { outcome: 'resolved', node, target }
+  }
+
+  const probe = deriveChapterNumberProbe(doc, nodeId)
+  if (probe.conflict) {
+    return { outcome: 'chapter-conflict' }
+  }
+  if (probe.confidence !== 'high' || probe.candidate === undefined) {
+    return { outcome: 'needs-pipeline-chapter' }
+  }
+
+  const occupied = findByPipelineChapter(doc, probe.candidate)
+  if (occupied && occupied.id !== nodeId) {
+    return { outcome: 'chapter-conflict' }
+  }
+
+  return { outcome: 'resolved', node, target: probe.candidate }
+}
+
+function safeBackfillPipelineChapter(
+  doc: OutlineDocument,
+  nodeId: string,
+  target: number,
+): { outcome: 'applied'; doc: OutlineDocument; node: OutlineDocument['nodes'][string] } | { outcome: 'chapter-conflict' } {
+  const node = doc.nodes[nodeId]
+  if (!node || node.type !== 'chapter') {
+    return { outcome: 'chapter-conflict' }
+  }
+  if (node.pipelineChapter === target) {
+    return { outcome: 'applied', doc, node }
+  }
+  if (node.pipelineChapter !== undefined && node.pipelineChapter !== target) {
+    return { outcome: 'chapter-conflict' }
+  }
+
+  try {
+    const backfilled = updateNode(doc, nodeId, { pipelineChapter: target })
+    const backfilledNode = backfilled.nodes[nodeId]
+    if (!backfilledNode || backfilledNode.type !== 'chapter') {
+      return { outcome: 'chapter-conflict' }
+    }
+    return { outcome: 'applied', doc: backfilled, node: backfilledNode }
+  } catch (error) {
+    if (isPipelineChapterBackfillValidationError(error)) {
+      return { outcome: 'chapter-conflict' }
+    }
+    throw error
+  }
+}
+
+function isPipelineChapterBackfillValidationError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false
+  }
+  const candidate = error as { name?: unknown; issues?: unknown; message?: unknown }
+  if (candidate.name !== 'ZodError') {
+    return false
+  }
+  const messages = Array.isArray(candidate.issues)
+    ? candidate.issues.map((issue) =>
+      typeof issue === 'object' && issue !== null && 'message' in issue
+        ? String((issue as { message?: unknown }).message)
+        : '')
+    : [String(candidate.message ?? '')]
+
+  return messages.some((message) =>
+    message.includes('pipelineChapter')
+    || message.includes('openingScore is only valid on an opening chapter'))
+}
+
+function revalidateGeneratePlanTarget(
+  doc: OutlineDocument,
+  nodeId: string,
+  target: number,
+): { outcome: 'applied'; node: OutlineDocument['nodes'][string] } | { outcome: 'chapter-conflict' } | { outcome: 'chapter-mismatch' } {
+  const node = doc.nodes[nodeId]
+  if (!node || node.type !== 'chapter') {
+    return { outcome: 'chapter-mismatch' }
+  }
+  if (node.pipelineChapter !== undefined && node.pipelineChapter !== target) {
+    return { outcome: 'chapter-conflict' }
+  }
+  const occupied = findByPipelineChapter(doc, target)
+  if (occupied && occupied.id !== nodeId) {
+    return { outcome: 'chapter-conflict' }
+  }
+  return { outcome: 'applied', node }
+}
+
+export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
+  return async function generatePlan(input: GeneratePlanRequest): Promise<GeneratePlanResponse> {
+    return runGeneratePlanForBook(input.bookId, async () => {
+      if (abortRequestedBooks.delete(input.bookId)) {
+        return { outcome: 'aborted' }
+      }
+      const controller = new AbortController()
+      generatePlanAbortByBook.set(input.bookId, controller)
+      try {
+        const current = deps.current
+        if (!current || current.summary.bookId !== input.bookId) {
+          return { outcome: 'no-active-book' }
+        }
+
+        const state = current.pipeline.runtimeState()
+        if ((deps.needsBookBible ?? needsBookBible)(state)) {
+          return { outcome: 'needs-book-bible' }
+        }
+
+        const doc0 = await deps.loadDoc(input.bookId)
+        const target0 = resolveGeneratePlanTarget(doc0, input.nodeId)
+        if (target0.outcome !== 'resolved') {
+          return { outcome: target0.outcome }
+        }
+        const { target } = target0
+        const plannerBackfill = safeBackfillPipelineChapter(doc0, input.nodeId, target)
+        if (plannerBackfill.outcome === 'chapter-conflict') {
+          return { outcome: 'chapter-conflict' }
+        }
+        const nodeVersion = plannerBackfill.node.version
+
+        let planInput: NonNullable<GeneratePlanRequest['pregenerated']>
+        if (input.pregenerated) {
+          planInput = {
+            ...input.pregenerated,
+            nodeId: input.nodeId,
+          }
+        } else {
+          const readModel = buildNarrativeReadModel({
+            state,
+            codexEntries: current.codexStore?.list() ?? [],
+            outlineDocument: plannerBackfill.doc,
+          })
+          const plannerInput = buildPlannerInput(
+            state,
+            target,
+            {
+              ...(input.brief !== undefined ? { brief: input.brief } : {}),
+              ...(typeof current.summary.chapterWordCount === 'number' && current.summary.chapterWordCount > 0
+                ? { wordBudget: current.summary.chapterWordCount }
+                : {}),
+            },
+            readModel,
+          ) as PlannerInput
+          const out = await current.pipeline.dispatchStandalone({
+            agent: 'planner',
+            stage: 'planning',
+            input: plannerInput,
+            chapter: target,
+            signal: controller.signal,
+          }) as PlannerOutput
+          if (out.frontmatter.chapter !== target) {
+            return { outcome: 'chapter-mismatch' }
+          }
+          planInput = convertPlannerOutputToPlan(out, input.nodeId, nodeVersion, {
+            ...(input.brief !== undefined ? { brief: input.brief } : {}),
+            ...(state.worldClock.currentChapter !== undefined
+              ? { createdAtChapter: state.worldClock.currentChapter }
+              : {}),
+          })
+        }
+
+        const doc1 = await deps.loadDoc(input.bookId)
+        if (doc1.version !== input.baseVersion) {
+          return { outcome: 'stale-base', plan: planInput, currentVersion: doc1.version }
+        }
+
+        const target1 = resolveGeneratePlanTarget(doc1, input.nodeId)
+        if (target1.outcome !== 'resolved') {
+          return { outcome: target1.outcome }
+        }
+        if (target1.target !== target) {
+          return { outcome: 'chapter-conflict' }
+        }
+        const revalidated = revalidateGeneratePlanTarget(doc1, input.nodeId, target)
+        if (revalidated.outcome !== 'applied') {
+          return { outcome: revalidated.outcome }
+        }
+        const commitBackfill = safeBackfillPipelineChapter(doc1, input.nodeId, target)
+        if (commitBackfill.outcome === 'chapter-conflict') {
+          return { outcome: 'chapter-conflict' }
+        }
+
+        const planIdsBefore = new Set(Object.keys(commitBackfill.doc.plans))
+        const normalizedPlanInput = {
+          ...planInput,
+          nodeId: input.nodeId,
+        }
+        const added = addPlan(commitBackfill.doc, input.nodeId, normalizedPlanInput)
+        const planId = Object.keys(added.plans).find((candidate) => !planIdsBefore.has(candidate))
+        if (!planId) {
+          return { outcome: 'chapter-mismatch' }
+        }
+        const activated = setActivePlan(added, input.nodeId, planId)
+        const aligned = setPlanDerivedVersion(activated, planId, activated.nodes[input.nodeId]!.version)
+        const saved = await deps.persist(aligned)
+        return { outcome: 'applied', doc: saved }
+      } catch (error) {
+        if (isPipelineAbortError(error)) {
+          return { outcome: 'aborted' }
+        }
+        throw error
+      } finally {
+        if (generatePlanAbortByBook.get(input.bookId) === controller) {
+          generatePlanAbortByBook.delete(input.bookId)
+        }
+      }
+    })
+  }
 }
 
 interface PipelineInternals {
@@ -690,6 +1012,83 @@ const abortedRunIds = new Set<string>()
 let activeRun: ActiveRunInfo | null = null
 let activeRecorder: RunRecorder | null = null
 let activeAuditedDraftAttemptId: string | undefined
+// LiveRunRegistry projection. Default no-op broadcast; registerPipelineHandlers
+// resolves the real instance (injected for tests, or a fresh LiveRunRegistry in
+// production — wired to broadcast via T3's live-runs handlers).
+let liveRuns: LiveRunRegistry = new LiveRunRegistry(() => {})
+
+export function getLiveRunsRegistry(): LiveRunRegistry {
+  return liveRuns
+}
+
+export function hasPendingReviseGate(runId: string): boolean {
+  return pendingReviseGates.has(runId)
+}
+
+export function hasPendingContinuityGate(runId: string): boolean {
+  return pendingContinuityGates.has(runId)
+}
+
+let pipelineDeps: PipelineHandlerDependencies = {}
+
+export function abortActiveRun(targetRunId?: string): void {
+  if (!activeRun) return
+  if (targetRunId !== undefined && activeRun.runId !== targetRunId) return
+  activeRun.controller.abort()
+  abortedRunIds.add(activeRun.runId)
+  const resolver = pendingReviseGates.get(activeRun.runId)
+  if (resolver) {
+    clearUserIssues(activeRun.runId)
+    clearPendingReviseGate(activeRun.runId)
+    resolver('abort')
+  }
+  const continuityResolver = pendingContinuityGates.get(activeRun.runId)
+  if (continuityResolver) {
+    clearPendingContinuityGate(activeRun.runId)
+    continuityResolver('abort')
+  }
+}
+
+export async function resumeStagedRun(input: IpcRequest['pipeline:resume-staged-run']): Promise<IpcResponse['pipeline:resume-staged-run']> {
+  const current = bookManager.getCurrent()
+  if (!current) throw new Error('no active book')
+  if (!providerStore.getActive()) throw new Error('no active provider')
+  if (bookManager.isRunInFlight()) throw new Error('run in flight')
+  const internals = current.pipeline as unknown as PipelineInternals
+  const meta = internals.runArchiveStore.readMeta(input.runId)
+  if (meta.status !== 'staged') throw new Error('pipeline:resume-staged-run: only staged runs can resume')
+  const fromStage = meta.staged?.phase as PipelinePhase | undefined
+  if (!fromStage || !RESUMABLE_STAGES.includes(fromStage) || !meta.staged?.availableActions.includes('resume')) {
+    throw new Error('pipeline:resume-staged-run: staged run is not resumable')
+  }
+  const baseResume = buildResumeFromCheckpoints(internals.runArchiveStore, input.runId, fromStage)
+  const partialOutput = extractStagePartial(internals.runArchiveStore, input.runId, fromStage)
+  const resume: ResumePlan = { ...baseResume, continuation: { stage: fromStage, partialOutput } }
+  const checkpoint = latestCheckpoint(internals.runArchiveStore.readCheckpoints(input.runId), stageProductKind(fromStage))
+  const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+  const degraded = true
+  launchRecoveryRun({ runId: input.runId, meta, current, dependencies: pipelineDeps, resume, fromStage, previousAttempt: nextAttempt - 1, nextAttempt, preRunEvent: { kind: 'resume', degraded } })
+  return { runId: input.runId, stage: fromStage, attempt: nextAttempt, degraded }
+}
+
+export async function retryStagedStage(input: IpcRequest['pipeline:retry-staged-stage']): Promise<IpcResponse['pipeline:retry-staged-stage']> {
+  const current = bookManager.getCurrent()
+  if (!current) throw new Error('no active book')
+  if (!providerStore.getActive()) throw new Error('no active provider')
+  if (bookManager.isRunInFlight()) throw new Error('run in flight')
+  const internals = current.pipeline as unknown as PipelineInternals
+  const meta = internals.runArchiveStore.readMeta(input.runId)
+  if (meta.status !== 'staged') throw new Error('pipeline:retry-staged-stage: only staged runs can retry')
+  const fromStage = meta.staged?.phase as PipelinePhase | undefined
+  if (!fromStage || !STAGE_ORDER.includes(fromStage) || !meta.staged?.availableActions.includes('retry')) {
+    throw new Error('pipeline:retry-staged-stage: staged run is not retriable')
+  }
+  const resume = buildResumeFromCheckpoints(internals.runArchiveStore, input.runId, fromStage)
+  const checkpoint = latestCheckpoint(internals.runArchiveStore.readCheckpoints(input.runId), stageProductKind(fromStage))
+  const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+  launchRecoveryRun({ runId: input.runId, meta, current, dependencies: pipelineDeps, resume, fromStage, previousAttempt: nextAttempt - 1, nextAttempt, preRunEvent: { kind: 'retry' } })
+  return { runId: input.runId, stage: fromStage, nextAttempt }
+}
 const RESUMABLE_STAGES: readonly PipelinePhase[] = ['writing', 'revising']
 const TAKEOVER_GATE_PHASES = [
   'awaiting_decisions',
@@ -1012,9 +1411,11 @@ export function registerPipelineHandlers(
   handlerIpcMain: IpcMainLike = ipcMain,
   dependencies: PipelineHandlerDependencies = {},
 ): void {
+  pipelineDeps = dependencies
   const requireActiveBookForHandler =
     dependencies.requireActiveBook ?? requireActiveBook
   const broadcastForHandler = dependencies.broadcast ?? broadcast
+  if (dependencies.liveRuns) liveRuns = dependencies.liveRuns
 
   handlerIpcMain.handle('pipeline:status', async (): Promise<PipelineStatus> => {
     const current = bookManager.getCurrent()
@@ -1466,6 +1867,14 @@ export function registerPipelineHandlers(
       }
       abortedRunIds.delete(runId)
       bookManager.markRunInFlight(true)
+      liveRuns.upsert({
+        type: 'chapter-write',
+        id: runId,
+        bookId: current.summary.bookId,
+        chapter: input.chapter,
+        status: 'running',
+        startedAt: activeRun.startedAt,
+      })
 
       const focusedWindow = BrowserWindow.getFocusedWindow()
         ?? BrowserWindow.getAllWindows()[0]
@@ -1502,6 +1911,88 @@ export function registerPipelineHandlers(
 
       return { runId }
     },
+  )
+
+  handlerIpcMain.handle(
+    'outline:generate-plan',
+    async (
+      event,
+      input: GeneratePlanRequest,
+    ): Promise<GeneratePlanResponse> => {
+      const current = bookManager.getCurrent()
+      const outlineBridge = dependencies.outlineHandlers
+      const handler = registerGeneratePlanHandler({
+        current,
+        loadDoc: async (bookId) => {
+          if (!outlineBridge) {
+            throw new Error('outline:generate-plan: outline bridge unavailable')
+          }
+          return outlineBridge.getLoadedDoc(bookId) ?? await outlineBridge.load(bookId)
+        },
+        persist: async (doc) => {
+          if (!outlineBridge) {
+            throw new Error('outline:generate-plan: outline bridge unavailable')
+          }
+          await outlineBridge.persistBridgeUpdate(input.bookId, doc, event.sender)
+          return doc
+        },
+      })
+      // Book-singleton live-run card: same id per book so a second node's
+      // generate-plan upserts (replaces) the same card rather than spawning a
+      // parallel one. runningNodeId tracks which node is active. A per-request
+      // token guards finish/remove so an older request cannot delete a newer
+      // replacement card while the second same-book request is queued.
+      const liveRunId = `gp-${input.bookId}`
+      const requestNodeId = input.nodeId
+      liveRuns.upsert({
+        type: 'generate-plan',
+        id: liveRunId,
+        bookId: input.bookId,
+        runningNodeId: requestNodeId,
+        status: 'running',
+        startedAt: Date.now(),
+      })
+      try {
+        const result = await handler(input)
+        const succeeded = result.outcome === 'applied'
+        // Only finish+remove if this request is still the active card (no
+        // newer same-book request has replaced it via upsert).
+        const current = liveRuns.list().runs.find((r) => r.id === liveRunId)
+        if (
+          current &&
+          current.type === 'generate-plan' &&
+          current.runningNodeId === requestNodeId
+        ) {
+          liveRuns.finish(liveRunId, succeeded ? 'done' : 'failed')
+          liveRuns.remove(liveRunId)
+        }
+        return result
+      } catch (err) {
+        const current = liveRuns.list().runs.find((r) => r.id === liveRunId)
+        if (
+          current &&
+          current.type === 'generate-plan' &&
+          current.runningNodeId === requestNodeId
+        ) {
+          liveRuns.finish(
+            liveRunId,
+            'failed',
+            ...(err instanceof Error ? [err.message] : []),
+          )
+          liveRuns.remove(liveRunId)
+        }
+        throw err
+      }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'outline:abort-generate-plan',
+    async (
+      _event,
+      input: IpcRequest['outline:abort-generate-plan'],
+    ): Promise<IpcResponse['outline:abort-generate-plan']> =>
+      abortGeneratePlan(input.bookId),
   )
 
   handlerIpcMain.handle(
@@ -2628,6 +3119,14 @@ async function runWithActiveRun<T>(
   }
   abortedRunIds.delete(runId)
   bookManager.markRunInFlight(true)
+  liveRuns.upsert({
+    type: 'bookbible',
+    id: runId,
+    bookId: current.summary.bookId,
+    kind,
+    status: 'running',
+    startedAt: activeRun.startedAt,
+  })
 
   const win = BrowserWindow.getFocusedWindow()
     ?? BrowserWindow.getAllWindows()[0]
@@ -2658,6 +3157,11 @@ async function runWithActiveRun<T>(
     abortedRunIds.delete(runId)
     bookManager.markRunInFlight(false)
     if (activeRun?.runId === runId) activeRun = null
+    liveRuns.finish(
+      runId,
+      terminated === 'completed' ? 'done' : 'failed',
+      ...(errorReported && !errorWasAbort ? ['run failed'] : []),
+    )
     emitRunEnded(
       runId,
       kind,
@@ -3621,10 +4125,6 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    let staged = !resume
-      ? pipeline.runtimeState().stagedOutlines?.find((outline) =>
-          outline.chapter === input.chapter && outline.status === 'staged')
-      : undefined
     const outlineDocForReadModel = await loadOutlineBridgeDocument(
       dependencies.outlineHandlers,
       summary.bookId,
@@ -3633,12 +4133,11 @@ export async function runFullChapter(
     callPipelineSync(() => {
       pipeline.setOutlineDocument(outlineDocForReadModel)
     })
-    const outlinePlan = !resume && !staged && outlineDocForReadModel
-      ? discoverOutlinePlan(outlineDocForReadModel, input.chapter)
-      : undefined
-    if (!staged && outlinePlan) {
-      staged = outlinePlan.staged
-    }
+    const stagedSource: StagedSource = !resume
+      ? detectStagedSource(input, pipeline.runtimeState(), outlineDocForReadModel)
+      : { source: 'none' }
+    const staged = stagedSource.staged
+    const outlinePlan = stagedSource.outlinePlan
 
     if (resume) {
       callPipelineSync(() => {
@@ -3689,7 +4188,7 @@ export async function runFullChapter(
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
-    const runPlanning = shouldRun('planning') && !staged
+    const runPlanning = shouldRun('planning') && stagedSource.source === 'none'
     const plannerOutput: PlannerOutput = runPlanning
       ? await callPipeline(
           () => {
@@ -4548,9 +5047,11 @@ export async function runFullChapter(
           (item.kind === undefined || item.kind === 'chapter') &&
           item.coversRange === undefined,
       )
+      const approvedTitle = chapterSummary?.title?.trim() || writerOutput.chapterTitle?.trim()
       const approvedOutlineDoc = applyChapterApproval(approveOutlineDoc, input.chapter, wordCount, {
         createIfMissing: true,
         ...(chapterSummary !== undefined ? { summary: chapterSummary } : {}),
+        ...(approvedTitle ? { title: approvedTitle } : {}),
       })
       const summaryWrite = writeApprovedSummariesToOutline(
         approvedOutlineDoc,
@@ -4727,6 +5228,11 @@ export async function runFullChapter(
     bookManager.markRunInFlight(false)
     if (activeRun?.runId === runId) activeRun = null
     abortedRunIds.delete(runId)
+    liveRuns.finish(
+      runId,
+      (errorReported || errorWasAbort) ? 'failed' : 'done',
+      ...(errorReported && !errorWasAbort ? ['chapter run failed'] : []),
+    )
     emitRunEnded(runId, 'chapter', win, terminated)
     unsubscribeLlm()
     unsubscribePhase()
