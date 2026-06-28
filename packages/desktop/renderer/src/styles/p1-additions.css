@@ -3924,7 +3924,20 @@
 }
 
 /* ─── Kanban board (agk- prefix) ─── */
+/* Card-system shell tokens the kanban cards rely on. The v2 mock defined these
+   in its own :root; they are NOT (yet) in the project token layer, so without
+   them --card-radius/-pad/-rail-w fall back to `initial` and the glass cards
+   collapse into flat bordered boxes (the "样式还原差" report). --glass-* already
+   exist project-wide (workshop.css); only the --card-* shell was missing. */
 .agk-board {
+  --card-bg: var(--color-panel);
+  --card-bg-inset: var(--color-panel-muted);
+  --card-border: var(--border-default);
+  --card-radius: var(--r-lg);
+  --card-radius-inline: var(--r-md);
+  --card-shadow: var(--shadow-sm);
+  --card-pad: 14px;
+  --card-rail-w: 3px;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 13px;
