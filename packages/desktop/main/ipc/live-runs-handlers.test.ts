@@ -194,4 +194,25 @@ describe('live-runs handlers', () => {
     registry.upsert(makeRun())
     expect(sendSpy).toHaveBeenCalledWith('event:live-runs-changed', expect.objectContaining({ version: 1 }))
   })
+
+  it('abort on a finished card returns disabled and does not call abortChapterWrite', async () => {
+    const { registry, abortChapterWrite } = setup()
+    registry.upsert(makeRun({ id: 'stale', status: 'done', endedAt: 100 }))
+    registry.upsert(makeRun({ id: 'active', status: 'running' }))
+    const cmdHandler = getHandler('live-runs:command')!
+    const result = (await cmdHandler({}, { runId: 'stale', command: 'abort' })) as LiveRunCommandResult
+    expect(result.kind).toBe('disabled')
+    expect(abortChapterWrite).not.toHaveBeenCalled()
+  })
+
+  it('abort on a running card targets the correct runId via abortChapterWrite', async () => {
+    const { registry, abortChapterWrite } = setup()
+    registry.upsert(makeRun({ id: 'stale', status: 'done', endedAt: 100 }))
+    registry.upsert(makeRun({ id: 'active', status: 'running' }))
+    const cmdHandler = getHandler('live-runs:command')!
+    const result = (await cmdHandler({}, { runId: 'active', command: 'abort' })) as LiveRunCommandResult
+    expect(result.kind).toBe('done')
+    expect(abortChapterWrite).toHaveBeenCalledWith('active')
+    expect(abortChapterWrite).not.toHaveBeenCalledWith('stale')
+  })
 })

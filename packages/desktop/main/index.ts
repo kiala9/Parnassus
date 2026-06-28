@@ -326,7 +326,7 @@ void app.whenReady().then(async () => {
   wirePipelineHandlers({ outlineHandlers, liveRuns: liveRunsRegistry })
   registerLiveRunsHandlers({
     registry: liveRunsRegistry,
-    abortChapterWrite: () => { abortActiveRun() },
+    abortChapterWrite: (runId) => { abortActiveRun(runId) },
     cancelOutliner: (runId, bookId) => outlineHandlers.cancelOutliner({} as never, { runId, bookId }),
     abortGeneratePlan,
     resumeStagedRun: (runId) => resumeStagedRun({ runId }).then(() => undefined),

@@ -1031,8 +1031,9 @@ export function hasPendingContinuityGate(runId: string): boolean {
 
 let pipelineDeps: PipelineHandlerDependencies = {}
 
-export function abortActiveRun(): void {
+export function abortActiveRun(targetRunId?: string): void {
   if (!activeRun) return
+  if (targetRunId !== undefined && activeRun.runId !== targetRunId) return
   activeRun.controller.abort()
   abortedRunIds.add(activeRun.runId)
   const resolver = pendingReviseGates.get(activeRun.runId)

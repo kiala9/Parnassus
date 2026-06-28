@@ -33,6 +33,9 @@ function routeCommand(run: LiveRun, command: LiveRunCommand, deps: LiveRunsHandl
   const { type, id, bookId } = run
 
   if (command === 'abort') {
+    if (run.status !== 'running' && run.status !== 'blocked') {
+      return { kind: 'disabled', reason: `cannot abort a run with status ${run.status}` }
+    }
     switch (type) {
       case 'chapter-write':
         deps.abortChapterWrite(id)
