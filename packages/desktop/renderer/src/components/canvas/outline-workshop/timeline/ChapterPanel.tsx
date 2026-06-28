@@ -5,6 +5,7 @@ import { useWorkshop } from '../workshop-context.js'
 import { BeatEditor } from './BeatEditor.js'
 import { CertificationBar } from './CertificationBar.js'
 import { IconSparkle, IconLock, IconRetry, IconSpinner } from '../../../icons.js'
+import { useLiveRuns } from '../../../../hooks/use-live-runs.js'
 
 type PanelTab = 'outline' | 'pipeline' | 'write'
 
@@ -220,7 +221,22 @@ export function ChapterPanel({
   // survive the panel unmounting (unpin) and remounting — the dispatch
   // closure stays valid after unmount, so the result still lands.
   const gen = state.genByNode.get(node.id)
-  const genBusy = gen?.busy ?? false
+  // T5: generate-plan is a per-book singleton in the LiveRunRegistry. Derive
+  // the authoritative running state from useLiveRuns so the spinner survives
+  // panel unmount/remount and is consistent with the kanban; the local reducer
+  // (gen.busy) still covers the optimistic window before the registry event
+  // lands, and owns the result/error/staleBase detail (not in the registry).
+  const { runs: liveRuns } = useLiveRuns()
+  const bookGenRun = liveRuns.find(
+    (r) => r.type === 'generate-plan' && r.bookId === bookId && r.status === 'running',
+  )
+  const genOnThisNode =
+    bookGenRun?.type === 'generate-plan' && bookGenRun.runningNodeId === node.id
+  // Another chapter in this book is generating: book-singleton ⇒ block this
+  // node's generate button and point it at the in-flight run (dead-control:
+  // disabled + reason, not hidden).
+  const blockedByOtherGen = bookGenRun != null && !genOnThisNode
+  const genBusy = (gen?.busy ?? false) || genOnThisNode
   const genError = gen?.error ?? null
   const staleBase = gen?.staleBase ?? null
 
@@ -510,7 +526,8 @@ export function ChapterPanel({
               <button
                 type="button"
                 className="ow-cert-btn primary ow-plan-gen-btn"
-                disabled={genBusy}
+                disabled={genBusy || blockedByOtherGen}
+                title={blockedByOtherGen ? '本书已有章节正在生成执行计划，请稍候' : undefined}
                 onClick={() => {
                   void runGenerate()
                 }}

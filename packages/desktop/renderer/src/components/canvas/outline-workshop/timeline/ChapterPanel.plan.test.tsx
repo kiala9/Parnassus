@@ -9,6 +9,20 @@ import type {
   OutlineNodePlan,
 } from '@muses/writing-contracts'
 
+// T5: ChapterPanel derives generate-plan busy/book-singleton from useLiveRuns.
+// Mock it so existing tests see no live runs and the book-singleton test can
+// inject a generate-plan run on a different node.
+let mockLiveRuns: Array<Record<string, unknown>> = []
+vi.mock('../../../../hooks/use-live-runs.js', () => ({
+  useLiveRuns: () => ({
+    runs: mockLiveRuns,
+    snapshotVersion: 0,
+    loading: false,
+    refresh: vi.fn(),
+    command: vi.fn(),
+  }),
+}))
+
 type SynopsisShape = OutlineNode['synopsis']
 
 // T6 — execution-plan generation entry in the Pipeline tab:
@@ -107,6 +121,7 @@ let generatePlan: ReturnType<typeof vi.fn>
 let abortGeneratePlan: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
+  mockLiveRuns = []
   generatePlan = vi.fn().mockResolvedValue({ outcome: 'applied', doc: {} })
   abortGeneratePlan = vi.fn().mockResolvedValue({ ok: true })
   ;(window as unknown as { muses: unknown }).muses = {
@@ -292,5 +307,23 @@ describe('ChapterPanel — Pipeline tab plan generation v2 (T5 keep-alive + T7 n
     })
     expect(abortGeneratePlan).toHaveBeenCalledWith({ bookId: 'b1' })
     expect(container.querySelector('.ow-plan-busy')).toBeNull() // GEN_CLEAR cleared busy
+  })
+})
+
+describe('ChapterPanel — generate-plan book singleton (T5 / 验收②)', () => {
+  it('disables the generate button + shows a reason when another chapter in the book is generating', () => {
+    mockLiveRuns = [
+      { type: 'generate-plan', id: 'gp-b1', bookId: 'b1', runningNodeId: 'ch-OTHER', status: 'running', startedAt: 1 },
+    ]
+    const { container } = renderPanel(makeChapter())
+    const btn = findButton(container, '生成执行计划')!
+    expect(btn.disabled).toBe(true)
+    expect(btn.title).toContain('正在生成执行计划')
+  })
+
+  it('leaves the generate button enabled when the book has no generate-plan run', () => {
+    mockLiveRuns = []
+    const { container } = renderPanel(makeChapter())
+    expect(findButton(container, '生成执行计划')!.disabled).toBe(false)
   })
 })
