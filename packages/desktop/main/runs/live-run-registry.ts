@@ -54,9 +54,10 @@ export class LiveRunRegistry {
   }
 
   upsert(run: LiveRun): void {
+    const stored: LiveRun = { ...run } as LiveRun
     this.ver += 1
-    this.runs.set(run.id, run)
-    this.onChange({ version: this.ver, kind: 'upsert', run })
+    this.runs.set(stored.id, stored)
+    this.onChange({ version: this.ver, kind: 'upsert', run: { ...stored } as LiveRun })
   }
 
   patch(id: string, d: Partial<LiveRunBase> & { phase?: string }): void {
@@ -65,7 +66,7 @@ export class LiveRunRegistry {
     const next: LiveRun = { ...cur, ...d } as LiveRun
     this.ver += 1
     this.runs.set(id, next)
-    this.onChange({ version: this.ver, kind: 'upsert', run: next })
+    this.onChange({ version: this.ver, kind: 'upsert', run: { ...next } as LiveRun })
   }
 
   block(id: string, reason: NonNullable<LiveRunBlockReason>): void {
@@ -83,7 +84,7 @@ export class LiveRunRegistry {
     } as LiveRun
     this.ver += 1
     this.runs.set(id, next)
-    this.onChange({ version: this.ver, kind: 'upsert', run: next })
+    this.onChange({ version: this.ver, kind: 'upsert', run: { ...next } as LiveRun })
   }
 
   remove(id: string): void {
@@ -94,7 +95,7 @@ export class LiveRunRegistry {
   }
 
   list(): LiveRunSnapshot {
-    return { snapshotVersion: this.ver, runs: [...this.runs.values()] }
+    return { snapshotVersion: this.ver, runs: [...this.runs.values()].map(r => ({ ...r }) as LiveRun) }
   }
 
   version(): number {

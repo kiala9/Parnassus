@@ -50,4 +50,32 @@ describe('LiveRunRegistry', () => {
     r.remove('r1')
     expect(seen.map(d => d.version)).toEqual([1, 2, 3, 4])
   })
+
+  it('upsert clones the run — mutating the caller object does not change registry state', () => {
+    const r = new LiveRunRegistry(() => {})
+    const input = run()
+    r.upsert(input)
+    ;(input as any).phase = 'caller-mutated'
+    expect((r.list().runs[0] as any).phase).toBeUndefined()
+    expect(r.version()).toBe(1)
+  })
+
+  it('list() returns clones — mutating the returned array elements does not change registry state', () => {
+    const r = new LiveRunRegistry(() => {})
+    r.upsert(run())
+    const snap = r.list()
+    ;(snap.runs[0] as any).phase = 'egress-mutated'
+    expect((r.list().runs[0] as any).phase).toBeUndefined()
+    expect(r.version()).toBe(1)
+  })
+
+  it('onChange delta upsert run is a clone — mutating it does not change registry state', () => {
+    const seen: any[] = []
+    const r = new LiveRunRegistry(d => seen.push(d))
+    r.upsert(run())
+    const emitted = seen[0]
+    ;(emitted.run as any).phase = 'delta-mutated'
+    expect((r.list().runs[0] as any).phase).toBeUndefined()
+    expect(r.version()).toBe(1)
+  })
 })
