@@ -36,6 +36,14 @@ export function RunsKanbanPage({ onClose }: RunsKanbanPageProps) {
     return () => clearInterval(timer)
   }, [])
 
+  // minor#2: a disabled-action lock reflects a run's state at click time (e.g.
+  // retry disabled while no pending resolver exists). Clear locks whenever the
+  // registry updates so a resolved condition re-enables the button instead of
+  // sticking until the page remounts.
+  useEffect(() => {
+    setDisabledActions({})
+  }, [runs])
+
   const getBookTitle = (bookId: string) => {
     if (currentBook && currentBook.bookId === bookId) return currentBook.bookTitle
     const found = recentBooks.find((b) => b.bookId === bookId)

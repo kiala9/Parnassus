@@ -23,6 +23,7 @@ import { useBook } from './hooks/use-book'
 import { useBeginChapter, type RunState } from './hooks/use-begin-chapter'
 import { shouldResetOnDismiss } from './utils/dismiss-policy'
 import { useLiveRunAutoOpen } from './hooks/use-live-run-auto-open'
+import { useLiveRuns } from './hooks/use-live-runs'
 import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useRuns } from './hooks/use-runs'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
@@ -126,10 +127,21 @@ function AppContent() {
         })),
     [currentBook?.bookId, runs],
   )
+  // T5: also reflect the LiveRunRegistry's chapter-write run so the begin-chapter
+  // button and the Agents kanban agree on a single source of truth (additive —
+  // the App-level runState already survives view switches via ship①).
+  const { runs: liveRuns } = useLiveRuns()
+  const liveChapterRunning = liveRuns.some(
+    (r) =>
+      r.type === 'chapter-write' &&
+      r.bookId === currentBook?.bookId &&
+      r.status === 'running',
+  )
   const chapterRunInFlight =
     runState.status === 'running' ||
     runState.status === 'awaiting-revise-decision' ||
-    runState.status === 'aborting'
+    runState.status === 'aborting' ||
+    liveChapterRunning
   const bookbibleRunInFlight = bookbibleState?.status === 'running'
   const runInFlight =
     chapterRunInFlight || bookbibleRunInFlight
