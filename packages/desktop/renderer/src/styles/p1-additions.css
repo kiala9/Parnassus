@@ -93,50 +93,6 @@
   gap: 14px;
   animation: popover-in 200ms var(--ease-out);
 }
-.prd-header{display:flex;align-items:center;justify-content:space-between;padding:0 0 4px;border-bottom:none}
-.prd-title{display:inline-flex;align-items:baseline;gap:8px}
-.prd-chapter{font:600 13px var(--font-mono);color:var(--brand);letter-spacing:.04em}
-.prd-duration{font:400 11px var(--font-mono);color:var(--text-3)}
-.prd-header-actions{display:inline-flex;gap:2px}
-.prd-abort,.prd-dismiss{display:flex;align-items:center;justify-content:center;background:transparent;border:none;border-radius:var(--r-sm);color:var(--text-3);cursor:pointer}
-.prd-dismiss{width:22px;height:22px}
-.prd-abort{gap:4px;padding:2px 8px;height:22px;font-size:12px;line-height:1}
-.prd-abort-label{font-size:12px;line-height:1}
-.prd-abort:hover{background:var(--close-hover-bg);color:var(--close-hover-color)}
-.prd-dismiss:hover{background:var(--surface-hover);color:var(--text-1)}
-.prd-phases{list-style:none;margin:0;padding:10px 14px;display:flex;flex-direction:column;gap:3px;max-height:200px;overflow-y:auto;border-bottom:1px solid var(--border-subtle)}
-.prd-phase{display:flex;align-items:center;gap:8px;font:400 11px var(--font-sans);color:var(--text-4)}
-.prd-phase-done{color:var(--text-3)}
-.prd-phase-current{color:var(--brand);font-weight:500}
-.prd-phase-icon{width:14px;height:14px;display:flex;align-items:center;justify-content:center;color:inherit;flex-shrink:0}
-.prd-phase-done .prd-phase-icon{color:#65a30d}
-.prd-phase-dot{width:7px;height:7px;border-radius:50%;background:var(--brand);box-shadow:0 0 0 3px var(--brand-soft);animation:pulse 1.4s ease infinite}
-.prd-phase-pending{width:6px;height:6px;border-radius:50%;border:1.5px solid var(--text-4)}
-.prd-counters{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px 14px;border-bottom:1px solid var(--border-subtle);margin:0}
-.prd-counters > div{display:flex;flex-direction:column}
-.prd-counters dt{font:500 9.5px var(--font-sans);color:var(--text-4);text-transform:uppercase;letter-spacing:.06em}
-.prd-counters dd{font:500 13px var(--font-mono);color:var(--text-1);margin:1px 0 0}
-.prd-revise-gate{padding:11px 14px;border-bottom:1px solid var(--border-subtle);background:var(--brand-soft)}
-.prd-revise-title{font:600 12px var(--font-sans);color:var(--brand);margin:0 0 7px}
-.prd-revise-modules{list-style:none;padding:0;margin:0 0 8px;display:flex;flex-direction:column;gap:3px}
-.prd-revise-modules li{display:flex;justify-content:space-between;align-items:center;font:400 11px var(--font-mono)}
-.prd-mod-ok{color:#65a30d}
-.prd-mod-fail{color:#fca5a5}
-.prd-revise-issues{margin:0 0 10px;padding:6px 12px;background:var(--surface-hover-subtle);border-radius:var(--r-sm);list-style:disc;font:400 11px/1.5 var(--font-sans);color:var(--text-2)}
-.prd-revise-issues li{margin-left:6px}
-.prd-revise-actions{display:flex;gap:6px;justify-content:flex-end}
-.prd-revise-skip,.prd-revise-run{height:28px;padding:0 12px;border-radius:var(--r-sm);font:500 11.5px var(--font-sans);cursor:pointer}
-.prd-revise-skip{background:transparent;border:1px solid var(--border-default);color:var(--text-2)}
-.prd-revise-skip:hover{background:var(--surface-hover);color:var(--text-1)}
-.prd-revise-run{background:var(--brand);color:#fff;border:none;box-shadow:0 1px 2px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.15)}
-.prd-revise-run:hover{background:var(--brand-hover)}
-.prd-tail{padding:8px 14px;font-family:var(--font-mono);max-height:88px;overflow-y:auto}
-.prd-tail-empty{color:var(--text-4);font-size:10px}
-.prd-tail-line{font:400 10.5px/1.55 var(--font-mono);color:var(--text-3)}
-.prd-staged{display:flex;flex-direction:column;gap:3px;padding:9px 14px;background:var(--brand-soft);border:1px solid var(--brand-border);border-radius:var(--r-sm);font:400 11.5px/1.5 var(--font-sans);color:var(--text-2)}
-.prd-staged strong{font:600 12px var(--font-sans);color:var(--brand)}
-.prd-error{padding:9px 14px;background:rgba(252,165,165,.12);border-top:1px solid rgba(252,165,165,.3);font:400 11.5px/1.5 var(--font-sans);color:#fca5a5}
-.prd-error-retriable{color:var(--brand);margin-left:4px}
 
 /* ── P3-1 Architect Workshop ──────────────────────────────────── */
 .aw-workshop{
@@ -508,62 +464,6 @@
 .aw-rules-md strong{color:var(--text-1);font-weight:600}
 .aw-rules-md em{color:var(--text-2)}
 .aw-rules-md code{font:500 11.5px var(--font-mono);background:var(--surface-hover);padding:1px 5px;border-radius:var(--r-xs)}
-.aw-audit-panel{
-  position:relative;
-  background:transparent;
-  border:1px solid var(--glass-border);border-radius:var(--r-lg);
-  overflow:hidden;
-  display:flex;flex-direction:column;
-  margin:0 20px 16px;
-  box-shadow:var(--glass-shadow),
-    inset 0 1px 0 var(--glass-hi),inset 0 -1px 0 var(--glass-lo);
-}
-.aw-audit-panel::before{
-  content:'';position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;
-  background:var(--glass-bg);
-  -webkit-backdrop-filter:blur(28px) saturate(1.8);backdrop-filter:blur(28px) saturate(1.8);
-}
-.aw-audit-pending{
-  padding:14px 16px;color:var(--text-4);font:400 12.5px var(--font-sans);
-  text-align:center;border:1px dashed var(--border);border-radius:var(--r-sm);
-  background:var(--color-app);
-  display:flex;flex-direction:column;align-items:center;gap:10px;
-}
-.aw-audit-pending p{margin:0}
-.aw-audit-retry-btn{margin-top:2px}
-.aw-audit-overall{
-  padding:10px 14px;border-radius:var(--r-md);
-  font:600 13px var(--font-sans);
-  display:flex;align-items:center;justify-content:space-between;gap:8px;
-}
-.aw-audit-pass{background:rgba(16,185,129,0.16);color:#86efac;border:1px solid rgba(16,185,129,0.32)}
-.aw-audit-fail{background:rgba(249,115,22,0.16);color:#fdba74;border:1px solid rgba(249,115,22,0.32)}
-.aw-audit-overall-verdict{display:inline-flex;align-items:center;gap:4px;font:600 12.5px var(--font-sans)}
-.aw-audit-summary{
-  font:400 13px/1.7 var(--font-sans);color:var(--text-2);
-  margin:0;
-}
-.aw-audit-dims{display:flex;flex-direction:column;gap:10px}
-.aw-dim{
-  padding:14px 18px;border-radius:var(--r-md);
-  border:1px solid var(--glass-border-dim);border-left:3px solid var(--glass-border-dim);
-  background:var(--glass-bg-inset);
-}
-.aw-dim-red{border-left-color:#ef4444}
-.aw-dim-yellow{border-left-color:#f97316}
-.aw-dim-green{border-left-color:#10b981}
-.aw-dim-header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;gap:8px}
-.aw-dim-name{font:600 14px var(--font-sans);color:var(--text-1);min-width:0;flex:1}
-.aw-dim-subtitle{display:block;font:400 12px/1.5 var(--font-sans);color:var(--text-4);margin-top:2px;font-weight:400}
-.aw-dim-score{
-  font:600 22px var(--font-mono);flex-shrink:0;
-  min-width:32px;text-align:right;
-  color:var(--text-3);
-}
-.aw-dim-score-red{color:#ef4444}
-.aw-dim-score-yellow{color:#f97316}
-.aw-dim-score-green{color:#10b981}
-.aw-dim-feedback{font:400 12px/1.6 var(--font-sans);color:var(--text-2)}
 
 .aw-actions{
   display:flex;gap:8px;align-items:center;
@@ -691,26 +591,6 @@
 }
 
 /* ── Phase 2: Audit panel improvements ── */
-.aw-dim-header{
-  display:flex;align-items:flex-start;gap:8px;
-  width:100%;padding:0;margin-bottom:0;
-  background:transparent;border:none;
-  cursor:pointer;color:inherit;font:inherit;text-align:left;
-}
-.aw-dim-header[aria-expanded="true"]{margin-bottom:6px}
-.aw-dim-toggle{display:inline-flex;align-items:center;color:var(--text-4);flex-shrink:0}
-.aw-dim-bar-track{
-  flex:1;height:4px;margin-top:6px;
-  background:var(--surface-hover);border-radius:2px;
-  overflow:hidden;min-width:40px;
-}
-.aw-dim-bar-fill{
-  height:100%;border-radius:2px;
-  transition:width .3s var(--ease);
-}
-.aw-dim-bar-red{background:#ef4444}
-.aw-dim-bar-yellow{background:#f97316}
-.aw-dim-bar-green{background:#10b981}
 
 /* ── Phase 2: Bootstrap error recovery ── */
 .aw-bootstrap-error{
@@ -727,59 +607,8 @@
 
 /* ─── P2-8: Reaudit harness UI ──────────────────────────────────────── */
 
-.aw-diff-stats-card{
-  display:flex;flex-direction:column;gap:8px;
-  margin-bottom:12px;padding:10px 12px;
-  border:1px solid var(--border-subtle);border-radius:var(--r-md);
-  background:var(--color-panel-muted);
-}
-.aw-diff-stats-header{
-  display:flex;align-items:center;gap:6px;
-  font-size:12px;font-weight:600;color:var(--text-2);
-}
-.aw-diff-stats-body{display:flex;flex-direction:column;gap:8px}
-.aw-diff-stats-fields{display:flex;flex-wrap:wrap;gap:6px}
-.aw-diff-stats-empty{color:var(--text-4);font-size:12px;font-style:italic}
-.aw-diff-stats-field-chip{
-  padding:3px 8px;
-  border:1px solid var(--border);border-radius:var(--r-xs);
-  font-size:12px;font-variant-numeric:tabular-nums;
-  color:var(--text-2);background:var(--color-panel);
-}
-.aw-diff-stats-added{color:#10b981}
-.aw-diff-stats-removed{color:#f97316}
-.aw-diff-stats-verdict-pass,
-.aw-diff-stats-verdict-fail{
-  padding:6px 10px;border-radius:var(--r-xs);
-  font-size:12px;font-weight:500;
-}
-.aw-diff-stats-verdict-pass{background:rgba(16,185,129,.1);color:#10b981}
-.aw-diff-stats-verdict-fail{background:rgba(249,115,22,.1);color:#f97316}
 
 /* Revision relevance card — independent supplementary panel below main audit */
-.aw-relevance-card{
-  margin-top:12px;padding:10px 12px;
-  border:1px solid var(--border-subtle);border-radius:var(--r-md);
-  background:var(--color-panel-muted);
-  display:flex;flex-direction:column;gap:8px;
-}
-.aw-relevance-pass{border-left:3px solid #10b981}
-.aw-relevance-fail{border-left:3px solid #f97316}
-.aw-relevance-header{
-  display:flex;align-items:center;gap:6px;
-  font-size:12px;font-weight:600;color:var(--text-2);
-}
-.aw-relevance-body{
-  display:flex;flex-wrap:wrap;gap:6px;
-  align-items:baseline;font-size:13px;
-}
-.aw-relevance-verdict{
-  display:inline-flex;align-items:center;gap:4px;
-  font-weight:600;
-}
-.aw-relevance-pass .aw-relevance-verdict{color:#10b981}
-.aw-relevance-fail .aw-relevance-verdict{color:#f97316}
-.aw-relevance-rationale{color:var(--text-2)}
 
 /* Hold-to-confirm force finalize — visually-disabled but pointer-events: auto */
 .aw-btn-final-hold{
@@ -1396,42 +1225,6 @@
 }
 
 /* P3-2-1: Bookbible view in PipelineRunDrawer */
-.pipeline-run-drawer-bookbible .prd-bb-label {
-  font-weight: 500;
-  color: var(--text-1);
-}
-.prd-bb-draft {
-  color: var(--text-3);
-  font-size: 12px;
-  margin-left: 4px;
-}
-.prd-bb-stages {
-  list-style: none;
-  margin: 8px 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.prd-bb-stage {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text-3);
-}
-.prd-bb-stage-current {
-  color: var(--text-1);
-}
-.prd-bb-stage-done {
-  color: var(--text-2);
-}
-.prd-bb-stage-icon {
-  width: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
 
 /* ─────────────────────────────────────────────────────────────
  * P4-1 Settings modal + Providers page (lifted from
@@ -1964,80 +1757,9 @@
 }
 
 /* ── ReviseGate issue chips (level-colored) ──────────────────── */
-.rev-issue {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-}
-.rev-issue-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font: 600 9.5px var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: .04em;
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-.rev-issue-info  .rev-issue-chip { background: rgba(122, 166, 208, .14); color: #7aa6d0; }
-.rev-issue-warn  .rev-issue-chip { background: rgba(249, 115, 22, .14);  color: #f97316; }
-.rev-issue-error .rev-issue-chip { background: rgba(239, 68, 68, .14);   color: #ef4444; }
 
-.rev-comments-link {
-  display: inline-flex;
-  width: fit-content;
-  color: var(--brand);
-  font: 600 11px var(--font-sans);
-  text-decoration: none;
-}
-.rev-comments-link:hover {
-  color: var(--brand-hover);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.rev-comments-link:focus-visible {
-  outline: 1px solid var(--brand-border);
-  outline-offset: 3px;
-  border-radius: 3px;
-}
 
 /* ── ErrorBlock collapsible (long zod dumps etc.) ──────────────── */
-.prd-error-collapsible details {
-  margin: 0;
-}
-.prd-error-collapsible summary {
-  cursor: pointer;
-  list-style: none;
-  display: block;
-}
-.prd-error-collapsible summary::-webkit-details-marker {
-  display: none;
-}
-.prd-error-collapsible summary::before {
-  content: '▸';
-  display: inline-block;
-  margin-right: 6px;
-  font-size: 9px;
-  color: #fca5a5;
-  opacity: .8;
-  transition: transform 120ms;
-}
-.prd-error-collapsible details[open] summary::before {
-  transform: rotate(90deg);
-}
-.prd-error-full {
-  margin: 8px 0 0;
-  padding: 8px 10px;
-  background: rgba(0,0,0,.22);
-  border-radius: 4px;
-  font: 400 10.5px/1.55 var(--font-mono);
-  color: #fca5a5;
-  max-height: 280px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
 
 /* ─────────────────────────────────────────────────────────────
  * P4-3 Settings Prompts page — master-detail with 3-group list,
@@ -2933,203 +2655,21 @@
 .rt-modal-footer-right{display:flex;gap:8px}
 
 /* ── MarkerIssueCard (P-AW marker annotations) ──────────────────── */
-.aw-marker-card{
-  position:relative;
-  display:flex;flex-direction:column;gap:8px;
-  margin:8px 0;padding:10px 12px;
-  background:var(--surface-1);
-  border:1px solid var(--border);border-left-width:3px;
-  border-radius:var(--r-md);
-  font:400 12.5px var(--font-sans);color:var(--text-2);
-  transition:border-color var(--t-fast) var(--ease),background var(--t-fast) var(--ease);
-}
-.aw-marker-card.aw-marker-sev-block{border-left-color:var(--accent-red)}
-.aw-marker-card.aw-marker-sev-warn{border-left-color:var(--accent-amber)}
-.aw-marker-card.aw-marker-sev-info{border-left-color:var(--accent-blue)}
-.aw-marker-card.aw-marker-inert{opacity:.55}
-.aw-marker-card.aw-marker-has-stream{background:var(--surface-hover)}
 
-.aw-marker-head{
-  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
-}
-.aw-marker-badge{
-  display:inline-flex;align-items:center;gap:4px;
-  padding:2px 7px;border-radius:var(--r-pill);
-  font:600 10.5px var(--font-sans);letter-spacing:.02em;
-}
-.aw-marker-badge.aw-marker-sev-block{
-  background:rgba(239,68,68,.16);color:var(--accent-red);
-}
-.aw-marker-badge.aw-marker-sev-warn{
-  background:rgba(245,158,11,.16);color:var(--accent-amber);
-}
-.aw-marker-badge.aw-marker-sev-info{
-  background:rgba(59,130,246,.16);color:var(--accent-blue);
-}
-.aw-marker-dim{
-  flex:1;
-  font:500 11.5px var(--font-sans);color:var(--text-3);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-}
-.aw-marker-section-tag{
-  padding:1px 6px;border-radius:var(--r-sm);
-  background:var(--surface-hover-strong);color:var(--text-3);
-  font:500 10.5px var(--font-mono);
-}
 
-.aw-marker-desc{
-  margin:0;
-  font:400 12.5px var(--font-sans);color:var(--text-2);line-height:1.5;
-}
 
-.aw-marker-sugg-toggle{
-  display:inline-flex;align-items:center;gap:4px;
-  padding:0;background:transparent;border:0;cursor:pointer;
-  font:500 11.5px var(--font-sans);color:var(--text-3);
-}
-.aw-marker-sugg-toggle:hover{color:var(--brand)}
-.aw-marker-sugg{
-  margin:0;padding:6px 10px;
-  background:var(--surface-hover);border-radius:var(--r-sm);
-  font:400 12px var(--font-sans);color:var(--text-2);line-height:1.5;
-}
 
-.aw-marker-actions{
-  display:flex;gap:6px;flex-wrap:wrap;
-}
-.aw-marker-actions-stream{
-  border-top:1px dashed var(--border);
-  padding-top:8px;
-}
-.aw-marker-btn{
-  display:inline-flex;align-items:center;gap:4px;
-  padding:4px 10px;
-  background:var(--surface-1);
-  border:1px solid var(--border);border-radius:var(--r-sm);
-  font:500 11.5px var(--font-sans);color:var(--text-2);
-  cursor:pointer;
-  transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease);
-}
-.aw-marker-btn:hover:not(:disabled){
-  background:var(--surface-hover);color:var(--text-1);border-color:var(--border-default);
-}
-.aw-marker-btn:disabled{opacity:.5;cursor:not-allowed}
-.aw-marker-btn-primary{
-  background:var(--brand-soft);color:var(--brand);border-color:var(--brand-border);
-}
-.aw-marker-btn-primary:hover:not(:disabled){
-  background:var(--brand-soft-hover,var(--brand-soft));color:var(--brand);
-}
-.aw-marker-btn-accept{
-  background:rgba(16,185,129,.16);color:#10b981;border-color:rgba(16,185,129,.3);
-}
-.aw-marker-btn-accept:hover:not(:disabled){
-  background:rgba(16,185,129,.24);color:#10b981;
-}
 
-.aw-marker-prompt{
-  display:flex;flex-direction:column;gap:6px;
-  padding:8px;background:var(--surface-hover);
-  border-radius:var(--r-sm);
-}
-.aw-marker-prompt-input{
-  width:100%;resize:vertical;min-height:48px;
-  padding:6px 8px;
-  background:var(--surface-1);
-  border:1px solid var(--border);border-radius:var(--r-sm);
-  font:400 12.5px var(--font-sans);color:var(--text-1);
-  outline:none;
-}
-.aw-marker-prompt-input:focus{border-color:var(--brand)}
-.aw-marker-prompt-actions{
-  display:flex;justify-content:flex-end;gap:6px;
-}
 
-.aw-marker-stream{
-  padding:8px 10px;
-  background:var(--surface-1);
-  border:1px solid var(--border);border-radius:var(--r-sm);
-  font:400 12.5px var(--font-mono);line-height:1.55;
-  word-wrap:break-word;
-}
-.aw-marker-stream-old{
-  text-decoration:line-through;
-  color:var(--text-4);
-  opacity:.7;
-}
-.aw-marker-stream-old::after{content:' '}
-.aw-marker-stream-new{
-  color:var(--text-1);
-  background:linear-gradient(180deg,transparent 60%,rgba(99,102,241,.18) 60%);
-}
-.aw-marker-stream-cursor{
-  display:inline-block;width:2px;height:1em;
-  background:var(--brand);
-  vertical-align:text-bottom;margin-left:2px;
-  animation:aw-marker-cursor-blink 1s steps(2,start) infinite;
-}
 @keyframes aw-marker-cursor-blink{
   to{visibility:hidden}
 }
-.aw-marker-stream-error{
-  display:block;margin-top:4px;
-  color:var(--accent-red);
-  font:500 11.5px var(--font-sans);
-}
 
-.aw-marker-status{
-  display:inline-flex;align-items:center;gap:3px;
-  font:500 11px var(--font-sans);
-}
-.aw-marker-status-accepted{color:#10b981}
-.aw-marker-status-dismissed{color:var(--text-4)}
 
 /* ── Compact variant (used in AuditPanel) ──────────────────────── */
-.aw-marker-card-compact{
-  display:flex;align-items:center;gap:8px;
-  width:100%;
-  padding:6px 10px;
-  background:var(--surface-1);
-  border:1px solid var(--border);border-left-width:3px;
-  border-radius:var(--r-sm);
-  font:400 12px var(--font-sans);color:var(--text-2);
-  cursor:pointer;text-align:left;
-  transition:background var(--t-fast) var(--ease);
-}
-.aw-marker-card-compact:hover:not(:disabled){
-  background:var(--surface-hover);color:var(--text-1);
-}
-.aw-marker-card-compact:disabled{opacity:.5;cursor:not-allowed}
-.aw-marker-card-compact.aw-marker-sev-block{border-left-color:var(--accent-red)}
-.aw-marker-card-compact.aw-marker-sev-warn{border-left-color:var(--accent-amber)}
-.aw-marker-card-compact.aw-marker-sev-info{border-left-color:var(--accent-blue)}
-.aw-marker-card-compact.aw-marker-inert{opacity:.55}
 
-.aw-marker-dot{
-  display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0;
-}
-.aw-marker-dot.aw-marker-sev-block{background:var(--accent-red)}
-.aw-marker-dot.aw-marker-sev-warn{background:var(--accent-amber)}
-.aw-marker-dot.aw-marker-sev-info{background:var(--accent-blue)}
 
-.aw-marker-compact-desc{
-  flex:1;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-}
 
-.aw-marker-check{
-  display:inline-flex;align-items:center;justify-content:center;
-  width:14px;height:14px;flex-shrink:0;
-  background:var(--surface-1);
-  border:1px solid var(--border-default);border-radius:3px;
-  color:var(--brand);
-  cursor:pointer;
-}
-.aw-marker-check.is-checked{
-  background:var(--brand);
-  border-color:var(--brand);
-  color:#fff;
-}
 
 /* ── SectionPanel annotation mode (Task 10) ──────────────────── */
 .aw-section-issue-count{
@@ -3167,34 +2707,7 @@
 .aw-cm-issue-card-slot{margin:4px 0}
 
 /* ── AuditPanel dimension-grouped issues + batch (Task 11) ──── */
-.aw-dim-issue-count{
-  display:inline-flex;align-items:center;justify-content:center;
-  min-width:18px;height:18px;padding:0 6px;margin-left:auto;margin-right:6px;
-  background:var(--surface-hover-strong);color:var(--text-2);
-  border-radius:var(--r-pill);
-  font:600 10.5px var(--font-sans);
-}
-.aw-dim-issues{
-  display:flex;flex-direction:column;gap:4px;
-  padding:8px 10px 10px 28px;
-}
 
-.aw-marker-batch-bar{
-  position:sticky;bottom:0;
-  display:flex;align-items:center;gap:8px;
-  margin-top:12px;padding:10px 12px;
-  background:var(--surface-1);
-  border:1px solid var(--border);border-radius:var(--r-md);
-  box-shadow:0 -2px 8px rgba(0,0,0,.18);
-}
-.aw-marker-batch-bar-active{
-  border-color:var(--brand-border);
-  background:var(--brand-soft);
-}
-.aw-marker-batch-status{
-  flex:1;display:inline-flex;align-items:center;gap:8px;
-  font:500 12px var(--font-sans);color:var(--text-2);
-}
 
 /* ── DraftStrip working-dot + Version Popover (Task 12) ────────── */
 .aw-chip-working-dot{
@@ -3364,220 +2877,23 @@
 }
 
 /* ── BATCH 1 fixes (zulu deep review) — glass card overrides ─── */
-.aw-audit-panel{
-  min-height:0;
-}
-.aw-audit-body{
-  position:relative;z-index:1;
-  flex:1;min-height:0;
-  overflow-y:auto;
-  display:flex;flex-direction:column;gap:14px;
-  padding:16px 24px 20px;
-}
-.aw-audit-overall{
-  position:relative;z-index:2;
-  display:flex;align-items:center;justify-content:space-between;gap:8px;
-  padding:16px 24px;
-  font:600 14px var(--font-sans);
-  border:none;border-radius:0;
-  background:var(--glass-bg-head);
-  -webkit-backdrop-filter:blur(22px) saturate(1.6);backdrop-filter:blur(22px) saturate(1.6);
-  border-bottom:1px solid var(--glass-border);
-}
-.aw-audit-overall.aw-audit-pass{
-  background:var(--glass-bg-head);color:#86efac;
-}
-.aw-audit-overall.aw-audit-fail{
-  background:var(--glass-bg-head);color:#fdba74;
-}
-.aw-audit-overall-label{
-  font:700 15px var(--font-sans);
-  color:var(--text-1);
-}
-.aw-audit-overall-verdict{
-  display:inline-flex;align-items:center;gap:5px;
-  font:600 12.5px var(--font-sans);
-}
 
 /* UX1: pending state — readable text colour + sane row layout */
-.aw-audit-pending p{
-  display:inline-flex;align-items:center;gap:6px;
-  margin:0;
-  color:var(--text-3);font:500 13px var(--font-sans);
-}
 
 /* ── Manual marker trigger (AuditPanel) ────────────────────────── */
-.aw-marker-section{
-  position:relative;
-  border-top:1px solid var(--border-subtle);
-  padding:12px 0 4px;
-  margin-top:8px;
-  display:flex;flex-direction:column;gap:8px;
-}
-.aw-marker-section-head{
-  display:flex;align-items:center;justify-content:space-between;gap:8px;
-}
-.aw-marker-section-title{
-  font:600 12.5px var(--font-sans);
-  color:var(--text-3);
-}
-.aw-marker-section-subtitle{
-  font:400 12px var(--font-sans);
-  color:var(--text-4);
-  line-height:1.5;
-}
-.aw-marker-section-footnote{
-  font:400 11.5px var(--font-sans);
-  color:var(--text-4);
-}
 
-.aw-marker-btn-action{
-  font:500 11.5px var(--font-sans);
-  padding:4px 10px;
-}
-.aw-marker-btn-subtle{
-  background:transparent;
-  color:var(--text-3);
-  border:1px solid var(--border);
-}
-.aw-marker-btn-subtle:hover:not(:disabled){
-  background:var(--surface-hover);
-  color:var(--text-2);
-}
-.aw-marker-btn-danger{
-  background:rgba(239,68,68,.10);
-  color:#fda4a4;
-  border:1px solid rgba(239,68,68,.25);
-}
-.aw-marker-btn-danger:hover:not(:disabled){
-  background:rgba(239,68,68,.16);
-  color:#fda4a4;
-  border-color:rgba(239,68,68,.35);
-}
 
 /* Brand-coloured spinner used inside the marker section */
-.aw-marker-spinner{
-  width:12px;height:12px;
-  border:2px solid var(--brand-soft,rgba(225,112,104,.18));
-  border-top-color:var(--brand,#e17068);
-  border-radius:50%;
-  display:inline-block;
-  animation:aw-marker-spin .8s linear infinite;
-}
 @keyframes aw-marker-spin{ to { transform:rotate(360deg); } }
 
-.aw-marker-status-msg{
-  display:inline-flex;align-items:center;gap:6px;
-  font:500 12px var(--font-sans);
-  padding:4px 0;
-}
-.aw-marker-status-running{ color:var(--brand,#e17068); }
-.aw-marker-status-done{ color:#10b981; }
-.aw-marker-status-failed{ color:#fda4a4; }
 
-.aw-marker-progress-bar{
-  height:3px;
-  background:rgba(255,255,255,.06);
-  border-radius:2px;
-  overflow:hidden;
-}
-.aw-marker-progress-indet{
-  height:100%;width:40%;
-  background:linear-gradient(90deg, transparent, var(--brand,#e17068), transparent);
-  animation:aw-marker-shimmer 1.5s ease-in-out infinite;
-}
 @keyframes aw-marker-shimmer{
   0%{ transform:translateX(-100%); }
   100%{ transform:translateX(200%); }
 }
 
-.aw-marker-issue-counts{
-  display:flex;flex-wrap:wrap;gap:6px;
-  margin-top:2px;
-}
-.aw-marker-issue-tag{
-  display:inline-flex;align-items:center;gap:4px;
-  padding:2px 7px;
-  border-radius:var(--r-sm);
-  font:500 11px var(--font-sans);
-}
-.aw-marker-issue-dot{
-  width:6px;height:6px;border-radius:50%;
-  display:inline-block;
-  background:currentColor;
-}
-.aw-marker-issue-tag-block{
-  background:rgba(239,68,68,.14);
-  color:#fda4a4;
-}
-.aw-marker-issue-tag-warn{
-  background:rgba(245,158,11,.14);
-  color:#fcd9a8;
-}
-.aw-marker-issue-tag-info{
-  background:rgba(59,130,246,.14);
-  color:#93c5fd;
-}
 
 /* ── Working-draft progress card (AuditPanel) ──────────────────── */
-.aw-working-diff{
-  display:flex;flex-direction:column;gap:8px;
-  padding:10px 12px;
-  border:1px solid var(--border-subtle);border-radius:var(--r-sm);
-  background:var(--surface-hover);
-}
-.aw-working-diff-pass{
-  border-color:rgba(16,185,129,.25);
-  background:rgba(16,185,129,.06);
-}
-.aw-working-diff-head{
-  display:inline-flex;align-items:center;gap:5px;
-  font:600 11.5px var(--font-sans);
-  color:var(--text-3);
-}
-.aw-working-diff-fields{
-  display:flex;flex-wrap:wrap;gap:4px;
-}
-.aw-working-diff-chip{
-  display:inline-flex;align-items:center;gap:5px;
-  padding:2px 7px;
-  border-radius:var(--r-sm);
-  background:var(--surface-hover-strong);
-  font:500 11px var(--font-sans);color:var(--text-2);
-}
-.aw-working-diff-chip-field{
-  color:var(--text-2);font-weight:500;
-}
-.aw-working-diff-added{
-  color:#10b981;font:600 11px var(--font-mono);
-}
-.aw-working-diff-removed{
-  color:#fda4a4;font:600 11px var(--font-mono);
-}
-.aw-working-diff-verdict{
-  display:flex;align-items:center;gap:8px;
-  font:500 11.5px var(--font-sans);
-  color:var(--text-3);
-}
-.aw-working-diff-pass .aw-working-diff-verdict{
-  color:#10b981;
-}
-.aw-working-diff-bar{
-  position:relative;
-  flex:1;min-width:60px;max-width:120px;
-  height:3px;
-  background:var(--surface-hover-strong);
-  border-radius:2px;overflow:hidden;
-}
-.aw-working-diff-bar-fill{
-  display:block;height:100%;
-  background:var(--brand);
-  border-radius:2px;
-  transition:width .25s var(--ease);
-}
-.aw-working-diff-reason{
-  color:var(--text-4);font:400 11px var(--font-sans);
-}
 
 /* ── U5: screen-reader-only utility for aria-live status announcements ── */
 .aw-sr-only{
@@ -3922,3 +3238,6 @@
   background:color-mix(in srgb, var(--brand) 12%, transparent);
   box-shadow:inset 0 0 0 1px var(--brand);
 }
+
+
+/* engaged-card rules moved to engaged-cards.css */

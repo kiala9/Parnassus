@@ -877,92 +877,13 @@
 .ow-ch-card.ow-rv-stale     { border-left: 2.5px solid var(--ow-status-warning, #e89a3c); }
 
 /* ── BeatEditor ── */
-.ow-beat-list {
-  display: grid;
-  gap: 6px;
-}
-.ow-beat-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: var(--r-sm);
-  background: var(--surface-hover-subtle);
-  border: 1px solid transparent;
-  transition: border-color var(--t-fast);
-}
-.ow-beat-row:hover { border-color: var(--border); }
 @media (prefers-reduced-motion: reduce) {
   .ow-beat-row { transition: none; }
 }
 
-.ow-beat-kind {
-  font: 600 9px/1 var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  padding: 3px 6px;
-  border-radius: var(--r-xs);
-  background: var(--surface-hover-strong);
-  color: var(--text-3);
-  white-space: nowrap;
-  margin-top: 2px;
-  cursor: pointer;
-  border: none;
-  appearance: none;
-  -webkit-appearance: none;
-}
-.ow-beat-kind.required {
-  background: var(--brand-soft);
-  color: var(--brand);
-}
 
-.ow-beat-text {
-  flex: 1;
-  min-width: 0;
-  font: 400 13px/1.6 var(--font-sans);
-  color: var(--text-2);
-  background: transparent;
-  border: none;
-  outline: none;
-  resize: none;
-  padding: 0;
-  font-family: inherit;
-  /* Wrap long beats onto multiple lines instead of clipping to one
-     scrollable row; the textarea auto-grows via autoSizeTextarea. */
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  overflow: hidden;
-  display: block;
-}
-.ow-beat-text:focus { color: var(--text-1); }
-.ow-beat-text::placeholder { color: var(--text-4); }
 
-.ow-beat-required-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font: 400 10px/1 var(--font-sans);
-  color: var(--text-4);
-  cursor: pointer;
-  white-space: nowrap;
-  margin-top: 2px;
-}
 
-.ow-beat-add {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border: 1px dashed var(--border);
-  border-radius: var(--r-sm);
-  color: var(--text-4);
-  font: 400 11px/1 var(--font-sans);
-  cursor: pointer;
-  background: transparent;
-  width: 100%;
-}
-.ow-beat-add:hover { border-color: var(--text-4); color: var(--text-3); }
 
 /* ── CertificationBar ── */
 .ow-cert-bar {
@@ -2019,56 +1940,10 @@ button.ow-ai-spinner:hover {
 .ow-kb-add:hover { border-color: var(--text-3); color: var(--text-3); }
 
 /* ── SeedPanel (Cold Start) ── */
-.ow-seed-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  width: 420px;
-  max-width: 90vw;
-  margin: auto;
-  padding: 24px;
-  background: var(--color-panel);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-md);
-}
 
-.ow-seed-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
 
-.ow-seed-label {
-  font: 500 13px/1 var(--font-sans);
-  color: var(--text-2);
-}
 
-.ow-seed-input, .ow-seed-select, .ow-seed-textarea {
-  width: 100%;
-  background: var(--surface-hover-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  color: var(--text-1);
-  padding: 8px 12px;
-  font: 400 13px/1.5 var(--font-sans);
-  transition: border-color var(--t-fast) var(--ease);
-}
-.ow-seed-input:focus, .ow-seed-select:focus, .ow-seed-textarea:focus {
-  border-color: var(--brand);
-  outline: none;
-}
-.ow-seed-textarea {
-  resize: vertical;
-  min-height: 80px;
-}
 
-.ow-seed-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 8px;
-}
 
 /* ── StagedReviewPanel ── */
 /* C: full-height right drawer anchored to the canvas (.ow-view-deck), below
@@ -2443,3 +2318,6 @@ button.ow-ai-spinner:hover {
   border-color: color-mix(in srgb, var(--accent-red) 45%, var(--brand-border));
   background: color-mix(in srgb, var(--accent-red) 14%, var(--color-panel));
 }
+
+
+/* engaged-card rules moved to engaged-cards.css */
