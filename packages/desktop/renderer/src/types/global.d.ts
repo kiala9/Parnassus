@@ -29,6 +29,9 @@ import type {
   CodexChangedEvent,
   CodexHistoryRef,
   CodexIntegrityReport,
+  // ── live-runs contract (Agents Kanban)
+  LiveRun,
+  LiveRunCommand,
 } from '../../../shared/ipc-contract'
 import type {
   ChatMessageMetadata,
@@ -201,6 +204,11 @@ declare global {
       runs: {
         list: () => Promise<IpcResponse['runs:list']>
         read: (runId: string) => Promise<IpcResponse['runs:read']>
+      }
+      liveRuns: {
+        list: () => Promise<IpcResponse['live-runs:list']>
+        command: (runId: string, command: LiveRunCommand) => Promise<IpcResponse['live-runs:command']>
+        onChanged: (cb: (payload: RendererEvents['event:live-runs-changed']) => void) => () => void
       }
       drafts: {
         readAttempt: (

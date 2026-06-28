@@ -53,6 +53,11 @@ import type {
   ToolCallChecklistItem,
   UiState,
 } from './session'
+import type {
+  LiveRun,
+  LiveRunCommand,
+  LiveRunCommandResult,
+} from './live-run-types'
 
 export type Theme = 'dark' | 'light'
 
@@ -1106,6 +1111,10 @@ export interface IpcRequest {
     itemId: string
     expectedOutlineVersion?: number
   }
+
+  // ── live-runs contract ──
+  'live-runs:list': Record<string, never>
+  'live-runs:command': { runId: string; command: LiveRunCommand }
 }
 
 // ── Response channels (matched 1:1 to requests) ────────────────────────────
@@ -1345,6 +1354,10 @@ export interface IpcResponse {
   'outline:chapter-previews': {
     previews: Record<string, ChapterPreview>
   }
+
+  // ── live-runs contract ──
+  'live-runs:list': { snapshotVersion: number; runs: LiveRun[] }
+  'live-runs:command': LiveRunCommandResult
 }
 
 export type IpcChannel = keyof IpcRequest
@@ -1685,6 +1698,14 @@ export interface RendererEvents {
   // P8-2 S4: Codex store changed (upsert/delete/seed). bookId lets the
   // per-book useCodex hook filter events from a different book.
   'event:codex-changed': CodexChangedEvent
+
+  // ── live-runs contract ──
+  'event:live-runs-changed': {
+    version: number
+  } & (
+    | { kind: 'upsert'; run: LiveRun }
+    | { kind: 'remove'; id: string }
+  )
 }
 
 /** Composite staged gate surface when continuity + revise coexist at awaiting_decisions. */
@@ -1694,3 +1715,18 @@ export type CoexistingGateSurface = {
   continuityGate: RendererEvents['event:continuity-audit-gate']
   continuitySettled: boolean
 }
+
+export type {
+  LiveRun,
+  LiveRunBase,
+  LiveRunType,
+  LiveRunStatus,
+  LiveRunBlockReason,
+  LiveRunSnapshot,
+  LiveRunPatch,
+  LiveRunDelta,
+  LiveRunCommand,
+  LiveRunCommandResult,
+  LiveRunDTO,
+} from './live-run-types'
+

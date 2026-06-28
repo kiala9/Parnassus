@@ -25,6 +25,8 @@ import type {
   OutlinerRunResult,
   RevertProposalInput,
   ResolveProposalInput,
+  LiveRun,
+  LiveRunCommand,
   // ── P8-2 S4: codex lifecycle
   CodexChangedEvent,
   CodexHistoryRef,
@@ -393,6 +395,14 @@ const api = {
       ipcRenderer.invoke('runs:list'),
     read: (runId: string): Promise<IpcResponse['runs:read']> =>
       ipcRenderer.invoke('runs:read', { runId } satisfies IpcRequest['runs:read']),
+  },
+  liveRuns: {
+    list: (): Promise<IpcResponse['live-runs:list']> =>
+      ipcRenderer.invoke('live-runs:list'),
+    command: (runId: string, command: LiveRunCommand): Promise<IpcResponse['live-runs:command']> =>
+      ipcRenderer.invoke('live-runs:command', { runId, command } satisfies IpcRequest['live-runs:command']),
+    onChanged: (cb: (payload: RendererEvents['event:live-runs-changed']) => void): (() => void) =>
+      subscribe('event:live-runs-changed', cb),
   },
   drafts: {
     readAttempt: (

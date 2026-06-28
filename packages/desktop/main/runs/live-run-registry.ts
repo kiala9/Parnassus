@@ -1,50 +1,25 @@
-export type LiveRunType =
-  | 'chapter-write'
-  | 'outline-planner'
-  | 'generate-plan'
-  | 'revise'
-  | 'continuity-audit'
-  | 'audit-gate'
-  | 'bookbible'
+import type {
+  LiveRun,
+  LiveRunPatch,
+  LiveRunDelta,
+  LiveRunBlockReason,
+  LiveRunSnapshot,
+  LiveRunBase,
+} from '../../shared/live-run-types.js'
 
-export type LiveRunStatus = 'running' | 'blocked' | 'done' | 'failed'
-
-export type LiveRunBlockReason =
-  | 'pending-proposal'
-  | 'awaiting-gate'
-  | 'stale-base'
-  | 'stalled'
-
-interface LiveRunBase {
-  id: string
-  status: LiveRunStatus
-  phase?: string
-  blockReason?: LiveRunBlockReason
-  startedAt: number
-  endedAt?: number
-  tokens?: number
-  error?: string
-}
-
-export type LiveRun =
-  | ({ type: 'chapter-write'; bookId: string; chapter: number } & LiveRunBase)
-  | ({ type: 'outline-planner'; bookId: string; mode: string; nodeId?: string } & LiveRunBase)
-  | ({ type: 'generate-plan'; bookId: string; runningNodeId?: string } & LiveRunBase)
-  | ({ type: 'revise'; bookId: string; chapter: number } & LiveRunBase)
-  | ({ type: 'continuity-audit'; bookId: string; chapter?: number } & LiveRunBase)
-  | ({ type: 'audit-gate'; bookId: string; chapter: number } & LiveRunBase)
-  | ({ type: 'bookbible'; bookId: string; kind: string } & LiveRunBase)
-
-export interface LiveRunSnapshot {
-  snapshotVersion: number
-  runs: LiveRun[]
-}
-
-export type LiveRunPatch = Partial<Omit<LiveRunBase, 'id'>>
-
-export type LiveRunDelta =
-  | ({ version: number; kind: 'upsert'; run: LiveRun })
-  | ({ version: number; kind: 'remove'; id: string })
+export type {
+  LiveRun,
+  LiveRunPatch,
+  LiveRunDelta,
+  LiveRunBlockReason,
+  LiveRunSnapshot,
+  LiveRunType,
+  LiveRunStatus,
+  LiveRunBase,
+  LiveRunCommand,
+  LiveRunCommandResult,
+  LiveRunDTO,
+} from '../../shared/live-run-types.js'
 
 export class LiveRunRegistry {
   private readonly runs = new Map<string, LiveRun>()
