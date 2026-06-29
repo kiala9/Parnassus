@@ -92,3 +92,22 @@ describe('SP-A: --glass-bg-notify', () => {
     expect(/blur/i.test(m![0]), '--glass-bg-notify must not contain blur').toBe(false)
   })
 })
+
+describe('SP-A: .c-selectable-item atom', () => {
+  const g = () => read('globals.css')
+  it('defines .c-selectable-item with its own layout (display)', () => {
+    const m = g().match(/\.c-selectable-item\s*\{[^}]*\}/)
+    expect(m, '.c-selectable-item not defined').not.toBeNull()
+    expect(/display\s*:/.test(m![0]), '.c-selectable-item must declare its own display layout').toBe(true)
+  })
+  it('paints selection state from --brand / --brand-soft', () => {
+    const m = g().match(/\.c-selectable-item\.is-selected\s*\{[^}]*\}/)
+    expect(m, '.c-selectable-item.is-selected not defined').not.toBeNull()
+    expect(/var\(--brand\b/.test(m![0]) && /var\(--brand-soft\)/.test(m![0])).toBe(true)
+  })
+  it('does NOT add a checkbox-painting rule for .c-selectable-checkbox (hook only; paint = .rev-pick-box)', () => {
+    // selector-aware: also catches pseudo (:checked) and compound (.x.c-selectable-checkbox) selectors
+    const re = /[^{}]*\.c-selectable-checkbox(?![-\w])[^{}]*\{[^}]*(appearance|background-image)\s*:/
+    expect(re.test(g()), '.c-selectable-checkbox must not declare appearance/background-image').toBe(false)
+  })
+})
