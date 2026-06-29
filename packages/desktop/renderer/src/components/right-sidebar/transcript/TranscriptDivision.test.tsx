@@ -7,9 +7,14 @@ import type { RunIndexEntry } from '@muses/writing-contracts'
 import { RunTabsProvider, useRunTabsContext } from '../../../hooks/use-run-tabs.js'
 import { boardsTranscriptEnabled } from './boards/boards-flag.js'
 import { TranscriptDivision } from './TranscriptDivision.js'
+import { useBoardsMode } from '../../../contexts/boards-mode.js'
 
 vi.mock('./boards/boards-flag.js', () => ({
   boardsTranscriptEnabled: vi.fn(() => false),
+}))
+
+vi.mock('../../../contexts/boards-mode.js', () => ({
+  useBoardsMode: vi.fn(() => false),
 }))
 
 const historyRun: RunIndexEntry = { runId: 'rH', bookId: 'book-1', chapter: 9, startedAt: 1, status: 'completed' }
@@ -283,7 +288,7 @@ describe('TranscriptDivision', () => {
   })
 
   it('flag off renders legacy RunTheatre', async () => {
-    vi.mocked(boardsTranscriptEnabled).mockReturnValue(false)
+    vi.mocked(useBoardsMode).mockReturnValue(false)
     render(
       <RunTabsProvider>
         <AutoOpenRun entry={historyRun} />
@@ -296,7 +301,7 @@ describe('TranscriptDivision', () => {
   })
 
   it('flag on renders BoardsTranscript shell', async () => {
-    vi.mocked(boardsTranscriptEnabled).mockReturnValue(true)
+    vi.mocked(useBoardsMode).mockReturnValue(true)
     render(
       <RunTabsProvider>
         <AutoOpenRun entry={historyRun} />
