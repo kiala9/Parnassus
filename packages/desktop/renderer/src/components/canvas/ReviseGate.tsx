@@ -2,6 +2,7 @@ import { useEffect, type MouseEvent } from 'react'
 import { useGateDraft } from '../../hooks/use-gate-draft'
 import type { RendererEvents, ReviseIssueDigest } from '../../../../shared/ipc-contract'
 import { IconUndo, IconStar, IconCheck, IconRevise } from '../icons'
+import { getDefaultSelectedIds, getIssueSignature } from '../../utils/revise-issue-selection'
 
 export type AuditReport = RendererEvents['event:revise-gate-pending']['auditReport']
 
@@ -53,14 +54,8 @@ export function ReviseGate({
   // Mirror the backend selectReviseIssues policy EXACTLY (D2): default-check
   // block+warn; if none are actionable (info-only audit), default-check ALL —
   // so "do nothing then 运行 Revise" matches today's auto behavior.
-  const defaultSelectedIds = (() => {
-    const actionable = pickable.filter((i) => i.severity === 'block' || i.severity === 'warn')
-    const base = actionable.length > 0 ? actionable : pickable
-    return base.map((i) => i.id)
-  })()
-  // Include severity in the signature so the default resets if severity changes
-  // under a stable id (solo #12014 note 3), not just when ids change.
-  const issueSig = pickable.map((i) => `${i.id}:${i.severity}`).join('|')
+  const defaultSelectedIds = getDefaultSelectedIds(pickable)
+  const issueSig = getIssueSignature(pickable)
   const { reviseSelection, reviseSelectionSig, hydrated, setReviseSelection } = useGateDraft(runId)
   // Effective selection: the stored picks when they belong to THIS audit round,
   // otherwise the defaults (avoids an empty first render before the effect runs).

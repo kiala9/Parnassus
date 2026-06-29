@@ -1,7 +1,7 @@
 import type { AuditIssue } from '@muses/writing-contracts'
 import { StageStatusBadge } from './StageStatusBadge'
 import type { BoardsView, ReviewAuditCard, StageBlock } from './boards-view'
-import { ReviseGatePicker, type ReviseGatePayload } from './ReviewBoardGates'
+import { ReviseGatePicker, type ReviseGatePayload } from './ReviseGatePicker'
 
 const SEVERITY_CLASS: Record<AuditIssue['severity'], string> = {
   block: 'rev-issue-error',

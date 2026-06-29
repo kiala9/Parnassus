@@ -131,4 +131,59 @@ describe('ReviewBoardGates revise features', () => {
     fireEvent.click(jumpBtn)
     expect(onJump).toHaveBeenCalledWith('att-2', 12)
   })
+
+  it('handles prev and best versions, rendering worse trend and calling revert actions', () => {
+    const mockResolve = vi.fn()
+    const revertLiveValue = {
+      state: {
+        runId: 'r1',
+        status: 'awaiting-revise-decision',
+        reviseGate: {
+          auditReport: {
+            overallScore: 70,
+            totalIssues: 2,
+            passed: false,
+            severityCounts: { block: 2 },
+            moduleResults: [],
+            prev: { overallScore: 80, blockCount: 1 },
+            best: { overallScore: 90, blockCount: 0 },
+          },
+          reviseIssues: [
+            { id: 'iss-1', severity: 'block', dimension: 'pacing', description: 'issue 1' },
+          ],
+        },
+      },
+      resolveRevise: mockResolve,
+    } as any
+
+    const view = {
+      runId: 'r1',
+      prose: { attempts: [] },
+      review: {
+        blocks: [],
+        audits: [
+          { seq: 2, stale: false, againstAttemptId: 'att-2', report: { issues: [] } },
+        ],
+      },
+    } as any
+
+    render(
+      <RunGateProvider value={revertLiveValue}>
+        <ReviewBoardGates view={view} live={true} />
+      </RunGateProvider>
+    )
+
+    // Assert worse trend message
+    expect(screen.getByText(/本轮改稿后审稿变差：/)).toBeInTheDocument()
+
+    // Assert revert button
+    const revertBtn = screen.getByTitle('回到上一稿')
+    fireEvent.click(revertBtn)
+    expect(mockResolve).toHaveBeenCalledWith('revert')
+
+    // Assert revert-best button
+    const revertBestBtn = screen.getByTitle('回到最优稿 · 90分')
+    fireEvent.click(revertBestBtn)
+    expect(mockResolve).toHaveBeenCalledWith('revert-best')
+  })
 })
