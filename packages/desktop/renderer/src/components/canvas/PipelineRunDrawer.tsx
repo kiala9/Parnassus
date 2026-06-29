@@ -99,11 +99,6 @@ export interface PipelineRunDrawerProps {
   bookbibleState: BookBibleRunState | null
   onAbort: () => void
   onDismiss: () => void
-  onResolveRevise?: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
-  onResolveStoryConflict?: (warningId: string, action: 'accept-new' | 'rewrite-chapter') => void
-  onDismissStoryConflict?: (warningId: string) => void
-  onRevokeStoryConflict?: (warningId: string) => void
-  rewrittenConflicts?: ReadonlySet<string>
 }
 
 // Route-prediction station map (UI batch 2026-06-12, boss's 7 stations:
@@ -182,7 +177,6 @@ export function PipelineRunDrawer({
   onDismiss,
 }: PipelineRunDrawerProps) {
   const {
-    state,
     resolveRevise,
     resolveStoryConflict,
     dismissStoryConflict,

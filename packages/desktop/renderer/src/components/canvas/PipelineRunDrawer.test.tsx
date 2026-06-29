@@ -66,7 +66,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={null}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -79,7 +78,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState() as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -92,7 +90,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState() as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -105,7 +102,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState() as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -121,7 +117,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState() as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -134,7 +129,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState({ sources: [] }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -149,7 +143,6 @@ describe('PipelineRunDrawer', () => {
           sources: [{ kind: 'chapter', label: '第二章' }],
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -172,7 +165,6 @@ describe('PipelineRunDrawer', () => {
           },
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -208,7 +200,6 @@ describe('PipelineRunDrawer', () => {
           continuityAuditDue: false,
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -254,7 +245,6 @@ describe('PipelineRunDrawer', () => {
           storyConflictDecisions: [],
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -310,7 +300,6 @@ describe('PipelineRunDrawer', () => {
           continuityAuditDue: false,
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -370,7 +359,6 @@ describe('PipelineRunDrawer', () => {
           },
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -386,7 +374,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState({ logTail: ['line 1', 'line 2'] }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -399,7 +386,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState() as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -417,7 +403,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState({ phase: 'composing' }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -431,7 +416,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState({ status: 'staged', phase: 'planning' }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -449,7 +433,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState({ status: 'staged', phase: 'planning' }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={onDismiss}
       />,
@@ -466,7 +449,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState({ phase: 'revising' }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -480,7 +462,6 @@ describe('PipelineRunDrawer', () => {
       <PipelineRunDrawer
         chapterState={makeChapterState({ phase: 'composing', costByPhase: {} }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -499,7 +480,6 @@ describe('PipelineRunDrawer', () => {
         // expects 修订 relabel via the data-known returned hint
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -549,7 +529,6 @@ describe('PipelineRunDrawer', () => {
           },
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -605,7 +584,6 @@ describe('PipelineRunDrawer', () => {
           },
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -632,7 +610,6 @@ describe('PipelineRunDrawer', () => {
           costByPhase: { auditing: 0.01 },
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -660,7 +637,6 @@ describe('PipelineRunDrawer', () => {
           continuityGate: null,
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -692,7 +668,6 @@ describe('PipelineRunDrawer', () => {
           },
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -731,7 +706,6 @@ describe('PipelineRunDrawer', () => {
           },
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -764,7 +738,6 @@ describe('PipelineRunDrawer', () => {
           continuityGate: null,
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -807,7 +780,6 @@ describe('PipelineRunDrawer', () => {
           },
         }) as any}
         bookbibleState={null}
-        onResolveRevise={noop}
         onAbort={noop}
         onDismiss={noop}
       />,
