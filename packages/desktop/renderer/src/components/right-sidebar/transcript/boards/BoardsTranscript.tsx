@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, useState } from 'react'
 import { BoardStrip } from './BoardStrip'
 import { PlanBoard } from './PlanBoard'
 import { ProseBoard, type ProseScrollTarget } from './ProseBoard'
-import { ReviewBoard } from './ReviewBoard'
+import { ReviewBoardGates } from './ReviewBoardGates'
 import { CAMERA_INITIAL, cameraReduce } from './camera-state'
 import { useBoardsEvents } from './use-boards-events'
 
@@ -108,7 +108,7 @@ export function BoardsTranscript({
               audits={view.review.audits}
             />
           ),
-          review: <ReviewBoard view={view} live={live} onJumpToProse={handleJumpToProse} />,
+          review: <ReviewBoardGates view={view} live={live} onJumpToProse={handleJumpToProse} />,
         }}
       />
     </div>

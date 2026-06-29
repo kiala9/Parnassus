@@ -73,10 +73,12 @@ export function ReviewBoard({
   view,
   live = false,
   onJumpToProse,
+  reviseGate,
 }: {
   view: BoardsView
   live?: boolean
   onJumpToProse: (attemptId: string | null, line: number | null) => void
+  reviseGate?: any
 }) {
   const timeline = buildAuditTimeline(view)
   const groups = groupAuditRounds(timeline)
