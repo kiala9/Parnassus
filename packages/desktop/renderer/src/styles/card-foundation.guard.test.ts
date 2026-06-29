@@ -81,3 +81,14 @@ describe('SP-A: --status-* family', () => {
     }
   })
 })
+
+describe('SP-A: --glass-bg-notify', () => {
+  it('is defined as an alias to --glass-bg', () => {
+    expect(/--glass-bg-notify\s*:\s*var\(--glass-bg\)\s*;/.test(tokens)).toBe(true)
+  })
+  it('carries no blur (blur is a consumer-side backdrop-filter)', () => {
+    const m = tokens.match(/--glass-bg-notify\s*:[^;}]*;/)
+    expect(m, '--glass-bg-notify not found').not.toBeNull()
+    expect(/blur/i.test(m![0]), '--glass-bg-notify must not contain blur').toBe(false)
+  })
+})

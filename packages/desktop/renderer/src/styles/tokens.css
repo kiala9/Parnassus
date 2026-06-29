@@ -60,6 +60,11 @@
   --status-info-soft: color-mix(in srgb, var(--status-info) 14%, transparent);
   --status-neutral-soft: color-mix(in srgb, var(--status-neutral) 14%, transparent);
   /* SP-A:status-tokens END */
+
+  /* SP-A:glass-notify BEGIN — bg variant for dynamic-island notifications (SP-C).
+     Aliases --glass-bg (per-theme) for now; bg-only, NO blur. */
+  --glass-bg-notify: var(--glass-bg);
+  /* SP-A:glass-notify END */
 }
 
 /* ─── DARK (default) ─── */
