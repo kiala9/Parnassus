@@ -43,6 +43,23 @@
   --card-pad: 14px;
   --card-rail-w: 3px;
   /* SP-A:card-tokens END */
+
+  /* SP-A:status-tokens BEGIN — status/lifecycle semantic axis (theme-aware aliases).
+     Lives in :root (shared): the var(--accent-*) RHS resolve per-theme at the using
+     element, so ONE definition covers both themes; a [data-theme] block would lose the
+     other theme. Distinct from audit-severity (--audit-*); never mix the two axes.
+     -soft derives from --status-* so it follows the axis. */
+  --status-success: var(--accent-green);
+  --status-fail: var(--accent-red);
+  --status-warn: var(--accent-amber);
+  --status-info: var(--accent-blue);
+  --status-neutral: var(--text-4);
+  --status-success-soft: color-mix(in srgb, var(--status-success) 13%, transparent);
+  --status-fail-soft: color-mix(in srgb, var(--status-fail) 13%, transparent);
+  --status-warn-soft: color-mix(in srgb, var(--status-warn) 14%, transparent);
+  --status-info-soft: color-mix(in srgb, var(--status-info) 14%, transparent);
+  --status-neutral-soft: color-mix(in srgb, var(--status-neutral) 14%, transparent);
+  /* SP-A:status-tokens END */
 }
 
 /* ─── DARK (default) ─── */

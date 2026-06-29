@@ -59,3 +59,25 @@ describe('SP-A: --card-* duplicated into :root (additive)', () => {
     }
   })
 })
+
+describe('SP-A: --status-* family', () => {
+  const BASE: Record<string, string> = {
+    '--status-success': 'var(--accent-green)',
+    '--status-fail': 'var(--accent-red)',
+    '--status-warn': 'var(--accent-amber)',
+    '--status-info': 'var(--accent-blue)',
+    '--status-neutral': 'var(--text-4)',
+  }
+  it('defines the 5 base status tokens as aliases to accent/text tokens', () => {
+    for (const [name, value] of Object.entries(BASE)) {
+      const re = new RegExp(`${name}\\s*:\\s*${value.replace(/[()]/g, '\\$&')}\\s*;`)
+      expect(re.test(tokens), `${name}: ${value} missing`).toBe(true)
+    }
+  })
+  it('defines all 5 -soft variants via color-mix derived from the matching --status-* base', () => {
+    for (const base of Object.keys(BASE)) {
+      const re = new RegExp(`${base}-soft\\s*:\\s*color-mix\\(in srgb,\\s*var\\(${base}\\)`)
+      expect(re.test(tokens), `${base}-soft must be color-mix(in srgb, var(${base}) ...)`).toBe(true)
+    }
+  })
+})
