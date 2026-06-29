@@ -582,7 +582,16 @@ function buildSummary(input: {
   lastOpenedAt: string
 }): BookSummary {
   const savedSnapshots = input.snapshotStore.list()
-  const maxSavedChapter = savedSnapshots.reduce(
+  // A staged (never-approved) chapter leaves a truth-only "ghost" snapshot
+  // with empty text (Pipeline.persistRuntimeState / apply*Delta commit
+  // { text: existing?.text ?? "" } for the in-progress chapter). Only count
+  // chapters that carry authored prose as completed — otherwise the ghost
+  // inflates currentChapter (e.g. parked ch4 → "开始第 5 章" instead of
+  // "继续第 4 章").
+  const completedSnapshots = savedSnapshots.filter(
+    (snapshot) => (snapshot.text ?? '').trim().length > 0,
+  )
+  const maxSavedChapter = completedSnapshots.reduce(
     (max, snapshot) => (snapshot.chapter > max ? snapshot.chapter : max),
     0,
   )
@@ -605,7 +614,7 @@ function buildSummary(input: {
     lastOpenedAt: input.lastOpenedAt,
     currentChapter: maxSavedChapter > 0 ? maxSavedChapter : null,
     currentPhase: input.pipeline.phase(),
-    totalChapters: savedSnapshots.length,
+    totalChapters: completedSnapshots.length,
     hasBookBible: !isBlankBook(runtimeState),
   }
 }

@@ -45,6 +45,7 @@ interface MockRuntimeState {
 
 interface MockSnapshot {
   chapter: number
+  text?: string
   truth: MockRuntimeState
 }
 
@@ -980,8 +981,8 @@ describe('bookManager', () => {
       summaries: [],
     }
     testState.snapshotsByRoot.set(resolvedRoot, [
-      { chapter: 1, truth: emptyRuntimeState() },
-      { chapter: 2, truth: emptyRuntimeState() },
+      { chapter: 1, text: '正文一', truth: emptyRuntimeState() },
+      { chapter: 2, text: '正文二', truth: emptyRuntimeState() },
     ])
 
     const refreshed = bookManager.getCurrent()?.summary
@@ -1004,11 +1005,36 @@ describe('bookManager', () => {
     expect(pipeline).toBeDefined()
     ;(pipeline!.options as { initialChapter?: number }).initialChapter = 2
     testState.snapshotsByRoot.set(resolvedRoot, [
-      { chapter: 1, truth: emptyRuntimeState() },
+      { chapter: 1, text: '正文一', truth: emptyRuntimeState() },
     ])
 
     const summary = bookManager.getCurrent()?.summary
     expect(summary?.currentChapter).toBe(1)
+  })
+
+  it('excludes truth-only ghost snapshots (empty text) from currentChapter', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const resolvedRoot = path.resolve(rootDir)
+    await writeBookJson(rootDir)
+    await bookManager.open(rootDir)
+
+    const pipeline = testState.pipelineInstances.at(-1)
+    expect(pipeline).toBeDefined()
+    ;(pipeline!.options as { initialChapter?: number }).initialChapter = 4
+    // Chapters 1-3 are completed (authored text); chapter 4 is a staged,
+    // truth-only ghost snapshot (empty text) left by persistRuntimeState for
+    // an in-progress chapter that was never approved.
+    testState.snapshotsByRoot.set(resolvedRoot, [
+      { chapter: 1, text: '正文一', truth: emptyRuntimeState() },
+      { chapter: 2, text: '正文二', truth: emptyRuntimeState() },
+      { chapter: 3, text: '正文三', truth: emptyRuntimeState() },
+      { chapter: 4, text: '', truth: emptyRuntimeState() },
+    ])
+
+    const summary = bookManager.getCurrent()?.summary
+    expect(summary?.currentChapter).toBe(3)
+    expect(summary?.totalChapters).toBe(3)
   })
 
   it('sets currentChapter to null when no chapter snapshot has been saved', async () => {
@@ -1036,8 +1062,8 @@ describe('bookManager', () => {
     expect(pipeline).toBeDefined()
     ;(pipeline!.options as { initialChapter?: number }).initialChapter = 5
     testState.snapshotsByRoot.set(resolvedRoot, [
-      { chapter: 1, truth: emptyRuntimeState() },
-      { chapter: 3, truth: emptyRuntimeState() },
+      { chapter: 1, text: '正文一', truth: emptyRuntimeState() },
+      { chapter: 3, text: '正文三', truth: emptyRuntimeState() },
     ])
 
     const summary = bookManager.getCurrent()?.summary

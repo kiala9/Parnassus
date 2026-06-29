@@ -56,26 +56,36 @@ export function BeginChapterButton({
   const { current } = useBook()
   const { hasActive } = useProviders()
 
-  const defaultChapter = useMemo(() => (current?.currentChapter ?? 0) + 1, [current])
+  // A staged run for THIS book is the resume target. Its OWN chapter — not
+  // currentChapter+1 — drives the begin-chapter default, so a parked chapter
+  // (e.g. ch4 staged at the revise gate while currentChapter is 3) surfaces as
+  // "继续第 4 章" instead of silently advancing to "开始第 5 章". The staged run
+  // is book-scoped (bookId match); an entry without bookId is treated as the
+  // current book for backward compatibility.
+  const latestStaged = stagedRuns?.find(
+    (r) => r.bookId === undefined || r.bookId === current?.bookId,
+  )
+
+  // Default to the staged run's chapter when one exists for the book;
+  // otherwise fall back to currentChapter+1 (start the next chapter).
+  const defaultChapter = useMemo(
+    () => latestStaged?.chapter ?? (current?.currentChapter ?? 0) + 1,
+    [latestStaged, current],
+  )
   const [chapter, setChapter] = useState<number>(defaultChapter)
   const [tag, setTag] = useState<ChapterTagLite>('buildup')
 
-  // P3-2 hotfix B7: faithfully track defaultChapter (= breadcrumb's
-  // currentChapter+1) without the previous "preserve user edit" optimization
-  // — that guard would silently stick the button label on a stale value if
-  // the local chapter state and the last-known default ever drifted, leaving
-  // the button label out of sync with the breadcrumb. Trade-off accepted:
-  // user-typed input is reset by the next book/chapter mutation. If a manual
-  // override is needed, type, click begin immediately. Background completion
-  // events between typing and clicking will overwrite.
+  // P3-2 hotfix B7: faithfully track defaultChapter without the previous
+  // "preserve user edit" optimization — that guard would silently stick the
+  // button label on a stale value if the local chapter state and the
+  // last-known default ever drifted, leaving the button label out of sync.
+  // Trade-off accepted: user-typed input is reset by the next book/chapter
+  // mutation. If a manual override is needed, type, click begin immediately.
+  // Background completion events between typing and clicking will overwrite.
   useEffect(() => {
     setChapter(defaultChapter)
   }, [defaultChapter])
 
-  const stagedForChapter = stagedRuns?.filter(
-    (r) => r.chapter === chapter && (r.bookId === undefined || r.bookId === current?.bookId),
-  )
-  const latestStaged = stagedForChapter?.[0]
   const isResume = !!latestStaged && !pipelineRunning
   const displayChapter = pipelineRunning && runningChapter != null ? runningChapter : chapter
 
