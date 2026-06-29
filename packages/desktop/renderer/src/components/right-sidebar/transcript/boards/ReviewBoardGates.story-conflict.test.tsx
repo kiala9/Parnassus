@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { render, screen, cleanup } from '@testing-library/react'
+import { RunGateProvider } from '../../../../contexts/run-gate'
+import { ReviewBoardGates } from './ReviewBoardGates'
+
+// Mock StoryConflictCards to verify it renders with correct props
+vi.mock('../../../canvas/StoryConflictCards', () => {
+  return {
+    StoryConflictCards: (props: any) => (
+      <div
+        data-testid="mock-story-conflict-gate"
+        data-props={JSON.stringify({
+          ...props,
+          rewrittenConflicts: props.rewrittenConflicts ? Array.from(props.rewrittenConflicts) : undefined
+        })}
+      >
+        Mock Story Conflict Cards
+      </div>
+    ),
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+const wrap = (value: any, view: any, live: boolean) =>
+  render(
+    <RunGateProvider value={value}>
+      <ReviewBoardGates view={view} live={live} onJumpToProse={() => {}} />
+    </RunGateProvider>
+  )
+
+describe('ReviewBoardGates story conflict integration', () => {
+  const mockResolve = vi.fn()
+  const mockDismiss = vi.fn()
+  const mockRevoke = vi.fn()
+
+  it('renders StoryConflictCards when shouldRenderStoryConflictCards is true', () => {
+    const liveValue = {
+      state: {
+        runId: 'r1',
+        status: 'awaiting-revise-decision',
+        storyConflictWarnings: [{ id: 'w1', text: 'conflict warnings' }],
+        storyConflictDecisions: { 'w1': 'accept-new' },
+        continuityAuditDue: false,
+      },
+      rewrittenConflicts: new Set(['w1']),
+      resolveStoryConflict: mockResolve,
+      dismissStoryConflict: mockDismiss,
+      revokeStoryConflict: mockRevoke,
+    } as any
+
+    const view = {
+      runId: 'r1',
+      prose: { attempts: [] },
+      review: { blocks: [], audits: [] },
+    } as any
+
+    wrap(liveValue, view, true)
+
+    const cards = screen.getByTestId('mock-story-conflict-gate')
+    expect(cards).toBeInTheDocument()
+
+    const props = JSON.parse(cards.getAttribute('data-props') || '{}')
+    expect(props.warnings).toEqual([{ id: 'w1', text: 'conflict warnings' }])
+    expect(props.decisions).toEqual({ 'w1': 'accept-new' })
+    expect(props.rewrittenConflicts).toEqual(['w1']) // Set becomes array when JSON serialized
+  })
+
+  it('does NOT render StoryConflictCards when continuityAuditDue is true and not failed', () => {
+    const liveValue = {
+      state: {
+        runId: 'r1',
+        status: 'awaiting-revise-decision',
+        storyConflictWarnings: [{ id: 'w1', text: 'conflict warnings' }],
+        storyConflictDecisions: {},
+        continuityAuditDue: true, // mutual exclusion hold
+      },
+      rewrittenConflicts: new Set(),
+      resolveStoryConflict: mockResolve,
+      dismissStoryConflict: mockDismiss,
+      revokeStoryConflict: mockRevoke,
+    } as any
+
+    const view = {
+      runId: 'r1',
+      prose: { attempts: [] },
+      review: { blocks: [], audits: [] },
+    } as any
+
+    wrap(liveValue, view, true)
+
+    expect(screen.queryByTestId('mock-story-conflict-gate')).not.toBeInTheDocument()
+  })
+})

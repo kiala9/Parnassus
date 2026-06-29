@@ -4,6 +4,11 @@ import type { BoardsView } from './boards-view'
 import { ReviseGatePicker } from './ReviseGatePicker'
 import { shouldRenderContinuityGate } from '../../../canvas/continuity-gate-visibility'
 import { ContinuityAuditGate } from '../../../canvas/ContinuityAuditGate'
+import {
+  isContinuityAuditFailurePending,
+  shouldRenderStoryConflictCards,
+} from '../../../canvas/story-conflict-visibility'
+import { StoryConflictCards } from '../../../canvas/StoryConflictCards'
 
 export function ReviewBoardGates({
   view,
@@ -15,7 +20,13 @@ export function ReviewBoardGates({
   onJumpToProse?: (attemptId: string | null, line: number | null) => void
 }) {
   const runGate = useRunGate()
-  const { state } = runGate
+  const {
+    state,
+    rewrittenConflicts,
+    resolveStoryConflict,
+    dismissStoryConflict,
+    revokeStoryConflict,
+  } = runGate
   const isLive = view.runId === state.runId && live === true && state.status !== 'staged'
   const fresh = view.review.audits.filter((c) => !c.stale)
   const currentAuditSeq = fresh.length ? Math.max(...fresh.map((c) => c.seq)) : null
@@ -32,6 +43,16 @@ export function ReviewBoardGates({
       status: state.status,
       phase: state.phase,
       pending: state.continuityGate.pending,
+    })
+
+  const renderStoryConflictCards =
+    isLive &&
+    shouldRenderStoryConflictCards({
+      status: state.status,
+      continuityGatePending: state.continuityGate?.pending,
+      hasWarnings: (state.storyConflictWarnings?.length ?? 0) > 0,
+      continuityAuditDue: state.continuityAuditDue,
+      continuityAuditFailed: isContinuityAuditFailurePending(state.continuityGate?.pending),
     })
 
   return (
@@ -59,6 +80,16 @@ export function ReviewBoardGates({
               {...(state.continuityGate!.delegatedContinuityIssueIds !== undefined
                 ? { delegatedContinuityIssueIds: state.continuityGate!.delegatedContinuityIssueIds }
                 : {})}
+            />
+          )}
+          {renderStoryConflictCards && (
+            <StoryConflictCards
+              warnings={state.storyConflictWarnings}
+              decisions={state.storyConflictDecisions}
+              {...(rewrittenConflicts ? { rewrittenConflicts } : {})}
+              onResolve={resolveStoryConflict}
+              onDismiss={dismissStoryConflict}
+              onRevoke={revokeStoryConflict}
             />
           )}
         </div>
