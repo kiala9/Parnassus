@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { render, screen, cleanup } from '@testing-library/react'
+import { RunGateProvider } from '../../../../contexts/run-gate'
+import { ReviewBoardGates } from './ReviewBoardGates'
+
+// Mock ContinuityAuditGate to verify it renders with correct props
+vi.mock('../../../canvas/ContinuityAuditGate', () => {
+  return {
+    ContinuityAuditGate: (props: any) => (
+      <div data-testid="mock-continuity-gate" data-props={JSON.stringify(props)}>
+        Mock Continuity Gate
+      </div>
+    ),
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+const wrap = (value: any, view: any, live: boolean) =>
+  render(
+    <RunGateProvider value={value}>
+      <ReviewBoardGates view={view} live={live} onJumpToProse={() => {}} />
+    </RunGateProvider>
+  )
+
+describe('ReviewBoardGates continuity gate integration', () => {
+  it('renders ContinuityAuditGate when shouldRenderContinuityGate is true', () => {
+    const liveValue = {
+      state: {
+        runId: 'r1',
+        status: 'awaiting-revise-decision',
+        phase: 'awaiting_continuity_acceptance',
+        chapter: 3,
+        continuityGate: {
+          phase: 'c-phase',
+          pending: { some: 'data' },
+          delegatedContinuityIssueIds: ['issue-a'],
+        },
+      },
+    } as any
+
+    const view = {
+      runId: 'r1',
+      prose: { attempts: [] },
+      review: { blocks: [], audits: [] },
+    } as any
+
+    wrap(liveValue, view, true)
+
+    const gate = screen.getByTestId('mock-continuity-gate')
+    expect(gate).toBeInTheDocument()
+
+    const props = JSON.parse(gate.getAttribute('data-props') || '{}')
+    expect(props.runId).toBe('r1')
+    expect(props.chapter).toBe(3)
+    expect(props.phase).toBe('c-phase')
+    expect(props.pending).toEqual({ some: 'data' })
+    expect(props.delegatedContinuityIssueIds).toEqual(['issue-a'])
+  })
+
+  it('does NOT render ContinuityAuditGate when phase is revising', () => {
+    const liveValue = {
+      state: {
+        runId: 'r1',
+        status: 'awaiting-revise-decision',
+        phase: 'revising',
+        chapter: 3,
+        continuityGate: {
+          phase: 'c-phase',
+          pending: { some: 'data' },
+        },
+      },
+    } as any
+
+    const view = {
+      runId: 'r1',
+      prose: { attempts: [] },
+      review: { blocks: [], audits: [] },
+    } as any
+
+    wrap(liveValue, view, true)
+
+    expect(screen.queryByTestId('mock-continuity-gate')).not.toBeInTheDocument()
+  })
+})

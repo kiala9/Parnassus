@@ -2,6 +2,8 @@ import { useRunGate } from '../../../../contexts/run-gate'
 import { ReviewBoard } from './ReviewBoard'
 import type { BoardsView } from './boards-view'
 import { ReviseGatePicker } from './ReviseGatePicker'
+import { shouldRenderContinuityGate } from '../../../canvas/continuity-gate-visibility'
+import { ContinuityAuditGate } from '../../../canvas/ContinuityAuditGate'
 
 export function ReviewBoardGates({
   view,
@@ -23,6 +25,15 @@ export function ReviewBoardGates({
 
   const renderFallbackPicker = isLive && state.reviseGate && currentAuditSeq === null
 
+  const renderContinuityGate =
+    isLive &&
+    state.continuityGate &&
+    shouldRenderContinuityGate({
+      status: state.status,
+      phase: state.phase,
+      pending: state.continuityGate.pending,
+    })
+
   return (
     <>
       <ReviewBoard view={view} live={live} onJumpToProse={onJumpToProse} reviseGate={reviseGate} />
@@ -37,6 +48,17 @@ export function ReviewBoardGates({
               resolveRevise={runGate.resolveRevise}
               onJumpToProse={onJumpToProse}
               issues={[]}
+            />
+          )}
+          {renderContinuityGate && (
+            <ContinuityAuditGate
+              runId={state.runId || ''}
+              chapter={state.chapter || 1}
+              phase={state.continuityGate!.phase}
+              pending={state.continuityGate!.pending}
+              {...(state.continuityGate!.delegatedContinuityIssueIds !== undefined
+                ? { delegatedContinuityIssueIds: state.continuityGate!.delegatedContinuityIssueIds }
+                : {})}
             />
           )}
         </div>
