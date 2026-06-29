@@ -6160,3 +6160,11 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .card-badge--info    { color: var(--status-info);    border-color: var(--status-info);    background: var(--status-info-soft); }
 .card-badge--neutral { color: var(--status-neutral); border-color: var(--status-neutral); background: var(--status-neutral-soft); }
 /* SP-A:card-badge END */
+
+/* SP-A:dot-convention BEGIN — two-axis dot convention (DOC ONLY, no class added).
+   gem-dot (.rs-editor-eye-severity-dot-*) = audit-severity axis (--audit-*).
+   status-dot (future) = status axis (--status-*); generalizes .agk-col-dot.
+   The status-dot atom + the .agk-col-dot migration are SP-J, named .c-status-dot
+   (NOT a bare .status-dot — repo already has ow-ch-status-dot / prov-status-dot).
+   .agk-col-dot is untouched in SP-A (reads --ow-status-*, a separate axis). */
+/* SP-A:dot-convention END */

@@ -55,7 +55,7 @@ describe('SP-A: --card-* duplicated into :root (additive)', () => {
     const block = p1.match(/^\.agk-board\s*\{([\s\S]*?)\}/m)
     expect(block, '.agk-board rule not found').not.toBeNull()
     for (const name of Object.keys(CARD_TOKENS)) {
-      expect(block![1].includes(`${name}:`), `.agk-board must STILL define ${name} (SP-A removes nothing)`).toBe(true)
+      expect((block![1] ?? '').includes(`${name}:`), `.agk-board must STILL define ${name} (SP-A removes nothing)`).toBe(true)
     }
   })
 })
@@ -122,10 +122,62 @@ describe('SP-A: .card-badge atom', () => {
     for (const mod of MODS) {
       const m = g().match(new RegExp(`\\.card-badge--${mod}\\s*\\{([^}]*)\\}`))
       expect(m, `.card-badge--${mod} missing`).not.toBeNull()
-      const body = m![1]
+      const body = m![1] ?? ''
       expect(new RegExp(`color\\s*:\\s*var\\(--status-${mod}\\)`).test(body), `${mod}: color must be var(--status-${mod})`).toBe(true)
       expect(new RegExp(`border-color\\s*:\\s*var\\(--status-${mod}\\)`).test(body), `${mod}: border-color must be var(--status-${mod})`).toBe(true)
       expect(new RegExp(`background\\s*:\\s*var\\(--status-${mod}-soft\\)`).test(body), `${mod}: background must be var(--status-${mod}-soft) (not a mismatched -soft)`).toBe(true)
     }
+  })
+})
+
+// SP-A sentinel region: label backreference (\1) enforces matched BEGIN/END labels; body is group 2.
+const SP_A_REGION = /\/\*\s*SP-A:([\w-]+)\s+BEGIN[\s\S]*?\*\/([\s\S]*?)\/\*\s*SP-A:\1\s+END\s*\*\//g
+function spaVarRefs(css: string): string[] {
+  const refs: string[] = []
+  for (const block of css.matchAll(SP_A_REGION)) {
+    for (const v of (block[2] ?? '').matchAll(/var\(\s*(--[a-z0-9-]+)\s*[,)]/gi)) if (v[1]) refs.push(v[1])
+  }
+  return refs
+}
+function stripSpaRegions(css: string): string {
+  return css.replace(SP_A_REGION, '')
+}
+
+describe('SP-A: every token referenced by SP-A additions is defined (no silent initial)', () => {
+  it('all var() inside SP-A sentinel regions (tokens.css + globals.css) resolve to a defined token', () => {
+    const refs = [...spaVarRefs(read('tokens.css')), ...spaVarRefs(read('globals.css'))]
+    expect(refs.length, 'expected to find SP-A sentinel regions with var() refs').toBeGreaterThan(0)
+    const undefd = [...new Set(refs.filter((t) => !ALL_DEFS.has(t)))]
+    expect(undefd, `undefined tokens referenced by SP-A: ${undefd.join(', ')}`).toEqual([])
+  })
+})
+
+describe('SP-A: no shipped consumer of the new atoms/tokens', () => {
+  const NEEDLES = ['c-selectable', 'card-badge', '--status-', '--glass-bg-notify']
+  const TEST_FILE = 'styles/card-foundation.guard.test.ts'
+  // Scope = renderer shipped source (renderer/src). designs/ mocks live outside this
+  // tree (not scanned); non-CSS main/preload carry no CSS class/token consumer.
+  it('no consumer of c-selectable / card-badge / --status- / --glass-bg-notify outside SP-A sentinel regions', () => {
+    const offenders: string[] = []
+    for (const p of SRC_FILES) {
+      if (!/\.(tsx?|css|html)$/.test(p)) continue
+      const norm = p.replace(/\\/g, '/')
+      if (norm.endsWith(TEST_FILE)) continue // the guard itself
+      let text = readFileSync(p, 'utf8')
+      // tokens.css + globals.css ARE SP-A-editable: legitimate occurrences live ONLY
+      // inside SP-A sentinel regions. Strip those, scan the remainder — so a stray
+      // consumer added INSIDE these files is still caught (not whole-file excluded).
+      if (norm.endsWith('styles/tokens.css') || norm.endsWith('styles/globals.css')) text = stripSpaRegions(text)
+      for (const needle of NEEDLES) if (text.includes(needle)) offenders.push(`${p} :: ${needle}`)
+    }
+    expect(offenders, `unexpected SP-A consumer outside sentinel regions (= SP-J work):\n${offenders.join('\n')}`).toEqual([])
+  })
+})
+
+describe('SP-A: dot convention is documentation-only (no dot class added)', () => {
+  const g = read('globals.css')
+  it('does not define a status-dot / card-dot class', () => {
+    expect(/\.c-status-dot\s*\{/.test(g), 'no status-dot class in SP-A (→ SP-J)').toBe(false)
+    expect(/\.status-dot\s*\{/.test(g), 'no bare .status-dot class').toBe(false)
   })
 })
