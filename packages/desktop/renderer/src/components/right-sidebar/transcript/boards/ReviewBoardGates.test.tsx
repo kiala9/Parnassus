@@ -2,7 +2,6 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
-import React from 'react'
 import { RunGateProvider } from '../../../../contexts/run-gate'
 import { ReviewBoardGates } from './ReviewBoardGates'
 

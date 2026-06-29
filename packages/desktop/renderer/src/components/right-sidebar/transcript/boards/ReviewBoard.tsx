@@ -1,6 +1,7 @@
 import type { AuditIssue } from '@muses/writing-contracts'
 import { StageStatusBadge } from './StageStatusBadge'
 import type { BoardsView, ReviewAuditCard, StageBlock } from './boards-view'
+import { ReviseGatePicker, type ReviseGatePayload } from './ReviewBoardGates'
 
 const SEVERITY_CLASS: Record<AuditIssue['severity'], string> = {
   block: 'rev-issue-error',
@@ -78,7 +79,7 @@ export function ReviewBoard({
   view: BoardsView
   live?: boolean
   onJumpToProse: (attemptId: string | null, line: number | null) => void
-  reviseGate?: any
+  reviseGate?: ReviseGatePayload | undefined
 }) {
   const timeline = buildAuditTimeline(view)
   const groups = groupAuditRounds(timeline)
@@ -113,6 +114,20 @@ export function ReviewBoard({
           return renderBlock(item.block)
         }
         const { card } = item
+        if (reviseGate && card.seq === reviseGate.currentAuditSeq) {
+          return (
+            <ReviseGatePicker
+              key={card.seq}
+              runId={view.runId}
+              auditReport={reviseGate.payload.auditReport}
+              reviseIssues={reviseGate.payload.reviseIssues}
+              againstAttemptId={card.againstAttemptId}
+              resolveRevise={reviseGate.resolveRevise}
+              onJumpToProse={reviseGate.onJumpToProse}
+              issues={card.report.issues}
+            />
+          )
+        }
         const stamp = stampLabel(view, card.againstAttemptId)
         return (
           <div
