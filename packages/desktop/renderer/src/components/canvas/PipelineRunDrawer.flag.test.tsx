@@ -5,12 +5,7 @@ import React from 'react'
 import { cleanup, render as rtlRender, screen } from '@testing-library/react'
 import { PipelineRunDrawer } from './PipelineRunDrawer'
 import { RunGateProvider } from '../../contexts/run-gate'
-
-const mockUseBoardsMode = vi.fn(() => false)
-vi.mock('../../contexts/boards-mode', () => ({
-  useBoardsMode: () => mockUseBoardsMode(),
-  BoardsModeProvider: ({ children }: any) => <>{children}</>,
-}))
+import { BoardsModeProvider } from '../../contexts/boards-mode'
 
 const mockRunGateValue = {
   state: {} as any,
@@ -26,18 +21,25 @@ const mockRunGateValue = {
 }
 
 function render(ui: React.ReactElement, boardsMode: boolean) {
-  mockUseBoardsMode.mockReturnValue(boardsMode)
+  if (boardsMode) {
+    localStorage.setItem('parnassus.boardsTranscript', '1')
+  } else {
+    localStorage.setItem('parnassus.boardsTranscript', '0')
+  }
+
   return rtlRender(
-    <RunGateProvider value={mockRunGateValue as any}>
-      {ui}
-    </RunGateProvider>
+    <BoardsModeProvider>
+      <RunGateProvider value={mockRunGateValue as any}>
+        {ui}
+      </RunGateProvider>
+    </BoardsModeProvider>
   )
 }
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
-  mockUseBoardsMode.mockReset()
+  localStorage.removeItem('parnassus.boardsTranscript')
 })
 
 const noop = () => {}
