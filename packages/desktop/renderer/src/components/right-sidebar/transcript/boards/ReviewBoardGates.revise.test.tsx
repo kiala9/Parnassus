@@ -1,21 +1,28 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, afterEach, vi } from 'vitest'
+import React from 'react'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { RunGateProvider } from '../../../../contexts/run-gate'
 import { ReviewBoardGates } from './ReviewBoardGates'
+import { BoardsModeProvider } from '../../../../contexts/boards-mode'
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  localStorage.removeItem('parnassus.boardsTranscript')
 })
 
-const wrap = (value: any, view: any, live: boolean, onJump: any = () => {}) =>
-  render(
-    <RunGateProvider value={value}>
-      <ReviewBoardGates view={view} live={live} onJumpToProse={onJump} />
-    </RunGateProvider>
+const wrap = (value: any, view: any, live: boolean, onJump: any = () => {}) => {
+  localStorage.setItem('parnassus.boardsTranscript', '1')
+  return render(
+    <BoardsModeProvider>
+      <RunGateProvider value={value}>
+        <ReviewBoardGates view={view} live={live} onJumpToProse={onJump} />
+      </RunGateProvider>
+    </BoardsModeProvider>
   )
+}
 
 describe('ReviewBoardGates revise features', () => {
   const mockResolve = vi.fn()
@@ -167,10 +174,13 @@ describe('ReviewBoardGates revise features', () => {
       },
     } as any
 
+    localStorage.setItem('parnassus.boardsTranscript', '1')
     render(
-      <RunGateProvider value={revertLiveValue}>
-        <ReviewBoardGates view={view} live={true} />
-      </RunGateProvider>
+      <BoardsModeProvider>
+        <RunGateProvider value={revertLiveValue}>
+          <ReviewBoardGates view={view} live={true} />
+        </RunGateProvider>
+      </BoardsModeProvider>
     )
 
     // Assert worse trend message

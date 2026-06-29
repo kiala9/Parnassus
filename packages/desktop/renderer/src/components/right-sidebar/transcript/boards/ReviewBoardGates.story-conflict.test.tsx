@@ -22,17 +22,25 @@ vi.mock('../../../canvas/StoryConflictCards', () => {
   }
 })
 
+import React from 'react'
+import { BoardsModeProvider } from '../../../../contexts/boards-mode'
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  localStorage.removeItem('parnassus.boardsTranscript')
 })
 
-const wrap = (value: any, view: any, live: boolean) =>
-  render(
-    <RunGateProvider value={value}>
-      <ReviewBoardGates view={view} live={live} onJumpToProse={() => {}} />
-    </RunGateProvider>
+const wrap = (value: any, view: any, live: boolean) => {
+  localStorage.setItem('parnassus.boardsTranscript', '1')
+  return render(
+    <BoardsModeProvider>
+      <RunGateProvider value={value}>
+        <ReviewBoardGates view={view} live={live} onJumpToProse={() => {}} />
+      </RunGateProvider>
+    </BoardsModeProvider>
   )
+}
 
 describe('ReviewBoardGates story conflict integration', () => {
   const mockResolve = vi.fn()

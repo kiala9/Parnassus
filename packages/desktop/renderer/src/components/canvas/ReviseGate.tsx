@@ -23,7 +23,7 @@ export interface ReviseGateProps {
   /** Background 小CA extraction/reconcile status for normal chapters. */
   smallCa?: RendererEvents['event:revise-gate-pending']['smallCa']
   onResolve: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
-  onOpenComments?: (attemptId?: string, line?: number) => void
+  onOpenComments?: () => void
 }
 
 type IssueLevel = 'info' | 'warn' | 'error' | 'default'
