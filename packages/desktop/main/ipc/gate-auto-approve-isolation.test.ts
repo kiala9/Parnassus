@@ -61,12 +61,26 @@ describe('autoApprove paths do not double-fire gate resolvers (SP-B Task 3)', ()
       (p) => p.gate === 'consolidation',
     )
     expect(consolidationApprovals).toHaveLength(1)
+
+    // plan auto-approve also fires exactly once (pipeline-handlers.ts:4270).
+    const planApprovals = autoApproved.filter((p) => p.gate === 'plan')
+    expect(planApprovals).toHaveLength(1)
+
+    // chapter-proposal auto-approve also fires exactly once
+    // (pipeline-handlers.ts:5023).
+    const proposalApprovals = autoApproved.filter(
+      (p) => p.gate === 'chapter-proposal',
+    )
+    expect(proposalApprovals).toHaveLength(1)
   })
 
-  it('a run with a clean continuity gate (auto-approved) does not re-fire the continuity resolver', async () => {
-    // When continuity audit passes cleanly, it is auto-approved. This test
-    // verifies that auto-approval does not collide with the gate resolver
-    // map — the run completes normally without a second resolve attempt.
+  it('smoke: a run with a clean continuity gate completes without resolver errors', async () => {
+    // Smoke test: when continuity audit passes cleanly, the run should
+    // complete normally. This does not assert a specific auto-approve event
+    // for continuity (continuity auto-approve is implicit — no
+    // event:gate-auto-approved is emitted for a clean continuity pass;
+    // the gate simply doesn't block). The value is confirming no
+    // resolver-collision errors surface on a clean run.
     await createCurrentPipelineBook({
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 1,
@@ -80,14 +94,11 @@ describe('autoApprove paths do not double-fire gate resolvers (SP-B Task 3)', ()
     await resolveReviseGate({ runId, action: 'skip' })
     await waitForRunCompleted(runId)
 
-    // If the continuity auto-approve double-fired the resolver, the run
-    // would not reach completed. Reaching here = no double-fire.
     const completed = eventPayloads('event:run-completed').filter(
       (p) => p.runId === runId,
     )
     expect(completed).toHaveLength(1)
 
-    // No run errors.
     const runErrors = eventPayloads('event:run-error').filter(
       (p) => p.runId === runId,
     )
