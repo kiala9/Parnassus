@@ -103,9 +103,73 @@ describe('runs handlers', () => {
     expect(out.events).toHaveLength(1)
   })
 
-  it('pipeline:purge-staged-run rejects non-staged runs', () => {
+  it('pipeline:purge-staged-run rejects completed runs', () => {
     const store = seeded()
     expect(() => handlePurgeStagedRun(store, { runId: 'r1' })).toThrow(/only staged/i)
+  })
+
+  it('pipeline:purge-staged-run purges a stranded aborted run (止血: free the slot)', () => {
+    // A run that WAS staged at a gate but got flipped to `aborted` by a broken
+    // takeover is terminal/stranded — it must be purgeable so the user can free
+    // the chapter slot (the good 稿1 is otherwise locked behind it).
+    const store = new InMemoryRunArchiveStore()
+    store.beginRun({
+      runId: 'r-aborted',
+      chapter: 12,
+      bookId: 'b1',
+      startedAt: 1000,
+      status: 'running',
+      recordingComplete: true,
+    })
+    store.finalizeRun({
+      runId: 'r-aborted',
+      chapter: 12,
+      bookId: 'b1',
+      startedAt: 1000,
+      endedAt: 2000,
+      status: 'aborted',
+      recordingComplete: true,
+    })
+
+    expect(handlePurgeStagedRun(store, { runId: 'r-aborted' })).toEqual({ purgedRefs: 0 })
+    expect(store.readMeta('r-aborted').status).toBe('purged')
+  })
+
+  it('pipeline:purge-staged-run purges a stranded errored run', () => {
+    const store = new InMemoryRunArchiveStore()
+    store.beginRun({
+      runId: 'r-errored',
+      chapter: 12,
+      bookId: 'b1',
+      startedAt: 1000,
+      status: 'running',
+      recordingComplete: true,
+    })
+    store.finalizeRun({
+      runId: 'r-errored',
+      chapter: 12,
+      bookId: 'b1',
+      startedAt: 1000,
+      endedAt: 2000,
+      status: 'errored',
+      recordingComplete: true,
+    })
+
+    expect(handlePurgeStagedRun(store, { runId: 'r-errored' })).toEqual({ purgedRefs: 0 })
+    expect(store.readMeta('r-errored').status).toBe('purged')
+  })
+
+  it('pipeline:purge-staged-run still rejects a live running run', () => {
+    const store = new InMemoryRunArchiveStore()
+    store.beginRun({
+      runId: 'r-running',
+      chapter: 12,
+      bookId: 'b1',
+      startedAt: 1000,
+      status: 'running',
+      recordingComplete: true,
+    })
+    expect(() => handlePurgeStagedRun(store, { runId: 'r-running' })).toThrow(/running/i)
   })
 
   it('pipeline:purge-staged-run purges staged runs', () => {

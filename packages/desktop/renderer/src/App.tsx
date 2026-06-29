@@ -22,6 +22,7 @@ import { useTabs } from './hooks/use-tabs'
 import { useBook } from './hooks/use-book'
 import { useBeginChapter, type RunState } from './hooks/use-begin-chapter'
 import { shouldResetOnDismiss } from './utils/dismiss-policy'
+import { routeStagedResume } from './utils/staged-takeover-router'
 import { useLiveRunAutoOpen } from './hooks/use-live-run-auto-open'
 import { useLiveRuns } from './hooks/use-live-runs'
 import { useBookBibleRun } from './hooks/use-bookbible-run'
@@ -318,9 +319,32 @@ function AppContent() {
   }
 
   const handleTakeoverStagedRun = async (chapter: number) => {
-    await takeover(chapter)
-    setDrawerVisible(true)
-    await refreshRuns()
+    // 止血: a staged run parked at a decision gate (awaiting_decisions /
+    // awaiting_continuity_acceptance) must NOT go through takeover — in prod
+    // that re-runs the pipeline destructively (burns cost, flips the run to
+    // aborted, strands the good draft). Surface it instead so the user can
+    // purge/clean the slot. Non-gate (writing/revising) staged runs keep the
+    // normal resumable takeover path.
+    await routeStagedResume(chapter, {
+      runs,
+      bookId: currentBook?.bookId,
+      takeover: async (ch) => {
+        await takeover(ch)
+        setDrawerVisible(true)
+        await refreshRuns()
+      },
+      surface: (run) => {
+        window.dispatchEvent(
+          new CustomEvent('parnassus:open-run', {
+            detail: { ...run, status: 'staged' },
+          }),
+        )
+        // Reveal the right sidebar so the surfaced run's 清除/purge banner is
+        // reachable (RightSidebar switches to the Transcript division on
+        // parnassus:open-run).
+        setRightOpen(true)
+      },
+    })
   }
 
   useEffect(() => {

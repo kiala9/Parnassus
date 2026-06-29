@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import {
   type RunIndexEntry,
 } from '@muses/writing-contracts'
@@ -40,6 +41,17 @@ export function RightSidebar({ activeSessionId }: RightSidebarProps) {
   const bookId = current?.bookId ?? null
   const { openFile } = useEditorTabsContext()
   const { openRun } = useRunTabsContext()
+
+  // When any subtree surfaces a run (parnassus:open-run — e.g. 止血 routing of a
+  // gate-phase staged run, the chat consent card's 查看, etc.), bring the
+  // Transcript division forward so the run (and its staged 清除/purge banner) is
+  // visible. RunTabsProvider already adds/activates the tab; this only flips the
+  // division. Mirrors handleSelectRun's setActive('transcript').
+  useEffect(() => {
+    const onOpenRun = (): void => setActive('transcript')
+    window.addEventListener('parnassus:open-run', onOpenRun)
+    return () => window.removeEventListener('parnassus:open-run', onOpenRun)
+  }, [setActive])
 
   const handleSelectFile = (file: SelectedFile): void => {
     let relPath: string

@@ -23,13 +23,32 @@ export function handleRunsRead(
   }
 }
 
+/**
+ * Statuses a run may be purged from. Purge is a pure tombstone op (delete
+ * checkpoint artifacts + flip status to `purged`); it never touches a live
+ * pipeline. So besides `staged`, it is also safe for a terminal-and-stranded
+ * run — one that WAS staged at a gate but got flipped to `aborted`/`errored`
+ * by the (prod-broken) takeover path (止血): such a run is dead weight locking
+ * a chapter slot and must be purgeable so the user can free it. A live
+ * `running` run (could still write artifacts) and a `completed` run (the real
+ * output) stay protected.
+ */
+const PURGEABLE_STATUSES: ReadonlySet<string> = new Set([
+  'staged',
+  'aborted',
+  'errored',
+])
+
 export function handlePurgeStagedRun(
   store: RunArchiveStore,
   input: IpcRequest['pipeline:purge-staged-run'],
 ): IpcResponse['pipeline:purge-staged-run'] {
   const meta = store.readMeta(input.runId)
-  if (meta.status !== 'staged') {
-    throw new Error('pipeline:purge-staged-run: only staged runs can be purged')
+  if (!PURGEABLE_STATUSES.has(meta.status)) {
+    throw new Error(
+      `pipeline:purge-staged-run: only staged or terminal stranded runs can be purged ` +
+        `(status=${meta.status}; live running and completed runs are protected)`,
+    )
   }
   const result = store.purgeRun(input.runId)
   const after = store.readMeta(input.runId)
